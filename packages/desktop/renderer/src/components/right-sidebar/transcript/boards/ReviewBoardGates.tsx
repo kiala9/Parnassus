@@ -9,6 +9,7 @@ import {
   shouldRenderStoryConflictCards,
 } from '../../../canvas/story-conflict-visibility'
 import { StoryConflictCards } from '../../../canvas/StoryConflictCards'
+import { useBoardsMode } from '../../../../contexts/boards-mode'
 
 export function ReviewBoardGates({
   view,
@@ -27,12 +28,19 @@ export function ReviewBoardGates({
     dismissStoryConflict,
     revokeStoryConflict,
   } = runGate
-  const isLive = view.runId === state.runId && live === true && state.status !== 'staged'
+  const boardsMode = useBoardsMode()
+  const isLive =
+    boardsMode &&
+    view.runId === state.runId &&
+    live === true &&
+    state.status !== 'staged'
+
   const fresh = view.review.audits.filter((c) => !c.stale)
   const currentAuditSeq = fresh.length ? Math.max(...fresh.map((c) => c.seq)) : null
-  const reviseGate = isLive && state.reviseGate
-    ? { payload: state.reviseGate, resolveRevise: runGate.resolveRevise, currentAuditSeq, onJumpToProse }
-    : undefined
+  const reviseGate =
+    isLive && state.reviseGate
+      ? { payload: state.reviseGate, resolveRevise: runGate.resolveRevise, currentAuditSeq, onJumpToProse }
+      : undefined
 
   const renderFallbackPicker = isLive && state.reviseGate && currentAuditSeq === null
 

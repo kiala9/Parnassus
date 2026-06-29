@@ -76,7 +76,7 @@ export function ReviseGatePicker({
   }
 
   return (
-    <div className="tx-audit-report c-selectable-item--cinema-parent" data-testid="revise-gate-picker">
+    <div className="tx-audit-report c-selectable-item--cinema-parent" data-testid="revise-picker-root">
       <div className="tx-audit-picker-head">
         <span className={`rev-verdict ${auditReport.passed ? 'rev-verdict-pass' : 'rev-verdict-fail'} tx-audit-picker-verdict`}>
           {auditReport.passed ? '✓ 通过 · 无硬伤' : `✗ 未通过 · ${blockCount} 硬伤`}

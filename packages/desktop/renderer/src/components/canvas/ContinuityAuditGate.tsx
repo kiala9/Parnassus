@@ -122,7 +122,7 @@ export function ContinuityAuditGate({
     const lastAudited = fromChapter > 1 ? `第 ${fromChapter - 1} 章` : '无（首次审计）'
 
     return (
-      <section className="cag-gate" aria-label="Continuity Audit Gate Failure">
+      <section className="cag-gate" aria-label="Continuity Audit Gate Failure" data-testid="continuity-gate-root">
         <div className="cag-header">
           <h4 className="cag-title">连续性审计门</h4>
           <span className="cag-status-badge cag-status-failed">
@@ -312,7 +312,7 @@ export function ContinuityAuditGate({
   const blockedStatusLabel = `未通过 · 剩 ${remainingToAccept} 风险未确认`
 
   return (
-    <section className="cag-gate" aria-label="Continuity Audit Gate">
+    <section className="cag-gate" aria-label="Continuity Audit Gate" data-testid="continuity-gate-root">
       <div className="cag-header">
         <h4 className="cag-title">连续性审计门</h4>
         <span

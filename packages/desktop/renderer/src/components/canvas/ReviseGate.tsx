@@ -23,7 +23,7 @@ export interface ReviseGateProps {
   /** Background 小CA extraction/reconcile status for normal chapters. */
   smallCa?: RendererEvents['event:revise-gate-pending']['smallCa']
   onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
-  onOpenComments?: () => void
+  onOpenComments?: (attemptId?: string, line?: number) => void
 }
 
 type IssueLevel = 'info' | 'warn' | 'error' | 'default'
@@ -97,7 +97,7 @@ export function ReviseGate({
   const smallCaPending = smallCa?.status === 'pending'
 
   return (
-    <section className="rev-gate" aria-label="Revise decision">
+    <section className="rev-gate" aria-label="Revise decision" data-testid="revise-gate-root">
       <h4 className="rev-title">
         <span
           className={`rev-verdict ${auditReport.passed ? 'rev-verdict-pass' : 'rev-verdict-fail'}`}

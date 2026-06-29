@@ -54,7 +54,7 @@ describe('ReviewBoardGates revise features', () => {
     wrap(liveValue, view, true)
 
     // Check that we render the picker for active round (seq 2)
-    expect(screen.getByTestId('revise-gate-picker')).toBeInTheDocument()
+    expect(screen.getByTestId('revise-picker-root')).toBeInTheDocument()
     // Old round (seq 1) should be read-only text, no checkbox
     const checkboxes = screen.getAllByRole('checkbox')
     expect(checkboxes).toHaveLength(1) // Only one checkbox for the picker item
@@ -77,7 +77,7 @@ describe('ReviewBoardGates revise features', () => {
 
     // The fallback picker renders in the live gate container
     expect(screen.getByTestId('review-board-live-gates')).toBeInTheDocument()
-    expect(screen.getByTestId('revise-gate-picker')).toBeInTheDocument()
+    expect(screen.getByTestId('revise-picker-root')).toBeInTheDocument()
   })
 
   it('calls resolveRevise with skip and run options on button clicks', () => {

@@ -210,7 +210,7 @@ export function StoryConflictCards({
   if (warnings.length === 0) return null
 
   return (
-    <section className="scw-list" aria-label="设定冲突">
+    <section className="scw-list" aria-label="设定冲突" data-testid="story-conflict-root">
       <h4 className="scw-list-title">
         设定冲突
         <span className="scw-list-count">{warnings.length}</span>
