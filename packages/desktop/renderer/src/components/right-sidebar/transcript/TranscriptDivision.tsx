@@ -74,6 +74,7 @@ function ActiveRun({
   live: boolean
   onPurged: () => void
 }) {
+  const boardsMode = useBoardsMode()
   const view = useRunEvents(runId, { live })
   const [purging, setPurging] = useState(false)
   const [retrying, setRetrying] = useState(false)
@@ -158,7 +159,7 @@ function ActiveRun({
       )}
       {view.status === 'aborted' && <div className="tx-banner tx-banner-warn">已中止</div>}
       {view.status === 'errored' && <div className="tx-banner tx-banner-err">运行出错</div>}
-      {useBoardsMode()
+      {boardsMode
         ? <BoardsTranscript runId={runId} live={live} />
         : <RunTheatre view={view} live={live} />}
     </>

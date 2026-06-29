@@ -1,21 +1,16 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { useEffect } from 'react'
+import React, { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
 import type { RunIndexEntry } from '@muses/writing-contracts'
 import { RunTabsProvider, useRunTabsContext } from '../../../hooks/use-run-tabs.js'
-import { boardsTranscriptEnabled } from './boards/boards-flag.js'
 import { TranscriptDivision } from './TranscriptDivision.js'
-import { useBoardsMode } from '../../../contexts/boards-mode.js'
+import { BoardsModeProvider } from '../../../contexts/boards-mode.js'
 
-vi.mock('./boards/boards-flag.js', () => ({
-  boardsTranscriptEnabled: vi.fn(() => false),
-}))
-
-vi.mock('../../../contexts/boards-mode.js', () => ({
-  useBoardsMode: vi.fn(() => false),
-}))
+function render(ui: React.ReactElement) {
+  return rtlRender(<BoardsModeProvider>{ui}</BoardsModeProvider>)
+}
 
 const historyRun: RunIndexEntry = { runId: 'rH', bookId: 'book-1', chapter: 9, startedAt: 1, status: 'completed' }
 const stagedRun: RunIndexEntry = { runId: 'rS', bookId: 'book-1', chapter: 12, startedAt: 2, status: 'staged' }
@@ -80,7 +75,10 @@ beforeEach(() => {
   } as never
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  window.localStorage.clear()
+})
 
 describe('TranscriptDivision', () => {
   it('shows empty state when no run tab is open', () => {
@@ -288,7 +286,7 @@ describe('TranscriptDivision', () => {
   })
 
   it('flag off renders legacy RunTheatre', async () => {
-    vi.mocked(useBoardsMode).mockReturnValue(false)
+    window.localStorage.setItem('parnassus.boardsTranscript', '0')
     render(
       <RunTabsProvider>
         <AutoOpenRun entry={historyRun} />
@@ -301,7 +299,7 @@ describe('TranscriptDivision', () => {
   })
 
   it('flag on renders BoardsTranscript shell', async () => {
-    vi.mocked(useBoardsMode).mockReturnValue(true)
+    window.localStorage.setItem('parnassus.boardsTranscript', '1')
     render(
       <RunTabsProvider>
         <AutoOpenRun entry={historyRun} />
