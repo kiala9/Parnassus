@@ -1,11 +1,40 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import React from 'react'
+import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react'
 import { PipelineRunDrawer } from './PipelineRunDrawer'
+import { RunGateProvider } from '../../contexts/run-gate'
+import { BoardsModeProvider } from '../../contexts/boards-mode'
+
+const mockResolveRevise = vi.fn()
+
+const mockRunGateValue = {
+  state: {} as any,
+  rewrittenConflicts: new Set(),
+  begin: vi.fn(),
+  resolveRevise: (action: any, selectedIssueIds: any) => mockResolveRevise(action, selectedIssueIds),
+  abort: vi.fn(),
+  takeover: vi.fn(),
+  reset: vi.fn(),
+  resolveStoryConflict: vi.fn(),
+  dismissStoryConflict: vi.fn(),
+  revokeStoryConflict: vi.fn(),
+}
+
+function render(ui: React.ReactElement) {
+  return rtlRender(
+    <BoardsModeProvider>
+      <RunGateProvider value={mockRunGateValue as any}>
+        {ui}
+      </RunGateProvider>
+    </BoardsModeProvider>
+  )
+}
 
 afterEach(() => {
   cleanup()
+  mockResolveRevise.mockReset()
 })
 
 const noop = () => {}
@@ -290,7 +319,7 @@ describe('PipelineRunDrawer', () => {
   })
 
   it('forwards selectedIssueIds from ReviseGate picker through onResolveRevise', () => {
-    const onResolveRevise = vi.fn()
+    mockResolveRevise.mockClear()
     render(
       <PipelineRunDrawer
         chapterState={makeChapterState({
@@ -315,7 +344,6 @@ describe('PipelineRunDrawer', () => {
           },
         }) as any}
         bookbibleState={null}
-        onResolveRevise={onResolveRevise}
         onAbort={noop}
         onDismiss={noop}
       />,
@@ -324,7 +352,7 @@ describe('PipelineRunDrawer', () => {
     fireEvent.click(boxes[0]!)
     fireEvent.click(boxes[1]!)
     fireEvent.click(screen.getByRole('button', { name: '运行 Revise' }))
-    expect(onResolveRevise).toHaveBeenCalledWith('run', ['pick-b'])
+    expect(mockResolveRevise).toHaveBeenCalledWith('run', ['pick-b'])
   })
 
   it('does not render live revise controls for staged gate snapshots', () => {

@@ -28,6 +28,8 @@ import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useRuns } from './hooks/use-runs'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
+import { BoardsModeProvider } from './contexts/boards-mode'
+import { RunGateProvider } from './contexts/run-gate'
 import { LogsProvider } from './contexts/LogsContext'
 import { PromptsProvider } from './contexts/PromptsContext'
 import { SkillsProvider } from './contexts/SkillsContext'
@@ -113,6 +115,20 @@ function AppContent() {
     dismissStoryConflict,
     revokeStoryConflict,
   } = useBeginChapter()
+
+  const runGate = useMemo(() => ({
+    state: runState,
+    rewrittenConflicts,
+    begin,
+    resolveRevise,
+    abort,
+    takeover,
+    reset,
+    resolveStoryConflict,
+    dismissStoryConflict,
+    revokeStoryConflict,
+  }), [runState, rewrittenConflicts, begin, resolveRevise, abort, takeover, reset,
+       resolveStoryConflict, dismissStoryConflict, revokeStoryConflict])
   const bookbibleState = useBookBibleRun()
   const { runs, refresh: refreshRuns } = useRuns()
   const stagedRuns = useMemo(
@@ -341,6 +357,8 @@ function AppContent() {
   } as React.CSSProperties
 
   return (
+    <BoardsModeProvider>
+    <RunGateProvider value={runGate}>
     <RightSidebarProvider>
     <EditorTabsProvider scope={scope}>
     <RunTabsProvider>
@@ -481,9 +499,6 @@ function AppContent() {
         <PipelineRunDrawer
           chapterState={runState.status === 'idle' ? null : runState}
           bookbibleState={bookbibleState}
-          onResolveRevise={(action, selectedIssueIds) =>
-            void resolveRevise(action, selectedIssueIds)
-          }
           onAbort={() => void abort()}
           onDismiss={() => {
             setDrawerVisible(false)
@@ -491,12 +506,6 @@ function AppContent() {
             // clear when the run is already terminal (dismiss → notifications).
             if (shouldResetOnDismiss(runState.status)) reset()
           }}
-          onResolveStoryConflict={(warningId, action) =>
-            void resolveStoryConflict(warningId, action)
-          }
-          onDismissStoryConflict={dismissStoryConflict}
-          onRevokeStoryConflict={(warningId) => void revokeStoryConflict(warningId)}
-          rewrittenConflicts={rewrittenConflicts}
         />
       )}
       {routingOpen && (
@@ -506,6 +515,8 @@ function AppContent() {
     </RunTabsProvider>
     </EditorTabsProvider>
     </RightSidebarProvider>
+    </RunGateProvider>
+    </BoardsModeProvider>
   )
 }
 

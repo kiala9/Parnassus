@@ -18,6 +18,7 @@ import { shouldRenderContinuityGate } from './continuity-gate-visibility'
 import { PipelineCounters } from './PipelineCounters'
 import { useChapterCardData } from '../../hooks/use-chapter-card-data'
 import { usePipelineOutputs } from '../../hooks/use-pipeline-outputs'
+import { useRunGate } from '../../contexts/run-gate'
 
 // ---------------------------------------------------------------------------
 // Error rendering helpers
@@ -96,16 +97,12 @@ function scrollTranscriptStage(phase: string): void {
 export interface PipelineRunDrawerProps {
   chapterState: RunState | null
   bookbibleState: BookBibleRunState | null
-  onResolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   onAbort: () => void
   onDismiss: () => void
-  /** 采纳本章 / 改本章 on a story-conflict card → backend IPC. */
+  onResolveRevise?: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   onResolveStoryConflict?: (warningId: string, action: 'accept-new' | 'rewrite-chapter') => void
-  /** 两说待定 → front-end-only dismiss for this run. */
   onDismissStoryConflict?: (warningId: string) => void
-  /** 撤回 a pending 采纳本章 → backend IPC. */
   onRevokeStoryConflict?: (warningId: string) => void
-  /** SP1: 改本章-queued warning ids for conflict-card feedback. */
   rewrittenConflicts?: ReadonlySet<string>
 }
 
@@ -181,14 +178,18 @@ function buildStations(state: {
 export function PipelineRunDrawer({
   chapterState,
   bookbibleState,
-  onResolveRevise,
   onAbort,
   onDismiss,
-  onResolveStoryConflict,
-  onDismissStoryConflict,
-  onRevokeStoryConflict,
-  rewrittenConflicts,
 }: PipelineRunDrawerProps) {
+  const {
+    state,
+    resolveRevise,
+    resolveStoryConflict,
+    dismissStoryConflict,
+    revokeStoryConflict,
+    rewrittenConflicts,
+  } = useRunGate()
+
   if (bookbibleState !== null) {
     return (
       <BookBibleRunView
@@ -203,12 +204,12 @@ export function PipelineRunDrawer({
     return (
       <ChapterRunView
         state={chapterState}
-        onResolveRevise={onResolveRevise}
+        onResolveRevise={resolveRevise}
         onAbort={onAbort}
         onDismiss={onDismiss}
-        onResolveStoryConflict={onResolveStoryConflict}
-        onDismissStoryConflict={onDismissStoryConflict}
-        onRevokeStoryConflict={onRevokeStoryConflict}
+        onResolveStoryConflict={resolveStoryConflict}
+        onDismissStoryConflict={dismissStoryConflict}
+        onRevokeStoryConflict={revokeStoryConflict}
         rewrittenConflicts={rewrittenConflicts}
       />
     )
