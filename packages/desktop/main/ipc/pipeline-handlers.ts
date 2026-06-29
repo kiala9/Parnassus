@@ -164,6 +164,7 @@ import {
   type ResumePlan,
 } from './retry-staged.js'
 import { flushReadUsageAtApprove } from './session-handlers'
+import { assertGateActionLive, readRunMetaBookId } from './gate-resolve-guard.js'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type GeneratePlanRequest = IpcRequest['outline:generate-plan']
@@ -2003,6 +2004,14 @@ export function registerPipelineHandlers(
     ): Promise<void> => {
       const current = bookManager.getCurrent()
       if (!current) throw new Error('no active book')
+      const internals = current.pipeline as unknown as PipelineInternals
+      assertGateActionLive({
+        runId: input.runId,
+        activeRun: activeRun ? { runId: activeRun.runId, bookId: activeRun.bookId } : null,
+        pendingRunIds: new Set(pendingReviseGates.keys()),
+        currentBookId: current.summary.bookId,
+        metaBookId: readRunMetaBookId(internals.runArchiveStore, input.runId),
+      })
       const resolver = pendingReviseGates.get(input.runId)
       if (!resolver) throw new Error('no pending gate')
       const payload = pendingReviseGatePayloads.get(input.runId)
@@ -2043,6 +2052,14 @@ export function registerPipelineHandlers(
       const current = bookManager.getCurrent()
       if (!current) throw new Error('no active book')
       const pipeline = current.pipeline
+      const internals = current.pipeline as unknown as PipelineInternals
+      assertGateActionLive({
+        runId: input.runId,
+        activeRun: activeRun ? { runId: activeRun.runId, bookId: activeRun.bookId } : null,
+        pendingRunIds: new Set(pendingReviseGates.keys()),
+        currentBookId: current.summary.bookId,
+        metaBookId: readRunMetaBookId(internals.runArchiveStore, input.runId),
+      })
       if (activeRun?.runId !== input.runId && !pendingReviseGates.has(input.runId)) {
         throw new Error('pipeline:resolve-story-conflict: unknown runId')
       }
@@ -2134,6 +2151,15 @@ export function registerPipelineHandlers(
       const current = bookManager.getCurrent()
       if (!current) throw new Error('no active book')
       const pipeline = current.pipeline
+
+      const internals = current.pipeline as unknown as PipelineInternals
+      assertGateActionLive({
+        runId: input.runId,
+        activeRun: activeRun ? { runId: activeRun.runId, bookId: activeRun.bookId } : null,
+        pendingRunIds: new Set(pendingContinuityGates.keys()),
+        currentBookId: current.summary.bookId,
+        metaBookId: readRunMetaBookId(internals.runArchiveStore, input.runId),
+      })
 
       if (input.action === 'delegate-to-reviser') {
         if (!input.issueId) throw new Error('issueId required')
