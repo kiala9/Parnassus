@@ -6140,3 +6140,23 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .c-selectable-meta { margin-left: auto; font: 500 9.5px var(--font-mono); color: var(--text-4); }
 .c-selectable-desc { font: 400 11px var(--font-sans); color: var(--text-4); }
 /* SP-A:c-selectable END */
+
+/* SP-A:card-badge BEGIN — unified status badge atom (unconsumed; absorbs scattered
+   pills in SP-J). Status axis only (--status-*); severity stays on the gem-dot. */
+.card-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 600 9.5px var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid transparent;
+}
+.card-badge--success { color: var(--status-success); border-color: var(--status-success); background: var(--status-success-soft); }
+.card-badge--fail    { color: var(--status-fail);    border-color: var(--status-fail);    background: var(--status-fail-soft); }
+.card-badge--warn    { color: var(--status-warn);    border-color: var(--status-warn);    background: var(--status-warn-soft); }
+.card-badge--info    { color: var(--status-info);    border-color: var(--status-info);    background: var(--status-info-soft); }
+.card-badge--neutral { color: var(--status-neutral); border-color: var(--status-neutral); background: var(--status-neutral-soft); }
+/* SP-A:card-badge END */

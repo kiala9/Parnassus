@@ -111,3 +111,21 @@ describe('SP-A: .c-selectable-item atom', () => {
     expect(re.test(g()), '.c-selectable-checkbox must not declare appearance/background-image').toBe(false)
   })
 })
+
+describe('SP-A: .card-badge atom', () => {
+  const g = () => read('globals.css')
+  const MODS = ['success', 'fail', 'warn', 'info', 'neutral']
+  it('defines the base .card-badge rule', () => {
+    expect(/\.card-badge(?![-\w])\s*\{/.test(g()), '.card-badge base rule missing').toBe(true)
+  })
+  it('defines all 5 modifiers: color+border from --status-X, background from the MATCHING --status-X-soft', () => {
+    for (const mod of MODS) {
+      const m = g().match(new RegExp(`\\.card-badge--${mod}\\s*\\{([^}]*)\\}`))
+      expect(m, `.card-badge--${mod} missing`).not.toBeNull()
+      const body = m![1]
+      expect(new RegExp(`color\\s*:\\s*var\\(--status-${mod}\\)`).test(body), `${mod}: color must be var(--status-${mod})`).toBe(true)
+      expect(new RegExp(`border-color\\s*:\\s*var\\(--status-${mod}\\)`).test(body), `${mod}: border-color must be var(--status-${mod})`).toBe(true)
+      expect(new RegExp(`background\\s*:\\s*var\\(--status-${mod}-soft\\)`).test(body), `${mod}: background must be var(--status-${mod}-soft) (not a mismatched -soft)`).toBe(true)
+    }
+  })
+})
