@@ -39,7 +39,13 @@ export function ReviewBoardGates({
   const currentAuditSeq = fresh.length ? Math.max(...fresh.map((c) => c.seq)) : null
   const reviseGate =
     isLive && state.reviseGate
-      ? { payload: state.reviseGate, resolveRevise: runGate.resolveRevise, currentAuditSeq, onJumpToProse }
+      ? {
+          payload: state.reviseGate,
+          resolveRevise: runGate.resolveRevise,
+          currentAuditSeq,
+          onJumpToProse,
+          continuityGatePending: state.continuityGate != null && state.continuityGate.pending != null,
+        }
       : undefined
 
   const renderFallbackPicker = isLive && state.reviseGate && currentAuditSeq === null
@@ -77,6 +83,9 @@ export function ReviewBoardGates({
               resolveRevise={runGate.resolveRevise}
               onJumpToProse={onJumpToProse}
               issues={[]}
+              continuitySettled={state.reviseGate!.continuitySettled}
+              smallCa={state.reviseGate!.smallCa}
+              continuityGatePending={state.continuityGate != null && state.continuityGate.pending != null}
             />
           )}
           {renderContinuityGate && (

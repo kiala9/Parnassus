@@ -17,6 +17,7 @@ export interface ReviseGatePayload {
   resolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   currentAuditSeq: number | null
   onJumpToProse: (attemptId: string | null, line: number | null) => void
+  continuityGatePending?: boolean
 }
 
 export interface ReviseGatePickerProps {
@@ -27,6 +28,9 @@ export interface ReviseGatePickerProps {
   resolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   onJumpToProse: (attemptId: string | null, line: number | null) => void
   issues?: AuditIssue[] | undefined
+  continuitySettled?: boolean | undefined
+  smallCa?: RendererEvents['event:revise-gate-pending']['smallCa'] | undefined
+  continuityGatePending?: boolean | undefined
 }
 
 export function ReviseGatePicker({
@@ -37,6 +41,9 @@ export function ReviseGatePicker({
   resolveRevise,
   onJumpToProse,
   issues = [],
+  continuitySettled = true,
+  smallCa,
+  continuityGatePending = true,
 }: ReviseGatePickerProps) {
   const pickable = reviseIssues ?? []
   const hasPicker = pickable.length > 0
@@ -56,6 +63,7 @@ export function ReviseGatePicker({
   }, [hydrated, issueSig, reviseSelectionSig, defaultSelectedIds, setReviseSelection])
 
   const toggle = (id: string) => {
+    if (!hydrated) return
     const next = new Set(selected)
     if (next.has(id)) next.delete(id)
     else next.add(id)
@@ -74,6 +82,8 @@ export function ReviseGatePicker({
   const getAnchor = (id: string) => {
     return issues.find((x) => x.id === id)?.anchor
   }
+
+  const smallCaPending = smallCa?.status === 'pending'
 
   return (
     <div className="tx-audit-report c-selectable-item--cinema-parent" data-testid="revise-picker-root">
@@ -101,13 +111,15 @@ export function ReviseGatePicker({
               <li
                 key={iss.id}
                 className={`c-selectable-item ${selected.has(iss.id) ? 'is-selected' : ''} tx-audit-picker-item`}
-                onClick={() => toggle(iss.id)}
+                onClick={() => {
+                  if (hydrated) toggle(iss.id)
+                }}
               >
                 <input
                   type="checkbox"
                   className="c-selectable-checkbox rev-pick-box"
                   checked={selected.has(iss.id)}
-                  onChange={() => {}}
+                  onChange={() => toggle(iss.id)}
                   onClick={(e) => e.stopPropagation()}
                   disabled={!hydrated}
                 />
@@ -180,16 +192,26 @@ export function ReviseGatePicker({
           type="button"
           className="rev-btn rev-accept tx-audit-picker-btn-accept"
           onClick={() => resolveRevise('skip')}
-          disabled={!hydrated}
+          disabled={!continuitySettled || smallCaPending || !hydrated}
         >
           <IconCheck size={14} />
           <span className="rev-btn-label tx-audit-picker-btn-label">接受现稿</span>
         </button>
+        {!continuitySettled && (
+          <p className={`rev-continuity-hint ${continuityGatePending ? 'is-action' : 'is-waiting'}`}>
+            {continuityGatePending ? '请先处理上方连贯性' : '等待连续性审计返回…'}
+          </p>
+        )}
+        {smallCaPending && (
+          <p className="rev-continuity-hint is-waiting">
+            等待小CA完成…
+          </p>
+        )}
         <button
           type="button"
           className="rev-btn rev-run tx-audit-picker-btn-run"
           onClick={() => resolveRevise('run', hasPicker ? Array.from(selected) : undefined)}
-          disabled={(hasPicker && selected.size === 0) || !hydrated}
+          disabled={smallCaPending || (hasPicker && selected.size === 0) || !hydrated}
         >
           <IconRevise size={14} />
           <span className="rev-btn-label tx-audit-picker-btn-label">运行 Revise</span>

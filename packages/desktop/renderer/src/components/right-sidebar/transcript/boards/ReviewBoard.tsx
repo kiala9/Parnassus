@@ -125,6 +125,9 @@ export function ReviewBoard({
               resolveRevise={reviseGate.resolveRevise}
               onJumpToProse={reviseGate.onJumpToProse}
               issues={card.report.issues}
+              continuitySettled={reviseGate.payload.continuitySettled}
+              smallCa={reviseGate.payload.smallCa}
+              continuityGatePending={reviseGate.continuityGatePending}
             />
           )
         }

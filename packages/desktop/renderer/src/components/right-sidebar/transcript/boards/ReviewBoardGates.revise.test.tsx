@@ -7,9 +7,30 @@ import { RunGateProvider } from '../../../../contexts/run-gate'
 import { ReviewBoardGates } from './ReviewBoardGates'
 import { BoardsModeProvider } from '../../../../contexts/boards-mode'
 
+const mockSetReviseSelection = vi.fn()
+const mockUseGateDraft = vi.fn(() => ({
+  reviseSelection: [] as string[],
+  reviseSelectionSig: null as string | null,
+  hydrated: true,
+  setReviseSelection: mockSetReviseSelection,
+}))
+
+vi.mock('../../../../hooks/use-gate-draft', () => ({
+  useGateDraft: (runId: string) => mockUseGateDraft(),
+  ensureContinuitySurface: vi.fn(),
+}))
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  mockUseGateDraft.mockReset()
+  mockUseGateDraft.mockReturnValue({
+    reviseSelection: [],
+    reviseSelectionSig: null,
+    hydrated: true,
+    setReviseSelection: mockSetReviseSelection,
+  })
+  mockSetReviseSelection.mockClear()
   localStorage.removeItem('parnassus.boardsTranscript')
 })
 
@@ -195,5 +216,112 @@ describe('ReviewBoardGates revise features', () => {
     const revertBestBtn = screen.getByTitle('回到最优稿 · 90分')
     fireEvent.click(revertBestBtn)
     expect(mockResolve).toHaveBeenCalledWith('revert-best')
+  })
+
+  it('disables accept when continuity is unsettled, and disables accept+run when smallCa is pending', () => {
+    const mockResolve = vi.fn()
+    const guardValue = {
+      state: {
+        runId: 'r1',
+        status: 'awaiting-revise-decision',
+        reviseGate: {
+          auditReport: {
+            overallScore: 80,
+            totalIssues: 1,
+            passed: false,
+            severityCounts: { block: 0 },
+            moduleResults: [],
+          },
+          reviseIssues: [
+            { id: 'iss-1', severity: 'info', dimension: 'pacing', description: 'issue 1' },
+          ],
+          continuitySettled: false,
+          smallCa: { status: 'pending' },
+        },
+        continuityGate: {
+          pending: { some: 'risk' },
+        },
+      },
+      resolveRevise: mockResolve,
+    } as any
+
+    const view = {
+      runId: 'r1',
+      prose: { attempts: [] },
+      review: {
+        blocks: [],
+        audits: [
+          { seq: 2, stale: false, againstAttemptId: 'att-2', report: { issues: [] } },
+        ],
+      },
+    } as any
+
+    wrap(guardValue, view, true)
+
+    // Accept and Run should be disabled
+    const acceptBtn = screen.getByRole('button', { name: /接受现稿/ })
+    const runBtn = screen.getByRole('button', { name: /运行 Revise/ })
+    expect(acceptBtn).toBeDisabled()
+    expect(runBtn).toBeDisabled()
+
+    // Hints should render
+    expect(screen.getByText('请先处理上方连贯性')).toBeInTheDocument()
+    expect(screen.getByText('等待小CA完成…')).toBeInTheDocument()
+  })
+
+  it('toggles selection when clicking checkbox itself', () => {
+    const view = {
+      runId: 'r1',
+      prose: { attempts: [] },
+      review: {
+        blocks: [],
+        audits: [
+          { seq: 2, stale: false, againstAttemptId: 'att-2', report: { issues: [] } },
+        ],
+      },
+    } as any
+
+    wrap(liveValue, view, true)
+
+    const checkbox = screen.getByRole('checkbox')
+    fireEvent.click(checkbox)
+
+    // Verify setReviseSelection was triggered to toggle selections
+    expect(mockSetReviseSelection).toHaveBeenCalled()
+  })
+
+  it('prevents toggle via li or checkbox when not hydrated', () => {
+    mockUseGateDraft.mockReturnValue({
+      reviseSelection: [],
+      reviseSelectionSig: null,
+      hydrated: false,
+      setReviseSelection: mockSetReviseSelection,
+    })
+
+    const view = {
+      runId: 'r1',
+      prose: { attempts: [] },
+      review: {
+        blocks: [],
+        audits: [
+          { seq: 2, stale: false, againstAttemptId: 'att-2', report: { issues: [] } },
+        ],
+      },
+    } as any
+
+    wrap(liveValue, view, true)
+
+    // Verify checkbox is disabled
+    const checkbox = screen.getByRole('checkbox')
+    expect(checkbox).toBeDisabled()
+
+    // Try to toggle by clicking the checkbox
+    fireEvent.click(checkbox)
+    expect(mockSetReviseSelection).not.toHaveBeenCalled()
+
+    // Try to toggle by clicking the list item wrapper
+    const li = screen.getByRole('listitem')
+    fireEvent.click(li)
+    expect(mockSetReviseSelection).not.toHaveBeenCalled()
   })
 })
