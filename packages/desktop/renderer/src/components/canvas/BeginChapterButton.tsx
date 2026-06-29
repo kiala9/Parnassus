@@ -86,7 +86,13 @@ export function BeginChapterButton({
     setChapter(defaultChapter)
   }, [defaultChapter])
 
-  const isResume = !!latestStaged && !pipelineRunning
+  // Gate resume on the input still matching the staged target: by default
+  // chapter === latestStaged.chapter (via the effect above) so a parked
+  // chapter shows "继续第 N 章", but if the user edits the input away from the
+  // staged chapter the button reverts to "开始第 {typed} 章" + onBegin — keeping
+  // the label and the click action consistent.
+  const isResume =
+    !!latestStaged && chapter === latestStaged.chapter && !pipelineRunning
   const displayChapter = pipelineRunning && runningChapter != null ? runningChapter : chapter
 
   const cannot = disabled || !current || !hasActive

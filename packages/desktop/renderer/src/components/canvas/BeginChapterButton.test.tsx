@@ -55,6 +55,28 @@ describe('BeginChapterButton', () => {
     expect(screen.queryByText(/开始第/)).not.toBeInTheDocument()
   })
 
+  it('reverts to 开始 + onBegin when the user edits the input away from the staged chapter', () => {
+    const onBegin = vi.fn()
+    const onResume = vi.fn()
+    render(
+      <BeginChapterButton
+        onBegin={onBegin}
+        onResume={onResume}
+        stagedRuns={[{ runId: 'r1', chapter: 4, recoverable: true }]}
+      />,
+    )
+    // Default jumps to the staged chapter (4) → 继续第 4 章.
+    expect(screen.getByText(/继续第 4 章/)).toBeInTheDocument()
+    // Editing the input away from the staged chapter must start a fresh
+    // chapter: display ("开始第 7 章") and action (onBegin) stay consistent.
+    fireEvent.change(screen.getByLabelText('章节号'), { target: { value: '7' } })
+    expect(screen.getByText(/开始第 7 章/)).toBeInTheDocument()
+    expect(screen.queryByText(/继续/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /开始/ }))
+    expect(onBegin).toHaveBeenCalled()
+    expect(onResume).not.toHaveBeenCalled()
+  })
+
   it('shows 开始 when same-chapter staged run belongs to a different book', () => {
     render(
       <BeginChapterButton
