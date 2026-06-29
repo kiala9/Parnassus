@@ -1,0 +1,61 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+
+const here = dirname(fileURLToPath(import.meta.url)) // renderer/src/styles
+const srcRoot = join(here, '..') // renderer/src
+const read = (name: string) => readFileSync(join(here, name), 'utf8')
+
+// portable recursive file walk (Node API-version independent)
+function walk(dir: string): string[] {
+  const out: string[] = []
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name)
+    if (e.isDirectory()) out.push(...walk(p))
+    else out.push(p)
+  }
+  return out
+}
+const SRC_FILES = walk(srcRoot)
+// All custom properties DEFINED across EVERY .css under renderer/src (all-imported-CSS).
+const ALL_DEFS = (() => {
+  const defs = new Set<string>()
+  for (const p of SRC_FILES) {
+    if (!p.endsWith('.css')) continue
+    for (const m of readFileSync(p, 'utf8').matchAll(/(--[a-z0-9-]+)\s*:/gi)) if (m[1]) defs.add(m[1])
+  }
+  return defs
+})()
+
+const tokens = read('tokens.css')
+
+const CARD_TOKENS: Record<string, string> = {
+  '--card-bg': 'var(--color-panel)',
+  '--card-bg-inset': 'var(--color-panel-muted)',
+  '--card-border': 'var(--border-default)',
+  '--card-radius': 'var(--r-lg)',
+  '--card-radius-inline': 'var(--r-md)',
+  '--card-shadow': 'var(--shadow-sm)',
+  '--card-pad': '14px',
+  '--card-rail-w': '3px',
+}
+
+describe('SP-A: --card-* duplicated into :root (additive)', () => {
+  it('defines all 8 --card-* in tokens.css with unchanged values', () => {
+    for (const [name, value] of Object.entries(CARD_TOKENS)) {
+      const re = new RegExp(`${name}\\s*:\\s*${value.replace(/[()]/g, '\\$&')}\\s*;`)
+      expect(re.test(tokens), `${name}: ${value} missing from tokens.css`).toBe(true)
+    }
+  })
+
+  it('leaves .agk-board definitions untouched (additive, not a move)', () => {
+    const p1 = readFileSync(join(here, 'p1-additions.css'), 'utf8')
+    const block = p1.match(/^\.agk-board\s*\{([\s\S]*?)\}/m)
+    expect(block, '.agk-board rule not found').not.toBeNull()
+    for (const name of Object.keys(CARD_TOKENS)) {
+      expect(block![1].includes(`${name}:`), `.agk-board must STILL define ${name} (SP-A removes nothing)`).toBe(true)
+    }
+  })
+})

@@ -28,6 +28,21 @@
   --audit-block: #ef4444;
   --audit-warn:  #f59e0b;
   --audit-info:  var(--text-3);
+
+  /* SP-A:card-tokens BEGIN — card-system shell tokens, duplicated from .agk-board
+     (value-identical; .agk-board left untouched). 5 of 8 are forward-looking
+     (no consumer today): --card-bg, --card-bg-inset, --card-border,
+     --card-radius-inline, --card-shadow. Alias RHS resolve per-theme at the
+     using element; raw px values are theme-invariant. */
+  --card-bg: var(--color-panel);
+  --card-bg-inset: var(--color-panel-muted);
+  --card-border: var(--border-default);
+  --card-radius: var(--r-lg);
+  --card-radius-inline: var(--r-md);
+  --card-shadow: var(--shadow-sm);
+  --card-pad: 14px;
+  --card-rail-w: 3px;
+  /* SP-A:card-tokens END */
 }
 
 /* ─── DARK (default) ─── */
