@@ -27,7 +27,7 @@ export function useLiveRuns(): UseLiveRunsResult {
   const refresh = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await window.muses.liveRuns.list()
+      const res = await window.muses?.liveRuns?.list()
       if (res) {
         updateState(res.snapshotVersion, res.runs)
       }
@@ -40,7 +40,9 @@ export function useLiveRuns(): UseLiveRunsResult {
 
   const command = useCallback(async (runId: string, cmd: LiveRunCommand): Promise<LiveRunCommandResult> => {
     try {
-      return await window.muses.liveRuns.command(runId, cmd)
+      const fn = window.muses?.liveRuns?.command
+      if (!fn) return { kind: 'disabled', reason: 'live runs unavailable' }
+      return await fn(runId, cmd)
     } catch (err) {
       console.error('Failed to run live run command:', err)
       return { kind: 'disabled', reason: String(err) }
@@ -50,7 +52,12 @@ export function useLiveRuns(): UseLiveRunsResult {
   useEffect(() => {
     void refresh()
 
-    const offChanged = window.muses.liveRuns.onChanged((payload) => {
+    // window.muses (or individual IPC namespaces) may be absent — e.g. the
+    // preload bridge isn't wired, or in tests that don't stub it. Degrade
+    // gracefully (no live updates) instead of crashing the whole tree, matching
+    // the window.muses? convention used by sibling hooks (use-pipeline-status).
+    const noop = (): void => {}
+    const offChanged = window.muses?.liveRuns?.onChanged?.((payload) => {
       const currentVersion = snapshotVersionRef.current
       if (payload.version === currentVersion + 1) {
         let nextRuns = [...runsRef.current]
@@ -69,20 +76,20 @@ export function useLiveRuns(): UseLiveRunsResult {
         console.warn(`Version gap detected (local: ${currentVersion}, event: ${payload.version}). Triggering full refresh.`)
         void refresh()
       }
-    })
+    }) ?? noop
 
     const handleFocus = () => {
       void refresh()
     }
     window.addEventListener('focus', handleFocus)
 
-    const offRunEnded = window.muses.events.onRunEnded(() => {
+    const offRunEnded = window.muses?.events?.onRunEnded?.(() => {
       void refresh()
-    })
+    }) ?? noop
 
-    const offOutlinerFailed = window.muses.outline.onOutlinerFailed(() => {
+    const offOutlinerFailed = window.muses?.outline?.onOutlinerFailed?.(() => {
       void refresh()
-    })
+    }) ?? noop
 
     return () => {
       offChanged()
