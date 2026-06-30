@@ -148,7 +148,10 @@ describe('BoardsTranscript', () => {
 
     await waitFor(() => expect(screen.getByRole('tab', { name: '正文' })).toHaveClass('is-active'))
     await waitFor(() => expect(document.querySelector('[data-tx-line="2"]')).toBeInTheDocument())
-    expect(screen.queryByRole('button', { name: '稿1' })).not.toHaveClass('is-selected')
+    // legacy audits bind to their committed attempt (rescue-legacy-attempt-bindings,
+    // 60c90242, newer than this test's original no-select assertion), so jump-to-prose
+    // highlights the audited 稿 exactly like the modern path — same selection is correct.
+    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-selected')
   })
 
   it('jump-to-prose switches board, selects attempt, and takes over camera', async () => {
