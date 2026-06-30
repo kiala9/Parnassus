@@ -303,7 +303,17 @@ describe('continuity sidecar/writeback IPC', () => {
     expect(typeof Pipeline.prototype.ensureContinuityGateParked).toBe('function')
   })
 
-  it('does not park a coexisting continuity gate through the legacy runtime park method', async () => {
+  // SP-B liveness guard (assertGateActionLive): a continuity gate mutation is
+  // only honored for the live in-flight run (activeRun or a registered
+  // pendingContinuityGates resolver). In production, a genuinely pending
+  // continuity gate ALWAYS has a registered resolver (waitForContinuityGate),
+  // so it is live. These two cases simulate a non-live runtime (a pending audit
+  // property but no resolver and no activeRun) — exactly the stale/takeover
+  // bypass the guard closes — so the action is rejected before any park or
+  // broadcast. Live-run accept-issue broadcast/park behavior is covered by the
+  // full-flow tests below (begin-chapter-full-run → waitForContinuityGatePending),
+  // and the generic guard rejection by gate-resolve-live-guard.handler.test.ts.
+  it('rejects a non-live continuity gate action without falling back to the legacy park method', async () => {
     let phase = 'awaiting_decisions'
     const pendingAudit = blockedContinuityReview({ reviewId: 'ca-legacy-runtime' })
     const legacyPark = vi.fn(() => {
@@ -333,21 +343,14 @@ describe('continuity sidecar/writeback IPC', () => {
       runId: 'run-legacy-runtime',
       action: 'accept-issue',
       issueId: 'ci-sidecar',
-    })).resolves.toBeUndefined()
+    })).rejects.toThrow(/is not the live run/)
 
+    // Guard rejects before any park or broadcast — no legacy fallback, no event.
     expect(legacyPark).not.toHaveBeenCalled()
-    expect(send).toHaveBeenCalledWith(
-      'event:continuity-audit-gate',
-      expect.objectContaining({
-        runId: 'run-legacy-runtime',
-        chapter: 12,
-        phase: 'awaiting_decisions',
-        pending: expect.objectContaining({ reviewId: 'ca-legacy-runtime' }),
-      }),
-    )
+    expect(send).not.toHaveBeenCalled()
   })
 
-  it('broadcasts an already parked continuity gate when the stale runtime lacks the public park helper', async () => {
+  it('rejects a non-live continuity gate action on an already-parked stale runtime', async () => {
     const pendingAudit = blockedContinuityReview({ reviewId: 'ca-already-parked-runtime' })
     const send = vi.fn()
     electronState.browserWindow.getAllWindows.mockReturnValueOnce([
@@ -372,16 +375,9 @@ describe('continuity sidecar/writeback IPC', () => {
       runId: 'run-already-parked-runtime',
       action: 'accept-issue',
       issueId: 'ci-sidecar',
-    })).resolves.toBeUndefined()
+    })).rejects.toThrow(/is not the live run/)
 
-    expect(send).toHaveBeenCalledWith(
-      'event:continuity-audit-gate',
-      expect.objectContaining({
-        runId: 'run-already-parked-runtime',
-        phase: 'awaiting_continuity_acceptance',
-        pending: expect.objectContaining({ reviewId: 'ca-already-parked-runtime' }),
-      }),
-    )
+    expect(send).not.toHaveBeenCalled()
   })
 
   it('exposes sidecar state and rule writeback patches from continuity:get-state', async () => {

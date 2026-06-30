@@ -261,9 +261,17 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
         outline: {
           load: vi.fn().mockResolvedValue(loadResult),
           certify: certifyImpl ?? vi.fn().mockResolvedValue(undefined),
+          onOutlinerFailed: vi.fn(() => () => {}),
         },
         pipeline: {
           status: vi.fn().mockResolvedValue(undefined),
+        },
+        // OutlinerRunProvider mounts useLiveRuns(), which reads
+        // window.muses.liveRuns; production always exposes it via preload.
+        liveRuns: {
+          list: vi.fn().mockResolvedValue({ snapshotVersion: 0, runs: [] }),
+          onChanged: vi.fn(() => () => {}),
+          command: vi.fn().mockResolvedValue({ kind: 'disabled', reason: 'test' }),
         },
         events: {
           onPipelinePhase: vi.fn(() => () => {}),
@@ -506,6 +514,79 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
 // by rerendering with a NEW onCloseOutlineWorkshop identity (same bookId) and
 // asserting the workshop stays open.
 describe('CanvasView outline workshop — unstable callback regression', () => {
+  // Full CanvasView with outlineWorkshopOpen mounts the whole outline-workshop
+  // subtree plus the pipeline-status and live-runs hooks. Production exposes all
+  // of these via preload; stub the surface the mounted tree reads so it renders.
+  beforeEach(() => {
+    Object.defineProperty(window, 'muses', {
+      value: {
+        outline: {
+          load: vi.fn().mockResolvedValue({
+            schemaVersion: 1,
+            bookId: 'book-1',
+            version: 0,
+            rootId: 'root',
+            nodes: {},
+            plans: {},
+            certifications: {},
+            proposals: {},
+            transactionJournals: {},
+            proposalImpacts: {},
+            codexLinks: {},
+            synopsisTemplates: {},
+            createdAt: '',
+            updatedAt: '',
+          }),
+          onChange: vi.fn(() => () => undefined),
+          createNode: vi.fn().mockResolvedValue(undefined),
+          updateNode: vi.fn().mockResolvedValue(undefined),
+          deleteNode: vi.fn().mockResolvedValue(undefined),
+          applyItems: vi.fn().mockResolvedValue(undefined),
+          acknowledgeImpacts: vi.fn().mockResolvedValue(undefined),
+          resolveProposal: vi.fn().mockResolvedValue(undefined),
+          revertProposal: vi.fn().mockResolvedValue(undefined),
+          chapterPreviews: vi.fn().mockResolvedValue([]),
+          runOutliner: vi.fn().mockResolvedValue({ runId: 'run-1' }),
+          cancelOutliner: vi.fn().mockResolvedValue(undefined),
+          certify: vi.fn().mockResolvedValue(undefined),
+          onOutlinerComplete: vi.fn(() => () => undefined),
+          onOutlinerFailed: vi.fn(() => () => undefined),
+        },
+        scratchpad: {
+          load: vi.fn().mockResolvedValue({ notes: '' }),
+          save: vi.fn().mockResolvedValue(undefined),
+          onChange: vi.fn(() => () => undefined),
+        },
+        codex: {
+          list: vi.fn().mockResolvedValue([]),
+          upsert: vi.fn().mockResolvedValue(undefined),
+          delete: vi.fn().mockResolvedValue(undefined),
+          seed: vi.fn().mockResolvedValue(undefined),
+          onChange: vi.fn(() => () => undefined),
+        },
+        pipeline: {
+          status: vi.fn().mockResolvedValue(undefined),
+        },
+        liveRuns: {
+          list: vi.fn().mockResolvedValue({ snapshotVersion: 0, runs: [] }),
+          onChanged: vi.fn(() => () => {}),
+          command: vi.fn().mockResolvedValue({ kind: 'disabled', reason: 'test' }),
+        },
+        events: {
+          onPipelinePhase: vi.fn(() => () => {}),
+          onRunCompleted: vi.fn(() => () => {}),
+          onRunEnded: vi.fn(() => () => {}),
+          onRunPurged: vi.fn(() => () => {}),
+        },
+      },
+      writable: true,
+      configurable: true,
+    })
+  })
+  afterEach(() => {
+    delete (window as unknown as { muses?: unknown }).muses
+  })
+
   it('rerender with STABLE onCloseOutlineWorkshop (useCallback) does NOT close the workshop when bookId is unchanged', () => {
     // Simulates App's useCallback — the same callback identity across
     // renders. CanvasView's bookId-reset effect deps are

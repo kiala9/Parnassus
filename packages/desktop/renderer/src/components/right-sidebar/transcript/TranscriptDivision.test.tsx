@@ -7,9 +7,27 @@ import type { RunIndexEntry } from '@muses/writing-contracts'
 import { RunTabsProvider, useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { TranscriptDivision } from './TranscriptDivision.js'
 import { BoardsModeProvider } from '../../../contexts/boards-mode.js'
+import { RunGateProvider } from '../../../contexts/run-gate.js'
+
+// Production wraps the whole app tree in RunGateProvider (App.tsx). The boards
+// transcript shell renders ReviewBoardGates, which calls useRunGate(), so the
+// harness must supply the provider too. None of these runs are live, so a
+// minimal non-live value is sufficient.
+const runGateValue = {
+  state: { runId: null, status: 'idle', reviseGate: null },
+  rewrittenConflicts: [],
+  resolveStoryConflict: () => {},
+  dismissStoryConflict: () => {},
+  revokeStoryConflict: () => {},
+  resolveRevise: () => {},
+} as never
 
 function render(ui: React.ReactElement) {
-  return rtlRender(<BoardsModeProvider>{ui}</BoardsModeProvider>)
+  return rtlRender(
+    <BoardsModeProvider>
+      <RunGateProvider value={runGateValue}>{ui}</RunGateProvider>
+    </BoardsModeProvider>,
+  )
 }
 
 const historyRun: RunIndexEntry = { runId: 'rH', bookId: 'book-1', chapter: 9, startedAt: 1, status: 'completed' }
