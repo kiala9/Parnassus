@@ -163,6 +163,7 @@ describe('SP-A: no shipped consumer of the new atoms/tokens', () => {
   // every OTHER file is still forbidden from consuming any new atom/token (= SP-J work).
   const SANCTIONED: Record<string, ReadonlySet<string>> = {
     'transcript/boards/ReviseGatePicker.tsx': new Set(['c-selectable']),
+    'styles/console.css': new Set(['--glass-bg-notify']),
   }
   // Scope = renderer shipped source (renderer/src). designs/ mocks live outside this
   // tree (not scanned); non-CSS main/preload carry no CSS class/token consumer.
