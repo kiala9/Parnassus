@@ -7,7 +7,6 @@ import { CanvasView } from './components/canvas/CanvasView'
 import { PipelineRunDrawer } from './components/canvas/PipelineRunDrawer'
 import { NotificationCenterPanel } from './components/canvas/NotificationCenterPanel'
 import { ConsolePanel } from './components/canvas/ConsolePanel'
-import { RoutingOverlayPanel } from './components/canvas/RoutingOverlayPanel'
 import { OutlinerRunProvider } from './components/canvas/outline-workshop/OutlinerRunContext'
 import { RightSidebar } from './components/right-sidebar/RightSidebar'
 import { GlobalSearchModal } from './components/overlays/GlobalSearchModal'
@@ -91,7 +90,7 @@ function AppContent() {
   const [drawerVisible, setDrawerVisible] = useState(false)
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false)
   const [consoleOpen, setConsoleOpen] = useState(false)
-  const [routingOpen, setRoutingOpen] = useState(false)
+  const [consoleView, setConsoleView] = useState<'status' | 'routing'>('status')
   // outlineWorkshopOpen hoisted from CanvasView so App can trigger it from
   // the NotificationCenterPanel's onOpenWorkshop callback (NC「审查→」opens
   // the workshop to review the proposal).
@@ -180,28 +179,31 @@ function AppContent() {
   // exclusive top-bar layers.
   useEffect(() => {
     if (drawerVisible) {
-      setRoutingOpen(false)
       setConsoleOpen(false)
     }
   }, [drawerVisible])
 
   useEffect(() => {
     if (notificationCenterOpen) {
-      setRoutingOpen(false)
       setConsoleOpen(false)
     }
   }, [notificationCenterOpen])
 
   useEffect(() => {
     if (consoleOpen) {
-      setRoutingOpen(false)
       setNotificationCenterOpen(false)
       setDrawerVisible(false)
     }
   }, [consoleOpen])
 
   const handleTogglePipeline = () => {
-    setConsoleOpen((open) => !open)
+    setConsoleOpen((open) => {
+      const next = !open
+      if (next) {
+        setConsoleView('status')
+      }
+      return next
+    })
   }
 
   const expanded = sidebarState === 'expanded'
@@ -458,18 +460,17 @@ function AppContent() {
             onToggleRightSidebar={() => setRightOpen((o) => !o)}
             isRightSidebarVisible={rightOpen}
             onTogglePipeline={handleTogglePipeline}
-            isPipelineOpen={drawerVisible || notificationCenterOpen}
-            isRoutingOpen={routingOpen}
-            onToggleRouting={() =>
-              setRoutingOpen((v) => {
-                const next = !v
-                if (next) {
-                  setDrawerVisible(false)
-                  setNotificationCenterOpen(false)
-                }
-                return next
-              })
-            }
+            isPipelineOpen={consoleOpen || drawerVisible || notificationCenterOpen}
+            isRoutingOpen={consoleOpen && consoleView === 'routing'}
+            onToggleRouting={() => {
+              if (consoleOpen && consoleView === 'routing') {
+                setConsoleOpen(false)
+                setConsoleView('status')
+              } else {
+                setConsoleOpen(true)
+                setConsoleView('routing')
+              }
+            }}
             onBeginChapter={(
               chapter,
               tag,
@@ -500,6 +501,9 @@ function AppContent() {
               onClose={() => setConsoleOpen(false)}
               runState={runState}
               onAbort={() => void abort()}
+              view={consoleView}
+              onOpenRouting={() => setConsoleView('routing')}
+              onBackToStatus={() => setConsoleView('status')}
             />
           )}
         </OutlinerRunProvider>
@@ -549,9 +553,6 @@ function AppContent() {
             if (shouldResetOnDismiss(runState.status)) reset()
           }}
         />
-      )}
-      {routingOpen && (
-        <RoutingOverlayPanel onClose={() => setRoutingOpen(false)} />
       )}
     </div>
     </RunTabsProvider>

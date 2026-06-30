@@ -38,6 +38,29 @@ vi.mock('./components/canvas/outline-workshop/OutlinerRunContext.js', () => ({
 vi.mock('./hooks/use-runs.js', () => ({ useRuns: () => mockUseRuns() }))
 vi.mock('./hooks/use-live-runs.js', () => ({ useLiveRuns: () => mockUseLiveRuns() }))
 
+vi.mock('./hooks/use-providers', () => ({
+  useProviders: () => ({
+    profiles: [],
+  }),
+}))
+
+vi.mock('./contexts/SettingsContext', () => ({
+  useSettings: () => ({ openSettings: vi.fn(), closeSettings: vi.fn() }),
+  SettingsProvider: ({ children }: { children: React.ReactNode }) => children,
+}))
+
+vi.mock('./hooks/use-routing-config', () => ({
+  useRoutingConfig: () => ({
+    config: {
+      schemaVersion: 2,
+      agents: {},
+      defaults: { provider: 'openai', model: 'gpt-4o', temperature: 0.7 },
+      allowStyleClassMixing: false,
+    },
+    updateAgentConfig: vi.fn(),
+  }),
+}))
+
 type GateValue = ReturnType<typeof reviseGateValue>
 function reviseGateValue(overrides: Record<string, unknown> = {}) {
   return {

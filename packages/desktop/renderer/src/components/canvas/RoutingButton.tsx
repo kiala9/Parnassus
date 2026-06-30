@@ -7,7 +7,7 @@ interface Props {
 
 /**
  * Top-bar trigger for the routing overlay. Pure toggle button — the panel
- * (RoutingOverlayPanel) owns all data + the deep-link; App owns the open
+ * (console routing view) owns all data + the deep-link; App owns the open
  * state and pipeline mutual-exclusion. The `util-btn-routing` class is
  * required: the panel's outside-click guard excludes it so clicking the
  * trigger toggles instead of close-then-reopen.
