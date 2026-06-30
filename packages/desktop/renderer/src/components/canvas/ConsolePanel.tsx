@@ -1,0 +1,179 @@
+import React, { useState, useCallback } from 'react'
+import { useNotificationFeed } from './notifications/use-notification-feed.js'
+import { NOTIFICATION_TYPE_HANDLERS } from './notifications/notification-types.js'
+
+export function ConsolePanel() {
+  const {
+    items,
+    actionContext,
+    onActionError,
+  } = useNotificationFeed()
+
+  const [expanded, setExpanded] = useState(false)
+  const [busyMap, setBusyMap] = useState<Map<string, Set<string>>>(new Map())
+
+  const handleToggle = useCallback(() => {
+    setExpanded((prev) => !prev)
+  }, [])
+
+  const runAction = useCallback(
+    async (item: any, action: any) => {
+      const key = item.id
+      setBusyMap((prev) => {
+        const next = new Map(prev)
+        const set = next.get(key) ?? new Set<string>()
+        set.add(action.id)
+        next.set(key, set)
+        return next
+      })
+      try {
+        await action.onClick(item)
+      } catch (err: unknown) {
+        onActionError?.(item, action.id, err)
+      } finally {
+        setBusyMap((prev) => {
+          const next = new Map(prev)
+          const set = next.get(key)
+          if (set) {
+            set.delete(action.id)
+            if (set.size === 0) next.delete(key)
+          }
+          return next
+        })
+      }
+    },
+    [onActionError],
+  )
+
+  if (items.length === 0) {
+    return (
+      <div className="cc-panel">
+        <div className="ncp-head-sub">暂无待处理通知</div>
+      </div>
+    )
+  }
+
+  const isSolo = items.length === 1
+  const primaryItem = items[0]
+  const siblingItems = items.slice(1)
+
+  const primaryHandler = NOTIFICATION_TYPE_HANDLERS[primaryItem.kind]
+  const primaryContent = primaryHandler ? primaryHandler.describe(primaryItem.data) : null
+  const primaryActions = primaryHandler ? primaryHandler.actions(primaryItem, actionContext) : []
+  const primaryBusy = busyMap.get(primaryItem.id)
+
+  return (
+    <div className="cc-panel">
+      <div className={`cc-nstack ${expanded ? 'exp' : ''}`}>
+        {/* Primary Card */}
+        <div
+          className={`cc-ncard is-primary ${primaryContent?.tone ? `cc-tone-${primaryContent.tone}` : ''} ${
+            isSolo ? 'is-solo' : ''
+          }`}
+          data-kind={primaryItem.kind}
+        >
+          {/* Pill mode (only when not solo, hidden by CSS when expanded) */}
+          {!isSolo && (
+            <div className="cc-pill" onClick={handleToggle}>
+              <span className="cc-pdot" />
+              <span className="cc-ptxt">
+                第 <b>{String(primaryItem.data && typeof primaryItem.data === 'object' && 'chapter' in primaryItem.data ? primaryItem.data.chapter : '')}</b> 章待处理通知
+              </span>
+              <span className="cc-pcnt">{items.length}</span>
+              <span className="cc-pchev" style={{ transform: expanded ? 'rotate(180deg)' : 'none' }}>
+                <svg viewBox="0 0 16 16">
+                  <polyline points="4,6 8,10 12,6" />
+                </svg>
+              </span>
+            </div>
+          )}
+
+          {/* Card mode */}
+          <div className="cc-card">
+            {primaryContent?.icon && <span className="cc-nico">{primaryContent.icon}</span>}
+            <div className="cc-ndiv" />
+            <div className="cc-nb">
+              <div className="cc-nr1">
+                <span className="cc-napp">{primaryHandler?.sectionLabel}</span>
+                <span className="cc-ntime">
+                  {primaryItem.createdAt ? new Date(primaryItem.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                </span>
+              </div>
+              <div className="cc-nmsg">
+                <b>{primaryContent?.title}</b>
+                <div>{primaryContent?.description}</div>
+              </div>
+              <div className="cc-nactions">
+                {primaryActions.map((act) => {
+                  const isBusy = (primaryBusy?.has(act.id) ?? false) || (act.busy?.(primaryItem) ?? false)
+                  const isDisabled = act.disabled?.(primaryItem) ?? false
+                  return (
+                    <button
+                      key={act.id}
+                      type="button"
+                      className={`cc-nact ${act.variant === 'primary' ? 'primary' : ''}`}
+                      disabled={isBusy || isDisabled}
+                      onClick={() => void runAction(primaryItem, act)}
+                    >
+                      {act.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Sibling Cards */}
+        {siblingItems.map((item) => {
+          const handler = NOTIFICATION_TYPE_HANDLERS[item.kind]
+          const content = handler ? handler.describe(item.data) : null
+          const actions = handler ? handler.actions(item, actionContext) : []
+          const itemBusy = busyMap.get(item.id)
+
+          return (
+            <div
+              key={item.id}
+              className={`cc-ncard is-sib ${content?.tone ? `cc-tone-${content.tone}` : ''}`}
+              data-kind={item.kind}
+            >
+              <div className="cc-card">
+                {content?.icon && <span className="cc-nico">{content.icon}</span>}
+                <div className="cc-ndiv" />
+                <div className="cc-nb">
+                  <div className="cc-nr1">
+                    <span className="cc-napp">{handler?.sectionLabel}</span>
+                    <span className="cc-ntime">
+                      {item.createdAt ? new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                    </span>
+                  </div>
+                  <div className="cc-nmsg">
+                    <b>{content?.title}</b>
+                    <div>{content?.description}</div>
+                  </div>
+                  <div className="cc-nactions">
+                    {actions.map((act) => {
+                      const isBusy = (itemBusy?.has(act.id) ?? false) || (act.busy?.(item) ?? false)
+                      const isDisabled = act.disabled?.(item) ?? false
+                      return (
+                        <button
+                          key={act.id}
+                          type="button"
+                          className={`cc-nact ${act.variant === 'primary' ? 'primary' : ''}`}
+                          disabled={isBusy || isDisabled}
+                          onClick={() => void runAction(item, act)}
+                        >
+                          {act.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

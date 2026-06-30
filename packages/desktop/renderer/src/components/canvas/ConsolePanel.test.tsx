@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import React from 'react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { RunGateProvider } from '../../contexts/run-gate'
+import { OutlinerRunProvider } from './outline-workshop/OutlinerRunContext'
+import { ConsolePanel } from './ConsolePanel'
+
+const mockUseContinuityNotifications = vi.fn()
+const mockUseOutlinerRunCtx = vi.fn()
+const mockUseRuns = vi.fn()
+const mockUseLiveRuns = vi.fn()
+
+vi.mock('../../hooks/use-continuity-notifications.js', () => ({
+  useContinuityNotifications: () => mockUseContinuityNotifications()
+}))
+vi.mock('./outline-workshop/OutlinerRunContext.js', () => ({
+  useOutlinerRunCtx: () => mockUseOutlinerRunCtx(),
+  OutlinerRunProvider: ({ children }: any) => children
+}))
+vi.mock('../../hooks/use-runs.js', () => ({
+  useRuns: () => mockUseRuns()
+}))
+vi.mock('../../hooks/use-live-runs.js', () => ({
+  useLiveRuns: () => mockUseLiveRuns()
+}))
+
+describe('ConsolePanel', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockUseContinuityNotifications.mockReturnValue({
+      pendingIntervalSuggestions: [],
+      resolveIntervalSuggestion: vi.fn(),
+    })
+    mockUseOutlinerRunCtx.mockReturnValue({
+      pendingProposals: [],
+      requestOpenProposal: vi.fn(),
+    })
+    mockUseRuns.mockReturnValue({
+      runs: [],
+    })
+    mockUseLiveRuns.mockReturnValue({
+      runs: [],
+    })
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  const mockGateValue = (stateOverrides: any = {}) => ({
+    state: {
+      runId: null,
+      chapter: null,
+      status: 'idle',
+      reviseGate: null,
+      continuityGate: null,
+      storyConflictWarnings: [],
+      ...stateOverrides,
+    },
+    rewrittenConflicts: new Set(),
+    begin: vi.fn(),
+    resolveRevise: vi.fn(),
+    abort: vi.fn(),
+    takeover: vi.fn(),
+    reset: vi.fn(),
+    resolveStoryConflict: vi.fn(),
+    dismissStoryConflict: vi.fn(),
+    revokeStoryConflict: vi.fn(),
+  })
+
+  function renderConsole(gateValue: any) {
+    return render(
+      <OutlinerRunProvider bookId="b1">
+        <RunGateProvider value={gateValue}>
+          <ConsolePanel />
+        </RunGateProvider>
+      </OutlinerRunProvider>
+    )
+  }
+
+  it('renders empty placeholder when no items', () => {
+    const val = mockGateValue()
+    renderConsole(val)
+    expect(screen.getByText('暂无待处理通知')).toBeInTheDocument()
+  })
+
+  it('renders a single active card as is-solo and is-primary without pill wrapper', () => {
+    const val = mockGateValue({
+      runId: 'r1',
+      chapter: 3,
+      status: 'awaiting-revise-decision',
+      reviseGate: {
+        runId: 'r1',
+        chapter: 3,
+        auditReport: {
+          totalIssues: 2,
+          severityCounts: { block: 2 }
+        }
+      }
+    })
+    const { container } = renderConsole(val)
+    const card = container.querySelector('.cc-ncard')!
+    expect(card).toHaveClass('is-primary')
+    expect(card).toHaveClass('is-solo')
+    expect(container.querySelector('.cc-pill')).toBeNull() // no pill rendered for solo
+    expect(screen.getByText('第3章 审计打回')).toBeInTheDocument()
+  })
+
+  it('renders primary + sibling cards, toggling .exp class on pill click', () => {
+    mockUseOutlinerRunCtx.mockReturnValue({
+      pendingProposals: [{ id: 'p1', createdAt: '2026-06-22T00:00:00Z', items: [] }],
+      requestOpenProposal: vi.fn(),
+    })
+    const val = mockGateValue({
+      runId: 'r1',
+      chapter: 3,
+      status: 'awaiting-revise-decision',
+      reviseGate: {
+        runId: 'r1',
+        chapter: 3,
+        auditReport: {
+          totalIssues: 2,
+          severityCounts: { block: 2 }
+        }
+      }
+    })
+    const { container } = renderConsole(val)
+    const stack = container.querySelector('.cc-nstack')!
+    expect(stack).not.toHaveClass('exp') // initially collapsed
+
+    const pill = container.querySelector('.cc-pill')!
+    fireEvent.click(pill)
+    expect(stack).toHaveClass('exp') // expanded on click
+
+    fireEvent.click(pill)
+    expect(stack).not.toHaveClass('exp') // collapsed on second click
+  })
+})
