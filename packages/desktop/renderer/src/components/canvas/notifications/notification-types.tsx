@@ -13,6 +13,7 @@ export interface NotificationContent {
   }>
   readonly detail?: ReactNode
   readonly status?: 'pending' | 'stale' | 'conflict' | 'resolving'
+  readonly tone?: 'alert' | 'warn' | 'good' | 'gold' | 'info'
 }
 
 export interface NotificationAction {

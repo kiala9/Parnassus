@@ -108,8 +108,15 @@ export function NotificationCenterHub({
             const content: NotificationContent | null = customBody
               ? null
               : handler.describe(item.data)
+            const isFirst = item.id === items[0]?.id
+            const primaryClass = isFirst ? 'is-primary' : ''
+            const toneClass = content?.tone ? `cc-tone-${content.tone}` : ''
             return (
-              <div key={item.id} className="ncp-item">
+              <div
+                key={item.id}
+                className={`ncp-item ${toneClass} ${primaryClass}`.trim().replace(/\s+/g, ' ')}
+                data-kind={item.kind}
+              >
                 {customBody != null ? (
                   <div className="ncp-item-custom">{customBody}</div>
                 ) : (

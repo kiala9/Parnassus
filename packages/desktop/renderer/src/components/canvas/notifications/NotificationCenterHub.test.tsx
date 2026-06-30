@@ -219,4 +219,48 @@ describe('NotificationCenterHub', () => {
     fireEvent.click(screen.getByRole('button', { name: '审查→' }))
     expect(requestOpenCodexReview).toHaveBeenCalledWith('codex-1')
   })
+
+  it('emits cc-tone class from content.tone and data-kind, default when tone absent', () => {
+    const handlers = {
+      demo: {
+        kind: 'demo',
+        sectionLabel: 'Demo',
+        describe: () => ({ title: 't', description: 'd', tone: 'warn' }),
+        actions: () => [],
+      } as any
+    }
+    render(<NotificationCenterHub items={[{ id: 'x', kind: 'demo', createdAt: '', data: {} }]} handlers={handlers} actionContext={EMPTY_CTX} />)
+    const root = screen.getByText('t').closest('[data-kind="demo"]')!
+    expect(root).toHaveClass('cc-tone-warn')
+  })
+
+  it('existing outline-proposal handler renders unchanged (no tone → no cc-tone-* required)', () => {
+    const items = [
+      { id: 'prop-p1', kind: 'outline-proposal', createdAt: '', data: OUTLINE_PROPOSAL },
+    ]
+    const { container } = render(
+      <NotificationCenterHub items={items} handlers={NOTIFICATION_TYPE_HANDLERS} actionContext={EMPTY_CTX} />
+    )
+    const root = container.querySelector('[data-kind="outline-proposal"]')!
+    expect(root.className).not.toContain('cc-tone-')
+  })
+
+  it('marks the first ordered item is-primary and the rest collapsed (Hub-derived stack, spec §2.1)', () => {
+    const handlers = {
+      demo: {
+        kind: 'demo',
+        sectionLabel: 'Demo',
+        describe: () => ({ title: 't', description: 'd' }),
+        actions: () => [],
+      } as any
+    }
+    const items = [
+      { id: 'a', kind: 'demo', createdAt: '', data: {} },
+      { id: 'b', kind: 'demo', createdAt: '', data: {} },
+    ]
+    render(<NotificationCenterHub items={items} handlers={handlers} actionContext={EMPTY_CTX} />)
+    const roots = document.querySelectorAll('[data-kind="demo"]')
+    expect(roots[0]).toHaveClass('is-primary')       // non-vacuous: first item primary
+    expect(roots[1]).not.toHaveClass('is-primary')   // siblings are not primary (collapsed stack)
+  })
 })
