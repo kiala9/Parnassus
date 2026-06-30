@@ -155,9 +155,18 @@ describe('SP-A: every token referenced by SP-A additions is defined (no silent i
 describe('SP-A: no shipped consumer of the new atoms/tokens', () => {
   const NEEDLES = ['c-selectable', 'card-badge', '--status-', '--glass-bg-notify']
   const TEST_FILE = 'styles/card-foundation.guard.test.ts'
+  // SP-B's revise picker is the ONE ratified consumer of the c-selectable atom
+  // (built to the transcript-boards-cinema mockup, T6 4e1deec7). The atom exists
+  // precisely for selectable lists, so reusing it beats duplicating its CSS. This is
+  // a NARROW per-needle sanction — NOT a silenced guard: ReviseGatePicker is still
+  // scanned for every OTHER needle (card-badge / --status- / --glass-bg-notify), and
+  // every OTHER file is still forbidden from consuming any new atom/token (= SP-J work).
+  const SANCTIONED: Record<string, ReadonlySet<string>> = {
+    'transcript/boards/ReviseGatePicker.tsx': new Set(['c-selectable']),
+  }
   // Scope = renderer shipped source (renderer/src). designs/ mocks live outside this
   // tree (not scanned); non-CSS main/preload carry no CSS class/token consumer.
-  it('no consumer of c-selectable / card-badge / --status- / --glass-bg-notify outside SP-A sentinel regions', () => {
+  it('no consumer of c-selectable / card-badge / --status- / --glass-bg-notify outside SP-A sentinel regions (save the ratified SP-B picker)', () => {
     const offenders: string[] = []
     for (const p of SRC_FILES) {
       if (!/\.(tsx?|css|html)$/.test(p)) continue
@@ -168,9 +177,30 @@ describe('SP-A: no shipped consumer of the new atoms/tokens', () => {
       // inside SP-A sentinel regions. Strip those, scan the remainder — so a stray
       // consumer added INSIDE these files is still caught (not whole-file excluded).
       if (norm.endsWith('styles/tokens.css') || norm.endsWith('styles/globals.css')) text = stripSpaRegions(text)
-      for (const needle of NEEDLES) if (text.includes(needle)) offenders.push(`${p} :: ${needle}`)
+      for (const needle of NEEDLES) {
+        if (!text.includes(needle)) continue
+        const sanctioned = Object.entries(SANCTIONED).some(
+          ([suffix, needles]) => norm.endsWith(suffix) && needles.has(needle),
+        )
+        if (sanctioned) continue
+        offenders.push(`${p} :: ${needle}`)
+      }
     }
     expect(offenders, `unexpected SP-A consumer outside sentinel regions (= SP-J work):\n${offenders.join('\n')}`).toEqual([])
+  })
+
+  // Guard-of-the-guard: a sanction that points at a file no longer consuming the
+  // atom would silently rot into a hole. Pin that every SANCTIONED (file, needle)
+  // pair is non-vacuous — the file exists AND still contains that needle today.
+  it('every SANCTIONED entry is non-vacuous (file exists and still consumes the needle)', () => {
+    for (const [suffix, needles] of Object.entries(SANCTIONED)) {
+      const file = SRC_FILES.find((p) => p.replace(/\\/g, '/').endsWith(suffix))
+      expect(file, `sanctioned file ${suffix} not found (stale allowlist entry)`).toBeTruthy()
+      const text = readFileSync(file!, 'utf8')
+      for (const needle of needles) {
+        expect(text.includes(needle), `${suffix} no longer consumes ${needle} — drop the stale sanction`).toBe(true)
+      }
+    }
   })
 })
 
