@@ -2,12 +2,14 @@
 import '@testing-library/jest-dom/vitest'
 import React, { useState } from 'react'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { RunGateProvider } from './contexts/run-gate'
 import { OutlinerRunProvider } from './components/canvas/outline-workshop/OutlinerRunContext'
 import { ConsolePanel } from './components/canvas/ConsolePanel'
-import type { LiveRun } from '../shared/ipc-contract'
+import type { LiveRun } from '../../shared/ipc-contract'
 
 // Why a host, not a full <App/>: booting the real App subscribes to the entire
 // window.muses IPC surface and never settles in jsdom (the render hangs). App.tsx's
@@ -116,12 +118,13 @@ describe('App console reachability', () => {
     fireEvent.click(await screen.findByRole('button', { name: '查看审计' }))
 
     await waitFor(() => expect(spy).toHaveBeenCalled())
-    expect((spy.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ runId: 'r1', chapter: 3, status: 'staged' })
+    expect((spy.mock.calls[0]![0] as CustomEvent).detail).toMatchObject({ runId: 'r1', chapter: 3, status: 'staged' })
     window.removeEventListener('parnassus:open-run', spy)
   })
 
   it('is additive only — App.tsx keeps the legacy PipelineRunDrawer + NotificationCenterPanel mounts (no Ship 3 cutover)', () => {
-    const appSrc = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+    const here = dirname(fileURLToPath(import.meta.url))
+    const appSrc = readFileSync(join(here, 'App.tsx'), 'utf8')
     expect(appSrc).toContain('PipelineRunDrawer')
     expect(appSrc).toContain('NotificationCenterPanel')
     // and the new console is mounted inside the OutlinerRunProvider boundary
