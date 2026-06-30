@@ -2,6 +2,7 @@ import React, { useState, useCallback } from 'react'
 import { useNotificationFeed } from './notifications/use-notification-feed.js'
 import { NOTIFICATION_TYPE_HANDLERS } from './notifications/notification-types.js'
 import { ConsoleTicket } from './ConsoleTicket'
+import { ConsoleRoutingView } from './ConsoleRoutingView'
 import type { RunState } from '../../hooks/use-begin-chapter'
 
 export function ConsolePanel({
@@ -75,7 +76,7 @@ export function ConsolePanel({
   if (view === 'routing') {
     return (
       <div className="cc-panel">
-        <div style={{ padding: 20 }}>Routing View Placeholder</div>
+        <ConsoleRoutingView onBack={onBackToStatus ?? (() => {})} />
       </div>
     )
   }
