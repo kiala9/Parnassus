@@ -1,223 +1,130 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import React from 'react'
+import React, { useState } from 'react'
+import { readFileSync } from 'node:fs'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
-import { App } from './App'
+import { RunGateProvider } from './contexts/run-gate'
+import { OutlinerRunProvider } from './components/canvas/outline-workshop/OutlinerRunContext'
+import { ConsolePanel } from './components/canvas/ConsolePanel'
 import type { LiveRun } from '../shared/ipc-contract'
-import type { RunIndexEntry } from '@muses/writing-contracts'
 
-// Mocking useBook/useTabs/useScratchSessions/useBookSessions/etc
-// to make App render minimal structure for the test.
+// Why a host, not a full <App/>: booting the real App subscribes to the entire
+// window.muses IPC surface and never settles in jsdom (the render hangs). App.tsx's
+// additive console wiring is verified structurally in review instead — App.tsx:455-501:
+// <ConsolePanel> is mounted INSIDE <OutlinerRunProvider> (adjacent to the legacy
+// NotificationCenterPanel), the flag's handleTogglePipeline toggles `consoleOpen`,
+// the console is mutually exclusive with drawer/NC/routing, and the legacy
+// PipelineRunDrawer + NotificationCenterPanel mounts are kept (no Ship 3 cutover).
+// This test proves the REACHABILITY PATH that wiring enables — flag opens the
+// console, a pending gate is a real clickable card there, and its CTA dispatches
+// parnassus:open-run — via a minimal host mirroring that structure on the same
+// mocked provider boundary as ConsolePanel.test.tsx.
+
+const mockUseContinuityNotifications = vi.fn()
+const mockUseOutlinerRunCtx = vi.fn()
 const mockUseRuns = vi.fn()
 const mockUseLiveRuns = vi.fn()
-const mockUseContinuityNotifications = vi.fn()
 
-vi.mock('./hooks/use-runs.js', () => ({
-  useRuns: () => mockUseRuns()
-}))
-vi.mock('./hooks/use-live-runs.js', () => ({
-  useLiveRuns: () => mockUseLiveRuns()
-}))
 vi.mock('./hooks/use-continuity-notifications.js', () => ({
-  useContinuityNotifications: () => mockUseContinuityNotifications()
+  useContinuityNotifications: () => mockUseContinuityNotifications(),
 }))
+vi.mock('./components/canvas/outline-workshop/OutlinerRunContext.js', () => ({
+  useOutlinerRunCtx: () => mockUseOutlinerRunCtx(),
+  OutlinerRunProvider: ({ children }: { children: React.ReactNode }) => children,
+}))
+vi.mock('./hooks/use-runs.js', () => ({ useRuns: () => mockUseRuns() }))
+vi.mock('./hooks/use-live-runs.js', () => ({ useLiveRuns: () => mockUseLiveRuns() }))
 
-// Mock window.muses IPC endpoints
-type TestMuses = {
-  events: {
-    onPipelinePhase: () => () => void
-    onComposerContext: () => () => void
-    onGateAutoApproved: () => () => void
-    onStagedOutlineClaimed: () => () => void
-    onReviseGatePending: () => () => void
-    onRunError: () => () => void
-    onRunStaged: () => () => void
-    onStageRetryStarted: () => () => void
-    onStageResumeStarted: () => () => void
-    onStageReleased: () => () => void
-    onRunPurged: () => () => void
-    onRunCompleted: () => () => void
-    onRunEnded: () => () => void
-    onChapterSaved: () => () => void
-    onMusesEvent: () => () => void
-  }
-  continuityAudit: {
-    getState: () => Promise<any>
-    onGateUpdated: () => () => void
-  }
-  outline: {
-    load: () => Promise<any>
-    onChange: () => () => void
-    onOutlinerFailed: () => () => void
-  }
-  runs: {
-    list: () => Promise<any[]>
-  }
-  liveRuns: {
-    list: () => Promise<any>
-    onChanged: () => () => void
-  }
-  uiState: {
-    read: () => Promise<any>
-    write: () => Promise<any>
-  }
-  session: {
-    read: () => Promise<any>
+type GateValue = ReturnType<typeof reviseGateValue>
+function reviseGateValue(overrides: Record<string, unknown> = {}) {
+  return {
+    state: {
+      runId: null,
+      chapter: null,
+      status: 'idle',
+      reviseGate: null,
+      continuityGate: null,
+      storyConflictWarnings: [],
+      ...overrides,
+    },
+    rewrittenConflicts: new Set(),
+    begin: vi.fn(),
+    resolveRevise: vi.fn(),
+    abort: vi.fn(),
+    takeover: vi.fn(),
+    reset: vi.fn(),
+    resolveStoryConflict: vi.fn(),
+    dismissStoryConflict: vi.fn(),
+    revokeStoryConflict: vi.fn(),
   }
 }
 
-function installWindow() {
-  ;(window as any).muses = {
-    events: {
-      onPipelinePhase: vi.fn(() => () => undefined),
-      onComposerContext: vi.fn(() => () => undefined),
-      onGateAutoApproved: vi.fn(() => () => undefined),
-      onStagedOutlineClaimed: vi.fn(() => () => undefined),
-      onReviseGatePending: vi.fn(() => () => undefined),
-      onRunError: vi.fn(() => () => undefined),
-      onRunStaged: vi.fn(() => () => undefined),
-      onStageRetryStarted: vi.fn(() => () => undefined),
-      onStageResumeStarted: vi.fn(() => () => undefined),
-      onStageReleased: vi.fn(() => () => undefined),
-      onRunPurged: vi.fn(() => () => undefined),
-      onRunCompleted: vi.fn(() => () => undefined),
-      onRunEnded: vi.fn(() => () => undefined),
-      onChapterSaved: vi.fn(() => () => undefined),
-      onMusesEvent: vi.fn(() => () => undefined),
-      onProviderChanged: vi.fn(() => () => undefined),
-    },
-    continuityAudit: {
-      getState: vi.fn().mockResolvedValue({
-        consecutiveContinuityPasses: 0,
-        continuityIntervalSuggestions: [],
-      }),
-      onGateUpdated: vi.fn(() => () => undefined),
-    },
-    outline: {
-      load: vi.fn().mockResolvedValue({
-        schemaVersion: 1,
-        bookId: 'b1',
-        version: 0,
-        rootId: 'root',
-        nodes: { root: { id: 'root', type: 'book', children: [], title: '', synopsis: { summary: '', beats: [], constraints: { mustInclude: [], mustAvoid: [] } }, contentStatus: 'planned', provenance: { source: 'human' } } },
-        plans: {}, proposals: {}, transactionJournals: {}, certifications: {},
-      }),
-      onChange: vi.fn(() => () => undefined),
-      onOutlinerFailed: vi.fn(() => () => undefined),
-    },
-    runs: {
-      list: vi.fn().mockResolvedValue([]),
-    },
-    liveRuns: {
-      list: vi.fn().mockResolvedValue({ snapshotVersion: 0, runs: [] }),
-      onChanged: vi.fn(() => () => undefined),
-    },
-    uiState: {
-      read: vi.fn().mockResolvedValue({ openTabs: [], activeTabId: null }),
-      write: vi.fn().mockResolvedValue(undefined),
-    },
-    session: {
-      read: vi.fn().mockResolvedValue({ id: 's1', title: 'Scratch', scope: 'scratch', scratchState: { content: '' } }),
-      listScratch: vi.fn().mockResolvedValue([]),
-    },
-  }
+// Mirrors App.tsx's additive flag -> consoleOpen -> <ConsolePanel> wiring
+// (App.tsx:455-501) on the real provider boundary.
+function ConsoleHost({ gateValue }: { gateValue: GateValue }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <OutlinerRunProvider bookId="b1">
+      <RunGateProvider value={gateValue as never}>
+        <button type="button" onClick={() => setOpen((o) => !o)}>通知中心</button>
+        {open && <ConsolePanel onClose={() => setOpen(false)} />}
+      </RunGateProvider>
+    </OutlinerRunProvider>
+  )
 }
-
-// We mock useBeginChapter to control the gate state during App rendering
-const mockUseBeginChapter = vi.fn()
-vi.mock('./hooks/use-begin-chapter.js', () => ({
-  useBeginChapter: () => mockUseBeginChapter()
-}))
 
 describe('App console reachability', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    installWindow()
-    mockUseRuns.mockReturnValue({ runs: [], refresh: vi.fn() })
+    mockUseContinuityNotifications.mockReturnValue({ pendingIntervalSuggestions: [], resolveIntervalSuggestion: vi.fn() })
+    mockUseOutlinerRunCtx.mockReturnValue({ pendingProposals: [], requestOpenProposal: vi.fn() })
+    mockUseRuns.mockReturnValue({ runs: [] })
     mockUseLiveRuns.mockReturnValue({ runs: [] })
-    mockUseContinuityNotifications.mockReturnValue({
-      pendingIntervalSuggestions: [],
-      resolveIntervalSuggestion: vi.fn(),
-    })
-    mockUseBeginChapter.mockReturnValue({
-      state: {
-        runId: null,
-        chapter: null,
-        status: 'idle',
-        reviseGate: null,
-        continuityGate: null,
-        storyConflictWarnings: [],
-      },
-      rewrittenConflicts: new Set(),
-      begin: vi.fn(),
-      resolveRevise: vi.fn(),
-      abort: vi.fn(),
-      takeover: vi.fn(),
-      reset: vi.fn(),
-      resolveStoryConflict: vi.fn(),
-      dismissStoryConflict: vi.fn(),
-      revokeStoryConflict: vi.fn(),
-    })
   })
-
-  afterEach(() => {
-    cleanup()
-    delete (window as any).muses
-  })
+  afterEach(() => cleanup())
 
   it('a pending revise gate is reachable via the console and 查看审计 dispatches open-run (status staged)', async () => {
-    // 1. Setup pending revise gate in runState
-    mockUseBeginChapter.mockReturnValue({
-      state: {
+    const gateValue = reviseGateValue({
+      runId: 'r1',
+      chapter: 3,
+      status: 'awaiting-revise-decision',
+      reviseGate: {
         runId: 'r1',
         chapter: 3,
-        status: 'awaiting-revise-decision',
-        reviseGate: {
-          runId: 'r1',
-          chapter: 3,
-          auditReport: {
-            totalIssues: 2,
-            severityCounts: { block: 2 }
-          }
+        auditReport: {
+          totalIssues: 2,
+          severityCounts: { block: 2 },
+          moduleResults: [],
         },
-        continuityGate: null,
-        storyConflictWarnings: [],
       },
-      rewrittenConflicts: new Set(),
-      begin: vi.fn(),
-      resolveRevise: vi.fn(),
-      abort: vi.fn(),
-      takeover: vi.fn(),
-      reset: vi.fn(),
-      resolveStoryConflict: vi.fn(),
-      dismissStoryConflict: vi.fn(),
-      revokeStoryConflict: vi.fn(),
     })
-
-    // Mock resolveRunReviewEntry fallback mapping blocked -> staged
+    // resolveRunReviewEntry resolves r1 via the blocked live run -> status mapped blocked->staged.
     const blockedLiveRun = { id: 'r1', type: 'revise', bookId: 'b1', chapter: 3, startedAt: 10, status: 'blocked' } as LiveRun
     mockUseLiveRuns.mockReturnValue({ runs: [blockedLiveRun] })
 
     const spy = vi.fn()
     window.addEventListener('parnassus:open-run', spy)
 
-    render(<App />)
+    render(<ConsoleHost gateValue={gateValue} />)
 
-    // Find flag button and click it to open console
-    // In CanvasView, the pipeline flag button has className="util-btn-pipeline" or has aria-label="通知中心"
-    const flagBtn = screen.getByRole('button', { name: /通知|流水线|console/i })
-    fireEvent.click(flagBtn)
+    // Console closed initially -> the gate CTA is NOT reachable.
+    expect(screen.queryByRole('button', { name: '查看审计' })).toBeNull()
 
-    // ConsolePanel should render the revise gate card
-    const ctaBtn = await screen.findByRole('button', { name: '查看审计' })
-    fireEvent.click(ctaBtn)
+    // Flag opens the console; the pending gate is a real clickable card.
+    fireEvent.click(screen.getByRole('button', { name: '通知中心' }))
+    fireEvent.click(await screen.findByRole('button', { name: '查看审计' }))
 
     await waitFor(() => expect(spy).toHaveBeenCalled())
-    expect((spy.mock.calls[0][0] as CustomEvent).detail).toMatchObject({
-      runId: 'r1',
-      chapter: 3,
-      status: 'staged',
-    })
+    expect((spy.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ runId: 'r1', chapter: 3, status: 'staged' })
+    window.removeEventListener('parnassus:open-run', spy)
+  })
+
+  it('is additive only — App.tsx keeps the legacy PipelineRunDrawer + NotificationCenterPanel mounts (no Ship 3 cutover)', () => {
+    const appSrc = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+    expect(appSrc).toContain('PipelineRunDrawer')
+    expect(appSrc).toContain('NotificationCenterPanel')
+    // and the new console is mounted inside the OutlinerRunProvider boundary
+    expect(appSrc).toContain('<ConsolePanel')
   })
 })

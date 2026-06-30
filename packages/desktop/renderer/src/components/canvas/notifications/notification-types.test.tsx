@@ -46,6 +46,12 @@ describe('notification-types registry', () => {
     }
   })
 
+  it('contains the three gate handlers (revise-gate, continuity-gate, story-conflict) from SP-C', () => {
+    expect(NOTIFICATION_TYPE_HANDLERS['revise-gate']).toBeDefined()
+    expect(NOTIFICATION_TYPE_HANDLERS['continuity-gate']).toBeDefined()
+    expect(NOTIFICATION_TYPE_HANDLERS['story-conflict']).toBeDefined()
+  })
+
   it('continuity handler describes title/description from suggestion data', () => {
     const handler = NOTIFICATION_TYPE_HANDLERS['continuity-interval-suggestion']
     expect(handler).toBeDefined()
@@ -197,3 +203,4 @@ describe('notification-types extensibility (P9 guard)', () => {
     expect(requestOpenCodexReview).toHaveBeenCalledWith('codex-1')
   })
 })
+
