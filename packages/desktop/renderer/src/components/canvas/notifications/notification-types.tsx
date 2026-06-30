@@ -47,6 +47,7 @@ export interface NotificationActionContext {
   ) => Promise<void>
   readonly requestOpenProposal?: (proposalId: string) => void
   readonly onOpenWorkshop?: () => void
+  readonly requestOpenRunReview?: (runId: string, focus?: 'revise' | 'continuity' | 'story-conflict') => void
   // P9·RECON-POLICY will add: readonly requestOpenCodexReview?: (id: string) => void
   // P9·SEED will add: readonly requestSeedImport?: () => void
 }
@@ -155,6 +156,12 @@ function outlineModeLabel(mode: OutlinerProposal['mode']): string {
   }
 }
 
+import {
+  reviseGateHandler,
+  continuityGateHandler,
+  storyConflictHandler,
+} from './gate-notification-handlers.js'
+
 // ── 注册器 ─────────────────────────────────────────────────────────────
 // P9 后续加类型 = 在这里加一条 export const xxxHandler + 注册进 map.
 export const NOTIFICATION_TYPE_HANDLERS: Record<string, NotificationTypeHandler> = {
@@ -162,5 +169,11 @@ export const NOTIFICATION_TYPE_HANDLERS: Record<string, NotificationTypeHandler>
     continuityIntervalHandler as NotificationTypeHandler,
   [outlineProposalHandler.kind]:
     outlineProposalHandler as NotificationTypeHandler,
+  [reviseGateHandler.kind]:
+    reviseGateHandler as NotificationTypeHandler,
+  [continuityGateHandler.kind]:
+    continuityGateHandler as NotificationTypeHandler,
+  [storyConflictHandler.kind]:
+    storyConflictHandler as NotificationTypeHandler,
 }
 
