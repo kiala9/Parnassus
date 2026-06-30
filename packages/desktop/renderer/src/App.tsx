@@ -496,7 +496,11 @@ function AppContent() {
             />
           )}
           {consoleOpen && (
-            <ConsolePanel onClose={() => setConsoleOpen(false)} />
+            <ConsolePanel
+              onClose={() => setConsoleOpen(false)}
+              runState={runState}
+              onAbort={() => void abort()}
+            />
           )}
         </OutlinerRunProvider>
       )}

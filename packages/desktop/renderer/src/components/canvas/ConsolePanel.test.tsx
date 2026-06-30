@@ -6,6 +6,34 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { RunGateProvider } from '../../contexts/run-gate'
 import { OutlinerRunProvider } from './outline-workshop/OutlinerRunContext'
 import { ConsolePanel } from './ConsolePanel'
+import type { RunState } from '../../hooks/use-begin-chapter'
+
+function makeRunState(overrides: Partial<RunState> = {}): RunState {
+  return {
+    runId: 'r1',
+    status: 'running',
+    phase: 'writing',
+    chapter: 3,
+    tokensPrompt: 0,
+    tokensCompletion: 0,
+    llmCallCount: 2,
+    cost: 0.01,
+    costByPhase: {},
+    durationMs: 12000,
+    logTail: [],
+    sources: [],
+    reviseGate: null,
+    continuityGate: null,
+    storyConflictWarnings: [],
+    storyConflictDecisions: [],
+    riskBrief: { riskLevel: 'low', reasons: [] },
+    continuityAuditDue: false,
+    continuitySettled: true,
+    error: null,
+    chapterPath: null,
+    ...overrides,
+  } as RunState
+}
 
 const mockUseContinuityNotifications = vi.fn()
 const mockUseOutlinerRunCtx = vi.fn()
@@ -80,6 +108,16 @@ describe('ConsolePanel', () => {
     )
   }
 
+  function renderConsoleWithRun(gateValue: any, runState: RunState, onAbort = vi.fn()) {
+    return render(
+      <OutlinerRunProvider bookId="b1">
+        <RunGateProvider value={gateValue}>
+          <ConsolePanel runState={runState} onAbort={onAbort} />
+        </RunGateProvider>
+      </OutlinerRunProvider>
+    )
+  }
+
   it('renders empty placeholder when no items', () => {
     const val = mockGateValue()
     renderConsole(val)
@@ -136,5 +174,50 @@ describe('ConsolePanel', () => {
 
     fireEvent.click(pill)
     expect(stack).not.toHaveClass('exp') // collapsed on second click
+  })
+
+  // ── Ship 2: 放映券 Ticket / blank composition (additive) ──
+
+  it('running run + 0 notifications → renders ticket, not the empty placeholder', () => {
+    const { container } = renderConsoleWithRun(
+      mockGateValue(),
+      makeRunState({ status: 'running', chapter: 3, phase: 'writing' }),
+    )
+    expect(container.querySelector('.cc-ticket')).not.toBeNull()
+    expect(screen.getByText('第 3 章')).toBeInTheDocument()
+    expect(screen.queryByText('暂无待处理通知')).toBeNull()
+  })
+
+  it('idle run + 0 notifications → renders blank 未有排场', () => {
+    renderConsoleWithRun(
+      mockGateValue(),
+      makeRunState({ status: 'idle', chapter: null, phase: 'idle' }),
+    )
+    expect(screen.getByText('未有排场')).toBeInTheDocument()
+    expect(screen.queryByText('暂无待处理通知')).toBeNull()
+  })
+
+  it('notifications + running run → stack and ticket coexist', () => {
+    const val = mockGateValue({
+      runId: 'r1',
+      chapter: 3,
+      status: 'awaiting-revise-decision',
+      reviseGate: {
+        runId: 'r1',
+        chapter: 3,
+        auditReport: { totalIssues: 2, severityCounts: { block: 2 } },
+      },
+    })
+    const { container } = renderConsoleWithRun(
+      val,
+      makeRunState({ status: 'awaiting-revise-decision', chapter: 3, phase: 'awaiting_decisions' }),
+    )
+    expect(container.querySelector('.cc-ncard')).not.toBeNull() // notification stack
+    expect(container.querySelector('.cc-ticket')).not.toBeNull() // 放映券
+  })
+
+  it('no runState prop (backward compat) + 0 notifications → empty placeholder, no crash', () => {
+    renderConsole(mockGateValue())
+    expect(screen.getByText('暂无待处理通知')).toBeInTheDocument()
   })
 })

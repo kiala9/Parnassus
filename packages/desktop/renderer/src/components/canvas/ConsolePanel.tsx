@@ -1,8 +1,18 @@
 import React, { useState, useCallback } from 'react'
 import { useNotificationFeed } from './notifications/use-notification-feed.js'
 import { NOTIFICATION_TYPE_HANDLERS } from './notifications/notification-types.js'
+import { ConsoleTicket } from './ConsoleTicket'
+import type { RunState } from '../../hooks/use-begin-chapter'
 
-export function ConsolePanel({ onClose }: { onClose?: () => void } = {}) {
+export function ConsolePanel({
+  onClose,
+  runState,
+  onAbort,
+}: {
+  onClose?: () => void
+  runState?: RunState
+  onAbort?: () => void
+} = {}) {
   const {
     items,
     actionContext,
@@ -45,10 +55,19 @@ export function ConsolePanel({ onClose }: { onClose?: () => void } = {}) {
     [onActionError],
   )
 
+  // 放映券 Ticket / blank state — rendered whenever App feeds a runState,
+  // independent of the notification stack (Ship 2, additive). ConsoleTicket
+  // shows the blank 未有排场 state itself when status === 'idle'.
+  const ticket = runState ? (
+    <ConsoleTicket state={runState} onAbort={onAbort ?? (() => {})} />
+  ) : null
+
   if (items.length === 0) {
+    // No notifications: still surface the ticket/blank if there's a run;
+    // only fall back to the empty placeholder when there's nothing at all.
     return (
       <div className="cc-panel">
-        <div className="ncp-head-sub">暂无待处理通知</div>
+        {ticket ?? <div className="ncp-head-sub">暂无待处理通知</div>}
       </div>
     )
   }
@@ -174,6 +193,7 @@ export function ConsolePanel({ onClose }: { onClose?: () => void } = {}) {
           )
         })}
       </div>
+      {ticket}
     </div>
   )
 }
