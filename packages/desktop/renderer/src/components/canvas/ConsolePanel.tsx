@@ -8,10 +8,16 @@ export function ConsolePanel({
   onClose,
   runState,
   onAbort,
+  view = 'status',
+  onOpenRouting,
+  onBackToStatus,
 }: {
   onClose?: () => void
   runState?: RunState
   onAbort?: () => void
+  view?: 'status' | 'routing'
+  onOpenRouting?: () => void
+  onBackToStatus?: () => void
 } = {}) {
   const {
     items,
@@ -59,8 +65,20 @@ export function ConsolePanel({
   // independent of the notification stack (Ship 2, additive). ConsoleTicket
   // shows the blank 未有排场 state itself when status === 'idle'.
   const ticket = runState ? (
-    <ConsoleTicket state={runState} onAbort={onAbort ?? (() => {})} />
+    <ConsoleTicket
+      state={runState}
+      onAbort={onAbort ?? (() => {})}
+      onOpenRouting={onOpenRouting ?? (() => {})}
+    />
   ) : null
+
+  if (view === 'routing') {
+    return (
+      <div className="cc-panel">
+        <div style={{ padding: 20 }}>Routing View Placeholder</div>
+      </div>
+    )
+  }
 
   if (items.length === 0) {
     // No notifications: still surface the ticket/blank if there's a run;

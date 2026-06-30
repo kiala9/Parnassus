@@ -461,3 +461,72 @@
   margin-top: 5px;
 }
 .cc-blank .cc-bhint { font-size: 11.5px; color: var(--text-4); margin-top: 14px; line-height: 1.5; }
+
+/* ── 导演署名（简洁大气 · 钻入路由）── */
+.cc-credit {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 13px 14px 14px;
+  margin-top: 6px;
+  border-top: 1px dashed rgba(231, 229, 228, .14);
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+.cc-credit:hover {
+  background: rgba(225, 112, 104, .05);
+}
+.cc-credit .cc-cl {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 600 7.5px var(--font-mono);
+  letter-spacing: .22em;
+  text-transform: uppercase;
+  color: var(--text-4);
+  position: relative;
+  z-index: 1;
+}
+.cc-credit .cc-cl::before,
+.cc-credit .cc-cl::after {
+  content: '';
+  width: 16px;
+  border-top: 1px solid var(--border-default);
+}
+.cc-credit .cc-cm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 16px var(--font-serif);
+  color: var(--text-1);
+  position: relative;
+  z-index: 1;
+}
+.cc-credit .cc-cm .cc-arrow {
+  display: flex;
+  color: var(--text-4);
+}
+.cc-credit:hover .cc-cm .cc-arrow {
+  color: var(--brand);
+}
+.cc-credit .cc-cm .cc-arrow svg {
+  width: 14px;
+  height: 14px;
+}
+.cc-credit .cc-credit-wm {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: .08;
+  pointer-events: none;
+  color: var(--text-1);
+}
+.cc-credit .cc-credit-wm svg {
+  width: 44px;
+  height: 44px;
+  display: block;
+}

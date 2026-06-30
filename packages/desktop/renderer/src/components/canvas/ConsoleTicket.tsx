@@ -4,6 +4,8 @@ import { buildStations } from './build-stations'
 import { ProgressSection } from './ProgressSection'
 import { PipelineCounters } from './PipelineCounters'
 
+import { ConsoleCredit } from './ConsoleCredit'
+
 // SP-C Ship 2 — 放映券 Ticket. A punch-card chrome (ADMIT ONE stub, elapsed +
 // abort header, 7-hole progress) wrapping the REUSED <ProgressSection> +
 // <PipelineCounters>. Zero new pipeline data; the station rows / per-stage
@@ -24,9 +26,11 @@ const STATUS_LABEL: Partial<Record<RunState['status'], string>> = {
 export function ConsoleTicket({
   state,
   onAbort,
+  onOpenRouting,
 }: {
   state: RunState
   onAbort: () => void
+  onOpenRouting: () => void
 }) {
   // Blank state — no run in flight. The 导演署名·预设 idle entry is Ship 4.
   if (state.status === 'idle') {
@@ -46,8 +50,13 @@ export function ConsoleTicket({
           <span className="cc-admit2">ADMIT ONE</span>
           <div className="cc-bt">未有排场</div>
           <div className="cc-bs">No Showtime</div>
-          <div className="cc-bhint">开始一章生成，这里会亮起本场放映券。</div>
+          <div className="cc-bhint">
+            开始一章生成，这里会亮起本场放映券。
+            <br />
+            开演前可先在下方<b>设本片班底</b>。
+          </div>
         </div>
+        <ConsoleCredit onOpenRouting={onOpenRouting} />
       </div>
     )
   }
@@ -121,6 +130,7 @@ export function ConsoleTicket({
       />
 
       <PipelineCounters llmCallCount={state.llmCallCount} cost={state.cost} />
+      <ConsoleCredit modelOverride={state.modelOverride} onOpenRouting={onOpenRouting} />
     </div>
   )
 }
