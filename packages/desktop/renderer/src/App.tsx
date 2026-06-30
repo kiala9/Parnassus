@@ -6,6 +6,7 @@ import { SidebarPeekPortal } from './components/sidebar/SidebarPeekPortal'
 import { CanvasView } from './components/canvas/CanvasView'
 import { PipelineRunDrawer } from './components/canvas/PipelineRunDrawer'
 import { NotificationCenterPanel } from './components/canvas/NotificationCenterPanel'
+import { ConsolePanel } from './components/canvas/ConsolePanel'
 import { RoutingOverlayPanel } from './components/canvas/RoutingOverlayPanel'
 import { OutlinerRunProvider } from './components/canvas/outline-workshop/OutlinerRunContext'
 import { RightSidebar } from './components/right-sidebar/RightSidebar'
@@ -89,6 +90,7 @@ function AppContent() {
   const [adoptingSession, setAdoptingSession] = useState<Session | null>(null)
   const [drawerVisible, setDrawerVisible] = useState(false)
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false)
+  const [consoleOpen, setConsoleOpen] = useState(false)
   const [routingOpen, setRoutingOpen] = useState(false)
   // outlineWorkshopOpen hoisted from CanvasView so App can trigger it from
   // the NotificationCenterPanel's onOpenWorkshop callback (NC「审查→」opens
@@ -170,27 +172,36 @@ function AppContent() {
     if (chapterRunInFlight || bookbibleRunInFlight) {
       setDrawerVisible(true)
       setNotificationCenterOpen(false)
+      setConsoleOpen(false)
     }
   }, [chapterRunInFlight, bookbibleRunInFlight])
 
-  // Routing overlay, pipeline drawer, and notification center are mutually
+  // Routing overlay, pipeline drawer, and notification center/console are mutually
   // exclusive top-bar layers.
   useEffect(() => {
-    if (drawerVisible) setRoutingOpen(false)
+    if (drawerVisible) {
+      setRoutingOpen(false)
+      setConsoleOpen(false)
+    }
   }, [drawerVisible])
 
   useEffect(() => {
-    if (notificationCenterOpen) setRoutingOpen(false)
+    if (notificationCenterOpen) {
+      setRoutingOpen(false)
+      setConsoleOpen(false)
+    }
   }, [notificationCenterOpen])
 
-  const handleTogglePipeline = () => {
-    if (!showPipelineNotifications) {
+  useEffect(() => {
+    if (consoleOpen) {
+      setRoutingOpen(false)
       setNotificationCenterOpen(false)
-      setDrawerVisible((visible) => !visible)
-      return
+      setDrawerVisible(false)
     }
-    setDrawerVisible(false)
-    setNotificationCenterOpen((open) => !open)
+  }, [consoleOpen])
+
+  const handleTogglePipeline = () => {
+    setConsoleOpen((open) => !open)
   }
 
   const expanded = sidebarState === 'expanded'
@@ -483,6 +494,9 @@ function AppContent() {
               onClose={() => setNotificationCenterOpen(false)}
               onOpenWorkshop={handleOpenOutlineWorkshop}
             />
+          )}
+          {consoleOpen && (
+            <ConsolePanel onClose={() => setConsoleOpen(false)} />
           )}
         </OutlinerRunProvider>
       )}

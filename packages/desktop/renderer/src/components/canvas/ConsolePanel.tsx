@@ -2,7 +2,7 @@ import React, { useState, useCallback } from 'react'
 import { useNotificationFeed } from './notifications/use-notification-feed.js'
 import { NOTIFICATION_TYPE_HANDLERS } from './notifications/notification-types.js'
 
-export function ConsolePanel() {
+export function ConsolePanel({ onClose }: { onClose?: () => void } = {}) {
   const {
     items,
     actionContext,
