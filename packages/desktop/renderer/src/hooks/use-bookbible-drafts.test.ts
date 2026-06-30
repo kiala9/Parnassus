@@ -49,6 +49,7 @@ function installMocks(initial: {
         handlers.deleted = cb
         return () => { handlers.deleted = undefined }
       },
+      onBookBibleMarkerUpdated: () => () => {},
     },
   } as any
   return { handlers, listMock, readMock }

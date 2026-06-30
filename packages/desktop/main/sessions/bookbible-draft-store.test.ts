@@ -90,9 +90,11 @@ describe('BookBibleDraftStore', () => {
     expect(store.read(tmp, 1)?.status).toBe('superseded')
   })
 
-  it('markFinal throws when target draft does not exist', () => {
+  it('markFinal throws when target draft is not readable (missing/corrupt)', () => {
     store.write(tmp, makeDraft(1))
-    expect(() => store.markFinal(tmp, 99)).toThrow(/does not exist/)
+    // read() returns undefined for both missing and unreadable drafts, so
+    // markFinal reports the broader "not readable" (set in 647c5144 harden).
+    expect(() => store.markFinal(tmp, 99)).toThrow(/not readable/)
   })
 
   it('parentIndex preserved across update', () => {

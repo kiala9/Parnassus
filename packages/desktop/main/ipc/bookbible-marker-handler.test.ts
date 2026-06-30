@@ -100,7 +100,9 @@ describe('handleRunBookBibleMarker', () => {
       agent: 'marker',
       stage: 'idle',
       input: expect.objectContaining({
-        dimensions: [{ name: '核心冲突', feedback: '冲突压力不足。' }],
+        // dimensions carry the audit score as marker context (mapped from
+        // revision.auditReport.dimensions: { name, feedback, score }).
+        dimensions: [{ name: '核心冲突', feedback: '冲突压力不足。', score: 55 }],
         sections: content,
       }),
     }))

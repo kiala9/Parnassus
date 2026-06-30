@@ -5,6 +5,19 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
 import { BoardsTranscript } from './BoardsTranscript'
 import { __resetSnapshotCache } from './use-attempt-snapshot'
+import { RunGateProvider } from '../../../../contexts/run-gate'
+
+// BoardsTranscript renders ReviewBoardGates, which calls useRunGate(). Production
+// wraps the app tree in RunGateProvider (App.tsx); supply a minimal non-live
+// value here (boardsMode defaults to false, so the gate never goes live).
+const runGateValue = {
+  state: { runId: null, status: 'idle', reviseGate: null },
+  rewrittenConflicts: [],
+  resolveStoryConflict: () => {},
+  dismissStoryConflict: () => {},
+  revokeStoryConflict: () => {},
+  resolveRevise: () => {},
+} as never
 
 const LEGACY_META: RunMeta = {
   runId: 'rL', chapter: 21, bookId: 'b1', startedAt: 0, status: 'running', recordingComplete: false,
@@ -62,7 +75,7 @@ afterEach(cleanup)
 
 describe('BoardsTranscript', () => {
   it('renders three board panes after live events', async () => {
-    render(<BoardsTranscript runId="rL" live />)
+    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'planning', chapter: 21 })
       streamCb?.({ runId: 'rL', stage: 'planning', agent: 'planner', kind: 'text', delta: '目标', seq: 0 })
@@ -72,7 +85,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('user dot click takes over camera; back-to-live restores follow', async () => {
-    render(<BoardsTranscript runId="rL" live />)
+    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'planning', chapter: 21 })
     })
@@ -126,7 +139,7 @@ describe('BoardsTranscript', () => {
     const muses = (window as unknown as { muses: { runs: { read: typeof readMock } } }).muses
     muses.runs.read = readMock
 
-    render(<BoardsTranscript runId="rL" live />)
+    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
 
     await waitFor(() => expect(screen.getByRole('button', { name: '跳正文' })).toBeInTheDocument())
 
@@ -139,7 +152,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('jump-to-prose switches board, selects attempt, and takes over camera', async () => {
-    render(<BoardsTranscript runId="rL" live />)
+    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'writing', chapter: 21 })
       draftCb?.({
@@ -195,7 +208,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('back-to-live clears attempt selection and scroll target', async () => {
-    render(<BoardsTranscript runId="rL" live />)
+    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'writing', chapter: 21 })
       draftCb?.({
@@ -240,7 +253,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('run end hides back-to-live and ignores further hints', async () => {
-    render(<BoardsTranscript runId="rL" live />)
+    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'planning', chapter: 21 })
     })
