@@ -12,7 +12,8 @@ import {
 } from '../pipeline-host.test-utils'
 import { writeFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
-import type { RunMeta, RunArchiveEvent, RunArchiveStore } from '@muses/writing-contracts'
+import type { RunMeta, RunArchiveEvent } from '@muses/writing-contracts'
+import type { RunArchiveStore } from '@muses/writing-core'
 
 beforeEach(() => resetPipelineHarness())
 afterEach(() => cleanupPipelineHarness())

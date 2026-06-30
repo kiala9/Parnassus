@@ -50,8 +50,8 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
         }
       },
       requestOpenProposal,
-      onOpenWorkshop: options?.onOpenWorkshop,
       requestOpenRunReview,
+      ...(options?.onOpenWorkshop ? { onOpenWorkshop: options.onOpenWorkshop } : {}),
     }),
     [resolveIntervalSuggestion, requestOpenProposal, options?.onOpenWorkshop, requestOpenRunReview],
   )

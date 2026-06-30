@@ -30,6 +30,7 @@ type NotificationTestMuses = {
   }
   liveRuns: {
     list: () => Promise<unknown[]>
+    onChanged?: any
   }
 }
 
@@ -103,7 +104,7 @@ const DEFAULT_RUN_GATE_VALUE = {
 function renderNC(props?: { onClose?: () => void; onOpenWorkshop?: () => void }) {
   return render(
     <OutlinerRunProvider bookId="b1">
-      <RunGateProvider value={DEFAULT_RUN_GATE_VALUE}>
+      <RunGateProvider value={DEFAULT_RUN_GATE_VALUE as any}>
         <NotificationCenterPanel
           onClose={props?.onClose ?? vi.fn()}
           onOpenWorkshop={props?.onOpenWorkshop ?? vi.fn()}

@@ -54,7 +54,7 @@ export function ConsolePanel() {
   }
 
   const isSolo = items.length === 1
-  const primaryItem = items[0]
+  const primaryItem = items[0]!
   const siblingItems = items.slice(1)
 
   const primaryHandler = NOTIFICATION_TYPE_HANDLERS[primaryItem.kind]
