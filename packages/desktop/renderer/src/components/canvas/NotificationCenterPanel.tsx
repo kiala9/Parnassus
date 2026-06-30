@@ -1,21 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
-import { IconX } from '../icons'
-import { useContinuityNotifications } from '../../hooks/use-continuity-notifications'
-import { useOutlinerRunCtx } from './outline-workshop/OutlinerRunContext.js'
+import { useEffect } from 'react'
+import { IconX } from '../icons.js'
 import { NotificationCenterHub } from './notifications/NotificationCenterHub.js'
-import {
-  NOTIFICATION_TYPE_HANDLERS,
-  type NotificationActionContext,
-  type NotificationItem,
-} from './notifications/notification-types.js'
-import type {
-  ContinuityIntervalSuggestion,
-  OutlinerProposal,
-} from '@muses/writing-contracts'
+import { NOTIFICATION_TYPE_HANDLERS } from './notifications/notification-types.js'
+import { useNotificationFeed } from './notifications/use-notification-feed.js'
 
 export interface NotificationCenterPanelProps {
-  onClose: () => void
-  onOpenWorkshop: () => void
+  readonly onClose: () => void
+  readonly onOpenWorkshop: () => void
 }
 
 export function NotificationCenterPanel({
@@ -23,15 +14,11 @@ export function NotificationCenterPanel({
   onOpenWorkshop,
 }: NotificationCenterPanelProps) {
   const {
-    pendingIntervalSuggestions,
-    pendingCount,
-    resolveIntervalSuggestion,
-  } = useContinuityNotifications()
-  const { pendingProposals, requestOpenProposal } = useOutlinerRunCtx()
-  const [message, setMessage] = useState<{
-    text: string
-    type: 'success' | 'error'
-  } | null>(null)
+    items,
+    actionContext,
+    message,
+    onActionError,
+  } = useNotificationFeed({ onOpenWorkshop })
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -53,57 +40,6 @@ export function NotificationCenterPanel({
       document.removeEventListener('mousedown', onClick)
     }
   }, [onClose])
-
-  // Build the action context that handlers read from (halo Q1/a — registry
-  // is the single insertion point, NC builds ctx once, all handlers use it).
-  const actionContext: NotificationActionContext = useMemo(
-    () => ({
-      resolveIntervalSuggestion: async (
-        suggestion: ContinuityIntervalSuggestion,
-        action: 'accept' | 'dismiss',
-      ) => {
-        setMessage(null)
-        try {
-          await resolveIntervalSuggestion(suggestion, action)
-          if (action === 'accept') {
-            setMessage({ text: '已为本书调大审计间隔', type: 'success' })
-          }
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e)
-          setMessage({ text: `建议处理失败: ${msg}`, type: 'error' })
-        }
-      },
-      requestOpenProposal,
-      onOpenWorkshop,
-    }),
-    [resolveIntervalSuggestion, requestOpenProposal, onOpenWorkshop],
-  )
-
-  // Aggregate all notification items: continuity + outline proposals.
-  const items = useMemo<NotificationItem[]>(() => {
-    const continuityItems: NotificationItem[] = pendingIntervalSuggestions.map(
-      (s) => ({
-        id: s.id,
-        kind: 'continuity-interval-suggestion',
-        createdAt: s.createdAt,
-        data: s,
-      }),
-    )
-    const outlineItems: NotificationItem[] = pendingProposals.map(
-      (p: OutlinerProposal) => ({
-        id: `prop-${p.id}`,
-        kind: 'outline-proposal',
-        createdAt: p.createdAt,
-        data: p,
-      }),
-    )
-    return [...outlineItems, ...continuityItems]
-  }, [pendingIntervalSuggestions, pendingProposals])
-
-  const handleActionError = (_item: NotificationItem, _actionId: string, err: unknown) => {
-    const msg = err instanceof Error ? err.message : String(err)
-    setMessage({ text: `操作失败: ${msg}`, type: 'error' })
-  }
 
   const totalCount = items.length
 
@@ -135,7 +71,7 @@ export function NotificationCenterPanel({
           items={items}
           handlers={NOTIFICATION_TYPE_HANDLERS}
           actionContext={actionContext}
-          onActionError={handleActionError}
+          onActionError={onActionError}
         />
 
         {message && (

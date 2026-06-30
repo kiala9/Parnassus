@@ -20,11 +20,17 @@ type NotificationTestMuses = {
     Window['muses']['continuityAudit'],
     'getState' | 'resolveIntervalSuggestion' | 'onGateUpdated'
   >
-  events: Pick<Window['muses']['events'], 'onMusesEvent'>
+  events: Pick<Window['muses']['events'], 'onMusesEvent' | 'onRunEnded'>
   outline: Pick<
     Window['muses']['outline'],
     'load' | 'onChange' | 'runOutliner' | 'cancelOutliner' | 'onOutlinerComplete' | 'onOutlinerFailed'
   >
+  runs: {
+    list: () => Promise<unknown[]>
+  }
+  liveRuns: {
+    list: () => Promise<unknown[]>
+  }
 }
 
 function installWindow(
@@ -39,6 +45,7 @@ function installWindow(
     },
     events: {
       onMusesEvent: vi.fn(() => () => undefined),
+      onRunEnded: vi.fn(() => () => undefined),
     },
     outline: {
       load: vi.fn().mockResolvedValue({
@@ -55,8 +62,17 @@ function installWindow(
       onOutlinerComplete: vi.fn(() => () => undefined),
       onOutlinerFailed: vi.fn(() => () => undefined),
     },
+    runs: {
+      list: vi.fn().mockResolvedValue([]),
+    },
+    liveRuns: {
+      list: vi.fn().mockResolvedValue({ snapshotVersion: 0, runs: [] }),
+      onChanged: vi.fn(() => () => undefined),
+    },
   }
 }
+
+import { RunGateProvider } from '../../contexts/run-gate'
 
 afterEach(() => {
   cleanup()
@@ -64,13 +80,35 @@ afterEach(() => {
   delete (window as unknown as { muses?: unknown }).muses
 })
 
+const DEFAULT_RUN_GATE_VALUE = {
+  state: {
+    runId: null,
+    chapter: null,
+    status: 'idle' as const,
+    reviseGate: null,
+    continuityGate: null,
+    storyConflictWarnings: [],
+  },
+  rewrittenConflicts: new Set<string>(),
+  begin: vi.fn(),
+  resolveRevise: vi.fn(),
+  abort: vi.fn(),
+  takeover: vi.fn(),
+  reset: vi.fn(),
+  resolveStoryConflict: vi.fn(),
+  dismissStoryConflict: vi.fn(),
+  revokeStoryConflict: vi.fn(),
+}
+
 function renderNC(props?: { onClose?: () => void; onOpenWorkshop?: () => void }) {
   return render(
     <OutlinerRunProvider bookId="b1">
-      <NotificationCenterPanel
-        onClose={props?.onClose ?? vi.fn()}
-        onOpenWorkshop={props?.onOpenWorkshop ?? vi.fn()}
-      />
+      <RunGateProvider value={DEFAULT_RUN_GATE_VALUE}>
+        <NotificationCenterPanel
+          onClose={props?.onClose ?? vi.fn()}
+          onOpenWorkshop={props?.onOpenWorkshop ?? vi.fn()}
+        />
+      </RunGateProvider>
     </OutlinerRunProvider>,
   )
 }

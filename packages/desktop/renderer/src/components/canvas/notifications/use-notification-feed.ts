@@ -1,0 +1,161 @@
+import { useMemo, useState, useCallback } from 'react'
+import { useContinuityNotifications } from '../../../hooks/use-continuity-notifications.js'
+import { useOutlinerRunCtx } from '../outline-workshop/OutlinerRunContext.js'
+import { useRunGate } from '../../../contexts/run-gate.js'
+import { useRuns } from '../../../hooks/use-runs.js'
+import { useLiveRuns } from '../../../hooks/use-live-runs.js'
+import { resolveRunReviewEntry } from '../../../utils/resolve-run-review-entry.js'
+import type { NotificationItem, NotificationActionContext } from './notification-types.js'
+
+export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
+  const {
+    pendingIntervalSuggestions,
+    resolveIntervalSuggestion,
+  } = useContinuityNotifications()
+  const { pendingProposals, requestOpenProposal } = useOutlinerRunCtx()
+  const { state: gateState } = useRunGate()
+  const { runs } = useRuns()
+  const { runs: liveRuns } = useLiveRuns()
+
+  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
+
+  const requestOpenRunReview = useCallback(
+    (runId: string, focus?: 'revise' | 'continuity' | 'story-conflict') => {
+      const entry = resolveRunReviewEntry(runId, runs, liveRuns)
+      if (!entry) {
+        console.warn(`[console] no chapter for run ${runId}; not opening run-tab (Ship 3: open console status)`)
+        return
+      }
+      window.dispatchEvent(
+        new CustomEvent('parnassus:open-run', {
+          detail: { ...entry, ...(focus ? { focus } : {}) },
+        }),
+      )
+    },
+    [runs, liveRuns],
+  )
+
+  const actionContext: NotificationActionContext = useMemo(
+    () => ({
+      resolveIntervalSuggestion: async (suggestion, action) => {
+        setMessage(null)
+        try {
+          await resolveIntervalSuggestion(suggestion, action)
+          if (action === 'accept') {
+            setMessage({ text: '已为本书调大审计间隔', type: 'success' })
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e)
+          setMessage({ text: `建议处理失败: ${msg}`, type: 'error' })
+        }
+      },
+      requestOpenProposal,
+      onOpenWorkshop: options?.onOpenWorkshop,
+      requestOpenRunReview,
+    }),
+    [resolveIntervalSuggestion, requestOpenProposal, options?.onOpenWorkshop, requestOpenRunReview],
+  )
+
+  const items = useMemo<NotificationItem[]>(() => {
+    const list: NotificationItem[] = []
+
+    // 1. Outline Proposals (priority 20)
+    for (const p of pendingProposals) {
+      list.push({
+        id: `prop-${p.id}`,
+        kind: 'outline-proposal',
+        createdAt: p.createdAt || new Date().toISOString(),
+        data: p,
+      })
+    }
+
+    // 2. Continuity Interval Suggestions (priority 10)
+    for (const s of pendingIntervalSuggestions) {
+      list.push({
+        id: s.id,
+        kind: 'continuity-interval-suggestion',
+        createdAt: s.createdAt || new Date().toISOString(),
+        data: s,
+      })
+    }
+
+    // 3. Gate Notifications (mirrored from useRunGate())
+    if (gateState.runId && typeof gateState.chapter === 'number') {
+      const runId = gateState.runId
+      const chapter = gateState.chapter
+
+      // Revise Gate (priority 30)
+      if (gateState.reviseGate) {
+        list.push({
+          id: `gate-revise-${runId}`,
+          kind: 'revise-gate',
+          createdAt: new Date().toISOString(),
+          data: {
+            runId,
+            chapter,
+            blockCount: gateState.reviseGate.auditReport.severityCounts?.block ?? 0,
+          },
+        })
+      }
+
+      // Continuity Gate (priority 35)
+      if (gateState.continuityGate) {
+        const review = gateState.continuityGate.pending as { issues?: unknown[]; acceptances?: unknown[] } | null
+        const issues = review?.issues ?? []
+        const acceptances = review?.acceptances ?? []
+        const delegatedIds = new Set(gateState.continuityGate.delegatedContinuityIssueIds ?? [])
+        const acceptedIds = new Set(
+          acceptances
+            .map((a) => (a && typeof a === 'object' && 'issueId' in a ? String(a.issueId) : ''))
+            .filter(Boolean),
+        )
+        const blockingIssues = issues.filter(
+          (i) => i && typeof i === 'object' && 'severity' in i && i.severity !== 'info',
+        )
+        const pendingCount = blockingIssues.filter(
+          (i) => i && typeof i === 'object' && 'id' in i && !acceptedIds.has(String(i.id)) && !delegatedIds.has(String(i.id)),
+        ).length
+
+        list.push({
+          id: `gate-continuity-${runId}`,
+          kind: 'continuity-gate',
+          createdAt: new Date().toISOString(),
+          data: {
+            runId,
+            chapter,
+            pendingCount,
+          },
+        })
+      }
+
+      // Story Conflict (priority 25)
+      if (gateState.storyConflictWarnings && gateState.storyConflictWarnings.length > 0) {
+        list.push({
+          id: `gate-conflict-${runId}`,
+          kind: 'story-conflict',
+          createdAt: new Date().toISOString(),
+          data: {
+            runId,
+            chapter,
+            warningCount: gateState.storyConflictWarnings.length,
+          },
+        })
+      }
+    }
+
+    return list
+  }, [pendingProposals, pendingIntervalSuggestions, gateState])
+
+  const onActionError = useCallback((item: NotificationItem, actionId: string, err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err)
+    setMessage({ text: `操作失败: ${msg}`, type: 'error' })
+  }, [])
+
+  return {
+    items,
+    actionContext,
+    message,
+    setMessage,
+    onActionError,
+  }
+}
