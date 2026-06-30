@@ -1,0 +1,328 @@
+/* SP-C console — glass notification surface. Sanctioned --glass-bg-notify consumer. */
+
+.cc-panel {
+  width: 316px;
+}
+
+.cc-rview {
+  display: none;
+}
+
+.cc-nstack {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  position: relative;
+  margin-bottom: 11px;
+}
+
+.cc-nstack.exp {
+  gap: 9px;
+}
+
+.cc-ncard {
+  position: relative;
+  border-radius: var(--r-lg);
+  background: var(--glass-bg-notify);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-hi);
+  overflow: hidden;
+  isolation: isolate;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+
+.cc-ncard::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .06) 0%, transparent 30%, transparent 100%);
+  border-radius: inherit;
+}
+
+.cc-ncard:hover {
+  background: var(--glass-bg-hover);
+  border-color: var(--glass-border-hi);
+}
+
+.cc-ncard.is-primary {
+  cursor: pointer;
+  border-radius: 20px;
+  transition: border-radius var(--t-bloom) var(--ease-soft), background var(--t-fast);
+}
+
+.cc-nstack.exp .cc-ncard.is-primary {
+  border-radius: var(--r-lg);
+}
+
+.cc-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 16px 11px 13px;
+}
+
+.cc-pill .cc-pdot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-red);
+  box-shadow: 0 0 10px var(--accent-red), 0 0 0 3px rgba(239, 68, 68, .22);
+  animation: pdot 1.6s ease infinite;
+}
+
+@keyframes pdot {
+  0%, 100% { opacity: .55; }
+  50% { opacity: 1; }
+}
+
+.cc-pill .cc-ptxt {
+  flex: 1;
+  min-width: 0;
+  font: 500 11px var(--font-mono);
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: .01em;
+}
+
+.cc-pill .cc-ptxt b {
+  color: var(--brand-hover);
+  font-weight: 600;
+}
+
+.cc-pill .cc-pcnt {
+  flex-shrink: 0;
+  font: 700 9px var(--font-mono);
+  background: var(--accent-red);
+  color: #fff;
+  border-radius: var(--r-pill);
+  min-width: 17px;
+  height: 17px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .15) inset;
+}
+
+.cc-pill .cc-pchev {
+  flex-shrink: 0;
+  color: var(--text-3);
+  display: flex;
+  transition: transform var(--t-base) var(--ease);
+}
+
+.cc-pill .cc-pchev svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cc-nstack.exp .cc-ncard.is-primary .cc-pill {
+  display: none;
+}
+
+.cc-card {
+  display: none;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 13px;
+}
+
+.cc-nstack.exp .cc-ncard.is-primary .cc-card {
+  display: flex;
+  animation: cvbloom var(--t-bloom) var(--ease-soft) .03s both;
+}
+
+@keyframes cvbloom {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: none; }
+}
+
+.cc-ncard.is-sib .cc-card {
+  display: flex;
+}
+
+.cc-ncard.is-solo .cc-card {
+  display: flex;
+}
+
+.cc-ncard .cc-nico {
+  flex-shrink: 0;
+  width: 33px;
+  height: 33px;
+  border-radius: 50%;
+  background: transparent;
+  border: 1.5px solid currentColor;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.cc-ncard .cc-nico svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cc-ncard .cc-nico::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, currentColor 18%, transparent), transparent);
+  pointer-events: none;
+  z-index: -1;
+}
+
+.cc-ncard.cc-tone-alert .cc-nico { color: var(--accent-red); }
+.cc-ncard.cc-tone-warn .cc-nico { color: var(--accent-amber); }
+.cc-ncard.cc-tone-good .cc-nico { color: var(--accent-green); }
+.cc-ncard.cc-tone-gold .cc-nico { color: var(--gold); }
+.cc-ncard.cc-tone-info .cc-nico { color: var(--accent-blue); }
+
+.cc-ncard .cc-ndiv {
+  flex-shrink: 0;
+  align-self: stretch;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, .18) 18%, rgba(255, 255, 255, .18) 82%, transparent);
+  margin: 3px 0;
+}
+
+.cc-ncard .cc-nb {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cc-ncard .cc-nr1 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.cc-ncard .cc-napp {
+  font: 600 9px var(--font-mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-ncard .cc-ntime {
+  margin-left: auto;
+  flex-shrink: 0;
+  font: 500 9px var(--font-mono);
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-ncard .cc-nmsg {
+  font: 500 12px var(--font-sans);
+  color: var(--text-1);
+  line-height: 1.5;
+  letter-spacing: .005em;
+}
+
+.cc-ncard .cc-nmsg b {
+  color: var(--brand-hover);
+  font-weight: 600;
+}
+
+.cc-ncard.is-sib {
+  max-height: 0;
+  opacity: 0;
+  transform: translateY(-14px) scale(.96);
+  overflow: hidden;
+  border-width: 0;
+  box-shadow: none;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: max-height var(--t-bloom) var(--ease-soft), opacity .3s var(--ease-out), transform .5s var(--ease-spring), background .3s, border-width 0s linear var(--t-bloom), box-shadow .3s, -webkit-backdrop-filter .3s, backdrop-filter .3s;
+}
+
+.cc-nstack.exp .cc-ncard.is-sib {
+  max-height: 120px;
+  opacity: 1;
+  transform: none;
+  border-width: 1px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-hi);
+  transition-delay: 0s, 0s, 0s, 0s, 0s, 0s, 0s, 0s;
+}
+
+.cc-nstack.exp .cc-ncard.is-sib:nth-of-type(2) { transition-delay: .07s; }
+.cc-nstack.exp .cc-ncard.is-sib:nth-of-type(3) { transition-delay: .14s; }
+
+.cc-nactions {
+  display: flex;
+  gap: 7px;
+  margin-top: 9px;
+  align-items: center;
+}
+
+.cc-nact {
+  font: 600 10.5px var(--font-sans);
+  color: var(--text-2);
+  background: rgba(255, 255, 255, .06);
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: var(--r-sm);
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: all var(--t-fast);
+  letter-spacing: .01em;
+}
+
+.cc-nact:hover {
+  background: rgba(255, 255, 255, .10);
+  border-color: rgba(255, 255, 255, .22);
+  color: var(--text-1);
+}
+
+.cc-nact.primary {
+  color: var(--brand-hover);
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+}
+
+.cc-nact.primary:hover {
+  background: rgba(225, 112, 104, .22);
+  color: var(--brand);
+  border-color: rgba(225, 112, 104, .4);
+}
+
+.cc-ncard.is-sib .cc-nactions {
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  margin-top: 0;
+  transition: max-height .22s var(--ease), opacity .18s ease, margin-top .22s var(--ease);
+}
+
+.cc-ncard.is-sib:hover .cc-nactions {
+  max-height: 38px;
+  opacity: 1;
+  margin-top: 9px;
+}
