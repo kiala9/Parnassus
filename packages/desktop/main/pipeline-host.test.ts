@@ -123,8 +123,12 @@ describe('pipeline host full chapter run', () => {
     // path the gate payload carries the proposal's conflicts so the
     // StoryConflictCards surface lights up at the revise gate (改本章 there
     // routes the conflict into the picker — no auto smallca entries).
+    // 6889d251 added a non-actionable "pending" placeholder gate (emitted while
+    // the small-CA chain is still running, before the proposal exists). The
+    // settled gate that follows carries the proposal's conflicts — pick it.
     const gatePayload = eventPayloads('event:revise-gate-pending')
-      .find((payload) => payload.runId === first.runId)
+      .filter((payload) => payload.runId === first.runId)
+      .find((payload) => payload.smallCa?.status !== 'pending')
     expect(gatePayload?.storyConflictWarnings?.length).toBeGreaterThan(0)
     expect(
       gatePayload?.reviseIssues.some((issue) => issue.id.startsWith('smallca:')),

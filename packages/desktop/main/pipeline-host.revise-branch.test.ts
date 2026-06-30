@@ -46,8 +46,13 @@ describe('pipeline host full chapter run revise branch', () => {
     await resolveReviseGate({ runId, action: 'run' })
     await waitForRunCompleted(runId)
 
-    // No second gate: with no actionable issues the loop accepts immediately.
-    expect(eventPayloads('event:revise-gate-pending')).toHaveLength(1)
+    // No second SETTLED gate: with no actionable issues the loop accepts
+    // immediately. (6889d251 added a non-actionable "pending" placeholder gate
+    // emitted while the small-CA extraction chain is still running; the real
+    // settled gate follows once the chain finishes. Filter the placeholder.)
+    const settledGates = eventPayloads('event:revise-gate-pending')
+      .filter((p) => p.smallCa?.status !== 'pending')
+    expect(settledGates).toHaveLength(1)
     // Component 5 v4 streaming-watchdog order (normal chapters): the
     // extraction chain runs OFF the phase machine in parallel with the
     // audit — no extract/reconcile transitions; accept applies directly.
