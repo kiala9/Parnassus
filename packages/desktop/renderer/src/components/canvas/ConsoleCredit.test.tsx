@@ -32,7 +32,7 @@ vi.mock('../../hooks/use-providers', () => ({
 }))
 
 vi.mock('../../utils/model-icon', () => ({
-  resolveModelIcon: () => <span data-testid="mock-icon" />,
+  resolveModelIcon: () => 'mock-icon.svg',
   isMonochromeModelIcon: () => false,
 }))
 

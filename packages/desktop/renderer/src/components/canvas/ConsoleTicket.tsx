@@ -26,11 +26,11 @@ const STATUS_LABEL: Partial<Record<RunState['status'], string>> = {
 export function ConsoleTicket({
   state,
   onAbort,
-  onOpenRouting,
+  onOpenRouting = () => {},
 }: {
   state: RunState
   onAbort: () => void
-  onOpenRouting: () => void
+  onOpenRouting?: () => void
 }) {
   // Blank state — no run in flight. The 导演署名·预设 idle entry is Ship 4.
   if (state.status === 'idle') {

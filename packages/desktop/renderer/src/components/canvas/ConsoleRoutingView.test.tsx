@@ -60,7 +60,7 @@ describe('ConsoleRoutingView', () => {
     const customAgentsConfig = {
       writer: {
         models: [
-          { id: '1', provider: 'openai', model: 'gpt-5.5', temperature: 0.7, primary: true },
+          { id: '1', provider: 'openai', model: 'gpt-5.5', temperature: 0.7, primary: true, tags: [] },
         ],
       },
     }

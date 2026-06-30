@@ -17,9 +17,6 @@
   animation: popover-in 200ms var(--ease-out);
 }
 
-.cc-rview {
-  display: none;
-}
 
 .cc-nstack {
   display: flex;

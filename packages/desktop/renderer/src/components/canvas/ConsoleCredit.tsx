@@ -6,7 +6,9 @@ import { flattenEnabledModels, modelKey } from '../../utils/model-selection'
 import { resolveModelIcon, isMonochromeModelIcon } from '../../utils/model-icon'
 
 export interface ConsoleCreditProps {
-  modelOverride?: ModelOverrideKey
+  // exactOptionalPropertyTypes: ConsoleTicket passes state.modelOverride
+  // (ModelOverrideKey | undefined), so the prop must accept explicit undefined.
+  modelOverride?: ModelOverrideKey | undefined
   onOpenRouting: () => void
 }
 
@@ -32,7 +34,7 @@ export function ConsoleCredit({ modelOverride, onOpenRouting }: ConsoleCreditPro
     name = parts[1] ?? key
   }
 
-  const iconElement = key ? resolveModelIcon(key) : null
+  const icon = key ? resolveModelIcon(key) : undefined
   const isMono = key ? isMonochromeModelIcon(key) : false
   const hasOverride = modelOverride !== undefined
   const label = hasOverride ? 'Directed by' : 'Directed by · 预设'
@@ -41,10 +43,15 @@ export function ConsoleCredit({ modelOverride, onOpenRouting }: ConsoleCreditPro
     <div className="cc-credit" onClick={onOpenRouting}>
       <span className="cc-cl">{label}</span>
       <span className="cc-cm">
-        {iconElement && (
-          <span className={`cc-mico${isMono ? ' is-mono' : ''}`} style={{ width: 14, height: 14, display: 'inline-flex', alignItems: 'center' }}>
-            {iconElement}
-          </span>
+        {icon && (
+          <img
+            className={`cc-mico${isMono ? ' is-mono' : ''}`}
+            src={icon}
+            alt=""
+            width={14}
+            height={14}
+            style={{ display: 'inline-block', verticalAlign: 'middle' }}
+          />
         )}
         {name}
         <span className="cc-arrow">
