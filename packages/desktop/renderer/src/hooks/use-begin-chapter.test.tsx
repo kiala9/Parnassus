@@ -1586,4 +1586,33 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       retriable: true,
     })
   })
+
+  it('handles modelOverride during begin() and reset() lifecycle (SP-C)', async () => {
+    const pipeline = (window as any).muses.pipeline
+    pipeline.beginChapterFullRun.mockResolvedValueOnce({ runId: 'run-override-123' })
+
+    const { result } = renderHook(() => useBeginChapter())
+
+    // 1. With modelOverride metadata
+    await act(async () => {
+      await result.current.begin(3, undefined, { modelOverride: 'openai::gpt-5.5' })
+    })
+    expect(result.current.state.modelOverride).toBe('openai::gpt-5.5')
+    expect(pipeline.beginChapterFullRun).toHaveBeenCalledWith(expect.objectContaining({
+      modelOverride: 'openai::gpt-5.5',
+    }))
+
+    // 2. Reset clears it
+    act(() => {
+      result.current.reset()
+    })
+    expect(result.current.state.modelOverride).toBeUndefined()
+
+    // 3. Without modelOverride metadata
+    pipeline.beginChapterFullRun.mockResolvedValueOnce({ runId: 'run-normal-123' })
+    await act(async () => {
+      await result.current.begin(3)
+    })
+    expect(result.current.state.modelOverride).toBeUndefined()
+  })
 })

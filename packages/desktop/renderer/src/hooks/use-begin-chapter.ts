@@ -6,7 +6,7 @@ import type {
   IpcResponse,
   RendererEvents,
 } from '../../../shared/ipc-contract'
-import type { ChatMessageMetadata } from '../../../shared/session'
+import type { ChatMessageMetadata, ModelOverrideKey } from '../../../shared/session'
 import { onRendererRunPurged } from '../utils/run-purge-notification'
 import { clearGateDraft } from './use-gate-draft'
 import { shouldClearGateDraftOnRunEnd } from '../utils/dismiss-policy'
@@ -29,6 +29,7 @@ export interface RunState {
   tokensPrompt: number
   tokensCompletion: number
   llmCallCount: number
+  modelOverride?: ModelOverrideKey
   /**
    * P5-4: cumulative USD cost across all LLM calls in this run. Sums
    * `event.cost ?? 0`; events without cost contribute 0. Unified `cost`
@@ -565,6 +566,7 @@ export function useBeginChapter() {
       status: 'running',
       phase: 'awaiting_plan',
       chapter,
+      ...(metadata?.modelOverride !== undefined ? { modelOverride: metadata.modelOverride } : {}),
     })
     try {
       const result = await window.muses?.pipeline.beginChapterFullRun({
