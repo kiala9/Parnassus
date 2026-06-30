@@ -2,14 +2,18 @@ import type { RunIndexEntry } from '@muses/writing-contracts'
 
 /**
  * Phases where a staged run is parked at a DECISION GATE (revise decision or
- * continuity acceptance) holding a good audited draft. Re-entering these via
- * the production takeover path re-runs the pipeline destructively — it burns
- * cost and flips the run `staged → running → aborted`, stranding the draft and
- * locking the chapter slot. So the composer "继续" must NOT take over a
- * gate-phase staged run; it must surface the run for cleanup instead (止血).
+ * continuity acceptance) holding a good audited draft.
  *
- * Non-gate phases (writing / revising / auditing …) remain resumable and keep
- * the normal takeover path.
+ * 止血 reversed (2026-06-30): these were once diverted away from takeover on the
+ * belief that re-entering destructively re-ran the pipeline. That belief (E2)
+ * was falsified — takeover HALTS at the gate and re-emits the revise gate (4
+ * real-pipeline integration tests + a teeth proof), and the chapter-count
+ * ghost-snapshot bug that mis-targeted "继续" is fixed (138f41c4/64b71c84).
+ * surface could never restore decisions (a staged snapshot can't accept gate
+ * resolutions), so "恢复决策" routed to surface was a dead no-op. Gate-phase
+ * runs now take over like resumable ones. This predicate is retained to
+ * document the gate phases (and to allow re-introducing a diversion if a real
+ * regression ever resurfaces).
  */
 export function isGateTakeoverPhase(phase: string | undefined): boolean {
   return phase === 'awaiting_decisions' || phase === 'awaiting_continuity_acceptance'
@@ -49,23 +53,15 @@ export function findStagedRunForChapter(
 }
 
 /**
- * Route the composer "继续第X章" / staged-banner "恢复" action for a chapter.
- * Gate-phase staged runs are surfaced (so the user can purge/clean the slot);
- * everything else keeps the existing takeover path unchanged.
+ * Route the composer "继续第X章" / staged-banner "恢复(决策)" action for a chapter.
+ * All staged runs — including gate-phase ones — take over: takeover halts at the
+ * gate and re-emits the live revise gate, which is the only way to restore
+ * decisions. `surface` is retained on the deps as a vestigial seam (no longer
+ * called) so a diversion can be reinstated without re-threading the wiring.
  */
 export async function routeStagedResume(
   chapter: number,
   deps: StagedResumeDeps,
 ): Promise<void> {
-  const staged = findStagedRunForChapter(deps.runs, chapter, deps.bookId)
-  if (staged && isGateTakeoverPhase(staged.staged?.phase)) {
-    deps.surface({
-      runId: staged.runId,
-      bookId: staged.bookId,
-      chapter: staged.chapter,
-      startedAt: staged.startedAt,
-    })
-    return
-  }
   await deps.takeover(chapter)
 }

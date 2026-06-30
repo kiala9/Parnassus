@@ -66,7 +66,13 @@ describe('findStagedRunForChapter', () => {
 })
 
 describe('routeStagedResume', () => {
-  it('SURFACES (does NOT take over) a gate-phase staged run', async () => {
+  // 止血 reversed (2026-06-30): takeover was proven non-destructive — it halts
+  // at the decision gate and re-emits the revise gate (4 real-pipeline tests +
+  // teeth proof), and the chapter-count ghost-snapshot bug (138f41c4/64b71c84)
+  // that mis-targeted "继续" is fixed. surface could never restore decisions
+  // (a staged snapshot can't accept gate resolutions), so the "恢复决策" button
+  // routed to surface was a dead no-op. Gate-phase runs now take over.
+  it('TAKES OVER a gate-phase (awaiting_decisions) staged run so the live gate reopens', async () => {
     const takeover = vi.fn()
     const surface = vi.fn()
     const runs = [
@@ -74,16 +80,11 @@ describe('routeStagedResume', () => {
     ]
     await routeStagedResume(5, { runs, bookId: 'b1', takeover, surface })
 
-    expect(takeover).not.toHaveBeenCalled()
-    expect(surface).toHaveBeenCalledWith({
-      runId: 'rs',
-      bookId: 'b1',
-      chapter: 5,
-      startedAt: 1000,
-    })
+    expect(surface).not.toHaveBeenCalled()
+    expect(takeover).toHaveBeenCalledWith(5)
   })
 
-  it('SURFACES a continuity-acceptance gate-phase staged run', async () => {
+  it('TAKES OVER a continuity-acceptance gate-phase staged run', async () => {
     const takeover = vi.fn()
     const surface = vi.fn()
     const runs = [
@@ -91,8 +92,8 @@ describe('routeStagedResume', () => {
     ]
     await routeStagedResume(5, { runs, bookId: 'b1', takeover, surface })
 
-    expect(takeover).not.toHaveBeenCalled()
-    expect(surface).toHaveBeenCalledTimes(1)
+    expect(surface).not.toHaveBeenCalled()
+    expect(takeover).toHaveBeenCalledWith(5)
   })
 
   it('TAKES OVER a non-gate-phase (resumable) staged run — no regression', async () => {
