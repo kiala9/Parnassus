@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { RunArchiveEventSchema, RunMetaSchema, RunStageCheckpointSchema } from "./run-archive.js";
+import { RunArchiveEventSchema, RunMetaSchema, RunStageCheckpointSchema, GateSurfaceSchema } from "./run-archive.js";
 
 describe("RunArchiveEvent", () => {
   it("parses each event variant by discriminator", () => {
@@ -494,5 +494,147 @@ describe("RunArchiveEvent", () => {
       errorMessage: "stale_head",
     });
     expect(revisionAttempt.productKind).toBe("revision-attempt");
+  });
+});
+
+describe("GateSurfaceSchema (SP-D Task 5)", () => {
+  it("parses a revise-gate surface (reviseIssues array, no kind)", () => {
+    const surface = {
+      runId: "r1",
+      chapter: 5,
+      auditReport: { moduleResults: [], totalIssues: 0, passed: true, overallScore: 90, severityCounts: { block: 0, warn: 0, info: 0 } },
+      reviseIssues: [],
+      suggestedReviseMode: "instruct",
+      storyConflictWarnings: [],
+      riskBrief: { riskLevel: "low", reasons: [] },
+      continuitySettled: true,
+      continuityAuditDue: false,
+    };
+    const parsed = GateSurfaceSchema.safeParse(surface);
+    expect(parsed.success).toBe(true);
+  });
+
+  it("parses a coexisting-gates surface (kind: coexisting-gates)", () => {
+    const surface = {
+      kind: "coexisting-gates",
+      reviseGate: {
+        runId: "r1",
+        chapter: 5,
+        reviseIssues: [],
+        continuitySettled: true,
+      },
+      continuityGate: {
+        runId: "r1",
+        chapter: 5,
+        phase: "awaiting_decisions",
+        pending: { kind: "continuity" },
+      },
+      continuitySettled: false,
+    };
+    const parsed = GateSurfaceSchema.safeParse(surface);
+    expect(parsed.success).toBe(true);
+  });
+
+  it("parses a revising-recovery surface (kind: revising-recovery)", () => {
+    const surface = {
+      kind: "revising-recovery",
+      reviseInput: {
+        mode: "instruct",
+        chapterNumber: 5,
+        chapterTitle: "Ch5",
+        chapterText: "draft text",
+        instruction: "fix it",
+      },
+    };
+    const parsed = GateSurfaceSchema.safeParse(surface);
+    expect(parsed.success).toBe(true);
+  });
+
+  it("parses a continuity-gate surface (pending + source, no kind)", () => {
+    const surface = {
+      runId: "r1",
+      chapter: 5,
+      phase: "awaiting_continuity_acceptance",
+      source: "serial-gate",
+      requiresSecondConfirmation: false,
+      pending: { kind: "continuity" },
+      delegatedContinuityIssueIds: [],
+    };
+    const parsed = GateSurfaceSchema.safeParse(surface);
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects a non-object surface", () => {
+    expect(GateSurfaceSchema.safeParse("not-an-object").success).toBe(false);
+    expect(GateSurfaceSchema.safeParse(42).success).toBe(false);
+    expect(GateSurfaceSchema.safeParse(null).success).toBe(false);
+    expect(GateSurfaceSchema.safeParse(undefined).success).toBe(false);
+  });
+
+  it("rejects an object with unknown kind discriminator", () => {
+    const surface = { kind: "unknown-kind", foo: "bar" };
+    expect(GateSurfaceSchema.safeParse(surface).success).toBe(false);
+  });
+
+  it("RunStagedInfoSchema parses with a formalized gateSurface", () => {
+    const meta = RunMetaSchema.parse({
+      runId: "r1",
+      chapter: 5,
+      bookId: "b1",
+      startedAt: 1,
+      status: "staged",
+      recordingComplete: true,
+      staged: {
+        reason: "user-cancelled",
+        phase: "awaiting_decisions",
+        recoverable: true,
+        availableActions: ["resume", "release"],
+        gateSurface: {
+          runId: "r1",
+          chapter: 5,
+          reviseIssues: [],
+          continuitySettled: true,
+        },
+      },
+    });
+    expect(meta.staged?.gateSurface).toBeDefined();
+  });
+
+  it("RunStagedInfoSchema parses when gateSurface is absent (optional)", () => {
+    const meta = RunMetaSchema.parse({
+      runId: "r1",
+      chapter: 5,
+      bookId: "b1",
+      startedAt: 1,
+      status: "staged",
+      recordingComplete: true,
+      staged: {
+        reason: "user-cancelled",
+        phase: "writing",
+        recoverable: true,
+        availableActions: ["resume"],
+      },
+    });
+    expect(meta.staged?.gateSurface).toBeUndefined();
+  });
+
+  it("run-staged event parses with a formalized gateSurface", () => {
+    const event = RunArchiveEventSchema.parse({
+      type: "run-staged",
+      t: 100,
+      runId: "r1",
+      reason: "user-cancelled",
+      phase: "awaiting_decisions",
+      recoverable: true,
+      availableActions: ["resume", "release"],
+      gateSurface: {
+        kind: "coexisting-gates",
+        reviseGate: { reviseIssues: [] },
+        continuityGate: { pending: {} },
+        continuitySettled: false,
+      },
+    });
+    expect(event.type).toBe("run-staged");
+    expect(event.gateSurface).toBeDefined();
   });
 });

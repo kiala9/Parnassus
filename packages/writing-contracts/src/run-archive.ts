@@ -34,13 +34,57 @@ export type StagedReason = z.infer<typeof StagedReasonSchema>;
 export const StagedActionSchema = z.enum(["resume", "retry", "release", "purge"]);
 export type StagedAction = z.infer<typeof StagedActionSchema>;
 
+/**
+ * SP-D Task 5: Formalized gateSurface schema.
+ *
+ * Replaces `z.unknown().optional()` with a structural discriminated union that
+ * validates the 4 gate-surface variants produced by the pipeline:
+ *
+ * 1. **coexisting-gates** — `{ kind: 'coexisting-gates', reviseGate, continuityGate, continuitySettled }`
+ *    Composite surface when revise + continuity gates coexist at awaiting_decisions.
+ * 2. **revising-recovery** — `{ kind: 'revising-recovery', reviseInput }`
+ *    Recovery surface for the revising phase.
+ * 3. **revise-gate** — a revise-gate-pending payload (has `reviseIssues` array, no `kind`).
+ *    Pure revise gate at awaiting_decisions.
+ * 4. **continuity-gate** — a continuity-audit-gate payload (has `pending` + `source`, no `kind`).
+ *    Continuity gate at awaiting_continuity_acceptance.
+ *
+ * Variants 3 and 4 are distinguished structurally (no `kind` discriminator);
+ * the union tries coexisting-gates/revising-recovery first (discriminated by
+ * `kind`), then falls back to the structural shapes.
+ */
+export const GateSurfaceSchema = z.union([
+  // Variant 1: coexisting-gates (discriminated by kind)
+  z.object({
+    kind: z.literal("coexisting-gates"),
+    reviseGate: z.unknown(),
+    continuityGate: z.unknown(),
+    continuitySettled: z.boolean(),
+  }),
+  // Variant 2: revising-recovery (discriminated by kind)
+  z.object({
+    kind: z.literal("revising-recovery"),
+    reviseInput: z.unknown(),
+  }),
+  // Variant 3: revise-gate (structural — has reviseIssues array, no kind)
+  z.object({
+    reviseIssues: z.array(z.unknown()),
+  }).passthrough(),
+  // Variant 4: continuity-gate (structural — has pending + source, no kind)
+  z.object({
+    pending: z.unknown(),
+    source: z.string().optional(),
+  }).passthrough(),
+]);
+export type GateSurface = z.infer<typeof GateSurfaceSchema>;
+
 export const RunStagedInfoSchema = z.object({
   reason: StagedReasonSchema,
   phase: z.string(),
   message: z.string().optional(),
   recoverable: z.boolean(),
   availableActions: z.array(StagedActionSchema),
-  gateSurface: z.unknown().optional(),
+  gateSurface: GateSurfaceSchema.optional(),
 });
 export type RunStagedInfo = z.infer<typeof RunStagedInfoSchema>;
 
@@ -237,7 +281,7 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     message: z.string().optional(),
     recoverable: z.boolean(),
     availableActions: z.array(StagedActionSchema),
-    gateSurface: z.unknown().optional(),
+    gateSurface: GateSurfaceSchema.optional(),
   }),
   z.object({
     ...ArchiveSeqField,
