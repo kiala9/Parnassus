@@ -337,7 +337,7 @@
   margin-top: 9px;
 }
 
-/* ── SP-C Ship 2 · 放映券 Ticket + blank (cc-t*/cc-p*/cc-h*/cc-b* namespaces) ── */
+/* SP-C Ship 2: 放映券 Ticket + blank state. Namespaces cc-t / cc-p / cc-h / cc-b. */
 .cc-ticket {
   position: relative;
   margin-top: 10px;
