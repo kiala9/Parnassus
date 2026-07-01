@@ -145,12 +145,20 @@ describe('App console reachability', () => {
     window.removeEventListener('parnassus:open-run', spy)
   })
 
-  it('is additive only — App.tsx keeps the legacy PipelineRunDrawer + NotificationCenterPanel mounts (no Ship 3 cutover)', () => {
+  it('Ship 3 cutover — NC popover retired, chapter-run drawer retired (BookBible drawer kept), gate listeners repointed', () => {
     const here = dirname(fileURLToPath(import.meta.url))
     const appSrc = readFileSync(join(here, 'App.tsx'), 'utf8')
+    // NC popover fully retired — the console replaces it.
+    expect(appSrc).not.toContain('NotificationCenterPanel')
+    // Chapter-run drawer retired: the drawer is BookBible-only (chapterState forced
+    // null), gated by bookBibleDrawerOpen — the console is the chapter-run surface.
+    expect(appSrc).toContain('bookBibleDrawerOpen')
+    expect(appSrc).toContain('chapterState={null}')
+    // PipelineRunDrawer kept ONLY for BookBible run status (§3d).
     expect(appSrc).toContain('PipelineRunDrawer')
-    expect(appSrc).toContain('NotificationCenterPanel')
-    // and the new console is mounted inside the OutlinerRunProvider boundary
+    // Gate listeners repointed onto the run-tab, not the removed drawer (§3c).
+    expect(appSrc).toContain('useGateListenerRepoint')
+    // Console mounted inside the OutlinerRunProvider boundary.
     expect(appSrc).toContain('<ConsolePanel')
   })
 })

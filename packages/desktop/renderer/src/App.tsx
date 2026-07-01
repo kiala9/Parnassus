@@ -5,7 +5,7 @@ import { SidebarContent } from './components/sidebar/SidebarContent'
 import { SidebarPeekPortal } from './components/sidebar/SidebarPeekPortal'
 import { CanvasView } from './components/canvas/CanvasView'
 import { PipelineRunDrawer } from './components/canvas/PipelineRunDrawer'
-import { NotificationCenterPanel } from './components/canvas/NotificationCenterPanel'
+import { useGateListenerRepoint } from './hooks/use-gate-listener-repoint'
 import { ConsolePanel } from './components/canvas/ConsolePanel'
 import { OutlinerRunProvider } from './components/canvas/outline-workshop/OutlinerRunContext'
 import { RightSidebar } from './components/right-sidebar/RightSidebar'
@@ -87,13 +87,13 @@ function AppContent() {
   >(null)
   const [activeView, setActiveView] = useState<'workshop' | 'bookshelf'>('workshop')
   const [adoptingSession, setAdoptingSession] = useState<Session | null>(null)
-  const [drawerVisible, setDrawerVisible] = useState(false)
-  const [notificationCenterOpen, setNotificationCenterOpen] = useState(false)
+  // Ship 3: chapter-run drawer retired → the console is the chapter-run surface.
+  // The drawer is kept ONLY for BookBible run status (§3d), gated by this state.
+  const [bookBibleDrawerOpen, setBookBibleDrawerOpen] = useState(false)
   const [consoleOpen, setConsoleOpen] = useState(false)
   const [consoleView, setConsoleView] = useState<'status' | 'routing'>('status')
-  // outlineWorkshopOpen hoisted from CanvasView so App can trigger it from
-  // the NotificationCenterPanel's onOpenWorkshop callback (NC「审查→」opens
-  // the workshop to review the proposal).
+  // outlineWorkshopOpen hoisted from CanvasView so App can trigger it from the
+  // parnassus:open-workshop-proposal listener (opens the workshop to review).
   const [outlineWorkshopOpen, setOutlineWorkshopOpen] = useState(false)
 
   // Stable identity handlers — CanvasView's bookId-reset effect depends on
@@ -163,37 +163,26 @@ function AppContent() {
   const bookbibleRunInFlight = bookbibleState?.status === 'running'
   const runInFlight =
     chapterRunInFlight || bookbibleRunInFlight
-  const showPipelineNotifications =
-    !runInFlight && runState.status === 'idle'
 
-  // Show drawer when a run starts; auto-hide handled inside drawer for completed.
+  // Ship 3 §3b/§3d — a starting CHAPTER run reveals the cinema console (status
+  // view); a BookBible run reveals the retained BookBible drawer (not yet hosted
+  // in the console). Split so the console — not the drawer — is the chapter-run
+  // surface. The console's own dismiss (Escape/click-outside) still lets the user
+  // close it mid-run without this re-opening it (deps only re-fire on transition).
   useEffect(() => {
-    if (chapterRunInFlight || bookbibleRunInFlight) {
-      setDrawerVisible(true)
-      setNotificationCenterOpen(false)
-      setConsoleOpen(false)
-    }
-  }, [chapterRunInFlight, bookbibleRunInFlight])
+    if (chapterRunInFlight) setConsoleOpen(true)
+  }, [chapterRunInFlight])
+  useEffect(() => {
+    if (bookbibleRunInFlight) setBookBibleDrawerOpen(true)
+  }, [bookbibleRunInFlight])
 
-  // Routing overlay, pipeline drawer, and notification center/console are mutually
-  // exclusive top-bar layers.
+  // Console and the retained BookBible drawer are mutually exclusive surfaces.
   useEffect(() => {
-    if (drawerVisible) {
-      setConsoleOpen(false)
-    }
-  }, [drawerVisible])
+    if (bookBibleDrawerOpen) setConsoleOpen(false)
+  }, [bookBibleDrawerOpen])
 
   useEffect(() => {
-    if (notificationCenterOpen) {
-      setConsoleOpen(false)
-    }
-  }, [notificationCenterOpen])
-
-  useEffect(() => {
-    if (consoleOpen) {
-      setNotificationCenterOpen(false)
-      setDrawerVisible(false)
-    }
+    if (consoleOpen) setBookBibleDrawerOpen(false)
   }, [consoleOpen])
 
   const handleTogglePipeline = () => {
@@ -343,7 +332,7 @@ function AppContent() {
       bookId: currentBook?.bookId,
       takeover: async (ch) => {
         await takeover(ch)
-        setDrawerVisible(true)
+        setConsoleOpen(true)
         await refreshRuns()
       },
       surface: (run) => {
@@ -370,20 +359,24 @@ function AppContent() {
     return () => window.removeEventListener('parnassus:takeover-staged-run', onTakeover)
   }, [handleTakeoverStagedRun])
 
+  // Ship 3 §3c — repoint the retired drawer's gate listeners onto the run-tab:
+  // resolve the run's chapter and open it in ReviewBoard, or fall back to the
+  // console status view when no chapter resolves. (open-workshop-proposal is
+  // unrelated and stays a plain listener below.)
+  useGateListenerRepoint(runs, liveRuns, {
+    onReveal: () => setRightOpen(true),
+    onFallback: () => {
+      setConsoleView('status')
+      setConsoleOpen(true)
+    },
+  })
+
   useEffect(() => {
-    const handleOpenRevise = () => {
-      setDrawerVisible(true)
-      setNotificationCenterOpen(false)
-    }
     const handleOpenWorkshop = () => {
       setOutlineWorkshopOpen(true)
     }
-    window.addEventListener('parnassus:open-revise-gate', handleOpenRevise)
-    window.addEventListener('parnassus:open-continuity-gate', handleOpenRevise)
     window.addEventListener('parnassus:open-workshop-proposal', handleOpenWorkshop)
     return () => {
-      window.removeEventListener('parnassus:open-revise-gate', handleOpenRevise)
-      window.removeEventListener('parnassus:open-continuity-gate', handleOpenRevise)
       window.removeEventListener('parnassus:open-workshop-proposal', handleOpenWorkshop)
     }
   }, [])
@@ -460,7 +453,7 @@ function AppContent() {
             onToggleRightSidebar={() => setRightOpen((o) => !o)}
             isRightSidebarVisible={rightOpen}
             onTogglePipeline={handleTogglePipeline}
-            isPipelineOpen={consoleOpen || drawerVisible || notificationCenterOpen}
+            isPipelineOpen={consoleOpen || bookBibleDrawerOpen}
             isRoutingOpen={consoleOpen && consoleView === 'routing'}
             onToggleRouting={() => {
               if (consoleOpen && consoleView === 'routing') {
@@ -490,15 +483,15 @@ function AppContent() {
             onOpenOutlineWorkshop={handleOpenOutlineWorkshop}
             onCloseOutlineWorkshop={handleCloseOutlineWorkshop}
           />
-          {notificationCenterOpen && showPipelineNotifications && (
-            <NotificationCenterPanel
-              onClose={() => setNotificationCenterOpen(false)}
-              onOpenWorkshop={handleOpenOutlineWorkshop}
-            />
-          )}
           {consoleOpen && (
             <ConsolePanel
-              onClose={() => setConsoleOpen(false)}
+              onClose={() => {
+                setConsoleOpen(false)
+                // Ship 3: migrated from the retired chapter drawer's dismiss —
+                // preserve a still-parked run so reopening restores its gate;
+                // only clear when the run is already terminal.
+                if (shouldResetOnDismiss(runState.status)) reset()
+              }}
               runState={runState}
               onAbort={() => void abort()}
               view={consoleView}
@@ -541,17 +534,15 @@ function AppContent() {
           onBookRefresh={useBookHook.refresh}
         />
       )}
-      {drawerVisible && (
+      {/* Ship 3 §3d — drawer retired for chapter runs (now the console); kept
+          ONLY as the BookBible run-status surface. chapterState is forced null
+          so the chapter ticket never renders here. */}
+      {bookBibleDrawerOpen && (
         <PipelineRunDrawer
-          chapterState={runState.status === 'idle' ? null : runState}
+          chapterState={null}
           bookbibleState={bookbibleState}
           onAbort={() => void abort()}
-          onDismiss={() => {
-            setDrawerVisible(false)
-            // Preserve a still-parked run so reopening restores its gate; only
-            // clear when the run is already terminal (dismiss → notifications).
-            if (shouldResetOnDismiss(runState.status)) reset()
-          }}
+          onDismiss={() => setBookBibleDrawerOpen(false)}
         />
       )}
     </div>
