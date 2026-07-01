@@ -2,13 +2,14 @@ import type { RunState } from '../../hooks/use-begin-chapter'
 import { IconX } from '../icons'
 import { buildStations } from './build-stations'
 import { ConsoleStations } from './ConsoleStations'
+import { ConsoleSources } from './ConsoleSources'
 import { PipelineCounters } from './PipelineCounters'
 
 import { ConsoleCredit } from './ConsoleCredit'
 
 // SP-C Ship 2 — 放映券 Ticket. A punch-card chrome (ADMIT ONE stub, elapsed +
-// abort header, 7-hole progress) wrapping <ConsoleStations> + <PipelineCounters>.
-// idle → blank state (未有排场). Sources reel (Ship 5 Task 3) is out of scope here.
+// abort header, 7-hole progress) wrapping <ConsoleStations> + <PipelineCounters>
+// + <ConsoleSources>. idle → blank state (未有排场).
 //
 // Ship 5: the station rows now render via the self-contained <ConsoleStations>
 // (角色名 + 放映中 stamp + live timer) instead of the shared <ProgressSection> —
@@ -133,6 +134,7 @@ export function ConsoleTicket({
       />
 
       <PipelineCounters llmCallCount={state.llmCallCount} cost={state.cost} />
+      <ConsoleSources sources={state.sources} />
       <ConsoleCredit modelOverride={state.modelOverride} onOpenRouting={onOpenRouting} />
     </div>
   )

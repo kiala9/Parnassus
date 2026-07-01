@@ -543,6 +543,92 @@
   margin-left: 6px;
 }
 
+/* SP-C Ship 5 Task 3: 来源胶卷 collapsible reel. Collapsed header ported from
+   cinema-console-v2.html lines 175–180, cc-prefixed; the expanded cc-src rows
+   have no mockup markup to copy (the static mockup never triggers the JS
+   toggle) — parity with .srcs-item's layout language (globals.css), restyled
+   with the reel's gold/film accents. Namespace cc-roll-hd / cc-spool / cc-src. */
+.cc-roll-hd {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 11px;
+  margin-top: 11px;
+  background: var(--film-base);
+  border: 1px solid #000;
+  border-radius: var(--r-md);
+  width: 100%;
+  cursor: pointer;
+  box-shadow: inset 0 1px 7px rgba(0, 0, 0, .5);
+}
+.cc-spool {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  position: relative;
+  background: radial-gradient(circle at 50% 40%, #2c231e, #120d0b 78%);
+  border: 1px solid #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 1px 5px rgba(0, 0, 0, .7);
+}
+.cc-spool::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1px dashed rgba(227, 179, 65, .28);
+}
+.cc-spool b { font: 700 10px var(--font-sans); color: var(--gold); }
+.cc-roll-hd .cc-roll-tt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.cc-roll-hd .cc-rtt { font: 600 12px var(--font-sans); color: var(--text-2); }
+.cc-roll-hd .cc-rsub { font: 500 9px var(--font-mono); color: var(--text-4); }
+.cc-roll-hd .cc-rchev {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 600 10.5px var(--font-sans);
+  color: var(--text-3);
+}
+.cc-roll-hd .cc-rchev svg {
+  width: 13px;
+  height: 13px;
+  stroke: currentColor;
+  transition: transform var(--t-fast) var(--ease);
+}
+.cc-roll-hd.is-open .cc-rchev svg { transform: rotate(180deg); }
+
+.cc-src-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 2px 2px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cc-src { display: flex; align-items: center; gap: 8px; padding: 4px 7px; border-radius: var(--r-sm); }
+.cc-src:hover { background: rgba(255, 255, 255, .04); }
+.cc-src .cc-src-pill {
+  flex-shrink: 0;
+  font: 500 9.5px var(--font-mono);
+  color: var(--gold);
+  background: var(--gold-soft);
+  border: 1px solid var(--gold-border);
+  padding: 2px 6px;
+  border-radius: var(--r-xs);
+}
+.cc-src .cc-src-label {
+  font: 400 11.5px var(--font-sans);
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ── blank 态 ── */
 .cc-blank { position: relative; padding: 34px 18px 30px; text-align: center; }
 .cc-blank .cc-reel {
