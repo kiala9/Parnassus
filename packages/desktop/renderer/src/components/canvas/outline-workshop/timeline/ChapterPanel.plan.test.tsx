@@ -212,12 +212,12 @@ describe('ChapterPanel — Pipeline tab plan generation (T6)', () => {
     expect(findButton(container, '重抽')).toBeDefined()
   })
 
-  it('marks the plan 可能过时 when derivedFromNodeVersion < node.version', () => {
+  it('marks the plan 纲已过时 when derivedFromNodeVersion < node.version', () => {
     const node = makeChapter({ version: 8, activePlanId: 'plan-1' })
     const { container } = renderPanel(node, {
       'plan-1': makePlan({ derivedFromNodeVersion: 5, status: 'approved' }),
     })
-    expect(container.textContent).toContain('可能过时')
+    expect(container.textContent).toContain('纲已过时')
   })
 })
 
