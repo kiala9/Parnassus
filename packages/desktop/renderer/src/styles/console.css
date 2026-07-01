@@ -10,9 +10,10 @@
   right: calc(var(--right-col, 0px) + 16px);
   width: 316px;
   max-height: calc(100vh - var(--h-title-bar) - 46px - 120px);
-  /* No whole-panel scroll — each module is fixed and scrolls within itself
-     (来源胶卷 list overflows internally). */
-  overflow: hidden;
+  /* Panel scrolls as a safety (so the routing view + a tall ticket/notification
+     stack stay reachable); the long 来源胶卷 list scrolls WITHIN its own module
+     (bounded max-height) so it doesn't inflate the whole panel. */
+  overflow-y: auto;
   z-index: 75;
   display: flex;
   flex-direction: column;
@@ -440,9 +441,25 @@
 .cc-perf {
   position: relative;
   height: 0;
-  margin: 2px 14px;
+  margin: 2px 0;
   border-top: 2px dashed rgba(168, 162, 158, .22);
 }
+/* Ticket-stub perforation bites — 13px circles in the app-bg colour straddling
+   the ticket edge; the ticket's overflow:hidden clips them to semicircles
+   (mockup .perf::before/::after). */
+.cc-perf::before,
+.cc-perf::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--color-app);
+}
+.cc-perf::before { left: -7px; }
+.cc-perf::after { right: -7px; }
 /* align PipelineCounters inside the ticket frame (ConsoleStations below
    carries its own cc-prog padding, ported from the mockup) */
 .cc-ticket .pcnt { padding: 6px 14px 12px; }
@@ -613,11 +630,7 @@
 .cc-sources {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-}
-.cc-sources.is-open {
-  flex: 1 1 0;
-  min-height: 0;
+  flex-shrink: 0;
 }
 .cc-sources.is-open .cc-roll-hd {
   border-bottom-left-radius: 0;
@@ -630,8 +643,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  flex: 1 1 0;
-  min-height: 0;
+  /* Bounded + internal scroll: the 40-item list scrolls within its own module
+     instead of inflating the whole panel. Own surface (--frame-bg) — the panel
+     is chrome-less, so without it the list renders transparent. */
+  max-height: 300px;
   overflow-y: auto;
   background: var(--frame-bg);
   border: 1px solid #000;
