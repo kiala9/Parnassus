@@ -19,7 +19,7 @@ export function ConsoleSources({ sources }: { sources: RunState['sources'] }) {
   if (sources.length === 0) return null
 
   return (
-    <>
+    <div className={`cc-sources${open ? ' is-open' : ''}`}>
       <button
         type="button"
         className={`cc-roll-hd${open ? ' is-open' : ''}`}
@@ -50,6 +50,6 @@ export function ConsoleSources({ sources }: { sources: RunState['sources'] }) {
           ))}
         </ul>
       )}
-    </>
+    </div>
   )
 }

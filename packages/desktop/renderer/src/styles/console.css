@@ -10,7 +10,9 @@
   right: calc(var(--right-col, 0px) + 16px);
   width: 316px;
   max-height: calc(100vh - var(--h-title-bar) - 46px - 120px);
-  overflow-y: auto;
+  /* No whole-panel scroll — each module is fixed and scrolls within itself
+     (来源胶卷 list overflows internally). */
+  overflow: hidden;
   z-index: 75;
   display: flex;
   flex-direction: column;
@@ -44,6 +46,7 @@
   gap: 0;
   position: relative;
   margin-bottom: 11px;
+  flex-shrink: 0;
 }
 
 .cc-nstack.exp {
@@ -558,6 +561,7 @@
   border: 1px solid #000;
   border-radius: var(--r-md);
   width: 100%;
+  flex-shrink: 0;
   cursor: pointer;
   box-shadow: inset 0 1px 7px rgba(0, 0, 0, .5);
 }
@@ -602,13 +606,37 @@
 }
 .cc-roll-hd.is-open .cc-rchev svg { transform: rotate(180deg); }
 
+/* 来源胶卷 module — a fixed reel header over an internally-scrolling list, so the
+   panel never scrolls as a whole (module-local scroll). The list carries its OWN
+   surface: the .cc-panel is chrome-less, so without a background it renders
+   transparent once the reel sits outside the ticket. */
+.cc-sources {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.cc-sources.is-open {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.cc-sources.is-open .cc-roll-hd {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
 .cc-src-list {
   list-style: none;
-  margin: 6px 0 0;
-  padding: 2px 2px 4px;
+  margin: 0;
+  padding: 4px 4px 6px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--frame-bg);
+  border: 1px solid #000;
+  border-top: 0;
+  border-radius: 0 0 var(--r-md) var(--r-md);
 }
 .cc-src { display: flex; align-items: center; gap: 8px; padding: 4px 7px; border-radius: var(--r-sm); }
 .cc-src:hover { background: rgba(255, 255, 255, .04); }
