@@ -43,6 +43,38 @@ function makeDeps(over: Partial<GateAuthorityDeps> = {}): GateAuthorityDeps {
 }
 
 describe('assertGateActionAuthority (SP-D Task 4)', () => {
+  it('rejects a completed run even with a stale live resolver (Important1 — no bypass)', async () => {
+    const pipeline = {} as Pipeline
+    const liveRuns = new LiveRunRegistry(() => {})
+    liveRuns.bindPipeline('r1', pipeline, 'b1')
+
+    // A stale resolver is still registered, but meta shows completed → must reject.
+    const deps = makeDeps({
+      liveRuns,
+      readMeta: vi.fn(() => makeMeta({ runId: 'r1', status: 'completed' })),
+      pendingReviseGateRunIds: new Set(['r1']),
+    })
+
+    await expect(assertGateActionAuthority(deps, 'r1')).rejects.toThrow(GateActionAuthorityError)
+    await expect(assertGateActionAuthority(deps, 'r1')).rejects.toThrow(/completed/)
+  })
+
+  it('rejects a live run when meta bookId does not match bound pipeline bookId (Important1 — cross-book defense)', async () => {
+    const pipeline = {} as Pipeline
+    const liveRuns = new LiveRunRegistry(() => {})
+    // Bound to b1, but meta says bookId b2 (book switch happened)
+    liveRuns.bindPipeline('r1', pipeline, 'b1')
+
+    const deps = makeDeps({
+      liveRuns,
+      readMeta: vi.fn(() => makeMeta({ runId: 'r1', bookId: 'b2', status: 'running' })),
+      pendingReviseGateRunIds: new Set(['r1']),
+    })
+
+    await expect(assertGateActionAuthority(deps, 'r1')).rejects.toThrow(GateActionAuthorityError)
+    await expect(assertGateActionAuthority(deps, 'r1')).rejects.toThrow(/book/)
+  })
+
   it('accepts a staged run with a persisted gateSurface (no activeRun, no pending resolver)', async () => {
     const pipeline = {} as Pipeline
     const liveRuns = new LiveRunRegistry(() => {})
@@ -134,7 +166,7 @@ describe('assertGateActionAuthority (SP-D Task 4)', () => {
     await expect(assertGateActionAuthority(deps, 'r-ghost')).rejects.toThrow(GateActionAuthorityError)
   })
 
-  it('rejects when readMeta throws (run unknown) — NoSilentFallback', async () => {
+  it('rejects when readMeta throws and no live resolver (no pending gate evidence) — NoSilentFallback', async () => {
     const pipeline = {} as Pipeline
     const liveRuns = new LiveRunRegistry(() => {})
     liveRuns.bindPipeline('r1', pipeline, 'b1')
@@ -144,7 +176,10 @@ describe('assertGateActionAuthority (SP-D Task 4)', () => {
       readMeta: vi.fn(() => { throw new Error('unknown runId') }),
     })
 
+    // Pipeline is bound, but meta is unreadable and no live resolver →
+    // no pending gate evidence → reject.
     await expect(assertGateActionAuthority(deps, 'r1')).rejects.toThrow(GateActionAuthorityError)
+    await expect(assertGateActionAuthority(deps, 'r1')).rejects.toThrow(/pending gate/)
   })
 
   it('accepts a staged run located via cross-book rehydrate (not bound, not current)', async () => {

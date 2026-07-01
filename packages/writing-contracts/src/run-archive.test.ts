@@ -207,10 +207,10 @@ describe("RunArchiveEvent", () => {
       message: "WriterAgent: chapterText below softMin",
       recoverable: true,
       availableActions: ["purge"],
-      gateSurface: { pending: { kind: "continuity" } },
+      gateSurface: { pending: { kind: "continuity" }, source: "serial-gate" },
     });
     expect(staged.type).toBe("run-staged");
-    expect(staged.gateSurface).toEqual({ pending: { kind: "continuity" } });
+    expect(staged.gateSurface).toEqual({ pending: { kind: "continuity" }, source: "serial-gate" });
 
     expect(RunArchiveEventSchema.parse({
       type: "run-purged",
@@ -564,16 +564,28 @@ describe("GateSurfaceSchema (SP-D Task 5)", () => {
     expect(parsed.success).toBe(true);
   });
 
+  it("rejects a continuity-gate surface without source (source is required)", () => {
+    const surface = {
+      runId: "r1",
+      chapter: 5,
+      pending: { kind: "continuity" },
+    };
+    expect(GateSurfaceSchema.safeParse(surface).success).toBe(false);
+  });
+
+  it("rejects an object with unknown kind discriminator even if it has pending or reviseIssues", () => {
+    // This is the momo [Important2] case: {kind: 'unknown', pending: {}} must NOT
+    // be accepted as a continuity-gate variant.
+    expect(GateSurfaceSchema.safeParse({ kind: "unknown-kind", pending: {} }).success).toBe(false);
+    expect(GateSurfaceSchema.safeParse({ kind: "unknown-kind", reviseIssues: [] }).success).toBe(false);
+    expect(GateSurfaceSchema.safeParse({ kind: "unknown-kind", foo: "bar" }).success).toBe(false);
+  });
+
   it("rejects a non-object surface", () => {
     expect(GateSurfaceSchema.safeParse("not-an-object").success).toBe(false);
     expect(GateSurfaceSchema.safeParse(42).success).toBe(false);
     expect(GateSurfaceSchema.safeParse(null).success).toBe(false);
     expect(GateSurfaceSchema.safeParse(undefined).success).toBe(false);
-  });
-
-  it("rejects an object with unknown kind discriminator", () => {
-    const surface = { kind: "unknown-kind", foo: "bar" };
-    expect(GateSurfaceSchema.safeParse(surface).success).toBe(false);
   });
 
   it("RunStagedInfoSchema parses with a formalized gateSurface", () => {

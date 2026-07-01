@@ -3,14 +3,6 @@ import type { RunMeta } from '@muses/writing-contracts'
 import type { LiveRunRegistry } from '../runs/live-run-registry.js'
 import { pipelineForOrRehydrate, type PipelineLocatorDeps } from '../runs/pipeline-locator.js'
 
-export class GateActionNotLiveError extends Error {
-  constructor(reason: string) {
-    super(`gate action rejected: ${reason}`)
-    this.name = 'GateActionNotLiveError'
-    Object.setPrototypeOf(this, GateActionNotLiveError.prototype)
-  }
-}
-
 export class GateActionAuthorityError extends Error {
   constructor(reason: string) {
     super(`gate action rejected: ${reason}`)
@@ -20,32 +12,10 @@ export class GateActionAuthorityError extends Error {
 }
 
 /**
- * SP-B liveness + book guard. A gate mutation is only safe when the run is the
- * live in-flight run (activeRun or a pending resolver) AND the currently open
- * book owns that run. Static takeover gates have neither activeRun nor a pending
- * resolver, so this rejects them — closing the in-flight-lock bypass.
- */
-export function assertGateActionLive(args: {
-  runId: string
-  activeRun: { runId: string; bookId: string } | null
-  pendingRunIds: ReadonlySet<string>
-  currentBookId: string | undefined
-  metaBookId: string | undefined
-}): void {
-  const isLive = args.activeRun?.runId === args.runId || args.pendingRunIds.has(args.runId)
-  if (!isLive) throw new GateActionNotLiveError(`runId ${args.runId} is not the live run`)
-  const runBookId = args.activeRun?.bookId ?? args.metaBookId
-  if (!args.currentBookId || !runBookId || args.currentBookId !== runBookId) {
-    throw new GateActionNotLiveError(`current book ${args.currentBookId} does not own run ${args.runId} (book ${runBookId})`)
-  }
-}
-
-/**
  * `RunArchiveStore.readMeta` THROWS on missing/unknown runId
  * (run-archive-store.ts:56; the noop store throws). Wrap it so the guard owns
- * the rejection (GateActionNotLiveError) rather than leaking a storage
- * exception that preempts the intended reject path. Returns undefined when meta
- * is absent — the guard then fails on the missing runBookId.
+ * the rejection rather than leaking a storage exception that preempts the
+ * intended reject path. Returns undefined when meta is absent.
  */
 export function readRunMetaBookId(
   store: { readMeta(runId: string): { bookId: string } },
@@ -86,61 +56,53 @@ export async function assertGateActionAuthority(
   deps: GateAuthorityDeps,
   runId: string,
 ): Promise<void> {
-  const hasLiveResolver =
-    deps.pendingReviseGateRunIds.has(runId)
-    || deps.pendingContinuityGateRunIds.has(runId)
-
-  // For live runs (in-memory resolver present), skip the archive read — the
-  // run may not have been finalized to disk yet. We still verify the pipeline
-  // is locatable and the run is not completed.
-  if (hasLiveResolver) {
-    const bound = deps.liveRuns.pipelineFor(runId)
-    if (bound) {
-      // Pipeline is bound in the side-table — live run, authorized.
-      return
-    }
-    // Live resolver but no bound pipeline — try to locate via rehydrate.
-    // If rehydrate fails, NoSilentFallback rejects.
-    const located = await pipelineForOrRehydrate(deps, runId).catch(() => undefined)
-    if (!located) {
-      throw new GateActionAuthorityError(
-        `no pipeline bound or rehydratable for run ${runId}`,
-      )
-    }
-    return
-  }
-
-  // No live resolver — this is a staged run. Read meta to verify status,
-  // gateSurface, and bookId.
-  let meta: RunMeta
+  // Best-effort meta read for invariant checks. For live runs the meta may
+  // not be on disk yet (readMeta throws → undefined). For staged runs it must
+  // be readable. We never fall back to getCurrent() — NoSilentFallback.
+  let meta: RunMeta | undefined
   try {
     meta = deps.readMeta(runId)
   } catch {
-    throw new GateActionAuthorityError(`cannot read meta for run ${runId}`)
+    // Live run not yet archived — meta unavailable, proceed with live checks.
   }
 
-  if (meta.status === 'completed' || meta.status === 'purged') {
+  // Invariant 1: completed/purged runs are read-only — reject even if a stale
+  // live resolver is still registered (e.g. after a book switch).
+  if (meta && (meta.status === 'completed' || meta.status === 'purged')) {
     throw new GateActionAuthorityError(
       `run ${runId} is ${meta.status} — gate is read-only`,
     )
   }
 
-  const located = await pipelineForOrRehydrate(deps, runId).catch(() => undefined)
+  const hasLiveResolver =
+    deps.pendingReviseGateRunIds.has(runId)
+    || deps.pendingContinuityGateRunIds.has(runId)
+
+  // Locate the pipeline (bound in side-table or rehydrated cross-book).
+  const bound = deps.liveRuns.pipelineFor(runId)
+  const located = bound
+    ?? await pipelineForOrRehydrate(deps, runId).catch(() => undefined)
+
   if (!located) {
     throw new GateActionAuthorityError(
       `no pipeline bound or rehydratable for run ${runId}`,
     )
   }
 
-  if (meta.bookId !== located.bookId) {
+  // Invariant 2: bookId from meta must match the located pipeline's bookId.
+  // For live runs without on-disk meta yet, skip (the bound pipeline IS the
+  // authority). For staged runs, meta must be readable and must match.
+  if (meta && meta.bookId !== located.bookId) {
     throw new GateActionAuthorityError(
       `book mismatch: meta bookId ${meta.bookId} ≠ pipeline bookId ${located.bookId} (run ${runId})`,
     )
   }
 
-  const hasStagedGateSurface = meta.staged?.gateSurface !== undefined
+  // Invariant 3: the run must have a pending gate — either a live in-memory
+  // resolver or a staged gateSurface in the archive meta.
+  const hasStagedGateSurface = meta?.staged?.gateSurface !== undefined
 
-  if (!hasStagedGateSurface) {
+  if (!hasLiveResolver && !hasStagedGateSurface) {
     throw new GateActionAuthorityError(
       `run ${runId} has no pending gate (no live resolver, no staged gateSurface)`,
     )

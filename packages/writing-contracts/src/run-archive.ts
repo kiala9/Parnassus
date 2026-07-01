@@ -46,12 +46,13 @@ export type StagedAction = z.infer<typeof StagedActionSchema>;
  *    Recovery surface for the revising phase.
  * 3. **revise-gate** — a revise-gate-pending payload (has `reviseIssues` array, no `kind`).
  *    Pure revise gate at awaiting_decisions.
- * 4. **continuity-gate** — a continuity-audit-gate payload (has `pending` + `source`, no `kind`).
+ * 4. **continuity-gate** — a continuity-audit-gate surface (has `pending` + required `source`, no `kind`).
  *    Continuity gate at awaiting_continuity_acceptance.
  *
  * Variants 3 and 4 are distinguished structurally (no `kind` discriminator);
  * the union tries coexisting-gates/revising-recovery first (discriminated by
- * `kind`), then falls back to the structural shapes.
+ * `kind`), then falls back to the structural shapes. Unknown `kind` values are
+ * rejected (not matched by the structural variants).
  */
 export const GateSurfaceSchema = z.union([
   // Variant 1: coexisting-gates (discriminated by kind)
@@ -66,17 +67,29 @@ export const GateSurfaceSchema = z.union([
     kind: z.literal("revising-recovery"),
     reviseInput: z.unknown(),
   }),
-  // Variant 3: revise-gate (structural — has reviseIssues array, no kind)
+  // Variant 3: revise-gate (structural — has reviseIssues array, no kind field)
   z.object({
     reviseIssues: z.array(z.unknown()),
   }).passthrough(),
-  // Variant 4: continuity-gate (structural — has pending + source, no kind)
+  // Variant 4: continuity-gate (structural — has pending + required source, no kind field)
   z.object({
     pending: z.unknown(),
-    source: z.string().optional(),
+    source: z.enum(["serial-gate", "sidecar"]),
+    phase: z.string().optional(),
   }).passthrough(),
-]);
-export type GateSurface = z.infer<typeof GateSurfaceSchema>;
+]).refine(
+  // Reject objects with an unknown `kind` that slipped through variants 3/4
+  // (they have no `kind` field; an object with `kind: 'unknown'` + reviseIssues
+  // or pending would otherwise be accepted by the structural variants).
+  (val) => {
+    if (typeof val !== "object" || val === null) return true
+    const kind = (val as { kind?: unknown }).kind
+    if (kind === undefined) return true
+    return kind === "coexisting-gates" || kind === "revising-recovery"
+  },
+  { message: "unknown gateSurface kind discriminator" },
+)
+export type GateSurface = z.infer<typeof GateSurfaceSchema>
 
 export const RunStagedInfoSchema = z.object({
   reason: StagedReasonSchema,

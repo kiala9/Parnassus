@@ -164,7 +164,7 @@ import {
   type ResumePlan,
 } from './retry-staged.js'
 import { flushReadUsageAtApprove } from './session-handlers'
-import { assertGateActionLive, readRunMetaBookId, assertGateActionAuthority, type GateAuthorityDeps } from './gate-resolve-guard.js'
+import { readRunMetaBookId, assertGateActionAuthority, type GateAuthorityDeps } from './gate-resolve-guard.js'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type GeneratePlanRequest = IpcRequest['outline:generate-plan']
