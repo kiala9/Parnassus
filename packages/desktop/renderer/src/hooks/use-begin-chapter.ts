@@ -103,6 +103,42 @@ const INITIAL: RunState = {
   chapterPath: null,
 }
 
+/**
+ * Ship 3 follow-up — map a live chapter run (LiveRunRegistry) into a RunState so
+ * the console can show a live ticket when useBeginChapter's own runState is idle
+ * (e.g. after abort+resume the resumed run lives in the registry under a different
+ * runId, and this hook's runState was reset by event:run-purged). Degraded: no
+ * cost/sources/tokens — the registry snapshot doesn't carry them — but progress,
+ * chapter, and elapsed render instead of the blank 未有排场 state.
+ */
+export function chapterLiveRunToRunState(
+  live: {
+    id: string
+    chapter: number
+    phase?: string
+    status: 'running' | 'blocked' | 'done' | 'failed'
+    startedAt: number
+  },
+  nowMs: number,
+): RunState {
+  const status: RunStatus =
+    live.status === 'blocked'
+      ? 'awaiting-revise-decision'
+      : live.status === 'done'
+        ? 'completed'
+        : live.status === 'failed'
+          ? 'errored'
+          : 'running'
+  return {
+    ...INITIAL,
+    runId: live.id,
+    chapter: live.chapter,
+    phase: live.phase ?? 'writing',
+    status,
+    durationMs: Math.max(0, nowMs - live.startedAt),
+  }
+}
+
 const TAIL_MAX = 6
 
 type PipelinePhaseEvent = RendererEvents['event:pipeline-phase']

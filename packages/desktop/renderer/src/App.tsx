@@ -21,7 +21,7 @@ import { RightSidebarProvider } from './hooks/use-right-sidebar'
 import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
-import { useBeginChapter, type RunState } from './hooks/use-begin-chapter'
+import { useBeginChapter, chapterLiveRunToRunState, type RunState } from './hooks/use-begin-chapter'
 import { shouldResetOnDismiss } from './utils/dismiss-policy'
 import { routeStagedResume } from './utils/staged-takeover-router'
 import { useLiveRunAutoOpen } from './hooks/use-live-run-auto-open'
@@ -164,6 +164,22 @@ function AppContent() {
   const bookbibleRunInFlight = bookbibleState?.status === 'running'
   const runInFlight =
     chapterRunInFlight || bookbibleRunInFlight
+
+  // Ship 3 follow-up — the console reads useBeginChapter's runState, but after
+  // abort+resume the resumed run lives only in the LiveRunRegistry (this hook's
+  // runState was reset to idle by event:run-purged / a runId mismatch). Fall back
+  // to a live-run-derived ticket so the panel shows the running chapter instead of
+  // the blank 未有排场 state (panel 罢工 fix).
+  const liveChapterRun = liveRuns.find(
+    (r) =>
+      r.type === 'chapter-write' &&
+      r.bookId === currentBook?.bookId &&
+      (r.status === 'running' || r.status === 'blocked'),
+  )
+  const consoleRunState =
+    runState.status === 'idle' && liveChapterRun
+      ? chapterLiveRunToRunState(liveChapterRun, Date.now())
+      : runState
 
   // Ship 3 §3b/§3d — the console (chapter-run surface) and the retained BookBible
   // drawer, with deterministic single-owner arbitration (chapter wins; drawer only
@@ -479,7 +495,7 @@ function AppContent() {
                 // only clear when the run is already terminal.
                 if (shouldResetOnDismiss(runState.status)) reset()
               }}
-              runState={runState}
+              runState={consoleRunState}
               onAbort={() => void abort()}
               view={consoleView}
               onOpenRouting={() => setConsoleView('routing')}
