@@ -6,6 +6,7 @@ import { SidebarPeekPortal } from './components/sidebar/SidebarPeekPortal'
 import { CanvasView } from './components/canvas/CanvasView'
 import { PipelineRunDrawer } from './components/canvas/PipelineRunDrawer'
 import { useGateListenerRepoint } from './hooks/use-gate-listener-repoint'
+import { usePipelineSurfaces } from './hooks/use-pipeline-surfaces'
 import { ConsolePanel } from './components/canvas/ConsolePanel'
 import { OutlinerRunProvider } from './components/canvas/outline-workshop/OutlinerRunContext'
 import { RightSidebar } from './components/right-sidebar/RightSidebar'
@@ -87,10 +88,10 @@ function AppContent() {
   >(null)
   const [activeView, setActiveView] = useState<'workshop' | 'bookshelf'>('workshop')
   const [adoptingSession, setAdoptingSession] = useState<Session | null>(null)
-  // Ship 3: chapter-run drawer retired → the console is the chapter-run surface.
-  // The drawer is kept ONLY for BookBible run status (§3d), gated by this state.
-  const [bookBibleDrawerOpen, setBookBibleDrawerOpen] = useState(false)
-  const [consoleOpen, setConsoleOpen] = useState(false)
+  // Ship 3: chapter-run drawer retired → the console is the chapter-run surface;
+  // the drawer is kept ONLY for BookBible run status (§3d). consoleOpen /
+  // bookBibleDrawerOpen + their auto-open arbitration live in usePipelineSurfaces
+  // (declared below, after the run-in-flight booleans it depends on).
   const [consoleView, setConsoleView] = useState<'status' | 'routing'>('status')
   // outlineWorkshopOpen hoisted from CanvasView so App can trigger it from the
   // parnassus:open-workshop-proposal listener (opens the workshop to review).
@@ -164,26 +165,12 @@ function AppContent() {
   const runInFlight =
     chapterRunInFlight || bookbibleRunInFlight
 
-  // Ship 3 §3b/§3d — a starting CHAPTER run reveals the cinema console (status
-  // view); a BookBible run reveals the retained BookBible drawer (not yet hosted
-  // in the console). Split so the console — not the drawer — is the chapter-run
-  // surface. The console's own dismiss (Escape/click-outside) still lets the user
-  // close it mid-run without this re-opening it (deps only re-fire on transition).
-  useEffect(() => {
-    if (chapterRunInFlight) setConsoleOpen(true)
-  }, [chapterRunInFlight])
-  useEffect(() => {
-    if (bookbibleRunInFlight) setBookBibleDrawerOpen(true)
-  }, [bookbibleRunInFlight])
-
-  // Console and the retained BookBible drawer are mutually exclusive surfaces.
-  useEffect(() => {
-    if (bookBibleDrawerOpen) setConsoleOpen(false)
-  }, [bookBibleDrawerOpen])
-
-  useEffect(() => {
-    if (consoleOpen) setBookBibleDrawerOpen(false)
-  }, [consoleOpen])
+  // Ship 3 §3b/§3d — the console (chapter-run surface) and the retained BookBible
+  // drawer, with deterministic single-owner arbitration (chapter wins; drawer only
+  // when no chapter run; opening the console closes the drawer). Exactly one
+  // surface open while a run is in flight — never both, never zero.
+  const { consoleOpen, setConsoleOpen, bookBibleDrawerOpen, setBookBibleDrawerOpen } =
+    usePipelineSurfaces(chapterRunInFlight, bookbibleRunInFlight)
 
   const handleTogglePipeline = () => {
     setConsoleOpen((open) => {

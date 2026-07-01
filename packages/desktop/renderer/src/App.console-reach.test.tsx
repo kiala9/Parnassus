@@ -13,15 +13,13 @@ import type { LiveRun } from '../../shared/ipc-contract'
 
 // Why a host, not a full <App/>: booting the real App subscribes to the entire
 // window.muses IPC surface and never settles in jsdom (the render hangs). App.tsx's
-// additive console wiring is verified structurally in review instead — App.tsx:455-501:
-// <ConsolePanel> is mounted INSIDE <OutlinerRunProvider> (adjacent to the legacy
-// NotificationCenterPanel), the flag's handleTogglePipeline toggles `consoleOpen`,
-// the console is mutually exclusive with drawer/NC/routing, and the legacy
-// PipelineRunDrawer + NotificationCenterPanel mounts are kept (no Ship 3 cutover).
-// This test proves the REACHABILITY PATH that wiring enables — flag opens the
-// console, a pending gate is a real clickable card there, and its CTA dispatches
-// parnassus:open-run — via a minimal host mirroring that structure on the same
-// mocked provider boundary as ConsolePanel.test.tsx.
+// console wiring is verified structurally in review instead — <ConsolePanel> is
+// mounted INSIDE <OutlinerRunProvider>, the flag's handleTogglePipeline toggles
+// `consoleOpen`, and after the Ship 3 cutover the console (not the drawer / NC
+// popover) is the chapter-run surface. This test proves the REACHABILITY PATH that
+// wiring enables — flag opens the console, a pending gate is a real clickable card
+// there, and its CTA dispatches parnassus:open-run — via a minimal host mirroring
+// that structure on the same mocked provider boundary as ConsolePanel.test.tsx.
 
 const mockUseContinuityNotifications = vi.fn()
 const mockUseOutlinerRunCtx = vi.fn()

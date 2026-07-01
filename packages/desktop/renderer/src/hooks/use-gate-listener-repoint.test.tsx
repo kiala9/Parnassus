@@ -83,4 +83,19 @@ describe('useGateListenerRepoint', () => {
     expect((spy.mock.calls[0]![0] as CustomEvent).detail).toMatchObject({ runId: 'r9', chapter: 12 })
     window.removeEventListener('parnassus:open-run', spy)
   })
+
+  it('repoints open-continuity-gate → open-run for a continuity-audit run WITH a chapter (Kanban retry)', () => {
+    const spy = vi.fn()
+    window.addEventListener('parnassus:open-run', spy)
+    const live = [
+      { id: 'r3', type: 'continuity-audit', bookId: 'b1', chapter: 8, startedAt: 12, status: 'blocked' },
+    ] as LiveRun[]
+
+    render(<Host runs={[]} liveRuns={live} onReveal={vi.fn()} onFallback={vi.fn()} />)
+    window.dispatchEvent(new CustomEvent('parnassus:open-continuity-gate', { detail: { runId: 'r3' } }))
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect((spy.mock.calls[0]![0] as CustomEvent).detail).toMatchObject({ runId: 'r3', chapter: 8, status: 'staged' })
+    window.removeEventListener('parnassus:open-run', spy)
+  })
 })
