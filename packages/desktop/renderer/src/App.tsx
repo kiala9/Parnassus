@@ -177,7 +177,7 @@ function AppContent() {
       (r.status === 'running' || r.status === 'blocked'),
   )
   const consoleRunState =
-    runState.status === 'idle' && liveChapterRun
+    runState.status === 'idle' && liveChapterRun && liveChapterRun.type === 'chapter-write'
       ? chapterLiveRunToRunState(liveChapterRun, Date.now())
       : runState
 
