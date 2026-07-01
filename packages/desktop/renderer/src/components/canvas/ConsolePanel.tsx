@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useEffect } from 'react'
 import { useNotificationFeed } from './notifications/use-notification-feed.js'
 import { NOTIFICATION_TYPE_HANDLERS } from './notifications/notification-types.js'
 import { ConsoleTicket } from './ConsoleTicket'
@@ -32,6 +32,30 @@ export function ConsolePanel({
   const handleToggle = useCallback(() => {
     setExpanded((prev) => !prev)
   }, [])
+
+  // Dismiss ergonomics restored from the old NotificationCenterPanel: Escape or
+  // a click outside the panel (but not on the flag trigger) closes the console.
+  useEffect(() => {
+    if (!onClose) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Element | null
+      if (
+        !target?.closest('.cc-panel') &&
+        !target?.closest('.util-btn-pipeline')
+      ) {
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onDocClick)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('mousedown', onDocClick)
+    }
+  }, [onClose])
 
   const runAction = useCallback(
     async (item: any, action: any) => {
