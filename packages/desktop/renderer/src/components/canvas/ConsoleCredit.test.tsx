@@ -31,11 +31,6 @@ vi.mock('../../hooks/use-providers', () => ({
   }),
 }))
 
-vi.mock('../../utils/model-icon', () => ({
-  resolveModelIcon: () => 'mock-icon.svg',
-  isMonochromeModelIcon: () => false,
-}))
-
 const DEFAULTS = { provider: 'anthropic', model: 'claude-sonnet-4', temperature: 0.7 }
 
 function stubWindow(c: RouterConfig) {

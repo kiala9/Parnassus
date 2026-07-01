@@ -3,7 +3,6 @@ import type { ModelOverrideKey } from '../../../../shared/session'
 import { useRoutingConfig } from '../../hooks/use-routing-config'
 import { useProviders } from '../../hooks/use-providers'
 import { flattenEnabledModels, modelKey } from '../../utils/model-selection'
-import { resolveModelIcon, isMonochromeModelIcon } from '../../utils/model-icon'
 
 export interface ConsoleCreditProps {
   // exactOptionalPropertyTypes: ConsoleTicket passes state.modelOverride
@@ -34,8 +33,6 @@ export function ConsoleCredit({ modelOverride, onOpenRouting }: ConsoleCreditPro
     name = parts[1] ?? key
   }
 
-  const icon = key ? resolveModelIcon(key) : undefined
-  const isMono = key ? isMonochromeModelIcon(key) : false
   const hasOverride = modelOverride !== undefined
   const label = hasOverride ? 'Directed by' : 'Directed by · 预设'
 
@@ -43,16 +40,6 @@ export function ConsoleCredit({ modelOverride, onOpenRouting }: ConsoleCreditPro
     <div className="cc-credit" onClick={onOpenRouting}>
       <span className="cc-cl">{label}</span>
       <span className="cc-cm">
-        {icon && (
-          <img
-            className={`cc-mico${isMono ? ' is-mono' : ''}`}
-            src={icon}
-            alt=""
-            width={14}
-            height={14}
-            style={{ display: 'inline-block', verticalAlign: 'middle' }}
-          />
-        )}
         {name}
         <span className="cc-arrow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

@@ -34,7 +34,7 @@ export function ConsoleStations({
     <div className="cc-prog">
       {rows.map((row, i) => (
         <Fragment key={row.id}>
-          {row.postDivider && <div className="cc-stub">后处理</div>}
+          {row.postDivider && <div className="cc-stub">后处理 · 存根</div>}
           <div className={`cc-prow is-${row.state}`}>
             <span className="cc-num">
               {row.state === 'done' ? (

@@ -32,6 +32,6 @@ describe('ConsoleStations', () => {
         liveMs={0}
       />,
     )
-    expect(screen.getByText('后处理')).toBeInTheDocument()
+    expect(screen.getByText('后处理 · 存根')).toBeInTheDocument()
   })
 })
