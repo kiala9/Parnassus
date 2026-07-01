@@ -133,10 +133,17 @@ export function ConsolePanel({
             isSolo ? 'is-solo' : ''
           }`}
           data-kind={primaryItem.kind}
+          // Dune 灵动岛: the WHOLE primary card toggles — pill (collapsed) ⇄ card
+          // (expanded). Click the card to fold back to the pill (mockup: 点首卡折回).
+          // Only when a stack exists (a solo card has no pill / no collapse).
+          onClick={!isSolo ? handleToggle : undefined}
+          style={!isSolo ? { cursor: 'pointer' } : undefined}
         >
-          {/* Pill mode (only when not solo, hidden by CSS when expanded) */}
+          {/* Pill mode (only when not solo, hidden by CSS when expanded).
+              Toggle lives on the card wrapper, not here — a handler on both would
+              double-fire and cancel out. */}
           {!isSolo && (
-            <div className="cc-pill" onClick={handleToggle}>
+            <div className="cc-pill">
               <span className="cc-pdot" />
               <span className="cc-ptxt">
                 第 <b>{String(primaryItem.data && typeof primaryItem.data === 'object' && 'chapter' in primaryItem.data ? primaryItem.data.chapter : '')}</b> 章待处理通知
@@ -175,7 +182,11 @@ export function ConsolePanel({
                       type="button"
                       className={`cc-nact ${act.variant === 'primary' ? 'primary' : ''}`}
                       disabled={isBusy || isDisabled}
-                      onClick={() => void runAction(primaryItem, act)}
+                      onClick={(e) => {
+                        // don't let a CTA click bubble to the card's collapse toggle
+                        e.stopPropagation()
+                        void runAction(primaryItem, act)
+                      }}
                     >
                       {act.label}
                     </button>
