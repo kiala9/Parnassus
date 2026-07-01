@@ -1,3 +1,4 @@
+import type { Pipeline } from '@muses/writing-core'
 import type {
   LiveRun,
   LiveRunPatch,
@@ -23,6 +24,7 @@ export type {
 
 export class LiveRunRegistry {
   private readonly runs = new Map<string, LiveRun>()
+  private readonly pipelines = new Map<string, { pipeline: Pipeline; bookId: string }>()
   private readonly onChange: (delta: LiveRunDelta) => void
   private ver = 0
 
@@ -70,6 +72,7 @@ export class LiveRunRegistry {
     if (!this.runs.has(id)) return
     this.ver += 1
     this.runs.delete(id)
+    this.pipelines.delete(id)
     this.onChange({ version: this.ver, kind: 'remove', id })
   }
 
@@ -79,5 +82,17 @@ export class LiveRunRegistry {
 
   version(): number {
     return this.ver
+  }
+
+  bindPipeline(runId: string, pipeline: Pipeline, bookId: string): void {
+    this.pipelines.set(runId, { pipeline, bookId })
+  }
+
+  pipelineFor(runId: string): { pipeline: Pipeline; bookId: string } | undefined {
+    return this.pipelines.get(runId)
+  }
+
+  unbindPipeline(runId: string): void {
+    this.pipelines.delete(runId)
   }
 }

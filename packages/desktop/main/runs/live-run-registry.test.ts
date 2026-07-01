@@ -1,3 +1,4 @@
+import type { Pipeline } from '@muses/writing-core'
 import { describe, expect, it, vi } from 'vitest'
 import { LiveRunRegistry, type LiveRun } from './live-run-registry.js'
 
@@ -93,5 +94,75 @@ describe('LiveRunRegistry', () => {
     r.remove('r1')
     expect(r.list().runs).toHaveLength(0)
     expect(seen.at(-1)).toMatchObject({ kind: 'remove', id: 'r1' })
+  })
+})
+
+describe('LiveRunRegistry pipeline side-table (SP-D Task 1)', () => {
+  it('bindPipeline stores pipeline+bookId; pipelineFor returns the same instance', () => {
+    const r = new LiveRunRegistry(() => {})
+    r.upsert(run())
+    const pipeline = {} as Pipeline
+    r.bindPipeline('r1', pipeline, 'b1')
+    const bound = r.pipelineFor('r1')
+    expect(bound).toBeDefined()
+    expect(bound!.pipeline).toBe(pipeline)
+    expect(bound!.bookId).toBe('b1')
+  })
+
+  it('pipelineFor returns undefined for an unbound runId', () => {
+    const r = new LiveRunRegistry(() => {})
+    r.upsert(run())
+    expect(r.pipelineFor('r1')).toBeUndefined()
+  })
+
+  it('unbindPipeline clears the binding', () => {
+    const r = new LiveRunRegistry(() => {})
+    r.upsert(run())
+    r.bindPipeline('r1', {} as Pipeline, 'b1')
+    r.unbindPipeline('r1')
+    expect(r.pipelineFor('r1')).toBeUndefined()
+  })
+
+  it('remove also clears the pipeline binding (safety net)', () => {
+    const r = new LiveRunRegistry(() => {})
+    r.upsert(run())
+    r.bindPipeline('r1', {} as Pipeline, 'b1')
+    r.remove('r1')
+    expect(r.pipelineFor('r1')).toBeUndefined()
+  })
+
+  it('pipeline handle never leaks into list() snapshot DTO', () => {
+    const r = new LiveRunRegistry(() => {})
+    r.upsert(run())
+    r.bindPipeline('r1', {} as Pipeline, 'b1')
+    const snap = r.list()
+    expect(snap.runs).toHaveLength(1)
+    for (const entry of snap.runs) {
+      expect(entry).not.toHaveProperty('pipeline')
+    }
+  })
+
+  it('pipeline handle never leaks into onChange delta run DTO', () => {
+    const deltas: any[] = []
+    const r = new LiveRunRegistry(d => deltas.push(d))
+    r.upsert(run())
+    r.bindPipeline('r1', {} as Pipeline, 'b1')
+    r.patch('r1', { phase: 'compose' })
+    for (const d of deltas) {
+      if (d.kind === 'upsert' && d.run) {
+        expect(d.run).not.toHaveProperty('pipeline')
+      }
+    }
+  })
+
+  it('bindPipeline/unbindPipeline do NOT emit onChange deltas or bump version', () => {
+    const deltas: any[] = []
+    const r = new LiveRunRegistry(d => deltas.push(d))
+    r.upsert(run())
+    const vAfterUpsert = r.version()
+    r.bindPipeline('r1', {} as Pipeline, 'b1')
+    r.unbindPipeline('r1')
+    expect(r.version()).toBe(vAfterUpsert)
+    expect(deltas).toHaveLength(1)
   })
 })
