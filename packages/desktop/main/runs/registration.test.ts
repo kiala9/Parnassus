@@ -184,6 +184,15 @@ function makeSpyRegistry(
     version() {
       return inner.version()
     },
+    bindPipeline(runId: string, pipeline: Pipeline, bookId: string): void {
+      return inner.bindPipeline(runId, pipeline, bookId)
+    },
+    pipelineFor(runId: string) {
+      return inner.pipelineFor(runId)
+    },
+    unbindPipeline(runId: string): void {
+      return inner.unbindPipeline(runId)
+    },
   } as unknown as LiveRunRegistry
 
   return {

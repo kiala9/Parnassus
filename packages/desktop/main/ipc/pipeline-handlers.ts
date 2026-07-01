@@ -1529,6 +1529,7 @@ export function registerPipelineHandlers(
       const internals = current.pipeline as unknown as PipelineInternals
       const meta = internals.runArchiveStore.readMeta(input.runId)
       const result = handlePurgeStagedRun(internals.runArchiveStore, input)
+      liveRuns.unbindPipeline(input.runId)
       broadcastForHandler(null, 'event:run-purged', {
         runId: input.runId,
         chapter: meta.chapter,
@@ -1876,6 +1877,7 @@ export function registerPipelineHandlers(
         status: 'running',
         startedAt: activeRun.startedAt,
       })
+      liveRuns.bindPipeline(runId, current.pipeline, current.summary.bookId)
 
       const focusedWindow = BrowserWindow.getFocusedWindow()
         ?? BrowserWindow.getAllWindows()[0]
@@ -3153,6 +3155,7 @@ async function runWithActiveRun<T>(
     status: 'running',
     startedAt: activeRun.startedAt,
   })
+  liveRuns.bindPipeline(runId, current.pipeline, current.summary.bookId)
 
   const win = BrowserWindow.getFocusedWindow()
     ?? BrowserWindow.getAllWindows()[0]
@@ -3820,6 +3823,7 @@ function launchRecoveryRun(args: {
   }
   abortedRunIds.delete(runId)
   bookManager.markRunInFlight(true)
+  liveRuns.bindPipeline(runId, args.current.pipeline, args.current.summary.bookId)
 
   let focusedWindow: BrowserWindow | null = null
   try {
