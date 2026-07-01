@@ -340,6 +340,7 @@
 /* SP-C Ship 2: 放映券 Ticket + blank state. Namespaces cc-t / cc-p / cc-h / cc-b. */
 .cc-ticket {
   position: relative;
+  flex-shrink: 0;
   margin-top: 10px;
   background: linear-gradient(180deg, var(--color-panel-muted), var(--color-panel));
   border: 1px solid var(--border-default);
@@ -535,6 +536,9 @@
 
 .cc-routing {
   position: relative;
+  /* Keep natural height so the panel (flex column, overflow-y:auto) scrolls the
+     12-frame grid instead of flex-squishing it — overflow:hidden would clip. */
+  flex-shrink: 0;
   overflow: hidden;
   background: linear-gradient(180deg, #221b17 0%, #16110f 100%);
   border: 1px solid #000;
@@ -605,12 +609,12 @@
   justify-content: center;
   flex-shrink: 0;
 }
-.cc-planner-hd .cc-dft .cc-dft-logo svg {
+.cc-planner-hd .cc-dft .cc-dft-logo img {
   width: 13px;
   height: 13px;
   display: block;
 }
-.cc-planner-hd .cc-dft .cc-dft-logo svg.is-mono {
+.cc-planner-hd .cc-dft .cc-dft-logo img.is-mono {
   filter: invert(1) brightness(.92);
 }
 .cc-planner-hd .cc-dft .cc-dft-name {
@@ -785,12 +789,12 @@
   justify-content: center;
   flex-shrink: 0;
 }
-.cc-frame .cc-rt .cc-lg svg {
+.cc-frame .cc-rt .cc-lg img {
   width: 13px;
   height: 13px;
   display: block;
 }
-.cc-frame .cc-rt .cc-lg svg.is-mono {
+.cc-frame .cc-rt .cc-lg img.is-mono {
   filter: invert(1) brightness(.92);
 }
 .cc-frame .cc-rt .cc-nm {
