@@ -846,14 +846,20 @@
   bottom: -14px;
   width: 78px;
   height: 78px;
-  opacity: .08;
+  /* Inline <svg fill="currentColor"> — give it an explicit LIGHT color so the
+     faint watermark reads on the dark frame. (The old is-mono invert(1) was for
+     an <img> of a dark logo; on a light currentColor svg it flipped to dark →
+     invisible.) */
+  color: var(--text-1);
+  opacity: .1;
   pointer-events: none;
   z-index: 1;
   filter: saturate(0);
   transition: opacity var(--t-fast);
 }
 .cc-frame .cc-wm.is-mono {
-  filter: invert(1) saturate(0);
+  /* no invert: the inline svg is already light via currentColor */
+  filter: saturate(0);
 }
 .cc-frame.is-inherited:hover .cc-wm {
   opacity: .13;
