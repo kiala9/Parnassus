@@ -343,7 +343,7 @@ describe('continuity sidecar/writeback IPC', () => {
       runId: 'run-legacy-runtime',
       action: 'accept-issue',
       issueId: 'ci-sidecar',
-    })).rejects.toThrow(/is not the live run/)
+    })).rejects.toThrow(/gate action rejected/)
 
     // Guard rejects before any park or broadcast — no legacy fallback, no event.
     expect(legacyPark).not.toHaveBeenCalled()
@@ -375,7 +375,7 @@ describe('continuity sidecar/writeback IPC', () => {
       runId: 'run-already-parked-runtime',
       action: 'accept-issue',
       issueId: 'ci-sidecar',
-    })).rejects.toThrow(/is not the live run/)
+    })).rejects.toThrow(/gate action rejected/)
 
     expect(send).not.toHaveBeenCalled()
   })

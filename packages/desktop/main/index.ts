@@ -323,7 +323,7 @@ void app.whenReady().then(async () => {
       win.webContents.send('event:live-runs-changed', delta)
     }
   })
-  wirePipelineHandlers({ outlineHandlers, liveRuns: liveRunsRegistry })
+  wirePipelineHandlers({ outlineHandlers, liveRuns: liveRunsRegistry, resolveBookRoot })
   registerLiveRunsHandlers({
     registry: liveRunsRegistry,
     abortChapterWrite: (runId) => { abortActiveRun(runId) },

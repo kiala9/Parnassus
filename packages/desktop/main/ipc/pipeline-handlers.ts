@@ -164,7 +164,7 @@ import {
   type ResumePlan,
 } from './retry-staged.js'
 import { flushReadUsageAtApprove } from './session-handlers'
-import { assertGateActionLive, readRunMetaBookId } from './gate-resolve-guard.js'
+import { assertGateActionLive, readRunMetaBookId, assertGateActionAuthority, type GateAuthorityDeps } from './gate-resolve-guard.js'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type GeneratePlanRequest = IpcRequest['outline:generate-plan']
@@ -211,6 +211,8 @@ interface PipelineHandlerDependencies {
   readonly broadcast?: typeof broadcast
   readonly outlineHandlers?: PipelineOutlineBridge
   readonly liveRuns?: LiveRunRegistry
+  /** SP-D: resolves a bookId to its on-disk root (for cross-book gate resolve). */
+  readonly resolveBookRoot?: (bookId: string) => string | null
 }
 
 interface GeneratePlanDeps {
@@ -1031,6 +1033,61 @@ export function hasPendingContinuityGate(runId: string): boolean {
 }
 
 let pipelineDeps: PipelineHandlerDependencies = {}
+
+/**
+ * SP-D Task 4: Build GateAuthorityDeps for the authority predicate.
+ * Assembles the locator deps (liveRuns + bookManager + resolveBookRoot) and
+ * the archive readMeta + pending-gate sets from the handler module state.
+ */
+function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthorityDeps {
+  const resolveBookRoot = pipelineDeps.resolveBookRoot
+    ?? ((bookId: string) => {
+      const current = bookManager.getCurrent()
+      if (current?.summary.bookId === bookId) return current.summary.path
+      return null
+    })
+  return {
+    liveRuns,
+    resolveBookRoot,
+    getCurrentBook: () => {
+      const current = bookManager.getCurrent()
+      if (!current) return null
+      return {
+        pipeline: current.pipeline,
+        bookId: current.summary.bookId,
+        bookRoot: current.summary.path,
+      }
+    },
+    readArchiveMetaBookId: (bookRoot: string, runId: string) => {
+      // Re-open a fresh FsRunArchiveStore for the target book root to read
+      // the meta. This avoids mutating the current book's archive store and
+      // works cross-book. Falls back to the current store when bookRoot
+      // matches the current book's path.
+      const current = bookManager.getCurrent()
+      if (current && current.summary.path === bookRoot) {
+        return readRunMetaBookId(runArchiveStore, runId)
+      }
+      try {
+        const { FsRunArchiveStore } = require('@muses/writing-core') as {
+          FsRunArchiveStore: new (opts: { rootDir: string }) => { readMeta(runId: string): { bookId: string } }
+        }
+        const store = new FsRunArchiveStore({ rootDir: bookRoot })
+        return readRunMetaBookId(store, runId)
+      } catch {
+        return undefined
+      }
+    },
+    openBookPipeline: async (bookRoot: string) => {
+      const summary = await bookManager.open(bookRoot)
+      const opened = bookManager.getCurrent()
+      if (!opened) throw new Error(`failed to open book at ${bookRoot}`)
+      return { pipeline: opened.pipeline, bookId: summary.bookId }
+    },
+    readMeta: (runId: string) => runArchiveStore.readMeta(runId),
+    pendingReviseGateRunIds: new Set(pendingReviseGates.keys()),
+    pendingContinuityGateRunIds: new Set(pendingContinuityGates.keys()),
+  }
+}
 
 export function abortActiveRun(targetRunId?: string): void {
   if (!activeRun) return
@@ -2007,13 +2064,10 @@ export function registerPipelineHandlers(
       const current = bookManager.getCurrent()
       if (!current) throw new Error('no active book')
       const internals = current.pipeline as unknown as PipelineInternals
-      assertGateActionLive({
-        runId: input.runId,
-        activeRun: activeRun ? { runId: activeRun.runId, bookId: activeRun.bookId } : null,
-        pendingRunIds: new Set(pendingReviseGates.keys()),
-        currentBookId: current.summary.bookId,
-        metaBookId: readRunMetaBookId(internals.runArchiveStore, input.runId),
-      })
+      await assertGateActionAuthority(
+        buildGateAuthorityDeps(internals.runArchiveStore),
+        input.runId,
+      )
       const resolver = pendingReviseGates.get(input.runId)
       if (!resolver) throw new Error('no pending gate')
       const payload = pendingReviseGatePayloads.get(input.runId)
@@ -2055,13 +2109,10 @@ export function registerPipelineHandlers(
       if (!current) throw new Error('no active book')
       const pipeline = current.pipeline
       const internals = current.pipeline as unknown as PipelineInternals
-      assertGateActionLive({
-        runId: input.runId,
-        activeRun: activeRun ? { runId: activeRun.runId, bookId: activeRun.bookId } : null,
-        pendingRunIds: new Set(pendingReviseGates.keys()),
-        currentBookId: current.summary.bookId,
-        metaBookId: readRunMetaBookId(internals.runArchiveStore, input.runId),
-      })
+      await assertGateActionAuthority(
+        buildGateAuthorityDeps(internals.runArchiveStore),
+        input.runId,
+      )
       if (activeRun?.runId !== input.runId && !pendingReviseGates.has(input.runId)) {
         throw new Error('pipeline:resolve-story-conflict: unknown runId')
       }
@@ -2155,13 +2206,10 @@ export function registerPipelineHandlers(
       const pipeline = current.pipeline
 
       const internals = current.pipeline as unknown as PipelineInternals
-      assertGateActionLive({
-        runId: input.runId,
-        activeRun: activeRun ? { runId: activeRun.runId, bookId: activeRun.bookId } : null,
-        pendingRunIds: new Set(pendingContinuityGates.keys()),
-        currentBookId: current.summary.bookId,
-        metaBookId: readRunMetaBookId(internals.runArchiveStore, input.runId),
-      })
+      await assertGateActionAuthority(
+        buildGateAuthorityDeps(internals.runArchiveStore),
+        input.runId,
+      )
 
       if (input.action === 'delegate-to-reviser') {
         if (!input.issueId) throw new Error('issueId required')
