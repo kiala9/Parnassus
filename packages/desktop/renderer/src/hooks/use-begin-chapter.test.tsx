@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useBeginChapter } from './use-begin-chapter'
 
@@ -243,6 +243,11 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
 
   beforeEach(() => {
     emitter = setupMuses()
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('INITIAL renames cost (was costUsd) — costUsd is no longer in state', () => {
