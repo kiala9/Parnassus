@@ -10,14 +10,20 @@
   right: calc(var(--right-col, 0px) + 16px);
   width: 316px;
   max-height: calc(100vh - var(--h-title-bar) - 46px - 120px);
-  /* Panel scrolls as a safety (so the routing view + a tall ticket/notification
-     stack stay reachable); the long 来源胶卷 list scrolls WITHIN its own module
-     (bounded max-height) so it doesn't inflate the whole panel. */
-  overflow-y: auto;
+  /* E: sticky-ticket + module regions. The panel itself doesn't scroll — the
+     ticket is the fixed anchor (flex-shrink:0), and the notification stack /
+     来源胶卷 are flex regions that each scroll WITHIN themselves. (The routing
+     view is a separate .cc-panel instance that overrides this to overflow-y:auto.) */
+  overflow: hidden;
   z-index: 75;
   display: flex;
   flex-direction: column;
   animation: popover-in 200ms var(--ease-out);
+}
+/* The routing view is a separate .cc-panel instance — it scrolls as a whole
+   (the 12-agent 胶片 grid), unlike the status view's fixed-region layout. */
+.cc-panel--routing {
+  overflow-y: auto;
 }
 
 /* Cinema/glass/easing design tokens from the console prototype
@@ -47,7 +53,11 @@
   gap: 0;
   position: relative;
   margin-bottom: 11px;
-  flex-shrink: 0;
+  /* E region: the notification stack takes its natural height but shrinks +
+     scrolls internally when space is tight (the ticket anchor keeps priority). */
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .cc-nstack.exp {
@@ -630,7 +640,14 @@
 .cc-sources {
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
+  flex: 0 0 auto;
+}
+/* E region: when open, 来源 takes the space below the ticket and scrolls its list
+   internally. flex-basis:auto (NOT 0) so the reel header never collapses to zero
+   — the earlier flex:1 1 0 made the whole module vanish when space was tight. */
+.cc-sources.is-open {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .cc-sources.is-open .cc-roll-hd {
   border-bottom-left-radius: 0;
@@ -643,10 +660,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  /* Bounded + internal scroll: the 40-item list scrolls within its own module
-     instead of inflating the whole panel. Own surface (--frame-bg) — the panel
-     is chrome-less, so without it the list renders transparent. */
-  max-height: 300px;
+  /* Scrolls within its own region (the space below the ticket). Own surface
+     (--frame-bg) — the panel is chrome-less, so without it it renders transparent. */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   background: var(--frame-bg);
   border: 1px solid #000;

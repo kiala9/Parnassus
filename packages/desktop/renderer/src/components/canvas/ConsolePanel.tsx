@@ -99,7 +99,7 @@ export function ConsolePanel({
 
   if (view === 'routing') {
     return (
-      <div className="cc-panel">
+      <div className="cc-panel cc-panel--routing">
         <ConsoleRoutingView onBack={onBackToStatus ?? (() => {})} />
       </div>
     )
