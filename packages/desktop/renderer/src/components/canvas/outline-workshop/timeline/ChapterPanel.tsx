@@ -6,6 +6,7 @@ import { BeatEditor } from './BeatEditor.js'
 import { CertificationBar } from './CertificationBar.js'
 import { IconSparkle, IconLock, IconRetry, IconSpinner } from '../../../icons.js'
 import { useLiveRuns } from '../../../../hooks/use-live-runs.js'
+import { computePlanState } from '../../plan-state'
 
 type PanelTab = 'outline' | 'pipeline' | 'write'
 
@@ -212,9 +213,8 @@ export function ChapterPanel({
   }
 
   const activePlan = node.activePlanId ? doc.plans[node.activePlanId] : undefined
-  const isStale =
-    !!activePlan &&
-    (activePlan.status === 'stale' || activePlan.derivedFromNodeVersion < node.version)
+  const planState = computePlanState(doc, node.id)
+  const isStale = planState === 'stale'
 
   // Generate-plan lifecycle lives in the reducer (keyed by nodeId), not
   // local useState, so an in-flight generation plus its result/conflict
@@ -476,8 +476,8 @@ export function ChapterPanel({
             <div className="ow-plan-card">
               <div className="ow-plan-card-head">
                 <span className="ow-plan-card-title">执行计划</span>
-                <span className={`ow-plan-status${isStale ? ' stale' : ''}`}>
-                  {isStale ? '可能过时' : 'approved'}
+                <span className={`ow-plan-status${planState === 'stale' ? ' stale' : ''}`}>
+                  {planState === 'stale' ? '纲已过时' : planState}
                 </span>
               </div>
               {activePlan.goal && (

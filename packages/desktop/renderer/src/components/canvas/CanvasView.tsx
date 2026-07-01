@@ -15,6 +15,7 @@ import { CanvasUtilityBar } from './CanvasUtilityBar'
 import { PipelineCertGuardModal } from './PipelineCertGuardModal'
 import { PipelinePlanGateModal } from './PipelinePlanGateModal'
 import { resolveChapterCertState, type ChapterCertState } from './resolve-chapter-cert-state'
+import { computePlanState } from './plan-state'
 import type { StagedChapterRun } from './BeginChapterButton'
 import { Composer } from './Composer'
 import { Thread } from './Thread'
@@ -107,7 +108,8 @@ export function CanvasView({
   // already has an approved persisted plan (use this plan / ignore it / cancel).
   const [planGate, setPlanGate] = useState<{
     chapter: number
-    tag: ChapterTagLite
+    tag: ChapterTagLite | undefined
+    isTakeover?: boolean
   } | null>(null)
   const chapter1Started = (current?.currentChapter ?? null) !== null
 
@@ -159,11 +161,8 @@ export function CanvasView({
             (n) => n.type === 'chapter' && n.pipelineChapter === chapter,
           )
         : undefined
-      const hasPersistedPlan = !!(
-        planNode?.activePlanId &&
-        doc?.plans?.[planNode.activePlanId]?.status === 'approved'
-      )
-      if (hasPersistedPlan) {
+      const planState = computePlanState(doc, planNode?.id)
+      if (planState === 'stale') {
         setPlanGate({ chapter, tag })
         return
       }
@@ -177,6 +176,31 @@ export function CanvasView({
       nodeId: st.nodeId,
       version: st.version,
     })
+  }
+
+  const handleTakeoverStagedRun = async (chapter: number) => {
+    const bookId = current?.bookId
+    if (!bookId || !onTakeoverStagedRun) {
+      onTakeoverStagedRun?.(chapter)
+      return
+    }
+    let doc
+    try {
+      doc = await window.muses?.outline?.load(bookId)
+    } catch {
+      // fail-open
+    }
+    const planNode = doc
+      ? Object.values(doc.nodes).find(
+          (n) => n.type === 'chapter' && n.pipelineChapter === chapter,
+        )
+      : undefined
+    const planState = computePlanState(doc, planNode?.id)
+    if (planState === 'stale') {
+      setPlanGate({ chapter, tag: undefined, isTakeover: true })
+      return
+    }
+    onTakeoverStagedRun(chapter)
   }
 
   const handleGuardBeginAnyway = () => {
@@ -233,14 +257,22 @@ export function CanvasView({
     <PipelinePlanGateModal
       chapter={planGate.chapter}
       onUsePlan={() => {
-        const { chapter, tag } = planGate
+        const { chapter, tag, isTakeover } = planGate
         setPlanGate(null)
-        onBeginChapter(chapter, tag, composerMetadataRef.current)
+        if (isTakeover) {
+          onTakeoverStagedRun?.(chapter)
+        } else {
+          onBeginChapter(chapter, tag!, composerMetadataRef.current)
+        }
       }}
       onIgnorePlan={() => {
-        const { chapter, tag } = planGate
+        const { chapter, tag, isTakeover } = planGate
         setPlanGate(null)
-        onBeginChapter(chapter, tag, composerMetadataRef.current, { ignorePlan: true })
+        if (isTakeover) {
+          onTakeoverStagedRun?.(chapter)
+        } else {
+          onBeginChapter(chapter, tag!, composerMetadataRef.current, { ignorePlan: true })
+        }
       }}
       onCancel={() => setPlanGate(null)}
     />
@@ -262,7 +294,7 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
-            ? { onResumeStagedRun: onTakeoverStagedRun }
+            ? { onResumeStagedRun: handleTakeoverStagedRun }
             : {})}
         />
         <NoBookEmptyState
@@ -295,7 +327,7 @@ export function CanvasView({
           hasBookBible={hasBookBible}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
-            ? { onResumeStagedRun: onTakeoverStagedRun }
+            ? { onResumeStagedRun: handleTakeoverStagedRun }
             : {})}
         />
         {/* P2-8 hotfix: key on bookId forces remount when switching books, so
@@ -336,7 +368,7 @@ export function CanvasView({
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
-            ? { onResumeStagedRun: onTakeoverStagedRun }
+            ? { onResumeStagedRun: handleTakeoverStagedRun }
             : {})}
         />
         <CodexScreen
@@ -373,7 +405,7 @@ export function CanvasView({
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
-            ? { onResumeStagedRun: onTakeoverStagedRun }
+            ? { onResumeStagedRun: handleTakeoverStagedRun }
             : {})}
         />
         <WorkshopScreen
@@ -416,7 +448,7 @@ export function CanvasView({
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
-            ? { onResumeStagedRun: onTakeoverStagedRun }
+            ? { onResumeStagedRun: handleTakeoverStagedRun }
             : {})}
         />
         <NoActiveSessionState {...noActiveSessionProps} />
@@ -443,7 +475,7 @@ export function CanvasView({
         onOpenCodex={openCodex}
         {...(stagedRuns !== undefined ? { stagedRuns } : {})}
         {...(onTakeoverStagedRun !== undefined
-          ? { onResumeStagedRun: onTakeoverStagedRun }
+          ? { onResumeStagedRun: handleTakeoverStagedRun }
           : {})}
       />
       <Thread

@@ -160,7 +160,7 @@ describe('CanvasView begin chapter model forwarding', () => {
     })
   })
 
-  it('passes staged runs to the begin button and resumes by chapter', () => {
+  it('passes staged runs to the begin button and resumes by chapter', async () => {
     const onTakeoverStagedRun = vi.fn()
     render(
       <CanvasView
@@ -193,7 +193,9 @@ describe('CanvasView begin chapter model forwarding', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /继续第 8 章/ }))
 
-    expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
+    await waitFor(() => {
+      expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
+    })
   })
 
   it('opens Codex management even after chapter 1 has started', () => {
@@ -319,37 +321,37 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
     delete (window as unknown as { muses?: unknown }).muses
   })
 
-  function makeDocWithPlan() {
+  function makeDocWithPlan(status: string = 'approved', derivedFromNodeVersion: number = 2) {
     const doc = makeDoc('certified')
     ;(doc.nodes['ch-8'] as { activePlanId?: string }).activePlanId = 'plan-8'
     doc.plans = {
       'plan-8': {
         id: 'plan-8', nodeId: 'ch-8', memo: 'm', goal: 'g', threadRefs: [],
-        status: 'approved', derivedFromNodeVersion: 3, resolvedCodexSnapshot: {},
+        status: status as any, derivedFromNodeVersion, resolvedCodexSnapshot: {},
         usedContext: {}, source: 'planner', createdAt: now, updatedAt: now,
       },
     }
     return doc
   }
 
-  it('opens the plan gate when a certified chapter already has an approved plan', async () => {
-    stubMuses(makeDocWithPlan())
+  it('opens the plan gate when a certified chapter already has a stale approved plan', async () => {
+    stubMuses(makeDocWithPlan('approved', 2))
     const onBeginChapter = renderCanvas()
 
     fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
 
-    expect(await screen.findByText(/已有执行计划/)).toBeInTheDocument()
+    expect(await screen.findByText(/执行计划已过时/)).toBeInTheDocument()
     expect(onBeginChapter).not.toHaveBeenCalled()
   })
 
-  it('用这份 begins normally (no ignorePlan)', async () => {
-    stubMuses(makeDocWithPlan())
+  it('用旧计划 begins normally (no ignorePlan)', async () => {
+    stubMuses(makeDocWithPlan('approved', 2))
     const onBeginChapter = renderCanvas()
 
     fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
-    await screen.findByText(/已有执行计划/)
+    await screen.findByText(/执行计划已过时/)
 
-    fireEvent.click(screen.getByText('用这份'))
+    fireEvent.click(screen.getByText('用旧计划'))
     await waitFor(() => {
       expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
     })
@@ -357,11 +359,11 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
   })
 
   it('不使用此纲 begins with ignorePlan', async () => {
-    stubMuses(makeDocWithPlan())
+    stubMuses(makeDocWithPlan('approved', 2))
     const onBeginChapter = renderCanvas()
 
     fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
-    await screen.findByText(/已有执行计划/)
+    await screen.findByText(/执行计划已过时/)
 
     fireEvent.click(screen.getByText('不使用此纲'))
     await waitFor(() => {
@@ -369,6 +371,102 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
         ignorePlan: true,
       })
     })
+  })
+
+  it('silently begins when a certified chapter has a fresh approved plan', async () => {
+    stubMuses(makeDocWithPlan('approved', 3))
+    const onBeginChapter = renderCanvas()
+
+    fireEvent.click(screen.getByRole('button', { name: /开始第 8 章/ }))
+
+    await waitFor(() => {
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
+    })
+    expect(screen.queryByText(/执行计划已过时/)).toBeNull()
+  })
+
+  it('gates takeover/resume on stale plan state', async () => {
+    stubMuses(makeDocWithPlan('approved', 2))
+    const onBeginChapter = vi.fn()
+    const onTakeoverStagedRun = vi.fn()
+    render(
+      <CanvasView
+        activeSessionId="session-1"
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={onBeginChapter}
+        runInFlight={false}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+        stagedRuns={[{ runId: 'run-8', bookId: 'book-1', chapter: 8, recoverable: true }]}
+        onTakeoverStagedRun={onTakeoverStagedRun}
+        outlineWorkshopOpen={false}
+        onOpenOutlineWorkshop={vi.fn()}
+        onCloseOutlineWorkshop={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /继续第 8 章/ }))
+    expect(await screen.findByText(/执行计划已过时/)).toBeInTheDocument()
+    expect(onTakeoverStagedRun).not.toHaveBeenCalled()
+
+    // Test that using old plan resumes takeover
+    fireEvent.click(screen.getByText('用旧计划'))
+    await waitFor(() => {
+      expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
+    })
+  })
+
+  it('silently resumes takeover when plan is fresh approved', async () => {
+    stubMuses(makeDocWithPlan('approved', 3))
+    const onBeginChapter = vi.fn()
+    const onTakeoverStagedRun = vi.fn()
+    render(
+      <CanvasView
+        activeSessionId="session-1"
+        onToggleRightSidebar={vi.fn()}
+        isRightSidebarVisible
+        onTogglePipeline={vi.fn()}
+        isPipelineOpen={false}
+        isRoutingOpen={false}
+        onToggleRouting={vi.fn()}
+        onBeginChapter={onBeginChapter}
+        runInFlight={false}
+        onOpenBookPicker={vi.fn()}
+        onOpenNewBookWizard={vi.fn()}
+        onOpenSettings={vi.fn()}
+        noActiveSessionProps={{
+          scope: { kind: 'book', bookId: 'book-1' },
+          refs: [],
+          onOpenSession: vi.fn(),
+          onNewSession: vi.fn(),
+        }}
+        onAdopt={vi.fn()}
+        stagedRuns={[{ runId: 'run-8', bookId: 'book-1', chapter: 8, recoverable: true }]}
+        onTakeoverStagedRun={onTakeoverStagedRun}
+        outlineWorkshopOpen={false}
+        onOpenOutlineWorkshop={vi.fn()}
+        onCloseOutlineWorkshop={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /继续第 8 章/ }))
+    await waitFor(() => {
+      expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
+    })
+    expect(screen.queryByText(/执行计划已过时/)).toBeNull()
   })
 
   it('begins immediately when a certified chapter has no plan (fast path)', async () => {
@@ -380,7 +478,7 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
     await waitFor(() => {
       expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
     })
-    expect(screen.queryByText(/已有执行计划/)).toBeNull()
+    expect(screen.queryByText(/执行计划已过时/)).toBeNull()
   })
 
   it('does not open the guard modal when chapter is certified', async () => {
