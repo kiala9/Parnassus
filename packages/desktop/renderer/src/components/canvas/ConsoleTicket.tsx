@@ -3,7 +3,6 @@ import { IconX } from '../icons'
 import { buildStations } from './build-stations'
 import { ConsoleStations } from './ConsoleStations'
 import { ConsoleSources } from './ConsoleSources'
-import { PipelineCounters } from './PipelineCounters'
 
 import { ConsoleCredit } from './ConsoleCredit'
 
@@ -75,6 +74,7 @@ export function ConsoleTicket({
   const statusLabel = STATUS_LABEL[state.status] ?? state.status
 
   return (
+    <>
     <div className="cc-ticket">
       <div className="cc-tk-head">
         <span className="cc-admit">
@@ -133,9 +133,11 @@ export function ConsoleTicket({
         liveMs={state.durationMs}
       />
 
-      <PipelineCounters llmCallCount={state.llmCallCount} cost={state.cost} />
-      <ConsoleSources sources={state.sources} />
       <ConsoleCredit modelOverride={state.modelOverride} onOpenRouting={onOpenRouting} />
     </div>
+    {/* 来源胶卷 is a separate card BELOW the ticket — mockup roll-hd is a sibling
+        of .ticket, not inside it. Renders null when there are no sources. */}
+    <ConsoleSources sources={state.sources} />
+    </>
   )
 }

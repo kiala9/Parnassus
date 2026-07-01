@@ -34,7 +34,14 @@ export function ConsoleStations({
     <div className="cc-prog">
       {rows.map((row, i) => (
         <Fragment key={row.id}>
-          {row.postDivider && <div className="cc-stub">后处理 · 存根</div>}
+          {row.postDivider && (
+            <>
+              {/* perforation before the 后处理 section (mockup: .perf before .stublabel).
+                  Negative margin spans the ticket edges past the .cc-prog padding. */}
+              <div className="cc-perf" aria-hidden style={{ margin: '4px -14px 2px' }} />
+              <div className="cc-stub">后处理 · 存根</div>
+            </>
+          )}
           <div className={`cc-prow is-${row.state}`}>
             <span className="cc-num">
               {row.state === 'done' ? (
