@@ -17,6 +17,26 @@
   animation: popover-in 200ms var(--ease-out);
 }
 
+/* Cinema/glass/easing design tokens from the console prototype
+   (cinema-console-v2). Scoped to the panel so the app's global palette is
+   untouched — the console was authored against these; the app lacked them so
+   frames/frost/animations silently degraded (film frames rendered --color-panel
+   too light, notification cards lost their frost, bloom easing fell back). */
+.cc-panel {
+  --film-base: #15110f;
+  --film-perf: #0d0a09;
+  --frame-bg: #1c1815;
+  --gold: #e3b341;
+  --gold-soft: rgba(227, 179, 65, .14);
+  --gold-border: rgba(227, 179, 65, .34);
+  --accent-green-soft: rgba(16, 185, 129, .15);
+  --frost: blur(28px) saturate(1.55);
+  --glass-bg-hover: rgba(255, 255, 255, .07);
+  --glass-border-hi: rgba(255, 255, 255, .20);
+  --t-bloom: 440ms;
+  --ease-soft: cubic-bezier(.32, .72, 0, 1);
+  --ease-spring: cubic-bezier(.34, 1.42, .64, 1);
+}
 
 .cc-nstack {
   display: flex;
@@ -203,7 +223,7 @@
 .cc-ncard.cc-tone-alert .cc-nico { color: var(--accent-red); }
 .cc-ncard.cc-tone-warn .cc-nico { color: var(--accent-amber); }
 .cc-ncard.cc-tone-good .cc-nico { color: var(--accent-green); }
-.cc-ncard.cc-tone-gold .cc-nico { color: var(--brand-hover); }
+.cc-ncard.cc-tone-gold .cc-nico { color: var(--gold); }
 .cc-ncard.cc-tone-info .cc-nico { color: var(--accent-blue); }
 
 .cc-ncard .cc-ndiv {
@@ -629,7 +649,7 @@
   text-overflow: ellipsis;
 }
 .cc-planner-hd .cc-dft .cc-dft-name .cc-star {
-  color: var(--brand-hover);
+  color: var(--gold);
   display: inline-flex;
   flex-shrink: 0;
 }
@@ -701,14 +721,14 @@
 }
 .cc-strip {
   position: relative;
-  background: var(--color-rail);
+  background: var(--film-base);
   border-top: 1px solid #000;
   border-bottom: 1px solid #000;
 }
 .cc-strip .cc-fperf {
   height: 13px;
-  background: var(--color-rail);
-  background-image: repeating-linear-gradient(to right, var(--color-panel-muted) 0 9px, transparent 9px 21px);
+  background: var(--film-base);
+  background-image: repeating-linear-gradient(to right, var(--film-perf) 0 9px, transparent 9px 21px);
   background-size: 100% 6px;
   background-position: center;
   background-repeat: repeat-x;
@@ -720,7 +740,7 @@
   padding: 12px 14px;
 }
 .cc-frame {
-  background: var(--color-panel);
+  background: var(--frame-bg);
   border: 1px solid rgba(231,229,228,.07);
   border-radius: var(--r-sm);
   padding: 9px 9px 10px;
@@ -809,7 +829,7 @@
   position: absolute;
   top: 7px;
   right: 8px;
-  color: var(--brand-hover);
+  color: var(--gold);
   display: inline-flex;
   filter: drop-shadow(0 0 4px rgba(227,179,65,.4));
   z-index: 3;
@@ -839,7 +859,7 @@
   opacity: .13;
 }
 .cc-frame.is-custom {
-  background: linear-gradient(180deg, rgba(225,112,104,.10), var(--color-panel) 55%);
+  background: linear-gradient(180deg, rgba(225,112,104,.10), var(--frame-bg) 55%);
   border-color: var(--brand-border);
 }
 .cc-frame.is-custom .cc-no {
