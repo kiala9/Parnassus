@@ -377,7 +377,9 @@
   flex-shrink: 0;
   margin-top: 10px;
   background: linear-gradient(180deg, var(--color-panel-muted), var(--color-panel));
-  border: 1px solid var(--border-default);
+  /* #000 like the mockup — a light border reads as a white frame on the dark
+     panel; the inset highlight in box-shadow gives the edge, not the border. */
+  border: 1px solid #000;
   border-radius: var(--r-md);
   box-shadow: var(--shadow-lg), inset 0 1px 0 rgba(255, 255, 255, .05);
   overflow: hidden;

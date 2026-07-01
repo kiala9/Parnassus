@@ -44,7 +44,11 @@ export function ConsolePanel({
       const target = e.target as Element | null
       if (
         !target?.closest('.cc-panel') &&
-        !target?.closest('.util-btn-pipeline')
+        !target?.closest('.util-btn-pipeline') &&
+        // The console links to the ReviewBoard gate (查看审计 → open-run). Don't
+        // dismiss the run surface while the user is handling the gate / transcript
+        // in the right sidebar — that's complementary, not "outside".
+        !target?.closest('.right-sidebar')
       ) {
         onClose()
       }
