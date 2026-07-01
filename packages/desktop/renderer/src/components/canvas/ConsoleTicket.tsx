@@ -1,17 +1,19 @@
 import type { RunState } from '../../hooks/use-begin-chapter'
 import { IconX } from '../icons'
 import { buildStations } from './build-stations'
-import { ProgressSection } from './ProgressSection'
+import { ConsoleStations } from './ConsoleStations'
 import { PipelineCounters } from './PipelineCounters'
 
 import { ConsoleCredit } from './ConsoleCredit'
 
 // SP-C Ship 2 — 放映券 Ticket. A punch-card chrome (ADMIT ONE stub, elapsed +
-// abort header, 7-hole progress) wrapping the REUSED <ProgressSection> +
-// <PipelineCounters>. Zero new pipeline data; the station rows / per-stage
-// cost / 后处理 divider / 进行中 pill all come from ProgressSection. idle →
-// blank state (未有排场). Credit (导演署名, Ship 4) + Sources (Ship 5) are out
-// of scope here.
+// abort header, 7-hole progress) wrapping <ConsoleStations> + <PipelineCounters>.
+// idle → blank state (未有排场). Sources reel (Ship 5 Task 3) is out of scope here.
+//
+// Ship 5: the station rows now render via the self-contained <ConsoleStations>
+// (角色名 + 放映中 stamp + live timer) instead of the shared <ProgressSection> —
+// ProgressSection and the (Ship-3-retiring) drawer stay untouched; the
+// duplication evaporates when Ship 3 kills the drawer.
 
 const STATUS_LABEL: Partial<Record<RunState['status'], string>> = {
   running: '运行中',
@@ -122,11 +124,12 @@ export function ConsoleTicket({
 
       <div className="cc-perf" aria-hidden />
 
-      <ProgressSection
+      <ConsoleStations
         stations={stations}
         currentPhase={state.phase}
         costByPhase={state.costByPhase}
         active={isActive}
+        liveMs={state.durationMs}
       />
 
       <PipelineCounters llmCallCount={state.llmCallCount} cost={state.cost} />

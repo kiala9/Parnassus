@@ -35,7 +35,7 @@ function runState(overrides: Partial<RunState> = {}): RunState {
 }
 
 describe('ConsoleTicket', () => {
-  it('running: shows 第N章 + one current punch hole + reused ProgressSection 写作 row & 进行中 pill', () => {
+  it('running: shows 第N章 + one current punch hole + cinematic 写作 row (WRITER) & 放映中 stamp', () => {
     const { container } = render(
       <ConsoleTicket
         state={runState({ status: 'running', chapter: 3, phase: 'writing' })}
@@ -45,9 +45,10 @@ describe('ConsoleTicket', () => {
     expect(screen.getByText('第 3 章')).toBeInTheDocument()
     // punches: exactly one 'now' hole at the current station
     expect(container.querySelectorAll('.cc-hole.now')).toHaveLength(1)
-    // reuse proof: the station row + 进行中 pill come from <ProgressSection>
+    // cinematic station row: role + label + 放映中 stamp come from <ConsoleStations>
     expect(screen.getByText('写作')).toBeInTheDocument()
-    expect(screen.getByText('进行中')).toBeInTheDocument()
+    expect(screen.getByText('WRITER')).toBeInTheDocument()
+    expect(screen.getByText('放映中')).toBeInTheDocument()
   })
 
   it('abort: fires onAbort when active, button absent when completed', () => {
@@ -79,10 +80,13 @@ describe('ConsoleTicket', () => {
     expect(container.querySelector('.prs-section')).toBeNull()
   })
 
-  it('costByPhase flows through reused ProgressSection stationCost (reuse, not rewrite)', () => {
+  it('costByPhase flows through ConsoleStations/deriveConsoleStationRows station cost', () => {
+    // phase 'writing' puts 'plan' one station in the past (done, non-current)
+    // so its cost renders as .cc-pval — the current station shows the 放映中
+    // stamp instead of its cost (see ConsoleStations Task 2 spec).
     render(
       <ConsoleTicket
-        state={runState({ status: 'running', phase: 'planning', costByPhase: { planning: 0.0021 } })}
+        state={runState({ status: 'running', phase: 'writing', costByPhase: { planning: 0.0021 } })}
         onAbort={vi.fn()}
       />,
     )

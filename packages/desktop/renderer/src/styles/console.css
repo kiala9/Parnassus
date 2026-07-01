@@ -440,9 +440,108 @@
   margin: 2px 14px;
   border-top: 2px dashed rgba(168, 162, 158, .22);
 }
-/* align the reused ProgressSection / PipelineCounters inside the ticket frame */
-.cc-ticket .prs-section { padding: 4px 14px 2px; }
+/* align PipelineCounters inside the ticket frame (ConsoleStations below
+   carries its own cc-prog padding, ported from the mockup) */
 .cc-ticket .pcnt { padding: 6px 14px 12px; }
+
+/* SP-C Ship 5 Task 2: 票根行 cinematic station rows (角色名 + 放映中 stamp +
+   live timer). Ported from cinema-console-v2.html lines 143–162, cc-prefixed.
+   Namespace cc-prog / cc-prow / cc-stub. */
+.cc-stub {
+  text-align: center;
+  margin: 9px 0 4px;
+  font: 600 7.5px var(--font-mono);
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--text-4);
+}
+.cc-stub::before,
+.cc-stub::after {
+  content: '';
+  display: inline-block;
+  width: 22px;
+  border-top: 1px solid var(--border);
+  vertical-align: middle;
+  margin: 0 7px;
+}
+.cc-prog { padding: 8px 14px 2px; }
+.cc-prow { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
+.cc-prow .cc-num {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 8.5px var(--font-mono);
+  background: rgba(0, 0, 0, .25);
+  border: 1px solid var(--border);
+  color: var(--text-4);
+}
+.cc-prow.is-done .cc-num {
+  background: var(--accent-green-soft);
+  border-color: color-mix(in srgb, var(--accent-green) 45%, transparent);
+  color: var(--accent-green);
+}
+.cc-prow.is-current .cc-num {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+.cc-prow.is-current .cc-num .cc-spin {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.6px solid rgba(255, 255, 255, .35);
+  border-top-color: #fff;
+  animation: cc-rot .8s linear infinite;
+}
+@keyframes cc-rot {
+  to { transform: rotate(360deg); }
+}
+.cc-prow .cc-pname { flex-shrink: 0; font: 500 12.5px var(--font-sans); color: var(--text-4); }
+.cc-prow.is-done .cc-pname { color: var(--text-2); }
+.cc-prow.is-current .cc-pname { color: var(--text-1); font-weight: 600; }
+.cc-prow .cc-role {
+  flex-shrink: 0;
+  font: 500 8px var(--font-mono);
+  letter-spacing: .03em;
+  color: var(--text-4);
+  opacity: .7;
+}
+.cc-prow .cc-lead {
+  flex: 1;
+  height: 0;
+  border-bottom: 1px dotted rgba(168, 162, 158, .3);
+  margin: 0 4px 5px;
+}
+.cc-prow .cc-pval { flex-shrink: 0; font: 500 10px var(--font-mono); color: var(--text-4); }
+.cc-prow.is-done .cc-pval { color: var(--text-3); }
+.cc-prow.is-pending { opacity: .5; }
+.cc-prow .cc-stamp {
+  flex-shrink: 0;
+  font: 700 8.5px var(--font-mono);
+  letter-spacing: .05em;
+  color: var(--brand);
+  border: 1.5px solid var(--brand);
+  border-radius: var(--r-sm);
+  padding: 2px 6px;
+  transform: rotate(-4deg);
+  background: var(--brand-soft);
+}
+.cc-prow.is-current {
+  margin: 0 -5px;
+  padding: 5px;
+  background: linear-gradient(90deg, rgba(225, 112, 104, .1), transparent);
+  border-radius: var(--r-sm);
+}
+.cc-prow .cc-live {
+  flex-shrink: 0;
+  font: 600 10px var(--font-mono);
+  color: var(--brand-hover);
+  margin-left: 6px;
+}
 
 /* ── blank 态 ── */
 .cc-blank { position: relative; padding: 34px 18px 30px; text-align: center; }
