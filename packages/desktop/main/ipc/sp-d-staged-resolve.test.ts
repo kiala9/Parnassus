@@ -538,7 +538,7 @@ function writeStagedContinuityGateRun(
     runId,
     chapter,
     phase: 'awaiting_continuity_acceptance',
-    source: 'serial-gate',
+    source: 'serial-gate' as const,
     requiresSecondConfirmation: false,
     // pending must parse as ContinuityAuditReview (needs reviewId, chapterRange,
     // status, summary, modelTrace) so buildContinuityGateResumeCandidate can
