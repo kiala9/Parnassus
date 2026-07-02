@@ -286,10 +286,16 @@ export class InMemoryDraftStore implements DraftStore {
       productRefs: {},
     };
     const state = this.stateFor(input.chapter);
+    // A non-committed (aborted partial) attempt never displaces an existing
+    // head — the chapter keeps its last good draft; the partial only joins the
+    // attempt history. It becomes head only when the chapter has nothing else.
+    const keepHead = status !== "committed" && state.headAttemptId !== undefined;
     state.attempts.push(attempt);
     state.contents.set(attemptId, input.text);
-    state.headAttemptId = attemptId;
-    state.headRevision = revision;
+    if (!keepHead) {
+      state.headAttemptId = attemptId;
+      state.headRevision = revision;
+    }
     return this.pinnedFrom(input.chapter, attempt);
   }
 

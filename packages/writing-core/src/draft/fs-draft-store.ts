@@ -222,13 +222,23 @@ export class FsDraftStore implements DraftStore {
         productRefs: {},
       };
       const index = this.readIndexIfExists(input.chapter);
+      // A non-committed (aborted partial) attempt never displaces an existing
+      // head — draft.md keeps the last good draft; the partial only joins the
+      // attempt history. It becomes head only when the chapter has nothing else.
+      const keepHead = status !== "committed" && index !== undefined;
       const nextIndex: DraftAttemptIndex = {
         chapter: input.chapter,
-        headAttemptId: attemptId,
-        headRevision: revision,
+        headAttemptId: keepHead ? index.headAttemptId : attemptId,
+        headRevision: keepHead ? index.headRevision : revision,
         attempts: [...(index?.attempts ?? []), attempt],
       };
-      this.writeCommittedAttempt(input.chapter, attempt, input.text, nextIndex);
+      if (keepHead) {
+        atomicWriteFile(this.attemptTextPath(input.chapter, attemptId), input.text);
+        writeJson(this.attemptJsonPath(input.chapter, attemptId), attempt);
+        this.writeIndex(input.chapter, nextIndex);
+      } else {
+        this.writeCommittedAttempt(input.chapter, attempt, input.text, nextIndex);
+      }
       return this.pinnedFromAttempt(input.chapter, attempt, input.text);
     });
   }
