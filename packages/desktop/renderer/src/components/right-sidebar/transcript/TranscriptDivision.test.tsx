@@ -7,25 +7,15 @@ import type { RunIndexEntry } from '@muses/writing-contracts'
 import { RunTabsProvider, useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { TranscriptDivision } from './TranscriptDivision.js'
 import { BoardsModeProvider } from '../../../contexts/boards-mode.js'
-import { RunGateProvider } from '../../../contexts/run-gate.js'
+import { RunGateStoreProvider } from '../../../contexts/run-gate-store.js'
 
-// Production wraps the whole app tree in RunGateProvider (App.tsx). The boards
-// transcript shell renders ReviewBoardGates, which calls useRunGate(), so the
-// harness must supply the provider too. None of these runs are live, so a
-// minimal non-live value is sufficient.
-const runGateValue = {
-  state: { runId: null, status: 'idle', reviseGate: null },
-  rewrittenConflicts: [],
-  resolveStoryConflict: () => {},
-  dismissStoryConflict: () => {},
-  revokeStoryConflict: () => {},
-  resolveRevise: () => {},
-} as never
-
+// SP-D: the boards transcript shell renders ReviewBoardGates, which reads the
+// per-runId gate store. None of these runs are live, so an empty store provider
+// is sufficient (no slice → no gate rendered).
 function render(ui: React.ReactElement) {
   return rtlRender(
     <BoardsModeProvider>
-      <RunGateProvider value={runGateValue}>{ui}</RunGateProvider>
+      <RunGateStoreProvider>{ui}</RunGateStoreProvider>
     </BoardsModeProvider>,
   )
 }
