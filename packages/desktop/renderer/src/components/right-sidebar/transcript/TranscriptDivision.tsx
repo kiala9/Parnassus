@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState, type MutableRefObject } from 'react'
 import { IconCheck, IconPlay, IconRetry, IconTrash } from '../../icons.js'
 import { RsTabs, type RsTab } from '../RsTabs.js'
 import { useRunEvents } from '../../../hooks/use-run-events.js'
 import { useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { useBoardsMode } from '../../../contexts/boards-mode.js'
 import { emitRendererRunPurged } from '../../../utils/run-purge-notification.js'
-import { BoardsTranscript } from './boards/BoardsTranscript.js'
+import { BoardsTranscript, type FaultSurfaceInfo } from './boards/BoardsTranscript.js'
 import { RunTheatre } from './RunTheatre.js'
 import type { RunView } from './run-view.js'
 
@@ -30,6 +30,10 @@ function requestStagedTakeover(chapter: number): void {
 
 export function TranscriptDivision() {
   const { runTabs, activeRunId, setActiveRun, closeRun } = useRunTabsContext()
+  // Fault chip (vune v4.1 层1): surface lifted from the boards shell of the
+  // active run; the ref opens that shell's incident modal from up here.
+  const [faultSurface, setFaultSurface] = useState<FaultSurfaceInfo | null>(null)
+  const openFaultModalRef = useRef<(() => void) | null>(null)
 
   if (runTabs.length === 0 || !activeRunId) {
     return <div className="rs-empty">尚无运行 · 在 Composer 开始写章，或从 Session History 选择历史运行</div>
@@ -38,6 +42,9 @@ export function TranscriptDivision() {
   const tabs: RsTab[] = runTabs.map((tab) => ({
     id: tab.runId,
     title: `第 ${pad4(tab.chapter)} 章 · ${hhmm(tab.startedAt)}`,
+    ...(tab.status === 'staged' || tab.status === 'errored'
+      ? { icon: <span className="rs-tab-fault" aria-hidden /> }
+      : {}),
   }))
   const active = runTabs.find((tab) => tab.runId === activeRunId)
 
@@ -55,11 +62,25 @@ export function TranscriptDivision() {
         onAdd={() => {}}
         allowEmpty
         showAdd={false}
+        trailing={faultSurface ? (
+          <button
+            type="button"
+            className={`tx-fault-chip${faultSurface.kind === 'errored' ? ' is-fail' : ''}${faultSurface.active ? '' : ' is-quiet'}`}
+            title="查看事故历史"
+            aria-label={`事故 ${faultSurface.count} 次 · 查看历史`}
+            onClick={() => openFaultModalRef.current?.()}
+          >
+            <span className="beacon" />
+            {faultSurface.count}
+          </button>
+        ) : undefined}
       />
       <ActiveRun
         runId={activeRunId}
         live={active.status === 'running'}
         onPurged={() => closeRun(activeRunId)}
+        onFaultSurfaceChange={setFaultSurface}
+        openFaultModalRef={openFaultModalRef}
       />
     </>
   )
@@ -69,10 +90,14 @@ function ActiveRun({
   runId,
   live,
   onPurged,
+  onFaultSurfaceChange,
+  openFaultModalRef,
 }: {
   runId: string
   live: boolean
   onPurged: () => void
+  onFaultSurfaceChange: (surface: FaultSurfaceInfo | null) => void
+  openFaultModalRef: MutableRefObject<(() => void) | null>
 }) {
   const boardsMode = useBoardsMode()
   const view = useRunEvents(runId, { live })
@@ -144,7 +169,10 @@ function ActiveRun({
   return (
     <>
       {!view.recordingComplete && <div className="tx-banner tx-banner-warn">此运行录像不完整</div>}
-      {view.status === 'staged' && (
+      {/* v4.1 D6: in boards mode the staged/errored banner rows retire — the
+          BoardStrip trailing ticker + incident modal take over. Theatre mode
+          (no BoardStrip row) keeps the standalone banners as the fallback. */}
+      {view.status === 'staged' && !boardsMode && (
         <StagedRunBanner
           view={view}
           purging={purging}
@@ -158,9 +186,26 @@ function ActiveRun({
         />
       )}
       {view.status === 'aborted' && <div className="tx-banner tx-banner-warn">已中止</div>}
-      {view.status === 'errored' && <div className="tx-banner tx-banner-err">运行出错</div>}
+      {view.status === 'errored' && !boardsMode && <div className="tx-banner tx-banner-err">运行出错</div>}
       {boardsMode
-        ? <BoardsTranscript runId={runId} live={live} />
+        ? (
+          <BoardsTranscript
+            runId={runId}
+            live={live}
+            faultControls={{
+              resume: () => { void resume() },
+              release: () => { void release() },
+              retry: () => { void retry() },
+              purge: () => { void purge() },
+              resuming,
+              releasing,
+              retrying,
+              purging,
+            }}
+            onFaultSurfaceChange={onFaultSurfaceChange}
+            openFaultModalRef={openFaultModalRef}
+          />
+        )
         : <RunTheatre view={view} live={live} />}
     </>
   )

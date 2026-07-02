@@ -21,9 +21,11 @@ export interface RsTabsProps {
    */
   allowEmpty?: boolean
   showAdd?: boolean
+  /** Right-aligned extra content on the strip (e.g. run fault chip). */
+  trailing?: ReactNode
 }
 
-export function RsTabs({ tabs, activeId, onSelect, onClose, onAdd, allowEmpty = false, showAdd = true }: RsTabsProps) {
+export function RsTabs({ tabs, activeId, onSelect, onClose, onAdd, allowEmpty = false, showAdd = true, trailing }: RsTabsProps) {
   const showCloseOnSingle = allowEmpty || tabs.length > 1
   return (
     <div className="rs-tab-strip">
@@ -62,6 +64,7 @@ export function RsTabs({ tabs, activeId, onSelect, onClose, onAdd, allowEmpty = 
           <IconPlus size={11} />
         </button>
       )}
+      {trailing}
     </div>
   )
 }

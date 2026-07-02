@@ -1,10 +1,14 @@
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState, type MutableRefObject } from 'react'
+import type { RunStagedInfo } from '@muses/writing-contracts'
 import { BoardStrip } from './BoardStrip'
 import { PlanBoard } from './PlanBoard'
 import { ProseBoard, type ProseScrollTarget } from './ProseBoard'
 import { ReviewBoardGates } from './ReviewBoardGates'
 import { CAMERA_INITIAL, cameraReduce } from './camera-state'
 import { useBoardsEvents } from './use-boards-events'
+import { FaultTicker, type FaultAction } from './FaultTicker'
+import { RunFaultModal } from './RunFaultModal'
+import { isTakeoverGatePhase } from './fault-labels'
 
 function pad4(value: number): string {
   return String(value).padStart(4, '0')
@@ -22,23 +26,91 @@ function statusLabel(status: string): string {
   return map[status] ?? status
 }
 
+/** Staged-run action handlers owned by TranscriptDivision (IPC + busy state);
+ *  the boards shell decides which of them surface where (ticker ≤2 + 详情,
+ *  modal foot = full set). */
+export interface FaultRunControls {
+  resume: () => void
+  release: () => void
+  retry: () => void
+  purge: () => void
+  resuming: boolean
+  releasing: boolean
+  retrying: boolean
+  purging: boolean
+}
+
+export interface FaultSurfaceInfo {
+  count: number
+  kind: 'staged' | 'errored'
+  /** True while the run is currently staged/errored (beacon pulses); false =
+   *  recovered history (chip goes is-quiet). */
+  active: boolean
+}
+
+function buildFaultActions(
+  staged: RunStagedInfo | undefined,
+  controls: FaultRunControls | undefined,
+): FaultAction[] {
+  if (!staged || !controls) return []
+  const gateRecovery = staged.recoverable && isTakeoverGatePhase(staged.phase)
+  const actions: FaultAction[] = []
+  if (gateRecovery || staged.availableActions.includes('resume')) {
+    actions.push({
+      key: 'resume',
+      label: gateRecovery
+        ? (controls.resuming ? '恢复中' : '恢复决策')
+        : (controls.resuming ? '继续中' : '继续'),
+      busy: controls.resuming,
+      onClick: controls.resume,
+    })
+  }
+  if (staged.availableActions.includes('release')) {
+    actions.push({ key: 'release', label: controls.releasing ? '放行中' : '放行', busy: controls.releasing, onClick: controls.release })
+  }
+  if (staged.availableActions.includes('retry')) {
+    actions.push({ key: 'retry', label: controls.retrying ? '重试中' : '重试', busy: controls.retrying, onClick: controls.retry })
+  }
+  if (staged.availableActions.includes('purge')) {
+    actions.push({ key: 'purge', label: controls.purging ? '清除中' : '清除', busy: controls.purging, onClick: controls.purge })
+  }
+  return actions
+}
+
 export function BoardsTranscript({
   runId,
   live,
+  faultControls,
+  onFaultSurfaceChange,
+  openFaultModalRef,
 }: {
   runId: string | null
   live: boolean
+  faultControls?: FaultRunControls | undefined
+  onFaultSurfaceChange?: ((surface: FaultSurfaceInfo | null) => void) | undefined
+  openFaultModalRef?: MutableRefObject<(() => void) | null> | undefined
 }) {
   const view = useBoardsEvents(runId, { live })
   const [camera, dispatch] = useReducer(cameraReduce, CAMERA_INITIAL)
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null)
   const [scrollTarget, setScrollTarget] = useState<ProseScrollTarget | null>(null)
+  const [faultModalOpen, setFaultModalOpen] = useState(false)
   const prevStatus = useRef<string | null>(null)
 
   useEffect(() => {
     setSelectedAttemptId(null)
     setScrollTarget(null)
+    setFaultModalOpen(false)
   }, [runId])
+
+  const openFaultModal = useCallback(() => setFaultModalOpen(true), [])
+  useEffect(() => {
+    if (!openFaultModalRef) return
+    openFaultModalRef.current = openFaultModal
+    return () => {
+      openFaultModalRef.current = null
+    }
+  }, [openFaultModalRef, openFaultModal])
 
   const handleJumpToProse = (attemptId: string | null, line: number | null): void => {
     dispatch({ type: 'user-gesture', board: 'prose' })
@@ -59,11 +131,34 @@ export function BoardsTranscript({
     prevStatus.current = view.status
   }, [view?.status])
 
+  // Chip lift (vune v4.1 层1): report the run's fault surface so
+  // TranscriptDivision can render the persistent chip in the tab strip.
+  const status = view?.status
+  const faultCount = view?.faults.length ?? 0
+  const faultActive = status === 'staged' || status === 'errored'
+  useEffect(() => {
+    if (!onFaultSurfaceChange) return
+    if (faultCount === 0 && !faultActive) {
+      onFaultSurfaceChange(null)
+      return
+    }
+    onFaultSurfaceChange({
+      count: Math.max(faultCount, 1),
+      kind: status === 'errored' ? 'errored' : 'staged',
+      active: faultActive,
+    })
+  }, [onFaultSurfaceChange, faultCount, faultActive, status, runId])
+  useEffect(() => {
+    return () => onFaultSurfaceChange?.(null)
+  }, [onFaultSurfaceChange])
+
   if (!view) {
     return <div className="rs-empty">加载中...</div>
   }
 
   const showBackToLive = live && camera.mode === 'manual' && view.status === 'running'
+  const lastFault = view.faults[view.faults.length - 1]
+  const fullFaultActions = faultActive ? buildFaultActions(view.staged, faultControls) : []
 
   return (
     <div className="tx-boards">
@@ -71,24 +166,42 @@ export function BoardsTranscript({
         active={camera.board}
         onUserSwipe={(board) => dispatch({ type: 'user-gesture', board })}
         trailing={
-          <>
-            {showBackToLive && (
-              <button
-                type="button"
-                className="tx-back-to-live"
-                onClick={() => {
-                  setSelectedAttemptId(null)
-                  setScrollTarget(null)
-                  dispatch({ type: 'back-to-live', liveBoard: view.camera.liveBoard })
-                }}
-              >
-                回到直播
-              </button>
-            )}
-            <span className={`tx-boards-status is-${view.status}`} title={`第 ${pad4(view.chapter)} 章`}>
-              {statusLabel(view.status)}
-            </span>
-          </>
+          faultActive ? (
+            // Single-host trailing slot (v4.1 D6): staged/errored swaps the
+            // status pill for the ticker — same row, zero layout shift.
+            // back-to-live requires status running, so it never co-occurs.
+            <FaultTicker
+              kind={view.status === 'errored' ? 'errored' : 'staged'}
+              phase={view.staged?.phase ?? lastFault?.phase ?? 'run'}
+              reason={
+                view.status === 'errored'
+                  ? '运行出错'
+                  : (view.staged?.reason ?? lastFault?.reason ?? 'stage-error')
+              }
+              message={view.staged?.message ?? lastFault?.message}
+              actions={fullFaultActions.slice(0, 2)}
+              onOpenDetail={openFaultModal}
+            />
+          ) : (
+            <>
+              {showBackToLive && (
+                <button
+                  type="button"
+                  className="tx-back-to-live"
+                  onClick={() => {
+                    setSelectedAttemptId(null)
+                    setScrollTarget(null)
+                    dispatch({ type: 'back-to-live', liveBoard: view.camera.liveBoard })
+                  }}
+                >
+                  回到直播
+                </button>
+              )}
+              <span className={`tx-boards-status is-${view.status}`} title={`第 ${pad4(view.chapter)} 章`}>
+                {statusLabel(view.status)}
+              </span>
+            </>
+          )
         }
         children={{
           plan: <PlanBoard blocks={view.plan.blocks} live={live} />,
@@ -111,6 +224,15 @@ export function BoardsTranscript({
           review: <ReviewBoardGates view={view} live={live} onJumpToProse={handleJumpToProse} />,
         }}
       />
+      {faultModalOpen && (
+        <RunFaultModal
+          chapter={view.chapter}
+          runId={view.runId}
+          faults={view.faults}
+          actions={fullFaultActions}
+          onClose={() => setFaultModalOpen(false)}
+        />
+      )}
     </div>
   )
 }

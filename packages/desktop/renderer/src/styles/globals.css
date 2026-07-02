@@ -5001,6 +5001,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  /* v4.1 fused ticker: the trailing slot is a single host — status pill in
+     health, fault ticker (flex:1) in staged/errored. Same row, no shift. */
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-end;
 }
 .tx-boards-status {
   font: 400 11px var(--font-sans);

@@ -164,6 +164,11 @@ describe('SP-A: no shipped consumer of the new atoms/tokens', () => {
   const SANCTIONED: Record<string, ReadonlySet<string>> = {
     'transcript/boards/ReviseGatePicker.tsx': new Set(['c-selectable']),
     'styles/console.css': new Set(['--glass-bg-notify']),
+    // Run fault surfaces (vune v4.1 incident reel, boss-ratified 2026-07-03 —
+    // streaming/2026-07-02-staged-error-presentation.md E8): the ticker/chip/
+    // modal palette rides --status-warn/--status-fail. Confined to its own
+    // sheet so this stays a one-file, one-needle sanction.
+    'styles/fault-surface.css': new Set(['--status-']),
   }
   // Scope = renderer shipped source (renderer/src). designs/ mocks live outside this
   // tree (not scanned); non-CSS main/preload carry no CSS class/token consumer.

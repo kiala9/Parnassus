@@ -69,6 +69,7 @@ type StageRecoveryEvent = { runId: string }
 type StageRecoveryEvents = {
   onStageRetryStarted?: (cb: (event: StageRecoveryEvent) => void) => (() => void)
   onStageResumeStarted?: (cb: (event: StageRecoveryEvent) => void) => (() => void)
+  onRunStaged?: (cb: (event: StageRecoveryEvent) => void) => (() => void)
 }
 type OpenRunEventDetail = {
   runId?: string
@@ -99,8 +100,13 @@ export function RunTabsProvider({ children }: { children: ReactNode }) {
     const events = window.muses?.events as StageRecoveryEvents | undefined
     const offRetry = events?.onStageRetryStarted?.(toRunning)
     const offResume = events?.onStageResumeStarted?.(toRunning)
+    // Fault tab badge (vune v4.1 层1): light the tab the moment its run stages.
+    const offStaged = events?.onRunStaged?.((event) => {
+      value.patchRun(event.runId, { status: 'staged' })
+    })
     if (offRetry) offs.push(offRetry)
     if (offResume) offs.push(offResume)
+    if (offStaged) offs.push(offStaged)
     return () => {
       for (const off of offs) off()
     }
