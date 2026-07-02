@@ -8,6 +8,7 @@ import {
   type CodexStore,
   type EditProposalStore,
   EventBus,
+  InMemoryDraftStore,
   InMemoryRunArchiveStore,
   type OutlineSnapshotStore,
   Pipeline,
@@ -1496,6 +1497,7 @@ function providerFailurePending() {
 
 function makeFullChapterPipeline(options: {
   store: InMemoryRunArchiveStore
+  draftStore?: InMemoryDraftStore
   runtimeState?: () => unknown
   plan?: (input: unknown, signal?: AbortSignal) => Promise<unknown>
   applyStagedOutlineDelta?: (delta: RuntimeStateDelta) => unknown
@@ -1576,6 +1578,7 @@ function makeFullChapterPipeline(options: {
   const pipeline = {
     bus,
     runArchiveStore: options.store,
+    draftStore: options.draftStore ?? new InMemoryDraftStore(),
     snapshotStore: { get: vi.fn(() => null) },
     get pendingContinuityAudit() { return pendingContinuityAudit },
     get pendingContinuityFailure() { return pendingContinuityFailure },
@@ -4701,6 +4704,135 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
         recoverable: true,
       },
     })
+  })
+
+  it('materializes flushed writing partials when a user abort stages the run', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const draftStore = new InMemoryDraftStore({
+      nextId: () => 'attempt-partial',
+    })
+    const partial = '中断前已经流出的正文。'
+    const pipeline = makeFullChapterPipeline({
+      store,
+      draftStore,
+      write: async (_input, signal?: AbortSignal) => {
+        const runId = store.list().find((entry) => entry.status === 'running')?.runId
+        expect(runId).toBeDefined()
+        store.appendEvent(runId!, {
+          type: 'delta',
+          t: 2,
+          stage: 'writing',
+          agent: 'writer',
+          kind: 'text',
+          text: partial,
+        })
+        const abort = handlers.get('pipeline:abort')!
+        await abort(null, undefined)
+        if (signal?.aborted) throw mockAbortError()
+        throw new Error('expected abort signal')
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+
+    const staged = store.readMeta(runId).staged
+    expect(staged).toMatchObject({
+      phase: 'writing',
+      partialAttemptId: 'attempt-partial',
+      partialHash: expect.stringMatching(/^sha256:[a-f0-9]{16}$/),
+    })
+    expect(draftStore.readAttempt(12, 'attempt-partial').text).toBe(partial)
+    expect(draftStore.listAttempts(12)[0]).toMatchObject({
+      runId,
+      stage: 'writing',
+      agent: 'writer',
+      status: 'aborted',
+    })
+  })
+
+  it('does not materialize a partial attempt when writing aborts before any delta is flushed', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const draftStore = new InMemoryDraftStore({
+      nextId: () => {
+        throw new Error('unexpected partial attempt')
+      },
+    })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      draftStore,
+      write: async (_input, signal?: AbortSignal) => {
+        const abort = handlers.get('pipeline:abort')!
+        await abort(null, undefined)
+        if (signal?.aborted) throw mockAbortError()
+        throw new Error('expected abort signal')
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+
+    const staged = store.readMeta(runId).staged
+    expect(staged?.phase).toBe('writing')
+    expect(staged?.partialAttemptId).toBeUndefined()
+    expect(staged?.partialHash).toBeUndefined()
+    expect(draftStore.listAttempts(12)).toHaveLength(0)
+  })
+
+  it('materializes flushed writing partials when runs:list stages an orphaned running archive', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const draftStore = new InMemoryDraftStore({
+      nextId: () => 'attempt-orphan-partial',
+    })
+    const pipeline = makeFullChapterPipeline({ store, draftStore })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun({
+      runId: 'orphan-writing-partial',
+      chapter: 12,
+      bookId: 'bk1',
+      startedAt: 1000,
+      status: 'running',
+      recordingComplete: true,
+    })
+    store.appendEvent('orphan-writing-partial', {
+      type: 'run-started',
+      t: 0,
+      runId: 'orphan-writing-partial',
+      chapter: 12,
+      bookId: 'bk1',
+    })
+    store.appendEvent('orphan-writing-partial', {
+      type: 'stage-entered',
+      t: 1,
+      stage: 'writing',
+      agent: 'writer',
+    })
+    store.appendEvent('orphan-writing-partial', {
+      type: 'delta',
+      t: 2,
+      stage: 'writing',
+      agent: 'writer',
+      kind: 'text',
+      text: '重启前已经流出的正文。',
+    })
+
+    const list = handlers.get('runs:list')!
+    await list(null, undefined)
+
+    const staged = store.readMeta('orphan-writing-partial').staged
+    expect(staged).toMatchObject({
+      reason: 'manual-pause',
+      phase: 'writing',
+      partialAttemptId: 'attempt-orphan-partial',
+      partialHash: expect.stringMatching(/^sha256:[a-f0-9]{16}$/),
+    })
+    expect(draftStore.readAttempt(12, 'attempt-orphan-partial').text)
+      .toBe('重启前已经流出的正文。')
   })
 
   it('takeover resumes a same-chapter orphaned running archive after restart', async () => {

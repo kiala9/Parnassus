@@ -312,6 +312,13 @@ export class RunRecorder {
     })
   }
 
+  /** Force-flush buffered delta segments to the archive. Ship 1 uses this
+   *  before reconstructing a writing partial from events.jsonl at stage time —
+   *  the ~33ms throttle may still be holding the tail of the stream. */
+  flushPending(): void {
+    this.flush()
+  }
+
   record(d: AgentDelta): void {
     try {
       // Flush on stage, AGENT, or kind change. The agent check matters when two

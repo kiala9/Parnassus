@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { BrowserWindow, ipcMain } from 'electron'
 import type {
+  DraftStore,
   EventBus,
   Pipeline,
   PipelineDraftEvent,
@@ -529,6 +530,9 @@ interface PipelineInternals {
   readonly bus: EventBus
   readonly runArchiveStore: RunArchiveStore
   readonly snapshotStore: SnapshotStore
+  /** Pipeline's DraftStore (runtime-visible despite the TS `private`; same
+   *  structural-cast access as runArchiveStore). Absent on legacy setups. */
+  readonly draftStore?: DraftStore
   state: RuntimeState
 }
 
@@ -1410,9 +1414,45 @@ function makeManualPauseStagedInfo(phase: PipelinePhase): RunStagedInfo {
   }
 }
 
-function stageOrphanedRunningRun(store: RunArchiveStore, meta: RunMeta): void {
+/**
+ * Ship 1 (resume-draft-continuity): a run staging out of the writing phase
+ * loses its in-flight prose unless we pin it — pipeline.write() only commits a
+ * draft attempt on success, so the flushed deltas in events.jsonl are the sole
+ * survivor. Reconstruct them and persist an `aborted` writer attempt; the
+ * staged snapshot carries the attempt id + revision so resume is deterministic.
+ * Returns null (no-op) when there is no draft store, no flushed prose, or the
+ * store write fails — staging must never be blocked by materialization.
+ */
+function materializeWritingPartial(
+  store: RunArchiveStore,
+  draftStore: DraftStore | undefined,
+  runId: string,
+  chapter: number,
+): { partialAttemptId: string; partialHash: string } | null {
+  if (!draftStore) return null
+  try {
+    const partial = extractStagePartial(store, runId, 'writing')
+    if (!partial) return null
+    const pinned = draftStore.createWriterAttempt({
+      runId,
+      chapter,
+      text: partial,
+      status: 'aborted',
+    })
+    return { partialAttemptId: pinned.attemptId, partialHash: pinned.revision }
+  } catch (error) {
+    console.warn('[pipeline] failed to materialize writing partial:', { runId, error })
+    return null
+  }
+}
+
+function stageOrphanedRunningRun(store: RunArchiveStore, meta: RunMeta, draftStore?: DraftStore): void {
   const phase = inferOrphanedRunningPhase(store, meta)
-  const staged = makeManualPauseStagedInfo(phase)
+  let staged = makeManualPauseStagedInfo(phase)
+  if (phase === 'writing') {
+    const materialized = materializeWritingPartial(store, draftStore, meta.runId, meta.chapter)
+    if (materialized) staged = { ...staged, ...materialized }
+  }
   const endedAt = Date.now()
   store.appendEvent(meta.runId, {
     type: 'run-staged',
@@ -1430,7 +1470,7 @@ function stageOrphanedRunningRun(store: RunArchiveStore, meta: RunMeta): void {
   })
 }
 
-function stageOrphanedRunningRuns(store: RunArchiveStore): void {
+function stageOrphanedRunningRuns(store: RunArchiveStore, draftStore?: DraftStore): void {
   const activeRunId = activeRun?.runId ?? null
   for (const entry of store.list()) {
     if (entry.status !== 'running') continue
@@ -1439,7 +1479,7 @@ function stageOrphanedRunningRuns(store: RunArchiveStore): void {
     try {
       const meta = store.readMeta(entry.runId)
       if (meta.status !== 'running') continue
-      stageOrphanedRunningRun(store, meta)
+      stageOrphanedRunningRun(store, meta, draftStore)
     } catch {
       // Preserve list/read/takeover resilience: corrupt running archives should
       // not block healthy runs from surfacing.
@@ -1695,7 +1735,7 @@ export function registerPipelineHandlers(
     const current = bookManager.getCurrent()
     if (!current) return []
     const internals = current.pipeline as unknown as PipelineInternals
-    stageOrphanedRunningRuns(internals.runArchiveStore)
+    stageOrphanedRunningRuns(internals.runArchiveStore, internals.draftStore)
     return handleRunsList(internals.runArchiveStore)
   })
 
@@ -1708,7 +1748,7 @@ export function registerPipelineHandlers(
       const current = bookManager.getCurrent()
       if (!current) throw new Error('no active book')
       const internals = current.pipeline as unknown as PipelineInternals
-      stageOrphanedRunningRuns(internals.runArchiveStore)
+      stageOrphanedRunningRuns(internals.runArchiveStore, internals.draftStore)
       return handleRunsRead(internals.runArchiveStore, input)
     },
   )
@@ -1898,7 +1938,7 @@ export function registerPipelineHandlers(
       if (bookManager.isRunInFlight()) throw new Error('run in flight')
 
       const internals = current.pipeline as unknown as PipelineInternals
-      stageOrphanedRunningRuns(internals.runArchiveStore)
+      stageOrphanedRunningRuns(internals.runArchiveStore, internals.draftStore)
 
       // Find the latest takeover-capable staged run for this chapter. A raw
       // staged meta is not enough: worker phases also need a valid retry/resume
@@ -5568,12 +5608,27 @@ export async function runFullChapter(
           currentIndex,
           latestContinuityPatchGuard,
         )
-        const infoWithGateSurface = attachContinuityGateSurface(
+        let infoWithGateSurface = attachContinuityGateSurface(
           infoWithReviseSurface,
           pipeline,
           runId,
           input.chapter,
         )
+        // Ship 1: pin the in-flight prose before archiving the staged record.
+        // Skipped when a releasable product exists (softMin case above — the
+        // full text already lives in the chapter-draft checkpoint).
+        if (infoWithGateSurface.phase === 'writing' && !releasableProduct) {
+          activeRecorder?.flushPending()
+          const materialized = materializeWritingPartial(
+            internals.runArchiveStore,
+            internals.draftStore,
+            runId,
+            input.chapter,
+          )
+          if (materialized) {
+            infoWithGateSurface = { ...infoWithGateSurface, ...materialized }
+          }
+        }
         if (activeRecorder) {
           activeRecorder.stage(infoWithGateSurface, totals)
         } else {
