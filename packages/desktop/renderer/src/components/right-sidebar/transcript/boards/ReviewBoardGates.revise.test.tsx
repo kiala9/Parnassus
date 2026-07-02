@@ -1,10 +1,20 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, afterEach, vi } from 'vitest'
-import React from 'react'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
-import { RunGateProvider } from '../../../../contexts/run-gate'
+import { RunGateStoreProvider } from '../../../../contexts/run-gate-store'
+import { emptySlice } from '../../../../contexts/gate-slice-reducer'
 import { ReviewBoardGates } from './ReviewBoardGates'
+
+// SP-D: ReviewBoardGates resolves gates through the per-runId store, which calls
+// window.muses.pipeline.resolveReviseGate({ runId, action, selectedIssueIds? }).
+const resolveReviseGateMock = vi.fn()
+beforeEach(() => {
+  ;(window as any).muses = {
+    pipeline: { resolveReviseGate: resolveReviseGateMock, resolveStoryConflict: vi.fn() },
+  }
+  resolveReviseGateMock.mockClear()
+})
 import { BoardsModeProvider } from '../../../../contexts/boards-mode'
 
 const mockSetReviseSelection = vi.fn()
@@ -36,11 +46,13 @@ afterEach(() => {
 
 const wrap = (value: any, view: any, live: boolean, onJump: any = () => {}) => {
   localStorage.setItem('parnassus.boardsTranscript', '1')
+  const s = value.state
+  const initial = new Map([[s.runId, { ...emptySlice(s.runId), ...s }]]) as any
   return render(
     <BoardsModeProvider>
-      <RunGateProvider value={value}>
+      <RunGateStoreProvider initialGates={initial}>
         <ReviewBoardGates view={view} live={live} onJumpToProse={onJump} />
-      </RunGateProvider>
+      </RunGateStoreProvider>
     </BoardsModeProvider>
   )
 }
@@ -124,11 +136,15 @@ describe('ReviewBoardGates revise features', () => {
 
     const acceptBtn = screen.getByRole('button', { name: /接受现稿/ })
     fireEvent.click(acceptBtn)
-    expect(mockResolve).toHaveBeenCalledWith('skip')
+    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', action: 'skip' })
 
+    // SP-D: resolving optimistically clears the gate (store.resolveRevise →
+    // reduceResumeRunning), so re-render for the next action.
+    cleanup()
+    wrap(liveValue, view, true)
     const runBtn = screen.getByRole('button', { name: /运行 Revise/ })
     fireEvent.click(runBtn)
-    expect(mockResolve).toHaveBeenCalledWith('run', ['iss-1'])
+    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', action: 'run', selectedIssueIds: ['iss-1'] })
   })
 
   it('calls onJumpToProse when jump button is clicked', () => {
@@ -196,26 +212,29 @@ describe('ReviewBoardGates revise features', () => {
     } as any
 
     localStorage.setItem('parnassus.boardsTranscript', '1')
-    render(
-      <BoardsModeProvider>
-        <RunGateProvider value={revertLiveValue}>
-          <ReviewBoardGates view={view} live={true} />
-        </RunGateProvider>
-      </BoardsModeProvider>
-    )
+    const rs = revertLiveValue.state
+    const doRender = () =>
+      render(
+        <BoardsModeProvider>
+          <RunGateStoreProvider initialGates={new Map([[rs.runId, { ...emptySlice(rs.runId), ...rs }]]) as any}>
+            <ReviewBoardGates view={view} live={true} />
+          </RunGateStoreProvider>
+        </BoardsModeProvider>,
+      )
+    doRender()
 
     // Assert worse trend message
     expect(screen.getByText(/本轮改稿后审稿变差：/)).toBeInTheDocument()
 
     // Assert revert button
-    const revertBtn = screen.getByTitle('回到上一稿')
-    fireEvent.click(revertBtn)
-    expect(mockResolve).toHaveBeenCalledWith('revert')
+    fireEvent.click(screen.getByTitle('回到上一稿'))
+    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', action: 'revert' })
 
-    // Assert revert-best button
-    const revertBestBtn = screen.getByTitle('回到最优稿 · 90分')
-    fireEvent.click(revertBestBtn)
-    expect(mockResolve).toHaveBeenCalledWith('revert-best')
+    // SP-D: resolving clears the gate; re-render for the next action.
+    cleanup()
+    doRender()
+    fireEvent.click(screen.getByTitle('回到最优稿 · 90分'))
+    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', action: 'revert-best' })
   })
 
   it('disables accept when continuity is unsettled, and disables accept+run when smallCa is pending', () => {

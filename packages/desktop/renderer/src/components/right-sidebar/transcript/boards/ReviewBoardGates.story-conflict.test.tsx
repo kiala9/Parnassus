@@ -2,7 +2,8 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
-import { RunGateProvider } from '../../../../contexts/run-gate'
+import { RunGateStoreProvider } from '../../../../contexts/run-gate-store'
+import { emptySlice } from '../../../../contexts/gate-slice-reducer'
 import { ReviewBoardGates } from './ReviewBoardGates'
 
 // Mock StoryConflictCards to verify it renders with correct props
@@ -33,11 +34,16 @@ afterEach(() => {
 
 const wrap = (value: any, view: any, live: boolean) => {
   localStorage.setItem('parnassus.boardsTranscript', '1')
+  const s = value.state
+  const initial = new Map([[s.runId, { ...emptySlice(s.runId), ...s }]]) as any
+  const rewritten = value.rewrittenConflicts
+    ? (new Map([[s.runId, value.rewrittenConflicts]]) as any)
+    : undefined
   return render(
     <BoardsModeProvider>
-      <RunGateProvider value={value}>
+      <RunGateStoreProvider initialGates={initial} initialRewritten={rewritten}>
         <ReviewBoardGates view={view} live={live} onJumpToProse={() => {}} />
-      </RunGateProvider>
+      </RunGateStoreProvider>
     </BoardsModeProvider>
   )
 }

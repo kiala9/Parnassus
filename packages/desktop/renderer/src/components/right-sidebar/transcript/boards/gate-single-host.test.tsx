@@ -4,6 +4,8 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import React from 'react'
 import { cleanup, render as rtlRender, screen } from '@testing-library/react'
 import { RunGateProvider } from '../../../../contexts/run-gate'
+import { RunGateStoreProvider } from '../../../../contexts/run-gate-store'
+import { emptySlice } from '../../../../contexts/gate-slice-reducer'
 import { BoardsModeProvider } from '../../../../contexts/boards-mode'
 import { PipelineRunDrawer } from '../../../canvas/PipelineRunDrawer'
 import { ReviewBoardGates } from './ReviewBoardGates'
@@ -85,19 +87,23 @@ function renderTree(boardsMode: boolean) {
   return rtlRender(
     <BoardsModeProvider>
       <RunGateProvider value={mockRunGateValue as any}>
-        <div>
-          <PipelineRunDrawer
-            chapterState={mockRunGateValue.state}
-            bookbibleState={null}
-            onAbort={vi.fn()}
-            onDismiss={vi.fn()}
-          />
-          <ReviewBoardGates
-            view={mockView}
-            live={true}
-            onJumpToProse={vi.fn()}
-          />
-        </div>
+        <RunGateStoreProvider
+          initialGates={new Map([['r1', { ...emptySlice('r1'), ...mockRunGateValue.state }]]) as any}
+        >
+          <div>
+            <PipelineRunDrawer
+              chapterState={mockRunGateValue.state}
+              bookbibleState={null}
+              onAbort={vi.fn()}
+              onDismiss={vi.fn()}
+            />
+            <ReviewBoardGates
+              view={mockView}
+              live={true}
+              onJumpToProse={vi.fn()}
+            />
+          </div>
+        </RunGateStoreProvider>
       </RunGateProvider>
     </BoardsModeProvider>
   )

@@ -5,19 +5,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
 import { BoardsTranscript } from './BoardsTranscript'
 import { __resetSnapshotCache } from './use-attempt-snapshot'
-import { RunGateProvider } from '../../../../contexts/run-gate'
+import { RunGateStoreProvider } from '../../../../contexts/run-gate-store'
 
-// BoardsTranscript renders ReviewBoardGates, which calls useRunGate(). Production
-// wraps the app tree in RunGateProvider (App.tsx); supply a minimal non-live
-// value here (boardsMode defaults to false, so the gate never goes live).
-const runGateValue = {
-  state: { runId: null, status: 'idle', reviseGate: null },
-  rewrittenConflicts: [],
-  resolveStoryConflict: () => {},
-  dismissStoryConflict: () => {},
-  revokeStoryConflict: () => {},
-  resolveRevise: () => {},
-} as never
+// BoardsTranscript renders ReviewBoardGates, which reads the per-runId gate
+// store (SP-D). boardsMode defaults to false here, so no gate goes live; an
+// empty store provider is sufficient for these board-pane / camera tests.
 
 const LEGACY_META: RunMeta = {
   runId: 'rL', chapter: 21, bookId: 'b1', startedAt: 0, status: 'running', recordingComplete: false,
@@ -61,7 +53,14 @@ beforeEach(() => {
     drafts: { readAttempt },
     events: {
       onPipelineStream: (cb: typeof streamCb) => { streamCb = cb; return () => {} },
-      onPipelinePhase: (cb: typeof phaseCb) => { phaseCb = cb; return () => {} },
+      // SP-D: both BoardsTranscript and RunGateStoreProvider subscribe to
+      // onPipelinePhase; compose so firing phaseCb reaches every subscriber
+      // (the empty store is a harmless no-op here).
+      onPipelinePhase: (cb: typeof phaseCb) => {
+        const prev = phaseCb
+        phaseCb = (prev ? ((e: any) => { prev(e); cb?.(e) }) : cb) as typeof phaseCb
+        return () => {}
+      },
       onPipelineStreamDone: (cb: typeof doneCb) => { doneCb = cb; return () => {} },
       onPipelineEditOp: () => () => {},
       onPipelineDraftAttempt: (cb: typeof draftCb) => { draftCb = cb; return () => {} },
@@ -75,7 +74,7 @@ afterEach(cleanup)
 
 describe('BoardsTranscript', () => {
   it('renders three board panes after live events', async () => {
-    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
+    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'planning', chapter: 21 })
       streamCb?.({ runId: 'rL', stage: 'planning', agent: 'planner', kind: 'text', delta: '目标', seq: 0 })
@@ -85,7 +84,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('user dot click takes over camera; back-to-live restores follow', async () => {
-    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
+    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'planning', chapter: 21 })
     })
@@ -139,7 +138,7 @@ describe('BoardsTranscript', () => {
     const muses = (window as unknown as { muses: { runs: { read: typeof readMock } } }).muses
     muses.runs.read = readMock
 
-    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
+    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
 
     await waitFor(() => expect(screen.getByRole('button', { name: '跳正文' })).toBeInTheDocument())
 
@@ -155,7 +154,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('jump-to-prose switches board, selects attempt, and takes over camera', async () => {
-    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
+    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'writing', chapter: 21 })
       draftCb?.({
@@ -211,7 +210,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('back-to-live clears attempt selection and scroll target', async () => {
-    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
+    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'writing', chapter: 21 })
       draftCb?.({
@@ -256,7 +255,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('run end hides back-to-live and ignores further hints', async () => {
-    render(<RunGateProvider value={runGateValue}><BoardsTranscript runId="rL" live /></RunGateProvider>)
+    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'planning', chapter: 21 })
     })

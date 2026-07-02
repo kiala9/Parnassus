@@ -85,15 +85,19 @@ function addToSet(map: ConflictSets, runId: string, warningId: string): Conflict
 export function RunGateStoreProvider({
   children,
   initialGates,
+  initialRewritten,
+  initialDismissed,
 }: {
   children: ReactNode;
   /** Test-only seed so component tests can populate slices without firing the
-   *  full event stream. Production mounts leave this undefined. */
+   *  full event stream. Production mounts leave these undefined. */
   initialGates?: GateMap;
+  initialRewritten?: ConflictSets;
+  initialDismissed?: ConflictSets;
 }) {
   const [gatesByRun, setGates] = useState<GateMap>(() => initialGates ?? new Map());
-  const [rewrittenByRun, setRewritten] = useState<ConflictSets>(() => new Map());
-  const [dismissedByRun, setDismissed] = useState<ConflictSets>(() => new Map());
+  const [rewrittenByRun, setRewritten] = useState<ConflictSets>(() => initialRewritten ?? new Map());
+  const [dismissedByRun, setDismissed] = useState<ConflictSets>(() => initialDismissed ?? new Map());
 
   useEffect(() => {
     const offs: Array<() => void> = [];
