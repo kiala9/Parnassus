@@ -16,5 +16,12 @@ export function shouldRenderContinuityGate(args: {
 }): boolean {
   if (args.pending == null) return false
   if (args.phase === 'revising') return false
-  return args.status === 'running' || args.status === 'awaiting-revise-decision'
+  // SP-D: 'staged' runs whose continuity gate was hydrated from gateSurface are
+  // resolvable in place in ReviewBoard. The `pending == null` guard above keeps
+  // the legacy drawer safe (its staged state clears the gate → pending null).
+  return (
+    args.status === 'running' ||
+    args.status === 'awaiting-revise-decision' ||
+    args.status === 'staged'
+  )
 }

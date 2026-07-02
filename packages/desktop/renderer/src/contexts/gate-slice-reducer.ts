@@ -224,6 +224,29 @@ export function reduceStaged(
   }));
 }
 
+/**
+ * run-ended(terminated='staged') — the generic terminal event that fires right
+ * AFTER `event:run-staged`. It carries NO gateSurface, so it must NOT re-run
+ * the clear-then-hydrate reduceStaged (that would wipe the gate onRunStaged just
+ * hydrated — luga F1). `event:run-staged` is the authoritative staged event; this
+ * only ensures status is staged, preserving an already-hydrated gate, and creates
+ * a minimal staged slice as a fallback when onRunStaged was never seen.
+ */
+export function reduceRunEndedStaged(
+  map: GateMap,
+  e: { readonly runId: string; readonly phase: string; readonly chapter: number | null },
+): GateMap {
+  if (map.has(e.runId)) {
+    return upsert(map, e.runId, (s) => ({ ...s, status: "staged" }));
+  }
+  return upsert(map, e.runId, (s) => ({
+    ...s,
+    status: "staged",
+    phase: e.phase,
+    chapter: e.chapter,
+  }));
+}
+
 /** stage-retry / stage-resume / stage-released → back to running, drop stale
  *  gates (mirror hook 385-434: a resumed/retried/released run must not keep a
  *  live gate from before the interruption). */
@@ -242,19 +265,37 @@ export function reduceResumeRunning(
   }));
 }
 
-/** Terminal (completed / errored / aborted) → set status, drop gates. */
+/** Keep at most this many terminal (completed/errored/aborted) slices; older
+ *  ones are evicted to bound the map on long sessions (luga F3). Terminal slices
+ *  have cleared gates, so eviction is safe — a re-view finds no gate anyway. */
+const TERMINAL_SLICE_CAP = 50;
+
+function evictOldTerminalSlices(map: GateMap): GateMap {
+  const isTerminal = (s: RunGateSlice) =>
+    s.status === "completed" || s.status === "errored" || s.status === "aborted";
+  const terminalIds = [...map.entries()].filter(([, s]) => isTerminal(s)).map(([id]) => id);
+  if (terminalIds.length <= TERMINAL_SLICE_CAP) return map;
+  const drop = terminalIds.slice(0, terminalIds.length - TERMINAL_SLICE_CAP);
+  const next = new Map(map);
+  for (const id of drop) next.delete(id);
+  return next;
+}
+
+/** Terminal (completed / errored / aborted) → set status, drop gates, then
+ *  bound the terminal-slice count (F3). */
 export function reduceTerminal(
   map: GateMap,
   runId: string,
   status: Extract<RunStatus, "completed" | "errored" | "aborted">,
 ): GateMap {
   if (!map.has(runId)) return map;
-  return upsert(map, runId, (s) => ({
+  const updated = upsert(map, runId, (s) => ({
     ...s,
     status,
     reviseGate: null,
     continuityGate: null,
   }));
+  return evictOldTerminalSlices(updated);
 }
 
 /** story-conflict decisions refresh (accept-new / revoke IPC return). */

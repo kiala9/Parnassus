@@ -8,9 +8,11 @@
  * `use-begin-chapter` is untouched (still drives the drawer/theatre current
  * run); `ReviewBoard` consumes THIS store via `useRunGateFor(view.runId)`.
  *
- * No begin()-time buffer replay is needed (unlike the single-run hook): the
- * store never drops an event, so a slice is created on first sight regardless
- * of which run is "current".
+ * No begin()-time buffer replay is needed (unlike the single-run hook):
+ * gate-bearing events (revise/continuity/gate-auto-approved/phase/staged)
+ * create a slice on first sight regardless of which run is "current".
+ * Lifecycle/decision events (resume/terminal/story-conflict-decisions) are
+ * no-ops when the slice is absent — they never fabricate a ghost-run slice.
  */
 import {
   createContext,
@@ -29,6 +31,7 @@ import {
   reduceGateAutoApproved,
   reducePhase,
   reduceStaged,
+  reduceRunEndedStaged,
   reduceResumeRunning,
   reduceTerminal,
   reduceStoryConflictDecisions,
@@ -149,7 +152,7 @@ export function RunGateStoreProvider({
       if (e.kind !== "chapter") return;
       setGates((m) =>
         e.terminated === "staged"
-          ? reduceStaged(m, {
+          ? reduceRunEndedStaged(m, {
               runId: e.runId,
               phase: m.get(e.runId)?.phase ?? "idle",
               chapter: m.get(e.runId)?.chapter ?? 1,

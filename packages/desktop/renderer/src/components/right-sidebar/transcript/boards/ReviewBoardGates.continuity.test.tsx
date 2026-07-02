@@ -74,6 +74,24 @@ describe('ReviewBoardGates continuity gate integration', () => {
     expect(props.delegatedContinuityIssueIds).toEqual(['issue-a'])
   })
 
+  it('SP-D: renders staged continuity gate (status staged, hydrated pending)', () => {
+    // Regression (luga F2): staged runs hydrate a continuity gate from
+    // gateSurface and must be resolvable in ReviewBoard; the visibility helper
+    // previously rejected status='staged'.
+    const stagedValue = {
+      state: {
+        runId: 'r1',
+        status: 'staged',
+        phase: 'awaiting_continuity_acceptance',
+        chapter: 3,
+        continuityGate: { phase: 'c-phase', pending: { some: 'data' } },
+      },
+    } as any
+    const view = { runId: 'r1', prose: { attempts: [] }, review: { blocks: [], audits: [] } } as any
+    wrap(stagedValue, view, false)
+    expect(screen.getByTestId('mock-continuity-gate')).toBeInTheDocument()
+  })
+
   it('does NOT render ContinuityAuditGate when phase is revising', () => {
     const liveValue = {
       state: {

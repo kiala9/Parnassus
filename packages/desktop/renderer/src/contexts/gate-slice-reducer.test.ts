@@ -7,6 +7,7 @@ import {
   reduceGateAutoApproved,
   reducePhase,
   reduceStaged,
+  reduceRunEndedStaged,
   hydrateGateSurface,
   reduceResumeRunning,
   reduceTerminal,
@@ -186,6 +187,40 @@ describe("gate-slice-reducer — per-event transforms", () => {
     const map = reduceStaged(EMPTY, { runId: "r", phase: "revising", chapter: 1, gateSurface: surface });
     expect(map.get("r")?.reviseGate).toBeNull();
     expect(map.get("r")?.continuityGate).toBeNull();
+  });
+
+  it("F1: onRunStaged(surface) then run-ended(staged) does NOT clear the hydrated gate", () => {
+    // Real backend sequence: event:run-staged carries gateSurface, then the
+    // generic run-ended('staged') fires WITHOUT it. reduceRunEndedStaged must
+    // preserve the gate reduceStaged just hydrated (regression: onRunEnded used
+    // to re-run reduceStaged with no surface and wipe it — luga F1).
+    const surface = { runId: "r", chapter: 3, reviseIssues: [{ id: "i1" }], storyConflictWarnings: [], continuitySettled: true, continuityAuditDue: false };
+    let map = reduceStaged(EMPTY, { runId: "r", phase: "awaiting_decisions", chapter: 3, gateSurface: surface });
+    expect(map.get("r")?.reviseGate).not.toBeNull();
+    map = reduceRunEndedStaged(map, { runId: "r", phase: "auditing", chapter: 3 });
+    expect(map.get("r")?.status).toBe("staged");
+    expect(map.get("r")?.reviseGate).not.toBeNull(); // preserved, not wiped
+  });
+
+  it("reduceRunEndedStaged creates a minimal staged slice when absent (fallback)", () => {
+    const map = reduceRunEndedStaged(EMPTY, { runId: "r", phase: "auditing", chapter: 2 });
+    expect(map.get("r")?.status).toBe("staged");
+    expect(map.get("r")?.reviseGate).toBeNull();
+    expect(map.get("r")?.chapter).toBe(2);
+  });
+
+  it("F3: reduceTerminal evicts oldest terminal slices beyond the cap", () => {
+    let map: ReadonlyMap<string, RunGateSlice> = new Map();
+    // create + terminate 60 runs
+    for (let i = 0; i < 60; i++) {
+      map = reduceReviseGate(map, reviseGate(`run-${i}`));
+      map = reduceTerminal(map, `run-${i}`, "completed");
+    }
+    const terminal = [...map.values()].filter((s) => s.status === "completed");
+    expect(terminal.length).toBeLessThanOrEqual(50);
+    // oldest evicted, newest kept
+    expect(map.has("run-0")).toBe(false);
+    expect(map.has("run-59")).toBe(true);
   });
 
   it("hydrateGateSurface returns empty for junk", () => {

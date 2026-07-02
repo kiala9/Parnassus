@@ -85,6 +85,27 @@ describe('ReviewBoardGates story conflict integration', () => {
     expect(props.rewrittenConflicts).toEqual(['w1']) // Set becomes array when JSON serialized
   })
 
+  it('SP-D: renders staged story-conflict cards (status staged, hydrated warnings)', () => {
+    // Regression (luga F2): staged runs hydrate conflict warnings and must be
+    // actionable in ReviewBoard; the visibility helper previously rejected 'staged'.
+    const stagedValue = {
+      state: {
+        runId: 'r1',
+        status: 'staged',
+        storyConflictWarnings: [{ id: 'w1', text: 'conflict warnings' }],
+        storyConflictDecisions: {},
+        continuityAuditDue: false,
+      },
+      rewrittenConflicts: new Set(),
+      resolveStoryConflict: mockResolve,
+      dismissStoryConflict: mockDismiss,
+      revokeStoryConflict: mockRevoke,
+    } as any
+    const view = { runId: 'r1', prose: { attempts: [] }, review: { blocks: [], audits: [] } } as any
+    wrap(stagedValue, view, false)
+    expect(screen.getByTestId('mock-story-conflict-gate')).toBeInTheDocument()
+  })
+
   it('does NOT render StoryConflictCards when continuityAuditDue is true and not failed', () => {
     const liveValue = {
       state: {
