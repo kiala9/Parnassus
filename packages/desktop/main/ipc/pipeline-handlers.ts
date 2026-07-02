@@ -4270,6 +4270,16 @@ export async function runFullChapter(
   let errorWasAbort = false
   let stagedInfo: RunStagedInfo | null = null
   let releasableProduct: { chapterTitle: string; chapterText: string } | null = null
+  // Bug 2026-07-02: the background extraction chain is fire-and-forget until
+  // the revise gate awaits it. When the run staged BEFORE the gate (audit
+  // provider error), the orphan chain kept streaming and the retry relaunched
+  // a second one — interleaved extractor/reconciler deltas in the transcript
+  // plus an adoptProposal race against the retried run's state. The chain
+  // gets its own linked controller so a staged teardown can kill it.
+  let extractionChainPromise: Promise<void> | undefined
+  const extractionChainAbort = new AbortController()
+  if (signal?.aborted) extractionChainAbort.abort()
+  else signal?.addEventListener('abort', () => extractionChainAbort.abort(), { once: true })
 
   const current = bookManager.getCurrent()
   if (!current) {
@@ -4696,7 +4706,6 @@ export async function runFullChapter(
         })
       },
     })
-    let extractionChainPromise: Promise<void> | undefined
     if (!decisionGateResume && watchdogFlow && pipeline.extractionChainState().status === 'idle'
       && pipeline.phase() !== 'applying' && pipeline.phase() !== 'completed') {
       extractionChainPromise = callPipeline(() =>
@@ -4706,7 +4715,7 @@ export async function runFullChapter(
             chapterTitle: writerOutput.chapterTitle,
             chapterText: writerOutput.chapterText,
           },
-          signal,
+          extractionChainAbort.signal,
         ),
       ).then(() => {
         const adopted = pipeline.pendingProposalView()
@@ -5474,6 +5483,21 @@ export async function runFullChapter(
     }
     const terminated: 'completed' | 'staged' = shouldStage ? 'staged' : 'completed'
     const totals = terminalTotals ?? makeRunTotals(startedAt, totalTokens, totalCostUsd)
+    if (terminated === 'staged' && extractionChainPromise !== undefined) {
+      // Kill the orphan background chain before archiving: it must not keep
+      // streaming into a future retry's recorder nor adopt its proposal into
+      // the retried run's state. The chain never rejects (runExtractionChain
+      // catches internally); the timeout is a backstop against a provider
+      // that ignores its AbortSignal.
+      extractionChainAbort.abort()
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 10_000)
+        void extractionChainPromise!.catch(() => {}).finally(() => {
+          clearTimeout(timer)
+          resolve()
+        })
+      })
+    }
     flushPendingStageExits()
     pipeline.setStreamSink(null)
     pipeline.setActiveRunId(null)

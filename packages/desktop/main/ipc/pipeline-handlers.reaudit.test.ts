@@ -1913,7 +1913,11 @@ function stagedRunMeta(options: {
       phase: options.phase,
       recoverable: options.recoverable ?? true,
       availableActions: options.availableActions ?? ['purge'],
-      ...(options.gateSurface !== undefined ? { gateSurface: options.gateSurface } : {}),
+      // Tests deliberately feed malformed surfaces (null / {}) that the
+      // tightened GateSurface union rejects at compile time.
+      ...(options.gateSurface !== undefined
+        ? { gateSurface: options.gateSurface as NonNullable<RunMeta['staged']>['gateSurface'] }
+        : {}),
     },
     recordingComplete: true,
   }
@@ -3232,6 +3236,45 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
     await waitForRunEnded()
+  })
+
+  // boss bug 2026-07-02 (ch6 run 8e3e9548): audit died on a rate-limited
+  // provider BEFORE the revise gate (the only place that awaits the chain).
+  // The orphan chain kept streaming; the auditor retry relaunched a second
+  // chain → interleaved extractor/reconciler deltas + adoptProposal race.
+  it('aborts the in-flight background extraction chain when the run stages before the gate', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let chainSignal: AbortSignal | undefined
+    let chainStatus: 'idle' | 'running' | 'degraded' = 'idle'
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async () => {
+        throw new Error('PiAiProviderError: You have hit your ChatGPT usage limit')
+      },
+    })
+    pipeline.extractionChainState.mockImplementation(() => ({ status: chainStatus, conflicts: 0 }))
+    pipeline.runExtractionChain.mockImplementationOnce(async (_input: unknown, signal?: AbortSignal) => {
+      chainSignal = signal
+      chainStatus = 'running'
+      await new Promise<void>((resolve) => {
+        if (!signal || signal.aborted) {
+          resolve()
+          return
+        }
+        signal.addEventListener('abort', () => resolve(), { once: true })
+      })
+      chainStatus = 'degraded'
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+
+    expect(chainSignal).toBeDefined()
+    expect(chainSignal!.aborted).toBe(true)
+    expect(chainStatus).toBe('degraded')
+    expect(store.readMeta(runId).status).toBe('staged')
   })
 
   it('keeps a provider-failure sidecar gate beside revise until skip-once settles it', async () => {
