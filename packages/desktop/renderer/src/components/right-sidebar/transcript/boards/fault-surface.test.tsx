@@ -7,6 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { RunGateStoreProvider } from '../../../../contexts/run-gate-store.js'
 import { BoardsTranscript, type FaultRunControls } from './BoardsTranscript'
+import { useBoardsEvents } from './use-boards-events'
+
+// SP-E T2: BoardsTranscript no longer acquires its own view — tests keep the
+// event-driven flow by acquiring here, exactly like TranscriptDivision does.
+function Host(props: Omit<Parameters<typeof BoardsTranscript>[0], 'view'>) {
+  const view = useBoardsEvents(props.runId, { live: props.live })
+  return <BoardsTranscript {...props} view={view} />
+}
+
 
 const STAGED_META = {
   runId: 'rS',
@@ -70,7 +79,7 @@ function renderShell(over: {
   const controls = over.controls ?? makeControls()
   const result = render(
     <RunGateStoreProvider>
-      <BoardsTranscript
+      <Host
         runId="rS"
         live={false}
         faultControls={controls}

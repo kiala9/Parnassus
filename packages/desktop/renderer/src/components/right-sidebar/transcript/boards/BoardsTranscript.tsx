@@ -5,7 +5,7 @@ import { PlanBoard } from './PlanBoard'
 import { ProseBoard, type ProseScrollTarget } from './ProseBoard'
 import { ReviewBoardGates } from './ReviewBoardGates'
 import { CAMERA_INITIAL, cameraReduce } from './camera-state'
-import { useBoardsEvents } from './use-boards-events'
+import type { BoardsView } from './boards-view'
 import { FaultTicker, type FaultAction } from './FaultTicker'
 import { RunFaultModal } from './RunFaultModal'
 import { isTakeoverGatePhase } from './fault-labels'
@@ -80,17 +80,20 @@ function buildFaultActions(
 export function BoardsTranscript({
   runId,
   live,
+  view,
   faultControls,
   onFaultSurfaceChange,
   openFaultModalRef,
 }: {
   runId: string | null
   live: boolean
+  /** Acquired once by the owner (TranscriptDivision) via useBoardsEvents —
+   *  SP-E T2 single-acquisition: this component no longer subscribes itself. */
+  view: BoardsView | null
   faultControls?: FaultRunControls | undefined
   onFaultSurfaceChange?: ((surface: FaultSurfaceInfo | null) => void) | undefined
   openFaultModalRef?: MutableRefObject<(() => void) | null> | undefined
 }) {
-  const view = useBoardsEvents(runId, { live })
   const [camera, dispatch] = useReducer(cameraReduce, CAMERA_INITIAL)
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null)
   const [scrollTarget, setScrollTarget] = useState<ProseScrollTarget | null>(null)

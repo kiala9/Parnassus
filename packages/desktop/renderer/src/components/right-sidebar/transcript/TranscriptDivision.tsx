@@ -2,6 +2,7 @@ import { useRef, useState, type MutableRefObject } from 'react'
 import { IconCheck, IconPlay, IconRetry, IconTrash } from '../../icons.js'
 import { RsTabs, type RsTab } from '../RsTabs.js'
 import { useRunEvents } from '../../../hooks/use-run-events.js'
+import { useBoardsEvents } from './boards/use-boards-events.js'
 import { useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { useBoardsMode } from '../../../contexts/boards-mode.js'
 import { emitRendererRunPurged } from '../../../utils/run-purge-notification.js'
@@ -100,7 +101,12 @@ function ActiveRun({
   openFaultModalRef: MutableRefObject<(() => void) | null>
 }) {
   const boardsMode = useBoardsMode()
-  const view = useRunEvents(runId, { live })
+  // SP-E T2 single acquisition: boards mode reads the BoardsView acquired here
+  // (passed down to BoardsTranscript); the legacy RunView hook survives only
+  // for the theatre branch and retires with it (T3/T4).
+  const legacyView = useRunEvents(boardsMode ? null : runId, { live })
+  const boardsView = useBoardsEvents(boardsMode ? runId : null, { live })
+  const view = boardsMode ? boardsView : legacyView
   const [purging, setPurging] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [resuming, setResuming] = useState(false)
@@ -172,9 +178,9 @@ function ActiveRun({
       {/* v4.1 D6: in boards mode the staged/errored banner rows retire — the
           BoardStrip trailing ticker + incident modal take over. Theatre mode
           (no BoardStrip row) keeps the standalone banners as the fallback. */}
-      {view.status === 'staged' && !boardsMode && (
+      {view.status === 'staged' && !boardsMode && legacyView && (
         <StagedRunBanner
-          view={view}
+          view={legacyView}
           purging={purging}
           retrying={retrying}
           resuming={resuming}
@@ -192,6 +198,7 @@ function ActiveRun({
           <BoardsTranscript
             runId={runId}
             live={live}
+            view={boardsView}
             faultControls={{
               resume: () => { void resume() },
               release: () => { void release() },
@@ -206,7 +213,7 @@ function ActiveRun({
             openFaultModalRef={openFaultModalRef}
           />
         )
-        : <RunTheatre view={view} live={live} />}
+        : legacyView && <RunTheatre view={legacyView} live={live} />}
     </>
   )
 }

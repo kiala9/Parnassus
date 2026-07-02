@@ -4,8 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
 import { BoardsTranscript } from './BoardsTranscript'
+import { useBoardsEvents } from './use-boards-events'
 import { __resetSnapshotCache } from './use-attempt-snapshot'
 import { RunGateStoreProvider } from '../../../../contexts/run-gate-store'
+
+// SP-E T2: BoardsTranscript no longer acquires its own view — tests keep the
+// event-driven flow by acquiring here, exactly like TranscriptDivision does.
+function Host(props: Omit<Parameters<typeof BoardsTranscript>[0], 'view'>) {
+  const view = useBoardsEvents(props.runId, { live: props.live })
+  return <BoardsTranscript {...props} view={view} />
+}
+
 
 // BoardsTranscript renders ReviewBoardGates, which reads the per-runId gate
 // store (SP-D). boardsMode defaults to false here, so no gate goes live; an
@@ -74,7 +83,7 @@ afterEach(cleanup)
 
 describe('BoardsTranscript', () => {
   it('renders three board panes after live events', async () => {
-    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
+    render(<RunGateStoreProvider><Host runId="rL" live /></RunGateStoreProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'planning', chapter: 21 })
       streamCb?.({ runId: 'rL', stage: 'planning', agent: 'planner', kind: 'text', delta: '目标', seq: 0 })
@@ -84,7 +93,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('user dot click takes over camera; back-to-live restores follow', async () => {
-    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
+    render(<RunGateStoreProvider><Host runId="rL" live /></RunGateStoreProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'planning', chapter: 21 })
     })
@@ -138,7 +147,7 @@ describe('BoardsTranscript', () => {
     const muses = (window as unknown as { muses: { runs: { read: typeof readMock } } }).muses
     muses.runs.read = readMock
 
-    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
+    render(<RunGateStoreProvider><Host runId="rL" live /></RunGateStoreProvider>)
 
     await waitFor(() => expect(screen.getByRole('button', { name: '跳正文' })).toBeInTheDocument())
 
@@ -154,7 +163,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('jump-to-prose switches board, selects attempt, and takes over camera', async () => {
-    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
+    render(<RunGateStoreProvider><Host runId="rL" live /></RunGateStoreProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'writing', chapter: 21 })
       draftCb?.({
@@ -210,7 +219,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('back-to-live clears attempt selection and scroll target', async () => {
-    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
+    render(<RunGateStoreProvider><Host runId="rL" live /></RunGateStoreProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'writing', chapter: 21 })
       draftCb?.({
@@ -255,7 +264,7 @@ describe('BoardsTranscript', () => {
   })
 
   it('run end hides back-to-live and ignores further hints', async () => {
-    render(<RunGateStoreProvider><BoardsTranscript runId="rL" live /></RunGateStoreProvider>)
+    render(<RunGateStoreProvider><Host runId="rL" live /></RunGateStoreProvider>)
     act(() => {
       phaseCb?.({ runId: 'rL', phase: 'planning', chapter: 21 })
     })

@@ -317,4 +317,19 @@ describe('TranscriptDivision', () => {
     await waitFor(() => expect(document.querySelector('.tx-board-strip')).toBeInTheDocument())
     expect(document.querySelector('.tx-theatre')).not.toBeInTheDocument()
   })
+
+  it('boards mode reads the archive exactly once (SP-E T2 single acquisition)', async () => {
+    window.localStorage.setItem('parnassus.boardsTranscript', '1')
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={historyRun} />
+        <TranscriptDivision />
+      </RunTabsProvider>,
+    )
+    await waitFor(() => expect(document.querySelector('.tx-board-strip')).toBeInTheDocument())
+    expect(window.muses.runs.read).toHaveBeenCalledTimes(1)
+    // Boards mode still shows the incomplete-recording banner — sourced from
+    // BoardsView.recordingComplete (T1), no longer from the legacy RunView.
+    expect(screen.getByText(/此运行录像不完整/)).toBeInTheDocument()
+  })
 })

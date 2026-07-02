@@ -90,6 +90,7 @@ describe('board content (presentational)', () => {
     bookId: 'book-1',
     chapter: 21,
     status: 'running',
+    recordingComplete: true,
     plan: { blocks: [] },
     prose: {
       legacy: false,
