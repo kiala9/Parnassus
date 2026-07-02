@@ -80,6 +80,12 @@ const testState = vi.hoisted(() => ({
   runInFlight: false,
   activeProvider: null as ProviderProfile | null,
   providerProfiles: [] as ProviderProfile[],
+  /**
+   * SP-D round-3: cross-book test support. `bookManager.open` is mocked to
+   * call this handler (set by tests via setTestOpenHandler). When null, open
+   * is a no-op (the pre-round-3 behavior).
+   */
+  openHandler: null as null | ((bookRoot: string) => { summary: BookSummary; pipeline: Pipeline } | null),
   ipcMain: {
     handle: vi.fn((channel: string, handler: IpcHandler) => {
       testState.ipcHandlers.set(channel, handler)
@@ -105,7 +111,18 @@ vi.mock('./book/book-manager', () => ({
       testState.runInFlight = inFlight
     }),
     isRunInFlight: vi.fn((): boolean => testState.runInFlight),
-    open: vi.fn(),
+    open: vi.fn((bookRoot: string) => {
+      // SP-D round-3: cross-book tests set openHandler to switch currentBook
+      // to the target book. Default (no handler) = no-op (pre-round-3 behavior).
+      if (testState.openHandler) {
+        const result = testState.openHandler(bookRoot)
+        if (result) {
+          testState.currentBook = { summary: result.summary, pipeline: result.pipeline }
+          return result.summary
+        }
+      }
+      return undefined
+    }),
     create: vi.fn(),
     close: vi.fn((): void => {
       testState.currentBook = null
@@ -136,6 +153,7 @@ export async function resetPipelineHarness(): Promise<void> {
   testState.llmRequests.length = 0
   testState.currentBook = null
   testState.runInFlight = false
+  testState.openHandler = null
   testState.activeProvider = makeProviderProfile()
   testState.providerProfiles = [
     testState.activeProvider,
@@ -160,6 +178,18 @@ export async function cleanupPipelineHarness(): Promise<void> {
     tempRoots.map((root) => rm(root, { recursive: true, force: true })),
   )
   tempRoots.length = 0
+}
+
+/**
+ * SP-D round-3: cross-book test support. Sets a handler that `bookManager.open`
+ * calls to switch `testState.currentBook` to the target book. The handler
+ * receives the bookRoot and returns the book's summary + pipeline (or null to
+ * simulate an open failure). Cleared on `resetPipelineHarness`.
+ */
+export function setTestOpenHandler(
+  handler: ((bookRoot: string) => { summary: BookSummary; pipeline: Pipeline } | null) | null,
+): void {
+  testState.openHandler = handler
 }
 
 export async function createCurrentPipelineBook(

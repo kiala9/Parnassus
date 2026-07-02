@@ -14,6 +14,7 @@ import {
   ContractViolationError,
   ExtractionWorkspace,
   FeedDogQueue,
+  FsRunArchiveStore,
   PipelineAbortError,
   STAGE_ORDER,
   SPAN_PRESERVATION_THRESHOLD,
@@ -164,7 +165,7 @@ import {
   type ResumePlan,
 } from './retry-staged.js'
 import { flushReadUsageAtApprove } from './session-handlers'
-import { readRunMetaBookId, assertGateActionAuthority, type GateAuthorityDeps } from './gate-resolve-guard.js'
+import { readRunMetaBookId, readRunMetaBookIdFull, assertGateActionAuthority, type GateAuthorityDeps, type GateAuthorityResult } from './gate-resolve-guard.js'
 
 type BeginFullRunInput = IpcRequest['pipeline:begin-chapter-full-run']
 type GeneratePlanRequest = IpcRequest['outline:generate-plan']
@@ -642,6 +643,25 @@ function reviseGateFromGateSurface(
     : undefined
 }
 
+/**
+ * SP-D round-3 Important C: extract the archived reviseIssues from a staged
+ * run's meta.gateSurface (for validating selectedIssueIds on staged `run`).
+ * Returns [] if the meta/gateSurface is missing — callers treat empty as
+ * "no known issues" so any selectedIssueId is rejected (NoSilentFallback).
+ */
+function locateArchivedReviseIssues(
+  meta: RunMeta | undefined,
+  runId: string,
+): ReadonlyArray<{ id: string }> {
+  if (!meta || !meta.staged?.gateSurface) {
+    throw new Error(
+      `pipeline:resolve-revise-gate: staged run ${runId} has no archived gateSurface to validate selectedIssueIds`,
+    )
+  }
+  const reviseGate = reviseGateFromGateSurface(meta.staged.gateSurface)
+  return reviseGate?.reviseIssues ?? []
+}
+
 function reviseInputFromRecovery(input: unknown): ReviserInput | undefined {
   if (!isRecord(input)) return undefined
   if (!isReviseMode(input.mode)) return undefined
@@ -765,6 +785,12 @@ const pendingContinuityGatePayloads = new Map<string, RendererEvents['event:cont
 interface SeededGateDecision {
   readonly gate: 'revise' | 'continuity'
   readonly decision: GateDecision | 'approve' | 'retry'
+  /**
+   * SP-D round-3 Important D: for staged continuity `skip-once`, the reason is
+   * seeded so the re-entry path can call `skipContinuityGateOnce(reason)`
+   * before consuming the 'approve' decision (reproducing live semantics).
+   */
+  readonly skipOnceReason?: string
 }
 const seededGateDecisions = new Map<string, SeededGateDecision>()
 
@@ -1055,6 +1081,27 @@ export function hasPendingContinuityGate(runId: string): boolean {
   return pendingContinuityGates.has(runId)
 }
 
+/**
+ * SP-D round-3 test helpers — exported for integration tests. Not for
+ * production use (they poke module-private state).
+ */
+export function setTestRunInFlight(inFlight: boolean): void {
+  bookManager.markRunInFlight(inFlight)
+}
+
+export function seedTestGateDecision(
+  runId: string,
+  seed: { gate: 'revise' | 'continuity'; decision: GateDecision | 'approve' | 'retry'; skipOnceReason?: string },
+): void {
+  seededGateDecisions.set(runId, seed)
+}
+
+export function getTestSeededGateDecision(
+  runId: string,
+): { gate: 'revise' | 'continuity'; decision: GateDecision | 'approve' | 'retry'; skipOnceReason?: string } | undefined {
+  return seededGateDecisions.get(runId)
+}
+
 let pipelineDeps: PipelineHandlerDependencies = {}
 
 /**
@@ -1083,7 +1130,7 @@ function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthority
     },
     readArchiveMetaBookId: (bookRoot: string, runId: string) => {
       // Re-open a fresh FsRunArchiveStore for the target book root to read
-      // the meta. This avoids mutating the current book's archive store and
+      // the meta bookId. This avoids mutating the current book's archive store and
       // works cross-book. Falls back to the current store when bookRoot
       // matches the current book's path.
       const current = bookManager.getCurrent()
@@ -1091,11 +1138,22 @@ function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthority
         return readRunMetaBookId(runArchiveStore, runId)
       }
       try {
-        const { FsRunArchiveStore } = require('@muses/writing-core') as {
-          FsRunArchiveStore: new (opts: { rootDir: string }) => { readMeta(runId: string): { bookId: string } }
-        }
         const store = new FsRunArchiveStore({ rootDir: bookRoot })
         return readRunMetaBookId(store, runId)
+      } catch {
+        return undefined
+      }
+    },
+    readArchiveMeta: (bookRoot: string, runId: string) => {
+      // Read the FULL RunMeta from the target book's archive (cross-book aware).
+      // Falls back to the current store when bookRoot matches the current book.
+      const current = bookManager.getCurrent()
+      if (current && current.summary.path === bookRoot) {
+        return readRunMetaBookIdFull(runArchiveStore, runId)
+      }
+      try {
+        const store = new FsRunArchiveStore({ rootDir: bookRoot })
+        return readRunMetaBookIdFull(store, runId)
       } catch {
         return undefined
       }
@@ -1106,25 +1164,25 @@ function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthority
       if (!opened) throw new Error(`failed to open book at ${bookRoot}`)
       return { pipeline: opened.pipeline, bookId: summary.bookId }
     },
-    readMeta: (runId: string) => runArchiveStore.readMeta(runId),
     pendingReviseGateRunIds: new Set(pendingReviseGates.keys()),
     pendingContinuityGateRunIds: new Set(pendingContinuityGates.keys()),
   }
 }
 
 /**
- * SP-D Fatal1: Launch a fusion takeover for a staged gate resolve.
+ * SP-D round-3 Fatal A: Launch a fusion takeover for a staged gate resolve.
  *
- * Builds a TakeoverCandidate from the staged run's archive meta, then calls
- * launchRecoveryRun. The resumed runFullChapter will reach the gate phase,
- * where waitForReviseGate/waitForContinuityGate checks seededGateDecisions
- * and auto-consumes the seeded decision (no park, no broadcast, no user
- * second-click).
+ * Uses the located pipeline + bookId from the authority result. If the
+ * current book is not the run's book (cross-book staged run), opens the
+ * target book first so launchRecoveryRun has the correct CurrentBook.
  *
- * Fatal2: uses the post-authority current (which may have switched books
- * during pipelineForOrRehydrate), NOT the pre-authority current.
+ * Fatal B: all throw paths clear the seeded decision (callers also clear on
+ * catch, but this is defense-in-depth against leaks).
  */
-function launchStagedRecovery(runId: string, current: CurrentBook): void {
+async function launchStagedRecovery(
+  runId: string,
+  located: GateAuthorityResult,
+): Promise<void> {
   if (bookManager.isRunInFlight()) {
     throw new Error('pipeline:staged-resolve: run in flight — cannot launch recovery')
   }
@@ -1132,16 +1190,27 @@ function launchStagedRecovery(runId: string, current: CurrentBook): void {
     throw new Error('pipeline:staged-resolve: no active provider')
   }
 
+  // Ensure the run's book is current (cross-book: open the target book).
+  let current = bookManager.getCurrent()
+  if (!current || current.summary.bookId !== located.bookId) {
+    if (!located.bookRoot) {
+      throw new Error(`pipeline:staged-resolve: cannot open run's book (no bookRoot for ${located.bookId})`)
+    }
+    await bookManager.open(located.bookRoot)
+    current = bookManager.getCurrent()
+    if (!current || current.summary.bookId !== located.bookId) {
+      throw new Error(`pipeline:staged-resolve: failed to open book ${located.bookId}`)
+    }
+  }
+
   const internals = current.pipeline as unknown as PipelineInternals
   const meta = internals.runArchiveStore.readMeta(runId)
   if (meta.status !== 'staged') {
-    clearSeededGateDecision(runId)
     throw new Error(`pipeline:staged-resolve: run ${runId} is not staged (status: ${meta.status})`)
   }
 
   const candidate = buildTakeoverCandidate(internals.runArchiveStore, meta)
   if (!candidate) {
-    clearSeededGateDecision(runId)
     throw new Error(`pipeline:staged-resolve: no takeover candidate for run ${runId}`)
   }
 
@@ -1154,7 +1223,6 @@ function launchStagedRecovery(runId: string, current: CurrentBook): void {
     // runFullChapter. If buildTakeoverCandidate returned 'gate' (no resume),
     // the checkpoints are insufficient for re-entry — the seed cannot be
     // consumed. Clear the seed and throw.
-    clearSeededGateDecision(runId)
     throw new Error(
       `pipeline:staged-resolve: run ${runId} has a gate-phase staged run without re-entry checkpoints — cannot auto-resolve`,
     )
@@ -2166,20 +2234,17 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:resolve-revise-gate'],
     ): Promise<void> => {
-      // SP-D Fatal2: do NOT capture current/pipeline before the authority check.
-      // pipelineForOrRehydrate may open a different book (cross-book staged run),
-      // switching the current book. Capture current AFTER the authority check.
+      // SP-D round-3 Fatal A: authority returns the located pipeline; handler
+      // uses it全程 (no getCurrent() recapture). The pre-authority current is
+      // only used to build the authority deps (archive store for fallback).
       const preCurrent = bookManager.getCurrent()
       if (!preCurrent) throw new Error('no active book')
       const preInternals = preCurrent.pipeline as unknown as PipelineInternals
-      await assertGateActionAuthority(
+      const located = await assertGateActionAuthority(
         buildGateAuthorityDeps(preInternals.runArchiveStore),
         input.runId,
       )
-
-      // Re-capture current after authority check (may have switched books).
-      const current = bookManager.getCurrent()
-      if (!current) throw new Error('no active book after authority check')
+      const pipeline = located.pipeline
 
       const resolver = pendingReviseGates.get(input.runId)
       if (resolver) {
@@ -2188,13 +2253,13 @@ export function registerPipelineHandlers(
         if (
           input.action === 'skip'
           && payload?.continuityAuditDue
-          && !continuitySettledForReviseGate(current.pipeline, payload.continuityAuditDue)
+          && !continuitySettledForReviseGate(pipeline, payload.continuityAuditDue)
         ) {
-          refreshReviseGateContinuityState(input.runId, null, current.pipeline)
+          refreshReviseGateContinuityState(input.runId, null, pipeline)
           throw new Error('pipeline:resolve-revise-gate: continuity gate is not settled')
         }
         if (input.action === 'skip' && payload?.continuityAuditDue) {
-          confirmSettledSidecarDecisionIfNeeded(current.pipeline)
+          confirmSettledSidecarDecisionIfNeeded(pipeline)
         }
         if (input.action === 'run' && input.selectedIssueIds && input.selectedIssueIds.length > 0) {
           const known = new Set((payload?.reviseIssues ?? []).map((issue) => issue.id))
@@ -2213,6 +2278,27 @@ export function registerPipelineHandlers(
         return
       }
 
+      // SP-D round-3 Important C: staged revise `run` must validate
+      // selectedIssueIds against the archived gateSurface (NoSilentFallback —
+      // forged/stale selections must not silently become approval).
+      if (input.action === 'run' && input.selectedIssueIds && input.selectedIssueIds.length > 0) {
+        const archivedIssues = locateArchivedReviseIssues(located.meta, input.runId)
+        const known = new Set(archivedIssues.map((issue) => issue.id))
+        const unknown = input.selectedIssueIds.filter((id) => !known.has(id))
+        if (unknown.length > 0) {
+          throw new Error(
+            `pipeline:resolve-revise-gate: stale selectedIssueIds (no match in archived gate: ${unknown.join(',')})`,
+          )
+        }
+      }
+
+      // SP-D Fatal B: reject duplicate seed (in-flight recovery for this runId).
+      if (seededGateDecisions.has(input.runId)) {
+        throw new Error(
+          `pipeline:resolve-revise-gate: a staged resolve is already in flight for run ${input.runId}`,
+        )
+      }
+
       // SP-D Fatal1: staged resolve — no live resolver. Seed the decision and
       // trigger a fusion takeover (resume-to-gate + auto-consume seed).
       const decision: GateDecision =
@@ -2220,7 +2306,15 @@ export function registerPipelineHandlers(
           ? { kind: 'run', selectedIssueIds: input.selectedIssueIds }
           : input.action
       seededGateDecisions.set(input.runId, { gate: 'revise', decision })
-      launchStagedRecovery(input.runId, current)
+      try {
+        await launchStagedRecovery(input.runId, located)
+      } catch (error) {
+        // SP-D Fatal B: clear the seed if recovery failed to launch (run in
+        // flight / no provider / not staged) — do not leak a seed that a
+        // concurrent resolve could overwrite or a recovery could consume stale.
+        clearSeededGateDecision(input.runId)
+        throw error
+      }
     },
   )
 
@@ -2230,30 +2324,25 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:resolve-story-conflict'],
     ): Promise<IpcResponse['pipeline:resolve-story-conflict']> => {
-      // SP-D Fatal2: capture after authority check (may switch books).
+      // SP-D round-3 Fatal A: authority returns located; handler uses it全程.
       const preCurrent = bookManager.getCurrent()
       if (!preCurrent) throw new Error('no active book')
       const preInternals = preCurrent.pipeline as unknown as PipelineInternals
-      await assertGateActionAuthority(
+      const located = await assertGateActionAuthority(
         buildGateAuthorityDeps(preInternals.runArchiveStore),
         input.runId,
       )
+      const pipeline = located.pipeline
 
-      const current = bookManager.getCurrent()
-      if (!current) throw new Error('no active book after authority check')
-      const pipeline = current.pipeline
-
-      // story-conflict resolve requires the pipeline to be at awaiting_decisions
-      // (live run with pending revise gate). Staged runs don't have an active
-      // pipeline at this phase — the resolve must happen via the revise gate
-      // handler's staged path (which re-enters the gate and consumes the seed).
+      // story-conflict resolve requires a live pipeline at awaiting_decisions.
+      // SP-D round-3: staged story-conflict resolve is explicitly out of product
+      // scope — the story-conflict state is carried by the revise gate's fusion
+      // takeover. A staged run has no live pipeline at this phase; the user must
+      // resolve the revise gate instead (which re-enters and consumes the seed).
+      // This is a deliberate scope boundary, not an omission.
       if (activeRun?.runId !== input.runId && !pendingReviseGates.has(input.runId)) {
-        // Staged run: story-conflict decisions are applied during the revise
-        // gate's fusion takeover. Direct story-conflict resolve on a staged
-        // run without a live pipeline is not supported — the user must resolve
-        // the revise gate instead (which carries the story-conflict state).
         throw new Error(
-          'pipeline:resolve-story-conflict: staged story-conflict resolve is not supported — resolve the revise gate instead',
+          'pipeline:resolve-story-conflict: staged story-conflict resolve is not supported (product scope) — resolve the revise gate instead',
         )
       }
       if (pipeline.phase() !== 'awaiting_decisions') {
@@ -2342,18 +2431,15 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['continuity:resolve-gate'],
     ): Promise<void> => {
-      // SP-D Fatal2: capture after authority check (may switch books).
+      // SP-D round-3 Fatal A: authority returns located; handler uses it全程.
       const preCurrent = bookManager.getCurrent()
       if (!preCurrent) throw new Error('no active book')
       const preInternals = preCurrent.pipeline as unknown as PipelineInternals
-      await assertGateActionAuthority(
+      const located = await assertGateActionAuthority(
         buildGateAuthorityDeps(preInternals.runArchiveStore),
         input.runId,
       )
-
-      const current = bookManager.getCurrent()
-      if (!current) throw new Error('no active book after authority check')
-      const pipeline = current.pipeline
+      const pipeline = located.pipeline
 
       const continuityResolver = pendingContinuityGates.get(input.runId)
 
@@ -2439,20 +2525,36 @@ export function registerPipelineHandlers(
         )
       }
 
+      // SP-D Fatal B: reject duplicate seed (in-flight recovery for this runId).
+      if (seededGateDecisions.has(input.runId)) {
+        throw new Error(
+          `continuity:resolve-gate: a staged resolve is already in flight for run ${input.runId}`,
+        )
+      }
+
       // Seed the terminal decision and launch fusion takeover.
       if (input.action === 'skip-once') {
         if (!input.reason) throw new Error('reason required')
-        // skip-once calls pipeline.skipContinuityGateOnce during re-entry,
-        // then resolves 'approve'. We seed 'approve' and let the re-entry
-        // path call skipContinuityGateOnce before consuming the seed.
-        // For now, seed the continuity decision as 'approve'.
-        seededGateDecisions.set(input.runId, { gate: 'continuity', decision: 'approve' })
+        // SP-D round-3 Important D: seed the reason so the re-entry path
+        // (waitForContinuityGate) can call skipContinuityGateOnce(reason)
+        // before resolving 'approve' — reproducing live semantics.
+        seededGateDecisions.set(input.runId, {
+          gate: 'continuity',
+          decision: 'approve',
+          skipOnceReason: input.reason,
+        })
       } else if (input.action === 'retry') {
         seededGateDecisions.set(input.runId, { gate: 'continuity', decision: 'retry' })
       } else {
         seededGateDecisions.set(input.runId, { gate: 'continuity', decision: 'approve' })
       }
-      launchStagedRecovery(input.runId, current)
+      try {
+        await launchStagedRecovery(input.runId, located)
+      } catch (error) {
+        // SP-D Fatal B: clear the seed if recovery failed to launch.
+        clearSeededGateDecision(input.runId)
+        throw error
+      }
     },
   )
 
@@ -6096,6 +6198,13 @@ async function waitForContinuityGate(
   const seed = seededGateDecisions.get(runId)
   if (seed && seed.gate === 'continuity') {
     seededGateDecisions.delete(runId)
+    // SP-D round-3 Important D: reproduce live `skip-once` semantics — call
+    // skipContinuityGateOnce(reason) before resolving, so the one-run skip +
+    // reason are not lost on staged re-entry.
+    if (seed.decision === 'approve' && seed.skipOnceReason !== undefined) {
+      const continuityPipeline = pipeline as unknown as PipelineWithContinuity
+      continuityPipeline.skipContinuityGateOnce(seed.skipOnceReason)
+    }
     return seed.decision as 'approve' | 'retry'
   }
   return new Promise<'approve' | 'retry' | 'abort'>((resolve) => {

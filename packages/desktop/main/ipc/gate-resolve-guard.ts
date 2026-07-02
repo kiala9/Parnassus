@@ -28,84 +28,167 @@ export function readRunMetaBookId(
   }
 }
 
+/**
+ * SP-D round-3: read the FULL RunMeta (cross-book). Wraps readMeta so a
+ * missing/unknown runId yields undefined rather than throwing — the authority
+ * predicate then rejects with GateActionAuthorityError (NoSilentFallback).
+ */
+export function readRunMetaBookIdFull(
+  store: { readMeta(runId: string): RunMeta },
+  runId: string,
+): RunMeta | undefined {
+  try {
+    return store.readMeta(runId)
+  } catch {
+    return undefined
+  }
+}
+
 export interface GateAuthorityDeps extends PipelineLocatorDeps {
   readonly liveRuns: LiveRunRegistry
-  readonly readMeta: (runId: string) => RunMeta
+  /** Read full RunMeta from the TARGET run's book archive (cross-book aware). */
+  readonly readArchiveMeta: (bookRoot: string, runId: string) => RunMeta | undefined
   readonly pendingReviseGateRunIds: ReadonlySet<string>
   readonly pendingContinuityGateRunIds: ReadonlySet<string>
 }
 
 /**
- * SP-D Task 4: Authority predicate replacing `assertGateActionLive`.
+ * Result of a successful authority check — the located pipeline + bookId +
+ * the target run's meta. Handlers use this `pipeline` for mutate/broadcast
+ *全程 (no getCurrent() recapture).
+ */
+export interface GateAuthorityResult {
+  readonly pipeline: Pipeline
+  readonly bookId: string
+  readonly bookRoot: string | null
+  readonly meta: RunMeta | undefined
+}
+
+/**
+ * SP-D round-3: Authority predicate replacing `assertGateActionLive`.
  *
- * A gate action is authoritative when:
- * 1. The run's pipeline can be located (`pipelineForOrRehydrate`) — bound in
- *    the registry side-table, or rehydrated from archive cross-book.
- * 2. The run has a persisted pending gate — either a live in-memory resolver
- *    (`pendingReviseGateRunIds` / `pendingContinuityGateRunIds`) or a staged
- *    `gateSurface` in the archive meta.
- * 3. The `bookId` from `readMeta` matches the located pipeline's `bookId`.
- * 4. The run is NOT `completed` — completed runs have already resolved their
- *    gates; the canon is read-only.
+ * Flow (lightweight-first to avoid opening a book for a run that will be
+ * rejected — piko point ⑤):
+ * 1. Determine the run's bookId:
+ *    a. Registry side-table (`pipelineFor`) — if bound, that gives pipeline +
+ *       bookId directly (heavy step already done).
+ *    b. Registry card (`liveRuns.list().runs[id].bookId`) — lightweight.
+ *    c. Current book's archive (`readArchiveMetaBookId(current.bookRoot, runId)`)
+ *       — only if the run is in the current book.
+ * 2. Read the target run's full meta via `readArchiveMeta(bookRoot, runId)`
+ *    (cross-book: opens a fresh archive reader for the target book root; does
+ *    NOT open the pipeline).
+ * 3. Invariant checks (lightweight — no pipeline opened):
+ *    - completed/purged → read-only (reject).
+ *    - has pending gate: live resolver OR staged gateSurface in meta.
+ *    - bookId from meta matches the determined bookId.
+ * 4. Locate the pipeline (`pipelineForOrRehydrate` — may open/rehydrate the
+ *    target book; this is the heavy step, done only after invariants pass).
+ * 5. Return `GateAuthorityResult { pipeline, bookId, meta }` for the handler.
  *
- * NoSilentFallback: if the pipeline cannot be located or `readMeta` throws,
- * the predicate rejects with `GateActionAuthorityError` (never falls back to
- * `getCurrent()`).
+ * NoSilentFallback: if bookId cannot be determined, meta cannot be read for a
+ * staged run, or the pipeline cannot be located → reject (never getCurrent()).
  */
 export async function assertGateActionAuthority(
   deps: GateAuthorityDeps,
   runId: string,
-): Promise<void> {
-  // Best-effort meta read for invariant checks. For live runs the meta may
-  // not be on disk yet (readMeta throws → undefined). For staged runs it must
-  // be readable. We never fall back to getCurrent() — NoSilentFallback.
-  let meta: RunMeta | undefined
-  try {
-    meta = deps.readMeta(runId)
-  } catch {
-    // Live run not yet archived — meta unavailable, proceed with live checks.
+): Promise<GateAuthorityResult> {
+  const hasLiveResolver =
+    deps.pendingReviseGateRunIds.has(runId)
+    || deps.pendingContinuityGateRunIds.has(runId)
+
+  // Step 1a: bound pipeline in side-table → we have pipeline + bookId already.
+  const bound = deps.liveRuns.pipelineFor(runId)
+
+  // Step 1b/1c: determine bookId (lightweight) for meta reading.
+  let bookId: string | undefined = bound?.bookId
+  if (!bookId) {
+    const card = deps.liveRuns.list().runs.find((r) => r.id === runId)
+    bookId = card?.bookId
+  }
+  let bookRoot: string | null = null
+  if (!bookId) {
+    // Not in registry card — try the current book's archive.
+    const current = deps.getCurrentBook()
+    if (current) {
+      const currentArchiveBookId = deps.readArchiveMetaBookId(current.bookRoot, runId)
+      if (currentArchiveBookId) {
+        bookId = currentArchiveBookId
+        bookRoot = current.bookRoot
+      }
+    }
+  } else {
+    bookRoot = deps.resolveBookRoot(bookId)
   }
 
-  // Invariant 1: completed/purged runs are read-only — reject even if a stale
-  // live resolver is still registered (e.g. after a book switch).
+  // Step 2: read target run's full meta (cross-book aware).
+  let meta: RunMeta | undefined
+  if (bookRoot) {
+    meta = deps.readArchiveMeta(bookRoot, runId)
+  } else if (bookId) {
+    // bookId known but bookRoot not yet resolved — resolve to read meta.
+    const root = deps.resolveBookRoot(bookId)
+    if (root) {
+      meta = deps.readArchiveMeta(root, runId)
+      bookRoot = root
+    }
+  }
+
+  // Step 3a — Invariant 1 (FIRST, before pending-gate check): completed/purged
+  // runs are read-only — reject even if a stale live resolver is still
+  // registered (e.g. after a book switch) or if a stale gateSurface lingers.
+  // This must precede the pending-gate check so a completed run without a
+  // gateSurface is rejected as "read-only", not "no pending gate".
   if (meta && (meta.status === 'completed' || meta.status === 'purged')) {
     throw new GateActionAuthorityError(
       `run ${runId} is ${meta.status} — gate is read-only`,
     )
   }
 
-  const hasLiveResolver =
-    deps.pendingReviseGateRunIds.has(runId)
-    || deps.pendingContinuityGateRunIds.has(runId)
-
-  // Locate the pipeline (bound in side-table or rehydrated cross-book).
-  const bound = deps.liveRuns.pipelineFor(runId)
-  const located = bound
-    ?? await pipelineForOrRehydrate(deps, runId).catch(() => undefined)
-
-  if (!located) {
+  // Step 3b — Invariant 2: bookId from meta must match the determined bookId.
+  if (meta && bookId && meta.bookId !== bookId) {
     throw new GateActionAuthorityError(
-      `no pipeline bound or rehydratable for run ${runId}`,
+      `book mismatch: meta bookId ${meta.bookId} ≠ resolved bookId ${bookId} (run ${runId})`,
     )
   }
 
-  // Invariant 2: bookId from meta must match the located pipeline's bookId.
-  // For live runs without on-disk meta yet, skip (the bound pipeline IS the
-  // authority). For staged runs, meta must be readable and must match.
-  if (meta && meta.bookId !== located.bookId) {
-    throw new GateActionAuthorityError(
-      `book mismatch: meta bookId ${meta.bookId} ≠ pipeline bookId ${located.bookId} (run ${runId})`,
-    )
-  }
-
-  // Invariant 3: the run must have a pending gate — either a live in-memory
-  // resolver or a staged gateSurface in the archive meta.
+  // Step 3c — pending-gate check: a live resolver OR a staged gateSurface.
+  // For live runs (no meta on disk yet), meta is undefined — that's OK, the
+  // live resolver + bound pipeline are the authority. For staged runs, meta
+  // must be readable with a gateSurface; if not, reject (NoSilentFallback).
   const hasStagedGateSurface = meta?.staged?.gateSurface !== undefined
-
   if (!hasLiveResolver && !hasStagedGateSurface) {
     throw new GateActionAuthorityError(
       `run ${runId} has no pending gate (no live resolver, no staged gateSurface)`,
     )
+  }
+
+  // Step 4: locate the pipeline (heavy — may open/rehydrate the target book).
+  let pipeline: Pipeline | undefined = bound?.pipeline
+  let locatedBookId = bound?.bookId
+  if (!pipeline) {
+    const located = await pipelineForOrRehydrate(deps, runId).catch(() => undefined)
+    if (!located) {
+      throw new GateActionAuthorityError(
+        `no pipeline bound or rehydratable for run ${runId}`,
+      )
+    }
+    pipeline = located.pipeline
+    locatedBookId = located.bookId
+  }
+
+  // Invariant 2 (post-locate): bookId from located pipeline must match meta.
+  if (meta && locatedBookId && meta.bookId !== locatedBookId) {
+    throw new GateActionAuthorityError(
+      `book mismatch: meta bookId ${meta.bookId} ≠ pipeline bookId ${locatedBookId} (run ${runId})`,
+    )
+  }
+
+  return {
+    pipeline,
+    bookId: locatedBookId ?? bookId ?? '',
+    bookRoot,
+    meta,
   }
 }
 
