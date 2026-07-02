@@ -5,10 +5,8 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { AuditCard } from './AuditCard.js'
 import { StageMark } from './StageMark.js'
 import { ProseLines } from './ProseLines.js'
-import { RunProseFlow } from './RunProseFlow.js'
 import { PlanCards, PlanSkeleton } from './PlanCards.js'
 import { parsePlanMemo } from './plan-memo.js'
-import type { RunView, StageView } from './run-view.js'
 import type { AuditIssue } from '@muses/writing-contracts'
 
 const issue: AuditIssue = { id: 'i', severity: 'block', dimension: 'OOC', description: '断剑来历冲突' }
@@ -95,38 +93,6 @@ describe('transcript presentational', () => {
     expect(container.querySelectorAll('.tx-md-bullet')[0]).toHaveTextContent('•')
   })
 
-  it('RunProseFlow places unlocated comments at the top of the writer content', () => {
-    const { container } = render(
-      <RunProseFlow
-        live={false}
-        view={{
-          runId: 'r1',
-          chapter: 10,
-          status: 'running',
-          recordingComplete: false,
-          totals: { issues: { block: 1, warn: 0, info: 0 } },
-          unplacedIssues: [{ issue }],
-          stages: [
-            {
-              stage: 'writing',
-              agent: 'writer',
-              anchorId: 'stage-writing-0',
-              textLines: ['第一行正文', '第二行正文'],
-              hasThinking: false,
-              thinkingTokens: 0,
-              inlineIssues: [],
-              meta: {},
-              running: false,
-            },
-          ],
-        }}
-      />,
-    )
-    const unplaced = container.querySelector('.tx-unplaced')!
-    const prose = container.querySelector('.tx-prose')!
-    expect(unplaced.compareDocumentPosition(prose) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  })
-
   // Bug 5: format adaptation
   it('ProseLines renders reviser section sentinels as markers, not raw === text', () => {
     const { container } = render(
@@ -206,28 +172,6 @@ describe('transcript presentational', () => {
     '1. 不要揭露赵四背景（留悬念）。',
   ].join('\n')
 
-  const plannerStage = (running: boolean, lines: string[]): StageView => ({
-    stage: 'planning',
-    agent: 'planner',
-    anchorId: 'stage-planning-0',
-    textLines: lines,
-    hasThinking: false,
-    thinkingTokens: 0,
-    inlineIssues: [],
-    meta: {},
-    running,
-  })
-
-  const wrapView = (stage: StageView): RunView => ({
-    runId: 'r',
-    chapter: 15,
-    status: 'completed',
-    recordingComplete: true,
-    stages: [stage],
-    totals: { issues: { block: 0, warn: 0, info: 0 } },
-    unplacedIssues: [],
-  })
-
   it('PlanCards renders goal, tags, thread chips, hook badge and guardrail', () => {
     const plan = parsePlanMemo(MINI_MEMO)!
     render(<PlanCards plan={plan} />)
@@ -243,58 +187,5 @@ describe('transcript presentational', () => {
     const { container } = render(<PlanSkeleton />)
     expect(container.querySelector('.tx-plan-skeleton')).toBeTruthy()
     expect(container.querySelector('[aria-busy="true"]')).toBeTruthy()
-  })
-
-  it('RunProseFlow renders plan cards for a completed planner stage', () => {
-    render(<RunProseFlow view={wrapView(plannerStage(false, MINI_MEMO.split('\n')))} live={false} />)
-    expect(screen.getByText('Chapter Plan')).toBeInTheDocument()
-    expect(screen.getByText('林秋试探赵四')).toBeInTheDocument()
-  })
-
-  it('RunProseFlow shows the skeleton while the planner stage is the running tail', () => {
-    const { container } = render(
-      <RunProseFlow view={wrapView(plannerStage(true, MINI_MEMO.split('\n')))} live />,
-    )
-    expect(container.querySelector('.tx-plan-skeleton')).toBeTruthy()
-    expect(screen.queryByText('Chapter Plan')).not.toBeInTheDocument()
-  })
-
-  // Regression: live runs never emit stage-exited, so the planner stage stays
-  // running:true for the whole run. Once a later stage exists the planner is no
-  // longer the tail and must render cards (not stay stuck on the skeleton).
-  it('RunProseFlow renders plan cards for a running planner that is no longer the tail', () => {
-    const writer: StageView = {
-      stage: 'writing',
-      agent: 'writer',
-      anchorId: 'stage-writing-1',
-      textLines: ['正文第一行'],
-      hasThinking: false,
-      thinkingTokens: 0,
-      inlineIssues: [],
-      meta: {},
-      running: true,
-    }
-    const view: RunView = {
-      runId: 'r',
-      chapter: 15,
-      status: 'running',
-      recordingComplete: true,
-      stages: [plannerStage(true, MINI_MEMO.split('\n')), writer],
-      totals: { issues: { block: 0, warn: 0, info: 0 } },
-      unplacedIssues: [],
-    }
-    const { container } = render(<RunProseFlow view={view} live />)
-    expect(container.querySelector('.tx-plan-skeleton')).toBeNull()
-    expect(screen.getByText('Chapter Plan')).toBeInTheDocument()
-    expect(screen.getByText('林秋试探赵四')).toBeInTheDocument()
-  })
-
-  it('RunProseFlow falls back to ProseLines when a planner memo is malformed', () => {
-    const { container } = render(
-      <RunProseFlow view={wrapView(plannerStage(false, ['没有 frontmatter 的乱码', '第二行']))} live={false} />,
-    )
-    expect(container.querySelector('.tx-prose')).toBeTruthy()
-    expect(container.querySelector('.tx-plan')).toBeNull()
-    expect(container.querySelector('[data-line="1"]')).toBeTruthy()
   })
 })
