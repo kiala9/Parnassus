@@ -80,6 +80,19 @@ export interface ReviewAuditCard {
 
 export type BoardId = 'plan' | 'prose' | 'review'
 
+/** One run-staged (later: run-error) occurrence — the fault modal renders the
+ *  full history, the ticker renders the latest (vune v4.1 incident reel). */
+export interface RunFault {
+  /** Reduce-position ordinal — ordering key + React key (see StageBlock.t). */
+  seq: number
+  kind: 'staged' | 'errored'
+  phase: string
+  reason: string
+  message?: string
+  /** Wall-clock epoch ms when the event carried one (recorder ≥ Ship 2a). */
+  at?: number
+}
+
 export interface BoardsView {
   runId: string
   bookId: string
@@ -106,6 +119,7 @@ export interface BoardsView {
     blocks: StageBlock[] // extractor / reconciler / auditor stages
     audits: ReviewAuditCard[]
   }
+  faults: RunFault[]
   camera: { liveBoard: BoardId }
 }
 
@@ -126,6 +140,7 @@ function emptyView(meta: RunMeta): BoardsView {
       streamingAttemptId: null,
     },
     review: { blocks: [], audits: [] },
+    faults: [],
     camera: { liveBoard: 'prose' },
   }
 }
@@ -524,6 +539,15 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
       }
 
       case 'run-staged': {
+        // Fault log is historical too — every staging is an incident entry.
+        view.faults.push({
+          seq: ord,
+          kind: 'staged',
+          phase: ev.phase,
+          reason: ev.reason,
+          ...(ev.message !== undefined ? { message: ev.message } : {}),
+          ...(ev.at !== undefined ? { at: ev.at } : {}),
+        })
         // Legacy attempt bookkeeping is historical — runs even when meta is purged.
         const stagedReason = ev.message ?? ev.reason
         if (legacy && activeLegacyAttemptId !== null) {

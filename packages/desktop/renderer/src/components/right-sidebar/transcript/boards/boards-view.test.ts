@@ -419,6 +419,51 @@ describe('boards-view interleaved concurrent-agent deltas', () => {
   })
 })
 
+describe('boards-view fault log', () => {
+  // vune v4.1 (streaming/2026-07-02-staged-error-presentation.md E1/E8):
+  // every run-staged event is a fault entry — the modal renders the full
+  // history, the ticker renders the latest.
+  it('accumulates one fault per run-staged with phase/reason/message', () => {
+    const view = reduceBoardsView([
+      stage(0, 'auditing', 'auditor'),
+      runStaged(1, 'auditing', { message: 'PiAiProviderError: usage limit' }),
+      stageResume(2, 'auditing'),
+      stage(3, 'auditing', 'auditor'),
+      runStaged(4, 'extracting', { message: 'extractJsonObject: no JSON object found in input' }),
+    ], META)
+
+    expect(view.faults).toEqual([
+      {
+        seq: expect.any(Number), kind: 'staged', phase: 'auditing',
+        reason: 'stage-error', message: 'PiAiProviderError: usage limit',
+      },
+      {
+        seq: expect.any(Number), kind: 'staged', phase: 'extracting',
+        reason: 'stage-error', message: 'extractJsonObject: no JSON object found in input',
+      },
+    ])
+    expect(view.faults[0]!.seq).toBeLessThan(view.faults[1]!.seq)
+  })
+
+  it('records message-less faults (manual-pause) without a message key', () => {
+    const view = reduceBoardsView([
+      runStaged(0, 'awaiting_decisions', { reason: 'manual-pause' }),
+    ], META)
+
+    expect(view.faults).toEqual([
+      { seq: expect.any(Number), kind: 'staged', phase: 'awaiting_decisions', reason: 'manual-pause' },
+    ])
+  })
+
+  it('passes through the wall-clock stamp when the event carries one (Ship 2a)', () => {
+    const view = reduceBoardsView([
+      runStaged(0, 'auditing', { message: 'boom', at: 1782993814559 }),
+    ], META)
+
+    expect(view.faults[0]).toMatchObject({ at: 1782993814559 })
+  })
+})
+
 describe('boards-view ordering contract', () => {
   it('shuffled live events, re-sorted by seq, reduce to an identical view', () => {
     const ordered: RunArchiveEvent[] = [

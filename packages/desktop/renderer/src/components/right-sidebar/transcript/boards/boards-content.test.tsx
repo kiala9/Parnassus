@@ -103,6 +103,7 @@ describe('board content (presentational)', () => {
       streamingAttemptId: null,
     },
     review: { blocks: [], audits: [] },
+    faults: [],
     camera: { liveBoard: 'prose' },
     ...over,
   })
