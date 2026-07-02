@@ -1176,8 +1176,11 @@ function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthority
  * current book is not the run's book (cross-book staged run), opens the
  * target book first so launchRecoveryRun has the correct CurrentBook.
  *
- * Fatal B: all throw paths clear the seeded decision (callers also clear on
- * catch, but this is defense-in-depth against leaks).
+ * Note (seed cleanup): the caller (resolve handler) owns seed cleanup — it
+ * sets the seed then `await`s this function inside a try/catch that clears
+ * the seed on failure. This function does NOT clear the seed itself; the
+ * comments below do not claim to. If a future caller forgets the try/catch,
+ * a leaked seed is the caller's bug, not this function's.
  */
 async function launchStagedRecovery(
   runId: string,

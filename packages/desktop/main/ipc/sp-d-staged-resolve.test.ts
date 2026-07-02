@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   resetPipelineHarness,
   cleanupPipelineHarness,
@@ -535,26 +535,24 @@ function writeStagedContinuityGateRun(
   mkdirSync(checkpointsDir, { recursive: true })
 
   const gateSurface = {
-    kind: 'coexisting-gates',
     runId,
     chapter,
-    reviseGate: {
-      runId,
-      chapter,
-      auditReport: { moduleResults: [], totalIssues: 0, passed: true, overallScore: 100, severityCounts: { block: 0, warn: 0, info: 0 } },
-      reviseIssues: [],
-      suggestedReviseMode: 'spot-fix',
-      storyConflictWarnings: [],
-      riskBrief: { riskLevel: 'low', reasons: [] },
-      continuitySettled: true,
-      continuityAuditDue: false,
+    phase: 'awaiting_continuity_acceptance',
+    source: 'serial-gate',
+    requiresSecondConfirmation: false,
+    // pending must parse as ContinuityAuditReview (needs reviewId, chapterRange,
+    // status, summary, modelTrace) so buildContinuityGateResumeCandidate can
+    // build a gate-reentry candidate.
+    pending: {
+      reviewId: `ca-${runId}`,
+      chapterRange: { from: 1, to: 1 },
+      status: 'passed',
+      issues: [],
+      summary: 'no issues',
+      modelTrace: { provider: 'test', model: 'test', promptVersion: 'v1', generatedAt: '2026-07-02T00:00:00.000Z' },
+      acceptances: [],
     },
-    continuityGate: {
-      runId,
-      chapter,
-      phase: 'awaiting_continuity_acceptance',
-      pending: { issues: [], acceptances: [] },
-    },
+    delegatedContinuityIssueIds: [],
   }
 
   const meta: RunMeta = {
@@ -587,7 +585,129 @@ function writeStagedContinuityGateRun(
   writeCheckpoint('planning', 'planner', 'plan', 'checkpoints/planning-attempt-1.json', { body: 'memo' })
   writeCheckpoint('composing', 'composer', 'composer-context', 'checkpoints/composing-attempt-1.json', { sources: [], assembledContext: 'ctx' })
   writeCheckpoint('writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', { chapterTitle: 'T', chapterText: '正文'.repeat(50) })
+  writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', { candidates: [], entities: [] })
+  writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', { summaryAppends: [], summaryConsolidations: [], ruleWritebackPatchOps: { upsert: [], setStatus: [] }, cpfSuppressionMaskOps: { upsert: [], setStatus: [] } })
   writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', makeAuditReport(runId, chapter))
   const runStagedEvent: RunArchiveEvent = { type: 'run-staged', t: 2000, runId, ...meta.staged! } as RunArchiveEvent
   writeFileSync(path.join(runsDir, 'events.jsonl'), JSON.stringify(runStagedEvent) + '\n', { flag: 'a' })
 }
+
+/**
+ * SP-D round-3 follow-up ①: assert skipContinuityGateOnce(reason) is actually
+ * CALLED during re-entry (not just that the seed carries the reason). The
+ * recovery runs to completion; we spy on pipeline.skipContinuityGateOnce
+ * before resolving and assert it was invoked with the seeded reason.
+ */
+describe('SP-D round-3 follow-up ① — skipContinuityGateOnce(reason) called on re-entry', () => {
+  it('staged skip-once recovery calls skipContinuityGateOnce with the seeded reason', async () => {
+    const book = await createCurrentPipelineBook({
+      bookId: 'book-skiponce-effect',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
+      new (opts: { rootDir: string }): RunArchiveStore
+    }
+    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+
+    const runId = 'staged-skiponce-effect-run'
+    writeStagedContinuityGateRun(book.rootDir, runId, 1, 'book-skiponce-effect')
+    const { getLiveRunsRegistry } = await import('./pipeline-handlers')
+    getLiveRunsRegistry().bindPipeline(runId, book.pipeline, 'book-skiponce-effect')
+
+    // Spy on the pipeline's skipContinuityGateOnce (the real re-entry call site).
+    // The spy resolves a promise so we can await the re-entry reaching the
+    // gate (where skipContinuityGateOnce is called) without waiting for full
+    // completion — the recovery may stall after the gate on missing responders,
+    // but the side-effect we care about happens AT the gate.
+    const continuityPipeline = book.pipeline as unknown as { skipContinuityGateOnce: (reason: string) => void }
+    let skipOnceCalled!: () => void
+    const skipOnceCalledPromise = new Promise<void>((resolve) => { skipOnceCalled = resolve })
+    const skipOnceSpy = vi.fn((reason: string) => { skipOnceCalled() })
+    continuityPipeline.skipContinuityGateOnce = skipOnceSpy
+
+    // Resolve skip-once with a reason → seeds reason → recovery re-enters →
+    // waitForContinuityGate consumes the seed + calls skipContinuityGateOnce.
+    await invokeIpc('continuity:resolve-gate', { runId, action: 'skip-once', reason: 'manual-skip-effect' })
+
+    // Wait for the re-entry to reach the continuity gate and call the spy.
+    // (The recovery may not fully complete on missing downstream responders,
+    // but the skipContinuityGateOnce call happens at the gate — assert that.)
+    await skipOnceCalledPromise
+
+    // The real assertion: skipContinuityGateOnce was called with the reason.
+    expect(skipOnceSpy).toHaveBeenCalledTimes(1)
+    expect(skipOnceSpy).toHaveBeenCalledWith('manual-skip-effect')
+  })
+})
+
+/**
+ * SP-D round-3 follow-up ②: unbound registry-card cross-book rehydrate e2e.
+ * Do NOT bind book-B's pipeline (so pipelineForOrRehydrate must rehydrate via
+ * card→bookId→resolveBookRoot→openBookPipeline). Verifies the full rehydration
+ * path + cross-book mutate, not just the bound short-circuit.
+ */
+describe('SP-D round-3 follow-up ② — unbound cross-book rehydrate e2e', () => {
+  it('staged run on book-B (unbound), current book-A: rehydrate + resolve mutates book-B pipeline', async () => {
+    // Create book-B first (not current), then book-A (current).
+    const bookB = await createCurrentPipelineBook({
+      bookId: 'book-B-unbound',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    const bookBRoot = bookB.rootDir
+    const bookBPipeline = bookB.pipeline
+    const bookBSummary = bookB.summary
+    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
+      new (opts: { rootDir: string }): RunArchiveStore
+    }
+    const bookBRunArchiveStore = new FsRunArchiveStore({ rootDir: bookBRoot })
+    ;(bookBPipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = bookBRunArchiveStore
+
+    const bookA = await createCurrentPipelineBook({
+      bookId: 'book-A-unbound',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+
+    // Write a staged run on book-B's archive.
+    const runId = 'cross-book-unbound-run'
+    writeStagedGateRun(bookBRoot, runId, 1, 'book-B-unbound')
+
+    // Register the run as a LiveRun card (so pipelineForOrRehydrate can find
+    // bookId via card) but do NOT bindPipeline — forces rehydration via open.
+    const { getLiveRunsRegistry, wirePipelineHandlers } = await import('./pipeline-handlers')
+    getLiveRunsRegistry().upsert({
+      type: 'chapter-write',
+      id: runId,
+      bookId: 'book-B-unbound',
+      chapter: 1,
+      status: 'staged',
+      startedAt: 1000,
+    } as never)
+
+    // Cross-book resolveBookRoot + openBookPipeline (via setTestOpenHandler).
+    wirePipelineHandlers({
+      resolveBookRoot: (bookId: string) =>
+        bookId === 'book-B-unbound' ? bookBRoot : bookId === 'book-A-unbound' ? bookA.rootDir : null,
+    })
+    setTestOpenHandler((bookRoot: string) => {
+      if (bookRoot === bookBRoot) {
+        return { summary: bookBSummary, pipeline: bookBPipeline }
+      }
+      return null
+    })
+
+    // Resolve the staged gate while book-A is current (no bound pipeline).
+    await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' })
+
+    // The rehydrate + fusion takeover should run book-B's pipeline to completion.
+    await waitForRunCompleted(runId)
+
+    const completed = eventPayloads('event:run-completed').filter((p) => p.runId === runId)
+    expect(completed).toHaveLength(1)
+    const errors = eventPayloads('event:run-error').filter((p) => p.runId === runId)
+    expect(errors).toHaveLength(0)
+  })
+})
