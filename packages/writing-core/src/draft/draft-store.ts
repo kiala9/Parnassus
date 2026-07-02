@@ -122,6 +122,13 @@ export interface DraftStore {
   readAttempt(chapter: number, attemptId: string): PinnedDraft;
   listAttempts(chapter: number): readonly DraftAttempt[];
   resolvePrevious(chapter: number, fromAttemptId: string): DraftAttempt | undefined;
+  /**
+   * Remove a non-committed attempt (e.g. the materialized aborted partial when
+   * its staged run is purged). Throws on committed attempts — history of good
+   * drafts is never deleted through this path. If the removed attempt was the
+   * head (lone-partial chapter), the chapter draft state is cleared.
+   */
+  removeAttempt(chapter: number, attemptId: string): void;
 }
 
 export class DraftStoreError extends Error {
@@ -305,6 +312,28 @@ export class InMemoryDraftStore implements DraftStore {
     } catch (error) {
       if (error instanceof DraftNotFoundError) return undefined;
       throw error;
+    }
+  }
+
+  removeAttempt(chapter: number, attemptId: string): void {
+    const state = this.requireState(chapter);
+    const attempt = this.requireAttempt(chapter, attemptId);
+    if (attempt.status === "committed") {
+      throw new DraftStoreError(
+        `InMemoryDraftStore: refusing to remove committed attempt ${attemptId}`,
+      );
+    }
+    state.attempts = state.attempts.filter((entry) => entry.attemptId !== attemptId);
+    state.contents.delete(attemptId);
+    if (state.headAttemptId === attemptId) {
+      const next = state.attempts[state.attempts.length - 1];
+      if (next) {
+        state.headAttemptId = next.attemptId;
+        state.headRevision = next.revision;
+      } else {
+        delete state.headAttemptId;
+        delete state.headRevision;
+      }
     }
   }
 

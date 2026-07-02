@@ -11,6 +11,7 @@ import path from "node:path";
 import {
   DraftCasError,
   DraftNotFoundError,
+  DraftStoreError,
   draftChapterPath,
   draftRevision,
   type DraftAttempt,
@@ -433,6 +434,42 @@ export class FsDraftStore implements DraftStore {
     const attempt = this.requireAttempt(chapter, fromAttemptId);
     if (attempt.parentAttemptId === undefined) return undefined;
     return this.requireAttempt(chapter, attempt.parentAttemptId);
+  }
+
+  removeAttempt(chapter: number, attemptId: string): void {
+    assertSafeId("attemptId", attemptId);
+    this.withChapterLock(chapter, () => {
+      const index = this.readIndexIfExists(chapter);
+      const attempt = index?.attempts.find((entry) => entry.attemptId === attemptId);
+      if (!index || !attempt) {
+        throw new DraftNotFoundError(`FsDraftStore: no attempt ${attemptId} for chapter ${chapter}`);
+      }
+      if (attempt.status === "committed") {
+        throw new DraftStoreError(`FsDraftStore: refusing to remove committed attempt ${attemptId}`);
+      }
+      const remaining = index.attempts.filter((entry) => entry.attemptId !== attemptId);
+      rmSync(this.attemptTextPath(chapter, attemptId), { force: true });
+      rmSync(this.attemptJsonPath(chapter, attemptId), { force: true });
+      if (remaining.length === 0) {
+        // Lone-partial chapter: clear the draft state entirely.
+        rmSync(this.indexPath(chapter), { force: true });
+        rmSync(path.join(this.chapterDir(chapter), "draft.md"), { force: true });
+        return;
+      }
+      if (index.headAttemptId === attemptId) {
+        const next = remaining[remaining.length - 1]!;
+        const text = readFileSync(this.attemptTextPath(chapter, next.attemptId), "utf-8");
+        atomicWriteFile(path.join(this.chapterDir(chapter), "draft.md"), text);
+        this.writeIndex(chapter, {
+          chapter,
+          headAttemptId: next.attemptId,
+          headRevision: next.revision,
+          attempts: remaining,
+        });
+        return;
+      }
+      this.writeIndex(chapter, { ...index, attempts: remaining });
+    });
   }
 
   private chapterDir(chapter: number): string {
