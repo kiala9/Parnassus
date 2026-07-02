@@ -82,8 +82,16 @@ function addToSet(map: ConflictSets, runId: string, warningId: string): Conflict
   return next;
 }
 
-export function RunGateStoreProvider({ children }: { children: ReactNode }) {
-  const [gatesByRun, setGates] = useState<GateMap>(() => new Map());
+export function RunGateStoreProvider({
+  children,
+  initialGates,
+}: {
+  children: ReactNode;
+  /** Test-only seed so component tests can populate slices without firing the
+   *  full event stream. Production mounts leave this undefined. */
+  initialGates?: GateMap;
+}) {
+  const [gatesByRun, setGates] = useState<GateMap>(() => initialGates ?? new Map());
   const [rewrittenByRun, setRewritten] = useState<ConflictSets>(() => new Map());
   const [dismissedByRun, setDismissed] = useState<ConflictSets>(() => new Map());
 

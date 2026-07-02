@@ -1,4 +1,4 @@
-import { useRunGate } from '../../../../contexts/run-gate'
+import { useRunGateFor } from '../../../../contexts/run-gate-store'
 import { ReviewBoard } from './ReviewBoard'
 import type { BoardsView } from './boards-view'
 import { ReviseGatePicker } from './ReviseGatePicker'
@@ -20,7 +20,7 @@ export function ReviewBoardGates({
   live: boolean
   onJumpToProse?: (attemptId: string | null, line: number | null) => void
 }) {
-  const runGate = useRunGate()
+  const runGate = useRunGateFor(view.runId)
   const {
     state,
     rewrittenConflicts,
@@ -29,16 +29,18 @@ export function ReviewBoardGates({
     revokeStoryConflict,
   } = runGate
   const boardsMode = useBoardsMode()
-  const isLive =
-    boardsMode &&
-    view.runId === state.runId &&
-    live === true &&
-    state.status !== 'staged'
+  // SP-D: gates render for ANY run the board shows (staged/completed included),
+  // not just the single live running run. `present` = the per-runId store has a
+  // slice for view.runId; per-gate visibility (reviseGate presence /
+  // shouldRender*) does the rest. Completed runs have cleared gates → naturally
+  // read-only; staged runs are hydrated from gateSurface → resolvable in place.
+  // `live` prop retained for ReviewBoard's own (non-gate) rendering.
+  const showGates = boardsMode && runGate.present
 
   const fresh = view.review.audits.filter((c) => !c.stale)
   const currentAuditSeq = fresh.length ? Math.max(...fresh.map((c) => c.seq)) : null
   const reviseGate =
-    isLive && state.reviseGate
+    showGates && state.reviseGate
       ? {
           payload: state.reviseGate,
           resolveRevise: runGate.resolveRevise,
@@ -48,10 +50,10 @@ export function ReviewBoardGates({
         }
       : undefined
 
-  const renderFallbackPicker = isLive && state.reviseGate && currentAuditSeq === null
+  const renderFallbackPicker = showGates && state.reviseGate && currentAuditSeq === null
 
   const renderContinuityGate =
-    isLive &&
+    showGates &&
     state.continuityGate &&
     shouldRenderContinuityGate({
       status: state.status,
@@ -60,7 +62,7 @@ export function ReviewBoardGates({
     })
 
   const renderStoryConflictCards =
-    isLive &&
+    showGates &&
     shouldRenderStoryConflictCards({
       status: state.status,
       continuityGatePending: state.continuityGate?.pending,
@@ -72,7 +74,7 @@ export function ReviewBoardGates({
   return (
     <>
       <ReviewBoard view={view} live={live} onJumpToProse={onJumpToProse} reviseGate={reviseGate} />
-      {isLive && (
+      {showGates && (
         <div data-testid="review-board-live-gates" className="tx-board-gates">
           {renderFallbackPicker && (
             <ReviseGatePicker

@@ -1,7 +1,7 @@
 import { useMemo, useState, useCallback } from 'react'
 import { useContinuityNotifications } from '../../../hooks/use-continuity-notifications.js'
 import { useOutlinerRunCtx } from '../outline-workshop/OutlinerRunContext.js'
-import { useRunGate } from '../../../contexts/run-gate.js'
+import { useAllRunGates } from '../../../contexts/run-gate-store.js'
 import { useRuns } from '../../../hooks/use-runs.js'
 import { useLiveRuns } from '../../../hooks/use-live-runs.js'
 import { resolveRunReviewEntry } from '../../../utils/resolve-run-review-entry.js'
@@ -13,7 +13,7 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
     resolveIntervalSuggestion,
   } = useContinuityNotifications()
   const { pendingProposals, requestOpenProposal } = useOutlinerRunCtx()
-  const { state: gateState } = useRunGate()
+  const runGates = useAllRunGates()
   const { runs } = useRuns()
   const { runs: liveRuns } = useLiveRuns()
 
@@ -79,8 +79,10 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
       })
     }
 
-    // 3. Gate Notifications (mirrored from useRunGate())
-    if (gateState.runId && typeof gateState.chapter === 'number') {
+    // 3. Gate Notifications — aggregate across ALL runs that have a gate slice
+    //    (SP-D per-runId store), not only the single current run (luga F3).
+    for (const gateState of runGates) {
+      if (!gateState.runId || typeof gateState.chapter !== 'number') continue
       const runId = gateState.runId
       const chapter = gateState.chapter
 
@@ -144,7 +146,7 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
     }
 
     return list
-  }, [pendingProposals, pendingIntervalSuggestions, gateState])
+  }, [pendingProposals, pendingIntervalSuggestions, runGates])
 
   const onActionError = useCallback((item: NotificationItem, actionId: string, err: unknown) => {
     const msg = err instanceof Error ? err.message : String(err)
