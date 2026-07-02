@@ -35,11 +35,7 @@ export function shouldRenderStoryConflictCards(args: {
   continuityAuditDue: boolean
   continuityAuditFailed: boolean
 }): boolean {
-  // SP-D: 'staged' runs carry a hydrated conflict surface resolvable in place in
-  // ReviewBoard. The `hasWarnings` guard keeps the legacy drawer safe (its staged
-  // state has no warnings → no render).
-  const atReviseDecision =
-    args.status === 'awaiting-revise-decision' || args.status === 'staged'
+  const atReviseDecision = args.status === 'awaiting-revise-decision'
   const continuityFailureFallback = isContinuityAuditFailurePending(
     args.continuityGatePending,
   )

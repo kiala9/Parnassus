@@ -61,15 +61,24 @@ export function ReviewBoardGates({
       pending: state.continuityGate.pending,
     })
 
+  // SP-D (luga F2 fix (a)): staged story-conflict is a BOARD-only concern —
+  // handle it here rather than in the shared shouldRenderStoryConflictCards
+  // helper, which the legacy drawer also consumes (the drawer's staged state
+  // keeps residual storyConflictWarnings, so allowing 'staged' in the shared
+  // helper regressed the drawer). The board's staged slice carries a hydrated
+  // conflict surface (from gateSurface); show it directly.
+  const stagedConflicts =
+    state.status === 'staged' && (state.storyConflictWarnings?.length ?? 0) > 0
   const renderStoryConflictCards =
     showGates &&
-    shouldRenderStoryConflictCards({
-      status: state.status,
-      continuityGatePending: state.continuityGate?.pending,
-      hasWarnings: (state.storyConflictWarnings?.length ?? 0) > 0,
-      continuityAuditDue: state.continuityAuditDue,
-      continuityAuditFailed: isContinuityAuditFailurePending(state.continuityGate?.pending),
-    })
+    (stagedConflicts ||
+      shouldRenderStoryConflictCards({
+        status: state.status,
+        continuityGatePending: state.continuityGate?.pending,
+        hasWarnings: (state.storyConflictWarnings?.length ?? 0) > 0,
+        continuityAuditDue: state.continuityAuditDue,
+        continuityAuditFailed: isContinuityAuditFailurePending(state.continuityGate?.pending),
+      }))
 
   return (
     <>

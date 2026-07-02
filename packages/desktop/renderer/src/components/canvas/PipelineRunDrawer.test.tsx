@@ -307,6 +307,41 @@ describe('PipelineRunDrawer', () => {
     expect(screen.getByLabelText('设定冲突')).toBeInTheDocument()
   })
 
+  it('does NOT render story-conflict cards for a staged run with residual warnings (SP-D luga F2 no-regression)', () => {
+    // The legacy drawer's staged state keeps residual storyConflictWarnings
+    // (use-begin-chapter reduceStaged does not clear them). SP-D's staged
+    // story-conflict rendering must stay BOARD-only; the shared visibility
+    // helper must not render staged conflicts in the drawer.
+    render(
+      <PipelineRunDrawer
+        chapterState={makeChapterState({
+          status: 'staged',
+          phase: 'awaiting_decisions',
+          storyConflictWarnings: [
+            {
+              id: 'scw-1',
+              kind: 'exclusive_state_overlap',
+              severity: 'warn',
+              subject: '林烬',
+              predicateFamily: 'possession',
+              oldFactIds: [],
+              newFactIds: [],
+              chapters: [1, 3],
+              explanation: '缺少过渡桥段',
+              suggestedAction: '补桥段',
+            },
+          ],
+          storyConflictDecisions: [],
+          continuityAuditDue: false,
+        }) as any}
+        bookbibleState={null}
+        onAbort={noop}
+        onDismiss={noop}
+      />,
+    )
+    expect(screen.queryByLabelText('设定冲突')).not.toBeInTheDocument()
+  })
+
   it('forwards selectedIssueIds from ReviseGate picker through onResolveRevise', () => {
     mockResolveRevise.mockClear()
     render(
