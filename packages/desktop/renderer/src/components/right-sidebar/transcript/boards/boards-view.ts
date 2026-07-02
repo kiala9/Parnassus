@@ -98,6 +98,8 @@ export interface BoardsView {
   bookId: string
   chapter: number
   status: RunMeta['status']
+  /** Mirrors meta.recordingComplete — false ⇒ transcript shows the 录像不完整 warning. */
+  recordingComplete: boolean
   staged?: RunStagedInfo
   plan: { blocks: StageBlock[] }
   prose: {
@@ -129,6 +131,7 @@ function emptyView(meta: RunMeta): BoardsView {
     bookId: meta.bookId,
     chapter: meta.chapter,
     status: meta.status,
+    recordingComplete: meta.recordingComplete,
     ...(meta.status !== 'purged' && meta.staged ? { staged: meta.staged } : {}),
     plan: { blocks: [] },
     prose: {

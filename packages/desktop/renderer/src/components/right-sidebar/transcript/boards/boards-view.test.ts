@@ -480,3 +480,15 @@ describe('boards-view ordering contract', () => {
     expect(reduceBoardsView(bySeq, META)).toEqual(reduceBoardsView(ordered, META))
   })
 })
+
+describe('boards-view recordingComplete (SP-E T1)', () => {
+  it('mirrors meta.recordingComplete=true onto the view', () => {
+    const view = reduceBoardsView([], META)
+    expect(view.recordingComplete).toBe(true)
+  })
+
+  it('mirrors meta.recordingComplete=false (incomplete recording banner source)', () => {
+    const view = reduceBoardsView([], { ...META, recordingComplete: false })
+    expect(view.recordingComplete).toBe(false)
+  })
+})
