@@ -142,6 +142,28 @@ describe('ReviewBoard', () => {
     expect(groups[1]!.textContent).toContain('第二轮问题')
   })
 
+  // boss bug 2026-07-02: round 1 audit died on a rate-limited provider (no
+  // report), the retry pass opened「第 2 轮审核」— a failed pass must not
+  // consume a round number.
+  it('folds a failed auditor pass (no report) into the retry round instead of numbering it', () => {
+    const view = reduceBoardsView([
+      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+      stage(1, 'auditing', 'auditor'),
+      delta(2, 'auditing', 'auditor', 'thinking', 'AA'),
+      // provider error → run staged; retry re-enters auditing
+      stage(5, 'auditing', 'auditor'),
+      delta(6, 'auditing', 'auditor', 'thinking', 'BB'),
+      auditReport(7, [{ id: 'i1', severity: 'warn', description: '重试后问题', anchor: { line: 3 } }]),
+    ], META)
+
+    const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    const groups = [...container.querySelectorAll('.tx-review-round')]
+    expect(groups).toHaveLength(1)
+    expect(groups[0]!.textContent).toContain('第 1 轮审核')
+    expect(screen.queryByText('第 2 轮审核')).not.toBeInTheDocument()
+  })
+
   it('stamps audit cards with 对稿N and stale tag on superseded head', () => {
     const view = buildReviewView()
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)

@@ -43,7 +43,7 @@ function buildAuditTimeline(view: BoardsView): TimelineItem[] {
 }
 
 /**
- * One round per auditor pass: an 'auditor' block opens a group; its report
+ * One round per reported auditor pass: an 'auditor' block opens a group; its report
  * (and any concurrent sidecar block) rides along. A report with no auditor
  * block of its own (legacy / synthesized targeted audits) opens its own
  * group, so every card always sits under a numbered 第 N 轮审核 header.
@@ -57,7 +57,10 @@ function groupAuditRounds(items: TimelineItem[]): TimelineItem[][] {
   }
   for (const item of items) {
     if (item.kind === 'block' && item.block.agent === 'auditor') {
-      close()
+      // A pass that never produced a report (provider error → staged →
+      // retry) must not consume a round number: only close the group when
+      // it already holds this round's report.
+      if (current.some((i) => i.kind === 'audit')) close()
       current.push(item)
     } else if (item.kind === 'audit') {
       if (current.some((i) => i.kind === 'audit')) close()
