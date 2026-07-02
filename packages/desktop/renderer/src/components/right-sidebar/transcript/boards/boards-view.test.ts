@@ -371,6 +371,54 @@ describe('boards-view review timeline keys', () => {
   })
 })
 
+describe('boards-view interleaved concurrent-agent deltas', () => {
+  // boss bug 2026-07-02: 切换 auditor 重试后思考 UI 碎成几百个小块。Two
+  // concurrent off-phase extraction chains (old orphan + retry relaunch)
+  // interleave extractor/reconciler deltas chunk by chunk; the single
+  // review cursor opened a new block on every (stage, agent) flip.
+  it('rebinds interleaved off-phase chain deltas to their running blocks instead of splitting', () => {
+    const view = reduceBoardsView([
+      delta(0, 'reconciling', 'reconciler', 'thinking', 'AA'),
+      delta(1, 'extracting', 'extractor', 'thinking', 'BB'),
+      delta(2, 'reconciling', 'reconciler', 'thinking', 'CC'),
+      delta(3, 'extracting', 'extractor', 'thinking', 'DD'),
+      delta(4, 'reconciling', 'reconciler', 'text', '对账A'),
+      delta(5, 'extracting', 'extractor', 'text', '抽取B'),
+      delta(6, 'reconciling', 'reconciler', 'text', '·续'),
+    ], META)
+
+    expect(view.review.blocks).toHaveLength(2)
+    expect(view.review.blocks.map((b) => b.agent)).toEqual(['reconciler', 'extractor'])
+    expect(view.review.blocks[0]!.thinkingTokens).toBe(4)
+    expect(view.review.blocks[1]!.thinkingTokens).toBe(4)
+    expect(view.review.blocks[0]!.textLines).toEqual(['对账A·续'])
+    expect(view.review.blocks[1]!.textLines).toEqual(['抽取B'])
+  })
+
+  it('does not rebind into blocks already closed by stage-exited', () => {
+    const view = reduceBoardsView([
+      delta(0, 'extracting', 'extractor', 'thinking', 'AA'),
+      delta(1, 'reconciling', 'reconciler', 'thinking', 'BB'),
+      stageExited(2, 'extracting'),
+      delta(3, 'extracting', 'extractor', 'thinking', 'CC'), // second chain, first already closed
+    ], META)
+
+    expect(view.review.blocks.map((b) => `${b.agent}:${b.running ? 'run' : 'done'}`))
+      .toEqual(['extractor:done', 'reconciler:run', 'extractor:run'])
+  })
+
+  it('rebinds interleaved plan-board deltas the same way', () => {
+    const view = reduceBoardsView([
+      delta(0, 'planning', 'planner', 'thinking', 'AA'),
+      delta(1, 'composing', 'composer', 'thinking', 'BB'),
+      delta(2, 'planning', 'planner', 'text', '大纲'),
+    ], META)
+
+    expect(view.plan.blocks).toHaveLength(2)
+    expect(view.plan.blocks[0]!.textLines).toEqual(['大纲'])
+  })
+})
+
 describe('boards-view ordering contract', () => {
   it('shuffled live events, re-sorted by seq, reduce to an identical view', () => {
     const ordered: RunArchiveEvent[] = [

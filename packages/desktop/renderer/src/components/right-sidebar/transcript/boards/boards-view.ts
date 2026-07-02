@@ -299,6 +299,20 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
     })
     return idx
   }
+  /** Bind a delta to its block: reuse the cursor when it matches, else the
+   *  latest still-running block of the same (stage, agent) — concurrent
+   *  streams (double extraction chain, auditor + auditor-consistency)
+   *  interleave chunk by chunk, and a lone cursor would open a new block on
+   *  every flip (boss bug 2026-07-02: 重试后思考 UI 碎块爆炸). */
+  const bindBlock = (blocks: StageBlock[], curIdx: number, stage: string, agent: string, t: number): number => {
+    const cur = curIdx >= 0 ? blocks[curIdx] : undefined
+    if (cur && cur.stage === stage && cur.agent === agent) return curIdx
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      const b = blocks[i]!
+      if (b.stage === stage && b.agent === agent && b.running) return i
+    }
+    return ensureBlock(blocks, stage, agent, t)
+  }
   /** Stages are sequential per pipeline: a fresh stage-entered means any
    *  still-running block of the same stage leaked (resume re-entry never
    *  records the old block's stage-exited). */
@@ -436,10 +450,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
       case 'delta': {
         const board = boardFor(ev.stage)
         if (board === 'plan') {
-          const cur = curPlanIdx >= 0 ? view.plan.blocks[curPlanIdx] : undefined
-          if (!cur || cur.stage !== ev.stage || cur.agent !== ev.agent) {
-            curPlanIdx = ensureBlock(view.plan.blocks, ev.stage, ev.agent, ord)
-          }
+          curPlanIdx = bindBlock(view.plan.blocks, curPlanIdx, ev.stage, ev.agent, ord)
           if (ev.kind === 'text') {
             planTextBuf.set(curPlanIdx, (planTextBuf.get(curPlanIdx) ?? '') + ev.text)
           } else {
@@ -448,10 +459,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
             s.thinkingTokens += ev.text.length
           }
         } else if (board === 'review') {
-          const cur = curReviewIdx >= 0 ? view.review.blocks[curReviewIdx] : undefined
-          if (!cur || cur.stage !== ev.stage || cur.agent !== ev.agent) {
-            curReviewIdx = ensureBlock(view.review.blocks, ev.stage, ev.agent, ord)
-          }
+          curReviewIdx = bindBlock(view.review.blocks, curReviewIdx, ev.stage, ev.agent, ord)
           if (ev.kind === 'text') {
             reviewTextBuf.set(curReviewIdx, (reviewTextBuf.get(curReviewIdx) ?? '') + ev.text)
           } else {
