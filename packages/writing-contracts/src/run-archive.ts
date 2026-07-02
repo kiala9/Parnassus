@@ -295,6 +295,10 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     recoverable: z.boolean(),
     availableActions: z.array(StagedActionSchema),
     gateSurface: GateSurfaceSchema.optional(),
+    /** Wall-clock epoch ms of the staging. `t` is useless for display (archive
+     *  = run-relative ms, live fold = ipc seq counter — mutually incomparable),
+     *  so the incident modal's time column rides this instead (vune v4.1). */
+    at: z.number().int().nonnegative().optional(),
   }),
   z.object({
     ...ArchiveSeqField,

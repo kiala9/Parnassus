@@ -208,9 +208,11 @@ describe("RunArchiveEvent", () => {
       recoverable: true,
       availableActions: ["purge"],
       gateSurface: { pending: { kind: "continuity" }, source: "serial-gate" },
+      at: 1782993814559,
     });
     expect(staged.type).toBe("run-staged");
     expect(staged.gateSurface).toEqual({ pending: { kind: "continuity" }, source: "serial-gate" });
+    expect(staged.type === "run-staged" && staged.at).toBe(1782993814559);
 
     expect(RunArchiveEventSchema.parse({
       type: "run-purged",

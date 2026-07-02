@@ -1418,6 +1418,7 @@ function stageOrphanedRunningRun(store: RunArchiveStore, meta: RunMeta): void {
     type: 'run-staged',
     t: Math.max(0, endedAt - meta.startedAt),
     runId: meta.runId,
+    at: endedAt,
     ...staged,
   })
   store.finalizeRun({

@@ -110,6 +110,7 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
           ...(p.message !== undefined ? { message: p.message } : {}),
           recoverable: p.recoverable,
           availableActions: p.availableActions,
+          ...(p.at !== undefined ? { at: p.at } : {}),
         })
       }),
       window.muses?.events.onStageResumeStarted?.((p) => {

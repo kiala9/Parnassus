@@ -412,16 +412,19 @@ export class RunRecorder {
     totals: { tokens: { prompt: number; completion: number }; cost: number; durationMs: number },
   ): void {
     this.flush()
+    const at = this.o.now()
     const event = this.appendSequenced({
       type: 'run-staged',
       t: this.rel(),
       runId: this.o.runId,
+      at,
       ...staged,
     })
     this.safeBroadcast('event:run-staged', {
       runId: this.o.runId,
       chapter: this.o.chapter,
       seq: event.seq,
+      at,
       ...staged,
     })
     this.appendSequenced({ type: 'run-ended', t: this.rel(), terminated: 'staged', totals })

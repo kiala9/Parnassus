@@ -1474,6 +1474,8 @@ export interface RendererEvents {
     runId: string
     chapter: number
     seq?: number
+    /** Wall-clock epoch ms of the staging (incident modal time column). */
+    at?: number
   } & RunStagedInfo
   'event:staged-outline-claimed': {
     runId: string
