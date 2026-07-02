@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { RunTabsProvider } from '../../hooks/use-run-tabs.js'
 import { EditorTabsProvider } from '../../hooks/use-editor-tabs.js'
 import { RightSidebarProvider } from '../../hooks/use-right-sidebar.js'
+import { RunGateStoreProvider } from '../../contexts/run-gate-store.js'
 import { RightSidebar } from './RightSidebar.js'
 import type { BookFileSnapshot } from '../../../../shared/ipc-contract.js'
 import type { UiState } from '../../../../shared/session.js'
@@ -93,13 +94,15 @@ afterEach(cleanup)
 describe('RightSidebar History→Transcript run open', () => {
   it('clicking a run in History opens it in Transcript', async () => {
     render(
+      <RunGateStoreProvider>
       <RightSidebarProvider>
         <EditorTabsProvider scope={{ kind: 'scratch' }}>
           <RunTabsProvider>
             <RightSidebar activeSessionId={null} />
           </RunTabsProvider>
         </EditorTabsProvider>
-      </RightSidebarProvider>,
+      </RightSidebarProvider>
+      </RunGateStoreProvider>,
     )
 
     fireEvent.click(screen.getByRole('button', { name: /Session History/i }))
@@ -112,13 +115,15 @@ describe('RightSidebar History→Transcript run open', () => {
 
   it('keeps the transcript mounted when switching to another division (Bug 1 keep-alive)', async () => {
     render(
+      <RunGateStoreProvider>
       <RightSidebarProvider>
         <EditorTabsProvider scope={{ kind: 'scratch' }}>
           <RunTabsProvider>
             <RightSidebar activeSessionId={null} />
           </RunTabsProvider>
         </EditorTabsProvider>
-      </RightSidebarProvider>,
+      </RightSidebarProvider>
+      </RunGateStoreProvider>,
     )
 
     fireEvent.click(screen.getByRole('button', { name: /Session History/i }))
@@ -135,13 +140,15 @@ describe('RightSidebar History→Transcript run open', () => {
   it('opens chapter files in Editor with the scanned chapter title', async () => {
     useBookMock.current = { bookId: 'book-1' }
     render(
+      <RunGateStoreProvider>
       <RightSidebarProvider>
         <EditorTabsProvider scope={{ kind: 'book', bookId: 'book-1' }}>
           <RunTabsProvider>
             <RightSidebar activeSessionId={null} />
           </RunTabsProvider>
         </EditorTabsProvider>
-      </RightSidebarProvider>,
+      </RightSidebarProvider>
+      </RunGateStoreProvider>,
     )
 
     fireEvent.click(screen.getByRole('button', { name: /Files/i }))
