@@ -83,6 +83,7 @@ export interface DraftStore {
     readonly chapter: number;
     readonly title?: string;
     readonly text: string;
+    readonly status?: DraftAttemptStatus;
     readonly route?: DraftRouteRef;
   }): PinnedDraft;
   createImportAttempt(input: {
@@ -191,6 +192,7 @@ export class InMemoryDraftStore implements DraftStore {
     readonly chapter: number;
     readonly title?: string;
     readonly text: string;
+    readonly status?: DraftAttemptStatus;
     readonly route?: DraftRouteRef;
   }): PinnedDraft {
     return this.createRootAttempt(input, "writing", "writer");
@@ -256,6 +258,7 @@ export class InMemoryDraftStore implements DraftStore {
       readonly chapter: number;
       readonly title?: string;
       readonly text: string;
+      readonly status?: DraftAttemptStatus;
       readonly route?: DraftRouteRef;
     },
     stage: Extract<DraftStage, "writing" | "import">,
@@ -263,7 +266,8 @@ export class InMemoryDraftStore implements DraftStore {
   ): PinnedDraft {
     const attemptId = this.nextId();
     const revision = draftRevision(input.text);
-    const committedAt = this.now();
+    const createdAt = this.now();
+    const status = input.status ?? "committed";
     const attempt: DraftAttempt = {
       attemptId,
       chapter: input.chapter,
@@ -271,13 +275,13 @@ export class InMemoryDraftStore implements DraftStore {
       ...(input.title !== undefined ? { title: input.title } : {}),
       stage,
       agent,
-      status: "committed",
+      status,
       revision,
       draftPath: "draft.md",
       contentRef: `attempts/${attemptId}.md`,
       issueIds: [],
-      createdAt: committedAt,
-      committedAt,
+      createdAt,
+      ...(status === "committed" ? { committedAt: createdAt } : {}),
       ...(input.route !== undefined ? { route: input.route } : {}),
       productRefs: {},
     };

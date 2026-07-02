@@ -82,6 +82,28 @@ describe("FsDraftStore writer attempts", () => {
     expect(readdirSync(dir).some((name) => name.startsWith(".tmp-"))).toBe(false);
   });
 
+  it("persists an aborted writer attempt when requested", () => {
+    const s = store(["attempt-000001"]);
+
+    const pinned = s.createWriterAttempt({
+      runId: "run-1",
+      chapter: 12,
+      text: "中断前正文",
+      status: "aborted",
+    });
+
+    const dir = path.join(root, ".swarm", "drafts", "0012");
+    expect(readFileSync(path.join(dir, "draft.md"), "utf-8")).toBe("中断前正文");
+    expect(readFileSync(path.join(dir, "attempts", "attempt-000001.md"), "utf-8")).toBe("中断前正文");
+    expect(readJson(path.join(dir, "attempts", "attempt-000001.json"))).toMatchObject({
+      attemptId: "attempt-000001",
+      stage: "writing",
+      agent: "writer",
+      status: "aborted",
+    });
+    expect(s.readAttempt(12, pinned.attemptId)).toEqual(pinned);
+  });
+
   it("hydrates head and attempts from disk after process restart", () => {
     const first = store(["attempt-000001"]);
     const pinned = first.createWriterAttempt({

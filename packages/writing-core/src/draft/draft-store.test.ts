@@ -42,6 +42,29 @@ describe("InMemoryDraftStore", () => {
     });
   });
 
+  it("creates an aborted writer attempt when requested", () => {
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => "attempt-000001",
+    });
+
+    const pinned = store.createWriterAttempt({
+      runId: "run-1",
+      chapter: 12,
+      text: "中断前正文",
+      status: "aborted",
+    });
+
+    expect(pinned.text).toBe("中断前正文");
+    expect(store.readAttempt(12, pinned.attemptId)).toEqual(pinned);
+    expect(store.listAttempts(12)[0]).toMatchObject({
+      attemptId: "attempt-000001",
+      stage: "writing",
+      agent: "writer",
+      status: "aborted",
+    });
+  });
+
   it("publishes a revision workspace with compare-and-swap", () => {
     const ids = ["attempt-000001", "attempt-000002", "workspace-000001"];
     const store = new InMemoryDraftStore({

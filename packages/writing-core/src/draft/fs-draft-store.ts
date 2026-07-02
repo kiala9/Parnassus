@@ -14,6 +14,7 @@ import {
   draftChapterPath,
   draftRevision,
   type DraftAttempt,
+  type DraftAttemptStatus,
   type DraftAttemptIndex,
   type DraftEditOperation,
   type DraftRevisionWorkspace,
@@ -119,6 +120,7 @@ export class FsDraftStore implements DraftStore {
     readonly chapter: number;
     readonly title?: string;
     readonly text: string;
+    readonly status?: DraftAttemptStatus;
     readonly route?: DraftRouteRef;
   }): PinnedDraft {
     return this.createRootAttempt(input, "writing", "writer");
@@ -190,6 +192,7 @@ export class FsDraftStore implements DraftStore {
       readonly chapter: number;
       readonly title?: string;
       readonly text: string;
+      readonly status?: DraftAttemptStatus;
       readonly route?: DraftRouteRef;
     },
     stage: "writing" | "import",
@@ -199,7 +202,8 @@ export class FsDraftStore implements DraftStore {
       const attemptId = this.nextId();
       assertSafeId("attemptId", attemptId);
       const revision = draftRevision(input.text);
-      const committedAt = this.now();
+      const createdAt = this.now();
+      const status = input.status ?? "committed";
       const attempt: DraftAttempt = {
         attemptId,
         chapter: input.chapter,
@@ -207,13 +211,13 @@ export class FsDraftStore implements DraftStore {
         ...(input.title !== undefined ? { title: input.title } : {}),
         stage,
         agent,
-        status: "committed",
+        status,
         revision,
         draftPath: "draft.md",
         contentRef: `attempts/${attemptId}.md`,
         issueIds: [],
-        createdAt: committedAt,
-        committedAt,
+        createdAt,
+        ...(status === "committed" ? { committedAt: createdAt } : {}),
         ...(input.route !== undefined ? { route: input.route } : {}),
         productRefs: {},
       };
@@ -516,15 +520,15 @@ export class FsDraftStore implements DraftStore {
     });
     const nextIndex: DraftAttemptIndex = failedOrphans.length > 0 ? { ...index, attempts } : index;
     const head = this.requireAttemptFromIndex(nextIndex, nextIndex.headAttemptId, chapter);
-    if (head.status !== "committed") {
-      throw new Error(`FsDraftStore: head attempt ${head.attemptId} is not committed for chapter ${chapter}`);
+    if (head.status !== "committed" && head.status !== "aborted") {
+      throw new Error(`FsDraftStore: head attempt ${head.attemptId} is not readable for chapter ${chapter}`);
     }
     if (head.revision !== nextIndex.headRevision) {
       throw new Error(`FsDraftStore: head revision mismatch for chapter ${chapter}`);
     }
     for (const attempt of nextIndex.attempts) {
-      if (attempt.status === "committed") {
-        this.validateCommittedContent(chapter, attempt);
+      if (attempt.status === "committed" || attempt.status === "aborted") {
+        this.validatePersistedContent(chapter, attempt);
       }
     }
     for (const attempt of failedOrphans) {
@@ -568,14 +572,14 @@ export class FsDraftStore implements DraftStore {
     }
   }
 
-  private validateCommittedContent(chapter: number, attempt: DraftAttempt): void {
+  private validatePersistedContent(chapter: number, attempt: DraftAttempt): void {
     const file = path.join(this.chapterDir(chapter), attempt.contentRef);
     if (!existsSync(file)) {
-      throw new Error(`FsDraftStore: missing committed content for attempt ${attempt.attemptId}`);
+      throw new Error(`FsDraftStore: missing persisted content for attempt ${attempt.attemptId}`);
     }
     const text = readFileSync(file, "utf-8");
     if (draftRevision(text) !== attempt.revision) {
-      throw new Error(`FsDraftStore: committed content revision mismatch for attempt ${attempt.attemptId}`);
+      throw new Error(`FsDraftStore: persisted content revision mismatch for attempt ${attempt.attemptId}`);
     }
   }
 
