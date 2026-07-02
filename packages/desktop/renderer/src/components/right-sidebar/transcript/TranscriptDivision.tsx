@@ -1,14 +1,9 @@
 import { useRef, useState, type MutableRefObject } from 'react'
-import { IconCheck, IconPlay, IconRetry, IconTrash } from '../../icons.js'
 import { RsTabs, type RsTab } from '../RsTabs.js'
-import { useRunEvents } from '../../../hooks/use-run-events.js'
 import { useBoardsEvents } from './boards/use-boards-events.js'
 import { useRunTabsContext } from '../../../hooks/use-run-tabs.js'
-import { useBoardsMode } from '../../../contexts/boards-mode.js'
 import { emitRendererRunPurged } from '../../../utils/run-purge-notification.js'
 import { BoardsTranscript, type FaultSurfaceInfo } from './boards/BoardsTranscript.js'
-import { RunTheatre } from './RunTheatre.js'
-import type { RunView } from './run-view.js'
 
 function pad4(value: number): string {
   return String(value).padStart(4, '0')
@@ -100,13 +95,9 @@ function ActiveRun({
   onFaultSurfaceChange: (surface: FaultSurfaceInfo | null) => void
   openFaultModalRef: MutableRefObject<(() => void) | null>
 }) {
-  const boardsMode = useBoardsMode()
-  // SP-E T2 single acquisition: boards mode reads the BoardsView acquired here
-  // (passed down to BoardsTranscript); the legacy RunView hook survives only
-  // for the theatre branch and retires with it (T3/T4).
-  const legacyView = useRunEvents(boardsMode ? null : runId, { live })
-  const boardsView = useBoardsEvents(boardsMode ? runId : null, { live })
-  const view = boardsMode ? boardsView : legacyView
+  // SP-E T2/T3 single acquisition: the one BoardsView read, passed down to
+  // BoardsTranscript (which no longer subscribes itself).
+  const view = useBoardsEvents(runId, { live })
   const [purging, setPurging] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [resuming, setResuming] = useState(false)
@@ -175,136 +166,26 @@ function ActiveRun({
   return (
     <>
       {!view.recordingComplete && <div className="tx-banner tx-banner-warn">此运行录像不完整</div>}
-      {/* v4.1 D6: in boards mode the staged/errored banner rows retire — the
-          BoardStrip trailing ticker + incident modal take over. Theatre mode
-          (no BoardStrip row) keeps the standalone banners as the fallback. */}
-      {view.status === 'staged' && !boardsMode && legacyView && (
-        <StagedRunBanner
-          view={legacyView}
-          purging={purging}
-          retrying={retrying}
-          resuming={resuming}
-          releasing={releasing}
-          onPurge={purge}
-          onRetry={retry}
-          onResume={resume}
-          onRelease={release}
-        />
-      )}
+      {/* v4.1 D6: staged/errored surface via the BoardStrip trailing ticker +
+          incident modal — no standalone banner rows. */}
       {view.status === 'aborted' && <div className="tx-banner tx-banner-warn">已中止</div>}
-      {view.status === 'errored' && !boardsMode && <div className="tx-banner tx-banner-err">运行出错</div>}
-      {boardsMode
-        ? (
-          <BoardsTranscript
-            runId={runId}
-            live={live}
-            view={boardsView}
-            faultControls={{
-              resume: () => { void resume() },
-              release: () => { void release() },
-              retry: () => { void retry() },
-              purge: () => { void purge() },
-              resuming,
-              releasing,
-              retrying,
-              purging,
-            }}
-            onFaultSurfaceChange={onFaultSurfaceChange}
-            openFaultModalRef={openFaultModalRef}
-          />
-        )
-        : legacyView && <RunTheatre view={legacyView} live={live} />}
+      <BoardsTranscript
+        runId={runId}
+        live={live}
+        view={view}
+        faultControls={{
+          resume: () => { void resume() },
+          release: () => { void release() },
+          retry: () => { void retry() },
+          purge: () => { void purge() },
+          resuming,
+          releasing,
+          retrying,
+          purging,
+        }}
+        onFaultSurfaceChange={onFaultSurfaceChange}
+        openFaultModalRef={openFaultModalRef}
+      />
     </>
-  )
-}
-
-function StagedRunBanner({
-  view,
-  purging,
-  retrying,
-  resuming,
-  releasing,
-  onPurge,
-  onRetry,
-  onResume,
-  onRelease,
-}: {
-  view: RunView
-  purging: boolean
-  retrying: boolean
-  resuming: boolean
-  releasing: boolean
-  onPurge: () => Promise<void>
-  onRetry: () => Promise<void>
-  onResume: () => Promise<void>
-  onRelease: () => Promise<void>
-}) {
-  const staged = view.staged
-  const message = staged?.message ? ` · ${staged.message}` : ''
-  const phase = staged?.phase ? ` · ${staged.phase}` : ''
-  const isGateRecovery = Boolean(staged?.recoverable && isTakeoverGatePhase(staged.phase))
-  const canResume = isGateRecovery || (staged?.availableActions.includes('resume') ?? false)
-  const canRelease = staged?.availableActions.includes('release') ?? false
-  const canRetry = staged?.availableActions.includes('retry') ?? false
-  const canPurge = staged?.availableActions.includes('purge') ?? true
-  const resumeLabel = isGateRecovery ? '恢复决策' : '继续'
-  const resumeBusyLabel = isGateRecovery ? '恢复中' : '继续中'
-
-  return (
-    <div className="tx-banner tx-banner-staged">
-      <span className="tx-banner-main">已暂存{phase}{message}</span>
-      {canResume && (
-        <button
-          type="button"
-          className="tx-banner-action"
-          aria-label={isGateRecovery ? '恢复决策面板' : '继续生成'}
-          title={isGateRecovery ? '恢复决策面板' : '继续生成（续写未完成内容）'}
-          disabled={resuming}
-          onClick={() => { void onResume() }}
-        >
-          <IconPlay size={12} />
-          <span>{resuming ? resumeBusyLabel : resumeLabel}</span>
-        </button>
-      )}
-      {canRelease && (
-        <button
-          type="button"
-          className="tx-banner-action"
-          aria-label="放行草稿"
-          title="放行：接受当前草稿并继续后续阶段"
-          disabled={releasing}
-          onClick={() => { void onRelease() }}
-        >
-          <IconCheck size={12} />
-          <span>{releasing ? '放行中' : '放行'}</span>
-        </button>
-      )}
-      {canRetry && (
-        <button
-          type="button"
-          className="tx-banner-action"
-          aria-label="重试当前阶段"
-          title="重试当前阶段"
-          disabled={retrying}
-          onClick={() => { void onRetry() }}
-        >
-          <IconRetry size={12} />
-          <span>{retrying ? '重试中' : '重试'}</span>
-        </button>
-      )}
-      {canPurge && (
-        <button
-          type="button"
-          className="tx-banner-action"
-          aria-label="清除暂存运行"
-          title="清除暂存运行"
-          disabled={purging}
-          onClick={() => { void onPurge() }}
-        >
-          <IconTrash size={12} />
-          <span>{purging ? '清除中' : '清除'}</span>
-        </button>
-      )}
-    </div>
   )
 }

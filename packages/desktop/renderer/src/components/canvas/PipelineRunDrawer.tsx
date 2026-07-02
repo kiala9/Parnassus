@@ -8,19 +8,10 @@ import { ProgressSection } from './ProgressSection'
 import { buildStations } from './build-stations'
 import { OutputsSection } from './OutputsSection'
 import { SourcesSection } from './SourcesSection'
-import { ReviseGate } from './ReviseGate'
-import { ContinuityAuditGate } from './ContinuityAuditGate'
-import { StoryConflictCards } from './StoryConflictCards'
-import {
-  isContinuityAuditFailurePending,
-  shouldRenderStoryConflictCards,
-} from './story-conflict-visibility'
-import { shouldRenderContinuityGate } from './continuity-gate-visibility'
 import { PipelineCounters } from './PipelineCounters'
 import { useChapterCardData } from '../../hooks/use-chapter-card-data'
 import { usePipelineOutputs } from '../../hooks/use-pipeline-outputs'
 import { useRunGate } from '../../contexts/run-gate'
-import { useBoardsMode } from '../../contexts/boards-mode'
 
 // ---------------------------------------------------------------------------
 // Error rendering helpers
@@ -166,7 +157,6 @@ function ChapterRunView({
   onRevokeStoryConflict?: ((warningId: string) => void) | undefined
   rewrittenConflicts?: ReadonlySet<string> | undefined
 }) {
-  const boardsMode = useBoardsMode()
   // Auto-dismiss on completed after 4s
   useEffect(() => {
     if (state.status === 'completed') {
@@ -246,76 +236,6 @@ function ChapterRunView({
           message={state.error.message}
           retriable={state.error.retriable}
         />
-      )}
-
-      {/* Coexistence: continuity gate above revise gate at awaiting_decisions.
-          Key off gate objects, not phase races. Legacy serial continuity still
-          parks at awaiting_continuity_acceptance — revise is suppressed only
-          in that legacy phase (resolver dead / park gap). Hidden while the
-          reviser is running (phase revising) — see continuity-gate-visibility. */}
-      {!boardsMode && (
-        <>
-          {state.continuityGate &&
-            shouldRenderContinuityGate({
-              status: state.status,
-              phase: state.phase,
-              pending: state.continuityGate.pending,
-            }) && (
-            <ContinuityAuditGate
-              runId={state.runId || ''}
-              chapter={state.chapter || 1}
-              phase={state.continuityGate.phase}
-              pending={state.continuityGate.pending}
-              {...(state.continuityGate.delegatedContinuityIssueIds !== undefined
-                ? { delegatedContinuityIssueIds: state.continuityGate.delegatedContinuityIssueIds }
-                : {})}
-            />
-          )}
-
-          {/* Legacy park gap: SM parked at continuity but payload hasn't landed. */}
-          {(state.status === 'running' || state.status === 'awaiting-revise-decision') &&
-            state.phase === 'awaiting_continuity_acceptance' &&
-            !(state.continuityGate && state.continuityGate.pending != null) && (
-            <div className="cag-gate cag-gate-pending" role="status" aria-live="polite">
-              <strong>连续性审计门</strong>
-              <span>侧车审计已挂起，正在等待门控数据…</span>
-            </div>
-          )}
-
-          {state.status === 'awaiting-revise-decision' &&
-            state.reviseGate &&
-            state.phase !== 'awaiting_continuity_acceptance' && (
-            <ReviseGate
-              runId={state.runId || ''}
-              auditReport={state.reviseGate.auditReport}
-              reviseIssues={state.reviseGate.reviseIssues}
-              continuitySettled={state.reviseGate.continuitySettled ?? true}
-              continuityGatePending={
-                state.continuityGate != null && state.continuityGate.pending != null
-              }
-              smallCa={state.reviseGate.smallCa}
-              onResolve={onResolveRevise}
-              onOpenComments={() => scrollTranscriptStage('writing')}
-            />
-          )}
-
-          {shouldRenderStoryConflictCards({
-            status: state.status,
-            continuityGatePending: state.continuityGate?.pending,
-            hasWarnings: (state.storyConflictWarnings?.length ?? 0) > 0,
-            continuityAuditDue: state.continuityAuditDue,
-            continuityAuditFailed: isContinuityAuditFailurePending(state.continuityGate?.pending),
-          }) && (
-            <StoryConflictCards
-              warnings={state.storyConflictWarnings}
-              decisions={state.storyConflictDecisions}
-              {...(rewrittenConflicts ? { rewrittenConflicts } : {})}
-              onResolve={onResolveStoryConflict}
-              onDismiss={onDismissStoryConflict}
-              onRevoke={onRevokeStoryConflict}
-            />
-          )}
-        </>
       )}
 
       <ProgressSection

@@ -15,7 +15,6 @@ beforeEach(() => {
   }
   resolveReviseGateMock.mockClear()
 })
-import { BoardsModeProvider } from '../../../../contexts/boards-mode'
 
 const mockSetReviseSelection = vi.fn()
 const mockUseGateDraft = vi.fn(() => ({
@@ -41,19 +40,15 @@ afterEach(() => {
     setReviseSelection: mockSetReviseSelection,
   })
   mockSetReviseSelection.mockClear()
-  localStorage.removeItem('parnassus.boardsTranscript')
 })
 
 const wrap = (value: any, view: any, live: boolean, onJump: any = () => {}) => {
-  localStorage.setItem('parnassus.boardsTranscript', '1')
   const s = value.state
   const initial = new Map([[s.runId, { ...emptySlice(s.runId), ...s }]]) as any
   return render(
-    <BoardsModeProvider>
       <RunGateStoreProvider initialGates={initial}>
         <ReviewBoardGates view={view} live={live} onJumpToProse={onJump} />
       </RunGateStoreProvider>
-    </BoardsModeProvider>
   )
 }
 
@@ -211,15 +206,12 @@ describe('ReviewBoardGates revise features', () => {
       },
     } as any
 
-    localStorage.setItem('parnassus.boardsTranscript', '1')
     const rs = revertLiveValue.state
     const doRender = () =>
       render(
-        <BoardsModeProvider>
           <RunGateStoreProvider initialGates={new Map([[rs.runId, { ...emptySlice(rs.runId), ...rs }]]) as any}>
             <ReviewBoardGates view={view} live={true} />
           </RunGateStoreProvider>
-        </BoardsModeProvider>,
       )
     doRender()
 

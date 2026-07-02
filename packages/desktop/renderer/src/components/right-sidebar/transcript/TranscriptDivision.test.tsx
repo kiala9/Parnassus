@@ -6,18 +6,13 @@ import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from '@testi
 import type { RunIndexEntry } from '@muses/writing-contracts'
 import { RunTabsProvider, useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { TranscriptDivision } from './TranscriptDivision.js'
-import { BoardsModeProvider } from '../../../contexts/boards-mode.js'
 import { RunGateStoreProvider } from '../../../contexts/run-gate-store.js'
 
 // SP-D: the boards transcript shell renders ReviewBoardGates, which reads the
 // per-runId gate store. None of these runs are live, so an empty store provider
 // is sufficient (no slice → no gate rendered).
 function render(ui: React.ReactElement) {
-  return rtlRender(
-    <BoardsModeProvider>
-      <RunGateStoreProvider>{ui}</RunGateStoreProvider>
-    </BoardsModeProvider>,
-  )
+  return rtlRender(<RunGateStoreProvider>{ui}</RunGateStoreProvider>)
 }
 
 const historyRun: RunIndexEntry = { runId: 'rH', bookId: 'book-1', chapter: 9, startedAt: 1, status: 'completed' }
@@ -140,9 +135,10 @@ describe('TranscriptDivision', () => {
       </RunTabsProvider>,
     )
 
-    await waitFor(() => expect(screen.getByText(/已暂存/)).toBeInTheDocument())
-    expect(screen.getByText(/auditing/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '清除暂存运行' }))
+    await waitFor(() => expect(document.querySelector('.tkr-inline')).not.toBeNull())
+    expect(screen.getByText('已暂存')).toBeInTheDocument()
+    expect(screen.getAllByText(/AUDITING/).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getAllByRole('button', { name: '清除' })[0]!)
 
     await waitFor(() => expect(window.muses.pipeline.purgeStagedRun).toHaveBeenCalledWith('rS'))
     expect(localPurged).toHaveBeenCalledWith(expect.objectContaining({
@@ -179,8 +175,8 @@ describe('TranscriptDivision', () => {
       </RunTabsProvider>,
     )
 
-    await waitFor(() => expect(screen.getByText(/已暂存/)).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: '重试当前阶段' }))
+    await waitFor(() => expect(document.querySelector('.tkr-inline')).not.toBeNull())
+    fireEvent.click(screen.getAllByRole('button', { name: '重试' })[0]!)
 
     await waitFor(() => expect(window.muses.pipeline.retryStagedStage).toHaveBeenCalledWith('rS'))
     expect(window.muses.pipeline.purgeStagedRun).not.toHaveBeenCalled()
@@ -213,8 +209,8 @@ describe('TranscriptDivision', () => {
       </RunTabsProvider>,
     )
 
-    await waitFor(() => expect(screen.getByText(/已暂存/)).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: '继续生成' }))
+    await waitFor(() => expect(document.querySelector('.tkr-inline')).not.toBeNull())
+    fireEvent.click(screen.getAllByRole('button', { name: '继续' })[0]!)
 
     await waitFor(() => expect(window.muses.pipeline.resumeStagedRun).toHaveBeenCalledWith('rS'))
     expect(window.muses.pipeline.retryStagedStage).not.toHaveBeenCalled()
@@ -249,8 +245,8 @@ describe('TranscriptDivision', () => {
       </RunTabsProvider>,
     )
 
-    await waitFor(() => expect(screen.getByText(/已暂存/)).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: '恢复决策面板' }))
+    await waitFor(() => expect(document.querySelector('.tkr-inline')).not.toBeNull())
+    fireEvent.click(screen.getAllByRole('button', { name: '恢复决策' })[0]!)
 
     expect(onTakeover).toHaveBeenCalledWith(expect.objectContaining({
       detail: { chapter: 12 },
@@ -286,28 +282,14 @@ describe('TranscriptDivision', () => {
       </RunTabsProvider>,
     )
 
-    await waitFor(() => expect(screen.getByText(/已暂存/)).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: '放行草稿' }))
+    await waitFor(() => expect(document.querySelector('.tkr-inline')).not.toBeNull())
+    fireEvent.click(screen.getAllByRole('button', { name: '放行' })[0]!)
 
     await waitFor(() => expect(window.muses.pipeline.releaseStagedStage).toHaveBeenCalledWith('rS'))
     expect(window.muses.pipeline.retryStagedStage).not.toHaveBeenCalled()
   })
 
-  it('flag off renders legacy RunTheatre', async () => {
-    window.localStorage.setItem('parnassus.boardsTranscript', '0')
-    render(
-      <RunTabsProvider>
-        <AutoOpenRun entry={historyRun} />
-        <TranscriptDivision />
-      </RunTabsProvider>,
-    )
-    await waitFor(() => expect(screen.getByText('历史正文')).toBeInTheDocument())
-    expect(document.querySelector('.tx-theatre')).toBeInTheDocument()
-    expect(document.querySelector('.tx-board-strip')).not.toBeInTheDocument()
-  })
-
-  it('flag on renders BoardsTranscript shell', async () => {
-    window.localStorage.setItem('parnassus.boardsTranscript', '1')
+  it('renders the BoardsTranscript shell', async () => {
     render(
       <RunTabsProvider>
         <AutoOpenRun entry={historyRun} />
@@ -318,8 +300,7 @@ describe('TranscriptDivision', () => {
     expect(document.querySelector('.tx-theatre')).not.toBeInTheDocument()
   })
 
-  it('boards mode reads the archive exactly once (SP-E T2 single acquisition)', async () => {
-    window.localStorage.setItem('parnassus.boardsTranscript', '1')
+  it('reads the archive exactly once (SP-E T2 single acquisition)', async () => {
     render(
       <RunTabsProvider>
         <AutoOpenRun entry={historyRun} />

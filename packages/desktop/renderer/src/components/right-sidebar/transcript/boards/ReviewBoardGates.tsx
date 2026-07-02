@@ -9,7 +9,6 @@ import {
   shouldRenderStoryConflictCards,
 } from '../../../canvas/story-conflict-visibility'
 import { StoryConflictCards } from '../../../canvas/StoryConflictCards'
-import { useBoardsMode } from '../../../../contexts/boards-mode'
 
 export function ReviewBoardGates({
   view,
@@ -28,14 +27,13 @@ export function ReviewBoardGates({
     dismissStoryConflict,
     revokeStoryConflict,
   } = runGate
-  const boardsMode = useBoardsMode()
   // SP-D: gates render for ANY run the board shows (staged/completed included),
   // not just the single live running run. `present` = the per-runId store has a
   // slice for view.runId; per-gate visibility (reviseGate presence /
   // shouldRender*) does the rest. Completed runs have cleared gates → naturally
   // read-only; staged runs are hydrated from gateSurface → resolvable in place.
   // `live` prop retained for ReviewBoard's own (non-gate) rendering.
-  const showGates = boardsMode && runGate.present
+  const showGates = runGate.present
 
   const fresh = view.review.audits.filter((c) => !c.stale)
   const currentAuditSeq = fresh.length ? Math.max(...fresh.map((c) => c.seq)) : null

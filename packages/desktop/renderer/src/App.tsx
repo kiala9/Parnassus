@@ -30,7 +30,6 @@ import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useRuns } from './hooks/use-runs'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
-import { BoardsModeProvider } from './contexts/boards-mode'
 import { RunGateProvider } from './contexts/run-gate'
 import { RunGateStoreProvider } from './contexts/run-gate-store'
 import { LogsProvider } from './contexts/LogsContext'
@@ -391,7 +390,6 @@ function AppContent() {
   } as React.CSSProperties
 
   return (
-    <BoardsModeProvider>
     <RunGateStoreProvider>
     <RunGateProvider value={runGate}>
     <RightSidebarProvider>
@@ -556,7 +554,6 @@ function AppContent() {
     </RightSidebarProvider>
     </RunGateProvider>
     </RunGateStoreProvider>
-    </BoardsModeProvider>
   )
 }
 

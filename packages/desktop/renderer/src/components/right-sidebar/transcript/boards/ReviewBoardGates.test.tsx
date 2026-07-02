@@ -5,11 +5,9 @@ import { render, screen, cleanup } from '@testing-library/react'
 import { RunGateStoreProvider } from '../../../../contexts/run-gate-store'
 import { emptySlice, type RunGateSlice } from '../../../../contexts/gate-slice-reducer'
 import { ReviewBoardGates } from './ReviewBoardGates'
-import { BoardsModeProvider } from '../../../../contexts/boards-mode'
 
 afterEach(() => {
   cleanup()
-  localStorage.removeItem('parnassus.boardsTranscript')
 })
 
 function slice(runId: string, over: Partial<RunGateSlice>): RunGateSlice {
@@ -17,14 +15,11 @@ function slice(runId: string, over: Partial<RunGateSlice>): RunGateSlice {
 }
 
 const wrap = (gates: Array<RunGateSlice>, view: any, live: boolean) => {
-  localStorage.setItem('parnassus.boardsTranscript', '1')
   const initial = new Map(gates.map((g) => [g.runId, g]))
   return render(
-    <BoardsModeProvider>
       <RunGateStoreProvider initialGates={initial}>
         <ReviewBoardGates view={view} live={live} onJumpToProse={() => {}} />
       </RunGateStoreProvider>
-    </BoardsModeProvider>,
   )
 }
 

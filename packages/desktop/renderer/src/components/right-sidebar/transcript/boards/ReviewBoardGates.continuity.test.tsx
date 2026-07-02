@@ -18,24 +18,19 @@ vi.mock('../../../canvas/ContinuityAuditGate', () => {
 })
 
 import React from 'react'
-import { BoardsModeProvider } from '../../../../contexts/boards-mode'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
-  localStorage.removeItem('parnassus.boardsTranscript')
 })
 
 const wrap = (value: any, view: any, live: boolean) => {
-  localStorage.setItem('parnassus.boardsTranscript', '1')
   const s = value.state
   const initial = new Map([[s.runId, { ...emptySlice(s.runId), ...s }]]) as any
   return render(
-    <BoardsModeProvider>
       <RunGateStoreProvider initialGates={initial}>
         <ReviewBoardGates view={view} live={live} onJumpToProse={() => {}} />
       </RunGateStoreProvider>
-    </BoardsModeProvider>
   )
 }
 
