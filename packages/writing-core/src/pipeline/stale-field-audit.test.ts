@@ -23,7 +23,7 @@ const ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/codex/seed.ts", line: 60, reason: "migration/backfill: seed hooks from RuntimeState" },
   { file: "packages/writing-core/src/codex/seed.ts", line: 90, reason: "migration/backfill: seed secrets from RuntimeState" },
   { file: "packages/writing-core/src/codex/seed.ts", line: 118, reason: "migration/backfill: patch secret revealChapter from RuntimeState" },
-  { file: "packages/desktop/main/pipeline-host.test-utils.ts", line: 349, reason: "test util: state.summaries assignment" },
+  { file: "packages/desktop/main/pipeline-host.test-utils.ts", line: 379, reason: "test util: state.summaries assignment" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 32, reason: "read-model legacy fallback when outline summaries are missing" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 51, reason: "read-model codexSeeded=false branch" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 52, reason: "read-model codexSeeded=false branch" },
