@@ -7,6 +7,7 @@ import {
   reduceGateAutoApproved,
   reducePhase,
   reduceStaged,
+  hydrateGateSurface,
   reduceResumeRunning,
   reduceTerminal,
   reduceStoryConflictDecisions,
@@ -133,6 +134,64 @@ describe("gate-slice-reducer — per-event transforms", () => {
     let map = reduceReviseGate(EMPTY, reviseGate("r"));
     map = reduceRemove(map, "r");
     expect(map.has("r")).toBe(false);
+  });
+
+  it("reduceStaged with no gateSurface clears gates (parked, no decision)", () => {
+    let map = reduceReviseGate(EMPTY, reviseGate("r"));
+    map = reduceStaged(map, { runId: "r", phase: "auditing", chapter: 1 });
+    expect(map.get("r")?.status).toBe("staged");
+    expect(map.get("r")?.reviseGate).toBeNull();
+  });
+
+  it("reduceStaged hydrates a revise-gate surface (staged gate renderable)", () => {
+    const surface = {
+      runId: "r",
+      chapter: 3,
+      reviseIssues: [{ id: "i1" }],
+      storyConflictWarnings: [{ id: "w1" }],
+      pendingDecisions: [{ warningId: "w1", action: "accept-new" }],
+      continuitySettled: false,
+      continuityAuditDue: true,
+    };
+    const map = reduceStaged(EMPTY, { runId: "r", phase: "awaiting_decisions", chapter: 3, gateSurface: surface });
+    const s = map.get("r")!;
+    expect(s.status).toBe("staged");
+    expect(s.reviseGate).not.toBeNull();
+    expect(s.storyConflictWarnings).toHaveLength(1);
+    expect(s.storyConflictDecisions).toHaveLength(1);
+    expect(s.continuitySettled).toBe(false);
+  });
+
+  it("reduceStaged hydrates a continuity-gate surface", () => {
+    const surface = { pending: { reviewId: "rv" }, source: "sidecar", phase: "awaiting_continuity_acceptance" };
+    const map = reduceStaged(EMPTY, { runId: "r", phase: "x", chapter: 1, gateSurface: surface });
+    expect(map.get("r")?.continuityGate).not.toBeNull();
+    expect(map.get("r")?.reviseGate).toBeNull();
+  });
+
+  it("reduceStaged hydrates coexisting-gates surface (both)", () => {
+    const surface = {
+      kind: "coexisting-gates",
+      reviseGate: { reviseIssues: [], storyConflictWarnings: [{ id: "w" }], continuitySettled: true, continuityAuditDue: false },
+      continuityGate: { pending: {}, source: "serial-gate" },
+      continuitySettled: true,
+    };
+    const map = reduceStaged(EMPTY, { runId: "r", phase: "x", chapter: 1, gateSurface: surface });
+    expect(map.get("r")?.reviseGate).not.toBeNull();
+    expect(map.get("r")?.continuityGate).not.toBeNull();
+  });
+
+  it("reduceStaged with revising-recovery surface renders no decision gate", () => {
+    const surface = { kind: "revising-recovery", reviseInput: { foo: 1 } };
+    const map = reduceStaged(EMPTY, { runId: "r", phase: "revising", chapter: 1, gateSurface: surface });
+    expect(map.get("r")?.reviseGate).toBeNull();
+    expect(map.get("r")?.continuityGate).toBeNull();
+  });
+
+  it("hydrateGateSurface returns empty for junk", () => {
+    expect(hydrateGateSurface(null)).toEqual({});
+    expect(hydrateGateSurface(42)).toEqual({});
+    expect(hydrateGateSurface({ nonsense: true })).toEqual({});
   });
 
   it("emptySlice defaults to running/idle with no gates", () => {

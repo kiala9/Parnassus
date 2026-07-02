@@ -147,11 +147,71 @@ export function reducePhase(
   });
 }
 
-/** run-staged → status staged, clear live gates (mirror hook 367-378). */
+/**
+ * Rebuild the renderable gate fields from a persisted `gateSurface` (P2's
+ * GateSurfaceSchema). Unlike the single-run hook — which cleared gates on
+ * stage because the drawer could not host a staged gate — SP-D renders staged
+ * gates in ReviewBoard, so a staged run's gate must be hydrated from the
+ * surface the run parked with. The renderer only needs enough to draw the
+ * cards + call resolve(runId); the actual staged resolution is P2's backend
+ * (pipelineForOrRehydrate → re-enter → resolve).
+ */
+type GateFields = Pick<
+  RunGateSlice,
+  "reviseGate" | "continuityGate" | "storyConflictWarnings" | "storyConflictDecisions" | "continuitySettled" | "continuityAuditDue"
+>;
+
+export function hydrateGateSurface(surface: unknown): Partial<GateFields> {
+  if (!surface || typeof surface !== "object") return {};
+  const s = surface as Record<string, unknown>;
+  // Variant: coexisting-gates
+  if (s.kind === "coexisting-gates") {
+    const revise = (s.reviseGate ?? null) as ReviseGateEvent | null;
+    return {
+      reviseGate: revise,
+      continuityGate: (s.continuityGate ?? null) as ContinuityGateEvent | null,
+      ...(typeof s.continuitySettled === "boolean" ? { continuitySettled: s.continuitySettled } : {}),
+      ...(revise ? reviseDerived(revise) : {}),
+    };
+  }
+  // Variant: revising-recovery — mid-revise input, no decision gate to render.
+  if (s.kind === "revising-recovery") return {};
+  // Variant: revise-gate (structural — the surface IS a ReviseGateEvent).
+  if (Array.isArray(s.reviseIssues)) {
+    const revise = surface as ReviseGateEvent;
+    return { reviseGate: revise, ...reviseDerived(revise) };
+  }
+  // Variant: continuity-gate (structural — pending + source).
+  if ("pending" in s && "source" in s) {
+    return { continuityGate: surface as ContinuityGateEvent };
+  }
+  return {};
+}
+
+function reviseDerived(gate: ReviseGateEvent): Partial<GateFields> {
+  return {
+    storyConflictWarnings: gate.storyConflictWarnings,
+    storyConflictDecisions: gate.pendingDecisions ?? [],
+    continuitySettled: gate.continuitySettled,
+    continuityAuditDue: gate.continuityAuditDue,
+  };
+}
+
+/**
+ * run-staged → status staged. If the event carries a persisted `gateSurface`
+ * (P2), hydrate the renderable gate from it so ReviewBoard can show + resolve
+ * the staged gate; otherwise clear (no parked decision gate).
+ */
 export function reduceStaged(
   map: GateMap,
-  e: { readonly runId: string; readonly phase: string; readonly chapter: number | null },
+  e: {
+    readonly runId: string;
+    readonly phase: string;
+    readonly chapter: number | null;
+    readonly gateSurface?: unknown;
+  },
 ): GateMap {
+  const hydrated = hydrateGateSurface(e.gateSurface);
   return upsert(map, e.runId, (s) => ({
     ...s,
     status: "staged",
@@ -160,6 +220,7 @@ export function reduceStaged(
     reviseGate: null,
     continuityGate: null,
     continuityAuditDue: false,
+    ...hydrated,
   }));
 }
 
