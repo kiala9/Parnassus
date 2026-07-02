@@ -163,6 +163,24 @@ export function reduceStaged(
   }));
 }
 
+/** stage-retry / stage-resume / stage-released → back to running, drop stale
+ *  gates (mirror hook 385-434: a resumed/retried/released run must not keep a
+ *  live gate from before the interruption). */
+export function reduceResumeRunning(
+  map: GateMap,
+  e: { readonly runId: string; readonly phase: string; readonly chapter: number },
+): GateMap {
+  if (!map.has(e.runId)) return map;
+  return upsert(map, e.runId, (s) => ({
+    ...s,
+    status: "running",
+    phase: e.phase,
+    chapter: e.chapter,
+    reviseGate: null,
+    continuityGate: null,
+  }));
+}
+
 /** Terminal (completed / errored / aborted) → set status, drop gates. */
 export function reduceTerminal(
   map: GateMap,

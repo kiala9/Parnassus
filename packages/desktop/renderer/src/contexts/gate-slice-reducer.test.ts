@@ -7,6 +7,7 @@ import {
   reduceGateAutoApproved,
   reducePhase,
   reduceStaged,
+  reduceResumeRunning,
   reduceTerminal,
   reduceStoryConflictDecisions,
   reduceRemove,
@@ -116,6 +117,16 @@ describe("gate-slice-reducer — per-event transforms", () => {
   it("reduceTerminal on unknown run is a no-op identity", () => {
     const out = reduceTerminal(EMPTY, "ghost", "completed");
     expect(out).toBe(EMPTY);
+  });
+
+  it("reduceResumeRunning clears stale gates and returns to running", () => {
+    let map = reduceReviseGate(EMPTY, reviseGate("r"));
+    map = reduceResumeRunning(map, { runId: "r", phase: "revising", chapter: 1 });
+    const s = map.get("r")!;
+    expect(s.status).toBe("running");
+    expect(s.phase).toBe("revising");
+    expect(s.reviseGate).toBeNull();
+    expect(reduceResumeRunning(EMPTY, { runId: "ghost", phase: "x", chapter: 1 })).toBe(EMPTY);
   });
 
   it("reduceRemove drops the slice", () => {
