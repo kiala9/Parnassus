@@ -32,6 +32,7 @@ import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
 import { BoardsModeProvider } from './contexts/boards-mode'
 import { RunGateProvider } from './contexts/run-gate'
+import { RunGateStoreProvider } from './contexts/run-gate-store'
 import { LogsProvider } from './contexts/LogsContext'
 import { PromptsProvider } from './contexts/PromptsContext'
 import { SkillsProvider } from './contexts/SkillsContext'
@@ -391,6 +392,7 @@ function AppContent() {
 
   return (
     <BoardsModeProvider>
+    <RunGateStoreProvider>
     <RunGateProvider value={runGate}>
     <RightSidebarProvider>
     <EditorTabsProvider scope={scope}>
@@ -553,6 +555,7 @@ function AppContent() {
     </EditorTabsProvider>
     </RightSidebarProvider>
     </RunGateProvider>
+    </RunGateStoreProvider>
     </BoardsModeProvider>
   )
 }
