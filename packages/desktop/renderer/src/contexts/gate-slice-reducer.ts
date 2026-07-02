@@ -122,7 +122,7 @@ export function reduceGateAutoApproved(
 /** pipeline-phase → mirror hook lines 251-284 (legacy-park + terminal fallback). */
 export function reducePhase(
   map: GateMap,
-  p: { readonly runId: string; readonly phase: string; readonly chapter: number },
+  p: { readonly runId: string; readonly phase: string; readonly chapter: number | null },
 ): GateMap {
   return upsert(map, p.runId, (s) => {
     if (p.phase === "awaiting_continuity_acceptance" && !s.continuityGate) {
@@ -150,7 +150,7 @@ export function reducePhase(
 /** run-staged → status staged, clear live gates (mirror hook 367-378). */
 export function reduceStaged(
   map: GateMap,
-  e: { readonly runId: string; readonly phase: string; readonly chapter: number },
+  e: { readonly runId: string; readonly phase: string; readonly chapter: number | null },
 ): GateMap {
   return upsert(map, e.runId, (s) => ({
     ...s,
@@ -168,7 +168,7 @@ export function reduceStaged(
  *  live gate from before the interruption). */
 export function reduceResumeRunning(
   map: GateMap,
-  e: { readonly runId: string; readonly phase: string; readonly chapter: number },
+  e: { readonly runId: string; readonly phase: string; readonly chapter: number | null },
 ): GateMap {
   if (!map.has(e.runId)) return map;
   return upsert(map, e.runId, (s) => ({
