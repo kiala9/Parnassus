@@ -7,6 +7,8 @@ import { dirname, join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { RunGateProvider } from './contexts/run-gate'
+import { RunGateStoreProvider } from './contexts/run-gate-store'
+import { emptySlice } from './contexts/gate-slice-reducer'
 import { OutlinerRunProvider } from './components/canvas/outline-workshop/OutlinerRunContext'
 import { ConsolePanel } from './components/canvas/ConsolePanel'
 import type { LiveRun } from '../../shared/ipc-contract'
@@ -90,8 +92,16 @@ function ConsoleHost({ gateValue }: { gateValue: GateValue }) {
   return (
     <OutlinerRunProvider bookId="b1">
       <RunGateProvider value={gateValue as never}>
-        <button type="button" onClick={() => setOpen((o) => !o)}>通知中心</button>
-        {open && <ConsolePanel onClose={() => setOpen(false)} />}
+        <RunGateStoreProvider
+          initialGates={
+            (gateValue as any)?.state?.runId
+              ? (new Map([[(gateValue as any).state.runId, { ...emptySlice((gateValue as any).state.runId), ...(gateValue as any).state }]]) as any)
+              : undefined
+          }
+        >
+          <button type="button" onClick={() => setOpen((o) => !o)}>通知中心</button>
+          {open && <ConsolePanel onClose={() => setOpen(false)} />}
+        </RunGateStoreProvider>
       </RunGateProvider>
     </OutlinerRunProvider>
   )

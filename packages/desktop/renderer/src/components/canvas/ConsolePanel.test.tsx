@@ -4,6 +4,14 @@ import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { RunGateProvider } from '../../contexts/run-gate'
+import { RunGateStoreProvider } from '../../contexts/run-gate-store'
+import { emptySlice } from '../../contexts/gate-slice-reducer'
+
+// SP-D: ConsolePanel's notification feed reads the per-runId gate store.
+const seedGates = (v: any): any =>
+  v?.state?.runId
+    ? new Map([[v.state.runId, { ...emptySlice(v.state.runId), ...v.state }]])
+    : undefined
 import { OutlinerRunProvider } from './outline-workshop/OutlinerRunContext'
 import { ConsolePanel } from './ConsolePanel'
 import type { RunState } from '../../hooks/use-begin-chapter'
@@ -102,7 +110,9 @@ describe('ConsolePanel', () => {
     return render(
       <OutlinerRunProvider bookId="b1">
         <RunGateProvider value={gateValue}>
-          <ConsolePanel />
+          <RunGateStoreProvider initialGates={seedGates(gateValue)}>
+            <ConsolePanel />
+          </RunGateStoreProvider>
         </RunGateProvider>
       </OutlinerRunProvider>
     )
@@ -112,7 +122,9 @@ describe('ConsolePanel', () => {
     return render(
       <OutlinerRunProvider bookId="b1">
         <RunGateProvider value={gateValue}>
-          <ConsolePanel runState={runState} onAbort={onAbort} />
+          <RunGateStoreProvider initialGates={seedGates(gateValue)}>
+            <ConsolePanel runState={runState} onAbort={onAbort} />
+          </RunGateStoreProvider>
         </RunGateProvider>
       </OutlinerRunProvider>
     )

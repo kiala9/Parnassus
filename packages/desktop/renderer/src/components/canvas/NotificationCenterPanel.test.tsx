@@ -74,6 +74,8 @@ function installWindow(
 }
 
 import { RunGateProvider } from '../../contexts/run-gate'
+import { RunGateStoreProvider } from '../../contexts/run-gate-store'
+import { emptySlice } from '../../contexts/gate-slice-reducer'
 
 afterEach(() => {
   cleanup()
@@ -105,10 +107,18 @@ function renderNC(props?: { onClose?: () => void; onOpenWorkshop?: () => void })
   return render(
     <OutlinerRunProvider bookId="b1">
       <RunGateProvider value={DEFAULT_RUN_GATE_VALUE as any}>
-        <NotificationCenterPanel
-          onClose={props?.onClose ?? vi.fn()}
-          onOpenWorkshop={props?.onOpenWorkshop ?? vi.fn()}
-        />
+        <RunGateStoreProvider
+          initialGates={
+            (DEFAULT_RUN_GATE_VALUE as any)?.state?.runId
+              ? (new Map([[(DEFAULT_RUN_GATE_VALUE as any).state.runId, { ...emptySlice((DEFAULT_RUN_GATE_VALUE as any).state.runId), ...(DEFAULT_RUN_GATE_VALUE as any).state }]]) as any)
+              : undefined
+          }
+        >
+          <NotificationCenterPanel
+            onClose={props?.onClose ?? vi.fn()}
+            onOpenWorkshop={props?.onOpenWorkshop ?? vi.fn()}
+          />
+        </RunGateStoreProvider>
       </RunGateProvider>
     </OutlinerRunProvider>,
   )
