@@ -190,6 +190,10 @@ function setupMuses(options: { exposeRunPurgedEvent?: boolean } = {}): MockEmitt
         degraded: false,
       })),
     },
+    // SP-K T8: begin/takeover pin the run's book for the muses-event filter.
+    book: {
+      getCurrent: vi.fn(async () => ({ bookId: 'book-1' })),
+    },
   }
   return {
     emit: (e: unknown) => { museCb?.(e) },
@@ -294,6 +298,32 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.cost).toBe(0)
     expect(result.current.state.costByPhase.writing).toBe(0)
     expect(result.current.state.llmCallCount).toBe(1)
+  })
+
+  it('SP-K T8: llm.call from another book does not pollute this run\u2019s counters', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+    await act(async () => {
+      await result.current.begin(1)
+    })
+    // Flush the book.getCurrent microtask that pins runBookIdRef.
+    await act(async () => { await Promise.resolve() })
+    act(() => {
+      emitter.emit({ ...baseEvent, stage: 'writing', cost: 0.005 })                    // own book (book-1)
+      emitter.emit({ ...baseEvent, eventId: 'evt-foreign', bookId: 'book-other', stage: 'writing', cost: 5 })
+    })
+    expect(result.current.state.cost).toBeCloseTo(0.005, 6)
+    expect(result.current.state.llmCallCount).toBe(1)
+    expect(result.current.state.costByPhase.writing).toBeCloseTo(0.005, 6)
+  })
+
+  it('SP-K T8: without a pinned book (no begin), events accumulate as before (legacy degradation)', () => {
+    const { result } = renderHook(() => useBeginChapter())
+    act(() => {
+      emitter.emit({ ...baseEvent, stage: 'writing', cost: 0.001 })
+      emitter.emit({ ...baseEvent, eventId: 'evt-2', bookId: 'book-other', stage: 'writing', cost: 0.002 })
+    })
+    expect(result.current.state.llmCallCount).toBe(2)
+    expect(result.current.state.cost).toBeCloseTo(0.003, 6)
   })
 
   it('ignores non-llm.call events (e.g. pipeline.transition does not bump cost)', () => {

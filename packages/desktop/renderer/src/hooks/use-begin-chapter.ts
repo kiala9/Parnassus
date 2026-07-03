@@ -215,6 +215,12 @@ export function useBeginChapter() {
     () => new Set(),
   )
   const startTimeRef = useRef<number>(0)
+  // SP-K T8: the book THIS hook's run belongs to. llm.call events carry
+  // bookId but no runId; under free book switching a background run's events
+  // interleave with the current book's — the cost/token counters must only
+  // accumulate this run's book. Captured at begin/takeover; null (no filter)
+  // when the book channel is unavailable (degrades to legacy behavior).
+  const runBookIdRef = useRef<string | null>(null)
   const pendingPhaseEventsRef = useRef(new Map<string, PipelinePhaseEvent>())
   const pendingReviseGatesRef = useRef(new Map<string, ReviseGateEvent>())
   const pendingContinuityGatesRef = useRef(new Map<string, ContinuityGateEvent>())
@@ -533,6 +539,12 @@ export function useBeginChapter() {
     // construction: the stage is stamped at emit time in writing-core,
     // atomic with the cost value.
     const offMuses = window.muses?.events.onMusesEvent((event) => {
+      // SP-K T8: drop events from other books (background runs / interleaved
+      // activity). Filter only when both sides are known — NoSilentFallback
+      // to legacy accumulate-everything when the run's book is unknown.
+      const runBookId = runBookIdRef.current
+      const eventBookId = (event as { bookId?: string }).bookId
+      if (runBookId && eventBookId && eventBookId !== runBookId) return
       if (event.type === 'llm.call') {
         const stage = event.stage  // required per LlmCallEventSchema
         const delta = event.cost ?? 0
@@ -614,6 +626,11 @@ export function useBeginChapter() {
         ...(opts?.ignorePlan ? { ignorePlan: true } : {}),
       })
       if (!result) throw new Error('preload unavailable')
+      // SP-K T8: begin always runs on the current book — pin it for the
+      // muses-event book filter.
+      void window.muses?.book?.getCurrent?.().then((cur) => {
+        runBookIdRef.current = cur?.bookId ?? null
+      }).catch(() => { runBookIdRef.current = null })
       const buffered = bufferedEventsForRun(result.runId)
       setState((s) => ({
         ...s,
@@ -771,6 +788,10 @@ export function useBeginChapter() {
     try {
       const result = await window.muses?.pipeline.takeoverStagedRun(chapter)
       if (!result) throw new Error('preload unavailable')
+      // SP-K T8: takeover is current-book by contract — pin the book filter.
+      void window.muses?.book?.getCurrent?.().then((cur) => {
+        runBookIdRef.current = cur?.bookId ?? null
+      }).catch(() => { runBookIdRef.current = null })
       const buffered = bufferedEventsForRun(result.runId)
       hydrateTakeoverResult(chapter, result, setState, buffered)
       clearBufferedEventsForRun(result.runId)
