@@ -4967,6 +4967,22 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-pill);
 }
+/* llm.health retry status (LLM hardening T5) — lives beside the status pill
+   in the BoardStrip trailing slot; rendered only while state=retrying */
+.tx-llm-health {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 400 11px var(--font-sans);
+  color: var(--brand-hover);
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tx-boards-status.is-running {
   color: var(--brand);
   border-color: var(--brand);

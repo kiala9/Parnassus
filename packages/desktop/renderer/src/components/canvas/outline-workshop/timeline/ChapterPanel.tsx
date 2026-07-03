@@ -6,6 +6,11 @@ import { BeatEditor } from './BeatEditor.js'
 import { CertificationBar } from './CertificationBar.js'
 import { IconSparkle, IconLock, IconRetry, IconSpinner } from '../../../icons.js'
 import { useLiveRuns } from '../../../../hooks/use-live-runs.js'
+import {
+  llmHealthStatusLabel,
+  useLlmHealth,
+  useRetryCountdown,
+} from '../../../../hooks/use-llm-health.js'
 import { computePlanState } from '../../plan-state'
 
 type PanelTab = 'outline' | 'pipeline' | 'write'
@@ -240,6 +245,16 @@ export function ChapterPanel({
   const genError = gen?.error ?? null
   const staleBase = gen?.staleBase ?? null
 
+  // LLM hardening T5, plan-modal surface: upgrade the blind 「生成中…」
+  // spinner to live watch state (TTFB timeout / retry countdown) while a
+  // plan generation is in flight. Falls back to 生成中… for healthy states.
+  const { byAgent: llmHealthByAgent } = useLlmHealth(bookId)
+  const plannerHealth = llmHealthByAgent['planner'] ?? null
+  const plannerRetryCountdown = useRetryCountdown(plannerHealth)
+  const genBusyLabel =
+    (genBusy ? llmHealthStatusLabel(plannerHealth, plannerRetryCountdown) : '')
+    || '生成中…'
+
   const runGenerate = async (
     pregenerated?: GeneratePlanInput['pregenerated'],
     baseVersion: number = doc.version,
@@ -432,7 +447,7 @@ export function ChapterPanel({
           {genBusy && (
             <div className="ow-plan-busy" role="status">
               <IconSpinner size={14} className="ow-spin" />
-              <span>生成中…</span>
+              <span>{genBusyLabel}</span>
               <button
                 type="button"
                 className="ow-plan-cancel"

@@ -7,6 +7,7 @@ import { ReviewBoardGates } from './ReviewBoardGates'
 import { CAMERA_INITIAL, cameraReduce } from './camera-state'
 import type { BoardsView } from './boards-view'
 import { FaultTicker, type FaultAction } from './FaultTicker'
+import { LlmHealthChip } from './LlmHealthChip'
 import { RunFaultModal } from './RunFaultModal'
 import { isTakeoverGatePhase } from './fault-labels'
 
@@ -187,6 +188,7 @@ export function BoardsTranscript({
             />
           ) : (
             <>
+              <LlmHealthChip bookId={view.bookId} />
               {showBackToLive && (
                 <button
                   type="button"

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import type { LogLine } from '../../../shared/ipc-contract'
-import type { RouterDecisionEvent } from '@muses/writing-contracts'
+import type { LlmHealthEvent, RouterDecisionEvent } from '@muses/writing-contracts'
+import { llmHealthStatusLabel } from '../hooks/use-llm-health'
 
 const MAX_LINES = 200
 
@@ -86,6 +87,29 @@ export function routerDecisionToLine(event: RouterDecisionEvent): LogLine {
   }
 }
 
+/**
+ * LLM hardening T5: one auditable text row per RequestWatch transition
+ * (llm.health event). Retry/failure rows reuse the ratified copy strings;
+ * lifecycle rows get compact state labels.
+ */
+export function llmHealthToLine(event: LlmHealthEvent): LogLine {
+  const time = new Date(event.timestamp).toISOString().slice(11, 19)
+  const model = `${event.provider}::${event.model}`
+  const stateText =
+    event.state === 'retrying' || event.state === 'failed'
+      ? llmHealthStatusLabel(event, null)
+      : { connecting: '连接中', streaming: '生成中', settling: '收尾中', ok: '完成' }[
+          event.state
+        ]
+  return {
+    kind: 'text',
+    time,
+    level: event.state === 'failed' ? 'error' : event.state === 'retrying' ? 'warn' : 'info',
+    src: 'llm.health',
+    text: `${event.agent} ${stateText}（${model}）`,
+  }
+}
+
 function optionalStringField<T extends object>(
   value: T,
   key: string,
@@ -138,6 +162,12 @@ export function LogsProvider({ children }: { children: ReactNode }) {
       }
       if (event.type === 'router.decision') {
         pushBoundedLine(setLines, routerDecisionToLine(event))
+        return
+      }
+      // llm.health must be matched BEFORE the llm.call early-return below
+      // (review nit 3: that guard drops every other event type).
+      if (event.type === 'llm.health') {
+        pushBoundedLine(setLines, llmHealthToLine(event))
         return
       }
       if (event.type !== 'llm.call') return
