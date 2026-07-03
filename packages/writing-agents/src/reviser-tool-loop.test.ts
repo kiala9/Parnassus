@@ -223,6 +223,32 @@ describe("runReviserToolLoop", () => {
     expect(outcome).toMatchObject({ status: "failed", code: "max_tool_errors" });
   });
 
+  it("max_tool_errors failure emits a degradation event carrying the rejected tool params (forensics)", async () => {
+    // Live-run-triage E3/E4 (2026-07-04): 稿6/7 died on repeated tool
+    // validation failures but the rejected params were unrecoverable (the
+    // resumed run's recorder was detached). The failure path must persist
+    // WHAT was rejected onto the bus so the next field occurrence is
+    // diagnosable from the logs pane alone.
+    const bad = (id: string): ToolCall => replaceCall(id, "sha256:bogus");
+    const { ctx } = buildHarness([
+      { toolCalls: [bad("c1")] },
+      { toolCalls: [bad("c2")] },
+      { toolCalls: [bad("c3")] },
+    ]);
+    const degradations: unknown[] = [];
+    ctx.bus.onAny((event) => {
+      if (event.type === "degradation") degradations.push(event);
+    });
+    const outcome = await runReviserToolLoop(buildInput(), ctx, { maxToolErrors: 2 });
+    expect(outcome.status).toBe("failed");
+    expect(degradations).toHaveLength(1);
+    const deg = degradations[0] as { source: string; reason: string };
+    expect(deg.source).toBe("reviser-tool-loop.max_tool_errors");
+    expect(deg.reason).toContain("replace_range");
+    // rejected oldText / error detail must be present (truncated is fine)
+    expect(deg.reason).toContain("revision");
+  });
+
   it("exceeding maxEditOps → failed/max_edit_ops", async () => {
     const { ctx } = buildHarness([
       ((req) => {

@@ -120,6 +120,11 @@ export async function runReviserToolLoop(
   let toolErrors = 0;
   let textOnlyNudges = 0;
   let raw = "";
+  // Forensics (live-run-triage E4, 2026-07-04): keep every rejected tool
+  // call so a max_tool_errors failure can say WHAT was rejected. The 稿6/7
+  // field failures were undiagnosable because the rejected params lived
+  // only in the (detached) run recorder.
+  const rejectedCalls: string[] = [];
   const failed = (
     code: ReviserToolLoopFailureCode,
     reason: string,
@@ -197,7 +202,9 @@ export async function runReviserToolLoop(
         });
         if (!result.ok) {
           toolErrors += 1;
+          rejectedCalls.push(describeRejectedCall(call, result.content));
           if (toolErrors > bounds.maxToolErrors) {
+            emitToolErrorForensics(ctx, rejectedCalls);
             return failed("max_tool_errors", `工具参数校验连续失败超过 ${bounds.maxToolErrors} 次`);
           }
           continue;
@@ -255,6 +262,46 @@ async function dispatchRound(
     });
   }
   return ctx.runtime.execute(req);
+}
+
+const REJECTED_ARGS_MAX_CHARS = 200;
+const REJECTED_ERROR_MAX_CHARS = 160;
+const REJECTED_CALLS_MAX = 6;
+
+function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function describeRejectedCall(call: ToolCall, errorContent: string): string {
+  const args = truncate(JSON.stringify(call.arguments ?? {}), REJECTED_ARGS_MAX_CHARS);
+  const error = truncate(errorContent.replace(/\s+/g, " ").trim(), REJECTED_ERROR_MAX_CHARS);
+  return `${call.name}(${args}) → ${error}`;
+}
+
+/**
+ * Persist the rejected tool params onto the book bus when the loop dies of
+ * max_tool_errors — the ONE piece of evidence needed to tell "model copied a
+ * stale/paraphrased quote" from "transport mangled the arguments" from
+ * "revision echo protocol broke". Rendered by the logs pane (degradation
+ * row), independent of the run recorder's lifecycle.
+ */
+function emitToolErrorForensics(ctx: AgentContext, rejectedCalls: readonly string[]): void {
+  try {
+    const shown = rejectedCalls.slice(-REJECTED_CALLS_MAX);
+    ctx.bus.emit({
+      type: "degradation",
+      eventId: `deg_rtl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: new Date().toISOString(),
+      bookId: ctx.bookId,
+      ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+      source: "reviser-tool-loop.max_tool_errors",
+      reason: `被拒的工具调用（近 ${shown.length} 条）：${shown.join(" ； ")}`,
+      attemptedAction: `reviser edit-tool loop via ${ctx.route.provider}/${ctx.route.model}`,
+      fallbackAction: "attempt marked failed; draft text unchanged (parent kept as head)",
+    });
+  } catch {
+    // allow-silent-fallback: forensics must never mask the original failure.
+  }
 }
 
 function emitToolEvent(
