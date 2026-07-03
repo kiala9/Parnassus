@@ -1,0 +1,303 @@
+import { describe, expect, it } from 'vitest'
+import {
+  DEFAULT_WATCH_CONFIG,
+  WatchTimeoutError,
+  classifyFailure,
+  createRequestWatch,
+  hardCapForAgent,
+  isAbortError,
+  type RequestWatch,
+  type WatchConfig,
+} from './request-watch.js'
+
+const CFG: WatchConfig = {
+  ttfbMs: 90_000,
+  hardCapMs: 1_200_000,
+  settleMs: 15_000,
+  maxTransient: 5,
+  maxExpensive: 1,
+  backoffBaseMs: 2_000,
+  backoffCapMs: 60_000,
+}
+
+function makeWatch(startAt = 0): { watch: RequestWatch; tick: (ms: number) => void } {
+  let t = startAt
+  const watch = createRequestWatch(CFG, () => t)
+  return {
+    watch,
+    tick: (ms: number) => {
+      t += ms
+    },
+  }
+}
+
+function transientError(): Error {
+  return new Error('connect ECONNREFUSED 1.2.3.4:443')
+}
+
+describe('phase transitions', () => {
+  it('walks idle → connecting → streaming → settling → done', () => {
+    const { watch } = makeWatch()
+    expect(watch.snapshot().phase).toBe('idle')
+    watch.start()
+    expect(watch.snapshot().phase).toBe('connecting')
+    watch.firstByte()
+    expect(watch.snapshot().phase).toBe('streaming')
+    watch.sentinelSeen()
+    expect(watch.snapshot().phase).toBe('settling')
+    watch.succeed()
+    expect(watch.snapshot().phase).toBe('done')
+  })
+
+  it('starts at attempt 1', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    expect(watch.snapshot().attempt).toBe(1)
+  })
+
+  it('onFailure retry decision moves to retrying; start() re-enters connecting with attempt+1', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    const decision = watch.onFailure(transientError())
+    expect(decision).toMatchObject({ kind: 'retry', class: 'transient', attempt: 2 })
+    expect(watch.snapshot().phase).toBe('retrying')
+    watch.start()
+    expect(watch.snapshot()).toEqual({ phase: 'connecting', attempt: 2 })
+  })
+
+  it('fail decision moves to failed', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    watch.onFailure(new Error('HTTP 400 bad request'))
+    expect(watch.snapshot().phase).toBe('failed')
+  })
+})
+
+describe('deadlines', () => {
+  it('connecting: TTFB deadline relative to start()', () => {
+    const { watch, tick } = makeWatch(1_000)
+    watch.start()
+    expect(watch.nextDeadline()).toEqual({ atMs: 1_000 + 90_000, reason: 'ttfb' })
+    tick(5_000)
+    // deadline is absolute — does not move with time
+    expect(watch.nextDeadline()).toEqual({ atMs: 1_000 + 90_000, reason: 'ttfb' })
+  })
+
+  it('streaming: hard-cap deadline anchored to the attempt start', () => {
+    const { watch, tick } = makeWatch(0)
+    watch.start()
+    tick(3_000)
+    watch.firstByte()
+    expect(watch.nextDeadline()).toEqual({ atMs: 1_200_000, reason: 'hard-cap' })
+  })
+
+  it('settling: deadline = sentinelSeen time + settleMs, NOT extended by later events', () => {
+    const { watch, tick } = makeWatch(0)
+    watch.start()
+    watch.firstByte()
+    tick(60_000)
+    watch.sentinelSeen()
+    expect(watch.nextDeadline()).toEqual({ atMs: 75_000, reason: 'settle-cap' })
+    tick(5_000)
+    watch.event() // trailing thinking frame must not extend the settle deadline
+    expect(watch.nextDeadline()).toEqual({ atMs: 75_000, reason: 'settle-cap' })
+  })
+
+  it('repeated sentinelSeen stays anchored to the first sighting', () => {
+    const { watch, tick } = makeWatch(0)
+    watch.start()
+    watch.firstByte()
+    tick(10_000)
+    watch.sentinelSeen()
+    tick(5_000)
+    watch.sentinelSeen()
+    expect(watch.nextDeadline()).toEqual({ atMs: 25_000, reason: 'settle-cap' })
+  })
+
+  it('retry re-entry rebuilds a fresh TTFB deadline from the new start time', () => {
+    const { watch, tick } = makeWatch(0)
+    watch.start()
+    tick(90_001)
+    watch.onFailure(new WatchTimeoutError('ttfb'))
+    tick(2_000)
+    watch.start()
+    expect(watch.nextDeadline()).toEqual({ atMs: 92_001 + 90_000, reason: 'ttfb' })
+  })
+
+  it('no deadline in retrying/done/failed phases', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    watch.onFailure(transientError())
+    expect(watch.nextDeadline()).toBeNull()
+    watch.start()
+    watch.firstByte()
+    watch.succeed()
+    expect(watch.nextDeadline()).toBeNull()
+  })
+})
+
+describe('classification', () => {
+  it('connection errors / 429 / 5xx are transient', () => {
+    expect(classifyFailure(new Error('connect ECONNREFUSED 1.2.3.4:443'))).toBe('transient')
+    expect(classifyFailure(new Error('socket hang up ECONNRESET'))).toBe('transient')
+    expect(classifyFailure(new Error('fetch failed'))).toBe('transient')
+    expect(classifyFailure(new Error('HTTP 429 too many requests'))).toBe('transient')
+    expect(classifyFailure(new Error('502 Bad Gateway'))).toBe('transient')
+    expect(classifyFailure(new Error('Internal Server Error (500)'))).toBe('transient')
+  })
+
+  it('TTFB watch timeout is transient; hard-cap and settle-cap are expensive-timeout', () => {
+    expect(classifyFailure(new WatchTimeoutError('ttfb'))).toBe('transient')
+    expect(classifyFailure(new WatchTimeoutError('hard-cap'))).toBe('expensive-timeout')
+    expect(classifyFailure(new WatchTimeoutError('settle-cap'))).toBe('expensive-timeout')
+  })
+
+  it('401 / unauthorized / invalid_token are auth', () => {
+    expect(classifyFailure(new Error('HTTP 401 Unauthorized'))).toBe('auth')
+    expect(classifyFailure(new Error('invalid_token'))).toBe('auth')
+    expect(classifyFailure(new Error('token expired'))).toBe('auth')
+  })
+
+  it('other 4xx and unknown errors are permanent (fail fast, manual retry)', () => {
+    expect(classifyFailure(new Error('HTTP 400 invalid params'))).toBe('permanent')
+    expect(classifyFailure(new Error('404 model not found'))).toBe('permanent')
+    expect(classifyFailure(new Error('something inexplicable'))).toBe('permanent')
+  })
+
+  it('AbortError is recognized and classified permanent (never retried)', () => {
+    const abort = new Error('aborted')
+    abort.name = 'AbortError'
+    expect(isAbortError(abort)).toBe(true)
+    expect(classifyFailure(abort)).toBe('permanent')
+    const { watch } = makeWatch()
+    watch.start()
+    expect(watch.onFailure(abort).kind).toBe('fail')
+  })
+})
+
+describe('backoff series', () => {
+  it('transient delays follow 2s, 4s, 8s, 16s then budget exhausts at attempt 5', () => {
+    const { watch } = makeWatch()
+    const delays: number[] = []
+    watch.start()
+    for (;;) {
+      const d = watch.onFailure(transientError())
+      if (d.kind === 'fail') break
+      delays.push(d.delayMs)
+      watch.start()
+    }
+    expect(delays).toEqual([2_000, 4_000, 8_000, 16_000])
+    expect(watch.snapshot().phase).toBe('failed')
+  })
+
+  it('backoff is capped at backoffCapMs', () => {
+    const cfg: WatchConfig = { ...CFG, maxTransient: 10 }
+    let t = 0
+    const watch = createRequestWatch(cfg, () => t)
+    watch.start()
+    const delays: number[] = []
+    for (let i = 0; i < 7; i++) {
+      const d = watch.onFailure(transientError())
+      if (d.kind !== 'retry') throw new Error('expected retry')
+      delays.push(d.delayMs)
+      watch.start()
+    }
+    expect(delays).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000])
+  })
+
+  it('429 Retry-After overrides the backoff delay', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    const err = Object.assign(new Error('HTTP 429 rate limited'), {
+      headers: { 'retry-after': '7' },
+    })
+    const d = watch.onFailure(err)
+    expect(d).toMatchObject({ kind: 'retry', class: 'transient', delayMs: 7_000 })
+  })
+
+  it('Retry-After also honored via retryAfterMs property and message text', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    const viaProp = Object.assign(new Error('HTTP 429'), { retryAfterMs: 3_500 })
+    expect(watch.onFailure(viaProp)).toMatchObject({ kind: 'retry', delayMs: 3_500 })
+    watch.start()
+    const viaMessage = new Error('429 too many requests, retry after 12 seconds')
+    expect(watch.onFailure(viaMessage)).toMatchObject({ kind: 'retry', delayMs: 12_000 })
+  })
+})
+
+describe('budgets', () => {
+  it('expensive-timeout gets exactly 1 retry', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    const first = watch.onFailure(new WatchTimeoutError('hard-cap'))
+    expect(first).toMatchObject({ kind: 'retry', class: 'expensive-timeout', attempt: 2 })
+    watch.start()
+    const second = watch.onFailure(new WatchTimeoutError('hard-cap'))
+    expect(second).toMatchObject({ kind: 'fail', class: 'expensive-timeout' })
+  })
+
+  it('permanent fails immediately with zero retries', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    const d = watch.onFailure(new Error('HTTP 400 bad request'))
+    expect(d).toMatchObject({ kind: 'fail', class: 'permanent' })
+    expect(watch.snapshot().attempt).toBe(1)
+  })
+
+  it('auth retries once (signalling refresh) then fails on the second auth error', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    const first = watch.onFailure(new Error('HTTP 401 Unauthorized'))
+    expect(first).toMatchObject({ kind: 'retry', class: 'auth', delayMs: 0 })
+    watch.start()
+    const second = watch.onFailure(new Error('HTTP 401 Unauthorized'))
+    expect(second).toMatchObject({ kind: 'fail', class: 'auth' })
+  })
+
+  it('budgets are tracked per class: transient retries survive an interleaved expensive retry', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    expect(watch.onFailure(transientError()).kind).toBe('retry')
+    watch.start()
+    expect(watch.onFailure(new WatchTimeoutError('hard-cap')).kind).toBe('retry')
+    watch.start()
+    // transient budget unaffected by the expensive failure
+    expect(watch.onFailure(transientError()).kind).toBe('retry')
+  })
+})
+
+describe('hardCapForAgent constants table', () => {
+  it('writer/planner 20min, auditor/reviser/extractor/reconciler 10min, default 5min', () => {
+    expect(hardCapForAgent('writer')).toBe(1_200_000)
+    expect(hardCapForAgent('planner')).toBe(1_200_000)
+    expect(hardCapForAgent('auditor')).toBe(600_000)
+    expect(hardCapForAgent('reviser')).toBe(600_000)
+    expect(hardCapForAgent('extractor')).toBe(600_000)
+    expect(hardCapForAgent('reconciler')).toBe(600_000)
+    expect(hardCapForAgent('router')).toBe(300_000)
+    expect(hardCapForAgent('anything-else')).toBe(300_000)
+  })
+})
+
+describe('defaults', () => {
+  it('DEFAULT_WATCH_CONFIG matches the ratified constants table', () => {
+    expect(DEFAULT_WATCH_CONFIG).toMatchObject({
+      ttfbMs: 90_000,
+      settleMs: 15_000,
+      maxTransient: 5,
+      maxExpensive: 1,
+      backoffBaseMs: 2_000,
+      backoffCapMs: 60_000,
+    })
+  })
+})
+
+describe('WatchTimeoutError', () => {
+  it('carries the deadline reason for typed rejection into dispatch catch', () => {
+    const err = new WatchTimeoutError('settle-cap')
+    expect(err).toBeInstanceOf(Error)
+    expect(err.reason).toBe('settle-cap')
+    expect(err.name).toBe('WatchTimeoutError')
+  })
+})
