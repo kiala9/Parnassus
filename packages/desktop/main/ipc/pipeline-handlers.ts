@@ -1804,7 +1804,17 @@ export function registerPipelineHandlers(
       input: IpcRequest['drafts:read-attempt'],
     ): Promise<IpcResponse['drafts:read-attempt']> => {
       const current = bookManager.getCurrent()
-      if (!current) throw new Error('no active book')
+      // SP-K: the board passes the RUN's bookId — a foreign-book run's
+      // attempt snapshot reads that book's draft store directly (same
+      // pattern as runs:read; no focus switch). Previously this threw
+      // 'no active book matching <bookId>' → 快照加载失败 in ProseBoard.
+      if (current?.summary.bookId !== input.bookId) {
+        const bookRoot = pipelineDeps.resolveBookRoot ? pipelineDeps.resolveBookRoot(input.bookId) : null
+        if (!bookRoot) {
+          throw new Error(`drafts:read-attempt: cannot resolve book root for book ${input.bookId}`)
+        }
+        return handleDraftsReadAttempt(bookRoot, input.bookId, input)
+      }
       return handleDraftsReadAttempt(current.summary.path, current.summary.bookId, input)
     },
   )

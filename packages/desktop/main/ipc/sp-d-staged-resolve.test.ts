@@ -1019,3 +1019,48 @@ describe('SP-K T7 — runs:read scoped by bookId', () => {
     ).rejects.toThrow(/cannot resolve book root/)
   })
 })
+
+describe('SP-K bugfix — drafts:read-attempt scoped by the run\u2019s book', () => {
+  it('foreign-book attempt snapshot reads that book\u2019s draft store (was: 快照加载失败)', async () => {
+    const bookB = await createCurrentPipelineBook({
+      bookId: 'book-B8',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    const { FsDraftStore } = (await import('@muses/writing-core')) as unknown as {
+      FsDraftStore: new (opts: { rootDir: string }) => {
+        createWriterAttempt(input: { runId: string; chapter: number; text: string }): { attemptId: string }
+      }
+    }
+    const draftStoreB = new FsDraftStore({ rootDir: bookB.rootDir })
+    const pinned = draftStoreB.createWriterAttempt({ runId: 'run-b8', chapter: 3, text: '外书第三章正文' })
+
+    const bookA = await createCurrentPipelineBook({
+      bookId: 'book-A8',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    const { wirePipelineHandlers } = await import('./pipeline-handlers')
+    wirePipelineHandlers({
+      resolveBookRoot: (bookId: string) =>
+        bookId === 'book-B8' ? bookB.rootDir : bookId === 'book-A8' ? bookA.rootDir : null,
+    })
+
+    // Viewing book-B's run board while book-A is current: the snapshot read
+    // used to throw 'no active book matching book-B8' → 快照加载失败.
+    const res = (await invokeIpc('drafts:read-attempt', {
+      bookId: 'book-B8',
+      chapter: 3,
+      attemptId: pinned.attemptId,
+    })) as { attemptId: string; text: string }
+    expect(res.attemptId).toBe(pinned.attemptId)
+    expect(res.text).toBe('外书第三章正文')
+
+    // Current book untouched; unresolvable foreign book still throws loudly.
+    const { bookManager } = await import('../book/book-manager')
+    expect(bookManager.getCurrent()?.summary.bookId).toBe('book-A8')
+    await expect(
+      invokeIpc('drafts:read-attempt', { bookId: 'ghost', chapter: 3, attemptId: pinned.attemptId }),
+    ).rejects.toThrow(/cannot resolve book root/)
+  })
+})
