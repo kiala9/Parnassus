@@ -71,5 +71,8 @@ export type LiveRunCommandResult =
         | { name: 'openContinuityGate'; runId: string }
     }
   | { kind: 'disabled'; reason: string }
+  // SP-K T6: a command that threw — surfaced instead of a fake 'done' or an
+  // unhandled IPC rejection.
+  | { kind: 'error'; reason: string }
 
 export type LiveRunDTO = LiveRun

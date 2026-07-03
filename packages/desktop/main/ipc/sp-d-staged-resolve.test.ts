@@ -838,9 +838,10 @@ describe('SP-K T5b — cross-book resume/retry launch in the BACKGROUND (no focu
     const { bookManager } = await import('../book/book-manager')
     expect(bookManager.getCurrent()?.summary.bookId).toBe('book-A5')
 
-    // Cleanup: release the background run if it is still active.
+    // Cleanup: release the background run if it is still active (targeted
+    // abort throws once the run has already ended — that's fine here).
     const { abortActiveRun } = await import('./pipeline-handlers')
-    abortActiveRun(runId)
+    try { abortActiveRun(runId) } catch { /* already ended */ }
   })
 
   it('retry: foreign staged(writing) run validates against B archive and launches in background', async () => {
@@ -859,6 +860,121 @@ describe('SP-K T5b — cross-book resume/retry launch in the BACKGROUND (no focu
     expect(bookManager.getCurrent()?.summary.bookId).toBe('book-A5')
 
     const { abortActiveRun } = await import('./pipeline-handlers')
-    abortActiveRun(runId)
+    try { abortActiveRun(runId) } catch { /* already ended */ }
+  })
+})
+
+describe('SP-K T6 — cross-book purge/release + abort by runId', () => {
+  it('purge: foreign staged run purged in ITS book archive without switching or materializing', async () => {
+    const runId = 'sp-k-t6-purge'
+    const bookB = await createCurrentPipelineBook({
+      bookId: 'book-B6',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B6')
+
+    const bookA = await createCurrentPipelineBook({
+      bookId: 'book-A6',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+
+    const { wirePipelineHandlers, getLiveRunsRegistry } = await import('./pipeline-handlers')
+    wirePipelineHandlers({
+      resolveBookRoot: (bookId: string) =>
+        bookId === 'book-B6' ? bookB.rootDir : bookId === 'book-A6' ? bookA.rootDir : null,
+    })
+    getLiveRunsRegistry().upsert({
+      id: runId,
+      type: 'chapter-write',
+      bookId: 'book-B6',
+      chapter: 1,
+      status: 'blocked',
+      startedAt: 1000,
+    } as never)
+    // Deliberately NO materialize handler: purge must not build an instance.
+
+    const result = (await invokeIpc('pipeline:purge-staged-run', { runId })) as {
+      purgedRefs: number
+    }
+    expect(typeof result.purgedRefs).toBe('number')
+
+    // Purged in book-B's archive (meta rewritten to purged / run gone there).
+    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
+      new (opts: { rootDir: string }): RunArchiveStore
+    }
+    const storeB = new FsRunArchiveStore({ rootDir: bookB.rootDir })
+    const metaAfter = storeB.readMeta(runId)
+    expect(metaAfter.status).not.toBe('staged')
+
+    // Current book untouched.
+    const { bookManager } = await import('../book/book-manager')
+    expect(bookManager.getCurrent()?.summary.bookId).toBe('book-A6')
+  })
+
+  it('release: foreign staged run is validated against ITS book archive (target-book error surface)', async () => {
+    const runId = 'sp-k-t6-release'
+    const bookB = await createCurrentPipelineBook({
+      bookId: 'book-B6r',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    ;(bookB.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore =
+      new (((await import('@muses/writing-core')).FsRunArchiveStore) as unknown as {
+        new (opts: { rootDir: string }): RunArchiveStore
+      })({ rootDir: bookB.rootDir })
+    // Staged at writing WITHOUT 'release' in availableActions → the release
+    // handler must reject with the TARGET book's validation error, proving it
+    // read book-B's archive (book-A has no such run at all).
+    writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B6r', {
+      phase: 'writing',
+      availableActions: ['resume', 'retry'],
+    })
+
+    const bookA = await createCurrentPipelineBook({
+      bookId: 'book-A6r',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    const { wirePipelineHandlers, getLiveRunsRegistry } = await import('./pipeline-handlers')
+    wirePipelineHandlers({
+      resolveBookRoot: (bookId: string) =>
+        bookId === 'book-B6r' ? bookB.rootDir : bookId === 'book-A6r' ? bookA.rootDir : null,
+    })
+    setTestMaterializeHandler((bookRoot: string) =>
+      bookRoot === bookB.rootDir
+        ? { summary: bookB.summary, pipeline: bookB.pipeline }
+        : null,
+    )
+    getLiveRunsRegistry().upsert({
+      id: runId,
+      type: 'chapter-write',
+      bookId: 'book-B6r',
+      chapter: 1,
+      status: 'blocked',
+      startedAt: 1000,
+    } as never)
+
+    await expect(
+      invokeIpc('pipeline:release-staged-stage', { runId }),
+    ).rejects.toThrow(/not releasable/)
+
+    const { bookManager } = await import('../book/book-manager')
+    expect(bookManager.getCurrent()?.summary.bookId).toBe('book-A6r')
+  })
+
+  it('abort: targeting a non-active runId throws a typed error (no silent no-op)', async () => {
+    await createCurrentPipelineBook({
+      bookId: 'book-abort',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    await expect(
+      invokeIpc('pipeline:abort', { runId: 'ghost-run' }),
+    ).rejects.toThrow(/no abortable run ghost-run/)
+
+    // Untargeted abort with nothing running stays a harmless no-op.
+    await expect(invokeIpc('pipeline:abort', undefined)).resolves.toBeUndefined()
   })
 })

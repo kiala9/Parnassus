@@ -87,7 +87,9 @@ export function RunsKanbanPage({ onClose }: RunsKanbanPageProps) {
           new CustomEvent('parnassus:open-workshop-proposal', { detail: { proposalId: route.proposalId } })
         )
       }
-    } else if (result.kind === 'disabled') {
+    } else if (result.kind === 'disabled' || result.kind === 'error') {
+      // SP-K T6: command errors surface through the same lock/title mechanism
+      // as disabled actions (no new UI vocabulary).
       setDisabledActions((prev) => ({
         ...prev,
         [`${runId}-${cmd}`]: result.reason,

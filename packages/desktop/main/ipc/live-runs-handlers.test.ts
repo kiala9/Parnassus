@@ -93,6 +93,21 @@ describe('live-runs handlers', () => {
     expect(result).toMatchObject({ kind: 'done' })
   })
 
+  it('command(abort) converts a throwing abortChapterWrite into {kind:error} (SP-K T6)', async () => {
+    const { registry, abortChapterWrite } = setup()
+    abortChapterWrite.mockImplementationOnce(() => {
+      throw new Error('pipeline:abort: no abortable run r1')
+    })
+    registry.upsert(makeRun({ type: 'chapter-write', id: 'r1' }))
+    const cmdHandler = getHandler('live-runs:command')!
+    const result = await cmdHandler({}, { runId: 'r1', command: 'abort' })
+    // NOT an unhandled rejection, NOT a fake {kind:'done'}.
+    expect(result).toMatchObject({
+      kind: 'error',
+      reason: expect.stringContaining('no abortable run'),
+    })
+  })
+
   it('command(abort, outline-planner) calls cancelOutliner and returns done', async () => {
     const { registry, cancelOutliner } = setup()
     registry.upsert(

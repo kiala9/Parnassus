@@ -133,6 +133,15 @@ export function registerLiveRunsHandlers(
     if (!run) {
       return { kind: 'disabled', reason: `run ${input.runId} not found` } satisfies LiveRunCommandResult
     }
-    return routeCommand(run, input.command, deps)
+    // SP-K T6: a throwing command (e.g. abort on a stale card) becomes a
+    // typed result, not an unhandled IPC rejection.
+    try {
+      return routeCommand(run, input.command, deps)
+    } catch (error) {
+      return {
+        kind: 'error',
+        reason: error instanceof Error ? error.message : String(error),
+      } satisfies LiveRunCommandResult
+    }
   })
 }

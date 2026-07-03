@@ -878,7 +878,7 @@ export interface IpcRequest {
     instruction?: string
     note?: string
   }
-  'pipeline:abort': void
+  'pipeline:abort': { runId?: string } | undefined
   'pipeline:purge-staged-run': { runId: string }
   'pipeline:retry-staged-stage': { runId: string }
   'pipeline:resume-staged-run': { runId: string }

@@ -89,7 +89,8 @@ const api = {
       input: IpcRequest['pipeline:resolve-story-conflict'],
     ): Promise<IpcResponse['pipeline:resolve-story-conflict']> =>
       ipcRenderer.invoke('pipeline:resolve-story-conflict', input),
-    abort: (): Promise<void> => ipcRenderer.invoke('pipeline:abort'),
+    abort: (input?: { runId?: string }): Promise<void> =>
+      ipcRenderer.invoke('pipeline:abort', input),
     purgeStagedRun: (
       runId: string,
     ): Promise<IpcResponse['pipeline:purge-staged-run']> =>

@@ -1265,8 +1265,12 @@ async function launchStagedRecovery(
 }
 
 export function abortActiveRun(targetRunId?: string): void {
+  // SP-K T6 (NoSilentFallback): a TARGETED abort that cannot hit its run is
+  // an error, not a silent no-op — the kanban used to render a dead button.
+  if (targetRunId !== undefined && activeRun?.runId !== targetRunId) {
+    throw new Error(`pipeline:abort: no abortable run ${targetRunId}`)
+  }
   if (!activeRun) return
-  if (targetRunId !== undefined && activeRun.runId !== targetRunId) return
   activeRun.controller.abort()
   abortedRunIds.add(activeRun.runId)
   clearSeededGateDecision(activeRun.runId)
@@ -1281,6 +1285,40 @@ export function abortActiveRun(targetRunId?: string): void {
     clearPendingContinuityGate(activeRun.runId)
     continuityResolver('abort')
   }
+}
+
+/**
+ * SP-K T6: locate the run's archive store WITHOUT materializing an instance —
+ * for pure archive mutations (purge). Same bookId resolution as
+ * locateRunBookView; foreign books get a fresh FsRunArchiveStore handle.
+ */
+function locateRunArchiveStore(runId: string): { store: RunArchiveStore; bookId: string } {
+  const current = bookManager.getCurrent()
+
+  const card = liveRuns.list().runs.find((r) => r.id === runId)
+  let bookId: string | undefined = card?.bookId
+  if (!bookId && current) {
+    try {
+      const internals = current.pipeline as unknown as PipelineInternals
+      bookId = internals.runArchiveStore.readMeta(runId).bookId
+    } catch {
+      // fall through to the throw below
+    }
+  }
+  if (!bookId) {
+    throw new Error(`cannot determine book for run ${runId} (not in registry, not in current archive)`)
+  }
+
+  if (current && current.summary.bookId === bookId) {
+    const internals = current.pipeline as unknown as PipelineInternals
+    return { store: internals.runArchiveStore, bookId }
+  }
+
+  const bookRoot = pipelineDeps.resolveBookRoot ? pipelineDeps.resolveBookRoot(bookId) : null
+  if (!bookRoot) {
+    throw new Error(`cannot resolve book root for book ${bookId} (run ${runId})`)
+  }
+  return { store: new FsRunArchiveStore({ rootDir: bookRoot }), bookId }
 }
 
 /**
@@ -1793,12 +1831,13 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:purge-staged-run'],
     ): Promise<IpcResponse['pipeline:purge-staged-run']> => {
-      const current = bookManager.getCurrent()
-      if (!current) throw new Error('no active book')
-      const internals = current.pipeline as unknown as PipelineInternals
-      const meta = internals.runArchiveStore.readMeta(input.runId)
-      const result = handlePurgeStagedRun(internals.runArchiveStore, input)
+      // SP-K T6: purge is a pure archive mutation — operate on the run's OWN
+      // book archive directly (no instance, no focus switch).
+      const { store, bookId } = locateRunArchiveStore(input.runId)
+      const meta = store.readMeta(input.runId)
+      const result = handlePurgeStagedRun(store, input)
       liveRuns.unbindPipeline(input.runId)
+      bookManager.releaseIfUnbound(bookId)
       broadcastForHandler(null, 'event:run-purged', {
         runId: input.runId,
         chapter: meta.chapter,
@@ -1933,11 +1972,12 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:release-staged-stage'],
     ): Promise<IpcResponse['pipeline:release-staged-stage']> => {
-      const current = bookManager.getCurrent()
-      if (!current) throw new Error('no active book')
       if (!providerStore.getActive()) throw new Error('no active provider')
       if (bookManager.isRunInFlight()) throw new Error('run in flight')
 
+      // SP-K T6: release continues the run (launchRecoveryRun) — an EXECUTION
+      // command. Locate the run's book in the background like resume/retry.
+      const current = await locateRunBookView(input.runId)
       const internals = current.pipeline as unknown as PipelineInternals
       const meta = internals.runArchiveStore.readMeta(input.runId)
       if (meta.status !== 'staged') {
@@ -2358,23 +2398,14 @@ export function registerPipelineHandlers(
     },
   )
 
-  handlerIpcMain.handle('pipeline:abort', async (): Promise<void> => {
-    if (!activeRun) return
-    activeRun.controller.abort()  // P3-2-1.5: hard abort triggers AbortSignal everywhere
-    abortedRunIds.add(activeRun.runId)
-    clearSeededGateDecision(activeRun.runId)
-    const resolver = pendingReviseGates.get(activeRun.runId)
-    if (resolver) {
-      clearUserIssues(activeRun.runId)
-      clearPendingReviseGate(activeRun.runId)
-      resolver('abort')
-    }
-    const continuityResolver = pendingContinuityGates.get(activeRun.runId)
-    if (continuityResolver) {
-      clearPendingContinuityGate(activeRun.runId)
-      continuityResolver('abort')
-    }
-  })
+  handlerIpcMain.handle(
+    'pipeline:abort',
+    async (_event, input?: IpcRequest['pipeline:abort']): Promise<void> => {
+      // SP-K T6: optional runId targets a specific run (typed error on miss);
+      // omitted keeps the legacy semantics (abort whatever is active).
+      abortActiveRun(input?.runId)
+    },
+  )
 
   handlerIpcMain.handle(
     'continuity:resolve-gate',
