@@ -28,6 +28,7 @@ import { useLiveRunAutoOpen } from './hooks/use-live-run-auto-open'
 import { useLiveRuns } from './hooks/use-live-runs'
 import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useRuns } from './hooks/use-runs'
+import { selectResumableStagedRuns } from './utils/staged-run-selection'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
 import { useBookSessions } from './hooks/use-book-sessions'
 import { RunGateProvider } from './contexts/run-gate'
@@ -134,16 +135,11 @@ function AppContent() {
        resolveStoryConflict, dismissStoryConflict, revokeStoryConflict])
   const bookbibleState = useBookBibleRun()
   const { runs, refresh: refreshRuns } = useRuns()
+  // SP-K field bug: superseded staged runs (a later completed run exists for
+  // the same chapter) must not drive the begin-chapter default — see
+  // selectResumableStagedRuns.
   const stagedRuns = useMemo(
-    () =>
-      runs
-        .filter((run) => run.status === 'staged' && run.bookId === currentBook?.bookId)
-        .map((run) => ({
-          runId: run.runId,
-          bookId: run.bookId,
-          chapter: run.chapter,
-          recoverable: run.staged?.recoverable ?? false,
-        })),
+    () => selectResumableStagedRuns(runs, currentBook?.bookId),
     [currentBook?.bookId, runs],
   )
   // T5: also reflect the LiveRunRegistry's chapter-write run so the begin-chapter

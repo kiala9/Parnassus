@@ -5049,7 +5049,14 @@ export async function runFullChapter(
         if (extractionWorkspace.hasOpenScratch()) {
           extractionWorkspace.publish()
           const merged = extractionWorkspace.canonProposal()
-          if (merged !== undefined) {
+          // Guard mirrors restoreRound above: on a RESUMED run the pipeline's
+          // pendingProposal was cleared at staging (resetAfterAbort) or never
+          // seeded on a rehydrated instance, while the workspace scratch was
+          // restored from checkpoints — replacePendingProposal would throw
+          // 'chain never seeded' and stage the run as stage-error (field bug
+          // 2026-07-03, run 1b8feb29). Skip the deterministic re-check; the
+          // merged canon still lives in the workspace for later rounds.
+          if (merged !== undefined && pipeline.pendingProposalView() !== undefined) {
             currentProposal = callPipelineSync(() =>
               pipeline.replacePendingProposal(merged),
             )

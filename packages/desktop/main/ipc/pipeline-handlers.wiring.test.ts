@@ -78,4 +78,18 @@ describe('pipeline handler wiring', () => {
     expect(plannerDispatch).toContain('wordBudget: summary.chapterWordCount')
     expect(plannerDispatch).toContain('buildPlannerInput(')
   })
+
+  it('every replacePendingProposal call site is guarded by pendingProposalView (SP-K field bug 1b8feb29)', () => {
+    // A resumed run's pipeline has no pendingProposal (cleared at staging /
+    // fresh on rehydrate) while the extraction workspace restores scratch
+    // from checkpoints — an unguarded replacePendingProposal throws
+    // 'chain never seeded' and stages the run as stage-error.
+    const calls = [...source.matchAll(/pipeline\.replacePendingProposal\(/g)]
+    expect(calls.length).toBeGreaterThan(0)
+    for (const call of calls) {
+      const windowBefore = source.slice(Math.max(0, call.index! - 800), call.index!)
+      expect(windowBefore).toContain('pendingProposalView() !== undefined')
+    }
+  })
+
 })
