@@ -13,6 +13,8 @@ import type {
 import type {
   LlmCallEvent,
   LlmCallStatus,
+  LlmFailureClass,
+  LlmHealthState,
   PipelinePhase,
 } from '@muses/writing-contracts'
 import type { EventBus } from '../events/event-bus.js'
@@ -28,6 +30,16 @@ import type {
 import { getModelHandle } from './model-handle.js'
 import type { ModelHandle, OauthStore, ProviderStoreReadable } from './model-handle.js'
 import { resolveEffectiveReasoning } from './reasoning-resolve.js'
+import {
+  DEFAULT_WATCH_CONFIG,
+  WatchTimeoutError,
+  classifyFailure,
+  createRequestWatch,
+  hardCapForAgent,
+  isAbortError,
+  type RequestWatch,
+  type WatchConfig,
+} from './request-watch.js'
 
 type UsageWithOptionalCost = Partial<Omit<Usage, 'cost'>> & {
   readonly cost?: Partial<Usage['cost']>
@@ -42,24 +54,195 @@ interface CallArtifacts {
   readonly cost: number | undefined
 }
 
-// Only a POST-terminal-sentinel settle timeout — there is deliberately no
-// generic pre-sentinel idle timeout. Buffered / slow-reasoning providers can
-// stream nothing for minutes (no token until the end, or a long first-token
-// gap), so a generic idle throw force-killed healthy streams across providers.
-// 30s lets delayed tail sections (e.g. reviser NOTES after REVISION_END) land
-// while still settling a prose call whose provider never sends 'done'.
-export const STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS = 30_000
+// There is deliberately no generic pre-sentinel idle timeout. Buffered /
+// slow-reasoning providers can stream nothing for minutes (no token until the
+// end, or a long first-token gap), so a generic idle throw force-killed
+// healthy streams across providers. The RequestWatch (llm hardening) bounds
+// requests with wall-clock ceilings only: TTFB before the first stream event,
+// a per-agent hard cap, and this post-sentinel settle cap — a WALL-CLOCK
+// window anchored at the sentinel sighting (the old per-event 30s idle was
+// reset by every trailing thinking delta, so reasoning models kept the call
+// open long after CHAPTER END). 15s still lets delayed tail sections (e.g.
+// reviser NOTES after REVISION_END) land.
+export const STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS =
+  DEFAULT_WATCH_CONFIG.settleMs
 const STREAM_TERMINAL_SENTINEL_STOP_REASON =
   'stream_settled_after_terminal_sentinel'
 
+
+// ---------------------------------------------------------------------------
+// LLM hardening T4: RequestWatch wiring shared by both dispatch paths
+// ---------------------------------------------------------------------------
+
+function watchConfigForAgent(agent: AgentRuntimeRequest['agent']): WatchConfig {
+  return { ...DEFAULT_WATCH_CONFIG, hardCapMs: hardCapForAgent(String(agent)) }
+}
+
 /**
- * P5-5 T7: detect 401 (auth) errors from pi-ai's complete/stream so
- * we can refresh the OAuth token and retry once.
+ * Emit one llm.health event per watch phase transition (NEW emission sites in
+ * the watch wrapper — the five existing llm.call sites stay llm.call-only).
+ * Never called on user abort: abort passes through with no health noise.
  */
-function looksLikeAuthError(err: unknown): boolean {
-  if (!err) return false
-  const message = err instanceof Error ? err.message : String(err)
-  return /\b401\b|unauthor|invalid_token|expired/i.test(message)
+function emitLlmHealth(
+  bus: EventBus,
+  req: AgentRuntimeRequest,
+  watch: RequestWatch,
+  state: LlmHealthState,
+  extra?: {
+    readonly classification?: LlmFailureClass
+    readonly reason?: string
+    readonly nextRetryMs?: number
+  },
+): void {
+  const snap = watch.snapshot()
+  bus.emit({
+    type: 'llm.health',
+    eventId: genId('llmh'),
+    timestamp: nowIso(),
+    bookId: req.bookId,
+    ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+    agent: String(req.agent),
+    stage: String(req.stage),
+    provider: req.route.provider,
+    model: req.route.model,
+    state,
+    attempt: snap.attempt,
+    maxAttempts: DEFAULT_WATCH_CONFIG.maxTransient,
+    ...(extra?.classification !== undefined
+      ? { classification: extra.classification }
+      : {}),
+    ...(extra?.reason !== undefined ? { reason: extra.reason } : {}),
+    ...(extra?.nextRetryMs !== undefined
+      ? { nextRetryMs: extra.nextRetryMs }
+      : {}),
+  })
+}
+
+/** Sleep that rejects with AbortError the moment the user aborts. */
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(makeAbortError())
+      return
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(makeAbortError())
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/**
+ * Race an in-flight attempt against the watch's active deadline and the user
+ * signal. On deadline expiry the per-attempt controller is aborted (so the
+ * provider call is torn down) and a typed WatchTimeoutError is thrown into
+ * the retry classification instead.
+ */
+async function raceWatchDeadline<T>(
+  attempt: Promise<T>,
+  watch: RequestWatch,
+  signal: AbortSignal | undefined,
+  onTimeout: () => void,
+): Promise<T> {
+  const deadline = watch.nextDeadline()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let cleanupAbort: (() => void) | undefined
+  const racers: Array<Promise<T | never>> = [attempt]
+  if (deadline) {
+    racers.push(
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          onTimeout()
+          reject(new WatchTimeoutError(deadline.reason))
+        }, Math.max(0, deadline.atMs - Date.now()))
+      }),
+    )
+  }
+  racers.push(
+    new Promise<never>((_, reject) => {
+      if (!signal) return
+      const onAbort = (): void => reject(makeAbortError())
+      if (signal.aborted) {
+        onAbort()
+        return
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      cleanupAbort = () => signal.removeEventListener('abort', onAbort)
+    }),
+  )
+  try {
+    return await Promise.race(racers)
+  } finally {
+    if (timer) clearTimeout(timer)
+    cleanupAbort?.()
+  }
+}
+
+/**
+ * Failure handling shared by both paths: classify, ask the watch for a
+ * decision, emit health, refresh OAuth for auth-class retries (the watch
+ * never touches the OAuth store — review minor 1), sleep the backoff.
+ * Returns the apiKey for the next attempt; rethrows terminal failures.
+ */
+async function prepareWatchRetry(
+  bus: EventBus,
+  req: AgentRuntimeRequest,
+  watch: RequestWatch,
+  modelHandle: ModelHandle,
+  oauthStore: OauthStore | undefined,
+  err: unknown,
+  currentApiKey: string,
+): Promise<string> {
+  // User abort passes through untouched: no retry, no health event
+  // (review minor 4). Watch-deadline aborts surface as WatchTimeoutError
+  // before the SDK's own abort rejection can win the race.
+  if (isAbortError(err)) throw err
+  const reason = err instanceof Error ? err.message : String(err)
+  const canRefresh = Boolean(modelHandle.oauth && oauthStore)
+  if (classifyFailure(err) === 'auth' && !canRefresh) {
+    // No refresh path available — same terminal outcome as before the watch.
+    emitLlmHealth(bus, req, watch, 'failed', { classification: 'auth', reason })
+    throw err
+  }
+  const decision = watch.onFailure(err)
+  if (decision.kind === 'fail') {
+    emitLlmHealth(bus, req, watch, 'failed', {
+      classification: decision.class,
+      reason,
+    })
+    throw err
+  }
+  let apiKey = currentApiKey
+  if (decision.class === 'auth') {
+    // P5-5 T7 semantics, now on both paths: one refresh, one reissue.
+    apiKey = await oauthStore!.refresh(modelHandle.oauth!.tokenRef)
+  }
+  emitLlmHealth(bus, req, watch, 'retrying', {
+    classification: decision.class,
+    reason,
+    nextRetryMs: decision.delayMs,
+  })
+  await abortableSleep(decision.delayMs, req.signal)
+  return apiKey
+}
+
+/**
+ * P5-3 smoke fix predicate: provider/model does not support streaming — the
+ * stream path falls back to non-streaming complete() for these, so the watch
+ * must NOT classify/retry/emit-failed for them.
+ */
+function isStreamingUnsupportedError(err: unknown): boolean {
+  const errMsg = err instanceof Error ? err.message : String(err)
+  return (
+    /not supported for format/i.test(errMsg) ||
+    /streaming.*not supported/i.test(errMsg) ||
+    /does not support stream/i.test(errMsg)
+  )
 }
 
 /**
@@ -222,32 +405,51 @@ export async function executeWithInstrumentation(
   }
 
   try {
-    const callOptions = (apiKey: string) =>
-      buildLlmCallOptions(modelHandle, req, apiKey)
-    let response
-    try {
-      response = await complete(
-        modelHandle.model,
-        toPiAiContext(req, modelHandle),
-        callOptions(modelHandle.apiKey),
-      )
-    } catch (err) {
-      // P5-5 T7: 401 → refresh OAuth token → retry once. Only kicks
-      // in when the handle came through the OAuth dispatch branch
-      // (modelHandle.oauth set) AND an oauthStore is available.
-      if (
-        modelHandle.oauth &&
-        oauthStore &&
-        looksLikeAuthError(err)
-      ) {
-        const newAccess = await oauthStore.refresh(modelHandle.oauth.tokenRef)
-        response = await complete(
+    // LLM hardening T4: watch loop with classified auto-retry. The former
+    // one-off 401-refresh block (P5-5 T7) is folded into the auth class
+    // inside prepareWatchRetry.
+    const watch = createRequestWatch(watchConfigForAgent(req.agent), () =>
+      Date.now(),
+    )
+    let apiKey = modelHandle.apiKey
+    let response: AssistantMessage
+    for (;;) {
+      watch.start()
+      emitLlmHealth(bus, req, watch, 'connecting')
+      // complete() exposes no first-byte signal, so the whole call runs
+      // under the wall-clock hard cap (streaming phase). TTFB never applies
+      // here — killing a slow non-streaming generation at 90s would violate
+      // the no-idle-detection iron rule.
+      watch.firstByte()
+      emitLlmHealth(bus, req, watch, 'streaming')
+      const attemptController = new AbortController()
+      const attemptSignal = req.signal
+        ? AbortSignal.any([req.signal, attemptController.signal])
+        : attemptController.signal
+      const attemptReq: AgentRuntimeRequest = { ...req, signal: attemptSignal }
+      try {
+        const attempt = complete(
           modelHandle.model,
-          toPiAiContext(req, modelHandle),
-          callOptions(newAccess),
+          toPiAiContext(attemptReq, modelHandle),
+          buildLlmCallOptions(modelHandle, attemptReq, apiKey),
         )
-      } else {
-        throw err
+        attempt.catch(() => {}) // a raced-out attempt may reject after we settle
+        response = await raceWatchDeadline(attempt, watch, req.signal, () =>
+          attemptController.abort(),
+        )
+        watch.succeed()
+        emitLlmHealth(bus, req, watch, 'ok')
+        break
+      } catch (err) {
+        apiKey = await prepareWatchRetry(
+          bus,
+          req,
+          watch,
+          modelHandle,
+          oauthStore,
+          err,
+          apiKey,
+        )
       }
     }
     const recoveredMissingFinishReason =
@@ -455,101 +657,170 @@ export async function executeStreamWithInstrumentation(
 
   try {
     throwIfAborted(req.signal)
-    const streamController = new AbortController()
-    const streamSignal = req.signal
-      ? AbortSignal.any([req.signal, streamController.signal])
-      : streamController.signal
-    const streamReq: AgentRuntimeRequest = {
-      ...req,
-      signal: streamSignal,
-    }
-    const stream = piAi.stream(
-      modelHandle.model,
-      toPiAiContext(streamReq, modelHandle),
-      buildLlmCallOptions(modelHandle, streamReq, modelHandle.apiKey),
+    // LLM hardening T4: watch loop with classified auto-retry. Deadlines are
+    // wall-clock ceilings only (TTFB before the first stream event, per-agent
+    // hard cap, sentinel-anchored settle cap) — never idle detection.
+    const watch = createRequestWatch(watchConfigForAgent(req.agent), () =>
+      Date.now(),
     )
-    const iterator = stream[Symbol.asyncIterator]()
-
+    let apiKey = modelHandle.apiKey
     let finalMessage: AssistantMessage | undefined
-    for (;;) {
-      // No pre-sentinel idle timeout (undefined → only race next vs abort).
-      // The settle timeout applies ONLY once a terminal sentinel has been seen.
-      const idleMs = terminalSentinelSeen
-        ? STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS
-        : undefined
-      const next = iterator.next()
-      next.catch(() => {}) // a raced-out provider may reject after we settle
-      const nextResult = await nextStreamEvent(next, req.signal, idleMs)
-      if (nextResult === 'timeout') {
-        // Reachable only post-sentinel: settle the prose call even if upstream
-        // never sends 'done' (the original e054f42a fix), without killing
-        // buffered/slow streams that simply haven't emitted the sentinel yet.
-        streamController.abort()
-        const returned = iterator.return?.()
-        returned?.catch(() => {})
-        settledAfterTerminalSentinel = true
-        break
+    // Once any delta has been forwarded to live consumers, a retry would
+    // re-stream from scratch and double-deliver into the renderer's draft —
+    // so retries are allowed only while nothing has been delivered yet.
+    let outputDelivered = false
+
+    attempts: for (;;) {
+      watch.start()
+      emitLlmHealth(bus, req, watch, 'connecting')
+      const streamController = new AbortController()
+      const streamSignal = req.signal
+        ? AbortSignal.any([req.signal, streamController.signal])
+        : streamController.signal
+      const streamReq: AgentRuntimeRequest = {
+        ...req,
+        signal: streamSignal,
       }
-      if (nextResult.done) break
+      try {
+        const stream = piAi.stream(
+          modelHandle.model,
+          toPiAiContext(streamReq, modelHandle),
+          buildLlmCallOptions(modelHandle, streamReq, apiKey),
+        )
+        const iterator = stream[Symbol.asyncIterator]()
 
-      const event = nextResult.value
-      throwIfAborted(req.signal)
+        for (;;) {
+          // Remaining time to the watch's active deadline: TTFB while
+          // connecting, hard cap while streaming, settle cap while settling.
+          // Recomputed per event so it only ever SHRINKS — an incoming frame
+          // never extends any window (the per-event 30s idle this replaces
+          // was reset by every trailing thinking delta).
+          const deadline = watch.nextDeadline()
+          const idleMs = deadline
+            ? Math.max(0, deadline.atMs - Date.now())
+            : undefined
+          const next = iterator.next()
+          next.catch(() => {}) // a raced-out provider may reject after we settle
+          const nextResult = await nextStreamEvent(next, req.signal, idleMs)
+          if (nextResult === 'timeout') {
+            streamController.abort()
+            const returned = iterator.return?.()
+            returned?.catch(() => {})
+            if (deadline?.reason === 'settle-cap') {
+              // Settle the prose call even if upstream never sends 'done'
+              // (the original e054f42a fix, now a wall-clock cap anchored at
+              // the sentinel instead of a per-event idle).
+              settledAfterTerminalSentinel = true
+              break attempts
+            }
+            // TTFB / hard cap expiry → typed failure into classification.
+            throw new WatchTimeoutError(deadline!.reason)
+          }
+          if (nextResult.done) break attempts
 
-      switch (event.type) {
-        case 'text_delta': {
-          text += event.delta
-          callbacks.onTextDelta?.(event.delta)
-          if (
-            terminalSentinel !== undefined
-            && hasStandaloneTerminalSentinel(text, terminalSentinel)
-          ) {
-            terminalSentinelSeen = true
-          }
+          const event = nextResult.value
           throwIfAborted(req.signal)
-          break
-        }
-        case 'thinking_delta': {
-          thinking += event.delta
-          callbacks.onThinkingDelta?.(event.delta)
-          throwIfAborted(req.signal)
-          break
-        }
-        case 'toolcall_end': {
-          callbacks.onToolCall?.(event.toolCall)
-          break
-        }
-        case 'done': {
-          finalMessage = event.message
-          break
-        }
-        case 'error': {
-          finalMessage = event.error
-          // P5-3 fix: pi-ai delivers stop-induced cancellation as an error event
-          // with stopReason='aborted'. Promote to AbortError so session-handlers
-          // classifies the finalize as outcome.aborted (preserves ⏸ chip),
-          // not a generic error (red ✗ chip).
-          if (event.error.stopReason === 'aborted') {
-            const err = new Error('aborted')
-            err.name = 'AbortError'
-            throw err
+          if (watch.snapshot().phase === 'connecting') {
+            // Any first stream event ends the TTFB window: pi-ai pushes
+            // 'start' as soon as the provider's response headers arrive,
+            // BEFORE any (possibly minutes-long) buffered thinking.
+            watch.firstByte()
+            emitLlmHealth(bus, req, watch, 'streaming')
           }
-          if (
-            isRecoverableMissingFinishReason(event.error, {
-              text,
-              thinking,
-            })
-          ) {
-            recoveredMissingFinishReason = true
-            emitMissingFinishReasonRecovery(bus, req)
-          } else {
-            assertProviderResponseOk(event.error)
+          watch.event()
+
+          switch (event.type) {
+            case 'text_delta': {
+              text += event.delta
+              callbacks.onTextDelta?.(event.delta)
+              outputDelivered = true
+              if (
+                !terminalSentinelSeen
+                && terminalSentinel !== undefined
+                && hasStandaloneTerminalSentinel(text, terminalSentinel)
+              ) {
+                terminalSentinelSeen = true
+                watch.sentinelSeen()
+                emitLlmHealth(bus, req, watch, 'settling')
+              }
+              throwIfAborted(req.signal)
+              break
+            }
+            case 'thinking_delta': {
+              thinking += event.delta
+              callbacks.onThinkingDelta?.(event.delta)
+              outputDelivered = true
+              throwIfAborted(req.signal)
+              break
+            }
+            case 'toolcall_end': {
+              callbacks.onToolCall?.(event.toolCall)
+              outputDelivered = true
+              break
+            }
+            case 'done': {
+              finalMessage = event.message
+              break
+            }
+            case 'error': {
+              finalMessage = event.error
+              // P5-3 fix: pi-ai delivers stop-induced cancellation as an error event
+              // with stopReason='aborted'. Promote to AbortError so session-handlers
+              // classifies the finalize as outcome.aborted (preserves ⏸ chip),
+              // not a generic error (red ✗ chip).
+              if (event.error.stopReason === 'aborted') {
+                throw makeAbortError()
+              }
+              if (
+                isRecoverableMissingFinishReason(event.error, {
+                  text,
+                  thinking,
+                })
+              ) {
+                recoveredMissingFinishReason = true
+                emitMissingFinishReasonRecovery(bus, req)
+              } else {
+                assertProviderResponseOk(event.error)
+              }
+              break
+            }
+            default:
+              break
           }
-          break
         }
-        default:
-          break
+      } catch (err) {
+        // User abort and the streaming-unsupported fallback keep their
+        // existing outer-catch semantics (no health noise for either).
+        if (isAbortError(err)) throw err
+        if (isStreamingUnsupportedError(err)) throw err
+        if (outputDelivered) {
+          // Partial output already reached live consumers — retrying would
+          // double-deliver. Fail typed; manual retry via existing affordances.
+          emitLlmHealth(bus, req, watch, 'failed', {
+            classification: classifyFailure(err),
+            reason: err instanceof Error ? err.message : String(err),
+          })
+          throw err
+        }
+        apiKey = await prepareWatchRetry(
+          bus,
+          req,
+          watch,
+          modelHandle,
+          oauthStore,
+          err,
+          apiKey,
+        )
+        // Nothing was forwarded; discard attempt-local accumulation.
+        text = ''
+        thinking = ''
+        finalMessage = undefined
+        recoveredMissingFinishReason = false
+        continue attempts
       }
     }
+    watch.succeed()
+    emitLlmHealth(bus, req, watch, 'ok')
 
     const artifacts = finalMessage
       ? collectArtifacts(finalMessage, modelHandle)
@@ -686,11 +957,7 @@ export async function executeStreamWithInstrumentation(
     // as a single text_delta so the streaming consumer (renderer reducer)
     // still sees the content arrive via the callback it registered.
     const errMsg = err instanceof Error ? err.message : String(err)
-    const isStreamingUnsupported =
-      /not supported for format/i.test(errMsg) ||
-      /streaming.*not supported/i.test(errMsg) ||
-      /does not support stream/i.test(errMsg)
-    if (isStreamingUnsupported) {
+    if (isStreamingUnsupportedError(err)) {
       bus.emit({
         type: 'degradation',
         eventId: genId('deg'),

@@ -374,13 +374,17 @@ describe('executeWithInstrumentation', () => {
 
   it('4. AbortSignal mid-call emits failed llm.call and rethrows', async () => {
     const ctrl = new AbortController()
+    // The watch wraps each attempt in a derived signal (user signal +
+    // per-attempt deadline controller), so assert propagation rather than
+    // identity: aborting the user controller must abort what pi-ai received.
+    let seenSignal: AbortSignal | undefined
     piAiMocks.complete.mockImplementation(
       async (
         _model: unknown,
         _context: unknown,
         opts: { readonly signal?: AbortSignal },
       ) => {
-        expect(opts.signal).toBe(ctrl.signal)
+        seenSignal = opts.signal
         ctrl.abort()
         const err = new Error('aborted')
         err.name = 'AbortError'
@@ -404,6 +408,7 @@ describe('executeWithInstrumentation', () => {
       status: 'failed',
       errorMessage: expect.stringMatching(/abort/i),
     })
+    expect(seenSignal?.aborted).toBe(true)
   })
 
   it('5. verboseHandler throwing emits degradation but result still returned', async () => {
@@ -778,8 +783,11 @@ describe('executeStreamWithInstrumentation', () => {
     vi.useFakeTimers()
     const { bus } = makeBus()
     const fakeStream = async function* () {
-      // Buffered / slow-reasoning provider: no stream events for 200s (past the
-      // old generic 180s idle timeout), then the full content at once.
+      // Real pi-ai pushes 'start' as soon as response headers arrive (ends
+      // the TTFB window); a buffered / slow-reasoning provider then emits no
+      // further events for 200s (past the old generic 180s idle timeout)
+      // before the full content lands at once.
+      yield { type: 'start', partial: {} } as const
       await new Promise((resolve) => setTimeout(resolve, 200_000))
       yield { type: 'text_delta', delta: '迟到但完整的正文。' } as const
     }
@@ -955,8 +963,10 @@ describe('executeStreamWithInstrumentation', () => {
 
   it('throws underlying error when pi-ai stream throws and emits failed llm.call', async () => {
     const { bus, events } = makeBus()
+    // Non-transient message: transient-classified failures now auto-retry
+    // (see pi-runner-watch.test.ts); this test covers terminal propagation.
     piAiMocks.stream.mockImplementation(() => {
-      throw new Error('pi-ai network failure')
+      throw new Error('pi-ai catastrophic failure')
     })
 
     await expect(
@@ -967,12 +977,12 @@ describe('executeStreamWithInstrumentation', () => {
         baseReq(),
         {},
       ),
-    ).rejects.toThrow('pi-ai network failure')
+    ).rejects.toThrow('pi-ai catastrophic failure')
 
     const llmCall = events.find((e) => e.type === 'llm.call')
     expect(llmCall).toMatchObject({
       status: 'failed',
-      errorMessage: 'pi-ai network failure',
+      errorMessage: 'pi-ai catastrophic failure',
     })
   })
 
