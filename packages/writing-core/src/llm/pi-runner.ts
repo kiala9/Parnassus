@@ -79,6 +79,26 @@ function watchConfigForAgent(agent: AgentRuntimeRequest['agent']): WatchConfig {
 }
 
 /**
+ * Attempt budget shown in llm.health `{attempt}/{maxAttempts}` — total
+ * attempts allowed for the event's failure class (luga review nit 2: a
+ * flat maxTransient read `1/5` for expensive-timeout retries). Lifecycle
+ * events without a classification show the transient budget, the widest
+ * a request could use.
+ */
+function maxAttemptsForClass(classification?: LlmFailureClass): number {
+  switch (classification) {
+    case 'expensive-timeout':
+      return DEFAULT_WATCH_CONFIG.maxExpensive + 1 // 1 retry = 2 attempts
+    case 'auth':
+      return 2 // one refresh → one reissue
+    case 'permanent':
+      return 1
+    default:
+      return DEFAULT_WATCH_CONFIG.maxTransient
+  }
+}
+
+/**
  * Emit one llm.health event per watch phase transition (NEW emission sites in
  * the watch wrapper — the five existing llm.call sites stay llm.call-only).
  * Never called on user abort: abort passes through with no health noise.
@@ -107,7 +127,7 @@ function emitLlmHealth(
     model: req.route.model,
     state,
     attempt: snap.attempt,
-    maxAttempts: DEFAULT_WATCH_CONFIG.maxTransient,
+    maxAttempts: maxAttemptsForClass(extra?.classification),
     ...(extra?.classification !== undefined
       ? { classification: extra.classification }
       : {}),

@@ -202,6 +202,11 @@ describe('complete() path with watch', () => {
     expect(states[states.length - 1]).toBe('failed')
     const failed = healthEvents(events).find((e) => e.state === 'failed')
     expect(failed).toMatchObject({ classification: 'expensive-timeout' })
+    // luga review nit 2: maxAttempts reflects the class budget (1 retry =
+    // 2 attempts total), not the flat transient budget of 5.
+    const expensiveRetrying = healthEvents(events).find((e) => e.state === 'retrying')
+    expect(expensiveRetrying).toMatchObject({ attempt: 2, maxAttempts: 2 })
+    expect(failed).toMatchObject({ maxAttempts: 2 })
     const llmCall = events.find((e) => e.type === 'llm.call')
     expect(llmCall).toMatchObject({ status: 'failed' })
   })
