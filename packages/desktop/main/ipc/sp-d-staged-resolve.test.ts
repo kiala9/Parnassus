@@ -1064,3 +1064,61 @@ describe('SP-K bugfix — drafts:read-attempt scoped by the run\u2019s book', ()
     ).rejects.toThrow(/cannot resolve book root/)
   })
 })
+
+describe('SP-K bugfix — gate-draft scoped by the run\u2019s book', () => {
+  it('foreign staged run: gate draft saves/reads/clears in ITS book, not the current one', async () => {
+    const runId = 'sp-k-gatedraft'
+    const bookB = await createCurrentPipelineBook({
+      bookId: 'book-B9',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B9')
+
+    const bookA = await createCurrentPipelineBook({
+      bookId: 'book-A9',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    const { wirePipelineHandlers, getLiveRunsRegistry } = await import('./pipeline-handlers')
+    wirePipelineHandlers({
+      resolveBookRoot: (bookId: string) =>
+        bookId === 'book-B9' ? bookB.rootDir : bookId === 'book-A9' ? bookA.rootDir : null,
+    })
+    getLiveRunsRegistry().upsert({
+      id: runId,
+      type: 'chapter-write',
+      bookId: 'book-B9',
+      chapter: 1,
+      status: 'blocked',
+      startedAt: 1000,
+    } as never)
+
+    const draft = {
+      reviseSelection: ['i1'],
+      reviseSelectionSig: 'sig-1',
+      continuitySig: null,
+      continuitySkipReason: '跨书草稿',
+      continuityShowSkipInput: false,
+      continuityNoteInputs: {},
+    }
+    const saved = (await invokeIpc('gate-draft:save', { runId, draft })) as { ok: boolean }
+    expect(saved.ok).toBe(true)
+
+    // The draft file lands in book-B's run dir — not book-A's.
+    const { existsSync } = await import('node:fs')
+    expect(existsSync(path.join(bookB.rootDir, '.swarm', 'runs', runId, 'gate-draft.json'))).toBe(true)
+    expect(existsSync(path.join(bookA.rootDir, '.swarm', 'runs', runId, 'gate-draft.json'))).toBe(false)
+
+    const read = (await invokeIpc('gate-draft:read', { runId })) as {
+      continuitySkipReason?: string
+      reviseSelection?: string[]
+    } | null
+    expect(read?.continuitySkipReason).toBe('跨书草稿')
+    expect(read?.reviseSelection).toEqual(['i1'])
+
+    const cleared = (await invokeIpc('gate-draft:clear', { runId })) as { ok: boolean }
+    expect(cleared.ok).toBe(true)
+    expect(existsSync(path.join(bookB.rootDir, '.swarm', 'runs', runId, 'gate-draft.json'))).toBe(false)
+  })
+})

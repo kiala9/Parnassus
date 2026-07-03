@@ -1322,6 +1322,31 @@ function locateRunArchiveStore(runId: string): { store: RunArchiveStore; bookId:
 }
 
 /**
+ * SP-K gate-draft fix: soft-locate the run's book ROOT for per-run sidecar
+ * files (gate-draft.json). Resolution mirrors locateRunArchiveStore, but
+ * degrades to the CURRENT book (pre-fix behavior) instead of throwing —
+ * gate-draft persistence is a nicety and must never block adjudication.
+ */
+function locateRunBookRootSoft(runId: string): string | null {
+  const current = bookManager.getCurrent()
+
+  const card = liveRuns.list().runs.find((r) => r.id === runId)
+  let bookId: string | undefined = card?.bookId
+  if (!bookId && current) {
+    try {
+      const internals = current.pipeline as unknown as PipelineInternals
+      bookId = internals.runArchiveStore.readMeta(runId).bookId
+    } catch {
+      // unknown run — legacy current-book fallback below
+    }
+  }
+  if (!bookId) return current?.summary.path ?? null
+  if (current && current.summary.bookId === bookId) return current.summary.path
+  const bookRoot = pipelineDeps.resolveBookRoot ? pipelineDeps.resolveBookRoot(bookId) : null
+  return bookRoot ?? current?.summary.path ?? null
+}
+
+/**
  * SP-K T5b: locate the getCurrent()-shaped view of the book a run belongs to,
  * WITHOUT switching focus. bookId comes from the registry card (kanban
  * reality) or, failing that, the current book's archive. Cross-book →
@@ -1822,27 +1847,29 @@ export function registerPipelineHandlers(
   handlerIpcMain.handle(
     'gate-draft:read',
     async (_event, input: IpcRequest['gate-draft:read']): Promise<IpcResponse['gate-draft:read']> => {
-      const current = bookManager.getCurrent()
-      if (!current) return null
-      return readGateDraftFile(current.summary.path, input.runId)
+      // SP-K: the sidecar lives in the RUN's book dir — locate by runId
+      // (registry card / archive meta), soft-fallback to the current book.
+      const bookRoot = locateRunBookRootSoft(input.runId)
+      if (!bookRoot) return null
+      return readGateDraftFile(bookRoot, input.runId)
     },
   )
 
   handlerIpcMain.handle(
     'gate-draft:save',
     async (_event, input: IpcRequest['gate-draft:save']): Promise<IpcResponse['gate-draft:save']> => {
-      const current = bookManager.getCurrent()
-      if (!current) return { ok: false }
-      return { ok: writeGateDraftFile(current.summary.path, input.runId, input.draft) }
+      const bookRoot = locateRunBookRootSoft(input.runId)
+      if (!bookRoot) return { ok: false }
+      return { ok: writeGateDraftFile(bookRoot, input.runId, input.draft) }
     },
   )
 
   handlerIpcMain.handle(
     'gate-draft:clear',
     async (_event, input: IpcRequest['gate-draft:clear']): Promise<IpcResponse['gate-draft:clear']> => {
-      const current = bookManager.getCurrent()
-      if (!current) return { ok: false }
-      return { ok: clearGateDraftFile(current.summary.path, input.runId) }
+      const bookRoot = locateRunBookRootSoft(input.runId)
+      if (!bookRoot) return { ok: false }
+      return { ok: clearGateDraftFile(bookRoot, input.runId) }
     },
   )
 
