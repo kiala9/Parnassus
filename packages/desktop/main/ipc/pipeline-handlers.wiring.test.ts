@@ -27,10 +27,25 @@ describe('pipeline handler wiring', () => {
       ...registrationSource.matchAll(/launchRecoveryRun\(\{[\s\S]*?^\s+\}\)/gm),
     ].map((match) => match[0])
 
-    expect(recoveryLaunches).toHaveLength(4)
+    // SP-K T5b: the inline resume/retry handlers now DELEGATE to the exported
+    // fns (dedup), so only the remaining inline launches appear here. The
+    // exported fns pass `pipelineDeps`, which registerPipelineHandlers assigns
+    // from the wiring dependencies — asserted below.
+    expect(recoveryLaunches).toHaveLength(2)
     for (const launch of recoveryLaunches) {
       expect(launch).toMatch(/\n\s+dependencies,\r?\n/)
     }
+    expect(registrationSource).toContain('pipelineDeps = dependencies')
+    expect(registrationSource).toContain('return resumeStagedRun(input)')
+    expect(registrationSource).toContain('return retryStagedStage(input)')
+    const exportedSource = source.slice(
+      source.indexOf('export async function resumeStagedRun'),
+      source.indexOf('export function registerPipelineHandlers'),
+    )
+    const exportedLaunches = [
+      ...exportedSource.matchAll(/launchRecoveryRun\(\{[^\n]*?dependencies: pipelineDeps,/g),
+    ]
+    expect(exportedLaunches.length).toBeGreaterThanOrEqual(2)
     expect(recoverySource).toContain('readonly dependencies: PipelineHandlerDependencies')
     expect(recoverySource).toContain('args.dependencies')
     expect(recoverySource).toMatch(

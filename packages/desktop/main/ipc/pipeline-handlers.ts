@@ -1283,11 +1283,46 @@ export function abortActiveRun(targetRunId?: string): void {
   }
 }
 
-export async function resumeStagedRun(input: IpcRequest['pipeline:resume-staged-run']): Promise<IpcResponse['pipeline:resume-staged-run']> {
+/**
+ * SP-K T5b: locate the getCurrent()-shaped view of the book a run belongs to,
+ * WITHOUT switching focus. bookId comes from the registry card (kanban
+ * reality) or, failing that, the current book's archive. Cross-book →
+ * background materialization. NoSilentFallback: unknown run throws.
+ */
+async function locateRunBookView(runId: string): Promise<CurrentBook> {
   const current = bookManager.getCurrent()
-  if (!current) throw new Error('no active book')
+
+  const card = liveRuns.list().runs.find((r) => r.id === runId)
+  let bookId: string | undefined = card?.bookId
+  if (!bookId && current) {
+    try {
+      const internals = current.pipeline as unknown as PipelineInternals
+      bookId = internals.runArchiveStore.readMeta(runId).bookId
+    } catch {
+      // fall through to the throw below
+    }
+  }
+  if (!bookId) {
+    throw new Error(`cannot determine book for run ${runId} (not in registry, not in current archive)`)
+  }
+
+  if (current && current.summary.bookId === bookId) return current
+
+  const resolveBookRoot = pipelineDeps.resolveBookRoot
+  const bookRoot = resolveBookRoot ? resolveBookRoot(bookId) : null
+  if (!bookRoot) {
+    throw new Error(`cannot resolve book root for book ${bookId} (run ${runId})`)
+  }
+  return bookManager.materializeBackground(bookRoot)
+}
+
+export async function resumeStagedRun(input: IpcRequest['pipeline:resume-staged-run']): Promise<IpcResponse['pipeline:resume-staged-run']> {
   if (!providerStore.getActive()) throw new Error('no active provider')
   if (bookManager.isRunInFlight()) throw new Error('run in flight')
+  // SP-K T5b: validate + launch against the run's OWN book (background if
+  // foreign); the current book is never consulted for the archive, never
+  // switched.
+  const current = await locateRunBookView(input.runId)
   const internals = current.pipeline as unknown as PipelineInternals
   const meta = internals.runArchiveStore.readMeta(input.runId)
   if (meta.status !== 'staged') throw new Error('pipeline:resume-staged-run: only staged runs can resume')
@@ -1306,10 +1341,10 @@ export async function resumeStagedRun(input: IpcRequest['pipeline:resume-staged-
 }
 
 export async function retryStagedStage(input: IpcRequest['pipeline:retry-staged-stage']): Promise<IpcResponse['pipeline:retry-staged-stage']> {
-  const current = bookManager.getCurrent()
-  if (!current) throw new Error('no active book')
   if (!providerStore.getActive()) throw new Error('no active provider')
   if (bookManager.isRunInFlight()) throw new Error('run in flight')
+  // SP-K T5b: same background-locate semantics as resumeStagedRun.
+  const current = await locateRunBookView(input.runId)
   const internals = current.pipeline as unknown as PipelineInternals
   const meta = internals.runArchiveStore.readMeta(input.runId)
   if (meta.status !== 'staged') throw new Error('pipeline:retry-staged-stage: only staged runs can retry')
@@ -1779,48 +1814,9 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:retry-staged-stage'],
     ): Promise<IpcResponse['pipeline:retry-staged-stage']> => {
-      const current = bookManager.getCurrent()
-      if (!current) throw new Error('no active book')
-      if (!providerStore.getActive()) throw new Error('no active provider')
-      if (bookManager.isRunInFlight()) throw new Error('run in flight')
-
-      const internals = current.pipeline as unknown as PipelineInternals
-      const meta = internals.runArchiveStore.readMeta(input.runId)
-      if (meta.status !== 'staged') {
-        throw new Error('pipeline:retry-staged-stage: only staged runs can retry')
-      }
-      const fromStage = meta.staged?.phase as PipelinePhase | undefined
-      if (
-        !fromStage
-        || !STAGE_ORDER.includes(fromStage)
-        || !meta.staged?.availableActions.includes('retry')
-      ) {
-        throw new Error('pipeline:retry-staged-stage: staged run is not retriable')
-      }
-
-      const resume = buildResumeFromCheckpoints(
-        internals.runArchiveStore,
-        input.runId,
-        fromStage,
-      )
-      const checkpoint = latestCheckpoint(
-        internals.runArchiveStore.readCheckpoints(input.runId),
-        stageProductKind(fromStage),
-      )
-      const nextAttempt = (checkpoint?.attempt ?? 0) + 1
-      launchRecoveryRun({
-        runId: input.runId,
-        meta,
-        current,
-        dependencies,
-        resume,
-        fromStage,
-        previousAttempt: nextAttempt - 1,
-        nextAttempt,
-        preRunEvent: { kind: 'retry' },
-      })
-
-      return { runId: input.runId, stage: fromStage, nextAttempt }
+      // SP-K T5b (luga round-3 nit): delegate to the exported fn — the inline
+      // body was a verbatim duplicate (pipelineDeps === the wiring deps).
+      return retryStagedStage(input)
     },
   )
 
@@ -1830,59 +1826,9 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:resume-staged-run'],
     ): Promise<IpcResponse['pipeline:resume-staged-run']> => {
-      const current = bookManager.getCurrent()
-      if (!current) throw new Error('no active book')
-      if (!providerStore.getActive()) throw new Error('no active provider')
-      if (bookManager.isRunInFlight()) throw new Error('run in flight')
-
-      const internals = current.pipeline as unknown as PipelineInternals
-      const meta = internals.runArchiveStore.readMeta(input.runId)
-      if (meta.status !== 'staged') {
-        throw new Error('pipeline:resume-staged-run: only staged runs can resume')
-      }
-      const fromStage = meta.staged?.phase as PipelinePhase | undefined
-      if (
-        !fromStage
-        || !RESUMABLE_STAGES.includes(fromStage)
-        || !meta.staged?.availableActions.includes('resume')
-      ) {
-        throw new Error('pipeline:resume-staged-run: staged run is not resumable')
-      }
-
-      const baseResume = buildResumeFromCheckpoints(
-        internals.runArchiveStore,
-        input.runId,
-        fromStage,
-      )
-      const partialOutput = extractStagePartial(
-        internals.runArchiveStore,
-        input.runId,
-        fromStage,
-      )
-      const resume: ResumePlan = {
-        ...baseResume,
-        continuation: { stage: fromStage, partialOutput },
-      }
-      const checkpoint = latestCheckpoint(
-        internals.runArchiveStore.readCheckpoints(input.runId),
-        stageProductKind(fromStage),
-      )
-      const nextAttempt = (checkpoint?.attempt ?? 0) + 1
-      const degraded = true
-
-      launchRecoveryRun({
-        runId: input.runId,
-        meta,
-        current,
-        dependencies,
-        resume,
-        fromStage,
-        previousAttempt: nextAttempt - 1,
-        nextAttempt,
-        preRunEvent: { kind: 'resume', degraded },
-      })
-
-      return { runId: input.runId, stage: fromStage, attempt: nextAttempt, degraded }
+      // SP-K T5b (luga minor 5): delegate to the exported fn — the inline
+      // body was a verbatim duplicate (pipelineDeps === the wiring deps).
+      return resumeStagedRun(input)
     },
   )
 
