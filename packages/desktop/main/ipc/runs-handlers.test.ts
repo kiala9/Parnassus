@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  InMemoryDraftStore,
   InMemoryRunArchiveStore,
   type RunArchiveStore,
   type RunCheckpointInput,
@@ -101,6 +102,48 @@ describe('runs handlers', () => {
     const out = handleRunsRead(seeded(), { runId: 'r1' })
     expect(out.meta.status).toBe('completed')
     expect(out.events).toHaveLength(1)
+  })
+
+  it('pipeline:purge-staged-run removes the materialized partial attempt (Ship 1 T1.3)', () => {
+    const store = new InMemoryRunArchiveStore()
+    const draftStore = new InMemoryDraftStore({ nextId: () => 'attempt-partial' })
+    draftStore.createWriterAttempt({ runId: 'rS', chapter: 12, text: '中断稿', status: 'aborted' })
+    store.beginRun({
+      runId: 'rS', chapter: 12, bookId: 'b1', startedAt: 1000, status: 'running', recordingComplete: true,
+    })
+    store.finalizeRun({
+      runId: 'rS', chapter: 12, bookId: 'b1', startedAt: 1000, status: 'staged', recordingComplete: true,
+      staged: {
+        reason: 'user-cancelled', phase: 'writing', recoverable: true,
+        availableActions: ['resume', 'purge'],
+        partialAttemptId: 'attempt-partial',
+        partialHash: 'sha256:0000000000000000',
+      },
+    })
+
+    handlePurgeStagedRun(store, { runId: 'rS' }, draftStore)
+
+    expect(draftStore.listAttempts(12)).toHaveLength(0)
+  })
+
+  it('pipeline:purge-staged-run survives a missing partial attempt (already cleaned)', () => {
+    const store = new InMemoryRunArchiveStore()
+    const draftStore = new InMemoryDraftStore()
+    store.beginRun({
+      runId: 'rS', chapter: 12, bookId: 'b1', startedAt: 1000, status: 'running', recordingComplete: true,
+    })
+    store.finalizeRun({
+      runId: 'rS', chapter: 12, bookId: 'b1', startedAt: 1000, status: 'staged', recordingComplete: true,
+      staged: {
+        reason: 'user-cancelled', phase: 'writing', recoverable: true,
+        availableActions: ['purge'],
+        partialAttemptId: 'attempt-gone',
+        partialHash: 'sha256:0000000000000000',
+      },
+    })
+
+    const result = handlePurgeStagedRun(store, { runId: 'rS' }, draftStore)
+    expect(result.purgedRefs).toBeGreaterThanOrEqual(0)
   })
 
   it('pipeline:purge-staged-run rejects completed runs', () => {

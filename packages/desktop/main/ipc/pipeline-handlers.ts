@@ -1802,7 +1802,7 @@ export function registerPipelineHandlers(
       if (!current) throw new Error('no active book')
       const internals = current.pipeline as unknown as PipelineInternals
       const meta = internals.runArchiveStore.readMeta(input.runId)
-      const result = handlePurgeStagedRun(internals.runArchiveStore, input)
+      const result = handlePurgeStagedRun(internals.runArchiveStore, input, internals.draftStore)
       liveRuns.unbindPipeline(input.runId)
       broadcastForHandler(null, 'event:run-purged', {
         runId: input.runId,
