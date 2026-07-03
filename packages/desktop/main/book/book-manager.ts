@@ -62,17 +62,26 @@ export interface BookInstance {
   readonly runArchiveStore: RunArchiveStore
 }
 
+/** The getCurrent()-shaped view of a materialized book. */
+export interface BookView {
+  summary: BookSummary
+  pipeline: Pipeline
+  codexStore: CodexStore
+  outlineSnapshotStore: OutlineSnapshotStore
+  chapterContentVersionStore: ChapterContentVersionStore
+  editProposalStore: EditProposalStore
+}
+
 export interface BookManager {
-  getCurrent(): {
-    summary: BookSummary
-    pipeline: Pipeline
-    codexStore: CodexStore
-    outlineSnapshotStore: OutlineSnapshotStore
-    chapterContentVersionStore: ChapterContentVersionStore
-    editProposalStore: EditProposalStore
-  } | null
+  getCurrent(): BookView | null
   open(path: string): Promise<BookSummary>
   create(input: BookCreateInput): Promise<BookSummary>
+  /**
+   * SP-K T4: materialize a book WITHOUT touching UI focus — cache hit reuses
+   * the live instance; miss constructs one in the background. Used by the
+   * locator / recovery launches so cross-book commands never steal focus.
+   */
+  materializeBackground(path: string): Promise<BookView>
   close(): void
   markRunInFlight(inFlight: boolean): void
   isRunInFlight(): boolean
@@ -213,30 +222,46 @@ class DefaultBookManager implements BookManager {
     })
   }
 
-  getCurrent(): {
-    summary: BookSummary
-    pipeline: Pipeline
-    codexStore: CodexStore
-    outlineSnapshotStore: OutlineSnapshotStore
-    chapterContentVersionStore: ChapterContentVersionStore
-    editProposalStore: EditProposalStore
-  } | null {
+  getCurrent(): BookView | null {
     if (!this.current) return null
+    return this.viewOf(this.current)
+  }
+
+  private viewOf(instance: ManagedBookInstance): BookView {
     const summary = buildSummary({
-      rootDir: this.current.rootDir,
-      metadata: this.current.metadata,
-      pipeline: this.current.pipeline,
-      snapshotStore: this.current.snapshotStore,
-      lastOpenedAt: this.current.lastOpenedAt,
+      rootDir: instance.rootDir,
+      metadata: instance.metadata,
+      pipeline: instance.pipeline,
+      snapshotStore: instance.snapshotStore,
+      lastOpenedAt: instance.lastOpenedAt,
     })
     return {
       summary,
-      pipeline: this.current.pipeline,
-      codexStore: this.current.codexStore,
-      outlineSnapshotStore: this.current.outlineSnapshotStore,
-      chapterContentVersionStore: this.current.chapterContentVersionStore,
-      editProposalStore: this.current.editProposalStore,
+      pipeline: instance.pipeline,
+      codexStore: instance.codexStore,
+      outlineSnapshotStore: instance.outlineSnapshotStore,
+      chapterContentVersionStore: instance.chapterContentVersionStore,
+      editProposalStore: instance.editProposalStore,
     }
+  }
+
+  async materializeBackground(rawPath: string): Promise<BookView> {
+    const rootDir = resolveSafeBookPath(rawPath)
+    let instance = this.instances.get(rootDir)
+    if (!instance) {
+      const bookJsonPath = path.join(rootDir, '.swarm', 'book.json')
+      if (!existsSync(bookJsonPath)) {
+        throw new Error(`BookManager: no book.json found at ${rootDir}`)
+      }
+      const metadata = parseBookMetadata(
+        await readFile(bookJsonPath, 'utf-8'),
+        bookJsonPath,
+      )
+      instance = this.constructInstance(rootDir, metadata)
+      this.instances.set(rootDir, instance)
+    }
+    // No `current` assignment, no setLogsTailRoot — focus is untouched.
+    return this.viewOf(instance)
   }
 
   async open(rawPath: string): Promise<BookSummary> {

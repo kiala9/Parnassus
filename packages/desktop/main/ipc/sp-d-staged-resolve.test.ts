@@ -8,7 +8,7 @@ import {
   waitForEvent,
   waitForRunCompleted,
   makeRuntimeStateWithSummaries,
-  setTestOpenHandler,
+  setTestMaterializeHandler,
 } from '../pipeline-host.test-utils'
 import { writeFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
@@ -237,9 +237,9 @@ describe('SP-D P2 round-3 Fatal A — cross-book staged resolve', () => {
         bookId === 'book-B' ? bookBRoot : bookId === 'book-A' ? bookA.rootDir : null,
     })
 
-    // SP-D round-3: set up the open handler so launchStagedRecovery can switch
-    // currentBook to book-B when it opens the target book (cross-book resolve).
-    setTestOpenHandler((bookRoot: string) => {
+    // SP-K T4 (was open-and-switch): launchStagedRecovery materializes book-B
+    // in the BACKGROUND — currentBook must remain book-A throughout.
+    setTestMaterializeHandler((bookRoot: string) => {
       if (bookRoot === bookBRoot) {
         return { summary: bookBSummary, pipeline: bookBPipeline }
       }
@@ -254,6 +254,10 @@ describe('SP-D P2 round-3 Fatal A — cross-book staged resolve', () => {
 
     // The fusion takeover should run book-B's pipeline to completion.
     await waitForRunCompleted(runId)
+
+    // SP-K T4 invariant: no focus theft — the user stays on book-A.
+    const { bookManager } = await import('../book/book-manager')
+    expect(bookManager.getCurrent()?.summary.bookId).toBe('book-A')
 
     // Verify the run completed (not stuck, not errored).
     const completed = eventPayloads('event:run-completed').filter((p) => p.runId === runId)
@@ -687,12 +691,12 @@ describe('SP-D round-3 follow-up ② — unbound cross-book rehydrate e2e', () =
       startedAt: 1000,
     } as never)
 
-    // Cross-book resolveBookRoot + openBookPipeline (via setTestOpenHandler).
+    // Cross-book resolveBookRoot + materializeBookInstance (background).
     wirePipelineHandlers({
       resolveBookRoot: (bookId: string) =>
         bookId === 'book-B-unbound' ? bookBRoot : bookId === 'book-A-unbound' ? bookA.rootDir : null,
     })
-    setTestOpenHandler((bookRoot: string) => {
+    setTestMaterializeHandler((bookRoot: string) => {
       if (bookRoot === bookBRoot) {
         return { summary: bookBSummary, pipeline: bookBPipeline }
       }
@@ -704,6 +708,10 @@ describe('SP-D round-3 follow-up ② — unbound cross-book rehydrate e2e', () =
 
     // The rehydrate + fusion takeover should run book-B's pipeline to completion.
     await waitForRunCompleted(runId)
+
+    // SP-K T4 invariant: background rehydrate — book-A keeps focus.
+    const { bookManager } = await import('../book/book-manager')
+    expect(bookManager.getCurrent()?.summary.bookId).toBe('book-A-unbound')
 
     const completed = eventPayloads('event:run-completed').filter((p) => p.runId === runId)
     expect(completed).toHaveLength(1)

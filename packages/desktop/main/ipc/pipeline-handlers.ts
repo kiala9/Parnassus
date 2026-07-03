@@ -1158,11 +1158,10 @@ function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthority
         return undefined
       }
     },
-    openBookPipeline: async (bookRoot: string) => {
-      const summary = await bookManager.open(bookRoot)
-      const opened = bookManager.getCurrent()
-      if (!opened) throw new Error(`failed to open book at ${bookRoot}`)
-      return { pipeline: opened.pipeline, bookId: summary.bookId }
+    materializeBookInstance: async (bookRoot: string) => {
+      // SP-K T4: background materialization — the current book is untouched.
+      const view = await bookManager.materializeBackground(bookRoot)
+      return { pipeline: view.pipeline, bookId: view.summary.bookId }
     },
     pendingReviseGateRunIds: new Set(pendingReviseGates.keys()),
     pendingContinuityGateRunIds: new Set(pendingContinuityGates.keys()),
@@ -1193,15 +1192,16 @@ async function launchStagedRecovery(
     throw new Error('pipeline:staged-resolve: no active provider')
   }
 
-  // Ensure the run's book is current (cross-book: open the target book).
+  // SP-K T4 (was: open-and-switch): locate the run's book WITHOUT touching
+  // UI focus. Cross-book staged resolve runs in the background book; the
+  // user stays where they are (boss E6).
   let current = bookManager.getCurrent()
   if (!current || current.summary.bookId !== located.bookId) {
     if (!located.bookRoot) {
       throw new Error(`pipeline:staged-resolve: cannot open run's book (no bookRoot for ${located.bookId})`)
     }
-    await bookManager.open(located.bookRoot)
-    current = bookManager.getCurrent()
-    if (!current || current.summary.bookId !== located.bookId) {
+    current = await bookManager.materializeBackground(located.bookRoot)
+    if (current.summary.bookId !== located.bookId) {
       throw new Error(`pipeline:staged-resolve: failed to open book ${located.bookId}`)
     }
   }
@@ -2135,6 +2135,7 @@ export function registerPipelineHandlers(
       void runFullChapter(
         runId,
         input,
+        current,
         focusedWindow,
         controller.signal,
         undefined,
@@ -4230,6 +4231,7 @@ function launchRecoveryRun(args: {
   void runFullChapter(
     runId,
     runInput,
+    args.current,
     focusedWindow,
     controller.signal,
     args.resume,
@@ -4261,6 +4263,12 @@ function countTrailingSynthesizedRounds(
 export async function runFullChapter(
   runId: string,
   input: BeginFullRunInput,
+  // SP-K T5 (luga MAJOR 1): the run's book is an explicit parameter — the
+  // entire run executes against THIS book's pipeline/stores. runFullChapter
+  // used to recapture bookManager.getCurrent() (entry + planner read-model +
+  // chapter-save), which under free book switching / background recovery
+  // would silently execute against whichever book the USER is looking at.
+  book: CurrentBook,
   win: BrowserWindow | null,
   signal?: AbortSignal,
   resume?: ChapterResumePlan,
@@ -4286,18 +4294,7 @@ export async function runFullChapter(
   if (signal?.aborted) extractionChainAbort.abort()
   else signal?.addEventListener('abort', () => extractionChainAbort.abort(), { once: true })
 
-  const current = bookManager.getCurrent()
-  if (!current) {
-    broadcast(win, 'event:run-error', {
-      runId,
-      phase: 'idle',
-      message: 'no active book',
-      retriable: false,
-    })
-    return
-  }
-
-  const { summary, pipeline } = current
+  const { summary, pipeline } = book
   const internals = pipeline as unknown as PipelineInternals
   const routeOverride = resolveFullRunRouteOverride(input.modelOverride)
   if (routeOverride) pipeline.setRouteOverrideForRun(routeOverride)
@@ -4564,11 +4561,11 @@ export async function runFullChapter(
       ? await callPipeline(
           () => {
             const state = pipeline.runtimeState()
-            const current = bookManager.getCurrent()
-            const readModel = current?.codexStore
+            // SP-K T5: the planner reads THIS run's book — not UI focus.
+            const readModel = book.codexStore
               ? buildNarrativeReadModel({
                   state,
-                  codexEntries: current.codexStore.list(),
+                  codexEntries: book.codexStore.list(),
                   ...(outlineDocForReadModel
                     ? { outlineDocument: outlineDocForReadModel }
                     : {}),
@@ -5390,10 +5387,10 @@ export async function runFullChapter(
       )
     }
 
-    const currentAtSave = bookManager.getCurrent()
-    if (!currentAtSave) throw new Error('no active book')
+    // SP-K T5: the chapter file lands in THIS run's book directory — under
+    // free switching, getCurrent() here could be a DIFFERENT book.
     const chapterPath = path.join(
-      currentAtSave.summary.path,
+      book.summary.path,
       '.swarm',
       'chapters',
       String(input.chapter).padStart(4, '0'),

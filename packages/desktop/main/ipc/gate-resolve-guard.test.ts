@@ -41,7 +41,7 @@ function makeDeps(over: Partial<GateAuthorityDeps> = {}): GateAuthorityDeps {
     getCurrentBook: vi.fn(() => null),
     readArchiveMetaBookId: vi.fn(() => undefined),
     readArchiveMeta: vi.fn((_bookRoot: string, runId: string) => makeMeta({ runId })),
-    openBookPipeline: vi.fn(async () => { throw new Error('not mocked') }),
+    materializeBookInstance: vi.fn(async () => { throw new Error('not mocked') }),
     pendingReviseGateRunIds: new Set<string>(),
     pendingContinuityGateRunIds: new Set<string>(),
     ...over,
@@ -212,7 +212,7 @@ describe('assertGateActionAuthority (SP-D round-3 — lightweight-first + return
         runId === 'r1' ? 'b1' : undefined,
       ),
       readArchiveMeta: vi.fn((_root: string, _runId: string) => makeMeta({ runId: 'r1', bookId: 'b1', status: 'staged' })),
-      openBookPipeline: vi.fn(async () => ({ pipeline, bookId: 'b1' })),
+      materializeBookInstance: vi.fn(async () => ({ pipeline, bookId: 'b1' })),
     })
 
     const result = await assertGateActionAuthority(deps, 'r1')

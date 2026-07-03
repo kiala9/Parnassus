@@ -16,7 +16,7 @@ function makeDeps(over: Partial<PipelineLocatorDeps> = {}): PipelineLocatorDeps 
     resolveBookRoot: vi.fn(() => null),
     getCurrentBook: vi.fn(() => null),
     readArchiveMetaBookId: vi.fn(() => undefined),
-    openBookPipeline: vi.fn(async () => { throw new Error('not mocked') }),
+    materializeBookInstance: vi.fn(async () => { throw new Error('not mocked') }),
     ...over,
   }
 }
@@ -31,10 +31,10 @@ describe('pipelineForOrRehydrate (SP-D Task 2)', () => {
     const getCurrentBook = vi.fn()
     const resolveBookRoot = vi.fn()
     const readArchiveMetaBookId = vi.fn()
-    const openBookPipeline = vi.fn()
+    const materializeBookInstance = vi.fn()
 
     const result = await pipelineForOrRehydrate(
-      { liveRuns, getCurrentBook, resolveBookRoot, readArchiveMetaBookId, openBookPipeline },
+      { liveRuns, getCurrentBook, resolveBookRoot, readArchiveMetaBookId, materializeBookInstance },
       'r1',
     )
 
@@ -42,7 +42,7 @@ describe('pipelineForOrRehydrate (SP-D Task 2)', () => {
     expect(result.bookId).toBe('b1')
     expect(getCurrentBook).not.toHaveBeenCalled()
     expect(resolveBookRoot).not.toHaveBeenCalled()
-    expect(openBookPipeline).not.toHaveBeenCalled()
+    expect(materializeBookInstance).not.toHaveBeenCalled()
   })
 
   it('returns the current book pipeline when run bookId matches current book', async () => {
@@ -60,7 +60,7 @@ describe('pipelineForOrRehydrate (SP-D Task 2)', () => {
     expect(result.pipeline).toBe(pipeline)
     expect(result.bookId).toBe('b1')
     expect(deps.resolveBookRoot).not.toHaveBeenCalled()
-    expect(deps.openBookPipeline).not.toHaveBeenCalled()
+    expect(deps.materializeBookInstance).not.toHaveBeenCalled()
   })
 
   it('cross-book: current book ≠ run book → opens the run book and returns its pipeline', async () => {
@@ -80,7 +80,7 @@ describe('pipelineForOrRehydrate (SP-D Task 2)', () => {
         bookId === 'book-B' ? '/books/B' : null,
       ),
       readArchiveMetaBookId: vi.fn(() => 'book-B'),
-      openBookPipeline: vi.fn(async () => ({ pipeline: bookBPipeline, bookId: 'book-B' })),
+      materializeBookInstance: vi.fn(async () => ({ pipeline: bookBPipeline, bookId: 'book-B' })),
     })
 
     const result = await pipelineForOrRehydrate(deps, 'r1')
@@ -89,7 +89,7 @@ describe('pipelineForOrRehydrate (SP-D Task 2)', () => {
     expect(result.bookId).toBe('book-B')
     expect(deps.resolveBookRoot).toHaveBeenCalledWith('book-B')
     expect(deps.readArchiveMetaBookId).toHaveBeenCalledWith('/books/B', 'r1')
-    expect(deps.openBookPipeline).toHaveBeenCalledWith('/books/B')
+    expect(deps.materializeBookInstance).toHaveBeenCalledWith('/books/B')
   })
 
   it('cross-book does NOT fall back to getCurrent() pipeline — returns the run book pipeline, not the current book pipeline', async () => {
@@ -107,7 +107,7 @@ describe('pipelineForOrRehydrate (SP-D Task 2)', () => {
       })),
       resolveBookRoot: vi.fn(() => '/books/B'),
       readArchiveMetaBookId: vi.fn(() => 'book-B'),
-      openBookPipeline: vi.fn(async () => ({ pipeline: bookBPipeline, bookId: 'book-B' })),
+      materializeBookInstance: vi.fn(async () => ({ pipeline: bookBPipeline, bookId: 'book-B' })),
     })
 
     const result = await pipelineForOrRehydrate(deps, 'r1')
@@ -187,12 +187,12 @@ describe('pipelineForOrRehydrate (SP-D Task 2)', () => {
       })),
       resolveBookRoot: vi.fn(() => '/books/B'),
       readArchiveMetaBookId: vi.fn(() => undefined),
-      openBookPipeline: vi.fn(async () => ({ pipeline: {} as Pipeline, bookId: 'book-B' })),
+      materializeBookInstance: vi.fn(async () => ({ pipeline: {} as Pipeline, bookId: 'book-B' })),
     })
 
     await expect(pipelineForOrRehydrate(deps, 'r1')).rejects.toThrow(PipelineLocatorError)
     await expect(pipelineForOrRehydrate(deps, 'r1')).rejects.toThrow(/not found in archive/)
-    expect(deps.openBookPipeline).not.toHaveBeenCalled()
+    expect(deps.materializeBookInstance).not.toHaveBeenCalled()
   })
 
   it('NoSilentFallback: does NOT fall back to getCurrent() when run belongs to a different book and archive is missing', async () => {

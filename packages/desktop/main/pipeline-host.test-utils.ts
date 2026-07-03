@@ -86,6 +86,12 @@ const testState = vi.hoisted(() => ({
    * is a no-op (the pre-round-3 behavior).
    */
   openHandler: null as null | ((bookRoot: string) => { summary: BookSummary; pipeline: Pipeline } | null),
+  /**
+   * SP-K T4: background materialization support. `bookManager.
+   * materializeBackground` is mocked to call this handler — it returns the
+   * target book's view WITHOUT touching currentBook (no focus switch).
+   */
+  materializeHandler: null as null | ((bookRoot: string) => { summary: BookSummary; pipeline: Pipeline } | null),
   ipcMain: {
     handle: vi.fn((channel: string, handler: IpcHandler) => {
       testState.ipcHandlers.set(channel, handler)
@@ -132,6 +138,20 @@ vi.mock('./book/book-manager', () => ({
     // handler harness (instance lifecycle is unit-tested in book-manager.test.ts).
     setRunBindingsProbe: vi.fn(),
     releaseIfUnbound: vi.fn(),
+    materializeBackground: vi.fn(async (bookRoot: string) => {
+      // SP-K T4: same-book fast path mirrors the real cache hit.
+      if (testState.currentBook && testState.materializeHandler === null) {
+        return testState.currentBook
+      }
+      if (testState.materializeHandler) {
+        const result = testState.materializeHandler(bookRoot)
+        if (result) {
+          // Deliberately does NOT touch testState.currentBook — background.
+          return { summary: result.summary, pipeline: result.pipeline }
+        }
+      }
+      throw new Error(`no materialize handler for ${bookRoot}`)
+    }),
     instanceForRoot: vi.fn(() => null),
     instanceForBookId: vi.fn(() => null),
   },
@@ -160,6 +180,7 @@ export async function resetPipelineHarness(): Promise<void> {
   testState.currentBook = null
   testState.runInFlight = false
   testState.openHandler = null
+  testState.materializeHandler = null
   testState.activeProvider = makeProviderProfile()
   testState.providerProfiles = [
     testState.activeProvider,
@@ -196,6 +217,17 @@ export function setTestOpenHandler(
   handler: ((bookRoot: string) => { summary: BookSummary; pipeline: Pipeline } | null) | null,
 ): void {
   testState.openHandler = handler
+}
+
+/**
+ * SP-K T4: cross-book background materialization. The handler returns the
+ * target book's summary + pipeline; `testState.currentBook` is NOT switched —
+ * asserting it stays on the original book is exactly the new invariant.
+ */
+export function setTestMaterializeHandler(
+  handler: ((bookRoot: string) => { summary: BookSummary; pipeline: Pipeline } | null) | null,
+): void {
+  testState.materializeHandler = handler
 }
 
 export async function createCurrentPipelineBook(

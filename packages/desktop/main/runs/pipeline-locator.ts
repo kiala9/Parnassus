@@ -6,7 +6,11 @@ export interface PipelineLocatorDeps {
   readonly resolveBookRoot: (bookId: string) => string | null
   readonly getCurrentBook: () => { pipeline: Pipeline; bookId: string; bookRoot: string } | null
   readonly readArchiveMetaBookId: (bookRoot: string, runId: string) => string | undefined
-  readonly openBookPipeline: (bookRoot: string) => Promise<{ pipeline: Pipeline; bookId: string }>
+  /**
+   * SP-K T4: materialize the run's book in the BACKGROUND (instance cache) —
+   * must NOT switch the current book. Replaces the SP-D open-and-switch dep.
+   */
+  readonly materializeBookInstance: (bookRoot: string) => Promise<{ pipeline: Pipeline; bookId: string }>
 }
 
 export class PipelineLocatorError extends Error {
@@ -27,7 +31,8 @@ export class PipelineLocatorError extends Error {
  *    a. Registry card (primary — staged runs with pending gates are still in the registry).
  *    b. Current book's archive (`readArchiveMetaBookId` on the current book root).
  * 3. If the book is currently open and bookId matches → return that pipeline.
- * 4. Cross-book: resolve bookRoot → verify run in archive → open the book.
+ * 4. Cross-book: resolve bookRoot → verify run in archive → materialize the
+ *    book in the background (SP-K T4: no focus switch).
  *
  * NoSilentFallback: never falls back to `getCurrent()` when the run belongs to
  * a different book. Throws `PipelineLocatorError` if the book or archive cannot
@@ -73,5 +78,5 @@ export async function pipelineForOrRehydrate(
     )
   }
 
-  return deps.openBookPipeline(bookRoot)
+  return deps.materializeBookInstance(bookRoot)
 }
