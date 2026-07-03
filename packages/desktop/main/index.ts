@@ -46,7 +46,7 @@ import { getModels } from '@earendil-works/pi-ai'
 import type { ModelEntry } from '../shared/ipc-contract'
 import { PipelineHost } from './pipeline-host'
 import { resolveOutlineAgentRoute } from './outline-agent-route'
-import { AgentRegistry, type AgentContext } from '@muses/writing-core'
+import { AgentRegistry, installLlmKeepAliveDispatcher, type AgentContext } from '@muses/writing-core'
 import { OutlinerAgent } from '@muses/writing-agents'
 import type { DraftProposal, RuntimeState } from '@muses/writing-contracts'
 import { maybeSeedTestProvider } from './dev-seed'
@@ -218,6 +218,10 @@ function wireWindowControls(): void {
 }
 
 void app.whenReady().then(async () => {
+  // LLM hardening T1: keep-alive dispatcher so pi-ai's per-call SDK clients
+  // reuse TCP/TLS sessions. Process-wide for main-process fetch (documented
+  // in llm-keepalive.ts); must run before the first LLM dispatch.
+  installLlmKeepAliveDispatcher()
   wireWindowControls()
   const pipelineHost = PipelineHost.get()
   wireEventBridge()

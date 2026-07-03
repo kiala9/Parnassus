@@ -198,6 +198,7 @@ export {
   getModelHandle,
 } from "./llm/model-handle.js";
 export { MockAgentRuntime, type AgentResponder } from "./llm/pi-mock.js";
+export { installLlmKeepAliveDispatcher } from "./llm/llm-keepalive.js";
 export {
   supportedThinkingLevels,
   type PiThinkingLevel,
