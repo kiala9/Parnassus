@@ -606,6 +606,11 @@ export function useBeginChapter() {
     opts?: { ignorePlan?: boolean },
   ) => {
     startTimeRef.current = Date.now()
+    // SP-K T8 (luga review minor 1): clear the stale book pin from the
+    // previous run BEFORE the async re-pin below — otherwise the new run's
+    // early llm.call events are dropped against the old book until
+    // book.getCurrent resolves. null = filter off (accumulate everything).
+    runBookIdRef.current = null
     setDismissedConflicts(new Set())
     setRewrittenConflicts(new Set())
     lastReviseGateIdentityRef.current = null
@@ -782,6 +787,7 @@ export function useBeginChapter() {
 
   const takeover = useCallback(async (chapter: number) => {
     startTimeRef.current = Date.now()
+    runBookIdRef.current = null // SP-K T8: clear stale pin (see begin())
     setDismissedConflicts(new Set())
     setRewrittenConflicts(new Set())
     lastReviseGateIdentityRef.current = null

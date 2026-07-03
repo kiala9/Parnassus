@@ -326,6 +326,26 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.cost).toBeCloseTo(0.003, 6)
   })
 
+  it('SP-K T8 (review minor 1): a new begin clears the stale book pin — early events are not dropped', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+    // Run 1 pins book-1.
+    await act(async () => { await result.current.begin(1) })
+    await act(async () => { await Promise.resolve() })
+    // Run 2 begins while book.getCurrent hangs (switched to book-2, slow IPC).
+    const muses = (window as unknown as {
+      muses: { book: { getCurrent: ReturnType<typeof vi.fn> } }
+    }).muses
+    muses.book.getCurrent.mockImplementationOnce(() => new Promise(() => {}))
+    await act(async () => { await result.current.begin(2) })
+    // Early events of run 2 (book-2) arrive before the pin resolves — they
+    // must COUNT (stale book-1 pin cleared at begin start).
+    act(() => {
+      emitter.emit({ ...baseEvent, eventId: 'evt-early', bookId: 'book-2', stage: 'planning', cost: 0.004 })
+    })
+    expect(result.current.state.llmCallCount).toBe(1)
+    expect(result.current.state.cost).toBeCloseTo(0.004, 6)
+  })
+
   it('ignores non-llm.call events (e.g. pipeline.transition does not bump cost)', () => {
     const { result } = renderHook(() => useBeginChapter())
     act(() => {
