@@ -3518,6 +3518,10 @@ async function runWithActiveRun<T>(
       terminated === 'completed' ? 'done' : 'failed',
       ...(errorReported && !errorWasAbort ? ['run failed'] : []),
     )
+    // SP-K T3: terminal → release the pipeline binding (card stays) and let
+    // an unbound background book instance go.
+    liveRuns.unbindPipeline(runId)
+    bookManager.releaseIfUnbound(current.summary.bookId)
     emitRunEnded(
       runId,
       kind,
@@ -5614,6 +5618,13 @@ export async function runFullChapter(
       (errorReported || errorWasAbort) ? 'failed' : 'done',
       ...(errorReported && !errorWasAbort ? ['chapter run failed'] : []),
     )
+    // SP-K T3: a terminal run releases its pipeline binding (card stays for
+    // kanban history); a STAGED run keeps it — its gate is still adjudicable.
+    // Once the book has no bindings left, its background instance is evicted.
+    if (terminated !== 'staged') {
+      liveRuns.unbindPipeline(runId)
+      bookManager.releaseIfUnbound(summary.bookId)
+    }
     emitRunEnded(runId, 'chapter', win, terminated)
     unsubscribeLlm()
     unsubscribePhase()

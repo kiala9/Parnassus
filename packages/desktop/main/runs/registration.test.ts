@@ -33,6 +33,10 @@ vi.mock('../book/book-manager', () => ({
     getCurrent: vi.fn(() => null),
     markRunInFlight: vi.fn(),
     isRunInFlight: vi.fn(() => false),
+    setRunBindingsProbe: vi.fn(),
+    releaseIfUnbound: vi.fn(),
+    instanceForRoot: vi.fn(() => null),
+    instanceForBookId: vi.fn(() => null),
   },
 }))
 

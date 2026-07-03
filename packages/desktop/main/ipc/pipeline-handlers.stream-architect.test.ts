@@ -48,6 +48,9 @@ vi.mock('../book/book-manager', () => ({
     getCurrent: vi.fn(() => null),
     markRunInFlight: vi.fn(),
     isRunInFlight: vi.fn(() => false),
+    // SP-K T3: terminal paths call releaseIfUnbound — no-op in this harness.
+    releaseIfUnbound: vi.fn(),
+    setRunBindingsProbe: vi.fn(),
   },
 }))
 

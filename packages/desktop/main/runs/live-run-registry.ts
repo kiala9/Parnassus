@@ -96,6 +96,13 @@ export class LiveRunRegistry {
     this.pipelines.delete(runId)
   }
 
+  /** SP-K T3: release every pipeline binding of one book (cards untouched). */
+  unbindPipelinesForBook(bookId: string): void {
+    for (const [runId, bound] of this.pipelines) {
+      if (bound.bookId === bookId) this.pipelines.delete(runId)
+    }
+  }
+
   /** SP-K T2: does any run of this book still hold a pipeline binding? */
   hasBindingsForBook(bookId: string): boolean {
     for (const bound of this.pipelines.values()) {

@@ -711,3 +711,44 @@ describe('SP-D round-3 follow-up ② — unbound cross-book rehydrate e2e', () =
     expect(errors).toHaveLength(0)
   })
 })
+
+describe('SP-K T3 — terminal unbind keeps the card', () => {
+  it('run completes → pipeline binding released, card kept for kanban history', async () => {
+    const book = await createCurrentPipelineBook({
+      bookId: 'book-t3',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+
+    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
+      new (opts: { rootDir: string }): RunArchiveStore
+    }
+    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+
+    const runId = 'sp-k-t3-terminal-unbind'
+    writeStagedGateRun(book.rootDir, runId, 1, 'book-t3')
+
+    const { getLiveRunsRegistry } = await import('./pipeline-handlers')
+    const registry = getLiveRunsRegistry()
+    registry.upsert({
+      id: runId,
+      type: 'chapter-write',
+      bookId: 'book-t3',
+      chapter: 1,
+      status: 'blocked',
+      startedAt: 1000,
+    } as never)
+    registry.bindPipeline(runId, book.pipeline, 'book-t3')
+
+    await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' })
+    await waitForRunCompleted(runId)
+
+    // Binding released at terminal — no zombie pipeline reference…
+    expect(registry.pipelineFor(runId)).toBeUndefined()
+    // …but the card survives for kanban history.
+    const card = registry.list().runs.find((r) => r.id === runId)
+    expect(card).toBeDefined()
+    expect(card!.status).toBe('done')
+  })
+})

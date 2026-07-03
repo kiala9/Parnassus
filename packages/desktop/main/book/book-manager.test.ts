@@ -1439,6 +1439,36 @@ describe('bookManager', () => {
       expect(bookManager.getCurrent()).toBeNull()
     })
 
+    it('releaseIfUnbound evicts an unbound background instance; never the current book (SP-K T3)', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+
+      // A retained across switch (has bindings), then its run ends.
+      let bound = true
+      bookManager.setRunBindingsProbe((bookId) => bookId === 'book-a' && bound)
+      await bookManager.open(rootA)
+      await bookManager.open(rootB)
+      expect(bookManager.instanceForRoot(rootA)).not.toBeNull()
+
+      // Still bound → no-op.
+      bookManager.releaseIfUnbound('book-a')
+      expect(bookManager.instanceForRoot(rootA)).not.toBeNull()
+
+      // Terminal unbind happened → background instance evicted, bridge detached.
+      bound = false
+      bookManager.releaseIfUnbound('book-a')
+      expect(bookManager.instanceForRoot(rootA)).toBeNull()
+      expect(testState.decisionsLogInstances[0]!.detach).toHaveBeenCalled()
+
+      // Current book is never evicted even when unbound.
+      bookManager.releaseIfUnbound('book-b')
+      expect(bookManager.getCurrent()?.summary.bookId).toBe('book-b')
+      expect(bookManager.instanceForRoot(rootB)).not.toBeNull()
+    })
+
     it('instanceForRoot / instanceForBookId expose the live instance; null once evicted or closed', async () => {
       const { bookManager } = await loadBookManager()
       const rootA = await makeTempRoot()

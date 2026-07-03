@@ -128,6 +128,12 @@ vi.mock('./book/book-manager', () => ({
       testState.currentBook = null
       testState.runInFlight = false
     }),
+    // SP-K T2/T3: retention probe + background eviction are no-ops in the
+    // handler harness (instance lifecycle is unit-tested in book-manager.test.ts).
+    setRunBindingsProbe: vi.fn(),
+    releaseIfUnbound: vi.fn(),
+    instanceForRoot: vi.fn(() => null),
+    instanceForBookId: vi.fn(() => null),
   },
   RunInFlightError: class RunInFlightError extends Error {},
 }))

@@ -85,6 +85,12 @@ export interface BookManager {
    * tick they take the run-in-flight lock). Default probe: none → always evict.
    */
   setRunBindingsProbe(probe: (bookId: string) => boolean): void
+  /**
+   * SP-K T3: evict a BACKGROUND instance once its book has no pipeline
+   * bindings left (called from run terminal paths). The current book and
+   * still-bound books are never touched.
+   */
+  releaseIfUnbound(bookId: string): void
 }
 
 export class RunInFlightError extends Error {
@@ -503,6 +509,14 @@ class DefaultBookManager implements BookManager {
 
   setRunBindingsProbe(probe: (bookId: string) => boolean): void {
     this.runBindingsProbe = probe
+  }
+
+  releaseIfUnbound(bookId: string): void {
+    const instance = this.instanceForBookId(bookId)
+    if (!instance) return
+    if (this.current?.rootDir === instance.rootDir) return // focus never evicted
+    if (this.runBindingsProbe(bookId)) return // still has live/staged bindings
+    this.evictInstance(instance.rootDir)
   }
 
   /** Detach the instance's lifecycle handles and drop it from the cache. */

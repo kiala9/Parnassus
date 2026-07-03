@@ -134,6 +134,19 @@ describe('LiveRunRegistry pipeline side-table (SP-D Task 1)', () => {
     expect(r.hasBindingsForBook('b1')).toBe(false)
   })
 
+  it('unbindPipelinesForBook only clears that book (SP-K T3)', () => {
+    const r = new LiveRunRegistry(() => {})
+    r.upsert(run())
+    r.upsert({ ...run(), id: 'r2' } as LiveRun)
+    r.bindPipeline('r1', {} as Pipeline, 'b1')
+    r.bindPipeline('r2', {} as Pipeline, 'b2')
+    r.unbindPipelinesForBook('b1')
+    expect(r.pipelineFor('r1')).toBeUndefined()
+    expect(r.pipelineFor('r2')).toBeDefined()
+    // Cards untouched — only bindings are released.
+    expect(r.list().runs).toHaveLength(2)
+  })
+
   it('remove also clears the pipeline binding (safety net)', () => {
     const r = new LiveRunRegistry(() => {})
     r.upsert(run())
