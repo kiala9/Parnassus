@@ -57,6 +57,53 @@ export const LlmCallEventSchema = z.object({
 export type LlmCallEvent = z.infer<typeof LlmCallEventSchema>;
 
 // ---------------------------------------------------------------------------
+// LLM request health (RequestWatch live status — llm hardening spec §3.4)
+// ---------------------------------------------------------------------------
+
+export const LlmHealthStateSchema = z.enum([
+  "connecting",
+  "streaming",
+  "settling",
+  "retrying",
+  "failed",
+  "ok",
+]);
+
+export type LlmHealthState = z.infer<typeof LlmHealthStateSchema>;
+
+export const LlmFailureClassSchema = z.enum([
+  "transient",
+  "expensive-timeout",
+  "permanent",
+  "auth",
+]);
+
+export type LlmFailureClass = z.infer<typeof LlmFailureClassSchema>;
+
+/**
+ * One event per RequestWatch phase transition. Carries bookId (+ runId when
+ * inside a run) so the SP-K T8 renderer book filter applies — no cross-book
+ * bleed. Never emitted on user abort (abort passes through untouched).
+ */
+export const LlmHealthEventSchema = z.object({
+  type: z.literal("llm.health"),
+  ...BaseEventFields,
+  runId: z.string().optional(),
+  agent: z.string(),
+  stage: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  state: LlmHealthStateSchema,
+  attempt: z.number().int().positive(),
+  maxAttempts: z.number().int().positive(),
+  classification: LlmFailureClassSchema.optional(),
+  reason: z.string().optional(),
+  nextRetryMs: z.number().nonnegative().optional(),
+});
+
+export type LlmHealthEvent = z.infer<typeof LlmHealthEventSchema>;
+
+// ---------------------------------------------------------------------------
 // Degradation (silent-fallback killer)
 // ---------------------------------------------------------------------------
 
@@ -258,6 +305,7 @@ export type ContinuityIntervalSuggestionEvent = z.infer<
 
 export const MusesEventSchema = z.discriminatedUnion("type", [
   LlmCallEventSchema,
+  LlmHealthEventSchema,
   DegradationEventSchema,
   PipelineTransitionEventSchema,
   PipelineComposerContextEventSchema,
