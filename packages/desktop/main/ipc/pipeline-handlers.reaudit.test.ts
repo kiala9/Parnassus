@@ -4860,6 +4860,39 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pipeline.setResumeContinuation).toHaveBeenCalledWith('物化后的权威半稿', 'attempt-mat')
   })
 
+  it('resume falls back to delta extraction when the materialized attempt is unreadable (nit1)', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const draftStore = new InMemoryDraftStore() // attempt-mat 不存在 → readAttempt 抛
+    const pipeline = makeFullChapterPipeline({ store, draftStore })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun({
+      runId: 'rF', chapter: 12, bookId: 'bk1', startedAt: 1000, status: 'running', recordingComplete: true,
+    })
+    store.appendEvent('rF', { type: 'run-started', t: 0, runId: 'rF', chapter: 12, bookId: 'bk1' })
+    writeCompletedCheckpoint(store, 'rF', 'planning', 'planner', 'plan', 'checkpoints/planning-attempt-1.json', {
+      body: 'memo',
+    })
+    writeCompletedCheckpoint(store, 'rF', 'composing', 'composer', 'composer-context', 'checkpoints/composing-attempt-1.json', {
+      sources: [], assembledContext: 'ctx',
+    })
+    store.appendEvent('rF', { type: 'delta', t: 3, stage: 'writing', agent: 'writer', kind: 'text', text: '旧的delta半稿' })
+    store.finalizeRun({
+      runId: 'rF', chapter: 12, bookId: 'bk1', startedAt: 1000, status: 'staged', recordingComplete: true,
+      staged: {
+        reason: 'user-cancelled', phase: 'writing', recoverable: true,
+        availableActions: ['resume', 'retry', 'purge'],
+        partialAttemptId: 'attempt-mat',
+        partialHash: 'sha256:0000000000000000',
+      },
+    })
+
+    const resume = handlers.get('pipeline:resume-staged-run')!
+    await resume(null, { runId: 'rF' })
+
+    expect(pipeline.setResumeContinuation).toHaveBeenCalledWith('旧的delta半稿', null)
+  })
+
   it('materializes flushed writing partials when runs:list stages an orphaned running archive', async () => {
     const store = new InMemoryRunArchiveStore()
     const draftStore = new InMemoryDraftStore({

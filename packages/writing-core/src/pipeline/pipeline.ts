@@ -2018,6 +2018,7 @@ export class Pipeline {
         chapter: this.chapter(),
         attemptId: pinned.attemptId,
         revision: pinned.revision,
+        ...(parentAttemptId !== undefined ? { parentAttemptId } : {}),
         agent: "writer",
         stage: "writing",
         status: "committed",

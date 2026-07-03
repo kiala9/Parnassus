@@ -268,7 +268,7 @@ describe("Pipeline draft attempts (Ship 5)", () => {
   it("write() after setResumeContinuation links the committed attempt to the partial (Ship 2 lineage)", async () => {
     const h = buildHarness();
     registerChain(h, toolLoopReviser("success"));
-    const { pipe } = buildPipeline(h);
+    const { pipe, events } = buildPipeline(h);
 
     const partial = h.draftStore.createWriterAttempt({
       runId: "run-staged-0",
@@ -289,6 +289,12 @@ describe("Pipeline draft attempts (Ship 5)", () => {
     const attempts = h.draftStore.listAttempts(1);
     const committed = attempts.find((a) => a.status === "committed" && a.agent === "writer");
     expect(committed?.parentAttemptId).toBe(partial.attemptId);
+    expect(events).toContainEqual(expect.objectContaining({
+      kind: "draft-attempt",
+      agent: "writer",
+      status: "committed",
+      parentAttemptId: partial.attemptId,
+    }));
     expect(h.draftStore.resolvePrevious(1, committed!.attemptId)?.attemptId).toBe(partial.attemptId);
     // head is the committed continuation, not the partial
     expect(h.draftStore.pinHead(1).attemptId).toBe(committed?.attemptId);
