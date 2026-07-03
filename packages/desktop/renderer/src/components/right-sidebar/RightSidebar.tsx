@@ -99,7 +99,7 @@ export function RightSidebar({ activeSessionId }: RightSidebarProps) {
             Keep it mounted and hide it with CSS instead so a running chapter
             keeps accumulating while the user is on another division. */}
         <div className={`rs-keepalive${active === 'transcript' ? '' : ' rs-hidden'}`}>
-          <TranscriptDivision />
+          <TranscriptDivision {...(current?.bookId ? { currentBookId: current.bookId } : {})} />
         </div>
         {active === 'files' && <FilesDivision onSelectFile={handleSelectFile} />}
         {active === 'editor' && <EditorDivision bookId={bookId} />}

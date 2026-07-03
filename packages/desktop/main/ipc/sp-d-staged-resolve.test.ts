@@ -978,3 +978,44 @@ describe('SP-K T6 — cross-book purge/release + abort by runId', () => {
     await expect(invokeIpc('pipeline:abort', undefined)).resolves.toBeUndefined()
   })
 })
+
+describe('SP-K T7 — runs:read scoped by bookId', () => {
+  it('foreign bookId reads that book archive; current book untouched; no instance', async () => {
+    const runId = 'sp-k-t7-read'
+    const bookB = await createCurrentPipelineBook({
+      bookId: 'book-B7',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B7')
+
+    const bookA = await createCurrentPipelineBook({
+      bookId: 'book-A7',
+      initialState: makeRuntimeStateWithSummaries([]),
+      continuityAuditIntervalChapters: 999,
+    })
+    const { wirePipelineHandlers } = await import('./pipeline-handlers')
+    wirePipelineHandlers({
+      resolveBookRoot: (bookId: string) =>
+        bookId === 'book-B7' ? bookB.rootDir : bookId === 'book-A7' ? bookA.rootDir : null,
+    })
+    // Deliberately no materialize handler — reads must not build an instance.
+
+    const res = (await invokeIpc('runs:read', { runId, bookId: 'book-B7' })) as {
+      meta: { runId: string; bookId: string }
+      events: unknown[]
+    }
+    expect(res.meta.runId).toBe(runId)
+    expect(res.meta.bookId).toBe('book-B7')
+    expect(res.events.length).toBeGreaterThan(0)
+
+    const { bookManager } = await import('../book/book-manager')
+    expect(bookManager.getCurrent()?.summary.bookId).toBe('book-A7')
+
+    // Unresolvable foreign book throws (NoSilentFallback), never falls back
+    // to the current book's archive.
+    await expect(
+      invokeIpc('runs:read', { runId, bookId: 'ghost-book' }),
+    ).rejects.toThrow(/cannot resolve book root/)
+  })
+})

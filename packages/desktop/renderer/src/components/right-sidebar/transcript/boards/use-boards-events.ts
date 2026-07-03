@@ -13,7 +13,12 @@ const LIVE_META = (runId: string): RunMeta => ({
 interface SeqEvent { seq: number; event: RunArchiveEvent }
 interface BufferedEvent { seq: number | undefined; event: RunArchiveEvent }
 
-export function useBoardsEvents(runId: string | null, opts: { live: boolean }): BoardsView | null {
+export function useBoardsEvents(
+  runId: string | null,
+  // SP-K T7: bookId scopes the archive read to the run's own book — a tab
+  // opened for a non-current book reads the right transcript.
+  opts: { live: boolean; bookId?: string },
+): BoardsView | null {
   const [items, setItems] = useState<SeqEvent[]>([])
   const [meta, setMeta] = useState<RunMeta | null>(null)
   const [status, setStatus] = useState<BoardsView['status'] | null>(null)
@@ -24,14 +29,14 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
     if (!runId || opts.live) return
     let cancelled = false
     void (async () => {
-      const res = await window.muses?.runs.read(runId)
+      const res = await window.muses?.runs.read(runId, opts.bookId)
       if (cancelled || !res) return
       setItems(res.events.map((event, i) => ({ seq: i, event })))
       setMeta(res.meta)
       setStatus(null)
     })()
     return () => { cancelled = true }
-  }, [runId, opts.live])
+  }, [runId, opts.live, opts.bookId])
 
   // live: subscribe first, seed archive, dedup tail by seq
   useEffect(() => {
@@ -152,7 +157,7 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
 
     const readArchive = async (): Promise<Awaited<ReturnType<NonNullable<typeof window.muses>['runs']['read']>> | null> => {
       try {
-        return (await window.muses?.runs.read(runId)) ?? null
+        return (await window.muses?.runs.read(runId, opts.bookId)) ?? null
       } catch {
         return null
       }
@@ -185,7 +190,7 @@ export function useBoardsEvents(runId: string | null, opts: { live: boolean }): 
     })()
 
     return () => { cancelled = true; for (const off of offs) off?.() }
-  }, [runId, opts.live])
+  }, [runId, opts.live, opts.bookId])
 
   return useMemo(() => {
     if (!runId || !meta) return null

@@ -5,6 +5,8 @@ export interface RsTab {
   id: string
   title: string
   icon?: ReactNode
+  /** SP-K T7: compact marker after the title (e.g. foreign-book pill). */
+  badge?: ReactNode
 }
 
 export interface RsTabsProps {
@@ -38,6 +40,7 @@ export function RsTabs({ tabs, activeId, onSelect, onClose, onAdd, allowEmpty = 
           >
             {t.icon && <span className="rs-tab-icon">{t.icon}</span>}
             <span className="rs-tab-label">{t.title}</span>
+            {t.badge}
             {showCloseOnSingle && (
               <span
                 className="rs-tab-close"

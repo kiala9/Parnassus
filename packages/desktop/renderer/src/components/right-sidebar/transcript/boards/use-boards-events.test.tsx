@@ -296,3 +296,21 @@ describe('useBoardsEvents resume/retry mirrors', () => {
     expect(result.current?.staged).toBeUndefined()
   })
 })
+
+describe('SP-K T7 — bookId scoping', () => {
+  it('passes the tab bookId through to runs.read (history mode)', async () => {
+    const muses = (window as unknown as { muses: { runs: { read: ReturnType<typeof vi.fn> } } }).muses
+    renderHook(() => useBoardsEvents('r-foreign', { live: false, bookId: 'book-other' }))
+    await waitFor(() => {
+      expect(muses.runs.read).toHaveBeenCalledWith('r-foreign', 'book-other')
+    })
+  })
+
+  it('omits bookId when not provided (current-book regression)', async () => {
+    const muses = (window as unknown as { muses: { runs: { read: ReturnType<typeof vi.fn> } } }).muses
+    renderHook(() => useBoardsEvents('r-local', { live: false }))
+    await waitFor(() => {
+      expect(muses.runs.read).toHaveBeenCalledWith('r-local', undefined)
+    })
+  })
+})

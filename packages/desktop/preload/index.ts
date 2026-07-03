@@ -394,8 +394,11 @@ const api = {
   runs: {
     list: (): Promise<IpcResponse['runs:list']> =>
       ipcRenderer.invoke('runs:list'),
-    read: (runId: string): Promise<IpcResponse['runs:read']> =>
-      ipcRenderer.invoke('runs:read', { runId } satisfies IpcRequest['runs:read']),
+    read: (runId: string, bookId?: string): Promise<IpcResponse['runs:read']> =>
+      ipcRenderer.invoke(
+        'runs:read',
+        { runId, ...(bookId !== undefined ? { bookId } : {}) } satisfies IpcRequest['runs:read'],
+      ),
   },
   liveRuns: {
     list: (): Promise<IpcResponse['live-runs:list']> =>

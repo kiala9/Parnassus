@@ -994,7 +994,7 @@ export interface IpcRequest {
 
   // P6-3a: run archive reads
   'runs:list':                void
-  'runs:read':                { runId: string }
+  'runs:read':                { runId: string; bookId?: string }
   'drafts:read-attempt':      { bookId: string; chapter: number; attemptId: string }
 
   // Gate-state persistence Ship 2: unsubmitted gate UI drafts

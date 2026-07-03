@@ -1231,6 +1231,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .rs-tab:hover{color:var(--text-2)}
 .rs-tab-active{color:var(--text-1);border-bottom-color:var(--brand);font-weight:500}
 .rs-tab-label{max-width:120px;overflow:hidden;text-overflow:ellipsis}
+/* SP-K T7: foreign-book tab marker — the run belongs to a book that is not
+   the one currently open (background run / kanban deep link). */
+.rs-tab-book{
+  font-family:var(--font-mono);font-size:9px;line-height:1;
+  padding:2px 5px;border-radius:var(--r-pill);flex-shrink:0;
+  color:var(--text-4);background:var(--surface-hover);border:1px solid var(--border);
+}
 .rs-tab-close{
   width:14px;height:14px;
   display:inline-flex;align-items:center;justify-content:center;

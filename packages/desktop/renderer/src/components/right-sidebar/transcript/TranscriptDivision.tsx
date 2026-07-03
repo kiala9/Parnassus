@@ -24,7 +24,7 @@ function requestStagedTakeover(chapter: number): void {
   }))
 }
 
-export function TranscriptDivision() {
+export function TranscriptDivision({ currentBookId }: { currentBookId?: string }) {
   const { runTabs, activeRunId, setActiveRun, closeRun } = useRunTabsContext()
   // Fault chip (vune v4.1 层1): surface lifted from the boards shell of the
   // active run; the ref opens that shell's incident modal from up here.
@@ -35,11 +35,23 @@ export function TranscriptDivision() {
     return <div className="rs-empty">尚无运行 · 在 Composer 开始写章，或从 Session History 选择历史运行</div>
   }
 
+  // SP-K T7: foreign-book tabs (background runs / kanban deep links) get a
+  // marker and their reads scoped to their own book's archive. Degrades to
+  // "everything is local" when currentBookId is unknown (hide-on-undef).
+  const isForeignTab = (tab: { bookId: string }): boolean =>
+    Boolean(currentBookId)
+    && Boolean(tab.bookId)
+    && tab.bookId !== 'scratch'
+    && tab.bookId !== currentBookId
+
   const tabs: RsTab[] = runTabs.map((tab) => ({
     id: tab.runId,
     title: `第 ${pad4(tab.chapter)} 章 · ${hhmm(tab.startedAt)}`,
     ...(tab.status === 'staged' || tab.status === 'errored'
       ? { icon: <span className="rs-tab-fault" aria-hidden /> }
+      : {}),
+    ...(isForeignTab(tab)
+      ? { badge: <span className="rs-tab-book" title={`所属书：${tab.bookId}`}>外书</span> }
       : {}),
   }))
   const active = runTabs.find((tab) => tab.runId === activeRunId)
@@ -73,6 +85,7 @@ export function TranscriptDivision() {
       />
       <ActiveRun
         runId={activeRunId}
+        {...(isForeignTab(active) ? { bookId: active.bookId } : {})}
         live={active.status === 'running'}
         onPurged={() => closeRun(activeRunId)}
         onFaultSurfaceChange={setFaultSurface}
@@ -84,12 +97,15 @@ export function TranscriptDivision() {
 
 function ActiveRun({
   runId,
+  bookId,
   live,
   onPurged,
   onFaultSurfaceChange,
   openFaultModalRef,
 }: {
   runId: string
+  /** SP-K T7: set only for foreign-book tabs — scopes the archive read. */
+  bookId?: string
   live: boolean
   onPurged: () => void
   onFaultSurfaceChange: (surface: FaultSurfaceInfo | null) => void
@@ -97,7 +113,7 @@ function ActiveRun({
 }) {
   // SP-E T2/T3 single acquisition: the one BoardsView read, passed down to
   // BoardsTranscript (which no longer subscribes itself).
-  const view = useBoardsEvents(runId, { live })
+  const view = useBoardsEvents(runId, { live, ...(bookId !== undefined ? { bookId } : {}) })
   const [purging, setPurging] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [resuming, setResuming] = useState(false)

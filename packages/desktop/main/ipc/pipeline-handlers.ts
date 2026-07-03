@@ -1779,6 +1779,17 @@ export function registerPipelineHandlers(
       input: IpcRequest['runs:read'],
     ): Promise<IpcResponse['runs:read']> => {
       const current = bookManager.getCurrent()
+      // SP-K T7: a foreign-book read goes straight to that book's archive
+      // (fresh store, read-normalized the same way) — no focus switch.
+      if (input.bookId !== undefined && current?.summary.bookId !== input.bookId) {
+        const bookRoot = pipelineDeps.resolveBookRoot ? pipelineDeps.resolveBookRoot(input.bookId) : null
+        if (!bookRoot) {
+          throw new Error(`runs:read: cannot resolve book root for book ${input.bookId}`)
+        }
+        const store = new FsRunArchiveStore({ rootDir: bookRoot })
+        stageOrphanedRunningRuns(store)
+        return handleRunsRead(store, input)
+      }
       if (!current) throw new Error('no active book')
       const internals = current.pipeline as unknown as PipelineInternals
       stageOrphanedRunningRuns(internals.runArchiveStore)

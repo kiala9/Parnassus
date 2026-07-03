@@ -93,6 +93,35 @@ describe('TranscriptDivision', () => {
     expect(screen.getByText(/尚无运行/)).toBeInTheDocument()
   })
 
+  it('marks a foreign-book tab with the 外书 pill and scopes its read (SP-K T7)', async () => {
+    const foreignRun: RunIndexEntry = {
+      runId: 'rF', bookId: 'book-other', chapter: 3, startedAt: 5, status: 'completed',
+    }
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={foreignRun} />
+        <TranscriptDivision currentBookId="book-1" />
+      </RunTabsProvider>,
+    )
+    await waitFor(() => expect(screen.getByText('外书')).toBeInTheDocument())
+    expect(screen.getByTitle('所属书：book-other')).toBeInTheDocument()
+    const readMock = (window as unknown as {
+      muses: { runs: { read: ReturnType<typeof vi.fn> } }
+    }).muses.runs.read
+    await waitFor(() => expect(readMock).toHaveBeenCalledWith('rF', 'book-other'))
+  })
+
+  it('same-book tab renders no 外书 pill (hide-on-undef degradation too)', async () => {
+    render(
+      <RunTabsProvider>
+        <AutoOpenRun entry={historyRun} />
+        <TranscriptDivision currentBookId="book-1" />
+      </RunTabsProvider>,
+    )
+    await waitFor(() => expect(screen.getByText(/第 0009 章/)).toBeInTheDocument())
+    expect(screen.queryByText('外书')).not.toBeInTheDocument()
+  })
+
   it('renders an opened history run with incomplete-recording banner', async () => {
     render(
       <RunTabsProvider>

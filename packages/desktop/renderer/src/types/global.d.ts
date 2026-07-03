@@ -203,7 +203,7 @@ declare global {
       }
       runs: {
         list: () => Promise<IpcResponse['runs:list']>
-        read: (runId: string) => Promise<IpcResponse['runs:read']>
+        read: (runId: string, bookId?: string) => Promise<IpcResponse['runs:read']>
       }
       liveRuns: {
         list: () => Promise<IpcResponse['live-runs:list']>
