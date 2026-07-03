@@ -265,6 +265,49 @@ describe("Pipeline draft attempts (Ship 5)", () => {
     }));
   });
 
+  it("write() after setResumeContinuation links the committed attempt to the partial (Ship 2 lineage)", async () => {
+    const h = buildHarness();
+    registerChain(h, toolLoopReviser("success"));
+    const { pipe } = buildPipeline(h);
+
+    const partial = h.draftStore.createWriterAttempt({
+      runId: "run-staged-0",
+      chapter: 1,
+      text: "中断前的半截稿",
+      status: "aborted",
+    });
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    ;(pipe as unknown as {
+      setResumeContinuation(partial: string | null, partialAttemptId?: string | null): void
+    }).setResumeContinuation("中断前的半截稿", partial.attemptId);
+    await pipe.write({});
+
+    const attempts = h.draftStore.listAttempts(1);
+    const committed = attempts.find((a) => a.status === "committed" && a.agent === "writer");
+    expect(committed?.parentAttemptId).toBe(partial.attemptId);
+    expect(h.draftStore.resolvePrevious(1, committed!.attemptId)?.attemptId).toBe(partial.attemptId);
+    // head is the committed continuation, not the partial
+    expect(h.draftStore.pinHead(1).attemptId).toBe(committed?.attemptId);
+  });
+
+  it("write() without a resume continuation leaves parentAttemptId unset", async () => {
+    const h = buildHarness();
+    registerChain(h, toolLoopReviser("success"));
+    const { pipe } = buildPipeline(h);
+
+    pipe.beginChapter(1);
+    await pipe.plan({});
+    pipe.approvePlanMemo();
+    await pipe.compose({});
+    await pipe.write({});
+
+    expect(h.draftStore.listAttempts(1)[0]?.parentAttemptId).toBeUndefined();
+  });
+
   it("importChapter() publishes an import root attempt", () => {
     const h = buildHarness();
     registerChain(h, toolLoopReviser("success"));
