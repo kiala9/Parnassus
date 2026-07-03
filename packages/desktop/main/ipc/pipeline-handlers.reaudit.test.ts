@@ -4753,6 +4753,43 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
   })
 
+  it('materializes flushed writing partials when a stage error (not abort) stages the run', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const draftStore = new InMemoryDraftStore({
+      nextId: () => 'attempt-err-partial',
+    })
+    const partial = '报错前已经流出的正文。'
+    const pipeline = makeFullChapterPipeline({
+      store,
+      draftStore,
+      write: async () => {
+        const runId = store.list().find((entry) => entry.status === 'running')?.runId
+        expect(runId).toBeDefined()
+        store.appendEvent(runId!, {
+          type: 'delta',
+          t: 2,
+          stage: 'writing',
+          agent: 'writer',
+          kind: 'text',
+          text: partial,
+        })
+        throw new Error('provider exploded mid-stream')
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+
+    const staged = store.readMeta(runId).staged
+    expect(staged).toMatchObject({
+      phase: 'writing',
+      partialAttemptId: 'attempt-err-partial',
+    })
+    expect(draftStore.readAttempt(12, 'attempt-err-partial').text).toBe(partial)
+  })
+
   it('does not materialize a partial attempt when writing aborts before any delta is flushed', async () => {
     const store = new InMemoryRunArchiveStore()
     const draftStore = new InMemoryDraftStore({
