@@ -1216,7 +1216,7 @@ async function launchStagedRecovery(
     throw new Error(`pipeline:staged-resolve: run ${runId} is not staged (status: ${meta.status})`)
   }
 
-  const candidate = buildTakeoverCandidate(internals.runArchiveStore, meta)
+  const candidate = buildTakeoverCandidate(internals.runArchiveStore, meta, internals.draftStore)
   if (!candidate) {
     throw new Error(`pipeline:staged-resolve: no takeover candidate for run ${runId}`)
   }
@@ -1300,8 +1300,8 @@ export async function resumeStagedRun(input: IpcRequest['pipeline:resume-staged-
     throw new Error('pipeline:resume-staged-run: staged run is not resumable')
   }
   const baseResume = buildResumeFromCheckpoints(internals.runArchiveStore, input.runId, fromStage)
-  const partialOutput = extractStagePartial(internals.runArchiveStore, input.runId, fromStage)
-  const resume: ResumePlan = { ...baseResume, continuation: { stage: fromStage, partialOutput } }
+  const partial = resolveResumePartial(internals.runArchiveStore, internals.draftStore, meta, fromStage)
+  const resume: ResumePlan = { ...baseResume, continuation: { stage: fromStage, ...partial } }
   const checkpoint = latestCheckpoint(internals.runArchiveStore.readCheckpoints(input.runId), stageProductKind(fromStage))
   const nextAttempt = (checkpoint?.attempt ?? 0) + 1
   const degraded = true
@@ -1446,6 +1446,34 @@ function materializeWritingPartial(
   }
 }
 
+/**
+ * Ship 2 T2.1: resume prefers the materialized partial attempt over
+ * re-extracting deltas — deterministic (no re-extraction drift) and carries
+ * the attempt id for lineage. Falls back to extractStagePartial for archives
+ * predating Ship 1 or when the attempt is unreadable.
+ */
+function resolveResumePartial(
+  store: RunArchiveStore,
+  draftStore: DraftStore | undefined,
+  meta: RunMeta,
+  fromStage: PipelinePhase,
+): { partialOutput: string; partialAttemptId?: string } {
+  const partialAttemptId = meta.staged?.partialAttemptId
+  if (fromStage === 'writing' && partialAttemptId && draftStore) {
+    try {
+      const attempt = draftStore.readAttempt(meta.chapter, partialAttemptId)
+      return { partialOutput: attempt.text, partialAttemptId }
+    } catch (error) {
+      console.warn('[pipeline] resume: materialized partial unreadable, re-extracting:', {
+        runId: meta.runId,
+        partialAttemptId,
+        error,
+      })
+    }
+  }
+  return { partialOutput: extractStagePartial(store, meta.runId, fromStage) }
+}
+
 function stageOrphanedRunningRun(store: RunArchiveStore, meta: RunMeta, draftStore?: DraftStore): void {
   const phase = inferOrphanedRunningPhase(store, meta)
   let staged = makeManualPauseStagedInfo(phase)
@@ -1519,6 +1547,7 @@ type TakeoverCandidate = GateTakeoverCandidate | GateReentryCandidate | WorkerTa
 function buildTakeoverCandidate(
   store: RunArchiveStore,
   meta: RunMeta,
+  draftStore?: DraftStore,
 ): TakeoverCandidate | null {
   const fromStage = meta.staged?.phase
   if (!fromStage) return null
@@ -1588,14 +1617,14 @@ function buildTakeoverCandidate(
   const nextAttempt = (checkpoint?.attempt ?? 0) + 1
 
   if (canResume) {
-    const partialOutput = extractStagePartial(store, meta.runId, fromStage)
+    const partial = resolveResumePartial(store, draftStore, meta, fromStage)
     return {
       kind: 'resume',
       meta,
       fromStage,
       resume: {
         ...baseResume,
-        continuation: { stage: fromStage, partialOutput },
+        continuation: { stage: fromStage, ...partial },
       },
       previousAttempt: nextAttempt - 1,
       nextAttempt,
@@ -1675,7 +1704,7 @@ function buildDecisionGateResumeFromCheckpoints(
 }
 
 type PipelineWithResumeContinuation = Pipeline & {
-  setResumeContinuation(partial: string | null): void
+  setResumeContinuation(partial: string | null, partialAttemptId?: string | null): void
 }
 
 export function wirePipelineHandlers(dependencies: PipelineHandlerDependencies = {}): void {
@@ -1894,14 +1923,15 @@ export function registerPipelineHandlers(
         input.runId,
         fromStage,
       )
-      const partialOutput = extractStagePartial(
+      const partial = resolveResumePartial(
         internals.runArchiveStore,
-        input.runId,
+        internals.draftStore,
+        meta,
         fromStage,
       )
       const resume: ResumePlan = {
         ...baseResume,
-        continuation: { stage: fromStage, partialOutput },
+        continuation: { stage: fromStage, ...partial },
       }
       const checkpoint = latestCheckpoint(
         internals.runArchiveStore.readCheckpoints(input.runId),
@@ -1959,7 +1989,7 @@ export function registerPipelineHandlers(
       let candidate: TakeoverCandidate | null = null
       for (const meta of candidates) {
         try {
-          candidate = buildTakeoverCandidate(internals.runArchiveStore, meta)
+          candidate = buildTakeoverCandidate(internals.runArchiveStore, meta, internals.draftStore)
         } catch {
           candidate = null
         }
@@ -4571,6 +4601,7 @@ export async function runFullChapter(
         if (resume.continuation) {
           ;(pipeline as PipelineWithResumeContinuation).setResumeContinuation(
             resume.continuation.partialOutput,
+            resume.continuation.partialAttemptId ?? null,
           )
         }
       })

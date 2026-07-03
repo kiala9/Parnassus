@@ -4820,6 +4820,46 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(draftStore.listAttempts(12)).toHaveLength(0)
   })
 
+  it('resume feeds the materialized partial attempt, not a delta re-extraction (Ship 2 T2.1)', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const draftStore = new InMemoryDraftStore({ nextId: () => 'attempt-mat' })
+    // Materialized attempt text intentionally differs from the raw deltas —
+    // proves the resume read the attempt, not extractStagePartial.
+    draftStore.createWriterAttempt({
+      runId: 'rS', chapter: 12, text: '物化后的权威半稿', status: 'aborted',
+    })
+    const pipeline = makeFullChapterPipeline({ store, draftStore })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun({
+      runId: 'rS', chapter: 12, bookId: 'bk1', startedAt: 1000, status: 'running', recordingComplete: true,
+    })
+    store.appendEvent('rS', { type: 'run-started', t: 0, runId: 'rS', chapter: 12, bookId: 'bk1' })
+    writeCompletedCheckpoint(store, 'rS', 'planning', 'planner', 'plan', 'checkpoints/planning-attempt-1.json', {
+      body: 'memo',
+    })
+    writeCompletedCheckpoint(store, 'rS', 'composing', 'composer', 'composer-context', 'checkpoints/composing-attempt-1.json', {
+      sources: [], assembledContext: 'ctx',
+    })
+    store.appendEvent('rS', { type: 'delta', t: 3, stage: 'writing', agent: 'writer', kind: 'text', text: '旧的delta半稿' })
+    store.finalizeRun({
+      runId: 'rS', chapter: 12, bookId: 'bk1', startedAt: 1000, status: 'staged', recordingComplete: true,
+      staged: {
+        reason: 'user-cancelled', phase: 'writing', recoverable: true,
+        availableActions: ['resume', 'retry', 'purge'],
+        partialAttemptId: 'attempt-mat',
+        partialHash: 'sha256:0000000000000000',
+      },
+    })
+
+    const resume = handlers.get('pipeline:resume-staged-run')!
+    await resume(null, { runId: 'rS' })
+
+    // launchRecoveryRun applies the continuation synchronously during setup —
+    // assert directly (matching the orphan-takeover test), no run-ended wait.
+    expect(pipeline.setResumeContinuation).toHaveBeenCalledWith('物化后的权威半稿', 'attempt-mat')
+  })
+
   it('materializes flushed writing partials when runs:list stages an orphaned running archive', async () => {
     const store = new InMemoryRunArchiveStore()
     const draftStore = new InMemoryDraftStore({
@@ -4926,7 +4966,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       phase: 'writing',
       degraded: true,
     })
-    expect(pipeline.setResumeContinuation).toHaveBeenCalledWith('半截正文')
+    // Ship 1+2: staging the orphan materialized the partial; resume feeds the
+    // pinned attempt text + id (lineage) instead of a bare re-extraction.
+    expect(pipeline.setResumeContinuation).toHaveBeenCalledWith('半截正文', 'attempt-000001')
     expect(findBroadcastPayload('event:stage-resume-started')).toMatchObject({
       runId: 'orphan-resume',
       chapter: 12,
