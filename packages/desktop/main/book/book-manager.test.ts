@@ -1319,4 +1319,76 @@ describe('bookManager', () => {
     // inherit the same default the Routing page shows.
     expect(cfg.defaults).toMatchObject({ provider: 'provider-1', model: 'test-model' })
   })
+
+  describe('SP-K T1: BookInstance cache (behavior-preserving)', () => {
+    it('open() the same book twice reuses the same pipeline instance', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir)
+
+      await bookManager.open(rootDir)
+      const first = bookManager.getCurrent()?.pipeline
+      await bookManager.open(rootDir)
+      const second = bookManager.getCurrent()?.pipeline
+
+      expect(second).toBe(first)
+      expect(testState.pipelineInstances).toHaveLength(1)
+    })
+
+    it('open(B) after open(A) evicts A: decisions log + bus bridge detached (parity with today)', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+
+      await bookManager.open(rootA)
+      const busA = testState.pipelineInstances[0]!.options.bus as {
+        emit(event: unknown): void
+      }
+      await bookManager.open(rootB)
+
+      expect(testState.decisionsLogInstances[0]!.detach).toHaveBeenCalled()
+      testState.hostBus.emit.mockClear()
+      busA.emit({ kind: 'probe' })
+      expect(testState.hostBus.emit).not.toHaveBeenCalled()
+    })
+
+    it('re-open after switching away constructs a fresh instance (T1 parity: evict-on-switch)', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+
+      await bookManager.open(rootA)
+      await bookManager.open(rootB)
+      await bookManager.open(rootA)
+
+      expect(testState.pipelineInstances).toHaveLength(3)
+      expect(bookManager.getCurrent()?.pipeline).toBe(testState.pipelineInstances[2])
+    })
+
+    it('instanceForRoot / instanceForBookId expose the live instance; null once evicted or closed', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+
+      await bookManager.open(rootA)
+      expect(bookManager.instanceForRoot(rootA)?.pipeline).toBe(
+        bookManager.getCurrent()?.pipeline,
+      )
+      expect(bookManager.instanceForBookId('book-a')?.rootDir).toBe(rootA)
+      expect(bookManager.instanceForRoot(rootB)).toBeNull()
+
+      await bookManager.open(rootB)
+      expect(bookManager.instanceForRoot(rootA)).toBeNull() // T1 parity: evicted on switch
+      expect(bookManager.instanceForBookId('book-b')?.rootDir).toBe(rootB)
+
+      bookManager.close()
+      expect(bookManager.instanceForRoot(rootB)).toBeNull()
+    })
+  })
 })

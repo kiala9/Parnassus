@@ -44,6 +44,24 @@ import { PipelineHost } from '../pipeline-host'
 
 export type BookCreateInput = IpcRequest['book:create']
 
+/**
+ * SP-K T1: a materialized book — everything open() constructs for a root.
+ * Lives in the instance cache; `current` is a pointer into it. The bus
+ * bridge + decisions log stay attached for the lifetime of the instance
+ * (T1 keeps evict-on-switch parity; T2 relaxes it for books with live runs).
+ */
+export interface BookInstance {
+  readonly rootDir: string
+  readonly metadata: { readonly bookId: string }
+  readonly pipeline: Pipeline
+  readonly codexStore: CodexStore
+  readonly outlineSnapshotStore: OutlineSnapshotStore
+  readonly chapterContentVersionStore: ChapterContentVersionStore
+  readonly editProposalStore: EditProposalStore
+  readonly snapshotStore: FileSystemSnapshotStore
+  readonly runArchiveStore: RunArchiveStore
+}
+
 export interface BookManager {
   getCurrent(): {
     summary: BookSummary
@@ -58,6 +76,8 @@ export interface BookManager {
   close(): void
   markRunInFlight(inFlight: boolean): void
   isRunInFlight(): boolean
+  instanceForRoot(rootDir: string): BookInstance | null
+  instanceForBookId(bookId: string): BookInstance | null
 }
 
 export class RunInFlightError extends Error {
@@ -82,6 +102,22 @@ interface BookMetadata {
 
 type JsonRecord = Record<string, unknown>
 type AgentConstructor = new (options?: Record<string, never>) => AgentHandler
+
+/** Internal instance bundle — BookInstance plus the manager-only lifecycle handles. */
+interface ManagedBookInstance {
+  rootDir: string
+  metadata: BookMetadata
+  pipeline: Pipeline
+  codexStore: CodexStore
+  outlineSnapshotStore: OutlineSnapshotStore
+  chapterContentVersionStore: ChapterContentVersionStore
+  editProposalStore: EditProposalStore
+  snapshotStore: FileSystemSnapshotStore
+  runArchiveStore: RunArchiveStore
+  decisionsLog: DecisionsLog
+  busBridge: () => void
+  lastOpenedAt: string
+}
 
 const agentConstructors: readonly AgentConstructor[] = [
   ArchitectAgent,
@@ -144,22 +180,11 @@ class DefaultBookManager implements BookManager {
   // open-time timestamp; dynamic fields come from pipeline + snapshotStore
   // on each call. buildSummary is microseconds (in-memory lookups + an
   // O(n log n) snapshot sort) so calling it per getCurrent() is fine.
-  private current:
-    | {
-        rootDir: string
-        metadata: BookMetadata
-        pipeline: Pipeline
-        codexStore: CodexStore
-        outlineSnapshotStore: OutlineSnapshotStore
-        chapterContentVersionStore: ChapterContentVersionStore
-        editProposalStore: EditProposalStore
-        snapshotStore: FileSystemSnapshotStore
-        runArchiveStore: RunArchiveStore
-        decisionsLog: DecisionsLog
-        busBridge: () => void
-        lastOpenedAt: string
-      }
-    | null = null
+  private current: ManagedBookInstance | null = null
+  // SP-K T1: materialized books keyed by rootDir. T1 keeps evict-on-switch
+  // parity (map holds at most the current book); T2 retains instances with
+  // live run bindings across switches.
+  private readonly instances = new Map<string, ManagedBookInstance>()
   private runInFlight = false
 
   constructor() {
@@ -221,10 +246,43 @@ class DefaultBookManager implements BookManager {
       throw new Error('BookManager: no active provider')
     }
 
-    if (this.current) {
-      this.detachCurrent()
+    // SP-K T1 ordering: (1) departing book's fate, (2) resolve target from
+    // cache or construct, (3) set current. T1 keeps evict-on-switch parity —
+    // T2 replaces step 1 with the live-bindings retention rule.
+    if (this.current && this.current.rootDir !== rootDir) {
+      this.evictInstance(this.current.rootDir)
     }
 
+    let instance = this.instances.get(rootDir)
+    if (instance) {
+      // Cache hit: reuse the materialized book (same pipeline identity).
+      // Metadata is re-read so a reopen still reflects book.json on disk.
+      instance.metadata = metadata
+      instance.lastOpenedAt = new Date().toISOString()
+    } else {
+      instance = this.constructInstance(rootDir, metadata)
+      this.instances.set(rootDir, instance)
+    }
+
+    this.current = instance
+    setLogsTailRoot(rootDir)
+    return buildSummary({
+      rootDir,
+      metadata: instance.metadata,
+      pipeline: instance.pipeline,
+      snapshotStore: instance.snapshotStore,
+      lastOpenedAt: instance.lastOpenedAt,
+    })
+  }
+
+  /**
+   * SP-K T1 (luga minor 7): everything open() used to construct inline —
+   * EventBus, stores, Router seeding, Pipeline, the runArchiveStore
+   * monkey-patch, bookBible hydration, decisionsLog + bus bridge. Shared by
+   * open() and (from T4) materializeBackground. Deliberately excludes
+   * setLogsTailRoot and the `current` assignment — those are focus concerns.
+   */
+  private constructInstance(rootDir: string, metadata: BookMetadata): ManagedBookInstance {
     const bus = new EventBus()
     const chapterContentVersionStore = new ChapterContentVersionStore({ rootDir })
     const snapshotStore = new FileSystemSnapshotStore({ rootDir, chapterSeam: chapterContentVersionStore })
@@ -330,8 +388,7 @@ class DefaultBookManager implements BookManager {
       PipelineHost.get().bus.emit(event)
     })
 
-    const lastOpenedAt = new Date().toISOString()
-    this.current = {
+    return {
       rootDir,
       metadata,
       pipeline,
@@ -343,16 +400,8 @@ class DefaultBookManager implements BookManager {
       runArchiveStore,
       decisionsLog,
       busBridge,
-      lastOpenedAt,
+      lastOpenedAt: new Date().toISOString(),
     }
-    setLogsTailRoot(rootDir)
-    return buildSummary({
-      rootDir,
-      metadata,
-      pipeline,
-      snapshotStore,
-      lastOpenedAt,
-    })
   }
 
   async create(input: BookCreateInput): Promise<BookSummary> {
@@ -411,7 +460,9 @@ class DefaultBookManager implements BookManager {
   }
 
   close(): void {
-    this.detachCurrent()
+    if (this.current) {
+      this.evictInstance(this.current.rootDir)
+    }
     setLogsTailRoot(null)
     this.current = null
     this.runInFlight = false
@@ -425,9 +476,24 @@ class DefaultBookManager implements BookManager {
     return this.runInFlight
   }
 
-  private detachCurrent(): void {
-    this.current?.decisionsLog.detach()
-    this.current?.busBridge()
+  instanceForRoot(rootDir: string): BookInstance | null {
+    return this.instances.get(path.resolve(rootDir)) ?? null
+  }
+
+  instanceForBookId(bookId: string): BookInstance | null {
+    for (const instance of this.instances.values()) {
+      if (instance.metadata.bookId === bookId) return instance
+    }
+    return null
+  }
+
+  /** Detach the instance's lifecycle handles and drop it from the cache. */
+  private evictInstance(rootDir: string): void {
+    const instance = this.instances.get(rootDir)
+    if (!instance) return
+    instance.decisionsLog.detach()
+    instance.busBridge()
+    this.instances.delete(rootDir)
   }
 }
 
