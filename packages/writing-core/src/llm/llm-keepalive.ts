@@ -23,10 +23,21 @@ import type { Dispatcher } from 'undici'
 // process makes no latency-sensitive non-LLM fetch calls — but keep it in
 // mind before reusing this module elsewhere.
 //
-// undici v8 writes both Symbol.for('undici.globalDispatcher.2') (its own)
-// and the legacy '.1' key (wrapped) so the runtime's built-in fetch
-// (bundled undici v6/v7, reads '.1') picks the Agent up. Verified against
-// undici@8.6.0 lib/global.js.
+// Pinned to undici v7, not v8: v8.6.0's CacheStorage ctor unconditionally
+// does `require('node:worker_threads').markAsUncloneable` (lib/web/webidl/
+// index.js:5) with no runtime-feature guard, and Electron 33.4.11's bundled
+// Node doesn't have that API — `new CacheStorage()` (index.js's own
+// `module.exports.caches` side effect, unconditional on every `require
+// ('undici')`) throws "webidl.util.markAsUncloneable is not a function" at
+// main-process boot, before any window opens. v7.25.0 guards the same call
+// with `runtimeFeatures.has('markAsUncloneable')` and no-ops when absent.
+//
+// setGlobalDispatcher writes Symbol.for('undici.globalDispatcher.1') — the
+// same legacy key the runtime's built-in fetch (itself undici-based) reads
+// — so the keep-alive Agent is still picked up by pi-ai's globalThis.fetch
+// calls under v7. Verified against undici@7.25.0 lib/global.js (v8 only
+// adds a second '.2' symbol for direct undici@8 consumers; irrelevant here
+// since pi-ai never imports undici directly).
 
 const KEEP_ALIVE_TIMEOUT_MS = 60_000
 const KEEP_ALIVE_MAX_TIMEOUT_MS = 600_000

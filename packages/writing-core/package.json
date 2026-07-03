@@ -24,7 +24,7 @@
   "dependencies": {
     "@earendil-works/pi-ai": "0.74.2",
     "@muses/writing-contracts": "workspace:*",
-    "undici": "^8.6.0",
+    "undici": "^7.25.0",
     "zod": "^4.4.0"
   },
   "devDependencies": {
