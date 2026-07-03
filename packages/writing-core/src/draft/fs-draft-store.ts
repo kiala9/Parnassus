@@ -122,6 +122,7 @@ export class FsDraftStore implements DraftStore {
     readonly title?: string;
     readonly text: string;
     readonly status?: DraftAttemptStatus;
+    readonly parentAttemptId?: string;
     readonly route?: DraftRouteRef;
   }): PinnedDraft {
     return this.createRootAttempt(input, "writing", "writer");
@@ -194,6 +195,7 @@ export class FsDraftStore implements DraftStore {
       readonly title?: string;
       readonly text: string;
       readonly status?: DraftAttemptStatus;
+      readonly parentAttemptId?: string;
       readonly route?: DraftRouteRef;
     },
     stage: "writing" | "import",
@@ -210,6 +212,7 @@ export class FsDraftStore implements DraftStore {
         chapter: input.chapter,
         runId: input.runId,
         ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.parentAttemptId !== undefined ? { parentAttemptId: input.parentAttemptId } : {}),
         stage,
         agent,
         status,
@@ -447,7 +450,14 @@ export class FsDraftStore implements DraftStore {
       if (attempt.status === "committed") {
         throw new DraftStoreError(`FsDraftStore: refusing to remove committed attempt ${attemptId}`);
       }
-      const remaining = index.attempts.filter((entry) => entry.attemptId !== attemptId);
+      const remaining = index.attempts
+        .filter((entry) => entry.attemptId !== attemptId)
+        .map((entry) => {
+          if (entry.parentAttemptId !== attemptId) return entry;
+          // Clear the lineage reference instead of leaving it dangling.
+          const { parentAttemptId: _dropped, ...rest } = entry;
+          return rest;
+        });
       rmSync(this.attemptTextPath(chapter, attemptId), { force: true });
       rmSync(this.attemptJsonPath(chapter, attemptId), { force: true });
       if (remaining.length === 0) {

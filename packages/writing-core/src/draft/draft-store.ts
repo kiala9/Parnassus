@@ -84,6 +84,8 @@ export interface DraftStore {
     readonly title?: string;
     readonly text: string;
     readonly status?: DraftAttemptStatus;
+    /** Resume lineage: the materialized aborted partial this draft continues. */
+    readonly parentAttemptId?: string;
     readonly route?: DraftRouteRef;
   }): PinnedDraft;
   createImportAttempt(input: {
@@ -200,6 +202,7 @@ export class InMemoryDraftStore implements DraftStore {
     readonly title?: string;
     readonly text: string;
     readonly status?: DraftAttemptStatus;
+    readonly parentAttemptId?: string;
     readonly route?: DraftRouteRef;
   }): PinnedDraft {
     return this.createRootAttempt(input, "writing", "writer");
@@ -266,6 +269,7 @@ export class InMemoryDraftStore implements DraftStore {
       readonly title?: string;
       readonly text: string;
       readonly status?: DraftAttemptStatus;
+      readonly parentAttemptId?: string;
       readonly route?: DraftRouteRef;
     },
     stage: Extract<DraftStage, "writing" | "import">,
@@ -280,6 +284,7 @@ export class InMemoryDraftStore implements DraftStore {
       chapter: input.chapter,
       runId: input.runId,
       ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.parentAttemptId !== undefined ? { parentAttemptId: input.parentAttemptId } : {}),
       stage,
       agent,
       status,
@@ -323,7 +328,15 @@ export class InMemoryDraftStore implements DraftStore {
         `InMemoryDraftStore: refusing to remove committed attempt ${attemptId}`,
       );
     }
-    state.attempts = state.attempts.filter((entry) => entry.attemptId !== attemptId);
+    state.attempts = state.attempts
+      .filter((entry) => entry.attemptId !== attemptId)
+      .map((entry) => {
+        if (entry.parentAttemptId !== attemptId) return entry;
+        // The removed partial was this attempt's lineage parent — clear the
+        // reference instead of leaving it dangling (resolvePrevious throws).
+        const { parentAttemptId: _dropped, ...rest } = entry;
+        return rest;
+      });
     state.contents.delete(attemptId);
     if (state.headAttemptId === attemptId) {
       const next = state.attempts[state.attempts.length - 1];

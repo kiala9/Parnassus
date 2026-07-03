@@ -124,6 +124,27 @@ describe("FsDraftStore writer attempts", () => {
     expect(s.listAttempts(12)).toHaveLength(0);
   });
 
+  it("threads parentAttemptId and clears it when the parent partial is removed", () => {
+    const s = store(["attempt-000001", "attempt-000002"]);
+    s.createWriterAttempt({ runId: "run-1", chapter: 12, text: "中断稿", status: "aborted" });
+    s.createWriterAttempt({
+      runId: "run-2",
+      chapter: 12,
+      text: "中断稿 + 续写完成",
+      parentAttemptId: "attempt-000001",
+    });
+    expect(s.listAttempts(12)[1]).toMatchObject({
+      attemptId: "attempt-000002",
+      parentAttemptId: "attempt-000001",
+    });
+
+    s.removeAttempt(12, "attempt-000001");
+
+    const child = s.listAttempts(12)[0]!;
+    expect(child.attemptId).toBe("attempt-000002");
+    expect(child.parentAttemptId).toBeUndefined();
+  });
+
   it("persists an aborted writer attempt when requested", () => {
     const s = store(["attempt-000001"]);
 
