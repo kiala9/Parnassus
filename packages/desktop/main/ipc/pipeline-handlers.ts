@@ -1672,6 +1672,28 @@ function buildTakeoverCandidate(
   }
 }
 
+/**
+ * Live-run-triage E3 (2026-07-04): the base text a gate rebuild must restore
+ * is the LATEST committed revision, not the writer original. Reading only
+ * 'chapter-draft' silently rolled the base back after any abort→resume that
+ * followed a committed revise round — every later audit/revise then ran
+ * against a stale draft (and the reviser's verbatim locate-by-text edits
+ * failed wholesale). Within one run, writing always precedes revising, so
+ * any revision-draft checkpoint is textually newer than any chapter-draft
+ * (including a softMin-released one).
+ */
+function latestBaseTextFromCheckpoints(
+  product: (kind: CheckpointProductKind) => unknown,
+): string | undefined {
+  const revisionProduct = product('revision-draft') as
+    | { revisedText?: string }
+    | undefined
+  const writerProduct = product('chapter-draft') as
+    | { chapterText?: string }
+    | undefined
+  return revisionProduct?.revisedText ?? writerProduct?.chapterText
+}
+
 function buildDecisionGateResumeFromCheckpoints(
   store: RunArchiveStore,
   meta: RunMeta,
@@ -1686,11 +1708,12 @@ function buildDecisionGateResumeFromCheckpoints(
   const writerProduct = product('chapter-draft') as
     | { chapterTitle?: string; chapterText?: string }
     | undefined
+  const baseText = latestBaseTextFromCheckpoints(product)
   const extractorProduct = product('extractor-output')
   const reconcilerProduct = product('reconciler-proposal') as StatePatchProposal | undefined
   const auditProduct = product('audit-report') as AuditReport | undefined
 
-  if (writerProduct?.chapterText === undefined) {
+  if (baseText === undefined) {
     throw new Error('takeover: missing required checkpoint (chapter-draft) for decision gate')
   }
   if (auditProduct === undefined) {
@@ -1705,9 +1728,7 @@ function buildDecisionGateResumeFromCheckpoints(
   if (writerProduct?.chapterTitle !== undefined) {
     rehydrate.chapterTitle = writerProduct.chapterTitle
   }
-  if (writerProduct?.chapterText !== undefined) {
-    rehydrate.chapterText = writerProduct.chapterText
-  }
+  rehydrate.chapterText = baseText
   if (extractorProduct !== undefined) {
     rehydrate.extractorCandidates = extractorProduct
   }
@@ -1719,7 +1740,7 @@ function buildDecisionGateResumeFromCheckpoints(
   if (planProduct?.body !== undefined) products.memo = planProduct.body
   if (composerProduct !== undefined) products.composerOutput = composerProduct
   if (writerProduct?.chapterTitle !== undefined) products.chapterTitle = writerProduct.chapterTitle
-  if (writerProduct?.chapterText !== undefined) products.chapterText = writerProduct.chapterText
+  products.chapterText = baseText
   if (extractorProduct !== undefined) products.extractorCandidates = extractorProduct
 
   return {
@@ -6400,7 +6421,8 @@ function buildContinuityGateResumeFromCheckpoints(
   if (composerProduct === undefined) {
     throw new Error('continuity gate resume: missing composer checkpoint')
   }
-  if (writerProduct?.chapterText === undefined) {
+  const baseText = latestBaseTextFromCheckpoints(product)
+  if (baseText === undefined) {
     throw new Error('continuity gate resume: missing chapter draft checkpoint')
   }
   if (extractorProduct === undefined) {
@@ -6422,8 +6444,8 @@ function buildContinuityGateResumeFromCheckpoints(
       chapter: meta.chapter,
       targetPhase: 'awaiting_continuity_acceptance',
       ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
-      ...(writerProduct.chapterTitle !== undefined ? { chapterTitle: writerProduct.chapterTitle } : {}),
-      chapterText: writerProduct.chapterText,
+      ...(writerProduct?.chapterTitle !== undefined ? { chapterTitle: writerProduct.chapterTitle } : {}),
+      chapterText: baseText,
       extractorCandidates: extractorProduct,
       reconcilerProposal: reconcilerProduct,
       auditReport: auditProduct,
@@ -6431,8 +6453,8 @@ function buildContinuityGateResumeFromCheckpoints(
     products: {
       memo: planProduct.body,
       composerOutput: composerProduct,
-      ...(writerProduct.chapterTitle !== undefined ? { chapterTitle: writerProduct.chapterTitle } : {}),
-      chapterText: writerProduct.chapterText,
+      ...(writerProduct?.chapterTitle !== undefined ? { chapterTitle: writerProduct.chapterTitle } : {}),
+      chapterText: baseText,
       extractorCandidates: extractorProduct,
     },
     continuityGate: { review },

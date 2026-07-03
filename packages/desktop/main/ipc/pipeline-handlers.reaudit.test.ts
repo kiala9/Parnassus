@@ -4966,6 +4966,85 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(result.gateSurface?.continuityPatchGuard).toBeUndefined()
   })
 
+  it('takeover rebuilds the base text from the LATEST revision-draft, not the writer original', async () => {
+    // Field bug 2026-07-04 (live-run-triage E3): buildDecisionGateResumeFromCheckpoints
+    // read only the 'chapter-draft' checkpoint, so an abort→resume AFTER a
+    // committed revise round silently rolled the base text back to the writer
+    // original — every later audit/revise then ran against a stale draft.
+    const store = new InMemoryRunArchiveStore()
+    const audit = vi.fn(async () => auditWithIssues(false))
+    const pipeline = makeFullChapterPipeline({ store, audit })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    store.beginRun(stagedRunMeta({
+      runId: 'gate-revised',
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      availableActions: ['purge'],
+    }))
+    const writerText = '作者原稿'.repeat(50)
+    const revisedText = '第二轮修订稿'.repeat(50)
+    const writeCheckpoint = (
+      stage: string,
+      agent: string,
+      productKind: CheckpointProductKind,
+      productRef: string,
+      productJson: unknown,
+      attempt = 1,
+    ) => {
+      store.writeCheckpoint('gate-revised', {
+        checkpoint: {
+          runId: 'gate-revised',
+          chapter: 12,
+          stage,
+          agent,
+          attempt,
+          status: 'completed',
+          productKind,
+          productRef,
+          startedAt: attempt,
+          endedAt: attempt,
+        },
+        productJson,
+      })
+    }
+    writeCheckpoint('planning', 'planner', 'plan', 'checkpoints/planning-attempt-1.json', { body: 'memo' })
+    writeCheckpoint('composing', 'composer', 'composer-context', 'checkpoints/composing-attempt-1.json', {
+      sources: [],
+      assembledContext: 'ctx',
+    })
+    writeCheckpoint('writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', {
+      chapterTitle: 'T',
+      chapterText: writerText,
+    })
+    writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
+    writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
+      proposalId: 'p1',
+      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
+    })
+    writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false))
+    writeCheckpoint('revising', 'reviser', 'revision-draft', 'checkpoints/revising-attempt-1.json', {
+      revisedText: '第一轮修订稿'.repeat(50),
+    })
+    writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-2.json', auditWithIssues(false), 2)
+    writeCheckpoint('revising', 'reviser', 'revision-draft', 'checkpoints/revising-attempt-2.json', {
+      revisedText,
+    }, 2)
+    writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-3.json', auditWithIssues(false), 3)
+
+    const takeover = handlers.get('pipeline:takeover-staged-run')!
+    const result = await takeover(null, { chapter: 12 }) as { runId: string; phase: string }
+    expect(result).toMatchObject({ runId: 'gate-revised', phase: 'awaiting_decisions' })
+
+    const rehydrateForRetry = (pipeline as unknown as {
+      rehydrateForRetry: ReturnType<typeof vi.fn>
+    }).rehydrateForRetry
+    const rehydrate = rehydrateForRetry.mock.calls[0]?.[0] as
+      | { chapterText?: string }
+      | undefined
+    expect(rehydrate?.chapterText).toBe(revisedText)
+  })
+
   it('takeover rehydrates archived revise gates as a live run without re-auditing', async () => {
     const store = new InMemoryRunArchiveStore()
     const audit = vi.fn(async () => auditWithIssues(false))
