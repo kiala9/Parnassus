@@ -78,6 +78,13 @@ export interface BookManager {
   isRunInFlight(): boolean
   instanceForRoot(rootDir: string): BookInstance | null
   instanceForBookId(bookId: string): BookInstance | null
+  /**
+   * SP-K T2: inject the live-run registry probe. On switching away from a
+   * book, its instance is retained iff the probe reports live pipeline
+   * bindings for it (chapter/recovery runs bind synchronously in the same
+   * tick they take the run-in-flight lock). Default probe: none → always evict.
+   */
+  setRunBindingsProbe(probe: (bookId: string) => boolean): void
 }
 
 export class RunInFlightError extends Error {
@@ -186,6 +193,7 @@ class DefaultBookManager implements BookManager {
   // live run bindings across switches.
   private readonly instances = new Map<string, ManagedBookInstance>()
   private runInFlight = false
+  private runBindingsProbe: (bookId: string) => boolean = () => false
 
   constructor() {
     providerStore.onRoutingChanged((cfg) => {
@@ -226,10 +234,10 @@ class DefaultBookManager implements BookManager {
   }
 
   async open(rawPath: string): Promise<BookSummary> {
+    // SP-K T2 (boss 2026-07-03): book switching is always free — the
+    // run-in-flight lock only prevents STARTING a second pipeline (guarded at
+    // every begin/resume/retry/takeover launch site), not changing UI focus.
     const rootDir = resolveSafeBookPath(rawPath)
-    if (this.runInFlight) {
-      throw new RunInFlightError()
-    }
 
     const bookJsonPath = path.join(rootDir, '.swarm', 'book.json')
 
@@ -246,11 +254,15 @@ class DefaultBookManager implements BookManager {
       throw new Error('BookManager: no active provider')
     }
 
-    // SP-K T1 ordering: (1) departing book's fate, (2) resolve target from
-    // cache or construct, (3) set current. T1 keeps evict-on-switch parity —
-    // T2 replaces step 1 with the live-bindings retention rule.
+    // SP-K ordering: (1) departing book's fate, (2) resolve target from
+    // cache or construct, (3) set current. T2 retention rule: keep the
+    // departing instance iff it still has live pipeline bindings (a running
+    // or staged run needs its bus bridge + decisions log alive in the
+    // background); otherwise evict.
     if (this.current && this.current.rootDir !== rootDir) {
-      this.evictInstance(this.current.rootDir)
+      if (!this.runBindingsProbe(this.current.metadata.bookId)) {
+        this.evictInstance(this.current.rootDir)
+      }
     }
 
     let instance = this.instances.get(rootDir)
@@ -418,10 +430,6 @@ class DefaultBookManager implements BookManager {
     }
     const rootDir = path.join(parentDir, safeTitle)
 
-    if (this.runInFlight) {
-      throw new RunInFlightError()
-    }
-
     const swarmDir = path.join(rootDir, '.swarm')
     const bookJsonPath = path.join(swarmDir, 'book.json')
     if (existsSync(bookJsonPath)) {
@@ -460,8 +468,14 @@ class DefaultBookManager implements BookManager {
   }
 
   close(): void {
-    if (this.current) {
-      this.evictInstance(this.current.rootDir)
+    // SP-K T2 NEW guard: closing tears down every instance — forbidden while
+    // a run is executing (free switching is fine, but close would kill the
+    // running pipeline's bridge and stores).
+    if (this.runInFlight) {
+      throw new RunInFlightError()
+    }
+    for (const rootDir of [...this.instances.keys()]) {
+      this.evictInstance(rootDir)
     }
     setLogsTailRoot(null)
     this.current = null
@@ -485,6 +499,10 @@ class DefaultBookManager implements BookManager {
       if (instance.metadata.bookId === bookId) return instance
     }
     return null
+  }
+
+  setRunBindingsProbe(probe: (bookId: string) => boolean): void {
+    this.runBindingsProbe = probe
   }
 
   /** Detach the instance's lifecycle handles and drop it from the cache. */

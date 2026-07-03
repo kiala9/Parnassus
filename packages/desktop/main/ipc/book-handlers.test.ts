@@ -137,12 +137,24 @@ describe('book-handlers watcher lifecycle', () => {
     expect((summary as { bookId: string }).bookId).toBe('book-1')
   })
 
-  it('book:close detaches the watcher BEFORE closing the book', async () => {
+  // SP-K T2 ordering flip: close() now throws RunInFlightError while a run
+  // executes. Detaching the watcher first would leak a still-active book with
+  // no watcher when that throw fires — so close() goes first, detach after it
+  // succeeds.
+  it('book:close closes the book BEFORE detaching the watcher (SP-K T2)', async () => {
     const calls: string[] = []
     watcherMock.detach.mockImplementationOnce(async () => { calls.push('detach') })
     bookManagerMock.close.mockImplementationOnce(() => { calls.push('close') })
     await ipcMainMock.invoke('book:close')
-    expect(calls).toEqual(['detach', 'close'])
+    expect(calls).toEqual(['close', 'detach'])
+  })
+
+  it('book:close leaves the watcher attached when close() throws (run in flight)', async () => {
+    bookManagerMock.close.mockImplementationOnce(() => {
+      throw new Error('BookManager: run in flight')
+    })
+    await expect(ipcMainMock.invoke('book:close')).rejects.toThrow('run in flight')
+    expect(watcherMock.detach).not.toHaveBeenCalled()
   })
 })
 

@@ -95,8 +95,11 @@ export function wireBookHandlers(opts: WireOptions): void {
   )
 
   ipcMain.handle('book:close', async (): Promise<void> => {
-    await bookWatcher.detach()
+    // SP-K T2: close() first — it throws RunInFlightError while a run is
+    // executing. Detaching the watcher before that throw would leak a
+    // still-active book with no watcher.
     bookManager.close()
+    await bookWatcher.detach()
     bookStore.setActivePath(null)
     broadcastBookChanged()
   })

@@ -95,4 +95,12 @@ export class LiveRunRegistry {
   unbindPipeline(runId: string): void {
     this.pipelines.delete(runId)
   }
+
+  /** SP-K T2: does any run of this book still hold a pipeline binding? */
+  hasBindingsForBook(bookId: string): boolean {
+    for (const bound of this.pipelines.values()) {
+      if (bound.bookId === bookId) return true
+    }
+    return false
+  }
 }

@@ -902,25 +902,30 @@ describe('bookManager', () => {
     })
   })
 
-  it('open and create throw RunInFlightError while a run is in flight', async () => {
-    const { RunInFlightError, bookManager } = await loadBookManager()
+  // SP-K T2 behavior flip (boss 2026-07-03): book switching is free while a
+  // run executes — the run-in-flight lock only blocks starting a SECOND
+  // pipeline (enforced at the begin/resume/retry/takeover launch sites, not
+  // here). open()/create() no longer throw RunInFlightError.
+  it('open and create succeed while a run is in flight (SP-K T2: free switching)', async () => {
+    const { bookManager } = await loadBookManager()
     const existingRoot = await makeTempRoot()
     const newRoot = await makeTempRoot()
     await writeBookJson(existingRoot)
 
     bookManager.markRunInFlight(true)
 
-    await expect(bookManager.open(existingRoot)).rejects.toThrow(
-      RunInFlightError,
-    )
-    await expect(bookManager.create(makeCreateInput(newRoot))).rejects.toThrow(
-      RunInFlightError,
-    )
+    await expect(bookManager.open(existingRoot)).resolves.toMatchObject({
+      bookId: 'book-1',
+    })
+    await expect(
+      bookManager.create(makeCreateInput(newRoot)),
+    ).resolves.toBeDefined()
+    // The lock itself is untouched by switching: still one executing run.
     expect(bookManager.isRunInFlight()).toBe(true)
   })
 
-  it('close drops the pipeline', async () => {
-    const { bookManager } = await loadBookManager()
+  it('close drops the pipeline (only once no run is executing — SP-K T2 guard)', async () => {
+    const { bookManager, RunInFlightError } = await loadBookManager()
     const rootDir = await makeTempRoot()
     await writeBookJson(rootDir)
 
@@ -928,8 +933,10 @@ describe('bookManager', () => {
     expect(bookManager.getCurrent()).not.toBeNull()
 
     bookManager.markRunInFlight(true)
-    bookManager.close()
+    expect(() => bookManager.close()).toThrow(RunInFlightError)
 
+    bookManager.markRunInFlight(false)
+    bookManager.close()
     expect(bookManager.getCurrent()).toBeNull()
     expect(bookManager.isRunInFlight()).toBe(false)
   })
@@ -1367,6 +1374,69 @@ describe('bookManager', () => {
 
       expect(testState.pipelineInstances).toHaveLength(3)
       expect(bookManager.getCurrent()?.pipeline).toBe(testState.pipelineInstances[2])
+    })
+
+    it('run in flight with bindings: open(B) succeeds, book A instance survives with live bridge (SP-K T2)', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+
+      await bookManager.open(rootA)
+      bookManager.setRunBindingsProbe((bookId) => bookId === 'book-a')
+      bookManager.markRunInFlight(true)
+
+      await bookManager.open(rootB) // must NOT throw RunInFlightError
+
+      // A's lifecycle handles stay attached: bridge forwards, log not detached.
+      expect(testState.decisionsLogInstances[0]!.detach).not.toHaveBeenCalled()
+      const busA = testState.pipelineInstances[0]!.options.bus as {
+        emit(event: unknown): void
+      }
+      testState.hostBus.emit.mockClear()
+      busA.emit({ kind: 'probe' })
+      expect(testState.hostBus.emit).toHaveBeenCalledTimes(1)
+
+      // Lock semantics unchanged: still one executing run process-wide.
+      expect(bookManager.isRunInFlight()).toBe(true)
+
+      // Switch back mid-run: same pipeline instance, no double-construct.
+      const pipelineA = testState.pipelineInstances[0]
+      await bookManager.open(rootA)
+      expect(bookManager.getCurrent()?.pipeline).toBe(pipelineA)
+      expect(testState.pipelineInstances).toHaveLength(2) // A + B only
+    })
+
+    it('switch away from a book with no bindings still evicts (SP-K T2)', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+
+      await bookManager.open(rootA)
+      bookManager.setRunBindingsProbe(() => false)
+      await bookManager.open(rootB)
+
+      expect(testState.decisionsLogInstances[0]!.detach).toHaveBeenCalled()
+      expect(bookManager.instanceForRoot(rootA)).toBeNull()
+    })
+
+    it('close() throws RunInFlightError while a run is executing (SP-K T2 new guard)', async () => {
+      const { bookManager, RunInFlightError } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+
+      await bookManager.open(rootA)
+      bookManager.markRunInFlight(true)
+      expect(() => bookManager.close()).toThrow(RunInFlightError)
+      // Book still open and functional after the rejected close.
+      expect(bookManager.getCurrent()?.summary.bookId).toBe('book-a')
+
+      bookManager.markRunInFlight(false)
+      bookManager.close()
+      expect(bookManager.getCurrent()).toBeNull()
     })
 
     it('instanceForRoot / instanceForBookId expose the live instance; null once evicted or closed', async () => {

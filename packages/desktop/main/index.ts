@@ -323,6 +323,8 @@ void app.whenReady().then(async () => {
       win.webContents.send('event:live-runs-changed', delta)
     }
   })
+  // SP-K T2: instance retention across book switches follows live bindings.
+  bookManager.setRunBindingsProbe((bookId) => liveRunsRegistry.hasBindingsForBook(bookId))
   wirePipelineHandlers({ outlineHandlers, liveRuns: liveRunsRegistry, resolveBookRoot })
   registerLiveRunsHandlers({
     registry: liveRunsRegistry,
