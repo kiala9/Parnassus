@@ -84,6 +84,30 @@ export abstract class BaseAgent<TIn, TOut>
     return 2;
   }
 
+  /**
+   * Max append-mode continuation rounds when a provider cuts prose output
+   * (hard output cap / stream drop) before the terminal sentinel. 0 (the
+   * default) keeps today's reject-immediately behavior; only prose agents
+   * whose single-shot output can exceed provider caps should opt in
+   * (currently the writer).
+   */
+  protected get maxLengthContinuations(): number {
+    return 0;
+  }
+
+  /** Append-mode continuation instruction — must NOT ask for a re-emission
+   *  (a capped provider would hit the same wall again). */
+  protected buildLengthContinuationMessage(_input: TIn): string {
+    const endTag = proseEndTagForAgent(this.name);
+    return (
+      "你的上一段输出因长度限制被截断。不要重复任何已写内容，不要重新开头，"
+      + "从截断处的下一个字直接继续输出正文"
+      + (endTag !== undefined
+        ? `；全部写完后另起一行输出 === ${endTag} === 哨兵。`
+        : "。")
+    );
+  }
+
   /** Optional tool definitions for agents that use native tool calls. */
   protected buildTools(_input: TIn, _ctx: AgentContext): readonly Tool[] | undefined {
     return undefined;
@@ -160,29 +184,69 @@ export abstract class BaseAgent<TIn, TOut>
 
     const sink = (ctx as AgentContext & { readonly onAgentDelta?: AgentDeltaSink })
       .onAgentDelta;
-    const result = sink
-      ? await ctx.runtime.stream(req, {
-          onThinkingDelta: (delta) =>
-            sink({ agent: this.name, stage: ctx.stage, kind: "thinking", delta }),
-          onToolCall: (call) => {
-            if (eventSink && attemptId) {
-              eventSink({
-                type: "tool-call",
-                agent: this.name,
-                stage: ctx.stage,
-                attemptId,
-                call,
-              });
-            }
-          },
-          ...(this.streamsText
-            ? {
-                onTextDelta: (delta) =>
-                  sink({ agent: this.name, stage: ctx.stage, kind: "text", delta }),
+    const dispatch = (dispatchMessages: AgentMessage[]): Promise<AgentRuntimeResult> => {
+      const dispatchReq = { ...req, messages: dispatchMessages };
+      return sink
+        ? ctx.runtime.stream(dispatchReq, {
+            onThinkingDelta: (delta) =>
+              sink({ agent: this.name, stage: ctx.stage, kind: "thinking", delta }),
+            onToolCall: (call) => {
+              if (eventSink && attemptId) {
+                eventSink({
+                  type: "tool-call",
+                  agent: this.name,
+                  stage: ctx.stage,
+                  attemptId,
+                  call,
+                });
               }
-            : {}),
-        })
-      : await ctx.runtime.execute(req);
+            },
+            ...(this.streamsText
+              ? {
+                  onTextDelta: (delta) =>
+                    sink({ agent: this.name, stage: ctx.stage, kind: "text", delta }),
+                }
+              : {}),
+          })
+        : ctx.runtime.execute(dispatchReq);
+    };
+
+    let result = await dispatch(messages);
+
+    // Length-continuation stitching (spec 2026-07-04, writer only via the
+    // maxLengthContinuations knob): providers with a hard output cap (e.g.
+    // 4096 tokens) or intermittent stream drops stop mid-prose with a
+    // continuable stopReason and no terminal sentinel. Instead of rejecting,
+    // append the accumulated text as an assistant turn and ask the model to
+    // CONTINUE from the cut (never a full re-emission — that re-hits the
+    // cap), stitching chunks with overlap trimming. The stitched whole then
+    // flows through the normal assert/parse path: a landed sentinel
+    // satisfies the salvage check; a sentinel-less budget exhaustion throws
+    // exactly today's rejected-result error (staging + materialization keep
+    // the stitched partial).
+    const maxContinuations = this.maxLengthContinuations;
+    if (maxContinuations > 0) {
+      const endTag = proseEndTagForAgent(this.name);
+      let accumulated = result.content;
+      let rounds = 0;
+      while (
+        rounds < maxContinuations
+        && isContinuableStop(result)
+        && !(endTag !== undefined && hasStandaloneSectionTag(accumulated, endTag))
+      ) {
+        rounds += 1;
+        const continuationMessages: AgentMessage[] = [
+          ...messages,
+          { role: "assistant", content: accumulated },
+          { role: "user", content: this.buildLengthContinuationMessage(input) },
+        ];
+        result = await dispatch(continuationMessages);
+        accumulated = stitchContinuation(accumulated, result.content);
+      }
+      if (rounds > 0) {
+        result = { ...result, content: accumulated };
+      }
+    }
 
     this.assertRuntimeResultUsable(result);
     let raw = result.content;
@@ -408,6 +472,35 @@ function hasStandaloneSectionTag(raw: string, tag: string): boolean {
 
 function proseEndTagForAgent(agent: AgentName): string | undefined {
   return agentOutputContract(agent).sentinel;
+}
+
+/** Stops worth an append-mode continuation: the provider cut the output
+ *  (hard cap) or the stream died — the text so far is good prose that just
+ *  isn't finished. Deliberately narrower than isRecoverableProseStopReason:
+ *  a settled-after-sentinel stop is complete, not continuable. */
+function isContinuableStop(result: {
+  readonly content: string;
+  readonly status?: string;
+  readonly stopReason?: string;
+}): boolean {
+  const stopReason = result.stopReason?.toLowerCase();
+  return stopReason === "length"
+    || stopReason === "missing_finish_reason"
+    || stopReason === "stream_closed_without_done";
+}
+
+/** Overlap-trimming concatenation: providers often re-emit a short tail of
+ *  the already-written text despite the no-repeat instruction. Finds the
+ *  longest suffix of `accumulated` (window 500 chars) that prefixes `chunk`
+ *  and drops it. A full-duplicate chunk trims to nothing. */
+function stitchContinuation(accumulated: string, chunk: string): string {
+  const window = Math.min(500, accumulated.length, chunk.length);
+  for (let len = window; len > 0; len -= 1) {
+    if (accumulated.endsWith(chunk.slice(0, len))) {
+      return accumulated + chunk.slice(len);
+    }
+  }
+  return accumulated + chunk;
 }
 
 function isRecoverableProseStopReason(stopReason: string | undefined): boolean {

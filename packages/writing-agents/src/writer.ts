@@ -37,6 +37,13 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     return true;
   }
 
+  /** 4096-capped / stream-dropping providers can't finish a 3000-char
+   *  chapter in one shot — allow up to 3 append-mode continuations
+   *  (spec 2026-07-04-writer-length-continuation). */
+  protected override get maxLengthContinuations(): number {
+    return 3;
+  }
+
   protected override buildUserMessage(input: WriterInput): string {
     const softMin = input.softMin ?? Math.floor(input.targetWords * 0.85);
     const softMax = input.softMax ?? Math.ceil(input.targetWords * 1.15);
