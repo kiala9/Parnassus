@@ -189,7 +189,12 @@ function makeBookSummary(bookId: string, root: string): BookSummary {
     genre: 'fantasy',
     platform: 'test',
     targetChapters: 120,
-    chapterWordCount: 2000,
+    // 0 disables word-count governance (applyWordCountIssue no-ops on a
+    // non-positive target): these handler tests fabricate arbitrarily short
+    // chapter texts and pin issue lists exactly — a synthetic wc-001 would
+    // pollute every expectation. Governance is covered in
+    // pipeline-host.word-count.test.ts.
+    chapterWordCount: 0,
     lastOpenedAt: '2026-05-25T00:00:00.000Z',
     currentChapter: null,
     currentPhase: 'idle',

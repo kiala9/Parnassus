@@ -469,9 +469,14 @@ function registerAgentResponders(
   runtime.onAgent('reconciler', (req) =>
     respond(bus, req, makeReconcilerRaw(req.chapter ?? 0)),
   )
-  runtime.onAgent('reviser', (req) =>
-    respond(bus, req, makeReviserRaw(REVISED_WRITER_TEXT)),
-  )
+  runtime.onAgent('reviser', (req) => {
+    // Echo the caller-requested mode (rendered as `mode: <mode>` in the user
+    // message) — audit-driven revise requests e.g. 'auto' and the agent
+    // rejects a MODE_CONFIRMED mismatch. Instruct stays the fallback.
+    const userMessage = req.messages.find((m) => m.role === 'user')?.content ?? ''
+    const mode = /^mode: (\S+)$/m.exec(userMessage)?.[1] ?? 'instruct'
+    return respond(bus, req, makeReviserRaw(reviserTextOverride ?? REVISED_WRITER_TEXT, mode))
+  })
   runtime.onAgent('consolidator', (req) =>
     respond(bus, req, makeConsolidatorRaw(req)),
   )
@@ -664,10 +669,10 @@ function makeContinuityAuditorRaw(): string {
   })
 }
 
-function makeReviserRaw(revisedText: string): string {
+function makeReviserRaw(revisedText: string, mode = 'instruct'): string {
   return [
     '=== MODE_CONFIRMED ===',
-    'instruct',
+    mode,
     '=== FIXED_ISSUES ===',
     '=== REVISED_CONTENT ===',
     revisedText,
@@ -703,4 +708,14 @@ function makeConsolidatorRaw(req: AgentRuntimeRequest): string {
     '=== RATIONALE ===',
     'test consolidation',
   ].join('\n')
+}
+
+// Word-count governance tests: swap the canned reviser text per test.
+// Deliberately appended below the stale-field-audit allowlist anchor
+// (line 417) and NOT reset in resetPipelineHarness — callers must clear it
+// in their own afterEach via setReviserTextOverride(null).
+let reviserTextOverride: string | null = null
+
+export function setReviserTextOverride(text: string | null): void {
+  reviserTextOverride = text
 }

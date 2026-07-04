@@ -20,6 +20,7 @@ import {
   SPAN_PRESERVATION_THRESHOLD,
   applyDelta,
   applyChapterApproval,
+  applyWordCountIssue,
   addPlan,
   buildNarrativeReadModel,
   buildPlannerInput,
@@ -4907,15 +4908,23 @@ export async function runFullChapter(
     if (shouldRun('auditing') && pipeline.phase() === 'awaiting_review') {
       callPipelineSync(() => pipeline.auditOnly())
     }
+    // Word-count governance (chapter-end/self-repair overhaul): every fresh
+    // audit report is re-governed from the actual count — inject/refresh/
+    // resolve the deterministic wc-001 first-priority issue. The resume
+    // branch is NOT wrapped: the rehydrated report was governed when recorded.
     currentAudit = shouldRun('auditing')
-      ? await auditChapter(
-          pipeline,
-          input,
-          writerOutput.chapterTitle,
+      ? applyWordCountIssue(
+          await auditChapter(
+            pipeline,
+            input,
+            writerOutput.chapterTitle,
+            effectiveChapterText,
+            plannerOutput.body,
+            callPipeline,
+            signal,
+          ),
           effectiveChapterText,
-          plannerOutput.body,
-          callPipeline,
-          signal,
+          summary.chapterWordCount,
         )
       : (resume?.rehydrate.auditReport as AuditReport)
     if (currentAudit === undefined) {
@@ -5115,10 +5124,17 @@ export async function runFullChapter(
             'pipeline:runRevisionRound: targeted round without a previous audit report',
           )
         }
-        const synthesized = synthesizeTargetedAudit(
-          previousAudit,
-          reviseInput.issues ?? [],
+        // Governed before installation: synthesizeTargetedAudit drops the
+        // evidence-less wc-001 "on trust" — applyWordCountIssue re-injects
+        // or resolves it from the actual revised count.
+        const synthesized = applyWordCountIssue(
+          synthesizeTargetedAudit(
+            previousAudit,
+            reviseInput.issues ?? [],
+            effectiveChapterText,
+          ),
           effectiveChapterText,
+          summary.chapterWordCount,
         )
         currentAudit = callPipelineSync(() =>
           pipeline.installSynthesizedAudit(synthesized),
@@ -5138,9 +5154,13 @@ export async function runFullChapter(
         )
         // Re-audit Strictness Fix §4: a subset re-audit merges with the
         // previous report — modules it didn't run keep their issues.
-        currentAudit = scoped && previousAudit !== undefined
-          ? mergeScopedReaudit(previousAudit, fresh, effectiveScope.modules, effectiveChapterText)
-          : fresh
+        currentAudit = applyWordCountIssue(
+          scoped && previousAudit !== undefined
+            ? mergeScopedReaudit(previousAudit, fresh, effectiveScope.modules, effectiveChapterText)
+            : fresh,
+          effectiveChapterText,
+          summary.chapterWordCount,
+        )
       }
       activeRecorder?.auditReport(currentAudit, auditReportAttemptInput())
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
