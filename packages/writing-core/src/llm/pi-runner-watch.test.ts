@@ -306,7 +306,7 @@ describe('stream path with watch', () => {
     expect(piAiMocks.stream).toHaveBeenCalledTimes(1)
   })
 
-  it('post-sentinel thinking flood settles at +15s wall-clock (卡 CHAPTER END regression)', async () => {
+  it('post-sentinel thinking flood: writer settles immediately (settleMs 0, 卡 CHAPTER END regression)', async () => {
     vi.useFakeTimers()
     piAiMocks.stream.mockImplementation(() =>
       (async function* () {
@@ -325,7 +325,9 @@ describe('stream path with watch', () => {
     const promise = executeStreamWithInstrumentation(
       providerStore, bus, undefined, baseReq(), {},
     )
-    await vi.advanceTimersByTimeAsync(15_001 + 5_000)
+    // writer contract: settleMs 0 — nothing legitimate follows CHAPTER_END,
+    // so the stream settles on sighting, well before the first 5s thinking delta.
+    await vi.advanceTimersByTimeAsync(1_000)
     const result = await promise
 
     expect(result).toMatchObject({
@@ -333,6 +335,39 @@ describe('stream path with watch', () => {
       stopReason: 'stream_settled_after_terminal_sentinel',
     })
     expect(result.content).toContain('CHAPTER_END')
+    expect(healthStates(events)).toContain('settling')
+    expect(healthStates(events)[healthStates(events).length - 1]).toBe('ok')
+  })
+
+  it('post-sentinel thinking flood: reviser still settles at +15s (NOTES window preserved)', async () => {
+    vi.useFakeTimers()
+    piAiMocks.stream.mockImplementation(() =>
+      (async function* () {
+        yield { type: 'start', partial: {} } as const
+        yield { type: 'text_delta', delta: '修订稿。\n=== REVISION_END ===\n' } as const
+        // Delayed tail sections (NOTES) may land up to ~10s after the
+        // sentinel — the reviser's 15s settle window must survive.
+        await new Promise((resolve) => setTimeout(resolve, 10_000))
+        yield { type: 'text_delta', delta: '=== NOTES ===\n迟到的批注。' } as const
+        for (;;) {
+          await new Promise((resolve) => setTimeout(resolve, 5_000))
+          yield { type: 'thinking_delta', delta: 'still thinking…' } as const
+        }
+      })(),
+    )
+    const { bus, events } = makeBus()
+
+    const promise = executeStreamWithInstrumentation(
+      providerStore, bus, undefined, baseReq({ agent: 'reviser', stage: 'revising' }), {},
+    )
+    await vi.advanceTimersByTimeAsync(15_001 + 5_000)
+    const result = await promise
+
+    expect(result).toMatchObject({
+      status: 'degraded',
+      stopReason: 'stream_settled_after_terminal_sentinel',
+    })
+    expect(result.content).toContain('迟到的批注')
     expect(healthStates(events)).toContain('settling')
     expect(healthStates(events)[healthStates(events).length - 1]).toBe('ok')
   })

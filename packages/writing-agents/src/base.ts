@@ -14,6 +14,7 @@ import {
   type Domain,
   type Language,
   type AgentName,
+  agentOutputContract,
 } from "@muses/writing-contracts";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
 import type {
@@ -402,9 +403,7 @@ function hasStandaloneSectionTag(raw: string, tag: string): boolean {
 }
 
 function proseEndTagForAgent(agent: AgentName): string | undefined {
-  if (agent === "writer") return "CHAPTER_END";
-  if (agent === "reviser") return "REVISION_END";
-  return undefined;
+  return agentOutputContract(agent).sentinel;
 }
 
 function isRecoverableProseStopReason(stopReason: string | undefined): boolean {

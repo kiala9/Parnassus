@@ -103,6 +103,16 @@ describe('deadlines', () => {
     expect(watch.nextDeadline()).toEqual({ atMs: 75_000, reason: 'settle-cap' })
   })
 
+  it('settleMs 0: settle deadline == sentinel sighting (stop on sighting)', () => {
+    let t = 0
+    const watch = createRequestWatch({ ...CFG, settleMs: 0 }, () => t)
+    watch.start()
+    watch.firstByte()
+    t = 42_000
+    watch.sentinelSeen()
+    expect(watch.nextDeadline()).toEqual({ atMs: 42_000, reason: 'settle-cap' })
+  })
+
   it('repeated sentinelSeen stays anchored to the first sighting', () => {
     const { watch, tick } = makeWatch(0)
     watch.start()

@@ -18,6 +18,7 @@ export * from "./events.js";
 export * from "./routing.js";
 export * from "./routing-agents.js";
 export * from "./agent.js";
+export * from "./agent-output-contract.js";
 export * from "./pipeline.js";
 export * from "./style.js";
 export * from "./run-archive.js";

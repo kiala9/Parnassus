@@ -17,6 +17,7 @@ import type {
   LlmHealthState,
   PipelinePhase,
 } from '@muses/writing-contracts'
+import { agentOutputContract } from '@muses/writing-contracts'
 import type { EventBus } from '../events/event-bus.js'
 import { hashMessages } from '../util/hash.js'
 import { genId, nowIso } from '../util/id.js'
@@ -75,7 +76,12 @@ const STREAM_TERMINAL_SENTINEL_STOP_REASON =
 // ---------------------------------------------------------------------------
 
 function watchConfigForAgent(agent: AgentRuntimeRequest['agent']): WatchConfig {
-  return { ...DEFAULT_WATCH_CONFIG, hardCapMs: hardCapForAgent(String(agent)) }
+  const contract = agentOutputContract(String(agent))
+  return {
+    ...DEFAULT_WATCH_CONFIG,
+    hardCapMs: contract.hardCapMs,
+    settleMs: contract.settleMs ?? DEFAULT_WATCH_CONFIG.settleMs,
+  }
 }
 
 /**
@@ -1069,9 +1075,7 @@ function degradedProviderStopReason(
 function terminalSentinelForAgent(
   agent: AgentRuntimeRequest['agent'],
 ): string | undefined {
-  if (agent === 'writer') return 'CHAPTER_END'
-  if (agent === 'reviser') return 'REVISION_END'
-  return undefined
+  return agentOutputContract(String(agent)).sentinel
 }
 
 function hasStandaloneTerminalSentinel(raw: string, tag: string): boolean {

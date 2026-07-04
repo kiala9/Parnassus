@@ -12,6 +12,8 @@
 // (never extended by later frames — that per-event reset was the
 // "Writer 卡 CHAPTER END" bug, luga RCA #1).
 
+import { agentOutputContract } from '@muses/writing-contracts'
+
 export type WatchPhase =
   | 'idle'
   | 'connecting'
@@ -80,21 +82,8 @@ export const DEFAULT_WATCH_CONFIG: Omit<WatchConfig, 'hardCapMs'> = {
   backoffCapMs: 60_000,
 }
 
-const HARD_CAP_20_MIN = 1_200_000
-const HARD_CAP_10_MIN = 600_000
-const HARD_CAP_DEFAULT_5_MIN = 300_000
-
-const HARD_CAPS_BY_AGENT: Record<string, number> = {
-  writer: HARD_CAP_20_MIN,
-  planner: HARD_CAP_20_MIN,
-  auditor: HARD_CAP_10_MIN,
-  reviser: HARD_CAP_10_MIN,
-  extractor: HARD_CAP_10_MIN,
-  reconciler: HARD_CAP_10_MIN,
-}
-
 export function hardCapForAgent(agent: string): number {
-  return HARD_CAPS_BY_AGENT[agent] ?? HARD_CAP_DEFAULT_5_MIN
+  return agentOutputContract(agent).hardCapMs
 }
 
 export function isAbortError(e: unknown): boolean {
