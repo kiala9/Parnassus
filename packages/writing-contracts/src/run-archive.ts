@@ -98,6 +98,8 @@ export const RunStagedInfoSchema = z.object({
   recoverable: z.boolean(),
   availableActions: z.array(StagedActionSchema),
   gateSurface: GateSurfaceSchema.optional(),
+  partialAttemptId: z.string().optional(),
+  partialHash: z.string().optional(),
 });
 export type RunStagedInfo = z.infer<typeof RunStagedInfoSchema>;
 

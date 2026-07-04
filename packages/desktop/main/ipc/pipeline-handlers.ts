@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { BrowserWindow, ipcMain } from 'electron'
 import type {
+  DraftStore,
   EventBus,
   Pipeline,
   PipelineDraftEvent,
@@ -530,6 +531,9 @@ interface PipelineInternals {
   readonly bus: EventBus
   readonly runArchiveStore: RunArchiveStore
   readonly snapshotStore: SnapshotStore
+  /** Pipeline's DraftStore (runtime-visible despite the TS `private`; same
+   *  structural-cast access as runArchiveStore). Absent on legacy setups. */
+  readonly draftStore?: DraftStore
   state: RuntimeState
 }
 
@@ -1213,7 +1217,7 @@ async function launchStagedRecovery(
     throw new Error(`pipeline:staged-resolve: run ${runId} is not staged (status: ${meta.status})`)
   }
 
-  const candidate = buildTakeoverCandidate(internals.runArchiveStore, meta)
+  const candidate = buildTakeoverCandidate(internals.runArchiveStore, meta, internals.draftStore)
   if (!candidate) {
     throw new Error(`pipeline:staged-resolve: no takeover candidate for run ${runId}`)
   }
@@ -1395,8 +1399,8 @@ export async function resumeStagedRun(input: IpcRequest['pipeline:resume-staged-
     throw new Error('pipeline:resume-staged-run: staged run is not resumable')
   }
   const baseResume = buildResumeFromCheckpoints(internals.runArchiveStore, input.runId, fromStage)
-  const partialOutput = extractStagePartial(internals.runArchiveStore, input.runId, fromStage)
-  const resume: ResumePlan = { ...baseResume, continuation: { stage: fromStage, partialOutput } }
+  const partial = resolveResumePartial(internals.runArchiveStore, internals.draftStore, meta, fromStage)
+  const resume: ResumePlan = { ...baseResume, continuation: { stage: fromStage, ...partial } }
   const checkpoint = latestCheckpoint(internals.runArchiveStore.readCheckpoints(input.runId), stageProductKind(fromStage))
   const nextAttempt = (checkpoint?.attempt ?? 0) + 1
   const degraded = true
@@ -1509,9 +1513,73 @@ function makeManualPauseStagedInfo(phase: PipelinePhase): RunStagedInfo {
   }
 }
 
-function stageOrphanedRunningRun(store: RunArchiveStore, meta: RunMeta): void {
+/**
+ * Ship 1 (resume-draft-continuity): a run staging out of the writing phase
+ * loses its in-flight prose unless we pin it — pipeline.write() only commits a
+ * draft attempt on success, so the flushed deltas in events.jsonl are the sole
+ * survivor. Reconstruct them and persist an `aborted` writer attempt; the
+ * staged snapshot carries the attempt id + revision so resume is deterministic.
+ * Returns null (no-op) when there is no draft store, no flushed prose, or the
+ * store write fails — staging must never be blocked by materialization.
+ */
+function materializeWritingPartial(
+  store: RunArchiveStore,
+  draftStore: DraftStore | undefined,
+  runId: string,
+  chapter: number,
+): { partialAttemptId: string; partialHash: string } | null {
+  if (!draftStore) return null
+  try {
+    const partial = extractStagePartial(store, runId, 'writing')
+    if (!partial) return null
+    const pinned = draftStore.createWriterAttempt({
+      runId,
+      chapter,
+      text: partial,
+      status: 'aborted',
+    })
+    return { partialAttemptId: pinned.attemptId, partialHash: pinned.revision }
+  } catch (error) {
+    console.warn('[pipeline] failed to materialize writing partial:', { runId, error })
+    return null
+  }
+}
+
+/**
+ * Ship 2 T2.1: resume prefers the materialized partial attempt over
+ * re-extracting deltas — deterministic (no re-extraction drift) and carries
+ * the attempt id for lineage. Falls back to extractStagePartial for archives
+ * predating Ship 1 or when the attempt is unreadable.
+ */
+function resolveResumePartial(
+  store: RunArchiveStore,
+  draftStore: DraftStore | undefined,
+  meta: RunMeta,
+  fromStage: PipelinePhase,
+): { partialOutput: string; partialAttemptId?: string } {
+  const partialAttemptId = meta.staged?.partialAttemptId
+  if (fromStage === 'writing' && partialAttemptId && draftStore) {
+    try {
+      const attempt = draftStore.readAttempt(meta.chapter, partialAttemptId)
+      return { partialOutput: attempt.text, partialAttemptId }
+    } catch (error) {
+      console.warn('[pipeline] resume: materialized partial unreadable, re-extracting:', {
+        runId: meta.runId,
+        partialAttemptId,
+        error,
+      })
+    }
+  }
+  return { partialOutput: extractStagePartial(store, meta.runId, fromStage) }
+}
+
+function stageOrphanedRunningRun(store: RunArchiveStore, meta: RunMeta, draftStore?: DraftStore): void {
   const phase = inferOrphanedRunningPhase(store, meta)
-  const staged = makeManualPauseStagedInfo(phase)
+  let staged = makeManualPauseStagedInfo(phase)
+  if (phase === 'writing') {
+    const materialized = materializeWritingPartial(store, draftStore, meta.runId, meta.chapter)
+    if (materialized) staged = { ...staged, ...materialized }
+  }
   const endedAt = Date.now()
   store.appendEvent(meta.runId, {
     type: 'run-staged',
@@ -1529,7 +1597,7 @@ function stageOrphanedRunningRun(store: RunArchiveStore, meta: RunMeta): void {
   })
 }
 
-function stageOrphanedRunningRuns(store: RunArchiveStore): void {
+function stageOrphanedRunningRuns(store: RunArchiveStore, draftStore?: DraftStore): void {
   const activeRunId = activeRun?.runId ?? null
   for (const entry of store.list()) {
     if (entry.status !== 'running') continue
@@ -1538,7 +1606,7 @@ function stageOrphanedRunningRuns(store: RunArchiveStore): void {
     try {
       const meta = store.readMeta(entry.runId)
       if (meta.status !== 'running') continue
-      stageOrphanedRunningRun(store, meta)
+      stageOrphanedRunningRun(store, meta, draftStore)
     } catch {
       // Preserve list/read/takeover resilience: corrupt running archives should
       // not block healthy runs from surfacing.
@@ -1578,6 +1646,7 @@ type TakeoverCandidate = GateTakeoverCandidate | GateReentryCandidate | WorkerTa
 function buildTakeoverCandidate(
   store: RunArchiveStore,
   meta: RunMeta,
+  draftStore?: DraftStore,
 ): TakeoverCandidate | null {
   const fromStage = meta.staged?.phase
   if (!fromStage) return null
@@ -1647,14 +1716,14 @@ function buildTakeoverCandidate(
   const nextAttempt = (checkpoint?.attempt ?? 0) + 1
 
   if (canResume) {
-    const partialOutput = extractStagePartial(store, meta.runId, fromStage)
+    const partial = resolveResumePartial(store, draftStore, meta, fromStage)
     return {
       kind: 'resume',
       meta,
       fromStage,
       resume: {
         ...baseResume,
-        continuation: { stage: fromStage, partialOutput },
+        continuation: { stage: fromStage, ...partial },
       },
       previousAttempt: nextAttempt - 1,
       nextAttempt,
@@ -1755,7 +1824,7 @@ function buildDecisionGateResumeFromCheckpoints(
 }
 
 type PipelineWithResumeContinuation = Pipeline & {
-  setResumeContinuation(partial: string | null): void
+  setResumeContinuation(partial: string | null, partialAttemptId?: string | null): void
 }
 
 export function wirePipelineHandlers(dependencies: PipelineHandlerDependencies = {}): void {
@@ -1815,7 +1884,7 @@ export function registerPipelineHandlers(
     const current = bookManager.getCurrent()
     if (!current) return []
     const internals = current.pipeline as unknown as PipelineInternals
-    stageOrphanedRunningRuns(internals.runArchiveStore)
+    stageOrphanedRunningRuns(internals.runArchiveStore, internals.draftStore)
     return handleRunsList(internals.runArchiveStore)
   })
 
@@ -1839,7 +1908,7 @@ export function registerPipelineHandlers(
       }
       if (!current) throw new Error('no active book')
       const internals = current.pipeline as unknown as PipelineInternals
-      stageOrphanedRunningRuns(internals.runArchiveStore)
+      stageOrphanedRunningRuns(internals.runArchiveStore, internals.draftStore)
       return handleRunsRead(internals.runArchiveStore, input)
     },
   )
@@ -1902,10 +1971,18 @@ export function registerPipelineHandlers(
       input: IpcRequest['pipeline:purge-staged-run'],
     ): Promise<IpcResponse['pipeline:purge-staged-run']> => {
       // SP-K T6: purge is a pure archive mutation — operate on the run's OWN
-      // book archive directly (no instance, no focus switch).
+      // book archive directly (no instance, no focus switch). Partial-attempt
+      // draft cleanup (Ship 1 T1.3) stays best-effort: only wired when the
+      // run's book is the currently focused one, since draftStore (unlike
+      // FsRunArchiveStore) has no foreign-book construction path yet.
       const { store, bookId } = locateRunArchiveStore(input.runId)
+      const current = bookManager.getCurrent()
+      const draftStore =
+        current && current.summary.bookId === bookId
+          ? (current.pipeline as unknown as PipelineInternals).draftStore
+          : undefined
       const meta = store.readMeta(input.runId)
-      const result = handlePurgeStagedRun(store, input)
+      const result = handlePurgeStagedRun(store, input, draftStore)
       liveRuns.unbindPipeline(input.runId)
       bookManager.releaseIfUnbound(bookId)
       broadcastForHandler(null, 'event:run-purged', {
@@ -1937,6 +2014,9 @@ export function registerPipelineHandlers(
     ): Promise<IpcResponse['pipeline:resume-staged-run']> => {
       // SP-K T5b (luga minor 5): delegate to the exported fn — the inline
       // body was a verbatim duplicate (pipelineDeps === the wiring deps).
+      // fix/resume-draft-continuity's materialized-partial resume logic
+      // (resolveResumePartial) already lives inside resumeStagedRun — it
+      // merged there automatically outside this conflict hunk (see :1387-1409).
       return resumeStagedRun(input)
     },
   )
@@ -1953,7 +2033,7 @@ export function registerPipelineHandlers(
       if (bookManager.isRunInFlight()) throw new Error('run in flight')
 
       const internals = current.pipeline as unknown as PipelineInternals
-      stageOrphanedRunningRuns(internals.runArchiveStore)
+      stageOrphanedRunningRuns(internals.runArchiveStore, internals.draftStore)
 
       // Find the latest takeover-capable staged run for this chapter. A raw
       // staged meta is not enough: worker phases also need a valid retry/resume
@@ -1974,7 +2054,7 @@ export function registerPipelineHandlers(
       let candidate: TakeoverCandidate | null = null
       for (const meta of candidates) {
         try {
-          candidate = buildTakeoverCandidate(internals.runArchiveStore, meta)
+          candidate = buildTakeoverCandidate(internals.runArchiveStore, meta, internals.draftStore)
         } catch {
           candidate = null
         }
@@ -4579,6 +4659,7 @@ export async function runFullChapter(
         if (resume.continuation) {
           ;(pipeline as PipelineWithResumeContinuation).setResumeContinuation(
             resume.continuation.partialOutput,
+            resume.continuation.partialAttemptId ?? null,
           )
         }
       })
@@ -5642,12 +5723,27 @@ export async function runFullChapter(
           currentIndex,
           latestContinuityPatchGuard,
         )
-        const infoWithGateSurface = attachContinuityGateSurface(
+        let infoWithGateSurface = attachContinuityGateSurface(
           infoWithReviseSurface,
           pipeline,
           runId,
           input.chapter,
         )
+        // Ship 1: pin the in-flight prose before archiving the staged record.
+        // Skipped when a releasable product exists (softMin case above — the
+        // full text already lives in the chapter-draft checkpoint).
+        if (infoWithGateSurface.phase === 'writing' && !releasableProduct) {
+          activeRecorder?.flushPending()
+          const materialized = materializeWritingPartial(
+            internals.runArchiveStore,
+            internals.draftStore,
+            runId,
+            input.chapter,
+          )
+          if (materialized) {
+            infoWithGateSurface = { ...infoWithGateSurface, ...materialized }
+          }
+        }
         if (activeRecorder) {
           activeRecorder.stage(infoWithGateSurface, totals)
         } else {

@@ -632,6 +632,27 @@ describe("GateSurfaceSchema (SP-D Task 5)", () => {
     expect(meta.staged?.gateSurface).toBeUndefined();
   });
 
+  it("RunStagedInfoSchema parses optional materialized partial fields", () => {
+    const meta = RunMetaSchema.parse({
+      runId: "r1",
+      chapter: 5,
+      bookId: "b1",
+      startedAt: 1,
+      status: "staged",
+      recordingComplete: true,
+      staged: {
+        reason: "user-cancelled",
+        phase: "writing",
+        recoverable: true,
+        availableActions: ["resume"],
+        partialAttemptId: "attempt-000001",
+        partialHash: "sha256:1234567890abcdef",
+      },
+    });
+    expect(meta.staged?.partialAttemptId).toBe("attempt-000001");
+    expect(meta.staged?.partialHash).toBe("sha256:1234567890abcdef");
+  });
+
   it("run-staged event parses with a formalized gateSurface", () => {
     const event = RunArchiveEventSchema.parse({
       type: "run-staged",

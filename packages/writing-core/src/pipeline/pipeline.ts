@@ -318,6 +318,10 @@ export class Pipeline {
   private routeOverride: PipelineRouteOverride | undefined = undefined;
   private streamSink: ((d: AgentDelta) => void) | null = null;
   private resumeContinuation: string | undefined = undefined;
+  /** Draft attempt id of the materialized aborted partial feeding
+   *  resumeContinuation — consumed by write() as the committed attempt's
+   *  parentAttemptId (resume lineage). Cleared with resumeContinuation. */
+  private resumeContinuationAttemptId: string | undefined = undefined;
   private draftStore: DraftStore | undefined;
   private onFeedDog: ((draft: FeedDogMemoDraft, liveText: string) => void) | undefined;
   private draftEventSink: PipelineDraftEventSink | null = null;
@@ -1477,9 +1481,12 @@ export class Pipeline {
     }
   }
 
-  /** P6-3c Ship 4 — one-shot continuation context for the next agent call. */
-  setResumeContinuation(partial: string | null): void {
+  /** P6-3c Ship 4 — one-shot continuation context for the next agent call.
+   *  `partialAttemptId` (Ship 2 resume lineage) is the materialized aborted
+   *  attempt backing the partial, if any. */
+  setResumeContinuation(partial: string | null, partialAttemptId?: string | null): void {
     this.resumeContinuation = partial ?? undefined;
+    this.resumeContinuationAttemptId = partialAttemptId ?? undefined;
   }
 
   /**
@@ -1514,6 +1521,7 @@ export class Pipeline {
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
+    this.resumeContinuationAttemptId = undefined;
     this.userEditedThisChapter = false;
   }
 
@@ -1548,6 +1556,7 @@ export class Pipeline {
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
+    this.resumeContinuationAttemptId = undefined;
     this.userEditedThisChapter = false;
     this.clearPendingContinuityGate();
     this.sm.transitionTo("awaiting_compose", "user-invoke");
@@ -1586,6 +1595,7 @@ export class Pipeline {
     this.latestChapterText = input.text;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
+    this.resumeContinuationAttemptId = undefined;
     this.clearPendingContinuityGate();
     // Imported chapters are also user-authored — treat them the same as a
     // direct editDraft() for style-baseline purposes.
@@ -1994,17 +2004,21 @@ export class Pipeline {
     // writes are authoritative — failures propagate (fail loud, spec §6).
     if (this.draftStore && typeof this.latestChapterText === "string"
       && this.latestChapterText.trim().length > 0) {
+      const parentAttemptId = this.resumeContinuationAttemptId;
+      this.resumeContinuationAttemptId = undefined;
       const pinned = this.draftStore.createWriterAttempt({
         runId: this.activeRunId ?? "no-run",
         chapter: this.chapter(),
         ...(this.latestChapterTitle !== undefined ? { title: this.latestChapterTitle } : {}),
         text: this.latestChapterText,
+        ...(parentAttemptId !== undefined ? { parentAttemptId } : {}),
       });
       this.emitDraftEvent({
         kind: "draft-attempt",
         chapter: this.chapter(),
         attemptId: pinned.attemptId,
         revision: pinned.revision,
+        ...(parentAttemptId !== undefined ? { parentAttemptId } : {}),
         agent: "writer",
         stage: "writing",
         status: "committed",
@@ -3146,6 +3160,7 @@ export class Pipeline {
   /** After completed/failed, call this to begin the next chapter. */
   reset(): void {
     this.resumeContinuation = undefined;
+    this.resumeContinuationAttemptId = undefined;
     this.latestChapterTitle = undefined;
     this.clearPendingContinuityGate();
     this.sm.transitionTo("idle", "user-invoke");
@@ -3173,6 +3188,7 @@ export class Pipeline {
     this.pendingBookBible = undefined;
     this.clearPendingContinuityGate();
     this.resumeContinuation = undefined;
+    this.resumeContinuationAttemptId = undefined;
     this.latestChapterTitle = undefined;
     this.lastVerificationScope = undefined;
     this.extractionChain = { status: "idle", conflicts: 0 };
@@ -3211,6 +3227,7 @@ export class Pipeline {
     this.pendingPlanMemo = undefined;
     this.clearPendingContinuityGate();
     this.resumeContinuation = undefined;
+    this.resumeContinuationAttemptId = undefined;
     this.userEditedThisChapter = false;
     this.sm.forceTo(input.targetPhase, { chapter: input.chapter });
   }
@@ -3999,6 +4016,7 @@ export class Pipeline {
     this.latestExtractorCandidates = undefined;
     this.currentChapterTag = undefined;
     this.resumeContinuation = undefined;
+    this.resumeContinuationAttemptId = undefined;
     this.userEditedThisChapter = false;
     this.sm.forceTo("idle", { chapter: targetChapter });
     this.bus.emit({

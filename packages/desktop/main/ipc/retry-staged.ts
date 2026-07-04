@@ -72,7 +72,7 @@ export interface ResumePlan {
     reconcilerProposal?: StatePatchProposal;
     auditReport?: AuditReport;
   };
-  readonly continuation?: { stage: PipelinePhase; partialOutput: string };
+  readonly continuation?: { stage: PipelinePhase; partialOutput: string; partialAttemptId?: string };
   /** Inputs the live downstream stages need, reconstructed from checkpoints. */
   readonly products: {
     memo?: string;

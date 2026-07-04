@@ -83,6 +83,9 @@ export interface DraftStore {
     readonly chapter: number;
     readonly title?: string;
     readonly text: string;
+    readonly status?: DraftAttemptStatus;
+    /** Resume lineage: the materialized aborted partial this draft continues. */
+    readonly parentAttemptId?: string;
     readonly route?: DraftRouteRef;
   }): PinnedDraft;
   createImportAttempt(input: {
@@ -121,6 +124,13 @@ export interface DraftStore {
   readAttempt(chapter: number, attemptId: string): PinnedDraft;
   listAttempts(chapter: number): readonly DraftAttempt[];
   resolvePrevious(chapter: number, fromAttemptId: string): DraftAttempt | undefined;
+  /**
+   * Remove a non-committed attempt (e.g. the materialized aborted partial when
+   * its staged run is purged). Throws on committed attempts — history of good
+   * drafts is never deleted through this path. If the removed attempt was the
+   * head (lone-partial chapter), the chapter draft state is cleared.
+   */
+  removeAttempt(chapter: number, attemptId: string): void;
 }
 
 export class DraftStoreError extends Error {
@@ -191,6 +201,8 @@ export class InMemoryDraftStore implements DraftStore {
     readonly chapter: number;
     readonly title?: string;
     readonly text: string;
+    readonly status?: DraftAttemptStatus;
+    readonly parentAttemptId?: string;
     readonly route?: DraftRouteRef;
   }): PinnedDraft {
     return this.createRootAttempt(input, "writing", "writer");
@@ -256,6 +268,8 @@ export class InMemoryDraftStore implements DraftStore {
       readonly chapter: number;
       readonly title?: string;
       readonly text: string;
+      readonly status?: DraftAttemptStatus;
+      readonly parentAttemptId?: string;
       readonly route?: DraftRouteRef;
     },
     stage: Extract<DraftStage, "writing" | "import">,
@@ -263,29 +277,37 @@ export class InMemoryDraftStore implements DraftStore {
   ): PinnedDraft {
     const attemptId = this.nextId();
     const revision = draftRevision(input.text);
-    const committedAt = this.now();
+    const createdAt = this.now();
+    const status = input.status ?? "committed";
     const attempt: DraftAttempt = {
       attemptId,
       chapter: input.chapter,
       runId: input.runId,
       ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.parentAttemptId !== undefined ? { parentAttemptId: input.parentAttemptId } : {}),
       stage,
       agent,
-      status: "committed",
+      status,
       revision,
       draftPath: "draft.md",
       contentRef: `attempts/${attemptId}.md`,
       issueIds: [],
-      createdAt: committedAt,
-      committedAt,
+      createdAt,
+      ...(status === "committed" ? { committedAt: createdAt } : {}),
       ...(input.route !== undefined ? { route: input.route } : {}),
       productRefs: {},
     };
     const state = this.stateFor(input.chapter);
+    // A non-committed (aborted partial) attempt never displaces an existing
+    // head — the chapter keeps its last good draft; the partial only joins the
+    // attempt history. It becomes head only when the chapter has nothing else.
+    const keepHead = status !== "committed" && state.headAttemptId !== undefined;
     state.attempts.push(attempt);
     state.contents.set(attemptId, input.text);
-    state.headAttemptId = attemptId;
-    state.headRevision = revision;
+    if (!keepHead) {
+      state.headAttemptId = attemptId;
+      state.headRevision = revision;
+    }
     return this.pinnedFrom(input.chapter, attempt);
   }
 
@@ -295,6 +317,36 @@ export class InMemoryDraftStore implements DraftStore {
     } catch (error) {
       if (error instanceof DraftNotFoundError) return undefined;
       throw error;
+    }
+  }
+
+  removeAttempt(chapter: number, attemptId: string): void {
+    const state = this.requireState(chapter);
+    const attempt = this.requireAttempt(chapter, attemptId);
+    if (attempt.status === "committed") {
+      throw new DraftStoreError(
+        `InMemoryDraftStore: refusing to remove committed attempt ${attemptId}`,
+      );
+    }
+    state.attempts = state.attempts
+      .filter((entry) => entry.attemptId !== attemptId)
+      .map((entry) => {
+        if (entry.parentAttemptId !== attemptId) return entry;
+        // The removed partial was this attempt's lineage parent — clear the
+        // reference instead of leaving it dangling (resolvePrevious throws).
+        const { parentAttemptId: _dropped, ...rest } = entry;
+        return rest;
+      });
+    state.contents.delete(attemptId);
+    if (state.headAttemptId === attemptId) {
+      const next = state.attempts[state.attempts.length - 1];
+      if (next) {
+        state.headAttemptId = next.attemptId;
+        state.headRevision = next.revision;
+      } else {
+        delete state.headAttemptId;
+        delete state.headRevision;
+      }
     }
   }
 

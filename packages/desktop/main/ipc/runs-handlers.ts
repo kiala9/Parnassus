@@ -1,7 +1,7 @@
 /**
  * runs:list / runs:read - read ports over the RunArchiveStore for 3b/3c.
  */
-import type { RunArchiveStore } from '@muses/writing-core'
+import type { DraftStore, RunArchiveStore } from '@muses/writing-core'
 import type { IpcRequest, IpcResponse } from '../../shared/ipc-contract.js'
 
 /** Synthetic planner-preview runs use this runId prefix so they can be opened
@@ -42,6 +42,7 @@ const PURGEABLE_STATUSES: ReadonlySet<string> = new Set([
 export function handlePurgeStagedRun(
   store: RunArchiveStore,
   input: IpcRequest['pipeline:purge-staged-run'],
+  draftStore?: DraftStore,
 ): IpcResponse['pipeline:purge-staged-run'] {
   const meta = store.readMeta(input.runId)
   if (!PURGEABLE_STATUSES.has(meta.status)) {
@@ -49,6 +50,22 @@ export function handlePurgeStagedRun(
       `pipeline:purge-staged-run: only staged or terminal stranded runs can be purged ` +
         `(status=${meta.status}; live running and completed runs are protected)`,
     )
+  }
+  // Ship 1 T1.3: purging the staged run also removes its materialized partial
+  // attempt — otherwise the aborted half-draft leaks as an orphaned node in
+  // the chapter's draft history. Best-effort: cleanup failure never blocks the
+  // purge itself (the attempt may already be gone).
+  const partialAttemptId = meta.staged?.partialAttemptId
+  if (partialAttemptId && draftStore) {
+    try {
+      draftStore.removeAttempt(meta.chapter, partialAttemptId)
+    } catch (error) {
+      console.warn('[pipeline] purge: failed to remove partial attempt:', {
+        runId: input.runId,
+        partialAttemptId,
+        error,
+      })
+    }
   }
   const result = store.purgeRun(input.runId)
   const after = store.readMeta(input.runId)

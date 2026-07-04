@@ -98,12 +98,16 @@ export abstract class BaseAgent<TIn, TOut>
     );
   }
 
-  /** Build the one-shot continuation instruction for resumed prose stages. */
+  /** Build the one-shot continuation instruction for resumed prose stages.
+   *  Ship 2 (resume-draft-continuity): the old wording ("可以重述已经写好的部分")
+   *  licensed full regeneration — the model kept discarding the interrupted
+   *  draft and starting over. The instruction now pins the written prose. */
   protected buildContinuationMessage(_input: TIn): string {
     return (
-      "上面是你上一次被中断/未完成的输出。请在其基础上继续，并输出本阶段【完整】的最终结果："
+      "上面是你上一次被中断/未完成的输出。请以它为准继续写作，并输出本阶段【完整】的最终结果："
       + "必须包含本阶段要求的所有分节标记（如 === CHAPTER_TITLE === / === CHAPTER_CONTENT === / 结束标记）"
-      + "或完整的 JSON 结构；为保证可被解析，可以重述已经写好的部分，重点是把未完成的部分补全到结束。"
+      + "或完整的 JSON 结构。已经写好的部分必须逐字原样保留——不得改写、缩写、润色或另起新稿；"
+      + "从中断处自然衔接，把未完成的部分续写补全到结束。"
     );
   }
 

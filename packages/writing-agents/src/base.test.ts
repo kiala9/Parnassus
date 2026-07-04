@@ -175,7 +175,8 @@ describe("BaseAgent", () => {
     expect(captured.at(-2)?.content).toContain("前半段被截断的正文");
     expect(captured.at(-1)?.content).toContain("继续");
     expect(captured.at(-1)?.content).toContain("完整】的最终结果");
-    expect(captured.at(-1)?.content).toContain("可以重述已经写好的部分");
+    expect(captured.at(-1)?.content).toContain("逐字原样保留");
+    expect(captured.at(-1)?.content).not.toContain("可以重述");
   });
 
   it("retries parseResponse via corrective reply up to 2 times then succeeds", async () => {

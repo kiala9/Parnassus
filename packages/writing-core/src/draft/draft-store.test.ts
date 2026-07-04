@@ -42,6 +42,131 @@ describe("InMemoryDraftStore", () => {
     });
   });
 
+  it("creates an aborted writer attempt when requested", () => {
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => "attempt-000001",
+    });
+
+    const pinned = store.createWriterAttempt({
+      runId: "run-1",
+      chapter: 12,
+      text: "中断前正文",
+      status: "aborted",
+    });
+
+    expect(pinned.text).toBe("中断前正文");
+    expect(store.readAttempt(12, pinned.attemptId)).toEqual(pinned);
+    expect(store.listAttempts(12)[0]).toMatchObject({
+      attemptId: "attempt-000001",
+      stage: "writing",
+      agent: "writer",
+      status: "aborted",
+    });
+  });
+
+  it("keeps the existing committed head when an aborted attempt is pinned", () => {
+    const ids = ["attempt-000001", "attempt-000002"];
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => ids.shift()!,
+    });
+
+    const good = store.createWriterAttempt({ runId: "run-1", chapter: 12, text: "好稿" });
+    store.createWriterAttempt({
+      runId: "run-2",
+      chapter: 12,
+      text: "中断稿",
+      status: "aborted",
+    });
+
+    expect(store.pinHead(12).attemptId).toBe(good.attemptId);
+    expect(store.pinHead(12).text).toBe("好稿");
+    expect(store.listAttempts(12)).toHaveLength(2);
+    expect(store.readAttempt(12, "attempt-000002").text).toBe("中断稿");
+  });
+
+  it("removeAttempt deletes an aborted attempt and keeps the head", () => {
+    const ids = ["attempt-000001", "attempt-000002"];
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => ids.shift()!,
+    });
+    const good = store.createWriterAttempt({ runId: "run-1", chapter: 12, text: "好稿" });
+    store.createWriterAttempt({ runId: "run-2", chapter: 12, text: "中断稿", status: "aborted" });
+
+    store.removeAttempt(12, "attempt-000002");
+
+    expect(store.listAttempts(12)).toHaveLength(1);
+    expect(store.pinHead(12).attemptId).toBe(good.attemptId);
+  });
+
+  it("removeAttempt refuses committed attempts", () => {
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => "attempt-000001",
+    });
+    store.createWriterAttempt({ runId: "run-1", chapter: 12, text: "好稿" });
+    expect(() => store.removeAttempt(12, "attempt-000001")).toThrow(/committed/);
+  });
+
+  it("removeAttempt on a lone aborted head empties the chapter", () => {
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => "attempt-000001",
+    });
+    store.createWriterAttempt({ runId: "run-1", chapter: 12, text: "中断稿", status: "aborted" });
+
+    store.removeAttempt(12, "attempt-000001");
+
+    expect(store.listAttempts(12)).toHaveLength(0);
+    expect(store.tryPinHead(12)).toBeUndefined();
+  });
+
+  it("threads parentAttemptId onto a writer attempt (resume lineage)", () => {
+    const ids = ["attempt-000001", "attempt-000002"];
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => ids.shift()!,
+    });
+    store.createWriterAttempt({ runId: "run-1", chapter: 12, text: "中断稿", status: "aborted" });
+    store.createWriterAttempt({
+      runId: "run-2",
+      chapter: 12,
+      text: "中断稿 + 续写完成",
+      parentAttemptId: "attempt-000001",
+    });
+
+    expect(store.listAttempts(12)[1]).toMatchObject({
+      attemptId: "attempt-000002",
+      status: "committed",
+      parentAttemptId: "attempt-000001",
+    });
+    expect(store.resolvePrevious(12, "attempt-000002")?.attemptId).toBe("attempt-000001");
+  });
+
+  it("removeAttempt clears lineage references on surviving children", () => {
+    const ids = ["attempt-000001", "attempt-000002"];
+    const store = new InMemoryDraftStore({
+      now: () => "2026-06-10T00:00:00.000Z",
+      nextId: () => ids.shift()!,
+    });
+    store.createWriterAttempt({ runId: "run-1", chapter: 12, text: "中断稿", status: "aborted" });
+    store.createWriterAttempt({
+      runId: "run-2",
+      chapter: 12,
+      text: "续写完成",
+      parentAttemptId: "attempt-000001",
+    });
+
+    store.removeAttempt(12, "attempt-000001");
+
+    const child = store.listAttempts(12)[0]!;
+    expect(child.attemptId).toBe("attempt-000002");
+    expect(child.parentAttemptId).toBeUndefined();
+    expect(store.resolvePrevious(12, "attempt-000002")).toBeUndefined();
+  });
+
   it("publishes a revision workspace with compare-and-swap", () => {
     const ids = ["attempt-000001", "attempt-000002", "workspace-000001"];
     const store = new InMemoryDraftStore({

@@ -82,6 +82,91 @@ describe("FsDraftStore writer attempts", () => {
     expect(readdirSync(dir).some((name) => name.startsWith(".tmp-"))).toBe(false);
   });
 
+  it("keeps draft.md and the committed head when an aborted attempt is pinned", () => {
+    const s = store(["attempt-000001", "attempt-000002"]);
+
+    const good = s.createWriterAttempt({ runId: "run-1", chapter: 12, text: "好稿" });
+    s.createWriterAttempt({ runId: "run-2", chapter: 12, text: "中断稿", status: "aborted" });
+
+    const dir = path.join(root, ".swarm", "drafts", "0012");
+    expect(readFileSync(path.join(dir, "draft.md"), "utf-8")).toBe("好稿");
+    expect(readFileSync(path.join(dir, "attempts", "attempt-000002.md"), "utf-8")).toBe("中断稿");
+    expect(s.pinHead(12).attemptId).toBe(good.attemptId);
+    expect(readJson(path.join(dir, "attempts", "index.json"))).toMatchObject({
+      headAttemptId: "attempt-000001",
+    });
+  });
+
+  it("removeAttempt deletes the aborted attempt files and keeps draft.md", () => {
+    const s = store(["attempt-000001", "attempt-000002"]);
+    s.createWriterAttempt({ runId: "run-1", chapter: 12, text: "好稿" });
+    s.createWriterAttempt({ runId: "run-2", chapter: 12, text: "中断稿", status: "aborted" });
+
+    s.removeAttempt(12, "attempt-000002");
+
+    const dir = path.join(root, ".swarm", "drafts", "0012");
+    expect(existsSync(path.join(dir, "attempts", "attempt-000002.md"))).toBe(false);
+    expect(existsSync(path.join(dir, "attempts", "attempt-000002.json"))).toBe(false);
+    expect(readFileSync(path.join(dir, "draft.md"), "utf-8")).toBe("好稿");
+    expect(s.listAttempts(12)).toHaveLength(1);
+    expect(s.pinHead(12).attemptId).toBe("attempt-000001");
+  });
+
+  it("removeAttempt on a lone aborted head clears the chapter draft state", () => {
+    const s = store(["attempt-000001"]);
+    s.createWriterAttempt({ runId: "run-1", chapter: 12, text: "中断稿", status: "aborted" });
+
+    s.removeAttempt(12, "attempt-000001");
+
+    const dir = path.join(root, ".swarm", "drafts", "0012");
+    expect(existsSync(path.join(dir, "attempts", "index.json"))).toBe(false);
+    expect(existsSync(path.join(dir, "draft.md"))).toBe(false);
+    expect(s.listAttempts(12)).toHaveLength(0);
+  });
+
+  it("threads parentAttemptId and clears it when the parent partial is removed", () => {
+    const s = store(["attempt-000001", "attempt-000002"]);
+    s.createWriterAttempt({ runId: "run-1", chapter: 12, text: "中断稿", status: "aborted" });
+    s.createWriterAttempt({
+      runId: "run-2",
+      chapter: 12,
+      text: "中断稿 + 续写完成",
+      parentAttemptId: "attempt-000001",
+    });
+    expect(s.listAttempts(12)[1]).toMatchObject({
+      attemptId: "attempt-000002",
+      parentAttemptId: "attempt-000001",
+    });
+
+    s.removeAttempt(12, "attempt-000001");
+
+    const child = s.listAttempts(12)[0]!;
+    expect(child.attemptId).toBe("attempt-000002");
+    expect(child.parentAttemptId).toBeUndefined();
+  });
+
+  it("persists an aborted writer attempt when requested", () => {
+    const s = store(["attempt-000001"]);
+
+    const pinned = s.createWriterAttempt({
+      runId: "run-1",
+      chapter: 12,
+      text: "中断前正文",
+      status: "aborted",
+    });
+
+    const dir = path.join(root, ".swarm", "drafts", "0012");
+    expect(readFileSync(path.join(dir, "draft.md"), "utf-8")).toBe("中断前正文");
+    expect(readFileSync(path.join(dir, "attempts", "attempt-000001.md"), "utf-8")).toBe("中断前正文");
+    expect(readJson(path.join(dir, "attempts", "attempt-000001.json"))).toMatchObject({
+      attemptId: "attempt-000001",
+      stage: "writing",
+      agent: "writer",
+      status: "aborted",
+    });
+    expect(s.readAttempt(12, pinned.attemptId)).toEqual(pinned);
+  });
+
   it("hydrates head and attempts from disk after process restart", () => {
     const first = store(["attempt-000001"]);
     const pinned = first.createWriterAttempt({
