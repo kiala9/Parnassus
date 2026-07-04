@@ -162,6 +162,31 @@ describe('buildLlmCallOptions', () => {
     expect(opts.reasoningEffort).toBe('high')
   })
 
+  it('no route maxTokens → defaults to the model metadata ceiling (always on the wire)', () => {
+    // pi-ai only sends max_tokens when options.maxTokens is set; omitting it
+    // hands the provider its server default (Volcano Ark: 4096 — burned
+    // entirely by reasoning before any prose, runs fb2803ef/29430a74).
+    const h = {
+      api: 'openai-completions',
+      model: { id: 'glm-5-2-260617', api: 'openai-completions', reasoning: false, maxTokens: 16384 },
+    } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(h, baseReq(), 'tok')
+    expect(opts.maxTokens).toBe(16384)
+  })
+
+  it('route maxTokens overrides the model metadata ceiling', () => {
+    const h = {
+      api: 'openai-completions',
+      model: { id: 'glm-5-2-260617', api: 'openai-completions', reasoning: false, maxTokens: 16384 },
+    } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({ route: { ...baseReq().route, maxTokens: 32768 } }),
+      'tok',
+    )
+    expect(opts.maxTokens).toBe(32768)
+  })
+
   it('routed deepseek-format model with no explicit effort emits auto-on reasoning', () => {
     const dsv4Model = {
       id: 'deepseek-v4-pro',

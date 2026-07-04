@@ -309,8 +309,16 @@ export function buildLlmCallOptions(
   return {
     apiKey,
     ...(isCodexResponses ? {} : { temperature: req.route.temperature }),
-    ...(!isCodexResponses && req.route.maxTokens !== undefined
-      ? { maxTokens: req.route.maxTokens }
+    // ALWAYS send an explicit max_tokens (route override first, then the
+    // model's metadata ceiling): pi-ai only puts max_tokens on the wire when
+    // options.maxTokens is set — model.maxTokens alone is metadata. Omitting
+    // it hands the provider its server-side default (Volcano Ark: 4096),
+    // which a reasoning model burns entirely on thinking before writing a
+    // word (runs fb2803ef / 29430a74). opencode works against the same
+    // sites precisely because it sends the registry output limit explicitly.
+    ...(!isCodexResponses
+      && (req.route.maxTokens ?? modelHandle.model?.maxTokens) !== undefined
+      ? { maxTokens: req.route.maxTokens ?? modelHandle.model?.maxTokens }
       : {}),
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
