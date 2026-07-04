@@ -362,8 +362,8 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     const writeResult = (await pipeline.write({
       context: composeResult,
       memo: planResult.body,
-      // hardMin gate = floor(targetWords*0.70); mock draft is ~131 words,
-      // so target 150 (hardMin 105) keeps the smoke chain green.
+      // hardMin gate = floor(targetWords*0.50); mock draft is ~131 words,
+      // so target 150 (hardMin 75) keeps the smoke chain green.
       targetWords: 150,
       softMin: 80,
     })) as { chapterTitle: string; chapterText: string };
@@ -397,8 +397,8 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     const writeResult = (await pipeline.write({
       context: composeResult,
       memo: planResult.body,
-      // hardMin gate = floor(targetWords*0.70); mock draft is ~131 words,
-      // so target 150 (hardMin 105) keeps the smoke chain green.
+      // hardMin gate = floor(targetWords*0.50); mock draft is ~131 words,
+      // so target 150 (hardMin 75) keeps the smoke chain green.
       targetWords: 150,
       softMin: 80,
     })) as { chapterTitle: string; chapterText: string };
@@ -447,8 +447,8 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     const writeResult = (await pipeline.write({
       context: composeResult,
       memo: planResult.body,
-      // hardMin gate = floor(targetWords*0.70); mock draft is ~131 words,
-      // so target 150 (hardMin 105) keeps the smoke chain green.
+      // hardMin gate = floor(targetWords*0.50); mock draft is ~131 words,
+      // so target 150 (hardMin 75) keeps the smoke chain green.
       targetWords: 150,
       softMin: 80,
     })) as { chapterTitle: string; chapterText: string };
@@ -527,8 +527,8 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     await pipeline.write({
       context: composeResult,
       memo: planResult.body,
-      // hardMin gate = floor(targetWords*0.70); mock draft is ~131 words,
-      // so target 150 (hardMin 105) keeps the smoke chain green.
+      // hardMin gate = floor(targetWords*0.50); mock draft is ~131 words,
+      // so target 150 (hardMin 75) keeps the smoke chain green.
       targetWords: 150,
       softMin: 80,
     });

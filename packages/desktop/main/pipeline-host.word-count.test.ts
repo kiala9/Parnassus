@@ -15,9 +15,9 @@ import {
 } from './pipeline-host.test-utils'
 
 // Word-count governance (chapter-end/self-repair overhaul spec §B/§C).
-// Book target 3000 → softMin 2550, hardMin 2100, resolve threshold
+// Book target 3000 → softMin 2550, hardMin 1500, resolve threshold
 // ceil(2550×0.95) = 2423. The shared mock writer draft is exactly 2100
-// latin words: at hardMin (band-accepted by the writer gate, no self-repair)
+// latin words: in the band (accepted by the writer gate, no self-repair)
 // but under softMin → the pipeline must inject wc-001 as the first issue.
 const TARGET_WORDS = 3000
 

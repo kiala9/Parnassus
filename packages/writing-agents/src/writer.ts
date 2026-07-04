@@ -155,7 +155,7 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     if (msg.includes("hardMin")) {
       return (
         `你上一稿字数严重不足（${msg}）。请在保留已有情节、人物与连贯性的前提下，`
-        + `将本章扩写到约 ${input.targetWords} 字（不少于 0.70×目标字数），`
+        + `将本章扩写到约 ${input.targetWords} 字（不少于 0.50×目标字数），`
         + `重新输出完整章节（保留 === CHAPTER_TITLE === / === CHAPTER_CONTENT === / 结束标记）。`
       );
     }
@@ -181,11 +181,15 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
       throw new Error("WriterAgent: missing CHAPTER_CONTENT block");
     }
     // Two-tier word gate (chapter-end/self-repair overhaul): only a
-    // truncated draft (< 70% of target) is worth a blocking full-chapter
+    // truncated draft (< 50% of target) is worth a blocking full-chapter
     // self-repair rewrite. A merely-short draft (≥ hardMin, < softMin)
     // is accepted here — the pipeline injects a first-priority word-count
-    // issue and the revise loop expands it incrementally.
-    const hardMin = Math.floor(input.targetWords * 0.70);
+    // issue and the revise loop expands it incrementally. 50%, not 70%:
+    // the writer model pool stably lands 1600-2200 on a 3000 target
+    // (live-run 2026-07-04, run 082754ed), so a 70% floor re-enabled the
+    // blocking rewrite for every draft; true truncation is already caught
+    // by the missing-CHAPTER_END structural check before word counting.
+    const hardMin = Math.floor(input.targetWords * 0.50);
     const wordCount = countChineseLikeWords(chapterText);
     if (wordCount < hardMin) {
       throw new ContractViolationError(
