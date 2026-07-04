@@ -1139,6 +1139,31 @@ function emitMissingFinishReasonRecovery(
   })
 }
 
+/**
+ * Prompt-level thinking suppression (live-run-triage E20/E21): GLM/Qwen
+ * deployments default reasoning ON server-side; omitting reasoningEffort
+ * does NOT turn it off, and a 4096-capped route can burn its entire output
+ * budget on hidden thinking (run 29430a74: 4×4096 tokens, zero prose).
+ * Those families honour a chat-template directive in the last user message.
+ * Applied only when the resolved effort is "off" (route 'none', or the
+ * registry reports no usable levels) — an explicit effort keeps thinking.
+ */
+function thinkingSuppressionDirective(
+  req: AgentRuntimeRequest,
+  modelHandle: ModelHandle,
+): string | undefined {
+  const effort = resolveEffectiveReasoning(
+    req.reasoningEffort,
+    req.route.reasoningEffort,
+    (modelHandle as { model?: Model<string> }).model,
+  )
+  if (effort !== undefined) return undefined
+  const id = modelHandle.model.id
+  if (/glm/i.test(id)) return '/nothink'
+  if (/qwen/i.test(id)) return '/no_think'
+  return undefined
+}
+
 function toPiAiContext(
   req: AgentRuntimeRequest,
   modelHandle: ModelHandle,
@@ -1147,13 +1172,22 @@ function toPiAiContext(
     .filter((message) => message.role === 'system')
     .map((message) => message.content)
     .join('\n\n')
+  const suppression = thinkingSuppressionDirective(req, modelHandle)
+  const lastUserIndex = req.messages.reduce(
+    (last, message, index) => (message.role === 'user' ? index : last),
+    -1,
+  )
   const messages = req.messages
     .filter((message) => message.role !== 'system')
-    .map((message): Message => {
+    .map((message, _mapped, _arr): Message => {
       if (message.role === 'user') {
+        const isSuppressionTarget =
+          suppression !== undefined && req.messages[lastUserIndex] === message
         return {
           role: 'user',
-          content: message.content,
+          content: isSuppressionTarget
+            ? `${message.content}\n${suppression}`
+            : message.content,
           timestamp: Date.now(),
         }
       }
