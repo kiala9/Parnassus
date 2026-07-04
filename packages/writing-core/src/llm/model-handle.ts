@@ -211,7 +211,14 @@ export function getModelHandle(
           cacheWrite: 0,
         },
         contextWindow: 128000,
-        maxTokens: 4096,
+        // 16384, not 4096: this default IS the request's max_tokens when the
+        // route doesn't override it, and a Chinese 3000-char chapter needs
+        // ~6k+ completion tokens. The old 4096 default silently truncated
+        // every custom-provider writer call at exactly 4096 (run 4c41641e /
+        // 29430a74 — mistaken for a provider-side cap). Sites with a lower
+        // real ceiling clamp or reject; per-route maxTokens remains the
+        // override for those.
+        maxTokens: 16384,
       };
 
   return {
