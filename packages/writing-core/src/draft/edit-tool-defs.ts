@@ -19,7 +19,7 @@ const issueIdsProperty = {
 const baselineRevisionProperty = {
   type: "string",
   description:
-    "当前草稿 scratch 的 revision。第一次编辑用任务给出的初始 revision；之后必须原样回显上一次工具结果返回的 revision",
+    "当前草稿 scratch 的 revision（信息字段：用于留痕，不再作为拒绝依据）。尽量回显最近一次工具结果返回的 revision；第一次编辑用任务给出的初始 revision",
 } as const;
 
 const summaryProperty = {

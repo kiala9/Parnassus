@@ -213,7 +213,19 @@ describe("runReviserToolLoop", () => {
   });
 
   it("validation errors beyond maxToolErrors → failed/max_tool_errors", async () => {
-    const bad = (id: string): ToolCall => replaceCall(id, "sha256:bogus");
+    // re-anchoring: a bogus revision no longer fails — an unresolvable
+    // oldText anchor is the canonical validation error now.
+    const bad = (id: string): ToolCall => ({
+      id,
+      name: "replace_range",
+      arguments: {
+        baselineRevision: draftRevision(DRAFT_TEXT),
+        oldText: "草稿里不存在的原文",
+        newText: "任意",
+        issueIds: ["issue-1"],
+        summary: "锚不上",
+      },
+    } as ToolCall);
     const { ctx } = buildHarness([
       { toolCalls: [bad("c1")] },
       { toolCalls: [bad("c2")] },
@@ -229,7 +241,17 @@ describe("runReviserToolLoop", () => {
     // resumed run's recorder was detached). The failure path must persist
     // WHAT was rejected onto the bus so the next field occurrence is
     // diagnosable from the logs pane alone.
-    const bad = (id: string): ToolCall => replaceCall(id, "sha256:bogus");
+    const bad = (id: string): ToolCall => ({
+      id,
+      name: "replace_range",
+      arguments: {
+        baselineRevision: draftRevision(DRAFT_TEXT),
+        oldText: "草稿里不存在的原文",
+        newText: "任意",
+        issueIds: ["issue-1"],
+        summary: "锚不上",
+      },
+    } as ToolCall);
     const { ctx } = buildHarness([
       { toolCalls: [bad("c1")] },
       { toolCalls: [bad("c2")] },
@@ -246,7 +268,7 @@ describe("runReviserToolLoop", () => {
     expect(deg.source).toBe("reviser-tool-loop.max_tool_errors");
     expect(deg.reason).toContain("replace_range");
     // rejected oldText / error detail must be present (truncated is fine)
-    expect(deg.reason).toContain("revision");
+    expect(deg.reason).toContain("不存在的原文");
   });
 
   it("exceeding maxEditOps → failed/max_edit_ops", async () => {
@@ -264,7 +286,8 @@ describe("runReviserToolLoop", () => {
             name: "insert",
             arguments: {
               baselineRevision: draftRevision(DRAFT_TEXT.replace("第二段有问题。", "第二段已收紧。")),
-              charStart: 0,
+              anchorText: "第一段。",
+              position: "before",
               text: "新开头。",
               issueIds: ["issue-1"],
               summary: "补开头",
@@ -289,7 +312,8 @@ describe("runReviserToolLoop", () => {
             name: "insert",
             arguments: {
               baselineRevision: draftRevision(DRAFT_TEXT.replace("第二段有问题。", "第二段已收紧。")),
-              charStart: 0,
+              anchorText: "第一段。",
+              position: "before",
               text: "再补一句。",
               issueIds: [],
               summary: "补一句",
@@ -317,8 +341,19 @@ describe("runReviserToolLoop", () => {
 
   it("feeds tool validation error text back to the model as user message", async () => {
     const baseline = draftRevision(DRAFT_TEXT);
+    const badAnchor: ToolCall = {
+      id: "c1",
+      name: "replace_range",
+      arguments: {
+        baselineRevision: baseline,
+        oldText: "草稿里不存在的原文",
+        newText: "任意",
+        issueIds: ["issue-1"],
+        summary: "锚不上",
+      },
+    } as ToolCall;
     const { ctx, requests } = buildHarness([
-      { toolCalls: [replaceCall("c1", "sha256:bogus")] },
+      { toolCalls: [badAnchor] },
       { toolCalls: [replaceCall("c2", baseline)] },
       { toolCalls: [finishCall("c3")] },
     ]);
@@ -326,7 +361,35 @@ describe("runReviserToolLoop", () => {
     expect(outcome.status).toBe("finished");
     const secondRequest = requests[1]!;
     const feedback = secondRequest.messages.filter((m) => m.role === "user").at(-1);
-    expect(feedback?.content).toContain("stale_baseline");
+    expect(feedback?.content).toContain("old_text_mismatch");
+  });
+
+  it("a batch sharing one pre-batch baselineRevision all lands (E13 regression, loop level)", async () => {
+    const baseline = draftRevision(DRAFT_TEXT);
+    const batch: ToolCall[] = [
+      replaceCall("c1", baseline),
+      {
+        id: "c2",
+        name: "insert",
+        arguments: {
+          baselineRevision: baseline, // NOT updated — same pre-batch echo
+          anchorText: "第三段。",
+          position: "after",
+          text: "第四段补写。",
+          issueIds: ["issue-1"],
+          summary: "批量第二刀",
+        },
+      } as ToolCall,
+    ];
+    const { ctx, scratch } = buildHarness([
+      { toolCalls: batch },
+      { toolCalls: [finishCall("c3")] },
+    ]);
+    const outcome = await runReviserToolLoop(buildInput(), ctx);
+    expect(outcome.status).toBe("finished");
+    expect(scratch.applied).toHaveLength(2);
+    expect(scratch.text).toContain("第二段已收紧。");
+    expect(scratch.text).toContain("第四段补写。");
   });
 
   it("does not include continuationFrom messages", async () => {

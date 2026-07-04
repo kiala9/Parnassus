@@ -358,7 +358,7 @@ function buildToolLoopSystemPrompt(): string {
     "规则：",
     "1. 只能通过工具修改草稿：replace_range（替换）、insert（插入）、delete（删除）。",
     "2. 用文字定位，不用偏移：oldText / anchorText 必须从草稿逐字复制（含标点和换行）且在全章唯一；不唯一就扩大上下文。不要提供字符偏移。",
-    "3. 每次工具调用的 baselineRevision 必须是最新的草稿 revision：第一次编辑用任务给出的初始 revision，之后用上一次工具结果返回的 revision。",
+    "3. 可以在一条消息里同时发出多个互不依赖的编辑调用：宿主会按顺序逐个应用到最新草稿上，并按 oldText / anchorText 原文定位（同批调用可共用同一个 baselineRevision）。每次工具结果会返回最新 revision；若某次调用因原文已被前一编辑改动而失败（old_text_mismatch），先读工具结果再重发。",
     "4. 每个编辑操作在 issueIds 里标注它服务的 issue id（来自给定子集，不得扩展）。",
     "5. 只处理给定的 issue 子集；做最小必要修改，不要重写整章。",
     "6. 全部修改完成后必须调用 finish_revision 收尾，列出已修复的 issue id。",
