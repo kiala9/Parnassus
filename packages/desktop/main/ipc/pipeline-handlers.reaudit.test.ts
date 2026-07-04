@@ -2036,6 +2036,25 @@ async function waitForReviseGateContinuitySettled(): Promise<void> {
   throw new Error('timed out waiting for continuitySettled revise-gate-pending')
 }
 
+/** Ghost-gate fix helper: wait until the delegation teardown broadcast a
+ *  cleared continuity gate (pending undefined) AND a later broadcast re-parked
+ *  a fresh pending review (the relaunched sidecar's verdict). Returns the
+ *  re-parked payload. */
+async function waitForGhostBusterThenRepark(): Promise<RendererEvents['event:continuity-audit-gate'] | undefined> {
+  for (let i = 0; i < 100; i += 1) {
+    const gates = fakeBroadcast.mock.calls
+      .filter(([, channel]) => channel === 'event:continuity-audit-gate')
+      .map(([, , payload]) => payload as RendererEvents['event:continuity-audit-gate'])
+    const ghostIndex = gates.findIndex((gate) => gate.pending === undefined)
+    if (ghostIndex >= 0) {
+      const repark = gates.slice(ghostIndex + 1).find((gate) => gate.pending !== undefined)
+      if (repark) return repark
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  return undefined
+}
+
 async function waitForReviseCall(pipeline: FullChapterPipeline): Promise<void> {
   for (let i = 0; i < 50; i += 1) {
     if (pipeline.revise.mock.calls.length > 0) return
@@ -2811,6 +2830,61 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForRunEnded()
   })
 
+  it("relaunches the CA sidecar and unfreezes the gate after revise consumes a delegated issue", async () => {
+    const store = new InMemoryRunArchiveStore()
+    let sidecarRuns = 0
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      runContinuitySidecar: async () => {
+        sidecarRuns += 1
+        return sidecarRuns === 1
+          ? {
+              attached: true,
+              pendingAudit: blockedContinuityReview({ acceptances: [] }),
+              requiresSecondConfirmation: true,
+            }
+          : { attached: true, pendingAudit: undefined, requiresSecondConfirmation: false }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get("pipeline:begin-chapter-full-run")!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+    expect(sidecarRuns).toBe(1)
+
+    await handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'delegate-to-reviser',
+      issueId: 'ci-sidecar',
+    })
+
+    // 运行 Revise: the delegated continuity_patch issue is auto-included and
+    // requestContinuityReauditForNextCandidate clears the stale CA state. The
+    // renderer must be told the old gate is gone (ghost-gate fix) and the
+    // sidecar must re-run on the revised candidate instead of freezing the
+    // round-1 verdict forever (soft-lock fix).
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "run" })
+    await waitForReviseCall(pipeline)
+
+    expect(pipeline.requestContinuityReauditForNextCandidate).toHaveBeenCalledTimes(1)
+    // Sidecar relaunched clean -> the revise gate finally settles.
+    await waitForReviseGateContinuitySettled()
+    expect(sidecarRuns).toBe(2)
+    // Ghost-buster broadcast: at least one gate event with the pending cleared.
+    const gates = fakeBroadcast.mock.calls
+      .filter(([, channel]) => channel === 'event:continuity-audit-gate')
+      .map(([, , payload]) => payload as RendererEvents['event:continuity-audit-gate'])
+    expect(gates.some((gate) => gate.pending === undefined)).toBe(true)
+    expect(findBroadcastPayload('event:run-error')).toBeUndefined()
+
+    // The soft-lock is gone: accepting the now-clean draft ends the run.
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await waitForRunEnded()
+  })
+
   it("accept-all-warn skips continuity issues already delegated to the reviser", async () => {
     const store = new InMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
@@ -2940,19 +3014,20 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     ])
     expect(pipeline.requestContinuityReauditForNextCandidate).toHaveBeenCalledOnce()
 
-    await waitForNthReviseGatePending(2)
-    // Component 5 v3: the forced re-audit is NOT honored mid-loop (fresh
-    // preflight signals only exist post-extraction) — the round-1 sidecar
-    // call is still the only one at gate #2.
-    expect(sidecarCalls).toBe(1)
+    // Ghost-gate/soft-lock fix: the forced re-audit is honored right after
+    // the revise round — the sidecar relaunches on the revised candidate and
+    // its clean verdict settles the gate mid-loop (the old post-accept-only
+    // contract dead-locked: accept was disabled while unsettled).
+    await waitForReviseGateContinuitySettled()
+    expect(sidecarCalls).toBe(2)
+    expect(pipeline.consumeContinuityReauditRequest).toHaveBeenCalled()
 
     await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
     await waitForRunEnded()
 
-    // The post-accept verification pass consumes the forced request and
-    // re-runs 大CA against the final candidate.
-    expect(pipeline.consumeContinuityReauditRequest).toHaveBeenCalled()
-    expect(sidecarCalls).toBeGreaterThanOrEqual(2)
+    // The forced request was consumed mid-loop — the post-accept verification
+    // pass has nothing left to re-run.
+    expect(sidecarCalls).toBe(2)
   })
 
   it("rejects delegation for info-level continuity issues", async () => {
@@ -3062,24 +3137,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       selectedIssueIds: ['ca-revise:ca-sidecar-blocked:ci-sidecar'],
     })
 
-    // Component 5 v3: the forced re-audit runs in the post-accept
-    // verification pass — accept first, then the new review parks the run.
+    // Ghost-gate/soft-lock fix: the forced re-audit relaunches right after
+    // the revise round; the still-blocked NEW review re-parks the gate
+    // mid-loop — no post-accept pass needed.
     await waitForReviseCall(pipeline)
-    expect(sidecarCalls).toBe(1)
-    // gate#2 registration races the broadcast counter — poll the skip until
-    // the fresh resolver exists.
-    let skipped = false
-    for (let i = 0; i < 100 && !skipped; i += 1) {
-      try {
-        await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
-        skipped = true
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      }
-    }
-    expect(skipped).toBe(true)
-
     await waitForContinuityGateReview('ca-after-revise')
+    expect(sidecarCalls).toBe(2)
     const pending = findLastBroadcastPayload('event:continuity-audit-gate')
       ?.pending as ContinuityAuditReview
     expect(pending.issues.map((issue) => issue.id)).toEqual(['ci-after'])
@@ -3092,6 +3155,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       note: 'accepted new blocker for test cleanup',
     })
     await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
     await waitForRunEnded()
   })
 
@@ -5649,24 +5713,20 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     await waitForNthReviseGatePending(2)
-    const continuityBroadcastsBeforeSkip = fakeBroadcast.mock.calls
-      .filter((call) => call[1] === 'event:continuity-audit-gate').length
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
-    // v3: the delegated patch's forced re-audit runs in the post-accept
-    // verification pass; the mock sidecar re-parks the blocked review —
-    // settle it to release the run.
-    for (let i = 0; i < 100; i += 1) {
-      const count = fakeBroadcast.mock.calls
-        .filter((call) => call[1] === 'event:continuity-audit-gate').length
-      if (count > continuityBroadcastsBeforeSkip) break
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
+    // Ghost-gate/soft-lock fix: the delegated patch's forced re-audit runs
+    // right after the revise round — the mock sidecar re-parks the blocked
+    // review mid-loop (after the ghost-buster cleared the stale gate). Settle
+    // it on the live gate, then accept the draft.
+    const reparked = await waitForGhostBusterThenRepark()
+    expect((reparked?.pending as { reviewId?: string } | undefined)?.reviewId)
+      .toBe('ca-sidecar-blocked')
     await handlers.get('continuity:resolve-gate')!(null, {
       runId,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
     })
     await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -5769,22 +5829,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(reviseInput.issues?.[0]?.continuityPatchContext).toBeUndefined()
 
     await waitForNthReviseGatePending(2)
-    const continuityBroadcastsBeforeSkip = fakeBroadcast.mock.calls
-      .filter((call) => call[1] === 'event:continuity-audit-gate').length
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
-    // v3: settle the post-accept verification gate to release the run.
-    for (let i = 0; i < 100; i += 1) {
-      const count = fakeBroadcast.mock.calls
-        .filter((call) => call[1] === 'event:continuity-audit-gate').length
-      if (count > continuityBroadcastsBeforeSkip) break
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
+    // Ghost-gate/soft-lock fix: same mid-loop re-park as the rehydrate test —
+    // settle the relaunched review on the live gate, then accept the draft.
+    const reparked = await waitForGhostBusterThenRepark()
+    expect((reparked?.pending as { reviewId?: string } | undefined)?.reviewId)
+      .toBe('ca-sidecar-blocked')
     await handlers.get('continuity:resolve-gate')!(null, {
       runId,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
     })
     await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
     await waitForRunEnded()
   })
 

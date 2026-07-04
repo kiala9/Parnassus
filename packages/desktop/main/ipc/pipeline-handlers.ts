@@ -5409,6 +5409,28 @@ export async function runFullChapter(
       )) {
         const continuityPipeline = pipeline as unknown as PipelineWithContinuity
         continuityPipeline.requestContinuityReauditForNextCandidate()
+        // The delegated issues are now reviser input and the stale CA state was
+        // just cleared. Tear the round-1 gate down so the re-audit owns the next
+        // decision point (ghost-gate + soft-lock fix):
+        //  1. release the parked waitForContinuityGate so its monitor exits
+        //     ('approve' here has no pipeline side effects — the pending review
+        //     it guarded is already void) instead of dangling on a resolver
+        //     whose accept/skip actions would throw against cleared state,
+        //  2. drop the resolver + replay payload so window reloads cannot
+        //     resurrect the ghost gate,
+        //  3. reset the sidecar job + monitor locals so the loop's lazy start
+        //     relaunches the CA on the revised candidate (consuming the forced
+        //     re-audit request instead of deferring it past an unreachable
+        //     post-accept pass),
+        //  4. broadcast the cleared gate so the renderer stops rendering the
+        //     round-1 verdict.
+        const parkedResolver = pendingContinuityGates.get(runId)
+        clearPendingContinuityGate(runId)
+        parkedResolver?.('approve')
+        continuityDelegations.delete(runId)
+        continuitySidecar = undefined
+        continuitySidecarMonitor = undefined
+        broadcastContinuityGateState(runId, win, pipeline, input.chapter)
       }
 
       const reviseInput: ReviserInput = {
