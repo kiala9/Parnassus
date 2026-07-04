@@ -96,7 +96,8 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
       );
     }
     lines.push(
-      `请为第 ${input.chapterNumber} 章产生 memo。严格按 YAML frontmatter + markdown 格式输出。`,
+      `请为第 ${input.chapterNumber} 章产生 memo。严格按 YAML frontmatter + markdown 格式输出，`
+        + `并在 memo 完整输出后单独一行写出 === PLAN_END === 哨兵，哨兵之后不要再输出任何内容。`,
     );
     return lines.join("\n");
   }
@@ -106,7 +107,12 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
     input: PlannerInput,
     _ctx: AgentContext,
   ): PlannerOutput {
-    const { frontmatter, body } = extractFrontmatterAndBody(raw);
+    // Tolerant sentinel: cut at a standalone === PLAN_END === line when the
+    // model emits one (it terminates the settle window upstream); absence is
+    // fully legal — old plans and sentinel-ignoring models parse unchanged.
+    const { frontmatter, body } = extractFrontmatterAndBody(
+      stripFromPlanEndSentinel(raw),
+    );
     if (!body) {
       throw new Error("PlannerAgent: empty memo body");
     }
@@ -148,4 +154,10 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
       rawResponse: raw,
     };
   }
+}
+
+function stripFromPlanEndSentinel(raw: string): string {
+  const match = raw.match(/^===\s*PLAN_END\s*===\s*$/im);
+  if (match?.index === undefined) return raw;
+  return raw.slice(0, match.index).trimEnd();
 }

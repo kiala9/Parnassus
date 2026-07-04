@@ -145,3 +145,35 @@ describe("PlannerAgent.parseResponse", () => {
     expect(parsed.frontmatter.wordBudget).toBe(2500);
   });
 });
+
+describe("PlannerAgent PLAN_END sentinel (tolerant)", () => {
+  function wrapFrontmatter(yaml: string, body = "## 当前任务\n推进。"): string {
+    return `---\n${yaml}\n---\n\n${body}`;
+  }
+  const YAML = "chapter: 5\ngoal: 测试\nisGoldenOpening: false";
+
+  it("buildUserMessage instructs ending with a standalone PLAN_END sentinel", () => {
+    const msg = builder.buildUserMessage(baseInput());
+    expect(msg).toContain("=== PLAN_END ===");
+  });
+
+  it("parses sentinel-free output unchanged (old plans / models that ignore the instruction)", () => {
+    const parsed = parser.parseResponse(wrapFrontmatter(YAML), baseInput(), stubCtx);
+    expect(parsed.frontmatter.goal).toBe("测试");
+    expect(parsed.body).toBe("## 当前任务\n推进。");
+  });
+
+  it("strips a trailing PLAN_END sentinel from the body", () => {
+    const raw = `${wrapFrontmatter(YAML)}\n\n=== PLAN_END ===\n`;
+    const parsed = parser.parseResponse(raw, baseInput(), stubCtx);
+    expect(parsed.body).not.toContain("PLAN_END");
+    expect(parsed.body.trim().endsWith("推进。")).toBe(true);
+  });
+
+  it("ignores everything after a standalone PLAN_END line (post-sentinel chatter)", () => {
+    const raw = `${wrapFrontmatter(YAML)}\n\n=== PLAN_END ===\n\n顺便说一句这里还有多余的话。`;
+    const parsed = parser.parseResponse(raw, baseInput(), stubCtx);
+    expect(parsed.body).not.toContain("多余的话");
+    expect(parsed.body).toContain("推进。");
+  });
+});

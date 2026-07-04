@@ -11,6 +11,7 @@ import type { AgentName, ResolvedRoute } from "@muses/writing-contracts";
 import { BaseAgent } from "./base.js";
 import type { ComposerOutput } from "./composer.js";
 import type { PlannerOutput } from "./planner.js";
+import { PlannerAgent } from "./planner.js";
 import { ReviserAgent, type ReviserInput } from "./reviser.js";
 import { WriterAgent, type WriterInput } from "./writer.js";
 
@@ -224,5 +225,34 @@ describe("BaseAgent runtime result guards", () => {
 
     expect(out.revisedText).toBe("这是一段有结束哨兵的完整修订正文。");
     expect(out.notes).toEqual([]);
+  });
+
+  it("recovers planner stopReason=length when content carries the PLAN_END sentinel", async () => {
+    // New behavior from the agent output contract table: planner now has a
+    // prose end tag, so a length-flagged result whose text still reached the
+    // sentinel is salvaged instead of thrown (luga plan-review nit 1).
+    const agent = new PlannerAgent();
+    const raw = [
+      "---",
+      "chapter: 1",
+      "goal: 测试目标",
+      "isGoldenOpening: false",
+      "---",
+      "",
+      "## 当前任务",
+      "推进。",
+      "",
+      "=== PLAN_END ===",
+    ].join("\n");
+    const ctx = buildCtx(
+      "planner",
+      runtimeResult(raw, { stopReason: "length" }),
+      "planning",
+    );
+
+    const out = await agent.invoke({ chapterNumber: 1 }, ctx);
+
+    expect(out.frontmatter.goal).toBe("测试目标");
+    expect(out.body).not.toContain("PLAN_END");
   });
 });
