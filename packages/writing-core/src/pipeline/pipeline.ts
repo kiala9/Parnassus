@@ -807,9 +807,12 @@ export class Pipeline {
       this.pendingContinuityFailure = undefined;
       this.continuitySkipped = false;
       this.continuitySkipReason = undefined;
-      if (continuityBlockingIssues(review).length > 0) {
-        this.pendingContinuityAudit = review;
-      }
+      // A fresh attach is the authoritative CA verdict for the current
+      // candidate: blocking issues park at the gate; a clean review must also
+      // CLEAR any stale blocked review left pending by an earlier attach,
+      // otherwise continuitySettled() keeps reading the outdated block.
+      this.pendingContinuityAudit =
+        continuityBlockingIssues(review).length > 0 ? review : undefined;
 
       return { attached: true };
     } catch (e) {

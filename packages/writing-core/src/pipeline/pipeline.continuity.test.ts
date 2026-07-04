@@ -1343,6 +1343,43 @@ describe("P7-3 pending audit decision + CA sidecar tracking", () => {
       expect(pipeline.requiresSecondConfirmation()).toBe(true);
     });
 
+    it("clears a stale blocked pending review when a re-run sidecar attaches clean (delegation re-audit)", async () => {
+      // Regression: runContinuitySidecar only overwrote pendingContinuityAudit
+      // when the fresh review had blocking issues — a CLEAN re-audit left the
+      // stale blocked review pending, so continuitySettled() stayed false and
+      // the gate froze on the old verdict forever.
+      const registry = new AgentRegistry();
+      let call = 0;
+      registerContinuityAuditor(registry, (input) => {
+        call += 1;
+        return call === 1
+          ? makeContinuityReview(input.chapterRange, [makeIssue("ci-stale-block", "block")])
+          : makeContinuityReview(input.chapterRange);
+      });
+      const pipeline = buildPipeline({
+        initialState: stateAt(10),
+        registry,
+      });
+      parkAtDecisions(pipeline, 10);
+      const token1 = { ...baseToken };
+      pipeline.setCurrentCandidateToken(token1);
+      pipeline.preselectAuditDecision("approve", token1);
+
+      await pipeline.runContinuitySidecar(token1, []);
+      expect(pendingReview(pipeline)?.issues.map((issue) => issue.id)).toEqual(["ci-stale-block"]);
+      expect(pipeline.continuitySettled()).toBe(false);
+
+      // Revised candidate → sidecar re-runs and comes back clean.
+      const token2 = { ...baseToken, roundIndex: 1, candidateHash: "def" };
+      pipeline.setCurrentCandidateToken(token2);
+      pipeline.preselectAuditDecision("approve", token2);
+      const result = await pipeline.runContinuitySidecar(token2, []);
+
+      expect(result.attached).toBe(true);
+      expect(pendingReview(pipeline)).toBeUndefined();
+      expect(pipeline.continuitySettled()).toBe(true);
+    });
+
     it("keeps failed sidecar attempts at the revise decision gate for explicit skip/retry", async () => {
       const registry = new AgentRegistry();
       registerContinuityAuditor(registry, () => {
