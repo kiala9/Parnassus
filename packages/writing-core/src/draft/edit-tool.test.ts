@@ -65,7 +65,8 @@ describe("draft edit tools", () => {
       name: "insert",
       arguments: {
         baselineRevision: scratch.revision,
-        charStart: 1,
+        anchorText: "甲",
+        position: "after",
         text: "一",
         issueIds: ["issue-1"],
         summary: "插入",
@@ -94,22 +95,162 @@ describe("draft edit tools", () => {
     expect(deleted.operation.newText).toBe("");
   });
 
-  it("rejects stale baseline revision", () => {
+  it("applies an op with a stale baselineRevision when oldText resolves (re-anchoring)", () => {
     const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: "正文" });
 
-    expect(() => applyDraftEditTool(scratch, parseDraftToolCall({
+    const applied = applyDraftEditTool(scratch, parseDraftToolCall({
       id: "call-1",
       name: "replace_range",
       arguments: {
         baselineRevision: "sha256:stale",
-        charStart: 0,
-        charEnd: 2,
         oldText: "正文",
         newText: "新文",
         issueIds: ["issue-1"],
-        summary: "错基线",
+        summary: "旧基线但锚文本可定位",
       },
-    }))).toThrow(DraftEditValidationError);
+    }));
+
+    expect(scratch.text).toBe("新文");
+    // The chain is host-stamped from the actual scratch revision, not the echo.
+    expect(applied.beforeRevision).not.toBe("sha256:stale");
+  });
+
+  it("applies a whole batch sharing the pre-batch baselineRevision (E13 regression)", () => {
+    const scratch = createDraftEditScratch({
+      attemptId: "attempt-000002",
+      text: "他瞬间抬手。灯光刺目。她眼底闪过一丝慌乱。",
+    });
+    const preBatchRevision = scratch.revision;
+    const batch = [
+      { oldText: "瞬间", newText: "刹那", summary: "去套路词1" },
+      { oldText: "刺目", newText: "炽烈", summary: "去套路词2" },
+      { oldText: "眼底闪过一丝", newText: "指尖收紧，掩不住", summary: "去套路神态" },
+    ];
+
+    const applied = batch.map((args, i) =>
+      applyDraftEditTool(scratch, parseDraftToolCall({
+        id: `call-${i + 1}`,
+        name: "replace_range",
+        arguments: {
+          baselineRevision: preBatchRevision,
+          ...args,
+          issueIds: ["issue-ps-002"],
+        },
+      })),
+    );
+
+    expect(scratch.text).toBe("他刹那抬手。灯光炽烈。她指尖收紧，掩不住慌乱。");
+    expect(scratch.applied).toHaveLength(3);
+    // Internal revision chain intact despite the shared echoed baseline.
+    expect(applied[1]?.beforeRevision).toBe(applied[0]?.afterRevision);
+    expect(applied[2]?.beforeRevision).toBe(applied[1]?.afterRevision);
+  });
+
+  it("applies a batched delete sharing the pre-batch revision", () => {
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: "甲多余乙" });
+    const preBatchRevision = scratch.revision;
+
+    applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-1",
+      name: "replace_range",
+      arguments: {
+        baselineRevision: preBatchRevision,
+        oldText: "甲",
+        newText: "开头",
+        issueIds: [],
+        summary: "先改头",
+      },
+    }));
+    applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-2",
+      name: "delete",
+      arguments: {
+        baselineRevision: preBatchRevision,
+        oldText: "多余",
+        issueIds: [],
+        summary: "批量删除",
+      },
+    }));
+
+    expect(scratch.text).toBe("开头乙");
+  });
+
+  it("re-locates a batched insert anchor shifted by a prior op", () => {
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: "第一句。第二句。" });
+    const preBatchRevision = scratch.revision;
+
+    applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-1",
+      name: "replace_range",
+      arguments: {
+        baselineRevision: preBatchRevision,
+        oldText: "第一句",
+        newText: "很长很长的第一句",
+        issueIds: [],
+        summary: "扩写第一句",
+      },
+    }));
+    applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-2",
+      name: "insert",
+      arguments: {
+        baselineRevision: preBatchRevision,
+        anchorText: "第二句。",
+        position: "after",
+        text: "补一句。",
+        issueIds: [],
+        summary: "锚点已被前一编辑移位",
+      },
+    }));
+
+    expect(scratch.text).toBe("很长很长的第一句。第二句。补一句。");
+  });
+
+  it("fails old_text_mismatch when a prior batch op destroyed the anchor (budget-worthy conflict)", () => {
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: "他瞬间抬手。" });
+    const preBatchRevision = scratch.revision;
+
+    applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-1",
+      name: "replace_range",
+      arguments: {
+        baselineRevision: preBatchRevision,
+        oldText: "瞬间抬手",
+        newText: "抬手",
+        issueIds: [],
+        summary: "先删掉瞬间",
+      },
+    }));
+    const textAfterA = scratch.text;
+
+    expect(() => applyDraftEditTool(scratch, parseDraftToolCall({
+      id: "call-2",
+      name: "replace_range",
+      arguments: {
+        baselineRevision: preBatchRevision,
+        oldText: "瞬间",
+        newText: "刹那",
+        issueIds: [],
+        summary: "锚文本已被毁",
+      },
+    }))).toThrow(/找不到 oldText/);
+    expect(scratch.text).toBe(textAfterA);
+  });
+
+  it("rejects insert without anchorText (charStart is a hint, not an anchor)", () => {
+    const scratch = createDraftEditScratch({ attemptId: "attempt-000002", text: "正文" });
+
+    expect(() => parseDraftToolCall({
+      id: "call-1",
+      name: "insert",
+      arguments: {
+        baselineRevision: scratch.revision,
+        charStart: 1,
+        text: "一",
+        issueIds: [],
+        summary: "无锚插入",
+      },
+    })).toThrow(DraftEditValidationError);
   });
 
   it("rejects oldText that does not appear in the scratch text", () => {
@@ -226,7 +367,8 @@ describe("draft edit tools", () => {
       name: "insert",
       arguments: {
         baselineRevision: emptyInsert.revision,
-        charStart: 1,
+        anchorText: "正",
+        position: "after",
         text: "",
         issueIds: ["issue-1"],
         summary: "空插入",
@@ -273,23 +415,18 @@ describe("executeDraftToolCall", () => {
       id: "call-1",
       name: "replace_range",
       arguments: {
-        baselineRevision: "sha256:stale",
-        charStart: 0,
-        charEnd: 2,
-        oldText: "正文",
+        baselineRevision: scratch.revision,
+        oldText: "不存在的原文",
         newText: "新文",
         issueIds: ["issue-1"],
-        summary: "错基线",
+        summary: "锚文本不在草稿里",
       },
     });
 
     expect(result.ok).toBe(false);
-    expect(result.error).toEqual({
-      code: "stale_baseline",
-      message: "baselineRevision does not match the current scratch revision",
-      retryable: true,
-    });
-    expect(result.content).toContain("stale_baseline");
+    expect(result.error?.code).toBe("old_text_mismatch");
+    expect(result.error?.retryable).toBe(true);
+    expect(result.content).toContain("old_text_mismatch");
   });
 
   it("returns structured retryable errors for no-op edit calls", async () => {
@@ -301,7 +438,8 @@ describe("executeDraftToolCall", () => {
       name: "insert",
       arguments: {
         baselineRevision: scratch.revision,
-        charStart: 0,
+        anchorText: "正文",
+        position: "before",
         text: "",
         issueIds: ["issue-1"],
         summary: "空操作",
@@ -325,7 +463,8 @@ describe("executeDraftToolCall", () => {
       name: "insert",
       arguments: {
         baselineRevision: scratch.revision,
-        charStart: 2,
+        anchorText: "正文",
+        position: "after",
         text: "补句。",
         issueIds: ["issue-1"],
         summary: "补句",

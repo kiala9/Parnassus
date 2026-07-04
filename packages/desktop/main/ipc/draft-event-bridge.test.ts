@@ -131,10 +131,12 @@ describe('bridgeDraftEventsToRecorder', () => {
       tool: 'delete',
       issueIds: [],
       summary: '',
-      error: { code: 'stale_baseline', message: 'baseline mismatch' },
+      // old_text_mismatch: stale_baseline no longer exists (edit-op re-anchoring);
+      // this test only verifies opaque error pass-through, code value is arbitrary.
+      error: { code: 'old_text_mismatch', message: 'anchor not found' },
     })
 
     expect(draftAttempts[0]).toMatchObject({ status: 'failed', reason: expect.stringContaining('empty_final_text') })
-    expect(editOps[0]).toMatchObject({ state: 'failed', error: { code: 'stale_baseline' } })
+    expect(editOps[0]).toMatchObject({ state: 'failed', error: { code: 'old_text_mismatch' } })
   })
 })

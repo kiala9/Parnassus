@@ -39,20 +39,21 @@ export const DraftReplaceRangeArgsSchema = z.object({
   entityImpact: DraftEntityImpactSchema.optional(),
 });
 
-export const DraftInsertArgsSchema = z
-  .object({
-    baselineRevision: z.string(),
-    anchorText: z.string().min(1).optional(),
-    position: z.enum(["before", "after"]).optional(),
-    charStart: z.number().int().nonnegative().optional(),
-    text: z.string(),
-    issueIds: z.array(z.string()).default([]),
-    summary: z.string(),
-    entityImpact: DraftEntityImpactSchema.optional(),
-  })
-  .refine((value) => value.anchorText !== undefined || value.charStart !== undefined, {
-    message: "insert requires anchorText (preferred) or charStart",
-  });
+// anchorText is REQUIRED (edit-op re-anchoring, niza review F1): a
+// charStart-only insert has no text anchor to re-locate against the evolving
+// scratch, so inside a batched message a pre-batch offset would land
+// silently shifted — the old stale_baseline gate was the only thing catching
+// that, and it is gone. charStart stays as a disambiguation hint only.
+export const DraftInsertArgsSchema = z.object({
+  baselineRevision: z.string(),
+  anchorText: z.string().min(1),
+  position: z.enum(["before", "after"]).optional(),
+  charStart: z.number().int().nonnegative().optional(),
+  text: z.string(),
+  issueIds: z.array(z.string()).default([]),
+  summary: z.string(),
+  entityImpact: DraftEntityImpactSchema.optional(),
+});
 
 export const DraftDeleteArgsSchema = z.object({
   baselineRevision: z.string(),
@@ -120,8 +121,6 @@ export type DraftEditValidationErrorCode =
   | "invalid_arguments"
   | "invalid_tool"
   | "not_an_edit_tool"
-  | "stale_baseline"
-  | "range_out_of_bounds"
   | "old_text_mismatch"
   | "ambiguous_old_text"
   | "no_op_edit";
@@ -207,13 +206,13 @@ export function applyDraftEditTool(
       false,
     );
   }
-  if (call.arguments.baselineRevision !== scratch.revision) {
-    throw new DraftEditValidationError(
-      "stale_baseline",
-      "baselineRevision does not match the current scratch revision",
-      true,
-    );
-  }
+  // No revision-equality gate (edit-op re-anchoring, cadence E13/E14): a
+  // batched message shares one pre-batch baselineRevision across its calls,
+  // and rejecting the later ones burned real attempts for correct edits.
+  // Every op locates by verbatim text against the EVOLVING scratch below;
+  // old_text_mismatch / ambiguous_old_text are the real guards. The echoed
+  // baselineRevision is informational only — the applied-op chain is stamped
+  // from scratch.revision at apply time, never from the model's value.
   const normalized = normalizeEditCall(call, scratch.text);
   const actualOldText = scratch.text.slice(normalized.charStart, normalized.charEnd);
   const beforeText = scratch.text;
@@ -415,22 +414,10 @@ function normalizeEditCall(
       };
     }
     case "insert": {
-      let offset: number;
-      if (call.arguments.anchorText !== undefined) {
-        const idx = locateByText(scratchText, call.arguments.anchorText, call.arguments.charStart, "anchorText");
-        offset = (call.arguments.position ?? "after") === "after"
-          ? idx + call.arguments.anchorText.length
-          : idx;
-      } else {
-        offset = call.arguments.charStart ?? 0;
-        if (offset > scratchText.length) {
-          throw new DraftEditValidationError(
-            "range_out_of_bounds",
-            "charStart is outside scratch text",
-            true,
-          );
-        }
-      }
+      const idx = locateByText(scratchText, call.arguments.anchorText, call.arguments.charStart, "anchorText");
+      const offset = (call.arguments.position ?? "after") === "after"
+        ? idx + call.arguments.anchorText.length
+        : idx;
       return {
         tool: "insert",
         baselineRevision: call.arguments.baselineRevision,

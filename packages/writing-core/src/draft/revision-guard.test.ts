@@ -88,7 +88,8 @@ describe("evaluateDraftRevisionGuard", () => {
       name: "insert",
       arguments: {
         baselineRevision: scratch.revision,
-        charStart: 0,
+        anchorText: "第一句",
+        position: "before",
         text: "补一句。",
         issueIds: ["issue-2"],
         summary: "错 issue",
@@ -120,7 +121,8 @@ describe("evaluateDraftRevisionGuard", () => {
       name: "insert",
       arguments: {
         baselineRevision: scratch.revision,
-        charStart: 0,
+        anchorText: "第一句",
+        position: "before",
         text: "补一句。",
         issueIds: ["issue-1"],
         summary: "补写",
@@ -216,7 +218,8 @@ describe("evaluateDraftRevisionGuard", () => {
       name: "insert",
       arguments: {
         baselineRevision: scratch.revision,
-        charStart: parent.text.length,
+        anchorText: "abcdef",
+        position: "after",
         text: "!",
         issueIds: ["other-issue"],
         summary: "无关真改动",
@@ -249,7 +252,8 @@ describe("evaluateDraftRevisionGuard", () => {
       name: "insert",
       arguments: {
         baselineRevision: scratch.revision,
-        charStart: 0,
+        anchorText: "a".repeat(100),
+        position: "before",
         text: "b".repeat(200),
         issueIds: ["issue-1"],
         summary: "灌水",
@@ -281,7 +285,8 @@ describe("evaluateDraftRevisionGuard", () => {
       name: "insert",
       arguments: {
         baselineRevision: scratch.revision,
-        charStart: 50,
+        anchorText: "a".repeat(100),
+        position: "after",
         text: "b".repeat(15),
         issueIds: ["issue-1"],
         summary: "小桥段",
