@@ -211,3 +211,20 @@ describe("writer length-continuation stitching", () => {
     expect(requests).toHaveLength(1);
   });
 });
+
+describe("writer length-continuation — zero-output bail (run 29430a74)", () => {
+  it("an empty continuation round (all-thinking route) bails immediately", async () => {
+    const { ctx, requests } = buildCtx("writer", [
+      runtimeResult("", { stopReason: "length" }),  // pure-reasoning round, no prose
+      runtimeResult("", { stopReason: "length" }),
+      runtimeResult("", { stopReason: "length" }),
+      runtimeResult("", { stopReason: "length" }),
+    ]);
+
+    await expect(new WriterAgent().invoke(writerInput(), ctx)).rejects.toThrow(
+      /writer: runtime result rejected/,
+    );
+    // first call + ONE continuation that came back empty — not 4 rounds of cap-burn
+    expect(requests).toHaveLength(2);
+  });
+});

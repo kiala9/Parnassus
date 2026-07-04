@@ -241,6 +241,15 @@ export abstract class BaseAgent<TIn, TOut>
           { role: "user", content: this.buildLengthContinuationMessage(input) },
         ];
         result = await dispatch(continuationMessages);
+        if (result.content.length === 0) {
+          // Empty round: the model emitted no text at all (e.g. a
+          // reasoning-mode route burning its whole output budget on hidden
+          // thinking — run 29430a74: 4×4096 tokens, zero prose). Further
+          // rounds would just re-burn the cap; bail and let the normal
+          // rejected-result path stage the run. (A non-empty duplicate
+          // chunk still gets its next round — the model may recover.)
+          break;
+        }
         accumulated = stitchContinuation(accumulated, result.content);
       }
       if (rounds > 0) {
