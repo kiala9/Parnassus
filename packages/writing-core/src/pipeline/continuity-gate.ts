@@ -108,7 +108,19 @@ export function buildContinuityAuditorInput(
 ): ContinuityAuditorInput {
   const summaries = resolveSummaries(readModel, state)
     .filter((s) => s.chapter >= chapterRange.from && s.chapter <= chapterRange.to)
-    .map((s) => ({ chapter: s.chapter, text: s.events }));
+    .map((s) =>
+      // Forward consolidation provenance so the auditor renders a range, not a
+      // single chapter (else a 10-chapter volume summary reads as one chapter →
+      // false timeline_drift). Plain chapter entries stay `{ chapter, text }`.
+      s.kind === "consolidated"
+        ? {
+            chapter: s.chapter,
+            text: s.events,
+            kind: s.kind,
+            ...(s.coversRange ? { coversRange: s.coversRange } : {}),
+          }
+        : { chapter: s.chapter, text: s.events },
+    );
 
   const priorUnresolvedIssues: ContinuityAuditIssue[] = (state.continuityAuditReviews ?? [])
     .filter((r) => !isContinuitySettled(r))

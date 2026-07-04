@@ -115,6 +115,42 @@ describe("buildContinuityAuditorInput", () => {
     // prior unresolved issues pulled from the unsettled review
     expect(input.priorUnresolvedIssues.map((i) => i.id)).toEqual(["old-1"]);
   });
+
+  it("passes through kind + coversRange on consolidated summaries", () => {
+    // After a 10-chapter consolidation the window collapses to one entry with
+    // kind:"consolidated", chapter=<end>, coversRange:{start,end}. The builder
+    // must forward that provenance so the auditor can render it as a range.
+    const state = stateWith({
+      summaries: [
+        { chapter: 30, title: "卷一合并", characters: [], events: "第21-30章合并摘要", kind: "consolidated", coversRange: { start: 21, end: 30 } } as RuntimeState["summaries"][number],
+        { chapter: 31, title: "普通章", characters: [], events: "第31章事件", kind: "chapter" } as RuntimeState["summaries"][number],
+      ],
+    });
+    const input = buildContinuityAuditorInput(
+      state,
+      { from: 21, to: 31 },
+      { preflightWarnings: [], recalledFacts: [] },
+    );
+    const consolidated = input.summaries.find((s) => s.chapter === 30);
+    expect(consolidated?.kind).toBe("consolidated");
+    expect(consolidated?.coversRange).toEqual({ start: 21, end: 30 });
+    expect(consolidated?.text).toBe("第21-30章合并摘要");
+  });
+
+  it("leaves plain chapter summaries as { chapter, text } untouched", () => {
+    const state = stateWith({
+      summaries: [
+        { chapter: 45, title: "中", characters: [], events: "主角在边关", kind: "chapter" } as RuntimeState["summaries"][number],
+      ],
+    });
+    const input = buildContinuityAuditorInput(
+      state,
+      { from: 41, to: 50 },
+      { preflightWarnings: [], recalledFacts: [] },
+    );
+    // no kind / coversRange leakage on ordinary chapter entries
+    expect(input.summaries).toEqual([{ chapter: 45, text: "主角在边关" }]);
+  });
 });
 
 describe("buildContinuityAuditorInput — preflightSignals removal", () => {

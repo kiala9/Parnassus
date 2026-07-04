@@ -57,7 +57,23 @@ export class ContinuityAuditorAgent
 
     lines.push(`## 区间章节梗概`);
     if (input.summaries.length === 0) lines.push("(无)");
-    for (const s of input.summaries) lines.push(`- 第 ${s.chapter} 章：${s.text}`);
+    for (const s of input.summaries) {
+      if (s.kind === "consolidated" && s.coversRange) {
+        // Volume-consolidated summary: label the covered RANGE, not one chapter,
+        // so the model doesn't read a multi-chapter digest as a single chapter's
+        // synopsis and (correctly) flag a false single-chapter timeline drift.
+        lines.push(
+          `- 第 ${s.coversRange.start}-${s.coversRange.end} 章（卷合并摘要）：${s.text}`,
+        );
+      } else {
+        lines.push(`- 第 ${s.chapter} 章：${s.text}`);
+      }
+    }
+    if (input.summaries.some((s) => s.kind === "consolidated" && s.coversRange)) {
+      lines.push(
+        `注：「卷合并摘要」覆盖一段章节区间、不定位单章事件，不得据其判定单章时间线漂移。`,
+      );
+    }
     lines.push("");
 
     lines.push(`## 当前真相切片（current + recent）`);

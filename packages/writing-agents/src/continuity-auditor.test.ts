@@ -85,6 +85,43 @@ describe("ContinuityAuditorAgent", () => {
     expect(seenUser).not.toMatch(/预检信号/);
   });
 
+  it("renders a consolidated summary as a chapter range with a volume-merge note", async () => {
+    const { ctx, provider } = buildHarness();
+    let seenUser = "";
+    provider.whenAgent(MARKER, (req) => {
+      seenUser = req.messages.find((m) => m.role === "user")?.content ?? "";
+      return canned({ summary: "无连续性问题。" });
+    });
+    await new ContinuityAuditorAgent().invoke(
+      buildInput({
+        summaries: [
+          { chapter: 30, text: "第21-30章合并摘要", kind: "consolidated", coversRange: { start: 21, end: 30 } },
+        ],
+      }),
+      ctx,
+    );
+    // range label, NOT a single-chapter label — this is the false-drift fix
+    expect(seenUser).toContain("- 第 21-30 章（卷合并摘要）：第21-30章合并摘要");
+    expect(seenUser).not.toContain("- 第 30 章：第21-30章合并摘要");
+    // guidance: a volume summary spans a range, must not drive single-chapter drift
+    expect(seenUser).toContain("不得据其判定单章时间线漂移");
+  });
+
+  it("renders a plain chapter summary as 第 N 章 with no volume-merge note", async () => {
+    const { ctx, provider } = buildHarness();
+    let seenUser = "";
+    provider.whenAgent(MARKER, (req) => {
+      seenUser = req.messages.find((m) => m.role === "user")?.content ?? "";
+      return canned({ summary: "无连续性问题。" });
+    });
+    await new ContinuityAuditorAgent().invoke(
+      buildInput({ summaries: [{ chapter: 50, text: "主角仍在边关。" }] }),
+      ctx,
+    );
+    expect(seenUser).toContain("- 第 50 章：主角仍在边关。");
+    expect(seenUser).not.toContain("卷合并摘要");
+  });
+
   it("returns a passed review (empty issues + summary) with stamped metadata", async () => {
     const { ctx, provider } = buildHarness();
     provider.whenAgent(MARKER, canned({ summary: "无连续性问题。" }));

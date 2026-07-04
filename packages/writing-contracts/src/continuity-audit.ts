@@ -413,7 +413,21 @@ export type RuleWritebackPatch = z.infer<typeof RuleWritebackPatchSchema>;
  */
 export interface ContinuityAuditorInput {
   readonly chapterRange: { readonly from: number; readonly to: number };
-  readonly summaries: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
+  /**
+   * One entry per in-window summary. A plain chapter summary is
+   * `{ chapter, text }`. A Consolidator entry additionally carries
+   * `kind: "consolidated"` + `coversRange` (inclusive {start,end}) so the
+   * auditor renders it as a chapter RANGE, not a single chapter — otherwise a
+   * 10-chapter volume summary reads as one chapter's synopsis and the model
+   * (correctly) infers a false timeline drift. Fields kept inline (not imported
+   * from state.ts) to avoid the documented state.ts↔continuity-audit.ts cycle.
+   */
+  readonly summaries: ReadonlyArray<{
+    readonly chapter: number;
+    readonly text: string;
+    readonly kind?: "chapter" | "consolidated";
+    readonly coversRange?: { readonly start: number; readonly end: number };
+  }>;
   /** Pre-rendered bounded truth slice (current + recent). */
   readonly truthExcerpt: string;
   /** Attention-recalled long-range facts relevant to active characters/hooks. */
