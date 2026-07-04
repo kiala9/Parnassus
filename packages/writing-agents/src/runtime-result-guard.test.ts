@@ -188,8 +188,8 @@ describe("BaseAgent runtime result guards", () => {
     const input: WriterInput = {
       context: buildComposerOutput(),
       memo: "按 memo 写正文",
-      targetWords: 100,
-      softMin: 10,
+      // hardMin = floor(20 × 0.70) = 14 — the 14-word canned draft passes.
+      targetWords: 20,
     };
     const ctx = buildCtx(
       "writer",

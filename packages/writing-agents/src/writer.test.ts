@@ -187,7 +187,7 @@ describe("WriterAgent — output completeness gate", () => {
     );
   });
 
-  it("throws ContractViolationError with the parsed short draft on softMin", async () => {
+  it("throws ContractViolationError with the parsed short draft below hardMin", async () => {
     const { ctx, provider } = buildHarness();
     provider.whenAgent(
       "你是一位专业的中文网文作家",
@@ -201,7 +201,8 @@ describe("WriterAgent — output completeness gate", () => {
     const agent = new WriterAgent();
     let caught: unknown;
     try {
-      await agent.invoke(buildInput({ softMin: 20 }), ctx);
+      // targetWords 100 → hardMin 70; 2 words is a truncated draft.
+      await agent.invoke(buildInput(), ctx);
     } catch (e) {
       caught = e;
     }
@@ -210,7 +211,7 @@ describe("WriterAgent — output completeness gate", () => {
     if (!(caught instanceof ContractViolationError)) {
       throw new Error("expected ContractViolationError");
     }
-    expect(caught.message).toMatch(/WriterAgent.*below softMin/i);
+    expect(caught.message).toMatch(/WriterAgent.*below hardMin/i);
     expect(caught.releasable).toBe(true);
     expect(caught.product).toMatchObject({
       chapterTitle: "标题",
@@ -218,10 +219,28 @@ describe("WriterAgent — output completeness gate", () => {
     });
   });
 
-  it("asks corrective replies to expand softMin failures to the target word count", async () => {
+  it("accepts a band draft (≥ hardMin but < softMin) without any corrective call", async () => {
     const { ctx, provider } = buildHarness();
     const calls: AgentRuntimeRequest[] = [];
-    const repairedText = "足够长的正文".repeat(20);
+    // targetWords 100 → hardMin 70, softMin 85. 75 words sits in the band:
+    // short of softMin (the revise loop owns the gap now) but not truncated.
+    const bandText = "夜".repeat(75);
+    provider.whenAgent("你是一位专业的中文网文作家", (req) => {
+      calls.push(req);
+      return cannedResponse({ chapterText: bandText, includeEnd: true });
+    });
+
+    const agent = new WriterAgent();
+    const out = await agent.invoke(buildInput({ targetWords: 100 }), ctx);
+
+    expect(out.chapterText).toBe(bandText);
+    expect(calls).toHaveLength(1); // zero self-repair rewrites
+  });
+
+  it("asks corrective replies to expand hardMin failures to the target word count", async () => {
+    const { ctx, provider } = buildHarness();
+    const calls: AgentRuntimeRequest[] = [];
+    const repairedText = "足够长的正文".repeat(20); // 120 words ≥ hardMin 70
     const responses = [
       cannedResponse({
         title: "标题",
@@ -241,7 +260,7 @@ describe("WriterAgent — output completeness gate", () => {
 
     const agent = new WriterAgent();
     const out = await agent.invoke(
-      buildInput({ targetWords: 1000, softMin: 20 }),
+      buildInput({ targetWords: 100 }),
       ctx,
     );
 
@@ -249,7 +268,8 @@ describe("WriterAgent — output completeness gate", () => {
     expect(calls).toHaveLength(2);
     const corrective = calls[1]?.messages.at(-1)?.content;
     expect(corrective).toContain("扩写");
-    expect(corrective).toContain("1000");
+    expect(corrective).toContain("100");
+    expect(corrective).toContain("0.70");
     expect(corrective).toContain("=== CHAPTER_TITLE ===");
     expect(corrective).toContain("=== CHAPTER_CONTENT ===");
   });
@@ -266,7 +286,8 @@ describe("WriterAgent — output completeness gate", () => {
     );
 
     const agent = new WriterAgent();
-    const out = await agent.invoke(buildInput({ softMin: 10 }), ctx);
+    // targetWords 30 → hardMin 21, softMin 25; the 32-word text clears both.
+    const out = await agent.invoke(buildInput({ targetWords: 30 }), ctx);
     expect(out.chapterTitle).toBe("测试章");
     expect(out.chapterText).toBe(chapterText);
     expect(out.chapterText).not.toContain("CHAPTER_END");

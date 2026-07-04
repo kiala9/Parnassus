@@ -362,7 +362,9 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     const writeResult = (await pipeline.write({
       context: composeResult,
       memo: planResult.body,
-      targetWords: 3000,
+      // hardMin gate = floor(targetWords*0.70); mock draft is ~131 words,
+      // so target 150 (hardMin 105) keeps the smoke chain green.
+      targetWords: 150,
       softMin: 80,
     })) as { chapterTitle: string; chapterText: string };
     expect(writeResult.chapterTitle).toBe("红点");
@@ -395,7 +397,9 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     const writeResult = (await pipeline.write({
       context: composeResult,
       memo: planResult.body,
-      targetWords: 3000,
+      // hardMin gate = floor(targetWords*0.70); mock draft is ~131 words,
+      // so target 150 (hardMin 105) keeps the smoke chain green.
+      targetWords: 150,
       softMin: 80,
     })) as { chapterTitle: string; chapterText: string };
 
@@ -443,7 +447,9 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     const writeResult = (await pipeline.write({
       context: composeResult,
       memo: planResult.body,
-      targetWords: 3000,
+      // hardMin gate = floor(targetWords*0.70); mock draft is ~131 words,
+      // so target 150 (hardMin 105) keeps the smoke chain green.
+      targetWords: 150,
       softMin: 80,
     })) as { chapterTitle: string; chapterText: string };
     const extractResult = await pipeline.extract({
@@ -521,7 +527,9 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     await pipeline.write({
       context: composeResult,
       memo: planResult.body,
-      targetWords: 3000,
+      // hardMin gate = floor(targetWords*0.70); mock draft is ~131 words,
+      // so target 150 (hardMin 105) keeps the smoke chain green.
+      targetWords: 150,
       softMin: 80,
     });
     const degradations = bus.historyOf("degradation");

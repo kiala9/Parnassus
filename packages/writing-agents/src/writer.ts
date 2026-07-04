@@ -8,7 +8,7 @@
 
 import type { AgentName } from "@muses/writing-contracts";
 import type { AgentContext } from "@muses/writing-core";
-import { ContractViolationError } from "@muses/writing-core";
+import { ContractViolationError, countChineseLikeWords } from "@muses/writing-core";
 import {
   BaseAgent,
   extractSection,
@@ -152,10 +152,10 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     input: WriterInput,
   ): string {
     const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes("softMin")) {
+    if (msg.includes("hardMin")) {
       return (
-        `你上一稿字数不足（${msg}）。请在保留已有情节、人物与连贯性的前提下，`
-        + `将本章扩写到约 ${input.targetWords} 字（不少于 0.85×目标字数），`
+        `你上一稿字数严重不足（${msg}）。请在保留已有情节、人物与连贯性的前提下，`
+        + `将本章扩写到约 ${input.targetWords} 字（不少于 0.70×目标字数），`
         + `重新输出完整章节（保留 === CHAPTER_TITLE === / === CHAPTER_CONTENT === / 结束标记）。`
       );
     }
@@ -180,21 +180,19 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     if (!chapterText) {
       throw new Error("WriterAgent: missing CHAPTER_CONTENT block");
     }
-    const softMin = input.softMin ?? Math.floor(input.targetWords * 0.85);
+    // Two-tier word gate (chapter-end/self-repair overhaul): only a
+    // truncated draft (< 70% of target) is worth a blocking full-chapter
+    // self-repair rewrite. A merely-short draft (≥ hardMin, < softMin)
+    // is accepted here — the pipeline injects a first-priority word-count
+    // issue and the revise loop expands it incrementally.
+    const hardMin = Math.floor(input.targetWords * 0.70);
     const wordCount = countChineseLikeWords(chapterText);
-    if (wordCount < softMin) {
+    if (wordCount < hardMin) {
       throw new ContractViolationError(
-        `WriterAgent: chapterText below softMin (${wordCount} < ${softMin})`,
+        `WriterAgent: chapterText below hardMin (${wordCount} < ${hardMin})`,
         { releasable: true, product: { chapterTitle, chapterText } },
       );
     }
     return { chapterTitle, chapterText, rawResponse: raw };
   }
-}
-
-function countChineseLikeWords(text: string): number {
-  const cjkChars = text.match(/[\u3400-\u9fff]/g)?.length ?? 0;
-  const latinWords = text.match(/[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*/g)?.length
-    ?? 0;
-  return cjkChars + latinWords;
 }
