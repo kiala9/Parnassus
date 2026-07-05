@@ -1684,6 +1684,7 @@ export interface RendererEvents {
     status: 'working' | 'committed' | 'failed' | 'aborted'
     issueIds: string[]
     reason?: string
+    causeCategory?: 'cancelled' | 'tool-fail' | 'provider-error' | 'stage-error'
   }
   'event:pipeline-stream-done': {
     runId: string

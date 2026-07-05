@@ -240,6 +240,7 @@ function draftAttemptFromPayload(p: RendererEvents['event:pipeline-draft-attempt
     ...(p.revision !== undefined ? { revision: p.revision } : {}),
     ...(p.parentRevision !== undefined ? { parentRevision: p.parentRevision } : {}),
     ...(p.reason !== undefined ? { reason: p.reason } : {}),
+    ...(p.causeCategory !== undefined ? { causeCategory: p.causeCategory } : {}),
   }
   return base as RunArchiveEvent
 }

@@ -182,6 +182,9 @@ const DraftAttemptEventBaseSchema = z.object({
   agent: z.enum(["writer", "reviser", "user", "importer"]),
   stage: z.enum(["writing", "revising", "manual-edit", "import"]),
   issueIds: z.array(z.string()).default([]),
+  // TBO Ship1 B4 — structured termination cause, additive/optional:
+  // archived events without it replay unchanged.
+  causeCategory: z.enum(["cancelled", "tool-fail", "provider-error", "stage-error"]).optional(),
 });
 
 function isRootDraftAttempt(value: {

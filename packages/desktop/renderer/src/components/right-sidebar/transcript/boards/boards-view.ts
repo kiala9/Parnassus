@@ -32,6 +32,8 @@ export interface AttemptNode {
   revision?: string
   parentAttemptId?: string
   reason?: string
+  /** TBO Ship1 B4 — structured termination cause (additive; absent on old archives). */
+  causeCategory?: DraftAttemptEvent['causeCategory']
   /** Legacy runs only: synthesized from a content stage, no real attemptId. */
   legacySynthetic?: boolean
 }
@@ -226,7 +228,11 @@ function draftAttemptNode(
     return { ...base, revision: ev.revision }
   }
   if (ev.status === 'failed' || ev.status === 'aborted') {
-    return { ...base, reason: ev.reason }
+    return {
+      ...base,
+      reason: ev.reason,
+      ...(ev.causeCategory !== undefined ? { causeCategory: ev.causeCategory } : {}),
+    }
   }
   return base
 }
@@ -264,6 +270,13 @@ function failLegacyAttempt(
   const idx = attemptIndex.get(attemptId)
   if (idx === undefined) return
   const prev = attempts[idx]!
+  // TBO Ship1 B4 — the ONLY intentional replay change: a user-cancelled run's
+  // synthetic legacy attempt is an abort, not a failure ("修订失败" mislabel).
+  // Every other reason keeps the historical 'failed' classification.
+  if (reason === 'user-cancelled') {
+    attempts[idx] = { ...prev, status: 'aborted', reason, causeCategory: 'cancelled' }
+    return
+  }
   attempts[idx] = { ...prev, status: 'failed', reason }
 }
 

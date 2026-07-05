@@ -1,5 +1,23 @@
-import type { EditOpCard } from './boards-view'
+import type { AttemptNode, EditOpCard } from './boards-view'
 import type { BoardsView } from './boards-view'
+import { faultReasonLabel } from './fault-labels'
+
+/** TBO Ship1 B4 — banner verdict = attempt type (from stage) × termination
+ *  cause (from causeCategory). Old archives without causeCategory fall back
+ *  to the status-only wording, but the type dimension is always honest. */
+function attemptVerdict(node: AttemptNode): string {
+  const kind = node.stage === 'writing' ? '写作尝试' : '修订'
+  if (node.status === 'aborted') {
+    return node.causeCategory === 'cancelled'
+      ? (kind === '写作尝试' ? '本次写作尝试已取消' : '本稿修订已取消')
+      : (kind === '写作尝试' ? '本次写作尝试已中止' : '本稿修订已中止')
+  }
+  const causeLabel =
+    node.causeCategory !== undefined && node.causeCategory !== 'stage-error'
+      ? `（${faultReasonLabel(node.causeCategory)}）`
+      : ''
+  return kind === '写作尝试' ? `本次写作尝试失败${causeLabel}` : `本稿修订失败${causeLabel}`
+}
 
 export interface ViewportResolution {
   viewportAttemptId: string | null
@@ -88,7 +106,7 @@ function manualViewport(prose: BoardsView['prose'], selectedAttemptId: string): 
     // ch27 feedback 2026-06-12: a dead round's text IS the parent text, so
     // without an explicit banner adjacent drafts look "stuck together" —
     // say so instead of silently showing the baseline.
-    const verdict = node.status === 'failed' ? '本稿修订失败' : '本稿已中止'
+    const verdict = attemptVerdict(node)
     return {
       viewportAttemptId: baseline,
       cardAttemptId: node.attemptId,

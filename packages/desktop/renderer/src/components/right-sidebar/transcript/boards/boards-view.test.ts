@@ -492,3 +492,57 @@ describe('boards-view recordingComplete (SP-E T1)', () => {
     expect(view.recordingComplete).toBe(false)
   })
 })
+
+describe('boards-view causeCategory (TBO Ship1 B4)', () => {
+  it('passes causeCategory through to the failed AttemptNode', () => {
+    const view = reduceBoardsView([
+      ev.attemptWorking(0, 'attempt-000001'),
+      ev.attemptCommitted(1, 'attempt-000001', 'sha256:a'),
+      ev.attemptWorking(2, 'attempt-000002', { agent: 'reviser', stage: 'revising', parentAttemptId: 'attempt-000001', parentRevision: 'sha256:a' }),
+      ev.attemptFailed(3, 'attempt-000002', 'max_tool_errors', { causeCategory: 'tool-fail' }),
+    ], META)
+
+    expect(view.prose.attempts[1]).toMatchObject({
+      attemptId: 'attempt-000002', status: 'failed', causeCategory: 'tool-fail',
+    })
+  })
+
+  it('old-archive events without causeCategory replay unchanged (no field, failed stays failed)', () => {
+    const view = reduceBoardsView([
+      ev.attemptWorking(0, 'attempt-000001'),
+      ev.attemptCommitted(1, 'attempt-000001', 'sha256:a'),
+      ev.attemptWorking(2, 'attempt-000002', { agent: 'reviser', stage: 'revising', parentAttemptId: 'attempt-000001', parentRevision: 'sha256:a' }),
+      ev.attemptFailed(3, 'attempt-000002', '401 auth failed'),
+    ], META)
+
+    const node = view.prose.attempts[1]!
+    expect(node.status).toBe('failed')
+    expect(node.causeCategory).toBeUndefined()
+  })
+
+  it('legacy user-cancelled run-staged marks the synthetic attempt aborted+cancelled (the ONE intentional replay change)', () => {
+    const view = reduceBoardsView([
+      delta(0, 'writing', 'writer', 'text', '夜色沉沉'),
+      runStaged(1, 'writing', { reason: 'user-cancelled' }),
+    ], META)
+
+    expect(view.prose.attempts[0]).toMatchObject({
+      attemptId: 'legacy-stage-1',
+      status: 'aborted',
+      causeCategory: 'cancelled',
+      reason: 'user-cancelled',
+    })
+  })
+
+  it('legacy non-cancel run-staged keeps the historical failed classification (replay guard)', () => {
+    const view = reduceBoardsView([
+      delta(0, 'writing', 'writer', 'text', '夜色沉沉'),
+      runStaged(1, 'writing', { reason: 'stage-error' }),
+    ], META)
+
+    expect(view.prose.attempts[0]).toMatchObject({
+      attemptId: 'legacy-stage-1', status: 'failed', reason: 'stage-error',
+    })
+    expect(view.prose.attempts[0]!.causeCategory).toBeUndefined()
+  })
+})

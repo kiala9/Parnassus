@@ -34,6 +34,7 @@ export function bridgeDraftEventsToRecorder(
         status: event.status,
         issueIds: [...event.issueIds],
         ...(event.reason !== undefined ? { reason: event.reason } : {}),
+        ...(event.causeCategory !== undefined ? { causeCategory: event.causeCategory } : {}),
       } as Parameters<DraftEventRecorder['draftAttempt']>[0])
       return
     }

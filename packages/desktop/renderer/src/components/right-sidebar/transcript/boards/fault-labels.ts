@@ -11,6 +11,13 @@ export function faultReasonLabel(reason: string): string {
       return '已取消'
     case 'manual-pause':
       return '手动暂停'
+    // TBO Ship1 B4 — causeCategory values (single label source for banners).
+    case 'cancelled':
+      return '已取消'
+    case 'tool-fail':
+      return '工具连败'
+    case 'provider-error':
+      return '模型服务出错'
     default:
       return reason
   }
