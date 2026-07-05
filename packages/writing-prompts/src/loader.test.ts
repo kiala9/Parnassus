@@ -69,7 +69,7 @@ describe("loadPrompt", () => {
     // moved to audit-framework.md (Audit Token Economy v1).
     // continuity 0.2.1: dimension-ownership clarification added after the
     // 2026-06-12 detection regression review.
-    ["auditor-prose-surface", "audit-prose-surface", "0.2.0"],
+    ["auditor-prose-surface", "audit-prose-surface", "0.2.1"],
     ["auditor-memo-compliance", "audit-memo-compliance", "0.2.0"],
     ["auditor-continuity", "audit-continuity", "0.2.1"],
     ["auditor-structural", "audit-structural", "0.2.0"],
@@ -97,7 +97,7 @@ describe("loadPrompt", () => {
 
   it("loads the unified audit framework system prompt (agent=auditor, audit-framework.md)", () => {
     const loaded = loadPrompt(
-      { agent: "auditor", language: "zh", domain: "webnovel", version: "0.1.0" },
+      { agent: "auditor", language: "zh", domain: "webnovel", version: "0.1.1" },
       { fileName: "audit-framework" },
     );
     expect(loaded.frontmatter.agent).toBe("auditor");

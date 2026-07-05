@@ -151,7 +151,7 @@ export const AUDIT_MODULE_RUNNERS: ReadonlyArray<AuditModuleRunner> = [
     module: "prose-surface",
     agentName: "auditor-prose-surface",
     promptFileName: "audit-prose-surface",
-    promptVersion: "0.2.0",
+    promptVersion: "0.2.1",
     needsStyleBaseline: false,
   },
   {
@@ -186,7 +186,7 @@ export const AUDIT_MODULE_RUNNERS: ReadonlyArray<AuditModuleRunner> = [
 
 /** Unified framework system prompt (Audit Token Economy v1, spec §4.1). */
 const FRAMEWORK_PROMPT_FILE = "audit-framework";
-const FRAMEWORK_PROMPT_VERSION = "0.1.0";
+const FRAMEWORK_PROMPT_VERSION = "0.1.1";
 
 const RUNNER_BY_MODULE: ReadonlyMap<AuditModule, AuditModuleRunner> = new Map(
   AUDIT_MODULE_RUNNERS.map((r) => [r.module, r] as const),

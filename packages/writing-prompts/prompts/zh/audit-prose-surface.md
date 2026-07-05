@@ -1,6 +1,6 @@
 ---
 agent: auditor-prose-surface
-version: 0.2.0
+version: 0.2.1
 language: zh
 domain: webnovel
 summary: Auditor 子模块 — 仅看正文表面文笔（AI 味 / 转折词 / 段落呼吸 / 字数 / show-vs-tell）；0.2.0 起作 user 尾块模块指令，共性规则上移 audit-framework
@@ -39,9 +39,9 @@ lineage: 从 auditor-legacy.md（0.0.1 版 8 维聚合）按 data-dependency 拆
       "id": "issue-ps-001",
       "severity": "warn",
       "dimension": "AI 味",
-      "description": "'不禁' 在 1800 字内出现 3 次，明显超过每 3000 字 ≤ 1 次的密度上限",
+      "description": "'不禁' 在 1800 字内出现 3 次（皱眉/停步/回头三处），明显超过每 3000 字 ≤ 1 次的密度上限",
       "suggestion": "替换为具体动作或表情",
-      "evidence": "他不禁皱了皱眉 / 不禁停下脚步 / 不禁回头",
+      "evidence": "他不禁皱了皱眉，目光落在案头那封没有署名的信上",
       "module": "prose-surface",
       "polisherTag": "ai-tell-density"
     },
