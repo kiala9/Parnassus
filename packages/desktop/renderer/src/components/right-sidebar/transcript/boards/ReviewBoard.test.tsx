@@ -188,6 +188,32 @@ describe('ReviewBoard', () => {
     expect(screen.getAllByRole('button', { name: '跳正文' })).toHaveLength(3)
   })
 
+  // TBO Ship1 B2: computeAnchor miss (matchQuality 'none') surfaces as a
+  // low-confidence badge; located issues (exact/fuzzy) never show it.
+  it('shows 证据未锚定 badge only when the issue anchor matchQuality is none', () => {
+    const view = reduceBoardsView([
+      ev.attemptCommitted(0, 'attempt-000001', 'sha256:a'),
+      {
+        ...auditReport(1, [{ id: 'i1', severity: 'warn', description: '定位到的问题', anchor: { line: 3 } }]),
+      },
+    ], META)
+    const audit = view.review.audits[0]!
+    ;(audit.report.issues as unknown as Array<Record<string, unknown>>).push({
+      id: 'i-none',
+      severity: 'warn',
+      dimension: '连续性',
+      description: '证据意译的问题',
+      anchor: { matchQuality: 'none' },
+    })
+
+    render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+
+    const badges = screen.getAllByText('证据未锚定')
+    expect(badges).toHaveLength(1)
+    expect(badges[0]!.className).toContain('card-badge--neutral')
+    expect(screen.getByText('证据意译的问题')).toBeInTheDocument()
+  })
+
   it('renders extractor/reconciler stage chips with thinking tokens', () => {
     const view = buildReviewView()
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)

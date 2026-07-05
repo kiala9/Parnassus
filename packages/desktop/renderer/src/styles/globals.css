@@ -5407,11 +5407,14 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }
-/* TBO Ship1 B3 — 未保留改动 (failed/aborted attempt op intent list) */
+/* TBO Ship1 B3 — 未保留改动 (failed/aborted attempt op intent list).
+   Rail uses --accent-amber like its pre-SP-J neighbors; SP-J migrates the
+   whole sheet to the semantic status axis in one sweep (card-foundation
+   guard keeps this sheet off that axis until then). */
 .tx-unkept {
   margin: 8px 0;
   border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--status-warn);
+  border-left: 3px solid var(--accent-amber);
   border-radius: var(--r-md);
   background: var(--surface-hover-subtle);
 }

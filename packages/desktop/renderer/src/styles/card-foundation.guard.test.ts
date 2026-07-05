@@ -169,6 +169,15 @@ describe('SP-A: no shipped consumer of the new atoms/tokens', () => {
     // modal palette rides --status-warn/--status-fail. Confined to its own
     // sheet so this stays a one-file, one-needle sanction.
     'styles/fault-surface.css': new Set(['--status-']),
+    // TBO Ship1 B2 (spec 2026-07-05-transcript-board-overhaul-design.md,
+    // plan T6, niza GREEN): the 证据未锚定 low-confidence badge on ReviewBoard
+    // issues is the card-badge atom's first ratified consumer. Other files
+    // remain forbidden (= SP-J work); ReviewBoard is still scanned for
+    // every other needle. Also touches globals.css only via the badge's
+    // pre-existing SP-A classes — no new CSS.
+    'transcript/boards/ReviewBoard.tsx': new Set(['card-badge']),
+    // …and its test asserting that badge renders.
+    'transcript/boards/ReviewBoard.test.tsx': new Set(['card-badge']),
   }
   // Scope = renderer shipped source (renderer/src). designs/ mocks live outside this
   // tree (not scanned); non-CSS main/preload carry no CSS class/token consumer.

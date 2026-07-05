@@ -153,6 +153,11 @@ export function ReviewBoard({
                   <li key={issue.id} className={`rev-issue ${SEVERITY_CLASS[issue.severity]}`}>
                     <span className={`rev-issue-chip rev-chip-${issue.severity}`}>{issue.severity}</span>
                     <span className="tx-review-issue-desc">{issue.description}</span>
+                    {/* TBO Ship1 B2: evidence computeAnchor could not locate
+                        in the chapter — low confidence, issue kept. */}
+                    {issue.anchor?.matchQuality === 'none' && (
+                      <span className="card-badge card-badge--neutral">证据未锚定</span>
+                    )}
                     {issue.anchor?.line !== undefined && (
                       <span className="tx-review-issue-line">L{issue.anchor.line}</span>
                     )}
