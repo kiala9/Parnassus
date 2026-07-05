@@ -50,7 +50,7 @@ lineage: 从 auditor-legacy.md（0.0.1 版 8 维聚合）按 data-dependency 拆
       "severity": "info",
       "dimension": "段落呼吸",
       "description": "前 800 字只有一个段落，移动端阅读会形成文字墙",
-      "evidence": "（首段开头 30 字…）",
+      "evidence": "夜色像一层湿透的布压在镇子上，街口的灯笼只剩一点暗红",
       "module": "prose-surface"
     }
   ],
