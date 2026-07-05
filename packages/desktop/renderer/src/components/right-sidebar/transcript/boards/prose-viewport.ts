@@ -26,6 +26,12 @@ export interface ViewportResolution {
   inline: boolean
   banner?: string
   cursorOnLast: boolean
+  /** TBO Ship1 B3 — true ONLY for failed/aborted attempts: their ops were
+   *  never kept, so they must not be anchored into the (parent) body text.
+   *  Gating key for ProseBoard (working/committed keep inline anchors —
+   *  do NOT proxy this with viewport/card id equality, a working reviser
+   *  matches that shape too). */
+  unkept?: boolean
 }
 
 function cardsFor(prose: BoardsView['prose'], attemptId: string | null): EditOpCard[] | null {
@@ -107,13 +113,17 @@ function manualViewport(prose: BoardsView['prose'], selectedAttemptId: string): 
     // without an explicit banner adjacent drafts look "stuck together" —
     // say so instead of silently showing the baseline.
     const verdict = attemptVerdict(node)
+    const cards = cardsFor(prose, node.attemptId)
+    const unkeptCount = (cards ?? []).filter((c) => c.state === 'applied').length
+    const unkeptNote = unkeptCount > 0 ? ` · 该稿 ${unkeptCount} 处改动未保留` : ''
     return {
       viewportAttemptId: baseline,
       cardAttemptId: node.attemptId,
-      cards: cardsFor(prose, node.attemptId),
+      cards,
       inline: true,
-      banner: `${verdict} · 正文显示上一稿原文${node.reason !== undefined ? `：${node.reason}` : ''}`,
+      banner: `${verdict} · 正文显示上一稿原文${unkeptNote}${node.reason !== undefined ? `：${node.reason}` : ''}`,
       cursorOnLast: false,
+      unkept: true,
     }
   }
 

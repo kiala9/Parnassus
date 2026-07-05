@@ -71,3 +71,33 @@ describe('prose-viewport banner: type × cause (TBO Ship1 B4)', () => {
     expect(banner).toContain('本次写作尝试已中止')
   })
 })
+
+describe('prose-viewport unkept flag (TBO Ship1 B3)', () => {
+  it('failed/aborted selection sets unkept and counts applied ops in the banner', () => {
+    const failedNode = node({ status: 'failed', reason: 'guard_failed' })
+    const prose = proseWith([failedNode])
+    ;(prose as { editOps: Record<string, unknown[]> }).editOps = {
+      a2: [
+        { opId: 'op-1', seq: 1, attemptId: 'a2', state: 'applied', tool: 'replace_range', issueIds: [], summary: 's1' },
+        { opId: 'op-2', seq: 2, attemptId: 'a2', state: 'applied', tool: 'insert', issueIds: [], summary: 's2' },
+        { opId: 'op-3', seq: 3, attemptId: 'a2', state: 'failed', tool: 'replace_range', issueIds: [], summary: 's3' },
+      ],
+    }
+    const res = resolveViewport(prose, 'a2')
+    expect(res.unkept).toBe(true)
+    expect(res.banner).toContain('该稿 2 处改动未保留')
+  })
+
+  it('working reviser selection does NOT set unkept (its edits are being kept)', () => {
+    const working = node({ status: 'working' })
+    const res = resolveViewport(proseWith([working]), 'a2')
+    expect(res.unkept).toBeUndefined()
+    expect(res.banner).toBeUndefined()
+  })
+
+  it('committed selection does NOT set unkept', () => {
+    const committed = node({ status: 'committed', revision: 'sha256:x' })
+    const res = resolveViewport(proseWith([committed]), 'a2')
+    expect(res.unkept).toBeUndefined()
+  })
+})

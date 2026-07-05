@@ -4,6 +4,7 @@ import { EditOpCardView, TOOL_LABEL, issueChip } from './EditOpCard'
 import type { BoardsView, EditOpCard } from './boards-view'
 import { resolveOpAnchors } from './op-anchors'
 import { resolveViewport, snapshotAttemptId } from './prose-viewport'
+import { UnkeptEditsCard } from './UnkeptEditsCard'
 import { useAttemptSnapshot } from './use-attempt-snapshot'
 
 export type ProseScrollTarget = {
@@ -62,13 +63,18 @@ export function ProseBoard({
     ?? (snapshot.state === 'ready' ? snapshot.lines : null)
 
   const cards = resolution.cards ?? []
-  const opAnchors = resolveOpAnchors(cards, lines)
+  // TBO Ship1 B3: failed/aborted attempts' ops were never kept — anchoring
+  // them into the displayed (parent) text fabricates "改动 N/N" pointing at
+  // lines the parent never contained. Gate on resolution.unkept ONLY (a
+  // working reviser shares the viewport≠card shape and must keep anchors).
+  const unkept = resolution.unkept === true
+  const opAnchors = unkept ? [] : resolveOpAnchors(cards, lines)
 
   const byLine = new Map<number, EditOpCard[]>()
   const unanchored: EditOpCard[] = []
   const finish: EditOpCard[] = []
 
-  for (const card of cards) {
+  for (const card of unkept ? [] : cards) {
     if (card.tool === 'finish_revision') {
       finish.push(card)
       continue
@@ -247,11 +253,12 @@ export function ProseBoard({
       {resolution.banner && (
         <div className="tx-prose-banner" role="status">{resolution.banner}</div>
       )}
+      {unkept && <UnkeptEditsCard ops={cards} />}
       {lines ? (
         <ProseLines
           lines={lines}
           cursorOnLast={cursorOnLast}
-          {...(resolution.inline
+          {...(resolution.inline && !unkept
             ? {
               lineAfter: (line: number) => byLine.get(line)?.map((card) => (
                 <EditOpCardView key={card.opId} card={card} />

@@ -207,6 +207,9 @@ describe('ProseBoard three states', () => {
     await waitFor(() => expect(
       screen.getByText(/本稿修订失败 · 正文显示上一稿原文：guard_failed/),
     ).toBeInTheDocument())
+    // TBO Ship1 B3: dead-round ops live in the collapsed 未保留/被拒 card,
+    // not anchored into the parent text; expand to see the intent.
+    fireEvent.click(screen.getByRole('button', { name: /该稿 1 处改动被拒/ }))
     expect(screen.getByText('失败改动')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '稿2' }))
     expect(onSelect).toHaveBeenCalledWith('attempt-000002')

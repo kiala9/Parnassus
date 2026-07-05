@@ -5407,6 +5407,36 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }
+/* TBO Ship1 B3 — 未保留改动 (failed/aborted attempt op intent list) */
+.tx-unkept {
+  margin: 8px 0;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--status-warn);
+  border-radius: var(--r-md);
+  background: var(--surface-hover-subtle);
+}
+.tx-unkept-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  background: none;
+  border: none;
+  font: 600 11.5px var(--font-sans);
+  color: var(--text-2);
+  cursor: pointer;
+  text-align: left;
+}
+.tx-unkept-head:hover { color: var(--text-1); }
+.tx-unkept-chev { transition: transform var(--t-fast) var(--ease); }
+.tx-unkept-chev.is-open { transform: rotate(90deg); }
+.tx-unkept-hint {
+  margin-left: auto;
+  font: 400 10.5px var(--font-sans);
+  color: var(--text-4);
+}
+.tx-unkept-list { padding: 0 10px 8px; }
 .tx-op-unanchored-title {
   font: 600 11px var(--font-sans);
   color: var(--text-3);
