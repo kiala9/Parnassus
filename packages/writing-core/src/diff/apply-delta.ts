@@ -13,7 +13,41 @@ import {
   type RuntimeState,
   type RuntimeStateDelta,
   type SliceProvenance,
+  type TemporalFact,
 } from "@muses/writing-contracts";
+
+import { classifyPredicateFamily } from "../narrative/predicate-family.js";
+import { EXCLUSIVE_FAMILIES } from "../narrative/consistency-preflight.js";
+
+/**
+ * Ledger hygiene: an exclusive-family fact (location / alive_state /
+ * relationship_stance) supersedes the subject's older open facts of the
+ * same family — a character is only ever in one place. Closes them at
+ * validUntil = newFact.validFrom, the same "live through the transition
+ * chapter, not beyond" convention retract uses. Only strictly earlier
+ * chapters are closed: within-chapter movement sequences share a
+ * sourceChapter and stay open (array order carries narrative order).
+ * Already-closed and dead-status (superseded/deprecated) rows are left
+ * alone, so existing ledgers self-heal on the next approval per subject
+ * without a migration.
+ */
+function supersedeOlderExclusiveFacts(facts: TemporalFact[], newFact: TemporalFact): void {
+  const family = classifyPredicateFamily(newFact.predicate);
+  if (family === undefined || !EXCLUSIVE_FAMILIES.has(family)) return;
+
+  for (let i = 0; i < facts.length; i++) {
+    const old = facts[i]!;
+    if (old.id === newFact.id) continue;
+    if (old.subject !== newFact.subject) continue;
+    if (old.validUntil !== null) continue;
+    if (old.status === "superseded" || old.status === "deprecated") continue;
+    if (old.sourceChapter >= newFact.sourceChapter) continue;
+    if (old.validFrom > newFact.validFrom) continue;
+    if (classifyPredicateFamily(old.predicate) !== family) continue;
+    if (family === "relationship_stance" && old.object !== newFact.object) continue;
+    facts[i] = { ...old, validUntil: newFact.validFrom };
+  }
+}
 
 export interface ApplyDeltaOptions {
   /** Provenance to stamp on every touched slice. Optional — older callers
@@ -155,6 +189,7 @@ export function applyDelta(
       const idx = next.temporalFacts.findIndex((x) => x.id === f.id);
       if (idx >= 0) next.temporalFacts[idx] = f;
       else next.temporalFacts.push(f);
+      supersedeOlderExclusiveFacts(next.temporalFacts, f);
     }
     for (const id of delta.temporalFactOps.retract) {
       const idx = next.temporalFacts.findIndex((x) => x.id === id);

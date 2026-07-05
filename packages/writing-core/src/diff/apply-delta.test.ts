@@ -95,6 +95,118 @@ describe("applyDelta temporalFactOps", () => {
   });
 });
 
+// Ledger hygiene (2026-07-05): exclusive-family facts (location/alive_state/
+// relationship_stance) must not accumulate as forever-open rows. Upserting a
+// new exclusive-family fact closes the subject's older open facts of the same
+// family at validUntil = newFact.validFrom — same "live through the transition
+// chapter, not beyond" convention as retract. Before this, a subject collected
+// one open 位于 per chapter (ch20 had four live canonical locations at once)
+// and every consumer had to guess which one was current.
+describe("applyDelta temporalFactOps — exclusive-family supersede", () => {
+  function locFact(id: string, chapter: number, object: string, over: Partial<TemporalFact> = {}): TemporalFact {
+    return fact({ id, predicate: "位于", object, validFrom: chapter, sourceChapter: chapter, ...over });
+  }
+
+  function upsertDelta(chapter: number, facts: TemporalFact[]): RuntimeStateDelta {
+    return {
+      chapter,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      temporalFactOps: { upsert: facts, retract: [], expire: [] },
+    };
+  }
+
+  it("closes the subject's older open location facts at the new fact's validFrom", () => {
+    const start = { ...emptyRuntimeState(), temporalFacts: [locFact("tf-old", 29, "塔基")] };
+
+    const next = applyDelta(start, upsertDelta(30, [locFact("tf-new", 30, "祭塔石门外")]));
+
+    const old = next.temporalFacts.find((f) => f.id === "tf-old");
+    expect(old?.validUntil).toBe(30);
+    expect(next.temporalFacts.find((f) => f.id === "tf-new")?.validUntil).toBeNull();
+  });
+
+  it("closes all accumulated open location facts in one pass", () => {
+    const start = {
+      ...emptyRuntimeState(),
+      temporalFacts: [
+        locFact("tf-20a", 20, "杂役房通铺"),
+        locFact("tf-20b", 20, "井边"),
+        locFact("tf-25", 25, "井底"),
+      ],
+    };
+
+    const next = applyDelta(start, upsertDelta(30, [locFact("tf-new", 30, "祭塔石门外")]));
+
+    expect(next.temporalFacts.filter((f) => f.id !== "tf-new").every((f) => f.validUntil === 30)).toBe(true);
+  });
+
+  it("leaves other subjects, closed facts, and dead-status facts untouched", () => {
+    const start = {
+      ...emptyRuntimeState(),
+      temporalFacts: [
+        locFact("tf-other", 29, "石门内", { subject: "李寒" }),
+        locFact("tf-closed", 21, "废柴窑", { validUntil: 21 }),
+        locFact("tf-dead", 25, "废棚", { status: "superseded" }),
+      ],
+    };
+
+    const next = applyDelta(start, upsertDelta(30, [locFact("tf-new", 30, "祭塔石门外")]));
+
+    expect(next.temporalFacts.find((f) => f.id === "tf-other")?.validUntil).toBeNull();
+    expect(next.temporalFacts.find((f) => f.id === "tf-closed")?.validUntil).toBe(21);
+    expect(next.temporalFacts.find((f) => f.id === "tf-dead")?.validUntil).toBeNull();
+  });
+
+  it("does not close same-chapter facts (within-chapter movement sequences stay open)", () => {
+    const start = { ...emptyRuntimeState(), temporalFacts: [locFact("tf-same", 30, "塔基")] };
+
+    const next = applyDelta(start, upsertDelta(30, [locFact("tf-new", 30, "街巷")]));
+
+    expect(next.temporalFacts.find((f) => f.id === "tf-same")?.validUntil).toBeNull();
+  });
+
+  it("does not close facts of non-exclusive families or different families", () => {
+    const start = {
+      ...emptyRuntimeState(),
+      temporalFacts: [
+        fact({ id: "tf-pos", predicate: "持有", object: "铜钥匙", validFrom: 25, sourceChapter: 25 }),
+      ],
+    };
+
+    const next = applyDelta(start, upsertDelta(30, [locFact("tf-new", 30, "祭塔石门外")]));
+
+    expect(next.temporalFacts.find((f) => f.id === "tf-pos")?.validUntil).toBeNull();
+  });
+
+  it("relationship_stance closes only the same subject+object pair", () => {
+    const start = {
+      ...emptyRuntimeState(),
+      temporalFacts: [
+        fact({ id: "tf-st-a", predicate: "忠于", object: "李寒", validFrom: 25, sourceChapter: 25 }),
+        fact({ id: "tf-st-b", predicate: "忠于", object: "苏晴", validFrom: 25, sourceChapter: 25 }),
+      ],
+    };
+
+    const next = applyDelta(start, upsertDelta(30, [
+      fact({ id: "tf-st-new", predicate: "敌视", object: "李寒", validFrom: 30, sourceChapter: 30 }),
+    ]));
+
+    expect(next.temporalFacts.find((f) => f.id === "tf-st-a")?.validUntil).toBe(30);
+    expect(next.temporalFacts.find((f) => f.id === "tf-st-b")?.validUntil).toBeNull();
+  });
+
+  it("upsert-replace by id does not close the replaced fact itself", () => {
+    const start = { ...emptyRuntimeState(), temporalFacts: [locFact("tf-1", 29, "塔基")] };
+
+    const next = applyDelta(start, upsertDelta(30, [locFact("tf-1", 30, "祭塔石门外")]));
+
+    expect(next.temporalFacts).toHaveLength(1);
+    expect(next.temporalFacts[0]?.validUntil).toBeNull();
+  });
+});
+
 describe("applyDelta temporalFacts — robustness (review fixes)", () => {
   // MAJOR (Codex review): FileSystemSnapshotStore.hydrate() raw-casts
   // truth.json to RuntimeState without RuntimeStateSchema.parse, so a

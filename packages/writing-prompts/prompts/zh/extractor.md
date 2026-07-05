@@ -1,6 +1,6 @@
 ---
 agent: extractor
-version: 0.0.1
+version: 0.0.2
 language: zh
 domain: webnovel
 summary: 事实抓取 — 只看正文，over-extract，不读旧 truth
@@ -81,6 +81,7 @@ lineage: InkOS observer-prompts.ts buildObserverSystemPrompt (renamed + scope ti
   - 也要提取过渡/事件事实：predicate 直接写事件动词（如 `背叛` / `揭露` / `夺走` / `离开`），例如 `{ "subject": "沈砚", "predicate": "背叛", "object": "林烬", "evidenceQuote": "..." }`。
   - evidenceQuote 为支持该事实的原文短句。
   - 只记**正文明确成立**的，不臆测；不确定就不写。
+  - **互斥状态以章末为准**：`位于` 这类同一时刻只能有一个值的状态（位置、生死），每个角色只写**一条章末仍然成立**的事实，evidenceQuote 取章末/最后一次确立该状态的原文句。章内的位置变化过程用过渡事实（`离开` / `进入` / `抵达`）逐段记录，不要写成多条并列的 `位于`。角色整章没动时，`位于` 照写（章末所在地），不需要过渡事实。
 
 ## 铁律
 

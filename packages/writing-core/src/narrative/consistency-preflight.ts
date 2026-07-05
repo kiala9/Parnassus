@@ -52,7 +52,9 @@ function hasTransitionBetween(
   );
 }
 
-const EXCLUSIVE_FAMILIES = new Set<PredicateFamily>([
+// Exported for applyDelta's ledger-hygiene supersede — the same set of
+// families where a subject can only hold one live value at a time.
+export const EXCLUSIVE_FAMILIES = new Set<PredicateFamily>([
   "location",
   "alive_state",
   "relationship_stance",

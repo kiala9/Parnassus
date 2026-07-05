@@ -15,18 +15,19 @@ describe("loadPrompt", () => {
   // audit-continuity / audit-structural / audit-fair-play), loaded via the explicit fileName
   // override below.
   it.each([
-    "architect",
-    "planner",
-    "writer",
-    "extractor",
-    "reconciler",
-    "reviser",
-    "consolidator",
-  ])("loads the %s prompt with valid frontmatter", (agent) => {
-    const ref = { agent, ...baseRef } as PromptRef;
+    ["architect", "0.0.1"],
+    ["planner", "0.0.1"],
+    ["writer", "0.0.1"],
+    // 0.0.2: exclusive-state facts (位于) take chapter-end semantics
+    ["extractor", "0.0.2"],
+    ["reconciler", "0.0.1"],
+    ["reviser", "0.0.1"],
+    ["consolidator", "0.0.1"],
+  ])("loads the %s prompt with valid frontmatter", (agent, version) => {
+    const ref = { agent, ...baseRef, version } as PromptRef;
     const loaded = loadPrompt(ref);
     expect(loaded.frontmatter.agent).toBe(agent);
-    expect(loaded.frontmatter.version).toBe("0.0.1");
+    expect(loaded.frontmatter.version).toBe(version);
     expect(loaded.frontmatter.language).toBe("zh");
     expect(loaded.systemPrompt.length).toBeGreaterThan(100);
   });
