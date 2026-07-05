@@ -61,6 +61,7 @@ function countFiles(dir: string): number {
 
 export class FsRunArchiveStore implements RunArchiveStore {
   private readonly runsDir: string;
+  private readonly droppedRunWarned = new Set<string>();
 
   constructor(options: FsRunArchiveStoreOptions) {
     this.runsDir = path.join(path.resolve(options.rootDir), ".swarm", "runs");
@@ -102,7 +103,21 @@ export class FsRunArchiveStore implements RunArchiveStore {
   appendEvent(runId: string, event: RunArchiveEvent): void {
     try {
       const dir = this.dirOf(runId);
-      if (!existsSync(dir)) return; // run not begun / disk gone — drop silently
+      if (!existsSync(dir)) {
+        // TBO Ship1 B1: this branch used to drop silently while the recorder
+        // kept recordingComplete=true — the only path that can swallow an
+        // entire run's events with zero trace (prime suspect for the
+        // 2026-07-04 resume blackout: events.jsonl frozen while 5 attempts +
+        // audit rounds 3-7 ran). Warn once per runId so a live occurrence is
+        // attributable; still drop (archive stays best-effort).
+        if (!this.droppedRunWarned.has(runId)) {
+          this.droppedRunWarned.add(runId);
+          console.warn(
+            `FsRunArchiveStore.appendEvent: run dir missing for ${runId} at ${dir} — events are being dropped`,
+          );
+        }
+        return;
+      }
       appendFileSync(path.join(dir, "events.jsonl"), JSON.stringify(event) + "\n", "utf-8");
     } catch (e) {
       console.warn(`FsRunArchiveStore.appendEvent failed for ${runId}:`, e);

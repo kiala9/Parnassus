@@ -91,6 +91,26 @@ describe("FsRunArchiveStore", () => {
     ).not.toThrow();
   });
 
+  it("appendEvent warns ONCE per runId when the run dir is missing (B1 blackout sentinel)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const s = new FsRunArchiveStore({ rootDir: root });
+      s.appendEvent("ghost-2", { type: "stage-entered", t: 1, stage: "planning", agent: "planner" });
+      s.appendEvent("ghost-2", { type: "stage-exited", t: 2, stage: "planning", agent: "planner" });
+      const sentinel = warn.mock.calls.filter((c) =>
+        String(c[0]).includes("run dir missing for ghost-2"),
+      );
+      expect(sentinel).toHaveLength(1);
+      // A different runId gets its own single warn.
+      s.appendEvent("ghost-3", { type: "stage-entered", t: 1, stage: "planning", agent: "planner" });
+      expect(
+        warn.mock.calls.filter((c) => String(c[0]).includes("run dir missing for ghost-3")),
+      ).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("purgeRun tombstones a staged run, hides it from list, and removes checkpoints", () => {
     const s = new FsRunArchiveStore({ rootDir: root });
     s.beginRun(meta({
