@@ -797,6 +797,20 @@
   height: 44px;
   display: block;
 }
+/* Brand-mark <img> watermark (model-icon assets). Color marks desaturate to
+   read as a watermark; monochrome marks (dark fills in an external <img>
+   document) additionally invert so they stay visible on the dark frame. */
+.cc-credit .cc-credit-wm img {
+  width: 44px;
+  height: 44px;
+  display: block;
+  /* brightness lifts desaturated brand colors toward the light gray the old
+     currentColor whirl had at this opacity, so the watermark stays legible */
+  filter: saturate(0) brightness(1.8);
+}
+.cc-credit .cc-credit-wm img.is-mono {
+  filter: invert(1) brightness(.92) saturate(0);
+}
 
 /* ── 路由页 FilmGrid ── */
 .cc-rview { display: none; }
@@ -1109,6 +1123,14 @@
 .cc-frame .cc-wm.is-mono {
   /* no invert: the inline svg is already light via currentColor */
   filter: saturate(0);
+}
+/* Brand-mark <img> watermark (model-icon assets), same treatment as
+   .cc-credit-wm img: desaturate + lift color marks, invert dark mono marks. */
+.cc-frame img.cc-wm {
+  filter: saturate(0) brightness(1.8);
+}
+.cc-frame img.cc-wm.is-mono {
+  filter: invert(1) brightness(.92) saturate(0);
 }
 .cc-frame.is-inherited:hover .cc-wm {
   opacity: .13;

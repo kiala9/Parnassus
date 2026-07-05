@@ -84,4 +84,48 @@ describe('ConsoleCredit', () => {
     fireEvent.click(screen.getByText('GPT-5.5 Pro'))
     expect(onOpenRouting).toHaveBeenCalledTimes(1)
   })
+
+  // The watermark used to be a hardcoded OpenAI whirl; it must follow the
+  // credited model's brand mark (grok run shows the grok mark, not OpenAI's).
+  it('watermark brand mark follows the credited model', async () => {
+    stubWindow({
+      schemaVersion: 2,
+      agents: {},
+      defaults: DEFAULTS,
+      allowStyleClassMixing: false,
+    })
+
+    const { container } = render(
+      <ConsoleCredit modelOverride="xai::grok-4.3-console" onOpenRouting={vi.fn()} />,
+    )
+
+    await waitFor(() => {
+      const img = container.querySelector('.cc-credit-wm img')
+      expect(img).not.toBeNull()
+      expect(img?.getAttribute('src')).toMatch(/grok/)
+    })
+  })
+
+  it('watermark differs per model and is absent for unknown slugs', async () => {
+    stubWindow({
+      schemaVersion: 2,
+      agents: {},
+      defaults: DEFAULTS,
+      allowStyleClassMixing: false,
+    })
+
+    const { container: deepseek } = render(
+      <ConsoleCredit modelOverride="p::deepseek-v4-pro" onOpenRouting={vi.fn()} />,
+    )
+    await waitFor(() => {
+      expect(deepseek.querySelector('.cc-credit-wm img')?.getAttribute('src')).toMatch(/deepseek/)
+    })
+
+    const { container: unknown } = render(
+      <ConsoleCredit modelOverride="p::totally-unknown-model" onOpenRouting={vi.fn()} />,
+    )
+    await waitFor(() => {
+      expect(unknown.querySelector('.cc-credit-wm')).toBeNull()
+    })
+  })
 })
