@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createEmptyOutlineDocument } from "./outline-defaults.js";
 import { addPlan, certifySynopsis, createNode, getChildren } from "./outline-manager.js";
-import { loadOutline, repairChapterWordCounts, saveOutline } from "./outline-store.js";
+import { loadOutline, reconcileDeletedChapters, repairChapterWordCounts, saveOutline } from "./outline-store.js";
 
 function makeChapterInput(title: string, pipelineChapter: number): Omit<OutlineNode, "id" | "createdAt" | "updatedAt"> {
   return {
@@ -415,6 +415,174 @@ describe("repairChapterWordCounts", () => {
     const loaded = (await loadOutline(tmp))!;
     const result = await repairChapterWordCounts(tmp, loaded);
 
+    expect(OutlineDocumentSchema.safeParse(result.document).success).toBe(true);
+  });
+});
+
+// Reverse reconciliation: a chapter node claiming written content
+// (completed/drafted/revised) whose text.md no longer exists on disk is
+// demoted back to planned so the Timeline/Kanban read model matches the
+// book repo after a user deletes chapter files externally.
+describe("reconcileDeletedChapters", () => {
+  let tmp: string;
+
+  beforeEach(() => {
+    tmp = mkdtempSync(path.join(tmpdir(), "muses-outline-reconcile-"));
+  });
+
+  afterEach(() => {
+    try {
+      rmSync(tmp, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors from transient file locks.
+    }
+  });
+
+  function makeChapterWithStatus(
+    doc: OutlineDocument,
+    chapter: number,
+    title: string,
+    contentStatus: OutlineNode["contentStatus"],
+    wordCount = 4000,
+  ): OutlineDocument {
+    return createNode(doc, doc.rootId, {
+      ...makeChapterInput(title, chapter),
+      contentStatus,
+      wordCount,
+    });
+  }
+
+  function writeChapterText(chapter: number, body: string, dirName?: string): void {
+    const name = dirName ?? String(chapter).padStart(4, "0");
+    const dir = path.join(tmp, ".swarm", "chapters", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "text.md"), body, "utf-8");
+  }
+
+  const FIXTURE_BODY = "「他笑了。」 Hello, 世界！\n42";
+
+  it("demotes a completed chapter whose text.md was deleted", async () => {
+    let doc = makeDocument();
+    doc = makeChapterWithStatus(doc, 1, "Kept", "completed");
+    doc = makeChapterWithStatus(doc, 2, "Deleted", "completed");
+    await saveOutline(tmp, doc);
+    writeChapterText(1, FIXTURE_BODY);
+
+    const loaded = (await loadOutline(tmp))!;
+    const result = await reconcileDeletedChapters(tmp, loaded);
+
+    expect(result.demoted).toBe(1);
+    const [kept, deleted] = getChildren(result.document, result.document.rootId);
+    expect(kept).toMatchObject({ contentStatus: "completed", wordCount: 4000 });
+    expect(deleted).toMatchObject({ contentStatus: "planned", wordCount: 0 });
+  });
+
+  it("demotes drafted and revised chapters whose text.md is gone", async () => {
+    let doc = makeDocument();
+    doc = makeChapterWithStatus(doc, 1, "Anchor", "completed");
+    doc = makeChapterWithStatus(doc, 2, "Drafted", "drafted");
+    doc = makeChapterWithStatus(doc, 3, "Revised", "revised");
+    await saveOutline(tmp, doc);
+    writeChapterText(1, FIXTURE_BODY);
+
+    const loaded = (await loadOutline(tmp))!;
+    const result = await reconcileDeletedChapters(tmp, loaded);
+
+    expect(result.demoted).toBe(2);
+    const chapters = getChildren(result.document, result.document.rootId);
+    expect(chapters.map((c) => c.contentStatus)).toEqual(["completed", "planned", "planned"]);
+  });
+
+  it("leaves planned chapters and chapters with text on disk untouched", async () => {
+    let doc = makeDocument();
+    doc = makeChapterWithStatus(doc, 1, "Written", "completed");
+    doc = createNode(doc, doc.rootId, makeChapterInput("Planned", 2));
+    await saveOutline(tmp, doc);
+    writeChapterText(1, FIXTURE_BODY);
+
+    const loaded = (await loadOutline(tmp))!;
+    const result = await reconcileDeletedChapters(tmp, loaded);
+
+    expect(result.demoted).toBe(0);
+    expect(result.document).toBe(loaded);
+  });
+
+  it("accepts legacy unpadded chapter directories as present", async () => {
+    let doc = makeDocument();
+    doc = makeChapterWithStatus(doc, 7, "Legacy dir", "completed");
+    doc = makeChapterWithStatus(doc, 8, "Anchor", "completed");
+    await saveOutline(tmp, doc);
+    writeChapterText(7, FIXTURE_BODY, "7");
+    writeChapterText(8, FIXTURE_BODY);
+
+    const loaded = (await loadOutline(tmp))!;
+    const result = await reconcileDeletedChapters(tmp, loaded);
+
+    expect(result.demoted).toBe(0);
+  });
+
+  it("skips entirely when no chapter text exists on disk (moved/corrupt book guard)", async () => {
+    let doc = makeDocument();
+    doc = makeChapterWithStatus(doc, 1, "Chapter 1", "completed");
+    doc = makeChapterWithStatus(doc, 2, "Chapter 2", "completed");
+    await saveOutline(tmp, doc);
+
+    const loaded = (await loadOutline(tmp))!;
+    const result = await reconcileDeletedChapters(tmp, loaded);
+
+    expect(result.demoted).toBe(0);
+    expect(result.document).toBe(loaded);
+  });
+
+  it("skips chapters without pipelineChapter", async () => {
+    let doc = makeDocument();
+    doc = makeChapterWithStatus(doc, 1, "Anchor", "completed");
+    doc = createNode(doc, doc.rootId, {
+      ...makeChapterInput("No number", 2),
+      pipelineChapter: undefined,
+      contentStatus: "completed",
+      wordCount: 4000,
+    });
+    await saveOutline(tmp, doc);
+    writeChapterText(1, FIXTURE_BODY);
+
+    const loaded = (await loadOutline(tmp))!;
+    const result = await reconcileDeletedChapters(tmp, loaded);
+
+    expect(result.demoted).toBe(0);
+  });
+
+  it("is idempotent: a second pass returns the same document reference", async () => {
+    let doc = makeDocument();
+    doc = makeChapterWithStatus(doc, 1, "Kept", "completed");
+    doc = makeChapterWithStatus(doc, 2, "Deleted", "completed");
+    await saveOutline(tmp, doc);
+    writeChapterText(1, FIXTURE_BODY);
+
+    const loaded = (await loadOutline(tmp))!;
+    const first = await reconcileDeletedChapters(tmp, loaded);
+    expect(first.demoted).toBe(1);
+
+    const second = await reconcileDeletedChapters(tmp, first.document);
+    expect(second.demoted).toBe(0);
+    expect(second.document).toBe(first.document);
+  });
+
+  it("bumps node and document versions and stays schema-valid", async () => {
+    let doc = makeDocument();
+    doc = makeChapterWithStatus(doc, 1, "Kept", "completed");
+    doc = makeChapterWithStatus(doc, 2, "Deleted", "completed");
+    await saveOutline(tmp, doc);
+    writeChapterText(1, FIXTURE_BODY);
+
+    const loaded = (await loadOutline(tmp))!;
+    const before = getChildren(loaded, loaded.rootId)[1];
+    const result = await reconcileDeletedChapters(tmp, loaded);
+    const after = getChildren(result.document, result.document.rootId)[1];
+
+    expect(result.document.version).toBe(loaded.version + 1);
+    expect(after.version).toBe(before.version + 1);
+    expect(Date.parse(result.document.updatedAt)).toBeGreaterThanOrEqual(Date.parse(loaded.updatedAt));
     expect(OutlineDocumentSchema.safeParse(result.document).success).toBe(true);
   });
 });

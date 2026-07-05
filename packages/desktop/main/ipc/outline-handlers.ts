@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { ipcMain } from 'electron'
 import {
   loadOutline, saveOutline, createEmptyOutlineDocument, migrateFromLegacy,
-  repairChapterWordCounts,
+  reconcileDeletedChapters, repairChapterWordCounts,
   createNode, updateNode, deleteNode, moveNode, reorderChildren,
   updateSynopsis, certifySynopsis, markStale,
   addPlan, updatePlanStatus, setActivePlan,
@@ -119,8 +119,12 @@ export class OutlineHandlers {
       // Post-load repair: outlines migrated before Fix A (422eada4)
       // have completed chapters with wordCount=0. Derive from text.md.
       const result = await repairChapterWordCounts(bookRoot, doc)
-      if (result.repaired > 0) {
-        doc = result.document
+      // Reverse reconciliation: chapters deleted from the book repo
+      // (text.md gone) demote back to planned so the Timeline/Kanban
+      // read model stops showing them as written.
+      const reconciled = await reconcileDeletedChapters(bookRoot, result.repaired > 0 ? result.document : doc)
+      if (result.repaired > 0 || reconciled.demoted > 0) {
+        doc = reconciled.document
         await saveOutline(bookRoot, doc)
       }
     }

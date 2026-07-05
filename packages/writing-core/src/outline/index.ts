@@ -3,7 +3,7 @@ export { deriveChapterNumberProbe, type ChapterProbeResult } from "./derive-chap
 export { applyChapterApproval, convertPlanToStagedOutline, discoverOutlinePlan } from "./outline-bridge.js";
 export { backfillOutlineSummaries, readOutlineSummaries, writeApprovedSummariesToOutline, type OutlineSummaryWriteResult } from "./summary-backfill.js";
 export { convertStagedOutlineToPlan, migrateFromLegacy } from "./outline-migration.js";
-export { loadOutline, saveOutline, repairChapterWordCounts } from "./outline-store.js";
+export { loadOutline, reconcileDeletedChapters, repairChapterWordCounts, saveOutline } from "./outline-store.js";
 export { OutlineSnapshotStore, type SnapshotOptions, type SnapshotRef } from "./outline-snapshot-store.js";
 export { captureNodeSnapshot, restoreNodeSnapshot, type RestoreNodeSnapshotArgs, type RestoreResult } from "./outline-restore.js";
 export { createEmptyScratchpad, loadScratchpad, saveScratchpad } from "./scratchpad-store.js";

@@ -157,6 +157,10 @@ describe('OutlineHandlers node snapshots', () => {
     const withChild = createNode(withVolume, volumeId, { ...chapterInput('第二章'), pipelineChapter: 2 })
     const childId = getChildren(withChild, volumeId)[0]!.id
     await saveOutline(tmp, withChild)
+    // Keep text.md on disk for chapter 2 — load() now demotes drafted
+    // chapters whose text is missing (reconcileDeletedChapters), which
+    // would bump the document version and break expectedVersion below.
+    chapterSeam.commitVersion(2, { text: 'v1 prose' })
 
     const h = handlers()
     await h.load('book-1')

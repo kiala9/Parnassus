@@ -148,6 +148,77 @@ export async function repairChapterWordCounts(
   return { document: OutlineDocumentSchema.parse(current), repaired };
 }
 
+// Reverse reconciliation for chapters deleted from the book repo.
+// applyChapterApproval persists contentStatus/wordCount into outline.json
+// at approval time, so deleting .swarm/chapters/NNNN afterwards leaves the
+// Timeline/Kanban read model claiming the chapter is still written. This
+// scans chapter nodes whose contentStatus implies prose on disk
+// (drafted/revised/completed) and demotes any whose text.md is gone
+// (padded and legacy unpadded dirs both checked) back to planned with
+// wordCount 0. Outline data (title, synopsis, plans) is left intact.
+//
+// Guard: when no chapter text exists on disk at all, the whole pass is
+// skipped — a moved or half-copied book root should not demote every
+// chapter in the document.
+//
+// Idempotent: demoted nodes are planned on the next pass and no longer
+// match, so a second pass returns the same document reference.
+export async function reconcileDeletedChapters(
+  bookRoot: string,
+  document: OutlineDocument,
+): Promise<{ document: OutlineDocument; demoted: number }> {
+  const writtenStatuses = new Set(["drafted", "revised", "completed"]);
+  const candidates = Object.entries(document.nodes).filter(([, node]) =>
+    node.type === "chapter" &&
+    node.pipelineChapter !== undefined &&
+    writtenStatuses.has(node.contentStatus),
+  );
+  if (candidates.length === 0) {
+    return { document, demoted: 0 };
+  }
+
+  if ((await discoverChapterTextNumbers(bookRoot)).length === 0) {
+    return { document, demoted: 0 };
+  }
+
+  const prevMs = Date.parse(document.updatedAt);
+  const nowMs = Date.now();
+  const now = !Number.isNaN(prevMs) && nowMs <= prevMs
+    ? new Date(prevMs + 1).toISOString()
+    : new Date(nowMs).toISOString();
+
+  let demoted = 0;
+  const nodes: Record<string, OutlineNode> = { ...document.nodes };
+
+  for (const [nodeId, node] of candidates) {
+    const text = await readChapterTextForNumber(bookRoot, node.pipelineChapter!);
+    if (text.exists) continue;
+
+    nodes[nodeId] = {
+      ...node,
+      contentStatus: "planned",
+      wordCount: 0,
+      version: node.version + 1,
+      updatedAt: now,
+    };
+    demoted++;
+  }
+
+  if (demoted === 0) {
+    return { document, demoted: 0 };
+  }
+
+  return {
+    document: OutlineDocumentSchema.parse({
+      ...document,
+      nodes,
+      version: document.version + 1,
+      updatedAt: now,
+    }),
+    demoted,
+  };
+}
+
 async function readChapterTextForNumber(
   bookRoot: string,
   chapter: number,
