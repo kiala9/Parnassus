@@ -2090,9 +2090,16 @@ export function registerPipelineHandlers(
           candidate.kind === 'gate-reentry'
             ? buildTakeoverGateSurface(internals.runArchiveStore, candidate.meta)
             : undefined
+        // Takeover re-captures the composer's current model pick: patching the
+        // meta here threads it through the recovery run's recorder (which
+        // rewrites meta.json on reopen), runInput, and finalize in one place.
+        // Absent → inherit the staged run's original override unchanged.
+        const meta: RunMeta = input.modelOverride !== undefined
+          ? { ...candidate.meta, modelOverride: input.modelOverride }
+          : candidate.meta
         launchRecoveryRun({
           runId: candidate.meta.runId,
-          meta: candidate.meta,
+          meta,
           current,
           dependencies,
           resume: candidate.resume,

@@ -786,21 +786,21 @@ export function useBeginChapter() {
     )
   }, [])
 
-  const takeover = useCallback(async (chapter: number) => {
+  const takeover = useCallback(async (chapter: number, modelOverride?: ModelOverrideKey) => {
     startTimeRef.current = Date.now()
     runBookIdRef.current = null // SP-K T8: clear stale pin (see begin())
     setDismissedConflicts(new Set())
     setRewrittenConflicts(new Set())
     lastReviseGateIdentityRef.current = null
     try {
-      const result = await window.muses?.pipeline.takeoverStagedRun(chapter)
+      const result = await window.muses?.pipeline.takeoverStagedRun(chapter, modelOverride)
       if (!result) throw new Error('preload unavailable')
       // SP-K T8: takeover is current-book by contract — pin the book filter.
       void window.muses?.book?.getCurrent?.().then((cur) => {
         runBookIdRef.current = cur?.bookId ?? null
       }).catch(() => { runBookIdRef.current = null })
       const buffered = bufferedEventsForRun(result.runId)
-      hydrateTakeoverResult(chapter, result, setState, buffered)
+      hydrateTakeoverResult(chapter, result, setState, buffered, modelOverride)
       clearBufferedEventsForRun(result.runId)
       window.dispatchEvent(new CustomEvent('parnassus:open-run', {
         detail: {
@@ -883,6 +883,7 @@ function hydrateTakeoverResult(
   result: IpcResponse['pipeline:takeover-staged-run'],
   setState: Dispatch<SetStateAction<RunState>>,
   buffered: BufferedRunEvents = {},
+  modelOverride?: ModelOverrideKey,
 ): void {
   const gateSurface = result.gateSurface
   const gateSurfaceRecord =
@@ -948,12 +949,18 @@ function hydrateTakeoverResult(
     ?? reviseGate?.continuitySettled
     ?? true
 
+  // A launched (non-static-gate) takeover re-captured the composer model, so
+  // the ticket credit must show it. Static gate re-entries launch nothing —
+  // keep whatever the previous run state carried.
+  const launchedWithOverride = modelOverride !== undefined && !isStaticTakeoverGate(result)
+
   setState((s) => ({
     ...s,
     runId: result.runId,
     status,
     phase,
     chapter,
+    ...(launchedWithOverride ? { modelOverride } : {}),
     reviseGate,
     continuityGate,
     storyConflictWarnings,

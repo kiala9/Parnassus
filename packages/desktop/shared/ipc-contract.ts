@@ -885,7 +885,13 @@ export interface IpcRequest {
   'pipeline:purge-staged-run': { runId: string }
   'pipeline:retry-staged-stage': { runId: string }
   'pipeline:resume-staged-run': { runId: string }
-  'pipeline:takeover-staged-run': { chapter: number }
+  'pipeline:takeover-staged-run': {
+    chapter: number
+    /** Current composer model pick. Takeover re-captures it (boss 2026-07-05:
+     *  composer 选的就是导演) instead of silently inheriting the staged run's
+     *  original override; absent → keep the original. */
+    modelOverride?: ModelOverrideKey
+  }
   'pipeline:release-staged-stage': { runId: string }
   'orchestrator:dispatch-agent': OrchestratorDispatchInput
   'chat:resolve-tool-call': { toolCallId: string; decision: 'approve' | 'decline'; editedArgs?: unknown }

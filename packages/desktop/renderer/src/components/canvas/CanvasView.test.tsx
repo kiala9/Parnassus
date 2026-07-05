@@ -194,7 +194,7 @@ describe('CanvasView begin chapter model forwarding', () => {
     fireEvent.click(screen.getByRole('button', { name: /继续第 8 章/ }))
 
     await waitFor(() => {
-      expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
+      expect(onTakeoverStagedRun).toHaveBeenCalledWith(8, 'openai::gpt-5')
     })
   })
 
@@ -426,7 +426,7 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
     // Test that using old plan resumes takeover
     fireEvent.click(screen.getByText('用旧计划'))
     await waitFor(() => {
-      expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
+      expect(onTakeoverStagedRun).toHaveBeenCalledWith(8, 'openai::gpt-5')
     })
   })
 
@@ -465,7 +465,7 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /继续第 8 章/ }))
     await waitFor(() => {
-      expect(onTakeoverStagedRun).toHaveBeenCalledWith(8)
+      expect(onTakeoverStagedRun).toHaveBeenCalledWith(8, 'openai::gpt-5')
     })
     expect(screen.queryByText(/执行计划已过时/)).toBeNull()
   })

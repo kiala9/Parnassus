@@ -953,6 +953,31 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
     expect(result.current.state.chapter).toBe(10)
   })
 
+  // Takeover re-captures the composer's current model pick (boss 2026-07-05):
+  // the override must reach the IPC call and show on the run ticket, instead
+  // of the staged run's original model being silently inherited.
+  it('forwards the composer model override through takeover and into run state', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(10, 'p1::deepseek-v4-pro')
+    })
+
+    expect(window.muses.pipeline.takeoverStagedRun).toHaveBeenCalledWith(10, 'p1::deepseek-v4-pro')
+    expect(result.current.state.modelOverride).toBe('p1::deepseek-v4-pro')
+  })
+
+  it('takeover without an override leaves state.modelOverride untouched', async () => {
+    const { result } = renderHook(() => useBeginChapter())
+
+    await act(async () => {
+      await result.current.takeover(10)
+    })
+
+    expect(window.muses.pipeline.takeoverStagedRun).toHaveBeenCalledWith(10, undefined)
+    expect(result.current.state.modelOverride).toBeUndefined()
+  })
+
   it('opens takeover runs in Transcript history', async () => {
     const onOpenRun = vi.fn()
     window.addEventListener('parnassus:open-run', onOpenRun)

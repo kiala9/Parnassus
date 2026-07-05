@@ -92,6 +92,7 @@ declare global {
         ) => Promise<IpcResponse['pipeline:resume-staged-run']>
         takeoverStagedRun: (
           chapter: number,
+          modelOverride?: IpcRequest['pipeline:takeover-staged-run']['modelOverride'],
         ) => Promise<IpcResponse['pipeline:takeover-staged-run']>
         releaseStagedStage: (
           runId: string,

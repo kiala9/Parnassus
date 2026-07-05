@@ -3,7 +3,7 @@ import type {
   ChapterTagLite,
   ProviderProfile,
 } from '../../../../shared/ipc-contract'
-import type { ChatMessageMetadata, Session } from '../../../../shared/session'
+import type { ChatMessageMetadata, ModelOverrideKey, Session } from '../../../../shared/session'
 import { useBook } from '../../hooks/use-book'
 import { useSession } from '../../hooks/use-session'
 import { useProviders } from '../../hooks/use-providers'
@@ -47,7 +47,7 @@ export interface CanvasViewProps {
   noActiveSessionProps: NoActiveSessionStateProps
   onAdopt: (session: Session) => void
   stagedRuns?: ReadonlyArray<StagedChapterRun>
-  onTakeoverStagedRun?: (chapter: number) => void
+  onTakeoverStagedRun?: (chapter: number, modelOverride?: ModelOverrideKey) => void
   outlineWorkshopOpen: boolean
   onOpenOutlineWorkshop: () => void
   onCloseOutlineWorkshop: () => void
@@ -179,9 +179,13 @@ export function CanvasView({
   }
 
   const handleTakeoverStagedRun = async (chapter: number) => {
+    // Takeover re-captures the composer's current model pick (same semantics
+    // as a fresh begin) instead of silently inheriting the staged run's
+    // original override.
+    const takeoverModel = composerMetadataRef.current?.modelOverride
     const bookId = current?.bookId
     if (!bookId || !onTakeoverStagedRun) {
-      onTakeoverStagedRun?.(chapter)
+      onTakeoverStagedRun?.(chapter, takeoverModel)
       return
     }
     let doc
@@ -200,7 +204,7 @@ export function CanvasView({
       setPlanGate({ chapter, tag: undefined, isTakeover: true })
       return
     }
-    onTakeoverStagedRun(chapter)
+    onTakeoverStagedRun(chapter, takeoverModel)
   }
 
   const handleGuardBeginAnyway = () => {
@@ -260,7 +264,7 @@ export function CanvasView({
         const { chapter, tag, isTakeover } = planGate
         setPlanGate(null)
         if (isTakeover) {
-          onTakeoverStagedRun?.(chapter)
+          onTakeoverStagedRun?.(chapter, composerMetadataRef.current?.modelOverride)
         } else {
           // Explicit reuse: the backend only auto-promotes approved plans,
           // so a consumed/stale plan needs the usePlan flag to be honored.
@@ -271,7 +275,7 @@ export function CanvasView({
         const { chapter, tag, isTakeover } = planGate
         setPlanGate(null)
         if (isTakeover) {
-          onTakeoverStagedRun?.(chapter)
+          onTakeoverStagedRun?.(chapter, composerMetadataRef.current?.modelOverride)
         } else {
           onBeginChapter(chapter, tag!, composerMetadataRef.current, { ignorePlan: true })
         }

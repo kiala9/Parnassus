@@ -111,9 +111,11 @@ const api = {
       } satisfies IpcRequest['pipeline:resume-staged-run']),
     takeoverStagedRun: (
       chapter: number,
+      modelOverride?: IpcRequest['pipeline:takeover-staged-run']['modelOverride'],
     ): Promise<IpcResponse['pipeline:takeover-staged-run']> =>
       ipcRenderer.invoke('pipeline:takeover-staged-run', {
         chapter,
+        ...(modelOverride !== undefined ? { modelOverride } : {}),
       } satisfies IpcRequest['pipeline:takeover-staged-run']),
     releaseStagedStage: (
       runId: string,

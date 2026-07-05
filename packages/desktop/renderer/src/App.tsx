@@ -39,6 +39,7 @@ import { SkillsProvider } from './contexts/SkillsContext'
 import { SettingsProvider, useSettings } from './contexts/SettingsContext'
 import type {
   ChatMessageMetadata,
+  ModelOverrideKey,
   ScopeRef,
   Session,
   SessionRef,
@@ -319,7 +320,7 @@ function AppContent() {
     onNewSession: () => void newTab(),
   }
 
-  const handleTakeoverStagedRun = async (chapter: number) => {
+  const handleTakeoverStagedRun = async (chapter: number, modelOverride?: ModelOverrideKey) => {
     // 止血: a staged run parked at a decision gate (awaiting_decisions /
     // awaiting_continuity_acceptance) must NOT go through takeover — in prod
     // that re-runs the pipeline destructively (burns cost, flips the run to
@@ -330,7 +331,7 @@ function AppContent() {
       runs,
       bookId: currentBook?.bookId,
       takeover: async (ch) => {
-        await takeover(ch)
+        await takeover(ch, modelOverride)
         setConsoleOpen(true)
         await refreshRuns()
       },
@@ -472,7 +473,8 @@ function AppContent() {
             runInFlight={runInFlight}
             runningChapter={runState.chapter}
             stagedRuns={stagedRuns}
-            onTakeoverStagedRun={(chapter) => void handleTakeoverStagedRun(chapter)}
+            onTakeoverStagedRun={(chapter, modelOverride) =>
+              void handleTakeoverStagedRun(chapter, modelOverride)}
             onOpenBookPicker={() => setBookPickerTab('recent')}
             onOpenNewBookWizard={() => setBookPickerTab('new')}
             onOpenSettings={() => openSettings()}
