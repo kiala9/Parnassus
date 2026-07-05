@@ -48,9 +48,21 @@ export function convertPlanToStagedOutline(plan: OutlineNodePlan, node: OutlineN
   });
 }
 
+export interface DiscoverOutlinePlanOptions {
+  /**
+   * Honor the active plan regardless of status. Set when the user
+   * explicitly confirmed reuse (用旧计划 in the pre-launch gate) — a
+   * consumed plan from a previously completed chapter, or a stale one,
+   * is exactly what they saw and accepted. Without this flag only an
+   * approved plan is discovered (implicit promotion path).
+   */
+  readonly reuse?: boolean;
+}
+
 export function discoverOutlinePlan(
   doc: OutlineDocument,
   chapter: number,
+  options: DiscoverOutlinePlanOptions = {},
 ): { staged: StagedOutline; planId: string; nodeId: string } | undefined {
   const node = findByPipelineChapter(doc, chapter);
   if (!node?.activePlanId) {
@@ -58,7 +70,10 @@ export function discoverOutlinePlan(
   }
 
   const plan = doc.plans[node.activePlanId];
-  if (!plan || plan.nodeId !== node.id || plan.status !== "approved") {
+  if (!plan || plan.nodeId !== node.id) {
+    return undefined;
+  }
+  if (plan.status !== "approved" && !options.reuse) {
     return undefined;
   }
 

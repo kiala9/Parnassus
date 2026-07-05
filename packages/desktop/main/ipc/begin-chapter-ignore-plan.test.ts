@@ -3,6 +3,7 @@ import {
   createEmptyOutlineDocument,
   createNode,
   setActivePlan,
+  updatePlanStatus,
 } from "@muses/writing-core";
 import type { OutlineDocument, OutlineNode, RuntimeState, StagedOutline } from "@muses/writing-contracts";
 import { describe, expect, it, vi } from "vitest";
@@ -123,6 +124,48 @@ describe("detectStagedSource", () => {
     expect(result.outlinePlan).toBeDefined();
     expect(result.staged).toBeDefined();
     expect(result.staged?.wordBudget).toBe(4200);
+  });
+
+  // 用旧计划 (explicit reuse): a plan already consumed by a previous
+  // completion (e.g. the chapter was completed, then deleted from the
+  // book repo) must still be honored when the user confirmed reuse in
+  // the pre-launch gate — otherwise the run silently falls back to the
+  // planner despite the user's choice.
+  it("promotes a consumed plan when usePlan is explicitly set", () => {
+    const doc = makeDocWithApprovedPlan(2);
+    const planId = Object.values(doc.nodes).find((n) => n.pipelineChapter === 2)!.activePlanId!;
+    const consumed = updatePlanStatus(doc, planId, "consumed");
+
+    const result = detectStagedSource(
+      { chapter: 2, usePlan: true },
+      runtimeWith([]),
+      consumed,
+    );
+
+    expect(result.source).toBe("persisted");
+    expect(result.outlinePlan?.planId).toBe(planId);
+  });
+
+  it("does not promote a consumed plan without usePlan", () => {
+    const doc = makeDocWithApprovedPlan(2);
+    const planId = Object.values(doc.nodes).find((n) => n.pipelineChapter === 2)!.activePlanId!;
+    const consumed = updatePlanStatus(doc, planId, "consumed");
+
+    const result = detectStagedSource({ chapter: 2 }, runtimeWith([]), consumed);
+
+    expect(result.source).toBe("none");
+  });
+
+  it("ignorePlan wins even when usePlan is also set", () => {
+    const doc = makeDocWithApprovedPlan(2);
+
+    const result = detectStagedSource(
+      { chapter: 2, ignorePlan: true, usePlan: true },
+      runtimeWith([]),
+      doc,
+    );
+
+    expect(result.source).toBe("none");
   });
 
   it("ignorePlan does not clear an in-memory staged run", () => {

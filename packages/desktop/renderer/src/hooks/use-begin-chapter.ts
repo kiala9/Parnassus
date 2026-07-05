@@ -603,7 +603,7 @@ export function useBeginChapter() {
     chapter: number,
     tag?: ChapterTagLite,
     metadata?: ChatMessageMetadata,
-    opts?: { ignorePlan?: boolean },
+    opts?: { ignorePlan?: boolean; usePlan?: boolean },
   ) => {
     startTimeRef.current = Date.now()
     // SP-K T8 (luga review minor 1): clear the stale book pin from the
@@ -629,6 +629,7 @@ export function useBeginChapter() {
           ? { modelOverride: metadata.modelOverride }
           : {}),
         ...(opts?.ignorePlan ? { ignorePlan: true } : {}),
+        ...(opts?.usePlan ? { usePlan: true } : {}),
       })
       if (!result) throw new Error('preload unavailable')
       // SP-K T8: begin always runs on the current book — pin it for the

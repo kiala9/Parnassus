@@ -205,6 +205,32 @@ describe("discoverOutlinePlan", () => {
 
     expect(discoverOutlinePlan(withoutPlan, 3)).toBeUndefined();
   });
+
+  // Explicit reuse (user clicked 用旧计划 in the pre-launch gate): the
+  // active plan is honored regardless of status — a consumed plan from a
+  // previously completed-then-deleted chapter, a stale plan, or a draft
+  // are all what the user saw and confirmed in the gate.
+  it("returns a consumed active plan when reuse is requested", () => {
+    doc = updatePlanStatus(doc, planId, "consumed");
+
+    const result = discoverOutlinePlan(doc, 1, { reuse: true });
+
+    expect(result?.planId).toBe(planId);
+    expect(result?.staged.chapter).toBe(1);
+  });
+
+  it("returns a stale active plan when reuse is requested", () => {
+    doc = updatePlanStatus(doc, planId, "stale");
+
+    expect(discoverOutlinePlan(doc, 1, { reuse: true })?.planId).toBe(planId);
+  });
+
+  it("still returns undefined with reuse when the chapter has no active plan", () => {
+    const base = createEmptyOutlineDocument("book-1", "Test Book");
+    const withoutPlan = createNode(base, base.rootId, makeChapterInput("Chapter 3", 3));
+
+    expect(discoverOutlinePlan(withoutPlan, 3, { reuse: true })).toBeUndefined();
+  });
 });
 
 describe("applyChapterApproval", () => {

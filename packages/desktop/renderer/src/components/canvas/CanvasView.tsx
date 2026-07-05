@@ -37,7 +37,7 @@ export interface CanvasViewProps {
     chapter: number,
     tag: ChapterTagLite,
     metadata?: ChatMessageMetadata,
-    opts?: { ignorePlan?: boolean },
+    opts?: { ignorePlan?: boolean; usePlan?: boolean },
   ) => void
   runInFlight: boolean
   runningChapter?: number | null | undefined
@@ -262,7 +262,9 @@ export function CanvasView({
         if (isTakeover) {
           onTakeoverStagedRun?.(chapter)
         } else {
-          onBeginChapter(chapter, tag!, composerMetadataRef.current)
+          // Explicit reuse: the backend only auto-promotes approved plans,
+          // so a consumed/stale plan needs the usePlan flag to be honored.
+          onBeginChapter(chapter, tag!, composerMetadataRef.current, { usePlan: true })
         }
       }}
       onIgnorePlan={() => {

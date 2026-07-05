@@ -283,7 +283,7 @@ interface StagedSource {
 }
 
 export function detectStagedSource(
-  input: Pick<BeginFullRunInput, 'chapter' | 'ignorePlan'>,
+  input: Pick<BeginFullRunInput, 'chapter' | 'ignorePlan' | 'usePlan'>,
   state: RuntimeState,
   doc?: OutlineDocument,
 ): StagedSource {
@@ -293,8 +293,11 @@ export function detectStagedSource(
     return { source: 'runtime', staged: runtimeStaged }
   }
 
+  // usePlan = the user explicitly confirmed 用旧计划 in the plan gate, so
+  // a consumed/stale active plan is honored too — without it only an
+  // approved plan is promoted (implicit path).
   const outlinePlan = !input.ignorePlan && doc
-    ? discoverOutlinePlan(doc, input.chapter)
+    ? discoverOutlinePlan(doc, input.chapter, { reuse: input.usePlan === true })
     : undefined
   if (outlinePlan) {
     return { source: 'persisted', staged: outlinePlan.staged, outlinePlan }

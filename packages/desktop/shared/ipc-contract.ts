@@ -858,6 +858,9 @@ export interface IpcRequest {
     tag?: ChapterTagLite
     modelOverride?: ModelOverrideKey
     ignorePlan?: boolean
+    /** Explicit 用旧计划 from the plan gate: honor the chapter's active
+     *  plan even when its status is no longer approved (consumed/stale). */
+    usePlan?: boolean
   }
   'pipeline:resolve-revise-gate': {
     runId: string

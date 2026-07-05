@@ -344,7 +344,7 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
     expect(onBeginChapter).not.toHaveBeenCalled()
   })
 
-  it('用旧计划 begins normally (no ignorePlan)', async () => {
+  it('用旧计划 begins with explicit usePlan (backend honors non-approved plans)', async () => {
     stubMuses(makeDocWithPlan('approved', 2))
     const onBeginChapter = renderCanvas()
 
@@ -353,9 +353,10 @@ describe('CanvasView pipeline cert guard (safety valve)', () => {
 
     fireEvent.click(screen.getByText('用旧计划'))
     await waitFor(() => {
-      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything())
+      expect(onBeginChapter).toHaveBeenCalledWith(8, expect.any(String), expect.anything(), {
+        usePlan: true,
+      })
     })
-    expect(onBeginChapter.mock.calls[0]?.[3]).toBeUndefined()
   })
 
   it('不使用此纲 begins with ignorePlan', async () => {
