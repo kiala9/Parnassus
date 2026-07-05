@@ -123,9 +123,27 @@ import { evaluateDraftRevisionGuard } from "../draft/revision-guard.js";
 import type { AgentToolHost, AgentToolResult } from "./agent-registry.js";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import type {
+  DraftAttemptCauseCategory,
   PipelineDraftEvent,
   PipelineDraftEventSink,
 } from "./draft-events.js";
+import { randomUUID } from "node:crypto";
+
+/** TBO Ship1 B4 — classify a thrown stage error into a causeCategory.
+ *  PiAiProviderError is a message-prefixed plain Error (pi-runner.ts). */
+function causeFromThrown(error: unknown, aborted: boolean): DraftAttemptCauseCategory {
+  if (aborted) return "cancelled";
+  const msg = error instanceof Error ? error.message : String(error);
+  if (msg.includes("PiAiProviderError")) return "provider-error";
+  return "stage-error";
+}
+
+/** TBO Ship1 B4 — classify a reviser tool-loop failure reason. The ONLY
+ *  producer of 'tool-fail': max_tool_errors / rejected tool params. */
+function causeFromReviseReason(reason: string): DraftAttemptCauseCategory {
+  if (reason.includes("max_tool_errors") || reason.includes("工具参数")) return "tool-fail";
+  return "stage-error";
+}
 
 declare module "./agent-registry.js" {
   interface AgentContext {
@@ -1990,7 +2008,30 @@ export class Pipeline {
       this.sm.transitionTo("awaiting_write", "user-invoke");
     }
     this.sm.transitionTo("writing", "user-invoke");
-    const result = await this.invokeAgent("writer", "writing", input, signal);
+    let result: unknown;
+    try {
+      result = await this.invokeAgent("writer", "writing", input, signal);
+    } catch (error) {
+      // TBO Ship1 B4: a cancelled/failed WRITING attempt used to leave no
+      // trace (throw preceded the only emit) — the timeline then showed
+      // nothing, or legacy synthesis mislabelled it a revision failure.
+      // Emit an honest record, then rethrow unchanged (control flow intact).
+      const aborted = error instanceof PipelineAbortError;
+      const parentAttemptId = this.resumeContinuationAttemptId;
+      this.emitDraftEvent({
+        kind: "draft-attempt",
+        chapter: this.chapter(),
+        attemptId: `writer-${aborted ? "aborted" : "failed"}-${randomUUID()}`,
+        ...(parentAttemptId !== undefined ? { parentAttemptId } : {}),
+        agent: "writer",
+        stage: "writing",
+        status: aborted ? "aborted" : "failed",
+        issueIds: [],
+        reason: error instanceof Error ? error.message : String(error),
+        causeCategory: causeFromThrown(error, aborted),
+      });
+      throw error;
+    }
     // CORE PROMISE: Writer halts at awaiting_review. No automatic chain.
     this.sm.transitionTo("awaiting_review", "auto");
     if (typeof result === "object" && result !== null && "chapterText" in result) {
@@ -2511,7 +2552,11 @@ export class Pipeline {
       },
     };
 
-    const failClosed = (reason: string, status: "failed" | "aborted"): void => {
+    const failClosed = (
+      reason: string,
+      status: "failed" | "aborted",
+      causeCategory?: DraftAttemptCauseCategory,
+    ): void => {
       try {
         store.failAttempt({ workspaceId: workspace.workspaceId, reason });
       } catch {
@@ -2529,6 +2574,9 @@ export class Pipeline {
         status,
         issueIds,
         reason,
+        // B4: default every reviser failure to stage-error so archived
+        // events always carry a cause; call sites override with specifics.
+        causeCategory: causeCategory ?? "stage-error",
       });
     };
 
@@ -2541,6 +2589,7 @@ export class Pipeline {
       failClosed(
         aborted ? "aborted" : (error instanceof Error ? error.message : String(error)),
         aborted ? "aborted" : "failed",
+        causeFromThrown(error, aborted),
       );
       throw error;
     }
@@ -2573,7 +2622,7 @@ export class Pipeline {
         : "reviser tool loop did not finish";
       const evidencedIssueIds = issueIdsWithAppliedEdits();
       if (evidencedIssueIds.length === 0) {
-        failClosed(reason, "failed");
+        failClosed(reason, "failed", causeFromReviseReason(reason));
         return unresolvedOutput(reason);
       }
       const guard = evaluateDraftRevisionGuard({

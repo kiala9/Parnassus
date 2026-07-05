@@ -5,6 +5,14 @@
  * and the per-run attempt counter); writing-core stays recorder-agnostic.
  */
 
+/** TBO Ship1 B4 — structured termination cause, orthogonal to `status`.
+ *  Optional/additive: archived events without it replay unchanged. */
+export type DraftAttemptCauseCategory =
+  | "cancelled"
+  | "tool-fail"
+  | "provider-error"
+  | "stage-error";
+
 export interface PipelineDraftAttemptEvent {
   readonly kind: "draft-attempt";
   readonly chapter: number;
@@ -17,6 +25,7 @@ export interface PipelineDraftAttemptEvent {
   readonly status: "working" | "committed" | "failed" | "aborted";
   readonly issueIds: readonly string[];
   readonly reason?: string;
+  readonly causeCategory?: DraftAttemptCauseCategory;
 }
 
 export interface PipelineEditOpEvent {
