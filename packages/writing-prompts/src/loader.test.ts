@@ -19,7 +19,8 @@ describe("loadPrompt", () => {
     ["planner", "0.0.1"],
     ["writer", "0.0.1"],
     // 0.0.2: exclusive-state facts (位于) take chapter-end semantics
-    ["extractor", "0.0.2"],
+    // 0.0.3: subjects keep plural/group markers (遗老们 ≠ 遗老)
+    ["extractor", "0.0.3"],
     ["reconciler", "0.0.1"],
     ["reviser", "0.0.1"],
     ["consolidator", "0.0.1"],

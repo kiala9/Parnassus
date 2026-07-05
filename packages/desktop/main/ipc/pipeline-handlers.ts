@@ -52,6 +52,7 @@ import {
   ContinuityAuditReviewSchema,
   ContinuityPatchContextSchema,
   ContinuityPatchGuardResultSchema,
+  continuityIssueRevisableInChapter,
 } from '@muses/writing-contracts'
 import type {
   AuditIssue,
@@ -2607,6 +2608,15 @@ export function registerPipelineHandlers(
           }
           if (found.issue.severity !== 'block' && found.issue.severity !== 'warn') {
             throw new Error('continuity:resolve-gate: only block/warn issues can be delegated')
+          }
+          // The reviser only edits the current chapter — an issue whose
+          // evidence is anchored entirely upstream (truth/summary/rules or
+          // earlier-chapter quotes) re-fires on every re-audit regardless of
+          // how this chapter is revised (遗老 incident: 5 wasted rounds).
+          if (!continuityIssueRevisableInChapter(found.issue, pipeline.chapter())) {
+            throw new Error(
+              'continuity:resolve-gate: 该问题的证据全部来自上游（truth/摘要/更早章节），改本章稿子消不掉它——请用「接受风险」附批注放行，或修正上游数据后重审',
+            )
           }
           setUserIssue(
             input.runId,

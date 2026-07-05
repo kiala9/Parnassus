@@ -201,6 +201,51 @@ describe("continuity-gate readModel routing", () => {
     expect(out).not.toContain("旧人");
   });
 
+  // 遗老 incident (2026-07-05): the bare triple「遗老 逃出 塔基暗梯」hid that
+  // the source text said 遗老们 (the group). Facts must carry their
+  // evidenceQuote so the auditor can cross-examine the original wording.
+  it("renderTruthExcerpt includes each fact's evidenceQuote", () => {
+    const state = stateWith({
+      temporalFacts: [
+        {
+          id: "tf-1", subject: "遗老", predicate: "逃出", object: "塔基暗梯",
+          validFrom: 30, validUntil: null, sourceChapter: 30,
+          provenance: "extracted", confidence: 0.8,
+          evidenceQuote: "遗老们从各处暗梯逃出，有的被灵捕截下",
+        },
+        {
+          id: "tf-2", subject: "林秋", predicate: "位于", object: "街市",
+          validFrom: 30, validUntil: null, sourceChapter: 30,
+          provenance: "extracted", confidence: 0.8,
+        },
+      ],
+    });
+
+    const out = renderTruthExcerpt(state, { from: 25, to: 31 });
+
+    expect(out).toContain("第30章 遗老 逃出 塔基暗梯（原文：遗老们从各处暗梯逃出，有的被灵捕截下）");
+    // Facts without a quote render as the bare triple, no dangling（原文：）
+    expect(out).toContain("第30章 林秋 位于 街市");
+    expect(out).not.toContain("林秋 位于 街市（");
+  });
+
+  it("renderTruthExcerpt truncates very long evidence quotes", () => {
+    const long = "长".repeat(200);
+    const state = stateWith({
+      temporalFacts: [{
+        id: "tf-1", subject: "甲", predicate: "位于", object: "乙",
+        validFrom: 3, validUntil: null, sourceChapter: 3,
+        provenance: "extracted", confidence: 0.8, evidenceQuote: long,
+      }],
+    });
+
+    const out = renderTruthExcerpt(state, { from: 1, to: 6 });
+    const line = out.split("\n").find((l) => l.includes("甲 位于 乙"))!;
+
+    expect(line.length).toBeLessThan(120);
+    expect(line).toContain("…");
+  });
+
   it("buildContinuityAuditorInput uses readModel summaries and truth excerpt", () => {
     const input = buildContinuityAuditorInput(
       staleState(),

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { continuityIssueRevisableInChapter } from '@muses/writing-contracts'
 import { ensureContinuitySurface, useGateDraft } from '../../hooks/use-gate-draft'
 import { continuitySurfaceSig } from './continuity-surface-sig'
 import {
@@ -52,6 +53,7 @@ type ResolveAction =
 
 export function ContinuityAuditGate({
   runId,
+  chapter,
   pending,
   delegatedContinuityIssueIds,
 }: ContinuityAuditGateProps) {
@@ -225,6 +227,10 @@ export function ContinuityAuditGate({
   const renderAcceptableIssue = (issue: ContinuityIssue) => {
     const accepted = acceptedIds.has(issue.id)
     const delegated = delegatedIds.has(issue.id)
+    // Mirrors the backend guard: evidence anchored entirely upstream
+    // (truth/summary/earlier chapters) cannot be fixed by revising this
+    // chapter — delegating just burns revise rounds (遗老 incident).
+    const revisable = continuityIssueRevisableInChapter(issue, chapter)
     return (
       <div
         key={issue.id}
@@ -283,9 +289,12 @@ export function ContinuityAuditGate({
               type="button"
               className="rev-btn rev-run cag-issue-delegate"
               onClick={() => void resolve('delegate-to-reviser', { issueId: issue.id })}
-              disabled={hydrationPending}
+              disabled={hydrationPending || !revisable}
+              title={revisable
+                ? undefined
+                : '证据全部来自上游（truth/摘要/更早章节），改本章稿子消不掉——请「接受风险」附批注，或修正上游数据后重审'}
             >
-              <span className="rev-btn-label">交给 reviser 改</span>
+              <span className="rev-btn-label">{revisable ? '交给 reviser 改' : '本章改不动'}</span>
             </button>
           </div>
         )}

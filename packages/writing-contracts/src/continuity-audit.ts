@@ -170,6 +170,33 @@ export const ContinuityAuditIssueSchema = z.object({
 });
 export type ContinuityAuditIssue = z.infer<typeof ContinuityAuditIssueSchema>;
 
+/**
+ * Whether delegating this issue to the reviser can plausibly fix it.
+ * The reviser only edits the CURRENT chapter's draft — an issue whose
+ * evidence is anchored entirely upstream (truth facts, summaries,
+ * book_rules, or quotes from EARLIER chapters) re-fires on every
+ * re-audit no matter how the current draft is edited (遗老 incident
+ * 2026-07-05: 5 revise rounds burned on a direct_contradiction between
+ * a ch30 truth fact and a volume summary).
+ *
+ * Revisable when any evidence anchors in the current chapter (any
+ * source — the CA may cite the current draft via summary wording) or
+ * comes from preflight (preflight compares THIS chapter's new facts
+ * against the ledger, so the current draft is always one side).
+ * Empty evidence → can't tell → allow.
+ */
+export function continuityIssueRevisableInChapter(
+  // Structural minimum instead of Pick<ContinuityAuditIssue, "evidence">: the
+  // renderer's gate card types evidence.source as a plain string (it renders
+  // whatever the payload carries), and both shapes must be accepted.
+  issue: { readonly evidence?: ReadonlyArray<{ readonly chapter: number; readonly source: string }> },
+  currentChapter: number,
+): boolean {
+  const evidence = issue.evidence ?? [];
+  if (evidence.length === 0) return true;
+  return evidence.some((e) => e.source === "preflight" || e.chapter === currentChapter);
+}
+
 // ---------------------------------------------------------------------------
 // User acceptance — recorded when the author chooses to continue with risk.
 // Accept does NOT prove the issue false (spec §10); it is an authorial call.

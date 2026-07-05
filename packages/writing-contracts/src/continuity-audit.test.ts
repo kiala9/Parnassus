@@ -105,6 +105,52 @@ const sampleReview = {
   },
 };
 
+describe("continuityIssueRevisableInChapter", () => {
+  const ev = (source: string, chapter: number, quote?: string) =>
+    ({ source, chapter, ...(quote !== undefined ? { quote } : {}) });
+
+  it("rejects issues whose evidence is all upstream (truth/summary)", () => {
+    // 遗老 incident shape: ch30 truth fact vs volume summary, current chapter 31.
+    expect(contracts.continuityIssueRevisableInChapter(
+      { evidence: [ev("truth", 30, "遗老 逃出 塔基暗梯"), ev("summary", 21, "遗老被碾碎")] },
+      31,
+    )).toBe(false);
+  });
+
+  it("rejects chapter-source evidence anchored in an earlier chapter only", () => {
+    expect(contracts.continuityIssueRevisableInChapter(
+      { evidence: [ev("chapter", 29, "林秋退后半步")] },
+      31,
+    )).toBe(false);
+  });
+
+  it("accepts when at least one evidence quote anchors in the current chapter", () => {
+    expect(contracts.continuityIssueRevisableInChapter(
+      { evidence: [ev("truth", 30), ev("chapter", 31, "本章句子")] },
+      31,
+    )).toBe(true);
+  });
+
+  it("accepts current-chapter evidence regardless of source label", () => {
+    // CA sometimes cites the current draft through the summary wording.
+    expect(contracts.continuityIssueRevisableInChapter(
+      { evidence: [ev("summary", 31, "本章梗概句")] },
+      31,
+    )).toBe(true);
+  });
+
+  it("accepts preflight evidence (preflight always involves the current draft)", () => {
+    expect(contracts.continuityIssueRevisableInChapter(
+      { evidence: [ev("preflight", 29)] },
+      31,
+    )).toBe(true);
+  });
+
+  it("allows issues with no evidence (cannot tell)", () => {
+    expect(contracts.continuityIssueRevisableInChapter({ evidence: [] }, 31)).toBe(true);
+  });
+});
+
 describe("continuity audit issue + review", () => {
   it("round-trips a review", () => {
     const parsed = ContinuityAuditReviewSchema.parse(sampleReview);

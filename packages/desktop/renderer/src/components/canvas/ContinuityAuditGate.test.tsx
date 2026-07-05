@@ -17,7 +17,10 @@ const PENDING_REVIEW_NO_ACCEPTANCES = {
       kind: 'consistency',
       title: 'Character alive contradiction',
       description: 'Character was dead in chapter 3 but alive in chapter 5.',
-      evidence: [{ chapter: 3, quote: 'died', source: 'chapter' }],
+      evidence: [
+        { chapter: 3, quote: 'died', source: 'chapter' },
+        { chapter: 5, quote: 'alive again', source: 'chapter' },
+      ],
       suggestedAction: 'Fix it'
     },
     {
@@ -51,7 +54,10 @@ const PENDING_REVIEW_WITH_ACCEPTANCES = {
       kind: 'consistency',
       title: 'Character alive contradiction',
       description: 'Character was dead in chapter 3 but alive in chapter 5.',
-      evidence: [{ chapter: 3, quote: 'died', source: 'chapter' }],
+      evidence: [
+        { chapter: 3, quote: 'died', source: 'chapter' },
+        { chapter: 5, quote: 'alive again', source: 'chapter' },
+      ],
       suggestedAction: 'Fix it'
     },
     {
@@ -264,6 +270,42 @@ describe('ContinuityAuditGate', () => {
       action: 'revoke-delegation',
       issueId: 'iss-1',
     })
+  })
+
+  // 遗老 incident guard: evidence anchored entirely upstream (truth/summary/
+  // earlier chapters) cannot be fixed by revising this chapter — the delegate
+  // button renders disabled with an explanation instead of burning rounds.
+  it('disables delegation when all evidence is upstream of the current chapter', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={31}
+        phase="awaiting_decisions"
+        pending={{
+          issues: [{
+            id: 'iss-up',
+            severity: 'block',
+            kind: 'direct_contradiction',
+            title: '遗老结局状态直接冲突',
+            description: '摘要与真相切片冲突',
+            evidence: [
+              { chapter: 30, quote: '遗老 逃出 塔基暗梯', source: 'truth' },
+              { chapter: 21, quote: '遗老被碾碎', source: 'summary' },
+            ],
+            suggestedAction: '核实遗老结局',
+          }],
+          acceptances: [],
+          chapterRange: { from: 22, to: 31 },
+        }}
+      />,
+    )
+
+    const btn = screen.getByRole('button', { name: '本章改不动' })
+    expect(btn).toBeDisabled()
+    expect(btn).toHaveAttribute('title', expect.stringContaining('证据全部来自上游'))
+    expect(screen.queryByRole('button', { name: '交给 reviser 改' })).not.toBeInTheDocument()
+    // Accept-with-note stays available as the intended path.
+    expect(screen.getByRole('button', { name: '接受风险' })).toBeInTheDocument()
   })
 
   it('does not render delegate controls on info issues', () => {

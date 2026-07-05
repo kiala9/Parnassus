@@ -81,10 +81,20 @@ export function renderTruthExcerpt(
     lines.push(`活跃伏笔：${activeHooks.map((h) => `${h.id}=${h.status}`).join(", ")}`);
   }
   // Recent canonical facts that overlap or precede the window (long-range memory).
+  // Each fact carries its evidenceQuote (truncated) — the bare triple loses
+  // source nuance the auditor needs to cross-examine (遗老 incident: the
+  // triple said 遗老 while the quote said 遗老们, and the dropped 们 turned an
+  // entity-aliasing slip into an unfixable direct_contradiction block).
   const facts = (state.temporalFacts ?? [])
     .filter((f) => f.sourceChapter <= range.to)
     .slice(-24)
-    .map((f) => `第${f.sourceChapter}章 ${f.subject} ${f.predicate} ${f.object}`);
+    .map((f) => {
+      const triple = `第${f.sourceChapter}章 ${f.subject} ${f.predicate} ${f.object}`;
+      const quote = f.evidenceQuote?.trim();
+      if (!quote) return triple;
+      const clipped = quote.length > 60 ? `${quote.slice(0, 60)}…` : quote;
+      return `${triple}（原文：${clipped}）`;
+    });
   if (facts.length > 0) {
     lines.push(`近期事实：`);
     for (const f of facts) lines.push(`- ${f}`);
