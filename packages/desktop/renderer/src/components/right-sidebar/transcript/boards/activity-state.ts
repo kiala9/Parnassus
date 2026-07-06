@@ -1,0 +1,222 @@
+/**
+ * Activity-state deriver — TBO Ship 2 B5 waiting-period heartbeat.
+ *
+ * Pure: (ActivitySnapshot, now) → ActivityState | null. Both heartbeat hosts
+ * (BoardStrip trailing chip + per-attempt board bar) consume the same derived
+ * state; `useActivityState` assembles the snapshot from renderer-reachable
+ * signals only (no new data-plane events — Ship 2 scope guard).
+ *
+ * Hard rule (B5 acceptance essence): a run in flight that has produced no
+ * visible output for WAITING_AFTER_MS must derive `waiting` — quiet periods
+ * never render zero feedback.
+ *
+ * Phase resolution order (first match wins):
+ *   1. not running                                → null
+ *   2. edit-op fresh                              → editing
+ *   3. writing stage + stream done + >1 llm.call  → repairing
+ *   4. text delta fresh                           → streaming (hosts hide —
+ *      visible output is its own feedback)
+ *   5. thinking delta fresh                       → thinking
+ *   6. silence ≥ WAITING_AFTER_MS                 → waiting
+ *   7. llm.health shows the model at work         → thinking (no counters)
+ *   8. otherwise                                  → null
+ *
+ * Copy notes: rewrite counter has no denominator — maxSelfRepairs lives in
+ * writing-agents and is not carried on any event; thinking counter is a char
+ * count (StageBlock.thinkingTokens is delta text length), so the label says
+ * 「字」, never「tok」.
+ */
+import type { LlmHealthState } from '@muses/writing-contracts'
+
+export type ActivityPhase =
+  | 'thinking'
+  | 'streaming'
+  | 'editing'
+  | 'repairing'
+  | 'waiting'
+
+export interface ActivitySnapshot {
+  /** view.status === 'running' — the "agent 在场" gate. */
+  running: boolean
+  /** Currently running stage id, null when unknown. */
+  stage: string | null
+  healthState: LlmHealthState | null
+  healthAttempt: number | null
+  healthMaxAttempts: number | null
+  /** Receipt timestamp of the last thinking delta, null if none seen. */
+  lastThinkingAt: number | null
+  /** Running StageBlock.thinkingTokens (char-count proxy). */
+  thinkingChars: number
+  /** Receipt timestamp of the last visible text delta. */
+  lastTextAt: number | null
+  /** streamingAttemptId flipped non-null → null while the stage still runs. */
+  streamDone: boolean
+  /** Applied edit-ops on the working attempt. */
+  editsApplied: number
+  lastEditOpAt: number | null
+  /** Completed llm.call count for the running agent+stage (1 = initial call). */
+  repairCallCount: number
+  /** When the current stage/attempt began — elapsed base for active phases. */
+  phaseStartedAt: number
+  /** Last user-visible change (text delta / edit-op / thinking tick). */
+  lastVisibleOutputAt: number
+}
+
+export interface ActivityState {
+  phase: ActivityPhase
+  elapsedSec: number
+  counters: {
+    thinkingChars?: number
+    editsApplied?: number
+    rewriteAttempt?: number
+    retryAttempt?: number
+    retryMax?: number
+  }
+}
+
+export const WAITING_AFTER_MS = 60_000
+export const FRESH_WINDOW_MS = 10_000
+
+/** Health states meaning "the model is actively being worked" (not terminal). */
+const HEALTH_AT_WORK: readonly LlmHealthState[] = [
+  'connecting',
+  'streaming',
+  'settling',
+  'retrying',
+]
+
+export function deriveActivity(
+  snap: ActivitySnapshot,
+  now: number,
+): ActivityState | null {
+  if (!snap.running) return null
+
+  const fresh = (t: number | null): boolean =>
+    t !== null && now - t <= FRESH_WINDOW_MS
+  const elapsedFrom = (t: number): number =>
+    Math.max(0, Math.floor((now - t) / 1000))
+
+  const retryCounters: ActivityState['counters'] =
+    snap.healthState === 'retrying'
+    && snap.healthAttempt !== null
+    && snap.healthMaxAttempts !== null
+      ? { retryAttempt: snap.healthAttempt, retryMax: snap.healthMaxAttempts }
+      : {}
+
+  if (fresh(snap.lastEditOpAt)) {
+    return {
+      phase: 'editing',
+      elapsedSec: elapsedFrom(snap.phaseStartedAt),
+      counters: { editsApplied: snap.editsApplied, ...retryCounters },
+    }
+  }
+
+  if (snap.stage === 'writing' && snap.streamDone && snap.repairCallCount > 1) {
+    return {
+      phase: 'repairing',
+      elapsedSec: elapsedFrom(snap.phaseStartedAt),
+      counters: { rewriteAttempt: snap.repairCallCount - 1, ...retryCounters },
+    }
+  }
+
+  if (fresh(snap.lastTextAt)) {
+    return {
+      phase: 'streaming',
+      elapsedSec: elapsedFrom(snap.phaseStartedAt),
+      counters: { ...retryCounters },
+    }
+  }
+
+  if (fresh(snap.lastThinkingAt)) {
+    return {
+      phase: 'thinking',
+      elapsedSec: elapsedFrom(snap.phaseStartedAt),
+      counters: {
+        ...(snap.thinkingChars > 0 ? { thinkingChars: snap.thinkingChars } : {}),
+        ...retryCounters,
+      },
+    }
+  }
+
+  if (now - snap.lastVisibleOutputAt >= WAITING_AFTER_MS) {
+    return {
+      phase: 'waiting',
+      elapsedSec: elapsedFrom(snap.lastVisibleOutputAt),
+      counters: { ...retryCounters },
+    }
+  }
+
+  if (snap.healthState !== null && HEALTH_AT_WORK.includes(snap.healthState)) {
+    return {
+      phase: 'thinking',
+      elapsedSec: elapsedFrom(snap.phaseStartedAt),
+      counters: {
+        ...(snap.thinkingChars > 0 ? { thinkingChars: snap.thinkingChars } : {}),
+        ...retryCounters,
+      },
+    }
+  }
+
+  return null
+}
+
+function formatElapsed(sec: number): string {
+  if (sec < 120) return `${sec}s`
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${m}m${s}s`
+}
+
+function formatChars(chars: number): string {
+  if (chars >= 1000) {
+    const k = chars / 1000
+    return `${k >= 10 ? Math.round(k) : Math.round(k * 10) / 10}k`
+  }
+  return String(chars)
+}
+
+/** Short heartbeat copy for the BoardStrip trailing chip. '' ⇒ host hides. */
+export function activityStripLabel(state: ActivityState): string {
+  const t = formatElapsed(state.elapsedSec)
+  switch (state.phase) {
+    case 'streaming':
+      return ''
+    case 'thinking': {
+      const chars = state.counters.thinkingChars
+      return chars !== undefined
+        ? `思考中 · ${t} · ${formatChars(chars)} 字`
+        : `思考中 · ${t}`
+    }
+    case 'editing':
+      return `已应用 ${state.counters.editsApplied ?? 0} 处编辑 · ${t}`
+    case 'repairing':
+      return `第 ${state.counters.rewriteAttempt ?? 1} 次重写中 · ${t}`
+    case 'waiting':
+      return `等待模型响应 · ${t}`
+  }
+}
+
+/** Detailed copy for the per-attempt board activity bar. '' ⇒ host hides. */
+export function activityBarLabel(state: ActivityState): string {
+  const t = formatElapsed(state.elapsedSec)
+  const retry =
+    state.counters.retryAttempt !== undefined
+    && state.counters.retryMax !== undefined
+      ? ` · 重试 ${state.counters.retryAttempt}/${state.counters.retryMax}`
+      : ''
+  switch (state.phase) {
+    case 'streaming':
+      return ''
+    case 'thinking': {
+      const chars = state.counters.thinkingChars
+      const tail = chars !== undefined ? ` · ${formatChars(chars)} 字` : ''
+      return `思考中 · ${t}${tail}${retry}`
+    }
+    case 'editing':
+      return `修订中 · 已应用 ${state.counters.editsApplied ?? 0} 处编辑 · ${t}${retry}`
+    case 'repairing':
+      return `字数不足自修 · 第 ${state.counters.rewriteAttempt ?? 1} 次重写中 · ${t}${retry}`
+    case 'waiting':
+      return `等待模型响应 · ${t}${retry}`
+  }
+}
