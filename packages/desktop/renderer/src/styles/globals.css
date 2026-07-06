@@ -6397,3 +6397,285 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .pf-act-expand:hover { color: var(--text-2); }
 .pf-archive .pf-strip { border-radius: var(--r-sm); border: 1px solid #000; margin-top: 2px; }
 /* TBO-S3:pf END */
+
+/* TBO-S3:pfh BEGIN — prose board film draft head (B8): film strip rail +
+   cinema transport, replacing the bamboo draft-head. Visual sources:
+   transcript-boards-cinema.html (canonical) + version-picker-prosehead.html
+   (state supplement). The block is position:sticky INSIDE the FollowPane
+   scroll pane (Ship2 B9 contract: no scroll container of its own). */
+.pfh-head {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  margin-bottom: 12px;
+  background: var(--color-app);
+  border-radius: var(--r-md);
+}
+.pfh-strip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--film-base);
+  border: 1px solid #000;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  padding: 16px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pfh-strip::-webkit-scrollbar { display: none; }
+.pfh-perf {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 5px;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(to right, var(--film-perf) 0 8px, transparent 8px 19px);
+}
+.pfh-perf.is-top { top: 4px; }
+.pfh-perf.is-bot { bottom: 4px; }
+/* reel head: sticky-left so the dial never scrolls out of view (supplement
+   finding — canonical's 4-frame sample never exposed this) */
+.pfh-reelwrap {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
+  position: sticky;
+  left: 0;
+  z-index: 2;
+}
+.pfh-reel {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  position: relative;
+  background: radial-gradient(circle at 50% 42%, #2a221e, #15110f 72%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.03), inset 0 1.5px 8px rgba(0, 0, 0, 0.6);
+}
+.pfh-reel-hole {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #0d0a09;
+  box-shadow: inset 0 0 2px rgba(0, 0, 0, 0.8);
+}
+.pfh-reel-hole.h1 { top: 8px; left: 50%; transform: translateX(-50%); }
+.pfh-reel-hole.h2 { bottom: 11px; left: 13px; }
+.pfh-reel-hole.h3 { bottom: 11px; right: 13px; }
+.pfh-reel-ch {
+  font: 600 7px var(--font-sans);
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.pfh-reel-num {
+  font: 700 15px var(--font-mono);
+  color: var(--gold);
+  line-height: 1;
+  letter-spacing: -0.03em;
+  margin-bottom: -1px;
+  text-shadow: 0 0 5px rgba(227, 179, 65, 0.4);
+}
+.pfh-reelwrap.is-unscored .pfh-reel-num { color: var(--text-3); text-shadow: none; }
+.pfh-track {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  margin: auto; /* centers when the track has slack; scrolls when it overflows */
+}
+.pfh-frame {
+  flex: 0 0 auto;
+  width: 72px;
+  height: 68px;
+  background: var(--film-frame);
+  border: 1px solid rgba(231, 229, 228, 0.06);
+  border-radius: var(--r-sm);
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  justify-content: space-between;
+  position: relative;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-sans);
+}
+.pfh-frame-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  line-height: 1;
+}
+.pfh-no { font: 500 10px var(--font-mono); color: var(--text-3); }
+.pfh-pass { color: var(--status-success); margin-left: 2px; font-size: 9px; }
+.pfh-score {
+  font: 600 10px var(--font-mono);
+  color: var(--gold);
+  text-shadow: 0 0 3px rgba(227, 179, 65, 0.25);
+  opacity: 0.8;
+}
+.pfh-score.is-na { color: var(--text-4); opacity: 0.5; text-shadow: none; }
+.pfh-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  justify-content: center;
+}
+.pfh-lines i { height: 1.5px; border-radius: 0.7px; background: rgba(168, 162, 158, 0.22); }
+.pfh-lines i:nth-child(1) { width: 100%; }
+.pfh-lines i:nth-child(2) { width: 82%; }
+.pfh-lines i:nth-child(3) { width: 90%; }
+.pfh-lines i:nth-child(4) { width: 64%; }
+.pfh-note {
+  font: 500 9px var(--font-sans);
+  color: var(--text-4);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 11px;
+}
+/* selected (user's pick) — coral, matches canonical .current */
+.pfh-frame.is-selected { background: rgba(225, 112, 104, 0.16); border-color: var(--brand); }
+.pfh-frame.is-selected .pfh-no { color: var(--brand); font-weight: 600; }
+.pfh-frame.is-selected .pfh-lines i { background: rgba(225, 112, 104, 0.5); }
+.pfh-frame.is-selected .pfh-note { color: var(--brand-hover); font-weight: 600; }
+.pfh-frame.is-selected .pfh-score { opacity: 1; text-shadow: 0 0 5px rgba(227, 179, 65, 0.6); }
+/* viewport (what the prose text shows) — gold projection dot; can sit on a
+   DIFFERENT frame than selected (failed draft selected → parent text shown) */
+.pfh-frame.is-viewport::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 5px rgba(227, 179, 65, 0.7);
+}
+/* kicked — committed but the latest audit said no (draft-level verdict) */
+.pfh-frame.is-kicked { opacity: 0.62; border-style: dashed; border-color: rgba(229, 116, 113, 0.4); }
+.pfh-frame.is-kicked .pfh-lines i { background: rgba(229, 116, 113, 0.28); }
+.pfh-frame.is-kicked .pfh-note { color: #e57471; }
+.pfh-frame.is-kicked .pfh-score { opacity: 0.45; text-shadow: none; }
+/* attempt-level failure states (≠ kicked): failed / aborted */
+.pfh-frame.is-failed,
+.pfh-frame.is-aborted {
+  opacity: 0.55;
+  border-style: dashed;
+  border-color: rgba(229, 116, 113, 0.45);
+  background: color-mix(in srgb, var(--film-frame) 82%, #3a1512);
+}
+.pfh-frame.is-failed .pfh-no,
+.pfh-frame.is-aborted .pfh-no { color: #e57471; }
+.pfh-frame.is-failed .pfh-lines i,
+.pfh-frame.is-aborted .pfh-lines i { background: rgba(229, 116, 113, 0.14); }
+.pfh-frame.is-failed .pfh-note,
+.pfh-frame.is-aborted .pfh-note { color: #e57471; }
+.pfh-frame.is-failed.is-selected,
+.pfh-frame.is-aborted.is-selected { opacity: 1; border-style: solid; border-color: #e57471; background: rgba(229, 116, 113, 0.14); }
+/* working — live streaming frame */
+.pfh-frame.is-working { border-color: var(--brand-border); }
+.pfh-frame.is-working .pfh-no { color: var(--brand); }
+.pfh-frame.is-working .pfh-note { color: var(--brand-hover); }
+.pfh-frame.is-working .pfh-lines i {
+  background: linear-gradient(90deg, rgba(225, 112, 104, 0.10), rgba(225, 112, 104, 0.38), rgba(225, 112, 104, 0.10));
+  background-size: 220% 100%;
+  animation: pfh-shimmer 1.5s linear infinite;
+}
+@keyframes pfh-shimmer { to { background-position: -220% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .pfh-frame.is-working .pfh-lines i { animation: none; }
+}
+/* cinema transport — always visible (boss 拍板③: 常驻, not hover) */
+.pfh-transport {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  background: rgba(26, 20, 18, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: none;
+  border-radius: 0 0 var(--r-md) var(--r-md);
+  padding: 5px 6px 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.pfh-tp-btn {
+  width: 50px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #2b2522 0%, #1c1816 50%, #120e0d 100%);
+  border: 1px solid #0d0908;
+  color: var(--brand);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1.5px 3px rgba(0, 0, 0, 0.6), inset 0 1px 1px rgba(255, 255, 255, 0.08), inset 0 -1px 2px rgba(0, 0, 0, 0.8);
+}
+.pfh-tp-btn:hover:not(:disabled) {
+  border-color: rgba(225, 112, 104, 0.3);
+  background: linear-gradient(180deg, #322925 0%, #201b18 50%, #151110 100%);
+}
+.pfh-tp-btn:active:not(:disabled) {
+  background: linear-gradient(180deg, #100d0c 0%, #161211 100%);
+  box-shadow: inset 0 1.5px 4px rgba(0, 0, 0, 0.9);
+}
+.pfh-tp-btn:disabled { opacity: 0.35; cursor: default; }
+.pfh-tp-btn svg { width: 20px; height: 16px; filter: drop-shadow(0 0 1.5px rgba(225, 112, 104, 0.3)); }
+.pfh-tp-disp {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: linear-gradient(rgba(18, 14, 12, 0.4) 50%, rgba(8, 6, 5, 0.6) 50%), #0b0807;
+  background-size: 2px 2px;
+  border: 1px solid #161210;
+  border-radius: 4px;
+  padding: 3px 8px;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.95);
+  overflow: hidden;
+}
+.pfh-tp-cap {
+  font: 600 5.5px var(--font-mono);
+  color: var(--text-4);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+.pfh-tp-num {
+  font: 600 9px var(--font-sans);
+  color: rgba(225, 112, 104, 0.6);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  letter-spacing: 0.05em;
+}
+.pfh-led {
+  font-family: 'Share Tech Mono', var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--brand);
+  text-shadow: 0 0 3px rgba(225, 112, 104, 0.6), 0 0 10px rgba(225, 112, 104, 0.3);
+  letter-spacing: 0.05em;
+}
+.pfh-led-slash {
+  font-family: 'Share Tech Mono', var(--font-mono);
+  font-size: 11px;
+  color: rgba(225, 112, 104, 0.4);
+  margin: 0 2px;
+}
+/* TBO-S3:pfh END */

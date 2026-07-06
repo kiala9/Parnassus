@@ -8,25 +8,11 @@ import { UnkeptEditsCard } from './UnkeptEditsCard'
 import { useAttemptSnapshot } from './use-attempt-snapshot'
 import { AttemptActivityBar } from './AttemptActivityBar'
 import type { ActivityState } from './activity-state'
+import { ProseFilmHead } from './ProseFilmHead'
 
 export type ProseScrollTarget = {
   attemptId: string | null
   line: number | null
-}
-
-function statusClass(status: string): string {
-  if (status === 'working') return 'is-working'
-  if (status === 'committed') return 'is-committed'
-  if (status === 'failed') return 'is-failed'
-  if (status === 'aborted') return 'is-aborted'
-  return ''
-}
-
-// Codex prototype (UI batch 2026-06-12): bamboo slips carry 中文数字 visually;
-// the attempt label (稿N) stays the accessible name.
-const ZH_NUMERALS = '一二三四五六七八九十'
-function zhOrdinal(n: number): string {
-  return n >= 1 && n <= 10 ? ZH_NUMERALS[n - 1]! : String(n)
 }
 
 export { resolveViewport } from './prose-viewport'
@@ -56,7 +42,6 @@ export function ProseBoard({
   activity?: ActivityState | null
 }) {
   const boardRef = useRef<HTMLDivElement>(null)
-  const railRef = useRef<HTMLDivElement>(null)
   const resolution = resolveViewport(prose, selectedAttemptId)
   const fetchId = snapshotAttemptId(prose, resolution.viewportAttemptId)
   const snapshot = useAttemptSnapshot(bookId, chapter, fetchId)
@@ -141,34 +126,11 @@ export function ProseBoard({
     }
   }, [scrollTarget, lines, resolution.viewportAttemptId, onScrollTargetClear])
 
-  // A3 (boss feedback 2026-06-15): keep the active bamboo slip in view WITHOUT
-  // dragging the page. scrollIntoView walks every scroll ancestor and yanks the
-  // prose pane vertically, so instead drive ONLY the rail's own horizontal
-  // scrollLeft to center the active slip. Runs when the selected/streaming
-  // attempt changes; the slip's offsetParent is the position:relative rail, so
-  // offsetLeft is already in the rail's scroll coordinate space.
-  useEffect(() => {
-    const activeId = selectedAttemptId ?? resolution.viewportAttemptId
-    const rail = railRef.current
-    if (!activeId || !rail) return
-    const slip = rail.querySelector<HTMLElement>(
-      selectedAttemptId ? '.tx-bamboo-slip.is-selected' : '.tx-bamboo-slip.is-viewport',
-    )
-    if (!slip) return
-    const desired = slip.offsetLeft - (rail.clientWidth - slip.offsetWidth) / 2
-    const left = Math.max(0, Math.min(desired, rail.scrollWidth - rail.clientWidth))
-    if (typeof rail.scrollTo === 'function') {
-      rail.scrollTo({ left, behavior: 'smooth' })
-    } else {
-      rail.scrollLeft = left
-    }
-  }, [selectedAttemptId, resolution.viewportAttemptId])
-
-  // Codex prototype header: card-stack badge + 稿N/共N稿 + chevron-stepped
-  // bamboo-slip rail + icon diff toggle. Selection behavior unchanged.
-  // The badge/stepping index follows the SELECTED attempt, not the resolved
-  // viewport: a failed round resolves its viewport to the parent's text, and
-  // using that index showed 稿1 while the user stood on 稿3 (ch27 2026-06-12).
+  // TBO Ship3 B8: the film head owns the horizontal auto-centering (A3 logic
+  // carried into ProseFilmHead). The stepping index follows the SELECTED
+  // attempt, not the resolved viewport: a failed round resolves its viewport
+  // to the parent's text, and using that index showed 稿1 while the user
+  // stood on 稿3 (ch27 2026-06-12).
   const viewportIdx = prose.attempts.findIndex(
     (a) => a.attemptId === resolution.viewportAttemptId,
   )
@@ -183,77 +145,18 @@ export function ProseBoard({
     if (next) onSelectAttempt(next.attemptId)
   }
 
-  const effectiveAttemptId = prose.attempts[effectiveIdx]?.attemptId
-  // Find the latest audit report against this attempt
-  const currentAudit = audits && effectiveAttemptId
-    ? [...audits].reverse().find((a) => a.againstAttemptId === effectiveAttemptId)
-    : undefined
-  const score = currentAudit?.report.overallScore
-  const isPassed = currentAudit?.report.passed
-
   return (
     <div className="tx-prose-board" ref={boardRef}>
       {prose.attempts.length > 0 && (
-        <div className="tx-draft-head" aria-label="稿次轨道">
-          <div className="tx-draft-badge">
-            <span className="tx-draft-stack" aria-hidden="true">
-              <i /><i /><i /><i />
-            </span>
-            <span className="tx-draft-card">
-              <span className={`tx-draft-current${isPassed ? ' is-passed' : ''}`}>
-                {score !== undefined ? (
-                  <b>{score}</b>
-                ) : (
-                  <>稿 <b>{effectiveIdx >= 0 ? effectiveIdx + 1 : '—'}</b></>
-                )}
-              </span>
-              <span className="tx-draft-total">稿 {effectiveIdx >= 0 ? effectiveIdx + 1 : '—'}/{prose.attempts.length}</span>
-            </span>
-          </div>
-          <button
-            type="button"
-            className="tx-draft-chev"
-            aria-label="上一稿"
-            disabled={effectiveIdx <= 0}
-            onClick={() => stepTo(-1)}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
-          </button>
-          <div
-            ref={railRef}
-            className={`tx-bamboo-rail${prose.attempts.length <= 5 ? ' is-fit' : ' is-scrollable'}`}
-            role="group"
-          >
-            <div className="tx-bamboo-track">
-            {prose.attempts.map((node, i) => (
-              <button
-                key={node.attemptId}
-                type="button"
-                className={`tx-bamboo-slip ${statusClass(node.status)}${i === 0 ? ' is-edge-start' : ''}${i === prose.attempts.length - 1 ? ' is-edge-end' : ''}${selectedAttemptId === node.attemptId ? ' is-selected' : ''}${resolution.viewportAttemptId === node.attemptId ? ' is-viewport' : ''}`}
-                aria-label={node.label}
-                title={node.reason ?? node.revision ?? node.label}
-                onClick={() => onSelectAttempt(node.attemptId)}
-              >
-                <span className="tx-bamboo-mark" aria-hidden="true">{zhOrdinal(i + 1)}</span>
-                <span className="tx-bamboo-pin" aria-hidden="true" />
-              </button>
-            ))}
-            </div>
-          </div>
-          <button
-            type="button"
-            className="tx-draft-chev"
-            aria-label="下一稿"
-            disabled={effectiveIdx < 0 || effectiveIdx >= prose.attempts.length - 1}
-            onClick={() => stepTo(1)}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M9 6l6 6-6 6" />
-            </svg>
-          </button>
-        </div>
+        <ProseFilmHead
+          attempts={prose.attempts}
+          selectedAttemptId={selectedAttemptId}
+          viewportAttemptId={resolution.viewportAttemptId}
+          effectiveIdx={effectiveIdx}
+          onSelectAttempt={onSelectAttempt}
+          onStep={stepTo}
+          {...(audits ? { audits } : {})}
+        />
       )}
       {live && <AttemptActivityBar activity={activity ?? null} />}
       {resolution.banner && (

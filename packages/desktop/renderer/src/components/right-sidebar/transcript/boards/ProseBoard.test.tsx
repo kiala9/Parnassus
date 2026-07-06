@@ -58,15 +58,16 @@ describe('ProseBoard three states', () => {
       />,
     )
 
-    expect(screen.getByText('稿 2/8')).toBeInTheDocument()
-    expect(document.querySelector('.tx-bamboo-rail')).toHaveClass('is-scrollable')
-    expect(document.querySelectorAll('.tx-bamboo-slip')).toHaveLength(8)
+    // TBO Ship3 B8: the film head's transport LED reads 稿 2 / 8
+    expect(document.querySelectorAll('.pfh-led')[0]!.textContent).toBe('2')
+    expect(document.querySelectorAll('.pfh-led')[1]!.textContent).toBe('8')
+    expect(document.querySelectorAll('.pfh-frame')).toHaveLength(8)
     expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-selected')
     fireEvent.click(screen.getByRole('button', { name: '稿7' }))
     expect(onSelect).toHaveBeenCalledWith('attempt-000007')
   })
 
-  it('marks edge drafts so a fitted rail can show the selected last slip', () => {
+  it('keeps the selected last frame selectable on a short rail', () => {
     render(
       <ProseBoard
         prose={baseProse({
@@ -90,9 +91,8 @@ describe('ProseBoard three states', () => {
       />,
     )
 
-    expect(document.querySelector('.tx-bamboo-rail')).toHaveClass('is-fit')
-    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-edge-start')
-    expect(screen.getByRole('button', { name: '稿3' })).toHaveClass('is-edge-end', 'is-selected')
+    expect(document.querySelectorAll('.pfh-frame')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: '稿3' })).toHaveClass('is-selected')
   })
 
   it('writing follow mode streams lines with cursor and does not fetch', () => {
@@ -213,10 +213,12 @@ describe('ProseBoard three states', () => {
     expect(screen.getByText('失败改动')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '稿2' }))
     expect(onSelect).toHaveBeenCalledWith('attempt-000002')
-    // The badge follows the SELECTED attempt (稿2), not the parent viewport
-    // (稿1) the failed round resolves its text to.
-    const badge = document.querySelector('.tx-draft-current')
-    expect(badge?.textContent).toContain('2')
+    // The reel/LED follows the SELECTED attempt (稿2), not the parent viewport
+    // (稿1) the failed round resolves its text to — and the viewport dot sits
+    // on the parent frame (selected ≠ viewport, TBO Ship3 B8).
+    expect(document.querySelectorAll('.pfh-led')[0]!.textContent).toBe('2')
+    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-selected')
+    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-viewport')
   })
 
   it('committed selection fetches own snapshot and renders cards inline', async () => {
@@ -444,6 +446,43 @@ describe('ProseBoard locate button', () => {
   })
 })
 
+describe('ProseBoard Ship2 seam (B5 activity bar)', () => {
+  it('keeps the activity bar between the film head and the banner (TBO Ship3 T3 seam)', () => {
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [
+            {
+              attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+              status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+            },
+            {
+              attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+              status: 'failed', label: '稿2', issueIds: [], reason: 'guard_failed',
+              parentAttemptId: 'attempt-000001',
+            },
+          ],
+          headAttemptId: 'attempt-000001',
+        })}
+        bookId="book-1"
+        chapter={21}
+        live
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+        activity={{ phase: 'thinking', elapsedSec: 12, counters: {} } as never}
+      />,
+    )
+    const board = document.querySelector('.tx-prose-board')!
+    const kids = [...board.children]
+    const headIdx = kids.findIndex((el) => el.classList.contains('pfh-head'))
+    const barIdx = kids.findIndex((el) => el.classList.contains('tx-activity-bar'))
+    const bannerIdx = kids.findIndex((el) => el.classList.contains('tx-prose-banner'))
+    expect(headIdx).toBeGreaterThanOrEqual(0)
+    expect(barIdx).toBeGreaterThan(headIdx)
+    expect(bannerIdx).toBeGreaterThan(barIdx)
+  })
+})
+
 describe('ProseBoard rail auto-scroll (A3)', () => {
   const committedAttempts = (count: number) =>
     Array.from({ length: count }, (_, idx) => ({
@@ -479,8 +518,8 @@ describe('ProseBoard rail auto-scroll (A3)', () => {
         onSelectAttempt={vi.fn()}
       />,
     )
-    // The rail's own scroll is driven...
-    expect(railScrolls).toContain(document.querySelector('.tx-bamboo-rail'))
+    // The strip's own scroll is driven (film head owns the A3 logic now)...
+    expect(railScrolls).toContain(document.querySelector('.pfh-strip'))
     // ...and scrollIntoView is NOT used (it would drag the prose pane / page).
     expect(intoView).not.toHaveBeenCalled()
   })
@@ -509,13 +548,13 @@ describe('ProseBoard rail auto-scroll (A3)', () => {
         onSelectAttempt={vi.fn()}
       />,
     )
-    expect(railScrolls).toContain(document.querySelector('.tx-bamboo-rail'))
+    expect(railScrolls).toContain(document.querySelector('.pfh-strip'))
     expect(intoView).not.toHaveBeenCalled()
   })
 })
 
-describe('ProseBoard bamboo cord track (A1)', () => {
-  it('wraps every slip in a content-sized track so the cord can thread them', () => {
+describe('ProseBoard film track (A1 spirit)', () => {
+  it('keeps every frame inside a content-sized track within the scrollport', () => {
     render(
       <ProseBoard
         prose={baseProse({
@@ -540,16 +579,15 @@ describe('ProseBoard bamboo cord track (A1)', () => {
         onSelectAttempt={vi.fn()}
       />,
     )
-    const rail = document.querySelector('.tx-bamboo-rail')!
-    const track = document.querySelector('.tx-bamboo-track')
-    // The cord (::before) rides the track, which is sized to the SLIPS — not the
-    // rail, which is sized to the viewport. Before the fix the rail-level cord
-    // scrolled out from under the later slips at 6+ drafts (线没穿好).
+    const strip = document.querySelector('.pfh-strip')!
+    const track = document.querySelector('.pfh-track')
+    // The track is sized to the FRAMES (flex:none) — not the strip, which is
+    // the scrollport. Same failure mode the bamboo cord had at 6+ drafts:
+    // a viewport-sized inner container clips the tail frames (线没穿好 lineage).
     expect(track).not.toBeNull()
-    expect(track!.parentElement).toBe(rail)
-    const slips = document.querySelectorAll('.tx-bamboo-slip')
-    expect(slips).toHaveLength(6)
-    // every slip must live inside the track, or the cord can't thread them
-    slips.forEach((slip) => expect(track!.contains(slip)).toBe(true))
+    expect(track!.parentElement).toBe(strip)
+    const frames = document.querySelectorAll('.pfh-frame')
+    expect(frames).toHaveLength(6)
+    frames.forEach((frame) => expect(track!.contains(frame)).toBe(true))
   })
 })
