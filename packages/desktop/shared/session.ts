@@ -63,12 +63,18 @@ export type ToolCallSegmentState = 'pending' | 'running' | 'done' | 'declined'
 
 export interface ToolCallChecklistItem {
   readonly label: string
-  readonly state: 'pending' | 'doing' | 'done'
+  /** 'failed' is additive (TBO Ship3 B7): a chapter whose dispatch threw for a
+   *  non-user-abort reason (including the per-chapter timeout). A user abort
+   *  keeps un-run chapters 'pending' — an un-run chapter is not a failure. */
+  readonly state: 'pending' | 'doing' | 'done' | 'failed'
   /** Transcript link: the synthetic planning run recorded for this chapter
    *  (planner only, set once the chapter's outline is staged). Clicking the
    *  item opens this run in the right-sidebar transcript (PlanCards). */
   readonly runId?: string
   readonly chapter?: number
+  /** Film-frame caption (TBO Ship3 B7), dual-purpose by state:
+   *  done → the staged outline's goal line; failed → the short error line. */
+  readonly detail?: string
 }
 
 export type ChatSegment =

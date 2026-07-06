@@ -1274,22 +1274,28 @@ export async function dispatchStandalone(
           previews.push(`第 ${chapter} 章：${plannerGoal(out)}`)
           // Record a transcript-viewable planning run + link it on the item.
           const runId = recordPlanningRun(runArchiveStore, bookId, chapter, out)
+          const goal = plannerGoal(out)
           progressItems[i] = {
             label: progressItems[i]!.label,
             state: 'done',
             chapter,
             ...(runId ? { runId } : {}),
+            ...(goal ? { detail: goal } : {}),
           }
         } catch (e) {
-          // Reset from 'doing' back to 'pending' — a failed chapter must NOT be
-          // left as a stuck spinner. 'pending' is honest: it was not staged (the
-          // failure detail lives in `failed` / the result summary).
-          progressItems[i] = { label: progressItems[i]!.label, state: 'pending' }
           if (chatSignal?.aborted) {
+            // User abort: the chapter simply never ran — 'pending' is honest.
+            // (The per-chapter timeout also aborts, but via its own controller,
+            // not chatSignal — that one is a real failure, handled below.)
+            progressItems[i] = { label: progressItems[i]!.label, state: 'pending' }
             emitProgress()
             break
           }
-          failed.push({ chapter, error: e instanceof Error ? e.message : String(e) })
+          const error = e instanceof Error ? e.message : String(e)
+          // TBO Ship3 B7: surface the failure in-flight on the film frame —
+          // 'failed' + the short error line as detail, not a mute pending reset.
+          progressItems[i] = { label: progressItems[i]!.label, state: 'failed', detail: error }
+          failed.push({ chapter, error })
         } finally {
           clearTimeout(timer)
         }

@@ -396,9 +396,10 @@ describe('session-handlers orchestrator tool-call gate', () => {
     // synthetic runId is prefixed so handleRunsList can filter it out of history
     const runId = recorded[0]!.runId
     expect(runId.startsWith('planrun-')).toBe(true)
-    // the final progress tick links the run on the chapter item
+    // the final progress tick links the run on the chapter item and carries
+    // the outline goal as the film-frame detail line (TBO Ship3 B7).
     const last = ticks.at(-1)!
-    expect(last[0]).toMatchObject({ label: '第 2 章 细纲', state: 'done', chapter: 2, runId })
+    expect(last[0]).toMatchObject({ label: '第 2 章 细纲', state: 'done', chapter: 2, runId, detail: 'g2' })
   })
 
   it('invalid plan range returns an error without dispatching', async () => {
@@ -464,7 +465,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
     }
   })
 
-  it('per-chapter failure emits the failed chapter as pending, never stuck on doing', async () => {
+  it('per-chapter failure emits the failed chapter as failed with the error detail, never stuck on doing', async () => {
     const runtimeState = plannerRuntimeState()
     const dispatchStandaloneMock = vi.fn((req: unknown) => {
       const chapter = (req as { input: { chapterNumber: number } }).input.chapterNumber
@@ -472,7 +473,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
       return Promise.resolve(plannerOutputFor(chapter))
     })
     const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
-    const ticks: { label: string; state: string }[][] = []
+    const ticks: { label: string; state: string; detail?: string }[][] = []
     const out = await dispatchStandalone(
       bookManagerForPipeline({
         dispatchStandalone: dispatchStandaloneMock,
@@ -483,18 +484,90 @@ describe('session-handlers orchestrator tool-call gate', () => {
       { chapterRange: '2-3', brief: 'x' },
       'sess',
       undefined,
-      (items) => ticks.push(items.map((it) => ({ label: it.label, state: it.state }))),
+      (items) => ticks.push(items.map((it) => ({ label: it.label, state: it.state, ...(it.detail ? { detail: it.detail } : {}) }))),
     )
 
     expect(out.ok).toBe(true)
     expect(out.result).toMatchObject({ staged: [2], failed: [{ chapter: 3 }] })
-    // The final emitted checklist must show ch2 done + ch3 back to pending —
-    // a failed chapter must NOT be left as a stuck 'doing' spinner.
+    // TBO Ship3 B7: a failed chapter surfaces in-flight as 'failed' with the
+    // error line as detail — not a stuck 'doing' spinner, and no longer the
+    // old honest-but-mute 'pending' reset.
     const last = ticks.at(-1)!
     expect(last).toEqual([
-      { label: '第 2 章 细纲', state: 'done' },
-      { label: '第 3 章 细纲', state: 'pending' },
+      { label: '第 2 章 细纲', state: 'done', detail: 'g2' },
+      { label: '第 3 章 细纲', state: 'failed', detail: 'planner failed 3' },
     ])
+  })
+
+  it('per-chapter timeout marks the chapter failed (not pending) — controller abort is not a user abort', async () => {
+    vi.useFakeTimers()
+    try {
+      const runtimeState = plannerRuntimeState()
+      const dispatchStandaloneMock = vi.fn((req: unknown) => {
+        const chapter = (req as { input: { chapterNumber: number }; signal: AbortSignal }).input.chapterNumber
+        const signal = (req as { signal: AbortSignal }).signal
+        if (chapter === 2) return Promise.resolve(plannerOutputFor(chapter))
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error(`aborted chapter ${chapter}`)))
+        })
+      })
+      const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
+      const ticks: { state: string; detail?: string }[][] = []
+
+      const pending = dispatchStandalone(
+        bookManagerForPipeline({
+          dispatchStandalone: dispatchStandaloneMock,
+          applyStagedOutlineDelta,
+          runtimeState: () => runtimeState,
+        }) as never,
+        'planner',
+        { chapterRange: '2-3', brief: 'x' },
+        'sess',
+        undefined,
+        (items) => ticks.push(items.map((it) => ({ state: it.state, ...(it.detail ? { detail: it.detail } : {}) }))),
+      )
+
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(180_000)
+      const out = await pending
+
+      expect(out.ok).toBe(true)
+      const last = ticks.at(-1)!
+      expect(last[1]).toMatchObject({ state: 'failed', detail: 'aborted chapter 3' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user abort leaves the interrupted chapter pending — an un-run chapter is not a failure', async () => {
+    const runtimeState = plannerRuntimeState()
+    const chatController = new AbortController()
+    const dispatchStandaloneMock = vi.fn((req: unknown) => {
+      const chapter = (req as { input: { chapterNumber: number } }).input.chapterNumber
+      if (chapter === 2) return Promise.resolve(plannerOutputFor(chapter))
+      // user hits stop while chapter 3 is in flight
+      chatController.abort()
+      throw new Error('aborted by user')
+    })
+    const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
+    const ticks: { state: string }[][] = []
+    const out = await dispatchStandalone(
+      bookManagerForPipeline({
+        dispatchStandalone: dispatchStandaloneMock,
+        applyStagedOutlineDelta,
+        runtimeState: () => runtimeState,
+      }) as never,
+      'planner',
+      { chapterRange: '2-4', brief: 'x' },
+      'sess',
+      chatController.signal,
+      (items) => ticks.push(items.map((it) => ({ state: it.state }))),
+    )
+
+    expect(out.ok).toBe(true)
+    expect(out.result).toMatchObject({ staged: [2] })
+    const last = ticks.at(-1)!
+    expect(last.map((it) => it.state)).toEqual(['done', 'pending', 'pending'])
   })
 
   it('planner all-fail returns an error while preserving failed details', async () => {

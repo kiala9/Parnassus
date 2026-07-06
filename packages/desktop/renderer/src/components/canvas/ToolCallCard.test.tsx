@@ -153,6 +153,27 @@ describe('ToolCallCard', () => {
     }
   })
 
+  it('tolerates additive checklist fields: a failed-state item with detail renders without crashing', () => {
+    // TBO Ship3 B7 guard: sessions written by the new emit side (state 'failed'
+    // + detail) must not break this legacy card, which only styles done/doing.
+    const { container } = render(
+      <ToolCallCard
+        segment={planSegment({
+          state: 'done',
+          items: [
+            { label: '第 2 章 细纲', state: 'done', detail: 'g2' },
+            { label: '第 3 章 细纲', state: 'failed', detail: 'provider timeout' },
+          ],
+        })}
+        onApprove={noop}
+        onEditApprove={noop}
+        onDecline={noop}
+      />,
+    )
+    expect(container.querySelectorAll('.tc-todo li')).toHaveLength(2)
+    expect(screen.getByText(/第 3 章/)).toBeInTheDocument()
+  })
+
   it('declined: gets a muted modifier class and not the active-proposal sparkle glyph', () => {
     const { container } = render(
       <ToolCallCard
