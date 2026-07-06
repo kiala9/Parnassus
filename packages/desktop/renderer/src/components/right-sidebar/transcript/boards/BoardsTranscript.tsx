@@ -7,7 +7,9 @@ import { ReviewBoardGates } from './ReviewBoardGates'
 import { CAMERA_INITIAL, cameraReduce } from './camera-state'
 import type { BoardsView } from './boards-view'
 import { FaultTicker, type FaultAction } from './FaultTicker'
+import { HeartbeatChip } from './HeartbeatChip'
 import { LlmHealthChip } from './LlmHealthChip'
+import { useActivityState } from './use-activity-state'
 import { RunFaultModal } from './RunFaultModal'
 import { isTakeoverGatePhase } from './fault-labels'
 
@@ -96,6 +98,7 @@ export function BoardsTranscript({
   openFaultModalRef?: MutableRefObject<(() => void) | null> | undefined
 }) {
   const [camera, dispatch] = useReducer(cameraReduce, CAMERA_INITIAL)
+  const activity = useActivityState(view, { live, bookId: view?.bookId ?? null })
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null)
   const [scrollTarget, setScrollTarget] = useState<ProseScrollTarget | null>(null)
   const [faultModalOpen, setFaultModalOpen] = useState(false)
@@ -188,6 +191,7 @@ export function BoardsTranscript({
             />
           ) : (
             <>
+              <HeartbeatChip activity={activity} />
               <LlmHealthChip bookId={view.bookId} />
               {showBackToLive && (
                 <button

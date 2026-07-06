@@ -4983,6 +4983,25 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* TBO Ship2 B5 — waiting-period heartbeat chip (non-fault trailing branch). */
+.tx-heartbeat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 400 11px var(--font-sans);
+  color: var(--text-3);
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tx-heartbeat svg {
+  flex: none;
+  color: var(--brand);
+}
 .tx-boards-status.is-running {
   color: var(--brand);
   border-color: var(--brand);

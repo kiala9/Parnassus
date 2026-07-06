@@ -61,7 +61,14 @@ beforeEach(() => {
     runs: { read: vi.fn() },
     drafts: { readAttempt },
     events: {
-      onPipelineStream: (cb: typeof streamCb) => { streamCb = cb; return () => {} },
+      // TBO Ship2 B5: useActivityState subscribes to onPipelineStream too —
+      // compose like onPipelinePhase so firing streamCb reaches every
+      // subscriber (useBoardsEvents AND the heartbeat hook).
+      onPipelineStream: (cb: typeof streamCb) => {
+        const prev = streamCb
+        streamCb = (prev ? ((e: any) => { prev(e); cb?.(e) }) : cb) as typeof streamCb
+        return () => {}
+      },
       // SP-D: both BoardsTranscript and RunGateStoreProvider subscribe to
       // onPipelinePhase; compose so firing phaseCb reaches every subscriber
       // (the empty store is a harmless no-op here).
@@ -90,6 +97,27 @@ describe('BoardsTranscript', () => {
     })
     await waitFor(() => expect(screen.getByRole('tab', { name: '规划' })).toHaveClass('is-active'))
     expect(document.querySelectorAll('.tx-board-pane')).toHaveLength(3)
+  })
+
+  it('heartbeat chip surfaces thinking activity in the non-fault trailing row (TBO Ship2 B5)', async () => {
+    render(<RunGateStoreProvider><Host runId="rL" live /></RunGateStoreProvider>)
+    act(() => {
+      phaseCb?.({ runId: 'rL', phase: 'planning', chapter: 21 })
+      streamCb?.({ runId: 'rL', stage: 'planning', agent: 'planner', kind: 'thinking', delta: '推演'.repeat(10), seq: 0 })
+    })
+    // The heartbeat subscription arms once the view exists; deltas after that
+    // stamp receipt times (pre-view deltas only matter in the first ms live).
+    await waitFor(() => expect(screen.getByRole('tab', { name: '规划' })).toHaveClass('is-active'))
+    act(() => {
+      streamCb?.({ runId: 'rL', stage: 'planning', agent: 'planner', kind: 'thinking', delta: '推演'.repeat(10), seq: 1 })
+    })
+    await waitFor(() => {
+      const chip = document.querySelector('.tx-heartbeat')
+      expect(chip).not.toBeNull()
+      expect(chip!.textContent).toContain('思考中')
+    })
+    // Fault precedence stays structural: staged/errored renders the ticker
+    // branch instead of this row (covered by fault-surface.test.tsx).
   })
 
   it('user dot click takes over camera; back-to-live restores follow', async () => {
