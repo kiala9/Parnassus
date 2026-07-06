@@ -28,6 +28,9 @@ export interface UseEditorRewriteProps {
   chapter: number | null
 }
 
+// Session-unique trace ids for accepted rewrites (RX redaction-reveal).
+let rxTraceSeq = 0
+
 export function useEditorRewrite({
   editorApi,
   bookId,
@@ -36,6 +39,9 @@ export function useEditorRewrite({
   const [state, setState] = useState<RewriteState>('idle')
   const [region, setRegion] = useState<RewriteRegion | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // RX view toggle (原文↔改文) for the in-flight rewrite — pure view: the doc
+  // always holds the streamed new text; 'old' renders a replace-widget overlay.
+  const [view, setView] = useState<'new' | 'old'>('new')
 
   const originalTextRef = useRef<string>('')
   const fromRef = useRef<number>(0)
@@ -50,6 +56,9 @@ export function useEditorRewrite({
   const streamIdRef = useRef<string | null>(null)
   const stoppedRef = useRef<boolean>(false)
   const currentParamsRef = useRef<StartRewriteParams | null>(null)
+  // RX: the live rewrite's trace id, registered lazily (first toggle) or at
+  // accept. Removed on reject/retry so only accepted rewrites leave a trace.
+  const rxLiveIdRef = useRef<string | null>(null)
 
   const start = useCallback(
     async (params: StartRewriteParams) => {
@@ -57,6 +66,8 @@ export function useEditorRewrite({
 
       setState('streaming')
       setError(null)
+      setView('new')
+      rxLiveIdRef.current = null
       originalTextRef.current = params.selection
       fromRef.current = params.range.from
       writtenToRef.current = params.range.to
@@ -113,30 +124,73 @@ export function useEditorRewrite({
     setRegion(null)
     setState('idle')
     setError(null)
+    setView('new')
     streamIdRef.current = null
     // Collapse the leftover selection (the streamed/reverted span stays selected
     // after a rewrite) so the selection toolbar doesn't linger when we go idle.
     editorApi?.collapseSelection()
   }, [editorApi])
 
+  // Register the live rewrite as an rx trace (lazily — at first toggle, or at
+  // accept). Requires that streaming actually wrote (wroteRef).
+  const ensureLiveTrace = useCallback((): string | null => {
+    if (!editorApi || !wroteRef.current) return null
+    if (rxLiveIdRef.current) return rxLiveIdRef.current
+    const id = `rx-rewrite-${++rxTraceSeq}`
+    editorApi.addRxTrace({
+      id,
+      from: fromRef.current,
+      to: writtenToRef.current,
+      oldText: originalTextRef.current,
+    })
+    rxLiveIdRef.current = id
+    return id
+  }, [editorApi])
+
+  // RX 原文↔改文 view toggle — done phase only. Pure view: accept still lands
+  // the new text because the doc never changes; 'old' is a widget overlay.
+  const toggleView = useCallback(() => {
+    if (state !== 'done' || !editorApi) return
+    const id = ensureLiveTrace()
+    if (!id) return
+    const next = editorApi.toggleRxTrace(id)
+    if (next) setView(next)
+  }, [state, editorApi, ensureLiveTrace])
+
   const accept = useCallback(() => {
+    // Land in the 改文 view, then keep the trace alive past the session
+    // (spec: accepted rewrites stay hover-toggleable until the doc switches).
+    const id = ensureLiveTrace()
+    if (id && editorApi) {
+      const entryView = view
+      if (entryView === 'old') editorApi.toggleRxTrace(id)
+    }
+    rxLiveIdRef.current = null
     resetSession()
     currentParamsRef.current = null
-  }, [resetSession])
+  }, [ensureLiveTrace, editorApi, view, resetSession])
+
+  const dropLiveTrace = useCallback(() => {
+    const id = rxLiveIdRef.current
+    if (id && editorApi) editorApi.removeRxTrace(id)
+    rxLiveIdRef.current = null
+  }, [editorApi])
 
   const reject = useCallback(() => {
+    dropLiveTrace()
     revertToOriginal()
     resetSession()
     currentParamsRef.current = null
-  }, [revertToOriginal, resetSession])
+  }, [dropLiveTrace, revertToOriginal, resetSession])
 
   const retry = useCallback((): StartRewriteParams | null => {
     const params = currentParamsRef.current
+    dropLiveTrace()
     revertToOriginal()
     resetSession()
     // currentParamsRef is intentionally kept — the caller re-runs start(params).
     return params
-  }, [revertToOriginal, resetSession])
+  }, [dropLiveTrace, revertToOriginal, resetSession])
 
   useEffect(() => {
     const offStream = window.muses?.events?.onEditorStream?.((payload) => {
@@ -178,6 +232,8 @@ export function useEditorRewrite({
     state,
     region,
     error,
+    view,
+    toggleView,
     start,
     stop,
     accept,

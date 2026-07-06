@@ -8,8 +8,12 @@ interface EditorRewriteOverlayProps {
   rect: SelectionRect | null
   phase: RewritePhase
   error?: string | null
-  /** Display name of the model running this rewrite (shown while streaming). */
+  /** Display name of the model running this rewrite (streaming AND done —
+   *  the done phase used to drop it; boss device review 2026-07-06). */
   model?: string | undefined
+  /** RX 原文↔改文 view toggle (done phase; pure view — accept lands 改文). */
+  view?: 'new' | 'old'
+  onToggleView?: (() => void) | undefined
   onStop: () => void
   onAccept: () => void
   onRetry: () => void
@@ -30,6 +34,8 @@ export function EditorRewriteOverlay({
   phase,
   error,
   model,
+  view = 'new',
+  onToggleView,
   onStop,
   onAccept,
   onRetry,
@@ -99,6 +105,32 @@ export function EditorRewriteOverlay({
   } else {
     body = (
       <>
+        {model && (
+          <>
+            <span className="ed-rw-model" data-testid="ed-rw-model" title={model}>
+              {model}
+            </span>
+            <span className="ed-tb-sep" />
+          </>
+        )}
+        {onToggleView && (
+          <button
+            className="ed-tb-btn ed-rewrite-btn-view"
+            onClick={onToggleView}
+            title={view === 'new' ? '原地查看原文（纯视图，接受仍落改文）' : '切回改文'}
+            aria-label={view === 'new' ? '看原文' : '看改文'}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 3 4 7l4 4" />
+              <path d="M4 7h16" />
+              <path d="m16 21 4-4-4-4" />
+              <path d="M20 17H4" />
+            </svg>
+            <span style={{ fontSize: '11px', marginLeft: '4px', fontWeight: 500 }}>
+              {view === 'new' ? '看原文' : '看改文'}
+            </span>
+          </button>
+        )}
         <button
           className="ed-tb-btn ed-rewrite-btn-accept"
           onClick={onAccept}

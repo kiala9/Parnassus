@@ -6420,3 +6420,33 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   .rx-bar { transition: none; }
 }
 /* RX:redaction END */
+
+/* RX:hover-pill BEGIN — CM6 tooltip pill for accepted-trace view toggle */
+.cm-tooltip:has(> .cm-rx-pill) {
+  background: transparent;
+  border: none;
+}
+.cm-rx-pill {
+  display: inline-flex;
+  align-items: center;
+  background: color-mix(in srgb, var(--color-rail) 92%, transparent);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-pill);
+  padding: 3px 5px;
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(10px);
+}
+.cm-rx-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 600 10.5px var(--font-sans);
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+  cursor: pointer;
+}
+.cm-rx-pill-btn:hover { background: var(--brand-soft-hover); }
+/* RX:hover-pill END */

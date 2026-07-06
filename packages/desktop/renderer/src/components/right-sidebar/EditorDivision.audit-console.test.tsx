@@ -44,6 +44,10 @@ vi.mock('./CodeEditor', () => ({
         setActiveRegion: vi.fn(),
         setAuditEmbeds: vi.fn(),
         locateLine: mockLocateLine,
+        addRxTrace: vi.fn(),
+        toggleRxTrace: vi.fn((): 'new' | 'old' | null => 'old'),
+        removeRxTrace: vi.fn(),
+        clearRxTraces: vi.fn(),
       })
     }, [onReady, value])
     return (

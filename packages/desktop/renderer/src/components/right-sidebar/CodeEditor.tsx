@@ -11,6 +11,7 @@ import {
   Decoration,
   EditorView,
   WidgetType,
+  hoverTooltip,
   keymap,
   type DecorationSet,
   type ViewUpdate,
@@ -56,6 +57,153 @@ const regionField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 })
 
+// ── RX accepted traces (redaction-reveal, spec 2026-07-06) ───────────────────
+// A settled rewrite leaves a faint trace over its span. Toggling a trace to
+// 原文 renders the ORIGINAL text as a Decoration.replace widget — a pure-view
+// substitution: the document (and thus autosave, undo, accept semantics)
+// always holds the accepted new text. Traces live until clearRxTraces() /
+// docId change; ranges map through user edits via the decoration set.
+export interface RxTraceSpec {
+  id: string
+  from: number
+  to: number
+  oldText: string
+}
+
+const addRxTraceEffect = StateEffect.define<RxTraceSpec>()
+const clearRxTracesEffect = StateEffect.define<null>()
+/** Swap one trace between mark (new view) and replace-widget (old view). */
+const setRxTraceViewEffect = StateEffect.define<{ id: string; oldText: string | null }>()
+const removeRxTraceEffect = StateEffect.define<string>()
+
+class RxOldTextWidget extends WidgetType {
+  constructor(readonly id: string, readonly oldText: string) {
+    super()
+  }
+  override eq(other: RxOldTextWidget): boolean {
+    return other.id === this.id && other.oldText === this.oldText
+  }
+  override toDOM(): HTMLElement {
+    const el = document.createElement('span')
+    el.className = 'cm-rx-trace cm-rx-showing-old'
+    el.dataset.rxId = this.id
+    el.textContent = this.oldText
+    return el
+  }
+  override ignoreEvent(): boolean {
+    return false
+  }
+}
+
+const rxTraceMark = (id: string) =>
+  Decoration.mark({ class: 'cm-rx-trace', attributes: { 'data-rx-id': id } })
+
+function rxRangeOf(deco: DecorationSet, id: string): { from: number; to: number } | null {
+  let found: { from: number; to: number } | null = null
+  const iter = deco.iter()
+  while (iter.value) {
+    const spec = iter.value.spec as { attributes?: Record<string, string>; widget?: RxOldTextWidget }
+    const decoId = spec.attributes?.['data-rx-id'] ?? spec.widget?.id
+    if (decoId === id) {
+      found = { from: iter.from, to: iter.to }
+      break
+    }
+    iter.next()
+  }
+  return found
+}
+
+const rxTraceField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    deco = deco.map(tr.changes)
+    for (const e of tr.effects) {
+      if (e.is(addRxTraceEffect)) {
+        const { id, from, to } = e.value
+        if (to > from) {
+          deco = deco.update({ add: [rxTraceMark(id).range(from, to)] })
+        }
+      } else if (e.is(clearRxTracesEffect)) {
+        deco = Decoration.none
+      } else if (e.is(removeRxTraceEffect)) {
+        const id = e.value
+        deco = deco.update({
+          filter: (_f, _t, value) => {
+            const spec = value.spec as { attributes?: Record<string, string>; widget?: RxOldTextWidget }
+            return (spec.attributes?.['data-rx-id'] ?? spec.widget?.id) !== id
+          },
+        })
+      } else if (e.is(setRxTraceViewEffect)) {
+        const { id, oldText } = e.value
+        const range = rxRangeOf(deco, id)
+        if (range) {
+          deco = deco.update({
+            filter: (_f, _t, value) => {
+              const spec = value.spec as { attributes?: Record<string, string>; widget?: RxOldTextWidget }
+              return (spec.attributes?.['data-rx-id'] ?? spec.widget?.id) !== id
+            },
+          })
+          deco = deco.update({
+            add: [
+              oldText !== null
+                ? Decoration.replace({ widget: new RxOldTextWidget(id, oldText) }).range(range.from, range.to)
+                : rxTraceMark(id).range(range.from, range.to),
+            ],
+          })
+        }
+      }
+    }
+    return deco
+  },
+  provide: (f) => EditorView.decorations.from(f),
+})
+
+// Hover pill controller — single-editor-instance pattern (same shape as
+// auditEmbedsRenderedRef): the latest-mounted CodeEditor wires its trace map
+// + toggle here so the hoverTooltip extension (module scope) can reach them.
+const rxTraceControllerRef: {
+  current: { viewOf: (id: string) => 'new' | 'old' | null; toggle: (id: string) => void } | null
+} = { current: null }
+
+const rxHoverPill = hoverTooltip((view, pos) => {
+  const deco = view.state.field(rxTraceField, false)
+  if (!deco) return null
+  let hit: { id: string; from: number; to: number } | null = null
+  deco.between(pos, pos, (from, to, value) => {
+    const spec = value.spec as { attributes?: Record<string, string>; widget?: RxOldTextWidget }
+    const id = spec.attributes?.['data-rx-id'] ?? spec.widget?.id
+    if (id) {
+      hit = { id, from, to }
+      return false
+    }
+    return undefined
+  })
+  if (!hit) return null
+  const { id, from, to } = hit
+  return {
+    pos: from,
+    end: to,
+    above: true,
+    create: () => {
+      const dom = document.createElement('div')
+      dom.className = 'cm-rx-pill'
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'cm-rx-pill-btn'
+      const label = (): string =>
+        rxTraceControllerRef.current?.viewOf(id) === 'old' ? '看改文' : '看原文'
+      btn.textContent = label()
+      btn.title = '原地切换 原文↔改文（纯视图，正文始终是已接受的改文）'
+      btn.onclick = () => {
+        rxTraceControllerRef.current?.toggle(id)
+        btn.textContent = label()
+      }
+      dom.appendChild(btn)
+      return { dom }
+    },
+  }
+})
+
 export interface SelectionRect {
   top: number
   left: number
@@ -82,6 +230,15 @@ export interface CodeEditorApi {
   setAuditEmbeds(embeds: AuditEmbed[]): void
   /** Scroll a line to center and briefly flash it (quick-locate from the console). */
   locateLine(line: number): void
+  /** RX (redaction-reveal): register a settled rewrite trace over [from,to). */
+  addRxTrace(spec: RxTraceSpec): void
+  /** RX: flip one trace 原文↔改文 (pure view; the doc always holds the new
+   *  text). Returns the view now showing, or null for an unknown id. */
+  toggleRxTrace(id: string): 'new' | 'old' | null
+  /** RX: drop one trace (reject/retry of an in-flight rewrite). */
+  removeRxTrace(id: string): void
+  /** RX: drop every trace (also fired internally on docId change). */
+  clearRxTraces(): void
 }
 
 interface CodeEditorProps {
@@ -162,6 +319,22 @@ const editorTheme = EditorView.theme({
   '.cm-audit-flash': {
     backgroundColor: 'var(--brand-soft)',
     transition: 'background-color .3s ease',
+  },
+  // RX settled trace + its 原文 overlay — same visual language as the boards
+  // .rx-trace atoms (globals.css RX:redaction section), via the --rx-* tokens.
+  '.cm-rx-trace': {
+    background: 'var(--rx-trace)',
+    borderBottom: '1px solid var(--rx-trace-edge)',
+    borderRadius: '2px',
+    cursor: 'pointer',
+  },
+  '.cm-rx-trace:hover': {
+    background: 'color-mix(in srgb, var(--brand) 18%, transparent)',
+  },
+  '.cm-rx-showing-old': {
+    background: 'color-mix(in srgb, var(--text-4) 10%, transparent)',
+    borderBottom: '1px dashed color-mix(in srgb, var(--text-3) 45%, transparent)',
+    color: 'var(--text-3)',
   },
   '.cm-gutters': {
     backgroundColor: 'transparent',
@@ -275,6 +448,24 @@ export function CodeEditor({
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
+  // RX trace companion data: id → { oldText, view }. Ranges live in the
+  // decoration set (they map through edits); this map holds what CANNOT live
+  // there. Cleared with the decorations on clearRxTraces/docId change.
+  const rxTracesRef = useRef(new Map<string, { oldText: string; view: 'new' | 'old' }>())
+  // Wire this instance's trace state to the module-scope hover pill.
+  rxTraceControllerRef.current = {
+    viewOf: (id) => rxTracesRef.current.get(id)?.view ?? null,
+    toggle: (id) => {
+      const view = viewRef.current
+      const entry = rxTracesRef.current.get(id)
+      if (!view || !entry) return
+      const next = entry.view === 'new' ? 'old' : 'new'
+      rxTracesRef.current.set(id, { ...entry, view: next })
+      view.dispatch({
+        effects: setRxTraceViewEffect.of({ id, oldText: next === 'old' ? entry.oldText : null }),
+      })
+    },
+  }
   const editableComp = useRef(new Compartment())
   const historyComp = useRef(new Compartment())
   const lastHistoryRef = useRef({ canUndo: false, canRedo: false })
@@ -477,6 +668,31 @@ export function CodeEditor({
           viewRef.current?.dispatch({ effects: flashLineEffect.of(null) })
         }, 900)
       },
+      addRxTrace(spec: RxTraceSpec) {
+        const view = viewRef.current
+        if (!view || spec.to <= spec.from) return
+        rxTracesRef.current.set(spec.id, { oldText: spec.oldText, view: 'new' })
+        view.dispatch({ effects: addRxTraceEffect.of(spec) })
+      },
+      toggleRxTrace(id: string) {
+        const view = viewRef.current
+        const entry = rxTracesRef.current.get(id)
+        if (!view || !entry) return null
+        const next = entry.view === 'new' ? 'old' : 'new'
+        rxTracesRef.current.set(id, { ...entry, view: next })
+        view.dispatch({
+          effects: setRxTraceViewEffect.of({ id, oldText: next === 'old' ? entry.oldText : null }),
+        })
+        return next
+      },
+      removeRxTrace(id: string) {
+        if (!rxTracesRef.current.delete(id)) return
+        viewRef.current?.dispatch({ effects: removeRxTraceEffect.of(id) })
+      },
+      clearRxTraces() {
+        rxTracesRef.current.clear()
+        viewRef.current?.dispatch({ effects: clearRxTracesEffect.of(null) })
+      },
     }
   }
 
@@ -544,6 +760,8 @@ export function CodeEditor({
           regionField,
           auditEmbedsField,
           flashField,
+          rxTraceField,
+          rxHoverPill,
           editableComp.current.of([
             EditorView.editable.of(!readOnly),
             EditorState.readOnly.of(readOnly),
@@ -573,10 +791,13 @@ export function CodeEditor({
     }
     const view = viewRef.current
     if (!view) return
+    rxTracesRef.current.clear()
     view.dispatch({
       effects: [
         historyComp.current.reconfigure(history()),
         setAuditEmbedsEffect.of([]),
+        // RX: traces never cross file boundaries (spec: 存续到切档为止)
+        clearRxTracesEffect.of(null),
       ],
     })
     lastHistoryRef.current = { canUndo: false, canRedo: false }

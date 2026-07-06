@@ -647,6 +647,8 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
           phase={rewrite.state as RewritePhase}
           error={rewrite.error}
           model={rewriteModel}
+          view={rewrite.view}
+          onToggleView={rewrite.toggleView}
           onStop={rewrite.stop}
           onAccept={rewrite.accept}
           onReject={rewrite.reject}
