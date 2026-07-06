@@ -108,23 +108,31 @@ export function ProseFilmHead({
   return (
     <div className="pfh-head" aria-label="稿次胶片轨">
       <div className="pfh-strip" ref={stripRef}>
-        <div className="pfh-perf is-top" aria-hidden="true" />
-        <div className="pfh-perf is-bot" aria-hidden="true" />
-        <div
-          className={`pfh-reelwrap${selectedScore === undefined ? ' is-unscored' : ''}`}
-          style={{ background: `conic-gradient(${reelColor} 0 ${reelArc}deg, rgba(255,255,255,.07) ${reelArc}deg 360deg)` }}
-        >
-          <div className="pfh-reel">
-            <span className="pfh-reel-hole h1" aria-hidden="true" />
-            <span className="pfh-reel-hole h2" aria-hidden="true" />
-            <span className="pfh-reel-hole h3" aria-hidden="true" />
-            <span className="pfh-reel-ch">{selectedScore !== undefined ? '分' : '稿'}</span>
-            <span className="pfh-reel-num">
-              {selectedScore !== undefined ? selectedScore : effectiveIdx >= 0 ? effectiveIdx + 1 : '—'}
-            </span>
+        {/* content-sized layer: the perf rows ride THIS (min-width:max-content)
+            so the sprocket holes extend with the whole scrollable track, not
+            just the visible box (boss 实机 2026-07-06 #1) */}
+        <div className="pfh-film">
+          <div className="pfh-perf is-top" aria-hidden="true" />
+          <div className="pfh-perf is-bot" aria-hidden="true" />
+          {/* sticky cap with a right-fading film-base backing: frames passing
+              under the dial get veiled instead of colliding (boss #3) */}
+          <div className="pfh-reelcap">
+            <div
+              className={`pfh-reelwrap${selectedScore === undefined ? ' is-unscored' : ''}`}
+              style={{ background: `conic-gradient(${reelColor} 0 ${reelArc}deg, rgba(255,255,255,.07) ${reelArc}deg 360deg)` }}
+            >
+              <div className="pfh-reel">
+                <span className="pfh-reel-hole h1" aria-hidden="true" />
+                <span className="pfh-reel-hole h2" aria-hidden="true" />
+                <span className="pfh-reel-hole h3" aria-hidden="true" />
+                <span className="pfh-reel-ch">{selectedScore !== undefined ? '分' : '稿'}</span>
+                <span className="pfh-reel-num">
+                  {selectedScore !== undefined ? selectedScore : effectiveIdx >= 0 ? effectiveIdx + 1 : '—'}
+                </span>
+              </div>
+            </div>
           </div>
-        </div>
-        <div className="pfh-track">
+          <div className="pfh-track">
           {attempts.map((node) => {
             const nodeAudit = latestAuditFor(audits, node.attemptId)
             const score = nodeAudit?.report.overallScore
@@ -156,6 +164,7 @@ export function ProseFilmHead({
               </button>
             )
           })}
+          </div>
         </div>
       </div>
       <div className="pfh-transport">

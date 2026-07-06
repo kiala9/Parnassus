@@ -670,12 +670,15 @@ describe('ProseBoard film track (A1 spirit)', () => {
       />,
     )
     const strip = document.querySelector('.pfh-strip')!
+    const film = document.querySelector('.pfh-film')!
     const track = document.querySelector('.pfh-track')
-    // The track is sized to the FRAMES (flex:none) — not the strip, which is
-    // the scrollport. Same failure mode the bamboo cord had at 6+ drafts:
-    // a viewport-sized inner container clips the tail frames (线没穿好 lineage).
+    // The film layer is sized to the FRAMES (max-content) inside the strip
+    // scrollport — the perf rows ride it so they extend with the whole track
+    // (boss 实机 #1). Same failure family as the bamboo cord (线没穿好).
     expect(track).not.toBeNull()
-    expect(track!.parentElement).toBe(strip)
+    expect(track!.parentElement).toBe(film)
+    expect(strip.contains(film)).toBe(true)
+    expect(film.querySelectorAll('.pfh-perf')).toHaveLength(2)
     const frames = document.querySelectorAll('.pfh-frame')
     expect(frames).toHaveLength(6)
     frames.forEach((frame) => expect(track!.contains(frame)).toBe(true))
