@@ -5057,7 +5057,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 .tx-follow-float:hover {
-  background: var(--surface-hover);
+  /* boss 实机 2026-07-06: --surface-hover is a translucent overlay; swapping
+     it in REPLACED the solid base and the pill went see-through. Hover keeps
+     a solid surface and brightens instead. */
+  background: var(--color-panel-muted);
+  border-color: var(--border-default);
   color: var(--text-1);
 }
 .tx-follow-float svg {
@@ -6491,6 +6495,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .rx-host:focus-within .rx-oppill {
   visibility: visible;
   opacity: 1;
+}
+/* trace near the pane's right edge: pill anchors right, grows leftwards
+   (boss 实机 2026-07-06: pill clipped at the edge) */
+.rx-oppill.is-flip {
+  left: auto;
+  right: 0;
 }
 .rx-oppill-tgl {
   display: inline-flex;

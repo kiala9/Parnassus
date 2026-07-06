@@ -378,3 +378,32 @@
   .run-fault-beacon { animation: none; }
   .run-fault-modal { animation: none; }
 }
+
+/* TBO-S3:live-ticker BEGIN — the non-fault trailing state rides the same LED
+   shell (boss 2026-07-06: loose chips read as clutter). Coral/live palette;
+   the beacon pulses only while running. */
+.tkr-inline.is-live .tkr-cell {
+  color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 9%, transparent);
+}
+.tkr-inline.is-live .tkr-cell .beacon {
+  background: var(--brand);
+  animation: none;
+}
+.tkr-inline.is-live.is-running .tkr-cell .beacon {
+  animation: tx-beacon 1.6s ease infinite;
+}
+.tkr-live-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+/* de-pill the chips inside the window — the shell owns the frame */
+.tkr-live-body .tx-heartbeat {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--text-3);
+}
+/* TBO-S3:live-ticker END */

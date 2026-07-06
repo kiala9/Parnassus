@@ -7,7 +7,7 @@ import { ReviewBoardGates } from './ReviewBoardGates'
 import { CAMERA_INITIAL, cameraReduce } from './camera-state'
 import type { BoardsView, StageBlock } from './boards-view'
 import { FaultTicker, type FaultAction } from './FaultTicker'
-import { HeartbeatChip } from './HeartbeatChip'
+import { LiveTicker } from './LiveTicker'
 import { LlmHealthChip } from './LlmHealthChip'
 import { useActivityState } from './use-activity-state'
 import { RunFaultModal } from './RunFaultModal'
@@ -222,26 +222,22 @@ export function BoardsTranscript({
               onOpenDetail={openFaultModal}
             />
           ) : (
-            <>
-              <HeartbeatChip activity={activity} />
-              <LlmHealthChip bookId={view.bookId} />
-              {showBackToLive && (
-                <button
-                  type="button"
-                  className="tx-back-to-live"
-                  onClick={() => {
-                    setSelectedAttemptId(null)
-                    setScrollTarget(null)
-                    dispatch({ type: 'back-to-live', liveBoard: view.camera.liveBoard })
-                  }}
-                >
-                  回到直播
-                </button>
-              )}
-              <span className={`tx-boards-status is-${view.status}`} title={`第 ${pad4(view.chapter)} 章`}>
-                {statusLabel(view.status)}
-              </span>
-            </>
+            // Boss 2026-07-06: the live state rides the SAME ticker shell as
+            // the fault banner — heartbeat in the window, status in the cell,
+            // 回到直播 floating on hover like a fault action.
+            <LiveTicker
+              label={statusLabel(view.status)}
+              running={view.status === 'running'}
+              chapterLabel={`第 ${pad4(view.chapter)} 章`}
+              activity={activity}
+              extra={<LlmHealthChip bookId={view.bookId} />}
+              showBackToLive={showBackToLive}
+              onBackToLive={() => {
+                setSelectedAttemptId(null)
+                setScrollTarget(null)
+                dispatch({ type: 'back-to-live', liveBoard: view.camera.liveBoard })
+              }}
+            />
           )
         }
         children={{

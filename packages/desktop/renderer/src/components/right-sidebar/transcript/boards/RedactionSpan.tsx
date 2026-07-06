@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { TOOL_LABEL, issueChip } from './EditOpCard'
 import type { EditOpCard } from './boards-view'
 import type { RxTrace } from './redaction-lifecycle'
@@ -26,14 +27,15 @@ const OP_STATE_LABEL: Record<EditOpCard['state'], string> = {
   skipped: '已跳过',
 }
 
-function OpPill({ card, trace, onToggle }: {
+function OpPill({ card, trace, onToggle, flip }: {
   card: EditOpCard
   trace: RxTrace
   onToggle: () => void
+  flip: boolean
 }) {
   const range = card.range
   return (
-    <span className="rx-oppill" role="toolbar" aria-label="改动详情">
+    <span className={`rx-oppill${flip ? ' is-flip' : ''}`} role="toolbar" aria-label="改动详情">
       <button type="button" className="rx-oppill-tgl" onClick={onToggle}>
         <GlyphSwap />
         {trace.view === 'new' ? '看原文' : '看改文'}
@@ -60,6 +62,16 @@ export function RedactionSpan({ card, trace, onToggle }: {
 }) {
   const oldText = card.oldSnippet ?? ''
   const newText = card.newSnippet ?? ''
+  // Pill spawn side: a trace near the pane's right edge anchors the pill to
+  // its right so it grows leftwards instead of clipping (boss 实机 2026-07-06).
+  const [pillFlip, setPillFlip] = useState(false)
+  const measureFlip = (host: HTMLElement): void => {
+    const pane = host.closest('.tx-board-pane')
+    const pr = pane?.getBoundingClientRect()
+    if (!pr || pr.width === 0) return
+    const hr = host.getBoundingClientRect()
+    setPillFlip(hr.left - pr.left > pr.width / 2)
+  }
 
   if (trace.phase === 'covering') {
     return (
@@ -101,9 +113,14 @@ export function RedactionSpan({ card, trace, onToggle }: {
       </span>
     )
   return (
-    <span className="rx-host" data-rx-op={card.opId}>
+    <span
+      className="rx-host"
+      data-rx-op={card.opId}
+      onMouseEnter={(e) => measureFlip(e.currentTarget)}
+      onFocus={(e) => measureFlip(e.currentTarget)}
+    >
       {body}
-      <OpPill card={card} trace={trace} onToggle={onToggle} />
+      <OpPill card={card} trace={trace} onToggle={onToggle} flip={pillFlip} />
     </span>
   )
 }
