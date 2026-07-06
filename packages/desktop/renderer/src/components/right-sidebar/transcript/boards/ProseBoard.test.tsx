@@ -282,8 +282,98 @@ describe('ProseBoard three states', () => {
     }))
     expect(screen.queryByText(/本稿改动/)).not.toBeInTheDocument()
     expect(document.querySelector('.tx-op-collapsed-body')).not.toBeInTheDocument()
-    expect(screen.getByText('已应用改动')).toBeInTheDocument()
-    expect(document.querySelectorAll('.tx-line-group .tx-op-card')).toHaveLength(1)
+    // RX redaction-reveal: the anchored applied op renders IN the prose line
+    // as a settled trace (archive → no animation phases), not an under-line
+    // card. Its metadata lives on the hover pill; toggling flips 原文↔改文.
+    await waitFor(() =>
+      expect(document.querySelector('.tx-line-group .rx-trace')).toBeInTheDocument())
+    expect(document.querySelector('.tx-line-group .tx-op-card')).not.toBeInTheDocument()
+    expect(document.querySelector('.rx-bar')).not.toBeInTheDocument() // settled, no covering replay
+    const trace = document.querySelector('.tx-line-group .rx-trace')!
+    expect(trace.textContent).toBe('成稿A')
+    expect(screen.getByText('已应用')).toBeInTheDocument() // pill state chip
+    // toggle to 原文 (op carries no oldSnippet here → empty old view is legal;
+    // use the pill button which reflects the view)
+    fireEvent.click(screen.getByRole('button', { name: '看原文' }))
+    expect(document.querySelector('.rx-trace.showing-old')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '看改文' }))
+    expect(document.querySelector('.rx-trace.showing-old')).not.toBeInTheDocument()
+  })
+})
+
+describe('ProseBoard redaction-reveal (RX T5)', () => {
+  const rxProse = (op: Partial<BoardsView['prose']['editOps'][string][number]>) => baseProse({
+    attempts: [
+      {
+        attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+        status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+      },
+      {
+        attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+        status: 'committed', label: '稿2', issueIds: [], revision: 'sha256:b',
+        parentAttemptId: 'attempt-000001',
+      },
+    ],
+    headAttemptId: 'attempt-000002',
+    attemptText: { 'attempt-000002': ['第一行正文成稿A结尾', '第二行'] },
+    editOps: {
+      'attempt-000002': [{
+        opId: 'op-1', seq: 2, attemptId: 'attempt-000002', state: 'applied',
+        tool: 'replace_range', issueIds: ['w:1'], summary: '改动',
+        range: { baselineRevision: 'sha256:a', lineStart: 1, lineEnd: 1, charStart: 0, charEnd: 4 },
+        oldSnippet: '旧稿A', newSnippet: '成稿A',
+        ...op,
+      } as BoardsView['prose']['editOps'][string][number]],
+    },
+  })
+
+  it('cross-line op (multi-line newSnippet) falls back to the unanchored list — never a guessed inline span', async () => {
+    render(
+      <ProseBoard
+        prose={rxProse({
+          newSnippet: '成稿A\n跨行内容',
+          range: { baselineRevision: 'sha256:a', lineStart: 1, lineEnd: 2, charStart: 0, charEnd: 4 },
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(screen.getByText('未定位改动')).toBeInTheDocument())
+    expect(document.querySelector('.rx-host')).not.toBeInTheDocument()
+  })
+
+  it('live board starts an applied op in the covering ink phase', async () => {
+    render(
+      <ProseBoard
+        prose={rxProse({})}
+        bookId="book-1"
+        chapter={21}
+        live
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-bar')).toBeInTheDocument())
+    // covering keeps the old span's length as a ghost — nothing revealed yet
+    expect(document.querySelector('.rx-bar .rx-ghost')?.textContent).toBe('旧稿A')
+  })
+
+  it('snippet missing from the anchored line falls back to the unanchored list', async () => {
+    render(
+      <ProseBoard
+        prose={rxProse({ newSnippet: '正文里不存在的片段' })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(screen.getByText('未定位改动')).toBeInTheDocument())
+    expect(document.querySelector('.rx-host')).not.toBeInTheDocument()
   })
 })
 

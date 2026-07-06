@@ -1,0 +1,109 @@
+import { TOOL_LABEL, issueChip } from './EditOpCard'
+import type { EditOpCard } from './boards-view'
+import type { RxTrace } from './redaction-lifecycle'
+
+/** RX (redaction-reveal) — one reviser op rendered IN the prose line:
+ *  covering ink bar → revealing typed text → settled trace. Hovering a
+ *  settled trace floats the revise-mode pill: the 原文↔改文 toggle plus the
+ *  op metadata that used to live on the retired EditOpCard header. */
+
+function GlyphSwap() {
+  return (
+    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 3 4 7l4 4" />
+      <path d="M4 7h16" />
+      <path d="m16 21 4-4-4-4" />
+      <path d="M20 17H4" />
+    </svg>
+  )
+}
+
+const OP_STATE_LABEL: Record<EditOpCard['state'], string> = {
+  proposed: '待执行',
+  running: '执行中',
+  applied: '已应用',
+  failed: '失败',
+  skipped: '已跳过',
+}
+
+function OpPill({ card, trace, onToggle }: {
+  card: EditOpCard
+  trace: RxTrace
+  onToggle: () => void
+}) {
+  const range = card.range
+  return (
+    <span className="rx-oppill" role="toolbar" aria-label="改动详情">
+      <button type="button" className="rx-oppill-tgl" onClick={onToggle}>
+        <GlyphSwap />
+        {trace.view === 'new' ? '看原文' : '看改文'}
+      </button>
+      <span className="rx-oppill-tool">{TOOL_LABEL[card.tool]}</span>
+      {range?.lineStart !== undefined && (
+        <span className="rx-oppill-rng">
+          L{range.lineStart}
+          {range.lineEnd !== undefined && range.lineEnd !== range.lineStart ? `–${range.lineEnd}` : ''}
+        </span>
+      )}
+      {card.issueIds.map((id) => (
+        <span key={id} className="rx-oppill-iss">{issueChip(id)}</span>
+      ))}
+      <span className="rx-oppill-state">{OP_STATE_LABEL[card.state]}</span>
+    </span>
+  )
+}
+
+export function RedactionSpan({ card, trace, onToggle }: {
+  card: EditOpCard
+  trace: RxTrace
+  onToggle: () => void
+}) {
+  const oldText = card.oldSnippet ?? ''
+  const newText = card.newSnippet ?? ''
+
+  if (trace.phase === 'covering') {
+    return (
+      <span className="rx-host" data-rx-op={card.opId}>
+        <span className="rx-bar"><span className="rx-ghost">{oldText || newText}</span></span>
+      </span>
+    )
+  }
+
+  if (trace.phase === 'revealing') {
+    const shown = newText.slice(0, trace.revealedChars)
+    const ghostLen = Math.max(0, oldText.length - trace.revealedChars)
+    return (
+      <span className="rx-host" data-rx-op={card.opId}>
+        <span className="rx-bar">
+          {shown}
+          <span className="rx-cursor" aria-hidden="true" />
+          {ghostLen > 0 && <span className="rx-ghost">{oldText.slice(oldText.length - ghostLen)}</span>}
+        </span>
+      </span>
+    )
+  }
+
+  // settled
+  const showingOld = trace.view === 'old'
+  const body =
+    trace.kind === 'delete' && !showingOld ? (
+      <span className="rx-strike" role="button" tabIndex={0} aria-label="已删除内容，切换查看原文" onClick={onToggle} onKeyDown={(e) => { if (e.key === 'Enter') onToggle() }} />
+    ) : (
+      <span
+        className={`rx-trace${showingOld ? ' showing-old' : ''}`}
+        role="button"
+        tabIndex={0}
+        aria-label={showingOld ? '原文（点击切回改文）' : '本处已修改（点击查看原文）'}
+        onClick={onToggle}
+        onKeyDown={(e) => { if (e.key === 'Enter') onToggle() }}
+      >
+        {showingOld ? oldText : trace.kind === 'insert' && !newText ? '' : newText}
+      </span>
+    )
+  return (
+    <span className="rx-host" data-rx-op={card.opId}>
+      {body}
+      <OpPill card={card} trace={trace} onToggle={onToggle} />
+    </span>
+  )
+}

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ProseLines } from '../ProseLines.js'
+import { renderInline } from '../../markdown-body/parse-md.js'
 import { EditOpCardView, TOOL_LABEL, issueChip } from './EditOpCard'
 import type { BoardsView, EditOpCard } from './boards-view'
 import { resolveOpAnchors } from './op-anchors'
@@ -9,6 +10,8 @@ import { useAttemptSnapshot } from './use-attempt-snapshot'
 import { AttemptActivityBar } from './AttemptActivityBar'
 import type { ActivityState } from './activity-state'
 import { ProseFilmHead } from './ProseFilmHead'
+import { RedactionSpan } from './RedactionSpan'
+import { rxAdvance, rxToggleView, rxTraceFrom, type RxTrace } from './redaction-lifecycle'
 
 export type ProseScrollTarget = {
   attemptId: string | null
@@ -60,7 +63,23 @@ export function ProseBoard({
   const unkept = resolution.unkept === true
   const opAnchors = unkept ? [] : resolveOpAnchors(cards, lines)
 
-  const byLine = new Map<number, EditOpCard[]>()
+  // ── RX redaction-reveal (spec 2026-07-06): anchored applied ops render IN
+  // the prose line as covering→revealing→trace spans; the old under-line
+  // EditOpCard path is retired. Everything not inline-eligible (multi-line,
+  // snippet not found in its line, delete with nothing to locate, non-applied
+  // states) falls back to the unanchored bulwark list — never guess.
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  // Trace progress lives here (NOT in the span components) so a board-tab
+  // remount renders already-settled traces as settled instead of replaying.
+  const rxMapRef = useRef(new Map<string, RxTrace>())
+  const [, setRxVersion] = useState(0)
+  const bumpRx = (): void => setRxVersion((v) => v + 1)
+
+  type InlineOp = { card: EditOpCard; at: number }
+  const inlineByLine = new Map<number, InlineOp[]>()
   const unanchored: EditOpCard[] = []
   const finish: EditOpCard[] = []
 
@@ -70,13 +89,85 @@ export function ProseBoard({
       continue
     }
     const anchor = opAnchors.find((a) => a.card.opId === card.opId)
-    if (anchor && anchor.line !== null) {
-      const bucket = byLine.get(anchor.line) ?? []
-      bucket.push(card)
-      byLine.set(anchor.line, bucket)
+    const snippet = card.newSnippet
+    // Cross-line ops never try the inline span model (kole #2: no natural
+    // line-to-line mapping when old/new line counts differ).
+    const singleLine =
+      !!snippet && !snippet.includes('\n') &&
+      (card.range?.lineStart === undefined || card.range.lineStart === card.range.lineEnd)
+    const raw = anchor?.line !== null && anchor !== undefined && lines
+      ? lines[anchor.line - 1]
+      : undefined
+    const at = singleLine && raw !== undefined ? raw.indexOf(snippet) : -1
+    if (card.state === 'applied' && anchor && anchor.line !== null && at >= 0) {
+      const bucket = inlineByLine.get(anchor.line) ?? []
+      bucket.push({ card, at })
+      inlineByLine.set(anchor.line, bucket)
     } else {
       unanchored.push(card)
     }
+  }
+
+  // Materialize traces for the inline ops (in an effect: creating them needs a
+  // rerender, and archive/reduced-motion land directly on settled).
+  const inlineOpIds = [...inlineByLine.values()].flat().map(({ card }) => card.opId).join(',')
+  useEffect(() => {
+    const map = rxMapRef.current
+    let added = false
+    for (const { card } of [...inlineByLine.values()].flat()) {
+      if (map.has(card.opId)) continue
+      const trace = rxTraceFrom(card, { live, reducedMotion })
+      if (trace) {
+        map.set(card.opId, trace)
+        added = true
+      }
+    }
+    if (added) bumpRx()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inlineOpIds, live, reducedMotion])
+
+  // Serial reveal driver: one op types at a time, in op order.
+  useEffect(() => {
+    if (!live || reducedMotion) return
+    const timer = window.setInterval(() => {
+      const map = rxMapRef.current
+      const next = [...map.values()].find((t) => t.phase !== 'settled')
+      if (!next) return
+      map.set(next.opId, rxAdvance(next, 2))
+      bumpRx()
+    }, 45)
+    return () => window.clearInterval(timer)
+  }, [live, reducedMotion])
+
+  const toggleRx = (opId: string): void => {
+    const map = rxMapRef.current
+    const trace = map.get(opId)
+    if (!trace) return
+    map.set(opId, rxToggleView(trace))
+    bumpRx()
+  }
+
+  /** Splice the line's inline ops into its text (before + span + after). */
+  const rxLineText = (line: number, raw: string): ReactNode | null => {
+    const ops = inlineByLine.get(line)
+    if (!ops || ops.length === 0) return null
+    const sorted = [...ops].sort((a, b) => a.at - b.at)
+    const nodes: ReactNode[] = []
+    let cursor = 0
+    for (const { card, at } of sorted) {
+      const snippet = card.newSnippet ?? ''
+      if (at < cursor) continue // overlapping ops: first wins, rest stay listed
+      const trace = rxMapRef.current.get(card.opId)
+      if (!trace) continue
+      if (at > cursor) nodes.push(<span key={`b-${card.opId}`}>{renderInline(raw.slice(cursor, at))}</span>)
+      nodes.push(
+        <RedactionSpan key={card.opId} card={card} trace={trace} onToggle={() => toggleRx(card.opId)} />,
+      )
+      cursor = at + snippet.length
+    }
+    if (nodes.length === 0) return null
+    if (cursor < raw.length) nodes.push(<span key="tail">{renderInline(raw.slice(cursor))}</span>)
+    return <>{nodes}</>
   }
 
   const cursorOnLast = live && resolution.cursorOnLast && lines !== null
@@ -167,13 +258,7 @@ export function ProseBoard({
         <ProseLines
           lines={lines}
           cursorOnLast={cursorOnLast}
-          {...(resolution.inline && !unkept
-            ? {
-              lineAfter: (line: number) => byLine.get(line)?.map((card) => (
-                <EditOpCardView key={card.opId} card={card} />
-              )),
-            }
-            : {})}
+          {...(resolution.inline && !unkept ? { lineText: rxLineText } : {})}
         />
       ) : snapshot.state === 'loading' ? (
         <div className="tx-board-placeholder">加载快照…</div>
