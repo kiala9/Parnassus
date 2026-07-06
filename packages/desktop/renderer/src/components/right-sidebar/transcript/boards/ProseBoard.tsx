@@ -6,6 +6,8 @@ import { resolveOpAnchors } from './op-anchors'
 import { resolveViewport, snapshotAttemptId } from './prose-viewport'
 import { UnkeptEditsCard } from './UnkeptEditsCard'
 import { useAttemptSnapshot } from './use-attempt-snapshot'
+import { AttemptActivityBar } from './AttemptActivityBar'
+import type { ActivityState } from './activity-state'
 
 export type ProseScrollTarget = {
   attemptId: string | null
@@ -39,6 +41,7 @@ export function ProseBoard({
   scrollTarget,
   onScrollTargetClear,
   audits,
+  activity,
 }: {
   prose: BoardsView['prose']
   bookId: string
@@ -49,6 +52,8 @@ export function ProseBoard({
   scrollTarget?: ProseScrollTarget | null
   onScrollTargetClear?: () => void
   audits?: BoardsView['review']['audits']
+  /** TBO Ship2 B5: live activity state, passed only when prose is the live board. */
+  activity?: ActivityState | null
 }) {
   const boardRef = useRef<HTMLDivElement>(null)
   const railRef = useRef<HTMLDivElement>(null)
@@ -250,6 +255,7 @@ export function ProseBoard({
           </button>
         </div>
       )}
+      {live && <AttemptActivityBar activity={activity ?? null} />}
       {resolution.banner && (
         <div className="tx-prose-banner" role="status">{resolution.banner}</div>
       )}

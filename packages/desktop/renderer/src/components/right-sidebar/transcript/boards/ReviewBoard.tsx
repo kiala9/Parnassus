@@ -2,6 +2,8 @@ import type { AuditIssue } from '@muses/writing-contracts'
 import { StageStatusBadge } from './StageStatusBadge'
 import type { BoardsView, ReviewAuditCard, StageBlock } from './boards-view'
 import { ReviseGatePicker, type ReviseGatePayload } from './ReviseGatePicker'
+import { AttemptActivityBar } from './AttemptActivityBar'
+import type { ActivityState } from './activity-state'
 
 const SEVERITY_CLASS: Record<AuditIssue['severity'], string> = {
   block: 'rev-issue-error',
@@ -78,11 +80,14 @@ export function ReviewBoard({
   live = false,
   onJumpToProse,
   reviseGate,
+  activity,
 }: {
   view: BoardsView
   live?: boolean
   onJumpToProse: (attemptId: string | null, line: number | null) => void
   reviseGate?: ReviseGatePayload | undefined
+  /** TBO Ship2 B5: live activity state, passed only when review is the live board. */
+  activity?: ActivityState | null
 }) {
   const timeline = buildAuditTimeline(view)
   const groups = groupAuditRounds(timeline)
@@ -179,6 +184,7 @@ export function ReviewBoard({
       })}
       </section>
       ))}
+      {live && <AttemptActivityBar activity={activity ?? null} />}
       {extractionBlocks.length > 0 && (
         <section className="tx-review-extraction">
           <header className="tx-review-extraction-head">事实抽取 · 后台</header>

@@ -14,10 +14,13 @@ export function ReviewBoardGates({
   view,
   live,
   onJumpToProse = () => {},
+  activity,
 }: {
   view: BoardsView
   live: boolean
   onJumpToProse?: (attemptId: string | null, line: number | null) => void
+  /** TBO Ship2 B5: threaded to ReviewBoard's activity bar. */
+  activity?: ActivityState | null
 }) {
   const runGate = useRunGateFor(view.runId)
   const {
@@ -80,7 +83,7 @@ export function ReviewBoardGates({
 
   return (
     <>
-      <ReviewBoard view={view} live={live} onJumpToProse={onJumpToProse} reviseGate={reviseGate} />
+      <ReviewBoard view={view} live={live} onJumpToProse={onJumpToProse} reviseGate={reviseGate} activity={activity ?? null} />
       {showGates && (
         <div data-testid="review-board-live-gates" className="tx-board-gates">
           {renderFallbackPicker && (

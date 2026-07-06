@@ -228,9 +228,17 @@ export function BoardsTranscript({
                 dispatch({ type: 'user-gesture', board: 'prose' })
               }}
               audits={view.review.audits}
+              activity={view.camera.liveBoard === 'prose' ? activity : null}
             />
           ),
-          review: <ReviewBoardGates view={view} live={live} onJumpToProse={handleJumpToProse} />,
+          review: (
+            <ReviewBoardGates
+              view={view}
+              live={live}
+              onJumpToProse={handleJumpToProse}
+              activity={view.camera.liveBoard === 'review' ? activity : null}
+            />
+          ),
         }}
       />
       {faultModalOpen && (
