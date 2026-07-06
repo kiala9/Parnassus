@@ -29,8 +29,8 @@ describe('rxTraceFrom — which ops produce a trace', () => {
     expect(rxTraceFrom(card({ tool: 'finish_revision' }), { live: true, reducedMotion: false })).toBeNull()
   })
 
-  it('pending / running ops do not settle a trace yet either', () => {
-    expect(rxTraceFrom(card({ state: 'pending' }), { live: true, reducedMotion: false })).toBeNull()
+  it('proposed / running ops do not settle a trace yet either', () => {
+    expect(rxTraceFrom(card({ state: 'proposed' }), { live: true, reducedMotion: false })).toBeNull()
     expect(rxTraceFrom(card({ state: 'running' }), { live: true, reducedMotion: false })).toBeNull()
   })
 
