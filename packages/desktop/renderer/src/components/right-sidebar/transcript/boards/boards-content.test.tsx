@@ -45,7 +45,7 @@ const emptyReport = {
 } satisfies AuditReport
 
 describe('board content (presentational)', () => {
-  it('ProseBoard rail renders bamboo slips with status classes', () => {
+  it('ProseBoard film rail renders one frame per attempt with status classes', () => {
     const prose: BoardsView['prose'] = {
       legacy: false,
       attempts: [
@@ -64,12 +64,11 @@ describe('board content (presentational)', () => {
       streamingAttemptId: null,
     }
     const { container } = render(<ProseBoard prose={prose} {...proseBoardProps} />)
-    // Codex prototype rail: bamboo slips show 中文数字, attempt label is the
-    // accessible name, status classes ride on the slip button.
+    // TBO Ship3 B8 film rail: attempt label is the accessible name, status
+    // classes ride on the frame button.
     expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-committed')
-    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-failed', 'is-edge-end')
-    expect(container.querySelector('.tx-bamboo-rail')).toHaveClass('is-fit')
-    expect(container.querySelectorAll('.tx-bamboo-slip')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-failed')
+    expect(container.querySelectorAll('.pfh-frame')).toHaveLength(2)
   })
 
   it('ProseBoard shows placeholder when no text available', () => {

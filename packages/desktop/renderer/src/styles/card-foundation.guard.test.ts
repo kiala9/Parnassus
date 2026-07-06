@@ -139,8 +139,14 @@ function spaVarRefs(css: string): string[] {
   }
   return refs
 }
+// TBO Ship3 (spec 2026-07-05 §Ship3, kole GREEN): the film card/head sections
+// consume SP-A status tokens + card-badge by design (B7 archive card is the
+// badge's ratified solid-shell consumer). Their sentinel regions are stripped
+// the same way SP-A's are — a stray consumer OUTSIDE the marked regions in
+// these files is still caught.
+const TBO_S3_REGION = /\/\*\s*TBO-S3:([\w-]+)\s+BEGIN[\s\S]*?\*\/([\s\S]*?)\/\*\s*TBO-S3:\1\s+END\s*\*\//g
 function stripSpaRegions(css: string): string {
-  return css.replace(SP_A_REGION, '')
+  return css.replace(SP_A_REGION, '').replace(TBO_S3_REGION, '')
 }
 
 describe('SP-A: every token referenced by SP-A additions is defined (no silent initial)', () => {
@@ -178,6 +184,13 @@ describe('SP-A: no shipped consumer of the new atoms/tokens', () => {
     'transcript/boards/ReviewBoard.tsx': new Set(['card-badge']),
     // …and its test asserting that badge renders.
     'transcript/boards/ReviewBoard.test.tsx': new Set(['card-badge']),
+    // TBO Ship3 B7 (spec §Ship3, boss E18 + kole GREEN E19): the planner film
+    // card's terminal archive shell is the card-badge atom's ratified
+    // solid-shell consumer (已存档 neutral / 部分完成 warn). Same narrow
+    // per-needle sanction: PlannerFilmCard is still scanned for every other
+    // needle; its CSS lives inside globals.css TBO-S3 sentinel regions.
+    'canvas/PlannerFilmCard.tsx': new Set(['card-badge']),
+    'canvas/PlannerFilmCard.test.tsx': new Set(['card-badge']),
   }
   // Scope = renderer shipped source (renderer/src). designs/ mocks live outside this
   // tree (not scanned); non-CSS main/preload carry no CSS class/token consumer.
