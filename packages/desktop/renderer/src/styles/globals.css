@@ -4960,6 +4960,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   flex: 1;
   justify-content: flex-end;
 }
+/* TBO Ship3 fix (boss 实机 2026-07-06): the settled single-row tab bar must
+   never wrap — under 320px pressure the trailing chips squashed into vertical
+   glyph stacks. Everything is flex:none + nowrap; the heartbeat chip is the
+   ONE yielding item (it already carries min-width:0 + ellipsis). */
+.tx-board-dots { flex-wrap: nowrap; }
+.tx-board-dot,
+.tx-boards-status,
+.tx-back-to-live { flex: none; white-space: nowrap; }
+.tx-board-strip-trailing .tx-heartbeat { flex: 0 1 auto; }
 .tx-boards-status {
   font: 400 11px var(--font-sans);
   color: var(--text-3);
@@ -6059,8 +6068,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   gap: 8px;
   background: var(--film-base);
   border: 1px solid #000;
-  border-radius: var(--r-md) var(--r-md) 0 0;
-  padding: 16px 8px;
+  border-radius: var(--r-md);
+  padding: 13px 8px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -6069,12 +6078,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   position: absolute;
   left: 0;
   right: 0;
-  height: 5px;
+  height: 6px;
   pointer-events: none;
-  background-image: repeating-linear-gradient(to right, var(--film-perf) 0 8px, transparent 8px 19px);
+  /* boss 实机 2026-07-06: the hole row must READ as sprocket holes, not an
+     empty gutter — slightly larger punches with an inset edge highlight */
+  background-image: repeating-linear-gradient(to right, #080605 0 8px, transparent 8px 19px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.02);
 }
-.pfh-perf.is-top { top: 4px; }
-.pfh-perf.is-bot { bottom: 4px; }
+.pfh-perf.is-top { top: 3px; }
+.pfh-perf.is-bot { bottom: 3px; }
 /* reel head: sticky-left so the dial never scrolls out of view (supplement
    finding — canonical's 4-frame sample never exposed this) */
 .pfh-reelwrap {
@@ -6242,17 +6254,39 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 @media (prefers-reduced-motion: reduce) {
   .pfh-frame.is-working .pfh-lines i { animation: none; }
 }
-/* cinema transport — always visible (boss 拍板③: 常驻, not hover) */
+/* cinema transport — canonical hover slide-out (boss reversed 拍板③ on the
+   real device 2026-07-06: an always-on player row made the head bulky; the
+   canonical mock's slide-out reads better). DOM stays mounted (a11y/tests);
+   focus-within keeps it keyboard-reachable. */
 .pfh-transport {
+  position: absolute;
+  top: calc(100% - 10px);
+  left: 10px;
+  right: 10px;
+  z-index: 20;
   display: flex;
   align-items: stretch;
   gap: 6px;
-  background: rgba(26, 20, 18, 0.9);
+  background: rgba(26, 20, 18, 0.92);
+  backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-top: none;
   border-radius: 0 0 var(--r-md) var(--r-md);
   padding: 5px 6px 4px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), opacity 0.25s ease;
+}
+.pfh-head:hover .pfh-transport,
+.pfh-head:focus-within .pfh-transport {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pfh-transport { transition: none; }
 }
 .pfh-tp-btn {
   width: 50px;
