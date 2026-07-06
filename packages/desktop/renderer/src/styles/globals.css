@@ -6354,3 +6354,69 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   margin: 0 2px;
 }
 /* TBO-S3:pfh END */
+
+/* RX:redaction BEGIN — redaction-reveal shared atoms (spec 2026-07-06):
+   covering bar → revealing ink → settled trace, one visual language for the
+   editor rewrite (CM6 theme classes) and the boards reviser ops (React).
+   Mockup: designs/picker-codesign/redaction-reveal.html. */
+.rx-bar {
+  background: var(--rx-bar);
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px var(--rx-bar-edge);
+  color: var(--rx-ink);
+  padding: 0 3px;
+  margin: 0 1px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition: background var(--t-slow) var(--ease), box-shadow var(--t-slow) var(--ease);
+}
+.rx-bar .rx-ghost {
+  color: transparent;
+  user-select: none;
+}
+.rx-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  vertical-align: text-bottom;
+  background: var(--brand);
+  margin-left: 1px;
+  animation: rx-blink 0.9s step-end infinite;
+}
+@keyframes rx-blink { 50% { opacity: 0; } }
+.rx-trace {
+  background: var(--rx-trace);
+  border-bottom: 1px solid var(--rx-trace-edge);
+  border-radius: 2px;
+  padding: 0 1px;
+  cursor: pointer;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition: background var(--t-fast) var(--ease);
+}
+.rx-trace:hover { background: color-mix(in srgb, var(--brand) 18%, transparent); }
+/* showing-old: the trace flipped to its ORIGINAL text — dashed grey marks
+   "not the live text" (view toggle is pure view; accept still lands the new) */
+.rx-trace.showing-old {
+  background: color-mix(in srgb, var(--text-4) 10%, transparent);
+  border-bottom: 1px dashed color-mix(in srgb, var(--text-3) 45%, transparent);
+  color: var(--text-3);
+}
+/* delete op settles into a short ink dash */
+.rx-strike {
+  display: inline-block;
+  width: 26px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--rx-strike);
+  vertical-align: middle;
+  margin: 0 3px;
+  cursor: pointer;
+  box-shadow: 0 0 4px color-mix(in srgb, var(--brand) 25%, transparent);
+}
+.rx-strike:hover { background: var(--brand); }
+@media (prefers-reduced-motion: reduce) {
+  .rx-cursor { animation: none; }
+  .rx-bar { transition: none; }
+}
+/* RX:redaction END */

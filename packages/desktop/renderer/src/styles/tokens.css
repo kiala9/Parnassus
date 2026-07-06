@@ -77,6 +77,18 @@
   --gold-soft:   rgba(227, 179, 65, 0.14);
   --gold-border: rgba(227, 179, 65, 0.34);
   /* TBO-S3:film-tokens END */
+
+  /* RX:redaction-tokens BEGIN — redaction-reveal unified edit presentation
+     (spec 2026-07-06). The bar is censor ink: a dark physical material in
+     both themes (like film). Trace/strike ride --brand so they resolve
+     per-theme at the using element. */
+  --rx-bar:        #0d0a09;
+  --rx-bar-edge:   rgba(255, 255, 255, 0.06);
+  --rx-ink:        #f5f5f4;
+  --rx-trace:      color-mix(in srgb, var(--brand) 9%, transparent);
+  --rx-trace-edge: color-mix(in srgb, var(--brand) 28%, transparent);
+  --rx-strike:     color-mix(in srgb, var(--brand) 55%, transparent);
+  /* RX:redaction-tokens END */
 }
 
 /* ─── DARK (default) ─── */
