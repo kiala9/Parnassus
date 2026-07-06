@@ -1,6 +1,7 @@
 import { useRunGateFor } from '../../../../contexts/run-gate-store'
 import { ReviewBoard } from './ReviewBoard'
 import type { BoardsView } from './boards-view'
+import type { ActivityState } from './activity-state'
 import { ReviseGatePicker } from './ReviseGatePicker'
 import { shouldRenderContinuityGate } from '../../../canvas/continuity-gate-visibility'
 import { ContinuityAuditGate } from '../../../canvas/ContinuityAuditGate'
