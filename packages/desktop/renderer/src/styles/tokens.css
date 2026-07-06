@@ -65,6 +65,18 @@
      Aliases --glass-bg (per-theme) for now; bg-only, NO blur. */
   --glass-bg-notify: var(--glass-bg);
   /* SP-A:glass-notify END */
+
+  /* TBO-S3:film-tokens BEGIN — cinema film material (planner film card B7 +
+     prose film head B8), lifted from designs/picker-codesign cinema mocks.
+     Theme-invariant on purpose: celluloid is a dark physical material in both
+     themes (gold score ink reads on the film surfaces, not the app surfaces). */
+  --film-base:  #15110f;
+  --film-perf:  #0d0a09;
+  --film-frame: #1c1815;
+  --gold:        #e3b341;
+  --gold-soft:   rgba(227, 179, 65, 0.14);
+  --gold-border: rgba(227, 179, 65, 0.34);
+  /* TBO-S3:film-tokens END */
 }
 
 /* ─── DARK (default) ─── */

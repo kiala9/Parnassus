@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
 import { ThinkingBlock } from './ThinkingBlock'
+import { PlannerFilmCard } from './PlannerFilmCard'
 import { ToolCallCard } from './ToolCallCard'
 import type { ChatMessage, ChatMessageMetadata, ChatSegment } from '../../../../shared/session'
 
@@ -273,6 +274,12 @@ export function Message({
               )
             }
             if (seg.kind === 'toolCall') {
+              // TBO Ship3 B7: a planner batch run in flight / archived gets the
+              // film-developing card. Consent (pending) and declined stay on
+              // ToolCallCard — declined never ran, so there is no film to show.
+              if (seg.agent === 'planner' && (seg.state === 'running' || seg.state === 'done')) {
+                return <PlannerFilmCard key={i} segment={seg} />
+              }
               return (
                 <ToolCallCard
                   key={i}

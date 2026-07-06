@@ -93,7 +93,7 @@ function deriveChapterNumbers(args: unknown): number[] {
   return single ? [Number(single[1])] : []
 }
 
-function checklistFor(segment: ToolCallSegment): ToolCallChecklistItem[] {
+export function checklistFor(segment: ToolCallSegment): ToolCallChecklistItem[] {
   if (segment.items && segment.items.length > 0) return segment.items
   if (segment.agent !== 'planner') return []
   const itemState: ToolCallChecklistItem['state'] = segment.state === 'done' ? 'done' : 'pending'

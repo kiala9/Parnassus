@@ -112,6 +112,51 @@ describe('Message.tsx - assistant segments', () => {
     expect(onResolveToolCall).toHaveBeenCalledWith('c1', 'approve')
   })
 
+  it('routes a RUNNING planner toolCall to PlannerFilmCard, not ToolCallCard (TBO Ship3 B7)', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [
+        {
+          kind: 'toolCall',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: '出第 2-3 章细纲',
+          args: { chapterRange: '2-3', brief: 'x' },
+          state: 'running',
+          items: [
+            { label: '第 2 章 细纲', state: 'doing' },
+            { label: '第 3 章 细纲', state: 'pending' },
+          ],
+        },
+      ],
+      pending: true,
+    } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    expect(container.querySelector('.pf-card')).toBeInTheDocument()
+    expect(container.querySelector('.toolcard')).not.toBeInTheDocument()
+  })
+
+  it('keeps a DECLINED planner toolCall on ToolCallCard — nothing ran, no film (kole YELLOW-2)', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [
+        {
+          kind: 'toolCall',
+          toolCallId: 'c1',
+          agent: 'planner',
+          summary: '出第 2-3 章细纲',
+          args: { chapterRange: '2-3', brief: 'x' },
+          state: 'declined',
+        },
+      ],
+    } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    expect(container.querySelector('.toolcard.declined')).toBeInTheDocument()
+    expect(container.querySelector('.pf-card, .pf-archive')).not.toBeInTheDocument()
+    // title + state tag both say 已跳过 — presence anywhere is enough
+    expect(screen.getAllByText(/已跳过/).length).toBeGreaterThan(0)
+  })
+
   it('toolCall edit path forwards edited args to onResolveToolCall', () => {
     const onResolveToolCall = vi.fn()
     const msg = {
