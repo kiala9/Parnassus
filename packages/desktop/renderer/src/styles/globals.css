@@ -5023,6 +5023,38 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color: var(--brand);
   animation: composer-spin 1.1s linear infinite;
 }
+/* TBO Ship2 B9 — 「跟随直播」pill: sticky bottom-center inside the scroll
+   pane (locate-float owns bottom-right in the prose pane). */
+.tx-follow-float-wrap {
+  position: sticky;
+  bottom: 8px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 3;
+}
+.tx-follow-float {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 11px var(--font-sans);
+  color: var(--text-2);
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  padding: 5px 12px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.tx-follow-float:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+.tx-follow-float svg {
+  flex: none;
+  color: var(--brand);
+}
 .tx-boards-status.is-running {
   color: var(--brand);
   border-color: var(--brand);

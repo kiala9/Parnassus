@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { BoardStrip } from './BoardStrip'
 
 afterEach(cleanup)
@@ -99,5 +99,132 @@ describe('BoardStrip', () => {
     fireEvent.pointerMove(track, { clientX: 40, clientY: 102, pointerId: 6 })
     expect(capture).toHaveBeenCalledTimes(1)
     expect(onUserSwipe).toHaveBeenCalledWith('review')
+  })
+})
+
+// TBO Ship2 B9 — per-board stick-to-bottom follow + 「跟随直播」pill.
+describe('BoardStrip follow', () => {
+  let rafQueue: FrameRequestCallback[] = []
+  beforeEach(() => {
+    rafQueue = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get() {
+        return 1000
+      },
+    })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get() {
+        return 200
+      },
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    delete (HTMLElement.prototype as unknown as { scrollHeight?: number }).scrollHeight
+    delete (HTMLElement.prototype as unknown as { clientHeight?: number }).clientHeight
+  })
+
+  const flushRaf = (): void => {
+    const q = rafQueue
+    rafQueue = []
+    q.forEach((cb) => cb(0))
+  }
+
+  function renderFollow(signals: { plan: number; prose: number; review: number }, enabled = true) {
+    return render(
+      <BoardStrip
+        active="prose"
+        onUserSwipe={vi.fn()}
+        followEnabled={enabled}
+        followSignals={signals}
+        children={{
+          plan: <div>plan</div>,
+          prose: <div>prose</div>,
+          review: <div>review</div>,
+        }}
+      />,
+    )
+  }
+
+  const panes = () =>
+    Array.from(document.querySelectorAll('.tx-board-pane')) as HTMLElement[]
+
+  it('a prose signal bump scrolls only the prose pane (independence)', () => {
+    const { rerender } = renderFollow({ plan: 0, prose: 1, review: 0 })
+    act(() => flushRaf())
+    const [plan, prose, review] = panes()
+    prose!.scrollTop = 0
+    rerender(
+      <BoardStrip
+        active="prose"
+        onUserSwipe={vi.fn()}
+        followEnabled
+        followSignals={{ plan: 0, prose: 2, review: 0 }}
+        children={{ plan: <div>plan</div>, prose: <div>prose</div>, review: <div>review</div> }}
+      />,
+    )
+    act(() => flushRaf())
+    expect(prose!.scrollTop).toBe(1000)
+    expect(plan!.scrollTop).toBe(0)
+    expect(review!.scrollTop).toBe(0)
+  })
+
+  it('scrolling up shows the pill in that pane only; click re-follows and hides it', () => {
+    renderFollow({ plan: 1, prose: 1, review: 1 })
+    const [, prose] = panes()
+    prose!.scrollTop = 500 // dist 300 > detach
+    fireEvent.scroll(prose!)
+    const pills = screen.getAllByRole('button', { name: /跟随直播/ })
+    expect(pills).toHaveLength(1)
+    expect(prose!.contains(pills[0]!)).toBe(true)
+    fireEvent.click(pills[0]!)
+    expect(prose!.scrollTop).toBe(1000)
+    expect(screen.queryByRole('button', { name: /跟随直播/ })).toBeNull()
+  })
+
+  it('followEnabled=false (archive view): no pill, no scroll writes', () => {
+    const { rerender } = renderFollow({ plan: 0, prose: 1, review: 0 }, false)
+    const [, prose] = panes()
+    prose!.scrollTop = 500
+    fireEvent.scroll(prose!)
+    expect(screen.queryByRole('button', { name: /跟随直播/ })).toBeNull()
+    rerender(
+      <BoardStrip
+        active="prose"
+        onUserSwipe={vi.fn()}
+        followEnabled={false}
+        followSignals={{ plan: 0, prose: 2, review: 0 }}
+        children={{ plan: <div>plan</div>, prose: <div>prose</div>, review: <div>review</div> }}
+      />,
+    )
+    act(() => flushRaf())
+    expect(prose!.scrollTop).toBe(500)
+  })
+
+  it('board switch keeps each pane follow state (panes never unmount)', () => {
+    const { rerender } = renderFollow({ plan: 1, prose: 1, review: 1 })
+    const [, prose] = panes()
+    prose!.scrollTop = 500
+    fireEvent.scroll(prose!)
+    expect(screen.getAllByRole('button', { name: /跟随直播/ })).toHaveLength(1)
+    rerender(
+      <BoardStrip
+        active="review"
+        onUserSwipe={vi.fn()}
+        followEnabled
+        followSignals={{ plan: 1, prose: 1, review: 1 }}
+        children={{ plan: <div>plan</div>, prose: <div>prose</div>, review: <div>review</div> }}
+      />,
+    )
+    // prose pane still detached, still the only pill
+    const pills = screen.getAllByRole('button', { name: /跟随直播/ })
+    expect(pills).toHaveLength(1)
+    expect(prose!.contains(pills[0]!)).toBe(true)
   })
 })

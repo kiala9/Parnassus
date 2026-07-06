@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type MutableRefObject } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type MutableRefObject } from 'react'
 import type { RunStagedInfo } from '@muses/writing-contracts'
 import { BoardStrip } from './BoardStrip'
 import { PlanBoard } from './PlanBoard'
 import { ProseBoard, type ProseScrollTarget } from './ProseBoard'
 import { ReviewBoardGates } from './ReviewBoardGates'
 import { CAMERA_INITIAL, cameraReduce } from './camera-state'
-import type { BoardsView } from './boards-view'
+import type { BoardsView, StageBlock } from './boards-view'
 import { FaultTicker, type FaultAction } from './FaultTicker'
 import { HeartbeatChip } from './HeartbeatChip'
 import { LlmHealthChip } from './LlmHealthChip'
@@ -15,6 +15,16 @@ import { isTakeoverGatePhase } from './fault-labels'
 
 function pad4(value: number): string {
   return String(value).padStart(4, '0')
+}
+
+/** TBO Ship2 B9: content-growth signal for one board's stage blocks — visible
+ *  text plus thinking chars (thinking renders on plan/review boards too, so
+ *  pure-thinking periods must keep the pane following). */
+function blocksSignal(blocks: StageBlock[]): number {
+  return blocks.reduce(
+    (n, b) => n + b.textLines.reduce((m, line) => m + line.length + 1, 0) + b.thinkingTokens,
+    0,
+  )
 }
 
 function statusLabel(status: string): string {
@@ -99,6 +109,26 @@ export function BoardsTranscript({
 }) {
   const [camera, dispatch] = useReducer(cameraReduce, CAMERA_INITIAL)
   const activity = useActivityState(view, { live, bookId: view?.bookId ?? null })
+
+  // TBO Ship2 B9: per-board monotonic content versions for stick-to-bottom.
+  const followSignals = useMemo(() => {
+    if (!view) return { plan: 0, prose: 0, review: 0 }
+    const streamingText = view.prose.streamingAttemptId
+      ? (view.prose.attemptText[view.prose.streamingAttemptId] ?? []).reduce(
+          (n, line) => n + line.length + 1,
+          0,
+        )
+      : 0
+    const appliedOps = Object.values(view.prose.editOps).reduce(
+      (n, ops) => n + ops.filter((op) => op.state === 'applied').length,
+      0,
+    )
+    return {
+      plan: blocksSignal(view.plan.blocks),
+      prose: streamingText + appliedOps + view.prose.attempts.length,
+      review: blocksSignal(view.review.blocks) + view.review.audits.length,
+    }
+  }, [view])
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null)
   const [scrollTarget, setScrollTarget] = useState<ProseScrollTarget | null>(null)
   const [faultModalOpen, setFaultModalOpen] = useState(false)
@@ -172,6 +202,8 @@ export function BoardsTranscript({
       <BoardStrip
         active={camera.board}
         onUserSwipe={(board) => dispatch({ type: 'user-gesture', board })}
+        followEnabled={live && view.status === 'running'}
+        followSignals={followSignals}
         trailing={
           faultActive ? (
             // Single-host trailing slot (v4.1 D6): staged/errored swaps the

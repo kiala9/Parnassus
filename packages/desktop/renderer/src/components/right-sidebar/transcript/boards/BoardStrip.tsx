@@ -1,5 +1,7 @@
-import { useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import type { BoardId } from './boards-view'
+import { useStickToBottom } from './use-stick-to-bottom'
+import { IconArrowDown } from '../../../icons.js'
 
 const BOARDS: BoardId[] = ['plan', 'prose', 'review']
 const BOARD_LABELS: Record<BoardId, string> = {
@@ -15,17 +17,71 @@ const BOARD_PANEL_LABELS: Record<BoardId, string> = {
 
 const SWIPE_THRESHOLD_PX = 48
 
+/**
+ * TBO Ship2 B9: one follow-aware scroll pane per board. Panes never unmount
+ * (inert + translateX reveal), so each pane's hook instance IS the per-board
+ * follow memory. The pill floats sticky at the pane's bottom-center
+ * (locate-float owns bottom-right in the prose pane) and only exists while
+ * live-following is broken — dead-control rule.
+ */
+function FollowPane({
+  label,
+  inactive,
+  enabled,
+  signal,
+  children,
+}: {
+  label: string
+  inactive: boolean
+  enabled: boolean
+  signal: number
+  children: ReactNode
+}) {
+  const paneRef = useRef<HTMLDivElement>(null)
+  const stick = useStickToBottom(paneRef, { enabled })
+  useEffect(() => {
+    if (signal > 0) stick.notifyContent()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signal])
+  return (
+    <div
+      ref={paneRef}
+      className="tx-board-pane"
+      role="tabpanel"
+      aria-label={label}
+      onScroll={stick.onScroll}
+      {...(inactive ? { inert: '' as const } : {})}
+    >
+      {children}
+      {enabled && !stick.following && (
+        <div className="tx-follow-float-wrap">
+          <button type="button" className="tx-follow-float" onClick={stick.follow}>
+            <IconArrowDown size={12} />
+            跟随直播
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function BoardStrip({
   active,
   onUserSwipe,
   children,
   trailing,
+  followEnabled = false,
+  followSignals,
 }: {
   active: BoardId
   onUserSwipe: (board: BoardId) => void
   children: { plan: ReactNode; prose: ReactNode; review: ReactNode }
   /** Right-aligned extra content on the pager row (e.g. run status chip). */
   trailing?: ReactNode
+  /** TBO Ship2 B9: live && run in flight — gates stick-to-bottom + pill. */
+  followEnabled?: boolean
+  /** Monotonic per-board content versions; a bump means "content grew". */
+  followSignals?: Record<BoardId, number>
 }) {
   const trackRef = useRef<HTMLDivElement>(null)
   const pointerRef = useRef<{ x: number; y: number; fired: boolean } | null>(null)
@@ -111,20 +167,17 @@ export function BoardStrip({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
       >
-        {BOARDS.map((board) => {
-          const inactive = board !== active
-          return (
-            <div
-              key={board}
-              className="tx-board-pane"
-              role="tabpanel"
-              aria-label={BOARD_PANEL_LABELS[board]}
-              {...(inactive ? { inert: '' as const } : {})}
-            >
-              {children[board]}
-            </div>
-          )
-        })}
+        {BOARDS.map((board) => (
+          <FollowPane
+            key={board}
+            label={BOARD_PANEL_LABELS[board]}
+            inactive={board !== active}
+            enabled={followEnabled}
+            signal={followSignals?.[board] ?? 0}
+          >
+            {children[board]}
+          </FollowPane>
+        ))}
       </div>
     </div>
   )

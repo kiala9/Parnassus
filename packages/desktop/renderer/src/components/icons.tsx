@@ -142,6 +142,13 @@ export const IconArrowUp = (p: IconProps) => (
   </Ic>
 )
 
+export const IconArrowDown = (p: IconProps) => (
+  <Ic {...p}>
+    <polyline points="4,8.5 8,12.5 12,8.5" strokeWidth="1.5" />
+    <line x1="8" y1="12.5" x2="8" y2="3" strokeWidth="1.5" />
+  </Ic>
+)
+
 export const IconSquare = (p: IconProps) => (
   <Ic {...p}>
     <rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor" stroke="none" />
