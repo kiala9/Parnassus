@@ -6418,34 +6418,18 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   text-decoration-color: color-mix(in srgb, var(--text-3) 65%, transparent);
   opacity: 0.55;
 }
-/* RX-E9: between-lines ink row for an applied delete — anchored under the
-   clamped lineStart; the strike bar stretches so the row reads as a removed
-   line, not a stray dash. */
-.rx-delrow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 1px 0 3px 0;
-}
-/* RX-E11: reserved parent line number on the ink row (baseline coordinates) */
-.rx-delrow-no {
-  flex: none;
-  width: 28px;
-  text-align: right;
-  font: 400 10px var(--font-mono);
-  color: var(--text-4);
+/* RX-E16 (boss 实机): deleted-line rows are REAL .tx-line rows — the grid
+   (18px number column + 5px gap) comes from .tx-line itself, so numbers
+   align pixel-perfect with the prose. Only the deviations live here. */
+.rx-delrow .rx-delrow-no {
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--text-4) 55%, transparent);
 }
-/* clamped-fallback rows (no ledger number) keep the old indent */
-.rx-delrow > .rx-host:first-child { margin-left: 34px; }
-.rx-delrow .rx-strike {
-  width: 120px;
-  max-width: 60%;
-  margin: 0;
-}
-.rx-delrow .rx-trace {
-  font-size: 12px;
+/* the deleted original: struck through + dimmed — mirror of .rx-ins-old */
+.rx-del-line {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-3) 65%, transparent);
+  opacity: 0.55;
 }
 /* RX-E9: slim finish_revision declaration bar (replaces the EditOpCard shell
    that overfilled 320px with issue chips). */

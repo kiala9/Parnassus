@@ -372,6 +372,10 @@ export function ProseBoard({
     const ledgerRows = ledgerRowsByLine.get(line) ?? []
     const clampedCards = deleteRowsByLine.get(line) ?? []
     if (ledgerRows.length === 0 && clampedCards.length === 0) return null
+    // RX-E16 (boss 实机): rows are REAL .tx-line rows — the number column
+    // aligns pixel-perfect with the prose, and the deleted original shows
+    // struck-through + dimmed (the mirror of an insert's 原文 view) instead
+    // of a floating strike bar. Toggling shows it plain, as the parent had it.
     return (
       <>
         {ledgerRows.map(({ row, card }) => {
@@ -379,37 +383,30 @@ export function ProseBoard({
             const trace = rxMapRef.current.get(card.opId)
             if (!trace) return null
             return (
-              <div key={`lg-${row.oldLine}`} className="rx-delrow">
-                <span className="rx-delrow-no" aria-hidden="true">{row.label}</span>
-                <RedactionSpan card={card} trace={trace} onToggle={() => toggleRx(card.opId)} />
+              <div key={`lg-${row.oldLine}`} className="tx-line rx-delrow">
+                <span className="tx-line-no rx-delrow-no" aria-hidden="true">{row.label}</span>
+                <span className="tx-line-text">
+                  <RedactionSpan card={card} trace={trace} onToggle={() => toggleRx(card.opId)} deleteAsLine />
+                </span>
               </div>
             )
           }
           const open = bareOpen.has(row.oldLine)
           return (
-            <div key={`lg-${row.oldLine}`} className="rx-delrow">
-              <span className="rx-delrow-no" aria-hidden="true">{row.label}</span>
-              {open ? (
+            <div key={`lg-${row.oldLine}`} className="tx-line rx-delrow">
+              <span className="tx-line-no rx-delrow-no" aria-hidden="true">{row.label}</span>
+              <span className="tx-line-text">
                 <span
-                  className="rx-trace showing-old"
+                  className={`rx-trace${open ? ' showing-old' : ' rx-del-line'}`}
                   role="button"
                   tabIndex={0}
-                  aria-label="被删原文（点击收起）"
+                  aria-label={open ? '原文视图（点击切回）' : '此行已删除（点击查看原文视图）'}
                   onClick={() => toggleBare(row.oldLine)}
                   onKeyDown={(e) => { if (e.key === 'Enter') toggleBare(row.oldLine) }}
                 >
                   {row.text}
                 </span>
-              ) : (
-                <span
-                  className="rx-strike"
-                  role="button"
-                  tabIndex={0}
-                  aria-label="此行已删除，点击查看原文"
-                  onClick={() => toggleBare(row.oldLine)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') toggleBare(row.oldLine) }}
-                />
-              )}
+              </span>
             </div>
           )
         })}
@@ -417,8 +414,11 @@ export function ProseBoard({
           const trace = rxMapRef.current.get(card.opId)
           if (!trace) return null
           return (
-            <div key={card.opId} className="rx-delrow">
-              <RedactionSpan card={card} trace={trace} onToggle={() => toggleRx(card.opId)} />
+            <div key={card.opId} className="tx-line rx-delrow">
+              <span className="tx-line-no rx-delrow-no" aria-hidden="true" />
+              <span className="tx-line-text">
+                <RedactionSpan card={card} trace={trace} onToggle={() => toggleRx(card.opId)} deleteAsLine />
+              </span>
             </div>
           )
         })}

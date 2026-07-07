@@ -790,11 +790,14 @@ describe('RX-E9 insert/delete traces', () => {
     )
     await waitFor(() => expect(document.querySelector('.rx-delrow')).toBeInTheDocument())
     expect(screen.queryByText('未定位改动')).not.toBeInTheDocument()
-    // the ink row sits inside line 2's group (lineAfter host)
+    // the row sits inside line 2's group (lineAfter host)
     const row = document.querySelector('.rx-delrow')!
     expect(row.closest('.tx-line-group')).not.toBeNull()
-    // strike bar → click → deleted original text
-    fireEvent.click(row.querySelector('.rx-strike')!)
+    // RX-E16: the deleted original shows struck-through + dimmed (rx-del-line),
+    // always visible; toggling shows the plain 原文视图
+    const struck = row.querySelector('.rx-del-line')!
+    expect(struck.textContent).toBe('他犹豫了一下，还是抬起了手。')
+    fireEvent.click(struck)
     await waitFor(() =>
       expect(document.querySelector('.rx-delrow .rx-trace.showing-old')).toBeInTheDocument())
     expect(document.querySelector('.rx-delrow .rx-trace')!.textContent).toBe('他犹豫了一下，还是抬起了手。')
@@ -874,8 +877,10 @@ describe('RX-E11 baseline line numbers', () => {
       />,
     )
     await waitFor(() => expect(document.querySelector('.rx-delrow')).toBeInTheDocument())
+    // RX-E16: the delete row's reserved number rides the SAME .tx-line-no
+    // column as the prose — the full sequence reads 1, 1.1, 2, 3̶, 4
     const nos = [...document.querySelectorAll('.tx-line-no')].map((el) => el.textContent)
-    expect(nos).toEqual(['1', '1.1', '2', '4'])
+    expect(nos).toEqual(['1', '1.1', '2', '3', '4'])
   })
 
   it('deleted parent line reserves its number as an ink row at the exact diff position', async () => {
@@ -894,8 +899,11 @@ describe('RX-E11 baseline line numbers', () => {
     expect(row.querySelector('.rx-delrow-no')!.textContent).toBe('3')
     // the row hangs off display line 3 (after 中段 — diff exact, not clamped)
     expect(row.closest('.tx-line-group')!.querySelector('[data-tx-line="3"]')).not.toBeNull()
-    // bare row (no matching op card): click expands the deleted original from the ledger
-    fireEvent.click(row.querySelector('.rx-strike')!)
+    // bare row: the deleted original is always visible, struck + dimmed;
+    // clicking flips to the plain 原文视图 (RX-E16)
+    const struck = row.querySelector('.rx-del-line')!
+    expect(struck.textContent).toBe('要删的行')
+    fireEvent.click(struck)
     expect(row.querySelector('.rx-trace.showing-old')!.textContent).toBe('要删的行')
   })
 

@@ -55,10 +55,14 @@ function OpPill({ card, trace, onToggle, flip }: {
   )
 }
 
-export function RedactionSpan({ card, trace, onToggle }: {
+export function RedactionSpan({ card, trace, onToggle, deleteAsLine = false }: {
   card: EditOpCard
   trace: RxTrace
   onToggle: () => void
+  /** RX-E16: whole-line delete rows show the struck-through dimmed original
+   *  (the mirror of an insert's 原文 view) instead of the inline strike dash
+   *  — boss 实机: the floating red bar read as noise. */
+  deleteAsLine?: boolean
 }) {
   const oldText = card.oldSnippet ?? ''
   const newText = card.newSnippet ?? ''
@@ -110,7 +114,21 @@ export function RedactionSpan({ card, trace, onToggle }: {
   // settled
   const showingOld = trace.view === 'old'
   const body =
-    trace.kind === 'delete' && !showingOld ? (
+    trace.kind === 'delete' && !showingOld && deleteAsLine ? (
+      // 改文视图: this line no longer exists — struck through + dimmed, the
+      // exact mirror of an insert's 原文 view. 原文视图 (toggle) shows it
+      // plain, as the parent draft actually had it.
+      <span
+        className="rx-trace rx-del-line"
+        role="button"
+        tabIndex={0}
+        aria-label="此行已删除（点击查看原文视图）"
+        onClick={onToggle}
+        onKeyDown={(e) => { if (e.key === 'Enter') onToggle() }}
+      >
+        {oldText}
+      </span>
+    ) : trace.kind === 'delete' && !showingOld ? (
       <span className="rx-strike" role="button" tabIndex={0} aria-label="已删除内容，切换查看原文" onClick={onToggle} onKeyDown={(e) => { if (e.key === 'Enter') onToggle() }} />
     ) : trace.kind === 'insert' && showingOld ? (
       // RX-E9 (boss 拍板): an insert's 原文 view keeps the inserted line
