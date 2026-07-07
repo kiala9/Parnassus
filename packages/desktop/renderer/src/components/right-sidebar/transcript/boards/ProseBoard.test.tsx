@@ -733,7 +733,7 @@ describe('RX-E9 insert/delete traces', () => {
     expect(document.querySelector('.rx-trace')!.textContent).toBe('封印撕了，夜坛那根线没断。')
   })
 
-  it('insert 看原文 renders the line struck through, not vanished', async () => {
+  it('insert 看原文 covers the line with censor ink, not vanished', async () => {
     render(
       <ProseBoard
         prose={e9Prose([{
@@ -749,10 +749,12 @@ describe('RX-E9 insert/delete traces', () => {
     )
     await waitFor(() => expect(document.querySelector('.rx-trace')).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: '看原文' }))
-    const ghost = document.querySelector('.rx-ins-old')
-    expect(ghost).toBeInTheDocument()
-    // the inserted text stays visible (struck through) — the line must not vanish
-    expect(ghost!.textContent).toBe('封印撕了，夜坛那根线没断。')
+    // RX-E17: 原文 view = censor-ink bar covering the line (原文无此行)
+    const veil = document.querySelector('.rx-ins-veil')
+    expect(veil).toBeInTheDocument()
+    // ghost text keeps the exact width/height — the line must not vanish
+    expect(veil!.textContent).toBe('封印撕了，夜坛那根线没断。')
+    expect(veil!.querySelector('.rx-ghost')).toBeInTheDocument()
   })
 
   it('multi-line insert still falls back to the unanchored list (v1 boundary)', async () => {
@@ -878,9 +880,14 @@ describe('RX-E11 baseline line numbers', () => {
     )
     await waitFor(() => expect(document.querySelector('.rx-delrow')).toBeInTheDocument())
     // RX-E16: the delete row's reserved number rides the SAME .tx-line-no
-    // column as the prose — the full sequence reads 1, 1.1, 2, 3̶, 4
-    const nos = [...document.querySelectorAll('.tx-line-no')].map((el) => el.textContent)
-    expect(nos).toEqual(['1', '1.1', '2', '3', '4'])
+    // column as the prose — the full sequence reads 1, 1/1, 2, 3̶, 4.
+    // RX-E17: dotted labels render as a stacked fraction (numerator 上邻行号 /
+    // denominator 增行编号) instead of the overflowing "1.1" text.
+    const nos = [...document.querySelectorAll('.tx-line-no')].map((el) => {
+      const frac = el.querySelector('.tx-no-frac')
+      return frac ? `${frac.children[0]!.textContent}/${frac.children[1]!.textContent}` : el.textContent
+    })
+    expect(nos).toEqual(['1', '1/1', '2', '3', '4'])
   })
 
   it('deleted parent line reserves its number as an ink row at the exact diff position', async () => {

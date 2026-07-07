@@ -116,6 +116,20 @@ function renderMarkdownLine(raw: string): {
   return { kind: 'p', node: renderInline(raw) }
 }
 
+/** RX-E17 (boss 拍板): a dotted ledger label ("233.1" = inserted line) renders
+ *  as a stacked fraction — numerator 上邻行号, denominator 增行编号 — so it fits
+ *  the 18px number column instead of overflowing. */
+function renderLineNo(label: string): ReactNode {
+  const dot = label.indexOf('.')
+  if (dot < 0) return label
+  return (
+    <span className="tx-no-frac">
+      <span>{label.slice(0, dot)}</span>
+      <span className="tx-no-frac-den">{label.slice(dot + 1)}</span>
+    </span>
+  )
+}
+
 export function ProseLines({ lines, flaggedLines = [], cursorOnLast = false, lineAfter, lineText, lineLabel }: ProseLinesProps) {
   const flagged = new Set(flaggedLines)
   let nextLineIsChapterTitle = false
@@ -148,7 +162,7 @@ export function ProseLines({ lines, flaggedLines = [], cursorOnLast = false, lin
         return (
           <div key={i} className="tx-line-group">
             <div className={cls} data-line={ln} data-tx-line={ln}>
-              <span className="tx-line-no" aria-hidden="true">{lineLabel?.(ln) ?? ln}</span>
+              <span className="tx-line-no" aria-hidden="true">{lineLabel ? renderLineNo(lineLabel(ln)) : ln}</span>
               <span className="tx-line-text">{lineText?.(ln, text) ?? rendered.node}</span>
             </div>
             {lineAfter?.(ln)}

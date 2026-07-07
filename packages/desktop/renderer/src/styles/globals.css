@@ -6411,25 +6411,45 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   box-shadow: 0 0 4px color-mix(in srgb, var(--brand) 25%, transparent);
 }
 .rx-strike:hover { background: var(--brand); }
-/* RX-E9: insert 原文 view — the inserted line stays visible but struck
-   through + dimmed (原文无此行; line heights never jump). */
-.rx-trace.rx-ins-old {
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--text-3) 65%, transparent);
-  opacity: 0.55;
+/* RX-E17 (boss 拍板): 删/增行区分 — delete rides --accent-red (划掉 = 被移除),
+   insert rides --gold (金字 = 新增; film token, theme-invariant), and an
+   insert's 原文 view is covered by censor ink (原文无此行 = 墨条盖住). Color is
+   the second axis on top of form (划掉 vs 墨条), so色弱 still reads it.
+   SP-A guard: consumes --accent-red base color directly, NOT --status-*. */
+.rx-ins-new { color: var(--gold); }
+.rx-ins-veil { cursor: pointer; }
+.rx-ins-veil:hover,
+.rx-ins-veil:focus-visible {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent);
 }
 /* RX-E16 (boss 实机): deleted-line rows are REAL .tx-line rows — the grid
    (18px number column + 5px gap) comes from .tx-line itself, so numbers
    align pixel-perfect with the prose. Only the deviations live here. */
 .rx-delrow .rx-delrow-no {
   text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--text-4) 55%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--accent-red) 50%, transparent);
+  color: color-mix(in srgb, var(--accent-red) 45%, var(--text-4));
 }
-/* the deleted original: struck through + dimmed — mirror of .rx-ins-old */
+/* the deleted original: struck through + dimmed, red decoration = removed */
 .rx-del-line {
   text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--text-3) 65%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--accent-red) 55%, transparent);
   opacity: 0.55;
+}
+/* RX-E17: inserted-line number = stacked fraction — numerator 上邻行号,
+   denominator 增行编号 (replaces the "233.1" form that overflowed the 18px
+   number column). Rendered by ProseLines for any dotted ledger label. */
+.tx-no-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+  font-size: 7.5px;
+  color: color-mix(in srgb, var(--gold) 50%, var(--text-4));
+}
+.tx-no-frac-den {
+  border-top: 1px solid color-mix(in srgb, var(--gold) 40%, transparent);
+  padding: 1px 1px 0;
 }
 /* RX-E9: slim finish_revision declaration bar (replaces the EditOpCard shell
    that overfilled 320px with issue chips). */

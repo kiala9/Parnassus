@@ -131,22 +131,22 @@ export function RedactionSpan({ card, trace, onToggle, deleteAsLine = false }: {
     ) : trace.kind === 'delete' && !showingOld ? (
       <span className="rx-strike" role="button" tabIndex={0} aria-label="已删除内容，切换查看原文" onClick={onToggle} onKeyDown={(e) => { if (e.key === 'Enter') onToggle() }} />
     ) : trace.kind === 'insert' && showingOld ? (
-      // RX-E9 (boss 拍板): an insert's 原文 view keeps the inserted line
-      // visible but struck through + dimmed — the line must not vanish (line
-      // heights stay stable), yet it reads as "the original had none of this".
+      // RX-E17 (boss 拍板): an insert's 原文 view is covered by censor ink —
+      // 原文无此行 = the line sits under the bar. Ghost text keeps the exact
+      // width/height (the line must not vanish; heights stay stable).
       <span
-        className="rx-trace rx-ins-old showing-old"
+        className="rx-bar rx-ins-veil"
         role="button"
         tabIndex={0}
         aria-label="原文无此行（点击切回改文）"
         onClick={onToggle}
         onKeyDown={(e) => { if (e.key === 'Enter') onToggle() }}
       >
-        {newText}
+        <span className="rx-ghost">{newText}</span>
       </span>
     ) : (
       <span
-        className={`rx-trace${showingOld ? ' showing-old' : ''}`}
+        className={`rx-trace${showingOld ? ' showing-old' : ''}${trace.kind === 'insert' ? ' rx-ins-new' : ''}`}
         role="button"
         tabIndex={0}
         aria-label={showingOld ? '原文（点击切回改文）' : '本处已修改（点击查看原文）'}
