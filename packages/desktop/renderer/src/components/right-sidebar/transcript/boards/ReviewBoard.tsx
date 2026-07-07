@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { AuditIssue } from '@muses/writing-contracts'
 import { StageStatusBadge } from './StageStatusBadge'
 import type { BoardsView, ReviewAuditCard, StageBlock } from './boards-view'
@@ -28,7 +29,7 @@ function agentChipLabel(agent: string): string {
  * rounds on extractor chips (the v3 cycle shape) dumped every audit card
  * of a v4 run into one giant 第 1 轮 (ch27 feedback 2026-06-12).
  */
-type TimelineItem =
+export type TimelineItem =
   | { kind: 'block'; t: number; block: StageBlock }
   | { kind: 'audit'; t: number; card: ReviewAuditCard }
 
@@ -75,6 +76,29 @@ function groupAuditRounds(items: TimelineItem[]): TimelineItem[][] {
   return rounds
 }
 
+/** TBO Ship5 T3 (kole Y1 generalized): current = the round holding
+ *  currentAuditSeq and everything after it; on a LIVE run any round holding a
+ *  running block is current too — an in-flight auditor (report not landed,
+ *  seq misses) or a post-gate reviser pass must not fold into history and
+ *  hide live activity. Everything before the cut is 审核历史. */
+export function splitRounds(
+  groups: TimelineItem[][],
+  currentAuditSeq: number | null,
+  live: boolean,
+): { history: TimelineItem[][]; current: TimelineItem[][] } {
+  let cut = groups.findIndex((g) =>
+    g.some((i) => i.kind === 'audit' && i.card.seq === currentAuditSeq),
+  )
+  if (live) {
+    const runningIdx = groups.findIndex((g) =>
+      g.some((i) => i.kind === 'block' && i.block.running),
+    )
+    if (runningIdx >= 0 && (cut < 0 || runningIdx < cut)) cut = runningIdx
+  }
+  if (cut < 0) return { history: groups, current: [] }
+  return { history: groups.slice(0, cut), current: groups.slice(cut) }
+}
+
 export function ReviewBoard({
   view,
   live = false,
@@ -91,6 +115,9 @@ export function ReviewBoard({
 }) {
   const timeline = buildAuditTimeline(view)
   const groups = groupAuditRounds(timeline)
+  const { history, current } = splitRounds(groups, reviseGate?.currentAuditSeq ?? null, live)
+  // TBO Ship5 T3: 审核历史 folds closed by default; only current rounds spread.
+  const [historyOpen, setHistoryOpen] = useState(false)
   const extractionBlocks = view.review.blocks
     .filter((block) => EXTRACTION_STAGES.has(block.stage))
     .sort((a, b) => a.t - b.t)
@@ -112,10 +139,8 @@ export function ReviewBoard({
     </div>
   )
 
-  return (
-    <div className="tx-review-board">
-      {groups.map((roundItems, roundIdx) => (
-      <section className="tx-review-round" key={roundIdx}>
+  const renderRound = (roundItems: TimelineItem[], roundIdx: number) => (
+    <section className="tx-review-round" key={roundIdx}>
       <header className="tx-review-round-head">第 {roundIdx + 1} 轮审核</header>
       {roundItems.map((item) => {
         if (item.kind === 'block') {
@@ -182,9 +207,33 @@ export function ReviewBoard({
           </div>
         )
       })}
-      </section>
-      ))}
+    </section>
+  )
+
+  return (
+    <div className="tx-review-board">
+      {current.map((roundItems, i) => renderRound(roundItems, history.length + i))}
       {live && <AttemptActivityBar activity={activity ?? null} />}
+      {history.length > 0 && (
+        <section className="vdk-history">
+          <button
+            type="button"
+            className="vdk-history-head"
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen((o) => !o)}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+            <span>审核历史（本章共 {history.length} 条）</span>
+            <svg className={`vdk-history-chev${historyOpen ? ' is-open' : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          {historyOpen && history.map((roundItems, i) => renderRound(roundItems, i))}
+        </section>
+      )}
       {extractionBlocks.length > 0 && (
         <section className="tx-review-extraction">
           <header className="tx-review-extraction-head">事实抽取 · 后台</header>

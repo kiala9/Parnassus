@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
 import { reduceBoardsView } from './boards-view'
 import { ReviewBoard } from './ReviewBoard'
@@ -76,6 +76,13 @@ function buildReviewView(): ReturnType<typeof reduceBoardsView> {
   ], META)
 }
 
+/** TBO Ship5 T3: 审核历史 folds closed by default — non-current rounds only
+ *  render after opening the fold. */
+function openHistory(): void {
+  const btn = screen.queryByRole('button', { name: /审核历史/ })
+  if (btn) fireEvent.click(btn)
+}
+
 describe('ReviewBoard', () => {
   it('shows plain 审核 label for legacy audits without againstAttemptId', () => {
     const view = reduceBoardsView([
@@ -86,6 +93,7 @@ describe('ReviewBoard', () => {
     ], META)
 
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+    openHistory()
 
     expect(screen.getByText('第 1 轮审核')).toBeInTheDocument()
     expect(screen.queryByText(/旧档/)).not.toBeInTheDocument()
@@ -108,6 +116,7 @@ describe('ReviewBoard', () => {
     ], META)
 
     const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+    openHistory()
 
     // extraction chips are NOT interleaved with audit cards anymore
     const strip = container.querySelector('.tx-review-extraction')
@@ -132,6 +141,7 @@ describe('ReviewBoard', () => {
     ], META)
 
     const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+    openHistory()
 
     const groups = [...container.querySelectorAll('.tx-review-round')]
     expect(groups).toHaveLength(2)
@@ -157,6 +167,7 @@ describe('ReviewBoard', () => {
     ], META)
 
     const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+    openHistory()
 
     const groups = [...container.querySelectorAll('.tx-review-round')]
     expect(groups).toHaveLength(1)
@@ -167,6 +178,7 @@ describe('ReviewBoard', () => {
   it('stamps audit cards with 对稿N and stale tag on superseded head', () => {
     const view = buildReviewView()
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+    openHistory()
 
     expect(screen.getByText(/审核 · 对稿1/)).toBeInTheDocument()
     expect(screen.getByText('已过期')).toBeInTheDocument()
@@ -179,6 +191,7 @@ describe('ReviewBoard', () => {
   it('renders issue severity, description, and anchor line', () => {
     const view = buildReviewView()
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+    openHistory()
 
     expect(screen.getByText('锚点问题一')).toBeInTheDocument()
     expect(screen.getByText('L3')).toBeInTheDocument()
@@ -207,6 +220,7 @@ describe('ReviewBoard', () => {
     })
 
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+    openHistory()
 
     const badges = screen.getAllByText('证据未锚定')
     expect(badges).toHaveLength(1)
@@ -217,6 +231,7 @@ describe('ReviewBoard', () => {
   it('renders extractor/reconciler stage chips with thinking tokens', () => {
     const view = buildReviewView()
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+    openHistory()
 
     expect(screen.getByText('extractor')).toBeInTheDocument()
     expect(screen.getByText('reconciler')).toBeInTheDocument()
@@ -226,6 +241,7 @@ describe('ReviewBoard', () => {
   it('renders continuity sidecar chip with gate hint', () => {
     const view = buildReviewView()
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+    openHistory()
 
     expect(screen.getByText('auditor-consistency')).toBeInTheDocument()
     expect(screen.getByText('结果见连续性闸门')).toBeInTheDocument()
@@ -239,6 +255,7 @@ describe('ReviewBoard', () => {
     ], META)
 
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
+    openHistory()
 
     expect(screen.getByText('本轮无任何评论')).toBeInTheDocument()
     expect(document.querySelector('.tx-review-issues')).not.toBeInTheDocument()

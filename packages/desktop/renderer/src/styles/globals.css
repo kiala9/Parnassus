@@ -6583,3 +6583,29 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .rx-oppill-state { font: 500 10px var(--font-mono); color: var(--accent-green); }
 /* RX:oppill END */
+
+/* ══ TBO Ship5 — verdict desk (审读板·裁决台) ══════════════════════════════
+   spec 2026-07-07-review-board-verdict-desk-design.md · canonical mock
+   designs/picker-codesign/transcript-boards-cinema.html */
+/* T3: 审核历史 fold — history rounds close by default, only current spreads */
+.vdk-history { margin-top: 8px; }
+.vdk-history-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  font: 500 11px var(--font-sans);
+  color: var(--text-3);
+  background: var(--color-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+.vdk-history-head:hover { background: var(--surface-hover); color: var(--text-2); }
+.vdk-history-head .vdk-history-chev {
+  margin-left: auto;
+  transition: transform var(--t-fast) var(--ease);
+}
+.vdk-history-head .vdk-history-chev.is-open { transform: rotate(180deg); }
+/* TBO Ship5 END */

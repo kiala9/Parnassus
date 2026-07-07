@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { __resetSnapshotCache } from './use-attempt-snapshot'
 import type { AuditReport } from '@muses/writing-contracts'
 import type { BoardsView } from './boards-view'
@@ -126,6 +126,8 @@ describe('board content (presentational)', () => {
         onJumpToProse={vi.fn()}
       />,
     )
+    // TBO Ship5 T3: a lone stale round is history — open the fold to assert
+    fireEvent.click(screen.getByRole('button', { name: /审核历史/ }))
     expect(screen.getByText(/审核 · 对稿1/)).toBeInTheDocument()
     expect(screen.getByText('已过期')).toBeInTheDocument()
   })
