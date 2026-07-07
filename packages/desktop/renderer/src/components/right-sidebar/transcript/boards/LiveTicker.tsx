@@ -1,14 +1,18 @@
 import type { ReactNode } from 'react'
-import type { ActivityState } from './activity-state'
+import { activityHoverLabel, type ActivityState } from './activity-state'
 import { HeartbeatChip } from './HeartbeatChip'
 
-/** Live-state ticker in the BoardStrip trailing slot — the same LED
- *  departure-board shell the fault ticker uses (boss 2026-07-06: the loose
- *  heartbeat capsule + back-to-live pill + status pill read as clutter; the
- *  emergency banner form is the settled look). Cell = run status with a
- *  beacon; window = the B5 heartbeat (self-hiding); hover floats 回到直播
- *  exactly like fault actions. Zero layout shift against the fault ticker —
- *  same host, same shell classes. */
+/** Live-state ticker in the BoardStrip trailing slot — bare mode on the LCD
+ *  bar (LCD A4): the shell (dark glass + pixel grid) is painted once by
+ *  .tx-lcd-bar, so this renders only in-screen content. An LED screen has no
+ *  floating overlays — it swaps messages:
+ *  - follow broken → the status cell ITSELF becomes the 回到直播 button
+ *    (lit + fast beacon); the old hover overlay + whole-strip click are
+ *    retired, clicks converge on the cell.
+ *  - hovering the window flips the heartbeat face to the current phase's
+ *    char tally (activityHoverLabel); null tally ⇒ no flip structure at all
+ *    (dead-control), and live hover never dims the window (dimming is the
+ *    fault ticker's yield-to-overlay move). */
 export function LiveTicker({
   label,
   running,
@@ -25,41 +29,42 @@ export function LiveTicker({
   activity: ActivityState | null
   /** Extra chip host (LlmHealthChip) — rides inside the window. */
   extra?: ReactNode
+  /** true ⇒ the status cell swaps into the 回到直播 button. */
   showBackToLive: boolean
   onBackToLive: () => void
 }) {
+  const hoverFace = activity !== null ? activityHoverLabel(activity) : null
+  const faceA = (
+    <span className="tkr-static tkr-live-body" title={chapterLabel}>
+      <HeartbeatChip activity={activity} />
+      {extra}
+    </span>
+  )
   return (
-    <div
-      className={`tkr-inline is-live${running ? ' is-running' : ''}`}
-      // Clicking anywhere on the strip returns to live, but the a11y name
-      // belongs to the real 回到直播 button in the hover overlay — a named
-      // wrapper would duplicate it (and broke the role queries).
-      {...(showBackToLive ? { onClick: onBackToLive } : {})}
-    >
-      <span className="tkr-cell">
-        <span className="beacon" />
-        {label}
-      </span>
-      <div className="tkr-window">
-        <span className="tkr-static tkr-live-body" title={chapterLabel}>
-          <HeartbeatChip activity={activity} />
-          {extra}
+    <div className={`tkr-inline is-bare is-live${running ? ' is-running' : ''}`}>
+      {showBackToLive ? (
+        <button type="button" className="tkr-cell tx-lcd-cellbtn" onClick={onBackToLive}>
+          <span className="beacon" />
+          回到直播
+        </button>
+      ) : (
+        <span className="tkr-cell">
+          <span className="beacon" />
+          {label}
         </span>
-      </div>
-      {showBackToLive && (
-        <div className="tkr-ov">
-          <button
-            type="button"
-            className="tkr-act"
-            onClick={(e) => {
-              e.stopPropagation()
-              onBackToLive()
-            }}
-          >
-            回到直播
-          </button>
-        </div>
       )}
+      <div className="tkr-window">
+        {hoverFace !== null ? (
+          <span className="tx-lcd-flip">
+            <span className="tx-lcd-face-a">{faceA}</span>
+            <span className="tx-lcd-face-b" aria-hidden>
+              <span className="tkr-static tkr-live-body">{hoverFace}</span>
+            </span>
+          </span>
+        ) : (
+          faceA
+        )}
+      </div>
     </div>
   )
 }

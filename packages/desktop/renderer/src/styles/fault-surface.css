@@ -123,6 +123,61 @@
   background: color-mix(in srgb, var(--brand) 11%, transparent);
 }
 
+/* LCD A4 — bare ticker mode: the LCD bar paints the shell, the ticker keeps
+   only its in-screen content. Screen text rides the pixel face. */
+.tkr-inline.is-bare {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  height: auto;
+}
+.tkr-inline.is-bare::after { content: none; }
+.tkr-inline.is-bare .tkr-cell,
+.tkr-inline.is-bare :is(.tkr-track, .tkr-static, .tkr-measure) {
+  font: 400 12px/1 var(--font-lcd);
+  letter-spacing: 0;
+}
+/* chips lose their pill shells inside the screen — bare glowing text */
+.tkr-inline.is-bare :is(.tx-heartbeat, .tx-llm-health) {
+  font: 400 12px/1 var(--font-lcd);
+  color: var(--text-2);
+  border: none;
+  padding: 0;
+}
+
+/* LCD A4 — cell swap: follow broken ⇒ the status cell IS the button (lit +
+   fast beacon urging the click). Same lighting formula as the active tab. */
+.tx-lcd-cellbtn {
+  background: color-mix(in srgb, var(--brand) 11%, transparent);
+  color: var(--brand-hover);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--brand) 80%, transparent);
+  cursor: pointer;
+}
+.tx-lcd-cellbtn:hover { background: color-mix(in srgb, var(--brand) 18%, transparent); }
+.tx-lcd-cellbtn .beacon {
+  background: var(--brand);
+  box-shadow: 0 0 7px var(--brand);
+  animation: tx-beacon 0.9s ease infinite;
+}
+
+/* LCD A4 — hover face flip: two faces stacked in one grid cell, visibility
+   hard-cut (an LED swaps messages, it does not cross-fade). Live hover never
+   dims — dimming is the fault ticker's yield-to-overlay move. */
+.tx-lcd-flip {
+  display: inline-grid;
+  min-width: 0;
+}
+.tx-lcd-flip > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+}
+.tx-lcd-flip .tx-lcd-face-b { visibility: hidden; }
+.tkr-inline.is-live:hover .tx-lcd-face-a { visibility: hidden; }
+.tkr-inline.is-live:hover .tx-lcd-face-b { visibility: visible; }
+.tx-lcd-face-b .tkr-static { color: var(--text-1); }
+
 /* 层2 · fused LED ticker (trailing-slot host while staged/errored) */
 .tkr-inline {
   position: relative;
