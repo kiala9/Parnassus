@@ -6447,7 +6447,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-radius: var(--r-sm);
   background: var(--surface-hover);
 }
-.rx-finish svg { flex: none; color: var(--status-success); }
+.rx-finish svg { flex: none; color: var(--accent-green); }
 .rx-finish-label { color: var(--text-2); font-weight: 500; flex: none; }
 .rx-finish-sum {
   min-width: 0;
