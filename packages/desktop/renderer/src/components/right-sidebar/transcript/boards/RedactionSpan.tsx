@@ -62,15 +62,27 @@ export function RedactionSpan({ card, trace, onToggle }: {
 }) {
   const oldText = card.oldSnippet ?? ''
   const newText = card.newSnippet ?? ''
-  // Pill spawn side: a trace near the pane's right edge anchors the pill to
-  // its right so it grows leftwards instead of clipping (boss 实机 2026-07-06).
+  // Pill spawn side (boss 实机 2026-07-06 + 2026-07-07 复发): the midpoint
+  // heuristic still clipped long pills spawned from the left half. Decide by
+  // the pill's MEASURED width: left-anchored it spans [host.left, host.left +
+  // pillWidth) — flip to right-anchored whenever that crosses the pane's
+  // right edge and the left side offers more room.
   const [pillFlip, setPillFlip] = useState(false)
   const measureFlip = (host: HTMLElement): void => {
     const pane = host.closest('.tx-board-pane')
     const pr = pane?.getBoundingClientRect()
     if (!pr || pr.width === 0) return
     const hr = host.getBoundingClientRect()
-    setPillFlip(hr.left - pr.left > pr.width / 2)
+    const pill = host.querySelector('.rx-oppill') as HTMLElement | null
+    const pillWidth = pill?.offsetWidth ?? 0
+    if (pillWidth === 0) {
+      setPillFlip(hr.left - pr.left > pr.width / 2)
+      return
+    }
+    const overflowsRight = hr.left + pillWidth > pr.right - 8
+    const roomRightAnchored = hr.right - pr.left // grows leftwards from host's right edge
+    const roomLeftAnchored = pr.right - hr.left
+    setPillFlip(overflowsRight && roomRightAnchored > roomLeftAnchored)
   }
 
   if (trace.phase === 'covering') {

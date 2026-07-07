@@ -84,3 +84,21 @@ describe('buildLineLedger', () => {
     ])
   })
 })
+
+// boss 实机 2026-07-07: deleted stream scaffolding must not render ink rows
+describe('buildLineLedger — stream artifact filtering', () => {
+  it('deleted blank lines produce no rows (numbering still skips them)', () => {
+    const ledger = buildLineLedger(['甲', '', '乙'], ['甲', '乙'])!
+    expect(ledger.deleteRows).toEqual([])
+    expect(ledger.labels).toEqual(['1', '3'])
+  })
+
+  it('deleted === SENTINEL === frames produce no rows', () => {
+    const ledger = buildLineLedger(
+      ['甲', '=== REVISION_END ===', ''],
+      ['甲'],
+    )!
+    expect(ledger.deleteRows).toEqual([])
+    expect(ledger.labels).toEqual(['1'])
+  })
+})

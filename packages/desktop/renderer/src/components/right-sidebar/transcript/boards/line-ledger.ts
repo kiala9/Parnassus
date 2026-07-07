@@ -96,12 +96,20 @@ export function buildLineLedger(
   for (let k = 0; k < pre; k += 1) labels.push(String(k + 1))
 
   let lastOldNo = pre // last parent number consumed (0 ⇒ top of file)
+  // Blank lines and === SENTINEL === frames are stream scaffolding, not
+  // narrative — a "deleted" one carries zero information and renders as a
+  // baffling empty ink row (boss 实机 2026-07-07: two bars past the chapter
+  // end, both stream artifacts from the buffered parent text).
+  const SENTINEL = /^===\s*[A-Z][A-Z0-9_]*\s*===$/i
   const emitDelete = (oldIdx: number): void => {
+    const text = oldMid[oldIdx] ?? ''
+    const trimmed = text.trim()
+    if (trimmed === '' || SENTINEL.test(trimmed)) return
     const oldLine = pre + oldIdx + 1
     deleteRows.push({
       label: String(oldLine),
       oldLine,
-      text: oldMid[oldIdx] ?? '',
+      text,
       afterDisplayLine: labels.length,
     })
   }

@@ -70,9 +70,13 @@ export function ProseBoard({
       ? viewportNode.parentAttemptId
       : null
   const parentSnapshot = useAttemptSnapshot(bookId, chapter, ledgerParentId)
+  // Snapshot FIRST: the streamed attemptText buffer carries sentinel frames /
+  // trailing blanks that the write-once snapshot never has — diffing against
+  // the buffer fabricated deleted-line rows past the chapter end.
   const parentLines = ledgerParentId
-    ? prose.attemptText[ledgerParentId]
-      ?? (parentSnapshot.state === 'ready' ? parentSnapshot.lines : null)
+    ? (parentSnapshot.state === 'ready'
+        ? parentSnapshot.lines
+        : prose.attemptText[ledgerParentId] ?? null)
     : null
 
   const cards = resolution.cards ?? []
