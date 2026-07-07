@@ -35,7 +35,7 @@ const ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/memory/read-model.ts", line: 99, reason: "resolveSummaries codexSeeded=false fallback" },
   { file: "packages/writing-core/src/outline/summary-backfill.ts", line: 80, reason: "backfill: migrate RuntimeState.summaries into outline" },
   { file: "packages/desktop/main/sessions/system-prompts.ts", line: 71, reason: "system prompt legacy/scratch fallback when readModel is unavailable" },
-  { file: "packages/desktop/main/ipc/session-handlers.ts", line: 1440, reason: "recordClue codexSeeded=false legacy fallback" },
+  { file: "packages/desktop/main/ipc/session-handlers.ts", line: 1446, reason: "recordClue codexSeeded=false legacy fallback" },
 ];
 
 const KNOWN_VIOLATIONS: readonly AllowedHit[] = [
