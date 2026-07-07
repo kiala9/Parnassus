@@ -45,6 +45,7 @@ import {
   Pipeline,
   PipelineAbortError,
   buildComposerSourcesForTest,
+  extractionCacheKey,
 } from "./pipeline.js";
 import { synthesizeTargetedAudit } from "./revise-verification.js";
 
@@ -2924,5 +2925,76 @@ describe("Component 5 v4: background extraction chain + smallCa surface", () => 
     expect(pipe.extractionChainState().status).toBe("fresh");
     pipe.beginChapter(8);
     expect(pipe.extractionChainState().status).toBe("idle");
+  });
+});
+
+// ── Ship4 B3: extraction-chain product cache ────────────────────────────────
+describe("Ship4 B3: extraction-chain product cache", () => {
+  function countingHarness() {
+    const h = buildHarness();
+    h.registry.register(makeLlmHandler("planner", {}));
+    h.registry.register(makeNoLlmHandler("composer", {}));
+    h.registry.register(makeLlmHandler("writer", { chapterText: "草稿" }));
+    const counts = { extractor: 0, reconciler: 0 };
+    const extractorFlags = { explode: false };
+    h.registry.register({
+      name: "extractor",
+      invoke: async () => {
+        counts.extractor += 1;
+        if (extractorFlags.explode) throw new Error("extractor exploded");
+        return { temporalFacts: [] };
+      },
+    });
+    h.registry.register({
+      name: "reconciler",
+      invoke: async () => {
+        counts.reconciler += 1;
+        return makeProposal(7);
+      },
+    });
+    h.registry.register(makeLlmHandler("auditor", makeAuditReport(7, true)));
+    const pipe = new Pipeline({ ...h, bookId: "book-cache" });
+    pipe.beginChapter(7);
+    return { h, pipe, counts, extractorFlags };
+  }
+
+  it("same text + same truth: second run reuses cached products", async () => {
+    const { h, pipe, counts } = countingHarness();
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(counts).toEqual({ extractor: 1, reconciler: 1 });
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(counts).toEqual({ extractor: 1, reconciler: 1 }); // cache hit — no agent calls
+    expect(pipe.extractionChainState().status).toBe("fresh");
+    expect(pipe.pendingProposalView()).toBeDefined();
+    // adoptProposal re-runs on the hit: lifecycle event per run, drift
+    // recomputed against the CURRENT truth (cached products, not cached safety).
+    expect(h.bus.historyOf("proposal.lifecycle")).toHaveLength(2);
+  });
+
+  it("changed text misses the cache and reruns the full chain", async () => {
+    const { pipe, counts } = countingHarness();
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿改" });
+    expect(counts).toEqual({ extractor: 2, reconciler: 2 });
+  });
+
+  it("degraded run does not populate the cache", async () => {
+    const { pipe, counts, extractorFlags } = countingHarness();
+    extractorFlags.explode = true;
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(pipe.extractionChainState().status).toBe("degraded");
+    extractorFlags.explode = false;
+    await pipe.runExtractionChain({ chapterNumber: 7, chapterTitle: "t", chapterText: "草稿" });
+    expect(counts.extractor).toBe(2); // second run was NOT served from cache
+    expect(pipe.extractionChainState().status).toBe("fresh");
+  });
+
+  it("extractionCacheKey folds the truth state into the key", () => {
+    const stateA = emptyRuntimeState();
+    const keyBase = extractionCacheKey("草稿", stateA);
+    expect(extractionCacheKey("草稿", stateA)).toBe(keyBase);
+    expect(extractionCacheKey("草稿改", stateA)).not.toBe(keyBase);
+    const stateB = { ...stateA, summaries: { "007": "秋雨" } };
+    expect(extractionCacheKey("草稿", stateB)).not.toBe(keyBase);
   });
 });

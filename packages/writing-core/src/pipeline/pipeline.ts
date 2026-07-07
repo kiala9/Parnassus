@@ -127,7 +127,7 @@ import type {
   PipelineDraftEvent,
   PipelineDraftEventSink,
 } from "./draft-events.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 /** TBO Ship1 B4 — classify a thrown stage error into a causeCategory.
  *  PiAiProviderError is a message-prefixed plain Error (pi-runner.ts). */
@@ -2150,6 +2150,17 @@ export class Pipeline {
     return result;
   }
 
+  /** Ship4 B3: cached extraction-chain products. The key folds BOTH the
+   *  draft text and the truth state (kole YELLOW-2): the cached raw proposal
+   *  was generated against a specific truth — truth moved ⇒ natural miss and
+   *  a full rerun, never a semantically stale patch. Cache holds LLM
+   *  products only; safety (drift/小CA) is recomputed on every adopt. */
+  private extractionCache?: {
+    key: string;
+    candidates: unknown;
+    raw: StatePatchProposal;
+  };
+
   /**
    * Component 5 v4 (spec §7.1): the round-1 background extraction chain on
    * normal chapters — extract → reconcile (initial proposal build) → 小CA
@@ -2168,6 +2179,21 @@ export class Pipeline {
     },
     signal?: AbortSignal,
   ): Promise<void> {
+    // Ship4 B3: same draft text + same truth ⇒ reuse the cached extractor/
+    // reconciler products and skip the LLM chain (retry auditing re-entered
+    // the chain at ~90s+ a pass). adoptProposal still runs: drift + conflict
+    // surfaces are recomputed against the CURRENT truth every time.
+    const cacheKey = extractionCacheKey(input.chapterText, this.state);
+    const cached = this.extractionCache;
+    if (cached !== undefined && cached.key === cacheKey) {
+      this.latestExtractorCandidates = cached.candidates;
+      const adopted = this.adoptProposal(cached.raw);
+      this.extractionChain = {
+        status: "fresh",
+        conflicts: adopted.storyConflictWarnings?.length ?? 0,
+      };
+      return;
+    }
     this.extractionChain = { status: "running", conflicts: 0 };
     try {
       const candidates = await this.invokeAgent(
@@ -2193,6 +2219,7 @@ export class Pipeline {
       )) as StatePatchProposal;
       this.latestExtractorCandidates = candidates;
       const adopted = this.adoptProposal(raw);
+      this.extractionCache = { key: cacheKey, candidates, raw };
       this.extractionChain = {
         status: "fresh",
         conflicts: adopted.storyConflictWarnings?.length ?? 0,
@@ -4776,6 +4803,18 @@ function buildComposerSources(output: unknown): ComposerSource[] {
 }
 
 export { buildComposerSources as buildComposerSourcesForTest };
+
+/** Ship4 B3: extraction-chain cache key — sha256 over the draft text AND the
+ *  serialized truth state, NUL-separated. Truth has no monotonic version
+ *  counter, so the serialized state is the state identity: any applied
+ *  proposal / rewind / restore changes the JSON and misses the cache. */
+export function extractionCacheKey(chapterText: string, state: unknown): string {
+  return createHash("sha256")
+    .update(chapterText)
+    .update("\0")
+    .update(JSON.stringify(state) ?? "")
+    .digest("hex");
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
