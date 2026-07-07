@@ -6930,4 +6930,83 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   background: rgba(0, 0, 0, 0.18);
 }
 .vdk-extract .tx-review-stage:last-child { border-bottom: none; }
+/* ── v2c: 连戏/穿帮 gate 的 board 作用域 skin（E29 中标稿账面 ②③）——
+   组件 DOM 与 resolve 语义不动，仅在 .tx-board-gates 内换台面材质：
+   胶片面 + hairline + mono 标注 + 金左沿证据 + 对撞排旧灰划掉/新金字。
+   canvas 其它宿主（如仍在别处渲染）保持原 skin。 */
+.tx-board-gates .cag-gate,
+.tx-board-gates .scw-card {
+  background: var(--film-frame);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.tx-board-gates .cag-header,
+.tx-board-gates .scw-head {
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 7px 10px;
+  font: 500 10px var(--font-mono);
+  letter-spacing: .05em;
+}
+.tx-board-gates .cag-title { font: 500 10px var(--font-mono); color: var(--text-2); }
+.tx-board-gates .cag-issue-card {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  margin: 0;
+  padding: 8px 10px;
+}
+.tx-board-gates .cag-issue-kind,
+.tx-board-gates .scw-kind {
+  font: 500 9px var(--font-mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--accent-amber);
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.tx-board-gates .cag-issue-evidence {
+  border-left: 2px solid color-mix(in srgb, var(--gold) 40%, transparent);
+  padding: 3px 8px;
+  font: 400 10px/1.6 var(--font-mono);
+  color: var(--text-4);
+  background: transparent;
+}
+.tx-board-gates .cag-issue-note {
+  background: var(--film-base);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+}
+.tx-board-gates .scw-side { background: var(--film-base); }
+.tx-board-gates .scw-side-old .scw-object {
+  color: var(--text-4);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--accent-red) 50%, transparent);
+}
+.tx-board-gates .scw-side-new .scw-object { color: var(--gold); }
+.tx-board-gates .scw-chapter,
+.tx-board-gates .scw-side-tag { font: 500 9px var(--font-mono); color: var(--text-4); }
+.tx-board-gates .scw-evidence { font: 400 9.5px/1.5 var(--font-mono); color: var(--text-4); }
+.tx-board-gates .cag-actions,
+.tx-board-gates .scw-actions,
+.tx-board-gates .cag-issue-decide {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--film-base);
+  padding: 6px 10px;
+}
+.tx-board-gates :is(.scw-btn, .cag-actions .rev-btn, .cag-issue-decide .rev-btn) {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: transparent;
+}
+.tx-board-gates .scw-btn-primary,
+.tx-board-gates .cag-issue-decide .rev-run {
+  background: var(--brand);
+  border-color: transparent;
+  color: #fff;
+}
+.tx-board-gates .scw-btn-primary:hover,
+.tx-board-gates .cag-issue-decide .rev-run:hover { background: var(--brand-hover); }
 /* TBO Ship5 END */
