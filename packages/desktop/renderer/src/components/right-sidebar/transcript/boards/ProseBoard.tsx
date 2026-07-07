@@ -97,7 +97,7 @@ export function ProseBoard({
   const [, setRxVersion] = useState(0)
   const bumpRx = (): void => setRxVersion((v) => v + 1)
 
-  type InlineOp = { card: EditOpCard; at: number }
+  type InlineOp = { card: EditOpCard; at: number; consumed: number }
   const inlineByLine = new Map<number, InlineOp[]>()
   // RX-E9: applied deletes render as between-lines ink rows at the clamped
   // lineStart (the deleted text no longer exists in the displayed text, so
@@ -106,11 +106,56 @@ export function ProseBoard({
   const unanchored: EditOpCard[] = []
   const finish: EditOpCard[] = []
 
+  const singleLineOf = (text: string | undefined): string | null => {
+    if (text === undefined) return null
+    const norm = text.replace(/\n+$/, '')
+    return norm !== '' && !norm.includes('\n') ? norm : null
+  }
+
   for (const card of unkept ? [] : cards) {
     if (card.tool === 'finish_revision') {
       finish.push(card)
       continue
     }
+    const anchor = opAnchors.find((a) => a.card.opId === card.opId)
+    const raw = anchor?.line !== null && anchor !== undefined && lines
+      ? lines[anchor.line - 1]
+      : undefined
+    // RX-E9: whole-line inserts carry the trailing newline of the line they
+    // added — normalized before the single-line guard. Cross-line ops never
+    // try the inline span model (kole #2: no natural line-to-line mapping).
+    const rangeSingle =
+      card.range?.lineStart === undefined || card.range.lineStart === card.range.lineEnd
+    const newSingle = rangeSingle ? singleLineOf(card.newSnippet) : null
+    const oldSingle = rangeSingle ? singleLineOf(card.oldSnippet) : null
+    if (card.state === 'applied' && anchor && anchor.line !== null && raw !== undefined) {
+      // new-mode: the displayed text already contains the new span
+      // (committed / replay views).
+      const atNew = newSingle !== null ? raw.indexOf(newSingle) : -1
+      if (atNew >= 0) {
+        const bucket = inlineByLine.get(anchor.line) ?? []
+        const inlineCard = newSingle !== card.newSnippet ? { ...card, newSnippet: newSingle! } : card
+        bucket.push({ card: inlineCard, at: atNew, consumed: newSingle!.length })
+        inlineByLine.set(anchor.line, bucket)
+        continue
+      }
+      // RX-E12 old-mode: the live revise view displays the PARENT baseline —
+      // anchor on the old span the redaction bar covers (covering→revealing
+      // theater plays over it; a delete settles into the inline strike).
+      const atOld = oldSingle !== null ? raw.indexOf(oldSingle) : -1
+      if (atOld >= 0) {
+        const bucket = inlineByLine.get(anchor.line) ?? []
+        const inlineCard =
+          oldSingle !== card.oldSnippet || (newSingle !== null && newSingle !== card.newSnippet)
+            ? { ...card, oldSnippet: oldSingle!, ...(newSingle !== null ? { newSnippet: newSingle } : {}) }
+            : card
+        bucket.push({ card: inlineCard, at: atOld, consumed: oldSingle!.length })
+        inlineByLine.set(anchor.line, bucket)
+        continue
+      }
+    }
+    // Applied deletes that could not inline fall to the between-lines row
+    // (ledger exact position when available, else the clamped lineStart).
     if (card.tool === 'delete' && card.state === 'applied' && (card.oldSnippet ?? '') !== '') {
       const lineStart = card.range?.lineStart
       if (lineStart !== undefined && lines && lines.length > 0) {
@@ -120,35 +165,8 @@ export function ProseBoard({
         deleteRowsByLine.set(line, bucket)
         continue
       }
-      unanchored.push(card)
-      continue
     }
-    const anchor = opAnchors.find((a) => a.card.opId === card.opId)
-    // RX-E9: whole-line inserts carry the trailing newline of the line they
-    // added — strip it before the single-line guard, or every applied insert
-    // lands in the unanchored bulwark (boss ch32 截图: untrackable inserts).
-    const snippet = card.tool === 'insert'
-      ? card.newSnippet?.replace(/\n+$/, '')
-      : card.newSnippet
-    // Cross-line ops never try the inline span model (kole #2: no natural
-    // line-to-line mapping when old/new line counts differ).
-    const singleLine =
-      !!snippet && !snippet.includes('\n') &&
-      (card.range?.lineStart === undefined || card.range.lineStart === card.range.lineEnd)
-    const raw = anchor?.line !== null && anchor !== undefined && lines
-      ? lines[anchor.line - 1]
-      : undefined
-    const at = singleLine && raw !== undefined && snippet ? raw.indexOf(snippet) : -1
-    if (card.state === 'applied' && anchor && anchor.line !== null && at >= 0) {
-      const bucket = inlineByLine.get(anchor.line) ?? []
-      const inlineCard = snippet !== undefined && snippet !== card.newSnippet
-        ? { ...card, newSnippet: snippet }
-        : card
-      bucket.push({ card: inlineCard, at })
-      inlineByLine.set(anchor.line, bucket)
-    } else {
-      unanchored.push(card)
-    }
+    unanchored.push(card)
   }
 
   // RX-E11: the ledger owns exact delete-row positions + reserved numbers.
@@ -243,8 +261,7 @@ export function ProseBoard({
     const sorted = [...ops].sort((a, b) => a.at - b.at)
     const nodes: ReactNode[] = []
     let cursor = 0
-    for (const { card, at } of sorted) {
-      const snippet = card.newSnippet ?? ''
+    for (const { card, at, consumed } of sorted) {
       if (at < cursor) continue // overlapping ops: first wins, rest stay listed
       const trace = rxMapRef.current.get(card.opId)
       if (!trace) continue
@@ -252,7 +269,7 @@ export function ProseBoard({
       nodes.push(
         <RedactionSpan key={card.opId} card={card} trace={trace} onToggle={() => toggleRx(card.opId)} />,
       )
-      cursor = at + snippet.length
+      cursor = at + consumed
     }
     if (nodes.length === 0) return null
     if (cursor < raw.length) nodes.push(<span key="tail">{renderInline(raw.slice(cursor))}</span>)

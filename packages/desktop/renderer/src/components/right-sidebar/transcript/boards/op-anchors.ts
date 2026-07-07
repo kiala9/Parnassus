@@ -27,6 +27,13 @@ function resolveLine(card: EditOpCard, lines: string[] | null): number | null {
     const idx = lines.findIndex((l) => l.includes(needle))
     if (idx >= 0) return idx + 1
   }
+  // RX-E12: the live revise view displays the PARENT baseline — the op's new
+  // text does not exist there, but the old span it covers does.
+  const oldNeedle = needleFrom(card.oldSnippet)
+  if (oldNeedle && lines) {
+    const idx = lines.findIndex((l) => l.includes(oldNeedle))
+    if (idx >= 0) return idx + 1
+  }
   const lineStart = card.range?.lineStart
   if (lineStart === undefined) return null
   if (lines && lines.length > 0) return Math.min(lineStart, lines.length)

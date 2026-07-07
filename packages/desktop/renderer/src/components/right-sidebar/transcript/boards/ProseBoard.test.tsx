@@ -921,3 +921,77 @@ describe('RX-E11 baseline line numbers', () => {
     expect(document.querySelectorAll('.rx-delrow')).toHaveLength(1)
   })
 })
+
+// ── RX-E12: live revise anchors by OLD text (boss ch32 截图 2026-07-07:
+// 改稿卡死灰复燃 — the live working view pins the PARENT baseline, where
+// newSnippet does not exist yet; the redaction theater must anchor on the
+// old span it covers). ────────────────────────────────────────────────────
+describe('RX-E12 live revise old-text anchoring', () => {
+  const liveRevise = (
+    ops: Array<Partial<BoardsView['prose']['editOps'][string][number]>>,
+  ) => baseProse({
+    attempts: [
+      {
+        attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+        status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+      },
+      {
+        attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+        status: 'working', label: '稿2', issueIds: [],
+        parentAttemptId: 'attempt-000001',
+      },
+    ],
+    headAttemptId: 'attempt-000001',
+    // parent baseline is what the live view displays
+    attemptText: { 'attempt-000001': ['林秋没有回木楼。他把米袋放下。', '黑液没有滴落。'] },
+    editOps: {
+      'attempt-000002': ops.map((op, i) => ({
+        opId: `op-${i + 1}`, seq: i + 2, attemptId: 'attempt-000002', state: 'applied',
+        tool: 'replace_range', issueIds: [], summary: '改动', ...op,
+      } as BoardsView['prose']['editOps'][string][number])),
+    },
+  })
+
+  it('applied replace anchors on the old span in the parent text (covering ink), not the bulwark', async () => {
+    render(
+      <ProseBoard
+        prose={liveRevise([{
+          oldSnippet: '林秋没有回木楼。', newSnippet: '林秋拐进旧巷。',
+          range: { baselineRevision: 'sha256:a', lineStart: 1, lineEnd: 1, charStart: 0, charEnd: 8 },
+        }])}
+        bookId="book-1"
+        chapter={21}
+        live
+        selectedAttemptId={null}
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-host')).toBeInTheDocument())
+    expect(screen.queryByText('未定位改动')).not.toBeInTheDocument()
+    // covering: the ink bar ghosts the OLD span it sits on
+    expect(document.querySelector('.rx-bar .rx-ghost')?.textContent).toBe('林秋没有回木楼。')
+    // the rest of the parent line survives around the span
+    expect(screen.getByText(/他把米袋放下/)).toBeInTheDocument()
+  })
+
+  it('applied delete anchors inline on its old span (strike replaces it), not a clamped row', async () => {
+    render(
+      <ProseBoard
+        prose={liveRevise([{
+          tool: 'delete', oldSnippet: '黑液没有滴落。',
+          range: { baselineRevision: 'sha256:a', lineStart: 2, lineEnd: 2, charStart: 0, charEnd: 7 },
+        }])}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId={null}
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-host .rx-strike')).toBeInTheDocument())
+    expect(document.querySelector('.rx-delrow')).not.toBeInTheDocument()
+    expect(screen.queryByText('未定位改动')).not.toBeInTheDocument()
+    // the struck old text is gone from the line's visible text
+    expect(screen.queryByText(/黑液没有滴落/)).not.toBeInTheDocument()
+  })
+})
