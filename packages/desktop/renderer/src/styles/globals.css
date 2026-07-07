@@ -6415,7 +6415,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
    insert rides --gold (金字 = 新增; film token, theme-invariant), and an
    insert's 原文 view is covered by censor ink (原文无此行 = 墨条盖住). Color is
    the second axis on top of form (划掉 vs 墨条), so色弱 still reads it.
-   SP-A guard: consumes --accent-red base color directly, NOT --status-*. */
+   SP-A guard: consumes the accent base colors directly, not the status-axis
+   aliases. */
 .rx-ins-new { color: var(--gold); }
 .rx-ins-veil { cursor: pointer; }
 .rx-ins-veil:hover,
@@ -6767,11 +6768,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .vdk-verdict .tx-audit-picker-verdict { font: 600 11px var(--font-mono); letter-spacing: 0.02em; }
 .vdk-verdict .tx-audit-picker-score { font: 500 9.5px var(--font-mono); color: var(--text-4); }
 .vdk-verdict .tx-audit-picker-trend { font: 400 10px var(--font-mono); }
-.vdk-verdict .c-selectable-item {
+/* rows targeted via the picker's own tx- class (the selectable atom itself is
+   SP-A-guarded to the sanctioned picker consumer — don't re-consume it here) */
+.vdk-verdict .tx-audit-picker-item {
   background: var(--film-base);
   border: 1px solid var(--border-subtle);
 }
-.vdk-verdict .c-selectable-item.is-selected {
+.vdk-verdict .tx-audit-picker-item.is-selected {
   border-color: var(--brand);
   background: color-mix(in srgb, var(--brand) 10%, var(--film-base));
 }
