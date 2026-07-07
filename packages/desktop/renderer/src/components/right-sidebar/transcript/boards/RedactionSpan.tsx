@@ -27,15 +27,32 @@ const OP_STATE_LABEL: Record<EditOpCard['state'], string> = {
   skipped: '已跳过',
 }
 
-function OpPill({ card, trace, onToggle, flip }: {
+/** Horizontal shift (px) that keeps the pill inside the pane. The pill's
+ *  containing block is the inline rx-host: for a WRAPPED trace Chrome anchors
+ *  both left:0 and right:0 at the FIRST fragment's left edge (the inline
+ *  containing block collapses — verified empirically, boss 实机 2026-07-07
+ *  三度复发), so side-flipping cannot work. Clamp by exact pixels instead:
+ *  one code path for single-line and wrapped traces. */
+export function pillOffset(
+  anchorX: number,
+  pillWidth: number,
+  paneLeft: number,
+  paneRight: number,
+  pad = 8,
+): number {
+  const desired = Math.max(paneLeft + pad, Math.min(anchorX, paneRight - pad - pillWidth))
+  return desired - anchorX
+}
+
+function OpPill({ card, trace, onToggle, dx }: {
   card: EditOpCard
   trace: RxTrace
   onToggle: () => void
-  flip: boolean
+  dx: number
 }) {
   const range = card.range
   return (
-    <span className={`rx-oppill${flip ? ' is-flip' : ''}`} role="toolbar" aria-label="改动详情">
+    <span className="rx-oppill" style={{ left: dx }} role="toolbar" aria-label="改动详情">
       <button type="button" className="rx-oppill-tgl" onClick={onToggle}>
         <GlyphSwap />
         {trace.view === 'new' ? '看原文' : '看改文'}
@@ -66,27 +83,20 @@ export function RedactionSpan({ card, trace, onToggle, deleteAsLine = false }: {
 }) {
   const oldText = card.oldSnippet ?? ''
   const newText = card.newSnippet ?? ''
-  // Pill spawn side (boss 实机 2026-07-06 + 2026-07-07 复发): the midpoint
-  // heuristic still clipped long pills spawned from the left half. Decide by
-  // the pill's MEASURED width: left-anchored it spans [host.left, host.left +
-  // pillWidth) — flip to right-anchored whenever that crosses the pane's
-  // right edge and the left side offers more room.
-  const [pillFlip, setPillFlip] = useState(false)
-  const measureFlip = (host: HTMLElement): void => {
+  // Pill position (boss 实机 2026-07-06/07/07 三度复发): flip-side heuristics
+  // kept failing because a wrapped trace anchors BOTH sides at the first
+  // fragment's left edge (see pillOffset). Measure the true anchor (first
+  // client rect) and the pill's width, then clamp by exact pixels.
+  const [pillDx, setPillDx] = useState(0)
+  const measurePill = (host: HTMLElement): void => {
     const pane = host.closest('.tx-board-pane')
     const pr = pane?.getBoundingClientRect()
     if (!pr || pr.width === 0) return
-    const hr = host.getBoundingClientRect()
+    const anchorX = (host.getClientRects()[0] ?? host.getBoundingClientRect()).left
     const pill = host.querySelector('.rx-oppill') as HTMLElement | null
     const pillWidth = pill?.offsetWidth ?? 0
-    if (pillWidth === 0) {
-      setPillFlip(hr.left - pr.left > pr.width / 2)
-      return
-    }
-    const overflowsRight = hr.left + pillWidth > pr.right - 8
-    const roomRightAnchored = hr.right - pr.left // grows leftwards from host's right edge
-    const roomLeftAnchored = pr.right - hr.left
-    setPillFlip(overflowsRight && roomRightAnchored > roomLeftAnchored)
+    if (pillWidth === 0) return // jsdom / not yet laid out: keep default anchor
+    setPillDx(pillOffset(anchorX, pillWidth, pr.left, pr.right))
   }
 
   if (trace.phase === 'covering') {
@@ -160,11 +170,11 @@ export function RedactionSpan({ card, trace, onToggle, deleteAsLine = false }: {
     <span
       className="rx-host"
       data-rx-op={card.opId}
-      onMouseEnter={(e) => measureFlip(e.currentTarget)}
-      onFocus={(e) => measureFlip(e.currentTarget)}
+      onMouseEnter={(e) => measurePill(e.currentTarget)}
+      onFocus={(e) => measurePill(e.currentTarget)}
     >
       {body}
-      <OpPill card={card} trace={trace} onToggle={onToggle} flip={pillFlip} />
+      <OpPill card={card} trace={trace} onToggle={onToggle} dx={pillDx} />
     </span>
   )
 }

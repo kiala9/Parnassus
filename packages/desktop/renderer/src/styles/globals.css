@@ -6546,12 +6546,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   visibility: visible;
   opacity: 1;
 }
-/* trace near the pane's right edge: pill anchors right, grows leftwards
-   (boss 实机 2026-07-06: pill clipped at the edge) */
-.rx-oppill.is-flip {
-  left: auto;
-  right: 0;
-}
+/* Pill x-position: left:0 is the default anchor (first fragment's left edge —
+   for wrapped traces Chrome collapses the inline containing block there for
+   BOTH left:0 and right:0, so side-flipping can't work). RedactionSpan
+   overrides `left` inline with a measured pixel clamp (pillOffset) that keeps
+   the pill inside the pane. */
 .rx-oppill-tgl {
   display: inline-flex;
   align-items: center;
