@@ -148,12 +148,31 @@ export function ReviewBoard({
 
   // TBO Ship5 v2 (E29): the current round is a 裁决台面 — one film surface
   // with hairline sections, no timeline rail / ring / nested card shells.
+  // v2d (boss 实机对照): stage blocks fold INTO the head row — one mono strip
+  // reads 第 N 轮 · agent · 状态, not stacked pill strips.
   const renderRound = (roundItems: TimelineItem[], roundIdx: number) => (
     <section className="tx-review-round vdk-desk" key={roundIdx}>
-      <header className="tx-review-round-head">第 {roundIdx + 1} 轮审核</header>
+      <header className="tx-review-round-head">
+        <span>第 {roundIdx + 1} 轮审核</span>
+        {roundItems
+          .filter((it): it is Extract<TimelineItem, { kind: 'block' }> => it.kind === 'block')
+          .map(({ block }) => (
+            <span key={block.anchorId} className="vdk-head-agent">
+              <span className="tx-board-agent-chip">{agentChipLabel(block.agent)}</span>
+              <StageStatusBadge
+                running={block.running}
+                live={live}
+                activitySignal={block.thinkingTokens + block.textLines.length}
+              />
+              {block.agent === 'auditor-consistency' && (
+                <span className="tx-continuity-hint">结果见连续性闸门</span>
+              )}
+            </span>
+          ))}
+      </header>
       {roundItems.map((item) => {
         if (item.kind === 'block') {
-          return renderBlock(item.block)
+          return null
         }
         const { card } = item
         if (reviseGate && card.seq === reviseGate.currentAuditSeq) {

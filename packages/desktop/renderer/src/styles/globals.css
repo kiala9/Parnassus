@@ -6760,10 +6760,21 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-color: var(--border-subtle);
 }
 .tx-review-board .tx-activity-bar {
-  font: 400 10.5px var(--font-mono);
+  height: 28px;
+  padding: 0 10px;
+  margin: 8px 0 0;
+  font: 500 10px var(--font-mono);
+  letter-spacing: 0.04em;
   border-radius: var(--r-sm);
   border-color: var(--border-subtle);
   background: rgba(0, 0, 0, 0.3);
+}
+/* v2d: extraction section sheds the dashed timeline remnant, sits flush as a
+   rack section */
+.tx-review-board .tx-review-extraction {
+  border-left: none;
+  padding: 0;
+  margin: 8px 0 0;
 }
 .vdk-verdict .tx-audit-picker-verdict { font: 600 11px var(--font-mono); letter-spacing: 0.02em; }
 .vdk-verdict .tx-audit-picker-score { font: 500 9.5px var(--font-mono); color: var(--text-4); }
@@ -6805,12 +6816,24 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   overflow: hidden;
 }
 .tx-review-board .vdk-desk .tx-review-round-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
   padding: 7px 10px;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-2);
 }
 .tx-review-board .vdk-desk .tx-review-round-head::before { content: none; }
+/* v2d: head-row agents are plain mono readouts, not pills */
+.vdk-head-agent { display: inline-flex; align-items: center; gap: 6px; }
+.vdk-desk .tx-review-round-head .tx-board-agent-chip {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: 500 10px var(--font-mono);
+  color: var(--text-3);
+}
 .tx-review-board .vdk-desk .tx-review-stage {
   padding: 5px 10px;
   border-bottom: 1px solid var(--border-subtle);
@@ -6877,11 +6900,51 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .vdk-sev-warn { color: var(--accent-amber); }
 .vdk-sev-info { color: var(--text-4); }
 .vdk-iss-jump { margin-left: auto; }
-/* picker 行贴台面：atom 的 panel 壳换 film 材质（覆写样式、类不动） */
+/* v2d: picker 行是台面上的「行」不是盒——透明底 + hairline 分隔 + 选中左沿光
+   （覆写样式、原子类不动） */
+.vdk-verdict { padding: 0; }
+.vdk-verdict .tx-audit-picker-head {
+  padding: 7px 10px;
+  margin: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.vdk-verdict .tx-audit-picker-trend { padding: 4px 10px; margin: 0; border-bottom: 1px solid var(--border-subtle); }
+.vdk-verdict .vdk-verdict-body { align-items: stretch; gap: 0; }
+.vdk-verdict .vdk-score {
+  width: 76px;
+  border: none;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0;
+  justify-content: center;
+}
+.vdk-score-hist { margin-top: 5px; font: 400 8.5px var(--font-mono); color: var(--text-4); }
+.vdk-verdict .tx-audit-picker-list { margin: 0; padding: 0; }
 .vdk-verdict .tx-audit-picker-item {
   padding: 7px 8px 6px;
   gap: 8px;
-  border-radius: var(--r-xs);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+}
+.vdk-verdict .tx-audit-picker-item:last-child { border-bottom: none; }
+.vdk-verdict .tx-audit-picker-item:hover { background: rgba(255, 255, 255, 0.03); border-color: var(--border-subtle); }
+.vdk-verdict .tx-audit-picker-item.is-selected {
+  background: color-mix(in srgb, var(--brand) 8%, transparent);
+  border-color: var(--border-subtle);
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+/* 跳正文：描边按钮 → mono 点线链（台面语言） */
+.vdk-verdict .tx-jump-prose,
+.vdk-hist-iss .tx-jump-prose {
+  background: none;
+  border: none;
+  padding: 0;
+  font: 500 9.5px var(--font-mono);
+  color: var(--brand);
+  border-bottom: 1px dotted var(--brand-border);
+  border-radius: 0;
+  cursor: pointer;
 }
 /* transport 动作排：台面底整条（现有四动作原样重排，语义/禁用不动） */
 .vdk-verdict .tx-audit-picker-actions {
@@ -6889,10 +6952,16 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   flex-wrap: wrap;
   align-items: stretch;
   gap: 0;
-  margin: 8px -10px -8px; /* flush to the desk edges past the card padding */
+  margin: 0; /* v2d: card padding is gone, the strip is naturally flush */
   border-top: 1px solid var(--border-subtle);
   background: var(--film-base);
   min-height: 34px;
+}
+/* v2d: transport labels are always lit (the hover-reveal is the drawer's) */
+.vdk-verdict .tx-audit-picker-actions .rev-btn-label {
+  max-width: none;
+  opacity: 1;
+  margin-left: 6px;
 }
 .vdk-verdict .tx-audit-picker-actions .rev-continuity-hint {
   order: -1;

@@ -96,9 +96,11 @@ export function ReviseGatePicker({
         </span>
       </div>
 
-      {prev !== undefined && (
-        <p className={`rev-trend${worse ? ' rev-trend-worse' : ''} tx-audit-picker-trend`}>
-          {worse ? '本轮改稿后审稿变差：' : '本轮：'}
+      {/* v2d: only the WORSE warning keeps a text line; the neutral trend
+          moves into the LED dock (mock: 90 → 96 under the denominator). */}
+      {prev !== undefined && worse && (
+        <p className="rev-trend rev-trend-worse tx-audit-picker-trend">
+          本轮改稿后审稿变差：
           {prev.overallScore} → {auditReport.overallScore}分 · 硬伤 {prev.blockCount} → {blockCount}
         </p>
       )}
@@ -117,6 +119,9 @@ export function ReviseGatePicker({
             )}
           </span>
           <span className="vdk-score-den">100</span>
+          {prev !== undefined && (
+            <span className="vdk-score-hist">{prev.overallScore} → {auditReport.overallScore}</span>
+          )}
           {worse && <span className="vdk-score-worse">worse</span>}
         </div>
         <div className="vdk-verdict-main">
