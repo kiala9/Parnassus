@@ -6902,7 +6902,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .vdk-iss-jump { margin-left: auto; }
 /* v2d: picker 行是台面上的「行」不是盒——透明底 + hairline 分隔 + 选中左沿光
    （覆写样式、原子类不动） */
-.vdk-verdict { padding: 0; }
+/* engaged-cards.css loads after globals and re-declares .tx-audit-report —
+   outrank it by specificity, not order */
+.tx-review-board .vdk-verdict { padding: 0; }
 .vdk-verdict .tx-audit-picker-head {
   padding: 7px 10px;
   margin: 0;
@@ -6918,7 +6920,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   justify-content: center;
 }
 .vdk-score-hist { margin-top: 5px; font: 400 8.5px var(--font-mono); color: var(--text-4); }
-.vdk-verdict .tx-audit-picker-list { margin: 0; padding: 0; }
+.vdk-verdict .tx-audit-picker-list { margin: 0; padding: 0; gap: 0; }
 .vdk-verdict .tx-audit-picker-item {
   padding: 7px 8px 6px;
   gap: 8px;
