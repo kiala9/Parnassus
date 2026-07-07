@@ -1,0 +1,11 @@
+/* LCD A1 — Fusion Pixel 12px Monospaced (zh_hans build, includes latin).
+   Vendored from TakWolf/fusion-pixel-font v2026.07.01 (SIL OFL 1.1 — see
+   ../assets/fonts/fusion-pixel-OFL.txt). Single-weight bitmap-derived face:
+   render at integer multiples of 12px only, or glyph hinting smears. */
+@font-face {
+  font-family: 'Fusion Pixel 12px Monospaced SC';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/fusion-pixel-12px-monospaced-zh_hans.otf.woff2') format('woff2');
+}
