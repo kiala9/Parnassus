@@ -92,7 +92,7 @@ export function ReviseGatePicker({
           {auditReport.passed ? '✓ 通过 · 无硬伤' : `✗ 未通过 · ${blockCount} 硬伤`}
         </span>
         <span className="tx-audit-picker-score">
-          {auditReport.overallScore}分 · {auditReport.totalIssues}个
+          {auditReport.totalIssues}个问题
         </span>
       </div>
 
@@ -103,6 +103,23 @@ export function ReviseGatePicker({
         </p>
       )}
 
+      {/* TBO Ship5 T2 (boss 拍板): LED score column — pixel-font figure on an
+          LCD face; trend arrow vs prev; worse badge. Semantic badges stay in
+          the paper font (LCD is for instrument data only). */}
+      <div className="vdk-verdict-body">
+        <div className={`vdk-score${worse ? ' is-worse' : ''}`}>
+          <span className="vdk-score-num">
+            {auditReport.overallScore}
+            {prev !== undefined && auditReport.overallScore !== prev.overallScore && (
+              <span className="vdk-score-arrow" aria-hidden="true">
+                {auditReport.overallScore < prev.overallScore ? '↓' : '↑'}
+              </span>
+            )}
+          </span>
+          <span className="vdk-score-den">100</span>
+          {worse && <span className="vdk-score-worse">worse</span>}
+        </div>
+        <div className="vdk-verdict-main">
       {hasPicker ? (
         <ul className="rev-picker tx-review-issues tx-audit-picker-list">
           {pickable.map((iss) => {
@@ -160,6 +177,8 @@ export function ReviseGatePicker({
           </ul>
         )
       )}
+        </div>
+      </div>
 
       <div className="tx-audit-picker-actions">
         {(canRevert || canRevertBest) && (
@@ -214,7 +233,9 @@ export function ReviseGatePicker({
           disabled={smallCaPending || (hasPicker && selected.size === 0) || !hydrated}
         >
           <IconRevise size={14} />
-          <span className="rev-btn-label tx-audit-picker-btn-label">运行 Revise</span>
+          <span className="rev-btn-label tx-audit-picker-btn-label">
+            运行 Revise{hasPicker && selected.size > 0 ? ` · ${selected.size} 项` : ''}
+          </span>
         </button>
       </div>
     </div>

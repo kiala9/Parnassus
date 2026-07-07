@@ -6687,4 +6687,52 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .vdk-trip-cell.is-blocked:not(:disabled):hover { background: color-mix(in srgb, var(--brand) 18%, transparent); }
 .vdk-trip-cell.is-live .vdk-trip-value { color: var(--text-1); }
+/* T2: verdict card LED score column — pixel figure on an LCD face (boss:
+   与稿轨分数盘信息重复但场景不同——裁决 vs 浏览). Semantic badge (worse)
+   stays in the paper font. */
+.vdk-verdict-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.vdk-verdict-main { flex: 1; min-width: 0; }
+.vdk-score {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 8px 9px 7px;
+  background: rgba(0, 0, 0, 0.46);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+}
+.vdk-score-num {
+  font: 400 24px/1 var(--font-lcd);
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+.vdk-score.is-worse .vdk-score-num {
+  color: var(--brand-hover);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--brand) 80%, transparent);
+}
+.vdk-score-arrow { font-size: 13px; vertical-align: 6px; margin-left: 1px; }
+.vdk-score-den {
+  font: 400 9px/1 var(--font-lcd);
+  color: var(--text-4);
+  border-top: 1px solid color-mix(in srgb, var(--text-4) 40%, transparent);
+  padding-top: 2px;
+  min-width: 24px;
+  text-align: center;
+}
+.vdk-score-worse {
+  margin-top: 3px;
+  font: 600 8.5px var(--font-mono);
+  letter-spacing: 0.06em;
+  color: var(--brand-hover);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-pill);
+  padding: 0 5px;
+}
 /* TBO Ship5 END */
