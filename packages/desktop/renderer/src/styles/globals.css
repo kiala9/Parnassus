@@ -6411,6 +6411,60 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   box-shadow: 0 0 4px color-mix(in srgb, var(--brand) 25%, transparent);
 }
 .rx-strike:hover { background: var(--brand); }
+/* RX-E9: insert 原文 view — the inserted line stays visible but struck
+   through + dimmed (原文无此行; line heights never jump). */
+.rx-trace.rx-ins-old {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-3) 65%, transparent);
+  opacity: 0.55;
+}
+/* RX-E9: between-lines ink row for an applied delete — anchored under the
+   clamped lineStart; the strike bar stretches so the row reads as a removed
+   line, not a stray dash. */
+.rx-delrow {
+  padding: 1px 0 3px 34px; /* align with .tx-line-text past the line number */
+}
+.rx-delrow .rx-strike {
+  width: 120px;
+  max-width: 60%;
+  margin: 0;
+}
+.rx-delrow .rx-trace {
+  font-size: 12px;
+}
+/* RX-E9: slim finish_revision declaration bar (replaces the EditOpCard shell
+   that overfilled 320px with issue chips). */
+.rx-finish {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 4px 8px;
+  margin: 6px 0 2px;
+  font: 400 11px var(--font-sans);
+  color: var(--text-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--surface-hover);
+}
+.rx-finish svg { flex: none; color: var(--status-success); }
+.rx-finish-label { color: var(--text-2); font-weight: 500; flex: none; }
+.rx-finish-sum {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rx-finish-iss,
+.rx-finish-more {
+  flex: none;
+  font: 500 10px var(--font-mono);
+  color: var(--text-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  padding: 0 4px;
+}
+.rx-finish-more { cursor: default; color: var(--text-3); }
 @media (prefers-reduced-motion: reduce) {
   .rx-cursor { animation: none; }
   .rx-bar { transition: none; }

@@ -80,6 +80,10 @@ export function ProseBoard({
 
   type InlineOp = { card: EditOpCard; at: number }
   const inlineByLine = new Map<number, InlineOp[]>()
+  // RX-E9: applied deletes render as between-lines ink rows at the clamped
+  // lineStart (the deleted text no longer exists in the displayed text, so
+  // the anchor is the same lineStart approximation the locator uses).
+  const deleteRowsByLine = new Map<number, EditOpCard[]>()
   const unanchored: EditOpCard[] = []
   const finish: EditOpCard[] = []
 
@@ -88,8 +92,25 @@ export function ProseBoard({
       finish.push(card)
       continue
     }
+    if (card.tool === 'delete' && card.state === 'applied' && (card.oldSnippet ?? '') !== '') {
+      const lineStart = card.range?.lineStart
+      if (lineStart !== undefined && lines && lines.length > 0) {
+        const line = Math.min(lineStart, lines.length)
+        const bucket = deleteRowsByLine.get(line) ?? []
+        bucket.push(card)
+        deleteRowsByLine.set(line, bucket)
+        continue
+      }
+      unanchored.push(card)
+      continue
+    }
     const anchor = opAnchors.find((a) => a.card.opId === card.opId)
-    const snippet = card.newSnippet
+    // RX-E9: whole-line inserts carry the trailing newline of the line they
+    // added — strip it before the single-line guard, or every applied insert
+    // lands in the unanchored bulwark (boss ch32 截图: untrackable inserts).
+    const snippet = card.tool === 'insert'
+      ? card.newSnippet?.replace(/\n+$/, '')
+      : card.newSnippet
     // Cross-line ops never try the inline span model (kole #2: no natural
     // line-to-line mapping when old/new line counts differ).
     const singleLine =
@@ -98,10 +119,13 @@ export function ProseBoard({
     const raw = anchor?.line !== null && anchor !== undefined && lines
       ? lines[anchor.line - 1]
       : undefined
-    const at = singleLine && raw !== undefined ? raw.indexOf(snippet) : -1
+    const at = singleLine && raw !== undefined && snippet ? raw.indexOf(snippet) : -1
     if (card.state === 'applied' && anchor && anchor.line !== null && at >= 0) {
       const bucket = inlineByLine.get(anchor.line) ?? []
-      bucket.push({ card, at })
+      const inlineCard = snippet !== undefined && snippet !== card.newSnippet
+        ? { ...card, newSnippet: snippet }
+        : card
+      bucket.push({ card: inlineCard, at })
       inlineByLine.set(anchor.line, bucket)
     } else {
       unanchored.push(card)
@@ -109,12 +133,17 @@ export function ProseBoard({
   }
 
   // Materialize traces for the inline ops (in an effect: creating them needs a
-  // rerender, and archive/reduced-motion land directly on settled).
-  const inlineOpIds = [...inlineByLine.values()].flat().map(({ card }) => card.opId).join(',')
+  // rerender, and archive/reduced-motion land directly on settled). RX-E9:
+  // delete-row cards join the same trace map (kind=delete settles instantly).
+  const traceCards = [
+    ...[...inlineByLine.values()].flat().map(({ card }) => card),
+    ...[...deleteRowsByLine.values()].flat(),
+  ]
+  const inlineOpIds = traceCards.map((card) => card.opId).join(',')
   useEffect(() => {
     const map = rxMapRef.current
     let added = false
-    for (const { card } of [...inlineByLine.values()].flat()) {
+    for (const card of traceCards) {
       if (map.has(card.opId)) continue
       const trace = rxTraceFrom(card, { live, reducedMotion })
       if (trace) {
@@ -168,6 +197,26 @@ export function ProseBoard({
     if (nodes.length === 0) return null
     if (cursor < raw.length) nodes.push(<span key="tail">{renderInline(raw.slice(cursor))}</span>)
     return <>{nodes}</>
+  }
+
+  /** RX-E9: between-lines ink rows for applied deletes — the strike bar sits
+   *  under its clamped anchor line; clicking reveals the deleted original. */
+  const rxLineAfter = (line: number): ReactNode | null => {
+    const rows = deleteRowsByLine.get(line)
+    if (!rows || rows.length === 0) return null
+    return (
+      <>
+        {rows.map((card) => {
+          const trace = rxMapRef.current.get(card.opId)
+          if (!trace) return null
+          return (
+            <div key={card.opId} className="rx-delrow">
+              <RedactionSpan card={card} trace={trace} onToggle={() => toggleRx(card.opId)} />
+            </div>
+          )
+        })}
+      </>
+    )
   }
 
   const cursorOnLast = live && resolution.cursorOnLast && lines !== null
@@ -258,7 +307,7 @@ export function ProseBoard({
         <ProseLines
           lines={lines}
           cursorOnLast={cursorOnLast}
-          {...(resolution.inline && !unkept ? { lineText: rxLineText } : {})}
+          {...(resolution.inline && !unkept ? { lineText: rxLineText, lineAfter: rxLineAfter } : {})}
         />
       ) : snapshot.state === 'loading' ? (
         <div className="tx-board-placeholder">加载快照…</div>
@@ -277,9 +326,29 @@ export function ProseBoard({
       )}
       {resolution.inline && finish.length > 0 && (
         <div className="tx-op-finish-tail">
-          {finish.map((card) => (
-            <EditOpCardView key={card.opId} card={card} />
-          ))}
+          {/* RX-E9: the finish_revision declaration rides a slim RX bar —
+              the old EditOpCard shell overfilled 320px with issue chips. */}
+          {finish.map((card) => {
+            const shown = card.issueIds.slice(0, 2)
+            const rest = card.issueIds.slice(2)
+            return (
+              <div key={card.opId} className="rx-finish" role="status">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+                <span className="rx-finish-label">完成修订</span>
+                {card.summary && <span className="rx-finish-sum">· {card.summary}</span>}
+                {shown.map((id) => (
+                  <span key={id} className="rx-finish-iss">{issueChip(id)}</span>
+                ))}
+                {rest.length > 0 && (
+                  <span className="rx-finish-more" title={rest.map(issueChip).join(' ')}>
+                    +{rest.length}
+                  </span>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
       {locatable.length > 0 && (

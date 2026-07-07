@@ -684,3 +684,142 @@ describe('ProseBoard film track (A1 spirit)', () => {
     frames.forEach((frame) => expect(track!.contains(frame)).toBe(true))
   })
 })
+
+// ── RX-E9 (2026-07-07): insert/delete line traces + slim finish bar ─────────
+describe('RX-E9 insert/delete traces', () => {
+  const e9Prose = (
+    ops: Array<Partial<BoardsView['prose']['editOps'][string][number]>>,
+    over: Partial<BoardsView['prose']> = {},
+  ) => baseProse({
+    attempts: [
+      {
+        attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+        status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+      },
+      {
+        attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+        status: 'committed', label: '稿2', issueIds: [], revision: 'sha256:b',
+        parentAttemptId: 'attempt-000001',
+      },
+    ],
+    headAttemptId: 'attempt-000002',
+    attemptText: { 'attempt-000002': ['第一行', '封印撕了，夜坛那根线没断。', '第三行'] },
+    editOps: {
+      'attempt-000002': ops.map((op, i) => ({
+        opId: `op-${i + 1}`, seq: i + 2, attemptId: 'attempt-000002', state: 'applied',
+        tool: 'insert', issueIds: [], summary: '改动', ...op,
+      } as BoardsView['prose']['editOps'][string][number])),
+    },
+    ...over,
+  })
+
+  it('whole-line insert with trailing newline anchors inline (was: unanchored)', async () => {
+    render(
+      <ProseBoard
+        prose={e9Prose([{
+          tool: 'insert', newSnippet: '封印撕了，夜坛那根线没断。\n',
+          range: { baselineRevision: 'sha256:a', lineStart: 2, lineEnd: 2, charStart: 0, charEnd: 0 },
+          issueIds: ['issue-mc-001'], summary: '增加内心独白',
+        }])}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-trace')).toBeInTheDocument())
+    expect(screen.queryByText('未定位改动')).not.toBeInTheDocument()
+    expect(document.querySelector('.rx-trace')!.textContent).toBe('封印撕了，夜坛那根线没断。')
+  })
+
+  it('insert 看原文 renders the line struck through, not vanished', async () => {
+    render(
+      <ProseBoard
+        prose={e9Prose([{
+          tool: 'insert', newSnippet: '封印撕了，夜坛那根线没断。\n',
+          range: { baselineRevision: 'sha256:a', lineStart: 2, lineEnd: 2, charStart: 0, charEnd: 0 },
+        }])}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-trace')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '看原文' }))
+    const ghost = document.querySelector('.rx-ins-old')
+    expect(ghost).toBeInTheDocument()
+    // the inserted text stays visible (struck through) — the line must not vanish
+    expect(ghost!.textContent).toBe('封印撕了，夜坛那根线没断。')
+  })
+
+  it('multi-line insert still falls back to the unanchored list (v1 boundary)', async () => {
+    render(
+      <ProseBoard
+        prose={e9Prose([{
+          tool: 'insert', newSnippet: '第一行\n第三行\n',
+          range: { baselineRevision: 'sha256:a', lineStart: 1, lineEnd: 3, charStart: 0, charEnd: 0 },
+        }])}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(screen.getByText('未定位改动')).toBeInTheDocument())
+    expect(document.querySelector('.rx-host')).not.toBeInTheDocument()
+  })
+
+  it('applied delete renders an between-lines ink row at the clamped anchor; click reveals the deleted text', async () => {
+    render(
+      <ProseBoard
+        prose={e9Prose([{
+          tool: 'delete', oldSnippet: '他犹豫了一下，还是抬起了手。',
+          range: { baselineRevision: 'sha256:a', lineStart: 2, lineEnd: 2, charStart: 0, charEnd: 14 },
+          summary: '删除犹豫段',
+        }])}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-delrow')).toBeInTheDocument())
+    expect(screen.queryByText('未定位改动')).not.toBeInTheDocument()
+    // the ink row sits inside line 2's group (lineAfter host)
+    const row = document.querySelector('.rx-delrow')!
+    expect(row.closest('.tx-line-group')).not.toBeNull()
+    // strike bar → click → deleted original text
+    fireEvent.click(row.querySelector('.rx-strike')!)
+    await waitFor(() =>
+      expect(document.querySelector('.rx-delrow .rx-trace.showing-old')).toBeInTheDocument())
+    expect(document.querySelector('.rx-delrow .rx-trace')!.textContent).toBe('他犹豫了一下，还是抬起了手。')
+  })
+
+  it('finish_revision renders the slim RX bar with folded issue chips (no EditOpCard shell)', async () => {
+    render(
+      <ProseBoard
+        prose={e9Prose([{
+          tool: 'finish_revision', summary: '声明修复 6 处',
+          issueIds: ['issue-ps-001', 'issue-ps-002', 'issue-ps-003', 'issue-ps-004', 'issue-ps-005', 'issue-mc-001'],
+        }])}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-finish')).toBeInTheDocument())
+    expect(document.querySelector('.tx-op-finish-tail .tx-op-card')).not.toBeInTheDocument()
+    expect(screen.getByText(/完成修订/)).toBeInTheDocument()
+    expect(screen.getByText(/声明修复 6 处/)).toBeInTheDocument()
+    // chips fold: two shown + +4 overflow chip
+    expect(document.querySelectorAll('.rx-finish-iss')).toHaveLength(2)
+    expect(screen.getByText('+4')).toBeInTheDocument()
+  })
+})

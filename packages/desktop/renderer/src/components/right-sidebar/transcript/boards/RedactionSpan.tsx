@@ -100,6 +100,20 @@ export function RedactionSpan({ card, trace, onToggle }: {
   const body =
     trace.kind === 'delete' && !showingOld ? (
       <span className="rx-strike" role="button" tabIndex={0} aria-label="已删除内容，切换查看原文" onClick={onToggle} onKeyDown={(e) => { if (e.key === 'Enter') onToggle() }} />
+    ) : trace.kind === 'insert' && showingOld ? (
+      // RX-E9 (boss 拍板): an insert's 原文 view keeps the inserted line
+      // visible but struck through + dimmed — the line must not vanish (line
+      // heights stay stable), yet it reads as "the original had none of this".
+      <span
+        className="rx-trace rx-ins-old showing-old"
+        role="button"
+        tabIndex={0}
+        aria-label="原文无此行（点击切回改文）"
+        onClick={onToggle}
+        onKeyDown={(e) => { if (e.key === 'Enter') onToggle() }}
+      >
+        {newText}
+      </span>
     ) : (
       <span
         className={`rx-trace${showingOld ? ' showing-old' : ''}`}
@@ -109,7 +123,7 @@ export function RedactionSpan({ card, trace, onToggle }: {
         onClick={onToggle}
         onKeyDown={(e) => { if (e.key === 'Enter') onToggle() }}
       >
-        {showingOld ? oldText : trace.kind === 'insert' && !newText ? '' : newText}
+        {showingOld ? oldText : newText}
       </span>
     )
   return (
