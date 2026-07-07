@@ -6863,6 +6863,64 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .vdk-hist-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vdk-hist-l { flex: none; font: 500 9px var(--font-mono); color: var(--text-4); }
+/* picker 两层甲板（E29 boss: 观感换、原子沿用——checkbox 仍是 SP-A 特许的
+   selectable 原子（类名不在此重复，防哨兵字面量误中），body 两层为其兄弟） */
+.vdk-iss-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.vdk-iss-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.vdk-iss-top .tx-audit-picker-desc { flex: 1; min-width: 0; }
+.vdk-iss-meta {
+  display: flex; align-items: center; gap: 10px;
+  font: 500 9.5px var(--font-mono);
+  color: var(--text-4);
+}
+.vdk-sev-block { color: var(--accent-red); }
+.vdk-sev-warn { color: var(--accent-amber); }
+.vdk-sev-info { color: var(--text-4); }
+.vdk-iss-jump { margin-left: auto; }
+/* picker 行贴台面：atom 的 panel 壳换 film 材质（覆写样式、类不动） */
+.vdk-verdict .tx-audit-picker-item {
+  padding: 7px 8px 6px;
+  gap: 8px;
+  border-radius: var(--r-xs);
+}
+/* transport 动作排：台面底整条（现有四动作原样重排，语义/禁用不动） */
+.vdk-verdict .tx-audit-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0;
+  margin: 8px -10px -8px; /* flush to the desk edges past the card padding */
+  border-top: 1px solid var(--border-subtle);
+  background: var(--film-base);
+  min-height: 34px;
+}
+.vdk-verdict .tx-audit-picker-actions .rev-continuity-hint {
+  order: -1;
+  width: 100%;
+  margin: 0;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.vdk-verdict .tx-audit-picker-actions-left { display: flex; }
+.vdk-verdict .tx-audit-picker-actions .rev-btn {
+  border: none;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  min-height: 34px;
+}
+.vdk-verdict .tx-audit-picker-actions .rev-revert { width: 38px; justify-content: center; }
+.vdk-verdict .tx-audit-picker-actions .rev-accept { flex: 1; justify-content: center; }
+.vdk-verdict .tx-audit-picker-actions .rev-accept:hover { background: var(--film-frame); }
+.vdk-verdict .tx-audit-picker-actions .rev-run {
+  flex: 1.4;
+  justify-content: center;
+  border-right: none;
+  background: var(--brand);
+  color: #fff;
+}
+.vdk-verdict .tx-audit-picker-actions .rev-run:hover { background: var(--brand-hover); transform: none; }
+
 /* 抽取账面行（复用 renderBlock 结构，行化排布） */
 .vdk-extract .tx-review-stage {
   display: flex; align-items: center; gap: 8px;

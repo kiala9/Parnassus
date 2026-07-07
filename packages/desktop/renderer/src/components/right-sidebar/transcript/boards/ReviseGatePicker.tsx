@@ -140,25 +140,35 @@ export function ReviseGatePicker({
                   onClick={(e) => e.stopPropagation()}
                   disabled={!hydrated}
                 />
-                <span className={`rev-issue-chip rev-chip-${iss.severity}`}>{iss.severity}</span>
-                <span className="tx-review-issue-desc tx-audit-picker-desc" title={iss.description}>
-                  {iss.description}
-                </span>
-                {anchor?.line !== undefined && (
-                  <div className="tx-audit-picker-line-container">
-                    <span className="tx-review-issue-line">L{anchor.line}</span>
-                    <button
-                      type="button"
-                      className="tx-jump-prose"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onJumpToProse(againstAttemptId, anchor.line ?? null)
-                      }}
-                    >
-                      跳正文
-                    </button>
+                {/* E29 (boss): the two-deck body rides INSIDE the sanctioned
+                    c-selectable atom — deck 1 gem + description, deck 2 the
+                    mono ledger line (severity word · L · 跳正文). */}
+                <div className="vdk-iss-body">
+                  <div className="vdk-iss-top">
+                    <span className={`vdk-gem vdk-gem-${iss.severity}`} aria-hidden="true" />
+                    <span className="tx-review-issue-desc tx-audit-picker-desc" title={iss.description}>
+                      {iss.description}
+                    </span>
                   </div>
-                )}
+                  <div className="vdk-iss-meta">
+                    <span className={`vdk-sev vdk-sev-${iss.severity}`}>{iss.severity}</span>
+                    {anchor?.line !== undefined && (
+                      <span className="vdk-hist-l">L{anchor.line}</span>
+                    )}
+                    {anchor?.line !== undefined && (
+                      <button
+                        type="button"
+                        className="tx-jump-prose vdk-iss-jump"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onJumpToProse(againstAttemptId, anchor.line ?? null)
+                        }}
+                      >
+                        跳正文
+                      </button>
+                    )}
+                  </div>
+                </div>
               </li>
             )
           })}
