@@ -1,4 +1,5 @@
 import { useRunGateFor } from '../../../../contexts/run-gate-store'
+import { GateTriptych } from './GateTriptych'
 import { ReviewBoard } from './ReviewBoard'
 import type { BoardsView } from './boards-view'
 import type { ActivityState } from './activity-state'
@@ -84,6 +85,9 @@ export function ReviewBoardGates({
 
   return (
     <>
+      {/* TBO Ship5 T1: 裁决台三联卡 — read-only gate dashboard (kole ②:
+          runGate state handed down as a prop, no second useRunGateFor). */}
+      <GateTriptych view={view} state={showGates ? state : null} live={live} />
       <ReviewBoard view={view} live={live} onJumpToProse={onJumpToProse} reviseGate={reviseGate} activity={activity ?? null} />
       {showGates && (
         <div data-testid="review-board-live-gates" className="tx-board-gates">
@@ -102,6 +106,7 @@ export function ReviewBoardGates({
             />
           )}
           {renderContinuityGate && (
+            <div data-vdk-anchor="continuity">
             <ContinuityAuditGate
               runId={state.runId || ''}
               chapter={state.chapter || 1}
@@ -111,8 +116,10 @@ export function ReviewBoardGates({
                 ? { delegatedContinuityIssueIds: state.continuityGate!.delegatedContinuityIssueIds }
                 : {})}
             />
+            </div>
           )}
           {renderStoryConflictCards && (
+            <div data-vdk-anchor="conflict">
             <StoryConflictCards
               warnings={state.storyConflictWarnings}
               decisions={state.storyConflictDecisions}
@@ -121,6 +128,7 @@ export function ReviewBoardGates({
               onDismiss={dismissStoryConflict}
               onRevoke={revokeStoryConflict}
             />
+            </div>
           )}
         </div>
       )}
