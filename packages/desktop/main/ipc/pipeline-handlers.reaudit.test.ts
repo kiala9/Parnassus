@@ -35,7 +35,7 @@ import type {
   PipelineStatus,
   RendererEvents,
 } from '../../shared/ipc-contract'
-import { registerPipelineHandlers } from './pipeline-handlers'
+import { getLiveRunsRegistry, registerPipelineHandlers } from './pipeline-handlers'
 
 type RegisteredHandler = (
   event: unknown,
@@ -3314,17 +3314,72 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   // boss bug 2026-07-02 (ch6 run 8e3e9548): audit died on a rate-limited
-  // provider BEFORE the revise gate (the only place that awaits the chain).
-  // The orphan chain kept streaming; the auditor retry relaunched a second
-  // chain → interleaved extractor/reconciler deltas + adoptProposal race.
-  it('aborts the in-flight background extraction chain when the run stages before the gate', async () => {
+  // provider BEFORE the revise gate; the orphan chain kept streaming and the
+  // retry relaunched a second chain → interleaved deltas + adoptProposal race.
+  // ch32 E24 Bug A (2026-07-07) SUPERSEDES the abort contract: a stage error
+  // now DRAINS the in-flight chain (its products land in this run + the B3
+  // cache, so the retry re-enters fresh/cache-hit instead of re-running the
+  // extractor). Draining equally removes the interleave/race — the chain is
+  // finished, not orphaned, by the time the run archives.
+  it('drains the in-flight background extraction chain before staging on a stage error', async () => {
     const store = new InMemoryRunArchiveStore()
     let chainSignal: AbortSignal | undefined
-    let chainStatus: 'idle' | 'running' | 'degraded' = 'idle'
+    let chainStatus: 'idle' | 'running' | 'fresh' = 'idle'
+    let resolveChain: (() => void) | undefined
     const pipeline = makeFullChapterPipeline({
       store,
       audit: async () => {
-        throw new Error('PiAiProviderError: You have hit your ChatGPT usage limit')
+        // audit fails while the chain is mid-flight; unblock the chain a beat
+        // later so the drain has something real to wait on.
+        setTimeout(() => resolveChain?.(), 20)
+        throw new Error('PiAiProviderError: 503 Inference is temporarily unavailable')
+      },
+    })
+    pipeline.extractionChainState.mockImplementation(() => ({ status: chainStatus, conflicts: 0 }))
+    pipeline.runExtractionChain.mockImplementationOnce(async (_input: unknown, signal?: AbortSignal) => {
+      chainSignal = signal
+      chainStatus = 'running'
+      await new Promise<void>((resolve) => {
+        resolveChain = resolve
+      })
+      chainStatus = 'fresh'
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForRunEnded()
+
+    expect(chainSignal).toBeDefined()
+    // Drained, not orphan-killed: the chain completed naturally BEFORE the
+    // run archived, and its abort signal was never fired.
+    expect(chainSignal!.aborted).toBe(false)
+    expect(chainStatus).toBe('fresh')
+    expect(store.readMeta(runId).status).toBe('staged')
+  })
+
+  it('user cancel still aborts the in-flight background extraction chain', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let chainSignal: AbortSignal | undefined
+    let chainStatus: 'idle' | 'running' | 'degraded' = 'idle'
+    let auditStarted: (() => void) | undefined
+    const auditGate = new Promise<void>((resolve) => {
+      auditStarted = resolve
+    })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      audit: async (_input: unknown, signal?: AbortSignal) => {
+        auditStarted?.()
+        // hang until the user abort lands
+        await new Promise<void>((resolve, reject) => {
+          if (!signal) return
+          if (signal.aborted) {
+            reject(mockAbortError())
+            return
+          }
+          signal.addEventListener('abort', () => reject(mockAbortError()), { once: true })
+        })
+        return auditWithIssues(true)
       },
     })
     pipeline.extractionChainState.mockImplementation(() => ({ status: chainStatus, conflicts: 0 }))
@@ -3344,6 +3399,8 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const begin = handlers.get('pipeline:begin-chapter-full-run')!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await auditGate
+    await handlers.get('pipeline:abort')!(null, { runId })
     await waitForRunEnded()
 
     expect(chainSignal).toBeDefined()
@@ -4389,10 +4446,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       issues?: ReadonlyArray<{ id: string }>
     }).issues?.map((issue) => issue.id)).toEqual(['i1'])
 
+    // ch32 E24 Bug B: staging finished the chapter-write card — the retry
+    // must revive it, or the ConsolePanel falls back to the blank 未有排场.
+    const stagedCard = getLiveRunsRegistry().list().runs.find((r) => r.id === runId)
+    expect(stagedCard?.status).not.toBe('running')
+
     fakeBroadcast.mockClear()
     const retry = handlers.get('pipeline:retry-staged-stage')!
     await retry(null, { runId })
     await waitForReviseCallCount(pipeline, 2)
+
+    const revivedCard = getLiveRunsRegistry().list().runs.find((r) => r.id === runId)
+    expect(revivedCard?.status).toBe('running')
 
     const retryInput = pipeline.revise.mock.calls[1]?.[0] as {
       issues?: ReadonlyArray<{ id: string }>

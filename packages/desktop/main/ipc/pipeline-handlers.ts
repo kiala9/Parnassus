@@ -1431,6 +1431,12 @@ export async function retryStagedStage(input: IpcRequest['pipeline:retry-staged-
   return { runId: input.runId, stage: fromStage, nextAttempt }
 }
 const RESUMABLE_STAGES: readonly PipelinePhase[] = ['writing', 'revising']
+
+/** ch32 E24 Bug A: how long a stage-error finalize waits for an in-flight
+ *  extraction chain to complete naturally before falling back to the orphan
+ *  abort. Generous — extractor+reconciler run minutes; each inner LLM call is
+ *  already bounded by its own watch hard cap. */
+const EXTRACTION_DRAIN_CAP_MS = 10 * 60_000
 const TAKEOVER_GATE_PHASES = [
   'awaiting_decisions',
   'awaiting_continuity_acceptance',
@@ -4302,6 +4308,20 @@ function launchRecoveryRun(args: {
   }
   abortedRunIds.delete(runId)
   bookManager.markRunInFlight(true)
+  // ch32 E24 Bug B: staging finished the chapter-write card (liveRuns.finish
+  // → terminal status), and reviving the run without reviving the card left
+  // the ConsolePanel on the blank 未有排场 state — the App-side "panel 罢工
+  // fix" fallback only accepts registry cards in running/blocked. Re-upsert
+  // the card for every recovery flavour (retry / resume / gate) before
+  // binding, mirroring the fresh-run launch path.
+  liveRuns.upsert({
+    type: 'chapter-write',
+    id: runId,
+    bookId: args.current.summary.bookId,
+    chapter: meta.chapter,
+    status: 'running',
+    startedAt: meta.startedAt,
+  })
   liveRuns.bindPipeline(runId, args.current.pipeline, args.current.summary.bookId)
 
   let focusedWindow: BrowserWindow | null = null
@@ -5682,19 +5702,40 @@ export async function runFullChapter(
     const terminated: 'completed' | 'staged' = shouldStage ? 'staged' : 'completed'
     const totals = terminalTotals ?? makeRunTotals(startedAt, totalTokens, totalCostUsd)
     if (terminated === 'staged' && extractionChainPromise !== undefined) {
-      // Kill the orphan background chain before archiving: it must not keep
-      // streaming into a future retry's recorder nor adopt its proposal into
-      // the retried run's state. The chain never rejects (runExtractionChain
-      // catches internally); the timeout is a backstop against a provider
-      // that ignores its AbortSignal.
-      extractionChainAbort.abort()
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 10_000)
-        void extractionChainPromise!.catch(() => {}).finally(() => {
-          clearTimeout(timer)
-          resolve()
+      const cancelled = errorWasAbort || abortedRunIds.has(runId)
+      let drained = false
+      if (!cancelled) {
+        // ch32 E24 Bug A: on a stage error (e.g. audit 503) let the in-flight
+        // background chain FINISH before we finalize — its products adopt into
+        // this pipeline instance and land in the B3 cache, so the retry
+        // re-enters with chainState=fresh/cache-hit instead of re-running the
+        // extractor from scratch (observed: full 7k-thinking rerun per retry).
+        // The drain cap is a stuck-provider backstop; the per-agent watch
+        // hard caps settle the promise long before it in practice.
+        drained = await new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => resolve(false), EXTRACTION_DRAIN_CAP_MS)
+          void extractionChainPromise!.catch(() => {}).finally(() => {
+            clearTimeout(timer)
+            resolve(true)
+          })
         })
-      })
+      }
+      if (!drained) {
+        // User cancel — or a chain still pending after the drain cap: kill
+        // the orphan before archiving. It must not keep streaming into a
+        // future retry's recorder nor adopt its proposal into the retried
+        // run's state. The chain never rejects (runExtractionChain catches
+        // internally); the timeout is a backstop against a provider that
+        // ignores its AbortSignal.
+        extractionChainAbort.abort()
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 10_000)
+          void extractionChainPromise!.catch(() => {}).finally(() => {
+            clearTimeout(timer)
+            resolve()
+          })
+        })
+      }
     }
     flushPendingStageExits()
     pipeline.setStreamSink(null)
