@@ -177,10 +177,11 @@ describe('BoardsTranscript', () => {
 
     render(<RunGateStoreProvider><Host runId="rL" live /></RunGateStoreProvider>)
 
-    // TBO Ship5 T3: this audit round is history (a newer auditor pass is
-    // running) — open the 审核历史 fold to reach its 跳正文 button.
+    // TBO Ship5 T3/v2: this audit round is history (a newer auditor pass is
+    // running) — open the 审核历史 fold, expand the round, reach 跳正文.
     await waitFor(() => expect(screen.getByRole('button', { name: /审核历史/ })).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: /审核历史/ }))
+    fireEvent.click(screen.getByRole('button', { name: /展开/ }))
     await waitFor(() => expect(screen.getByRole('button', { name: '跳正文' })).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('tab', { name: '审读' }))
@@ -236,9 +237,10 @@ describe('BoardsTranscript', () => {
     })
 
     fireEvent.click(screen.getByRole('tab', { name: '审读' }))
-    // TBO Ship5 T3: no gate pending → the settled round folds into 审核历史
+    // TBO Ship5 T3/v2: no gate pending → the settled round folds into 审核历史
     await waitFor(() => expect(screen.getByRole('button', { name: /审核历史/ })).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: /审核历史/ }))
+    fireEvent.click(screen.getByRole('button', { name: /展开/ }))
     await waitFor(() => expect(screen.getByRole('button', { name: '跳正文' })).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: '跳正文' }))

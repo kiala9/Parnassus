@@ -111,6 +111,17 @@ export function ReviewBoard({
   const { history, current } = splitRounds(groups, reviseGate?.currentAuditSeq ?? null, live)
   // TBO Ship5 T3: 审核历史 folds closed by default; only current rounds spread.
   const [historyOpen, setHistoryOpen] = useState(false)
+  // TBO Ship5 v2 (E29): opened history shows mono summary lines (R5 · 72→90 ·
+  // 硬伤 1→0); a round's full read-only ledger renders on demand — the old
+  // stacked-cards default is retired.
+  const [openRounds, setOpenRounds] = useState<ReadonlySet<number>>(new Set())
+  const toggleRound = (i: number): void =>
+    setOpenRounds((prev) => {
+      const next = new Set(prev)
+      if (next.has(i)) next.delete(i)
+      else next.add(i)
+      return next
+    })
   // TBO Ship5 T4: extraction chips fold into a one-line strip (degraded copy —
   // no entity-count contract field exists; 段 = stage blocks, stays honest).
   const [extractionOpen, setExtractionOpen] = useState(false)
@@ -135,8 +146,10 @@ export function ReviewBoard({
     </div>
   )
 
+  // TBO Ship5 v2 (E29): the current round is a 裁决台面 — one film surface
+  // with hairline sections, no timeline rail / ring / nested card shells.
   const renderRound = (roundItems: TimelineItem[], roundIdx: number) => (
-    <section className="tx-review-round" key={roundIdx}>
+    <section className="tx-review-round vdk-desk" key={roundIdx}>
       <header className="tx-review-round-head">第 {roundIdx + 1} 轮审核</header>
       {roundItems.map((item) => {
         if (item.kind === 'block') {
@@ -230,7 +243,84 @@ export function ReviewBoard({
               <path d="m6 9 6 6 6-6" />
             </svg>
           </button>
-          {historyOpen && history.map((roundItems, i) => renderRound(roundItems, i))}
+          {historyOpen && (
+            <div className="vdk-hist-sub">
+              {history.map((roundItems, i) => {
+                const card = roundItems.find(
+                  (it): it is Extract<TimelineItem, { kind: 'audit' }> => it.kind === 'audit',
+                )?.card
+                const prevCard = history
+                  .slice(0, i)
+                  .flatMap((r) => r.filter((it) => it.kind === 'audit'))
+                  .at(-1)?.card
+                const score = card?.report.overallScore
+                const prevScore = prevCard?.report.overallScore
+                const blocks = card?.report.issues.filter((x) => x.severity === 'block').length
+                const prevBlocks = prevCard?.report.issues.filter((x) => x.severity === 'block').length
+                const opened = openRounds.has(i)
+                return (
+                  <div key={i}>
+                    <button
+                      type="button"
+                      className={`vdk-hist-line${opened ? ' is-open' : ''}`}
+                      aria-expanded={opened}
+                      onClick={() => toggleRound(i)}
+                    >
+                      <span className="vdk-hist-rn">R{i + 1}</span>
+                      {card?.stale ? (
+                        <span>已过期</span>
+                      ) : (
+                        <>
+                          <span>{prevScore ?? '—'} → {score ?? '—'}</span>
+                          {blocks !== undefined && <span>硬伤 {prevBlocks ?? '—'} → {blocks}</span>}
+                        </>
+                      )}
+                      <span className="vdk-hist-exp">{opened ? '收起 ▴' : '展开 ▸'}</span>
+                    </button>
+                    {opened && (
+                      <div className="vdk-hist-detail">
+                        {card && (
+                          <div className="vdk-hist-head">
+                            <span>
+                              审核{stampLabel(view, card.againstAttemptId) ? ` · ${stampLabel(view, card.againstAttemptId)}` : ''}
+                            </span>
+                            {card.stale && <span className="tx-stale-tag">已过期</span>}
+                          </div>
+                        )}
+                        {roundItems
+                          .filter((it): it is Extract<TimelineItem, { kind: 'block' }> => it.kind === 'block')
+                          .map((it) => renderBlock(it.block))}
+                        {card && card.report.issues.length === 0 && (
+                          <div className="tx-audit-empty">本轮无任何评论</div>
+                        )}
+                        {card?.report.issues.map((issue) => (
+                          <div key={issue.id} className="vdk-hist-iss">
+                            <span className={`vdk-gem vdk-gem-${issue.severity}`} aria-hidden="true" />
+                            <span className="vdk-hist-desc">{issue.description}</span>
+                            {issue.anchor?.matchQuality === 'none' && (
+                              <span className="card-badge card-badge--neutral">证据未锚定</span>
+                            )}
+                            {issue.anchor?.line !== undefined && (
+                              <span className="vdk-hist-l">L{issue.anchor.line}</span>
+                            )}
+                            {issue.anchor?.line !== undefined && (
+                              <button
+                                type="button"
+                                className="tx-jump-prose"
+                                onClick={() => onJumpToProse(card.againstAttemptId, issue.anchor?.line ?? null)}
+                              >
+                                跳正文
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </section>
       )}
       {extractionBlocks.length > 0 && (

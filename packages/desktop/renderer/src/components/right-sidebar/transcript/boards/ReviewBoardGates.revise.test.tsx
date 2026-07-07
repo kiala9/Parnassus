@@ -90,8 +90,10 @@ describe('ReviewBoardGates revise features', () => {
 
     // Check that we render the picker for active round (seq 2)
     expect(screen.getByTestId('revise-picker-root')).toBeInTheDocument()
-    // TBO Ship5 T3: the old round folds into 审核历史 — open it first
+    // TBO Ship5 T3/v2: the old round folds into 审核历史 — open it, then
+    // expand its summary line
     fireEvent.click(screen.getByRole('button', { name: /审核历史/ }))
+    fireEvent.click(screen.getByRole('button', { name: /展开/ }))
     // Old round (seq 1) should be read-only text, no checkbox
     const checkboxes = screen.getAllByRole('checkbox')
     expect(checkboxes).toHaveLength(1) // Only one checkbox for the picker item

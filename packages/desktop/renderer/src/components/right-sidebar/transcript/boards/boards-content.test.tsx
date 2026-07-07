@@ -126,10 +126,12 @@ describe('board content (presentational)', () => {
         onJumpToProse={vi.fn()}
       />,
     )
-    // TBO Ship5 T3: a lone stale round is history — open the fold to assert
+    // TBO Ship5 T3/v2: a lone stale round is history — open the fold, then
+    // expand its summary line to reach the ledger
     fireEvent.click(screen.getByRole('button', { name: /审核历史/ }))
+    fireEvent.click(screen.getByRole('button', { name: /展开/ }))
     expect(screen.getByText(/审核 · 对稿1/)).toBeInTheDocument()
-    expect(screen.getByText('已过期')).toBeInTheDocument()
+    expect(screen.getAllByText('已过期').length).toBeGreaterThan(0)
   })
 
   it('ReviewBoard hides stale badge when not stale', () => {

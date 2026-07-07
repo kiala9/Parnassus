@@ -76,11 +76,12 @@ function buildReviewView(): ReturnType<typeof reduceBoardsView> {
   ], META)
 }
 
-/** TBO Ship5 T3: 审核历史 folds closed by default — non-current rounds only
- *  render after opening the fold. */
+/** TBO Ship5 T3/v2: 审核历史 folds closed by default and opens onto mono
+ *  summary lines — content assertions expand every round's ledger too. */
 function openHistory(): void {
   const btn = screen.queryByRole('button', { name: /审核历史/ })
   if (btn) fireEvent.click(btn)
+  for (const exp of screen.queryAllByRole('button', { name: /展开/ })) fireEvent.click(exp)
 }
 
 describe('ReviewBoard', () => {
@@ -95,7 +96,13 @@ describe('ReviewBoard', () => {
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
     openHistory()
 
-    expect(screen.getByText('第 1 轮审核')).toBeInTheDocument()
+    // v2: a lone settled round lives behind one summary line; its ledger head
+    // carries the rescued attempt stamp (rescue-legacy-attempt-bindings) with
+    // no 旧档 badge and no stale tag
+    expect(screen.getByText('R1')).toBeInTheDocument()
+    const head = document.querySelector('.vdk-hist-head')
+    expect(head).not.toBeNull()
+    expect(head!.textContent).toMatch(/审核/)
     expect(screen.queryByText(/旧档/)).not.toBeInTheDocument()
     expect(screen.queryByText('已过期')).not.toBeInTheDocument()
   })
@@ -127,9 +134,9 @@ describe('ReviewBoard', () => {
     expect(stripHead.textContent).toMatch(/进行中 · 2 段/)
     fireEvent.click(stripHead)
     expect(strip!.querySelectorAll('.tx-review-stage')).toHaveLength(2)
-    // each audit pass is its own numbered group
-    expect(screen.getByText('第 1 轮审核')).toBeInTheDocument()
-    expect(screen.getByText('第 2 轮审核')).toBeInTheDocument()
+    // v2: each audit pass is its own summary line, ledgers expanded per round
+    expect(screen.getByText('R1')).toBeInTheDocument()
+    expect(screen.getByText('R2')).toBeInTheDocument()
     expect(screen.getAllByText(/审核 · 对稿1/)).toHaveLength(2)
   })
 
@@ -147,13 +154,13 @@ describe('ReviewBoard', () => {
     const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
     openHistory()
 
-    const groups = [...container.querySelectorAll('.tx-review-round')]
-    expect(groups).toHaveLength(2)
-    expect(groups[0]!.textContent).toContain('第 1 轮审核')
-    expect(groups[0]!.textContent).toContain('第一轮问题')
-    expect(groups[0]!.textContent).not.toContain('第二轮问题')
-    expect(groups[1]!.textContent).toContain('第 2 轮审核')
-    expect(groups[1]!.textContent).toContain('第二轮问题')
+    // v2: two summary lines, each expanding to its own ledger
+    expect(container.querySelectorAll('.vdk-hist-line')).toHaveLength(2)
+    const details = [...container.querySelectorAll('.vdk-hist-detail')]
+    expect(details).toHaveLength(2)
+    expect(details[0]!.textContent).toContain('第一轮问题')
+    expect(details[0]!.textContent).not.toContain('第二轮问题')
+    expect(details[1]!.textContent).toContain('第二轮问题')
   })
 
   // boss bug 2026-07-02: round 1 audit died on a rate-limited provider (no
@@ -173,10 +180,9 @@ describe('ReviewBoard', () => {
     const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
     openHistory()
 
-    const groups = [...container.querySelectorAll('.tx-review-round')]
-    expect(groups).toHaveLength(1)
-    expect(groups[0]!.textContent).toContain('第 1 轮审核')
-    expect(screen.queryByText('第 2 轮审核')).not.toBeInTheDocument()
+    // v2: the failed pass folds into the retry — exactly one summary line
+    expect(container.querySelectorAll('.vdk-hist-line')).toHaveLength(1)
+    expect(screen.queryByText('R2')).not.toBeInTheDocument()
   })
 
   it('stamps audit cards with 对稿N and stale tag on superseded head', () => {
@@ -185,11 +191,9 @@ describe('ReviewBoard', () => {
     openHistory()
 
     expect(screen.getByText(/审核 · 对稿1/)).toBeInTheDocument()
-    expect(screen.getByText('已过期')).toBeInTheDocument()
-    expect(document.querySelector('.tx-audit-report.is-stale')).toBeInTheDocument()
-
+    // v2: the stale round reads 已过期 on its summary line AND as the ledger tag
+    expect(screen.getAllByText('已过期')).toHaveLength(2)
     expect(screen.getByText(/审核 · 对稿2/)).toBeInTheDocument()
-    expect(screen.queryAllByText('已过期')).toHaveLength(1)
   })
 
   it('renders issue severity, description, and anchor line', () => {
