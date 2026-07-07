@@ -12,6 +12,10 @@ export interface ProseLinesProps {
    *  prose board splice inline redaction spans into the line. Return null to
    *  keep the default markdown rendering. */
   lineText?: (line: number, raw: string) => ReactNode | null
+  /** RX-E11: presentation label for the line number (baseline coordinate
+   *  system — "231" / "230.1"). Default = the display index itself. Purely
+   *  cosmetic: data-tx-line stays the display index for scroll anchoring. */
+  lineLabel?: (line: number) => string
 }
 
 type LineKind = 'h1' | 'h2' | 'quote' | 'hr' | 'list' | 'sentinel' | 'field' | 'hook-lane' | 'blank' | 'p'
@@ -112,7 +116,7 @@ function renderMarkdownLine(raw: string): {
   return { kind: 'p', node: renderInline(raw) }
 }
 
-export function ProseLines({ lines, flaggedLines = [], cursorOnLast = false, lineAfter, lineText }: ProseLinesProps) {
+export function ProseLines({ lines, flaggedLines = [], cursorOnLast = false, lineAfter, lineText, lineLabel }: ProseLinesProps) {
   const flagged = new Set(flaggedLines)
   let nextLineIsChapterTitle = false
   // Bug 5: a leading `--- … ---` block is the plan's YAML-ish frontmatter
@@ -144,7 +148,7 @@ export function ProseLines({ lines, flaggedLines = [], cursorOnLast = false, lin
         return (
           <div key={i} className="tx-line-group">
             <div className={cls} data-line={ln} data-tx-line={ln}>
-              <span className="tx-line-no" aria-hidden="true">{ln}</span>
+              <span className="tx-line-no" aria-hidden="true">{lineLabel?.(ln) ?? ln}</span>
               <span className="tx-line-text">{lineText?.(ln, text) ?? rendered.node}</span>
             </div>
             {lineAfter?.(ln)}

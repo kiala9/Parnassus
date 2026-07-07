@@ -823,3 +823,101 @@ describe('RX-E9 insert/delete traces', () => {
     expect(screen.getByText('+4')).toBeInTheDocument()
   })
 })
+
+// ── RX-E11: baseline coordinate system (boss 拍板 2026-07-07) ───────────────
+describe('RX-E11 baseline line numbers', () => {
+  const ledgerProse = (
+    ops: Array<Partial<BoardsView['prose']['editOps'][string][number]>> = [],
+  ) => baseProse({
+    attempts: [
+      {
+        attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+        status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+      },
+      {
+        attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+        status: 'committed', label: '稿2', issueIds: [], revision: 'sha256:b',
+        parentAttemptId: 'attempt-000001',
+      },
+    ],
+    headAttemptId: 'attempt-000002',
+    // parent (via readAttempt mock): 首段 / 中段 / 要删的行 / 尾段
+    // shown: 首段 / 插入的新行 / 中段 / 尾段 — the insert and the delete sit
+    // at different edit sites (adjacent del+ins would pair as a modified
+    // block per 决定 2, which is its own test in line-ledger.test.ts)
+    attemptText: { 'attempt-000002': ['首段', '插入的新行', '中段', '尾段'] },
+    editOps: {
+      'attempt-000002': ops.map((op, i) => ({
+        opId: `op-${i + 1}`, seq: i + 2, attemptId: 'attempt-000002', state: 'applied',
+        tool: 'insert', issueIds: [], summary: '改动', ...op,
+      } as BoardsView['prose']['editOps'][string][number])),
+    },
+  })
+
+  beforeEach(() => {
+    readAttempt.mockImplementation(async ({ attemptId }: { attemptId: string }) => ({
+      attemptId,
+      revision: 'sha256:a',
+      text: '首段\n中段\n要删的行\n尾段',
+    }))
+  })
+
+  it('inserted line shows 上邻行.x; unchanged lines keep parent numbers', async () => {
+    render(
+      <ProseBoard
+        prose={ledgerProse()}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-delrow')).toBeInTheDocument())
+    const nos = [...document.querySelectorAll('.tx-line-no')].map((el) => el.textContent)
+    expect(nos).toEqual(['1', '1.1', '2', '4'])
+  })
+
+  it('deleted parent line reserves its number as an ink row at the exact diff position', async () => {
+    render(
+      <ProseBoard
+        prose={ledgerProse()}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-delrow')).toBeInTheDocument())
+    const row = document.querySelector('.rx-delrow')!
+    expect(row.querySelector('.rx-delrow-no')!.textContent).toBe('3')
+    // the row hangs off display line 3 (after 中段 — diff exact, not clamped)
+    expect(row.closest('.tx-line-group')!.querySelector('[data-tx-line="3"]')).not.toBeNull()
+    // bare row (no matching op card): click expands the deleted original from the ledger
+    fireEvent.click(row.querySelector('.rx-strike')!)
+    expect(row.querySelector('.rx-trace.showing-old')!.textContent).toBe('要删的行')
+  })
+
+  it('a delete op card whose oldSnippet matches the deleted line attaches its pill to the ledger row', async () => {
+    render(
+      <ProseBoard
+        prose={ledgerProse([{
+          tool: 'delete', oldSnippet: '要删的行',
+          range: { baselineRevision: 'sha256:a', lineStart: 3, lineEnd: 3, charStart: 0, charEnd: 5 },
+          issueIds: ['issue-x1'], summary: '删冗句',
+        }])}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-delrow .rx-oppill')).toBeInTheDocument())
+    const row = document.querySelector('.rx-delrow')!
+    expect(row.querySelector('.rx-delrow-no')!.textContent).toBe('3')
+    // one row only — the card was claimed by the ledger, not double-rendered
+    expect(document.querySelectorAll('.rx-delrow')).toHaveLength(1)
+  })
+})

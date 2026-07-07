@@ -12,6 +12,7 @@ import type { ActivityState } from './activity-state'
 import { ProseFilmHead } from './ProseFilmHead'
 import { RedactionSpan } from './RedactionSpan'
 import { rxAdvance, rxToggleView, rxTraceFrom, type RxTrace } from './redaction-lifecycle'
+import { buildLineLedger, type LedgerDeleteRow } from './line-ledger'
 
 export type ProseScrollTarget = {
   attemptId: string | null
@@ -54,6 +55,24 @@ export function ProseBoard({
     : undefined
   const lines = buffered
     ?? (snapshot.state === 'ready' ? snapshot.lines : null)
+
+  // RX-E11: baseline coordinate system — when the viewport shows a COMMITTED
+  // reviser attempt, number its lines in the PARENT draft's coordinates
+  // (deleted lines reserve their number as ink rows; inserted lines ride
+  // 上邻行.x). Live working revisers already pin the parent baseline, so the
+  // ledger only applies to committed/replay views. 纯演出层.
+  const viewportNode = prose.attempts.find(
+    (a) => a.attemptId === resolution.viewportAttemptId,
+  )
+  const ledgerParentId =
+    viewportNode?.status === 'committed' && viewportNode.parentAttemptId
+      ? viewportNode.parentAttemptId
+      : null
+  const parentSnapshot = useAttemptSnapshot(bookId, chapter, ledgerParentId)
+  const parentLines = ledgerParentId
+    ? prose.attemptText[ledgerParentId]
+      ?? (parentSnapshot.state === 'ready' ? parentSnapshot.lines : null)
+    : null
 
   const cards = resolution.cards ?? []
   // TBO Ship1 B3: failed/aborted attempts' ops were never kept — anchoring
@@ -132,12 +151,53 @@ export function ProseBoard({
     }
   }
 
+  // RX-E11: the ledger owns exact delete-row positions + reserved numbers.
+  // Delete op cards whose oldSnippet matches a deleted parent line ATTACH to
+  // that ledger row (pill + trace); everything the ledger already places is
+  // pulled out of the clamped-anchor fallback path.
+  const ledger = lines && parentLines ? buildLineLedger(parentLines, lines) : null
+  type LedgerRowBinding = { row: LedgerDeleteRow; card: EditOpCard | null }
+  const ledgerRowsByLine = new Map<number, LedgerRowBinding[]>()
+  if (ledger) {
+    const claimed = new Set<string>()
+    for (const row of ledger.deleteRows) {
+      let match: EditOpCard | null = null
+      for (const bucket of deleteRowsByLine.values()) {
+        for (const card of bucket) {
+          if (claimed.has(card.opId)) continue
+          const firstOldLine = (card.oldSnippet ?? '').split('\n')[0]?.trim()
+          if (firstOldLine && firstOldLine === row.text.trim()) {
+            match = card
+            claimed.add(card.opId)
+            break
+          }
+        }
+        if (match) break
+      }
+      // afterDisplayLine 0 (top-of-file delete) clamps to line 1's slot —
+      // ProseLines has no before-first-line hook (v1 boundary).
+      const at = Math.max(1, row.afterDisplayLine)
+      const bucket = ledgerRowsByLine.get(at) ?? []
+      bucket.push({ row, card: match })
+      ledgerRowsByLine.set(at, bucket)
+    }
+    // Cards the ledger claimed leave the clamped fallback path.
+    if (claimed.size > 0) {
+      for (const [line, bucket] of [...deleteRowsByLine]) {
+        const rest = bucket.filter((c) => !claimed.has(c.opId))
+        if (rest.length === 0) deleteRowsByLine.delete(line)
+        else deleteRowsByLine.set(line, rest)
+      }
+    }
+  }
+
   // Materialize traces for the inline ops (in an effect: creating them needs a
   // rerender, and archive/reduced-motion land directly on settled). RX-E9:
   // delete-row cards join the same trace map (kind=delete settles instantly).
   const traceCards = [
     ...[...inlineByLine.values()].flat().map(({ card }) => card),
     ...[...deleteRowsByLine.values()].flat(),
+    ...[...ledgerRowsByLine.values()].flat().flatMap(({ card }) => (card ? [card] : [])),
   ]
   const inlineOpIds = traceCards.map((card) => card.opId).join(',')
   useEffect(() => {
@@ -199,14 +259,66 @@ export function ProseBoard({
     return <>{nodes}</>
   }
 
-  /** RX-E9: between-lines ink rows for applied deletes — the strike bar sits
-   *  under its clamped anchor line; clicking reveals the deleted original. */
+  // RX-E11: bare ledger rows (no matching op card) keep their own expand set.
+  const [bareOpen, setBareOpen] = useState<ReadonlySet<number>>(new Set())
+  const toggleBare = (oldLine: number): void => {
+    setBareOpen((prev) => {
+      const next = new Set(prev)
+      if (next.has(oldLine)) next.delete(oldLine)
+      else next.add(oldLine)
+      return next
+    })
+  }
+
+  /** RX-E9/E11: between-lines ink rows for deleted lines. Ledger rows sit at
+   *  their exact diff position with the RESERVED parent number; delete cards
+   *  the ledger couldn't claim fall back to the clamped lineStart anchor. */
   const rxLineAfter = (line: number): ReactNode | null => {
-    const rows = deleteRowsByLine.get(line)
-    if (!rows || rows.length === 0) return null
+    const ledgerRows = ledgerRowsByLine.get(line) ?? []
+    const clampedCards = deleteRowsByLine.get(line) ?? []
+    if (ledgerRows.length === 0 && clampedCards.length === 0) return null
     return (
       <>
-        {rows.map((card) => {
+        {ledgerRows.map(({ row, card }) => {
+          if (card) {
+            const trace = rxMapRef.current.get(card.opId)
+            if (!trace) return null
+            return (
+              <div key={`lg-${row.oldLine}`} className="rx-delrow">
+                <span className="rx-delrow-no" aria-hidden="true">{row.label}</span>
+                <RedactionSpan card={card} trace={trace} onToggle={() => toggleRx(card.opId)} />
+              </div>
+            )
+          }
+          const open = bareOpen.has(row.oldLine)
+          return (
+            <div key={`lg-${row.oldLine}`} className="rx-delrow">
+              <span className="rx-delrow-no" aria-hidden="true">{row.label}</span>
+              {open ? (
+                <span
+                  className="rx-trace showing-old"
+                  role="button"
+                  tabIndex={0}
+                  aria-label="被删原文（点击收起）"
+                  onClick={() => toggleBare(row.oldLine)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') toggleBare(row.oldLine) }}
+                >
+                  {row.text}
+                </span>
+              ) : (
+                <span
+                  className="rx-strike"
+                  role="button"
+                  tabIndex={0}
+                  aria-label="此行已删除，点击查看原文"
+                  onClick={() => toggleBare(row.oldLine)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') toggleBare(row.oldLine) }}
+                />
+              )}
+            </div>
+          )
+        })}
+        {clampedCards.map((card) => {
           const trace = rxMapRef.current.get(card.opId)
           if (!trace) return null
           return (
@@ -308,6 +420,7 @@ export function ProseBoard({
           lines={lines}
           cursorOnLast={cursorOnLast}
           {...(resolution.inline && !unkept ? { lineText: rxLineText, lineAfter: rxLineAfter } : {})}
+          {...(ledger ? { lineLabel: (ln: number) => ledger.labels[ln - 1] ?? String(ln) } : {})}
         />
       ) : snapshot.state === 'loading' ? (
         <div className="tx-board-placeholder">加载快照…</div>

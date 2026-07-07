@@ -6422,8 +6422,23 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
    clamped lineStart; the strike bar stretches so the row reads as a removed
    line, not a stray dash. */
 .rx-delrow {
-  padding: 1px 0 3px 34px; /* align with .tx-line-text past the line number */
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0 3px 0;
 }
+/* RX-E11: reserved parent line number on the ink row (baseline coordinates) */
+.rx-delrow-no {
+  flex: none;
+  width: 28px;
+  text-align: right;
+  font: 400 10px var(--font-mono);
+  color: var(--text-4);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-4) 55%, transparent);
+}
+/* clamped-fallback rows (no ledger number) keep the old indent */
+.rx-delrow > .rx-host:first-child { margin-left: 34px; }
 .rx-delrow .rx-strike {
   width: 120px;
   max-width: 60%;
