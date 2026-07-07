@@ -76,6 +76,9 @@ export const LlmFailureClassSchema = z.enum([
   "expensive-timeout",
   "permanent",
   "auth",
+  // Ship4 B1 (E16①): provider content-moderation rejection — additive, so
+  // archived events written before this class still parse.
+  "content-filter",
 ]);
 
 export type LlmFailureClass = z.infer<typeof LlmFailureClassSchema>;

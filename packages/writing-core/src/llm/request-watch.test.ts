@@ -183,6 +183,33 @@ describe('classification', () => {
     watch.start()
     expect(watch.onFailure(abort).kind).toBe('fail')
   })
+
+  // Ship4 B1 (E16①): provider content-moderation rejections get their own
+  // class — the dispatch layer reroutes once, the watch never retries them.
+  it('provider moderation rejections are content-filter', () => {
+    expect(classifyFailure(new Error('DataInspectionFailed: input data may contain inappropriate content'))).toBe('content-filter')
+    expect(classifyFailure(new Error('HTTP 400 {"error":{"code":"content_filter"}}'))).toBe('content-filter')
+    expect(classifyFailure(new Error('finish_reason content-filter'))).toBe('content-filter')
+    expect(classifyFailure(new Error('ContentPolicyViolationError: flagged'))).toBe('content-filter')
+    expect(classifyFailure(new Error('output blocked by content filtering policy'))).toBe('content-filter')
+  })
+
+  it('content-filter does not swallow neighbouring 4xx/429 classes (误伤防御)', () => {
+    expect(classifyFailure(new Error('HTTP 400 invalid params'))).toBe('permanent')
+    expect(classifyFailure(new Error('HTTP 429 too many requests'))).toBe('transient')
+    expect(classifyFailure(new Error('HTTP 401 Unauthorized'))).toBe('auth')
+  })
+
+  it('content-filter fails immediately in the watch (zero watch-level retries)', () => {
+    const { watch } = makeWatch()
+    watch.start()
+    const decision = watch.onFailure(new Error('DataInspectionFailed'))
+    expect(decision).toEqual({
+      kind: 'fail',
+      class: 'content-filter',
+      reason: 'DataInspectionFailed',
+    })
+  })
 })
 
 describe('backoff series', () => {

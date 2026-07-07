@@ -23,7 +23,12 @@ export type WatchPhase =
   | 'done'
   | 'failed'
 
-export type FailureClass = 'transient' | 'expensive-timeout' | 'permanent' | 'auth'
+export type FailureClass =
+  | 'transient'
+  | 'expensive-timeout'
+  | 'permanent'
+  | 'auth'
+  | 'content-filter'
 
 export interface WatchConfig {
   readonly ttfbMs: number
@@ -90,6 +95,19 @@ export function isAbortError(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError'
 }
 
+/** Ship4 B1 (E16①): provider content-moderation rejection signatures.
+ *  Extensible match table — one entry per provider family:
+ *  - DataInspectionFailed: 火山方舟 (Volcengine Ark) input/output moderation
+ *  - content_filter / content-filter: OpenAI-compat finish_reason & error code
+ *  - ContentPolicyViolation: OpenAI policy errors
+ *  - output blocked/filtered: Azure OpenAI-style moderation wording */
+export const CONTENT_FILTER_PATTERNS: readonly RegExp[] = [
+  /datainspectionfailed/i,
+  /content.?filter/i,
+  /contentpolicyviolation/i,
+  /output.*\b(blocked|filtered)\b/i,
+]
+
 export function classifyFailure(e: unknown): FailureClass {
   if (isAbortError(e)) return 'permanent' // user abort — never retried (T4 rethrows before health emission)
   if (e instanceof WatchTimeoutError) {
@@ -100,6 +118,10 @@ export function classifyFailure(e: unknown): FailureClass {
   const message = e instanceof Error ? e.message : String(e)
   if (/\b401\b|unauthor|invalid_token|expired/i.test(message)) return 'auth'
   if (/\b429\b|rate.?limit/i.test(message)) return 'transient'
+  // Before the 5xx/network buckets: moderation rejections ride 400-class
+  // responses, and the generic patterns above must win first (a 401 whose
+  // body mentions filtering is still auth).
+  if (CONTENT_FILTER_PATTERNS.some((p) => p.test(message))) return 'content-filter'
   if (/\b5\d\d\b|bad gateway|service unavailable|internal server error/i.test(message)) {
     return 'transient'
   }
@@ -204,6 +226,10 @@ export function createRequestWatch(
 
       switch (cls) {
         case 'permanent':
+          return fail()
+        case 'content-filter':
+          // Never retried at the watch level — same prompt, same verdict.
+          // The dispatch layer owns the one-shot provider reroute (B2).
           return fail()
         case 'auth': {
           authFailures += 1
