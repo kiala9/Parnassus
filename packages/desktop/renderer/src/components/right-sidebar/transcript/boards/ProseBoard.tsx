@@ -11,7 +11,7 @@ import { AttemptActivityBar } from './AttemptActivityBar'
 import type { ActivityState } from './activity-state'
 import { ProseFilmHead } from './ProseFilmHead'
 import { RedactionSpan } from './RedactionSpan'
-import { rxAdvance, rxToggleView, rxTraceFrom, type RxTrace } from './redaction-lifecycle'
+import { rxAdvance, rxTickChars, rxToggleView, rxTraceFrom, type RxTrace } from './redaction-lifecycle'
 import { buildLineLedger, type LedgerDeleteRow } from './line-ledger'
 import { IconArrowDown } from '../../../icons.js'
 
@@ -234,14 +234,18 @@ export function ProseBoard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inlineOpIds, live, reducedMotion])
 
-  // Serial reveal driver: one op types at a time, in op order.
+  // Serial reveal driver: one op types at a time, in op order. RX-E14: the
+  // pace scales with the backlog (batch write-tool bursts) so the show never
+  // falls more than the lag budget behind reality.
   useEffect(() => {
     if (!live || reducedMotion) return
     const timer = window.setInterval(() => {
       const map = rxMapRef.current
-      const next = [...map.values()].find((t) => t.phase !== 'settled')
+      const pending = [...map.values()].filter((t) => t.phase !== 'settled')
+      const next = pending[0]
       if (!next) return
-      map.set(next.opId, rxAdvance(next, 2))
+      const backlog = pending.reduce((n, t) => n + (t.targetChars - t.revealedChars), 0)
+      map.set(next.opId, rxAdvance(next, rxTickChars(backlog)))
       bumpRx()
     }, 45)
     return () => window.clearInterval(timer)
@@ -261,10 +265,30 @@ export function ProseBoard({
   const [spotlightBroken, setSpotlightBroken] = useState(false)
   const suppressUntilRef = useRef(0)
   const lastSpotlitRef = useRef<string | null>(null)
+  const wasSpotlightRef = useRef(false)
   useEffect(() => {
+    const was = wasSpotlightRef.current
+    wasSpotlightRef.current = spotlightActive
     if (!spotlightActive) {
       setSpotlightBroken(false)
       lastSpotlitRef.current = null
+      // RX-E14 收场快进 — ONLY on the reviser leaving the stage (true→false
+      // edge: commit/finish): settle whatever the queue had not performed,
+      // so the next viewport never shows a stray covering bar mid-reveal.
+      // (A live committed view starting cold keeps its covering intro.)
+      if (!was) return
+      const map = rxMapRef.current
+      let settled = false
+      for (const trace of map.values()) {
+        if (trace.phase === 'settled') continue
+        map.set(trace.opId, {
+          ...trace,
+          phase: 'settled',
+          revealedChars: trace.targetChars,
+        })
+        settled = true
+      }
+      if (settled) bumpRx()
     }
   }, [spotlightActive])
   const spotlightTo = (opId: string): void => {

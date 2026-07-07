@@ -75,3 +75,15 @@ export function rxToggleView(trace: RxTrace): RxTrace {
   if (trace.phase !== 'settled') return trace
   return { ...trace, view: trace.view === 'new' ? 'old' : 'new' }
 }
+
+/** RX-E14: batch backpressure. The serial reveal driver ticks every ~45ms;
+ *  a burst of write-tool ops piles thousands of chars into the queue, and a
+ *  fixed 2-chars-per-tick pace would fall minutes behind reality. Scale the
+ *  tick so the WHOLE backlog drains within the lag budget — shallow queues
+ *  keep the slow typewriter feel, deep ones type faster. */
+const RX_BASE_TICK_CHARS = 2
+const RX_LAG_BUDGET_TICKS = 133 // ≈6s at 45ms per tick
+
+export function rxTickChars(backlogChars: number): number {
+  return Math.max(RX_BASE_TICK_CHARS, Math.ceil(backlogChars / RX_LAG_BUDGET_TICKS))
+}

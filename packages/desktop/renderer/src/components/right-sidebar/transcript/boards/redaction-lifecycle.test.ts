@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EditOpCard } from './boards-view'
-import { rxAdvance, rxToggleView, rxTraceFrom } from './redaction-lifecycle'
+import { rxAdvance, rxTickChars, rxToggleView, rxTraceFrom } from './redaction-lifecycle'
 
 function card(overrides: Partial<EditOpCard> = {}): EditOpCard {
   return {
@@ -86,5 +86,21 @@ describe('rxToggleView — 原文↔改文, pure view state', () => {
     const t = rxTraceFrom(card(), { live: true, reducedMotion: false })!
     expect(t.phase).toBe('covering')
     expect(rxToggleView(t).view).toBe('new')
+  })
+})
+
+// RX-E14: batch backpressure — a burst of write-tool ops must not let the
+// reveal queue fall unboundedly behind reality.
+describe('rxTickChars', () => {
+  it('shallow backlog keeps the base typing pace', () => {
+    expect(rxTickChars(40)).toBe(2)
+    expect(rxTickChars(0)).toBe(2)
+  })
+
+  it('deep backlog accelerates so the whole queue drains within the lag budget', () => {
+    // 2000 chars over ~133 ticks (6s at 45ms) ⇒ ~16 chars per tick
+    expect(rxTickChars(2000)).toBeGreaterThanOrEqual(15)
+    // monotonic: deeper backlog never ticks slower
+    expect(rxTickChars(4000)).toBeGreaterThanOrEqual(rxTickChars(2000))
   })
 })
