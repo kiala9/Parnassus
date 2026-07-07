@@ -90,6 +90,7 @@ describe('board content (presentational)', () => {
     chapter: 21,
     status: 'running',
     recordingComplete: true,
+    livePhase: null,
     plan: { blocks: [] },
     prose: {
       legacy: false,

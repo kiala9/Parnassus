@@ -25,6 +25,7 @@ function snap(over: Partial<ActivitySnapshot> = {}): ActivitySnapshot {
     thinkingChars: 0,
     lastTextAt: null,
     streamedChars: 0,
+    atHumanGate: false,
     streamDone: false,
     editsApplied: 0,
     lastEditOpAt: null,
@@ -290,5 +291,34 @@ describe('activityHoverLabel', () => {
     expect(
       activityHoverLabel({ phase: 'repairing', elapsedSec: 18, counters: { rewriteAttempt: 2 } }),
     ).toBeNull()
+  })
+})
+
+// ch32 E24 Bug C: a HUMAN gate (awaiting_decisions / continuity acceptance)
+// must never read as 「等待模型响应」 — the model is done, the user is the
+// one holding the run.
+describe('deriveActivity — human gate (gated phase)', () => {
+  it('atHumanGate wins over the waiting fallback', () => {
+    const state = deriveActivity(
+      snap({ atHumanGate: true, lastVisibleOutputAt: NOW - 400_000 }),
+      NOW,
+    )
+    expect(state?.phase).toBe('gated')
+    expect(state?.elapsedSec).toBe(400)
+  })
+
+  it('strip + bar copy say 等待决策, hover face is null', () => {
+    const gated = { phase: 'gated' as const, elapsedSec: 447, counters: {} }
+    expect(activityStripLabel(gated)).toBe('等待决策 · 7m27s')
+    expect(activityBarLabel(gated)).toBe('等待决策 · 7m27s')
+    expect(activityHoverLabel(gated)).toBeNull()
+  })
+
+  it('not at a gate: waiting fallback unchanged (regression)', () => {
+    const state = deriveActivity(
+      snap({ lastVisibleOutputAt: NOW - 61_000 }),
+      NOW,
+    )
+    expect(state?.phase).toBe('waiting')
   })
 })

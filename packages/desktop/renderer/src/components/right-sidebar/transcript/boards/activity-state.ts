@@ -12,6 +12,7 @@
  *
  * Phase resolution order (first match wins):
  *   1. not running                                → null
+ *   1b. at a human gate (awaiting_decisions…)     → gated (等待决策)
  *   2. edit-op fresh                              → editing
  *   3. writing stage + stream done + >1 llm.call  → repairing
  *   4. text delta fresh                           → streaming (board bar
@@ -34,10 +35,15 @@ export type ActivityPhase =
   | 'editing'
   | 'repairing'
   | 'waiting'
+  | 'gated'
 
 export interface ActivitySnapshot {
   /** view.status === 'running' — the "agent 在场" gate. */
   running: boolean
+  /** ch32 E24 Bug C: pipeline sits at a HUMAN gate (awaiting_decisions /
+   *  awaiting_continuity_acceptance) — the run is held by the user, not the
+   *  model; 「等待模型响应」 would blame the wrong party. */
+  atHumanGate: boolean
   /** Currently running stage id, null when unknown. */
   stage: string | null
   healthState: LlmHealthState | null
@@ -98,6 +104,16 @@ export function deriveActivity(
     t !== null && now - t <= FRESH_WINDOW_MS
   const elapsedFrom = (t: number): number =>
     Math.max(0, Math.floor((now - t) / 1000))
+
+  // Human gate outranks every model-activity signal: nothing the model does
+  // matters while the user holds the run.
+  if (snap.atHumanGate) {
+    return {
+      phase: 'gated',
+      elapsedSec: elapsedFrom(snap.lastVisibleOutputAt),
+      counters: {},
+    }
+  }
 
   const retryCounters: ActivityState['counters'] =
     snap.healthState === 'retrying'
@@ -203,6 +219,8 @@ export function activityStripLabel(state: ActivityState): string {
       return `第 ${state.counters.rewriteAttempt ?? 1} 次重写中 · ${t}`
     case 'waiting':
       return `等待模型响应 · ${t}`
+    case 'gated':
+      return `等待决策 · ${t}`
   }
 }
 
@@ -247,5 +265,7 @@ export function activityBarLabel(state: ActivityState): string {
       return `字数不足自修 · 第 ${state.counters.rewriteAttempt ?? 1} 次重写中 · ${t}${retry}`
     case 'waiting':
       return `等待模型响应 · ${t}${retry}`
+    case 'gated':
+      return `等待决策 · ${t}`
   }
 }

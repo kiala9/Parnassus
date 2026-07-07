@@ -56,6 +56,7 @@ function view(over: Partial<BoardsView> = {}): BoardsView {
     chapter: 21,
     status: 'running',
     recordingComplete: true,
+    livePhase: null,
     plan: { blocks: [] },
     prose: {
       legacy: false,

@@ -546,3 +546,31 @@ describe('boards-view causeCategory (TBO Ship1 B4)', () => {
     expect(view.prose.attempts[0]!.causeCategory).toBeUndefined()
   })
 })
+
+// ch32 E24 Bug C: the strip heartbeat needs to know when the pipeline sits at
+// a HUMAN gate — 「等待模型响应」 while awaiting_decisions blames the model
+// for the user's own pending decision.
+describe('boards-view livePhase', () => {
+  const enter = (seq: number, stage: string): RunArchiveEvent =>
+    ({ type: 'stage-entered', t: seq, stage, agent: stage } as RunArchiveEvent)
+
+  it('tracks every stage-entered, including non-content gate phases', () => {
+    const view = reduceBoardsView(
+      [enter(0, 'writing'), enter(1, 'auditing'), enter(2, 'awaiting_decisions')],
+      META,
+    )
+    expect(view.livePhase).toBe('awaiting_decisions')
+  })
+
+  it('moves off the gate when a content stage re-enters', () => {
+    const view = reduceBoardsView(
+      [enter(0, 'awaiting_decisions'), enter(1, 'revising')],
+      META,
+    )
+    expect(view.livePhase).toBe('revising')
+  })
+
+  it('null before any stage-entered', () => {
+    expect(reduceBoardsView([], META).livePhase).toBeNull()
+  })
+})

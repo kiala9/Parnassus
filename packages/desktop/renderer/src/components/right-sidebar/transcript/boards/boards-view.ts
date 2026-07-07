@@ -102,6 +102,10 @@ export interface BoardsView {
   status: RunMeta['status']
   /** Mirrors meta.recordingComplete — false ⇒ transcript shows the 录像不完整 warning. */
   recordingComplete: boolean
+  /** ch32 E24 Bug C: latest stage-entered phase, INCLUDING non-content gate
+   *  phases (awaiting_decisions / awaiting_continuity_acceptance) — the strip
+   *  heartbeat needs to know a HUMAN holds the run, not the model. */
+  livePhase: string | null
   staged?: RunStagedInfo
   plan: { blocks: StageBlock[] }
   prose: {
@@ -134,6 +138,7 @@ function emptyView(meta: RunMeta): BoardsView {
     chapter: meta.chapter,
     status: meta.status,
     recordingComplete: meta.recordingComplete,
+    livePhase: null,
     ...(meta.status !== 'purged' && meta.staged ? { staged: meta.staged } : {}),
     plan: { blocks: [] },
     prose: {
@@ -452,6 +457,7 @@ export function reduceBoardsView(events: readonly RunArchiveEvent[], meta: RunMe
       }
 
       case 'stage-entered': {
+        view.livePhase = ev.stage
         if (!CONTENT_PHASES.has(ev.stage)) break
         lastClosedLegacyAttemptId = null
         lastClosedLegacyStage = null

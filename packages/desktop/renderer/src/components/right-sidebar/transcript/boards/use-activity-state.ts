@@ -33,6 +33,9 @@ import {
   type ActivityState,
 } from './activity-state'
 
+/** ch32 E24 Bug C: phases where the USER holds the run. */
+const HUMAN_GATE_PHASES = new Set(['awaiting_decisions', 'awaiting_continuity_acceptance'])
+
 interface SignalRefs {
   runId: string | null
   stageKey: string | null
@@ -175,6 +178,7 @@ export function useActivityState(
 
   const snap: ActivitySnapshot = {
     running: true,
+    atHumanGate: view.livePhase !== null && HUMAN_GATE_PHASES.has(view.livePhase),
     stage: current?.stage ?? null,
     healthState: healthLatest?.state ?? null,
     healthAttempt: healthLatest?.attempt ?? null,
