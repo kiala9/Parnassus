@@ -18,6 +18,7 @@ import { getModelHandle } from './model-handle.js'
 import {
   executeStreamWithInstrumentation,
   executeWithInstrumentation,
+  withContentFilterReroute,
 } from './pi-runner.js'
 
 declare module '../pipeline/agent-registry.js' {
@@ -86,6 +87,14 @@ export interface AgentRuntimeRequest {
   readonly signal?: AbortSignal
   readonly sessionId?: string
   readonly parentSessionId?: string
+  /**
+   * Ship4 B2 (E16①): reroute candidates for content-filter rejections,
+   * computed at the route-resolution layer (Router.alternates — the runtime
+   * has no Router). On a content-filter failure the runtime re-dispatches
+   * ONCE to the first candidate that differs from `route`; anything else
+   * surfaces unchanged.
+   */
+  readonly alternateRoutes?: ReadonlyArray<ResolvedRoute>
   /**
    * Audit Token Economy v1 (spec §4.2): index into this request's
    * NON-system messages whose last content block should carry an explicit
@@ -165,13 +174,15 @@ export class PiAiAgentRuntime implements AgentRuntime {
   ) {}
 
   async execute(req: AgentRuntimeRequest): Promise<AgentRuntimeResult> {
-    return executeWithInstrumentation(
-      this.providerStore,
-      this.bus,
-      this.options.verboseHandler,
-      req,
-      this.options.apiCallLogHandler,
-      this.options.oauthStore,
+    return withContentFilterReroute(this.bus, req, (r) =>
+      executeWithInstrumentation(
+        this.providerStore,
+        this.bus,
+        this.options.verboseHandler,
+        r,
+        this.options.apiCallLogHandler,
+        this.options.oauthStore,
+      ),
     )
   }
 
@@ -179,14 +190,16 @@ export class PiAiAgentRuntime implements AgentRuntime {
     req: AgentRuntimeRequest,
     callbacks: AgentRuntimeStreamCallbacks,
   ): Promise<AgentRuntimeResult> {
-    return executeStreamWithInstrumentation(
-      this.providerStore,
-      this.bus,
-      this.options.verboseHandler,
-      req,
-      callbacks,
-      this.options.apiCallLogHandler,
-      this.options.oauthStore,
+    return withContentFilterReroute(this.bus, req, (r) =>
+      executeStreamWithInstrumentation(
+        this.providerStore,
+        this.bus,
+        this.options.verboseHandler,
+        r,
+        callbacks,
+        this.options.apiCallLogHandler,
+        this.options.oauthStore,
+      ),
     )
   }
 

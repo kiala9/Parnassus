@@ -87,6 +87,50 @@ export class Router {
     bus.emit(event);
   }
 
+  /**
+   * Ship4 B2 (E16①): reroute candidates for content-filter rejections —
+   * the agent's configured models minus the chosen one (array order
+   * preserved), with the defaults route appended when it is not already
+   * among them. An agent with no configured models has no alternates:
+   * defaults IS its route, there is nowhere else to go.
+   */
+  alternates(query: RouteQuery): ResolvedRoute[] {
+    const models = this.config.agents?.[query.agent]?.models ?? [];
+    if (models.length === 0) return [];
+    let chosen: ModelRoute | undefined;
+    if (query.chapterTag) {
+      chosen = models.find((m) => m.tags.includes(query.chapterTag!));
+    }
+    if (!chosen) chosen = models.find((m) => m.primary);
+    const out: ResolvedRoute[] = [];
+    for (const m of models) {
+      if (m === chosen) continue;
+      const resolved: ResolvedRoute = {
+        matched: true,
+        provider: m.provider,
+        model: m.model,
+        temperature: m.temperature,
+      };
+      const maxTokens = m.maxTokens ?? this.config.defaults.maxTokens;
+      if (maxTokens !== undefined) resolved.maxTokens = maxTokens;
+      if (m.retries) resolved.retries = m.retries;
+      if (m.reasoningEffort !== undefined) {
+        resolved.reasoningEffort = m.reasoningEffort;
+      }
+      out.push(resolved);
+    }
+    const defaults = this.fallback();
+    const sameAsDefaults = (provider: string, model: string): boolean =>
+      provider === defaults.provider && model === defaults.model;
+    if (
+      !out.some((r) => sameAsDefaults(r.provider, r.model))
+      && !(chosen && sameAsDefaults(chosen.provider, chosen.model))
+    ) {
+      out.push(defaults);
+    }
+    return out;
+  }
+
   /** Returns the fallback route used when no match is found. */
   fallback(): ResolvedRoute {
     const resolved: ResolvedRoute = {

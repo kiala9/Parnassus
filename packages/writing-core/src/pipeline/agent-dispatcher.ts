@@ -50,6 +50,9 @@ export async function dispatchAgent(
     query.chapterTag = req.chapterTag
   }
   const route = deps.router.resolve(query)
+  // Ship4 B2: content-filter reroute candidates (no route override exists on
+  // the standalone dispatch path).
+  const alternateRoutes = deps.router.alternates(query)
 
   const ctx: AgentContext = {
     runtime: deps.runtime,
@@ -58,6 +61,7 @@ export async function dispatchAgent(
     chapter: req.chapter ?? 0,
     stage: req.stage,
     route,
+    ...(alternateRoutes.length > 0 ? { alternateRoutes } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
   }
 

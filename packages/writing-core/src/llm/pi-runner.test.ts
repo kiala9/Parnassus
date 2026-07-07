@@ -8,7 +8,7 @@ import {
   injectAnthropicCacheBoundary,
   STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS,
 } from './pi-runner.js'
-import type { AgentRuntimeRequest } from './agent-runtime.js'
+import { PiAiAgentRuntime, type AgentRuntimeRequest } from './agent-runtime.js'
 import type {
   ModelHandle,
   PresetConfig,
@@ -1227,5 +1227,107 @@ describe('Audit Token Economy v1: anthropic cache boundary', () => {
     expect(injectAnthropicCacheBoundary(null, 0)).toBeUndefined()
     expect(injectAnthropicCacheBoundary({ messages: [] }, 0)).toBeUndefined()
     expect(injectAnthropicCacheBoundary({ messages: [{ content: [] }] }, 0)).toBeUndefined()
+  })
+})
+
+// ── Ship4 B2: content-filter auto-reroute (one shot) ────────────────────────
+describe('Ship4 B2: content-filter auto-reroute', () => {
+  const altRoute = {
+    matched: true,
+    provider: 'p1',
+    model: 'gpt-5-mini',
+    temperature: 0.7,
+  } as const
+
+  function makeRuntime(bus: EventBus): PiAiAgentRuntime {
+    return new PiAiAgentRuntime(providerStore, bus)
+  }
+
+  it('primary content-filter + alternate success → rerouted result marked degraded', async () => {
+    piAiMocks.complete
+      .mockRejectedValueOnce(new Error('DataInspectionFailed: input moderated'))
+      .mockResolvedValueOnce(responseWithText('rerouted text'))
+    const { bus, events } = makeBus()
+    const result = await makeRuntime(bus).execute(
+      baseReq({ alternateRoutes: [altRoute] }),
+    )
+    expect(result.content).toBe('rerouted text')
+    expect(result.status).toBe('degraded')
+    expect(result.stopReason).toBe('content-filter-rerouted')
+    const calls = events.filter((e) => e.type === 'llm.call')
+    expect(calls).toHaveLength(2)
+    expect(calls[0]!.status).toBe('failed')
+    expect(calls[1]!.route.model).toBe('gpt-5-mini')
+    const reroutes = events.filter(
+      (e) => e.type === 'degradation' && e.source === 'content-filter-reroute',
+    )
+    expect(reroutes).toHaveLength(1)
+  })
+
+  it('both routes content-filter → surfaced error says 已自动换线仍失败', async () => {
+    piAiMocks.complete
+      .mockRejectedValueOnce(new Error('DataInspectionFailed: primary'))
+      .mockRejectedValueOnce(new Error('DataInspectionFailed: alternate'))
+    const { bus, events } = makeBus()
+    await expect(
+      makeRuntime(bus).execute(baseReq({ alternateRoutes: [altRoute] })),
+    ).rejects.toThrow(/内容审查拒绝，已自动换线仍失败/)
+    expect(events.filter((e) => e.type === 'llm.call')).toHaveLength(2)
+  })
+
+  it('no alternates → original error surfaces, zero reroute', async () => {
+    piAiMocks.complete.mockRejectedValue(new Error('DataInspectionFailed: input moderated'))
+    const { bus, events } = makeBus()
+    await expect(makeRuntime(bus).execute(baseReq())).rejects.toThrow(/DataInspectionFailed/)
+    expect(events.filter((e) => e.type === 'llm.call')).toHaveLength(1)
+    expect(piAiMocks.complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('alternate identical to the primary route → treated as no alternate', async () => {
+    piAiMocks.complete.mockRejectedValue(new Error('DataInspectionFailed: input moderated'))
+    const { bus } = makeBus()
+    const req = baseReq()
+    await expect(
+      makeRuntime(bus).execute(baseReq({ alternateRoutes: [req.route] })),
+    ).rejects.toThrow(/DataInspectionFailed/)
+    expect(piAiMocks.complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('non-content-filter failures never reroute (permanent 400 regression)', async () => {
+    piAiMocks.complete.mockRejectedValue(new Error('HTTP 400 invalid params'))
+    const { bus, events } = makeBus()
+    await expect(
+      makeRuntime(bus).execute(baseReq({ alternateRoutes: [altRoute] })),
+    ).rejects.toThrow(/400/)
+    expect(piAiMocks.complete).toHaveBeenCalledTimes(1)
+    expect(
+      events.filter((e) => e.type === 'degradation' && e.source === 'content-filter-reroute'),
+    ).toHaveLength(0)
+  })
+
+  it('streaming path reroutes too', async () => {
+    const failing = async function* () {
+      throw new Error('DataInspectionFailed: stream moderated')
+      yield { type: 'text_delta', delta: '' } as const // unreachable — generator typing
+    }
+    const succeeding = async function* () {
+      yield { type: 'text_delta', delta: 'rerouted stream' } as const
+      yield {
+        type: 'done',
+        reason: 'stop',
+        message: responseWithText('rerouted stream'),
+      } as const
+    }
+    piAiMocks.stream
+      .mockImplementationOnce(() => failing())
+      .mockImplementationOnce(() => succeeding())
+    const { bus } = makeBus()
+    const result = await makeRuntime(bus).stream(
+      baseReq({ alternateRoutes: [altRoute] }),
+      {},
+    )
+    expect(result.content).toBe('rerouted stream')
+    expect(result.status).toBe('degraded')
+    expect(result.stopReason).toBe('content-filter-rerouted')
   })
 })

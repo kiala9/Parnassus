@@ -92,6 +92,39 @@ describe("Router", () => {
     expect(resolved.model).toBe("D");
   });
 
+  // Ship4 B2: alternates — the reroute candidates for content-filter
+  // rejections. Everything the agent configured except the chosen route, in
+  // array order, with defaults appended when distinct.
+  it("alternates: configured non-chosen models in order, defaults appended", () => {
+    const router = new Router(makeSelectionConfig());
+    const alternates = router.alternates({ agent: "writer" });
+    // chosen = A (primary); alternates = B (the other configured model) + defaults D
+    expect(alternates.map((r) => r.model)).toEqual(["B", "D"]);
+    expect(alternates[0]!.provider).toBe("anthropic");
+    expect(alternates[0]!.temperature).toBe(0.8);
+  });
+
+  it("alternates: chapterTag winner excluded, primary becomes first alternate", () => {
+    const router = new Router(makeSelectionConfig());
+    const alternates = router.alternates({ agent: "writer", chapterTag: "climax" });
+    expect(alternates.map((r) => r.model)).toEqual(["A", "D"]);
+  });
+
+  it("alternates: agent with no configured models has none (defaults IS the route)", () => {
+    const router = new Router(makeSelectionConfig());
+    expect(router.alternates({ agent: "extractor" })).toEqual([]);
+  });
+
+  it("alternates: defaults not appended when identical to a configured alternate", () => {
+    const router = new Router(
+      makeSelectionConfig({
+        defaults: { provider: "anthropic", model: "B", temperature: 0.7 },
+      }),
+    );
+    const alternates = router.alternates({ agent: "writer" });
+    expect(alternates.map((r) => r.model)).toEqual(["B"]);
+  });
+
   it("selects the first matching tagged model in array order", () => {
     const router = new Router(
       makeConfig({

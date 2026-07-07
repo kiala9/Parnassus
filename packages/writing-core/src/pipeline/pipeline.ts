@@ -4103,6 +4103,12 @@ export class Pipeline {
       queryArgs.chapterTag = this.currentChapterTag;
     }
     const route = this.resolveRoute(queryArgs);
+    // Ship4 B2: reroute candidates for content-filter rejections. Skipped
+    // while a per-run route override pins the model (the override IS the
+    // user's explicit choice — silently touring other providers would
+    // violate it).
+    const alternateRoutes =
+      this.routeOverride === undefined ? this.router.alternates(queryArgs) : [];
     const continuationFrom = this.resumeContinuation;
     this.resumeContinuation = undefined;
     const ctx: AgentContext = {
@@ -4112,6 +4118,7 @@ export class Pipeline {
       chapter: this.chapter(),
       stage,
       route,
+      ...(alternateRoutes.length > 0 ? { alternateRoutes } : {}),
       ...(signal ? { signal } : {}),
       ...(this.streamSink ? { onAgentDelta: this.streamSink } : {}),
       ...(continuationFrom !== undefined ? { continuationFrom } : {}),

@@ -368,6 +368,65 @@ export function injectAnthropicCacheBoundary(
   return undefined
 }
 
+/**
+ * Ship4 B2 (E16①): one-shot provider reroute on content-filter rejection.
+ * Wraps both runtime dispatch paths (execute + stream). Rules:
+ * - only fires when the failure classifies as 'content-filter';
+ * - takes the FIRST alternate that differs from the primary route — never a
+ *   retry loop (防烧钱: same prompt costs money on every provider it visits);
+ * - the reroute is announced via a degradation event (NoSilentFallback) and
+ *   the rerouted result is marked degraded with a dedicated stopReason;
+ * - a second content-filter verdict surfaces with the 已换线 prefix; any
+ *   other failure from the alternate surfaces unchanged.
+ * Each inner dispatch still emits its own llm.call event (failed + then
+ * whatever the alternate does), so the ledger shows both calls.
+ */
+export async function withContentFilterReroute(
+  bus: EventBus,
+  req: AgentRuntimeRequest,
+  run: (req: AgentRuntimeRequest) => Promise<AgentRuntimeResult>,
+): Promise<AgentRuntimeResult> {
+  try {
+    return await run(req)
+  } catch (err) {
+    if (classifyFailure(err) !== 'content-filter') throw err
+    const alternate = (req.alternateRoutes ?? []).find(
+      (r) => r.provider !== req.route.provider || r.model !== req.route.model,
+    )
+    if (!alternate) throw err
+    const originalMessage = err instanceof Error ? err.message : String(err)
+    bus.emit({
+      type: 'degradation',
+      eventId: genId('deg'),
+      timestamp: nowIso(),
+      bookId: req.bookId,
+      ...(req.chapter !== undefined ? { chapter: req.chapter } : {}),
+      source: 'content-filter-reroute',
+      reason: originalMessage,
+      attemptedAction:
+        `${req.agent} ${req.stage} via ${req.route.provider}/${req.route.model}`,
+      fallbackAction:
+        `content-filter rejection — re-dispatching once via ${alternate.provider}/${alternate.model}`,
+    })
+    let result: AgentRuntimeResult
+    try {
+      // Alternates are consumed: the rerouted dispatch carries none, so a
+      // second content-filter verdict cannot cascade into a provider tour.
+      result = await run({ ...req, route: alternate, alternateRoutes: [] })
+    } catch (err2) {
+      if (classifyFailure(err2) === 'content-filter') {
+        throw new Error(`内容审查拒绝，已自动换线仍失败 — ${originalMessage}`)
+      }
+      throw err2
+    }
+    return {
+      ...result,
+      status: 'degraded',
+      stopReason: 'content-filter-rerouted',
+    }
+  }
+}
+
 export async function executeWithInstrumentation(
   providerStore: ProviderStoreReadable,
   bus: EventBus,

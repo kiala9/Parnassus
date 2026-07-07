@@ -68,6 +68,9 @@ export interface AgentContext {
   readonly chapter: number;
   readonly stage: PipelinePhase;
   readonly route: ResolvedRoute;
+  /** Ship4 B2: content-filter reroute candidates (Router.alternates), carried
+   *  to the runtime request by BaseAgent. Absent ⇒ no reroute possible. */
+  readonly alternateRoutes?: ReadonlyArray<ResolvedRoute>;
   /**
    * P6-3a: optional streaming sink. When present, stream-capable agents
    * forward token deltas here. Absent means agents use the buffered execute()

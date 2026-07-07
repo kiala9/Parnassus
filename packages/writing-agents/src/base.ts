@@ -178,6 +178,9 @@ export abstract class BaseAgent<TIn, TOut>
       ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
       messages,
       route: ctx.route,
+      ...(ctx.alternateRoutes !== undefined && ctx.alternateRoutes.length > 0
+        ? { alternateRoutes: ctx.alternateRoutes }
+        : {}),
       ...(tools !== undefined && tools.length > 0 ? { tools: [...tools] } : {}),
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     };
