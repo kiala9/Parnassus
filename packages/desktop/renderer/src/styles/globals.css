@@ -7078,4 +7078,48 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .tx-board-gates .scw-btn-primary:hover,
 .tx-board-gates .cag-issue-decide .rev-run:hover { background: var(--brand-hover); }
+/* ── v2e (boss: 实物仍是「板上摆卡」，mock 是紧凑方块通排) ── 去卡化：
+   审读板一根柱子——三联屏/裁决台面/等待决策/审核历史/事实抽取/三 gate 全部
+   贴板身边缘（吃掉 pane 的 8px/10px 内边距）、方角、零段间距，只留 hairline
+   接缝。规划/正文板不受影响（选择器全部审读件作用域）。 */
+.tx-board-pane > .vdk-triptych {
+  margin: -8px -10px 0;
+  border-radius: 0;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+}
+.tx-review-board .vdk-desk {
+  margin: 0 -10px;
+  border-radius: 0;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+}
+.tx-review-board .tx-activity-bar {
+  margin: 0 -10px;
+  border-radius: 0;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.tx-review-board .vdk-history { margin: 0 -10px; }
+.tx-review-board .tx-review-extraction { margin: 0 -10px; }
+.vdk-history-head {
+  border-radius: 0;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+}
+.vdk-hist-sub { border-radius: 0; }
+.tx-board-gates { display: flex; flex-direction: column; gap: 0; margin: 0 -10px; }
+.tx-board-gates .cag-gate,
+.tx-board-gates .scw-card {
+  margin: 0;
+  border-radius: 0;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+}
 /* TBO Ship5 END */
