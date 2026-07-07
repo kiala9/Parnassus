@@ -14,15 +14,32 @@ import { IconActivity } from '../../../icons.js'
  * LCD A2: streaming no longer self-hides here — the strip label shows 输出中
  * (the LCD window sits far from the prose pane; the board bar keeps hiding).
  */
+/** LCD A5: active-phase words (思考中/输出中, fixed 3 chars) get the LED
+ *  char-wave — a lit dot sweeping across the word, discrete jumps only.
+ *  Other phases render plain text. */
+const WAVE_PHASES = new Set(['thinking', 'streaming'])
+
 export function HeartbeatChip({ activity }: { readonly activity: ActivityState | null }) {
   if (activity === null) return null
   if (activity.counters.retryAttempt !== undefined) return null
   const label = activityStripLabel(activity)
   if (label === '') return null
+  const wave = WAVE_PHASES.has(activity.phase)
   return (
     <span className="tx-heartbeat" role="status">
       <IconActivity size={11} />
-      {label}
+      {wave ? (
+        <>
+          <span className="tx-lcd-wave">
+            {[...label.slice(0, 3)].map((ch, i) => (
+              <span key={i}>{ch}</span>
+            ))}
+          </span>
+          {label.slice(3)}
+        </>
+      ) : (
+        label
+      )}
     </span>
   )
 }

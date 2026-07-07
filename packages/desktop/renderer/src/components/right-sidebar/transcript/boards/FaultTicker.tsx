@@ -62,7 +62,9 @@ export function FaultTicker({
 
   return (
     <div
-      className={`tkr-inline is-${kind}`}
+      // LCD A5: bare — the .tx-lcd-bar shell paints the screen; the ticker
+      // keeps only its in-screen content (cell + window + hover overlay).
+      className={`tkr-inline is-bare is-${kind}`}
       role="button"
       tabIndex={0}
       aria-label={`${faultKindLabel(kind)} · 查看事故详情`}
