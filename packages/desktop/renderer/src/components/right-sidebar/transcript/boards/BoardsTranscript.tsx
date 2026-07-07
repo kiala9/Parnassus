@@ -204,6 +204,9 @@ export function BoardsTranscript({
         onUserSwipe={(board) => dispatch({ type: 'user-gesture', board })}
         followEnabled={live && view.status === 'running'}
         followSignals={followSignals}
+        // RX-E13: while a reviser performs, the prose camera belongs to the
+        // redaction spotlight (ProseBoard), not the streaming tail.
+        followSuspended={{ prose: view.livePhase === 'revising' }}
         trailing={
           faultActive ? (
             // Single-host trailing slot (v4.1 D6): staged/errored swaps the

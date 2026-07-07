@@ -13,6 +13,7 @@ import { ProseFilmHead } from './ProseFilmHead'
 import { RedactionSpan } from './RedactionSpan'
 import { rxAdvance, rxToggleView, rxTraceFrom, type RxTrace } from './redaction-lifecycle'
 import { buildLineLedger, type LedgerDeleteRow } from './line-ledger'
+import { IconArrowDown } from '../../../icons.js'
 
 export type ProseScrollTarget = {
   attemptId: string | null
@@ -245,6 +246,55 @@ export function ProseBoard({
     }, 45)
     return () => window.clearInterval(timer)
   }, [live, reducedMotion])
+
+  // ── RX-E13: revise spotlight — during a live revise the camera follows the
+  // op currently performing (covering→revealing), instead of the streaming
+  // tail (the edits land mid-chapter; tailing shows the wrong place).
+  const spotlightActive = live && prose.attempts.some(
+    (a) => a.status === 'working' && a.stage === 'revising',
+  )
+  const activeRxOpId = spotlightActive
+    ? [...rxMapRef.current.values()].find((t) => t.phase !== 'settled')?.opId
+      ?? [...rxMapRef.current.keys()].pop()
+      ?? null
+    : null
+  const [spotlightBroken, setSpotlightBroken] = useState(false)
+  const suppressUntilRef = useRef(0)
+  const lastSpotlitRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!spotlightActive) {
+      setSpotlightBroken(false)
+      lastSpotlitRef.current = null
+    }
+  }, [spotlightActive])
+  const spotlightTo = (opId: string): void => {
+    const host = boardRef.current?.querySelector(`[data-rx-op="${opId}"]`)
+    const lineEl = host?.closest('[data-tx-line]')
+    const el = lineEl ?? host
+    if (!el || !('scrollIntoView' in el)) return
+    suppressUntilRef.current = Date.now() + 800
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+  useEffect(() => {
+    if (!spotlightActive || spotlightBroken || activeRxOpId === null) return
+    if (lastSpotlitRef.current === activeRxOpId) return
+    lastSpotlitRef.current = activeRxOpId
+    spotlightTo(activeRxOpId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spotlightActive, spotlightBroken, activeRxOpId])
+  // User scroll on the pane (outside our suppress window) hands the camera
+  // over — same takeover instinct as B9's tail follow.
+  useEffect(() => {
+    if (!spotlightActive) return
+    const pane = boardRef.current?.closest('.tx-board-pane')
+    if (!pane) return
+    const onScroll = (): void => {
+      if (Date.now() < suppressUntilRef.current) return
+      setSpotlightBroken(true)
+    }
+    pane.addEventListener('scroll', onScroll)
+    return () => pane.removeEventListener('scroll', onScroll)
+  }, [spotlightActive])
 
   const toggleRx = (opId: string): void => {
     const map = rxMapRef.current
@@ -479,6 +529,24 @@ export function ProseBoard({
               </div>
             )
           })}
+        </div>
+      )}
+      {spotlightActive && spotlightBroken && (
+        <div className="tx-follow-float-wrap">
+          <button
+            type="button"
+            className="tx-follow-float"
+            onClick={() => {
+              setSpotlightBroken(false)
+              if (activeRxOpId !== null) {
+                lastSpotlitRef.current = activeRxOpId
+                spotlightTo(activeRxOpId)
+              }
+            }}
+          >
+            <IconArrowDown size={12} />
+            跟随修订
+          </button>
         </div>
       )}
       {locatable.length > 0 && (

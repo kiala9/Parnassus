@@ -72,6 +72,7 @@ export function BoardStrip({
   trailing,
   followEnabled = false,
   followSignals,
+  followSuspended,
 }: {
   active: BoardId
   onUserSwipe: (board: BoardId) => void
@@ -82,6 +83,10 @@ export function BoardStrip({
   followEnabled?: boolean
   /** Monotonic per-board content versions; a bump means "content grew". */
   followSignals?: Record<BoardId, number>
+  /** RX-E13: boards whose tail-follow is suspended (the revise spotlight owns
+   *  the prose camera while a reviser is performing — tailing shows the wrong
+   *  place and fights the show). */
+  followSuspended?: Partial<Record<BoardId, boolean>>
 }) {
   const trackRef = useRef<HTMLDivElement>(null)
   const pointerRef = useRef<{ x: number; y: number; fired: boolean } | null>(null)
@@ -175,7 +180,7 @@ export function BoardStrip({
             key={board}
             label={BOARD_PANEL_LABELS[board]}
             inactive={board !== active}
-            enabled={followEnabled}
+            enabled={followEnabled && followSuspended?.[board] !== true}
             signal={followSignals?.[board] ?? 0}
           >
             {children[board]}

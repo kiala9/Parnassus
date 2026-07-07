@@ -228,3 +228,20 @@ describe('BoardStrip follow', () => {
     expect(prose!.contains(pills[0]!)).toBe(true)
   })
 })
+
+// RX-E13: revise spotlight owns the prose camera — the pane's tail follow
+// (and its 跟随直播 pill) stands down while suspended.
+describe('BoardStrip followSuspended', () => {
+  it('suspended board renders no tail-follow pill even when detached', () => {
+    render(
+      <BoardStrip
+        active="prose"
+        onUserSwipe={() => {}}
+        followEnabled
+        followSuspended={{ prose: true }}
+        children={{ plan: <div />, prose: <div />, review: <div /> }}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: '跟随直播' })).toBeNull()
+  })
+})

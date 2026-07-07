@@ -995,3 +995,99 @@ describe('RX-E12 live revise old-text anchoring', () => {
     expect(screen.queryByText(/黑液没有滴落/)).not.toBeInTheDocument()
   })
 })
+
+// ── RX-E13: revise spotlight follow (boss 2026-07-07: revise 不该复用流式
+// 尾随 — 镜头要跟着正在显影的改动走) ─────────────────────────────────────────
+describe('RX-E13 revise spotlight', () => {
+  const spotlightProse = () => baseProse({
+    attempts: [
+      {
+        attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+        status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+      },
+      {
+        attemptId: 'attempt-000002', seq: 1, agent: 'reviser', stage: 'revising',
+        status: 'working', label: '稿2', issueIds: [],
+        parentAttemptId: 'attempt-000001',
+      },
+    ],
+    headAttemptId: 'attempt-000001',
+    attemptText: { 'attempt-000001': ['林秋没有回木楼。', '第二行', '第三行'] },
+    editOps: {
+      'attempt-000002': [{
+        opId: 'op-1', seq: 2, attemptId: 'attempt-000002', state: 'applied',
+        tool: 'replace_range', issueIds: [], summary: '改动',
+        range: { baselineRevision: 'sha256:a', lineStart: 1, lineEnd: 1, charStart: 0, charEnd: 8 },
+        oldSnippet: '林秋没有回木楼。', newSnippet: '林秋拐进旧巷。',
+      } as BoardsView['prose']['editOps'][string][number]],
+    },
+  })
+
+  it('live revise scrolls the active redaction into view (spotlight, not tail)', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    render(
+      <ProseBoard
+        prose={spotlightProse()}
+        bookId="book-1"
+        chapter={21}
+        live
+        selectedAttemptId={null}
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector('.rx-host')).toBeInTheDocument())
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+  })
+
+  it('user scroll breaks the spotlight; the 跟随修订 pill restores it', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const { container } = render(
+      <div className="tx-board-pane">
+        <ProseBoard
+          prose={spotlightProse()}
+          bookId="book-1"
+          chapter={21}
+          live
+          selectedAttemptId={null}
+          onSelectAttempt={vi.fn()}
+        />
+      </div>,
+    )
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+    // a user scroll outside our suppress window breaks the follow
+    await new Promise((r) => setTimeout(r, 900))
+    fireEvent.scroll(container.querySelector('.tx-board-pane')!)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '跟随修订' })).toBeInTheDocument())
+    scrollIntoView.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: '跟随修订' }))
+    expect(scrollIntoView).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: '跟随修订' })).toBeNull()
+  })
+
+  it('no spotlight on committed replay views (regression: archive stays put)', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    render(
+      <ProseBoard
+        prose={baseProse({
+          attempts: [{
+            attemptId: 'attempt-000001', seq: 0, agent: 'writer', stage: 'writing',
+            status: 'committed', label: '稿1', issueIds: [], revision: 'sha256:a',
+          }],
+          headAttemptId: 'attempt-000001',
+          attemptText: { 'attempt-000001': ['正文'] },
+        })}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId={null}
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(screen.getByText('正文')).toBeInTheDocument())
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+})
