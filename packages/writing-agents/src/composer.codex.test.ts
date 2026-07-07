@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildNarrativeReadModel,
   EventBus,
   type AgentContext,
   type ResolvedRoute,
@@ -150,6 +151,9 @@ describe("ComposerAgent codex consumption", () => {
         runtimeState: state,
         codex,
         codexSelectIds: ["codex:character:lin"],
+        // P8-5 D1: codexSeeded=true requires the read model (Pipeline.compose
+        // supplies it in production; this direct invoke mirrors that).
+        readModel: buildNarrativeReadModel({ state, codexEntries: codex }),
       } as ComposerInput,
       buildCtx(),
     );

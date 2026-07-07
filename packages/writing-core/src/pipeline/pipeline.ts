@@ -1974,7 +1974,11 @@ export class Pipeline {
       readModel.characters,
       atChapter,
     );
-    return { ...(input as object), ...codexSelection };
+    // P8-5 D1: the compiler's resolvers fail loud on codexSeeded books
+    // without a read model — hand the composer the one we already built
+    // (caller-provided value wins, same as the other enriched slots).
+    const readModelSlot = "readModel" in (input as object) ? {} : { readModel };
+    return { ...(input as object), ...codexSelection, ...readModelSlot };
   }
 
   /**
