@@ -1,16 +1,9 @@
 import { useState } from 'react'
-import type { AuditIssue } from '@muses/writing-contracts'
 import { StageStatusBadge } from './StageStatusBadge'
 import type { BoardsView, ReviewAuditCard, StageBlock } from './boards-view'
 import { ReviseGatePicker, type ReviseGatePayload } from './ReviseGatePicker'
 import { AttemptActivityBar } from './AttemptActivityBar'
 import type { ActivityState } from './activity-state'
-
-const SEVERITY_CLASS: Record<AuditIssue['severity'], string> = {
-  block: 'rev-issue-error',
-  warn: 'rev-issue-warn',
-  info: 'rev-issue-info',
-}
 
 function stampLabel(view: BoardsView, againstAttemptId: string | null): string | null {
   if (!againstAttemptId) return null
@@ -183,7 +176,10 @@ export function ReviewBoard({
             ) : (
               <ul className="rev-issues tx-review-issues">
                 {card.report.issues.map((issue) => (
-                  <li key={issue.id} className={`rev-issue ${SEVERITY_CLASS[issue.severity]}`}>
+                  // kole M1: severity color rides the rev-chip-* token route
+                  // (--brand/--brand-hover/--text-4) — the rev-issue-error/
+                  // warn/info raw-RGB overrides are retired here.
+                  <li key={issue.id} className="rev-issue">
                     <span className={`rev-issue-chip rev-chip-${issue.severity}`}>{issue.severity}</span>
                     <span className="tx-review-issue-desc">{issue.description}</span>
                     {/* TBO Ship1 B2: evidence computeAnchor could not locate
