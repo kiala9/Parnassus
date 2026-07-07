@@ -6,6 +6,7 @@ import {
   deriveActivity,
   activityStripLabel,
   activityBarLabel,
+  activityHoverLabel,
   WAITING_AFTER_MS,
   FRESH_WINDOW_MS,
   type ActivitySnapshot,
@@ -23,6 +24,7 @@ function snap(over: Partial<ActivitySnapshot> = {}): ActivitySnapshot {
     lastThinkingAt: null,
     thinkingChars: 0,
     lastTextAt: null,
+    streamedChars: 0,
     streamDone: false,
     editsApplied: 0,
     lastEditOpAt: null,
@@ -191,10 +193,11 @@ describe('deriveActivity — phase resolution', () => {
 })
 
 describe('labels', () => {
-  it('strip: thinking with chars', () => {
+  // LCD A2: char counts move into the hover face — the strip label stays short.
+  it('strip: thinking drops the char tail (hover face owns it)', () => {
     expect(
       activityStripLabel({ phase: 'thinking', elapsedSec: 42, counters: { thinkingChars: 1234 } }),
-    ).toBe('思考中 · 42s · 1.2k 字')
+    ).toBe('思考中 · 42s')
   })
 
   it('strip: repairing has no denominator (maxSelfRepairs not on the event plane)', () => {
@@ -209,8 +212,20 @@ describe('labels', () => {
     ).toBe('等待模型响应 · 73s')
   })
 
-  it('strip: streaming is silent (host hides)', () => {
-    expect(activityStripLabel({ phase: 'streaming', elapsedSec: 5, counters: {} })).toBe('')
+  // LCD A2: streaming becomes a visible 输出中 state on the strip (the board
+  // bar keeps its silent-streaming behaviour — visible prose is feedback there).
+  it('strip: streaming shows 输出中 with streamed char tally', () => {
+    expect(
+      activityStripLabel({ phase: 'streaming', elapsedSec: 42, counters: { streamedChars: 1200 } }),
+    ).toBe('输出中 · 42s · 1.2k 字')
+  })
+
+  it('strip: streaming before the first delta omits the char tail', () => {
+    expect(activityStripLabel({ phase: 'streaming', elapsedSec: 5, counters: {} })).toBe('输出中 · 5s')
+  })
+
+  it('bar: streaming stays silent (regression — board bar unchanged)', () => {
+    expect(activityBarLabel({ phase: 'streaming', elapsedSec: 5, counters: {} })).toBe('')
   })
 
   it('strip: long durations switch to m/s form', () => {
@@ -239,5 +254,41 @@ describe('labels', () => {
         counters: { retryAttempt: 2, retryMax: 4 },
       }),
     ).toBe('思考中 · 30s · 重试 2/4')
+  })
+})
+
+// LCD A2: hover face — per-phase char tally, null ⇒ host renders no flip
+// structure (dead-control).
+describe('activityHoverLabel', () => {
+  it('thinking with chars ⇒ 思考 face', () => {
+    expect(
+      activityHoverLabel({ phase: 'thinking', elapsedSec: 42, counters: { thinkingChars: 3200 } }),
+    ).toBe('思考 3.2k 字')
+  })
+
+  it('thinking without chars (reasoning not exposed) ⇒ null', () => {
+    expect(activityHoverLabel({ phase: 'thinking', elapsedSec: 42, counters: {} })).toBeNull()
+  })
+
+  it('streaming with chars ⇒ 输出 face', () => {
+    expect(
+      activityHoverLabel({ phase: 'streaming', elapsedSec: 10, counters: { streamedChars: 5800 } }),
+    ).toBe('输出 5.8k 字')
+  })
+
+  it('streaming before first delta ⇒ null (no empty face flash)', () => {
+    expect(
+      activityHoverLabel({ phase: 'streaming', elapsedSec: 1, counters: { streamedChars: 0 } }),
+    ).toBeNull()
+  })
+
+  it('other phases ⇒ null', () => {
+    expect(activityHoverLabel({ phase: 'waiting', elapsedSec: 70, counters: {} })).toBeNull()
+    expect(
+      activityHoverLabel({ phase: 'editing', elapsedSec: 12, counters: { editsApplied: 3 } }),
+    ).toBeNull()
+    expect(
+      activityHoverLabel({ phase: 'repairing', elapsedSec: 18, counters: { rewriteAttempt: 2 } }),
+    ).toBeNull()
   })
 })

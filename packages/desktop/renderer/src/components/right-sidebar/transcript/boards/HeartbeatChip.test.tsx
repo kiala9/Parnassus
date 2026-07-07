@@ -15,13 +15,15 @@ describe('HeartbeatChip', () => {
     expect(screen.getByRole('status')).toHaveTextContent('等待模型响应 · 73s')
   })
 
-  it('renders thinking with char counter', () => {
+  // LCD A2: char tally moved to the hover face — the chip copy stays short.
+  it('renders thinking without the char tail', () => {
     render(
       <HeartbeatChip
         activity={{ phase: 'thinking', elapsedSec: 42, counters: { thinkingChars: 1234 } }}
       />,
     )
-    expect(screen.getByRole('status')).toHaveTextContent('思考中 · 42s · 1.2k 字')
+    expect(screen.getByRole('status')).toHaveTextContent('思考中 · 42s')
+    expect(screen.getByRole('status')).not.toHaveTextContent('字')
   })
 
   it('dead-control: nothing rendered without activity', () => {
@@ -29,11 +31,14 @@ describe('HeartbeatChip', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
-  it('hides while streaming (visible output is its own feedback)', () => {
+  // LCD A2: streaming is a visible 输出中 state on the strip host.
+  it('shows 输出中 with streamed chars while streaming', () => {
     render(
-      <HeartbeatChip activity={{ phase: 'streaming', elapsedSec: 5, counters: {} }} />,
+      <HeartbeatChip
+        activity={{ phase: 'streaming', elapsedSec: 42, counters: { streamedChars: 1200 } }}
+      />,
     )
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('输出中 · 42s · 1.2k 字')
   })
 
   it('yields to LlmHealthChip while retrying (retry counters present)', () => {

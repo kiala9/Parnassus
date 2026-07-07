@@ -14,8 +14,8 @@
  *   1. not running                                → null
  *   2. edit-op fresh                              → editing
  *   3. writing stage + stream done + >1 llm.call  → repairing
- *   4. text delta fresh                           → streaming (hosts hide —
- *      visible output is its own feedback)
+ *   4. text delta fresh                           → streaming (board bar
+ *      hides — visible output is feedback there; LCD strip shows 输出中)
  *   5. thinking delta fresh                       → thinking
  *   6. silence ≥ WAITING_AFTER_MS                 → waiting
  *   7. llm.health shows the model at work         → thinking (no counters)
@@ -49,6 +49,8 @@ export interface ActivitySnapshot {
   thinkingChars: number
   /** Receipt timestamp of the last visible text delta. */
   lastTextAt: number | null
+  /** Accumulated visible-text delta length for the current stage (LCD A2). */
+  streamedChars: number
   /** streamingAttemptId flipped non-null → null while the stage still runs. */
   streamDone: boolean
   /** Applied edit-ops on the working attempt. */
@@ -67,6 +69,7 @@ export interface ActivityState {
   elapsedSec: number
   counters: {
     thinkingChars?: number
+    streamedChars?: number
     editsApplied?: number
     rewriteAttempt?: number
     retryAttempt?: number
@@ -123,7 +126,10 @@ export function deriveActivity(
     return {
       phase: 'streaming',
       elapsedSec: elapsedFrom(snap.phaseStartedAt),
-      counters: { ...retryCounters },
+      counters: {
+        ...(snap.streamedChars > 0 ? { streamedChars: snap.streamedChars } : {}),
+        ...retryCounters,
+      },
     }
   }
 
@@ -175,24 +181,47 @@ function formatChars(chars: number): string {
   return String(chars)
 }
 
-/** Short heartbeat copy for the BoardStrip trailing chip. '' ⇒ host hides. */
+/** Short heartbeat copy for the BoardStrip LCD window. '' ⇒ host hides.
+ *  LCD A2: streaming is a visible 输出中 state here (the strip's LCD window
+ *  is far from the prose pane, so "visible output is its own feedback" no
+ *  longer holds for this host); char tallies moved into the hover face
+ *  (activityHoverLabel), keeping the marquee short. */
 export function activityStripLabel(state: ActivityState): string {
   const t = formatElapsed(state.elapsedSec)
   switch (state.phase) {
-    case 'streaming':
-      return ''
-    case 'thinking': {
-      const chars = state.counters.thinkingChars
+    case 'streaming': {
+      const chars = state.counters.streamedChars
       return chars !== undefined
-        ? `思考中 · ${t} · ${formatChars(chars)} 字`
-        : `思考中 · ${t}`
+        ? `输出中 · ${t} · ${formatChars(chars)} 字`
+        : `输出中 · ${t}`
     }
+    case 'thinking':
+      return `思考中 · ${t}`
     case 'editing':
       return `已应用 ${state.counters.editsApplied ?? 0} 处编辑 · ${t}`
     case 'repairing':
       return `第 ${state.counters.rewriteAttempt ?? 1} 次重写中 · ${t}`
     case 'waiting':
       return `等待模型响应 · ${t}`
+  }
+}
+
+/** LCD A2 hover face — the LED "message swap" shown while hovering the LCD
+ *  window: the current phase's char tally. null ⇒ the host renders no flip
+ *  structure at all (dead-control: no data, no affordance). Counters are
+ *  char counts, so the copy says 「字」, never 「tok」. */
+export function activityHoverLabel(state: ActivityState): string | null {
+  switch (state.phase) {
+    case 'thinking': {
+      const chars = state.counters.thinkingChars
+      return chars !== undefined && chars > 0 ? `思考 ${formatChars(chars)} 字` : null
+    }
+    case 'streaming': {
+      const chars = state.counters.streamedChars
+      return chars !== undefined && chars > 0 ? `输出 ${formatChars(chars)} 字` : null
+    }
+    default:
+      return null
   }
 }
 

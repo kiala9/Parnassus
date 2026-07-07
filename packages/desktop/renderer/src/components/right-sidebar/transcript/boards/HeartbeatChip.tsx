@@ -9,9 +9,10 @@ import { IconActivity } from '../../../icons.js'
  * FaultTicker host (v4.1 D6 precedence, enforced by the parent). Self-hides
  * when:
  * - there is no activity to report (dead-control rule);
- * - the phase is streaming (visible output is its own feedback);
  * - llm.health is retrying — the LlmHealthChip owns that ratified copy, and
  *   the deriver marks those states with retry counters.
+ * LCD A2: streaming no longer self-hides here — the strip label shows 输出中
+ * (the LCD window sits far from the prose pane; the board bar keeps hiding).
  */
 export function HeartbeatChip({ activity }: { readonly activity: ActivityState | null }) {
   if (activity === null) return null

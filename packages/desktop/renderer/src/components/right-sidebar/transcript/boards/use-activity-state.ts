@@ -39,6 +39,7 @@ interface SignalRefs {
   lastThinkingAt: number | null
   thinkingChars: number
   lastTextAt: number | null
+  streamedChars: number
   lastEditOpAt: number | null
   callStarts: number
   phaseStartedAt: number
@@ -51,6 +52,7 @@ function freshSignals(runId: string | null, now: number): SignalRefs {
     lastThinkingAt: null,
     thinkingChars: 0,
     lastTextAt: null,
+    streamedChars: 0,
     lastEditOpAt: null,
     callStarts: 0,
     phaseStartedAt: now,
@@ -93,6 +95,7 @@ export function useActivityState(
     s.stageKey = stageKey
     s.phaseStartedAt = Date.now()
     s.thinkingChars = 0
+    s.streamedChars = 0
     s.callStarts = 0
     s.lastThinkingAt = null
     s.lastTextAt = null
@@ -111,6 +114,7 @@ export function useActivityState(
         s.thinkingChars += p.delta.length
       } else {
         s.lastTextAt = Date.now()
+        s.streamedChars += p.delta.length
       }
     })
     const offEditOp = events?.onPipelineEditOp?.((p) => {
@@ -178,6 +182,7 @@ export function useActivityState(
     lastThinkingAt: s.lastThinkingAt,
     thinkingChars: s.thinkingChars,
     lastTextAt: s.lastTextAt,
+    streamedChars: s.streamedChars,
     streamDone,
     editsApplied,
     lastEditOpAt: s.lastEditOpAt,
