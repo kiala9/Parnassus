@@ -118,6 +118,9 @@ export function ReviewBoard({
   const { history, current } = splitRounds(groups, reviseGate?.currentAuditSeq ?? null, live)
   // TBO Ship5 T3: 审核历史 folds closed by default; only current rounds spread.
   const [historyOpen, setHistoryOpen] = useState(false)
+  // TBO Ship5 T4: extraction chips fold into a one-line strip (degraded copy —
+  // no entity-count contract field exists; 段 = stage blocks, stays honest).
+  const [extractionOpen, setExtractionOpen] = useState(false)
   const extractionBlocks = view.review.blocks
     .filter((block) => EXTRACTION_STAGES.has(block.stage))
     .sort((a, b) => a.t - b.t)
@@ -235,9 +238,25 @@ export function ReviewBoard({
         </section>
       )}
       {extractionBlocks.length > 0 && (
-        <section className="tx-review-extraction">
-          <header className="tx-review-extraction-head">事实抽取 · 后台</header>
-          {extractionBlocks.map(renderBlock)}
+        <section className="tx-review-extraction vdk-extract">
+          <button
+            type="button"
+            className="vdk-history-head"
+            aria-expanded={extractionOpen}
+            onClick={() => setExtractionOpen((o) => !o)}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21.801 10A10 10 0 1 1 17 3.335" />
+              <path d="m9 11 3 3L22 4" />
+            </svg>
+            <span>
+              事实抽取 · {extractionBlocks.some((b) => b.running) ? '进行中' : '完成'} · {extractionBlocks.length} 段
+            </span>
+            <svg className={`vdk-history-chev${extractionOpen ? ' is-open' : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          {extractionOpen && extractionBlocks.map(renderBlock)}
         </section>
       )}
       {timeline.length === 0 && extractionBlocks.length === 0 && (

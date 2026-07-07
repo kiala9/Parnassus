@@ -118,11 +118,15 @@ describe('ReviewBoard', () => {
     const { container } = render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
     openHistory()
 
-    // extraction chips are NOT interleaved with audit cards anymore
+    // extraction chips are NOT interleaved with audit cards anymore; TBO
+    // Ship5 T4: they fold behind a one-line strip
     const strip = container.querySelector('.tx-review-extraction')
     expect(strip).not.toBeNull()
+    const stripHead = screen.getByRole('button', { name: /事实抽取/ })
+    // no stage-exited in this view → the chain reads as still running
+    expect(stripHead.textContent).toMatch(/进行中 · 2 段/)
+    fireEvent.click(stripHead)
     expect(strip!.querySelectorAll('.tx-review-stage')).toHaveLength(2)
-    expect(screen.getByText('事实抽取 · 后台')).toBeInTheDocument()
     // each audit pass is its own numbered group
     expect(screen.getByText('第 1 轮审核')).toBeInTheDocument()
     expect(screen.getByText('第 2 轮审核')).toBeInTheDocument()
@@ -232,6 +236,8 @@ describe('ReviewBoard', () => {
     const view = buildReviewView()
     render(<ReviewBoard view={view} onJumpToProse={vi.fn()} />)
     openHistory()
+    // TBO Ship5 T4: extraction chips sit behind the one-line strip
+    fireEvent.click(screen.getByRole('button', { name: /事实抽取/ }))
 
     expect(screen.getByText('extractor')).toBeInTheDocument()
     expect(screen.getByText('reconciler')).toBeInTheDocument()
