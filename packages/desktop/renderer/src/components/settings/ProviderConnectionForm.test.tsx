@@ -80,4 +80,39 @@ describe('ProviderConnectionForm', () => {
     expect(passedDraft.id).toBe('p2')
     expect(passedDraft.models[0]?.slug).toBe('y')
   })
+
+  // Ship4 B4 (E22): transport dialect selector
+  it('custom profile renders 接口方言 radios defaulting to OpenAI Chat, save carries the pick', async () => {
+    const onSave = vi.fn(() => Promise.resolve())
+    render(
+      <ProviderConnectionForm
+        profile={baseProfile()}
+        isCustom
+        onSave={onSave}
+        onTestDraft={vi.fn(() => Promise.resolve({ ok: true, latencyMs: 1 }))}
+      />
+    )
+    expect(screen.getByText('接口方言')).toBeDefined()
+    const chat = screen.getByRole('radio', { name: 'OpenAI Chat' }) as HTMLInputElement
+    expect(chat.checked).toBe(true)
+    await act(async () => {
+      await userEvent.click(screen.getByRole('radio', { name: 'Anthropic' }))
+      await userEvent.click(screen.getByText('保存设置'))
+    })
+    expect(onSave).toHaveBeenCalled()
+    const saved = (onSave.mock.calls[0] as unknown as [Partial<ProviderProfile>])[0]
+    expect(saved.transport).toBe('anthropic')
+  })
+
+  it('preset profile renders no transport selector (dead-control)', () => {
+    render(
+      <ProviderConnectionForm
+        profile={baseProfile({ kind: 'preset', presetId: 'openai' })}
+        isCustom={false}
+        onSave={vi.fn()}
+        onTestDraft={vi.fn(() => Promise.resolve({ ok: true, latencyMs: 1 }))}
+      />
+    )
+    expect(screen.queryByText('接口方言')).toBeNull()
+  })
 })

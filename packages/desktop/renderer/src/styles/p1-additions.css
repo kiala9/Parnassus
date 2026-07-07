@@ -1635,6 +1635,21 @@
   display: flex; justify-content: flex-end; gap: 8px;
   padding-top: 12px; border-top: 1px solid var(--border-subtle);
 }
+/* Ship4 B4 (E22): transport dialect radio row (custom providers only) */
+.acpm-transport {
+  border: none; margin: 0; padding: 0;
+  display: flex; align-items: center; gap: 12px;
+}
+.acpm-transport legend {
+  font: 400 11.5px var(--font-sans); color: var(--text-3);
+  padding: 0 0 4px;
+}
+.add-custom-body .acpm-transport-opt {
+  flex-direction: row; align-items: center; gap: 5px;
+  font: 400 12px var(--font-sans); color: var(--text-2);
+  cursor: pointer;
+}
+.acpm-transport-opt input { accent-color: var(--brand); }
 
 /* ─────────────────────────────────────────────────────────────
  * P4-2 Settings Logs page (lifted from design handoff §8.6,

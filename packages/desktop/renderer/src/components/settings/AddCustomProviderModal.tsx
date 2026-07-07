@@ -2,6 +2,15 @@ import { useEffect, useState } from 'react'
 import { useProviders } from '../../hooks/use-providers'
 import type { ProviderProfile } from '../../../../shared/ipc-contract'
 
+type Transport = NonNullable<ProviderProfile['transport']>
+/** Ship4 B4 (E22): request/stream dialect choices — thin selector, no
+ *  auto-detection. openai-chat is the historical default. */
+const TRANSPORTS: ReadonlyArray<{ value: Transport; label: string }> = [
+  { value: 'openai-chat', label: 'OpenAI Chat' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'openai-responses', label: 'OpenAI Responses' },
+]
+
 function makeId(): string {
   return (
     (crypto as { randomUUID?: () => string }).randomUUID?.() ??
@@ -25,6 +34,7 @@ export function AddCustomProviderModal({
   const [baseURL, setBaseURL] = useState('https://api.openai.com/v1')
   const [apiKey, setApiKey] = useState('')
   const [initialModelSlug, setInitialModelSlug] = useState('')
+  const [transport, setTransport] = useState<Transport>('openai-chat')
 
   useEffect(() => {
     if (!open) {
@@ -32,6 +42,7 @@ export function AddCustomProviderModal({
       setBaseURL('https://api.openai.com/v1')
       setApiKey('')
       setInitialModelSlug('')
+      setTransport('openai-chat')
     }
   }, [open])
 
@@ -71,6 +82,8 @@ export function AddCustomProviderModal({
           : [],
       temperature: 0.7,
       isEnabled: true,
+      // default stays implicit: absent transport ≡ openai-chat (zero-migration)
+      ...(transport !== 'openai-chat' ? { transport } : {}),
     }
     const created = await add(profile)
     onCreated?.(created.id)
@@ -116,6 +129,21 @@ export function AddCustomProviderModal({
               placeholder="sk-…"
             />
           </label>
+          <fieldset className="acpm-transport" aria-label="接口方言">
+            <legend>接口方言</legend>
+            {TRANSPORTS.map((t) => (
+              <label key={t.value} className="acpm-transport-opt">
+                <input
+                  type="radio"
+                  name="acpm-transport"
+                  value={t.value}
+                  checked={transport === t.value}
+                  onChange={() => setTransport(t.value)}
+                />
+                {t.label}
+              </label>
+            ))}
+          </fieldset>
           <label htmlFor="acpm-model">
             初始 model slug（可选）
             <input

@@ -180,6 +180,33 @@ export function ProviderConnectionForm({
         </div>
       )}
 
+      {/* Ship4 B4 (E22): dialect selector — custom only (presets take their
+          dialect from the pi-ai registry; rendering it there would be a dead
+          control). Absent ≡ openai-chat, so existing profiles read as the
+          first option without migration. */}
+      {isCustom && (
+        <div className="prov-section">
+          <div className="prov-section-title">接口方言</div>
+          {(
+            [
+              ['openai-chat', 'OpenAI Chat'],
+              ['anthropic', 'Anthropic'],
+              ['openai-responses', 'OpenAI Responses'],
+            ] as const
+          ).map(([value, label]) => (
+            <label key={value} className="prov-radio">
+              <input
+                type="radio"
+                name={`transport-${profile.id}`}
+                checked={(draft.transport ?? 'openai-chat') === value}
+                onChange={() => setField('transport', value)}
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
+      )}
+
       <button
         className={`prov-adv-toggle${advOpen ? ' is-open' : ''}`}
         onClick={() => setAdvOpen((o) => !o)}

@@ -94,6 +94,9 @@ function toProviderConfig(profile: ProviderProfile): ProviderConfig {
     apiKey: profile.apiKey,
     ...(profile.useOauth !== undefined ? { useOauth: profile.useOauth } : {}),
     ...(profile.oauthTokenRef !== undefined ? { oauthTokenRef: profile.oauthTokenRef } : {}),
+    // Ship4 B4: dialect selector — this adapter is a known drop-the-new-field
+    // hazard, keep every ProviderConfig field explicit here.
+    ...(profile.transport !== undefined ? { transport: profile.transport } : {}),
   }
 }
 

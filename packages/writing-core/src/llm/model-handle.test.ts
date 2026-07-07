@@ -146,6 +146,69 @@ describe('getModelHandle', () => {
     })
   })
 
+  // Ship4 B4 (E22): custom-provider transport dialect selector. Optional +
+  // additive: absent transport keeps the openai-chat behaviour verbatim.
+  it('4a. custom + transport anthropic -> anthropic-messages with profile baseUrl', () => {
+    const profile: ProviderConfig = {
+      id: 'p3',
+      kind: 'custom',
+      baseURL: 'https://claude-proxy.example',
+      apiKeySource: 'manual',
+      apiKey: 'sk-ant-custom',
+      transport: 'anthropic',
+    }
+    const result = getModelHandle(profile, 'claude-fable-5', presetLookup)
+    expect(result.api).toBe('anthropic-messages')
+    expect(result.model).toMatchObject({
+      id: 'claude-fable-5',
+      api: 'anthropic-messages',
+      baseUrl: 'https://claude-proxy.example',
+    })
+    expect(result.apiKey).toBe('sk-ant-custom')
+  })
+
+  it('4b. custom + transport openai-responses -> openai-responses', () => {
+    const profile: ProviderConfig = {
+      id: 'p3',
+      kind: 'custom',
+      baseURL: 'https://responses-proxy.example/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-custom',
+      transport: 'openai-responses',
+    }
+    const result = getModelHandle(profile, 'gpt-5', presetLookup)
+    expect(result.api).toBe('openai-responses')
+    expect(result.model).toMatchObject({ api: 'openai-responses', baseUrl: 'https://responses-proxy.example/v1' })
+  })
+
+  it('4c. custom + transport openai-chat (or absent) -> openai-completions regression', () => {
+    const base: ProviderConfig = {
+      id: 'p3',
+      kind: 'custom',
+      baseURL: 'https://custom-proxy.example/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-custom',
+    }
+    expect(getModelHandle(base, 'm', presetLookup).api).toBe('openai-completions')
+    expect(
+      getModelHandle({ ...base, transport: 'openai-chat' }, 'm', presetLookup).api,
+    ).toBe('openai-completions')
+  })
+
+  it('4d. preset profile ignores transport (registry owns the dialect)', () => {
+    const profile: ProviderConfig = {
+      id: 'p1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk',
+      transport: 'anthropic',
+    }
+    const result = getModelHandle(profile, 'gpt-5', presetLookup)
+    expect(result.api).not.toBe('anthropic-messages')
+  })
+
   // P5-5 T6: OAuth Codex dispatch. Tests 5-9 cover all branches of
   // the OAuth path defensively.
   it('5. useOauth + oauthTokenRef + preset.oauthProviderKey + oauthStore -> OAuth dispatch via openai-codex-responses', () => {

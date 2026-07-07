@@ -206,6 +206,14 @@ export interface ProviderProfile {
    * false || undefined ⇒ API key dispatch (current behavior).
    */
   useOauth?: boolean
+
+  // === Ship4 B4 (E22) ===
+  /**
+   * Custom-provider request/stream dialect. Absent ⇒ 'openai-chat' (the
+   * historical behaviour — existing profiles need zero migration). Ignored
+   * for preset profiles (the pi-ai registry owns their dialect).
+   */
+  transport?: 'openai-chat' | 'anthropic' | 'openai-responses'
 }
 
 /**

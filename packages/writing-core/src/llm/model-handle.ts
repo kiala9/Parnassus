@@ -55,6 +55,13 @@ export interface ProviderConfig {
   readonly apiKey: string;
   readonly useOauth?: boolean;
   readonly oauthTokenRef?: string;
+  /**
+   * Ship4 B4 (E22): custom-provider request/stream dialect. Absent ⇒
+   * 'openai-chat' (the historical behaviour — zero migration for existing
+   * profiles). Preset profiles ignore it: the pi-ai registry owns their
+   * dialect. Deliberately thin — no auto-detection, no per-model override.
+   */
+  readonly transport?: 'openai-chat' | 'anthropic' | 'openai-responses';
 }
 
 export interface PresetConfig {
@@ -187,19 +194,42 @@ export function getModelHandle(
     };
   }
 
-  // Force api='openai-completions' (universal OpenAI Chat Completions) and
+  // Ship4 B4 (E22): custom profiles may pin a non-default dialect. The
+  // constructed Model's `api` decides both the request shape and the stream
+  // parser inside pi-ai, so the selector is exactly this mapping.
+  if (profile.kind === 'custom' && profile.transport === 'anthropic') {
+    const model = {
+      id: modelSlug,
+      name: modelSlug,
+      api: 'anthropic-messages',
+      provider: 'custom',
+      baseUrl: profile.baseURL,
+      reasoning: false,
+      input: ['text'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 128000,
+      maxTokens: 16384,
+    } as Model<'anthropic-messages'>;
+    return { modelSlug, api: 'anthropic-messages', model, apiKey };
+  }
+  const customApi: 'openai-completions' | 'openai-responses' =
+    profile.kind === 'custom' && profile.transport === 'openai-responses'
+      ? 'openai-responses'
+      : 'openai-completions';
+
+  // Force the dialect api (default: universal OpenAI Chat Completions) and
   // override baseUrl from the user's profile (proxy support). pi-ai's openai
   // builtin defaults to 'openai-responses' which is wrong for compat proxies.
   const model: OpenAiCompatModel = piHit
     ? {
         ...piHit,
-        api: 'openai-completions',
+        api: customApi,
         baseUrl: profile.baseURL,
       }
     : {
         id: modelSlug,
         name: modelSlug,
-        api: 'openai-completions',
+        api: customApi,
         provider: profile.presetId ?? 'custom',
         baseUrl: profile.baseURL,
         reasoning: false,
@@ -223,7 +253,7 @@ export function getModelHandle(
 
   return {
     modelSlug,
-    api: 'openai-completions',
+    api: customApi,
     model,
     apiKey,
   };
