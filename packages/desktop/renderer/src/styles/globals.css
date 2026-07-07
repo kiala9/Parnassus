@@ -4941,31 +4941,24 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   overflow-y: auto;
   padding: 8px 10px 12px;
 }
-.tx-board-dots {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--color-panel);
-}
+/* LCD A3 — the tab row is one continuous dot-matrix LED screen (spec
+   2026-07-07). Shell lives in fault-surface.css (.tx-lcd-bar, with the tkr-*
+   family it hosts); this block keeps only the strip-layout concerns. */
 .tx-board-strip-trailing {
   margin-left: auto;
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  /* v4.1 fused ticker: the trailing slot is a single host — status pill in
-     health, fault ticker (flex:1) in staged/errored. Same row, no shift. */
+  align-items: stretch;
+  /* v4.1 fused ticker: the trailing slot is a single host — live ticker in
+     health, fault ticker in staged/errored. Same row, no shift. */
   min-width: 0;
   flex: 1;
   justify-content: flex-end;
 }
-/* TBO Ship3 fix (boss 实机 2026-07-06): the settled single-row tab bar must
-   never wrap — under 320px pressure the trailing chips squashed into vertical
-   glyph stacks. Everything is flex:none + nowrap; the heartbeat chip is the
-   ONE yielding item (it already carries min-width:0 + ellipsis). */
-.tx-board-dots { flex-wrap: nowrap; }
-.tx-board-dot,
+/* TBO Ship3 fix (boss 实机 2026-07-06): the single-row bar must never wrap —
+   under 320px pressure the trailing chips squashed into vertical glyph
+   stacks. Everything is flex:none + nowrap; the heartbeat chip is the ONE
+   yielding item (it already carries min-width:0 + ellipsis). */
+.tx-lcd-tab,
 .tx-boards-status,
 .tx-back-to-live { flex: none; white-space: nowrap; }
 .tx-board-strip-trailing .tx-heartbeat { flex: 0 1 auto; }
@@ -5072,24 +5065,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color: var(--brand);
   border-color: var(--brand);
 }
-.tx-board-dot {
-  font: 500 11px var(--font-sans);
-  color: var(--text-3);
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  padding: 4px 10px;
-  cursor: pointer;
-}
-.tx-board-dot:hover {
-  background: var(--surface-hover);
-  color: var(--text-1);
-}
-.tx-board-dot.is-active {
-  color: var(--text-1);
-  border-color: var(--brand);
-  background: var(--surface-hover-strong);
-}
+/* LCD A3: pill .tx-board-dot retired — tabs are in-screen cells now
+   (.tx-lcd-tab in fault-surface.css). */
 /* lives in the BoardStrip trailing slot (UI batch 2026-06-12) — same row
    as the board tabs, right-aligned next to the status pill */
 .tx-back-to-live {

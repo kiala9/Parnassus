@@ -139,13 +139,16 @@ export function BoardStrip({
 
   return (
     <div className="tx-board-strip">
-      <div className="tx-board-dots" role="tablist" aria-label="看板切换">
+      {/* LCD A3: the whole row is one dot-matrix LED screen — the shell
+          (dark glass + unlit dots + pixel grid) is painted once here, so tab
+          cells and the ticker window sit on a single continuous surface. */}
+      <div className="tx-lcd-bar" role="tablist" aria-label="看板切换">
         {BOARDS.map((board) => (
           <button
             key={board}
             type="button"
             role="tab"
-            className={`tx-board-dot${board === active ? ' is-active' : ''}`}
+            className={`tx-lcd-tab${board === active ? ' is-active' : ''}`}
             aria-current={board === active ? true : undefined}
             onClick={() => swipeTo(board)}
           >
