@@ -4298,6 +4298,52 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   .tx-plan-skel { animation: none; }
 }
 
+/* ── TBO Ship5 v2-consistency (boss 2026-07-08): the plan board was the last
+   board still reading as floating rounded cards while 正文/审读 became one
+   flush instrument column. De-card it the same way — scoped to .tx-plan-board
+   so PlanCards keeps its stock skin anywhere else. Flush to the pane edges,
+   card shells → film surfaces with hairline seams (no radius / side border /
+   shadow / inter-card gap), pills → squared mono chips. Content untouched. */
+.tx-plan-board { margin: -8px -10px 0; }
+.tx-plan-board-block {
+  display: block;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.tx-plan-board .tx-board-agent-chip {
+  display: inline-block;
+  margin: 7px 10px 0;
+  font: 500 10px var(--font-mono);
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.tx-plan-board .tx-plan { gap: 0; margin: 4px 0 0; }
+.tx-plan-board .tx-plan:not(.tx-plan-skeleton) > * { animation: none; }
+.tx-plan-board :is(.tx-plan-card, .tx-plan-panel, .tx-plan-head) {
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  box-shadow: none;
+  padding: 10px 10px 12px;
+  background: var(--film-frame);
+}
+.tx-plan-board .tx-plan-head {
+  background: linear-gradient(90deg, var(--brand-soft), transparent 60%), var(--film-frame);
+  border-left: 2px solid var(--brand);
+}
+.tx-plan-board .tx-plan-head-title { font-size: 12px; }
+.tx-plan-board :is(.tx-plan-tag, .tx-plan-chip) {
+  border-radius: var(--r-xs);
+  background: var(--film-base);
+  font-size: 10px;
+  padding: 1.5px 6px;
+}
+.tx-plan-board .tx-plan-tag { border-color: color-mix(in srgb, var(--brand) 30%, transparent); }
+.tx-plan-board .tx-plan-goal { font-size: 14px; }
+.tx-plan-board .tx-plan-panel { background: rgba(0, 0, 0, 0.18); }
+
 /* ── Continuity Audit Gate (P7-2 Ship 4) ─────────────────────── */
 .cag-gate {
   background: var(--color-panel-muted);
