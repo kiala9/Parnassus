@@ -66,9 +66,14 @@ describe('PlanBoard', () => {
         }]}
       />,
     )
-    expect(screen.getByText('当前任务')).toBeInTheDocument()
+    // TBO Ship5 toto rebuild: bilingual task label, the chapter-plan header,
+    // and the flat hook ledger. readerExpectation is not a toto section — it is
+    // intentionally not rendered by the rebuilt card.
+    expect(screen.getByText('当前任务 (Current Task)')).toBeInTheDocument()
     expect(screen.getByText(/林秋主动试探赵四/)).toBeInTheDocument()
-    expect(screen.getByText('读者此刻在等什么')).toBeInTheDocument()
+    expect(screen.getByText(/章节规划/)).toBeInTheDocument()
+    expect(screen.getByText('本章 Hook 账本')).toBeInTheDocument()
+    expect(screen.queryByText('读者此刻在等什么')).not.toBeInTheDocument()
   })
 
   it('shows PlanSkeleton while live planner is the streaming tail', () => {
