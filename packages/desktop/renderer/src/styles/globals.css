@@ -6180,15 +6180,18 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .pfh-cell.is-current.is-bad { background: #e57471; }
 /* viewport ≠ selected: gold digit + gold projection triangle */
-/* Switching to a failed/aborted draft moves the projection to the parent, and a
-   gold triangle silently appearing on a DIFFERENT cell reads as a non-sequitur
-   (boss 2026-07-08 「一脸懵」). Announce the fallback: a ~1.4s gold ripple on the
-   cell + the triangle dropping/expanding in. The animation fires when the cell
-   newly gains .is-viewport (React reuses the node; the class-add starts it). */
+/* Switching to a failed/aborted draft moves the text projection to the parent.
+   Don't snap the parent from an 8px block to a 17px digit card — the user can't
+   follow where the text went (boss 2026-07-08 「一脸懵」). Instead UNFOLD it slowly
+   (~1.5s): the block's width grows into the card, THEN the draft number fades in,
+   THEN the projection triangle drops on top — a paced "oh, I'm actually reading
+   THIS draft" reveal. Pure CSS: the animation fires when the reused cell node
+   newly gains .is-viewport (block → digit class swap); keyframe 100% == the base
+   digit card so it settles with no tail-jump. */
 .pfh-cell.is-viewport {
   color: var(--gold);
   box-shadow: inset 0 0 0 1px var(--gold-border);
-  animation: pfh-vp-cell 1.4s ease-out;
+  animation: pfh-vp-open 1.5s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .pfh-cell.is-viewport::before {
   content: '';
@@ -6201,18 +6204,22 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-left: 4px solid transparent;
   border-right: 4px solid transparent;
   border-top: 4px solid var(--gold);
-  animation: pfh-vp-tri 0.8s ease-out;
+  animation: pfh-vp-tri 1.5s cubic-bezier(0.22, 1, 0.36, 1);
 }
-@keyframes pfh-vp-cell {
-  0% { box-shadow: inset 0 0 0 1px var(--gold-border), 0 0 0 0 transparent; }
-  22% { box-shadow: inset 0 0 0 1px var(--gold), 0 0 9px 3px color-mix(in srgb, var(--gold) 42%, transparent); }
-  100% { box-shadow: inset 0 0 0 1px var(--gold-border), 0 0 0 0 transparent; }
+/* the block unfolds into the card: width 8→17px, number held hidden (transparent)
+   until the card is mostly open, gold ring ripples once mid-way. */
+@keyframes pfh-vp-open {
+  0% { width: 8px; height: 8px; color: transparent; box-shadow: inset 0 0 0 1px var(--gold-border), 0 0 0 0 transparent; }
+  28% { box-shadow: inset 0 0 0 1px var(--gold), 0 0 10px 3px color-mix(in srgb, var(--gold) 42%, transparent); }
+  55% { color: transparent; }
+  88% { color: var(--gold); }
+  100% { width: 17px; height: 20px; color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold-border), 0 0 0 0 transparent; }
 }
+/* triangle waits for the card to open, then drops in with a small overshoot. */
 @keyframes pfh-vp-tri {
-  0% { transform: translateX(-50%) translateY(-5px) scale(0.2); opacity: 0; }
-  40% { opacity: 1; }
-  58% { transform: translateX(-50%) translateY(1px) scale(1.35); }
-  78% { transform: translateX(-50%) translateY(0) scale(0.9); }
+  0%, 48% { transform: translateX(-50%) translateY(-4px) scale(0); opacity: 0; }
+  72% { transform: translateX(-50%) translateY(1px) scale(1.35); opacity: 1; }
+  88% { transform: translateX(-50%) translateY(0) scale(0.9); }
   100% { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; }
 }
 
