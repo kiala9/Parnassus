@@ -6,6 +6,7 @@ import {
   IconClock,
   IconGitBranch,
   IconTarget,
+  IconUser,
   IconWorkflow,
 } from '../../icons.js'
 import type { HookEntry, HookLedger, ParsedPlan } from './plan-memo.js'
@@ -17,7 +18,8 @@ import type { HookEntry, HookLedger, ParsedPlan } from './plan-memo.js'
  * hookLedger lanes (no new pipeline state). Two mockup-only bits are honoured
  * as gaps, not faked: transition tasks show their parsed label (no invented
  * planted/pressured/pressed status), and the footer reads the real block.running
- * (no WEIGHT%). readerExpectation is intentionally not in toto — omitted here. */
+ * (no WEIGHT%). readerExpectation is not in the toto sample, but boss ratified
+ * keeping the real data — rendered in the toto idiom after the current task. */
 
 const HOOK_LANES: (keyof HookLedger)[] = ['open', 'advance', 'resolve', 'defer']
 const PROGRESS_SEGMENTS = ['planted', 'pressured', 'pressed'] as const
@@ -115,6 +117,24 @@ export function PlanCards({ plan, footer }: { plan: ParsedPlan; footer?: ReactNo
             <section className="tx-plan-task">
               <div className="tx-plan-task-title">当前任务 (Current Task)</div>
               <p className="tx-plan-task-body">{plan.currentTask}</p>
+            </section>
+          )}
+
+          {/* READER EXPECTATIONS — boss-ratified real section, toto idiom */}
+          {plan.readerExpectation.length > 0 && (
+            <section className="tx-plan-reader-sec">
+              <div className="tx-plan-reader-title">
+                <IconUser size={10} />
+                读者此刻在等什么
+              </div>
+              <ol className="tx-plan-reader-list">
+                {plan.readerExpectation.map((t, i) => (
+                  <li key={i} className="tx-plan-reader-it">
+                    <span className="tx-plan-reader-num">{i + 1}</span>
+                    <span>{t}</span>
+                  </li>
+                ))}
+              </ol>
             </section>
           )}
 

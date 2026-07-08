@@ -4072,6 +4072,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .tx-plan-task-title { font: 700 9px var(--font-mono); color: var(--text-3); text-transform: uppercase; margin-bottom: 3px; }
 .tx-plan-task-body { font-size: 11px; line-height: 1.5; color: var(--text-2); }
 
+/* READER EXPECTATIONS — boss-ratified real section (not in toto sample), toto idiom */
+.tx-plan-reader-sec { border-bottom: 1px solid var(--border-subtle); padding-bottom: 12px; }
+.tx-plan-reader-title { display: flex; align-items: center; gap: 4px; font: 700 9px var(--font-mono); color: var(--brand); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; }
+.tx-plan-reader-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.tx-plan-reader-it { display: flex; align-items: flex-start; gap: 7px; font-size: 11px; line-height: 1.45; color: var(--text-3); }
+.tx-plan-reader-num { flex-shrink: 0; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--brand-border); color: var(--brand); font: 600 9px var(--font-mono); display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+
 /* PAYOFFS — strictly single column */
 .tx-plan-payoffs { display: flex; flex-direction: column; gap: 12px; border-bottom: 1px solid var(--border-subtle); padding-bottom: 12px; }
 .tx-plan-payoff-grp { display: flex; flex-direction: column; gap: 6px; }
