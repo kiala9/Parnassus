@@ -6209,7 +6209,17 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .pfh-block:hover { border-color: var(--text-2); }
 .pfh-block.is-pass { background: var(--gold); border-color: var(--gold); }
 .pfh-block.is-kicked { background: color-mix(in srgb, var(--accent-amber) 28%, transparent); border-color: var(--accent-amber); }
-.pfh-block.is-dead { border-color: var(--border-subtle); background: rgba(255, 255, 255, 0.05); }
+/* dead (failed/aborted): warm-gray solid fill + dark diagonal strike (划掉=死).
+   The old near-transparent white vanished under the LCD dot-grid on the real
+   device (boss 2026-07-08); a solid fill survives the filter, the strike keeps
+   it reading as spent/struck (form channel) rather than just another gray. */
+.pfh-block.is-dead { border-color: var(--text-4); background: color-mix(in srgb, var(--text-4) 42%, transparent); }
+.pfh-block.is-dead::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  background: linear-gradient(135deg, transparent 36%, rgba(0, 0, 0, 0.6) 36% 64%, transparent 64%);
+}
 .pfh-block.is-working { background: var(--brand); border-color: var(--brand); animation: pfh-blink 1.2s step-end infinite; }
 
 /* best draft = geometric SVG star, mathematically centred (inset:0;margin:auto),
