@@ -253,12 +253,17 @@ export function ProseFilmHead({
         </button>
         <div className="pfh-screen">
           <span className={`pfh-readout${effBad ? ' is-bad' : ''}${effAttempt?.status === 'working' ? ' is-live' : ''}`} aria-label="当前稿">
-            <span className="pfh-r-no">{effAttempt?.label ?? '—'}</span>
-            <span className={`pfh-r-sc${effScore === undefined ? ' is-na' : ''}`}>
-              {effScore === undefined ? '—' : effScore}
+            {/* fixed-width left half; the inner track marquees (ping-pong) only
+                when its content overflows the fixed box — the readout/track seam
+                stays put regardless of label/score/note length (boss 2026-07-08). */}
+            <span className="pfh-readout-track">
+              <span className="pfh-r-no">{effAttempt?.label ?? '—'}</span>
+              <span className={`pfh-r-sc${effScore === undefined ? ' is-na' : ''}`}>
+                {effScore === undefined ? '—' : effScore}
+              </span>
+              {effPassed && <span className="pfh-r-pass" aria-label="审稿通过">✓</span>}
+              <span className="pfh-r-note">{effAttempt ? readoutNote(effAttempt.status, effKicked) : ''}</span>
             </span>
-            {effPassed && <span className="pfh-r-pass" aria-label="审稿通过">✓</span>}
-            <span className="pfh-r-note">{effAttempt ? readoutNote(effAttempt.status, effKicked) : ''}</span>
           </span>
           <span className="pfh-sep" aria-hidden="true" />
           <div className="pfh-strip" ref={stripRef}>

@@ -6106,14 +6106,27 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .pfh-screen > * { position: relative; z-index: 1; }
 
-/* fixed readout — the selected draft, never scrolls with the track */
+/* fixed readout — the selected draft. Fixed width so the readout↔track seam
+   never jitters as the label/score/note length changes (boss 2026-07-08). The
+   inner track marquees (ping-pong) ONLY when its content overflows the fixed box
+   — the shift is a pure-CSS min(0, W − 100%) so it self-disables when it fits. */
 .pfh-readout {
-  flex-shrink: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
+  --pfh-readout-w: 96px;
+  flex: 0 0 var(--pfh-readout-w);
+  overflow: hidden;
   font: 400 12px/1 var(--font-lcd);
   color: var(--text-2);
+}
+.pfh-readout-track {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+  animation: pfh-readout-marquee 5s ease-in-out infinite alternate;
+}
+@keyframes pfh-readout-marquee {
+  0%, 12% { transform: translateX(0); }
+  88%, 100% { transform: translateX(min(0px, calc(var(--pfh-readout-w, 96px) - 100%))); }
 }
 .pfh-r-no { color: var(--brand-hover); text-shadow: 0 0 8px color-mix(in srgb, var(--brand) 80%, transparent); }
 .pfh-r-sc { color: var(--gold); text-shadow: 0 0 8px color-mix(in srgb, var(--gold) 70%, transparent); }
@@ -6259,6 +6272,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 @media (prefers-reduced-motion: reduce) {
   .pfh-block.is-working,
   .pfh-readout.is-live .pfh-r-note,
+  .pfh-readout-track,
   .pfh-edge-dot,
   .pfh-star { animation: none; }
 }
