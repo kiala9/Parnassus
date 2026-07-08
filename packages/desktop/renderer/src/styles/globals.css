@@ -6029,11 +6029,14 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 .pf-archive .pf-strip { border-radius: var(--r-sm); border: 1px solid #000; margin-top: 2px; }
 /* TBO-S3:pf END */
 
-/* TBO-S3:pfh BEGIN — prose board film draft head (B8): film strip rail +
-   cinema transport, replacing the bamboo draft-head. Visual sources:
-   transcript-boards-cinema.html (canonical) + version-picker-prosehead.html
-   (state supplement). The block is position:sticky INSIDE the FollowPane
-   scroll pane (Ship2 B9 contract: no scroll container of its own). */
+/* TBO-S5:pfh BEGIN — prose board draft picker, E「焦点选段」(A+D 合体, boss
+   2026-07-08). Retires the film strip (frames + reelcap dial + hover transport):
+   a 34px player bar (◄◄ + LCD screen + ►►) whose screen holds a fixed readout
+   and an in-screen focus track — selected/viewport drafts = digit cells, the
+   rest = 8px status blocks, best draft = geometric SVG star. Long chains scroll
+   the strip with two folding indicators. Sticky INSIDE FollowPane; only the
+   horizontal strip scrolls (Ship2 B9 — no scroll container of its own vertically).
+   Source: designs/picker-codesign/cards/maze-prose-picker-e.html */
 .pfh-head {
   position: sticky;
   top: 0;
@@ -6042,314 +6045,224 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   background: var(--color-app);
   border-radius: var(--r-md);
 }
-.pfh-strip {
-  position: relative;
+.pfh-bar {
+  display: flex;
+  align-items: stretch;
+  height: 34px;
   background: var(--film-base);
   border: 1px solid #000;
   border-radius: var(--r-md);
+  overflow: hidden;
+}
+.pfh-step {
+  width: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.pfh-step:first-child { border-right: 1px solid var(--border-subtle); }
+.pfh-step:last-child { border-left: 1px solid var(--border-subtle); }
+.pfh-step:hover:not(:disabled) { color: var(--text-1); background: rgba(255, 255, 255, 0.03); }
+.pfh-step:disabled { opacity: 0.35; cursor: default; }
+.pfh-step svg { width: 18px; height: 14px; filter: drop-shadow(0 0 1.5px rgba(225, 112, 104, 0.3)); }
+
+/* LCD screen — reuses the dot-matrix material recipe (tx-lcd-bar in
+   fault-surface.css): unlit lattice (::before) + pixel grid (::after) so text
+   reads as LED dots. */
+.pfh-screen {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  background: rgba(0, 0, 0, 0.46);
+  overflow: hidden;
+}
+.pfh-screen::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.035) 0.5px, transparent 0.9px);
+  background-size: 3px 3px;
+}
+.pfh-screen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.38) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.38) 0 1px, transparent 1px 3px);
+}
+.pfh-screen > * { position: relative; z-index: 1; }
+
+/* fixed readout — the selected draft, never scrolls with the track */
+.pfh-readout {
+  flex-shrink: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font: 400 12px/1 var(--font-lcd);
+  color: var(--text-2);
+}
+.pfh-r-no { color: var(--brand-hover); text-shadow: 0 0 8px color-mix(in srgb, var(--brand) 80%, transparent); }
+.pfh-r-sc { color: var(--gold); text-shadow: 0 0 8px color-mix(in srgb, var(--gold) 70%, transparent); }
+.pfh-r-sc.is-na { color: var(--text-4); text-shadow: none; }
+.pfh-r-pass { color: var(--status-success); font-size: 10px; }
+.pfh-r-note { color: var(--text-4); font-size: 10px; }
+.pfh-readout.is-bad .pfh-r-no,
+.pfh-readout.is-bad .pfh-r-note { color: #e57471; text-shadow: none; }
+.pfh-readout.is-live .pfh-r-note { color: var(--brand-hover); animation: pfh-blink 1.2s step-end infinite; }
+.pfh-sep { flex-shrink: 0; width: 1px; align-self: stretch; margin: 6px 0; background: rgba(255, 255, 255, 0.08); }
+
+/* horizontal focus track — the only scroll container (A3 scrollLeft centering) */
+.pfh-strip {
+  flex: 1;
+  min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 .pfh-strip::-webkit-scrollbar { display: none; }
-/* content-sized film layer: sized to the FRAMES (max-content), so absolute
-   children (the perf rows) extend across the whole scrollable width instead
-   of stopping at the visible box (boss 实机 #1) */
-.pfh-film {
-  position: relative;
+.pfh-rail {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: max-content;
-  padding: 13px 8px;
-}
-.pfh-perf {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 6px;
-  pointer-events: none;
-  background-image: repeating-linear-gradient(to right, #080605 0 8px, transparent 8px 19px);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.02);
-}
-.pfh-perf.is-top { top: 3px; }
-.pfh-perf.is-bot { bottom: 3px; }
-/* reel head: sticky-left so the dial never scrolls out of view (supplement
-   finding — canonical's 4-frame sample never exposed this) */
-.pfh-reelcap {
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  /* veil the frames sliding under the dial: solid film base fading out to
-     the right, so the layering reads instead of colliding (boss 实机 #3) */
-  background: linear-gradient(90deg, var(--film-base) 0%, var(--film-base) 72%, transparent 100%);
-  margin: -13px 0;
-  padding: 13px 18px 13px 2px;
-}
-.pfh-reelwrap {
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
-}
-.pfh-reel {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  position: relative;
-  background: radial-gradient(circle at 50% 42%, #2a221e, #15110f 72%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.03), inset 0 1.5px 8px rgba(0, 0, 0, 0.6);
-}
-.pfh-reel-hole {
-  position: absolute;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #0d0a09;
-  box-shadow: inset 0 0 2px rgba(0, 0, 0, 0.8);
-}
-.pfh-reel-hole.h1 { top: 8px; left: 50%; transform: translateX(-50%); }
-.pfh-reel-hole.h2 { bottom: 11px; left: 13px; }
-.pfh-reel-hole.h3 { bottom: 11px; right: 13px; }
-.pfh-reel-ch {
-  font: 600 7px var(--font-sans);
-  color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-}
-.pfh-reel-num {
-  font: 700 15px var(--font-mono);
-  color: var(--gold);
-  line-height: 1;
-  letter-spacing: -0.03em;
-  margin-bottom: -1px;
-  text-shadow: 0 0 5px rgba(227, 179, 65, 0.4);
-}
-.pfh-reelwrap.is-unscored .pfh-reel-num { color: var(--text-3); text-shadow: none; }
-.pfh-track {
-  display: flex;
-  gap: 8px;
-  flex: none;
-  margin: auto; /* centers when the track has slack; scrolls when it overflows */
-}
-.pfh-frame {
-  flex: 0 0 auto;
-  width: 72px;
-  height: 68px;
-  background: var(--film-frame);
-  border: 1px solid rgba(231, 229, 228, 0.06);
-  border-radius: var(--r-sm);
-  padding: 5px 6px;
-  display: flex;
-  flex-direction: column;
   gap: 3px;
-  justify-content: space-between;
+  width: max-content;
+  min-width: 100%;
+  justify-content: flex-end;
+}
+
+/* focus cell = digit (selected / distinct viewport) */
+.pfh-cell {
   position: relative;
-  cursor: pointer;
-  text-align: left;
-  font-family: var(--font-sans);
-}
-.pfh-frame-hdr {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 20px;
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  width: 100%;
-  line-height: 1;
-}
-.pfh-no { font: 500 10px var(--font-mono); color: var(--text-3); }
-.pfh-pass { color: var(--status-success); margin-left: 2px; font-size: 9px; }
-.pfh-score {
-  font: 600 10px var(--font-mono);
-  color: var(--gold);
-  text-shadow: 0 0 3px rgba(227, 179, 65, 0.25);
-  opacity: 0.8;
-}
-.pfh-score.is-na { color: var(--text-4); opacity: 0.5; text-shadow: none; }
-.pfh-lines {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   justify-content: center;
+  border: none;
+  background: transparent;
+  padding: 0;
+  border-radius: 2px;
+  cursor: pointer;
+  font: 400 12px/1 var(--font-lcd);
+  color: var(--text-3);
 }
-.pfh-lines i { height: 1.5px; border-radius: 0.7px; background: rgba(168, 162, 158, 0.22); }
-.pfh-lines i:nth-child(1) { width: 100%; }
-.pfh-lines i:nth-child(2) { width: 82%; }
-.pfh-lines i:nth-child(3) { width: 90%; }
-.pfh-lines i:nth-child(4) { width: 64%; }
-.pfh-note {
-  font: 500 9px var(--font-sans);
-  color: var(--text-4);
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-height: 11px;
+.pfh-cell.is-current {
+  background: var(--brand);
+  color: #140807;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--brand) 70%, transparent);
 }
-/* selected (user's pick) — coral, matches canonical .current */
-.pfh-frame.is-selected { background: rgba(225, 112, 104, 0.16); border-color: var(--brand); }
-.pfh-frame.is-selected .pfh-no { color: var(--brand); font-weight: 600; }
-.pfh-frame.is-selected .pfh-lines i { background: rgba(225, 112, 104, 0.5); }
-.pfh-frame.is-selected .pfh-note { color: var(--brand-hover); font-weight: 600; }
-.pfh-frame.is-selected .pfh-score { opacity: 1; text-shadow: 0 0 5px rgba(227, 179, 65, 0.6); }
-/* viewport (what the prose text shows) — gold projection dot; can sit on a
-   DIFFERENT frame than selected (failed draft selected → parent text shown) */
-.pfh-frame.is-viewport::after {
+.pfh-cell.is-current.is-bad { background: #e57471; }
+/* viewport ≠ selected: gold digit + gold projection triangle */
+.pfh-cell.is-viewport { color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold-border); }
+.pfh-cell.is-viewport::before {
   content: '';
   position: absolute;
-  top: -7px;
+  top: -1px;
   left: 50%;
   transform: translateX(-50%);
   width: 0;
   height: 0;
-  border-left: 5px solid transparent;
-  border-right: 5px solid transparent;
-  border-top: 6px solid var(--gold);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 4px solid var(--gold);
 }
-/* kicked — committed but the latest audit said no (draft-level verdict) */
-.pfh-frame.is-kicked { opacity: 0.62; border-style: dashed; border-color: rgba(229, 116, 113, 0.4); }
-.pfh-frame.is-kicked .pfh-lines i { background: rgba(229, 116, 113, 0.28); }
-.pfh-frame.is-kicked .pfh-note { color: #e57471; }
-.pfh-frame.is-kicked .pfh-score { opacity: 0.45; text-shadow: none; }
-/* attempt-level failure states (≠ kicked): failed / aborted */
-.pfh-frame.is-failed,
-.pfh-frame.is-aborted {
-  opacity: 0.55;
-  border-style: dashed;
-  border-color: rgba(229, 116, 113, 0.45);
-  background: color-mix(in srgb, var(--film-frame) 82%, #3a1512);
-}
-.pfh-frame.is-failed .pfh-no,
-.pfh-frame.is-aborted .pfh-no { color: #e57471; }
-.pfh-frame.is-failed .pfh-lines i,
-.pfh-frame.is-aborted .pfh-lines i { background: rgba(229, 116, 113, 0.14); }
-.pfh-frame.is-failed .pfh-note,
-.pfh-frame.is-aborted .pfh-note { color: #e57471; }
-.pfh-frame.is-failed.is-selected,
-.pfh-frame.is-aborted.is-selected { opacity: 1; border-style: solid; border-color: #e57471; background: rgba(229, 116, 113, 0.14); }
-/* working — live streaming frame */
-.pfh-frame.is-working { border-color: var(--brand-border); }
-.pfh-frame.is-working .pfh-no { color: var(--brand); }
-.pfh-frame.is-working .pfh-note { color: var(--brand-hover); }
-.pfh-frame.is-working .pfh-lines i {
-  background: linear-gradient(90deg, rgba(225, 112, 104, 0.10), rgba(225, 112, 104, 0.38), rgba(225, 112, 104, 0.10));
-  background-size: 220% 100%;
-  animation: pfh-shimmer 1.5s linear infinite;
-}
-@keyframes pfh-shimmer { to { background-position: -220% 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .pfh-frame.is-working .pfh-lines i { animation: none; }
-}
-/* cinema transport — canonical hover slide-out (boss reversed 拍板③ on the
-   real device 2026-07-06: an always-on player row made the head bulky; the
-   canonical mock's slide-out reads better). DOM stays mounted (a11y/tests);
-   focus-within keeps it keyboard-reachable. */
-.pfh-transport {
-  position: absolute;
-  top: calc(100% - 10px);
-  left: 10px;
-  right: 10px;
-  z-index: 20;
-  display: flex;
-  align-items: stretch;
-  gap: 6px;
-  background: rgba(26, 20, 18, 0.92);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-top: none;
-  border-radius: 0 0 var(--r-md) var(--r-md);
-  padding: 5px 6px 4px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  opacity: 0;
-  transform: translateY(-6px);
-  pointer-events: none;
-  transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), opacity 0.25s ease;
-}
-.pfh-head:hover .pfh-transport,
-.pfh-head:focus-within .pfh-transport {
-  opacity: 1;
-  transform: translateY(0);
-  pointer-events: auto;
-}
-@media (prefers-reduced-motion: reduce) {
-  .pfh-transport { transition: none; }
-}
-.pfh-tp-btn {
-  width: 50px;
-  border-radius: 4px;
-  background: linear-gradient(180deg, #2b2522 0%, #1c1816 50%, #120e0d 100%);
-  border: 1px solid #0d0908;
-  color: var(--brand);
+
+/* context cell = 8px status block: form (solid/empty/dim) + hue, two channels */
+.pfh-block {
+  position: relative;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border-radius: 1.5px;
+  border: 1px solid var(--border-default);
+  background: transparent;
   cursor: pointer;
+}
+.pfh-block:hover { border-color: var(--text-2); }
+.pfh-block.is-pass { background: var(--gold); border-color: var(--gold); }
+.pfh-block.is-kicked { background: color-mix(in srgb, var(--accent-amber) 28%, transparent); border-color: var(--accent-amber); }
+.pfh-block.is-dead { border-color: var(--border-subtle); background: rgba(255, 255, 255, 0.05); }
+.pfh-block.is-working { background: var(--brand); border-color: var(--brand); animation: pfh-blink 1.2s step-end infinite; }
+
+/* best draft = geometric SVG star, mathematically centred (inset:0;margin:auto),
+   independent of font metrics. On a block: dark star on gold. On a digit cell
+   (best == current): gold corner star, the number keeps the centre. */
+.pfh-star {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+  animation: pfh-twinkle 1.6s step-end infinite;
+}
+.pfh-star line { stroke: #140807; stroke-width: 2.4; stroke-linecap: round; }
+.pfh-cell.is-best > .pfh-star { inset: -2px -3px auto auto; margin: 0; width: 6px; height: 6px; }
+.pfh-cell.is-best > .pfh-star line { stroke: var(--gold); }
+
+/* folding indicator — sticky at each strip edge in windowed mode */
+.pfh-edge {
+  position: sticky;
+  flex: 0 0 auto;
+  z-index: 3;
   display: flex;
   align-items: center;
-  justify-content: center;
-  box-shadow: 0 1.5px 3px rgba(0, 0, 0, 0.6), inset 0 1px 1px rgba(255, 255, 255, 0.08), inset 0 -1px 2px rgba(0, 0, 0, 0.8);
-}
-.pfh-tp-btn:hover:not(:disabled) {
-  border-color: rgba(225, 112, 104, 0.3);
-  background: linear-gradient(180deg, #322925 0%, #201b18 50%, #151110 100%);
-}
-.pfh-tp-btn:active:not(:disabled) {
-  background: linear-gradient(180deg, #100d0c 0%, #161211 100%);
-  box-shadow: inset 0 1.5px 4px rgba(0, 0, 0, 0.9);
-}
-.pfh-tp-btn:disabled { opacity: 0.35; cursor: default; }
-.pfh-tp-btn svg { width: 20px; height: 16px; filter: drop-shadow(0 0 1.5px rgba(225, 112, 104, 0.3)); }
-.pfh-tp-disp {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  background: linear-gradient(rgba(18, 14, 12, 0.4) 50%, rgba(8, 6, 5, 0.6) 50%), #0b0807;
-  background-size: 2px 2px;
-  border: 1px solid #161210;
-  border-radius: 4px;
-  padding: 3px 8px;
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.95);
-  overflow: hidden;
-}
-.pfh-tp-cap {
-  font: 600 5.5px var(--font-mono);
+  gap: 1px;
+  min-width: 15px;
+  height: 20px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 2px;
+  cursor: pointer;
+  font: 400 10px/1 var(--font-lcd);
   color: var(--text-4);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  flex-shrink: 0;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0.35));
 }
-.pfh-tp-num {
-  font: 600 9px var(--font-sans);
-  color: rgba(225, 112, 104, 0.6);
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  letter-spacing: 0.05em;
+.pfh-edge.is-left { left: 0; background: linear-gradient(90deg, rgba(0, 0, 0, 0.7) 40%, transparent); }
+.pfh-edge.is-right { right: 0; background: linear-gradient(270deg, rgba(0, 0, 0, 0.7) 40%, transparent); }
+.pfh-edge:hover { color: var(--text-2); }
+.pfh-edge.is-recenter { color: #140807; background: var(--brand); box-shadow: 0 0 8px color-mix(in srgb, var(--brand) 70%, transparent); }
+.pfh-edge.is-viewport { color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold-border); }
+.pfh-edge-arrow { line-height: 1; }
+.pfh-edge-num { font-size: 10px; }
+.pfh-edge-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 4px var(--brand);
+  animation: pfh-blink 1.2s step-end infinite;
 }
-.pfh-led {
-  font-family: 'Share Tech Mono', var(--font-mono);
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--brand);
-  text-shadow: 0 0 3px rgba(225, 112, 104, 0.6), 0 0 10px rgba(225, 112, 104, 0.3);
-  letter-spacing: 0.05em;
+.pfh-edge .pfh-star { inset: -3px -3px auto auto; margin: 0; width: 7px; height: 7px; }
+.pfh-edge .pfh-star line { stroke: var(--gold); }
+
+@keyframes pfh-blink { 50% { opacity: 0.3; } }
+@keyframes pfh-twinkle { 0%, 100% { opacity: 1; } 40% { opacity: 0.3; } 65% { opacity: 0.8; } 80% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) {
+  .pfh-block.is-working,
+  .pfh-readout.is-live .pfh-r-note,
+  .pfh-edge-dot,
+  .pfh-star { animation: none; }
 }
-.pfh-led-slash {
-  font-family: 'Share Tech Mono', var(--font-mono);
-  font-size: 11px;
-  color: rgba(225, 112, 104, 0.4);
-  margin: 0 2px;
-}
-/* TBO-S3:pfh END */
+/* TBO-S5:pfh END */
 
 /* RX:redaction BEGIN — redaction-reveal shared atoms (spec 2026-07-06):
    covering bar → revealing ink → settled trace, one visual language for the

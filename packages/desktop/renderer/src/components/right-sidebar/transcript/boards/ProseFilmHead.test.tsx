@@ -29,17 +29,14 @@ function audit(againstAttemptId: string, overallScore: number, passed: boolean):
 }
 
 const ATTEMPTS: AttemptNode[] = [
-  attempt({ attemptId: 'a1', label: '稿1', status: 'committed' }), // scored + kicked
+  attempt({ attemptId: 'a1', label: '稿1', status: 'committed' }), // scored 81 + kicked
   attempt({ attemptId: 'a2', label: '稿2', status: 'failed' }),
   attempt({ attemptId: 'a3', label: '稿3', status: 'aborted' }),
-  attempt({ attemptId: 'a4', label: '稿4', status: 'committed' }), // scored + passed
+  attempt({ attemptId: 'a4', label: '稿4', status: 'committed' }), // scored 94 + passed → best
   attempt({ attemptId: 'a5', label: '稿5', status: 'committed' }), // unscored
   attempt({ attemptId: 'a6', label: '稿6', status: 'working' }),
 ]
-const AUDITS: ReviewAuditCard[] = [
-  audit('a1', 81, false),
-  audit('a4', 94, true),
-]
+const AUDITS: ReviewAuditCard[] = [audit('a1', 81, false), audit('a4', 94, true)]
 
 function renderHead(over: Partial<Parameters<typeof ProseFilmHead>[0]> = {}) {
   const onSelectAttempt = vi.fn()
@@ -59,80 +56,95 @@ function renderHead(over: Partial<Parameters<typeof ProseFilmHead>[0]> = {}) {
   return { ...utils, onSelectAttempt, onStep }
 }
 
-describe('ProseFilmHead — frames', () => {
-  it('derives frame states: status classes + kicked from the latest audit verdict', () => {
+describe('ProseFilmHead — focus track (E「焦点选段」)', () => {
+  it('renders the selected draft as the single digit cell, the rest as status blocks', () => {
     const { container } = renderHead()
-    const frames = container.querySelectorAll('.pfh-frame')
-    expect(frames).toHaveLength(6)
-    expect(frames[0]).toHaveClass('is-kicked') // scored 81 + passed=false
-    expect(frames[1]).toHaveClass('is-failed')
-    expect(frames[2]).toHaveClass('is-aborted')
-    expect(frames[3]).toHaveClass('is-committed')
-    expect(frames[3]).not.toHaveClass('is-kicked') // passed → not kicked
-    expect(frames[5]).toHaveClass('is-working')
+    // a4 is selected+viewport → one digit cell; the other five are blocks.
+    const cells = container.querySelectorAll('.pfh-cell')
+    expect(cells).toHaveLength(1)
+    expect(cells[0]).toHaveClass('is-current')
+    expect(container.querySelectorAll('.pfh-block')).toHaveLength(5)
   })
 
-  it('unscored frames show — and never a fabricated score; passed frame gets the ✓', () => {
+  it('maps the six draft states onto the context blocks (form + hue, two channels)', () => {
     const { container } = renderHead()
-    const frames = container.querySelectorAll('.pfh-frame')
-    expect(frames[4]!.querySelector('.pfh-score')!.textContent).toBe('—')
-    expect(frames[0]!.querySelector('.pfh-score')!.textContent).toBe('81')
-    expect(frames[3]!.querySelector('.pfh-pass')).toBeInTheDocument()
-    expect(frames[0]!.querySelector('.pfh-pass')).not.toBeInTheDocument()
+    const block = (label: string) => screen.getByRole('button', { name: label })
+    expect(block('稿1')).toHaveClass('is-kicked') // committed 81 + passed=false
+    expect(block('稿2')).toHaveClass('is-dead') // failed
+    expect(block('稿3')).toHaveClass('is-dead') // aborted
+    expect(block('稿5')).not.toHaveClass('is-pass') // committed, unaudited → bare
+    expect(block('稿5').className).toBe('pfh-block') // no state modifier
+    expect(block('稿6')).toHaveClass('is-working')
   })
 
-  it('marks selected and viewport independently (failed draft selected, viewport on parent)', () => {
+  it('marks the best (highest passed score) draft with a geometric SVG star', () => {
+    // Select a kicked draft so the best (a4) stays a context block, not the digit.
+    const { container } = renderHead({ selectedAttemptId: 'a1', viewportAttemptId: 'a1', effectiveIdx: 0 })
+    const best = screen.getByRole('button', { name: '稿4' })
+    expect(best).toHaveClass('is-best')
+    expect(best).toHaveClass('is-pass')
+    expect(best.querySelector('svg.pfh-star')).toBeInTheDocument()
+    // exactly one star on the whole track
+    expect(container.querySelectorAll('.pfh-star')).toHaveLength(1)
+  })
+
+  it('shows no star when no draft has passed audit', () => {
+    const { container } = renderHead({ audits: [] })
+    expect(container.querySelectorAll('.pfh-star')).toHaveLength(0)
+  })
+
+  it('splits current and viewport into two digit cells (failed draft selected, viewport on parent)', () => {
     const { container } = renderHead({
       selectedAttemptId: 'a2',
       viewportAttemptId: 'a1',
       effectiveIdx: 1,
     })
-    const frames = container.querySelectorAll('.pfh-frame')
-    expect(frames[1]).toHaveClass('is-selected')
-    expect(frames[1]).not.toHaveClass('is-viewport')
-    expect(frames[0]).toHaveClass('is-viewport')
-    expect(frames[0]).not.toHaveClass('is-selected')
+    const cells = container.querySelectorAll('.pfh-cell')
+    expect(cells).toHaveLength(2)
+    const current = screen.getByRole('button', { name: '稿2' })
+    const viewport = screen.getByRole('button', { name: '稿1' })
+    expect(current).toHaveClass('is-current')
+    expect(current).toHaveClass('is-bad') // failed selection turns red
+    expect(current).not.toHaveClass('is-viewport')
+    expect(viewport).toHaveClass('is-viewport')
+    expect(viewport).not.toHaveClass('is-current')
   })
 
-  it('clicking a frame selects its attempt', () => {
-    const { container, onSelectAttempt } = renderHead()
-    fireEvent.click(container.querySelectorAll('.pfh-frame')[1]!)
+  it('clicking any cell selects its attempt', () => {
+    const { onSelectAttempt } = renderHead()
+    fireEvent.click(screen.getByRole('button', { name: '稿2' }))
     expect(onSelectAttempt).toHaveBeenCalledWith('a2')
   })
 })
 
-describe('ProseFilmHead — reel + transport', () => {
-  it('reel shows the selected attempt score in gold; unscored selection falls back to 稿N', () => {
-    const { container, rerender } = renderHead()
-    expect(container.querySelector('.pfh-reel .pfh-reel-num')!.textContent).toBe('94')
-    rerender(
-      <ProseFilmHead
-        attempts={ATTEMPTS}
-        selectedAttemptId="a5"
-        viewportAttemptId="a5"
-        effectiveIdx={4}
-        onSelectAttempt={vi.fn()}
-        onStep={vi.fn()}
-        audits={AUDITS}
-      />,
-    )
-    const reel = container.querySelector('.pfh-reelwrap')!
-    expect(reel).toHaveClass('is-unscored')
-    expect(container.querySelector('.pfh-reel .pfh-reel-num')!.textContent).toBe('5')
+describe('ProseFilmHead — readout + step', () => {
+  it('readout shows the selected draft label, score, ✓ and note', () => {
+    const { container } = renderHead()
+    const readout = container.querySelector('.pfh-readout')!
+    expect(readout.querySelector('.pfh-r-no')!.textContent).toBe('稿4')
+    expect(readout.querySelector('.pfh-r-sc')!.textContent).toBe('94')
+    expect(readout.querySelector('.pfh-r-pass')).toBeInTheDocument()
+    expect(readout.querySelector('.pfh-r-note')!.textContent).toBe('当前')
   })
 
-  it('transport LED reads 稿 N / M and the buttons step', () => {
+  it('readout never fabricates a score for an unscored selection', () => {
+    const { container } = renderHead({ selectedAttemptId: 'a5', viewportAttemptId: 'a5', effectiveIdx: 4 })
+    const sc = container.querySelector('.pfh-readout .pfh-r-sc')!
+    expect(sc.textContent).toBe('—')
+    expect(sc).toHaveClass('is-na')
+    expect(container.querySelector('.pfh-readout .pfh-r-pass')).not.toBeInTheDocument()
+  })
+
+  it('step buttons move the selection and disable at the edges', () => {
     const { onStep } = renderHead()
-    expect(screen.getByText('4')).toBeInTheDocument()
-    expect(screen.getByText('6')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '上一稿' }))
     expect(onStep).toHaveBeenCalledWith(-1)
     fireEvent.click(screen.getByRole('button', { name: '下一稿' }))
     expect(onStep).toHaveBeenCalledWith(1)
   })
 
-  it('transport buttons disable at the edges — and both on a single draft', () => {
-    const { rerender } = renderHead({ selectedAttemptId: 'a1', effectiveIdx: 0 })
+  it('disables 上一稿 at the first draft and both on a single draft', () => {
+    const { rerender } = renderHead({ selectedAttemptId: 'a1', viewportAttemptId: 'a1', effectiveIdx: 0 })
     expect(screen.getByRole('button', { name: '上一稿' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '下一稿' })).not.toBeDisabled()
     rerender(

@@ -58,11 +58,11 @@ describe('ProseBoard three states', () => {
       />,
     )
 
-    // TBO Ship3 B8: the film head's transport LED reads 稿 2 / 8
-    expect(document.querySelectorAll('.pfh-led')[0]!.textContent).toBe('2')
-    expect(document.querySelectorAll('.pfh-led')[1]!.textContent).toBe('8')
-    expect(document.querySelectorAll('.pfh-frame')).toHaveLength(8)
-    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-selected')
+    // TBO Ship5 E: the LCD readout names the selected draft; the focus track
+    // holds one cell per attempt (selected = the digit cell, rest = blocks).
+    expect(document.querySelector('.pfh-readout .pfh-r-no')!.textContent).toBe('稿2')
+    expect(document.querySelectorAll('.pfh-cell, .pfh-block')).toHaveLength(8)
+    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-current')
     fireEvent.click(screen.getByRole('button', { name: '稿7' }))
     expect(onSelect).toHaveBeenCalledWith('attempt-000007')
   })
@@ -91,8 +91,8 @@ describe('ProseBoard three states', () => {
       />,
     )
 
-    expect(document.querySelectorAll('.pfh-frame')).toHaveLength(3)
-    expect(screen.getByRole('button', { name: '稿3' })).toHaveClass('is-selected')
+    expect(document.querySelectorAll('.pfh-cell, .pfh-block')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: '稿3' })).toHaveClass('is-current')
   })
 
   it('writing follow mode streams lines with cursor and does not fetch', () => {
@@ -213,11 +213,11 @@ describe('ProseBoard three states', () => {
     expect(screen.getByText('失败改动')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '稿2' }))
     expect(onSelect).toHaveBeenCalledWith('attempt-000002')
-    // The reel/LED follows the SELECTED attempt (稿2), not the parent viewport
-    // (稿1) the failed round resolves its text to — and the viewport dot sits
-    // on the parent frame (selected ≠ viewport, TBO Ship3 B8).
-    expect(document.querySelectorAll('.pfh-led')[0]!.textContent).toBe('2')
-    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-selected')
+    // The readout follows the SELECTED attempt (稿2), not the parent viewport
+    // (稿1) the failed round resolves its text to — and the viewport digit sits
+    // on the parent cell (selected ≠ viewport, TBO Ship5 E).
+    expect(document.querySelector('.pfh-readout .pfh-r-no')!.textContent).toBe('稿2')
+    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-current')
     expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-viewport')
   })
 
@@ -643,8 +643,8 @@ describe('ProseBoard rail auto-scroll (A3)', () => {
   })
 })
 
-describe('ProseBoard film track (A1 spirit)', () => {
-  it('keeps every frame inside a content-sized track within the scrollport', () => {
+describe('ProseBoard focus track (E, A1 spirit)', () => {
+  it('keeps every draft cell inside the scrolling strip', () => {
     render(
       <ProseBoard
         prose={baseProse({
@@ -670,18 +670,14 @@ describe('ProseBoard film track (A1 spirit)', () => {
       />,
     )
     const strip = document.querySelector('.pfh-strip')!
-    const film = document.querySelector('.pfh-film')!
-    const track = document.querySelector('.pfh-track')
-    // The film layer is sized to the FRAMES (max-content) inside the strip
-    // scrollport — the perf rows ride it so they extend with the whole track
-    // (boss 实机 #1). Same failure family as the bamboo cord (线没穿好).
-    expect(track).not.toBeNull()
-    expect(track!.parentElement).toBe(film)
-    expect(strip.contains(film)).toBe(true)
-    expect(film.querySelectorAll('.pfh-perf')).toHaveLength(2)
-    const frames = document.querySelectorAll('.pfh-frame')
-    expect(frames).toHaveLength(6)
-    frames.forEach((frame) => expect(track!.contains(frame)).toBe(true))
+    const rail = document.querySelector('.pfh-rail')
+    // The rail is the max-content cell row inside the strip scrollport — the
+    // strip is the ONLY scroll container (Ship2 B9), the rail rides it.
+    expect(rail).not.toBeNull()
+    expect(rail!.parentElement).toBe(strip)
+    const cells = document.querySelectorAll('.pfh-cell, .pfh-block')
+    expect(cells).toHaveLength(6)
+    cells.forEach((cell) => expect(rail!.contains(cell)).toBe(true))
   })
 })
 

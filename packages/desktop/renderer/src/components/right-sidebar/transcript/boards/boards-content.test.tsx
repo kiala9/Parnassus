@@ -45,7 +45,7 @@ const emptyReport = {
 } satisfies AuditReport
 
 describe('board content (presentational)', () => {
-  it('ProseBoard film rail renders one frame per attempt with status classes', () => {
+  it('ProseBoard focus track renders one cell per attempt with status classes', () => {
     const prose: BoardsView['prose'] = {
       legacy: false,
       attempts: [
@@ -64,11 +64,11 @@ describe('board content (presentational)', () => {
       streamingAttemptId: null,
     }
     const { container } = render(<ProseBoard prose={prose} {...proseBoardProps} />)
-    // TBO Ship3 B8 film rail: attempt label is the accessible name, status
-    // classes ride on the frame button.
-    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-committed')
-    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-failed')
-    expect(container.querySelectorAll('.pfh-frame')).toHaveLength(2)
+    // TBO Ship5 E focus track: attempt label is the accessible name; the failed
+    // draft is a dim status block, and the selected/last draft is the digit cell.
+    expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-dead') // failed
+    expect(container.querySelector('.pfh-cell.is-current')).toBeInTheDocument()
+    expect(container.querySelectorAll('.pfh-cell, .pfh-block')).toHaveLength(2)
   })
 
   it('ProseBoard shows placeholder when no text available', () => {

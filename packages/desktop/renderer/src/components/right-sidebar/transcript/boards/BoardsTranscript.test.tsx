@@ -192,7 +192,8 @@ describe('BoardsTranscript', () => {
     // legacy audits bind to their committed attempt (rescue-legacy-attempt-bindings,
     // 60c90242, newer than this test's original no-select assertion), so jump-to-prose
     // highlights the audited 稿 exactly like the modern path — same selection is correct.
-    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-selected')
+    // TBO Ship5 E: the selected draft is the focus digit cell (is-current).
+    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-current')
   })
 
   it('jump-to-prose switches board, selects attempt, and takes over camera', async () => {
@@ -246,7 +247,7 @@ describe('BoardsTranscript', () => {
     fireEvent.click(screen.getByRole('button', { name: '跳正文' }))
 
     await waitFor(() => expect(screen.getByRole('tab', { name: '正文' })).toHaveClass('is-active'))
-    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-selected')
+    expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-current')
     expect(screen.getByRole('button', { name: '回到直播' })).toBeInTheDocument()
     await waitFor(() => expect(readAttempt).toHaveBeenCalledWith({
       bookId: '',
@@ -286,16 +287,18 @@ describe('BoardsTranscript', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '稿2' })).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: '稿1' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-selected'))
+    await waitFor(() => expect(screen.getByRole('button', { name: '稿1' })).toHaveClass('is-current'))
 
     fireEvent.click(screen.getByRole('tab', { name: '审读' }))
     await waitFor(() => expect(screen.getByRole('button', { name: '回到直播' })).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: '回到直播' }))
 
+    // TBO Ship5 E: back-to-live releases the manual pick on 稿1; the focus digit
+    // follows the live viewport (稿2, streaming) instead of staying on 稿1.
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '稿1' })).not.toHaveClass('is-selected')
-      expect(screen.getByRole('button', { name: '稿2' })).not.toHaveClass('is-selected')
+      expect(screen.getByRole('button', { name: '稿1' })).not.toHaveClass('is-current')
+      expect(screen.getByRole('button', { name: '稿2' })).toHaveClass('is-current')
     })
     await waitFor(() => expect(screen.getByRole('tab', { name: '正文' })).toHaveClass('is-active'))
   })

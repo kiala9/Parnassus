@@ -1,12 +1,24 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AttemptNode, BoardsView, ReviewAuditCard } from './boards-view'
+import {
+  bestAttemptId,
+  edgeIndicator,
+  trackLayout,
+  type EdgeIndicator,
+  type PickerAttempt,
+} from './prose-picker-layout'
 
-/** TBO Ship3 B8 — the prose board's film draft rail + cinema transport,
- *  replacing the bamboo-slip draft-head. Visual sources:
- *  designs/picker-codesign/transcript-boards-cinema.html (canonical) +
- *  version-picker-prosehead.html (state supplement). The whole block sits
- *  inside the FollowPane scroll pane and goes position:sticky — it must NOT
- *  own a scroll container of its own (Ship2 B9 contract). */
+/** TBO Ship5 — the prose board's draft picker, E「焦点选段」(A+D 合体, boss
+ *  2026-07-08). Retires the film-strip rail: a 34px player bar (◄◄ + LCD screen
+ *  + ►►) whose screen holds a fixed readout + an in-screen focus track. The
+ *  focus drafts (selected + a distinct viewport) render as digit cells; every
+ *  other draft is an 8px status block; the best draft carries a geometric SVG
+ *  star. Long chains scroll inside the screen with two folding indicators.
+ *  Props unchanged from the film-head era (drop-in). Layout rules live in
+ *  prose-picker-layout.ts; the block/star/LCD chrome is here.
+ *  The whole block is position:sticky INSIDE the FollowPane scroll pane and
+ *  must NOT own a scroll container of its own beyond the horizontal strip
+ *  (Ship2 B9 contract). Source: designs/picker-codesign/cards/maze-prose-picker-e.html */
 
 export type ProseFilmHeadProps = {
   attempts: AttemptNode[]
@@ -18,7 +30,7 @@ export type ProseFilmHeadProps = {
   audits?: BoardsView['review']['audits']
 }
 
-/** Latest audit made against this attempt (same reverse+find the old badge used). */
+/** Latest audit made against this attempt (same reverse+find the badge used). */
 function latestAuditFor(
   audits: BoardsView['review']['audits'] | undefined,
   attemptId: string,
@@ -27,21 +39,35 @@ function latestAuditFor(
   return [...audits].reverse().find((a) => a.againstAttemptId === attemptId)
 }
 
-function frameStatusClass(status: AttemptNode['status']): string {
+/** Non-digit status block class: 通过=金实 · 打回=琥珀空 · 未审=灰边 ·
+ *  失败/取消=暗 · 写入中=红闪. Form (solid/empty/dim) + hue = two channels. */
+function blockStateClass(status: AttemptNode['status'], passed: boolean, kicked: boolean): string {
   if (status === 'working') return ' is-working'
-  if (status === 'committed') return ' is-committed'
-  if (status === 'failed') return ' is-failed'
-  if (status === 'aborted') return ' is-aborted'
-  return ''
+  if (status === 'failed' || status === 'aborted') return ' is-dead'
+  if (kicked) return ' is-kicked'
+  if (passed) return ' is-pass'
+  return '' // committed but unaudited — bare gray border
 }
 
-function frameNote(node: AttemptNode, kicked: boolean, selected: boolean): string {
-  if (node.status === 'working') return '写入中'
-  if (node.status === 'failed') return '修订失败'
-  if (node.status === 'aborted') return '已取消'
+function readoutNote(status: AttemptNode['status'], kicked: boolean): string {
+  if (status === 'working') return '写入中'
+  if (status === 'failed') return '修订失败'
+  if (status === 'aborted') return '已取消'
   if (kicked) return '打回'
-  if (selected) return '当前'
-  return ''
+  return '当前'
+}
+
+function StarGlyph() {
+  // Geometric SVG star (three lines crossing at the viewBox centre 6,6) rather
+  // than a font '*': at 8px the pixel glyph never centres reliably, so the star
+  // is drawn and centred with inset:0;margin:auto (see rationale — 换字体不失效).
+  return (
+    <svg className="pfh-star" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <line x1="6" y1="1.5" x2="6" y2="10.5" />
+      <line x1="2.1" y1="3.75" x2="9.9" y2="8.25" />
+      <line x1="2.1" y1="8.25" x2="9.9" y2="3.75" />
+    </svg>
+  )
 }
 
 function GlyphPrev() {
@@ -64,6 +90,40 @@ function GlyphNext() {
   )
 }
 
+function EdgeButton({
+  model,
+  side,
+  onActivate,
+}: {
+  model: EdgeIndicator
+  side: 'left' | 'right'
+  onActivate: () => void
+}) {
+  const arrow = side === 'left' ? '◂' : '▸'
+  const label =
+    model.form === 'recenter'
+      ? '当前稿在视区外，点击回中'
+      : model.form === 'viewport'
+        ? '回落稿在视区外，点击回中'
+        : `该侧还有 ${model.count} 稿`
+  return (
+    <button
+      type="button"
+      className={`pfh-edge is-${side}${model.form !== 'count' ? ` is-${model.form}` : ''}`}
+      aria-label={label}
+      onClick={onActivate}
+    >
+      {side === 'left' && <span className="pfh-edge-arrow">{arrow}</span>}
+      <span className="pfh-edge-num">
+        {model.form === 'recenter' || model.form === 'viewport' ? model.count : `+${model.count}`}
+      </span>
+      {side === 'right' && <span className="pfh-edge-arrow">{arrow}</span>}
+      {model.hasWorking && <span className="pfh-edge-dot" aria-hidden="true" />}
+      {model.hasBest && <StarGlyph />}
+    </button>
+  )
+}
+
 export function ProseFilmHead({
   attempts,
   selectedAttemptId,
@@ -74,121 +134,194 @@ export function ProseFilmHead({
   audits,
 }: ProseFilmHeadProps) {
   const stripRef = useRef<HTMLDivElement>(null)
+  const [edges, setEdges] = useState<{ left: EdgeIndicator | null; right: EdgeIndicator | null }>({
+    left: null,
+    right: null,
+  })
 
-  const selectedAudit =
-    effectiveIdx >= 0 && attempts[effectiveIdx]
-      ? latestAuditFor(audits, attempts[effectiveIdx]!.attemptId)
-      : undefined
-  const selectedScore = selectedAudit?.report.overallScore
+  const total = attempts.length
+  const currentId = effectiveIdx >= 0 ? attempts[effectiveIdx]?.attemptId ?? null : null
+  const viewportDistinct = viewportAttemptId != null && viewportAttemptId !== currentId
 
-  // A3 behavior carried over from the bamboo rail: keep the selected frame
-  // centered by driving ONLY the strip's own horizontal scrollLeft — never
-  // scrollIntoView (it yanks the prose pane vertically).
+  const pickerAttempts: PickerAttempt[] = attempts.map((node) => {
+    const audit = latestAuditFor(audits, node.attemptId)
+    return {
+      attemptId: node.attemptId,
+      status: node.status,
+      score: audit?.report.overallScore,
+      passed: audit?.report.passed === true,
+    }
+  })
+  const bestId = bestAttemptId(pickerAttempts)
+  const layout = trackLayout(total, viewportDistinct)
+
+  const effAttempt = effectiveIdx >= 0 ? attempts[effectiveIdx] : undefined
+  const effAudit = effAttempt ? latestAuditFor(audits, effAttempt.attemptId) : undefined
+  const effScore = effAudit?.report.overallScore
+  const effPassed = effAudit?.report.passed === true
+  const effKicked = effAudit !== undefined && effAudit.report.passed === false
+  const effBad = effAttempt?.status === 'failed' || effAttempt?.status === 'aborted'
+
+  // Fold measurement: which drafts scrolled off each edge, and whether a focus
+  // draft is among them (→ recenter form). Geometry-driven; only runs when the
+  // track windows (no layout in jsdom → no edges, harmless for the picker tests).
+  const measure = useCallback(() => {
+    const strip = stripRef.current
+    if (!strip || !layout.windowed) {
+      setEdges({ left: null, right: null })
+      return
+    }
+    const cells = strip.querySelectorAll<HTMLElement>('[data-cell-idx]')
+    const visLeft = strip.scrollLeft
+    const visRight = strip.scrollLeft + strip.clientWidth
+    const side = { left: initFold(), right: initFold() }
+    cells.forEach((cell) => {
+      const idx = Number(cell.dataset.cellIdx)
+      const node = attempts[idx]
+      if (!node) return
+      const cellLeft = cell.offsetLeft
+      const cellRight = cell.offsetLeft + cell.offsetWidth
+      let bucket: FoldAcc | null = null
+      if (cellRight <= visLeft + 1) bucket = side.left
+      else if (cellLeft >= visRight - 1) bucket = side.right
+      if (!bucket) return
+      bucket.count += 1
+      if (idx === effectiveIdx) bucket.currentFolded = true
+      if (node.attemptId === viewportAttemptId && viewportDistinct) bucket.viewportFolded = true
+      if (node.status === 'working') bucket.workingFolded = true
+      if (node.attemptId === bestId) bucket.bestFolded = true
+    })
+    setEdges({ left: edgeIndicator(side.left), right: edgeIndicator(side.right) })
+  }, [attempts, bestId, effectiveIdx, layout.windowed, viewportAttemptId, viewportDistinct])
+
+  // A3 (carried from the film rail): keep the focus cell centred by driving ONLY
+  // the strip's own scrollLeft — never scrollIntoView (it yanks the prose pane).
+  useLayoutEffect(() => {
+    const strip = stripRef.current
+    if (!strip) return
+    const cell =
+      strip.querySelector<HTMLElement>('.pfh-cell.is-current') ??
+      strip.querySelector<HTMLElement>('.pfh-cell.is-viewport')
+    if (cell) {
+      const desired = cell.offsetLeft - (strip.clientWidth - cell.offsetWidth) / 2
+      const left = Math.max(0, Math.min(desired, strip.scrollWidth - strip.clientWidth))
+      if (typeof strip.scrollTo === 'function') strip.scrollTo({ left, behavior: 'smooth' })
+      else strip.scrollLeft = left
+    }
+    measure()
+  }, [selectedAttemptId, viewportAttemptId, total, measure])
+
   useEffect(() => {
     const strip = stripRef.current
     if (!strip) return
-    const frame = strip.querySelector<HTMLElement>('.pfh-frame.is-selected')
-      ?? strip.querySelector<HTMLElement>('.pfh-frame.is-viewport')
-    if (!frame) return
-    const desired = frame.offsetLeft - (strip.clientWidth - frame.offsetWidth) / 2
-    const left = Math.max(0, Math.min(desired, strip.scrollWidth - strip.clientWidth))
-    if (typeof strip.scrollTo === 'function') {
-      strip.scrollTo({ left, behavior: 'smooth' })
-    } else {
-      strip.scrollLeft = left
-    }
-  }, [selectedAttemptId, viewportAttemptId])
+    strip.addEventListener('scroll', measure, { passive: true })
+    return () => strip.removeEventListener('scroll', measure)
+  }, [measure])
 
-  const total = attempts.length
-  const reelArc = selectedScore !== undefined
-    ? (Math.max(0, Math.min(100, selectedScore)) / 100) * 360
-    : total > 0 ? ((effectiveIdx + 1) / total) * 360 : 0
-  const reelColor = selectedScore !== undefined ? 'var(--gold)' : 'rgba(255,255,255,.18)'
+  const centerFocus = useCallback(() => {
+    const strip = stripRef.current
+    if (!strip) return
+    const cell =
+      strip.querySelector<HTMLElement>('.pfh-cell.is-current') ??
+      strip.querySelector<HTMLElement>('.pfh-cell.is-viewport')
+    if (!cell) return
+    const desired = cell.offsetLeft - (strip.clientWidth - cell.offsetWidth) / 2
+    const left = Math.max(0, Math.min(desired, strip.scrollWidth - strip.clientWidth))
+    if (typeof strip.scrollTo === 'function') strip.scrollTo({ left, behavior: 'smooth' })
+    else strip.scrollLeft = left
+  }, [])
+
+  const pageBy = useCallback((dir: -1 | 1) => {
+    const strip = stripRef.current
+    if (!strip) return
+    const left = strip.scrollLeft + dir * Math.max(64, strip.clientWidth * 0.8)
+    if (typeof strip.scrollTo === 'function') strip.scrollTo({ left, behavior: 'smooth' })
+    else strip.scrollLeft = left
+  }, [])
 
   return (
-    <div className="pfh-head" aria-label="稿次胶片轨">
-      <div className="pfh-strip" ref={stripRef}>
-        {/* content-sized layer: the perf rows ride THIS (min-width:max-content)
-            so the sprocket holes extend with the whole scrollable track, not
-            just the visible box (boss 实机 2026-07-06 #1) */}
-        <div className="pfh-film">
-          <div className="pfh-perf is-top" aria-hidden="true" />
-          <div className="pfh-perf is-bot" aria-hidden="true" />
-          {/* sticky cap with a right-fading film-base backing: frames passing
-              under the dial get veiled instead of colliding (boss #3) */}
-          <div className="pfh-reelcap">
-            <div
-              className={`pfh-reelwrap${selectedScore === undefined ? ' is-unscored' : ''}`}
-              style={{ background: `conic-gradient(${reelColor} 0 ${reelArc}deg, rgba(255,255,255,.07) ${reelArc}deg 360deg)` }}
-            >
-              <div className="pfh-reel">
-                <span className="pfh-reel-hole h1" aria-hidden="true" />
-                <span className="pfh-reel-hole h2" aria-hidden="true" />
-                <span className="pfh-reel-hole h3" aria-hidden="true" />
-                <span className="pfh-reel-ch">{selectedScore !== undefined ? '分' : '稿'}</span>
-                <span className="pfh-reel-num">
-                  {selectedScore !== undefined ? selectedScore : effectiveIdx >= 0 ? effectiveIdx + 1 : '—'}
-                </span>
-              </div>
-            </div>
-          </div>
-          <div className="pfh-track">
-          {attempts.map((node) => {
-            const nodeAudit = latestAuditFor(audits, node.attemptId)
-            const score = nodeAudit?.report.overallScore
-            const passed = nodeAudit?.report.passed === true
-            const kicked = nodeAudit !== undefined && nodeAudit.report.passed === false
-            const selected = selectedAttemptId === node.attemptId
-            const viewport = viewportAttemptId === node.attemptId
-            const note = frameNote(node, kicked, selected)
-            return (
-              <button
-                key={node.attemptId}
-                type="button"
-                className={`pfh-frame${frameStatusClass(node.status)}${kicked ? ' is-kicked' : ''}${selected ? ' is-selected' : ''}${viewport ? ' is-viewport' : ''}`}
-                aria-label={node.label}
-                title={node.reason ?? node.revision ?? node.label}
-                onClick={() => onSelectAttempt(node.attemptId)}
-              >
-                <span className="pfh-frame-hdr">
-                  <span className="pfh-no">
-                    {node.label}
-                    {passed && <span className="pfh-pass" aria-label="审稿通过">✓</span>}
-                  </span>
-                  <span className={`pfh-score${score === undefined ? ' is-na' : ''}`}>
-                    {score === undefined ? '—' : score}
-                  </span>
-                </span>
-                <span className="pfh-lines" aria-hidden="true"><i /><i /><i /><i /></span>
-                <span className="pfh-note">{note}</span>
-              </button>
-            )
-          })}
-          </div>
-        </div>
-      </div>
-      <div className="pfh-transport">
+    <div className="pfh-head" aria-label="稿次选择器">
+      <div className="pfh-bar">
         <button
           type="button"
-          className="pfh-tp-btn"
+          className="pfh-step"
           aria-label="上一稿"
           disabled={effectiveIdx <= 0}
           onClick={() => onStep(-1)}
         >
           <GlyphPrev />
         </button>
-        <div className="pfh-tp-disp" aria-label="当前稿次">
-          <span className="pfh-tp-cap">VERSION</span>
-          <span className="pfh-tp-num">
-            稿 <span className="pfh-led">{effectiveIdx >= 0 ? effectiveIdx + 1 : '—'}</span>
-            <span className="pfh-led-slash">/</span>
-            <span className="pfh-led">{total}</span>
+        <div className="pfh-screen">
+          <span className={`pfh-readout${effBad ? ' is-bad' : ''}${effAttempt?.status === 'working' ? ' is-live' : ''}`} aria-label="当前稿">
+            <span className="pfh-r-no">{effAttempt?.label ?? '—'}</span>
+            <span className={`pfh-r-sc${effScore === undefined ? ' is-na' : ''}`}>
+              {effScore === undefined ? '—' : effScore}
+            </span>
+            {effPassed && <span className="pfh-r-pass" aria-label="审稿通过">✓</span>}
+            <span className="pfh-r-note">{effAttempt ? readoutNote(effAttempt.status, effKicked) : ''}</span>
           </span>
-          <span className="pfh-tp-cap">TAKE</span>
+          <span className="pfh-sep" aria-hidden="true" />
+          <div className="pfh-strip" ref={stripRef}>
+            <div className={`pfh-rail${layout.windowed ? ' is-windowed' : ''}`} data-window-slots={layout.visibleSlots}>
+              {edges.left && (
+                <EdgeButton
+                  model={edges.left}
+                  side="left"
+                  onActivate={() => (edges.left!.form === 'count' ? pageBy(-1) : centerFocus())}
+                />
+              )}
+              {attempts.map((node, i) => {
+                const audit = latestAuditFor(audits, node.attemptId)
+                const passed = audit?.report.passed === true
+                const kicked = audit !== undefined && audit.report.passed === false
+                const isCurrent = i === effectiveIdx
+                const isViewport = node.attemptId === viewportAttemptId && viewportDistinct
+                const isBest = node.attemptId === bestId
+                const bad = node.status === 'failed' || node.status === 'aborted'
+                const title = node.reason ?? node.revision ?? node.label
+                if (isCurrent || isViewport) {
+                  return (
+                    <button
+                      key={node.attemptId}
+                      type="button"
+                      data-cell-idx={i}
+                      className={`pfh-cell${isCurrent ? ' is-current' : ''}${isCurrent && bad ? ' is-bad' : ''}${isViewport ? ' is-viewport' : ''}${isBest ? ' is-best' : ''}`}
+                      aria-label={node.label}
+                      title={title}
+                      onClick={() => onSelectAttempt(node.attemptId)}
+                    >
+                      {i + 1}
+                      {isBest && <StarGlyph />}
+                    </button>
+                  )
+                }
+                return (
+                  <button
+                    key={node.attemptId}
+                    type="button"
+                    data-cell-idx={i}
+                    className={`pfh-block${blockStateClass(node.status, passed, kicked)}${isBest ? ' is-best' : ''}`}
+                    aria-label={node.label}
+                    title={title}
+                    onClick={() => onSelectAttempt(node.attemptId)}
+                  >
+                    {isBest && <StarGlyph />}
+                  </button>
+                )
+              })}
+              {edges.right && (
+                <EdgeButton
+                  model={edges.right}
+                  side="right"
+                  onActivate={() => (edges.right!.form === 'count' ? pageBy(1) : centerFocus())}
+                />
+              )}
+            </div>
+          </div>
         </div>
         <button
           type="button"
-          className="pfh-tp-btn"
+          className="pfh-step"
           aria-label="下一稿"
           disabled={effectiveIdx < 0 || effectiveIdx >= total - 1}
           onClick={() => onStep(1)}
@@ -198,4 +331,15 @@ export function ProseFilmHead({
       </div>
     </div>
   )
+}
+
+interface FoldAcc {
+  count: number
+  currentFolded: boolean
+  viewportFolded: boolean
+  workingFolded: boolean
+  bestFolded: boolean
+}
+function initFold(): FoldAcc {
+  return { count: 0, currentFolded: false, viewportFolded: false, workingFolded: false, bestFolded: false }
 }
