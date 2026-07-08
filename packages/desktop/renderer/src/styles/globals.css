@@ -6180,7 +6180,16 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .pfh-cell.is-current.is-bad { background: #e57471; }
 /* viewport ≠ selected: gold digit + gold projection triangle */
-.pfh-cell.is-viewport { color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold-border); }
+/* Switching to a failed/aborted draft moves the projection to the parent, and a
+   gold triangle silently appearing on a DIFFERENT cell reads as a non-sequitur
+   (boss 2026-07-08 「一脸懵」). Announce the fallback: a ~1.4s gold ripple on the
+   cell + the triangle dropping/expanding in. The animation fires when the cell
+   newly gains .is-viewport (React reuses the node; the class-add starts it). */
+.pfh-cell.is-viewport {
+  color: var(--gold);
+  box-shadow: inset 0 0 0 1px var(--gold-border);
+  animation: pfh-vp-cell 1.4s ease-out;
+}
 .pfh-cell.is-viewport::before {
   content: '';
   position: absolute;
@@ -6192,6 +6201,19 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-left: 4px solid transparent;
   border-right: 4px solid transparent;
   border-top: 4px solid var(--gold);
+  animation: pfh-vp-tri 0.8s ease-out;
+}
+@keyframes pfh-vp-cell {
+  0% { box-shadow: inset 0 0 0 1px var(--gold-border), 0 0 0 0 transparent; }
+  22% { box-shadow: inset 0 0 0 1px var(--gold), 0 0 9px 3px color-mix(in srgb, var(--gold) 42%, transparent); }
+  100% { box-shadow: inset 0 0 0 1px var(--gold-border), 0 0 0 0 transparent; }
+}
+@keyframes pfh-vp-tri {
+  0% { transform: translateX(-50%) translateY(-5px) scale(0.2); opacity: 0; }
+  40% { opacity: 1; }
+  58% { transform: translateX(-50%) translateY(1px) scale(1.35); }
+  78% { transform: translateX(-50%) translateY(0) scale(0.9); }
+  100% { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; }
 }
 
 /* context cell = 8px status block: form (solid/empty/dim) + hue, two channels */
@@ -6284,6 +6306,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   .pfh-readout.is-live .pfh-r-note,
   .pfh-readout-track,
   .pfh-edge-dot,
+  .pfh-cell.is-viewport,
+  .pfh-cell.is-viewport::before,
   .pfh-star { animation: none; }
 }
 /* TBO-S5:pfh END */
