@@ -31,19 +31,16 @@ function ruleBody(selector: string): string {
   return m![2]!
 }
 
-const delCard = (text: string): EditOpCard => {
-  const { newSnippet: _n, ...c } = {
-    opId: 'g',
-    seq: 1,
-    attemptId: 'a',
-    state: 'applied' as const,
-    tool: 'delete' as const,
-    issueIds: [] as string[],
-    summary: 'g',
-    oldSnippet: text,
-  }
-  return c
-}
+const delCard = (text: string): EditOpCard => ({
+  opId: 'g',
+  seq: 1,
+  attemptId: 'a',
+  state: 'applied' as const,
+  tool: 'delete' as const,
+  issueIds: [] as string[],
+  summary: 'g',
+  oldSnippet: text,
+})
 
 describe('rx-row guard: 24-char pill premises (spec §5.3)', () => {
   it('1. .tx-op-chips wraps so a long pill can take a full row', () => {
