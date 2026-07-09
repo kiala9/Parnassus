@@ -21,11 +21,13 @@ export function CertificationBar({
 
   return (
     <div className={`ow-cert-bar${isCertified ? ' certified' : ''}`}>
-      <span className="ow-cert-icon" aria-hidden="true">
-        {isCertified ? '✓' : '○'}
-      </span>
-      <span className={`ow-cert-text${isCertified ? ' certified' : ''}`}>
-        {isCertified ? '本章大纲已认证' : '大纲未认证'}
+      <span className="ow-cert-lead">
+        <span className="ow-cert-icon" aria-hidden="true">
+          {isCertified ? '✓' : '○'}
+        </span>
+        <span className={`ow-cert-text${isCertified ? ' certified' : ''}`}>
+          {isCertified ? '本章大纲已认证 (APPROVED)' : '本章大纲待认证 (PENDING)'}
+        </span>
       </span>
       {isCertified ? (
         onMarkStale && (

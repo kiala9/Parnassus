@@ -414,6 +414,7 @@ export function ChapterPanel({
             beats={beatsForEditor}
             {...(bridge && !isCertified ? { onChange: handleBeatsChange } : {})}
             readOnly={!bridge || isCertified}
+            certified={isCertified}
           />
           {dirty && (
             <button

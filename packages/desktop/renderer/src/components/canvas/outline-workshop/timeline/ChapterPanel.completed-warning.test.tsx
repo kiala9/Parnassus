@@ -177,7 +177,7 @@ describe('ChapterPanel — completed-prose edit warning (sumi merge-gate fix #2)
   it('warning sits above BeatEditor so the user reads it before editing', () => {
     const { container } = renderPanel(makeNode('completed'))
     const note = container.querySelector('.ow-panel-edit-note')
-    const editor = container.querySelector('.ow-beat-editor, .ow-beat-text')
+    const editor = container.querySelector('.ow-beat-editor, .ow-beat-text, .ow-beat-body-text')
     expect(note).not.toBeNull()
     expect(editor).not.toBeNull()
     // DOM order: warning precedes BeatEditor (or its textarea).
