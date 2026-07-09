@@ -172,6 +172,19 @@ function findButton(container: HTMLElement, text: string): HTMLButtonElement | u
   )
 }
 
+// SP-F T3 (B1): a real activePlan.memo on disk is body-only — no
+// frontmatter, first line is a `## ` heading (= out.body from the
+// planner). A fixture WITH a leading `---` block would not exercise the
+// frontmatter-reconstruction path this suite is here to guard.
+const BODY_ONLY_MEMO = [
+  '## 当前任务',
+  '林秋潜入档案室，找到烧毁信件的存根副本。',
+  '',
+  '## 读者此刻在等什么',
+  '1) 信件内容是否证实旧案',
+  '2) 访客的真实身份',
+].join('\n')
+
 describe('ChapterPanel — Pipeline tab plan generation (T6)', () => {
   it('shows the 生成执行计划 button when certified and no plan', () => {
     const { container } = renderPanel(makeChapter())
@@ -325,5 +338,72 @@ describe('ChapterPanel — generate-plan book singleton (T5 / 验收②)', () =>
     mockLiveRuns = []
     const { container } = renderPanel(makeChapter())
     expect(findButton(container, '生成执行计划')!.disabled).toBe(false)
+  })
+})
+
+describe('ChapterPanel — Pipeline tab plan reconstruction + PlanCards (SP-F T3)', () => {
+  it('B1: reconstructs frontmatter from OutlineNodePlan fields and renders PlanCards for a body-only memo', () => {
+    const node = makeChapter({ activePlanId: 'plan-1', pipelineChapter: 5 })
+    const { container } = renderPanel(node, {
+      'plan-1': makePlan({
+        goal: '让林秋确认信件真伪',
+        threadRefs: ['旧案', '烧信'],
+        memo: BODY_ONLY_MEMO,
+        status: 'approved',
+      }),
+    })
+    // PlanCards rendered (not the flat memo-wall dump) — .tx-plan-card is
+    // PlanCards' own root, only present when parsePlanMemo succeeded.
+    expect(container.querySelector('.tx-plan-card')).not.toBeNull()
+    expect(container.textContent).toContain('让林秋确认信件真伪')
+    expect(container.textContent).toContain('当前任务')
+    expect(container.textContent).toContain('读者此刻在等什么')
+  })
+
+  it('B4: planState (纲已过时) + wordBudget render outside PlanCards when reconstruction succeeds and the plan is stale', () => {
+    const node = makeChapter({ activePlanId: 'plan-1', version: 8 })
+    const { container } = renderPanel(node, {
+      'plan-1': makePlan({
+        goal: '让林秋确认信件真伪',
+        memo: BODY_ONLY_MEMO,
+        wordBudget: 2800,
+        derivedFromNodeVersion: 5,
+        status: 'approved',
+      }),
+    })
+    expect(container.querySelector('.tx-plan-card')).not.toBeNull()
+    expect(container.textContent).toContain('纲已过时')
+    expect(container.textContent).toContain('2800')
+  })
+
+  it('B3: a staleBase conflict outranks activePlan — only the conflict UI renders, PlanCards does not', async () => {
+    generatePlan.mockResolvedValue({
+      outcome: 'stale-base',
+      plan: { nodeId: 'ch-1', goal: 'g' },
+      currentVersion: 9,
+    })
+    const node = makeChapter({ activePlanId: 'plan-1' })
+    const { container } = renderPanel(node, {
+      'plan-1': makePlan({ goal: '既有计划', memo: BODY_ONLY_MEMO }),
+    })
+    expect(container.querySelector('.tx-plan-card')).not.toBeNull() // plan renders before reroll
+    await act(async () => {
+      fireEvent.click(findButton(container, '重新抽卡')!)
+    })
+    await waitFor(() => expect(container.textContent).toContain('大纲在生成期间变了'))
+    expect(container.querySelector('.tx-plan-card')).toBeNull()
+    expect(findButton(container, '用这份')).toBeDefined()
+    expect(findButton(container, '重抽')).toBeDefined()
+  })
+
+  it('parse-null fallback: empty goal falls back to the flat memo dump without crashing', () => {
+    const node = makeChapter({ activePlanId: 'plan-1' })
+    const { container } = renderPanel(node, {
+      'plan-1': makePlan({ goal: '', memo: BODY_ONLY_MEMO }),
+    })
+    expect(container.querySelector('.tx-plan-card')).toBeNull()
+    expect(container.querySelector('.ow-plan-card')).not.toBeNull()
+    expect(container.textContent).toContain('林秋潜入档案室')
+    expect(findButton(container, '重新抽卡')).toBeDefined()
   })
 })

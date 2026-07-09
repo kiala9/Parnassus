@@ -12,6 +12,8 @@ import {
   useRetryCountdown,
 } from '../../../../hooks/use-llm-health.js'
 import { computePlanState } from '../../plan-state'
+import { parsePlanMemo } from '../../../right-sidebar/transcript/plan-memo.js'
+import { PlanCards } from '../../../right-sidebar/transcript/PlanCards.js'
 
 type PanelTab = 'outline' | 'pipeline' | 'write'
 
@@ -220,6 +222,30 @@ export function ChapterPanel({
   const activePlan = node.activePlanId ? doc.plans[node.activePlanId] : undefined
   const planState = computePlanState(doc, node.id)
   const isStale = planState === 'stale'
+
+  // B1 (SP-F niza review): activePlan.memo is body-only (out.body, no
+  // frontmatter — first line is a `## ` heading), while parsePlanMemo
+  // requires a leading `---` frontmatter block. Reconstruct one from the
+  // plan's own structured fields so the same parser + <PlanCards> the
+  // regulation board uses can render this memo too (plan-memo.ts /
+  // PlanCards.tsx stay untouched — pure functions/components, safe to
+  // import cross-surface). Empty goal or a memo with no `## ` sections
+  // makes parsePlanMemo return null; the render falls back to the flat
+  // memo dump below rather than rendering nothing.
+  const planRaw = activePlan
+    ? [
+        '---',
+        `chapter: ${node.pipelineChapter ?? 0}`,
+        `goal: ${activePlan.goal}`,
+        `isGoldenOpening: ${activePlan.isGoldenOpening ?? false}`,
+        ...(activePlan.chapterTag ? [`chapterTag: ${activePlan.chapterTag}`] : []),
+        `threadRefs: [${activePlan.threadRefs.join(', ')}]`,
+        '---',
+        '',
+        activePlan.memo,
+      ].join('\n')
+    : null
+  const parsedPlan = planRaw ? parsePlanMemo(planRaw) : null
 
   // Generate-plan lifecycle lives in the reducer (keyed by nodeId), not
   // local useState, so an in-flight generation plus its result/conflict
@@ -489,49 +515,70 @@ export function ChapterPanel({
               </div>
             </div>
           ) : activePlan ? (
-            <div className="ow-plan-card">
-              <div className="ow-plan-card-head">
-                <span className="ow-plan-card-title">执行计划</span>
+            <div className="ow-plan-active">
+              {/* B4: PlanCards doesn't render planState/wordBudget (PlanFrontmatter
+                  has neither field) — the action layer carries them here, outside
+                  the card, so switching to PlanCards doesn't silently drop either. */}
+              <div className="ow-plan-meta-row">
                 <span className={`ow-plan-status${planState === 'stale' ? ' stale' : ''}`}>
                   {planState === 'stale' ? '纲已过时' : planState}
                 </span>
+                {activePlan.wordBudget !== undefined && (
+                  <span className="ow-plan-word-budget">{activePlan.wordBudget} 字</span>
+                )}
               </div>
-              {activePlan.goal && (
-                <div className="ow-plan-row">
-                  <span className="ow-plan-key">goal</span>
-                  <span className="ow-plan-val">{activePlan.goal}</span>
+              {parsedPlan ? (
+                <PlanCards
+                  plan={parsedPlan}
+                  footer={
+                    <button
+                      type="button"
+                      className="ow-plan-reroll"
+                      disabled={genBusy}
+                      onClick={() => {
+                        void runGenerate()
+                      }}
+                    >
+                      <IconRetry size={13} /> {isStale ? '重新抽卡（大纲已更新）' : '重新抽卡'}
+                    </button>
+                  }
+                />
+              ) : (
+                // Parse-null fallback (empty goal, or memo has no `## ` sections):
+                // keep the old flat dump so the plan is never invisible.
+                <div className="ow-plan-card">
+                  {activePlan.goal && (
+                    <div className="ow-plan-row">
+                      <span className="ow-plan-key">goal</span>
+                      <span className="ow-plan-val">{activePlan.goal}</span>
+                    </div>
+                  )}
+                  {activePlan.threadRefs.length > 0 && (
+                    <div className="ow-plan-row">
+                      <span className="ow-plan-key">线索</span>
+                      <span className="ow-plan-val">{activePlan.threadRefs.join(' · ')}</span>
+                    </div>
+                  )}
+                  {activePlan.memo && (
+                    <div className="ow-plan-row">
+                      <span className="ow-plan-key">memo</span>
+                      <span className="ow-plan-val">{activePlan.memo}</span>
+                    </div>
+                  )}
+                  <div className="ow-plan-foot">
+                    <button
+                      type="button"
+                      className="ow-plan-reroll"
+                      disabled={genBusy}
+                      onClick={() => {
+                        void runGenerate()
+                      }}
+                    >
+                      <IconRetry size={13} /> {isStale ? '重新抽卡（大纲已更新）' : '重新抽卡'}
+                    </button>
+                  </div>
                 </div>
               )}
-              {activePlan.threadRefs.length > 0 && (
-                <div className="ow-plan-row">
-                  <span className="ow-plan-key">线索</span>
-                  <span className="ow-plan-val">{activePlan.threadRefs.join(' · ')}</span>
-                </div>
-              )}
-              {activePlan.wordBudget !== undefined && (
-                <div className="ow-plan-row">
-                  <span className="ow-plan-key">字数</span>
-                  <span className="ow-plan-val">{activePlan.wordBudget}</span>
-                </div>
-              )}
-              {activePlan.memo && (
-                <div className="ow-plan-row">
-                  <span className="ow-plan-key">memo</span>
-                  <span className="ow-plan-val">{activePlan.memo}</span>
-                </div>
-              )}
-              <div className="ow-plan-foot">
-                <button
-                  type="button"
-                  className="ow-plan-reroll"
-                  disabled={genBusy}
-                  onClick={() => {
-                    void runGenerate()
-                  }}
-                >
-                  <IconRetry size={13} /> {isStale ? '重新抽卡（大纲已更新）' : '重新抽卡'}
-                </button>
-              </div>
             </div>
           ) : isCertified ? (
             <div className="ow-plan-empty">

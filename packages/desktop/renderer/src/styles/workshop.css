@@ -2505,20 +2505,25 @@ button.ow-ai-spinner:hover {
   background: var(--color-app);
   overflow: hidden;
 }
-.ow-plan-card-head {
+/* T3: wraps whichever renders — <PlanCards> for a reconstructed plan, or
+   the flat .ow-plan-card dump on parse-null — plus the action-layer meta
+   row (planState/wordBudget) that PlanCards itself doesn't render (B4). */
+.ow-plan-active {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ow-plan-meta-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border-subtle);
 }
-.ow-plan-card-title {
-  font-weight: 600;
-  font-size: 12px;
-  color: var(--text-1);
+.ow-plan-word-budget {
+  font: 600 10.5px var(--font-mono);
+  color: var(--text-4);
 }
 .ow-plan-status {
-  margin-left: auto;
   font: 600 9px var(--font-mono);
   text-transform: uppercase;
   letter-spacing: 0.04em;
