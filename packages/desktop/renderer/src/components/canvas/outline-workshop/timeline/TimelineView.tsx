@@ -28,18 +28,6 @@ const DEFAULT_VIEWPORT: Omit<ViewportConfig, 'scrollX' | 'viewportWidth'> = {
 const STAGE_H_BASE = 580
 const STAGE_H_PIN = 1000
 
-function reviewCueClass(node: OutlineNode, contentVisual: string): string {
-  if (contentVisual === 'planned') return 'ow-rv-planned'
-  // Stale review always wins — never swallow the staleness warning.
-  if (node.synopsis.reviewState === 'stale') return 'ow-rv-stale'
-  // Written chapters (已成稿) get a consistent written cue regardless of their
-  // pre-writing reviewState, so 已成稿 (blue) is visually distinct from 已起纲
-  // (certified outline, green). Previously a written+certified chapter kept the
-  // green certified cue — indistinguishable from an un-written certified outline.
-  if (contentVisual === 'written') return 'ow-rv-draft'
-  return node.synopsis.reviewState === 'certified' ? 'ow-rv-certified' : 'ow-rv-draft'
-}
-
 // Task ①: a planned chapter with beats or summary is NOT an empty slot —
 // it has an outline the author is working on. Only truly empty planned
 // chapters (no beats, no summary) render the "00 / 待规划" placeholder.
@@ -390,7 +378,7 @@ export function TimelineView({
           return (
             <div
               key={card.nodeId}
-              className={`ow-ch-card ow-ch-${visual.contentVisual} ${reviewCueClass(node, visual.contentVisual)}${visual.isPinned ? ' ow-ch-pinned' : ''}${dimmed ? ' ow-ch-dimmed' : ''}`}
+              className={`ow-ch-card ow-ch-${visual.contentVisual}${visual.isPinned ? ' ow-ch-pinned' : ''}${dimmed ? ' ow-ch-dimmed' : ''}`}
               style={{
                 position: 'absolute',
                 left: card.x - viewport.cardWidth / 2,
@@ -451,41 +439,38 @@ export function TimelineView({
                 </>
               ) : (
                 <>
+                  {/* T7: chip is CSS-absolute (top-left, over the banner texture,
+                      toto .stchip placement) — .ow-ch-card already carries
+                      position:absolute inline (stage layout), so it's the
+                      positioning root; no DOM restructuring needed. */}
+                  <span className={`ow-ch-status-chip ow-ch-status-chip--${visual.contentVisual}`}>
+                    <span className="ow-ch-status-chip-dot" aria-hidden="true" />
+                    {visual.contentVisual === 'written'
+                      ? '已完成'
+                      : visual.contentVisual === 'certifiedOutline'
+                      ? '已起纲'
+                      : '待起纲'}
+                  </span>
                   <div className="ow-ch-head-row">
                     <span className="ow-ch-num">第 {node.pipelineChapter ?? '?'} 章</span>
-                    {/* T6: labeled status chip replaces the old bare dot AND the
-                        meta-row's hardcoded "已起纲" tag (which used to show
-                        regardless of actual certification — a real mislabel for
-                        planned-but-uncertified chapters). One accurate 3-state
-                        chip, aligned to deriveNodeVisualState.contentVisual. */}
-                    <span className={`ow-ch-status-chip ow-ch-status-chip--${visual.contentVisual}`}>
-                      <span className="ow-ch-status-chip-dot" aria-hidden="true" />
-                      {visual.contentVisual === 'written'
-                        ? '已完成'
-                        : visual.contentVisual === 'certifiedOutline'
-                        ? '已起纲'
-                        : '待起纲'}
-                    </span>
                   </div>
                   <div className="ow-ch-title">{node.title}</div>
+                  {/* T7: word count moved to the hover peek card's foot (T6) —
+                      the resting banner face no longer repeats it. */}
                   <div className="ow-ch-meta">
-                    {visual.contentVisual === 'written' ? (
-                      <span className="ow-ch-words">{node.wordCount.toLocaleString()} 字</span>
-                    ) : (
-                      onPurgeChapter && (
-                        <button
-                          type="button"
-                          className="ow-ch-purge"
-                          title="清理本章"
-                          aria-label="清理本章"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onPurgeChapter(node.id)
-                          }}
-                        >
-                          <IconTrash size={12} aria-hidden="true" />
-                        </button>
-                      )
+                    {visual.contentVisual !== 'written' && onPurgeChapter && (
+                      <button
+                        type="button"
+                        className="ow-ch-purge"
+                        title="清理本章"
+                        aria-label="清理本章"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onPurgeChapter(node.id)
+                        }}
+                      >
+                        <IconTrash size={12} aria-hidden="true" />
+                      </button>
                     )}
                   </div>
                 </>

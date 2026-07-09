@@ -56,33 +56,13 @@ describe('TimelineView — unified resting card', () => {
     expect(container.querySelector('.ow-ch-review-badge')).toBeNull()
     expect(container.querySelector('.ow-ch-provenance')).toBeNull()
   })
-  it('certified OUTLINE (planned + certified, 已起纲) keeps the green cue', () => {
-    // contentVisual='certifiedOutline' → green left bar is correct here.
-    const certifiedOutline = chap('ch-1', 1, { contentStatus: 'planned' }) // planned + certified(default) + beats
-    const { container } = render(<WorkshopProvider><TimelineView doc={docWith(certifiedOutline)} bookId="b1" /></WorkshopProvider>)
-    expect(container.querySelector('.ow-ch-card.ow-rv-certified')).not.toBeNull()
-  })
-
-  it('written chapter (已成稿) shows the written cue, not the certified green — regardless of prior reviewState', () => {
-    // bug: a written+certified chapter kept the certified GREEN cue (same as
-    // 已起纲), inconsistent with a written+human_draft chapter (blue). After
-    // approval the left bar must show a consistent written cue (blue), so 已成稿
-    // is visually distinct from 已起纲.
-    const writtenCertified = chap('ch-1', 1) // drafted + certified → contentVisual 'written'
-    const { container } = render(<WorkshopProvider><TimelineView doc={docWith(writtenCertified)} bookId="b1" /></WorkshopProvider>)
-    expect(container.querySelector('.ow-ch-card.ow-rv-draft')).not.toBeNull()
-    expect(container.querySelector('.ow-ch-card.ow-rv-certified')).toBeNull()
-  })
-
-  it('stale review still wins on a written card (do not swallow the staleness warning)', () => {
-    const writtenStale = chap('ch-1', 1, {
-      synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [
-        { id: 'b1', kind: 'premise', text: 'x', codexLinkIds: [], provenance: { source: 'human' } },
-      ], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'stale' },
-    })
-    const { container } = render(<WorkshopProvider><TimelineView doc={docWith(writtenStale)} bookId="b1" /></WorkshopProvider>)
-    expect(container.querySelector('.ow-ch-card.ow-rv-stale')).not.toBeNull()
-  })
+  // T7 (boss call): the .ow-rv-* left-border review cue was deleted
+  // outright — a hardcoded, cheap-looking accent that duplicated what the
+  // T6 status chip already conveys, with no replacement stale marker. The
+  // 3 tests that used to live here (certified-outline green cue /
+  // written-vs-certified cue / stale-wins-over-written cue) tested a
+  // feature that no longer exists; removed rather than force-fit onto
+  // something else.
 })
 
 describe('Task ① — planned-but-has-outline card shows title', () => {
@@ -152,14 +132,16 @@ describe('Purge trash button — non-written (待起纲/已起纲) cards', () =>
   })
 
   it('does NOT render the trash button on a written (字数) card', () => {
-    // contentStatus='drafted' + certified → contentVisual='written' → 字数 branch.
+    // contentStatus='drafted' + certified → contentVisual='written'.
+    // T7: the card face no longer shows word count at all (moved to the
+    // hover peek's foot, T6) — the status chip is the written-branch signal.
     const written = chap('ch-written', 1)
     const { container } = render(
       <WorkshopProvider>
         <TimelineView doc={docWith(written)} bookId="b1" onPurgeChapter={() => {}} />
       </WorkshopProvider>,
     )
-    expect(container.querySelector('.ow-ch-words')).not.toBeNull()
+    expect(container.querySelector('.ow-ch-status-chip')?.textContent).toBe('已完成')
     expect(container.querySelector('.ow-ch-purge')).toBeNull()
   })
 
