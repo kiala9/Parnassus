@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ProseLines } from '../ProseLines.js'
 import { renderInline } from '../../markdown-body/parse-md.js'
-import { EditOpRow, TOOL_LABEL, issueChip } from './EditOpCard'
+import { TOOL_LABEL, issueChip } from './EditOpCard'
 import type { BoardsView, EditOpCard } from './boards-view'
 import { resolveOpAnchors } from './op-anchors'
+import { buildIssueThreads, fixedIssueIds } from './edit-op-threads'
+import { IssueThreadView } from './IssueThread'
 import { resolveViewport, snapshotAttemptId } from './prose-viewport'
 import { UnkeptEditsCard } from './UnkeptEditsCard'
 import { useAttemptSnapshot } from './use-attempt-snapshot'
@@ -527,38 +529,37 @@ export function ProseBoard({
       {resolution.inline && unanchored.length > 0 && (
         <section className="tx-op-unanchored">
           <h4 className="tx-op-unanchored-title">未定位改动</h4>
-          {unanchored.map((card) => (
-            <EditOpRow key={card.opId} card={card} />
+          {buildIssueThreads(unanchored).map((thread) => (
+            <IssueThreadView key={thread.issueId ?? '∅'} thread={thread} />
           ))}
         </section>
       )}
-      {resolution.inline && finish.length > 0 && (
-        <div className="tx-op-finish-tail">
-          {/* RX-E9: the finish_revision declaration rides a slim RX bar —
-              the old EditOpCard shell overfilled 320px with issue chips. */}
-          {finish.map((card) => {
-            const shown = card.issueIds.slice(0, 2)
-            const rest = card.issueIds.slice(2)
-            return (
-              <div key={card.opId} className="rx-finish" role="status">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M20 6 9 17l-5-5" />
-                </svg>
-                <span className="rx-finish-label">完成修订</span>
-                {card.summary && <span className="rx-finish-sum">· {card.summary}</span>}
-                {shown.map((id) => (
-                  <span key={id} className="rx-finish-iss">{issueChip(id)}</span>
-                ))}
-                {rest.length > 0 && (
-                  <span className="rx-finish-more" title={rest.map(issueChip).join(' ')}>
-                    +{rest.length}
-                  </span>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
+      {resolution.inline && finish.length > 0 && (() => {
+        // §4.5: fixed must scan ALL attempt cards, not buildIssueThreads(unanchored) —
+        // inline-anchored applied ops (never in `unanchored`) still count as landed.
+        const fixed = fixedIssueIds(cards)
+        return (
+          <div className="tx-op-finish-tail">
+            {finish.map((card) => {
+              const declared = card.issueIds
+              const landed = declared.filter((id) => fixed.has(id))
+              const missing = declared.filter((id) => !fixed.has(id))
+              return (
+                <div key={card.opId} className="rx-finish" role="status">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M20 6 9 17l-5-5" />
+                  </svg>
+                  <span className="rx-finish-label">完成修订</span>
+                  <span className="rx-finish-ids">声明 {declared.length} · 落地 {landed.length}</span>
+                  {missing.length > 0 && (
+                    <div className="rx-finish-gap">未落地 {missing.map(issueChip).join(' · ')}</div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )
+      })()}
       {spotlightActive && spotlightBroken && (
         <div className="tx-follow-float-wrap">
           <button

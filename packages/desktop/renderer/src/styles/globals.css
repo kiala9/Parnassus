@@ -4992,6 +4992,89 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }
+/* tx-th — issue thread head (RX row v2, spec §4.1). Groups the fallback
+   panel's ops by issue: fixed (≥1 applied) → unlanded (sunk) → null-issue
+   tail. Gutter (14px) + indent are load-bearing for the 24-char pill
+   threshold in edit-op-summary.ts — see rx-row.guard.test.ts. */
+.tx-th { position: relative; margin: 0 0 16px; padding-left: 14px; min-width: 0; }
+.tx-th::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 8px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--border);
+}
+.tx-th.is-fixed::before { background: color-mix(in srgb, var(--accent-green) 40%, var(--border)); }
+.tx-th.is-unlanded::before { background: color-mix(in srgb, var(--accent-red) 35%, var(--border)); }
+.tx-th.is-orphan::before { background: var(--border-subtle); }
+.tx-th-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  padding: 0 0 8px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+.tx-th-head:hover .tx-th-id { color: var(--text-1); }
+.tx-th-node {
+  position: absolute;
+  left: -14px;
+  top: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--color-app);
+  border: 1.5px solid var(--text-4);
+  flex: none;
+}
+.tx-th.is-fixed .tx-th-node { border-color: var(--accent-green); background: var(--accent-green); }
+.tx-th.is-unlanded .tx-th-node { border-color: var(--accent-red); }
+.tx-th-id { font: 600 11px/1 var(--font-mono); color: var(--text-2); flex: none; }
+.tx-th-badge {
+  font: 500 9px/1 var(--font-mono);
+  letter-spacing: 0.04em;
+  padding: 2px 5px;
+  border-radius: var(--r-xs);
+  flex: none;
+  border: 1px solid var(--border);
+  color: var(--text-4);
+}
+.tx-th.is-fixed .tx-th-badge {
+  color: var(--accent-green);
+  border-color: color-mix(in srgb, var(--accent-green) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-green) 10%, transparent);
+}
+.tx-th.is-unlanded .tx-th-badge {
+  color: var(--accent-red);
+  border-color: color-mix(in srgb, var(--accent-red) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-red) 10%, transparent);
+}
+.tx-th-meta {
+  margin-left: auto;
+  font: 400 10px/1 var(--font-mono);
+  color: var(--text-4);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tx-th-chev { color: var(--text-4); flex: none; transition: transform var(--t-fast) var(--ease); }
+.tx-th-chev.is-open { transform: rotate(90deg); }
+.tx-th-orphan-lab {
+  font: 500 10px/1 var(--font-sans);
+  color: var(--text-4);
+  margin: 0 0 6px;
+  letter-spacing: 0.02em;
+}
+.tx-th-body { min-width: 0; }
 /* TBO Ship1 B3 — 未保留改动 (failed/aborted attempt op intent list).
    Rail uses --accent-amber like its pre-SP-J neighbors; SP-J migrates the
    whole sheet to the semantic status axis in one sweep (card-foundation
@@ -5024,6 +5107,16 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color: var(--text-4);
 }
 .tx-unkept-list { padding: 0 6px 6px 4px; }
+/* §4.4: the whole draft was discarded, so "applied" here only means "ran in
+   the dead scratch" — neutral gray, not the green "已修" reads elsewhere. */
+.tx-unkept-list .tx-op-row.is-applied .tx-op-pip { border-color: var(--text-3); background: var(--text-3); }
+.tx-unkept-note {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+  font: 400 10.5px/1.45 var(--font-sans);
+  color: var(--text-4);
+}
 .tx-op-unanchored-title {
   font: 600 11px var(--font-sans);
   color: var(--text-3);
@@ -5382,54 +5475,149 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   animation: tx-line-flash-pulse 1.6s ease-out;
   border-radius: var(--r-sm);
 }
-/* tx-op-row — RX-flat edit-op row (2026-07-09). Replaces the retired
-   .tx-op-card, which nested a card inside a card inside a card:
-   .tx-unkept → .tx-op-card → .tx-op-diff.is-old + .is-new. Now: one hairline
-   meta line, the intent, then the diff as real RX lines — the same vocabulary
-   the prose board's redaction-reveal main path speaks. Mirrors .rx-finish
-   (RX-E9), which flattened the finish_revision declaration for the same reason. */
+/* tx-op-row — RX row v2 / L·threadchip (2026-07-10, spec
+   docs/superpowers/specs/2026-07-10-rx-row-v2-design.md §4.2). Replaces the
+   2026-07-09 flat row (border-left + meta line + rx line pair): a state pip,
+   an intent line with co-membership + summary-pill chips, and an evidence
+   area gated behind a chevron that only appears when the pills don't already
+   say everything (`OpSummary.expandable`). */
 .tx-op-row {
-  margin: 8px 0 8px 6px;
-  padding-left: 9px;
-  border-left: 2px solid var(--border-subtle);
+  position: relative;
+  margin: 0 0 2px;
+  min-width: 0;
 }
-.tx-op-row.is-applied { border-left-color: color-mix(in srgb, var(--accent-green) 70%, transparent); }
-.tx-op-row.is-failed { border-left-color: color-mix(in srgb, var(--accent-red) 70%, transparent); }
-.tx-op-meta {
+.tx-op-pip {
+  position: absolute;
+  left: 0;
+  top: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--border);
+  background: transparent;
+  box-sizing: border-box;
+}
+.tx-op-row.is-applied .tx-op-pip { border-color: var(--accent-green); background: var(--accent-green); }
+.tx-op-row.is-failed .tx-op-pip { border-color: var(--accent-red); }
+.tx-op-row.is-skipped .tx-op-pip { border-color: var(--text-4); background: var(--text-4); opacity: 0.55; }
+.tx-op-row.is-proposed .tx-op-pip { border-color: var(--accent-amber); }
+.tx-op-row.is-running .tx-op-pip {
+  border-color: var(--accent-blue);
+  background: var(--accent-blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 22%, transparent);
+}
+.tx-op-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px 8px;
-  margin-bottom: 4px;
-  font: 500 10px var(--font-mono);
-  letter-spacing: 0.02em;
-  color: var(--text-4);
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  padding: 6px 0 6px 14px;
+  background: none;
+  border: 0;
+  text-align: left;
+  min-width: 0;
 }
-.tx-op-tool { color: var(--text-2); }
-.tx-op-row.is-applied .tx-op-state { color: var(--accent-green); }
-.tx-op-row.is-failed .tx-op-state { color: var(--accent-red); }
-.tx-op-issue { opacity: 0.75; }
+button.tx-op-head { cursor: pointer; }
+.tx-op-head:hover .tx-op-intent { color: var(--text-1); }
+.tx-op-main { flex: 1; min-width: 0; overflow: hidden; }
+.tx-op-intent-row { display: flex; align-items: flex-start; gap: 5px; min-width: 0; }
+.tx-op-dup { flex: none; color: var(--text-3); margin-top: 2px; cursor: help; }
 .tx-op-intent {
-  font: 400 12.5px/1.55 var(--font-sans);
+  font: 500 12px/1.4 var(--font-sans);
   color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
-/* the diff, as lines — .rx-del-line strikes it red, .rx-ins-new paints it gold */
-.tx-op-rx {
-  margin-top: 5px;
+.tx-op-row.is-failed .tx-op-intent,
+.tx-op-row.is-skipped .tx-op-intent,
+.tx-op-row.is-proposed .tx-op-intent { font-weight: 400; }
+.tx-op-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; min-width: 0; }
+.tx-op-chip {
+  font: 500 9.5px/1 var(--font-mono);
+  color: var(--text-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+  padding: 3px 6px;
+  white-space: nowrap;
+}
+/* 共属 issue：peer 提亮（不许被截），self 收进。flex:none — never挤压，被挤的只能是摘要胶囊 */
+.tx-op-chip.is-iss { flex: none; }
+.tx-op-chip.is-peer {
+  color: var(--text-2);
+  border-color: color-mix(in srgb, var(--brand) 40%, transparent);
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+}
+.tx-op-chip.is-self { color: var(--text-4); opacity: 0.42; border-color: var(--border-subtle); background: transparent; }
+.tx-op-chip.is-del {
+  color: color-mix(in srgb, var(--accent-red) 70%, var(--text-3));
+  border-color: color-mix(in srgb, var(--accent-red) 28%, transparent);
+  background: color-mix(in srgb, var(--accent-red) 8%, transparent);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tx-op-chip.is-ins {
+  color: color-mix(in srgb, var(--gold) 80%, var(--text-3));
+  border-color: color-mix(in srgb, var(--gold) 30%, transparent);
+  background: var(--gold-soft);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tx-op-chip.is-state-skip { color: var(--text-3); }
+.tx-op-chip.is-state-run {
+  color: var(--accent-blue);
+  border-color: color-mix(in srgb, var(--accent-blue) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+}
+.tx-op-chip.is-state-prop {
+  color: var(--accent-amber);
+  border-color: color-mix(in srgb, var(--accent-amber) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-amber) 10%, transparent);
+}
+.tx-op-chip.is-state-fail { color: var(--accent-red); border-color: color-mix(in srgb, var(--accent-red) 35%, transparent); }
+.tx-op-chip.is-x { color: var(--text-3); border-color: var(--border); }
+.tx-op-chev { flex: none; color: var(--text-4); margin-top: 3px; transition: transform var(--t-fast) var(--ease); }
+.tx-op-chev.is-open { transform: rotate(90deg); color: var(--text-3); }
+.tx-op-ev {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+  border-left: 1px solid var(--border-subtle);
+  margin: 0 0 8px 17px;
+  padding-left: 10px;
+  min-width: 0;
 }
-.tx-op-rx-line {
-  font: 400 12.5px/1.6 var(--font-sans);
-  color: var(--text-2);
-  white-space: pre-wrap;
+.tx-op-ev-line {
+  font: 400 11.5px/1.55 var(--font-sans);
   word-break: break-word;
+  white-space: pre-wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.tx-op-error {
-  font: 500 11px var(--font-mono);
-  color: var(--audit-block);
-  margin-top: 4px;
+.tx-op-ev-blank { color: var(--text-4); opacity: 0.5; }
+/* ⚠ .rx-del-line / .rx-ins-new are the redaction-reveal main path's shared
+   classes (RedactionSpan.tsx, ProseBoard.tsx inline spans) — §1 says that
+   path is untouched, so every new rule here is scoped under .tx-op-ev and
+   never edits the bare class. */
+.tx-op-ev .rx-del-line {
+  text-decoration-skip-ink: none;
+  text-decoration-thickness: 1px;
+}
+.tx-op-ev .rx-ins-new {
+  padding-left: 11px;
+  text-indent: -11px;
+}
+.tx-op-ev-why {
+  font: 400 11.5px/1.5 var(--font-sans);
+  color: var(--text-3);
+  cursor: help;
+  border-bottom: 1px dotted var(--border);
+  display: inline-block;
+  max-width: 100%;
 }
 
 
@@ -6244,10 +6432,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-top: 1px solid color-mix(in srgb, var(--gold) 40%, transparent);
   padding: 1px 1px 0;
 }
-/* RX-E9: slim finish_revision declaration bar (replaces the EditOpCard shell
-   that overfilled 320px with issue chips). */
+/* RX row v2 §4.5: 声明 vs 落地 tail (replaces the RX-E9 folded-chip bar —
+   .rx-finish-sum was truncating to a bare "…", zero information). */
 .rx-finish {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   min-width: 0;
@@ -6261,22 +6450,19 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .rx-finish svg { flex: none; color: var(--accent-green); }
 .rx-finish-label { color: var(--text-2); font-weight: 500; flex: none; }
-.rx-finish-sum {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rx-finish-iss,
-.rx-finish-more {
-  flex: none;
-  font: 500 10px var(--font-mono);
+.rx-finish-ids {
+  margin-left: auto;
+  font: 500 10px/1.3 var(--font-mono);
   color: var(--text-4);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-xs);
-  padding: 0 4px;
+  min-width: 0;
+  text-align: right;
 }
-.rx-finish-more { cursor: default; color: var(--text-3); }
+.rx-finish-gap {
+  font: 400 10px/1.35 var(--font-sans);
+  color: var(--text-4);
+  width: 100%;
+  padding-left: 17px;
+}
 @media (prefers-reduced-motion: reduce) {
   .rx-cursor { animation: none; }
   .rx-bar { transition: none; }

@@ -8,10 +8,11 @@
 import { useState } from 'react'
 import type { EditOpCard } from './boards-view'
 import { EditOpRow } from './EditOpCard'
+import { summarizeOp } from './edit-op-summary'
 
 export function UnkeptEditsCard({ ops }: { ops: readonly EditOpCard[] }) {
   const [open, setOpen] = useState(false)
-  const shown = ops.filter((op) => op.tool !== 'finish_revision')
+  const shown = [...ops.filter((op) => op.tool !== 'finish_revision')].sort((a, b) => a.seq - b.seq)
   if (shown.length === 0) return null
   const applied = shown.filter((op) => op.state === 'applied').length
   const rejected = shown.length - applied
@@ -46,8 +47,14 @@ export function UnkeptEditsCard({ ops }: { ops: readonly EditOpCard[] }) {
       {open && (
         <div className="tx-unkept-list">
           {shown.map((op) => (
-            <EditOpRow key={op.opId} card={op} />
+            <EditOpRow
+              key={op.opId}
+              occ={{ card: op, retries: 1, occurrence: 0, issueIds: [...op.issueIds].sort() }}
+              summary={summarizeOp(op)}
+              selfIssueId={null}
+            />
           ))}
+          <div className="tx-unkept-note">整稿已弃。灰点表示死稿里跑过，不是已修。</div>
         </div>
       )}
     </section>

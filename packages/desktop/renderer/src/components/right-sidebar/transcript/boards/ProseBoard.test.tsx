@@ -801,7 +801,7 @@ describe('RX-E9 insert/delete traces', () => {
     expect(document.querySelector('.rx-delrow .rx-trace')!.textContent).toBe('他犹豫了一下，还是抬起了手。')
   })
 
-  it('finish_revision renders the slim RX bar with folded issue chips (no EditOpCard shell)', async () => {
+  it('finish_revision renders declared-vs-landed, listing the gap when nothing landed (no EditOpCard shell)', async () => {
     render(
       <ProseBoard
         prose={e9Prose([{
@@ -818,10 +818,39 @@ describe('RX-E9 insert/delete traces', () => {
     await waitFor(() => expect(document.querySelector('.rx-finish')).toBeInTheDocument())
     expect(document.querySelector('.tx-op-finish-tail .tx-op-row')).not.toBeInTheDocument()
     expect(screen.getByText(/完成修订/)).toBeInTheDocument()
-    expect(screen.getByText(/声明修复 6 处/)).toBeInTheDocument()
-    // chips fold: two shown + +4 overflow chip
-    expect(document.querySelectorAll('.rx-finish-iss')).toHaveLength(2)
-    expect(screen.getByText('+4')).toBeInTheDocument()
+    // §4.5: no other op in this attempt landed any of the 6 declared issues.
+    expect(screen.getByText('声明 6 · 落地 0')).toBeInTheDocument()
+    expect(document.querySelector('.rx-finish-gap')).toHaveTextContent(
+      '未落地 issue-ps-001 · issue-ps-002 · issue-ps-003 · issue-ps-004 · issue-ps-005 · issue-mc-001',
+    )
+  })
+
+  it('finish_revision counts an inline-anchored applied op as landed (§4.5 trap: must scan ALL cards, not buildIssueThreads(unanchored))', async () => {
+    render(
+      <ProseBoard
+        prose={e9Prose([
+          {
+            // old-mode inline anchor: oldSnippet matches inside line 2's real
+            // text, so this op never enters `unanchored` — fixedIssueIds must
+            // still see it via `cards`, not via the (empty) unanchored thread list.
+            opId: 'op-landed', tool: 'replace_range', state: 'applied',
+            issueIds: ['issue-ps-001'], summary: '统一称呼',
+            oldSnippet: '夜坛', newSnippet: '夜路',
+            range: { baselineRevision: 'sha256:a', lineStart: 2, lineEnd: 2, charStart: 0, charEnd: 2 },
+          },
+          { tool: 'finish_revision', summary: '声明修复 1 处', issueIds: ['issue-ps-001'] },
+        ])}
+        bookId="book-1"
+        chapter={21}
+        live={false}
+        selectedAttemptId="attempt-000002"
+        onSelectAttempt={vi.fn()}
+      />,
+    )
+    expect(screen.queryByText('未定位改动')).not.toBeInTheDocument()
+    await waitFor(() => expect(document.querySelector('.rx-finish')).toBeInTheDocument())
+    expect(screen.getByText('声明 1 · 落地 1')).toBeInTheDocument()
+    expect(document.querySelector('.rx-finish-gap')).not.toBeInTheDocument()
   })
 })
 
