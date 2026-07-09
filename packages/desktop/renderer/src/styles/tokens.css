@@ -21,7 +21,7 @@
   --r-pill: 999px;
 
   --font-sans: 'IBM Plex Sans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: 'IBM Plex Mono', 'Consolas', monospace;
+  --font-mono: 'IBM Plex Mono', 'Consolas', 'PingFang SC', 'Microsoft YaHei', monospace;
   --font-serif: 'IBM Plex Serif', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
   /* LCD A1 — dot-matrix marquee face (BoardStrip LCD bar). Vendored woff2
      (lcd-font.css); bitmap-derived, integer 12px sizing only. */
