@@ -24,11 +24,18 @@ export function ChapterPeekCard({ node, x, top, cardHeight, onGoKanban }: Chapte
       <p className="ow-peek-summary">
         {conflictBeat?.text || node.synopsis.summary || '暂无摘要'}
       </p>
-      {onGoKanban && (
-        <button className="ow-peek-action" onClick={onGoKanban}>
-          前往看板
-        </button>
-      )}
+      {/* T6b: toto .more's foot row (word count + 前往看板). No rating (★) or
+          prev/next (◀▶▶) — neither has a real data source or handler here. */}
+      <div className="ow-peek-foot">
+        <span className="ow-peek-words">
+          字数 <b>{node.wordCount.toLocaleString()}</b>
+        </span>
+        {onGoKanban && (
+          <button type="button" className="ow-peek-action" onClick={onGoKanban}>
+            前往看板
+          </button>
+        )}
+      </div>
     </div>
   )
 }

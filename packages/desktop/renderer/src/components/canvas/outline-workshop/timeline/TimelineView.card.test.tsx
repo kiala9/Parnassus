@@ -86,9 +86,12 @@ describe('TimelineView — unified resting card', () => {
 })
 
 describe('Task ① — planned-but-has-outline card shows title', () => {
-  it('shows title + 已起纲 tag (not 00/待规划) when planned + has beats', () => {
+  it('shows title + 待起纲 status chip (not 00/待规划) when planned + has beats', () => {
     // contentStatus='planned' + reviewState='human_draft' → contentVisual='planned'.
     // beats non-empty → NOT an empty planned slot → card shows title branch.
+    // T6: the status chip must read 待起纲 here (uncertified) — the old
+    // hardcoded "已起纲" tag showed regardless of certification, a mislabel
+    // this fixture exists specifically to catch.
     const plannedWithBeats: OutlineNode = {
       id: 'ch-draft', type: 'chapter', version: 0, title: '第2章 例行故障',
       synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [
@@ -103,9 +106,11 @@ describe('Task ① — planned-but-has-outline card shows title', () => {
     // Should NOT render the big "00" placeholder.
     expect(container.querySelector('.ow-ch-num-big')).toBeNull()
     expect(container.querySelector('.ow-ch-hint')?.textContent).not.toBe('待规划')
-    // Should render the title and 已起纲 tag.
+    // Should render the title and an accurate 待起纲 status chip.
     expect(container.querySelector('.ow-ch-title')?.textContent).toBe('第2章 例行故障')
-    expect(container.querySelector('.ow-ch-tag')?.textContent).toBe('已起纲')
+    const chip = container.querySelector('.ow-ch-status-chip')
+    expect(chip?.textContent).toBe('待起纲')
+    expect(chip?.classList.contains('ow-ch-status-chip--planned')).toBe(true)
   })
 
   it('still shows 00/待规划 for truly empty planned chapter (no beats, no summary)', () => {
@@ -124,7 +129,7 @@ describe('Task ① — planned-but-has-outline card shows title', () => {
   })
 })
 
-describe('Purge trash button — only on 已起纲 cards', () => {
+describe('Purge trash button — non-written (待起纲/已起纲) cards', () => {
   function plannedWithBeats(): OutlineNode {
     return {
       id: 'ch-draft', type: 'chapter', version: 0, title: '第2章 例行故障',
@@ -136,13 +141,13 @@ describe('Purge trash button — only on 已起纲 cards', () => {
     } as OutlineNode
   }
 
-  it('renders the trash button on a 已起纲 card when onPurgeChapter is provided', () => {
+  it('renders the trash button on a 待起纲 card when onPurgeChapter is provided', () => {
     const { container } = render(
       <WorkshopProvider>
         <TimelineView doc={docWith(plannedWithBeats())} bookId="b1" onPurgeChapter={() => {}} />
       </WorkshopProvider>,
     )
-    expect(container.querySelector('.ow-ch-tag')?.textContent).toBe('已起纲')
+    expect(container.querySelector('.ow-ch-status-chip')?.textContent).toBe('待起纲')
     expect(container.querySelector('.ow-ch-purge')).not.toBeNull()
   })
 
@@ -188,5 +193,38 @@ describe('Purge trash button — only on 已起纲 cards', () => {
     expect(onPurge).toHaveBeenCalledWith('ch-draft')
     // stopPropagation: the card did not pin, so no ChapterPanel mounted.
     expect(container.querySelector('.ow-ch-pinned')).toBeNull()
+  })
+})
+
+describe('T6 — status chip 3-state mapping (aligned to deriveNodeVisualState.contentVisual)', () => {
+  it('planned + uncertified → 待起纲', () => {
+    const node: OutlineNode = {
+      id: 'ch-1', type: 'chapter', version: 0, title: 'Chapter 1',
+      synopsis: { synopsisTemplate: 'chapter-default', summary: '', beats: [
+        { id: 'b1', kind: 'premise', text: 'x', codexLinkIds: [], provenance: { source: 'human' } },
+      ], constraints: { mustInclude: [], mustAvoid: [] }, reviewState: 'human_draft' },
+      contentStatus: 'planned', provenance: { source: 'human' }, children: [],
+      wordCount: 0, createdAt: now, updatedAt: now,
+    } as OutlineNode
+    const { container } = render(<WorkshopProvider><TimelineView doc={docWith(node)} bookId="b1" /></WorkshopProvider>)
+    const chip = container.querySelector('.ow-ch-status-chip')
+    expect(chip?.textContent).toBe('待起纲')
+    expect(chip?.classList.contains('ow-ch-status-chip--planned')).toBe(true)
+  })
+
+  it('planned + certified → 已起纲', () => {
+    const node = chap('ch-1', 1, { contentStatus: 'planned' }) // chap() defaults reviewState to certified
+    const { container } = render(<WorkshopProvider><TimelineView doc={docWith(node)} bookId="b1" /></WorkshopProvider>)
+    const chip = container.querySelector('.ow-ch-status-chip')
+    expect(chip?.textContent).toBe('已起纲')
+    expect(chip?.classList.contains('ow-ch-status-chip--certifiedOutline')).toBe(true)
+  })
+
+  it('drafted/revised/completed → 已完成 regardless of reviewState', () => {
+    const node = chap('ch-1', 1) // chap() defaults contentStatus to drafted + certified
+    const { container } = render(<WorkshopProvider><TimelineView doc={docWith(node)} bookId="b1" /></WorkshopProvider>)
+    const chip = container.querySelector('.ow-ch-status-chip')
+    expect(chip?.textContent).toBe('已完成')
+    expect(chip?.classList.contains('ow-ch-status-chip--written')).toBe(true)
   })
 })

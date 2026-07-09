@@ -453,30 +453,39 @@ export function TimelineView({
                 <>
                   <div className="ow-ch-head-row">
                     <span className="ow-ch-num">第 {node.pipelineChapter ?? '?'} 章</span>
-                    <span className={`ow-ch-status-dot ow-ch-${visual.contentVisual}`} />
+                    {/* T6: labeled status chip replaces the old bare dot AND the
+                        meta-row's hardcoded "已起纲" tag (which used to show
+                        regardless of actual certification — a real mislabel for
+                        planned-but-uncertified chapters). One accurate 3-state
+                        chip, aligned to deriveNodeVisualState.contentVisual. */}
+                    <span className={`ow-ch-status-chip ow-ch-status-chip--${visual.contentVisual}`}>
+                      <span className="ow-ch-status-chip-dot" aria-hidden="true" />
+                      {visual.contentVisual === 'written'
+                        ? '已完成'
+                        : visual.contentVisual === 'certifiedOutline'
+                        ? '已起纲'
+                        : '待起纲'}
+                    </span>
                   </div>
                   <div className="ow-ch-title">{node.title}</div>
                   <div className="ow-ch-meta">
                     {visual.contentVisual === 'written' ? (
                       <span className="ow-ch-words">{node.wordCount.toLocaleString()} 字</span>
                     ) : (
-                      <>
-                        <span className="ow-ch-tag">已起纲</span>
-                        {onPurgeChapter && (
-                          <button
-                            type="button"
-                            className="ow-ch-purge"
-                            title="清理本章"
-                            aria-label="清理本章"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              onPurgeChapter(node.id)
-                            }}
-                          >
-                            <IconTrash size={12} aria-hidden="true" />
-                          </button>
-                        )}
-                      </>
+                      onPurgeChapter && (
+                        <button
+                          type="button"
+                          className="ow-ch-purge"
+                          title="清理本章"
+                          aria-label="清理本章"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onPurgeChapter(node.id)
+                          }}
+                        >
+                          <IconTrash size={12} aria-hidden="true" />
+                        </button>
+                      )
                     )}
                   </div>
                 </>
