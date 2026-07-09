@@ -255,6 +255,12 @@ export function TimelineView({
       dispatch({ type: 'CLEAR_DIRTY', nodeId: pinnedId })
     }
     dispatch({ type: 'UNPIN' })
+    // S6: onMouseLeave is gated by `!pinnedNodeId` while a card is
+    // pinned (mouse-leaving the pinned card shouldn't shrink it back
+    // down), so hoverNodeId can go stale during a pin session. Clear it
+    // here too, otherwise the just-closed card's .more flashes back open
+    // post-unpin even though the mouse isn't over it anymore.
+    setHoverNodeId(null)
   }, [state.pinnedNodeId, state.dirtyNodeIds, dispatch, confirmFn])
 
   useEffect(() => {
@@ -318,6 +324,20 @@ export function TimelineView({
     return layout.cards.slice(startIndex, endIndex)
   }, [layout])
 
+  // B3: visibleCards is a horizontal-cull slice (guardrail #8) — a pinned
+  // card can scroll outside it while its drawer (+ edit buffer) is still
+  // open, which would unmount the whole thing out from under the still-
+  // visible backdrop. Union the pinned card into the card-RENDER set only;
+  // TimelineSpine keeps consuming the pure visibleCards slice unchanged so
+  // the viewport-cull SVG-bounding tests stay correct (a pinned card that
+  // scrolled off-screen doesn't need its spine connector redrawn).
+  const cardsToRender = useMemo(() => {
+    if (!state.pinnedNodeId) return visibleCards
+    if (visibleCards.some((c) => c.nodeId === state.pinnedNodeId)) return visibleCards
+    const pinnedCard = layout.cards.find((c) => c.nodeId === state.pinnedNodeId)
+    return pinnedCard ? [...visibleCards, pinnedCard] : visibleCards
+  }, [visibleCards, state.pinnedNodeId, layout.cards])
+
   // 焦点跟随：pin 某章时，把画布滚到让面板（开在卡片下方、stage 撑高后可能
   // 落到 fold 以下）进入可视区。纵向露出"卡片上方一点 → 面板"，横向居中卡片。
   useEffect(() => {
@@ -363,7 +383,7 @@ export function TimelineView({
       <div className="ow-tl-stage" style={{ width: layout.stageWidth, height: state.pinnedNodeId ? STAGE_H_PIN : STAGE_H_BASE }}>
         <TimelineSpine layout={layout} viewport={viewport} visibleCards={visibleCards} />
 
-        {visibleCards.map((card) => {
+        {cardsToRender.map((card) => {
           const node = doc.nodes[card.nodeId]
           if (!node) return null
           // Pass the full impacts record so deriveNodeVisualState can
@@ -375,16 +395,42 @@ export function TimelineView({
             Object.values(doc.proposalImpacts),
           )
           const dimmed = state.pinnedNodeId != null && state.pinnedNodeId !== card.nodeId
+          const isPinned = visual.isPinned
+          const isHoveredOnly = !state.pinnedNodeId && hoverNodeId === card.nodeId
+
+          // T8: one card, three sizes — idle (banner only) → hover (grows
+          // to fit the .more summary/foot) → pinned (grows further to fit
+          // the drawer/PlanCards, which needs ~336 — B1: the drawer's
+          // content would get sideways-clipped by the card's own
+          // overflow:hidden at the 174px idle width). z-index rises to
+          // match so the growing card visually floats over its neighbors
+          // instead of reflowing the timeline (B1/S5).
+          const cardWidth = isPinned ? 336 : isHoveredOnly ? 276 : viewport.cardWidth
+          // B2: re-anchor + clamp on every width so an edge card (near
+          // x=0 or near stageWidth) doesn't overflow the stage when it
+          // grows — this is the same clamp ChapterPanel used to own for
+          // its separately-positioned floating panel (T1); now that the
+          // panel is embedded, the card itself needs it instead.
+          const cardLeft = Math.min(
+            Math.max(card.x - cardWidth / 2, 12),
+            layout.stageWidth - cardWidth - 12,
+          )
+          const cardZ = isPinned ? 15 : isHoveredOnly ? 10 : 1
+
           return (
             <div
               key={card.nodeId}
-              className={`ow-ch-card ow-ch-${visual.contentVisual}${visual.isPinned ? ' ow-ch-pinned' : ''}${dimmed ? ' ow-ch-dimmed' : ''}`}
+              className={`ow-ch-card ow-ch-${visual.contentVisual}${isPinned ? ' ow-ch-pinned' : ''}${dimmed ? ' ow-ch-dimmed' : ''}`}
               style={{
                 position: 'absolute',
-                left: card.x - viewport.cardWidth / 2,
+                left: cardLeft,
                 top: card.top,
-                width: viewport.cardWidth,
-                height: viewport.cardHeight,
+                width: cardWidth,
+                // S2: fixed cardHeight + overflow:hidden would clip the
+                // .more/drawer content clean off once either renders —
+                // grow to fit instead, idle stays the fixed layout height.
+                height: isPinned || isHoveredOnly ? 'auto' : viewport.cardHeight,
+                zIndex: cardZ,
               }}
               onClick={(e) => {
                 e.stopPropagation()
@@ -474,6 +520,29 @@ export function TimelineView({
                     )}
                   </div>
                 </>
+              )}
+
+              {/* T8: same-card .more (hover) grows into the drawer (pinned) —
+                  no more separately-mounted/positioned ChapterPeekCard or
+                  ChapterPanel overlays. */}
+              {(isHoveredOnly || isPinned) && (
+                <ChapterPeekCard
+                  node={node}
+                  embedded
+                  hideFoot={isPinned}
+                  onGoKanban={() => dispatch({ type: 'SET_VIEW', view: 'kanban' })}
+                />
+              )}
+
+              {isPinned && (
+                <ChapterPanel
+                  node={node}
+                  doc={doc}
+                  bookId={bookId}
+                  embedded
+                  onClose={handleUnpinAttempt}
+                  {...(onReload ? { onReload } : {})}
+                />
               )}
             </div>
           )
@@ -631,43 +700,10 @@ export function TimelineView({
             }),
           )}
 
-        {(() => {
-          if (state.pinnedNodeId || !hoverNodeId) return null
-          const hoverNode = doc.nodes[hoverNodeId]
-          if (!hoverNode) return null
-          const hoverCard = layout.cards.find((c) => c.nodeId === hoverNodeId)
-          if (!hoverCard) return null
-          return (
-            <ChapterPeekCard
-              node={hoverNode}
-              x={hoverCard.x}
-              top={hoverCard.top}
-              cardHeight={viewport.cardHeight}
-              onGoKanban={() => dispatch({ type: 'SET_VIEW', view: 'kanban' })}
-            />
-          )
-        })()}
-
-        {(() => {
-          if (!state.pinnedNodeId) return null
-          const pinnedNode = doc.nodes[state.pinnedNodeId]
-          if (!pinnedNode) return null
-          const pinnedCard = layout.cards.find((c) => c.nodeId === state.pinnedNodeId)
-          if (!pinnedCard) return null
-          return (
-            <ChapterPanel
-              node={pinnedNode}
-              doc={doc}
-              bookId={bookId}
-              x={pinnedCard.x}
-              top={pinnedCard.top}
-              cardHeight={viewport.cardHeight}
-              stageWidth={layout.stageWidth}
-              onClose={handleUnpinAttempt}
-              {...(onReload ? { onReload } : {})}
-            />
-          )
-        })()}
+        {/* T8: peek and drawer are no longer separately-mounted overlays —
+            both render inline inside the owning card in cardsToRender.map
+            above (idle→hover→pin, same element). Backdrop stays (click to
+            unpin). */}
 
         {state.pinnedNodeId && (
           <div

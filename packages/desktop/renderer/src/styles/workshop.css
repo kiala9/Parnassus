@@ -774,7 +774,15 @@
     linear-gradient(160deg, #2a201c, var(--film-base));
   padding: 28px 14px 10px;
   cursor: pointer;
-  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+  /* T8: width/left are the idle→hover→pin state machine (174→276→336,
+     TimelineView computes + re-clamps them per render); height is
+     inline 'auto' once hover/pinned and CSS transitions can't animate
+     to/from auto (a hard CSS limitation) so it's intentionally left out. */
+  transition:
+    border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease),
+    width var(--t-slow) var(--ease-out),
+    left var(--t-slow) var(--ease-out);
   z-index: 1;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
 }
@@ -782,14 +790,12 @@
 .ow-ch-pinned {
   border-color: var(--brand) !important;
   box-shadow: var(--shadow-lg) !important;
-  z-index: 2;
-  /* Square the bottom edge so the brand-colored border reads as flowing
-     straight into the drawer's top-edge connector below (B2: the drawer
-     is wider than the 174px card, so exact alignment isn't attempted —
-     the shared brand border color + squared corners are what sell the
-     "pulled open from this card" read). */
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
+  /* z-index is inline-style driven now (idle 1 / hover 10 / pinned 15,
+     S5) — TimelineView sets it per-card so it can't lag behind the
+     width/height state it's paired with. T8 obsoletes the old squared-
+     bottom-corner "bridge to a separate panel below" treatment (T1) —
+     the drawer is now embedded in this same box, so the whole card
+     (including its now-taller bottom) keeps normal rounded corners. */
 }
 .ow-ch-dimmed { opacity: 0.35; pointer-events: none; }
 
@@ -1622,7 +1628,12 @@ button.ow-ai-spinner:hover {
   padding: 24px 0;
 }
 
-/* ── Peek Card ── */
+/* ── Peek Card ──
+   Base .ow-peek is the STANDALONE floating geometry — still used by
+   ChapterPeekCard.test.tsx + any non-card host (S4). .ow-peek--embedded
+   (T8) overrides it for the unified timeline card's hover/pinned .more
+   section: flows inside the same card as a flat top-bordered strip
+   (matches toto's .syn/.more, not a separately boxed floating card). */
 .ow-peek {
   position: absolute;
   width: 276px;
@@ -1633,6 +1644,17 @@ button.ow-ai-spinner:hover {
   padding: 14px 16px;
   z-index: 10;
   pointer-events: auto;
+}
+.ow-peek--embedded {
+  position: static;
+  width: auto;
+  background: rgba(0, 0, 0, 0.12);
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 12px 14px;
+  z-index: auto;
 }
 .ow-peek-head {
   display: flex;
@@ -1748,9 +1770,15 @@ button.ow-ai-spinner:hover {
 
 /* ── ChapterPanel ──
    toto「暗石在轨下拉抽屉」skin: darker film-frame surface than the resting
-   card (--color-panel), squared top corners + a brand top edge so the
-   drawer reads as continuous with the pinned card's (also squared,
-   brand-bordered) bottom edge above it. See .ow-ch-pinned. */
+   card (--color-panel). Base .ow-panel is the STANDALONE floating-dialog
+   geometry (T1) — still used by ChapterPanel.*.test.tsx + any non-card
+   host (S4). .ow-panel--embedded (T8) overrides it for the unified
+   timeline card: the drawer is now a flowing section INSIDE the same
+   card that owns the banner above it, so there's no separate box to
+   bridge from — drop the independent border/shadow/radius/drop-in
+   animation, keep just a top divider (matches toto's own
+   .onclick-drawer, which is a flat top-bordered section inside .card,
+   not a bridged floating panel). */
 .ow-panel {
   position: absolute;
   width: 336px;
@@ -1764,6 +1792,17 @@ button.ow-ai-spinner:hover {
   z-index: 10;
   overflow: hidden;
   animation: ow-panel-drop var(--t-slow) var(--ease-out);
+}
+.ow-panel--embedded {
+  position: static;
+  width: auto;
+  background: var(--film-base);
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  box-shadow: none;
+  z-index: auto;
+  animation: none;
 }
 @keyframes ow-panel-drop {
   from { opacity: 0; transform: translateY(-6px); }

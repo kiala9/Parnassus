@@ -46,10 +46,18 @@ interface ChapterPanelProps {
   readonly node: OutlineNode
   readonly doc: OutlineDocument
   readonly bookId: string
-  readonly x: number
-  readonly top: number
-  readonly cardHeight: number
-  readonly stageWidth: number
+  /**
+   * T8 (S4): x/top/cardHeight/stageWidth only matter for the standalone
+   * floating-dialog geometry (embedded=false/omitted) — the unified
+   * timeline card's drawer (embedded=true) flows inside its parent and
+   * ignores them entirely. Optional/defaulted so standalone callers keep
+   * working unchanged (tests, any future non-card host) while the merged
+   * card doesn't have to compute/pass meaningless positioning values.
+   */
+  readonly x?: number
+  readonly top?: number
+  readonly cardHeight?: number
+  readonly stageWidth?: number
   readonly onClose: () => void
   /**
    * Re-fetch the outline document from disk. The version-mismatch
@@ -59,6 +67,16 @@ interface ChapterPanelProps {
    */
   readonly onReload?: () => Promise<void>
   readonly onOpenEditor?: () => void
+  /**
+   * T8: true when rendered as a child of the unified timeline card
+   * (pinned state) instead of as its own floating overlay — neutralizes
+   * the .ow-panel absolute positioning so it flows inside the parent
+   * card. All conditional-render logic (cert/dirty/save/conflict/
+   * hasProseBody/legacy-plan/staleBase priority/empty/lock/error/busy/
+   * reroll/planState+wordBudget/PlanCards) is unaffected — it depends
+   * only on node/doc/state, never on positioning props.
+   */
+  readonly embedded?: boolean
 }
 
 interface OutlineBridge {
@@ -88,13 +106,14 @@ export function ChapterPanel({
   node,
   doc,
   bookId,
-  x,
-  top,
-  cardHeight,
-  stageWidth,
+  x = 0,
+  top = 0,
+  cardHeight = 0,
+  stageWidth = 0,
   onClose,
   onReload,
   onOpenEditor,
+  embedded = false,
 }: ChapterPanelProps) {
   const { state, dispatch } = useWorkshop()
   const [tab, setTab] = useState<PanelTab>('outline')
@@ -364,8 +383,8 @@ export function ChapterPanel({
 
   return (
     <div
-      className="ow-panel"
-      style={{ left, top: top + cardHeight, width: panelWidth }}
+      className={`ow-panel${embedded ? ' ow-panel--embedded' : ''}`}
+      style={embedded ? undefined : { left, top: top + cardHeight, width: panelWidth }}
       onClick={(e) => e.stopPropagation()}
       role="dialog"
       aria-label={`第 ${node.pipelineChapter ?? '?'} 章 详情`}
