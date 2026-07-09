@@ -613,10 +613,15 @@ export function ChapterPanel({
 
       {tab === 'write' && (
         <div className="ow-panel-body">
-          <div className="ow-panel-body-text">
-            {node.contentStatus === 'planned'
-              ? '打开编辑器开始写，或让缪斯按大纲起草。'
-              : `${node.wordCount.toLocaleString()} 字已完成。`}
+          <div className={`ow-rec-pill-row${node.contentStatus === 'planned' ? '' : ' done'}`}>
+            <span className="ow-rec-pill-label">
+              {node.contentStatus === 'planned'
+                ? '打开编辑器开始写，或让缪斯按大纲起草。'
+                : `${node.wordCount.toLocaleString()} 字已完成。`}
+            </span>
+            <span className="ow-rec-pill-tag">
+              {node.contentStatus === 'planned' ? '待写' : '已完成'}
+            </span>
           </div>
         </div>
       )}
