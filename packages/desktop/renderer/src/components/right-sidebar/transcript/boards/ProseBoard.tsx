@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ProseLines } from '../ProseLines.js'
 import { renderInline } from '../../markdown-body/parse-md.js'
-import { EditOpCardView, TOOL_LABEL, issueChip } from './EditOpCard'
+import { EditOpRow, TOOL_LABEL, issueChip } from './EditOpCard'
 import type { BoardsView, EditOpCard } from './boards-view'
 import { resolveOpAnchors } from './op-anchors'
 import { resolveViewport, snapshotAttemptId } from './prose-viewport'
@@ -528,7 +528,7 @@ export function ProseBoard({
         <section className="tx-op-unanchored">
           <h4 className="tx-op-unanchored-title">未定位改动</h4>
           {unanchored.map((card) => (
-            <EditOpCardView key={card.opId} card={card} />
+            <EditOpRow key={card.opId} card={card} />
           ))}
         </section>
       )}

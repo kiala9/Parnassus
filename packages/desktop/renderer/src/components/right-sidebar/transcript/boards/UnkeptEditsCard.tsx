@@ -3,11 +3,11 @@
 // 改动 N/N navigation) instead of being anchored into the PARENT text they
 // never touched. Applied ops = "未保留" (kept in the dead scratch only);
 // failed ops = "被拒" (forensics: they carry the rejected params/error).
-// Expanding shows each op via the regular EditOpCardView (old/new snippets,
+// Expanding shows each op as a flat RX row (struck 原文 + gold 新文,
 // no anchor).
 import { useState } from 'react'
 import type { EditOpCard } from './boards-view'
-import { EditOpCardView } from './EditOpCard'
+import { EditOpRow } from './EditOpCard'
 
 export function UnkeptEditsCard({ ops }: { ops: readonly EditOpCard[] }) {
   const [open, setOpen] = useState(false)
@@ -46,7 +46,7 @@ export function UnkeptEditsCard({ ops }: { ops: readonly EditOpCard[] }) {
       {open && (
         <div className="tx-unkept-list">
           {shown.map((op) => (
-            <EditOpCardView key={op.opId} card={op} />
+            <EditOpRow key={op.opId} card={op} />
           ))}
         </div>
       )}

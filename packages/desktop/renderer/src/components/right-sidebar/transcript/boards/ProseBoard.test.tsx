@@ -287,7 +287,7 @@ describe('ProseBoard three states', () => {
     // card. Its metadata lives on the hover pill; toggling flips 原文↔改文.
     await waitFor(() =>
       expect(document.querySelector('.tx-line-group .rx-trace')).toBeInTheDocument())
-    expect(document.querySelector('.tx-line-group .tx-op-card')).not.toBeInTheDocument()
+    expect(document.querySelector('.tx-line-group .tx-op-row')).not.toBeInTheDocument()
     expect(document.querySelector('.rx-bar')).not.toBeInTheDocument() // settled, no covering replay
     const trace = document.querySelector('.tx-line-group .rx-trace')!
     expect(trace.textContent).toBe('成稿A')
@@ -816,7 +816,7 @@ describe('RX-E9 insert/delete traces', () => {
       />,
     )
     await waitFor(() => expect(document.querySelector('.rx-finish')).toBeInTheDocument())
-    expect(document.querySelector('.tx-op-finish-tail .tx-op-card')).not.toBeInTheDocument()
+    expect(document.querySelector('.tx-op-finish-tail .tx-op-row')).not.toBeInTheDocument()
     expect(screen.getByText(/完成修订/)).toBeInTheDocument()
     expect(screen.getByText(/声明修复 6 处/)).toBeInTheDocument()
     // chips fold: two shown + +4 overflow chip

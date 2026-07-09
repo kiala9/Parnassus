@@ -20,56 +20,55 @@ export function issueChip(id: string): string {
   return tail ?? id
 }
 
-export function EditOpCardView({ card }: { card: EditOpCard }) {
+/**
+ * RX-flat edit-op row. Replaces the old EditOpCardView, which stacked three
+ * levels of card (`.tx-unkept` → `.tx-op-card` → `.tx-op-diff.is-old/.is-new`)
+ * inside a 320px rail.
+ *
+ * Follows the `.rx-finish` precedent (RX-E9): one hairline meta line, the
+ * intent, then the diff as real RX lines — 删除行 struck through in red
+ * (`.rx-del-line`), 插入行 in gold (`.rx-ins-new`), the same vocabulary the
+ * prose board's main redaction-reveal path already speaks. No nested boxes.
+ *
+ * Only reached by the two "can't anchor into prose" fallbacks: UnkeptEditsCard
+ * (failed/aborted attempts whose ops never landed in any draft) and
+ * ProseBoard's 未定位改动 section.
+ */
+export function EditOpRow({ card }: { card: EditOpCard }) {
   const isFinish = card.tool === 'finish_revision'
+  const start = card.range?.lineStart
+  const end = card.range?.lineEnd
+  const lineLabel =
+    !isFinish && start !== undefined
+      ? `L${start}${end !== undefined && end !== start ? `–${end}` : ''}`
+      : null
 
   return (
-    <div className={`tx-op-card is-${card.state}`}>
-      <div className="tx-op-top">
-        <div className="tx-op-head">
-          <span className="tx-op-tool">{TOOL_LABEL[card.tool]}</span>
-          {!isFinish && card.range?.lineStart !== undefined && (
-            <span className="tx-op-range">
-              L{card.range.lineStart}
-              {card.range.lineEnd !== undefined && card.range.lineEnd !== card.range.lineStart
-                ? `–${card.range.lineEnd}`
-                : ''}
-            </span>
-          )}
-          <span className="tx-op-state">{STATE_LABEL[card.state]}</span>
-          {card.issueIds.length > 0 && (
-            <div className="tx-op-issue-list">
-              {card.issueIds.map((id) => (
-                <span key={id} className="tx-op-issue">{issueChip(id)}</span>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="tx-op-summary">
-          {isFinish ? `声明修复 ${card.issueIds.length} 处` : card.summary}
-        </div>
+    <div className={`tx-op-row is-${card.state}`}>
+      <div className="tx-op-meta">
+        <span className="tx-op-tool">{TOOL_LABEL[card.tool]}</span>
+        {lineLabel !== null && <span className="tx-op-range">{lineLabel}</span>}
+        <span className="tx-op-state">{STATE_LABEL[card.state]}</span>
+        {card.issueIds.map((id) => (
+          <span key={id} className="tx-op-issue">{issueChip(id)}</span>
+        ))}
       </div>
-      
+
+      <div className="tx-op-intent">
+        {isFinish ? `声明修复 ${card.issueIds.length} 处` : card.summary}
+      </div>
+
       {!isFinish && (card.oldSnippet !== undefined || card.newSnippet !== undefined) && (
-        <div className="tx-op-diffs">
+        <div className="tx-op-rx">
           {card.oldSnippet !== undefined && (
-            <div className="tx-op-diff is-old">
-              <div className="tx-op-diff-label"><span>原文</span></div>
-              <div className="tx-op-diff-text"><del>{card.oldSnippet}</del></div>
-            </div>
-          )}
-          {card.oldSnippet !== undefined && card.newSnippet !== undefined && (
-            <div className="tx-op-diff-sep">↓</div>
+            <div className="tx-op-rx-line rx-del-line">{card.oldSnippet}</div>
           )}
           {card.newSnippet !== undefined && (
-            <div className="tx-op-diff is-new">
-              <div className="tx-op-diff-label"><span>新文</span></div>
-              <div className="tx-op-diff-text">{card.newSnippet}</div>
-            </div>
+            <div className="tx-op-rx-line rx-ins-new">{card.newSnippet}</div>
           )}
         </div>
       )}
-      
+
       {card.error && (
         <div className="tx-op-error">{card.error.code}: {card.error.message}</div>
       )}

@@ -4996,12 +4996,11 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
    Rail uses --accent-amber like its pre-SP-J neighbors; SP-J migrates the
    whole sheet to the semantic status axis in one sweep (card-foundation
    guard keeps this sheet off that axis until then). */
+/* De-carded (boss 2026-07-09: 「卡片套卡片」): the dead-round block is a flush
+   column behind an amber rail, not a box. Its rows are .tx-op-row, not cards. */
 .tx-unkept {
   margin: 8px 0;
-  border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--accent-amber);
-  border-radius: var(--r-md);
-  background: var(--surface-hover-subtle);
+  border-left: 2px solid var(--accent-amber);
 }
 .tx-unkept-head {
   display: flex;
@@ -5024,7 +5023,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font: 400 10.5px var(--font-sans);
   color: var(--text-4);
 }
-.tx-unkept-list { padding: 0 10px 8px; }
+.tx-unkept-list { padding: 0 6px 6px 4px; }
 .tx-op-unanchored-title {
   font: 600 11px var(--font-sans);
   color: var(--text-3);
@@ -5213,17 +5212,7 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   margin-top: 4px;
 }
 
-/* tx-op-card — Ship C edit-op inline cards */
-.tx-op-card {
-  position: relative;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 6px 0 6px 28px;
-  background: var(--surface-hover);
-  font: 400 13px/1.6 var(--font-sans);
-  color: var(--text-2);
-}
+/* (.tx-op-card retired 2026-07-09 — see .tx-op-row below) */
 /* persistent floating quick-locate: pinned to the prose board's bottom
    edge while scrolling; cycles through all applied change anchors */
 .tx-locate-float-wrap {
@@ -5393,95 +5382,49 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   animation: tx-line-flash-pulse 1.6s ease-out;
   border-radius: var(--r-sm);
 }
-.tx-op-top {
+/* tx-op-row — RX-flat edit-op row (2026-07-09). Replaces the retired
+   .tx-op-card, which nested a card inside a card inside a card:
+   .tx-unkept → .tx-op-card → .tx-op-diff.is-old + .is-new. Now: one hairline
+   meta line, the intent, then the diff as real RX lines — the same vocabulary
+   the prose board's redaction-reveal main path speaks. Mirrors .rx-finish
+   (RX-E9), which flattened the finish_revision declaration for the same reason. */
+.tx-op-row {
+  margin: 8px 0 8px 6px;
+  padding-left: 9px;
   border-left: 2px solid var(--border-subtle);
-  padding-left: 10px;
-  margin-bottom: 12px;
 }
-.tx-op-card.is-applied .tx-op-top { border-color: rgba(58, 166, 111, 0.8); }
-.tx-op-card.is-failed .tx-op-top { border-color: rgba(239, 68, 68, 0.8); }
-.tx-op-head {
+.tx-op-row.is-applied { border-left-color: color-mix(in srgb, var(--accent-green) 70%, transparent); }
+.tx-op-row.is-failed { border-left-color: color-mix(in srgb, var(--accent-red) 70%, transparent); }
+.tx-op-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-.tx-op-tool, .tx-op-range, .tx-op-state {
-  font: 400 11px var(--font-sans);
-  padding: 2px 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-3);
+  gap: 3px 8px;
+  margin-bottom: 4px;
+  font: 500 10px var(--font-mono);
+  letter-spacing: 0.02em;
+  color: var(--text-4);
 }
 .tx-op-tool { color: var(--text-2); }
-.tx-op-range { font-family: var(--font-mono); }
-.tx-op-card.is-applied .tx-op-state { 
-  color: #3aa66f; 
-  border-color: rgba(58, 166, 111, 0.3); 
-  background: rgba(58, 166, 111, 0.1); 
+.tx-op-row.is-applied .tx-op-state { color: var(--accent-green); }
+.tx-op-row.is-failed .tx-op-state { color: var(--accent-red); }
+.tx-op-issue { opacity: 0.75; }
+.tx-op-intent {
+  font: 400 12.5px/1.55 var(--font-sans);
+  color: var(--text-2);
 }
-.tx-op-card.is-failed .tx-op-state { 
-  color: #ef4444; 
-  border-color: rgba(239, 68, 68, 0.3); 
-  background: rgba(239, 68, 68, 0.1); 
-}
-.tx-op-issue-list {
-  margin-left: auto;
-  display: flex;
-  gap: 4px;
-}
-.tx-op-issue {
-  font: 500 10px var(--font-mono);
-  color: var(--text-4);
-  background: transparent;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-sm);
-  padding: 2px 6px;
-}
-.tx-op-summary { font: 400 13px var(--font-sans); color: var(--text-2); }
-.tx-op-diffs {
+/* the diff, as lines — .rx-del-line strikes it red, .rx-ins-new paints it gold */
+.tx-op-rx {
+  margin-top: 5px;
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
-.tx-op-diff {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-md);
-  padding: 10px 12px;
-  background: rgba(255, 255, 255, 0.02);
-}
-.tx-op-diff-label {
-  font: 500 11px var(--font-sans);
-  color: var(--text-4);
-  margin-bottom: 8px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.tx-op-diff-label::before {
-  content: '';
-  width: 3px;
-  height: 10px;
-  border-radius: 2px;
-}
-.tx-op-diff.is-old .tx-op-diff-label::before { background: #ef4444; }
-.tx-op-diff.is-new .tx-op-diff-label::before { background: #3aa66f; }
-.tx-op-diff-text {
-  font: 400 13px/1.6 var(--font-sans);
+.tx-op-rx-line {
+  font: 400 12.5px/1.6 var(--font-sans);
   color: var(--text-2);
   white-space: pre-wrap;
-  word-break: break-all;
-}
-.tx-op-diff.is-old .tx-op-diff-text del {
-  color: rgba(239, 68, 68, 0.6);
-  text-decoration: line-through;
-}
-.tx-op-diff-sep {
-  text-align: center;
-  color: var(--text-4);
-  font-size: 14px;
-  line-height: 1;
-  margin: 6px 0;
+  word-break: break-word;
 }
 .tx-op-error {
   font: 500 11px var(--font-mono);
