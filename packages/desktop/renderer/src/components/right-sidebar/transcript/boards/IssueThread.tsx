@@ -72,7 +72,7 @@ export function IssueThreadView({ thread }: { thread: IssueThreadData }) {
   }
 
   return (
-    <div className={`tx-th is-${thread.status}`}>
+    <div className={`tx-th is-${thread.status}${open ? ' is-open' : ''}`}>
       <button type="button" className="tx-th-head" onClick={() => setOpen((v) => !v)}>
         <span className="tx-th-node" aria-hidden="true" />
         <span className="tx-th-id">{issueChip(thread.issueId)}</span>

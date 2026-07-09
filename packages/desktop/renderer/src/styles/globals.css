@@ -4997,7 +4997,15 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
    tail. Gutter (14px) + indent are load-bearing for the 24-char pill
    threshold in edit-op-summary.ts — see rx-row.guard.test.ts. */
 .tx-th { position: relative; margin: 0 0 16px; padding-left: 14px; min-width: 0; }
-.tx-th::before {
+/* Rail connects the head's status dot down to its op rows — only meaningful
+   while the body is actually rendered. Collapsed (.tx-th without .is-open)
+   has no body, so the container shrinks to the head's height alone; an
+   unconditional rail then overshoots that shorter box and leaves a stray
+   stub poking out below the head (visible as a "tail" once threads stack
+   with the 16px margin). Orphan threads have no collapse toggle — body is
+   always rendered — so they keep the rail unconditionally. */
+.tx-th.is-open::before,
+.tx-th.is-orphan::before {
   content: '';
   position: absolute;
   left: 3px;
@@ -5006,8 +5014,8 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   width: 1px;
   background: var(--border);
 }
-.tx-th.is-fixed::before { background: color-mix(in srgb, var(--accent-green) 40%, var(--border)); }
-.tx-th.is-unlanded::before { background: color-mix(in srgb, var(--accent-red) 35%, var(--border)); }
+.tx-th.is-fixed.is-open::before { background: color-mix(in srgb, var(--accent-green) 40%, var(--border)); }
+.tx-th.is-unlanded.is-open::before { background: color-mix(in srgb, var(--accent-red) 35%, var(--border)); }
 .tx-th.is-orphan::before { background: var(--border-subtle); }
 .tx-th-head {
   position: relative;

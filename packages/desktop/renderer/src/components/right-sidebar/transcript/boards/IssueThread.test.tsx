@@ -75,6 +75,7 @@ describe('IssueThreadView', () => {
     ])
     const { container } = render(<IssueThreadView thread={thread!} />)
     expect(container.querySelector('.tx-th')).toHaveClass('is-fixed')
+    expect(container.querySelector('.tx-th')).toHaveClass('is-open')
     expect(screen.getByText('已修')).toBeInTheDocument()
     expect(container.querySelector('.tx-th-body')).toBeInTheDocument()
   })
@@ -89,6 +90,11 @@ describe('IssueThreadView', () => {
     expect(container.querySelector('.tx-th-body')).toBeInTheDocument()
     fireEvent.click(container.querySelector('.tx-th-head')!)
     expect(container.querySelector('.tx-th-body')).toBeNull()
+    // Regression: collapsed thread must drop `is-open` — the connecting
+    // rail (.tx-th.is-open::before) is scoped to it, otherwise the rail
+    // overshoots the now-headless-only box and pokes a stray tail below
+    // the collapsed row when threads stack (boss-observed "小尾巴").
+    expect(container.querySelector('.tx-th')).not.toHaveClass('is-open')
   })
 
   it('renders the null-issue tail with no dot/badge/note, always expanded', () => {
