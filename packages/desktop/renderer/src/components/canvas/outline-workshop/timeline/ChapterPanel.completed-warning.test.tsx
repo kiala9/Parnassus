@@ -155,7 +155,7 @@ describe('ChapterPanel — completed-prose edit warning (sumi merge-gate fix #2)
 
     // Switch to Pipeline tab.
     const pipelineTab = Array.from(container.querySelectorAll('button.ow-panel-tab')).find(
-      (b) => b.textContent === 'Pipeline',
+      (b) => b.textContent?.includes('Pipeline'),
     ) as HTMLButtonElement | undefined
     expect(pipelineTab).toBeDefined()
     act(() => {
@@ -165,7 +165,7 @@ describe('ChapterPanel — completed-prose edit warning (sumi merge-gate fix #2)
 
     // Switch to Write tab.
     const writeTab = Array.from(container.querySelectorAll('button.ow-panel-tab')).find(
-      (b) => b.textContent === 'Write',
+      (b) => b.textContent?.includes('Write'),
     ) as HTMLButtonElement | undefined
     expect(writeTab).toBeDefined()
     act(() => {

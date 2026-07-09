@@ -121,6 +121,22 @@ describe('TimelineView panel viewport — stage height + focus follow', () => {
     expect(stage.style.height).toBe('1000px')
   })
 
+  it('panel top attaches flush to the card bottom edge (no 12px gap) and width stays ~336', () => {
+    const { container } = render(
+      <WorkshopProvider>
+        <TimelineView doc={docWith(chap('ch-1', 1))} bookId="b1" />
+      </WorkshopProvider>,
+    )
+    const card = container.querySelector('.ow-ch-card') as HTMLElement
+    fireEvent.click(card)
+    const cardTop = parseFloat(card.style.top)
+    const cardHeight = 110 // DEFAULT_VIEWPORT.cardHeight (TimelineView.tsx)
+    const panel = container.querySelector('.ow-panel') as HTMLElement
+    expect(panel).not.toBeNull()
+    expect(parseFloat(panel.style.top)).toBe(cardTop + cardHeight)
+    expect(panel.style.width).toBe('336px')
+  })
+
   it('calls scrollTo to bring the pinned card into view', () => {
     const { container } = render(
       <WorkshopProvider>

@@ -339,7 +339,7 @@ export function ChapterPanel({
   return (
     <div
       className="ow-panel"
-      style={{ left, top: top + cardHeight + 12, width: panelWidth }}
+      style={{ left, top: top + cardHeight, width: panelWidth }}
       onClick={(e) => e.stopPropagation()}
       role="dialog"
       aria-label={`第 ${node.pipelineChapter ?? '?'} 章 详情`}
@@ -369,7 +369,7 @@ export function ChapterPanel({
             className={`ow-panel-tab${tab === t ? ' active' : ''}`}
             onClick={() => setTab(t)}
           >
-            {t === 'outline' ? 'Outline' : t === 'pipeline' ? 'Pipeline' : 'Write'}
+            {t === 'outline' ? '大纲 Outline' : t === 'pipeline' ? '冲印 Pipeline' : '录制 Write'}
           </button>
         ))}
       </div>

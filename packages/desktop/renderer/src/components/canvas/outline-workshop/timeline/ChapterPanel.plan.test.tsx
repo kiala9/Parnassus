@@ -158,7 +158,7 @@ function renderPanel(node: OutlineNode, plans: Record<string, OutlineNodePlan> =
   )
   // switch to the Pipeline tab
   const pipelineTab = Array.from(utils.container.querySelectorAll('button[role="tab"]')).find(
-    (b) => b.textContent === 'Pipeline',
+    (b) => b.textContent?.includes('Pipeline'),
   ) as HTMLButtonElement
   act(() => {
     fireEvent.click(pipelineTab)
@@ -224,7 +224,7 @@ describe('ChapterPanel — Pipeline tab plan generation (T6)', () => {
 describe('ChapterPanel — Pipeline tab plan generation v2 (T5 keep-alive + T7 nodeId wiring)', () => {
   function toPipeline(container: HTMLElement) {
     const tab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
-      (b) => b.textContent === 'Pipeline',
+      (b) => b.textContent?.includes('Pipeline'),
     ) as HTMLButtonElement
     act(() => {
       fireEvent.click(tab)
