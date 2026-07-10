@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 
 import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EditableField } from './draft-edit-reducer'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
@@ -16,23 +17,27 @@ const EDITABLE_FIELDS: readonly EditableField[] = [
 ]
 
 const SECTION_META: Readonly<Record<EditableField, SectionDeckMeta>> = {
-  storyFrame: { label: '世界设定', issueCount: 0 },
-  volumeMap: { label: '卷纲', issueCount: 0 },
+  storyFrame: { label: '世界设定', issueCount: 0, sectionStatus: 'complete' },
+  volumeMap: { label: '卷纲', issueCount: 2, sectionStatus: 'partial' },
   roles: { label: '角色', issueCount: 0 },
-  bookRules: { label: '规则', issueCount: 0 },
+  bookRules: { label: '规则', issueCount: 1 },
   pendingHooks: { label: '初始伏笔', issueCount: 0 },
 }
 
 afterEach(() => cleanup())
 
-function deck(activeSection: EditableField) {
+function deck(
+  activeSection: EditableField,
+  onSectionChange = vi.fn(),
+  sectionMeta: Readonly<Record<EditableField, SectionDeckMeta>> = SECTION_META,
+) {
   return (
     <>
       <button type="button">Deck 外部</button>
       <SectionDeck
         activeSection={activeSection}
-        onSectionChange={vi.fn()}
-        sectionMeta={SECTION_META}
+        onSectionChange={onSectionChange}
+        sectionMeta={sectionMeta}
         renderSection={(field) => (
           <button type="button">{field} content</button>
         )}
@@ -47,6 +52,10 @@ function getSlide(container: HTMLElement, field: EditableField): HTMLElement {
   )
   if (!slide) throw new Error(`Missing slide for ${field}`)
   return slide
+}
+
+function progressNav(): HTMLElement {
+  return screen.getByRole('tablist', { name: /节导航|section/i })
 }
 
 describe('SectionDeck', () => {
@@ -96,6 +105,79 @@ describe('SectionDeck', () => {
     rerender(deck('bookRules'))
 
     expect(outsideButton).toHaveFocus()
+  })
+})
+
+describe('SectionDeck progress + edges (T2)', () => {
+  it('renders five progress chips; active has aria-current=step', () => {
+    render(deck('roles'))
+    const progress = progressNav()
+    const tabs = within(progress).getAllByRole('tab')
+    expect(tabs).toHaveLength(5)
+    const active = within(progress).getByRole('tab', { name: /角色/ })
+    expect(active).toHaveAttribute('aria-current', 'step')
+    expect(active).toHaveAttribute('aria-selected', 'true')
+    for (const tab of tabs) {
+      if (tab !== active) {
+        expect(tab).not.toHaveAttribute('aria-current')
+      }
+    }
+  })
+
+  it('clicking a progress chip calls onSectionChange for that field', async () => {
+    const onChange = vi.fn()
+    render(deck('storyFrame', onChange))
+    const progress = progressNav()
+    await userEvent.click(within(progress).getByRole('tab', { name: /角色/ }))
+    expect(onChange).toHaveBeenCalledWith('roles')
+  })
+
+  it('hides issue badge when count is 0; shows when >0', () => {
+    render(deck('storyFrame'))
+    const progress = progressNav()
+    // storyFrame issueCount 0 — no badge inside that chip
+    const world = within(progress).getByRole('tab', { name: /世界设定/ })
+    expect(within(world).queryByLabelText(/条待处理/)).toBeNull()
+    // volumeMap has 2
+    const volume = within(progress).getByRole('tab', { name: /卷纲/ })
+    expect(within(volume).getByLabelText('2 条待处理')).toHaveTextContent('2')
+  })
+
+  it('does not render prev on first section or next on last (dead-control)', () => {
+    const { rerender } = render(deck('storyFrame'))
+    expect(screen.queryByRole('button', { name: /上一节/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /下一节：卷纲/ })).toBeInTheDocument()
+
+    rerender(deck('pendingHooks'))
+    expect(screen.getByRole('button', { name: /上一节：规则/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /下一节/ })).toBeNull()
+  })
+
+  it('edge buttons navigate to adjacent sections', async () => {
+    const onChange = vi.fn()
+    render(deck('roles', onChange))
+    await userEvent.click(screen.getByRole('button', { name: /上一节：卷纲/ }))
+    expect(onChange).toHaveBeenCalledWith('volumeMap')
+    await userEvent.click(screen.getByRole('button', { name: /下一节：规则/ }))
+    expect(onChange).toHaveBeenCalledWith('bookRules')
+  })
+
+  it('Arrow L/R on progress chips move focus without wrapping', async () => {
+    render(deck('storyFrame'))
+    const progress = progressNav()
+    const tabs = within(progress).getAllByRole('tab')
+    tabs[0]!.focus()
+    expect(tabs[0]).toHaveFocus()
+
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(tabs[0]).toHaveFocus() // no wrap
+
+    await userEvent.keyboard('{ArrowRight}')
+    expect(tabs[1]).toHaveFocus()
+
+    tabs[4]!.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(tabs[4]).toHaveFocus() // no wrap at end
   })
 })
 

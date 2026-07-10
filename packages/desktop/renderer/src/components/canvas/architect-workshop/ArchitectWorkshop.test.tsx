@@ -293,6 +293,57 @@ describe('ArchitectWorkshop revision switching', () => {
   })
 })
 
+describe('ArchitectWorkshop section deck (T2 soul)', () => {
+  it('section switch keeps all five panels mounted (DOM node identity preserved)', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = render(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    )
+    await within(container).findByText('V2 story active')
+
+    expect(container.querySelectorAll('.aw-section')).toHaveLength(5)
+    const storyFrameNode = container.querySelector(
+      '.aw-section-slide[data-section="storyFrame"] .aw-section',
+    )
+    expect(storyFrameNode).toBeTruthy()
+
+    const progress = within(container).getByRole('tablist', { name: /节导航|section/i })
+    await userEvent.click(within(progress).getByRole('tab', { name: /角色/ }))
+    await userEvent.click(within(progress).getByRole('tab', { name: /世界设定/ }))
+
+    expect(container.querySelectorAll('.aw-section')).toHaveLength(5)
+    expect(
+      container.querySelector('.aw-section-slide[data-section="storyFrame"] .aw-section'),
+    ).toBe(storyFrameNode)
+  })
+
+  it('switching away moves focus out of the now-inert slide', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = render(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    )
+    await within(container).findByText('V2 story active')
+
+    const storySlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="storyFrame"]',
+    )
+    if (!storySlide) throw new Error('Missing storyFrame slide')
+    // Read mode has no textbox; focus an interactive control inside the slide
+    // (same inert-escape guarantee as plan §T2 soul test).
+    const focusable = within(storySlide).getByRole('button', { name: /编辑 storyFrame/ })
+    focusable.focus()
+    expect(storySlide.contains(document.activeElement)).toBe(true)
+
+    const progress = within(container).getByRole('tablist', { name: /节导航|section/i })
+    await userEvent.click(within(progress).getByRole('tab', { name: /角色/ }))
+
+    await waitFor(() => {
+      expect(storySlide).toHaveAttribute('inert')
+      expect(document.activeElement!.closest('[inert]')).toBeNull()
+    })
+  })
+})
+
 describe('ArchitectWorkshop audit navigation', () => {
   it('activates the issue section before scrolling to its annotation', async () => {
     installMusesMocks(makeDraftWithPendingHookMarker())
