@@ -135,6 +135,28 @@ function makeDraftWithPendingHookMarker(): BookBibleDraftWithDiff {
   }
 }
 
+function makeSecondDraft(): BookBibleDraftWithDiff {
+  const revisionSeven = editableContent('Draft 2 revision 7')
+  return {
+    index: 2,
+    status: 'audited',
+    createdAt: '2026-06-15T00:03:00.000Z',
+    activeRevision: 7,
+    revisions: [
+      {
+        version: 7,
+        label: '第七版',
+        content: revisionSeven,
+        createdAt: '2026-06-15T00:03:00.000Z',
+        source: 'manual',
+        auditReport: makeAudit(88),
+      },
+    ],
+    architectOutput: revisionSeven,
+    auditReport: makeAudit(88),
+  }
+}
+
 const sameNonceContent = editableContent('Harness story frame')
 const sameNonceSectionMeta: Readonly<Record<EditableField, SectionDeckMeta>> = {
   storyFrame: { label: '世界设定', issueCount: 0 },
@@ -217,6 +239,25 @@ function makeDraftIndex(): BookBibleDraftIndex {
   }
 }
 
+function makeTwoDraftIndex(): BookBibleDraftIndex {
+  return {
+    finalIndex: null,
+    nextIndex: 3,
+    drafts: [
+      makeDraftIndex().drafts[0]!,
+      {
+        index: 2,
+        status: 'audited',
+        createdAt: '2026-06-15T00:03:00.000Z',
+        auditPassed: true,
+        auditTotalScore: 88,
+        activeRevision: 7,
+        revisionCount: 1,
+      },
+    ],
+  }
+}
+
 function unsubscribe(): void {}
 
 function installMusesMocks(draft: BookBibleDraftWithDiff) {
@@ -290,6 +331,50 @@ describe('ArchitectWorkshop revision switching', () => {
     await waitFor(() => {
       expect(screen.getByText('V1 story selected')).toBeInTheDocument()
       expect(screen.queryByText('V2 story active')).not.toBeInTheDocument()
+    })
+  })
+
+  it('does not leak the previous draft revision while a cold selection resolves', async () => {
+    const draftOne = makeDraft()
+    const draftTwo = makeSecondDraft()
+    let resolveDraftOne: ((draft: BookBibleDraftWithDiff) => void) | null = null
+    const delayedDraftOne = new Promise<BookBibleDraftWithDiff>((resolve) => {
+      resolveDraftOne = resolve
+    })
+    installMusesMocks(draftTwo)
+    const pipeline = window.muses?.pipeline
+    if (!pipeline) throw new Error('Missing pipeline mock')
+    vi.mocked(pipeline.listBookBibleDrafts).mockResolvedValue(makeTwoDraftIndex())
+    vi.mocked(pipeline.readBookBibleDraft).mockImplementation(async (_bookId, index) => (
+      index === 2 ? draftTwo : delayedDraftOne
+    ))
+
+    const { container } = render(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    )
+    await within(container).findByText('Draft 2 revision 7')
+    expect(within(container).getByText('v7 · 当前', { exact: true })).toBeInTheDocument()
+
+    fireEvent.click(within(container).getByRole('tab', { name: '草稿 1' }))
+    const draftOneCard = container.querySelector<HTMLElement>('.aw-draft-card[data-index="1"]')!
+    await waitFor(() => expect(draftOneCard).toHaveClass('is-active'))
+
+    expect(within(draftOneCard).getByText('v2 · 当前', { exact: true })).toBeInTheDocument()
+    expect(within(draftOneCard).queryByText('v7 · 当前', { exact: true })).not.toBeInTheDocument()
+    const loadingDrawer = within(draftOneCard).getByLabelText('当前稿子版本')
+    expect(loadingDrawer).toHaveAttribute('aria-busy', 'true')
+    expect(within(loadingDrawer).queryAllByRole('option')).toHaveLength(0)
+
+    await act(async () => {
+      resolveDraftOne?.(draftOne)
+      await delayedDraftOne
+    })
+    await waitFor(() => {
+      expect(within(draftOneCard).getByLabelText('当前稿子版本')).toHaveAttribute('aria-busy', 'false')
+      expect(within(draftOneCard).getByRole('option', { name: /v2.*修改版/ })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      )
     })
   })
 })

@@ -635,6 +635,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     isEditing ? 'editing' : isRunning ? 'running' : 'viewing'
 
   const uiActiveRevision = resolveUiActiveRevision(editState, activeDraft)
+  const draftStripActiveRevision =
+    activeDraft?.index === activeIndex &&
+    (editState.mode === 'idle' || editState.draftIndex === activeIndex)
+      ? uiActiveRevision
+      : undefined
   const viewedRevisionAudit =
     activeDraft?.revisions?.find((revision) => revision.version === uiActiveRevision)
       ?.auditReport ?? activeDraft?.auditReport ?? null
@@ -667,7 +672,9 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             dispatch({ type: 'SELECT_DRAFT', index })
           }}
           activeDraft={activeDraft}
-          activeRevision={uiActiveRevision}
+          {...(draftStripActiveRevision === undefined
+            ? {}
+            : { activeRevision: draftStripActiveRevision })}
           finalRevisionForActive={activeDraft?.finalRevision}
           hasWorkingDraftForActive={activeSummary?.hasWorkingDraft ?? false}
           onSwitchRevision={(version) => {
