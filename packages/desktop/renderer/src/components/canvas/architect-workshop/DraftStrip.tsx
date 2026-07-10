@@ -5,6 +5,7 @@ import type {
 } from '../../../../../shared/ipc-contract'
 import {
   IconCheck,
+  IconChevronRight,
   IconEdit,
   IconX,
 } from '../../icons'
@@ -125,6 +126,10 @@ export function DraftStrip({
     if (activeIndex === null) return
     chipRefs.current.get(activeIndex)?.scrollIntoView({ inline: 'center', behavior: 'smooth', block: 'nearest' })
   }, [activeIndex])
+
+  const scrollStrip = useCallback((direction: -1 | 1) => {
+    stripRef.current?.scrollBy({ left: direction * 320, behavior: 'smooth' })
+  }, [])
 
   useEffect(() => {
     const strip = stripRef.current
@@ -297,14 +302,38 @@ export function DraftStrip({
 
   return (
     <>
-      <div className="aw-drafts-wrap aw-strip-shell" aria-label="稿件导航">
+      <section className="aw-drafts-wrap aw-strip-shell" aria-label="稿件导航">
+      <div className="aw-strip-top">
+        <strong>稿件序列</strong>
+        <span>{drafts.length} 个稿件 · 当前 {activeIndex ?? '—'} / {drafts.length}</span>
+        <span className="aw-strip-top-line" aria-hidden />
+        <span>横向滚动</span>
+        <button
+          type="button"
+          className="aw-scroll-button"
+          aria-label="向左滚动"
+          onClick={() => scrollStrip(-1)}
+        >
+          <IconChevronRight size={11} className="aw-scroll-icon-left" />
+        </button>
+        <button
+          type="button"
+          className="aw-scroll-button"
+          aria-label="向右滚动"
+          onClick={() => scrollStrip(1)}
+        >
+          <IconChevronRight size={11} />
+        </button>
+      </div>
+      <div className="aw-strip-viewport">
       <button
         className={`aw-drafts-anchor aw-drafts-anchor-left${anchor === 'left' ? ' is-visible' : ''}`}
         onClick={scrollToActive}
         tabIndex={anchor === 'left' ? 0 : -1}
+        aria-label={activeIndex === null ? '回到当前草稿' : `回到草稿 ${activeIndex}`}
       >
-        <span className="aw-drafts-anchor-arrow" aria-hidden>&lsaquo;</span>
-        <span>草稿 {activeIndex}</span>
+        <IconChevronRight size={11} className="aw-scroll-icon-left" />
+        <span>回到 <strong>{activeIndex ?? '—'}</strong></span>
       </button>
       <div className="aw-drafts-strip" role="tablist" aria-label="设定稿草稿" ref={stripRef} onWheel={onWheel}>
         {drafts.map((d) => {
@@ -444,11 +473,13 @@ export function DraftStrip({
         className={`aw-drafts-anchor aw-drafts-anchor-right${anchor === 'right' ? ' is-visible' : ''}`}
         onClick={scrollToActive}
         tabIndex={anchor === 'right' ? 0 : -1}
+        aria-label={activeIndex === null ? '回到当前草稿' : `回到草稿 ${activeIndex}`}
       >
-        <span>草稿 {activeIndex}</span>
-        <span className="aw-drafts-anchor-arrow" aria-hidden>&rsaquo;</span>
+        <span>回到 <strong>{activeIndex ?? '—'}</strong></span>
+        <IconChevronRight size={11} />
       </button>
       </div>
+      </section>
       {popoverActive && popoverDraft && anchorRect && (
         <VersionPopover
           draft={popoverDraft}

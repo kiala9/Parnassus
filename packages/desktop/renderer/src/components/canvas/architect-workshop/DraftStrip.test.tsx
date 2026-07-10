@@ -154,6 +154,7 @@ beforeEach(() => {
   MockIntersectionObserver.instances = []
   window.IntersectionObserver = MockIntersectionObserver
   Element.prototype.scrollIntoView = vi.fn()
+  Element.prototype.scrollBy = vi.fn()
 })
 
 afterEach(() => {
@@ -163,6 +164,21 @@ afterEach(() => {
 })
 
 describe('DraftStrip card rail', () => {
+  it('shows compact strip metadata and scrolls from the top controls', () => {
+    const { container } = renderStrip()
+    const top = container.querySelector<HTMLElement>('.aw-strip-top')!
+    const strip = container.querySelector<HTMLElement>('.aw-drafts-strip')!
+
+    expect(within(top).getByText('稿件序列')).toBeInTheDocument()
+    expect(within(top).getByText('12 个稿件 · 当前 4 / 12')).toBeInTheDocument()
+    expect(top.textContent).not.toContain('《')
+
+    fireEvent.click(within(top).getByRole('button', { name: '向左滚动' }))
+    fireEvent.click(within(top).getByRole('button', { name: '向右滚动' }))
+    expect(strip.scrollBy).toHaveBeenNthCalledWith(1, { left: -320, behavior: 'smooth' })
+    expect(strip.scrollBy).toHaveBeenNthCalledWith(2, { left: 320, behavior: 'smooth' })
+  })
+
   it('renders twelve draft cards with one tab face and a version label each', () => {
     const { container } = renderStrip()
 

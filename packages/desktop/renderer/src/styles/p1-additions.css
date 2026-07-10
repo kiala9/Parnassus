@@ -120,6 +120,21 @@
     linear-gradient(180deg,color-mix(in srgb,var(--text-1) 2%,transparent),transparent 42%),
     var(--color-panel);
 }
+.aw-strip-top{
+  height:30px;display:flex;align-items:center;gap:10px;padding:0 16px;
+  color:var(--text-4);font:500 8.5px/1 var(--font-mono);
+  letter-spacing:.07em;text-transform:uppercase;
+}
+.aw-strip-top strong{color:var(--text-2);font-weight:600}
+.aw-strip-top-line{height:1px;flex:1;background:var(--border-subtle)}
+.aw-strip-viewport{position:relative;height:200px}
+.aw-scroll-button{
+  width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;
+  padding:0;border:1px solid var(--border);border-radius:var(--r-sm);
+  color:var(--text-3);background:var(--surface-hover-subtle);cursor:pointer;
+}
+.aw-scroll-button:hover{color:var(--text-1);border-color:var(--border-default);background:var(--surface-hover)}
+.aw-scroll-icon-left{transform:rotate(180deg)}
 .aw-drafts-restore-anchor{
   position:relative;flex-shrink:0;
 }
@@ -167,7 +182,7 @@
 }
 .aw-drafts-strip{
   height:100%;display:flex;align-items:center;gap:8px;
-  padding:7px 28px;overflow-x:auto;
+  padding:7px 16px;overflow-x:auto;
   flex-shrink:0;
   overscroll-behavior-x:contain;scroll-behavior:smooth;
   scrollbar-width:none;
@@ -176,13 +191,13 @@
 .aw-drafts-anchor{
   position:absolute;top:50%;z-index:2;
   transform:translateY(-50%);
-  display:inline-flex;align-items:center;gap:4px;
-  height:28px;padding:0 10px;
+  display:inline-flex;align-items:center;gap:5px;
+  height:30px;padding:0 10px;
   border:1px solid var(--brand);border-radius:var(--r-pill);
-  background:var(--brand-soft);
+  background:color-mix(in srgb,var(--color-panel) 90%,transparent);
   -webkit-backdrop-filter:blur(12px) saturate(1.4);backdrop-filter:blur(12px) saturate(1.4);
-  cursor:pointer;
-  color:var(--brand);font:600 11px var(--font-sans);
+  cursor:pointer;box-shadow:var(--shadow-sm);
+  color:var(--brand-hover);font:600 9px/1 var(--font-sans);
   opacity:0;pointer-events:none;
   transition:opacity .2s var(--ease),transform .2s var(--ease);
 }
@@ -195,8 +210,8 @@
   right:8px;transform:translateY(-50%) translateX(12px);
 }
 .aw-drafts-anchor-right.is-visible{transform:translateY(-50%) translateX(0)}
-.aw-drafts-anchor:hover{background:var(--brand-soft-hover)}
-.aw-drafts-anchor-arrow{font-size:14px;line-height:1}
+.aw-drafts-anchor:hover{background:color-mix(in srgb,var(--color-panel) 96%,var(--brand-soft))}
+.aw-drafts-anchor strong{color:inherit;font:700 9px/1 var(--font-mono)}
 .aw-drafts-anchor::before{
   content:'';position:absolute;top:-4px;bottom:-4px;z-index:-1;
   width:48px;
@@ -2977,17 +2992,7 @@
 /* ── AuditPanel dimension-grouped issues + batch (Task 11) ──── */
 
 
-/* ── DraftStrip working-dot + Version Popover (Task 12) ────────── */
-.aw-chip-working-dot{
-  display:inline-block;width:6px;height:6px;border-radius:50%;
-  background:var(--accent-red);
-  margin-left:4px;
-  box-shadow:0 0 0 2px var(--surface-1);
-}
-.aw-draft-chip-working{
-  position:relative;
-}
-
+/* ── DraftStrip read-only Version Popover (Task 12) ────────────── */
 .aw-version-popover{
   position:fixed;z-index:1000;
   display:flex;flex-direction:column;
@@ -3118,15 +3123,6 @@
 .aw-version-row-diff-add{color:#10b981}
 .aw-version-row-diff-rem{color:#ef4444}
 
-.aw-version-popover-foot{
-  padding:8px 10px;
-  background:var(--surface-hover);
-  border-top:1px solid var(--border-subtle);
-}
-.aw-version-fork-btn{
-  width:100%;justify-content:center;
-}
-
 /* ── VersionPopover opacity bump (BUG 3 fix) ──────────────────── */
 .aw-version-popover{
   background:rgba(28,24,22,.96);
@@ -3134,8 +3130,7 @@
   backdrop-filter:blur(20px) saturate(1.6);
   box-shadow:0 16px 40px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.3);
 }
-.aw-version-popover-head,
-.aw-version-popover-foot{
+.aw-version-popover-head{
   background:rgba(40,34,32,.85);
 }
 
