@@ -15,6 +15,7 @@ import {
 } from '../../icons'
 
 import { DraftStrip } from './DraftStrip'
+import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
 import { AuditPanel } from './AuditPanel'
 import { WorkshopFooter } from './WorkshopFooter'
@@ -49,6 +50,14 @@ const EDITABLE_FIELDS: readonly EditableField[] = [
   'bookRules',
   'pendingHooks',
 ]
+
+const SECTION_LABELS: Readonly<Record<EditableField, string>> = {
+  storyFrame: '世界设定',
+  volumeMap: '卷纲',
+  roles: '角色',
+  bookRules: '规则',
+  pendingHooks: '初始伏笔',
+}
 
 function extractEditable(draft: BookBibleDraftWithDiff): BookBibleDraftEditableContent {
   const { storyFrame, volumeMap, roles, bookRules, pendingHooks } = draft.architectOutput
@@ -127,6 +136,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const [collapsed, setCollapsed] = useState<Record<EditableField, boolean>>({
     storyFrame: false, volumeMap: false, roles: false, bookRules: false, pendingHooks: false,
   })
+  const [activeSection, setActiveSection] = useState<EditableField>('storyFrame')
 
   const [sectionProgress, setSectionProgress] = useState<
     Record<string, 'empty' | 'partial' | 'complete'> | null
@@ -557,6 +567,35 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const hasDirtyFields = computeHasDirtyFields(editState)
   const markerLocked = computeMarkerLocked(markerState)
   const hasWorkingSidecar = activeSummary?.hasWorkingDraft ?? false
+  const sectionMeta = useMemo<Readonly<Record<EditableField, SectionDeckMeta>>>(() => {
+    const issues = markerState.mode === 'loaded'
+      ? markerState.markerResult.issues
+      : []
+    const issueStates = markerState.mode === 'loaded'
+      ? markerState.issueStates
+      : {}
+    const generatingProgress = activeDraft?.status === 'generating'
+      ? activeDraft.sectionProgress
+      : undefined
+    const makeMeta = (field: EditableField): SectionDeckMeta => {
+      const sectionStatus = generatingProgress?.[field]
+      return {
+        label: SECTION_LABELS[field],
+        issueCount: issues.filter(
+          (issue) => issue.section === field &&
+            (issueStates[issue.id] ?? 'open') === 'open',
+        ).length,
+        ...(sectionStatus ? { sectionStatus } : {}),
+      }
+    }
+    return {
+      storyFrame: makeMeta('storyFrame'),
+      volumeMap: makeMeta('volumeMap'),
+      roles: makeMeta('roles'),
+      bookRules: makeMeta('bookRules'),
+      pendingHooks: makeMeta('pendingHooks'),
+    }
+  }, [activeDraft, markerState])
 
   // Compute a sidecar-vs-baseRevision diff + harness result. Used in two
   // places: WorkshopFooter gates 申请重审 by passed/!passed; AuditPanel
@@ -739,44 +778,50 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         <div className="aw-body">
           <div className="aw-draft-viewer">
             <div className="aw-draft-viewer-scroll">
-              {EDITABLE_FIELDS.map((field) => {
-                const fieldIssues = markerState.mode === 'loaded'
-                  ? markerState.markerResult.issues.filter((i) => i.section === field)
-                  : []
-                const issueStates = markerState.mode === 'loaded'
-                  ? markerState.issueStates
-                  : {}
-                // F8 fix: viewed content is the selected revision's content,
-                // not the legacy projection. SWITCH_REVISION carries the
-                // target revision's content into editState.original.
-                const viewedValue =
-                  editState.mode === 'viewing' || editState.mode === 'working' || editState.mode === 'saving'
-                    ? editState.original[field]
-                    : activeDraft.architectOutput[field]
-                return (
-                  <SectionPanel
-                    key={field}
-                    field={field}
-                    value={viewedValue}
-                    sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
-                    isEditing={editState.mode === 'working' && editState.editingFields.includes(field)}
-                    editValue={editState.mode === 'working' ? editState.editDraft[field] : null}
-                    onEditChange={(f, v) => {
-                      if (editState.mode === 'working') {
-                        editDispatch({ type: 'UPDATE_FIELD', field: f, value: v })
-                      }
-                    }}
-                    onToggleEdit={handleToggleEdit}
-                    collapsed={collapsed[field]}
-                    onToggleCollapse={handleToggleCollapse}
-                    disabled={isRunning}
-                    markerIssues={fieldIssues}
-                    markerIssueStates={issueStates}
-                    bookId={bookId}
-                    onAcceptRevision={handleAcceptRevision}
-                  />
-                )
-              })}
+              <SectionDeck
+                activeSection={activeSection}
+                onSectionChange={setActiveSection}
+                sectionMeta={sectionMeta}
+                renderSection={(field) => {
+                  const fieldIssues = markerState.mode === 'loaded'
+                    ? markerState.markerResult.issues.filter((i) => i.section === field)
+                    : []
+                  const issueStates = markerState.mode === 'loaded'
+                    ? markerState.issueStates
+                    : {}
+                  // F8 fix: viewed content is the selected revision's content,
+                  // not the legacy projection. SWITCH_REVISION carries the
+                  // target revision's content into editState.original.
+                  const viewedValue =
+                    editState.mode === 'viewing' || editState.mode === 'working' || editState.mode === 'saving'
+                      ? editState.original[field]
+                      : activeDraft.architectOutput[field]
+                  return (
+                    <SectionPanel
+                      key={field}
+                      field={field}
+                      value={viewedValue}
+                      sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
+                      isEditing={editState.mode === 'working' && editState.editingFields.includes(field)}
+                      editValue={editState.mode === 'working' ? editState.editDraft[field] : null}
+                      onEditChange={(f, v) => {
+                        if (editState.mode === 'working') {
+                          editDispatch({ type: 'UPDATE_FIELD', field: f, value: v })
+                        }
+                      }}
+                      onToggleEdit={handleToggleEdit}
+                      collapsed={collapsed[field]}
+                      onToggleCollapse={handleToggleCollapse}
+                      collapsible={false}
+                      disabled={isRunning}
+                      markerIssues={fieldIssues}
+                      markerIssueStates={issueStates}
+                      bookId={bookId}
+                      onAcceptRevision={handleAcceptRevision}
+                    />
+                  )
+                }}
+              />
             </div>
           </div>
 

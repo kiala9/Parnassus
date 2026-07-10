@@ -94,6 +94,7 @@ export interface SectionPanelProps {
   onToggleEdit: (field: EditableField) => void
   collapsed: boolean
   onToggleCollapse: (field: EditableField) => void
+  collapsible?: boolean
   disabled: boolean
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
   /** Optional marker issues scoped to this field. */
@@ -106,7 +107,7 @@ export interface SectionPanelProps {
 
 export function SectionPanel({
   field, value, isEditing, editValue, onEditChange,
-  onToggleEdit, collapsed, onToggleCollapse, disabled, sectionStatus,
+  onToggleEdit, collapsed, onToggleCollapse, collapsible = true, disabled, sectionStatus,
   markerIssues, markerIssueStates, bookId, onAcceptRevision,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
@@ -140,6 +141,16 @@ export function SectionPanel({
     annotationOverride ?? (openIssueCount > 0)
 
   const showAnnotationToggle = hasAnnotatable && !isEditing
+  const sectionHeading = (
+    <>
+      <span className="aw-section-title">{SECTION_TITLES[field]}</span>
+      {openIssueCount > 0 && (
+        <span className="aw-section-issue-count" title={`${openIssueCount} 条待处理建议`}>
+          {openIssueCount}
+        </span>
+      )}
+    </>
+  )
 
   // Scroll request scoped to this field (only fire when the requested issue
   // lives in this section).
@@ -170,22 +181,19 @@ export function SectionPanel({
   return (
     <section className="aw-section">
       <div className="aw-section-header" role="group">
-        <button
-          className="aw-section-collapse-btn"
-          onClick={() => onToggleCollapse(field)}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? `展开 ${field}` : `折叠 ${field}`}
-        >
-          {collapsed
-            ? <IconChevronRight size={12} />
-            : <IconChevronDown size={12} />}
-          <span className="aw-section-title">{SECTION_TITLES[field]}</span>
-          {openIssueCount > 0 && (
-            <span className="aw-section-issue-count" title={`${openIssueCount} 条待处理建议`}>
-              {openIssueCount}
-            </span>
-          )}
-        </button>
+        {collapsible ? (
+          <button
+            className="aw-section-collapse-btn"
+            onClick={() => onToggleCollapse(field)}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? `展开 ${field}` : `折叠 ${field}`}
+          >
+            {collapsed
+              ? <IconChevronRight size={12} />
+              : <IconChevronDown size={12} />}
+            {sectionHeading}
+          </button>
+        ) : sectionHeading}
         {showAnnotationToggle && (
           <button
             className={`aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
