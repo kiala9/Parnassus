@@ -32,16 +32,11 @@ export interface VersionPopoverProps {
   finalRevision: number | undefined
   hasWorkingDraft: boolean
   anchorRect: DOMRect
-  onSwitchRevision: (version: number) => void
-  onCommitFork: (label: string) => void
   onClose: () => void
   /** Hover-bridge so DraftStrip can keep the popover open while the
    *  cursor moves between the chip and the popover. */
   onMouseEnter?: () => void
   onMouseLeave?: () => void
-  /** True when user has unsaved working changes for the current revision. */
-  canFork: boolean
-  disabled?: boolean
 }
 
 interface Position {
@@ -77,16 +72,11 @@ export function VersionPopover({
   finalRevision,
   hasWorkingDraft,
   anchorRect,
-  onSwitchRevision,
-  onCommitFork,
   onClose,
   onMouseEnter,
   onMouseLeave,
-  canFork,
-  disabled,
 }: VersionPopoverProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
-  const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
   const previousActiveRef = useRef<HTMLElement | null>(null)
   const [position, setPosition] = useState<Position>(() => computePosition(anchorRect))
 
@@ -122,18 +112,15 @@ export function VersionPopover({
     }
   }, [onClose])
 
-  // B8: focus management — capture the chip that opened us, move focus to
-  // the active revision row (or the first row), restore on unmount.
+  // B8: preserve the opener and focus the read-only dialog itself. Revision
+  // rows are intentionally no longer interactive in the quick preview.
   useEffect(() => {
     previousActiveRef.current = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null
     // Defer one frame so the portal DOM is mounted before focus().
     const id = window.setTimeout(() => {
-      const activeRow = rowRefs.current.get(activeRevision)
-      const firstRow = rowRefs.current.values().next().value
-      const target = activeRow ?? firstRow ?? containerRef.current
-      target?.focus()
+      containerRef.current?.focus()
     }, 0)
     return () => {
       window.clearTimeout(id)
@@ -144,22 +131,12 @@ export function VersionPopover({
         previousActiveRef.current?.focus()
       }
     }
-    // activeRevision is part of the deps so that re-mounting with a
-    // different selected revision focuses the new active row.
+    // activeRevision is part of the deps so the existing restore/focus
+    // lifecycle stays aligned when the previewed revision changes.
   }, [activeRevision])
 
   const revisions = draft.revisions ?? []
   const sorted = [...revisions].sort((a, b) => b.version - a.version)
-
-  const handleFork = () => {
-    if (!canFork || disabled) return
-    const label = window.prompt('版本名称', '修改版')
-    if (label === null) return
-    const trimmed = label.trim()
-    if (trimmed.length === 0) return
-    onCommitFork(trimmed)
-    onClose()
-  }
 
   const handleContainerKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Tab') {
@@ -183,21 +160,6 @@ export function VersionPopover({
         e.preventDefault()
         first.focus()
       }
-    }
-  }
-
-  const handleRowKeyDown = (e: React.KeyboardEvent, version: number) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      const versions = sorted.map((r) => r.version)
-      const cur = versions.indexOf(version)
-      if (cur < 0) return
-      const delta = e.key === 'ArrowDown' ? 1 : -1
-      const nextIdx = cur + delta
-      if (nextIdx < 0 || nextIdx >= versions.length) return
-      const next = versions[nextIdx]
-      if (next === undefined) return
-      rowRefs.current.get(next)?.focus()
     }
   }
 
@@ -245,7 +207,7 @@ export function VersionPopover({
         </button>
       </header>
 
-      <ul className="aw-version-list" role="listbox">
+      <ul className="aw-version-list" role="listbox" aria-readonly="true">
         {sorted.length === 0 && (
           <li className="aw-version-empty">无版本信息</li>
         )}
@@ -263,21 +225,7 @@ export function VersionPopover({
               aria-selected={isActive}
               className={`aw-version-row${isActive ? ' is-active' : ''}${isFinal ? ' is-final' : ''}`}
             >
-              <button
-                ref={(el) => {
-                  if (el) rowRefs.current.set(rev.version, el)
-                  else rowRefs.current.delete(rev.version)
-                }}
-                type="button"
-                className="aw-version-row-btn"
-                onClick={() => {
-                  if (disabled) return
-                  if (!isActive) onSwitchRevision(rev.version)
-                  onClose()
-                }}
-                onKeyDown={(e) => handleRowKeyDown(e, rev.version)}
-                disabled={disabled}
-              >
+              <div className="aw-version-row-preview">
                 <span className="aw-version-row-head">
                   <span className="aw-version-row-num">v{rev.version}</span>
                   <span className="aw-version-row-label">{rev.label}</span>
@@ -308,23 +256,12 @@ export function VersionPopover({
                     </span>
                   )}
                 </span>
-              </button>
+              </div>
             </li>
           )
         })}
       </ul>
 
-      <footer className="aw-version-popover-foot">
-        <button
-          type="button"
-          className="aw-btn aw-btn-primary aw-version-fork-btn"
-          onClick={handleFork}
-          disabled={!canFork || disabled}
-          title={canFork ? '保存当前编辑为新版本' : '当前无未保存编辑'}
-        >
-          保存为新版本
-        </button>
-      </footer>
     </div>,
     document.body,
   )

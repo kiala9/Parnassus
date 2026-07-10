@@ -159,6 +159,12 @@ export function DraftStrip({
     (index: number, delayMs: number) => {
       clearCloseTimer()
       clearOpenTimer()
+      if (index === activeIndex) {
+        setPopoverIndex(null)
+        setAnchorRect(null)
+        setHoveredDraft(null)
+        return
+      }
       const fire = () => {
         openTimerRef.current = null
         const chip = chipRefs.current.get(index)
@@ -183,7 +189,7 @@ export function DraftStrip({
       if (delayMs <= 0) fire()
       else openTimerRef.current = setTimeout(fire, delayMs)
     },
-    [clearCloseTimer, clearOpenTimer, activeDraft, onLoadDraft],
+    [clearCloseTimer, clearOpenTimer, activeDraft, activeIndex, onLoadDraft],
   )
 
   const handleChipEnter = useCallback(
@@ -211,15 +217,21 @@ export function DraftStrip({
         chipRefs.current.get(next)?.focus()
         return
       }
-      // ArrowDown / Enter / Space → open popover (Enter/Space already select
-      // via onClick; we also surface the popover so the user can tab into
-      // the revision list).
+      // ArrowDown enters the embedded drawer for the active card. Inactive
+      // cards keep the read-only quick-preview path.
       if (e.key === 'ArrowDown') {
         e.preventDefault()
+        if (index === activeIndex) {
+          document
+            .getElementById(`aw-version-drawer-${index}`)
+            ?.querySelector<HTMLButtonElement>('.aw-version-row:not(:disabled)')
+            ?.focus()
+          return
+        }
         openPopoverFor(index, 0)
       }
     },
-    [drafts, openPopoverFor],
+    [activeIndex, drafts, openPopoverFor],
   )
 
   const handleChipLeave = useCallback(() => {
@@ -257,6 +269,10 @@ export function DraftStrip({
     setHoveredDraft(null)
   }, [clearOpenTimer, clearCloseTimer])
 
+  useEffect(() => {
+    if (popoverIndex !== null && popoverIndex === activeIndex) handleClosePopover()
+  }, [activeIndex, handleClosePopover, popoverIndex])
+
   const handleDrawerFork = useCallback(() => {
     if (!canFork || popoverDisabled || !onCommitFork) return
     const label = window.prompt('版本名称', '修改版')
@@ -266,7 +282,7 @@ export function DraftStrip({
     onCommitFork(trimmed)
   }, [canFork, onCommitFork, popoverDisabled])
 
-  // B6: popover can preview any chip on hover, not just the active one.
+  // B6: the popover is now a read-only quick preview for non-active cards.
   const popoverDraft =
     hoveredDraft && popoverIndex !== null && hoveredDraft.index === popoverIndex
       ? hoveredDraft
@@ -274,9 +290,10 @@ export function DraftStrip({
         ? activeDraft
         : null
   const popoverActive =
-    popoverIndex !== null && popoverDraft !== null && anchorRect !== null
-  const popoverIsActiveDraft =
-    popoverActive && popoverDraft !== null && popoverDraft.index === activeIndex
+    popoverIndex !== null &&
+    popoverIndex !== activeIndex &&
+    popoverDraft !== null &&
+    anchorRect !== null
 
   return (
     <>
@@ -435,31 +452,13 @@ export function DraftStrip({
       {popoverActive && popoverDraft && anchorRect && (
         <VersionPopover
           draft={popoverDraft}
-          activeRevision={
-            popoverIsActiveDraft
-              ? activeRevision ?? popoverDraft.activeRevision ?? 1
-              : popoverDraft.activeRevision ?? 1
-          }
-          finalRevision={
-            popoverIsActiveDraft
-              ? finalRevisionForActive
-              : popoverDraft.finalRevision
-          }
-          hasWorkingDraft={
-            popoverIsActiveDraft
-              ? (hasWorkingDraftForActive ?? false)
-              : drafts.find((d) => d.index === popoverDraft.index)?.hasWorkingDraft ?? false
-          }
+          activeRevision={popoverDraft.activeRevision ?? 1}
+          finalRevision={popoverDraft.finalRevision}
+          hasWorkingDraft={drafts.find((d) => d.index === popoverDraft.index)?.hasWorkingDraft ?? false}
           anchorRect={anchorRect}
-          onSwitchRevision={(v) => onSwitchRevision?.(v)}
-          onCommitFork={(label) => onCommitFork?.(label)}
           onClose={handleClosePopover}
           onMouseEnter={handlePopoverEnter}
           onMouseLeave={handlePopoverLeave}
-          /* Forking only ever happens on the active draft; preview popovers
-             for inactive chips should not enable the fork button. */
-          canFork={popoverIsActiveDraft ? (canFork ?? false) : false}
-          disabled={popoverDisabled ?? false}
         />
       )}
     </>

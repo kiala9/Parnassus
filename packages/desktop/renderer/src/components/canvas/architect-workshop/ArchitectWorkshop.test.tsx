@@ -282,8 +282,9 @@ describe('ArchitectWorkshop revision switching', () => {
     )
 
     await screen.findByText('V2 story active')
-    fireEvent.focus(screen.getByRole('tab', { name: /草稿 1/ }))
-    await userEvent.click(await screen.findByRole('button', { name: /v1/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /草稿 1/ }))
+    const drawer = await screen.findByLabelText('当前稿子版本')
+    await userEvent.click(within(drawer).getByRole('option', { name: /v1/ }))
     await flushEffects()
 
     await waitFor(() => {

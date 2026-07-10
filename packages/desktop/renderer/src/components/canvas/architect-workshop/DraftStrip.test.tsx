@@ -158,6 +158,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -308,5 +309,51 @@ describe('DraftStrip active version drawer', () => {
     fireEvent.click(save)
     expect(onSwitchRevision).not.toHaveBeenCalled()
     expect(onCommitFork).not.toHaveBeenCalled()
+  })
+})
+
+describe('DraftStrip read-only quick preview', () => {
+  it('opens for a non-active card and exposes no revision operations', async () => {
+    vi.useFakeTimers()
+    const onLoadDraft = vi.fn(async (index: number): Promise<BookBibleDraftWithDiff> => ({
+      ...makeActiveDraft(),
+      index,
+      activeRevision: 2,
+      finalRevision: 1,
+    }))
+    renderStrip({
+      activeIndex: 4,
+      activeDraft: makeActiveDraft(),
+      onLoadDraft,
+    })
+
+    fireEvent.mouseEnter(screen.getByRole('tab', { name: '草稿 3' }))
+    await act(async () => {
+      vi.advanceTimersByTime(300)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const preview = screen.getByRole('dialog', { name: '草稿 3 版本' })
+    expect(onLoadDraft).toHaveBeenCalledWith(3)
+    expect(within(preview).getAllByRole('option')).toHaveLength(3)
+    expect(preview.querySelectorAll('.aw-version-row button')).toHaveLength(0)
+    expect(within(preview).queryByRole('button', { name: /保存.*新版本/ })).not.toBeInTheDocument()
+  })
+
+  it('does not open a quick preview for the active card', () => {
+    vi.useFakeTimers()
+    const onLoadDraft = vi.fn()
+    renderStrip({
+      activeIndex: 4,
+      activeDraft: makeActiveDraft(),
+      onLoadDraft,
+    })
+
+    fireEvent.mouseEnter(screen.getByRole('tab', { name: '草稿 4' }))
+    act(() => vi.advanceTimersByTime(500))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(onLoadDraft).not.toHaveBeenCalled()
   })
 })
