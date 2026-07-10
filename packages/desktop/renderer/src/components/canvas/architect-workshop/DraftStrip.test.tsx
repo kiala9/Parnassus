@@ -2,7 +2,11 @@
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BookBibleDraftIndex } from '../../../../../shared/ipc-contract'
+import type {
+  BookBibleDraftEditableContent,
+  BookBibleDraftIndex,
+  BookBibleDraftWithDiff,
+} from '../../../../../shared/ipc-contract'
 import { DraftStrip, type DraftStripProps } from './DraftStrip'
 
 type DraftSummary = BookBibleDraftIndex['drafts'][number]
@@ -31,6 +35,70 @@ function makeDrafts(): DraftSummary[] {
       ...(index === 6 ? { hasWorkingDraft: true } : {}),
     }
   })
+}
+
+function editableContent(prefix: string): BookBibleDraftEditableContent {
+  return {
+    storyFrame: `${prefix} story`,
+    volumeMap: `${prefix} volumes`,
+    roles: `${prefix} roles`,
+    bookRules: `${prefix} rules`,
+    pendingHooks: `${prefix} hooks`,
+  }
+}
+
+function makeAudit(totalScore: number) {
+  return {
+    passed: totalScore >= 60,
+    totalScore,
+    dimensions: [{ name: '结构', score: totalScore, feedback: 'fixture' }],
+    overallFeedback: `audit ${totalScore}`,
+  }
+}
+
+function makeActiveDraft(): BookBibleDraftWithDiff {
+  const v1 = editableContent('v1')
+  const v2 = editableContent('v2')
+  const v3 = editableContent('v3')
+  return {
+    index: 4,
+    status: 'manual-edit',
+    createdAt: '2026-07-10T09:42:00.000Z',
+    activeRevision: 3,
+    finalRevision: 2,
+    revisions: [
+      {
+        version: 1,
+        label: '初次架构',
+        content: v1,
+        createdAt: '2026-07-09T20:05:00.000Z',
+        source: 'architect',
+        auditReport: makeAudit(54),
+      },
+      {
+        version: 2,
+        label: '大江夜涉',
+        content: v2,
+        createdAt: '2026-07-09T22:18:00.000Z',
+        source: 'manual',
+        baseRevision: 1,
+        auditReport: makeAudit(86),
+        diffStats: { added: 412, removed: 87 },
+      },
+      {
+        version: 3,
+        label: '角色声口修订',
+        content: v3,
+        createdAt: '2026-07-10T09:42:00.000Z',
+        source: 'manual',
+        baseRevision: 2,
+        auditReport: makeAudit(72),
+        diffStats: { added: 31, removed: 12 },
+      },
+    ],
+    architectOutput: v3,
+    auditReport: makeAudit(72),
+  }
 }
 
 function renderStrip(overrides: Partial<DraftStripProps> = {}) {
@@ -165,5 +233,80 @@ describe('DraftStrip card rail', () => {
     expect(rightAnchor).toHaveClass('is-visible')
     expect(rightAnchor).toHaveAttribute('tabindex', '0')
     expect(leftAnchor).not.toHaveClass('is-visible')
+  })
+})
+
+describe('DraftStrip active version drawer', () => {
+  function renderDrawer(overrides: Partial<DraftStripProps> = {}) {
+    return renderStrip({
+      activeIndex: 4,
+      activeDraft: makeActiveDraft(),
+      activeRevision: 3,
+      finalRevisionForActive: 2,
+      hasWorkingDraftForActive: true,
+      onSwitchRevision: vi.fn(),
+      onCommitFork: vi.fn(),
+      canFork: true,
+      ...overrides,
+    })
+  }
+
+  it('mounts one drawer beside, not inside, the active card face', () => {
+    const { container } = renderDrawer()
+    const activeCard = container.querySelector<HTMLElement>('.aw-draft-card[data-index="4"]')!
+    const inactiveCard = container.querySelector<HTMLElement>('.aw-draft-card[data-index="3"]')!
+    const face = within(activeCard).getByRole('tab', { name: '草稿 4' })
+    const drawer = within(activeCard).getByLabelText('当前稿子版本')
+
+    expect(container.querySelectorAll('.aw-version-drawer')).toHaveLength(1)
+    expect(inactiveCard.querySelector('.aw-version-drawer')).not.toBeInTheDocument()
+    expect(face.contains(drawer)).toBe(false)
+    expect(within(activeCard).getAllByRole('tab')).toHaveLength(1)
+    expect(within(drawer).getAllByRole('option')).toHaveLength(3)
+
+    const finalRow = within(drawer).getByRole('option', { name: /v2.*大江夜涉/ })
+    expect(finalRow).toHaveClass('is-final')
+    expect(within(finalRow).getByText('终')).toHaveClass('aw-version-final-mark')
+  })
+
+  it('switches revision rows and saves the working edit as a named version', () => {
+    const onSwitchRevision = vi.fn()
+    const onCommitFork = vi.fn()
+    vi.spyOn(window, 'prompt').mockReturnValue('角色声口再修')
+    renderDrawer({ onSwitchRevision, onCommitFork })
+
+    fireEvent.click(screen.getByRole('option', { name: /v1.*初次架构/ }))
+    expect(onSwitchRevision).toHaveBeenCalledOnce()
+    expect(onSwitchRevision).toHaveBeenCalledWith(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /保存.*新版本/ }))
+    expect(onCommitFork).toHaveBeenCalledOnce()
+    expect(onCommitFork).toHaveBeenCalledWith('角色声口再修')
+  })
+
+  it('does not render a save control when there is no forkable working edit', () => {
+    renderDrawer({ canFork: false })
+
+    expect(screen.getByLabelText('当前稿子版本')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /保存.*新版本/ })).not.toBeInTheDocument()
+  })
+
+  it('disables both revision rows and save while the workshop is running', () => {
+    const onSwitchRevision = vi.fn()
+    const onCommitFork = vi.fn()
+    renderDrawer({
+      onSwitchRevision,
+      onCommitFork,
+      popoverDisabled: true,
+    })
+
+    screen.getAllByRole('option').forEach((row) => expect(row).toBeDisabled())
+    const save = screen.getByRole('button', { name: /保存.*新版本/ })
+    expect(save).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('option', { name: /v1.*初次架构/ }))
+    fireEvent.click(save)
+    expect(onSwitchRevision).not.toHaveBeenCalled()
+    expect(onCommitFork).not.toHaveBeenCalled()
   })
 })

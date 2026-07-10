@@ -40,6 +40,17 @@ function statusLabel(status: DraftSummary['status']): string {
   }
 }
 
+function formatTime(iso: string): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso.slice(0, 16).replace('T', ' ')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  const hour = String(date.getHours()).padStart(2, '0')
+  const minute = String(date.getMinutes()).padStart(2, '0')
+  return `${month}-${day} ${hour}:${minute}`
+}
+
 export interface DraftStripProps {
   drafts: readonly DraftSummary[]
   activeIndex: number | null
@@ -246,6 +257,15 @@ export function DraftStrip({
     setHoveredDraft(null)
   }, [clearOpenTimer, clearCloseTimer])
 
+  const handleDrawerFork = useCallback(() => {
+    if (!canFork || popoverDisabled || !onCommitFork) return
+    const label = window.prompt('版本名称', '修改版')
+    if (label === null) return
+    const trimmed = label.trim()
+    if (trimmed.length === 0) return
+    onCommitFork(trimmed)
+  }, [canFork, onCommitFork, popoverDisabled])
+
   // B6: popover can preview any chip on hover, not just the active one.
   const popoverDraft =
     hoveredDraft && popoverIndex !== null && hoveredDraft.index === popoverIndex
@@ -279,6 +299,12 @@ export function DraftStrip({
           const version = d.activeRevision ?? 1
           const score = d.auditTotalScore
           const scoreBand = score === undefined ? undefined : scoreBucket(score)
+          const drawerDraft = isActive && activeDraft?.index === d.index ? activeDraft : null
+          const drawerId = `aw-version-drawer-${d.index}`
+          const drawerRevisions = [...(drawerDraft?.revisions ?? [])]
+            .sort((a, b) => b.version - a.version)
+          const drawerActiveRevision = activeRevision ?? drawerDraft?.activeRevision ?? version
+          const drawerFinalRevision = finalRevisionForActive ?? drawerDraft?.finalRevision
           return (
             <article
               key={d.index}
@@ -297,7 +323,8 @@ export function DraftStrip({
                 role="tab"
                 aria-label={`草稿 ${d.index}`}
                 aria-selected={isActive}
-                aria-expanded={isActive && popoverIndex === d.index}
+                aria-expanded={Boolean(drawerDraft)}
+                aria-controls={drawerDraft ? drawerId : undefined}
                 className="aw-draft-face"
                 onClick={() => handleChipClick(d.index)}
                 onMouseEnter={() => handleChipEnter(d.index)}
@@ -325,6 +352,73 @@ export function DraftStrip({
                   </span>
                 )}
               </button>
+              {drawerDraft && (
+                <section
+                  id={drawerId}
+                  className="aw-version-drawer"
+                  aria-label="当前稿子版本"
+                >
+                  <header className="aw-version-head">
+                    <strong>当前稿子版本</strong>
+                    {hasWorkingDraftForActive && (
+                      <span className="aw-version-working" aria-label="有未保存编辑" />
+                    )}
+                    <span>{drawerRevisions.length} 个</span>
+                  </header>
+                  <div className="aw-version-list" role="listbox" aria-label="子版本列表">
+                    {drawerRevisions.length === 0 && (
+                      <span className="aw-version-empty">无版本信息</span>
+                    )}
+                    {drawerRevisions.map((revision) => {
+                      const isCurrent = revision.version === drawerActiveRevision
+                      const isFinal = revision.version === drawerFinalRevision
+                      const revisionScore = revision.auditReport?.totalScore
+                      const added = revision.diffStats?.added ?? 0
+                      const removed = revision.diffStats?.removed ?? 0
+                      const diffText = added + removed > 0 ? ` · +${added} −${removed}` : ''
+                      return (
+                        <button
+                          key={revision.version}
+                          type="button"
+                          role="option"
+                          aria-selected={isCurrent}
+                          className={`aw-version-row${isCurrent ? ' is-current' : ''}${isFinal ? ' is-final' : ''}`}
+                          onClick={() => {
+                            if (popoverDisabled || isCurrent) return
+                            onSwitchRevision?.(revision.version)
+                          }}
+                          disabled={popoverDisabled}
+                        >
+                          <span className="aw-version-tag">v{revision.version}</span>
+                          <span className="aw-version-name">{revision.label}</span>
+                          <span className="aw-version-time">
+                            {formatTime(revision.createdAt)}{diffText}
+                          </span>
+                          {isFinal ? (
+                            <span className="aw-version-final-mark">
+                              <IconCheck size={8} /> 终
+                            </span>
+                          ) : revisionScore !== undefined ? (
+                            <span className="aw-version-row-score">{revisionScore}</span>
+                          ) : null}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {canFork && onCommitFork && (
+                    <footer className="aw-version-foot">
+                      <button
+                        type="button"
+                        className="aw-version-save"
+                        onClick={handleDrawerFork}
+                        disabled={popoverDisabled}
+                      >
+                        + 保存当前编辑为新版本
+                      </button>
+                    </footer>
+                  )}
+                </section>
+              )}
             </article>
           )
         })}
