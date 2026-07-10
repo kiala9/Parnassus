@@ -4,7 +4,9 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import type { EditableField } from './draft-edit-reducer'
+import { CommentRail } from './CommentRail'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
 
@@ -24,6 +26,27 @@ const SECTION_META: Readonly<Record<EditableField, SectionDeckMeta>> = {
   pendingHooks: { label: '初始伏笔', issueCount: 0 },
 }
 
+function makeIssue(id: string, section: EditableField): MarkerIssue {
+  return {
+    id,
+    section,
+    dimension: '世界一致性',
+    severity: 'warn',
+    evidence: '证据片段',
+    description: '占位行不应渲染的描述',
+    suggestion: '占位行不应渲染的建议',
+    anchor: { matchQuality: 'none' },
+  }
+}
+
+const SECTION_ISSUES: Readonly<Record<EditableField, readonly MarkerIssue[]>> = {
+  storyFrame: [],
+  volumeMap: [makeIssue('vm-1', 'volumeMap'), makeIssue('vm-2', 'volumeMap')],
+  roles: [],
+  bookRules: [makeIssue('br-1', 'bookRules')],
+  pendingHooks: [],
+}
+
 afterEach(() => cleanup())
 
 function deck(
@@ -40,6 +63,9 @@ function deck(
         sectionMeta={sectionMeta}
         renderSection={(field) => (
           <button type="button">{field} content</button>
+        )}
+        renderRail={(field) => (
+          <CommentRail section={field} issues={SECTION_ISSUES[field]} />
         )}
       />
     </>
@@ -192,6 +218,51 @@ describe('SectionDeck progress + edges (T2)', () => {
     tabs[4]!.focus()
     await userEvent.keyboard('{ArrowRight}')
     expect(tabs[4]).toHaveFocus() // no wrap at end
+  })
+})
+
+describe('SectionDeck comment rail (T4)', () => {
+  function getRail(container: HTMLElement, field: EditableField): HTMLElement {
+    const rail = container.querySelector<HTMLElement>(
+      `.aw-comment-rail[data-section="${field}"]`,
+    )
+    if (!rail) throw new Error(`Missing comment rail for ${field}`)
+    return rail
+  }
+
+  it('renders the rail in every slide, active or not (常驻)', () => {
+    const { container } = render(deck('roles'))
+    for (const field of EDITABLE_FIELDS) {
+      const slide = getSlide(container, field)
+      const rail = slide.querySelector('.aw-comment-rail')
+      expect(rail).not.toBeNull()
+      expect(slide.querySelector('.aw-slide-grid')).not.toBeNull()
+    }
+  })
+
+  it('shows the empty state on sections without open issues', () => {
+    const { container } = render(deck('roles'))
+    const rail = getRail(container, 'roles')
+    expect(rail.querySelector('.aw-comment-rail-empty')).toHaveTextContent('本节无评论')
+    expect(rail.querySelectorAll('.aw-comment-rail-item')).toHaveLength(0)
+    expect(rail.querySelector('.aw-comment-rail-count')).toHaveTextContent('0')
+  })
+
+  it('shows one placeholder row per open issue, keyed by issue id, plus the count', () => {
+    const { container } = render(deck('volumeMap'))
+    const rail = getRail(container, 'volumeMap')
+    const items = Array.from(rail.querySelectorAll<HTMLElement>('.aw-comment-rail-item'))
+    expect(items.map((item) => item.dataset.issueId)).toEqual(['vm-1', 'vm-2'])
+    expect(rail.querySelector('.aw-comment-rail-count')).toHaveTextContent('2')
+    expect(rail.querySelector('.aw-comment-rail-empty')).toBeNull()
+  })
+
+  it('is a shell: no card content and no interactive controls (G2 domain)', () => {
+    const { container } = render(deck('volumeMap'))
+    const rail = getRail(container, 'volumeMap')
+    expect(rail.querySelectorAll('button')).toHaveLength(0)
+    expect(rail.textContent).not.toContain('占位行不应渲染的描述')
+    expect(rail.textContent).not.toContain('占位行不应渲染的建议')
   })
 })
 

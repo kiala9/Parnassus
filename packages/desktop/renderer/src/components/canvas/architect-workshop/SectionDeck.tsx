@@ -27,6 +27,9 @@ export interface SectionDeckProps {
   onSectionChange: (field: EditableField) => void
   sectionMeta: Readonly<Record<EditableField, SectionDeckMeta>>
   renderSection: (field: EditableField) => ReactNode
+  /** Rail column content (T4). Rendered in every slide so the 205px column
+   *  stays put across section switches — empty state included. */
+  renderRail?: (field: EditableField) => ReactNode
 }
 
 function padIndex(i: number): string {
@@ -201,7 +204,10 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
                 tabIndex={-1}
                 {...(isActive ? {} : { inert: '' as const, 'aria-hidden': true })}
               >
-                {props.renderSection(field)}
+                <div className="aw-slide-grid">
+                  <div className="aw-slide-main">{props.renderSection(field)}</div>
+                  {props.renderRail?.(field)}
+                </div>
               </div>
             )
           })}

@@ -16,6 +16,7 @@ import {
 
 import { DraftStrip } from './DraftStrip'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
+import { CommentRail } from './CommentRail'
 import { SectionPanel } from './SectionPanel'
 import { AuditPanel } from './AuditPanel'
 import { WorkshopFooter } from './WorkshopFooter'
@@ -837,6 +838,18 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                       onAcceptRevision={handleAcceptRevision}
                     />
                   )
+                }}
+                renderRail={(field) => {
+                  const issueStates = markerState.mode === 'loaded'
+                    ? markerState.issueStates
+                    : {}
+                  const openIssues = markerState.mode === 'loaded'
+                    ? markerState.markerResult.issues.filter(
+                        (issue) => issue.section === field &&
+                          (issueStates[issue.id] ?? 'open') === 'open',
+                      )
+                    : []
+                  return <CommentRail section={field} issues={openIssues} />
                 }}
               />
             </div>
