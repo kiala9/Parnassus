@@ -577,6 +577,57 @@
     .cvo-comment-empty strong { margin-bottom:4px; color:var(--text-3); font:600 8.5px/1 var(--font-sans); }
     .cvo-comment-empty span { font:400 7.5px/1.45 var(--font-sans); }
 
+    .cvo-inline-comment-slot { width:100%; display:grid; justify-items:start; padding:8px 6px 2px 16px; }
+    .cvo-inline-comment-card {
+      position:relative;
+      width:min(365px,100%);
+      padding:11px;
+      border:1px solid var(--brand-border);
+      border-radius:var(--r-md);
+      color:var(--text-2);
+      background:linear-gradient(145deg,rgba(69,42,38,.72),rgba(21,17,15,.94));
+      box-shadow:0 8px 20px rgba(0,0,0,.22);
+      animation:cvo-inline-comment-in var(--t-base) var(--ease-out);
+    }
+    .cvo-inline-comment-card::before {
+      position:absolute;
+      top:-5px;
+      left:56px;
+      width:8px;
+      height:8px;
+      border-top:1px solid var(--brand-border);
+      border-left:1px solid var(--brand-border);
+      background:#3d2925;
+      content:'';
+      transform:rotate(45deg);
+    }
+    .cvo-inline-comment-card .cvo-comment-meta { margin-bottom:8px; }
+    .cvo-inline-comment-card .cvo-comment-severity { font-size:8.5px; }
+    .cvo-inline-comment-card .cvo-comment-dim { font-size:8.5px; }
+    .cvo-inline-comment-card p { margin:0 0 8px; font-size:10px; line-height:1.5; }
+    .cvo-inline-comment-card .cvo-comment-suggestion { margin-bottom:10px; color:var(--text-3); font-size:9px; }
+    .cvo-inline-comment-card .cvo-comment-action { height:28px; font-size:8.5px; }
+    .cvo-comment-card.cvo-is-ai-active { border-color:color-mix(in srgb,var(--brand) 54%,var(--border)); }
+    .cvo-inline-comment-card.cvo-is-ai-active {
+      border-color:var(--brand);
+      background:linear-gradient(145deg,var(--brand-soft-hover),rgba(21,17,15,.94));
+      box-shadow:0 0 0 1px rgba(225,112,104,.14),0 9px 22px rgba(0,0,0,.24);
+    }
+    .cvo-comment-action[data-action='ai-revise'].cvo-is-active { color:#ffe4e1; border-color:var(--brand); background:color-mix(in srgb,var(--brand) 24%,var(--color-app)); }
+    .cvo-comment-action[data-action='ai-revise'].cvo-is-active .cvo-ai-label::before {
+      width:4px;
+      height:4px;
+      display:inline-block;
+      margin-right:4px;
+      border-radius:50%;
+      background:currentColor;
+      content:'';
+      animation:cvo-ai-active-pulse 900ms ease-in-out infinite alternate;
+    }
+    .cvo-section-slide.cvo-annotations-off .cvo-annotation-mark { border-bottom-color:transparent; color:inherit; background:transparent; box-shadow:none; animation:none; }
+    @keyframes cvo-inline-comment-in { from{opacity:0;transform:translateY(-4px)} to{opacity:1;transform:translateY(0)} }
+    @keyframes cvo-ai-active-pulse { from{opacity:.42} to{opacity:1} }
+
     .cvo-section-edge { position:absolute; z-index:4; top:50%; width:41px; height:128px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; padding:6px 4px; border:1px solid var(--border); color:var(--text-4); background:rgba(42,34,32,.88); box-shadow:var(--shadow-sm); cursor:pointer; transform:translateY(-50%); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); }
     .cvo-section-edge:hover { color:var(--text-1); border-color:var(--brand-border); background:color-mix(in srgb,var(--color-panel-muted) 88%,transparent); }
     .cvo-section-edge:disabled { opacity:.28; cursor:default; }
@@ -715,6 +766,8 @@
     @media (prefers-reduced-motion:reduce) {
       .cvo-spinner { animation:none; }
       .cvo-draft-card,.cvo-strip { transition:none; scroll-behavior:auto; }
+      .cvo-inline-comment-card,
+      .cvo-comment-action[data-action='ai-revise'].cvo-is-active .cvo-ai-label::before { animation:none; }
     }
   </style>
 </head>
@@ -925,7 +978,7 @@
                       <span class="cvo-comment-suggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>至少落到一项可验证变化。</span>
                       <div class="cvo-comment-actions">
                         <button class="cvo-comment-action" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>手动改</button>
-                        <button class="cvo-comment-action cvo-is-primary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg>AI 改</button>
+                        <button class="cvo-comment-action cvo-is-primary" type="button" data-action="ai-revise" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg><span class="cvo-ai-label">AI 改</span></button>
                         <button class="cvo-comment-action" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 6-12 12M6 6l12 12"/></svg>忽略</button>
                       </div>
                     </article>
@@ -933,7 +986,7 @@
                       <div class="cvo-comment-meta"><span class="cvo-comment-severity" data-severity="warn">建议</span><span class="cvo-comment-dim">长线承载力</span></div>
                       <p>“借他人记忆存在”值得补充代价上限。</p>
                       <div class="cvo-comment-actions">
-                        <button class="cvo-comment-action" type="button">手动改</button><button class="cvo-comment-action cvo-is-primary" type="button">AI 改</button><button class="cvo-comment-action" type="button">忽略</button>
+                        <button class="cvo-comment-action" type="button">手动改</button><button class="cvo-comment-action cvo-is-primary" type="button" data-action="ai-revise" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg><span class="cvo-ai-label">AI 改</span></button><button class="cvo-comment-action" type="button">忽略</button>
                       </div>
                     </article>
                   </aside>
@@ -968,7 +1021,7 @@
                       <div class="cvo-comment-meta"><span class="cvo-comment-severity" data-severity="warn">建议</span><span class="cvo-comment-dim">长线承载力</span></div>
                       <p>卷二到卷三的关键因果跳跃过快。</p>
                       <span class="cvo-comment-suggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>补一条发现海眼机制的中点事件。</span>
-                      <div class="cvo-comment-actions"><button class="cvo-comment-action" type="button">手动改</button><button class="cvo-comment-action cvo-is-primary" type="button">AI 改</button><button class="cvo-comment-action" type="button">忽略</button></div>
+                      <div class="cvo-comment-actions"><button class="cvo-comment-action" type="button">手动改</button><button class="cvo-comment-action cvo-is-primary" type="button" data-action="ai-revise" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg><span class="cvo-ai-label">AI 改</span></button><button class="cvo-comment-action" type="button">忽略</button></div>
                     </article>
                   </aside>
                 </div>
@@ -1004,7 +1057,7 @@
                       <span class="cvo-comment-suggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>让碑官身份在七日内失效或反噬。</span>
                       <div class="cvo-comment-actions">
                         <button class="cvo-comment-action" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>手动改</button>
-                        <button class="cvo-comment-action cvo-is-primary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg>AI 改</button>
+                        <button class="cvo-comment-action cvo-is-primary" type="button" data-action="ai-revise" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg><span class="cvo-ai-label">AI 改</span></button>
                         <button class="cvo-comment-action" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 6-12 12M6 6l12 12"/></svg>忽略</button>
                       </div>
                     </article>
@@ -1067,7 +1120,7 @@
                       <div class="cvo-comment-meta"><span class="cvo-comment-severity" data-severity="warn">建议</span><span class="cvo-comment-dim">长线承载力</span></div>
                       <p>摆渡人的收取规则还没有对应的回收节点。</p>
                       <span class="cvo-comment-suggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>标注预计在哪一卷兑现。</span>
-                      <div class="cvo-comment-actions"><button class="cvo-comment-action" type="button">手动改</button><button class="cvo-comment-action cvo-is-primary" type="button">AI 改</button><button class="cvo-comment-action" type="button">忽略</button></div>
+                      <div class="cvo-comment-actions"><button class="cvo-comment-action" type="button">手动改</button><button class="cvo-comment-action cvo-is-primary" type="button" data-action="ai-revise" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg><span class="cvo-ai-label">AI 改</span></button><button class="cvo-comment-action" type="button">忽略</button></div>
                     </article>
                   </aside>
                 </div>
@@ -1229,6 +1282,7 @@
       var activeCard = strip.querySelector('.cvo-is-active');
       var activeSectionIndex = 2;
       var selectedIssue = 'role-motive';
+      var aiActiveIssues = new Set();
       var checkedIssues = new Set();
       var sectionLabels = [
         { key:'storyFrame', short:'世界', full:'世界设定' },
@@ -1357,21 +1411,107 @@
         requestAnimationFrame(updateProbe);
       }
 
-      function selectIssue(issueId) {
-        selectedIssue = issueId;
+      function annotationButtonForSlide(slide) {
+        return slide ? slide.querySelector('[data-action="annotation"]') : null;
+      }
+
+      function setAnnotationMode(slide, on) {
+        if (!slide) return;
+        var button = annotationButtonForSlide(slide);
+        slide.classList.toggle('cvo-annotations-off',!on);
+        if (button) {
+          button.classList.toggle('cvo-is-on',on);
+          button.setAttribute('aria-pressed',String(on));
+          button.title = on ? '关闭批注模式' : '打开批注模式';
+        }
+        var selectedAnchor = document.querySelector('[data-anchor="' + selectedIssue + '"]');
+        if (on && selectedAnchor && selectedAnchor.closest('.cvo-section-slide') === slide) {
+          renderInlineIssue(selectedIssue);
+        } else if (!on) {
+          var inline = slide.querySelector('.cvo-inline-comment-slot');
+          if (inline) inline.remove();
+        }
+      }
+
+      function inlineContainerForAnchor(anchor) {
+        return anchor.closest('.cvo-section-copy,.cvo-volume-beat,.cvo-role-card,.cvo-rule-item,.cvo-hook-item') || anchor;
+      }
+
+      function renderInlineIssue(issueId) {
+        document.querySelectorAll('.cvo-inline-comment-slot').forEach(function (slot) { slot.remove(); });
+        var railCard = document.querySelector('.cvo-comment-card[data-issue="' + issueId + '"]');
+        var anchor = document.querySelector('[data-anchor="' + issueId + '"]');
+        if (!railCard || !anchor) return;
+        var slide = anchor.closest('.cvo-section-slide');
+        if (!slide || slide.classList.contains('cvo-annotations-off')) return;
+
+        var slot = document.createElement('div');
+        slot.className = 'cvo-inline-comment-slot';
+        slot.dataset.inlineSlot = issueId;
+        var card = document.createElement('article');
+        card.className = 'cvo-inline-comment-card';
+        card.dataset.inlineIssue = issueId;
+        card.setAttribute('aria-label','正文批注：' + issueId);
+        card.setAttribute('aria-live','polite');
+        ['.cvo-comment-meta','p','.cvo-comment-suggestion','.cvo-comment-actions'].forEach(function (selector) {
+          var part = railCard.querySelector(selector);
+          if (part) card.appendChild(part.cloneNode(true));
+        });
+        slot.appendChild(card);
+        inlineContainerForAnchor(anchor).insertAdjacentElement('afterend',slot);
+        syncIssueViews();
+      }
+
+      function issueIdForAction(button) {
+        var card = button.closest('[data-issue],[data-inline-issue]');
+        return card ? (card.dataset.issue || card.dataset.inlineIssue) : '';
+      }
+
+      function syncIssueViews() {
         document.querySelectorAll('.cvo-comment-card').forEach(function (card) {
-          card.classList.toggle('cvo-is-selected',card.dataset.issue === issueId);
+          var selected = card.dataset.issue === selectedIssue;
+          var aiActive = aiActiveIssues.has(card.dataset.issue);
+          card.classList.toggle('cvo-is-selected',selected);
+          card.classList.toggle('cvo-is-ai-active',aiActive);
+          if (selected) card.setAttribute('aria-current','true');
+          else card.removeAttribute('aria-current');
         });
         document.querySelectorAll('.cvo-audit-issue').forEach(function (card) {
-          card.classList.toggle('cvo-is-selected',card.dataset.auditIssue === issueId);
+          card.classList.toggle('cvo-is-selected',card.dataset.auditIssue === selectedIssue);
         });
+        document.querySelectorAll('.cvo-inline-comment-card').forEach(function (card) {
+          card.classList.toggle('cvo-is-ai-active',aiActiveIssues.has(card.dataset.inlineIssue));
+        });
+        document.querySelectorAll('[data-action="ai-revise"]').forEach(function (button) {
+          var active = aiActiveIssues.has(issueIdForAction(button));
+          button.classList.toggle('cvo-is-active',active);
+          button.setAttribute('aria-pressed',String(active));
+          var label = button.querySelector('.cvo-ai-label');
+          if (label) label.textContent = active ? 'AI 改中' : 'AI 改';
+        });
+      }
+
+      function setAiRevisionActive(issueId, active) {
+        if (active) aiActiveIssues.add(issueId);
+        else aiActiveIssues.delete(issueId);
+        syncIssueViews();
+      }
+
+      function selectIssue(issueId) {
+        selectedIssue = issueId;
         var anchor = document.querySelector('[data-anchor="' + issueId + '"]');
         if (anchor) {
+          setAnnotationMode(anchor.closest('.cvo-section-slide'),true);
           anchor.classList.remove('cvo-is-targeted');
           void anchor.offsetWidth;
           anchor.classList.add('cvo-is-targeted');
-          anchor.scrollIntoView({ block:'nearest', inline:'nearest' });
+          renderInlineIssue(issueId);
+          var inline = document.querySelector('.cvo-inline-comment-card[data-inline-issue="' + issueId + '"]');
+          (inline || anchor).scrollIntoView({ block:'nearest', inline:'nearest' });
+        } else {
+          renderInlineIssue(issueId);
         }
+        syncIssueViews();
         requestAnimationFrame(updateProbe);
       }
 
@@ -1411,10 +1551,12 @@
       sectionNext.addEventListener('click',function () { setActiveSection(activeSectionIndex + 1,'edge'); });
 
       document.querySelectorAll('[data-action="annotation"]').forEach(function (button) {
-        button.addEventListener('click', function () {
-          var on = button.classList.toggle('cvo-is-on');
-          button.setAttribute('aria-pressed',String(on));
-          button.title = on ? '关闭批注模式' : '打开批注模式';
+        var slide = button.closest('.cvo-section-slide');
+        var hasIssues = Boolean(slide.querySelector('.cvo-comment-card[data-issue]'));
+        button.hidden = !hasIssues;
+        if (hasIssues) setAnnotationMode(slide,button.getAttribute('aria-pressed') === 'true');
+        button.addEventListener('click',function () {
+          setAnnotationMode(slide,button.getAttribute('aria-pressed') !== 'true');
         });
       });
 
@@ -1436,10 +1578,39 @@
       });
 
       document.querySelectorAll('.cvo-comment-card').forEach(function (card) {
+        card.setAttribute('role','button');
+        card.tabIndex = 0;
         card.addEventListener('click',function (event) {
           if (event.target.closest('button')) return;
           selectIssue(card.dataset.issue);
         });
+        card.addEventListener('keydown',function (event) {
+          if (event.target !== card || (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault();
+          selectIssue(card.dataset.issue);
+        });
+      });
+
+      document.querySelectorAll('[data-anchor]').forEach(function (anchor) {
+        anchor.setAttribute('role','button');
+        anchor.tabIndex = 0;
+        anchor.addEventListener('click',function () { selectIssue(anchor.dataset.anchor); });
+        anchor.addEventListener('keydown',function (event) {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          selectIssue(anchor.dataset.anchor);
+        });
+      });
+
+      document.addEventListener('click',function (event) {
+        var button = event.target.closest('[data-action="ai-revise"]');
+        if (!button) return;
+        event.preventDefault();
+        event.stopPropagation();
+        var issueId = issueIdForAction(button);
+        if (!issueId) return;
+        selectIssue(issueId);
+        setAiRevisionActive(issueId,true);
       });
 
       document.querySelectorAll('.cvo-dim-head').forEach(function (button) {
@@ -1501,6 +1672,26 @@
 
       if (location.hash === '#cvo-self-test') {
         setTimeout(function () {
+          var rolesSlide = document.querySelector('[data-section="roles"]');
+          var rolesToggle = rolesSlide.querySelector('[data-action="annotation"]');
+          var rolesRail = rolesSlide.querySelector('.cvo-comment-card[data-issue="role-motive"]');
+          setActiveSection(2,'self-test-inline');
+          selectIssue('role-motive');
+          var inlineCardVisible = Boolean(rolesSlide.querySelector('.cvo-inline-comment-card[data-inline-issue="role-motive"]'));
+          rolesToggle.click();
+          var annotationToggleHidesInline = !rolesSlide.querySelector('.cvo-inline-comment-card') && rolesSlide.classList.contains('cvo-annotations-off');
+          var railPersists = Boolean(rolesSlide.querySelector('.cvo-comment-rail .cvo-comment-card[data-issue="role-motive"]'));
+          rolesRail.click();
+          var railRestoresInline = Boolean(rolesSlide.querySelector('.cvo-inline-comment-card[data-inline-issue="role-motive"]')) && !rolesSlide.classList.contains('cvo-annotations-off');
+          rolesRail.querySelector('[data-action="ai-revise"]').click();
+          var railAiSync = rolesRail.classList.contains('cvo-is-ai-active') && Boolean(rolesSlide.querySelector('.cvo-inline-comment-card.cvo-is-ai-active'));
+          setActiveSection(0,'self-test-ai-persist');
+          setActiveSection(2,'self-test-ai-return');
+          selectIssue('role-motive');
+          var aiStatePersists = Boolean(rolesSlide.querySelector('.cvo-inline-comment-card.cvo-is-ai-active'));
+          setAiRevisionActive('role-motive',false);
+          rolesSlide.querySelector('.cvo-inline-comment-card [data-action="ai-revise"]').click();
+          var inlineAiSync = rolesRail.classList.contains('cvo-is-ai-active') && Boolean(rolesSlide.querySelector('.cvo-inline-comment-card.cvo-is-ai-active'));
           progressSteps[0].click();
           var nonWrapping = sectionPrev.disabled;
           var storySlide = sectionSlides[0];
@@ -1525,6 +1716,13 @@
           auditTarget.querySelector('.cvo-audit-check').click();
           setTimeout(function () {
             var result = {
+              inlineCardVisible:inlineCardVisible,
+              annotationToggleHidesInline:annotationToggleHidesInline,
+              railPersists:railPersists,
+              railRestoresInline:railRestoresInline,
+              railAiSync:railAiSync,
+              inlineAiSync:inlineAiSync,
+              aiStatePersists:aiStatePersists,
               directJump:Boolean(progressSteps[4].classList.contains('cvo-is-active')),
               nonWrapping:nonWrapping,
               editStatePersisted:editStatePersisted,
