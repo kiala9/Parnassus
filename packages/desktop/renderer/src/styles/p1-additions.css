@@ -293,24 +293,29 @@
   display:flex;flex-direction:column;
 }
 /* T2 progress rail + edge nav (mockup .cvo-section-progress / .cvo-section-edge;
-   project tokens only — no cvo-* vars) */
+   project tokens only — no cvo-* vars).
+   Chip rules are scoped under .aw-section-progress: the later "Phase 2: Staged
+   progress" block reuses the .aw-progress-step class name and would otherwise
+   override the chip font/gap by source order. Fonts are app scale (the mockup
+   card is a half-scale miniature — its 7.5px labels are not literal). */
 .aw-section-progress{
   flex:none;min-width:0;
   display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;
   margin-bottom:8px;
 }
-.aw-progress-step{
+.aw-section-progress .aw-progress-step{
   position:relative;min-width:0;height:34px;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
   padding:0 3px;border:1px solid transparent;border-radius:var(--r-sm);
   color:var(--text-4);background:transparent;cursor:pointer;
-  font:600 7.5px/1 var(--font-sans);
+  font:600 11px/1 var(--font-sans);
+  transition:none;
 }
-.aw-progress-step:hover{color:var(--text-2);background:var(--surface-hover-subtle)}
-.aw-progress-step.is-active{
+.aw-section-progress .aw-progress-step:hover{color:var(--text-2);background:var(--surface-hover-subtle)}
+.aw-section-progress .aw-progress-step.is-active{
   border-color:var(--brand-border);color:var(--brand-hover);background:var(--brand-soft);
 }
-.aw-progress-index{font:600 8px/1 var(--font-mono);color:inherit;opacity:.7}
+.aw-progress-index{font:600 9px/1 var(--font-mono);color:inherit;opacity:.7}
 .aw-progress-label{
   width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:center;
 }
@@ -323,16 +328,24 @@
 .aw-progress-line{
   width:100%;height:2px;border-radius:2px;background:var(--border);
 }
-.aw-progress-step.is-complete .aw-progress-line{background:var(--accent-green)}
-.aw-progress-step.is-active .aw-progress-line{background:var(--brand)}
-.aw-progress-step.is-partial .aw-progress-line{background:var(--accent-amber)}
+.aw-section-progress .aw-progress-step.is-complete .aw-progress-line{background:var(--accent-green)}
+.aw-section-progress .aw-progress-step.is-active .aw-progress-line{
+  background:var(--brand);
+  box-shadow:0 0 8px color-mix(in srgb,var(--brand) 42%,transparent);
+}
+.aw-section-progress .aw-progress-step.is-partial .aw-progress-line{background:var(--accent-amber)}
 
 .aw-deck-viewport{
   position:relative;flex:1;min-height:0;overflow:hidden;
 }
 .aw-section-track{
   display:flex;width:100%;height:100%;min-height:0;
-  transition:transform var(--t-slow) var(--ease-out);
+  /* plan-specified 280ms (no matching token; --t-slow is 240ms) */
+  transition:transform 280ms var(--ease-out);
+  will-change:transform;
+}
+@media (prefers-reduced-motion: reduce){
+  .aw-section-track{transition:none}
 }
 .aw-section-slide{
   flex:0 0 100%;min-width:0;min-height:0;overflow-y:auto;
