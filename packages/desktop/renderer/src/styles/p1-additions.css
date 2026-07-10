@@ -2992,59 +2992,6 @@
 /* ── AuditPanel dimension-grouped issues + batch (Task 11) ──── */
 
 
-/* ── DraftStrip read-only Version Popover (Task 12) ────────────── */
-.aw-version-popover{
-  position:fixed;z-index:1000;
-  display:flex;flex-direction:column;
-  background:var(--surface-1);
-  border:1px solid var(--border);
-  border-radius:var(--r-md);
-  box-shadow:0 12px 32px rgba(0,0,0,.4),0 2px 6px rgba(0,0,0,.2);
-  font:400 12.5px var(--font-sans);color:var(--text-2);
-  overflow:hidden;
-  animation:aw-popover-in 120ms ease-out;
-}
-@keyframes aw-popover-in{
-  from{opacity:0;transform:translateY(-2px)}
-  to{opacity:1;transform:translateY(0)}
-}
-.aw-version-popover-above{
-  animation-name:aw-popover-in-above;
-}
-@keyframes aw-popover-in-above{
-  from{opacity:0;transform:translateY(2px)}
-  to{opacity:1;transform:translateY(0)}
-}
-
-.aw-version-popover-head{
-  display:flex;align-items:center;gap:6px;
-  padding:8px 10px;
-  background:var(--surface-hover);
-  border-bottom:1px solid var(--border-subtle);
-}
-.aw-version-popover-title{
-  flex:1;
-  display:inline-flex;align-items:center;gap:6px;
-  font:600 12.5px var(--font-sans);color:var(--text-1);
-}
-.aw-version-popover-working{
-  color:var(--accent-red);
-  font-size:14px;line-height:1;
-}
-.aw-version-popover-gear,
-.aw-version-popover-close{
-  display:inline-flex;align-items:center;justify-content:center;
-  width:22px;height:22px;
-  background:transparent;border:0;border-radius:var(--r-sm);
-  color:var(--text-3);cursor:pointer;
-  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease);
-}
-.aw-version-popover-gear:hover:not(:disabled),
-.aw-version-popover-close:hover{
-  background:var(--surface-hover-strong);color:var(--text-1);
-}
-.aw-version-popover-gear:disabled{opacity:.4;cursor:not-allowed}
-
 .aw-version-list{
   list-style:none;margin:0;padding:4px 0;
   flex:1;overflow-y:auto;
@@ -3062,76 +3009,9 @@
 .aw-version-row{
   margin:0;padding:0;
 }
-.aw-version-row-preview{
-  display:flex;flex-direction:column;gap:4px;
-  width:100%;padding:8px 12px;
-  background:transparent;border:0;border-left:3px solid transparent;
-  text-align:left;cursor:default;
-}
-.aw-version-row.is-active .aw-version-row-preview{
-  background:var(--brand-soft);
-  border-left-color:var(--brand);
-}
-.aw-version-row.is-final .aw-version-row-preview{
-  border-left-color:#10b981;
-}
-.aw-version-row.is-active.is-final .aw-version-row-preview{
-  border-left-color:#10b981;
-  background:linear-gradient(to right,var(--brand-soft) 0,var(--brand-soft) 60%,rgba(16,185,129,.16) 100%);
-}
-
-.aw-version-row-head{
-  display:flex;align-items:center;gap:6px;
-  font:500 12.5px var(--font-sans);color:var(--text-1);
-}
-.aw-version-row-num{
-  display:inline-flex;align-items:center;justify-content:center;
-  min-width:24px;padding:1px 6px;
-  background:var(--surface-hover-strong);color:var(--text-2);
-  border-radius:var(--r-sm);
-  font:600 10.5px var(--font-mono);
-}
-.aw-version-row-label{flex:1;color:var(--text-2)}
-.aw-version-row-final,
-.aw-version-row-active{
-  display:inline-flex;align-items:center;gap:2px;
-  padding:1px 5px;border-radius:var(--r-sm);
-  font:600 10px var(--font-sans);
-}
-.aw-version-row-final{
-  background:rgba(16,185,129,.16);color:#10b981;
-}
-.aw-version-row-active{
-  background:var(--brand-soft);color:var(--brand);
-}
-
-.aw-version-row-meta{
-  display:flex;align-items:center;gap:8px;
-  font:400 11px var(--font-mono);color:var(--text-4);
-}
-.aw-version-row-time{font-family:var(--font-mono)}
 .aw-version-row-score{
   padding:1px 5px;border-radius:var(--r-sm);
   font:600 10.5px var(--font-mono);
-}
-.aw-version-row-score-red{background:rgba(239,68,68,.16);color:#fda4a4}
-.aw-version-row-score-yellow{background:rgba(245,158,11,.16);color:#fcd9a8}
-.aw-version-row-score-green{background:rgba(16,185,129,.16);color:#86efac}
-.aw-version-row-diff{
-  display:inline-flex;gap:3px;
-}
-.aw-version-row-diff-add{color:#10b981}
-.aw-version-row-diff-rem{color:#ef4444}
-
-/* ── VersionPopover opacity bump (BUG 3 fix) ──────────────────── */
-.aw-version-popover{
-  background:rgba(28,24,22,.96);
-  -webkit-backdrop-filter:blur(20px) saturate(1.6);
-  backdrop-filter:blur(20px) saturate(1.6);
-  box-shadow:0 16px 40px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.3);
-}
-.aw-version-popover-head{
-  background:rgba(40,34,32,.85);
 }
 
 /* ── BATCH 1 fixes (zulu deep review) — glass card overrides ─── */

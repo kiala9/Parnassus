@@ -314,7 +314,7 @@ describe('DraftStrip active version drawer', () => {
     renderDrawer({
       onSwitchRevision,
       onCommitFork,
-      popoverDisabled: true,
+      actionsDisabled: true,
     })
 
     screen.getAllByRole('option').forEach((row) => expect(row).toBeDisabled())
@@ -328,48 +328,39 @@ describe('DraftStrip active version drawer', () => {
   })
 })
 
-describe('DraftStrip read-only quick preview', () => {
-  it('opens for a non-active card and exposes no revision operations', async () => {
+describe('DraftStrip embedded drawer keyboard contract', () => {
+  it('keeps inactive hover, focus, and ArrowDown inert', () => {
     vi.useFakeTimers()
-    const onLoadDraft = vi.fn(async (index: number): Promise<BookBibleDraftWithDiff> => ({
+    const inactiveDraft: BookBibleDraftWithDiff = {
       ...makeActiveDraft(),
-      index,
-      activeRevision: 2,
-      finalRevision: 1,
-    }))
+      index: 3,
+    }
     renderStrip({
       activeIndex: 4,
-      activeDraft: makeActiveDraft(),
-      onLoadDraft,
+      activeDraft: inactiveDraft,
     })
 
-    fireEvent.mouseEnter(screen.getByRole('tab', { name: '草稿 3' }))
-    await act(async () => {
-      vi.advanceTimersByTime(300)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    const preview = screen.getByRole('dialog', { name: '草稿 3 版本' })
-    expect(onLoadDraft).toHaveBeenCalledWith(3)
-    expect(within(preview).getAllByRole('option')).toHaveLength(3)
-    expect(preview.querySelectorAll('.aw-version-row button')).toHaveLength(0)
-    expect(within(preview).queryByRole('button', { name: /保存.*新版本/ })).not.toBeInTheDocument()
-  })
-
-  it('does not open a quick preview for the active card', () => {
-    vi.useFakeTimers()
-    const onLoadDraft = vi.fn()
-    renderStrip({
-      activeIndex: 4,
-      activeDraft: makeActiveDraft(),
-      onLoadDraft,
-    })
-
-    fireEvent.mouseEnter(screen.getByRole('tab', { name: '草稿 4' }))
-    act(() => vi.advanceTimersByTime(500))
+    const inactiveFace = screen.getByRole('tab', { name: '草稿 3' })
+    inactiveFace.focus()
+    fireEvent.mouseEnter(inactiveFace)
+    act(() => vi.advanceTimersByTime(300))
+    fireEvent.keyDown(inactiveFace, { key: 'ArrowDown' })
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(onLoadDraft).not.toHaveBeenCalled()
+    expect(inactiveFace).toHaveFocus()
+  })
+
+  it('moves ArrowDown from the active face to the first enabled drawer option', () => {
+    renderStrip({
+      activeIndex: 4,
+      activeDraft: makeActiveDraft(),
+      activeRevision: 3,
+    })
+
+    const activeFace = screen.getByRole('tab', { name: '草稿 4' })
+    activeFace.focus()
+    fireEvent.keyDown(activeFace, { key: 'ArrowDown' })
+
+    expect(screen.getAllByRole('option')[0]).toHaveFocus()
   })
 })

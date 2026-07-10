@@ -9,7 +9,6 @@ import {
   IconEdit,
   IconX,
 } from '../../icons'
-import { VersionPopover } from './VersionPopover'
 
 type DraftSummary = BookBibleDraftIndex['drafts'][number]
 
@@ -66,10 +65,7 @@ export interface DraftStripProps {
   onCommitFork?: (label: string) => void
   /** Whether forking is currently possible (user has working changes). */
   canFork?: boolean
-  popoverDisabled?: boolean
-  /** Fetch any chip's draft body so the popover can preview non-active
-   *  chips on hover (B6). */
-  onLoadDraft?: (index: number) => Promise<BookBibleDraftWithDiff | null>
+  actionsDisabled?: boolean
 }
 
 export function DraftStrip({
@@ -84,37 +80,11 @@ export function DraftStrip({
   onSwitchRevision,
   onCommitFork,
   canFork,
-  popoverDisabled,
-  onLoadDraft,
+  actionsDisabled,
 }: DraftStripProps) {
-  const [hoveredDraft, setHoveredDraft] = useState<BookBibleDraftWithDiff | null>(null)
   const stripRef = useRef<HTMLDivElement>(null)
   const chipRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
   const [anchor, setAnchor] = useState<'left' | 'right' | null>(null)
-  const [popoverIndex, setPopoverIndex] = useState<number | null>(null)
-  const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
-  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const clearOpenTimer = useCallback(() => {
-    if (openTimerRef.current !== null) {
-      clearTimeout(openTimerRef.current)
-      openTimerRef.current = null
-    }
-  }, [])
-  const clearCloseTimer = useCallback(() => {
-    if (closeTimerRef.current !== null) {
-      clearTimeout(closeTimerRef.current)
-      closeTimerRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    return () => {
-      clearOpenTimer()
-      clearCloseTimer()
-    }
-  }, [clearOpenTimer, clearCloseTimer])
 
   const onWheel = useCallback((e: React.WheelEvent) => {
     if (!stripRef.current || e.deltaY === 0) return
@@ -151,66 +121,14 @@ export function DraftStrip({
 
   const handleChipClick = useCallback(
     (index: number) => {
-      // Click only selects; popover is hover-driven.
       onSelect(index)
     },
     [onSelect],
   )
 
-  // Shared open-popover side effect. `delayMs` lets hover wait 300ms (avoid
-  // flashing during scrub) while focus opens immediately (user explicitly
-  // moved keyboard focus to this chip).
-  const openPopoverFor = useCallback(
-    (index: number, delayMs: number) => {
-      clearCloseTimer()
-      clearOpenTimer()
-      if (index === activeIndex) {
-        setPopoverIndex(null)
-        setAnchorRect(null)
-        setHoveredDraft(null)
-        return
-      }
-      const fire = () => {
-        openTimerRef.current = null
-        const chip = chipRefs.current.get(index)
-        if (!chip) return
-        setAnchorRect(chip.getBoundingClientRect())
-        setPopoverIndex(index)
-        // Load the hovered/focused chip's draft body so the popover renders
-        // its revision list (B6). Active draft is the fast-path cache;
-        // others round-trip through onLoadDraft (typically cache-hit too).
-        if (activeDraft && activeDraft.index === index) {
-          setHoveredDraft(activeDraft)
-        } else if (onLoadDraft) {
-          void onLoadDraft(index).then((d) => {
-            // Guard against fast hover-to-another-chip races: only set
-            // when this index is still the focused one.
-            if (d && d.index === index) setHoveredDraft(d)
-          })
-        } else {
-          setHoveredDraft(null)
-        }
-      }
-      if (delayMs <= 0) fire()
-      else openTimerRef.current = setTimeout(fire, delayMs)
-    },
-    [clearCloseTimer, clearOpenTimer, activeDraft, activeIndex, onLoadDraft],
-  )
-
-  const handleChipEnter = useCallback(
-    (index: number) => openPopoverFor(index, 300),
-    [openPopoverFor],
-  )
-
-  const handleChipFocus = useCallback(
-    (index: number) => openPopoverFor(index, 0),
-    [openPopoverFor],
-  )
-
   const handleChipKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-      // Arrow Left/Right move focus between chips. The new chip's onFocus
-      // opens its own popover via the focus path above.
+      // Arrow Left/Right move focus between cards without wrapping.
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         e.preventDefault()
         const order = drafts.map((d) => d.index)
@@ -222,87 +140,29 @@ export function DraftStrip({
         chipRefs.current.get(next)?.focus()
         return
       }
-      // ArrowDown enters the embedded drawer for the active card. Inactive
-      // cards keep the read-only quick-preview path.
-      if (e.key === 'ArrowDown') {
+      // ArrowDown enters the embedded drawer only from the active card.
+      if (e.key === 'ArrowDown' && index === activeIndex) {
         e.preventDefault()
-        if (index === activeIndex) {
-          document
-            .getElementById(`aw-version-drawer-${index}`)
-            ?.querySelector<HTMLButtonElement>('.aw-version-row:not(:disabled)')
-            ?.focus()
-          return
-        }
-        openPopoverFor(index, 0)
+        document
+          .getElementById(`aw-version-drawer-${index}`)
+          ?.querySelector<HTMLButtonElement>('.aw-version-row:not(:disabled)')
+          ?.focus()
       }
     },
-    [activeIndex, drafts, openPopoverFor],
+    [activeIndex, drafts],
   )
 
-  const handleChipLeave = useCallback(() => {
-    clearOpenTimer()
-    // Delay close so user can move into the popover without flicker.
-    clearCloseTimer()
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null
-      setPopoverIndex(null)
-      setAnchorRect(null)
-      setHoveredDraft(null)
-    }, 200)
-  }, [clearOpenTimer, clearCloseTimer])
-
-  const handlePopoverEnter = useCallback(() => {
-    clearCloseTimer()
-  }, [clearCloseTimer])
-
-  const handlePopoverLeave = useCallback(() => {
-    clearOpenTimer()
-    clearCloseTimer()
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null
-      setPopoverIndex(null)
-      setAnchorRect(null)
-      setHoveredDraft(null)
-    }, 200)
-  }, [clearOpenTimer, clearCloseTimer])
-
-  const handleClosePopover = useCallback(() => {
-    clearOpenTimer()
-    clearCloseTimer()
-    setPopoverIndex(null)
-    setAnchorRect(null)
-    setHoveredDraft(null)
-  }, [clearOpenTimer, clearCloseTimer])
-
-  useEffect(() => {
-    if (popoverIndex !== null && popoverIndex === activeIndex) handleClosePopover()
-  }, [activeIndex, handleClosePopover, popoverIndex])
-
   const handleDrawerFork = useCallback(() => {
-    if (!canFork || popoverDisabled || !onCommitFork) return
+    if (!canFork || actionsDisabled || !onCommitFork) return
     const label = window.prompt('版本名称', '修改版')
     if (label === null) return
     const trimmed = label.trim()
     if (trimmed.length === 0) return
     onCommitFork(trimmed)
-  }, [canFork, onCommitFork, popoverDisabled])
-
-  // B6: the popover is now a read-only quick preview for non-active cards.
-  const popoverDraft =
-    hoveredDraft && popoverIndex !== null && hoveredDraft.index === popoverIndex
-      ? hoveredDraft
-      : popoverIndex !== null && activeDraft && activeDraft.index === popoverIndex
-        ? activeDraft
-        : null
-  const popoverActive =
-    popoverIndex !== null &&
-    popoverIndex !== activeIndex &&
-    popoverDraft !== null &&
-    anchorRect !== null
+  }, [actionsDisabled, canFork, onCommitFork])
 
   return (
-    <>
-      <section className="aw-drafts-wrap aw-strip-shell" aria-label="稿件导航">
+    <section className="aw-drafts-wrap aw-strip-shell" aria-label="稿件导航">
       <div className="aw-strip-top">
         <strong>稿件序列</strong>
         <span>{drafts.length} 个稿件 · 当前 {activeIndex ?? '—'} / {drafts.length}</span>
@@ -373,9 +233,6 @@ export function DraftStrip({
                 aria-controls={drawerDraft ? drawerId : undefined}
                 className="aw-draft-face"
                 onClick={() => handleChipClick(d.index)}
-                onMouseEnter={() => handleChipEnter(d.index)}
-                onMouseLeave={handleChipLeave}
-                onFocus={() => handleChipFocus(d.index)}
                 onKeyDown={(e) => handleChipKeyDown(e, d.index)}
                 title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}`}
               >
@@ -430,10 +287,10 @@ export function DraftStrip({
                           aria-selected={isCurrent}
                           className={`aw-version-row${isCurrent ? ' is-current' : ''}${isFinal ? ' is-final' : ''}`}
                           onClick={() => {
-                            if (popoverDisabled || isCurrent) return
+                            if (actionsDisabled || isCurrent) return
                             onSwitchRevision?.(revision.version)
                           }}
-                          disabled={popoverDisabled}
+                          disabled={actionsDisabled}
                         >
                           <span className="aw-version-tag">v{revision.version}</span>
                           <span className="aw-version-name">{revision.label}</span>
@@ -457,7 +314,7 @@ export function DraftStrip({
                         type="button"
                         className="aw-version-save"
                         onClick={handleDrawerFork}
-                        disabled={popoverDisabled}
+                        disabled={actionsDisabled}
                       >
                         + 保存当前编辑为新版本
                       </button>
@@ -480,18 +337,5 @@ export function DraftStrip({
       </button>
       </div>
       </section>
-      {popoverActive && popoverDraft && anchorRect && (
-        <VersionPopover
-          draft={popoverDraft}
-          activeRevision={popoverDraft.activeRevision ?? 1}
-          finalRevision={popoverDraft.finalRevision}
-          hasWorkingDraft={drafts.find((d) => d.index === popoverDraft.index)?.hasWorkingDraft ?? false}
-          anchorRect={anchorRect}
-          onClose={handleClosePopover}
-          onMouseEnter={handlePopoverEnter}
-          onMouseLeave={handlePopoverLeave}
-        />
-      )}
-    </>
   )
 }

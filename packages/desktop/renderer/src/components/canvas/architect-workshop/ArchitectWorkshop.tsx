@@ -684,8 +684,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             void commitManualEdit(label, 'fork')
           }}
           canFork={editState.mode === 'working' && hasDirtyFields}
-          popoverDisabled={isRunning}
-          onLoadDraft={openDraft}
+          actionsDisabled={isRunning}
         />
           {sidecarPending && sidecarPending.draftIndex === activeIndex && (
             <div
