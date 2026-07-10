@@ -160,6 +160,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -362,5 +363,106 @@ describe('DraftStrip embedded drawer keyboard contract', () => {
     fireEvent.keyDown(activeFace, { key: 'ArrowDown' })
 
     expect(screen.getAllByRole('option')[0]).toHaveFocus()
+  })
+})
+
+describe('DraftStrip FLIP motion', () => {
+  it('keeps one drawer shell mounted while cold draft data resolves', () => {
+    const { rerender, props } = renderStrip({
+      activeIndex: 4,
+      activeDraft: null,
+    })
+    const loadingDrawer = screen.getByLabelText('当前稿子版本')
+
+    expect(loadingDrawer).toHaveAttribute('aria-busy', 'true')
+    expect(within(loadingDrawer).getByText('载入版本…')).toBeInTheDocument()
+
+    rerender(<DraftStrip {...props} activeDraft={makeActiveDraft()} />)
+    const readyDrawer = screen.getByLabelText('当前稿子版本')
+
+    expect(readyDrawer).toBe(loadingDrawer)
+    expect(readyDrawer).toHaveAttribute('aria-busy', 'false')
+    expect(within(readyDrawer).getAllByRole('option')).toHaveLength(3)
+  })
+
+  it('moves unchanged sibling cards with FLIP transforms, then centers the active card', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
+      frames.push(callback)
+      return frames.length
+    }))
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (!this.classList.contains('aw-draft-card')) return rect(0, 0)
+      const index = Number(this.dataset.index)
+      let left = 0
+      for (let cursor = 1; cursor < index; cursor += 1) {
+        const previous = document.querySelector<HTMLElement>(
+          `.aw-draft-card[data-index="${cursor}"]`,
+        )
+        left += (previous?.classList.contains('is-active') ? 376 : 104) + 8
+      }
+      const width = this.classList.contains('is-active') ? 376 : 104
+      return rect(left, left + width)
+    })
+
+    const { container, rerender, props } = renderStrip({
+      activeIndex: 4,
+      activeDraft: makeActiveDraft(),
+    })
+    fireEvent.click(screen.getByRole('tab', { name: '草稿 7' }))
+    rerender(
+      <DraftStrip
+        {...props}
+        activeIndex={7}
+        activeDraft={makeActiveDraft()}
+      />,
+    )
+
+    const card = (index: number) => (
+      container.querySelector<HTMLElement>(`.aw-draft-card[data-index="${index}"]`)
+    )!
+    expect(card(5)).toHaveStyle({ transform: 'translateX(272px)' })
+    expect(card(6)).toHaveStyle({ transform: 'translateX(272px)' })
+    expect(card(4)).not.toHaveClass('is-flip-moving')
+    expect(card(7)).not.toHaveClass('is-flip-moving')
+
+    act(() => frames.shift()?.(16))
+    expect(card(5)).toHaveClass('is-flip-moving')
+    expect(card(5)).toHaveStyle({ transform: 'translateX(0px)' })
+
+    fireEvent.transitionEnd(card(5), { propertyName: 'transform' })
+    expect(screen.getByRole('tab', { name: '草稿 7' }).scrollIntoView).toHaveBeenCalledWith({
+      inline: 'center',
+      behavior: 'smooth',
+      block: 'nearest',
+    })
+  })
+
+  it('centers immediately without scheduling FLIP frames for reduced motion', () => {
+    const requestFrame = vi.fn()
+    vi.stubGlobal('requestAnimationFrame', requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })))
+    const { rerender, props } = renderStrip({
+      activeIndex: 4,
+      activeDraft: makeActiveDraft(),
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: '草稿 7' }))
+    rerender(
+      <DraftStrip
+        {...props}
+        activeIndex={7}
+        activeDraft={{ ...makeActiveDraft(), index: 7 }}
+      />,
+    )
+
+    expect(requestFrame).not.toHaveBeenCalled()
+    expect(screen.getByRole('tab', { name: '草稿 7' }).scrollIntoView).toHaveBeenCalledWith({
+      inline: 'center',
+      behavior: 'auto',
+      block: 'nearest',
+    })
   })
 })

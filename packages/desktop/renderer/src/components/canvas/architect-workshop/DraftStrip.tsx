@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   BookBibleDraftIndex,
   BookBibleDraftWithDiff,
@@ -11,6 +11,14 @@ import {
 } from '../../icons'
 
 type DraftSummary = BookBibleDraftIndex['drafts'][number]
+
+const FLIP_DURATION_MS = 240
+
+interface PendingFlip {
+  sourceIndex: number | null
+  targetIndex: number
+  firstLeftByIndex: Map<number, number>
+}
 
 function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   if (score < 60) return 'red'
@@ -56,7 +64,7 @@ export interface DraftStripProps {
   activeIndex: number | null
   finalIndex: number | null
   onSelect: (index: number) => void
-  /** Active draft body — used as a hot fallback for the popover. */
+  /** Active draft body used by the embedded version drawer. */
   activeDraft?: BookBibleDraftWithDiff | null
   activeRevision?: number
   finalRevisionForActive?: number | undefined
@@ -84,6 +92,12 @@ export function DraftStrip({
 }: DraftStripProps) {
   const stripRef = useRef<HTMLDivElement>(null)
   const chipRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
+  const cardRefs = useRef<Map<number, HTMLElement>>(new Map())
+  const pendingFlipRef = useRef<PendingFlip | null>(null)
+  const flipTargetRef = useRef<number | null>(null)
+  const flipFrameRef = useRef<number | null>(null)
+  const flipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flipReducedMotionRef = useRef(false)
   const [anchor, setAnchor] = useState<'left' | 'right' | null>(null)
 
   const onWheel = useCallback((e: React.WheelEvent) => {
@@ -100,6 +114,31 @@ export function DraftStrip({
   const scrollStrip = useCallback((direction: -1 | 1) => {
     stripRef.current?.scrollBy({ left: direction * 320, behavior: 'smooth' })
   }, [])
+
+  const finishFlip = useCallback((center: boolean) => {
+    if (flipFrameRef.current !== null) {
+      cancelAnimationFrame(flipFrameRef.current)
+      flipFrameRef.current = null
+    }
+    if (flipTimerRef.current !== null) {
+      clearTimeout(flipTimerRef.current)
+      flipTimerRef.current = null
+    }
+    for (const card of cardRefs.current.values()) {
+      card.classList.remove('is-flip-prepared', 'is-flip-moving')
+      card.style.removeProperty('transform')
+    }
+    const targetIndex = flipTargetRef.current
+    flipTargetRef.current = null
+    if (!center || targetIndex === null) return
+    chipRefs.current.get(targetIndex)?.scrollIntoView({
+      inline: 'center',
+      behavior: flipReducedMotionRef.current ? 'auto' : 'smooth',
+      block: 'nearest',
+    })
+  }, [])
+
+  useEffect(() => () => finishFlip(false), [finishFlip])
 
   useEffect(() => {
     const strip = stripRef.current
@@ -121,10 +160,60 @@ export function DraftStrip({
 
   const handleChipClick = useCallback(
     (index: number) => {
+      finishFlip(false)
+      if (index !== activeIndex) {
+        const firstLeftByIndex = new Map<number, number>()
+        for (const [draftIndex, card] of cardRefs.current) {
+          firstLeftByIndex.set(draftIndex, card.getBoundingClientRect().left)
+        }
+        pendingFlipRef.current = {
+          sourceIndex: activeIndex,
+          targetIndex: index,
+          firstLeftByIndex,
+        }
+      }
       onSelect(index)
     },
-    [onSelect],
+    [activeIndex, finishFlip, onSelect],
   )
+
+  useLayoutEffect(() => {
+    const pending = pendingFlipRef.current
+    if (activeIndex === null || !pending || pending.targetIndex !== activeIndex) return
+    pendingFlipRef.current = null
+    flipTargetRef.current = activeIndex
+    flipReducedMotionRef.current =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    if (flipReducedMotionRef.current) {
+      finishFlip(true)
+      return
+    }
+
+    const movingCards: HTMLElement[] = []
+    for (const [draftIndex, card] of cardRefs.current) {
+      if (draftIndex === pending.sourceIndex || draftIndex === pending.targetIndex) continue
+      const firstLeft = pending.firstLeftByIndex.get(draftIndex)
+      if (firstLeft === undefined) continue
+      const lastLeft = card.getBoundingClientRect().left
+      const deltaX = firstLeft - lastLeft
+      if (Math.abs(deltaX) < 0.5) continue
+      card.classList.add('is-flip-prepared')
+      card.style.transform = `translateX(${deltaX}px)`
+      movingCards.push(card)
+    }
+
+    flipFrameRef.current = requestAnimationFrame(() => {
+      flipFrameRef.current = null
+      for (const card of movingCards) {
+        card.classList.remove('is-flip-prepared')
+        card.classList.add('is-flip-moving')
+        card.style.transform = 'translateX(0px)'
+      }
+      flipTimerRef.current = setTimeout(() => finishFlip(true), FLIP_DURATION_MS + 40)
+    })
+  }, [activeIndex, finishFlip])
 
   const handleChipKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -214,11 +303,20 @@ export function DraftStrip({
           return (
             <article
               key={d.index}
+              ref={(element) => {
+                if (element) cardRefs.current.set(d.index, element)
+                else cardRefs.current.delete(d.index)
+              }}
               className={`aw-draft-card${isActive ? ' is-active' : ''}${isFinalChip ? ' is-final' : ''}${isWorking ? ' has-working-draft' : ''}`}
               data-index={d.index}
               data-status={d.status}
               data-score={score}
               data-version={`v${version}`}
+              onTransitionEnd={(event) => {
+                if (event.propertyName === 'transform' && event.currentTarget.classList.contains('is-flip-moving')) {
+                  finishFlip(true)
+                }
+              }}
             >
               <button
                 ref={(el) => {
@@ -229,8 +327,8 @@ export function DraftStrip({
                 role="tab"
                 aria-label={`草稿 ${d.index}`}
                 aria-selected={isActive}
-                aria-expanded={Boolean(drawerDraft)}
-                aria-controls={drawerDraft ? drawerId : undefined}
+                aria-expanded={isActive}
+                aria-controls={isActive ? drawerId : undefined}
                 className="aw-draft-face"
                 onClick={() => handleChipClick(d.index)}
                 onKeyDown={(e) => handleChipKeyDown(e, d.index)}
@@ -255,12 +353,14 @@ export function DraftStrip({
                   </span>
                 )}
               </button>
-              {drawerDraft && (
+              {isActive && (
                 <section
                   id={drawerId}
                   className="aw-version-drawer"
                   aria-label="当前稿子版本"
+                  aria-busy={!drawerDraft}
                 >
+                  <div className={`aw-version-content${drawerDraft ? ' is-ready' : ''}`}>
                   <header className="aw-version-head">
                     <strong>当前稿子版本</strong>
                     {hasWorkingDraftForActive && (
@@ -269,10 +369,12 @@ export function DraftStrip({
                     <span>{drawerRevisions.length} 个</span>
                   </header>
                   <div className="aw-version-list" role="listbox" aria-label="子版本列表">
-                    {drawerRevisions.length === 0 && (
+                    {!drawerDraft ? (
+                      <span className="aw-version-empty">载入版本…</span>
+                    ) : drawerRevisions.length === 0 ? (
                       <span className="aw-version-empty">无版本信息</span>
-                    )}
-                    {drawerRevisions.map((revision) => {
+                    ) : null}
+                    {drawerDraft && drawerRevisions.map((revision) => {
                       const isCurrent = revision.version === drawerActiveRevision
                       const isFinal = revision.version === drawerFinalRevision
                       const revisionScore = revision.auditReport?.totalScore
@@ -320,6 +422,7 @@ export function DraftStrip({
                       </button>
                     </footer>
                   )}
+                  </div>
                 </section>
               )}
             </article>
