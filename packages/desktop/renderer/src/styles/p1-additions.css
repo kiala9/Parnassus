@@ -355,6 +355,14 @@
   font:600 8px/12px var(--font-mono);text-align:center;
   color:var(--text-1);background:var(--brand);
 }
+/* sectionStatus mark — same data-status axis as .aw-progress-line */
+.aw-edge-status{
+  width:14px;height:2px;border-radius:2px;background:var(--border);
+}
+.aw-edge-status[data-status="complete"]{background:var(--accent-green)}
+.aw-edge-status[data-status="partial"]{background:var(--accent-amber)}
+.aw-edge-status[data-status="empty"]{background:var(--text-4);opacity:.45}
+.aw-edge-status[data-status="none"]{background:var(--border)}
 .aw-section{margin-bottom:24px}
 .aw-section:last-child{margin-bottom:8px}
 .aw-section-title{

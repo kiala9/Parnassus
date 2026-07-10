@@ -33,6 +33,43 @@ function padIndex(i: number): string {
   return String(i + 1).padStart(2, '0')
 }
 
+function EdgeButton(props: {
+  side: 'left' | 'right'
+  field: EditableField
+  index: number
+  meta: SectionDeckMeta
+  onGo: (field: EditableField) => void
+}): JSX.Element {
+  const status = props.meta.sectionStatus
+  const sideLabel = props.side === 'left' ? '上一节' : '下一节'
+  return (
+    <button
+      type="button"
+      className="aw-section-edge"
+      data-side={props.side}
+      aria-label={`${sideLabel}：${props.meta.label}`}
+      onClick={() => props.onGo(props.field)}
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        {props.side === 'left'
+          ? <path d="m15 18-6-6 6-6" />
+          : <path d="m9 18 6-6-6-6" />}
+      </svg>
+      <span className="aw-edge-label">{props.meta.label}</span>
+      <span className="aw-edge-index">{padIndex(props.index)}</span>
+      {props.meta.issueCount > 0 && (
+        <span className="aw-edge-badge">{props.meta.issueCount}</span>
+      )}
+      <i
+        className="aw-edge-status"
+        data-status={status ?? 'none'}
+        aria-label={status ? `状态 ${status}` : undefined}
+        aria-hidden={status ? undefined : true}
+      />
+    </button>
+  )
+}
+
 export function SectionDeck(props: SectionDeckProps): JSX.Element {
   const slideRefs = useRef<Record<EditableField, HTMLDivElement | null>>({
     storyFrame: null,
@@ -138,22 +175,13 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
 
       <div className="aw-deck-viewport">
         {prevField !== null && prevField !== undefined && (
-          <button
-            type="button"
-            className="aw-section-edge"
-            data-side="left"
-            aria-label={`上一节：${props.sectionMeta[prevField].label}`}
-            onClick={() => goTo(prevField)}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="m15 18-6-6 6-6" />
-            </svg>
-            <span className="aw-edge-label">{props.sectionMeta[prevField].label}</span>
-            <span className="aw-edge-index">{padIndex(activeIndex - 1)}</span>
-            {props.sectionMeta[prevField].issueCount > 0 && (
-              <span className="aw-edge-badge">{props.sectionMeta[prevField].issueCount}</span>
-            )}
-          </button>
+          <EdgeButton
+            side="left"
+            field={prevField}
+            index={activeIndex - 1}
+            meta={props.sectionMeta[prevField]}
+            onGo={goTo}
+          />
         )}
 
         <div
@@ -180,22 +208,13 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
         </div>
 
         {nextField !== null && nextField !== undefined && (
-          <button
-            type="button"
-            className="aw-section-edge"
-            data-side="right"
-            aria-label={`下一节：${props.sectionMeta[nextField].label}`}
-            onClick={() => goTo(nextField)}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="m9 18 6-6-6-6" />
-            </svg>
-            <span className="aw-edge-label">{props.sectionMeta[nextField].label}</span>
-            <span className="aw-edge-index">{padIndex(activeIndex + 1)}</span>
-            {props.sectionMeta[nextField].issueCount > 0 && (
-              <span className="aw-edge-badge">{props.sectionMeta[nextField].issueCount}</span>
-            )}
-          </button>
+          <EdgeButton
+            side="right"
+            field={nextField}
+            index={activeIndex + 1}
+            meta={props.sectionMeta[nextField]}
+            onGo={goTo}
+          />
         )}
       </div>
     </div>

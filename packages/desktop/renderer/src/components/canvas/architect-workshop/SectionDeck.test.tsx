@@ -162,6 +162,20 @@ describe('SectionDeck progress + edges (T2)', () => {
     expect(onChange).toHaveBeenCalledWith('bookRules')
   })
 
+  it('edge shows sectionStatus mark for adjacent section (complete → data-status)', () => {
+    // active roles → prev is volumeMap (partial), next is bookRules (no status)
+    // re-render with storyFrame as prev of volumeMap having complete
+    render(deck('volumeMap'))
+    const prev = screen.getByRole('button', { name: /上一节：世界设定/ })
+    const mark = prev.querySelector('.aw-edge-status')
+    expect(mark).toBeTruthy()
+    expect(mark).toHaveAttribute('data-status', 'complete')
+    expect(mark).toHaveAttribute('aria-label', '状态 complete')
+
+    const next = screen.getByRole('button', { name: /下一节：角色/ })
+    expect(next.querySelector('.aw-edge-status')).toHaveAttribute('data-status', 'none')
+  })
+
   it('Arrow L/R on progress chips move focus without wrapping', async () => {
     render(deck('storyFrame'))
     const progress = progressNav()
