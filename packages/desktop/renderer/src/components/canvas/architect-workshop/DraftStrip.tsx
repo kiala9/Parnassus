@@ -25,7 +25,18 @@ function statusBadge(status: DraftSummary['status']): ReactNode {
     case 'final': return <IconCheck size={10} />
     case 'superseded': return <IconX size={10} />
     case 'pending': return <span className="aw-chip-dot" aria-hidden />
-    default: return null
+    case 'audited': return <IconCheck size={10} />
+  }
+}
+
+function statusLabel(status: DraftSummary['status']): string {
+  switch (status) {
+    case 'generating': return '生成中'
+    case 'pending': return '待审核'
+    case 'audited': return '已审阅'
+    case 'manual-edit': return '手动编辑'
+    case 'final': return '最终稿'
+    case 'superseded': return '已替代'
   }
 }
 
@@ -249,7 +260,7 @@ export function DraftStrip({
 
   return (
     <>
-      <div className="aw-drafts-wrap">
+      <div className="aw-drafts-wrap aw-strip-shell" aria-label="稿件导航">
       <button
         className={`aw-drafts-anchor aw-drafts-anchor-left${anchor === 'left' ? ' is-visible' : ''}`}
         onClick={scrollToActive}
@@ -263,36 +274,58 @@ export function DraftStrip({
           const isActive = activeIndex === d.index
           const isFinalChip = finalIndex !== null && finalIndex === d.index
           const badge = statusBadge(d.status)
+          const label = statusLabel(d.status)
           const isWorking = d.hasWorkingDraft === true
+          const version = d.activeRevision ?? 1
+          const score = d.auditTotalScore
+          const scoreBand = score === undefined ? undefined : scoreBucket(score)
           return (
-            <button
+            <article
               key={d.index}
-              ref={(el) => {
-                if (el) chipRefs.current.set(d.index, el)
-                else chipRefs.current.delete(d.index)
-              }}
-              role="tab"
-              aria-selected={isActive}
-              aria-expanded={isActive && popoverIndex === d.index}
-              className={`aw-draft-chip${isActive ? ' aw-draft-chip-active' : ''}${isFinalChip ? ' aw-draft-chip-final' : ''}${isWorking ? ' aw-draft-chip-working' : ''}`}
-              onClick={() => handleChipClick(d.index)}
-              onMouseEnter={() => handleChipEnter(d.index)}
-              onMouseLeave={handleChipLeave}
-              onFocus={() => handleChipFocus(d.index)}
-              onKeyDown={(e) => handleChipKeyDown(e, d.index)}
-              title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}`}
+              className={`aw-draft-card${isActive ? ' is-active' : ''}${isFinalChip ? ' is-final' : ''}${isWorking ? ' has-working-draft' : ''}`}
+              data-index={d.index}
+              data-status={d.status}
+              data-score={score}
+              data-version={`v${version}`}
             >
-              {badge && <span className="aw-chip-badge" aria-hidden>{badge}</span>}
-              <span>草稿 {d.index}</span>
-              {isWorking && (
-                <span className="aw-chip-working-dot" aria-label="有未保存编辑" />
-              )}
-              {d.auditTotalScore !== undefined && (
-                <span className={`aw-score aw-score-${scoreBucket(d.auditTotalScore)}`}>
-                  {d.auditTotalScore}
+              <button
+                ref={(el) => {
+                  if (el) chipRefs.current.set(d.index, el)
+                  else chipRefs.current.delete(d.index)
+                }}
+                type="button"
+                role="tab"
+                aria-label={`草稿 ${d.index}`}
+                aria-selected={isActive}
+                aria-expanded={isActive && popoverIndex === d.index}
+                className="aw-draft-face"
+                onClick={() => handleChipClick(d.index)}
+                onMouseEnter={() => handleChipEnter(d.index)}
+                onMouseLeave={handleChipLeave}
+                onFocus={() => handleChipFocus(d.index)}
+                onKeyDown={(e) => handleChipKeyDown(e, d.index)}
+                title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}`}
+              >
+                {isWorking && (
+                  <span className="aw-draft-working-dot" aria-label="有未保存编辑" />
+                )}
+                <span className="aw-draft-status-chip" aria-hidden>
+                  <span className="aw-draft-status-icon">{badge}</span>
+                  {label}
                 </span>
-              )}
-            </button>
+                <span className="aw-draft-number">{d.index}</span>
+                <span className="aw-draft-version">v{version}</span>
+                {score !== undefined && scoreBand !== undefined && (
+                  <span className="aw-draft-score" data-band={scoreBand} aria-hidden>
+                    <span>审阅</span>
+                    <strong className="aw-draft-score-value">{score}</strong>
+                    <span className="aw-draft-score-meter" data-band={scoreBand}>
+                      <span style={{ width: `${score}%` }} />
+                    </span>
+                  </span>
+                )}
+              </button>
+            </article>
           )
         })}
       </div>
