@@ -538,20 +538,109 @@
     .cvo-annotation-mark { border-bottom:1px dashed var(--brand); color:var(--text-1); background:var(--brand-soft); box-shadow:0 0 0 2px var(--brand-soft); }
     .cvo-annotation-mark.cvo-is-targeted { animation:cvo-anchor-pulse 900ms var(--ease-out); }
     @keyframes cvo-anchor-pulse { 0%,100%{box-shadow:0 0 0 2px var(--brand-soft)} 45%{box-shadow:0 0 0 7px rgba(225,112,104,.08)} }
-    .cvo-role-list { display:grid; gap:6px; }
-    .cvo-role-card { display:grid; grid-template-columns:58px minmax(0,1fr) 80px; align-items:center; gap:8px; padding:8px 9px; border:1px solid var(--border-subtle); border-radius:var(--r-sm); background:var(--surface-hover-subtle); }
-    .cvo-role-card strong { color:var(--text-1); font:650 9.5px/1 var(--font-serif); }
-    .cvo-role-card p { margin:0; color:var(--text-3); font:400 8px/1.35 var(--font-sans); }
-    .cvo-role-card em { color:var(--text-4); font:500 7.5px/1.3 var(--font-sans); font-style:normal; text-align:right; }
-    .cvo-volume-flow { display:grid; gap:6px; }
-    .cvo-volume-beat { display:grid; grid-template-columns:30px minmax(0,1fr); gap:8px; padding:7px 8px; border-left:2px solid var(--border-default); background:var(--surface-hover-subtle); }
-    .cvo-volume-beat b { color:var(--brand-hover); font:700 8px/1.3 var(--font-mono); }
-    .cvo-volume-beat strong { display:block; margin-bottom:2px; color:var(--text-2); font:600 8.5px/1.2 var(--font-sans); }
-    .cvo-volume-beat span { color:var(--text-4); font:400 7.5px/1.35 var(--font-sans); }
+    .cvo-volume-deck { display:grid; gap:7px; }
+    .cvo-volume-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+    .cvo-volume-tab {
+      min-width:0;
+      display:grid;
+      grid-template-columns:22px minmax(0,1fr);
+      align-items:center;
+      gap:6px;
+      padding:6px 7px;
+      border:1px solid var(--border-subtle);
+      border-radius:var(--r-sm);
+      color:var(--text-4);
+      background:var(--surface-hover-subtle);
+      text-align:left;
+      cursor:pointer;
+    }
+    .cvo-volume-tab:hover { color:var(--text-2); border-color:var(--border-default); }
+    .cvo-volume-tab.cvo-is-active { color:var(--text-1); border-color:var(--brand-border); background:var(--brand-soft); box-shadow:inset 0 -2px 0 var(--brand); }
+    .cvo-volume-tab-index { color:var(--brand-hover); font:700 8.5px/1 var(--font-mono); }
+    .cvo-volume-tab-copy { min-width:0; }
+    .cvo-volume-tab-copy strong { display:block; overflow:hidden; color:inherit; font:650 8.5px/1.15 var(--font-serif); white-space:nowrap; text-overflow:ellipsis; }
+    .cvo-volume-tab-copy span { display:block; margin-top:3px; overflow:hidden; color:var(--text-3); font:500 7.5px/1 var(--font-mono); white-space:nowrap; text-overflow:ellipsis; }
+    .cvo-volume-panel { overflow:hidden; border:1px solid var(--border); border-radius:var(--r-md); background:rgba(24,19,17,.72); }
+    .cvo-volume-panel[hidden] { display:none; }
+    .cvo-volume-panel-head { display:flex; align-items:center; gap:8px; padding:7px 9px; border-bottom:1px solid var(--border-subtle); background:linear-gradient(90deg,var(--brand-soft),transparent); }
+    .cvo-volume-panel-head > b { min-width:25px; color:var(--brand-hover); font:700 15px/1 var(--font-mono); }
+    .cvo-volume-heading { min-width:0; flex:1; }
+    .cvo-volume-heading strong { display:block; color:var(--text-1); font:650 10px/1.1 var(--font-serif); }
+    .cvo-volume-heading span { display:block; margin-top:3px; color:var(--text-3); font:500 7.5px/1 var(--font-sans); }
+    .cvo-volume-tone { padding:3px 6px; border:1px solid var(--border); border-radius:var(--r-pill); color:var(--gold); background:rgba(214,169,55,.07); font:600 7.2px/1 var(--font-mono); white-space:nowrap; }
+    .cvo-volume-panel-body { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(145px,.9fr); gap:8px; padding:8px 9px 9px; }
+    .cvo-volume-label { display:block; margin-bottom:4px; color:var(--text-3); font:600 7.2px/1 var(--font-mono); letter-spacing:.08em; text-transform:uppercase; }
+    .cvo-volume-objective { margin:0 0 7px; color:var(--text-2); font:550 9px/1.45 var(--font-sans); }
+    .cvo-volume-krs { display:grid; gap:4px; }
+    .cvo-volume-kr { display:grid; grid-template-columns:17px minmax(0,1fr); gap:5px; color:var(--text-2); font:400 8px/1.35 var(--font-sans); }
+    .cvo-volume-kr b { color:var(--gold); font:650 7.2px/1.35 var(--font-mono); }
+    .cvo-volume-facts { display:grid; align-content:start; gap:5px; }
+    .cvo-volume-fact { padding:6px 7px; border:1px solid var(--border-subtle); border-radius:var(--r-xs); background:var(--surface-hover-subtle); }
+    .cvo-volume-fact p { margin:0; color:var(--text-2); font:400 8px/1.4 var(--font-sans); }
+    .cvo-volume-fact[data-kind="irreversible"] { border-color:color-mix(in srgb,var(--brand) 28%,var(--border-subtle)); }
+    .cvo-volume-principles { display:flex; align-items:center; gap:6px; padding-top:1px; color:var(--text-3); font:500 7.2px/1 var(--font-mono); }
+    .cvo-volume-principles::before { width:15px; height:1px; content:''; background:var(--gold); }
+
+    .cvo-role-toolbar { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px; }
+    .cvo-role-source { min-width:0; display:flex; align-items:center; gap:6px; color:var(--text-3); font:500 7.5px/1 var(--font-sans); }
+    .cvo-role-source-dot { width:5px; height:5px; flex:0 0 auto; border-radius:50%; background:var(--accent-green); box-shadow:0 0 8px rgba(16,185,129,.5); }
+    .cvo-codex-link { display:inline-flex; align-items:center; gap:4px; min-height:24px; padding:0 8px; border:1px solid var(--brand-border); border-radius:var(--r-pill); color:var(--brand-hover); background:var(--brand-soft); font:600 7.5px/1 var(--font-sans); cursor:pointer; }
+    .cvo-codex-link:hover { border-color:var(--brand); background:var(--brand-soft-hover); }
+    .cvo-codex-link svg { width:9px; height:9px; }
+    .cvo-role-list { display:grid; gap:5px; }
+    .cvo-role-card { display:grid; grid-template-columns:28px minmax(0,1fr) auto; align-items:center; gap:7px; padding:7px 8px; border:1px solid var(--border-subtle); border-radius:var(--r-sm); background:var(--surface-hover-subtle); transition:border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease); }
+    .cvo-role-card:hover,.cvo-role-card.cvo-is-codex-target { border-color:var(--brand-border); background:var(--brand-soft); }
+    .cvo-role-avatar { width:27px; height:27px; display:flex; align-items:center; justify-content:center; border:1px solid var(--border-default); border-radius:50%; color:var(--gold); background:rgba(214,169,55,.06); font:650 9px/1 var(--font-serif); }
+    .cvo-role-main { min-width:0; }
+    .cvo-role-line { display:flex; align-items:center; gap:5px; margin-bottom:3px; }
+    .cvo-role-line strong { color:var(--text-1); font:650 9px/1 var(--font-serif); }
+    .cvo-role-tier { padding:2px 4px; border:1px solid var(--border-subtle); border-radius:var(--r-pill); color:var(--text-3); font:600 6.8px/1 var(--font-mono); }
+    .cvo-role-card p { margin:0; overflow:hidden; color:var(--text-2); font:400 8px/1.35 var(--font-sans); white-space:nowrap; text-overflow:ellipsis; }
+    .cvo-role-codex { min-width:74px; display:flex; flex-direction:column; align-items:flex-end; gap:4px; }
+    .cvo-role-state { display:flex; align-items:center; gap:4px; color:var(--text-3); font:600 7.2px/1 var(--font-mono); }
+    .cvo-role-state::before { width:4px; height:4px; border-radius:50%; background:var(--accent-green); content:''; }
+    .cvo-role-state[data-state="pending"] { color:var(--accent-amber); }
+    .cvo-role-state[data-state="pending"]::before { background:var(--accent-amber); }
+    .cvo-role-open { min-height:24px; display:flex; align-items:center; padding:0; border:0; color:var(--brand-hover); background:transparent; font:600 7.2px/1 var(--font-sans); cursor:pointer; }
+    .cvo-role-open:hover { text-decoration:underline; text-underline-offset:2px; }
+    .cvo-codex-peek { margin-top:6px; padding:8px 9px; border:1px solid var(--brand-border); border-radius:var(--r-sm); background:linear-gradient(135deg,var(--brand-soft),rgba(21,17,15,.86)); }
+    .cvo-codex-peek[hidden] { display:none; }
+    .cvo-codex-peek-head { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
+    .cvo-codex-peek-head b { color:var(--gold); font:700 7.2px/1 var(--font-mono); letter-spacing:.1em; }
+    .cvo-codex-peek-head strong { min-width:0; flex:1; color:var(--text-1); font:650 8.5px/1 var(--font-serif); }
+    .cvo-codex-peek-head span { color:var(--text-3); font:600 7.2px/1 var(--font-mono); }
+    .cvo-codex-peek-close { width:24px; height:24px; display:flex; align-items:center; justify-content:center; padding:0; border:0; color:var(--text-3); background:transparent; cursor:pointer; }
+    .cvo-codex-peek-close svg { width:9px; height:9px; }
+    .cvo-codex-bridge { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:7px; }
+    .cvo-codex-side { padding:6px 7px; border:1px solid var(--border-subtle); border-radius:var(--r-xs); background:var(--surface-hover-subtle); }
+    .cvo-codex-side b { display:block; margin-bottom:3px; color:var(--text-3); font:600 6.8px/1 var(--font-mono); }
+    .cvo-codex-side span { color:var(--text-2); font:500 7.8px/1.35 var(--font-sans); }
+    .cvo-codex-arrow { color:var(--brand-hover); font:700 9px/1 var(--font-mono); }
+
     .cvo-rule-list,.cvo-hook-list { display:grid; gap:6px; }
-    .cvo-rule-item,.cvo-hook-item { display:grid; grid-template-columns:24px minmax(0,1fr); gap:8px; padding:8px; border:1px solid var(--border-subtle); border-radius:var(--r-sm); background:var(--surface-hover-subtle); }
-    .cvo-rule-item b,.cvo-hook-item b { color:var(--gold); font:700 8px/1 var(--font-mono); }
-    .cvo-rule-item span,.cvo-hook-item span { color:var(--text-2); font:400 8.5px/1.42 var(--font-sans); }
+    .cvo-rule-item { display:grid; grid-template-columns:24px minmax(0,1fr); gap:8px; padding:8px; border:1px solid var(--border-subtle); border-radius:var(--r-sm); background:var(--surface-hover-subtle); }
+    .cvo-rule-item b { color:var(--gold); font:700 8px/1 var(--font-mono); }
+    .cvo-rule-item span { color:var(--text-2); font:400 8.5px/1.42 var(--font-sans); }
+    .cvo-hook-card { overflow:hidden; border:1px solid var(--border-subtle); border-radius:var(--r-sm); background:var(--surface-hover-subtle); }
+    .cvo-hook-card.cvo-is-active { border-color:var(--brand-border); background:color-mix(in srgb,var(--brand-soft) 62%,var(--surface-hover-subtle)); }
+    .cvo-hook-summary { width:100%; display:grid; grid-template-columns:31px minmax(0,1fr) 10px; align-items:start; gap:7px; padding:7px 8px; border:0; color:inherit; background:transparent; text-align:left; cursor:pointer; }
+    .cvo-hook-id { padding-top:2px; color:var(--gold); font:700 7.5px/1 var(--font-mono); }
+    .cvo-hook-copy { min-width:0; }
+    .cvo-hook-copy > span { display:block; color:var(--text-2); font:500 8.3px/1.35 var(--font-sans); }
+    .cvo-hook-chips { display:flex; flex-wrap:wrap; gap:3px; margin-top:5px; }
+    .cvo-hook-chip { padding:2px 4px; border:1px solid var(--border-subtle); border-radius:var(--r-pill); color:var(--text-3); background:rgba(255,255,255,.018); font:600 6.5px/1 var(--font-mono); font-style:normal; }
+    .cvo-hook-chip[data-tone="status"] { color:#86efac; border-color:rgba(16,185,129,.23); background:rgba(16,185,129,.07); }
+    .cvo-hook-chip[data-tone="timing"] { color:var(--gold); border-color:rgba(214,169,55,.24); background:rgba(214,169,55,.06); }
+    .cvo-hook-chip[data-tone="core"] { color:var(--brand-hover); border-color:var(--brand-border); background:var(--brand-soft); }
+    .cvo-hook-chevron { width:9px; height:9px; margin-top:2px; color:var(--text-4); transition:transform var(--t-fast) var(--ease); }
+    .cvo-hook-card.cvo-is-active .cvo-hook-chevron { transform:rotate(90deg); }
+    .cvo-hook-detail { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; padding:0 8px 8px 46px; }
+    .cvo-hook-detail[hidden] { display:none; }
+    .cvo-hook-payoff { padding:6px 7px; border:1px solid color-mix(in srgb,var(--gold) 22%,var(--border-subtle)); border-radius:var(--r-xs); background:rgba(214,169,55,.045); }
+    .cvo-hook-payoff b { display:block; margin-bottom:3px; color:var(--gold); font:650 6.8px/1 var(--font-mono); letter-spacing:.08em; }
+    .cvo-hook-payoff span { color:var(--text-2); font:500 7.8px/1.38 var(--font-sans); }
+    .cvo-hook-facts { min-width:78px; display:grid; align-content:center; gap:4px; color:var(--text-3); font:500 6.8px/1.25 var(--font-mono); }
+    .cvo-hook-facts b { color:var(--text-3); font-weight:600; }
     .cvo-edit-area { width:100%; height:100%; min-height:188px; resize:none; padding:10px 11px; border:1px solid var(--brand-border); border-radius:var(--r-sm); outline:0; color:var(--text-1); background:var(--color-app); font:400 10px/1.62 var(--font-sans); }
 
     .cvo-comment-rail { min-width:0; overflow-y:auto; padding:8px; border-left:1px solid var(--border); background:rgba(28,25,23,.72); scrollbar-width:thin; scrollbar-color:var(--border-default) transparent; }
@@ -996,7 +1085,7 @@
               <article class="cvo-section-slide" data-section="volumeMap" aria-label="卷纲">
                 <header class="cvo-slide-head">
                   <span class="cvo-slide-index">02 / 05</span>
-                  <div class="cvo-slide-title"><strong>卷纲</strong><span>volumeMap · Markdown / CM6</span></div>
+                  <div class="cvo-slide-title"><strong>卷纲</strong><span>volumeMap · Markdown / 卷级结构</span></div>
                   <span class="cvo-section-count" title="1 条待处理建议">1</span>
                   <button class="cvo-section-action cvo-is-on" type="button" data-action="annotation" aria-pressed="true" title="关闭批注模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg></button>
                   <button class="cvo-section-action" type="button" data-action="edit" aria-label="编辑 volumeMap" title="编辑此段"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
@@ -1004,16 +1093,88 @@
                 <div class="cvo-slide-grid">
                   <div class="cvo-section-canvas">
                     <div class="cvo-read-content">
-                      <div class="cvo-section-kicker">三卷推进</div>
-                      <div class="cvo-volume-flow">
-                        <div class="cvo-volume-beat"><b>卷一</b><div><strong>失声潮碑</strong><span>发现潮历被人为改写，沈照川被迫借名离州。</span></div></div>
-                        <div class="cvo-volume-beat"><b>卷二</b><div><strong>借名渡海</strong><span>三人穿越禁航线，寻找旧王朝的第十四州。</span></div></div>
-                        <div class="cvo-volume-beat"><b>卷三</b><div><strong>永夜归鞘</strong><span data-anchor="volume-causality" class="cvo-annotation-mark">以归还所有借名为代价封闭海眼。</span></div></div>
+                      <div class="cvo-section-kicker">卷脊 · 03 VOLUMES</div>
+                      <div class="cvo-volume-deck">
+                        <div class="cvo-volume-tabs" role="tablist" aria-label="卷纲卷次">
+                          <button class="cvo-volume-tab" id="cvo-volume-tab-0" type="button" role="tab" aria-selected="false" aria-controls="cvo-volume-panel-0" data-volume-tab="0"><span class="cvo-volume-tab-index">01</span><span class="cvo-volume-tab-copy"><strong>失声潮碑</strong><span>离州 · 建立代价</span></span></button>
+                          <button class="cvo-volume-tab" id="cvo-volume-tab-1" type="button" role="tab" aria-selected="false" aria-controls="cvo-volume-panel-1" data-volume-tab="1"><span class="cvo-volume-tab-index">02</span><span class="cvo-volume-tab-copy"><strong>借名渡海</strong><span>远航 · 逼近真相</span></span></button>
+                          <button class="cvo-volume-tab cvo-is-active" id="cvo-volume-tab-2" type="button" role="tab" aria-selected="true" aria-controls="cvo-volume-panel-2" data-volume-tab="2"><span class="cvo-volume-tab-index">03</span><span class="cvo-volume-tab-copy"><strong>永夜归鞘</strong><span>终局 · 兑现承诺</span></span></button>
+                        </div>
+
+                        <article class="cvo-volume-panel" id="cvo-volume-panel-0" role="tabpanel" aria-labelledby="cvo-volume-tab-0" data-volume-panel="0" hidden>
+                          <header class="cvo-volume-panel-head"><b>01</b><span class="cvo-volume-heading"><strong>失声潮碑</strong><span>主题：姓名与归属 · 惊疑 → 决绝</span></span><span class="cvo-volume-tone">开局卷</span></header>
+                          <div class="cvo-volume-panel-body">
+                            <div><span class="cvo-volume-label">Objective</span><p class="cvo-volume-objective">让沈照川亲眼确认潮历被改写，并以借名离州完成第一次不可逆选择。</p><span class="cvo-volume-label">Key Results</span><div class="cvo-volume-krs"><span class="cvo-volume-kr"><b>KR1</b><span>失声潮碑显出第十四道刻痕。</span></span><span class="cvo-volume-kr"><b>KR2</b><span>水门关闭前组成三人远航队。</span></span><span class="cvo-volume-kr"><b>KR3</b><span>建立“借名七日失忆”的可见代价。</span></span></div></div>
+                            <div class="cvo-volume-facts"><div class="cvo-volume-fact"><span class="cvo-volume-label">卷间承诺</span><p>第十四道刻痕指向禁航线外的旧州。</p></div><div class="cvo-volume-fact" data-kind="irreversible"><span class="cvo-volume-label">不可逆事件</span><p>沈照川借用亡兄之名，永久离开原籍。</p></div></div>
+                          </div>
+                        </article>
+
+                        <article class="cvo-volume-panel" id="cvo-volume-panel-1" role="tabpanel" aria-labelledby="cvo-volume-tab-1" data-volume-panel="1" hidden>
+                          <header class="cvo-volume-panel-head"><b>02</b><span class="cvo-volume-heading"><strong>借名渡海</strong><span>主题：信任与冒名 · 昂扬 → 窒息</span></span><span class="cvo-volume-tone">远航卷</span></header>
+                          <div class="cvo-volume-panel-body">
+                            <div><span class="cvo-volume-label">Objective</span><p class="cvo-volume-objective">穿过禁航线抵达第十四州，验证潮碑失声并非天灾。</p><span class="cvo-volume-label">Key Results</span><div class="cvo-volume-krs"><span class="cvo-volume-kr"><b>KR1</b><span>三次借名分别暴露不同记忆代价。</span></span><span class="cvo-volume-kr"><b>KR2</b><span>闻潮生承认自己参与改写潮历。</span></span><span class="cvo-volume-kr"><b>KR3</b><span>找到海眼吞名而非吞人的证据。</span></span></div></div>
+                            <div class="cvo-volume-facts"><div class="cvo-volume-fact"><span class="cvo-volume-label">卷间承诺</span><p>旧州档案将海眼与王朝名册绑定。</p></div><div class="cvo-volume-fact" data-kind="irreversible"><span class="cvo-volume-label">不可逆事件</span><p>三人烧毁返航潮图，只能继续深入。</p></div></div>
+                          </div>
+                        </article>
+
+                        <article class="cvo-volume-panel" id="cvo-volume-panel-2" role="tabpanel" aria-labelledby="cvo-volume-tab-2" data-volume-panel="2">
+                          <header class="cvo-volume-panel-head"><b>03</b><span class="cvo-volume-heading"><strong>永夜归鞘</strong><span>主题：偿还与自我命名 · 压抑 → 清明</span></span><span class="cvo-volume-tone">终局卷</span></header>
+                          <div class="cvo-volume-panel-body">
+                            <div><span class="cvo-volume-label">Objective</span><p class="cvo-volume-objective">封闭海眼，让所有借来的名字回到原主，并保住十三州最后一次退潮。</p><span class="cvo-volume-label">Key Results</span><div class="cvo-volume-krs"><span class="cvo-volume-kr"><b>KR1</b><span data-anchor="volume-causality" class="cvo-annotation-mark">在中点揭示第十四州名册就是海眼的锁。</span></span><span class="cvo-volume-kr"><b>KR2</b><span>闻潮生公开错误潮历并承担反噬。</span></span><span class="cvo-volume-kr"><b>KR3</b><span>沈照川主动归还最后一个借名。</span></span></div></div>
+                            <div class="cvo-volume-facts"><div class="cvo-volume-fact"><span class="cvo-volume-label">卷间承诺</span><p>兑现潮碑刻痕、旧州名册与摆渡代价。</p></div><div class="cvo-volume-fact" data-kind="irreversible"><span class="cvo-volume-label">不可逆事件</span><p>海眼封闭；所有借名归还，旧王朝从史册消失。</p></div><div class="cvo-volume-principles">节奏原则 · 6 条</div></div>
+                          </div>
+                        </article>
                       </div>
                     </div>
-                    <textarea class="cvo-edit-area" hidden>卷一：失声潮碑
-卷二：借名渡海
-卷三：永夜归鞘</textarea>
+                    <textarea class="cvo-edit-area" hidden>## 第一卷｜失声潮碑
+### 情绪曲线
+惊疑 → 决绝
+### Objective
+让沈照川确认潮历被改写，并以借名离州完成第一次不可逆选择。
+### Key Results
+- KR1：失声潮碑显出第十四道刻痕。
+- KR2：水门关闭前组成三人远航队。
+- KR3：建立“借名七日失忆”的可见代价。
+### 卷间承诺
+第十四道刻痕指向禁航线外的旧州。
+### 不可逆事件
+沈照川借用亡兄之名，永久离开原籍。
+
+## 第二卷｜借名渡海
+### 情绪曲线
+昂扬 → 窒息
+### Objective
+穿过禁航线抵达第十四州，验证潮碑失声并非天灾。
+### Key Results
+- KR1：三次借名分别暴露不同记忆代价。
+- KR2：闻潮生承认自己参与改写潮历。
+- KR3：找到海眼吞名而非吞人的证据。
+### 卷间承诺
+旧州档案将海眼与王朝名册绑定。
+### 不可逆事件
+三人烧毁返航潮图，只能继续深入。
+
+## 第三卷｜永夜归鞘
+### 情绪曲线
+压抑 → 清明
+### Objective
+封闭海眼，让所有借来的名字回到原主，并保住十三州最后一次退潮。
+### Key Results
+- KR1：在中点揭示第十四州名册就是海眼的锁。
+- KR2：闻潮生公开错误潮历并承担反噬。
+- KR3：沈照川主动归还最后一个借名。
+### 卷间承诺
+兑现潮碑刻痕、旧州名册与摆渡代价。
+### 不可逆事件
+海眼封闭；所有借名归还，旧王朝从史册消失。
+
+## 节奏原则
+1. 每卷只承载一次不可逆身份变化。
+2. 每十章推进或压迫至少一条核心钩子。
+3. 每卷中点必须改变一次读者对核心谜团的理解。
+4. 卷间承诺最迟在下一卷前三分之一重新出现。
+5. 终局回收优先兑现角色代价，再解释世界机制。
+6. 视角切换只发生在信息收益高于情绪损失时。</textarea>
                   </div>
                   <aside class="cvo-comment-rail" aria-label="卷纲评论">
                     <div class="cvo-comment-head"><b>评论</b><span>1 OPEN</span></div>
@@ -1030,24 +1191,67 @@
               <article class="cvo-section-slide" data-section="roles" aria-label="角色">
                 <header class="cvo-slide-head">
                   <span class="cvo-slide-index">03 / 05</span>
-                  <div class="cvo-slide-title"><strong>角色</strong><span>roles · 结构化编辑</span></div>
+                  <div class="cvo-slide-title"><strong>角色</strong><span>roles · 秘典派生预览</span></div>
                   <span class="cvo-section-count" title="1 条待处理建议">1</span>
                   <button class="cvo-section-action cvo-is-on" type="button" data-action="annotation" aria-pressed="true" title="切换为只读视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg></button>
+                  <button class="cvo-codex-link" type="button" data-action="open-codex" data-codex-target="character-wen" aria-controls="cvo-codex-peek" aria-expanded="false" aria-label="在秘典中查看闻潮生"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/><path d="m13 8 3 3-3 3M8 11h8"/></svg>秘典</button>
                   <button class="cvo-section-action" type="button" data-action="edit" aria-label="编辑 roles" title="编辑此段"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
                 </header>
                 <div class="cvo-slide-grid">
                   <div class="cvo-section-canvas">
                     <div class="cvo-read-content">
-                      <div class="cvo-section-kicker">角色驱动力</div>
-                      <div class="cvo-role-list">
-                        <div class="cvo-role-card"><strong>沈照川</strong><p>退潮剑客；寻找被海眼夺走的本名。</p><em>恐惧 · 被遗忘</em></div>
-                        <div class="cvo-role-card"><strong>闻潮生</strong><p><span class="cvo-annotation-mark" data-anchor="role-motive">掌握错误潮历，却没有必须公开它的即时压力。</span></p><em>秘密 · 潮碑官</em></div>
-                        <div class="cvo-role-card"><strong>阿迭</strong><p>无名摆渡人；记得旧王朝每一个失踪者。</p><em>执念 · 归还名字</em></div>
+                      <div class="cvo-section-kicker">角色 · CODEX LINK</div>
+                      <div class="cvo-role-toolbar">
+                        <span class="cvo-role-source"><i class="cvo-role-source-dot"></i>秘典为权威源 · 本稿显示角色提案与同步状态</span>
+                        <button class="cvo-codex-link" type="button" data-action="open-codex" data-codex-target="character-wen" aria-controls="cvo-codex-peek" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 12h8M13 7l5 5-5 5"/></svg>在秘典中对照</button>
                       </div>
+                      <div class="cvo-role-list">
+                        <article class="cvo-role-card" data-codex-entry="character-shen" data-codex-name="沈照川" data-codex-version="v4" data-codex-state="已同步" data-draft-summary="本稿：补全被夺名后的当前状态" data-codex-summary="秘典：退潮剑客 · 寻回本名">
+                          <span class="cvo-role-avatar">沈</span>
+                          <div class="cvo-role-main"><div class="cvo-role-line"><strong>沈照川</strong><span class="cvo-role-tier">major</span></div><p>核心标签 · 退潮剑客；主角弧线 · 从借名求生到主动归还。</p></div>
+                          <div class="cvo-role-codex"><span class="cvo-role-state">已同步 · v4</span><button class="cvo-role-open" type="button" data-action="open-codex" aria-controls="cvo-codex-peek" aria-expanded="false">在秘典中查看 ↗</button></div>
+                        </article>
+                        <article class="cvo-role-card" data-codex-entry="character-wen" data-codex-name="闻潮生" data-codex-version="v6" data-codex-state="待合并" data-draft-summary="本稿：增加碑官身份七日内失效的压力" data-codex-summary="秘典：潮碑官 · 掌握错误潮历">
+                          <span class="cvo-role-avatar">闻</span>
+                          <div class="cvo-role-main"><div class="cvo-role-line"><strong>闻潮生</strong><span class="cvo-role-tier">major</span></div><p><span class="cvo-annotation-mark" data-anchor="role-motive">内在驱动 · 守住旧州；当前仍缺必须公开潮历的即时压力。</span></p></div>
+                          <div class="cvo-role-codex"><span class="cvo-role-state" data-state="pending">待合并 · v6</span><button class="cvo-role-open" type="button" data-action="open-codex" aria-controls="cvo-codex-peek" aria-expanded="false">在秘典中对照 ↗</button></div>
+                        </article>
+                        <article class="cvo-role-card" data-codex-entry="character-a-die" data-codex-name="阿迭" data-codex-version="v2" data-codex-state="已同步" data-draft-summary="本稿：补充第十四州关系网络" data-codex-summary="秘典：无名摆渡人 · 归还失踪者名字">
+                          <span class="cvo-role-avatar">迭</span>
+                          <div class="cvo-role-main"><div class="cvo-role-line"><strong>阿迭</strong><span class="cvo-role-tier">minor</span></div><p>反差细节 · 从不记活人姓名，却记得每个失踪者。</p></div>
+                          <div class="cvo-role-codex"><span class="cvo-role-state">已同步 · v2</span><button class="cvo-role-open" type="button" data-action="open-codex" aria-controls="cvo-codex-peek" aria-expanded="false">在秘典中查看 ↗</button></div>
+                        </article>
+                      </div>
+                      <aside class="cvo-codex-peek" id="cvo-codex-peek" role="region" aria-labelledby="cvo-codex-peek-name" aria-live="polite" hidden>
+                        <header class="cvo-codex-peek-head"><b>CODEX / 秘典</b><strong id="cvo-codex-peek-name">闻潮生</strong><span id="cvo-codex-peek-version">v6 · 待合并</span><button class="cvo-codex-peek-close" id="cvo-codex-peek-close" type="button" aria-label="关闭秘典对照"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 6-12 12M6 6l12 12"/></svg></button></header>
+                        <div class="cvo-codex-bridge"><div class="cvo-codex-side"><b>本稿提案</b><span id="cvo-codex-draft-summary">增加碑官身份七日内失效的压力</span></div><span class="cvo-codex-arrow">→</span><div class="cvo-codex-side"><b>秘典当前</b><span id="cvo-codex-current-summary">潮碑官 · 掌握错误潮历</span></div></div>
+                      </aside>
                     </div>
-                    <textarea class="cvo-edit-area" hidden>沈照川｜退潮剑客｜寻找被夺走的本名
-闻潮生｜潮碑官｜掌握错误潮历
-阿迭｜无名摆渡人｜归还失踪者的名字</textarea>
+                    <textarea class="cvo-edit-area" hidden>---ROLE---
+tier: major
+name: 沈照川
+---CONTENT---
+## 核心标签
+退潮剑客；借名者。
+## 反差细节
+替别人记名字，却正在遗忘自己的名字。
+## 人物小传
+寻找被海眼夺走的本名。
+## 主角弧线
+从借名求生到主动归还。
+## 当前现状
+借用亡兄之名离州。
+## 关系网络 / 内在驱动 / 成长弧光
+与闻潮生互相利用，最终选择相信对方。
+
+---ROLE---
+tier: major
+name: 闻潮生
+---CONTENT---
+## 核心标签
+潮碑官；错误潮历的知情者。
+## 当前现状
+碑官身份将在七日内失效。</textarea>
                   </div>
                   <aside class="cvo-comment-rail" aria-label="角色评论">
                     <div class="cvo-comment-head"><b>评论</b><span>1 OPEN</span></div>
@@ -1096,7 +1300,7 @@
               <article class="cvo-section-slide" data-section="pendingHooks" aria-label="初始伏笔">
                 <header class="cvo-slide-head">
                   <span class="cvo-slide-index">05 / 05</span>
-                  <div class="cvo-slide-title"><strong>初始伏笔</strong><span>pendingHooks · partial</span></div>
+                  <div class="cvo-slide-title"><strong>初始伏笔</strong><span>pendingHooks · 10-field GFM</span></div>
                   <span class="cvo-section-count" title="1 条待处理建议">1</span>
                   <button class="cvo-section-action cvo-is-on" type="button" data-action="annotation" aria-pressed="true" title="关闭批注模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg></button>
                   <button class="cvo-section-action" type="button" data-action="edit" aria-label="编辑 pendingHooks" title="编辑此段"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
@@ -1104,15 +1308,27 @@
                 <div class="cvo-slide-grid">
                   <div class="cvo-section-canvas">
                     <div class="cvo-read-content">
-                      <div class="cvo-section-kicker">待回收线索 · 2 / 3</div>
-                      <div class="cvo-hook-list">
-                        <div class="cvo-hook-item"><b>H1</b><span>失声潮碑背面的第十四道刻痕。</span></div>
-                        <div class="cvo-hook-item"><b>H2</b><span data-anchor="hook-payoff" class="cvo-annotation-mark">摆渡人从不收银钱，只收旅客忘不掉的一句话。</span></div>
-                        <div class="cvo-hook-item"><b>H3</b><span>第三条伏笔尚未补齐。</span></div>
+                      <div class="cvo-section-kicker">3 条 · 3 待回收 · 1 核心</div>
+                      <div class="cvo-hook-list" role="tablist" aria-label="伏笔详情">
+                        <article class="cvo-hook-card" data-hook-card="H001">
+                          <button class="cvo-hook-summary" id="cvo-hook-toggle-H001" type="button" role="tab" data-hook-toggle="H001" aria-selected="false" aria-expanded="false" aria-controls="cvo-hook-detail-H001"><span class="cvo-hook-id">H001</span><span class="cvo-hook-copy"><span>失声潮碑背面的第十四道刻痕。</span><span class="cvo-hook-chips"><i class="cvo-hook-chip">mystery</i><i class="cvo-hook-chip" data-tone="status">planted</i><i class="cvo-hook-chip" data-tone="timing">slow-burn</i><i class="cvo-hook-chip" data-tone="core">CORE</i></span></span><svg class="cvo-hook-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></button>
+                          <div class="cvo-hook-detail" id="cvo-hook-detail-H001" role="tabpanel" aria-labelledby="cvo-hook-toggle-H001" hidden><div class="cvo-hook-payoff"><b>回收承诺 · expectedPayoff</b><span>揭示第十四州被从潮历中抹去的原因。</span></div><div class="cvo-hook-facts"><span><b>推进</b> 0 → 0</span><span><b>notes</b> 碑面雨后显形</span></div></div>
+                        </article>
+                        <article class="cvo-hook-card cvo-is-active" data-hook-card="H002">
+                          <button class="cvo-hook-summary" id="cvo-hook-toggle-H002" type="button" role="tab" data-hook-toggle="H002" aria-selected="true" aria-expanded="true" aria-controls="cvo-hook-detail-H002"><span class="cvo-hook-id">H002</span><span class="cvo-hook-copy"><span>摆渡人从不收银钱，只收旅客忘不掉的一句话。</span><span class="cvo-hook-chips"><i class="cvo-hook-chip">rule</i><i class="cvo-hook-chip" data-tone="status">planted</i><i class="cvo-hook-chip" data-tone="timing">endgame</i></span></span><svg class="cvo-hook-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></button>
+                          <div class="cvo-hook-detail" id="cvo-hook-detail-H002" role="tabpanel" aria-labelledby="cvo-hook-toggle-H002"><div class="cvo-hook-payoff"><b>回收承诺 · expectedPayoff</b><span data-anchor="hook-payoff" class="cvo-annotation-mark">第三卷归还名字时，所有被收走的话成为旧州名册的证词。</span></div><div class="cvo-hook-facts"><span><b>推进</b> 0 → 0</span><span><b>notes</b> 第二卷需再压迫</span></div></div>
+                        </article>
+                        <article class="cvo-hook-card" data-hook-card="H003">
+                          <button class="cvo-hook-summary" id="cvo-hook-toggle-H003" type="button" role="tab" data-hook-toggle="H003" aria-selected="false" aria-expanded="false" aria-controls="cvo-hook-detail-H003"><span class="cvo-hook-id">H003</span><span class="cvo-hook-copy"><span>每次借名后，原主的旧伤会短暂出现在借名者身上。</span><span class="cvo-hook-chips"><i class="cvo-hook-chip">character</i><i class="cvo-hook-chip" data-tone="status">planted</i><i class="cvo-hook-chip" data-tone="timing">near-term</i></span></span><svg class="cvo-hook-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></button>
+                          <div class="cvo-hook-detail" id="cvo-hook-detail-H003" role="tabpanel" aria-labelledby="cvo-hook-toggle-H003" hidden><div class="cvo-hook-payoff"><b>回收承诺 · expectedPayoff</b><span>以旧伤定位最后一个被借走的名字。</span></div><div class="cvo-hook-facts"><span><b>推进</b> 0 → 0</span><span><b>notes</b> 与主角弧线合流</span></div></div>
+                        </article>
                       </div>
                     </div>
-                    <textarea class="cvo-edit-area" hidden>失声潮碑背面的第十四道刻痕。
-摆渡人从不收银钱，只收旅客忘不掉的一句话。</textarea>
+                    <textarea class="cvo-edit-area" hidden>| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |
+|---|---|---|---|---:|---:|---|---|---|---|
+| H001 | 失声潮碑背面的第十四道刻痕 | mystery | planted | 0 | 0 | 揭示第十四州被从潮历中抹去的原因 | slow-burn | true | 碑面雨后显形；卷二末回收 |
+| H002 | 摆渡人只收旅客忘不掉的一句话 | rule | planted | 0 | 0 | 所有被收走的话成为旧州名册的证词 | endgame | false | 第二卷需再压迫 |
+| H003 | 借名后旧伤转移到借名者身上 | character | planted | 0 | 0 | 以旧伤定位最后一个被借走的名字 | near-term | false | 与主角弧线合流；卷三中段回收 |</textarea>
                   </div>
                   <aside class="cvo-comment-rail" aria-label="初始伏笔评论">
                     <div class="cvo-comment-head"><b>评论</b><span>1 OPEN</span></div>
@@ -1284,6 +1500,12 @@
       var selectedIssue = 'role-motive';
       var aiActiveIssues = new Set();
       var checkedIssues = new Set();
+      var volumeTabs = Array.from(document.querySelectorAll('[data-volume-tab]'));
+      var volumePanels = Array.from(document.querySelectorAll('[data-volume-panel]'));
+      var roleCards = Array.from(document.querySelectorAll('[data-codex-entry]'));
+      var codexPeek = document.getElementById('cvo-codex-peek');
+      var codexOpener = null;
+      var hookCards = Array.from(document.querySelectorAll('[data-hook-card]'));
       var sectionLabels = [
         { key:'storyFrame', short:'世界', full:'世界设定' },
         { key:'volumeMap', short:'卷纲', full:'卷纲' },
@@ -1411,6 +1633,59 @@
         requestAnimationFrame(updateProbe);
       }
 
+      function setActiveVolume(index) {
+        var nextIndex = Math.max(0,Math.min(volumePanels.length - 1,Number(index)));
+        volumeTabs.forEach(function (tab, tabIndex) {
+          var active = tabIndex === nextIndex;
+          tab.classList.toggle('cvo-is-active',active);
+          tab.setAttribute('aria-selected',String(active));
+          tab.tabIndex = active ? 0 : -1;
+        });
+        volumePanels.forEach(function (panel, panelIndex) {
+          panel.hidden = panelIndex !== nextIndex;
+        });
+        requestAnimationFrame(updateProbe);
+      }
+
+      function openCodexPeek(trigger) {
+        if (!codexPeek) return;
+        codexOpener = trigger;
+        document.querySelectorAll('[data-action="open-codex"]').forEach(function (button) {
+          button.setAttribute('aria-expanded',String(button === trigger));
+        });
+        var targetId = trigger.dataset.codexTarget;
+        var roleCard = trigger.closest('[data-codex-entry]');
+        if (!roleCard && targetId) {
+          roleCard = roleCards.find(function (card) { return card.dataset.codexEntry === targetId; });
+        }
+        if (!roleCard) roleCard = roleCards[0];
+        roleCards.forEach(function (card) { card.classList.toggle('cvo-is-codex-target',card === roleCard); });
+        document.getElementById('cvo-codex-peek-name').textContent = roleCard.dataset.codexName;
+        document.getElementById('cvo-codex-peek-version').textContent = roleCard.dataset.codexVersion + ' · ' + roleCard.dataset.codexState;
+        document.getElementById('cvo-codex-draft-summary').textContent = roleCard.dataset.draftSummary.replace(/^本稿：/,'');
+        document.getElementById('cvo-codex-current-summary').textContent = roleCard.dataset.codexSummary.replace(/^秘典：/,'');
+        codexPeek.dataset.codexEntry = roleCard.dataset.codexEntry;
+        codexPeek.hidden = false;
+        codexPeek.scrollIntoView({ block:'nearest' });
+        requestAnimationFrame(updateProbe);
+      }
+
+      function setActiveHook(hookId) {
+        hookCards.forEach(function (card) {
+          var active = card.dataset.hookCard === hookId;
+          card.classList.toggle('cvo-is-active',active);
+          var toggle = card.querySelector('[data-hook-toggle]');
+          var detail = card.querySelector('.cvo-hook-detail');
+          if (toggle) {
+            toggle.setAttribute('aria-expanded',String(active));
+            toggle.setAttribute('aria-selected',String(active));
+            toggle.tabIndex = active ? 0 : -1;
+          }
+          if (detail) detail.hidden = !active;
+        });
+        requestAnimationFrame(updateProbe);
+      }
+
       function annotationButtonForSlide(slide) {
         return slide ? slide.querySelector('[data-action="annotation"]') : null;
       }
@@ -1434,7 +1709,7 @@
       }
 
       function inlineContainerForAnchor(anchor) {
-        return anchor.closest('.cvo-section-copy,.cvo-volume-beat,.cvo-role-card,.cvo-rule-item,.cvo-hook-item') || anchor;
+        return anchor.closest('.cvo-section-copy,.cvo-volume-panel,.cvo-role-card,.cvo-rule-item,.cvo-hook-card') || anchor;
       }
 
       function renderInlineIssue(issueId) {
@@ -1444,6 +1719,7 @@
         if (!railCard || !anchor) return;
         var slide = anchor.closest('.cvo-section-slide');
         if (!slide || slide.classList.contains('cvo-annotations-off')) return;
+        if (anchor.closest('[hidden]')) return;
 
         var slot = document.createElement('div');
         slot.className = 'cvo-inline-comment-slot';
@@ -1501,6 +1777,10 @@
         selectedIssue = issueId;
         var anchor = document.querySelector('[data-anchor="' + issueId + '"]');
         if (anchor) {
+          var volumePanel = anchor.closest('[data-volume-panel]');
+          if (volumePanel) setActiveVolume(Number(volumePanel.dataset.volumePanel));
+          var hookCard = anchor.closest('[data-hook-card]');
+          if (hookCard) setActiveHook(hookCard.dataset.hookCard);
           setAnnotationMode(anchor.closest('.cvo-section-slide'),true);
           anchor.classList.remove('cvo-is-targeted');
           void anchor.offsetWidth;
@@ -1549,6 +1829,56 @@
       });
       sectionPrev.addEventListener('click',function () { setActiveSection(activeSectionIndex - 1,'edge'); });
       sectionNext.addEventListener('click',function () { setActiveSection(activeSectionIndex + 1,'edge'); });
+
+      volumeTabs.forEach(function (tab, index) {
+        tab.addEventListener('click',function () {
+          setActiveVolume(index);
+          renderInlineIssue(selectedIssue);
+        });
+        tab.addEventListener('keydown',function (event) {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          var next = event.key === 'ArrowRight'
+            ? Math.min(volumeTabs.length - 1,index + 1)
+            : Math.max(0,index - 1);
+          setActiveVolume(next);
+          renderInlineIssue(selectedIssue);
+          volumeTabs[next].focus();
+        });
+      });
+
+      document.querySelectorAll('[data-action="open-codex"]').forEach(function (button) {
+        button.addEventListener('click',function () { openCodexPeek(button); });
+      });
+      document.getElementById('cvo-codex-peek-close').addEventListener('click',function () {
+        codexPeek.hidden = true;
+        delete codexPeek.dataset.codexEntry;
+        roleCards.forEach(function (card) { card.classList.remove('cvo-is-codex-target'); });
+        document.querySelectorAll('[data-action="open-codex"]').forEach(function (button) {
+          button.setAttribute('aria-expanded','false');
+        });
+        if (codexOpener && codexOpener.isConnected) codexOpener.focus();
+        codexOpener = null;
+        requestAnimationFrame(updateProbe);
+      });
+
+      var hookToggles = Array.from(document.querySelectorAll('[data-hook-toggle]'));
+      hookToggles.forEach(function (button, index) {
+        button.addEventListener('click',function () {
+          setActiveHook(button.dataset.hookToggle);
+          renderInlineIssue(selectedIssue);
+        });
+        button.addEventListener('keydown',function (event) {
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          var next = event.key === 'ArrowDown'
+            ? Math.min(hookToggles.length - 1,index + 1)
+            : Math.max(0,index - 1);
+          setActiveHook(hookToggles[next].dataset.hookToggle);
+          renderInlineIssue(selectedIssue);
+          hookToggles[next].focus();
+        });
+      });
 
       document.querySelectorAll('[data-action="annotation"]').forEach(function (button) {
         var slide = button.closest('.cvo-section-slide');
@@ -1663,6 +1993,8 @@
 
       syncDrawer(activeCard);
       scrollToActive('auto');
+      setActiveVolume(2);
+      setActiveHook('H002');
       setActiveSection(activeSectionIndex,'init');
       selectIssue(selectedIssue);
       updateProbe();
@@ -1672,6 +2004,16 @@
 
       if (location.hash === '#cvo-self-test') {
         setTimeout(function () {
+          volumeTabs[0].click();
+          var volumeTabSwitch = volumeTabs[0].classList.contains('cvo-is-active') && !volumePanels[0].hidden && volumePanels[2].hidden;
+          setActiveVolume(2);
+          var codexTrigger = document.querySelector('[data-codex-entry="character-wen"] [data-action="open-codex"]');
+          codexTrigger.click();
+          var codexPeekOpened = !codexPeek.hidden && codexPeek.dataset.codexEntry === 'character-wen';
+          document.getElementById('cvo-codex-peek-close').click();
+          setActiveHook('H001');
+          var hookAccordion = !document.querySelector('[data-hook-card="H001"] .cvo-hook-detail').hidden && document.querySelector('[data-hook-card="H002"] .cvo-hook-detail').hidden;
+          setActiveHook('H002');
           var rolesSlide = document.querySelector('[data-section="roles"]');
           var rolesToggle = rolesSlide.querySelector('[data-action="annotation"]');
           var rolesRail = rolesSlide.querySelector('.cvo-comment-card[data-issue="role-motive"]');
@@ -1716,6 +2058,9 @@
           auditTarget.querySelector('.cvo-audit-check').click();
           setTimeout(function () {
             var result = {
+              volumeTabSwitch:volumeTabSwitch,
+              codexPeekOpened:codexPeekOpened,
+              hookAccordion:hookAccordion,
               inlineCardVisible:inlineCardVisible,
               annotationToggleHidesInline:annotationToggleHidesInline,
               railPersists:railPersists,
