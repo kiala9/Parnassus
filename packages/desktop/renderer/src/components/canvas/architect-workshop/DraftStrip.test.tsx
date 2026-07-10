@@ -195,7 +195,10 @@ describe('DraftStrip card rail', () => {
       expect(within(card).getAllByRole('tab')).toHaveLength(1)
       expect(within(card).getByRole('tab', { name: `草稿 ${index}` })).toHaveClass('aw-draft-face')
       expect(within(card).getByText(String(index))).toHaveClass('aw-draft-number')
-      expect(within(card).getByText(`v${(offset % 4) + 1}`, { exact: true })).toHaveClass('aw-draft-version')
+      const versionLabel = index === 4
+        ? 'v4 · 当前'
+        : `v${(offset % 4) + 1}`
+      expect(within(card).getByText(versionLabel, { exact: true })).toHaveClass('aw-draft-version')
     })
   })
 
@@ -302,11 +305,21 @@ describe('DraftStrip active version drawer', () => {
     expect(onCommitFork).toHaveBeenCalledWith('角色声口再修')
   })
 
-  it('does not render a save control when there is no forkable working edit', () => {
+  it('keeps the save control visible but disabled when there is no forkable edit', () => {
     renderDrawer({ canFork: false })
 
     expect(screen.getByLabelText('当前稿子版本')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /保存.*新版本/ })).not.toBeInTheDocument()
+    const save = screen.getByRole('button', { name: /保存.*新版本/ })
+    expect(save).toBeDisabled()
+    expect(save).toHaveAttribute('title', '当前没有可保存的编辑')
+  })
+
+  it('shows the UI-selected revision on the active card face', () => {
+    const { container } = renderDrawer({ activeRevision: 3 })
+    const activeCard = container.querySelector<HTMLElement>('.aw-draft-card[data-index="4"]')!
+
+    expect(within(activeCard).getByText('v3 · 当前', { exact: true })).toHaveClass('aw-draft-version')
+    expect(activeCard).toHaveAttribute('data-version', 'v3')
   })
 
   it('disables both revision rows and save while the workshop is running', () => {

@@ -169,14 +169,23 @@ describe('SectionDeck progress + edges (T2)', () => {
     expect(within(volume).getByLabelText('2 条待处理')).toHaveTextContent('2')
   })
 
-  it('does not render prev on first section or next on last (dead-control)', () => {
-    const { rerender } = render(deck('storyFrame'))
-    expect(screen.queryByRole('button', { name: /上一节/ })).toBeNull()
+  it('keeps boundary edge controls visible and disabled as the boss exception', async () => {
+    const onChange = vi.fn()
+    const { rerender } = render(deck('storyFrame', onChange))
+    const firstBoundary = screen.getByRole('button', { name: '上一节（已是第一节）' })
+    expect(firstBoundary).toBeDisabled()
+    expect(firstBoundary).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('button', { name: /下一节：卷纲/ })).toBeInTheDocument()
+    await userEvent.click(firstBoundary)
+    expect(onChange).not.toHaveBeenCalled()
 
-    rerender(deck('pendingHooks'))
+    rerender(deck('pendingHooks', onChange))
     expect(screen.getByRole('button', { name: /上一节：规则/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /下一节/ })).toBeNull()
+    const lastBoundary = screen.getByRole('button', { name: '下一节（已是最后一节）' })
+    expect(lastBoundary).toBeDisabled()
+    expect(lastBoundary).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(lastBoundary)
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it('edge buttons navigate to adjacent sections', async () => {

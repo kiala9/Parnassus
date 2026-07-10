@@ -250,6 +250,15 @@ export function DraftStrip({
     onCommitFork(trimmed)
   }, [actionsDisabled, canFork, onCommitFork])
 
+  const saveDisabled = Boolean(actionsDisabled || !canFork || !onCommitFork)
+  const saveTitle = actionsDisabled
+    ? '工作室运行中，暂时无法保存新版本'
+    : !onCommitFork
+      ? '当前环境不支持保存新版本'
+      : !canFork
+        ? '当前没有可保存的编辑'
+        : '保存当前编辑为新版本'
+
   return (
     <section className="aw-drafts-wrap aw-strip-shell" aria-label="稿件导航">
       <div className="aw-strip-top">
@@ -291,14 +300,15 @@ export function DraftStrip({
           const badge = statusBadge(d.status)
           const label = statusLabel(d.status)
           const isWorking = d.hasWorkingDraft === true
-          const version = d.activeRevision ?? 1
+          const summaryVersion = d.activeRevision ?? 1
+          const version = isActive ? activeRevision ?? summaryVersion : summaryVersion
           const score = d.auditTotalScore
           const scoreBand = score === undefined ? undefined : scoreBucket(score)
           const drawerDraft = isActive && activeDraft?.index === d.index ? activeDraft : null
           const drawerId = `aw-version-drawer-${d.index}`
           const drawerRevisions = [...(drawerDraft?.revisions ?? [])]
             .sort((a, b) => b.version - a.version)
-          const drawerActiveRevision = activeRevision ?? drawerDraft?.activeRevision ?? version
+          const drawerActiveRevision = activeRevision ?? drawerDraft?.activeRevision ?? summaryVersion
           const drawerFinalRevision = finalRevisionForActive ?? drawerDraft?.finalRevision
           return (
             <article
@@ -342,7 +352,9 @@ export function DraftStrip({
                   {label}
                 </span>
                 <span className="aw-draft-number">{d.index}</span>
-                <span className="aw-draft-version">v{version}</span>
+                <span className="aw-draft-version">
+                  v{version}{isActive ? ' · 当前' : ''}
+                </span>
                 {score !== undefined && scoreBand !== undefined && (
                   <span className="aw-draft-score" data-band={scoreBand} aria-hidden>
                     <span>审阅</span>
@@ -410,18 +422,17 @@ export function DraftStrip({
                       )
                     })}
                   </div>
-                  {canFork && onCommitFork && (
-                    <footer className="aw-version-foot">
-                      <button
-                        type="button"
-                        className="aw-version-save"
-                        onClick={handleDrawerFork}
-                        disabled={actionsDisabled}
-                      >
-                        + 保存当前编辑为新版本
-                      </button>
-                    </footer>
-                  )}
+                  <footer className="aw-version-foot">
+                    <button
+                      type="button"
+                      className="aw-version-save"
+                      onClick={handleDrawerFork}
+                      disabled={saveDisabled}
+                      title={saveTitle}
+                    >
+                      + 保存当前编辑为新版本
+                    </button>
+                  </footer>
                   </div>
                 </section>
               )}

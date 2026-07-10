@@ -38,30 +38,41 @@ function padIndex(i: number): string {
 
 function EdgeButton(props: {
   side: 'left' | 'right'
-  field: EditableField
-  index: number
-  meta: SectionDeckMeta
+  field: EditableField | null
+  index: number | null
+  meta: SectionDeckMeta | null
   onGo: (field: EditableField) => void
 }): JSX.Element {
-  const status = props.meta.sectionStatus
+  const disabled = props.field === null || props.meta === null || props.index === null
+  const status = props.meta?.sectionStatus
   const sideLabel = props.side === 'left' ? '上一节' : '下一节'
+  const boundaryLabel = props.side === 'left'
+    ? '上一节（已是第一节）'
+    : '下一节（已是最后一节）'
+  const accessibleLabel = disabled || props.meta === null
+    ? boundaryLabel
+    : `${sideLabel}：${props.meta.label}`
   return (
     <button
       type="button"
       className="aw-section-edge"
       data-side={props.side}
-      aria-label={`${sideLabel}：${props.meta.label}`}
-      onClick={() => props.onGo(props.field)}
+      aria-label={accessibleLabel}
+      aria-disabled={disabled}
+      disabled={disabled}
+      onClick={() => {
+        if (props.field !== null) props.onGo(props.field)
+      }}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
         {props.side === 'left'
           ? <path d="m15 18-6-6 6-6" />
           : <path d="m9 18 6-6-6-6" />}
       </svg>
-      <span className="aw-edge-label">{props.meta.label}</span>
-      <span className="aw-edge-index">{padIndex(props.index)}</span>
-      {props.meta.issueCount > 0 && (
-        <span className="aw-edge-badge">{props.meta.issueCount}</span>
+      <span className="aw-edge-label">{props.meta?.label ?? '边界'}</span>
+      <span className="aw-edge-index">{props.index === null ? '—' : padIndex(props.index)}</span>
+      {(props.meta?.issueCount ?? 0) > 0 && (
+        <span className="aw-edge-badge">{props.meta?.issueCount}</span>
       )}
       <i
         className="aw-edge-status"
@@ -126,9 +137,9 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
     [],
   )
 
-  const prevField = activeIndex > 0 ? EDITABLE_FIELDS[activeIndex - 1] : null
+  const prevField = activeIndex > 0 ? EDITABLE_FIELDS[activeIndex - 1] ?? null : null
   const nextField =
-    activeIndex < EDITABLE_FIELDS.length - 1 ? EDITABLE_FIELDS[activeIndex + 1] : null
+    activeIndex < EDITABLE_FIELDS.length - 1 ? EDITABLE_FIELDS[activeIndex + 1] ?? null : null
 
   return (
     <div className="aw-deck">
@@ -177,15 +188,13 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
       </nav>
 
       <div className="aw-deck-viewport">
-        {prevField !== null && prevField !== undefined && (
-          <EdgeButton
-            side="left"
-            field={prevField}
-            index={activeIndex - 1}
-            meta={props.sectionMeta[prevField]}
-            onGo={goTo}
-          />
-        )}
+        <EdgeButton
+          side="left"
+          field={prevField}
+          index={prevField === null ? null : activeIndex - 1}
+          meta={prevField === null ? null : props.sectionMeta[prevField]}
+          onGo={goTo}
+        />
 
         <div
           className="aw-section-track"
@@ -213,15 +222,13 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
           })}
         </div>
 
-        {nextField !== null && nextField !== undefined && (
-          <EdgeButton
-            side="right"
-            field={nextField}
-            index={activeIndex + 1}
-            meta={props.sectionMeta[nextField]}
-            onGo={goTo}
-          />
-        )}
+        <EdgeButton
+          side="right"
+          field={nextField}
+          index={nextField === null ? null : activeIndex + 1}
+          meta={nextField === null ? null : props.sectionMeta[nextField]}
+          onGo={goTo}
+        />
       </div>
     </div>
   )

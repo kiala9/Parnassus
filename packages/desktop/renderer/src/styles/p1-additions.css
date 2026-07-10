@@ -555,7 +555,10 @@
   border-radius:var(--r-sm);background:var(--surface-hover-subtle);
   color:var(--text-3);cursor:pointer;
 }
-.aw-section-edge:hover{color:var(--text-1);border-color:var(--border-default);background:var(--surface-hover)}
+.aw-section-edge:hover:not(:disabled){color:var(--text-1);border-color:var(--border-default);background:var(--surface-hover)}
+.aw-section-edge:disabled{
+  opacity:.42;cursor:default;color:var(--text-4);background:var(--surface-hover-subtle);
+}
 .aw-section-edge[data-side="left"]{left:4px}
 .aw-section-edge[data-side="right"]{right:4px}
 .aw-edge-label{font:600 9px/1.2 var(--font-sans);max-width:36px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
