@@ -595,17 +595,6 @@
         linear-gradient(160deg,#2a201c,var(--film-base));
       box-shadow:0 8px 24px rgba(0,0,0,.36);
     }
-    .cvo-audit-glass::before {
-      position:absolute;
-      z-index:0;
-      inset:0;
-      border-radius:inherit;
-      background:linear-gradient(180deg,rgba(255,255,255,.028),transparent 34%);
-      content:'';
-      pointer-events:none;
-      -webkit-backdrop-filter:blur(8px) saturate(1.08);
-      backdrop-filter:blur(8px) saturate(1.08);
-    }
     .cvo-audit-shell { position:relative; z-index:1; height:100%; display:flex; flex-direction:column; }
     .cvo-audit-glass-head {
       height:58px;
@@ -617,18 +606,16 @@
       padding:7px 11px;
       border-bottom:1px solid var(--border);
       background:linear-gradient(90deg,rgba(225,112,104,.055),rgba(21,17,15,.2) 44%,rgba(21,17,15,.7));
-      -webkit-backdrop-filter:blur(8px) saturate(1.08);
-      backdrop-filter:blur(8px) saturate(1.08);
     }
-    .cvo-audit-kicker { display:flex; align-items:center; gap:6px; color:var(--text-2); font:600 8.5px/1 var(--font-mono); letter-spacing:.11em; text-transform:uppercase; }
-    .cvo-audit-kicker svg { width:10px; height:10px; color:var(--brand-hover); }
-    .cvo-audit-subline { margin-top:5px; color:var(--text-4); font:500 8px/1 var(--font-mono); }
+    .cvo-audit-title { min-width:0; }
+    .cvo-audit-title h2 { margin:0 0 4px; color:var(--text-1); font:650 13px/1 var(--font-serif); }
+    .cvo-audit-title p { margin:0; overflow:hidden; color:var(--text-4); font:500 7.5px/1 var(--font-mono); white-space:nowrap; text-overflow:ellipsis; }
     .cvo-audit-stamp { flex:0 0 auto; padding:3px 7px; border:1px solid var(--border); border-radius:var(--r-xs); color:var(--text-4); background:var(--surface-hover-subtle); font:500 8px/1 var(--font-mono); }
     .cvo-audit-body { min-height:0; flex:1; overflow-y:auto; padding:8px 9px 9px; scrollbar-width:thin; scrollbar-color:var(--border-default) transparent; }
     .cvo-audit-shell.cvo-has-batch .cvo-audit-body { padding-bottom:42px; }
 
-    .cvo-audit-diff { overflow:hidden; margin-bottom:8px; border:1px solid var(--border); border-radius:var(--r-sm); background:color-mix(in srgb,var(--color-panel-muted) 48%,transparent); }
-    .cvo-audit-diff-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-bottom:1px solid var(--border-subtle); background:color-mix(in srgb,var(--color-panel-muted) 42%,transparent); }
+    .cvo-audit-diff { overflow:hidden; margin-bottom:8px; border:1px solid var(--border); border-radius:var(--r-sm); background:rgba(21,17,15,.58); }
+    .cvo-audit-diff-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-bottom:1px solid var(--border-subtle); background:color-mix(in srgb,var(--color-panel-muted) 32%,transparent); }
     .cvo-audit-diff-label { display:flex; align-items:center; gap:5px; color:var(--text-3); font:600 8px/1 var(--font-mono); letter-spacing:.06em; text-transform:uppercase; }
     .cvo-audit-diff-label svg { width:9px; height:9px; color:var(--brand-hover); }
     .cvo-audit-pill { display:inline-flex; align-items:center; padding:2px 6px; border:1px solid color-mix(in srgb,var(--accent-green) 42%,transparent); border-radius:var(--r-pill); color:var(--accent-green); background:color-mix(in srgb,var(--accent-green) 11%,transparent); font:600 7.5px/1 var(--font-mono); }
@@ -669,7 +656,7 @@
     .cvo-dim-chevron { display:flex; color:var(--text-4); transition:transform var(--t-fast) var(--ease); }
     .cvo-dim-chevron svg { width:9px; height:9px; }
     .cvo-dim-detail { padding:2px 0 6px 9px; }
-    .cvo-dim-feedback { margin:0 0 5px; padding:7px 8px; border-left:2px solid var(--brand-border); border-radius:var(--r-sm); color:var(--text-2); background:color-mix(in srgb,var(--color-panel-muted) 38%,transparent); font:400 8.5px/1.55 var(--font-serif); }
+    .cvo-dim-feedback { margin:0 0 5px; padding:7px 8px; border-left:2px solid var(--brand-border); border-radius:var(--r-sm); color:var(--text-2); background:var(--surface-hover-subtle); font:400 8.5px/1.55 var(--font-serif); }
     .cvo-audit-issues-cap { margin:0 0 4px; color:var(--text-4); font:500 7.5px/1 var(--font-mono); letter-spacing:.07em; text-transform:uppercase; }
     .cvo-audit-issue { width:100%; min-height:28px; display:grid; grid-template-columns:14px 6px 30px minmax(0,1fr); align-items:center; gap:5px; margin-top:3px; padding:5px 6px; border:1px solid var(--border); border-radius:var(--r-sm); color:var(--text-3); background:var(--surface-hover-subtle); text-align:left; cursor:pointer; }
     .cvo-audit-issue:hover,.cvo-audit-issue.cvo-is-selected { border-color:var(--brand-border); background:var(--brand-soft); }
@@ -687,8 +674,8 @@
     .cvo-audit-summary-block { margin:0 1px 8px 4px; padding:9px 10px; border:1px solid var(--brand-border); border-left:2px solid var(--brand); border-radius:var(--r-sm); color:var(--text-2); background:linear-gradient(145deg,var(--brand-soft),rgba(21,17,15,.82)); font:400 9px/1.6 var(--font-serif); }
     .cvo-audit-summary-block b { color:var(--text-1); }
     .cvo-audit-summary-by { display:block; margin-top:4px; color:var(--text-4); font:500 7.5px/1 var(--font-mono); }
-    .cvo-audit-surface { margin:0 1px 7px 4px; overflow:hidden; border:1px solid var(--border); border-radius:var(--r-sm); background:color-mix(in srgb,var(--color-panel-muted) 34%,transparent); }
-    .cvo-audit-surface-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-bottom:1px solid var(--border-subtle); background:color-mix(in srgb,var(--color-panel-muted) 48%,transparent); }
+    .cvo-audit-surface { margin:0 1px 7px 4px; overflow:hidden; border:1px solid var(--border); border-radius:var(--r-sm); background:rgba(21,17,15,.58); }
+    .cvo-audit-surface-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-bottom:1px solid var(--border-subtle); background:color-mix(in srgb,var(--color-panel-muted) 32%,transparent); }
     .cvo-audit-surface-title { display:flex; align-items:center; gap:5px; color:var(--text-2); font:600 8px/1 var(--font-mono); letter-spacing:.08em; text-transform:uppercase; }
     .cvo-audit-surface-title svg { width:9px; height:9px; color:var(--brand-hover); }
     .cvo-audit-surface-status { color:var(--text-4); font:500 7.5px/1 var(--font-mono); }
@@ -1098,12 +1085,9 @@
         <aside class="cvo-audit cvo-audit-glass" aria-label="审阅面板" data-screen-label="Glass Audit">
           <div class="cvo-audit-shell">
             <header class="cvo-audit-glass-head">
-              <div>
-                <div class="cvo-audit-kicker">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>
-                  Critic Index · 影评人评审
-                </div>
-                <div class="cvo-audit-subline">架构师 · 大纲评审</div>
+              <div class="cvo-audit-title">
+                <h2>Audit</h2>
+                <p>架构师 · 大纲评审</p>
               </div>
               <span class="cvo-audit-stamp">第 4 稿 · v3</span>
             </header>
