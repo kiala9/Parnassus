@@ -1,0 +1,1563 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DraftStrip Focus Window v4 · Section Deck × Glass Audit</title>
+  <style>
+    :root {
+      --color-rail:#181311;
+      --color-sidebar:#241f1c;
+      --color-app:#1c1917;
+      --color-panel:#2a2220;
+      --color-panel-muted:#342d2a;
+      --text-1:#f5f5f4;
+      --text-2:#d6d3d1;
+      --text-3:#a8a29e;
+      --text-4:#78716c;
+      --border-subtle:rgba(231,229,228,.07);
+      --border:rgba(231,229,228,.13);
+      --border-default:rgba(231,229,228,.22);
+      --brand:#e17068;
+      --brand-hover:#fca5a5;
+      --brand-soft:rgba(225,112,104,.13);
+      --brand-soft-hover:rgba(225,112,104,.20);
+      --brand-border:rgba(225,112,104,.22);
+      --surface-1:#2a2220;
+      --surface-2:#342d2a;
+      --surface-hover-subtle:rgba(255,255,255,.04);
+      --surface-hover:rgba(255,255,255,.06);
+      --surface-hover-strong:rgba(255,255,255,.09);
+      --accent-red:#ef4444;
+      --accent-amber:#f59e0b;
+      --accent-blue:#3b82f6;
+      --accent-green:#10b981;
+      --gold:#e3b341;
+      --gold-soft:rgba(227,179,65,.14);
+      --gold-border:rgba(227,179,65,.34);
+      --film-base:#15110f;
+      --film-frame:#1c1815;
+      --glass-bg:rgba(42,34,32,.62);
+      --glass-bg-head:rgba(36,28,26,.62);
+      --glass-bg-inset:rgba(12,10,9,.44);
+      --glass-border:rgba(255,255,255,.12);
+      --glass-border-dim:rgba(255,255,255,.08);
+      --glass-hi:rgba(255,255,255,.12);
+      --glass-lo:rgba(0,0,0,.18);
+      --glass-shadow:0 18px 40px -12px rgba(0,0,0,.5),0 4px 12px rgba(0,0,0,.22);
+      --r-xs:3px;
+      --r-sm:5px;
+      --r-md:8px;
+      --r-lg:12px;
+      --r-pill:999px;
+      --shadow-sm:0 2px 8px rgba(0,0,0,.28);
+      --shadow-md:0 6px 24px rgba(0,0,0,.38);
+      --shadow-lg:0 18px 42px rgba(0,0,0,.52);
+      --font-sans:'IBM Plex Sans',-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;
+      --font-mono:'IBM Plex Mono','Consolas','PingFang SC','Microsoft YaHei',monospace;
+      --font-serif:'IBM Plex Serif','Noto Serif SC','Songti SC','STSong',serif;
+      --t-fast:120ms;
+      --t-base:180ms;
+      --t-slow:280ms;
+      --ease:cubic-bezier(.4,0,.2,1);
+      --ease-out:cubic-bezier(0,0,.2,1);
+    }
+
+    * { box-sizing:border-box; }
+    html { background:var(--color-app); }
+    body {
+      margin:0;
+      min-height:100vh;
+      padding:18px;
+      overflow-x:hidden;
+      color:var(--text-2);
+      font-family:var(--font-sans);
+      background:
+        radial-gradient(820px 420px at 87% -10%,rgba(227,179,65,.05),transparent 65%),
+        radial-gradient(760px 440px at 5% 108%,rgba(225,112,104,.035),transparent 68%),
+        var(--color-app);
+    }
+    button { font:inherit; }
+    button:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+    [hidden] { display:none !important; }
+
+    .cvo-page { width:1364px; max-width:100%; margin:0 auto; }
+    .cvo-page-head {
+      min-height:66px;
+      display:flex;
+      align-items:flex-end;
+      justify-content:space-between;
+      gap:24px;
+      margin-bottom:12px;
+    }
+    .cvo-kicker {
+      display:flex;
+      align-items:center;
+      gap:7px;
+      margin-bottom:6px;
+      color:var(--gold);
+      font:600 9px/1 var(--font-mono);
+      letter-spacing:.15em;
+      text-transform:uppercase;
+    }
+    .cvo-kicker svg { width:12px; height:12px; }
+    .cvo-page-head h1 {
+      margin:0;
+      color:var(--text-1);
+      font:650 23px/1.18 var(--font-serif);
+    }
+    .cvo-page-head h1 span { color:var(--text-3); font-weight:400; }
+    .cvo-page-head p {
+      max-width:850px;
+      margin:7px 0 0;
+      color:var(--text-3);
+      font:400 11px/1.6 var(--font-sans);
+    }
+    .cvo-decision {
+      width:318px;
+      flex:0 0 auto;
+      padding:10px 12px;
+      border:1px solid var(--gold-border);
+      border-radius:var(--r-md);
+      color:var(--text-3);
+      background:var(--gold-soft);
+      font:400 10px/1.5 var(--font-sans);
+    }
+    .cvo-decision b {
+      display:block;
+      margin-bottom:3px;
+      color:var(--gold);
+      font:600 8.5px/1 var(--font-mono);
+      letter-spacing:.11em;
+      text-transform:uppercase;
+    }
+
+    .cvo-workshop {
+      overflow:hidden;
+      border:1px solid var(--border);
+      border-radius:var(--r-lg);
+      background:var(--color-app);
+      box-shadow:var(--shadow-md);
+    }
+    .cvo-workshop-head {
+      height:42px;
+      display:flex;
+      align-items:center;
+      gap:9px;
+      padding:0 16px;
+      border-bottom:1px solid var(--border-subtle);
+      color:var(--text-1);
+      font:500 11.5px/1 var(--font-sans);
+      background:color-mix(in srgb,var(--color-panel) 55%,transparent);
+    }
+    .cvo-workshop-head > svg { width:14px; height:14px; color:var(--brand); }
+    .cvo-workshop-title { flex:1; }
+    .cvo-workshop-meta { color:var(--text-4); font:500 9px/1 var(--font-mono); }
+
+    .cvo-strip-shell {
+      position:relative;
+      height:230px;
+      border-bottom:1px solid var(--border-subtle);
+      background:
+        linear-gradient(180deg,rgba(255,255,255,.018),transparent 42%),
+        var(--color-panel);
+    }
+    .cvo-strip-top {
+      height:30px;
+      display:flex;
+      align-items:center;
+      gap:10px;
+      padding:0 16px;
+      color:var(--text-4);
+      font:500 8.5px/1 var(--font-mono);
+      letter-spacing:.07em;
+      text-transform:uppercase;
+    }
+    .cvo-strip-top strong { color:var(--text-2); font-weight:600; }
+    .cvo-strip-top-line { height:1px; flex:1; background:var(--border-subtle); }
+    .cvo-scroll-button {
+      width:22px;
+      height:22px;
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      padding:0;
+      border:1px solid var(--border);
+      border-radius:var(--r-sm);
+      color:var(--text-3);
+      background:var(--surface-hover-subtle);
+      cursor:pointer;
+    }
+    .cvo-scroll-button:hover { color:var(--text-1); border-color:var(--border-default); background:var(--surface-hover); }
+    .cvo-scroll-button svg { width:11px; height:11px; }
+    .cvo-strip-viewport { position:relative; height:200px; }
+    .cvo-strip {
+      height:100%;
+      display:flex;
+      align-items:center;
+      gap:8px;
+      overflow-x:auto;
+      overscroll-behavior-x:contain;
+      scroll-behavior:smooth;
+      scrollbar-width:none;
+      padding:7px 16px;
+    }
+    .cvo-strip::-webkit-scrollbar { display:none; }
+
+    .cvo-draft-card {
+      position:relative;
+      flex:0 0 104px;
+      width:104px;
+      height:184px;
+      display:flex;
+      overflow:hidden;
+      border:1px solid var(--border-default);
+      border-radius:var(--r-lg);
+      background:
+        repeating-linear-gradient(115deg,rgba(255,255,255,.02) 0 2px,transparent 2px 7px),
+        radial-gradient(140px 90px at 70% 18%,color-mix(in srgb,var(--brand) 14%,transparent),transparent 64%),
+        linear-gradient(160deg,#2a201c,var(--film-base));
+      box-shadow:0 6px 18px rgba(0,0,0,.4);
+      transition:
+        flex-basis var(--t-slow) var(--ease-out),
+        width var(--t-slow) var(--ease-out),
+        border-color var(--t-fast) var(--ease),
+        box-shadow var(--t-fast) var(--ease),
+        opacity var(--t-fast) var(--ease);
+    }
+    .cvo-draft-card:hover { border-color:var(--brand); box-shadow:var(--shadow-lg); }
+    .cvo-draft-card.cvo-is-active {
+      flex-basis:376px;
+      width:376px;
+      border-color:var(--brand);
+      box-shadow:var(--shadow-lg),inset 0 0 0 1px var(--brand-border);
+    }
+    .cvo-draft-card[data-status="superseded"]:not(.cvo-is-active) { opacity:.62; }
+    .cvo-draft-face {
+      position:relative;
+      width:100%;
+      min-width:0;
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+      justify-content:center;
+      padding:30px 10px 12px;
+      border:0;
+      color:inherit;
+      background:transparent;
+      cursor:pointer;
+      text-align:center;
+    }
+    .cvo-is-active .cvo-draft-face {
+      flex:0 0 120px;
+      width:120px;
+      border-right:1px solid var(--border);
+      background:linear-gradient(90deg,rgba(225,112,104,.055),transparent);
+    }
+    .cvo-status-chip {
+      position:absolute;
+      top:9px;
+      left:9px;
+      display:inline-flex;
+      align-items:center;
+      gap:5px;
+      padding:3px 7px;
+      border:1px solid var(--border-default);
+      border-radius:var(--r-pill);
+      color:var(--text-4);
+      background:var(--surface-hover);
+      font:600 8px/1 var(--font-mono);
+      letter-spacing:.03em;
+      white-space:nowrap;
+    }
+    .cvo-status-dot { width:5px; height:5px; flex:0 0 auto; border-radius:50%; background:currentColor; }
+    .cvo-status-icon { width:8px; height:8px; }
+    .cvo-draft-card[data-status="generating"] .cvo-status-chip { color:var(--brand-hover); border-color:var(--brand-border); background:var(--brand-soft); }
+    .cvo-draft-card[data-status="manual-edit"] .cvo-status-chip { color:var(--accent-amber); border-color:color-mix(in srgb,var(--accent-amber) 36%,transparent); background:color-mix(in srgb,var(--accent-amber) 12%,transparent); }
+    .cvo-draft-card[data-status="final"] .cvo-status-chip { color:var(--accent-green); border-color:color-mix(in srgb,var(--accent-green) 32%,transparent); background:color-mix(in srgb,var(--accent-green) 12%,transparent); }
+    .cvo-draft-card[data-status="pending"] .cvo-status-chip { color:var(--text-3); }
+    .cvo-spinner {
+      width:7px;
+      height:7px;
+      border:1.5px solid var(--surface-hover-strong);
+      border-top-color:var(--brand);
+      border-radius:50%;
+      animation:cvo-spin .9s linear infinite;
+    }
+    @keyframes cvo-spin { to { transform:rotate(360deg); } }
+    .cvo-draft-number {
+      color:var(--text-1);
+      font:700 44px/.9 var(--font-mono);
+      letter-spacing:-.06em;
+      text-shadow:0 2px 14px rgba(0,0,0,.5);
+    }
+    .cvo-is-active .cvo-draft-number { color:var(--brand-hover); font-size:52px; }
+    .cvo-draft-version {
+      margin-top:7px;
+      color:var(--text-4);
+      font:500 8.5px/1 var(--font-mono);
+      letter-spacing:.08em;
+      text-transform:uppercase;
+    }
+    .cvo-score {
+      position:absolute;
+      left:10px;
+      right:10px;
+      bottom:10px;
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      color:var(--text-4);
+      font:600 8px/1 var(--font-mono);
+    }
+    .cvo-score b { color:var(--text-2); font-size:10px; }
+    .cvo-score[data-band="red"] b { color:#fca5a5; }
+    .cvo-score[data-band="yellow"] b { color:#fdba74; }
+    .cvo-score[data-band="green"] b { color:#86efac; }
+    .cvo-score-meter {
+      position:absolute;
+      left:0;
+      right:0;
+      bottom:-5px;
+      height:2px;
+      overflow:hidden;
+      border-radius:2px;
+      background:var(--surface-hover-strong);
+    }
+    .cvo-score-meter i { display:block; height:100%; background:currentColor; }
+    .cvo-working {
+      position:absolute;
+      top:9px;
+      right:9px;
+      width:7px;
+      height:7px;
+      border-radius:50%;
+      background:var(--accent-red);
+      box-shadow:0 0 0 2px var(--film-base);
+    }
+
+    .cvo-version-drawer {
+      flex:1;
+      min-width:0;
+      display:flex;
+      flex-direction:column;
+      background:color-mix(in srgb,var(--film-base) 82%,transparent);
+    }
+    .cvo-version-head {
+      height:29px;
+      display:flex;
+      align-items:center;
+      gap:7px;
+      padding:0 10px;
+      border-bottom:1px solid var(--border-subtle);
+      color:var(--text-4);
+      font:600 8px/1 var(--font-mono);
+      letter-spacing:.09em;
+      text-transform:uppercase;
+    }
+    .cvo-version-head strong { flex:1; color:var(--text-2); font-weight:600; }
+    .cvo-version-head svg { width:10px; height:10px; color:var(--brand); }
+    .cvo-version-list { flex:1; display:flex; flex-direction:column; padding:4px 0; }
+    .cvo-version-row {
+      flex:1;
+      width:100%;
+      min-height:0;
+      display:grid;
+      grid-template-columns:28px 1fr auto;
+      grid-template-rows:1fr 1fr;
+      align-items:center;
+      gap:0 7px;
+      padding:3px 10px 3px 8px;
+      border:0;
+      border-left:3px solid transparent;
+      color:var(--text-3);
+      background:transparent;
+      text-align:left;
+      cursor:pointer;
+    }
+    .cvo-version-row:hover { background:var(--surface-hover); }
+    .cvo-version-row.cvo-is-current { border-left-color:var(--brand); background:var(--brand-soft); }
+    .cvo-version-row.cvo-is-final { border-left-color:var(--accent-green); }
+    .cvo-version-tag {
+      grid-row:1 / 3;
+      align-self:center;
+      padding:3px 4px;
+      border-radius:var(--r-xs);
+      color:var(--text-2);
+      background:var(--surface-hover-strong);
+      font:600 8.5px/1 var(--font-mono);
+      text-align:center;
+    }
+    .cvo-version-name { align-self:end; overflow:hidden; color:var(--text-2); font:500 9px/1.2 var(--font-sans); white-space:nowrap; text-overflow:ellipsis; }
+    .cvo-version-time { align-self:start; color:var(--text-4); font:400 7.5px/1.2 var(--font-mono); }
+    .cvo-version-row-score { grid-column:3; grid-row:1 / 3; color:#fdba74; font:700 9px/1 var(--font-mono); }
+    .cvo-version-final-mark { grid-column:3; grid-row:1 / 3; display:inline-flex; align-items:center; gap:3px; color:var(--accent-green); font:600 8px/1 var(--font-sans); }
+    .cvo-version-final-mark svg { width:8px; height:8px; }
+    .cvo-version-foot { padding:5px 8px 7px; border-top:1px solid var(--border-subtle); }
+    .cvo-version-save {
+      width:100%;
+      height:26px;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      gap:5px;
+      border:1px solid var(--brand-border);
+      border-radius:var(--r-sm);
+      color:var(--brand-hover);
+      background:var(--brand-soft);
+      font:600 8.5px/1 var(--font-sans);
+      cursor:pointer;
+    }
+    .cvo-version-save:hover { color:var(--text-1); background:var(--brand-soft-hover); }
+    .cvo-version-save svg { width:9px; height:9px; }
+
+    .cvo-active-anchor {
+      position:absolute;
+      z-index:10;
+      top:50%;
+      height:30px;
+      display:flex;
+      align-items:center;
+      gap:5px;
+      padding:0 10px;
+      border:1px solid var(--brand);
+      border-radius:var(--r-pill);
+      color:var(--brand-hover);
+      background:color-mix(in srgb,var(--color-panel) 90%,transparent);
+      box-shadow:var(--shadow-sm);
+      font:600 9px/1 var(--font-sans);
+      cursor:pointer;
+      transform:translateY(-50%);
+      -webkit-backdrop-filter:blur(12px);
+      backdrop-filter:blur(12px);
+    }
+    .cvo-active-anchor svg { width:11px; height:11px; }
+    .cvo-active-anchor[data-side="left"] { left:8px; }
+    .cvo-active-anchor[data-side="right"] { right:8px; }
+
+    .cvo-workshop-body {
+      height:425px;
+      display:grid;
+      grid-template-columns:minmax(0,1.4fr) minmax(300px,1fr);
+      gap:8px;
+      padding:10px 16px 12px;
+    }
+    .cvo-viewer,
+    .cvo-audit {
+      position:relative;
+      min-width:0;
+      overflow:hidden;
+      border:1px solid var(--border-default);
+      border-radius:var(--r-lg);
+      background:
+        repeating-linear-gradient(115deg,rgba(255,255,255,.014) 0 2px,transparent 2px 8px),
+        radial-gradient(280px 150px at 82% 0%,color-mix(in srgb,var(--brand) 10%,transparent),transparent 70%),
+        linear-gradient(160deg,#2a201c,var(--film-base));
+      box-shadow:0 8px 24px rgba(0,0,0,.36);
+    }
+    .cvo-viewer { border-color:var(--brand-border); }
+    .cvo-deck-head {
+      position:relative;
+      z-index:5;
+      height:58px;
+      display:grid;
+      grid-template-columns:170px minmax(250px,1fr) 138px;
+      align-items:center;
+      gap:11px;
+      padding:7px 11px;
+      border-bottom:1px solid var(--border);
+      background:linear-gradient(90deg,rgba(225,112,104,.055),rgba(21,17,15,.2) 44%,rgba(21,17,15,.7));
+    }
+    .cvo-deck-document { min-width:0; display:flex; align-items:center; gap:9px; }
+    .cvo-viewer-number {
+      min-width:28px;
+      color:var(--brand-hover);
+      font:700 28px/.9 var(--font-mono);
+      letter-spacing:-.08em;
+      text-shadow:0 2px 12px rgba(0,0,0,.5);
+    }
+    .cvo-viewer-heading { min-width:0; }
+    .cvo-viewer-heading h2 { margin:0 0 4px; color:var(--text-1); font:650 13px/1 var(--font-serif); }
+    .cvo-viewer-heading p { margin:0; overflow:hidden; color:var(--text-4); font:500 7.5px/1 var(--font-mono); white-space:nowrap; text-overflow:ellipsis; }
+    .cvo-section-progress { min-width:0; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:3px; }
+    .cvo-progress-step {
+      min-width:0;
+      height:34px;
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+      justify-content:center;
+      gap:4px;
+      padding:0 3px;
+      border:1px solid transparent;
+      border-radius:var(--r-sm);
+      color:var(--text-4);
+      background:transparent;
+      cursor:pointer;
+    }
+    .cvo-progress-step:hover { color:var(--text-2); background:var(--surface-hover-subtle); }
+    .cvo-progress-step.cvo-is-active { border-color:var(--brand-border); color:var(--brand-hover); background:var(--brand-soft); }
+    .cvo-progress-step > span { width:100%; overflow:hidden; font:600 7.5px/1 var(--font-sans); white-space:nowrap; text-align:center; text-overflow:ellipsis; }
+    .cvo-progress-line { width:100%; height:2px; border-radius:2px; background:var(--border); }
+    .cvo-progress-step.cvo-is-complete .cvo-progress-line { background:var(--accent-green); }
+    .cvo-progress-step.cvo-is-active .cvo-progress-line { background:var(--brand); box-shadow:0 0 8px rgba(225,112,104,.42); }
+    .cvo-viewer-state { display:flex; align-items:center; justify-content:flex-end; gap:7px; padding-left:9px; border-left:1px solid var(--border); }
+    .cvo-viewer-state .cvo-status-chip { position:static; color:var(--accent-amber); border-color:color-mix(in srgb,var(--accent-amber) 36%,transparent); background:color-mix(in srgb,var(--accent-amber) 12%,transparent); }
+    .cvo-viewer-score { color:var(--gold); font:700 17px/1 var(--font-mono); }
+
+    .cvo-deck-viewport { position:relative; height:calc(100% - 58px); overflow:hidden; }
+    .cvo-section-track { height:100%; display:flex; transform:translateX(-200%); transition:transform var(--t-slow) var(--ease-out); will-change:transform; }
+    .cvo-section-slide { height:100%; flex:0 0 100%; min-width:0; display:flex; flex-direction:column; padding:8px 49px 10px; }
+    .cvo-slide-head {
+      height:39px;
+      flex:0 0 auto;
+      display:flex;
+      align-items:center;
+      gap:8px;
+      padding:0 10px;
+      border:1px solid var(--border);
+      border-bottom-color:var(--border-subtle);
+      border-radius:var(--r-md) var(--r-md) 0 0;
+      background:color-mix(in srgb,var(--color-panel-muted) 63%,transparent);
+    }
+    .cvo-slide-index { color:var(--text-4); font:600 8px/1 var(--font-mono); }
+    .cvo-slide-title { min-width:0; flex:1; }
+    .cvo-slide-title strong { display:block; margin-bottom:3px; color:var(--text-1); font:650 11px/1 var(--font-serif); }
+    .cvo-slide-title span { display:block; color:var(--text-4); font:500 7px/1 var(--font-mono); letter-spacing:.04em; }
+    .cvo-section-count { min-width:17px; height:17px; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--brand-border); border-radius:var(--r-pill); color:var(--brand-hover); background:var(--brand-soft); font:600 8px/1 var(--font-mono); }
+    .cvo-section-action { width:27px; height:27px; display:flex; align-items:center; justify-content:center; padding:0; border:0; border-radius:var(--r-sm); color:var(--text-4); background:transparent; cursor:pointer; }
+    .cvo-section-action:hover { color:var(--text-1); background:var(--surface-hover); }
+    .cvo-section-action.cvo-is-on { color:var(--brand-hover); background:var(--brand-soft); }
+    .cvo-section-action svg { width:11px; height:11px; }
+    .cvo-slide-grid { min-height:0; flex:1; display:grid; grid-template-columns:minmax(0,1fr) 205px; border:1px solid var(--border); border-top:0; border-radius:0 0 var(--r-md) var(--r-md); overflow:hidden; background:rgba(21,17,15,.58); }
+    .cvo-section-canvas { min-width:0; overflow:auto; padding:12px 13px; scrollbar-width:thin; scrollbar-color:var(--border-default) transparent; }
+    .cvo-section-kicker { display:flex; align-items:center; gap:7px; margin-bottom:9px; color:var(--gold); font:600 7.5px/1 var(--font-mono); letter-spacing:.11em; text-transform:uppercase; }
+    .cvo-section-kicker::after { height:1px; flex:1; content:''; background:var(--border-subtle); }
+    .cvo-section-copy { margin:0; color:var(--text-2); font:400 10px/1.62 var(--font-sans); }
+    .cvo-section-copy + .cvo-section-copy { margin-top:7px; }
+    .cvo-annotation-mark { border-bottom:1px dashed var(--brand); color:var(--text-1); background:var(--brand-soft); box-shadow:0 0 0 2px var(--brand-soft); }
+    .cvo-annotation-mark.cvo-is-targeted { animation:cvo-anchor-pulse 900ms var(--ease-out); }
+    @keyframes cvo-anchor-pulse { 0%,100%{box-shadow:0 0 0 2px var(--brand-soft)} 45%{box-shadow:0 0 0 7px rgba(225,112,104,.08)} }
+    .cvo-role-list { display:grid; gap:6px; }
+    .cvo-role-card { display:grid; grid-template-columns:58px minmax(0,1fr) 80px; align-items:center; gap:8px; padding:8px 9px; border:1px solid var(--border-subtle); border-radius:var(--r-sm); background:var(--surface-hover-subtle); }
+    .cvo-role-card strong { color:var(--text-1); font:650 9.5px/1 var(--font-serif); }
+    .cvo-role-card p { margin:0; color:var(--text-3); font:400 8px/1.35 var(--font-sans); }
+    .cvo-role-card em { color:var(--text-4); font:500 7.5px/1.3 var(--font-sans); font-style:normal; text-align:right; }
+    .cvo-volume-flow { display:grid; gap:6px; }
+    .cvo-volume-beat { display:grid; grid-template-columns:30px minmax(0,1fr); gap:8px; padding:7px 8px; border-left:2px solid var(--border-default); background:var(--surface-hover-subtle); }
+    .cvo-volume-beat b { color:var(--brand-hover); font:700 8px/1.3 var(--font-mono); }
+    .cvo-volume-beat strong { display:block; margin-bottom:2px; color:var(--text-2); font:600 8.5px/1.2 var(--font-sans); }
+    .cvo-volume-beat span { color:var(--text-4); font:400 7.5px/1.35 var(--font-sans); }
+    .cvo-rule-list,.cvo-hook-list { display:grid; gap:6px; }
+    .cvo-rule-item,.cvo-hook-item { display:grid; grid-template-columns:24px minmax(0,1fr); gap:8px; padding:8px; border:1px solid var(--border-subtle); border-radius:var(--r-sm); background:var(--surface-hover-subtle); }
+    .cvo-rule-item b,.cvo-hook-item b { color:var(--gold); font:700 8px/1 var(--font-mono); }
+    .cvo-rule-item span,.cvo-hook-item span { color:var(--text-2); font:400 8.5px/1.42 var(--font-sans); }
+    .cvo-edit-area { width:100%; height:100%; min-height:188px; resize:none; padding:10px 11px; border:1px solid var(--brand-border); border-radius:var(--r-sm); outline:0; color:var(--text-1); background:var(--color-app); font:400 10px/1.62 var(--font-sans); }
+
+    .cvo-comment-rail { min-width:0; overflow-y:auto; padding:8px; border-left:1px solid var(--border); background:rgba(28,25,23,.72); scrollbar-width:thin; scrollbar-color:var(--border-default) transparent; }
+    .cvo-comment-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:7px; color:var(--text-4); font:600 7.5px/1 var(--font-mono); letter-spacing:.08em; text-transform:uppercase; }
+    .cvo-comment-head b { color:var(--text-3); font-weight:600; }
+    .cvo-comment-card { margin-bottom:7px; padding:8px; border:1px solid var(--brand-border); border-radius:var(--r-sm); background:linear-gradient(145deg,var(--brand-soft),rgba(21,17,15,.82)); transition:border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease); }
+    .cvo-comment-card:last-child { margin-bottom:0; }
+    .cvo-comment-card.cvo-is-selected { border-color:var(--brand); background:linear-gradient(145deg,var(--brand-soft-hover),rgba(21,17,15,.88)); box-shadow:0 0 0 1px rgba(225,112,104,.12); }
+    .cvo-comment-meta { display:flex; align-items:center; gap:5px; margin-bottom:6px; }
+    .cvo-comment-severity { padding:2px 5px; border-radius:var(--r-pill); color:#fecaca; background:rgba(239,68,68,.16); font:600 7px/1 var(--font-sans); }
+    .cvo-comment-severity[data-severity='warn'] { color:#fed7aa; background:rgba(245,158,11,.14); }
+    .cvo-comment-dim { min-width:0; flex:1; overflow:hidden; color:var(--text-4); font:500 7px/1 var(--font-sans); white-space:nowrap; text-overflow:ellipsis; }
+    .cvo-comment-card p { margin:0 0 6px; color:var(--text-2); font:500 8px/1.42 var(--font-sans); }
+    .cvo-comment-suggestion { display:flex; gap:4px; margin-bottom:7px; color:var(--text-4); font:400 7.5px/1.4 var(--font-sans); }
+    .cvo-comment-suggestion svg { width:9px; height:9px; flex:0 0 auto; margin-top:1px; color:var(--brand); }
+    .cvo-comment-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; }
+    .cvo-comment-action { min-width:0; height:22px; display:flex; align-items:center; justify-content:center; gap:3px; padding:0 4px; border:1px solid var(--border); border-radius:var(--r-xs); color:var(--text-3); background:var(--surface-hover-subtle); font:500 7px/1 var(--font-sans); cursor:pointer; }
+    .cvo-comment-action:hover { color:var(--text-1); border-color:var(--border-default); }
+    .cvo-comment-action.cvo-is-primary { color:var(--brand-hover); border-color:var(--brand-border); background:var(--brand-soft); }
+    .cvo-comment-action svg { width:9px; height:9px; }
+    .cvo-comment-empty { height:calc(100% - 22px); min-height:118px; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:14px; border:1px dashed var(--border); border-radius:var(--r-sm); color:var(--text-4); text-align:center; }
+    .cvo-comment-empty svg { width:19px; height:19px; margin-bottom:7px; color:var(--accent-green); }
+    .cvo-comment-empty strong { margin-bottom:4px; color:var(--text-3); font:600 8.5px/1 var(--font-sans); }
+    .cvo-comment-empty span { font:400 7.5px/1.45 var(--font-sans); }
+
+    .cvo-section-edge { position:absolute; z-index:4; top:50%; width:41px; height:128px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; padding:6px 4px; border:1px solid var(--border); color:var(--text-4); background:rgba(42,34,32,.88); box-shadow:var(--shadow-sm); cursor:pointer; transform:translateY(-50%); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); }
+    .cvo-section-edge:hover { color:var(--text-1); border-color:var(--brand-border); background:color-mix(in srgb,var(--color-panel-muted) 88%,transparent); }
+    .cvo-section-edge:disabled { opacity:.28; cursor:default; }
+    .cvo-section-edge svg { width:12px; height:12px; }
+    .cvo-section-edge[data-side='left'] { left:4px; border-radius:var(--r-md) 3px 3px var(--r-md); }
+    .cvo-section-edge[data-side='right'] { right:4px; border-radius:3px var(--r-md) var(--r-md) 3px; }
+    .cvo-edge-label { writing-mode:vertical-rl; color:var(--text-3); font:600 8px/1 var(--font-sans); letter-spacing:.14em; }
+    .cvo-edge-index { color:var(--brand-hover); font:600 7px/1 var(--font-mono); }
+
+    .cvo-audit.cvo-audit-glass {
+      overflow:hidden;
+      border-color:var(--brand-border);
+      background:
+        repeating-linear-gradient(115deg,rgba(255,255,255,.014) 0 2px,transparent 2px 8px),
+        radial-gradient(280px 150px at 82% 0%,color-mix(in srgb,var(--brand) 10%,transparent),transparent 70%),
+        linear-gradient(160deg,#2a201c,var(--film-base));
+      box-shadow:0 8px 24px rgba(0,0,0,.36);
+    }
+    .cvo-audit-glass::before {
+      position:absolute;
+      z-index:0;
+      inset:0;
+      border-radius:inherit;
+      background:linear-gradient(180deg,rgba(255,255,255,.028),transparent 34%);
+      content:'';
+      pointer-events:none;
+      -webkit-backdrop-filter:blur(8px) saturate(1.08);
+      backdrop-filter:blur(8px) saturate(1.08);
+    }
+    .cvo-audit-shell { position:relative; z-index:1; height:100%; display:flex; flex-direction:column; }
+    .cvo-audit-glass-head {
+      height:58px;
+      flex:0 0 58px;
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:12px;
+      padding:7px 11px;
+      border-bottom:1px solid var(--border);
+      background:linear-gradient(90deg,rgba(225,112,104,.055),rgba(21,17,15,.2) 44%,rgba(21,17,15,.7));
+      -webkit-backdrop-filter:blur(8px) saturate(1.08);
+      backdrop-filter:blur(8px) saturate(1.08);
+    }
+    .cvo-audit-kicker { display:flex; align-items:center; gap:6px; color:var(--text-2); font:600 8.5px/1 var(--font-mono); letter-spacing:.11em; text-transform:uppercase; }
+    .cvo-audit-kicker svg { width:10px; height:10px; color:var(--brand-hover); }
+    .cvo-audit-subline { margin-top:5px; color:var(--text-4); font:500 8px/1 var(--font-mono); }
+    .cvo-audit-stamp { flex:0 0 auto; padding:3px 7px; border:1px solid var(--border); border-radius:var(--r-xs); color:var(--text-4); background:var(--surface-hover-subtle); font:500 8px/1 var(--font-mono); }
+    .cvo-audit-body { min-height:0; flex:1; overflow-y:auto; padding:8px 9px 9px; scrollbar-width:thin; scrollbar-color:var(--border-default) transparent; }
+    .cvo-audit-shell.cvo-has-batch .cvo-audit-body { padding-bottom:42px; }
+
+    .cvo-audit-diff { overflow:hidden; margin-bottom:8px; border:1px solid var(--border); border-radius:var(--r-sm); background:color-mix(in srgb,var(--color-panel-muted) 48%,transparent); }
+    .cvo-audit-diff-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-bottom:1px solid var(--border-subtle); background:color-mix(in srgb,var(--color-panel-muted) 42%,transparent); }
+    .cvo-audit-diff-label { display:flex; align-items:center; gap:5px; color:var(--text-3); font:600 8px/1 var(--font-mono); letter-spacing:.06em; text-transform:uppercase; }
+    .cvo-audit-diff-label svg { width:9px; height:9px; color:var(--brand-hover); }
+    .cvo-audit-pill { display:inline-flex; align-items:center; padding:2px 6px; border:1px solid color-mix(in srgb,var(--accent-green) 42%,transparent); border-radius:var(--r-pill); color:var(--accent-green); background:color-mix(in srgb,var(--accent-green) 11%,transparent); font:600 7.5px/1 var(--font-mono); }
+    .cvo-audit-diff-body { display:grid; gap:5px; padding:6px 8px; }
+    .cvo-audit-field { display:grid; grid-template-columns:48px minmax(0,1fr) 58px; align-items:center; gap:6px; color:var(--text-3); font:500 8px/1 var(--font-sans); }
+    .cvo-audit-bi-bar { position:relative; display:flex; justify-content:center; height:3px; border-radius:2px; background:rgba(255,255,255,.07); }
+    .cvo-audit-bi-bar::before { position:absolute; top:-2px; bottom:-2px; left:50%; border-left:1px solid var(--border-default); content:''; }
+    .cvo-audit-bi-bar i { position:absolute; top:0; height:100%; }
+    .cvo-audit-minus { right:50%; border-radius:2px 0 0 2px; background:color-mix(in srgb,var(--accent-red) 64%,transparent); }
+    .cvo-audit-plus { left:50%; border-radius:0 2px 2px 0; background:color-mix(in srgb,var(--accent-green) 64%,transparent); }
+    .cvo-audit-delta { display:flex; justify-content:flex-end; gap:5px; font:600 7.5px/1 var(--font-mono); }
+    .cvo-audit-delta b { color:var(--accent-green); font-weight:600; }
+    .cvo-audit-delta em { color:var(--accent-red); font-style:normal; }
+
+    .cvo-audit-main { display:grid; grid-template-columns:76px minmax(0,1fr); gap:10px; padding:7px 1px 7px 4px; }
+    .cvo-audit-score-rail { display:flex; flex-direction:column; align-items:center; padding:3px 10px 0 0; border-right:1px solid var(--border); }
+    .cvo-audit-score-rail svg { width:15px; height:15px; color:var(--gold); }
+    .cvo-audit-score-value { margin-top:3px; color:var(--gold); font:700 35px/.92 var(--font-sans); letter-spacing:-.05em; }
+    .cvo-audit-score-of { color:var(--text-4); font:500 7.5px/1.4 var(--font-mono); }
+    .cvo-audit-verdict { margin-top:5px; padding:2px 6px; border:1px solid color-mix(in srgb,var(--accent-amber) 40%,transparent); border-radius:var(--r-pill); color:var(--accent-amber); background:color-mix(in srgb,var(--accent-amber) 11%,transparent); font:600 7.5px/1 var(--font-mono); }
+    .cvo-audit-dims { min-width:0; }
+    .cvo-audit-label { display:flex; justify-content:space-between; margin:0 0 4px; color:var(--text-4); font:500 7.5px/1 var(--font-mono); letter-spacing:.06em; text-transform:uppercase; }
+    .cvo-dim-row { border-bottom:1px solid var(--border-subtle); }
+    .cvo-dim-row:last-child { border-bottom:0; }
+    .cvo-dim-head { width:100%; min-height:27px; display:grid; grid-template-columns:3px 70px minmax(38px,1fr) 22px 16px 10px; align-items:center; gap:6px; padding:0; border:0; color:var(--text-3); background:transparent; text-align:left; cursor:pointer; }
+    .cvo-dim-head:hover { background:rgba(255,255,255,.025); }
+    .cvo-audit-dim-rail { width:3px; height:18px; border-radius:2px; background:var(--accent-amber); }
+    .cvo-dim-row[data-band='green'] .cvo-audit-dim-rail,.cvo-dim-row[data-band='green'] .cvo-audit-dim-fill { background:var(--accent-green); }
+    .cvo-dim-row[data-band='red'] .cvo-audit-dim-rail,.cvo-dim-row[data-band='red'] .cvo-audit-dim-fill { background:var(--accent-red); }
+    .cvo-dim-name { overflow:hidden; color:var(--text-2); font:500 8.5px/1 var(--font-sans); white-space:nowrap; text-overflow:ellipsis; }
+    .cvo-audit-dim-track { position:relative; height:4px; border-radius:2px; background:rgba(255,255,255,.07); }
+    .cvo-audit-dim-track::after { position:absolute; top:-2px; bottom:-2px; left:60%; border-left:1px dashed rgba(245,245,244,.44); content:''; }
+    .cvo-audit-dim-fill { display:block; height:100%; border-radius:inherit; background:var(--accent-amber); }
+    .cvo-dim-score { color:var(--accent-amber); font:600 8.5px/1 var(--font-mono); text-align:right; }
+    .cvo-dim-row[data-band='green'] .cvo-dim-score { color:var(--accent-green); }
+    .cvo-dim-row[data-band='red'] .cvo-dim-score { color:var(--accent-red); }
+    .cvo-dim-issue-count { min-width:16px; height:16px; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--brand-border); border-radius:var(--r-pill); color:var(--brand-hover); background:var(--brand-soft); font:600 7.5px/1 var(--font-mono); }
+    .cvo-dim-chevron { display:flex; color:var(--text-4); transition:transform var(--t-fast) var(--ease); }
+    .cvo-dim-chevron svg { width:9px; height:9px; }
+    .cvo-dim-detail { padding:2px 0 6px 9px; }
+    .cvo-dim-feedback { margin:0 0 5px; padding:7px 8px; border-left:2px solid var(--brand-border); border-radius:var(--r-sm); color:var(--text-2); background:color-mix(in srgb,var(--color-panel-muted) 38%,transparent); font:400 8.5px/1.55 var(--font-serif); }
+    .cvo-audit-issues-cap { margin:0 0 4px; color:var(--text-4); font:500 7.5px/1 var(--font-mono); letter-spacing:.07em; text-transform:uppercase; }
+    .cvo-audit-issue { width:100%; min-height:28px; display:grid; grid-template-columns:14px 6px 30px minmax(0,1fr); align-items:center; gap:5px; margin-top:3px; padding:5px 6px; border:1px solid var(--border); border-radius:var(--r-sm); color:var(--text-3); background:var(--surface-hover-subtle); text-align:left; cursor:pointer; }
+    .cvo-audit-issue:hover,.cvo-audit-issue.cvo-is-selected { border-color:var(--brand-border); background:var(--brand-soft); }
+    .cvo-audit-issue:focus-visible { outline:2px solid var(--brand); outline-offset:1px; }
+    .cvo-audit-issue.cvo-is-inert { opacity:.48; }
+    .cvo-audit-check { width:13px; height:13px; display:flex; align-items:center; justify-content:center; padding:0; border:1px solid var(--border-default); border-radius:2px; color:var(--text-1); background:transparent; cursor:pointer; }
+    .cvo-audit-check.cvo-is-checked { border-color:var(--brand); color:var(--text-1); background:var(--brand); }
+    .cvo-audit-check svg { width:8px; height:8px; }
+    .cvo-audit-dot { width:5px; height:5px; border-radius:50%; background:var(--accent-amber); }
+    .cvo-audit-dot[data-severity='block'] { background:var(--accent-red); }
+    .cvo-audit-dot[data-severity='info'] { background:var(--accent-blue); }
+    .cvo-audit-tag { color:var(--text-4); font:600 7.5px/1 var(--font-mono); }
+    .cvo-audit-desc { min-width:0; overflow:hidden; font:400 8px/1.3 var(--font-sans); white-space:nowrap; text-overflow:ellipsis; }
+
+    .cvo-audit-summary-block { margin:0 1px 8px 4px; padding:9px 10px; border:1px solid var(--brand-border); border-left:2px solid var(--brand); border-radius:var(--r-sm); color:var(--text-2); background:linear-gradient(145deg,var(--brand-soft),rgba(21,17,15,.82)); font:400 9px/1.6 var(--font-serif); }
+    .cvo-audit-summary-block b { color:var(--text-1); }
+    .cvo-audit-summary-by { display:block; margin-top:4px; color:var(--text-4); font:500 7.5px/1 var(--font-mono); }
+    .cvo-audit-surface { margin:0 1px 7px 4px; overflow:hidden; border:1px solid var(--border); border-radius:var(--r-sm); background:color-mix(in srgb,var(--color-panel-muted) 34%,transparent); }
+    .cvo-audit-surface-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-bottom:1px solid var(--border-subtle); background:color-mix(in srgb,var(--color-panel-muted) 48%,transparent); }
+    .cvo-audit-surface-title { display:flex; align-items:center; gap:5px; color:var(--text-2); font:600 8px/1 var(--font-mono); letter-spacing:.08em; text-transform:uppercase; }
+    .cvo-audit-surface-title svg { width:9px; height:9px; color:var(--brand-hover); }
+    .cvo-audit-surface-status { color:var(--text-4); font:500 7.5px/1 var(--font-mono); }
+    .cvo-audit-surface-body { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 8px; color:var(--text-3); font:400 8.5px/1.4 var(--font-sans); }
+    .cvo-audit-chips { display:flex; gap:4px; }
+    .cvo-audit-chip { padding:2px 5px; border:1px solid; border-radius:var(--r-pill); font:600 7.5px/1 var(--font-mono); }
+    .cvo-audit-chip[data-severity='block'] { color:var(--accent-red); border-color:color-mix(in srgb,var(--accent-red) 38%,transparent); background:color-mix(in srgb,var(--accent-red) 10%,transparent); }
+    .cvo-audit-chip[data-severity='warn'] { color:var(--accent-amber); border-color:color-mix(in srgb,var(--accent-amber) 38%,transparent); background:color-mix(in srgb,var(--accent-amber) 10%,transparent); }
+    .cvo-audit-chip[data-severity='info'] { color:var(--accent-blue); border-color:color-mix(in srgb,var(--accent-blue) 38%,transparent); background:color-mix(in srgb,var(--accent-blue) 10%,transparent); }
+    .cvo-marker-control button,.cvo-batch-bar button,.cvo-audit-surface button { height:24px; display:inline-flex; align-items:center; justify-content:center; gap:4px; padding:0 8px; border:1px solid var(--border); border-radius:var(--r-sm); color:var(--text-3); background:var(--surface-hover-subtle); font:500 8px/1 var(--font-sans); cursor:pointer; }
+    .cvo-marker-control svg,.cvo-batch-bar svg,.cvo-audit-surface button svg { width:9px; height:9px; }
+    .cvo-audit-foot { display:flex; align-items:center; justify-content:space-between; margin:0 1px 0 4px; padding:8px 1px 2px; border-top:1px solid var(--border-subtle); color:var(--text-4); font:500 7.5px/1 var(--font-mono); }
+    .cvo-audit-foot strong { color:var(--accent-amber); }
+    .cvo-batch-bar { position:absolute; z-index:7; right:9px; bottom:8px; left:9px; height:33px; display:flex; align-items:center; justify-content:flex-end; gap:5px; padding:5px 7px; border:1px solid var(--brand-border); border-radius:var(--r-md); background:color-mix(in srgb,var(--color-panel-muted) 92%,transparent); box-shadow:var(--shadow-md); -webkit-backdrop-filter:blur(8px) saturate(1.08); backdrop-filter:blur(8px) saturate(1.08); }
+    .cvo-batch-bar span { margin-right:auto; color:var(--text-3); font:600 7.5px/1 var(--font-mono); }
+    .cvo-batch-bar .cvo-is-primary { color:#fff; border-color:transparent; background:var(--brand); }
+
+    .cvo-probe {
+      height:26px;
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:16px;
+      padding:0 16px;
+      border-top:1px solid var(--border-subtle);
+      color:var(--text-4);
+      background:var(--color-rail);
+      font:500 8px/1 var(--font-mono);
+    }
+    .cvo-probe strong { color:var(--accent-green); font-weight:600; }
+
+    @media (max-width:1100px) {
+      .cvo-decision { display:none; }
+      .cvo-workshop-body { height:auto; grid-template-columns:1fr; }
+      .cvo-viewer,.cvo-audit { min-height:390px; }
+    }
+    @media (prefers-reduced-motion:reduce) {
+      .cvo-spinner { animation:none; }
+      .cvo-draft-card,.cvo-strip { transition:none; scroll-behavior:auto; }
+    }
+  </style>
+</head>
+<body>
+  <main class="cvo-page">
+    <header class="cvo-page-head">
+      <div>
+        <div class="cvo-kicker">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          DraftStrip · Focus Window v4
+        </div>
+        <h1>独立正文卡，单节专注 <span>— Glass Audit</span></h1>
+        <p>Section Deck 保持不变；右侧审阅区采用既有 glass-no-title 判断布局，让分数、维度、总评、标注与批处理重新拥有清晰层级。</p>
+      </div>
+      <aside class="cvo-decision"><b>本轮只改 mockup</b>五个 SectionPanel 继续 mounted；Audit 使用无标题玻璃壳与完整 judgment hierarchy，不触碰真实 component。</aside>
+    </header>
+
+    <section class="cvo-workshop" id="cvo-workshop">
+      <header class="cvo-workshop-head">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+        <span class="cvo-workshop-title">设定稿工作室 · 《潮汐剑录》</span>
+        <span class="cvo-workshop-meta">12 个稿件 · 当前 v3 · 5 个正文段落</span>
+      </header>
+
+      <section class="cvo-strip-shell" aria-label="稿件导航">
+        <div class="cvo-strip-top">
+          <strong>稿件序列</strong>
+          <span>点击数字切换 · 当前卡内选子版本</span>
+          <span class="cvo-strip-top-line"></span>
+          <span>横向滚动</span>
+          <button class="cvo-scroll-button" id="cvo-scroll-left" type="button" aria-label="向左滚动">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <button class="cvo-scroll-button" id="cvo-scroll-right" type="button" aria-label="向右滚动">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </div>
+        <div class="cvo-strip-viewport">
+          <button class="cvo-active-anchor" id="cvo-anchor-left" data-side="left" type="button" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+            <span>回到 <b id="cvo-anchor-left-number">4</b></span>
+          </button>
+          <div class="cvo-strip" id="cvo-strip" role="tablist" aria-label="设定稿稿件">
+            <article class="cvo-draft-card" data-index="1" data-status="generating" data-score="" data-version="v1">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 1，生成中">
+                <span class="cvo-status-chip"><span class="cvo-spinner"></span>生成中</span>
+                <span class="cvo-draft-number">1</span>
+                <span class="cvo-draft-version">v1</span>
+              </button>
+            </article>
+            <article class="cvo-draft-card" data-index="2" data-status="pending" data-score="45" data-version="v2">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 2，待审核，评分 45">
+                <span class="cvo-status-chip"><span class="cvo-status-dot"></span>待审核</span>
+                <span class="cvo-draft-number">2</span>
+                <span class="cvo-draft-version">v2</span>
+                <span class="cvo-score" data-band="red"><span>审阅</span><b>45</b><span class="cvo-score-meter"><i style="width:45%"></i></span></span>
+              </button>
+            </article>
+            <article class="cvo-draft-card" data-index="3" data-status="superseded" data-score="58" data-version="v2">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 3，已替代，评分 58">
+                <span class="cvo-status-chip"><svg class="cvo-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 6-12 12M6 6l12 12"/></svg>已替代</span>
+                <span class="cvo-draft-number">3</span>
+                <span class="cvo-draft-version">v2</span>
+                <span class="cvo-score" data-band="red"><span>审阅</span><b>58</b><span class="cvo-score-meter"><i style="width:58%"></i></span></span>
+              </button>
+            </article>
+            <article class="cvo-draft-card cvo-is-active" data-index="4" data-status="manual-edit" data-score="72" data-version="v3">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="true" aria-label="稿件 4，手动编辑，评分 72">
+                <span class="cvo-status-chip"><svg class="cvo-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>手动编辑</span>
+                <span class="cvo-draft-number">4</span>
+                <span class="cvo-draft-version">v3 · 当前</span>
+                <span class="cvo-score" data-band="yellow"><span>审阅</span><b>72</b><span class="cvo-score-meter"><i style="width:72%"></i></span></span>
+              </button>
+            </article>
+            <article class="cvo-draft-card" data-index="5" data-status="final" data-score="86" data-version="v4">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 5，最终稿，评分 86">
+                <span class="cvo-status-chip"><svg class="cvo-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m20 6-11 11-5-5"/></svg>最终稿</span>
+                <span class="cvo-draft-number">5</span>
+                <span class="cvo-draft-version">v4</span>
+                <span class="cvo-score" data-band="green"><span>审阅</span><b>86</b><span class="cvo-score-meter"><i style="width:86%"></i></span></span>
+              </button>
+            </article>
+            <article class="cvo-draft-card" data-index="6" data-status="pending" data-score="67" data-version="v2">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 6，待审核，有未保存编辑，评分 67">
+                <span class="cvo-working" aria-label="有未保存编辑"></span>
+                <span class="cvo-status-chip"><span class="cvo-status-dot"></span>待审核</span>
+                <span class="cvo-draft-number">6</span>
+                <span class="cvo-draft-version">v2</span>
+                <span class="cvo-score" data-band="yellow"><span>审阅</span><b>67</b><span class="cvo-score-meter"><i style="width:67%"></i></span></span>
+              </button>
+            </article>
+            <article class="cvo-draft-card" data-index="7" data-status="superseded" data-score="79" data-version="v3">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 7，已替代，评分 79">
+                <span class="cvo-status-chip"><svg class="cvo-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 6-12 12M6 6l12 12"/></svg>已替代</span>
+                <span class="cvo-draft-number">7</span>
+                <span class="cvo-draft-version">v3</span>
+                <span class="cvo-score" data-band="yellow"><span>审阅</span><b>79</b><span class="cvo-score-meter"><i style="width:79%"></i></span></span>
+              </button>
+            </article>
+            <article class="cvo-draft-card" data-index="8" data-status="generating" data-score="" data-version="v1">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 8，生成中">
+                <span class="cvo-status-chip"><span class="cvo-spinner"></span>生成中</span>
+                <span class="cvo-draft-number">8</span>
+                <span class="cvo-draft-version">v1</span>
+              </button>
+            </article>
+            <article class="cvo-draft-card" data-index="9" data-status="manual-edit" data-score="74" data-version="v4">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 9，手动编辑，有未保存编辑，评分 74">
+                <span class="cvo-working" aria-label="有未保存编辑"></span>
+                <span class="cvo-status-chip"><svg class="cvo-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>手动编辑</span>
+                <span class="cvo-draft-number">9</span>
+                <span class="cvo-draft-version">v4</span>
+                <span class="cvo-score" data-band="yellow"><span>审阅</span><b>74</b><span class="cvo-score-meter"><i style="width:74%"></i></span></span>
+              </button>
+            </article>
+            <article class="cvo-draft-card" data-index="10" data-status="final" data-score="91" data-version="v3">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 10，最终稿，评分 91">
+                <span class="cvo-status-chip"><svg class="cvo-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m20 6-11 11-5-5"/></svg>最终稿</span>
+                <span class="cvo-draft-number">10</span>
+                <span class="cvo-draft-version">v3</span>
+                <span class="cvo-score" data-band="green"><span>审阅</span><b>91</b><span class="cvo-score-meter"><i style="width:91%"></i></span></span>
+              </button>
+            </article>
+            <article class="cvo-draft-card" data-index="11" data-status="pending" data-score="52" data-version="v2">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 11，待审核，评分 52">
+                <span class="cvo-status-chip"><span class="cvo-status-dot"></span>待审核</span>
+                <span class="cvo-draft-number">11</span>
+                <span class="cvo-draft-version">v2</span>
+                <span class="cvo-score" data-band="red"><span>审阅</span><b>52</b><span class="cvo-score-meter"><i style="width:52%"></i></span></span>
+              </button>
+            </article>
+            <article class="cvo-draft-card" data-index="12" data-status="manual-edit" data-score="83" data-version="v5">
+              <button class="cvo-draft-face" type="button" role="tab" aria-selected="false" aria-label="稿件 12，手动编辑，评分 83">
+                <span class="cvo-status-chip"><svg class="cvo-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>手动编辑</span>
+                <span class="cvo-draft-number">12</span>
+                <span class="cvo-draft-version">v5</span>
+                <span class="cvo-score" data-band="green"><span>审阅</span><b>83</b><span class="cvo-score-meter"><i style="width:83%"></i></span></span>
+              </button>
+            </article>
+          </div>
+          <button class="cvo-active-anchor" id="cvo-anchor-right" data-side="right" type="button" hidden>
+            <span>回到 <b id="cvo-anchor-right-number">4</b></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <div class="cvo-workshop-body">
+        <section class="cvo-viewer" id="cvo-viewer" aria-label="Section Deck 正文卡">
+          <header class="cvo-deck-head">
+            <div class="cvo-deck-document">
+              <div class="cvo-viewer-number" id="cvo-viewer-number">4</div>
+              <div class="cvo-viewer-heading">
+                <h2>Draft Viewer</h2>
+                <p><span id="cvo-viewer-version">v3</span> · 1,842 字 · 自动保存 28 秒前</p>
+              </div>
+            </div>
+            <nav class="cvo-section-progress" aria-label="正文五节">
+              <button class="cvo-progress-step cvo-is-complete" type="button" data-section-index="0"><span>世界</span><i class="cvo-progress-line"></i></button>
+              <button class="cvo-progress-step cvo-is-complete" type="button" data-section-index="1"><span>卷纲</span><i class="cvo-progress-line"></i></button>
+              <button class="cvo-progress-step cvo-is-active" type="button" data-section-index="2" aria-current="step"><span>角色</span><i class="cvo-progress-line"></i></button>
+              <button class="cvo-progress-step cvo-is-complete" type="button" data-section-index="3"><span>规则</span><i class="cvo-progress-line"></i></button>
+              <button class="cvo-progress-step" type="button" data-section-index="4"><span>伏笔</span><i class="cvo-progress-line"></i></button>
+            </nav>
+            <div class="cvo-viewer-state">
+              <span class="cvo-status-chip" id="cvo-viewer-status"><svg class="cvo-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>手动编辑</span></span>
+              <span class="cvo-viewer-score" id="cvo-viewer-score">72</span>
+            </div>
+          </header>
+
+          <div class="cvo-deck-viewport">
+            <button class="cvo-section-edge" id="cvo-section-prev" data-side="left" type="button" aria-label="上一节：卷纲">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+              <span class="cvo-edge-label" id="cvo-prev-label">卷纲</span>
+              <span class="cvo-edge-index" id="cvo-prev-index">02</span>
+            </button>
+
+            <div class="cvo-section-track" id="cvo-section-track">
+              <article class="cvo-section-slide" data-section="storyFrame" aria-label="世界设定">
+                <header class="cvo-slide-head">
+                  <span class="cvo-slide-index">01 / 05</span>
+                  <div class="cvo-slide-title"><strong>世界设定</strong><span>storyFrame · Markdown / CM6</span></div>
+                  <span class="cvo-section-count" title="2 条待处理建议">2</span>
+                  <button class="cvo-section-action cvo-is-on" type="button" data-action="annotation" aria-pressed="true" title="关闭批注模式">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5a2 2 0 0 1-1.3 1.3L5 10.2l4.2 1.4a2 2 0 0 1 1.3 1.3L12 17l1.5-4.1a2 2 0 0 1 1.3-1.3l4.2-1.4-4.2-1.4a2 2 0 0 1-1.3-1.3Z"/></svg>
+                  </button>
+                  <button class="cvo-section-action" type="button" data-action="edit" aria-label="编辑 storyFrame" title="编辑此段">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                  </button>
+                </header>
+                <div class="cvo-slide-grid">
+                  <div class="cvo-section-canvas">
+                    <div class="cvo-read-content">
+                      <div class="cvo-section-kicker">核心世界规律</div>
+                      <p class="cvo-section-copy">临潮十三州以“潮汐剑律”维系灵脉。涨潮时剑意可借水势远行，退潮后则必须归鞘，否则会被海眼夺去姓名。</p>
+                      <p class="cvo-section-copy">故事始于<span class="cvo-annotation-mark" data-anchor="world-timing">永夜潮提前七日抵岸</span>，旧王朝留下的测潮碑同时失声。各州封闭水门，远海航线却尚未说明何时失效。</p>
+                      <p class="cvo-section-copy">被夺名者无法在纸上留下真名，只能借他人的记忆短暂存在。</p>
+                    </div>
+                    <textarea class="cvo-edit-area" hidden>临潮十三州以“潮汐剑律”维系灵脉。涨潮时剑意可借水势远行，退潮后则必须归鞘，否则会被海眼夺去姓名。
+
+故事始于永夜潮提前七日抵岸，旧王朝留下的测潮碑同时失声。</textarea>
+                  </div>
+                  <aside class="cvo-comment-rail" aria-label="世界设定评论">
+                    <div class="cvo-comment-head"><b>评论</b><span>2 OPEN</span></div>
+                    <article class="cvo-comment-card" data-issue="world-timing">
+                      <div class="cvo-comment-meta"><span class="cvo-comment-severity">必改</span><span class="cvo-comment-dim">世界一致性</span></div>
+                      <p>“提前七日”缺少对航线或城防的可见后果。</p>
+                      <span class="cvo-comment-suggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>至少落到一项可验证变化。</span>
+                      <div class="cvo-comment-actions">
+                        <button class="cvo-comment-action" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>手动改</button>
+                        <button class="cvo-comment-action cvo-is-primary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg>AI 改</button>
+                        <button class="cvo-comment-action" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 6-12 12M6 6l12 12"/></svg>忽略</button>
+                      </div>
+                    </article>
+                    <article class="cvo-comment-card" data-issue="world-name">
+                      <div class="cvo-comment-meta"><span class="cvo-comment-severity" data-severity="warn">建议</span><span class="cvo-comment-dim">长线承载力</span></div>
+                      <p>“借他人记忆存在”值得补充代价上限。</p>
+                      <div class="cvo-comment-actions">
+                        <button class="cvo-comment-action" type="button">手动改</button><button class="cvo-comment-action cvo-is-primary" type="button">AI 改</button><button class="cvo-comment-action" type="button">忽略</button>
+                      </div>
+                    </article>
+                  </aside>
+                </div>
+              </article>
+
+              <article class="cvo-section-slide" data-section="volumeMap" aria-label="卷纲">
+                <header class="cvo-slide-head">
+                  <span class="cvo-slide-index">02 / 05</span>
+                  <div class="cvo-slide-title"><strong>卷纲</strong><span>volumeMap · Markdown / CM6</span></div>
+                  <span class="cvo-section-count" title="1 条待处理建议">1</span>
+                  <button class="cvo-section-action cvo-is-on" type="button" data-action="annotation" aria-pressed="true" title="关闭批注模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg></button>
+                  <button class="cvo-section-action" type="button" data-action="edit" aria-label="编辑 volumeMap" title="编辑此段"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                </header>
+                <div class="cvo-slide-grid">
+                  <div class="cvo-section-canvas">
+                    <div class="cvo-read-content">
+                      <div class="cvo-section-kicker">三卷推进</div>
+                      <div class="cvo-volume-flow">
+                        <div class="cvo-volume-beat"><b>卷一</b><div><strong>失声潮碑</strong><span>发现潮历被人为改写，沈照川被迫借名离州。</span></div></div>
+                        <div class="cvo-volume-beat"><b>卷二</b><div><strong>借名渡海</strong><span>三人穿越禁航线，寻找旧王朝的第十四州。</span></div></div>
+                        <div class="cvo-volume-beat"><b>卷三</b><div><strong>永夜归鞘</strong><span data-anchor="volume-causality" class="cvo-annotation-mark">以归还所有借名为代价封闭海眼。</span></div></div>
+                      </div>
+                    </div>
+                    <textarea class="cvo-edit-area" hidden>卷一：失声潮碑
+卷二：借名渡海
+卷三：永夜归鞘</textarea>
+                  </div>
+                  <aside class="cvo-comment-rail" aria-label="卷纲评论">
+                    <div class="cvo-comment-head"><b>评论</b><span>1 OPEN</span></div>
+                    <article class="cvo-comment-card" data-issue="volume-causality">
+                      <div class="cvo-comment-meta"><span class="cvo-comment-severity" data-severity="warn">建议</span><span class="cvo-comment-dim">长线承载力</span></div>
+                      <p>卷二到卷三的关键因果跳跃过快。</p>
+                      <span class="cvo-comment-suggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>补一条发现海眼机制的中点事件。</span>
+                      <div class="cvo-comment-actions"><button class="cvo-comment-action" type="button">手动改</button><button class="cvo-comment-action cvo-is-primary" type="button">AI 改</button><button class="cvo-comment-action" type="button">忽略</button></div>
+                    </article>
+                  </aside>
+                </div>
+              </article>
+
+              <article class="cvo-section-slide" data-section="roles" aria-label="角色">
+                <header class="cvo-slide-head">
+                  <span class="cvo-slide-index">03 / 05</span>
+                  <div class="cvo-slide-title"><strong>角色</strong><span>roles · 结构化编辑</span></div>
+                  <span class="cvo-section-count" title="1 条待处理建议">1</span>
+                  <button class="cvo-section-action cvo-is-on" type="button" data-action="annotation" aria-pressed="true" title="切换为只读视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg></button>
+                  <button class="cvo-section-action" type="button" data-action="edit" aria-label="编辑 roles" title="编辑此段"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                </header>
+                <div class="cvo-slide-grid">
+                  <div class="cvo-section-canvas">
+                    <div class="cvo-read-content">
+                      <div class="cvo-section-kicker">角色驱动力</div>
+                      <div class="cvo-role-list">
+                        <div class="cvo-role-card"><strong>沈照川</strong><p>退潮剑客；寻找被海眼夺走的本名。</p><em>恐惧 · 被遗忘</em></div>
+                        <div class="cvo-role-card"><strong>闻潮生</strong><p><span class="cvo-annotation-mark" data-anchor="role-motive">掌握错误潮历，却没有必须公开它的即时压力。</span></p><em>秘密 · 潮碑官</em></div>
+                        <div class="cvo-role-card"><strong>阿迭</strong><p>无名摆渡人；记得旧王朝每一个失踪者。</p><em>执念 · 归还名字</em></div>
+                      </div>
+                    </div>
+                    <textarea class="cvo-edit-area" hidden>沈照川｜退潮剑客｜寻找被夺走的本名
+闻潮生｜潮碑官｜掌握错误潮历
+阿迭｜无名摆渡人｜归还失踪者的名字</textarea>
+                  </div>
+                  <aside class="cvo-comment-rail" aria-label="角色评论">
+                    <div class="cvo-comment-head"><b>评论</b><span>1 OPEN</span></div>
+                    <article class="cvo-comment-card cvo-is-selected" data-issue="role-motive">
+                      <div class="cvo-comment-meta"><span class="cvo-comment-severity">必改</span><span class="cvo-comment-dim">角色驱动力</span></div>
+                      <p>闻潮生只有秘密，没有使他必须行动的即时压力。</p>
+                      <span class="cvo-comment-suggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>让碑官身份在七日内失效或反噬。</span>
+                      <div class="cvo-comment-actions">
+                        <button class="cvo-comment-action" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>手动改</button>
+                        <button class="cvo-comment-action cvo-is-primary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg>AI 改</button>
+                        <button class="cvo-comment-action" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 6-12 12M6 6l12 12"/></svg>忽略</button>
+                      </div>
+                    </article>
+                  </aside>
+                </div>
+              </article>
+
+              <article class="cvo-section-slide" data-section="bookRules" aria-label="规则">
+                <header class="cvo-slide-head">
+                  <span class="cvo-slide-index">04 / 05</span>
+                  <div class="cvo-slide-title"><strong>规则</strong><span>bookRules · 结构化编辑</span></div>
+                  <button class="cvo-section-action" type="button" data-action="annotation" aria-pressed="false" title="切换为结构化编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+                  <button class="cvo-section-action" type="button" data-action="edit" aria-label="编辑 bookRules" title="编辑此段"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                </header>
+                <div class="cvo-slide-grid">
+                  <div class="cvo-section-canvas">
+                    <div class="cvo-read-content">
+                      <div class="cvo-section-kicker">不可违背的硬规则</div>
+                      <div class="cvo-rule-list">
+                        <div class="cvo-rule-item"><b>R1</b><span>剑意不可逆潮，只能借涨潮远行。</span></div>
+                        <div class="cvo-rule-item"><b>R2</b><span>被海眼夺名者无法在纸上留下真名。</span></div>
+                        <div class="cvo-rule-item"><b>R3</b><span>借名每满七日，借出者会遗失一段共同记忆。</span></div>
+                      </div>
+                    </div>
+                    <textarea class="cvo-edit-area" hidden>剑意不可逆潮，只能借涨潮远行。
+被海眼夺名者无法在纸上留下真名。
+借名每满七日，借出者会遗失一段共同记忆。</textarea>
+                  </div>
+                  <aside class="cvo-comment-rail" aria-label="规则评论">
+                    <div class="cvo-comment-head"><b>评论</b><span>0 OPEN</span></div>
+                    <div class="cvo-comment-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m20 6-11 11-5-5"/></svg><strong>本节暂无建议</strong><span>评论栏仍保持常驻，切节时位置不跳动。</span></div>
+                  </aside>
+                </div>
+              </article>
+
+              <article class="cvo-section-slide" data-section="pendingHooks" aria-label="初始伏笔">
+                <header class="cvo-slide-head">
+                  <span class="cvo-slide-index">05 / 05</span>
+                  <div class="cvo-slide-title"><strong>初始伏笔</strong><span>pendingHooks · partial</span></div>
+                  <span class="cvo-section-count" title="1 条待处理建议">1</span>
+                  <button class="cvo-section-action cvo-is-on" type="button" data-action="annotation" aria-pressed="true" title="关闭批注模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg></button>
+                  <button class="cvo-section-action" type="button" data-action="edit" aria-label="编辑 pendingHooks" title="编辑此段"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                </header>
+                <div class="cvo-slide-grid">
+                  <div class="cvo-section-canvas">
+                    <div class="cvo-read-content">
+                      <div class="cvo-section-kicker">待回收线索 · 2 / 3</div>
+                      <div class="cvo-hook-list">
+                        <div class="cvo-hook-item"><b>H1</b><span>失声潮碑背面的第十四道刻痕。</span></div>
+                        <div class="cvo-hook-item"><b>H2</b><span data-anchor="hook-payoff" class="cvo-annotation-mark">摆渡人从不收银钱，只收旅客忘不掉的一句话。</span></div>
+                        <div class="cvo-hook-item"><b>H3</b><span>第三条伏笔尚未补齐。</span></div>
+                      </div>
+                    </div>
+                    <textarea class="cvo-edit-area" hidden>失声潮碑背面的第十四道刻痕。
+摆渡人从不收银钱，只收旅客忘不掉的一句话。</textarea>
+                  </div>
+                  <aside class="cvo-comment-rail" aria-label="初始伏笔评论">
+                    <div class="cvo-comment-head"><b>评论</b><span>1 OPEN</span></div>
+                    <article class="cvo-comment-card" data-issue="hook-payoff">
+                      <div class="cvo-comment-meta"><span class="cvo-comment-severity" data-severity="warn">建议</span><span class="cvo-comment-dim">长线承载力</span></div>
+                      <p>摆渡人的收取规则还没有对应的回收节点。</p>
+                      <span class="cvo-comment-suggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>标注预计在哪一卷兑现。</span>
+                      <div class="cvo-comment-actions"><button class="cvo-comment-action" type="button">手动改</button><button class="cvo-comment-action cvo-is-primary" type="button">AI 改</button><button class="cvo-comment-action" type="button">忽略</button></div>
+                    </article>
+                  </aside>
+                </div>
+              </article>
+            </div>
+
+            <button class="cvo-section-edge" id="cvo-section-next" data-side="right" type="button" aria-label="下一节：规则">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+              <span class="cvo-edge-label" id="cvo-next-label">规则</span>
+              <span class="cvo-edge-index" id="cvo-next-index">04</span>
+            </button>
+          </div>
+        </section>
+
+        <aside class="cvo-audit cvo-audit-glass" aria-label="审阅面板" data-screen-label="Glass Audit">
+          <div class="cvo-audit-shell">
+            <header class="cvo-audit-glass-head">
+              <div>
+                <div class="cvo-audit-kicker">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>
+                  Critic Index · 影评人评审
+                </div>
+                <div class="cvo-audit-subline">架构师 · 大纲评审</div>
+              </div>
+              <span class="cvo-audit-stamp">第 4 稿 · v3</span>
+            </header>
+
+            <div class="cvo-audit-body">
+              <section class="cvo-audit-diff" aria-label="与父稿差异">
+                <div class="cvo-audit-diff-head">
+                  <span class="cvo-audit-diff-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>与父稿差异 · 第 3 稿</span>
+                  <span class="cvo-audit-pill">改动充分</span>
+                </div>
+                <div class="cvo-audit-diff-body">
+                  <div class="cvo-audit-field"><span>世界设定</span><span class="cvo-audit-bi-bar"><i class="cvo-audit-minus" style="width:6%"></i><i class="cvo-audit-plus" style="width:22%"></i></span><span class="cvo-audit-delta"><b>+44</b><em>−8</em></span></div>
+                  <div class="cvo-audit-field"><span>角色</span><span class="cvo-audit-bi-bar"><i class="cvo-audit-minus" style="width:4%"></i><i class="cvo-audit-plus" style="width:18%"></i></span><span class="cvo-audit-delta"><b>+31</b><em>−12</em></span></div>
+                </div>
+              </section>
+
+              <div class="cvo-audit-main">
+                <div class="cvo-audit-score-rail">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>
+                  <span class="cvo-audit-score-value">72</span>
+                  <span class="cvo-audit-score-of">/ 100</span>
+                  <span class="cvo-audit-verdict">需修订</span>
+                </div>
+                <div class="cvo-audit-dims">
+                  <div class="cvo-audit-label"><span>维度评分</span><span>及格线 60</span></div>
+                  <div class="cvo-dim-row" data-dimension="world" data-band="green">
+                    <button class="cvo-dim-head" type="button" aria-expanded="false"><span class="cvo-audit-dim-rail"></span><span class="cvo-dim-name">世界一致性</span><span class="cvo-audit-dim-track"><i class="cvo-audit-dim-fill" style="width:82%"></i></span><span class="cvo-dim-score">82</span><span class="cvo-dim-issue-count">1</span><span class="cvo-dim-chevron"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></span></button>
+                    <div class="cvo-dim-detail" hidden><p class="cvo-dim-feedback">规则自洽，但永夜潮提前的外部后果仍不够可见。</p><div class="cvo-audit-issues-cap">标注 · 1 项</div><div class="cvo-audit-issue" role="button" tabindex="0" data-audit-issue="world-timing" data-target-section="storyFrame"><button class="cvo-audit-check" type="button" role="checkbox" aria-checked="false" aria-label="选择此项"></button><i class="cvo-audit-dot" data-severity="block"></i><span class="cvo-audit-tag">世界</span><span class="cvo-audit-desc">补足永夜潮提前的可见后果</span></div></div>
+                  </div>
+                  <div class="cvo-dim-row" data-dimension="roles" data-band="yellow">
+                    <button class="cvo-dim-head" type="button" aria-expanded="true"><span class="cvo-audit-dim-rail"></span><span class="cvo-dim-name">角色驱动力</span><span class="cvo-audit-dim-track"><i class="cvo-audit-dim-fill" style="width:68%"></i></span><span class="cvo-dim-score">68</span><span class="cvo-dim-issue-count">1</span><span class="cvo-dim-chevron"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></span></button>
+                    <div class="cvo-dim-detail"><p class="cvo-dim-feedback">主角目标清晰；闻潮生仍缺少必须行动的即时压力。</p><div class="cvo-audit-issues-cap">标注 · 1 项</div><div class="cvo-audit-issue cvo-is-selected" role="button" tabindex="0" data-audit-issue="role-motive" data-target-section="roles"><button class="cvo-audit-check" type="button" role="checkbox" aria-checked="false" aria-label="选择此项"></button><i class="cvo-audit-dot" data-severity="block"></i><span class="cvo-audit-tag">角色</span><span class="cvo-audit-desc">明确闻潮生隐瞒潮历的代价</span></div></div>
+                  </div>
+                  <div class="cvo-dim-row" data-dimension="conflict" data-band="yellow">
+                    <button class="cvo-dim-head" type="button" aria-expanded="false"><span class="cvo-audit-dim-rail"></span><span class="cvo-dim-name">冲突清晰度</span><span class="cvo-audit-dim-track"><i class="cvo-audit-dim-fill" style="width:75%"></i></span><span class="cvo-dim-score">75</span><span class="cvo-dim-issue-count" style="visibility:hidden">0</span><span class="cvo-dim-chevron"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></span></button>
+                    <div class="cvo-dim-detail" hidden><p class="cvo-dim-feedback">外部危机清楚，人物之间的利益冲突尚可再前置。</p></div>
+                  </div>
+                  <div class="cvo-dim-row" data-dimension="longline" data-band="yellow">
+                    <button class="cvo-dim-head" type="button" aria-expanded="false"><span class="cvo-audit-dim-rail"></span><span class="cvo-dim-name">长线承载力</span><span class="cvo-audit-dim-track"><i class="cvo-audit-dim-fill" style="width:63%"></i></span><span class="cvo-dim-score">63</span><span class="cvo-dim-issue-count">3</span><span class="cvo-dim-chevron"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></span></button>
+                    <div class="cvo-dim-detail" hidden>
+                      <p class="cvo-dim-feedback">卷间因果和伏笔回收点需要补齐。</p><div class="cvo-audit-issues-cap">标注 · 3 项</div>
+                      <div class="cvo-audit-issue" role="button" tabindex="0" data-audit-issue="volume-causality" data-target-section="volumeMap"><button class="cvo-audit-check" type="button" role="checkbox" aria-checked="false" aria-label="选择此项"></button><i class="cvo-audit-dot"></i><span class="cvo-audit-tag">卷纲</span><span class="cvo-audit-desc">补足卷二至卷三的中点事件</span></div>
+                      <div class="cvo-audit-issue" role="button" tabindex="0" data-audit-issue="hook-payoff" data-target-section="pendingHooks"><button class="cvo-audit-check" type="button" role="checkbox" aria-checked="false" aria-label="选择此项"></button><i class="cvo-audit-dot"></i><span class="cvo-audit-tag">伏笔</span><span class="cvo-audit-desc">标注摆渡人规则的回收卷次</span></div>
+                      <div class="cvo-audit-issue cvo-is-inert" role="button" tabindex="0" data-audit-issue="world-name" data-target-section="storyFrame"><span aria-hidden="true"></span><i class="cvo-audit-dot" data-severity="info"></i><span class="cvo-audit-tag">世界</span><span class="cvo-audit-desc">借名代价上限已采纳</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <blockquote class="cvo-audit-summary-block">结构骨架立得住，潮汐剑律也具备辨识度。但<b>角色驱动力和长线回收仍偏薄</b>，先补即时压力，再申请重审。<span class="cvo-audit-summary-by">Auditor · 架构师总评</span></blockquote>
+
+              <section class="cvo-audit-surface" aria-label="编辑中改动">
+                <div class="cvo-audit-surface-head"><span class="cvo-audit-surface-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>编辑中改动 · 未保存</span><span class="cvo-audit-surface-status">改动不足</span></div>
+                <div class="cvo-audit-surface-body"><span>角色净改动 19 字 · 最小阈值 50 字</span><span class="cvo-audit-verdict">19 / 50</span></div>
+              </section>
+
+              <section class="cvo-audit-surface" aria-label="标注工房">
+                <div class="cvo-audit-surface-head"><span class="cvo-audit-surface-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h10M7 13h6"/></svg>标注工房</span><span class="cvo-audit-surface-status">5 项 · 3 分钟前</span></div>
+                <div class="cvo-audit-surface-body"><span class="cvo-audit-chips"><span class="cvo-audit-chip" data-severity="block">阻断 2</span><span class="cvo-audit-chip" data-severity="warn">警告 2</span><span class="cvo-audit-chip" data-severity="info">已采纳 1</span></span><button type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8 8 0 1 1-2.3-5.7L20 8M20 3v5h-5"/></svg>刷新</button></div>
+              </section>
+
+              <section class="cvo-audit-surface" aria-label="修订相关性">
+                <div class="cvo-audit-surface-head"><span class="cvo-audit-surface-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>修订相关性</span><span class="cvo-audit-pill">切中</span></div>
+                <div class="cvo-audit-surface-body">本稿改动集中在上一轮点名的角色动机与规则后果，未出现无关漂移。</div>
+              </section>
+
+              <footer class="cvo-audit-foot"><span><strong>0</strong> 项低于 60 · 总分未达 80</span><span>Reviewer · v3</span></footer>
+            </div>
+
+            <footer class="cvo-batch-bar" id="cvo-batch-bar" hidden><span id="cvo-batch-count">已选 0 条</span><button type="button" id="cvo-batch-clear">取消选择</button><button class="cvo-is-primary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.5 4.5L6 9l4.5 1.5L12 15l1.5-4.5L18 9l-4.5-1.5Z"/></svg>AI 批量修改</button></footer>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="cvo-probe" id="cvo-probe" data-result="">
+        <span>DOM geometry · <strong id="cvo-probe-result">measuring…</strong></span>
+        <span>五节常驻 · 单节聚焦 · 评论栏常驻 · Audit 跨节定位</span>
+      </footer>
+    </section>
+  </main>
+
+  <template id="cvo-drawer-template">
+    <div class="cvo-version-drawer" id="cvo-version-drawer" aria-label="当前稿子版本">
+      <header class="cvo-version-head">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+        <strong>子版本</strong>
+        <span id="cvo-version-count">3 个</span>
+      </header>
+      <div class="cvo-version-list" role="listbox" aria-label="子版本列表">
+        <button class="cvo-version-row cvo-is-current" type="button" role="option" aria-selected="true">
+          <span class="cvo-version-tag" id="cvo-current-tag">v3</span>
+          <span class="cvo-version-name">角色声口修订</span>
+          <span class="cvo-version-time">07-10 09:42 · +31 −12</span>
+          <span class="cvo-version-row-score" id="cvo-current-score">72</span>
+        </button>
+        <button class="cvo-version-row cvo-is-final" type="button" role="option" aria-selected="false">
+          <span class="cvo-version-tag">v2</span>
+          <span class="cvo-version-name">大江夜涉</span>
+          <span class="cvo-version-time">07-09 22:18 · +412 −87</span>
+          <span class="cvo-version-final-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m20 6-11 11-5-5"/></svg>终</span>
+        </button>
+        <button class="cvo-version-row" type="button" role="option" aria-selected="false">
+          <span class="cvo-version-tag">v1</span>
+          <span class="cvo-version-name">初次架构</span>
+          <span class="cvo-version-time">07-09 20:05 · 初始生成</span>
+          <span class="cvo-version-row-score">54</span>
+        </button>
+      </div>
+      <footer class="cvo-version-foot">
+        <button class="cvo-version-save" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          保存当前编辑为新版本
+        </button>
+      </footer>
+    </div>
+  </template>
+
+  <script>
+    (function () {
+      var strip = document.getElementById('cvo-strip');
+      var cards = Array.from(strip.querySelectorAll('.cvo-draft-card'));
+      var drawer = document.getElementById('cvo-drawer-template').content.firstElementChild.cloneNode(true);
+      var viewer = document.getElementById('cvo-viewer');
+      var viewerNumber = document.getElementById('cvo-viewer-number');
+      var viewerVersion = document.getElementById('cvo-viewer-version');
+      var viewerStatus = document.getElementById('cvo-viewer-status');
+      var viewerScore = document.getElementById('cvo-viewer-score');
+      var anchorLeft = document.getElementById('cvo-anchor-left');
+      var anchorRight = document.getElementById('cvo-anchor-right');
+      var sectionTrack = document.getElementById('cvo-section-track');
+      var sectionSlides = Array.from(sectionTrack.querySelectorAll('.cvo-section-slide'));
+      var progressSteps = Array.from(document.querySelectorAll('.cvo-progress-step'));
+      var sectionPrev = document.getElementById('cvo-section-prev');
+      var sectionNext = document.getElementById('cvo-section-next');
+      var batchBar = document.getElementById('cvo-batch-bar');
+      var batchCount = document.getElementById('cvo-batch-count');
+      var probe = document.getElementById('cvo-probe');
+      var probeResult = document.getElementById('cvo-probe-result');
+      var activeCard = strip.querySelector('.cvo-is-active');
+      var activeSectionIndex = 2;
+      var selectedIssue = 'role-motive';
+      var checkedIssues = new Set();
+      var sectionLabels = [
+        { key:'storyFrame', short:'世界', full:'世界设定' },
+        { key:'volumeMap', short:'卷纲', full:'卷纲' },
+        { key:'roles', short:'角色', full:'角色' },
+        { key:'bookRules', short:'规则', full:'规则' },
+        { key:'pendingHooks', short:'伏笔', full:'初始伏笔' }
+      ];
+      var statusLabels = {
+        'generating':'生成中',
+        'manual-edit':'手动编辑',
+        'final':'最终稿',
+        'superseded':'已替代',
+        'pending':'待审核'
+      };
+
+      function setViewerStatus(status) {
+        var label = statusLabels[status] || status;
+        var icon = status === 'final'
+          ? '<svg class="cvo-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m20 6-11 11-5-5"/></svg>'
+          : status === 'manual-edit'
+            ? '<svg class="cvo-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>'
+            : '<span class="cvo-status-dot"></span>';
+        viewerStatus.innerHTML = icon + '<span>' + label + '</span>';
+      }
+
+      function syncDrawer(card) {
+        var index = card.dataset.index;
+        var version = card.dataset.version || 'v1';
+        var score = card.dataset.score || '—';
+        drawer.querySelector('#cvo-current-tag').textContent = version;
+        drawer.querySelector('#cvo-current-score').textContent = score;
+        drawer.querySelector('.cvo-version-name').textContent = index === '4' ? '角色声口修订' : '当前编辑';
+        card.appendChild(drawer);
+      }
+
+      function scrollToActive(behavior) {
+        var target = activeCard.offsetLeft - (strip.clientWidth - activeCard.offsetWidth) / 2;
+        strip.scrollTo({ left:Math.max(0,target), behavior:behavior || 'smooth' });
+      }
+
+      function activate(card, shouldScroll) {
+        if (!card || card === activeCard) return;
+        activeCard.classList.remove('cvo-is-active');
+        activeCard.querySelector('.cvo-draft-face').setAttribute('aria-selected','false');
+        card.classList.add('cvo-is-active');
+        card.querySelector('.cvo-draft-face').setAttribute('aria-selected','true');
+        activeCard = card;
+        syncDrawer(card);
+        viewerNumber.textContent = card.dataset.index;
+        viewerVersion.textContent = card.dataset.version || 'v1';
+        viewerScore.textContent = card.dataset.score || '—';
+        setViewerStatus(card.dataset.status);
+        document.getElementById('cvo-anchor-left-number').textContent = card.dataset.index;
+        document.getElementById('cvo-anchor-right-number').textContent = card.dataset.index;
+        if (shouldScroll !== false) requestAnimationFrame(function () { scrollToActive('smooth'); });
+        requestAnimationFrame(updateProbe);
+      }
+
+      function updateAnchors() {
+        var sr = strip.getBoundingClientRect();
+        var ar = activeCard.getBoundingClientRect();
+        var hiddenLeft = ar.right < sr.left + 20;
+        var hiddenRight = ar.left > sr.right - 20;
+        anchorLeft.hidden = !hiddenLeft;
+        anchorRight.hidden = !hiddenRight;
+      }
+
+      function updateProbe() {
+        updateAnchors();
+        var sr = strip.getBoundingClientRect();
+        var ar = activeCard.getBoundingClientRect();
+        var dr = drawer.getBoundingClientRect();
+        var vr = viewer.getBoundingClientRect();
+        var selectedComment = document.querySelector('.cvo-comment-card[data-issue="' + selectedIssue + '"]');
+        var selectedAudit = document.querySelector('.cvo-audit-issue[data-audit-issue="' + selectedIssue + '"]');
+        var selectedSection = selectedComment ? selectedComment.closest('.cvo-section-slide') : null;
+        var result = {
+          viewport:Math.round(strip.clientWidth),
+          content:Math.round(strip.scrollWidth),
+          overflow:Math.max(0,Math.round(strip.scrollWidth - strip.clientWidth)),
+          activeVisible:ar.left < sr.right && ar.right > sr.left,
+          drawerInsideActive:activeCard.contains(drawer),
+          drawerPosition:getComputedStyle(drawer).position,
+          viewerSeparate:!activeCard.contains(viewer) && !viewer.contains(activeCard),
+          noVerticalOverlap:vr.top >= sr.bottom,
+          drawerContained:dr.left >= ar.left && dr.right <= ar.right + 1,
+          mountedSlides:sectionSlides.filter(function (slide) { return slide.isConnected; }).length,
+          commentRails:document.querySelectorAll('.cvo-comment-rail').length,
+          activeSection:sectionLabels[activeSectionIndex].key,
+          activeSlideInert:sectionSlides[activeSectionIndex].inert,
+          auditLinked:Boolean(selectedComment && selectedAudit && selectedSection === sectionSlides[activeSectionIndex])
+        };
+        window.__cvoProbe = result;
+        probe.dataset.result = JSON.stringify(result);
+        probeResult.textContent = 'OVERFLOW ' + result.overflow + 'px · ' + result.mountedSlides + ' MOUNTED · RAIL ' + result.commentRails + ' · AUDIT LINKED ' + (result.auditLinked ? 'YES' : 'NO');
+      }
+
+      function setEdge(button, labelId, indexId, index, direction) {
+        var disabled = index < 0 || index >= sectionLabels.length;
+        button.disabled = disabled;
+        var safeIndex = disabled ? activeSectionIndex : index;
+        document.getElementById(labelId).textContent = disabled ? '边界' : sectionLabels[safeIndex].short;
+        document.getElementById(indexId).textContent = disabled ? '—' : String(safeIndex + 1).padStart(2,'0');
+        button.setAttribute('aria-label',disabled ? (direction === 'prev' ? '已经是第一节' : '已经是最后一节') : (direction === 'prev' ? '上一节：' : '下一节：') + sectionLabels[safeIndex].full);
+      }
+
+      function setActiveSection(index, source) {
+        activeSectionIndex = Math.max(0,Math.min(sectionSlides.length - 1,index));
+        sectionTrack.style.transform = 'translateX(-' + (activeSectionIndex * 100) + '%)';
+        sectionSlides.forEach(function (slide, slideIndex) {
+          var active = slideIndex === activeSectionIndex;
+          slide.inert = !active;
+          slide.setAttribute('aria-hidden',String(!active));
+        });
+        progressSteps.forEach(function (step, stepIndex) {
+          var active = stepIndex === activeSectionIndex;
+          step.classList.toggle('cvo-is-active',active);
+          if (active) step.setAttribute('aria-current','step');
+          else step.removeAttribute('aria-current');
+        });
+        setEdge(sectionPrev,'cvo-prev-label','cvo-prev-index',activeSectionIndex - 1,'prev');
+        setEdge(sectionNext,'cvo-next-label','cvo-next-index',activeSectionIndex + 1,'next');
+        viewer.dataset.activeSection = sectionLabels[activeSectionIndex].key;
+        viewer.dataset.navigationSource = source || 'direct';
+        requestAnimationFrame(updateProbe);
+      }
+
+      function selectIssue(issueId) {
+        selectedIssue = issueId;
+        document.querySelectorAll('.cvo-comment-card').forEach(function (card) {
+          card.classList.toggle('cvo-is-selected',card.dataset.issue === issueId);
+        });
+        document.querySelectorAll('.cvo-audit-issue').forEach(function (card) {
+          card.classList.toggle('cvo-is-selected',card.dataset.auditIssue === issueId);
+        });
+        var anchor = document.querySelector('[data-anchor="' + issueId + '"]');
+        if (anchor) {
+          anchor.classList.remove('cvo-is-targeted');
+          void anchor.offsetWidth;
+          anchor.classList.add('cvo-is-targeted');
+          anchor.scrollIntoView({ block:'nearest', inline:'nearest' });
+        }
+        requestAnimationFrame(updateProbe);
+      }
+
+      function updateBatchBar() {
+        batchBar.hidden = checkedIssues.size === 0;
+        batchBar.closest('.cvo-audit-shell').classList.toggle('cvo-has-batch',checkedIssues.size > 0);
+        batchCount.textContent = '已选 ' + checkedIssues.size + ' 条';
+        requestAnimationFrame(updateProbe);
+      }
+
+      cards.forEach(function (card, index) {
+        card.querySelector('.cvo-draft-face').addEventListener('click', function () { activate(card, true); });
+        card.querySelector('.cvo-draft-face').addEventListener('keydown', function (event) {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          var next = event.key === 'ArrowRight' ? Math.min(cards.length - 1,index + 1) : Math.max(0,index - 1);
+          cards[next].querySelector('.cvo-draft-face').focus();
+          activate(cards[next], true);
+        });
+      });
+
+      strip.addEventListener('wheel', function (event) {
+        if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+        event.preventDefault();
+        strip.scrollLeft += event.deltaY;
+      }, { passive:false });
+      strip.addEventListener('scroll', updateAnchors, { passive:true });
+      document.getElementById('cvo-scroll-left').addEventListener('click', function () { strip.scrollBy({left:-320,behavior:'smooth'}); });
+      document.getElementById('cvo-scroll-right').addEventListener('click', function () { strip.scrollBy({left:320,behavior:'smooth'}); });
+      anchorLeft.addEventListener('click', function () { scrollToActive('smooth'); });
+      anchorRight.addEventListener('click', function () { scrollToActive('smooth'); });
+
+      progressSteps.forEach(function (step) {
+        step.addEventListener('click',function () { setActiveSection(Number(step.dataset.sectionIndex),'rail'); });
+      });
+      sectionPrev.addEventListener('click',function () { setActiveSection(activeSectionIndex - 1,'edge'); });
+      sectionNext.addEventListener('click',function () { setActiveSection(activeSectionIndex + 1,'edge'); });
+
+      document.querySelectorAll('[data-action="annotation"]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          var on = button.classList.toggle('cvo-is-on');
+          button.setAttribute('aria-pressed',String(on));
+          button.title = on ? '关闭批注模式' : '打开批注模式';
+        });
+      });
+
+      document.querySelectorAll('[data-action="edit"]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          var section = button.closest('.cvo-section-slide');
+          var editArea = section.querySelector('.cvo-edit-area');
+          var readContent = section.querySelector('.cvo-read-content');
+          if (!editArea || !readContent) return;
+          var editing = section.classList.toggle('cvo-is-editing');
+          editArea.hidden = !editing;
+          readContent.hidden = editing;
+          button.title = editing ? '取消编辑此段' : '编辑此段';
+          button.innerHTML = editing
+            ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 6-12 12M6 6l12 12"/></svg>'
+            : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+          if (editing) editArea.focus();
+        });
+      });
+
+      document.querySelectorAll('.cvo-comment-card').forEach(function (card) {
+        card.addEventListener('click',function (event) {
+          if (event.target.closest('button')) return;
+          selectIssue(card.dataset.issue);
+        });
+      });
+
+      document.querySelectorAll('.cvo-dim-head').forEach(function (button) {
+        button.addEventListener('click',function () {
+          var detail = button.parentElement.querySelector('.cvo-dim-detail');
+          var expanded = button.getAttribute('aria-expanded') === 'true';
+          button.setAttribute('aria-expanded',String(!expanded));
+          detail.hidden = expanded;
+          button.querySelector('svg').innerHTML = expanded ? '<path d="m9 18 6-6-6-6"/>' : '<path d="m6 9 6 6 6-6"/>';
+          requestAnimationFrame(updateProbe);
+        });
+      });
+
+      document.querySelectorAll('.cvo-audit-issue').forEach(function (issueButton) {
+        issueButton.addEventListener('click',function () {
+          var targetIndex = sectionLabels.findIndex(function (section) { return section.key === issueButton.dataset.targetSection; });
+          setActiveSection(targetIndex,'audit');
+          setTimeout(function () { selectIssue(issueButton.dataset.auditIssue); },0);
+        });
+        issueButton.addEventListener('keydown',function (event) {
+          if (event.target !== issueButton || (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault();
+          issueButton.click();
+        });
+        var checkbox = issueButton.querySelector('.cvo-audit-check');
+        if (!checkbox) return;
+        checkbox.addEventListener('click',function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          var issueId = issueButton.dataset.auditIssue;
+          if (checkedIssues.has(issueId)) checkedIssues.delete(issueId);
+          else checkedIssues.add(issueId);
+          var checked = checkedIssues.has(issueId);
+          checkbox.classList.toggle('cvo-is-checked',checked);
+          checkbox.setAttribute('aria-checked',String(checked));
+          checkbox.innerHTML = checked ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m20 6-11 11-5-5"/></svg>' : '';
+          updateBatchBar();
+        });
+      });
+
+      document.getElementById('cvo-batch-clear').addEventListener('click',function () {
+        checkedIssues.clear();
+        document.querySelectorAll('.cvo-audit-check').forEach(function (checkbox) {
+          checkbox.classList.remove('cvo-is-checked');
+          checkbox.setAttribute('aria-checked','false');
+          checkbox.innerHTML = '';
+        });
+        updateBatchBar();
+      });
+
+      syncDrawer(activeCard);
+      scrollToActive('auto');
+      setActiveSection(activeSectionIndex,'init');
+      selectIssue(selectedIssue);
+      updateProbe();
+      window.addEventListener('resize',updateProbe);
+      requestAnimationFrame(updateProbe);
+      setTimeout(updateProbe,80);
+
+      if (location.hash === '#cvo-self-test') {
+        setTimeout(function () {
+          progressSteps[0].click();
+          var nonWrapping = sectionPrev.disabled;
+          var storySlide = sectionSlides[0];
+          storySlide.querySelector('[data-action="edit"]').click();
+          var storyEdit = storySlide.querySelector('.cvo-edit-area');
+          storyEdit.value += '\n持久化探针';
+          progressSteps[3].click();
+          progressSteps[0].click();
+          var editStatePersisted = storySlide.classList.contains('cvo-is-editing') && storyEdit.value.includes('持久化探针');
+          var rolesDim = document.querySelector('[data-dimension="roles"]');
+          var rolesDimButton = rolesDim.querySelector('.cvo-dim-head');
+          var rolesDimDetail = rolesDim.querySelector('.cvo-dim-detail');
+          rolesDimButton.click();
+          var dimensionCollapsed = rolesDimDetail.hidden && rolesDimButton.getAttribute('aria-expanded') === 'false';
+          rolesDimButton.click();
+          var dimensionAccordion = dimensionCollapsed && !rolesDimDetail.hidden && rolesDimButton.getAttribute('aria-expanded') === 'true';
+          var keyboardTarget = document.querySelector('[data-audit-issue="world-timing"]');
+          keyboardTarget.dispatchEvent(new KeyboardEvent('keydown',{ key:'Enter', bubbles:true, cancelable:true }));
+          var auditKeyboardActivated = activeSectionIndex === 0;
+          var auditTarget = document.querySelector('[data-audit-issue="hook-payoff"]');
+          auditTarget.click();
+          auditTarget.querySelector('.cvo-audit-check').click();
+          setTimeout(function () {
+            var result = {
+              directJump:Boolean(progressSteps[4].classList.contains('cvo-is-active')),
+              nonWrapping:nonWrapping,
+              editStatePersisted:editStatePersisted,
+              auditSectionActivated:activeSectionIndex === 4,
+              auditCommentSelected:Boolean(document.querySelector('.cvo-comment-card[data-issue="hook-payoff"].cvo-is-selected')),
+              dimensionAccordion:dimensionAccordion,
+              auditKeyboardActivated:auditKeyboardActivated,
+              batchBarVisible:!batchBar.hidden,
+              mountedSlides:sectionSlides.filter(function (slide) { return slide.isConnected; }).length
+            };
+            document.documentElement.dataset.cvoInteraction = JSON.stringify(result);
+            probe.dataset.interaction = JSON.stringify(result);
+            updateProbe();
+          },80);
+        },80);
+      }
+    }());
+  </script>
+</body>
+</html>
