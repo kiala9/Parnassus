@@ -93,8 +93,9 @@ export interface SectionPanelProps {
   editValue: string | null
   onEditChange: (field: EditableField, value: string) => void
   onToggleEdit: (field: EditableField) => void
-  collapsed: boolean
-  onToggleCollapse: (field: EditableField) => void
+  /** Deck mode leaves these unset — body always shown (G1 T5). */
+  collapsed?: boolean
+  onToggleCollapse?: (field: EditableField) => void
   collapsible?: boolean
   disabled: boolean
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
@@ -108,7 +109,7 @@ export interface SectionPanelProps {
 
 export function SectionPanel({
   field, value, isActive, isEditing, editValue, onEditChange,
-  onToggleEdit, collapsed, onToggleCollapse, collapsible = true, disabled, sectionStatus,
+  onToggleEdit, collapsed = false, onToggleCollapse, collapsible = true, disabled, sectionStatus,
   markerIssues, markerIssueStates, bookId, onAcceptRevision,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
@@ -182,7 +183,7 @@ export function SectionPanel({
   return (
     <section className="aw-section">
       <div className="aw-section-header" role="group">
-        {collapsible ? (
+        {collapsible && onToggleCollapse ? (
           <button
             className="aw-section-collapse-btn"
             onClick={() => onToggleCollapse(field)}

@@ -134,9 +134,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const { state: editState, dispatch: editDispatch } = useDraftEdit()
   const { state: markerState, dispatch: markerDispatch } = useMarkerRevision()
 
-  const [collapsed, setCollapsed] = useState<Record<EditableField, boolean>>({
-    storyFrame: false, volumeMap: false, roles: false, bookRules: false, pendingHooks: false,
-  })
   const [activeSection, setActiveSection] = useState<EditableField>('storyFrame')
 
   const [sectionProgress, setSectionProgress] = useState<
@@ -413,13 +410,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     }
   }
 
-  const handleToggleCollapse = useCallback((field: EditableField) => {
-    setCollapsed((prev) => ({ ...prev, [field]: !prev[field] }))
-  }, [])
-
   const handleToggleEdit = useCallback((field: EditableField) => {
-    setCollapsed((prev) => ({ ...prev, [field]: false }))
-
     if (editState.mode === 'working') {
       editDispatch({ type: 'TOGGLE_FIELD', field })
     } else if (editState.mode === 'viewing' && activeDraft) {
@@ -828,8 +819,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                         }
                       }}
                       onToggleEdit={handleToggleEdit}
-                      collapsed={collapsed[field]}
-                      onToggleCollapse={handleToggleCollapse}
                       collapsible={false}
                       disabled={isRunning}
                       markerIssues={fieldIssues}
