@@ -574,11 +574,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     const issueStates = markerState.mode === 'loaded'
       ? markerState.issueStates
       : {}
-    const generatingProgress = activeDraft?.status === 'generating'
-      ? activeDraft.sectionProgress
-      : undefined
     const makeMeta = (field: EditableField): SectionDeckMeta => {
-      const sectionStatus = generatingProgress?.[field]
+      const sectionStatus = sectionProgress?.[field]
       return {
         label: SECTION_LABELS[field],
         issueCount: issues.filter(
@@ -595,7 +592,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       bookRules: makeMeta('bookRules'),
       pendingHooks: makeMeta('pendingHooks'),
     }
-  }, [activeDraft, markerState])
+  }, [markerState, sectionProgress])
 
   // Compute a sidecar-vs-baseRevision diff + harness result. Used in two
   // places: WorkshopFooter gates 申请重审 by passed/!passed; AuditPanel
