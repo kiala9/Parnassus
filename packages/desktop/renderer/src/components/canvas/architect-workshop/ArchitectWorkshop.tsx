@@ -315,6 +315,25 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     })
   }, [activeDraft, markerState, markerDispatch])
 
+  const markerScrollRequestNonce = markerState.mode === 'loaded'
+    ? markerState.scrollRequest?.nonce ?? null
+    : null
+  const markerScrollRequestIssueId = markerState.mode === 'loaded'
+    ? markerState.scrollRequest?.issueId ?? null
+    : null
+  const markerScrollTargetSection = markerState.mode === 'loaded' && markerScrollRequestIssueId
+    ? markerState.markerResult.issues.find(
+        (issue) => issue.id === markerScrollRequestIssueId,
+      )?.section ?? null
+    : null
+
+  useEffect(() => {
+    if (markerScrollRequestNonce === null || markerScrollTargetSection === null) return
+    setActiveSection((current) => (
+      current === markerScrollTargetSection ? current : markerScrollTargetSection
+    ))
+  }, [markerScrollRequestNonce, markerScrollRequestIssueId, markerScrollTargetSection])
+
   useEffect(() => {
     const offEnded = window.muses?.events.onRunEnded((e) => {
       if (
@@ -798,6 +817,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                       key={field}
                       field={field}
                       value={viewedValue}
+                      isActive={field === activeSection}
                       sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
                       isEditing={editState.mode === 'working' && editState.editingFields.includes(field)}
                       editValue={editState.mode === 'working' ? editState.editDraft[field] : null}

@@ -105,6 +105,7 @@ describe('SectionPanel', () => {
       <SectionPanel
         field="storyFrame"
         value="测试内容"
+        isActive={true}
         isEditing={false}
         editValue={null}
         onEditChange={vi.fn()}

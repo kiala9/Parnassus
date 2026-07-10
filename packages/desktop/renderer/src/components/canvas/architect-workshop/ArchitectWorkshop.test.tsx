@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useEffect, useState } from 'react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   BookBibleDraftIndex,
+  BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
+  EditableField,
+  MarkerIssue,
+  MarkerResult,
 } from '../../../../../shared/ipc-contract'
 import { ArchitectWorkshop } from './ArchitectWorkshop'
+import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
+import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
+import { SectionPanel } from './SectionPanel'
 
 const originalMuses = window.muses
 
@@ -22,7 +30,7 @@ class MockIntersectionObserver implements IntersectionObserver {
   unobserve(): void {}
 }
 
-function editableContent(storyFrame: string) {
+function editableContent(storyFrame: string): BookBibleDraftEditableContent {
   return {
     storyFrame,
     volumeMap: 'Volume map',
@@ -73,6 +81,122 @@ function makeDraft(): BookBibleDraftWithDiff {
     architectOutput: revisionTwo,
     auditReport: makeAudit(85),
   }
+}
+
+const pendingHookIssue: MarkerIssue = {
+  id: 'pending-hook-navigation-target',
+  dimension: '核心冲突',
+  severity: 'warn',
+  section: 'pendingHooks',
+  evidence: 'Hooks',
+  description: 'T3 跨区伏笔定位',
+  suggestion: '先切换到伏笔区再定位',
+  anchor: {
+    line: 1,
+    charStart: 0,
+    charEnd: 5,
+    matchQuality: 'exact',
+  },
+}
+
+const pendingHookMarkerResult: MarkerResult = {
+  issues: [pendingHookIssue],
+  runId: 'pending-hook-navigation-run',
+  generatedAt: '2026-06-15T00:02:00.000Z',
+  model: 'gpt-5.5',
+  provider: 'test',
+  promptRef: 'test-prompt',
+  markerStatus: 'complete',
+}
+
+const pendingHookIssueStates = {
+  [pendingHookIssue.id]: 'open',
+} as const
+
+function makeDraftWithPendingHookMarker(): BookBibleDraftWithDiff {
+  const draft = makeDraft()
+  const revisions = draft.revisions
+  if (!revisions) throw new Error('Expected revision fixture')
+  return {
+    ...draft,
+    revisions: revisions.map((revision) => (
+      revision.version === 2
+        ? {
+            ...revision,
+            markerResult: pendingHookMarkerResult,
+          }
+        : revision
+    )),
+    revisionStates: {
+      2: {
+        markerIssueStates: pendingHookIssueStates,
+      },
+    },
+  }
+}
+
+const sameNonceContent = editableContent('Harness story frame')
+const sameNonceSectionMeta: Readonly<Record<EditableField, SectionDeckMeta>> = {
+  storyFrame: { label: '世界设定', issueCount: 0 },
+  volumeMap: { label: '卷纲', issueCount: 0 },
+  roles: { label: '角色', issueCount: 0 },
+  bookRules: { label: '规则', issueCount: 0 },
+  pendingHooks: { label: '初始伏笔', issueCount: 1 },
+}
+const noMarkerIssues: readonly MarkerIssue[] = []
+const pendingHookIssues: readonly MarkerIssue[] = [pendingHookIssue]
+
+function SameNonceNavigationHarness() {
+  const [activeSection, setActiveSection] = useState<EditableField>('pendingHooks')
+  const { state: markerState, dispatch: markerDispatch } = useMarkerRevision()
+
+  useEffect(() => {
+    markerDispatch({
+      type: 'MARKERS_LOADED',
+      draftIndex: 1,
+      revision: 2,
+      markerResult: pendingHookMarkerResult,
+      issueStates: pendingHookIssueStates,
+    })
+  }, [markerDispatch])
+
+  useEffect(() => {
+    if (markerState.mode !== 'loaded' || markerState.scrollRequest !== null) return
+    markerDispatch({ type: 'SCROLL_TO_ISSUE', issueId: pendingHookIssue.id })
+  }, [markerDispatch, markerState])
+
+  return (
+    <>
+      <button type="button" onClick={() => setActiveSection('storyFrame')}>
+        Show storyFrame
+      </button>
+      <button type="button" onClick={() => setActiveSection('pendingHooks')}>
+        Show pendingHooks
+      </button>
+      <SectionDeck
+        activeSection={activeSection}
+        onSectionChange={setActiveSection}
+        sectionMeta={sameNonceSectionMeta}
+        renderSection={(field) => (
+          <SectionPanel
+            field={field}
+            value={sameNonceContent[field]}
+            isActive={field === activeSection}
+            isEditing={false}
+            editValue={null}
+            onEditChange={vi.fn()}
+            onToggleEdit={vi.fn()}
+            collapsed={false}
+            onToggleCollapse={vi.fn()}
+            collapsible={false}
+            disabled={false}
+            markerIssues={field === 'pendingHooks' ? pendingHookIssues : noMarkerIssues}
+            markerIssueStates={pendingHookIssueStates}
+          />
+        )}
+      />
+    </>
+  )
 }
 
 function makeDraftIndex(): BookBibleDraftIndex {
@@ -166,5 +290,75 @@ describe('ArchitectWorkshop revision switching', () => {
       expect(screen.getByText('V1 story selected')).toBeInTheDocument()
       expect(screen.queryByText('V2 story active')).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('ArchitectWorkshop audit navigation', () => {
+  it('activates the issue section before scrolling to its annotation', async () => {
+    installMusesMocks(makeDraftWithPendingHookMarker())
+
+    const { container } = render(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+      />,
+    )
+
+    await within(container).findByText('V2 story active')
+    await userEvent.click(await within(container).findByRole('button', { name: /核心冲突/ }))
+    const issueCard = await within(container).findByRole('button', { name: /T3 跨区伏笔定位/ })
+    const pendingHooksSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="pendingHooks"]',
+    )
+    if (!pendingHooksSlide) throw new Error('Missing pendingHooks slide')
+    expect(pendingHooksSlide).toHaveAttribute('inert')
+
+    const calls: boolean[] = []
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(
+      function (this: Element) {
+        calls.push(this.closest('.aw-section-slide')?.hasAttribute('inert') ?? true)
+      },
+    )
+
+    await userEvent.click(issueCard)
+
+    await waitFor(() => {
+      expect(pendingHooksSlide).not.toHaveAttribute('inert')
+      expect(scrollSpy).toHaveBeenCalled()
+    })
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls.every((wasInert) => !wasInert)).toBe(true)
+  })
+
+  it('does not scroll the same request again when its section becomes active again', async () => {
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const { container } = render(
+      <MarkerRevisionProvider>
+        <SameNonceNavigationHarness />
+      </MarkerRevisionProvider>,
+    )
+
+    const pendingHooksSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="pendingHooks"]',
+    )
+    const storyFrameSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="storyFrame"]',
+    )
+    if (!pendingHooksSlide || !storyFrameSlide) throw new Error('Missing harness slide')
+
+    await waitFor(() => {
+      expect(pendingHooksSlide).not.toHaveAttribute('inert')
+      expect(scrollSpy).toHaveBeenCalled()
+    })
+    const servedCallCount = scrollSpy.mock.calls.length
+
+    await userEvent.click(within(container).getByRole('button', { name: 'Show storyFrame' }))
+    await waitFor(() => expect(storyFrameSlide).not.toHaveAttribute('inert'))
+
+    await userEvent.click(within(container).getByRole('button', { name: 'Show pendingHooks' }))
+    await waitFor(() => expect(pendingHooksSlide).not.toHaveAttribute('inert'))
+    await flushEffects()
+
+    expect(scrollSpy).toHaveBeenCalledTimes(servedCallCount)
   })
 })

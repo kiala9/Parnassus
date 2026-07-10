@@ -88,6 +88,7 @@ const SECTION_TITLES: Record<EditableField, string> = {
 export interface SectionPanelProps {
   field: EditableField
   value: string
+  isActive: boolean
   isEditing: boolean
   editValue: string | null
   onEditChange: (field: EditableField, value: string) => void
@@ -106,7 +107,7 @@ export interface SectionPanelProps {
 }
 
 export function SectionPanel({
-  field, value, isEditing, editValue, onEditChange,
+  field, value, isActive, isEditing, editValue, onEditChange,
   onToggleEdit, collapsed, onToggleCollapse, collapsible = true, disabled, sectionStatus,
   markerIssues, markerIssueStates, bookId, onAcceptRevision,
 }: SectionPanelProps) {
@@ -160,8 +161,8 @@ export function SectionPanel({
       : null
     if (!req) return null
     const targets = issues.some((i) => i.id === req.issueId)
-    return targets ? req : null
-  }, [markerCtx, issues])
+    return isActive && targets ? req : null
+  }, [markerCtx, issues, isActive])
 
   // Streaming region (for cm-ed-region styling) — only when current section
   // is the streamed one.

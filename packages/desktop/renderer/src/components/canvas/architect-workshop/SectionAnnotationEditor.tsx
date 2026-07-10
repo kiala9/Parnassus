@@ -304,6 +304,7 @@ export function SectionAnnotationEditor({
 }: SectionAnnotationEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
+  const servedNonceRef = useRef<number | null>(null)
   const editableComp = useRef(new Compartment())
 
   const onChangeRef = useRef(onChange)
@@ -409,8 +410,10 @@ export function SectionAnnotationEditor({
   // Scroll-to-issue.
   useEffect(() => {
     if (!scrollRequest) return
+    if (servedNonceRef.current === scrollRequest.nonce) return
     const view = viewRef.current
     if (!view) return
+    servedNonceRef.current = scrollRequest.nonce
     const slot = view.dom.querySelector<HTMLElement>(
       `.aw-cm-issue-card-slot[data-issue-id="${cssEscape(scrollRequest.issueId)}"]`,
     )
