@@ -77,12 +77,16 @@ function annotationToggleTitle(
   return annotationMode ? '关闭批注模式' : '打开批注模式'
 }
 
-const SECTION_TITLES: Record<EditableField, string> = {
-  storyFrame: '世界设定 (storyFrame)',
-  volumeMap: '卷纲 (volumeMap)',
-  roles: '角色 (roles)',
-  bookRules: '规则 (bookRules)',
-  pendingHooks: '初始伏笔 (pendingHooks)',
+const SECTION_PRESENTATION: Record<EditableField, {
+  index: string
+  label: string
+  surface: string
+}> = {
+  storyFrame: { index: '01', label: '世界设定', surface: 'storyFrame · Markdown / CM6' },
+  volumeMap: { index: '02', label: '卷纲', surface: 'volumeMap · Markdown / 卷级结构' },
+  roles: { index: '03', label: '角色', surface: 'roles · 秘典派生预览' },
+  bookRules: { index: '04', label: '规则', surface: 'bookRules · 结构化编辑' },
+  pendingHooks: { index: '05', label: '初始伏笔', surface: 'pendingHooks · 10-field GFM' },
 }
 
 export interface SectionPanelProps {
@@ -98,6 +102,7 @@ export interface SectionPanelProps {
   onToggleCollapse?: (field: EditableField) => void
   collapsible?: boolean
   disabled: boolean
+  rail: ReactNode
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
   /** Optional marker issues scoped to this field. */
   markerIssues?: readonly MarkerIssue[]
@@ -110,7 +115,7 @@ export interface SectionPanelProps {
 export function SectionPanel({
   field, value, isActive, isEditing, editValue, onEditChange,
   onToggleEdit, collapsed = false, onToggleCollapse, collapsible = true, disabled, sectionStatus,
-  markerIssues, markerIssueStates, bookId, onAcceptRevision,
+  rail, markerIssues, markerIssueStates, bookId, onAcceptRevision,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
   const markerLocked = markerCtx ? isLockedForSection(markerCtx.state, field) : false
@@ -143,16 +148,7 @@ export function SectionPanel({
     annotationOverride ?? (openIssueCount > 0)
 
   const showAnnotationToggle = hasAnnotatable && !isEditing
-  const sectionHeading = (
-    <>
-      <span className="aw-section-title">{SECTION_TITLES[field]}</span>
-      {openIssueCount > 0 && (
-        <span className="aw-section-issue-count" title={`${openIssueCount} 条待处理建议`}>
-          {openIssueCount}
-        </span>
-      )}
-    </>
-  )
+  const presentation = SECTION_PRESENTATION[field]
 
   // Scroll request scoped to this field (only fire when the requested issue
   // lives in this section).
@@ -181,8 +177,9 @@ export function SectionPanel({
   }, [markerCtx, field, issues])
 
   return (
-    <section className="aw-section">
-      <div className="aw-section-header" role="group">
+    <>
+      <header className="aw-section-header" role="group">
+        <span className="aw-section-index">{presentation.index} / 05</span>
         {collapsible && onToggleCollapse ? (
           <button
             className="aw-section-collapse-btn"
@@ -193,12 +190,25 @@ export function SectionPanel({
             {collapsed
               ? <IconChevronRight size={12} />
               : <IconChevronDown size={12} />}
-            {sectionHeading}
+            <span className="aw-section-title-block">
+              <strong>{presentation.label}</strong>
+              <span>{presentation.surface}</span>
+            </span>
           </button>
-        ) : sectionHeading}
+        ) : (
+          <span className="aw-section-title-block">
+            <strong>{presentation.label}</strong>
+            <span>{presentation.surface}</span>
+          </span>
+        )}
+        {openIssueCount > 0 && (
+          <span className="aw-section-issue-count" title={`${openIssueCount} 条待处理建议`}>
+            {openIssueCount}
+          </span>
+        )}
         {showAnnotationToggle && (
           <button
-            className={`aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
+            className={`aw-section-action aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
             onClick={() => setAnnotationOverride(!annotationMode)}
             disabled={effDisabled}
             title={annotationToggleTitle(field, annotationMode)}
@@ -208,7 +218,7 @@ export function SectionPanel({
           </button>
         )}
         <button
-          className="aw-section-edit-btn"
+          className="aw-section-action aw-section-edit-btn"
           onClick={() => onToggleEdit(field)}
           disabled={effDisabled}
           title={isEditing ? '取消编辑此段' : '编辑此段'}
@@ -216,25 +226,30 @@ export function SectionPanel({
         >
           {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
         </button>
+      </header>
+      <div className="aw-slide-grid">
+        <div className="aw-section-canvas">
+          {!collapsed && renderBody({
+            field,
+            value,
+            isEditing,
+            editValue,
+            onEditChange,
+            onToggleEdit,
+            effDisabled,
+            annotationMode,
+            issues,
+            states,
+            bookId,
+            onAcceptRevision,
+            scrollRequest,
+            streamRegion,
+            sectionStatus,
+          })}
+        </div>
+        {rail}
       </div>
-      {!collapsed && renderBody({
-        field,
-        value,
-        isEditing,
-        editValue,
-        onEditChange,
-        onToggleEdit,
-        effDisabled,
-        annotationMode,
-        issues,
-        states,
-        bookId,
-        onAcceptRevision,
-        scrollRequest,
-        streamRegion,
-        sectionStatus,
-      })}
-    </section>
+    </>
   )
 }
 

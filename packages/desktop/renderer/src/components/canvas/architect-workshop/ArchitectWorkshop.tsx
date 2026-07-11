@@ -830,6 +830,9 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                   const issueStates = markerState.mode === 'loaded'
                     ? markerState.issueStates
                     : {}
+                  const openIssues = fieldIssues.filter(
+                    (issue) => (issueStates[issue.id] ?? 'open') === 'open',
+                  )
                   const viewedValue = viewedEditable?.[field] ?? activeDraft.architectOutput[field]
                   return (
                     <SectionPanel
@@ -852,20 +855,9 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                       markerIssueStates={issueStates}
                       bookId={bookId}
                       onAcceptRevision={handleAcceptRevision}
+                      rail={<CommentRail section={field} issues={openIssues} />}
                     />
                   )
-                }}
-                renderRail={(field) => {
-                  const issueStates = markerState.mode === 'loaded'
-                    ? markerState.issueStates
-                    : {}
-                  const openIssues = markerState.mode === 'loaded'
-                    ? markerState.markerResult.issues.filter(
-                        (issue) => issue.section === field &&
-                          (issueStates[issue.id] ?? 'open') === 'open',
-                      )
-                    : []
-                  return <CommentRail section={field} issues={openIssues} />
                 }}
               />
             </div>

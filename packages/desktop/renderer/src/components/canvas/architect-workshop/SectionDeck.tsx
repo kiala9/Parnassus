@@ -38,9 +38,6 @@ export interface SectionDeckProps {
   onSectionChange: (field: EditableField) => void
   sectionMeta: Readonly<Record<EditableField, SectionDeckMeta>>
   renderSection: (field: EditableField) => ReactNode
-  /** Rail column content (T4). Rendered in every slide so the 205px column
-   *  stays put across section switches — empty state included. */
-  renderRail?: (field: EditableField) => ReactNode
 }
 
 function padIndex(i: number): string {
@@ -118,7 +115,7 @@ function EdgeButton(props: {
 }
 
 export function SectionDeck(props: SectionDeckProps): JSX.Element {
-  const slideRefs = useRef<Record<EditableField, HTMLDivElement | null>>({
+  const slideRefs = useRef<Record<EditableField, HTMLElement | null>>({
     storyFrame: null,
     volumeMap: null,
     roles: null,
@@ -252,21 +249,18 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
           {EDITABLE_FIELDS.map((field) => {
             const isActive = field === props.activeSection
             return (
-              <div
+              <article
                 key={field}
                 ref={(node) => {
                   slideRefs.current[field] = node
                 }}
-                className="aw-section-slide"
+                className="aw-section-slide aw-section"
                 data-section={field}
                 tabIndex={-1}
                 {...(isActive ? {} : { inert: '' as const, 'aria-hidden': true })}
               >
-                <div className="aw-slide-grid">
-                  <div className="aw-slide-main">{props.renderSection(field)}</div>
-                  {props.renderRail?.(field)}
-                </div>
-              </div>
+                {props.renderSection(field)}
+              </article>
             )
           })}
         </div>

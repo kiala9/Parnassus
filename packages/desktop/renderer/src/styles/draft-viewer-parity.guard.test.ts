@@ -85,3 +85,41 @@ describe('G1R Draft Viewer header port', () => {
     expect(ruleBody(css, '.aw-draft-viewer')).not.toMatch(/(?:^|;)margin:/)
   })
 })
+
+describe('G1R Draft Viewer slide and edge port', () => {
+  it('ports the direct slide frame declarations', () => {
+    expectDeclarations('.aw-section-slide', [
+      'height:100%',
+      'flex:0 0 100%',
+      'padding:8px 49px 10px',
+    ])
+    expectDeclarations('.aw-section-header', [
+      'height:39px',
+      'padding:0 10px',
+      'border:1px solid var(--border)',
+      'border-radius:var(--r-md) var(--r-md) 0 0',
+    ])
+    expectDeclarations('.aw-slide-grid', [
+      'grid-template-columns:minmax(0,1fr) 205px',
+      'border:1px solid var(--border)',
+      'border-top:0',
+      'background:rgba(21,17,15,.58)',
+    ])
+    expectDeclarations('.aw-section-canvas', [
+      'overflow:auto',
+      'padding:12px 13px',
+    ])
+    expectDeclarations('.aw-section-edge', ['width:41px', 'height:128px', 'gap:7px'])
+    expectDeclarations('.aw-edge-label', ['writing-mode:vertical-rl'])
+  })
+
+  it('rejects approximate wrappers and layout-bearing transitions', () => {
+    expect(css).not.toMatch(/\.aw-slide-main\s*\{/)
+    expect(css).not.toMatch(/display\s*:\s*contents/)
+    for (const transition of css.matchAll(
+      /\.aw-(?:section|slide|deck)[^{}]*\{[^{}]*transition(?:-property)?\s*:\s*([^;}]+)/g,
+    )) {
+      expect(transition[1] ?? '').not.toMatch(/\b(?:all|width|flex-basis|grid-template)\b/)
+    }
+  })
+})

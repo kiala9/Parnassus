@@ -71,10 +71,18 @@ function deck(
         onSectionChange={onSectionChange}
         sectionMeta={sectionMeta}
         renderSection={(field) => (
-          <button type="button">{field} content</button>
-        )}
-        renderRail={(field) => (
-          <CommentRail section={field} issues={SECTION_ISSUES[field]} />
+          <SectionPanel
+            field={field}
+            value={`${field} content`}
+            isActive={field === activeSection}
+            isEditing={false}
+            editValue={null}
+            onEditChange={vi.fn()}
+            onToggleEdit={vi.fn()}
+            collapsible={false}
+            disabled={false}
+            rail={<CommentRail section={field} issues={SECTION_ISSUES[field]} />}
+          />
         )}
       />
     </>
@@ -275,6 +283,26 @@ describe('SectionDeck comment rail (T4)', () => {
     }
   })
 
+  it('ports every mounted slide to direct header plus canvas and rail siblings', () => {
+    const { container } = render(deck('roles'))
+    const slides = Array.from(
+      container.querySelectorAll<HTMLElement>('article.aw-section-slide.aw-section'),
+    )
+    expect(slides).toHaveLength(5)
+    for (const slide of slides) {
+      expect(Array.from(slide.children).map((child) => child.className)).toEqual([
+        'aw-section-header',
+        'aw-slide-grid',
+      ])
+      const grid = slide.querySelector<HTMLElement>(':scope > .aw-slide-grid')!
+      expect(Array.from(grid.children).map((child) => child.className)).toEqual([
+        'aw-section-canvas',
+        'aw-comment-rail',
+      ])
+    }
+    expect(container.querySelector('.aw-slide-main')).toBeNull()
+  })
+
   it('shows the empty state on sections without open issues', () => {
     const { container } = render(deck('roles'))
     const rail = getRail(container, 'roles')
@@ -316,10 +344,12 @@ describe('SectionPanel', () => {
         onToggleCollapse={vi.fn()}
         collapsible={false}
         disabled={false}
+        rail={<CommentRail section="storyFrame" issues={[]} />}
       />,
     )
 
     expect(screen.queryByRole('button', { name: '折叠 storyFrame' })).not.toBeInTheDocument()
-    expect(screen.getByText('世界设定 (storyFrame)')).toBeInTheDocument()
+    expect(screen.getByText('世界设定')).toBeInTheDocument()
+    expect(screen.getByText('storyFrame · Markdown / CM6')).toBeInTheDocument()
   })
 })

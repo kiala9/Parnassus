@@ -14,6 +14,7 @@ import type {
 } from '../../../../../shared/ipc-contract'
 import { ArchitectWorkshop } from './ArchitectWorkshop'
 import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
+import { CommentRail } from './CommentRail'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
 
@@ -221,6 +222,7 @@ function SameNonceNavigationHarness() {
             disabled={false}
             markerIssues={field === 'pendingHooks' ? pendingHookIssues : noMarkerIssues}
             markerIssueStates={pendingHookIssueStates}
+            rail={<CommentRail section={field} issues={[]} />}
           />
         )}
       />
@@ -404,7 +406,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 
     expect(container.querySelectorAll('.aw-section')).toHaveLength(5)
     const storyFrameNode = container.querySelector(
-      '.aw-section-slide[data-section="storyFrame"] .aw-section',
+      'article.aw-section-slide.aw-section[data-section="storyFrame"]',
     )
     expect(storyFrameNode).toBeTruthy()
 
@@ -414,7 +416,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 
     expect(container.querySelectorAll('.aw-section')).toHaveLength(5)
     expect(
-      container.querySelector('.aw-section-slide[data-section="storyFrame"] .aw-section'),
+      container.querySelector('article.aw-section-slide.aw-section[data-section="storyFrame"]'),
     ).toBe(storyFrameNode)
   })
 

@@ -555,20 +555,40 @@
   .aw-section-track{transition:none}
 }
 .aw-section-slide{
-  flex:0 0 100%;min-width:0;min-height:0;overflow-y:auto;
-  padding:0 40px;
+  height:100%;
+  flex:0 0 100%;
+  min-width:0;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  padding:8px 49px 10px;
 }
-/* T4 slide grid + comment rail shell (mockup .cvo-slide-grid / .cvo-comment-rail;
-   project tokens only). Rail column is always present so switching sections
-   never shifts the prose column. */
 .aw-slide-grid{
-  min-height:100%;
-  display:grid;grid-template-columns:minmax(0,1fr) 205px;gap:0 12px;
+  min-height:0;
+  flex:1;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 205px;
+  border:1px solid var(--border);
+  border-top:0;
+  border-radius:0 0 var(--r-md) var(--r-md);
+  overflow:hidden;
+  background:rgba(21,17,15,.58);
 }
-.aw-slide-main{min-width:0;min-height:0}
+.aw-section-canvas{
+  min-width:0;
+  min-height:0;
+  overflow:auto;
+  padding:12px 13px;
+  scrollbar-width:thin;
+  scrollbar-color:var(--border-default) transparent;
+}
 .aw-comment-rail{
   min-width:0;
-  padding:8px;border-left:1px solid var(--border);
+  min-height:0;
+  overflow-y:auto;
+  padding:8px;
+  border-left:1px solid var(--border);
+  background:rgba(28,25,23,.72);
 }
 .aw-comment-rail-head{
   display:flex;align-items:center;justify-content:space-between;gap:6px;
@@ -592,24 +612,43 @@
 /* <1100px single-column degrade: rail form factor is a G2 decision (spec Q5) —
    G1 minimal commitment is to not show it at all. */
 @media (max-width:1100px){
-  .aw-slide-grid{grid-template-columns:minmax(0,1fr);gap:0}
+  .aw-slide-grid{grid-template-columns:minmax(0,1fr)}
   .aw-comment-rail{display:none}
+  .aw-draft-viewer,.aw-audit-panel{min-height:390px}
 }
 .aw-section-edge{
-  position:absolute;top:50%;z-index:2;transform:translateY(-50%);
-  display:flex;flex-direction:column;align-items:center;gap:2px;
-  min-width:32px;padding:8px 4px;border:1px solid var(--border);
-  border-radius:var(--r-sm);background:var(--surface-hover-subtle);
-  color:var(--text-3);cursor:pointer;
+  position:absolute;
+  z-index:4;
+  top:50%;
+  width:41px;
+  height:128px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  padding:6px 4px;
+  border:1px solid var(--border);
+  color:var(--text-4);
+  background:rgba(42,34,32,.88);
+  box-shadow:var(--shadow-sm);
+  cursor:pointer;
+  transform:translateY(-50%);
+  -webkit-backdrop-filter:blur(10px);
+  backdrop-filter:blur(10px);
 }
-.aw-section-edge:hover:not(:disabled){color:var(--text-1);border-color:var(--border-default);background:var(--surface-hover)}
-.aw-section-edge:disabled{
-  opacity:.42;cursor:default;color:var(--text-4);background:var(--surface-hover-subtle);
+.aw-section-edge:hover:not(:disabled){color:var(--text-1);border-color:var(--brand-border);background:color-mix(in srgb,var(--color-panel-muted) 88%,transparent)}
+.aw-section-edge:disabled{opacity:.28;cursor:default}
+.aw-section-edge svg{width:12px;height:12px}
+.aw-section-edge[data-side="left"]{left:4px;border-radius:var(--r-md) 3px 3px var(--r-md)}
+.aw-section-edge[data-side="right"]{right:4px;border-radius:3px var(--r-md) var(--r-md) 3px}
+.aw-edge-label{
+  writing-mode:vertical-rl;
+  color:var(--text-3);
+  font:600 8px/1 var(--font-sans);
+  letter-spacing:.14em;
 }
-.aw-section-edge[data-side="left"]{left:4px}
-.aw-section-edge[data-side="right"]{right:4px}
-.aw-edge-label{font:600 9px/1.2 var(--font-sans);max-width:36px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.aw-edge-index{font:600 9px/1 var(--font-mono);color:var(--text-4)}
+.aw-edge-index{color:var(--brand-hover);font:600 7px/1 var(--font-mono)}
 .aw-edge-badge{
   min-width:12px;height:12px;padding:0 3px;border-radius:var(--r-pill);
   font:600 8px/12px var(--font-mono);text-align:center;
@@ -623,12 +662,6 @@
 .aw-edge-status[data-status="partial"]{background:var(--accent-amber)}
 .aw-edge-status[data-status="empty"]{background:var(--text-4);opacity:.45}
 .aw-edge-status[data-status="none"]{background:var(--border)}
-.aw-section{margin-bottom:24px}
-.aw-section:last-child{margin-bottom:8px}
-.aw-section-title{
-  font:600 10.5px var(--font-sans);color:var(--text-3);
-  text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;
-}
 .aw-section-content{
   background:var(--glass-bg-inset);border:1px solid var(--glass-border-dim);border-radius:var(--r-md);
   padding:16px 20px;font:400 13.5px/1.85 var(--font-sans);color:var(--text-1);
@@ -824,29 +857,54 @@
 
 /* ── Phase 2: Section header with collapse + per-section edit ── */
 .aw-section-header{
-  display:flex;align-items:center;gap:6px;
-  width:100%;margin-bottom:6px;
+  height:39px;
+  flex:0 0 39px;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin:0;
+  padding:0 10px;
+  border:1px solid var(--border);
+  border-bottom-color:var(--border-subtle);
+  border-radius:var(--r-md) var(--r-md) 0 0;
+  background:color-mix(in srgb,var(--color-panel-muted) 63%,transparent);
 }
+.aw-section-index{color:var(--text-4);font:600 8px/1 var(--font-mono)}
+.aw-section-title-block{min-width:0;flex:1}
+.aw-section-title-block strong{
+  display:block;
+  margin-bottom:3px;
+  color:var(--text-1);
+  font:650 11px/1 var(--font-serif);
+}
+.aw-section-title-block span{
+  display:block;
+  color:var(--text-4);
+  font:500 7px/1 var(--font-mono);
+  letter-spacing:.04em;
+}
+.aw-section-action{
+  width:27px;
+  height:27px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:0;
+  border:0;
+  border-radius:var(--r-sm);
+  color:var(--text-4);
+  background:transparent;
+  cursor:pointer;
+}
+.aw-section-action:hover:not(:disabled){color:var(--text-1);background:var(--surface-hover)}
+.aw-section-action.is-on{color:var(--brand-hover);background:var(--brand-soft)}
 .aw-section-collapse-btn{
-  display:flex;align-items:center;gap:6px;flex:1;
-  padding:0;background:transparent;border:none;
-  cursor:pointer;color:var(--text-3);
-  font:600 10.5px var(--font-sans);
-  text-transform:uppercase;letter-spacing:.06em;
+  min-width:0;display:flex;align-items:center;gap:6px;flex:1;
+  padding:0;background:transparent;border:0;
+  cursor:pointer;color:inherit;
   text-align:left;
 }
 .aw-section-collapse-btn:hover{color:var(--text-2)}
-.aw-section-edit-btn{
-  margin-left:auto;
-  display:inline-flex;align-items:center;justify-content:center;
-  width:22px;height:22px;
-  background:transparent;border:1px solid transparent;border-radius:var(--r-xs);
-  color:var(--text-4);cursor:pointer;
-  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease);
-}
-.aw-section-edit-btn:hover:not(:disabled){
-  background:var(--surface-hover);color:var(--text-2);border-color:var(--border);
-}
 .aw-section-edit-btn:disabled{opacity:.3;cursor:not-allowed}
 
 /* ── Phase 2: Staged progress ── */
@@ -3029,20 +3087,7 @@
   border-radius:var(--r-pill);
   font:600 10.5px var(--font-sans);
 }
-.aw-section-annot-btn{
-  display:inline-flex;align-items:center;justify-content:center;
-  width:22px;height:22px;
-  background:transparent;border:1px solid transparent;border-radius:var(--r-sm);
-  color:var(--text-3);cursor:pointer;
-  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease);
-}
-.aw-section-annot-btn:hover:not(:disabled){
-  background:var(--surface-hover);color:var(--text-2);border-color:var(--border);
-}
 .aw-section-annot-btn:disabled{opacity:.5;cursor:not-allowed}
-.aw-section-annot-btn.is-on{
-  background:var(--brand-soft);color:var(--brand);border-color:var(--brand-border);
-}
 
 .aw-section-annotation{
   display:flex;flex-direction:column;gap:4px;
