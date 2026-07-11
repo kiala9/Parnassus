@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import type { EditableField } from './draft-edit-reducer'
 
@@ -5,16 +6,17 @@ export interface CommentRailProps {
   section: EditableField
   /** Already filtered: section match + (issueStates[id] ?? 'open') === 'open'. */
   issues: readonly MarkerIssue[]
+  pinned?: boolean
+  onTogglePin?: () => void
+  renderIssueCard: (issue: MarkerIssue) => ReactNode
 }
 
-// G1 shell only (mockup .cvo-comment-rail). Renders heading + open count +
-// keyed placeholder rows; card content (severity/description/actions) is G2 —
-// no issue fields beyond `id` may leak into the DOM here, and no handlers.
 export function CommentRail(props: CommentRailProps): JSX.Element {
   return (
     <aside
       className="aw-comment-rail"
       data-section={props.section}
+      data-pinned={props.pinned ? 'true' : 'false'}
       aria-label={`${props.section} 评论`}
     >
       <div className="aw-comment-rail-head">
@@ -28,11 +30,9 @@ export function CommentRail(props: CommentRailProps): JSX.Element {
       ) : (
         <ul className="aw-comment-rail-list">
           {props.issues.map((issue) => (
-            <li
-              key={issue.id}
-              className="aw-comment-rail-item"
-              data-issue-id={issue.id}
-            />
+            <li key={issue.id} className="aw-comment-rail-item">
+              {props.renderIssueCard(issue)}
+            </li>
           ))}
         </ul>
       )}

@@ -23,21 +23,22 @@ export interface StreamingPreview {
 export interface MarkerIssueCardProps {
   issue: MarkerIssue
   status: IssueStatus
-  variant: 'inline' | 'compact'
+  variant: 'inline' | 'rail' | 'compact'
   disabled?: boolean
+  selected?: boolean
 
   // Compact variant
   checked?: boolean
   onToggleChecked?: () => void
   onSelect?: () => void
 
-  // Inline variant
+  // Inline / rail variant
   onManualEdit?: () => void
   onAIRevise?: (prompt: string) => void
   onDismiss?: () => void
   onReopen?: () => void
 
-  // Streaming preview (driven by markerRevisionReducer)
+  // Streaming preview (driven by markerRevisionReducer) — inline only
   streaming?: StreamingPreview
   onAcceptStream?: () => void
   onRejectStream?: () => void
@@ -64,7 +65,107 @@ function severityClass(sev: MarkerIssue['severity']): string {
 
 export function MarkerIssueCard(props: MarkerIssueCardProps) {
   if (props.variant === 'compact') return <CompactCard {...props} />
+  if (props.variant === 'rail') return <RailCard {...props} />
   return <InlineCard {...props} />
+}
+
+function RailCard({
+  issue,
+  status,
+  disabled,
+  selected,
+  onSelect,
+  onManualEdit,
+  onAIRevise,
+  onDismiss,
+  streaming,
+}: MarkerIssueCardProps) {
+  const sevCls = severityClass(issue.severity)
+  const isInert = status === 'accepted' || status === 'dismissed'
+  const suggestion = issue.suggestion.trim()
+  const streamingActive = streaming !== undefined && streaming.status === 'streaming'
+  const aiActive = streaming !== undefined
+  const railClassName = [
+    'aw-marker-card-rail',
+    sevCls,
+    isInert ? 'aw-marker-inert' : '',
+    selected ? 'is-selected' : '',
+    aiActive ? 'is-ai-active' : '',
+  ].filter(Boolean).join(' ')
+
+  return (
+    <article
+      className={railClassName}
+      data-issue-id={issue.id}
+      data-selected={selected ? 'true' : 'false'}
+      data-ai-active={aiActive ? 'true' : 'false'}
+      aria-current={selected ? 'true' : undefined}
+    >
+      <button
+        type="button"
+        className="aw-marker-rail-select"
+        data-rail-entry
+        onClick={onSelect}
+        disabled={disabled || !onSelect}
+        aria-label={`${SEVERITY_LABELS[issue.severity]} · ${issue.dimension} · ${issue.description}`}
+      >
+        <span className="aw-marker-rail-meta">
+          <span className={`aw-marker-badge ${sevCls}`}>
+            {SEVERITY_LABELS[issue.severity]}
+          </span>
+          <span className="aw-marker-dim">{issue.dimension}</span>
+        </span>
+        <p className="aw-marker-desc">{issue.description}</p>
+        {suggestion.length > 0 && (
+          <p className="aw-marker-sugg">{suggestion}</p>
+        )}
+        {streamingActive && (
+          <span className="aw-marker-rail-streaming" aria-hidden>改写中</span>
+        )}
+      </button>
+      {!isInert && (
+        <div className="aw-marker-rail-actions">
+          <button
+            type="button"
+            className="aw-marker-btn"
+            onClick={onManualEdit}
+            disabled={disabled || !onManualEdit}
+            title="手动编辑此段"
+          >
+            <IconEdit size={11} />
+            <span>手动改</span>
+          </button>
+          <button
+            type="button"
+            className="aw-marker-btn aw-marker-btn-primary"
+            onClick={() => {
+              if (!onAIRevise) return
+              onAIRevise(issue.suggestion)
+            }}
+            disabled={
+              disabled ||
+              !onAIRevise ||
+              suggestion.length === 0
+            }
+            title="AI 辅助修改"
+          >
+            <IconWand size={11} />
+            <span>AI 改</span>
+          </button>
+          <button
+            type="button"
+            className="aw-marker-btn"
+            onClick={onDismiss}
+            disabled={disabled || !onDismiss}
+            title="忽略此条建议"
+          >
+            <IconX size={11} />
+            <span>忽略</span>
+          </button>
+        </div>
+      )}
+    </article>
+  )
 }
 
 function CompactCard({
@@ -115,6 +216,7 @@ function InlineCard({
   issue,
   status,
   disabled,
+  selected,
   onManualEdit,
   onAIRevise,
   onDismiss,
@@ -158,9 +260,12 @@ function InlineCard({
 
   return (
     <div
-      className={`aw-marker-card ${sevCls}${isInert ? ' aw-marker-inert' : ''}${showStreaming ? ' aw-marker-has-stream' : ''}`}
+      className={`aw-marker-card ${sevCls}${isInert ? ' aw-marker-inert' : ''}${showStreaming ? ' aw-marker-has-stream' : ''}${selected ? ' is-selected' : ''}`}
       role="region"
       aria-label={`${SEVERITY_LABELS[issue.severity]} · ${issue.dimension}`}
+      data-selected={selected ? 'true' : 'false'}
+      data-ai-active={showStreaming ? 'true' : 'false'}
+      aria-current={selected ? 'true' : undefined}
     >
       <header className="aw-marker-head">
         <span className={`aw-marker-badge ${sevCls}`}>

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { computeStructuredSectionAnchor } from '@muses/writing-contracts'
 import type {
   BookBibleDraftEditableContent,
   MarkerIssue,
@@ -21,44 +20,14 @@ import {
   IconX,
 } from '../../icons'
 import { SectionAnnotationEditor } from './SectionAnnotationEditor'
-import { MarkerIssueCard } from './MarkerIssueCard'
+import { CommentRail } from './CommentRail'
+import { SectionIssueCard } from './SectionIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { isLockedForSection } from './marker-revision-reducer'
 import { RolesFormEditor } from './RolesFormEditor'
 import { BookRulesFormEditor } from './BookRulesFormEditor'
 
 type EditableField = keyof BookBibleDraftEditableContent
-
-export function mergeAcceptedStreamCandidate(args: {
-  readonly field: EditableField
-  readonly sectionText: string
-  readonly issue: MarkerIssue
-  readonly candidate: string
-}): string | null {
-  const anchor = args.field === 'roles' || args.field === 'bookRules'
-    ? computeStructuredSectionAnchor(
-        args.issue.evidence,
-        args.sectionText,
-        args.field,
-        args.issue.anchor,
-      )
-    : args.issue.anchor
-  const { charStart, charEnd } = anchor
-  if (
-    typeof charStart !== 'number' ||
-    typeof charEnd !== 'number' ||
-    charStart < 0 ||
-    charEnd < charStart ||
-    charEnd > args.sectionText.length
-  ) {
-    return null
-  }
-  return (
-    args.sectionText.slice(0, charStart) +
-    args.candidate +
-    args.sectionText.slice(charEnd)
-  )
-}
 
 /**
  * Annotation toggle wears two semantics now:
@@ -102,7 +71,6 @@ export interface SectionPanelProps {
   onToggleCollapse?: (field: EditableField) => void
   collapsible?: boolean
   disabled: boolean
-  rail: ReactNode
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
   /** Optional marker issues scoped to this field. */
   markerIssues?: readonly MarkerIssue[]
@@ -115,7 +83,7 @@ export interface SectionPanelProps {
 export function SectionPanel({
   field, value, isActive, isEditing, editValue, onEditChange,
   onToggleEdit, collapsed = false, onToggleCollapse, collapsible = true, disabled, sectionStatus,
-  rail, markerIssues, markerIssueStates, bookId, onAcceptRevision,
+  markerIssues, markerIssueStates, bookId, onAcceptRevision,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
   const markerLocked = markerCtx ? isLockedForSection(markerCtx.state, field) : false
@@ -125,15 +93,18 @@ export function SectionPanel({
   const effDisabled = disabled || markerLocked
   const issues = markerIssues ?? []
   const states = markerIssueStates ?? {}
-  const openIssueCount = useMemo(
-    () => issues.filter((i) => (states[i.id] ?? 'open') === 'open').length,
+  const openIssues = useMemo(
+    () => issues.filter((issue) => (states[issue.id] ?? 'open') === 'open'),
     [issues, states],
   )
+  const openIssueCount = openIssues.length
   const hasAnnotatable = issues.length > 0
+  const liveSource = isEditing && editValue !== null ? editValue : value
 
   // Annotation mode: auto-on when there are open issues, off when none.
   // User override via toggle button takes precedence until issues change.
   const [annotationOverride, setAnnotationOverride] = useState<boolean | null>(null)
+  const ensureInline = () => setAnnotationOverride(true)
   // U3: reset the manual override whenever a new marker run lands so
   // freshly-generated annotations show up automatically. runId is stable
   // across re-renders of the same marker run.
@@ -245,9 +216,32 @@ export function SectionPanel({
             scrollRequest,
             streamRegion,
             sectionStatus,
+            ensureInline,
           })}
         </div>
-        {rail}
+        <CommentRail
+          section={field}
+          issues={openIssues}
+          renderIssueCard={(issue) => (
+            <SectionIssueCard
+              issue={issue}
+              status={states[issue.id] ?? 'open'}
+              variant="rail"
+              field={field}
+              disabled={effDisabled}
+              sectionText={typeof liveSource === 'string' ? liveSource : ''}
+              onManualEdit={() => onToggleEdit(field)}
+              onEnsureInline={ensureInline}
+              {...(onAcceptRevision
+                ? {
+                    onContentAccepted: (mergedContent: string) =>
+                      onAcceptRevision(field, mergedContent),
+                  }
+                : {})}
+              {...(bookId !== undefined ? { bookId } : {})}
+            />
+          )}
+        />
       </div>
     </>
   )
@@ -269,6 +263,7 @@ function renderBody(props: {
   scrollRequest: { issueId: string; nonce: number } | null
   streamRegion: { from: number; to: number } | null
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
+  ensureInline: () => void
 }) {
   const {
     field,
@@ -284,6 +279,7 @@ function renderBody(props: {
     scrollRequest,
     streamRegion,
     sectionStatus,
+    ensureInline,
   } = props
   // Coerce nullable inputs to strings up-front. The type signature
   // promises non-null, but a legacy draft whose architectOutput lacks
@@ -312,11 +308,13 @@ function renderBody(props: {
   const liveSource = isEditing && editValue !== null ? editValue : value
 
   const renderIssueCard = (issue: MarkerIssue): ReactNode => (
-    <SectionInlineIssueCard
+    <SectionIssueCard
       issue={issue}
       status={states[issue.id] ?? 'open'}
+      variant="inline"
       field={field}
       onManualEdit={() => onToggleEdit(field)}
+      onEnsureInline={ensureInline}
       disabled={effDisabled}
       sectionText={liveSource}
       {...(onAcceptRevision
@@ -414,191 +412,6 @@ function renderBody(props: {
         <span className="aw-section-partial-label">(未完成)</span>
       )}
     </div>
-  )
-}
-
-function SectionInlineIssueCard({
-  issue,
-  status,
-  field,
-  onManualEdit,
-  disabled,
-  bookId,
-  sectionText,
-  onContentAccepted,
-}: {
-  issue: MarkerIssue
-  status: 'open' | 'accepted' | 'dismissed'
-  field: EditableField
-  onManualEdit: () => void
-  disabled?: boolean
-  bookId?: string
-  sectionText?: string
-  onContentAccepted?: (mergedContent: string) => void
-}) {
-  const markerCtx = useOptionalMarkerRevision()
-  const streaming = useMemo(() => {
-    if (markerCtx?.state.mode !== 'loaded') return undefined
-    const s = markerCtx.state.streaming
-    if (!s || s.issueId !== issue.id) return undefined
-    const ret: { candidate: string; status: 'streaming' | 'complete' | 'error' | 'aborted'; error?: string } = {
-      candidate: s.candidate,
-      status: s.status,
-    }
-    if (s.error !== undefined) ret.error = s.error
-    return ret
-  }, [markerCtx, issue.id])
-
-  const dispatch = markerCtx?.dispatch
-  const markerState = markerCtx?.state
-  const draftIndex = markerState?.mode === 'loaded' ? markerState.draftIndex : null
-  const baseRevision = markerState?.mode === 'loaded' ? markerState.revision : null
-
-  const canDriveStream =
-    bookId !== undefined &&
-    draftIndex !== null &&
-    baseRevision !== null &&
-    dispatch !== undefined
-
-  const startStream = async (prompt: string) => {
-    if (!canDriveStream || !bookId || draftIndex === null || baseRevision === null) return
-    try {
-      const r = await window.muses?.pipeline.startBookBibleRevisionStream({
-        bookId,
-        draftIndex,
-        baseRevision,
-        section: issue.section,
-        issueId: issue.id,
-        prompt,
-      })
-      if (r) {
-        dispatch?.({
-          type: 'START_AI_REVISE',
-          issueId: issue.id,
-          section: issue.section,
-          streamId: r.streamId,
-        })
-      } else {
-        // IPC returned undefined (preload missing / silent reject). Same UX
-        // shape as the throw path — surface an error card instead of a dead
-        // click. Reviewers flagged this as a parallel dead-click vector.
-        const localStreamId = `start-fail:${issue.id}`
-        dispatch?.({
-          type: 'START_AI_REVISE',
-          issueId: issue.id,
-          section: issue.section,
-          streamId: localStreamId,
-        })
-        dispatch?.({
-          type: 'AI_REVISE_DONE',
-          streamId: localStreamId,
-          status: 'error',
-          error: '改写未能启动',
-        })
-      }
-    } catch (e) {
-      // U2: start IPC failed BEFORE the stream registered, so the
-      // reducer has no streaming state to attach an error to. Synthesise
-      // one: open a streaming slot with a deterministic local id, then
-      // immediately mark it errored so the card flips into the
-      // retry/cancel branch instead of looking like a dead click.
-      const msg = e instanceof Error ? e.message : String(e)
-      const localStreamId = `start-fail:${issue.id}`
-      dispatch?.({
-        type: 'START_AI_REVISE',
-        issueId: issue.id,
-        section: issue.section,
-        streamId: localStreamId,
-      })
-      dispatch?.({
-        type: 'AI_REVISE_DONE',
-        streamId: localStreamId,
-        status: 'error',
-        error: msg,
-      })
-    }
-  }
-
-  const acceptStream = async () => {
-    if (!canDriveStream || !bookId || draftIndex === null || !streaming) return
-    const streamId = markerState?.mode === 'loaded' ? markerState.streaming?.streamId : null
-    if (!streamId) return
-    try {
-      await window.muses?.pipeline.acceptBookBibleRevision({
-        bookId,
-        draftIndex,
-        streamId,
-      })
-      if (sectionText !== undefined && onContentAccepted) {
-        const merged = mergeAcceptedStreamCandidate({
-          field,
-          sectionText,
-          issue,
-          candidate: streaming.candidate,
-        })
-        if (merged !== null) {
-          onContentAccepted(merged)
-        }
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      console.warn('acceptBookBibleRevision failed:', msg)
-    } finally {
-      dispatch?.({ type: 'AI_REVISE_ACCEPT', issueId: issue.id })
-    }
-  }
-
-  const rejectStream = async () => {
-    if (!dispatch) return
-    const streamId = markerState?.mode === 'loaded' ? markerState.streaming?.streamId : null
-    if (streamId && bookId) {
-      // Best-effort tell backend to stop / discard; ignore errors.
-      void window.muses?.pipeline.stopBookBibleRevisionStream({ bookId, streamId })
-    }
-    dispatch({ type: 'AI_REVISE_REJECT', issueId: issue.id })
-  }
-
-  const retryStream = async (prompt: string) => {
-    if (!dispatch) return
-    dispatch({ type: 'AI_REVISE_RETRY', issueId: issue.id })
-    await startStream(prompt)
-  }
-
-  const optionalProps: Partial<{
-    disabled: boolean
-    onDismiss: () => void
-    onReopen: () => void
-    onAIRevise: (prompt: string) => void
-    streaming: { candidate: string; status: 'streaming' | 'complete' | 'error' | 'aborted'; error?: string }
-    onAcceptStream: () => void
-    onRejectStream: () => void
-    onRetryStream: (prompt: string) => void
-  }> = {}
-  if (disabled !== undefined) optionalProps.disabled = disabled
-  if (dispatch) {
-    optionalProps.onDismiss = () =>
-      dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'dismissed' })
-    optionalProps.onReopen = () =>
-      dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'open' })
-  }
-  if (canDriveStream) {
-    optionalProps.onAIRevise = (prompt) => { void startStream(prompt) }
-  }
-  if (streaming) {
-    optionalProps.streaming = streaming
-    optionalProps.onAcceptStream = () => { void acceptStream() }
-    optionalProps.onRejectStream = () => { void rejectStream() }
-    optionalProps.onRetryStream = (prompt) => { void retryStream(prompt) }
-  }
-
-  return (
-    <MarkerIssueCard
-      issue={issue}
-      status={status}
-      variant="inline"
-      onManualEdit={onManualEdit}
-      {...optionalProps}
-    />
   )
 }
 

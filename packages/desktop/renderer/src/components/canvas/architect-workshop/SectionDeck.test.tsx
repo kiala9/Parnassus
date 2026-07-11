@@ -6,7 +6,6 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import type { EditableField } from './draft-edit-reducer'
-import { CommentRail } from './CommentRail'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
 
@@ -81,7 +80,10 @@ function deck(
             onToggleEdit={vi.fn()}
             collapsible={false}
             disabled={false}
-            rail={<CommentRail section={field} issues={SECTION_ISSUES[field]} />}
+            markerIssues={SECTION_ISSUES[field]}
+            markerIssueStates={Object.fromEntries(
+              SECTION_ISSUES[field].map((issue) => [issue.id, 'open' as const]),
+            )}
           />
         )}
       />
@@ -312,21 +314,15 @@ describe('SectionDeck comment rail (T4)', () => {
     expect(rail.querySelector('.aw-comment-rail-count')).toHaveTextContent('0')
   })
 
-  it('shows one placeholder row per open issue, keyed by issue id, plus the count', () => {
+  it('shows one real rail card per open issue, keyed by issue id, plus the count', () => {
     const { container } = render(deck('volumeMap'))
     const rail = getRail(container, 'volumeMap')
-    const items = Array.from(rail.querySelectorAll<HTMLElement>('.aw-comment-rail-item'))
-    expect(items.map((item) => item.dataset.issueId)).toEqual(['vm-1', 'vm-2'])
+    const cards = Array.from(rail.querySelectorAll<HTMLElement>('.aw-marker-card-rail'))
+    expect(cards.map((card) => card.dataset.issueId)).toEqual(['vm-1', 'vm-2'])
     expect(rail.querySelector('.aw-comment-rail-count')).toHaveTextContent('2')
     expect(rail.querySelector('.aw-comment-rail-empty')).toBeNull()
-  })
-
-  it('is a shell: no card content and no interactive controls (G2 domain)', () => {
-    const { container } = render(deck('volumeMap'))
-    const rail = getRail(container, 'volumeMap')
-    expect(rail.querySelectorAll('button')).toHaveLength(0)
-    expect(rail.textContent).not.toContain('占位行不应渲染的描述')
-    expect(rail.textContent).not.toContain('占位行不应渲染的建议')
+    expect(rail.textContent).toContain('占位行不应渲染的描述')
+    expect(rail.textContent).toContain('占位行不应渲染的建议')
   })
 })
 
@@ -345,7 +341,8 @@ describe('SectionPanel', () => {
         onToggleCollapse={vi.fn()}
         collapsible={false}
         disabled={false}
-        rail={<CommentRail section="storyFrame" issues={[]} />}
+        markerIssues={[]}
+        markerIssueStates={{}}
       />,
     )
 

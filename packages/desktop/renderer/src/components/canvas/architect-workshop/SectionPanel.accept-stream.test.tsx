@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
-import { mergeAcceptedStreamCandidate } from './SectionPanel'
+import { mergeAcceptedStreamCandidate } from './SectionIssueCard'
 
 function issue(overrides: Partial<MarkerIssue>): MarkerIssue {
   return {

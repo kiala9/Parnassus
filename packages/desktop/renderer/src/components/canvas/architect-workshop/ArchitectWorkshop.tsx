@@ -16,7 +16,7 @@ import {
 
 import { DraftStrip } from './DraftStrip'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
-import { CommentRail } from './CommentRail'
+
 import { SectionPanel } from './SectionPanel'
 import { AuditPanel } from './AuditPanel'
 import { WorkshopFooter } from './WorkshopFooter'
@@ -830,9 +830,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                   const issueStates = markerState.mode === 'loaded'
                     ? markerState.issueStates
                     : {}
-                  const openIssues = fieldIssues.filter(
-                    (issue) => (issueStates[issue.id] ?? 'open') === 'open',
-                  )
                   const viewedValue = viewedEditable?.[field] ?? activeDraft.architectOutput[field]
                   return (
                     <SectionPanel
@@ -855,7 +852,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                       markerIssueStates={issueStates}
                       bookId={bookId}
                       onAcceptRevision={handleAcceptRevision}
-                      rail={<CommentRail section={field} issues={openIssues} />}
                     />
                   )
                 }}

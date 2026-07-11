@@ -14,7 +14,7 @@ import type {
 } from '../../../../../shared/ipc-contract'
 import { ArchitectWorkshop } from './ArchitectWorkshop'
 import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
-import { CommentRail } from './CommentRail'
+
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
 
@@ -222,7 +222,6 @@ function SameNonceNavigationHarness() {
             disabled={false}
             markerIssues={field === 'pendingHooks' ? pendingHookIssues : noMarkerIssues}
             markerIssueStates={pendingHookIssueStates}
-            rail={<CommentRail section={field} issues={[]} />}
           />
         )}
       />
@@ -397,6 +396,15 @@ describe('ArchitectWorkshop revision switching', () => {
 })
 
 describe('ArchitectWorkshop section deck (T2 soul)', () => {
+  it('keeps five comment rails mounted after rail construction moves into SectionPanel', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = render(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    )
+    await within(container).findByText('V2 story active')
+    expect(container.querySelectorAll('.aw-comment-rail')).toHaveLength(5)
+  })
+
   it('section switch keeps all five panels mounted (DOM node identity preserved)', async () => {
     installMusesMocks(makeDraft())
     const { container } = render(
