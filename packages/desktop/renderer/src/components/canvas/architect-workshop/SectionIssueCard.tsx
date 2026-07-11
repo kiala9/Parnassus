@@ -102,18 +102,24 @@ export function SectionIssueCard({
     dispatch?.({ type: 'SCROLL_TO_ISSUE', issueId: issue.id })
   }
 
-  const anyStreamLive =
-    markerState?.mode === 'loaded' && markerState.streaming !== null
+  // Global revision-slot occupancy: reducer rejects START_AI_REVISE when either
+  // streaming or batch is non-null. Gate new-start AI the same way so we never
+  // fire an untracked backend stream from a section outside the batch.
+  const anyRevisionSlotLive =
+    markerState?.mode === 'loaded' &&
+    (markerState.streaming !== null || markerState.batch !== null)
 
   // `allowWhileSlotClearing` is only for inline Retry: AI_REVISE_RETRY has
   // already been dispatched (or is about to clear the slot) so the render-
   // closure guard on streaming must not block the replacement IPC.
+  // Batch cannot coexist with streaming under reducer invariants, so retry
+  // only needs to bypass the streaming half of the slot check.
   const startStream = async (
     prompt: string,
     opts?: { allowWhileSlotClearing?: boolean },
   ) => {
     if (!canDriveStream || !bookId || draftIndex === null || baseRevision === null) return
-    if (!opts?.allowWhileSlotClearing && anyStreamLive) return
+    if (!opts?.allowWhileSlotClearing && anyRevisionSlotLive) return
     selectAndLocate()
     try {
       const r = await window.muses?.pipeline.startBookBibleRevisionStream({
@@ -248,9 +254,9 @@ export function SectionIssueCard({
     optionalProps.disabled = true
   }
 
-  // New-start AI is globally unavailable while any stream slot exists
-  // (prevents dead-click on other cards). Inline Retry uses onRetryStream.
-  if (canDriveStream && !anyStreamLive) {
+  // New-start AI is globally unavailable while any revision slot (stream or
+  // batch) is live. Inline Retry uses onRetryStream and is unaffected.
+  if (canDriveStream && !anyRevisionSlotLive) {
     optionalProps.onAIRevise = (prompt) => { void startStream(prompt) }
   }
 

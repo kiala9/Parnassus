@@ -51,6 +51,9 @@ function StateProbe() {
       {JSON.stringify({
         selectedIssueId: ctx.state.selectedIssueId,
         streamingIssueId: ctx.state.streaming?.issueId ?? null,
+        streamId: ctx.state.streaming?.streamId ?? null,
+        streamStatus: ctx.state.streaming?.status ?? null,
+        batchId: ctx.state.batch?.batchId ?? null,
         issueState: ctx.state.issueStates['issue-1'] ?? 'open',
       })}
     </output>
@@ -88,6 +91,9 @@ function withMarkers(ui: ReactNode) {
 function readState(): {
   selectedIssueId: string | null
   streamingIssueId: string | null
+  streamId: string | null
+  streamStatus: string | null
+  batchId: string | null
   issueState: string
 } {
   return JSON.parse(screen.getByTestId('marker-state').textContent ?? '{}')
@@ -454,7 +460,10 @@ describe('SectionIssueCard shared controller', () => {
         expect(start).toHaveBeenCalledTimes(2)
       })
       await waitFor(() => {
-        expect(readState().streamingIssueId).toBe('issue-1')
+        const state = readState()
+        expect(state.streamingIssueId).toBe('issue-1')
+        expect(state.streamId).toBe('stream-2')
+        expect(state.streamStatus).toBe('streaming')
       })
     },
   )
@@ -521,6 +530,71 @@ describe('SectionIssueCard shared controller', () => {
     expect(after.every((btn) => (btn as HTMLButtonElement).disabled)).toBe(true)
     const calls = start.mock.calls.length
     await userEvent.click(after[1]!)
+    expect(start.mock.calls.length).toBe(calls)
+  })
+
+  it('disables AI start outside a live batch and never fires start IPC', async () => {
+    const storyIssue: MarkerIssue = {
+      id: 'story-1',
+      dimension: '世界一致性',
+      severity: 'warn',
+      section: 'storyFrame',
+      evidence: 'world',
+      description: 'outside batch section',
+      suggestion: 'tweak world',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+    }
+
+    function LoadWithRolesBatch({ children }: { children: ReactNode }) {
+      const { dispatch } = useMarkerRevision()
+      const loadedRef = useRef(false)
+      useEffect(() => {
+        if (loadedRef.current) return
+        loadedRef.current = true
+        dispatch({
+          type: 'MARKERS_LOADED',
+          draftIndex: 0,
+          revision: 1,
+          markerResult: {
+            ...markerResult,
+            issues: [issue, storyIssue],
+          },
+          issueStates: { 'issue-1': 'open', 'story-1': 'open' },
+        })
+        dispatch({
+          type: 'START_BATCH',
+          batchId: 'batch-roles',
+          issueIds: ['issue-1'],
+          sections: ['roles'],
+        })
+      }, [dispatch])
+      return <>{children}</>
+    }
+
+    const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+    render(
+      <MarkerRevisionProvider>
+        <LoadWithRolesBatch>
+          <SectionIssueCard
+            issue={storyIssue}
+            status="open"
+            variant="rail"
+            field="storyFrame"
+            bookId="book-1"
+            onManualEdit={vi.fn()}
+          />
+          <StateProbe />
+        </LoadWithRolesBatch>
+      </MarkerRevisionProvider>,
+    )
+
+    await waitFor(() => {
+      expect(readState().batchId).toBe('batch-roles')
+    })
+    const ai = screen.getByRole('button', { name: 'AI 改' })
+    expect(ai).toBeDisabled()
+    const calls = start.mock.calls.length
+    await userEvent.click(ai)
     expect(start.mock.calls.length).toBe(calls)
   })
 })
