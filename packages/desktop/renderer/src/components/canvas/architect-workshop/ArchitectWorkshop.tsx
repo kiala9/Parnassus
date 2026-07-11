@@ -151,6 +151,10 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const auditTriggerRef = useRef<HTMLButtonElement>(null)
   const auditIslandRef = useRef<HTMLDivElement>(null)
   const auditCloseTimerRef = useRef<number | null>(null)
+  // One-shot: Escape restores focus to the trigger without re-opening preview.
+  // Cleared synchronously after the programmatic focus so genuine keyboard
+  // focus on a later turn is not suppressed.
+  const suppressPreviewOpenOnFocusRef = useRef(false)
   const [previewAnchor, setPreviewAnchor] = useState<DOMRect | null>(null)
 
   const cancelPreviewClose = useCallback(() => {
@@ -170,13 +174,20 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     }, 180)
   }, [cancelPreviewClose])
   const openPreview = useCallback(() => {
+    if (suppressPreviewOpenOnFocusRef.current) return
     if (auditTabEntry && auditTabActive) return
     cancelPreviewClose()
     setPreviewAnchor((current) => current ?? auditTriggerRef.current?.getBoundingClientRect() ?? null)
   }, [auditTabEntry, auditTabActive, cancelPreviewClose])
   const closePreviewAndRestoreFocus = useCallback(() => {
+    // closePreview cancels any island-blur close timer scheduled during Escape.
     closePreview()
-    window.requestAnimationFrame(() => auditTriggerRef.current?.focus({ preventScroll: true }))
+    suppressPreviewOpenOnFocusRef.current = true
+    window.requestAnimationFrame(() => {
+      auditTriggerRef.current?.focus({ preventScroll: true })
+      // focus() is sync — onFocus already ran under the suppress flag.
+      suppressPreviewOpenOnFocusRef.current = false
+    })
   }, [closePreview])
   const promoteAudit = useCallback(() => {
     closePreview()

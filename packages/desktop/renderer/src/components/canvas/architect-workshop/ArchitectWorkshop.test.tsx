@@ -1043,6 +1043,8 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
     await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
     expect(auditProbe.tab).toBeNull()
     await waitFor(() => expect(document.activeElement).toBe(trigger))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
   })
 
   it('case 5: external draft-viewer scroll closes island without geometry follow', async () => {
@@ -1060,6 +1062,38 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
     // Geometry was frozen while open (snapshot before close).
     expect(left).not.toBe('')
     expect(top).not.toBe('')
+  })
+
+  it('case 5: wheel/scroll inside island body keeps open; cancelable wheel not prevented and does not reach canvas', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    const island = document.getElementById('aw-audit-preview')!
+    const body = island.querySelector('.aw-audit-body') as HTMLElement
+    expect(body).toBeTruthy()
+
+    // Portal is under document.body (not .aw-workshop). Bubble-phase probe on
+    // document.body would fire if island failed to stopPropagation on capture.
+    const canvasWheelProbe = vi.fn()
+    document.body.addEventListener('wheel', canvasWheelProbe)
+
+    const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 40 })
+    body.dispatchEvent(wheel)
+    expect(wheel.defaultPrevented).toBe(false)
+    expect(canvasWheelProbe).not.toHaveBeenCalled()
+    expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+
+    // Scroll inside the island body must not close (document capture ignores
+    // targets contained by the island).
+    fireEvent.scroll(body)
+    expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+
+    document.body.removeEventListener('wheel', canvasWheelProbe)
+
+    // Existing external close path still holds.
+    fireEvent.scroll(container.querySelector('.aw-draft-viewer-scroll')!)
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
   })
 
   it('case 5b: preview compact issue onSelect; workshop scroll closes island', async () => {
