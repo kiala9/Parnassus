@@ -635,6 +635,26 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     isEditing ? 'editing' : isRunning ? 'running' : 'viewing'
 
   const uiActiveRevision = resolveUiActiveRevision(editState, activeDraft)
+  const editStateMatchesViewer =
+    activeDraft !== null &&
+    (editState.mode === 'idle' || editState.draftIndex === activeDraft.index)
+  const viewerRevision = activeDraft === null
+    ? 1
+    : editStateMatchesViewer
+      ? uiActiveRevision
+      : activeDraft.activeRevision ?? 1
+  const viewedEditable = activeDraft === null
+    ? null
+    : editState.mode !== 'idle' && editStateMatchesViewer
+      ? editState.original
+      : extractEditable(activeDraft)
+  const viewerCharacterCount = viewedEditable === null
+    ? 0
+    : EDITABLE_FIELDS.reduce((total, field) => total + viewedEditable[field].length, 0)
+  const viewerAuditReport =
+    activeDraft?.revisions?.find((revision) => revision.version === viewerRevision)?.auditReport
+      ?? activeDraft?.auditReport
+      ?? null
   const draftStripActiveRevision =
     activeDraft?.index === activeIndex &&
     (editState.mode === 'idle' || editState.draftIndex === activeIndex)
@@ -793,6 +813,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           <div className="aw-draft-viewer">
             <div className="aw-draft-viewer-scroll">
               <SectionDeck
+                viewerMeta={{
+                  draftIndex: activeDraft.index,
+                  revision: viewerRevision,
+                  characterCount: viewerCharacterCount,
+                  status: activeDraft.status,
+                  score: viewerAuditReport?.totalScore ?? null,
+                }}
                 activeSection={activeSection}
                 onSectionChange={setActiveSection}
                 sectionMeta={sectionMeta}
@@ -803,13 +830,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                   const issueStates = markerState.mode === 'loaded'
                     ? markerState.issueStates
                     : {}
-                  // F8 fix: viewed content is the selected revision's content,
-                  // not the legacy projection. SWITCH_REVISION carries the
-                  // target revision's content into editState.original.
-                  const viewedValue =
-                    editState.mode === 'viewing' || editState.mode === 'working' || editState.mode === 'saving'
-                      ? editState.original[field]
-                      : activeDraft.architectOutput[field]
+                  const viewedValue = viewedEditable?.[field] ?? activeDraft.architectOutput[field]
                   return (
                     <SectionPanel
                       key={field}

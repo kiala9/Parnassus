@@ -26,6 +26,14 @@ const SECTION_META: Readonly<Record<EditableField, SectionDeckMeta>> = {
   pendingHooks: { label: '初始伏笔', issueCount: 0 },
 }
 
+const VIEWER_META = {
+  draftIndex: 4,
+  revision: 3,
+  characterCount: 1842,
+  status: 'manual-edit',
+  score: 72,
+} as const
+
 function makeIssue(id: string, section: EditableField): MarkerIssue {
   return {
     id,
@@ -58,6 +66,7 @@ function deck(
     <>
       <button type="button">Deck 外部</button>
       <SectionDeck
+        viewerMeta={VIEWER_META}
         activeSection={activeSection}
         onSectionChange={onSectionChange}
         sectionMeta={sectionMeta}
@@ -81,7 +90,7 @@ function getSlide(container: HTMLElement, field: EditableField): HTMLElement {
 }
 
 function progressNav(): HTMLElement {
-  return screen.getByRole('tablist', { name: /节导航|section/i })
+  return screen.getByRole('tablist', { name: /正文五节|节导航|section/i })
 }
 
 describe('SectionDeck', () => {
@@ -135,6 +144,26 @@ describe('SectionDeck', () => {
 })
 
 describe('SectionDeck progress + edges (T2)', () => {
+  it('renders the fixed document header around a simple five-tab selector', () => {
+    const { container } = render(deck('roles'))
+    const header = container.querySelector<HTMLElement>('.aw-deck-head')!
+    expect(Array.from(header.children).map((child) => child.className)).toEqual([
+      'aw-deck-document',
+      'aw-section-progress',
+      'aw-viewer-state',
+    ])
+    expect(within(header).getByText('Draft Viewer')).toBeInTheDocument()
+    expect(within(header).getByText('4')).toHaveClass('aw-viewer-number')
+    expect(within(header).getByText('v3 · 1,842 字')).toBeInTheDocument()
+    expect(within(header).getByText('手动编辑')).toBeInTheDocument()
+    expect(within(header).getByText('72')).toHaveClass('aw-viewer-score')
+
+    const progress = within(header).getByRole('tablist', { name: '正文五节' })
+    expect(within(progress).getAllByRole('tab')).toHaveLength(5)
+    expect(progress.querySelector('.aw-progress-index')).toBeNull()
+    expect(progress.querySelector('.aw-progress-badge')).toBeNull()
+  })
+
   it('renders five progress chips; active has aria-current=step', () => {
     render(deck('roles'))
     const progress = progressNav()
@@ -158,15 +187,12 @@ describe('SectionDeck progress + edges (T2)', () => {
     expect(onChange).toHaveBeenCalledWith('roles')
   })
 
-  it('hides issue badge when count is 0; shows when >0', () => {
-    render(deck('storyFrame'))
+  it('keeps issue counts out of the compact top selector and in edge navigation', () => {
+    render(deck('roles'))
     const progress = progressNav()
-    // storyFrame issueCount 0 — no badge inside that chip
-    const world = within(progress).getByRole('tab', { name: /世界设定/ })
-    expect(within(world).queryByLabelText(/条待处理/)).toBeNull()
-    // volumeMap has 2
-    const volume = within(progress).getByRole('tab', { name: /卷纲/ })
-    expect(within(volume).getByLabelText('2 条待处理')).toHaveTextContent('2')
+    expect(progress.querySelector('.aw-progress-badge')).toBeNull()
+    expect(screen.getByRole('button', { name: /上一节：卷纲/ })).toHaveTextContent('2')
+    expect(screen.getByRole('button', { name: /下一节：规则/ })).toHaveTextContent('1')
   })
 
   it('keeps boundary edge controls visible and disabled as the boss exception', async () => {

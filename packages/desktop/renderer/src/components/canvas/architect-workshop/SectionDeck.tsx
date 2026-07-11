@@ -6,6 +6,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
+import type { BookBibleDraftWithDiff } from '../../../../../shared/ipc-contract'
+import { IconCheck, IconEdit, IconX } from '../../icons'
 import type { EditableField } from './draft-edit-reducer'
 
 const EDITABLE_FIELDS: readonly EditableField[] = [
@@ -22,7 +24,16 @@ export type SectionDeckMeta = {
   sectionStatus?: 'empty' | 'partial' | 'complete'
 }
 
+export interface DraftViewerMeta {
+  draftIndex: number
+  revision: number
+  characterCount: number
+  status: BookBibleDraftWithDiff['status']
+  score: number | null
+}
+
 export interface SectionDeckProps {
+  viewerMeta: DraftViewerMeta
   activeSection: EditableField
   onSectionChange: (field: EditableField) => void
   sectionMeta: Readonly<Record<EditableField, SectionDeckMeta>>
@@ -34,6 +45,28 @@ export interface SectionDeckProps {
 
 function padIndex(i: number): string {
   return String(i + 1).padStart(2, '0')
+}
+
+function viewerStatus(status: BookBibleDraftWithDiff['status']): {
+  label: string
+  icon: ReactNode
+} {
+  switch (status) {
+    case 'generating':
+      return {
+        label: '生成中',
+        icon: <span className="aw-spinner aw-spinner-chip" aria-hidden />,
+      }
+    case 'pending':
+      return {
+        label: '待审核',
+        icon: <span className="aw-chip-dot" aria-hidden />,
+      }
+    case 'audited': return { label: '已审阅', icon: <IconCheck size={10} /> }
+    case 'manual-edit': return { label: '手动编辑', icon: <IconEdit size={10} /> }
+    case 'final': return { label: '最终稿', icon: <IconCheck size={10} /> }
+    case 'superseded': return { label: '已替代', icon: <IconX size={10} /> }
+  }
 }
 
 function EdgeButton(props: {
@@ -140,52 +173,68 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
   const prevField = activeIndex > 0 ? EDITABLE_FIELDS[activeIndex - 1] ?? null : null
   const nextField =
     activeIndex < EDITABLE_FIELDS.length - 1 ? EDITABLE_FIELDS[activeIndex + 1] ?? null : null
+  const status = viewerStatus(props.viewerMeta.status)
 
   return (
     <div className="aw-deck">
-      <nav className="aw-section-progress" role="tablist" aria-label="节导航">
-        {EDITABLE_FIELDS.map((field, index) => {
-          const meta = props.sectionMeta[field]
-          const isActive = field === props.activeSection
-          const status = meta.sectionStatus
-          return (
-            <button
-              key={field}
-              ref={(node) => {
-                chipRefs.current[index] = node
-              }}
-              type="button"
-              role="tab"
-              className={
-                'aw-progress-step' +
-                (isActive ? ' is-active' : '') +
-                (status === 'complete' ? ' is-complete' : '') +
-                (status === 'partial' ? ' is-partial' : '') +
-                (status === 'empty' ? ' is-empty' : '')
-              }
-              aria-selected={isActive}
-              aria-current={isActive ? 'step' : undefined}
-              tabIndex={focusIndex === index ? 0 : -1}
-              onClick={() => goTo(field)}
-              onKeyDown={(e) => onChipKeyDown(e, index)}
-              onFocus={() => setFocusIndex(index)}
-            >
-              <span className="aw-progress-index">{padIndex(index)}</span>
-              <span className="aw-progress-label">{meta.label}</span>
-              {meta.issueCount > 0 && (
-                <span className="aw-progress-badge" aria-label={`${meta.issueCount} 条待处理`}>
-                  {meta.issueCount}
-                </span>
-              )}
-              <i
-                className="aw-progress-line"
-                data-status={status ?? 'none'}
-                aria-hidden="true"
-              />
-            </button>
-          )
-        })}
-      </nav>
+      <header className="aw-deck-head">
+        <div className="aw-deck-document">
+          <div className="aw-viewer-number">{props.viewerMeta.draftIndex}</div>
+          <div className="aw-viewer-heading">
+            <h2>Draft Viewer</h2>
+            <p>
+              v{props.viewerMeta.revision} ·{' '}
+              {props.viewerMeta.characterCount.toLocaleString('zh-CN')} 字
+            </p>
+          </div>
+        </div>
+        <nav className="aw-section-progress" role="tablist" aria-label="正文五节">
+          {EDITABLE_FIELDS.map((field, index) => {
+            const meta = props.sectionMeta[field]
+            const isActive = field === props.activeSection
+            const sectionStatus = meta.sectionStatus
+            return (
+              <button
+                key={field}
+                ref={(node) => {
+                  chipRefs.current[index] = node
+                }}
+                type="button"
+                role="tab"
+                className={
+                  'aw-progress-step' +
+                  (isActive ? ' is-active' : '') +
+                  (sectionStatus === 'complete' ? ' is-complete' : '') +
+                  (sectionStatus === 'partial' ? ' is-partial' : '') +
+                  (sectionStatus === 'empty' ? ' is-empty' : '')
+                }
+                aria-selected={isActive}
+                aria-current={isActive ? 'step' : undefined}
+                tabIndex={focusIndex === index ? 0 : -1}
+                onClick={() => goTo(field)}
+                onKeyDown={(event) => onChipKeyDown(event, index)}
+                onFocus={() => setFocusIndex(index)}
+              >
+                <span className="aw-progress-label">{meta.label}</span>
+                <i
+                  className="aw-progress-line"
+                  data-status={sectionStatus ?? 'none'}
+                  aria-hidden="true"
+                />
+              </button>
+            )
+          })}
+        </nav>
+        <div className="aw-viewer-state">
+          <span className="aw-viewer-status-chip" data-status={props.viewerMeta.status}>
+            {status.icon}
+            <span>{status.label}</span>
+          </span>
+          {props.viewerMeta.score !== null && (
+            <span className="aw-viewer-score">{props.viewerMeta.score}</span>
+          )}
+        </div>
+      </header>
 
       <div className="aw-deck-viewport">
         <EdgeButton

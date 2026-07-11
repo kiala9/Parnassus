@@ -196,6 +196,13 @@ function SameNonceNavigationHarness() {
         Show pendingHooks
       </button>
       <SectionDeck
+        viewerMeta={{
+          draftIndex: 4,
+          revision: 3,
+          characterCount: 1842,
+          status: 'manual-edit',
+          score: 72,
+        }}
         activeSection={activeSection}
         onSectionChange={setActiveSection}
         sectionMeta={sameNonceSectionMeta}
@@ -354,10 +361,15 @@ describe('ArchitectWorkshop revision switching', () => {
     )
     await within(container).findByText('Draft 2 revision 7')
     expect(within(container).getByText('v7 · 当前', { exact: true })).toBeInTheDocument()
+    const viewerHeader = container.querySelector<HTMLElement>('.aw-deck-head')!
+    expect(within(viewerHeader).getByText('2')).toHaveClass('aw-viewer-number')
+    expect(within(viewerHeader).getByText(/v7 · \d+ 字/)).toBeInTheDocument()
 
     fireEvent.click(within(container).getByRole('tab', { name: '草稿 1' }))
     const draftOneCard = container.querySelector<HTMLElement>('.aw-draft-card[data-index="1"]')!
     await waitFor(() => expect(draftOneCard).toHaveClass('is-active'))
+    expect(within(viewerHeader).getByText('2')).toHaveClass('aw-viewer-number')
+    expect(within(viewerHeader).queryByText(/v2 · \d+ 字/)).not.toBeInTheDocument()
 
     expect(within(draftOneCard).getByText('v2 · 当前', { exact: true })).toBeInTheDocument()
     expect(within(draftOneCard).queryByText('v7 · 当前', { exact: true })).not.toBeInTheDocument()
@@ -375,6 +387,9 @@ describe('ArchitectWorkshop revision switching', () => {
         'aria-selected',
         'true',
       )
+      expect(within(viewerHeader).getByText('1')).toHaveClass('aw-viewer-number')
+      expect(within(viewerHeader).getByText('v2 · 40 字')).toBeInTheDocument()
+      expect(within(viewerHeader).getByText('85')).toHaveClass('aw-viewer-score')
     })
   })
 })
@@ -393,7 +408,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     )
     expect(storyFrameNode).toBeTruthy()
 
-    const progress = within(container).getByRole('tablist', { name: /节导航|section/i })
+    const progress = within(container).getByRole('tablist', { name: /正文五节|节导航|section/i })
     await userEvent.click(within(progress).getByRole('tab', { name: /角色/ }))
     await userEvent.click(within(progress).getByRole('tab', { name: /世界设定/ }))
 
@@ -420,7 +435,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     focusable.focus()
     expect(storySlide.contains(document.activeElement)).toBe(true)
 
-    const progress = within(container).getByRole('tablist', { name: /节导航|section/i })
+    const progress = within(container).getByRole('tablist', { name: /正文五节|节导航|section/i })
     await userEvent.click(within(progress).getByRole('tab', { name: /角色/ }))
 
     await waitFor(() => {
