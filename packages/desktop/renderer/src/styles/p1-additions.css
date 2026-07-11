@@ -657,6 +657,23 @@
 .aw-marker-card-rail[data-ai-active="true"]{
   border-color:var(--brand);
 }
+.aw-marker-card-rail .aw-marker-btn-primary.is-ai-active,
+.aw-marker-card-rail .aw-marker-btn-primary[data-ai-active="true"]{
+  color:var(--brand-hover);
+  border-color:var(--brand);
+  background:var(--brand-soft);
+  animation:aw-rail-ai-pulse 1.4s ease-in-out infinite;
+}
+@keyframes aw-rail-ai-pulse{
+  0%,100%{box-shadow:0 0 0 0 rgba(225,112,104,.0)}
+  50%{box-shadow:0 0 0 3px rgba(225,112,104,.18)}
+}
+@media (prefers-reduced-motion:reduce){
+  .aw-marker-card-rail .aw-marker-btn-primary.is-ai-active,
+  .aw-marker-card-rail .aw-marker-btn-primary[data-ai-active="true"]{
+    animation:none;
+  }
+}
 .aw-marker-rail-select{
   display:flex;
   flex-direction:column;

@@ -104,6 +104,9 @@ export function SectionIssueCard({
 
   const startStream = async (prompt: string) => {
     if (!canDriveStream || !bookId || draftIndex === null || baseRevision === null) return
+    // Guard: do not open a second backend stream while any stream slot is live
+    // (including complete/error/aborted awaiting inline accept/reject/retry).
+    if (markerState?.mode === 'loaded' && markerState.streaming !== null) return
     selectAndLocate()
     try {
       const r = await window.muses?.pipeline.startBookBibleRevisionStream({

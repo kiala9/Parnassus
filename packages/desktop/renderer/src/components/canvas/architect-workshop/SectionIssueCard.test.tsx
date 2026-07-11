@@ -305,4 +305,92 @@ describe('SectionIssueCard shared controller', () => {
     expect(screen.getByRole('button', { name: 'AI 改' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '忽略' })).toBeDisabled()
   })
+
+  it.each(['complete', 'error', 'aborted'] as const)(
+    'locks rail mutations while stream is terminal %s; selection stays open; no second start IPC',
+    async (terminal) => {
+      function TerminalDriver({ children }: { children: ReactNode }) {
+        const { dispatch, state } = useMarkerRevision()
+        const doneRef = useRef(false)
+        useEffect(() => {
+          if (doneRef.current) return
+          if (state.mode !== 'loaded' || !state.streaming) return
+          if (state.streaming.status !== 'streaming') return
+          doneRef.current = true
+          const streamId = state.streaming.streamId
+          if (terminal === 'complete') {
+            dispatch({ type: 'AI_REVISE_DELTA', streamId, delta: 'candidate body' })
+          }
+          dispatch({
+            type: 'AI_REVISE_DONE',
+            streamId,
+            status: terminal,
+            ...(terminal === 'error' ? { error: 'boom' } : {}),
+          })
+        }, [dispatch, state])
+        return <>{children}</>
+      }
+
+      const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+      render(
+        <MarkerRevisionProvider>
+          <MarkersLoader>
+            <TerminalDriver>
+              <SectionIssueCard
+                issue={issue}
+                status="open"
+                variant="rail"
+                field="roles"
+                bookId="book-1"
+                onManualEdit={vi.fn()}
+              />
+              <SectionIssueCard
+                issue={issue}
+                status="open"
+                variant="inline"
+                field="roles"
+                bookId="book-1"
+                sectionText="old role text more"
+                onManualEdit={vi.fn()}
+              />
+            </TerminalDriver>
+            <StateProbe />
+          </MarkersLoader>
+        </MarkerRevisionProvider>,
+      )
+
+      await userEvent.click(screen.getAllByRole('button', { name: 'AI 改' })[0]!)
+      await waitFor(() => {
+        expect(readState().streamingIssueId).toBe('issue-1')
+      })
+      await waitFor(() => {
+        const rail = document.querySelector('.aw-marker-card-rail')
+        expect(rail?.getAttribute('data-ai-active')).toBe('true')
+        const select = rail?.querySelector<HTMLButtonElement>('[data-rail-entry]')
+        expect(select).not.toBeNull()
+        expect(select).not.toBeDisabled()
+        expect(within(rail as HTMLElement).getByRole('button', { name: '手动改' })).toBeDisabled()
+        expect(within(rail as HTMLElement).getByRole('button', { name: 'AI 改' })).toBeDisabled()
+        expect(within(rail as HTMLElement).getByRole('button', { name: '忽略' })).toBeDisabled()
+        expect(rail?.querySelector('.aw-marker-stream')).toBeNull()
+        expect(
+          within(rail as HTMLElement).queryByRole('button', { name: '采纳' }),
+        ).toBeNull()
+      })
+
+      if (terminal === 'complete') {
+        expect(document.querySelector('.aw-marker-card .aw-marker-stream')).not.toBeNull()
+        expect(screen.getByRole('button', { name: '采纳' })).toBeInTheDocument()
+      }
+
+      const callsBefore = start.mock.calls.length
+      await userEvent.click(within(document.querySelector('.aw-marker-card-rail') as HTMLElement).getByRole('button', { name: 'AI 改' }))
+      expect(start.mock.calls.length).toBe(callsBefore)
+
+      const aiBtn = document.querySelector(
+        '.aw-marker-card-rail .aw-marker-btn-primary[data-ai-active="true"]',
+      )
+      expect(aiBtn).not.toBeNull()
+    },
+  )
 })

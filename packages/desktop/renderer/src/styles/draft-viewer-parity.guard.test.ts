@@ -139,6 +139,18 @@ describe('G1R Draft Viewer slide and edge port', () => {
   })
 })
 
+describe('G1 rail AI-active action pulse', () => {
+  it('defines a reduced-motion-safe pulse for the rail AI button', () => {
+    expect(css).toMatch(
+      /\.aw-marker-card-rail\s+\.aw-marker-btn-primary(?:\.is-ai-active|\[data-ai-active="true"\])/,
+    )
+    expect(css).toContain('animation:aw-rail-ai-pulse')
+    expect(css).toMatch(
+      /@media\s*\(prefers-reduced-motion:reduce\)[\s\S]*?\.aw-marker-card-rail\s+\.aw-marker-btn-primary[\s\S]*?animation:none/,
+    )
+  })
+})
+
 describe('G1 flattened reading surface', () => {
   it('ports direct-film section content and CM host density', () => {
     expectDeclarations('.aw-section-content', [

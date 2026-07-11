@@ -85,6 +85,9 @@ function RailCard({
   const suggestion = issue.suggestion.trim()
   const streamingActive = streaming !== undefined && streaming.status === 'streaming'
   const aiActive = streaming !== undefined
+  // Any non-null streaming slot (streaming/complete/error/aborted) locks
+  // Rail mutation actions; selection stays open. Inline owns accept/reject/retry.
+  const mutationsLocked = disabled || aiActive
   const railClassName = [
     'aw-marker-card-rail',
     sevCls,
@@ -129,7 +132,7 @@ function RailCard({
             type="button"
             className="aw-marker-btn"
             onClick={onManualEdit}
-            disabled={disabled || !onManualEdit}
+            disabled={mutationsLocked || !onManualEdit}
             title="手动编辑此段"
           >
             <IconEdit size={11} />
@@ -137,17 +140,18 @@ function RailCard({
           </button>
           <button
             type="button"
-            className="aw-marker-btn aw-marker-btn-primary"
+            className={`aw-marker-btn aw-marker-btn-primary${aiActive ? ' is-ai-active' : ''}`}
             onClick={() => {
-              if (!onAIRevise) return
+              if (!onAIRevise || mutationsLocked) return
               onAIRevise(issue.suggestion)
             }}
             disabled={
-              disabled ||
+              mutationsLocked ||
               !onAIRevise ||
               suggestion.length === 0
             }
             title="AI 辅助修改"
+            data-ai-active={aiActive ? 'true' : 'false'}
           >
             <IconWand size={11} />
             <span>AI 改</span>
@@ -156,7 +160,7 @@ function RailCard({
             type="button"
             className="aw-marker-btn"
             onClick={onDismiss}
-            disabled={disabled || !onDismiss}
+            disabled={mutationsLocked || !onDismiss}
             title="忽略此条建议"
           >
             <IconX size={11} />
