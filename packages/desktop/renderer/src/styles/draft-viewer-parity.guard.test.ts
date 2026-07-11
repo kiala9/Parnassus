@@ -139,6 +139,42 @@ describe('G1R Draft Viewer slide and edge port', () => {
   })
 })
 
+describe('G1 flattened reading surface', () => {
+  it('ports direct-film section content and CM host density', () => {
+    expectDeclarations('.aw-section-content', [
+      'padding:0',
+      'overflow:visible',
+      'border:0',
+      'border-radius:0',
+      'background:transparent',
+      'font:400 10px/1.62 var(--font-sans)',
+    ])
+    expectDeclarations('.aw-cm-host', [
+      'padding:0',
+      'border:0',
+      'background:transparent',
+    ])
+    expectDeclarations('.aw-cm-host[data-editable="true"]', [
+      'padding:10px 11px',
+      'border:1px solid var(--brand-border)',
+      'border-radius:var(--r-sm)',
+      'background:var(--color-app)',
+    ])
+  })
+
+  it('rejects nested vertical scrollers on content surfaces', () => {
+    for (const selector of [
+      '.aw-section-content',
+      '.aw-cm-host',
+      '.aw-role-card',
+      '.aw-bookrules-form',
+    ]) {
+      const body = ruleBody(css, selector)
+      expect(body, selector).not.toMatch(/overflow-y:(?:auto|scroll)/)
+    }
+  })
+})
+
 describe('G1 adaptive comment rail bands', () => {
   it('uses container queries instead of viewport display:none', () => {
     expect(css).not.toMatch(

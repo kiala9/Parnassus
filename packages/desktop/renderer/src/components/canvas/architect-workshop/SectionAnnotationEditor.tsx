@@ -235,14 +235,14 @@ const editorTheme = EditorView.theme({
     backgroundColor: 'transparent',
     color: 'var(--text-2)',
     fontFamily: 'var(--font-sans)',
-    fontSize: '13.5px',
+    fontSize: '10px',
   },
   '.cm-scroller': {
     fontFamily: 'inherit',
-    lineHeight: '1.65',
+    lineHeight: '1.62',
   },
   '.cm-content': {
-    padding: '8px 0',
+    padding: '0',
     caretColor: 'var(--brand)',
     maxWidth: '100%',
   },
@@ -443,7 +443,7 @@ export function SectionAnnotationEditor({
   }, [streamRegion?.from, streamRegion?.to])
 
   return (
-    <div className="aw-cm-host">
+    <div className="aw-cm-host" data-editable={editable ? 'true' : 'false'}>
       <div
         ref={hostRef}
         className="aw-cm-editor"

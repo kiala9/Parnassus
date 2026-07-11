@@ -353,3 +353,50 @@ describe('SectionPanel', () => {
     expect(screen.getByText('storyFrame · Markdown / CM6')).toBeInTheDocument()
   })
 })
+
+describe('SectionDeck canvas scroll retention', () => {
+  it('keeps the same .aw-section-canvas element and its scrollTop across section switches', () => {
+    function CanvasHarness({
+      activeSection,
+      onSectionChange,
+    }: {
+      activeSection: EditableField
+      onSectionChange: (field: EditableField) => void
+    }) {
+      return (
+        <SectionDeck
+          viewerMeta={VIEWER_META}
+          activeSection={activeSection}
+          onSectionChange={onSectionChange}
+          sectionMeta={SECTION_META}
+          renderSection={(field) => (
+            <div className="aw-section-canvas" data-canvas-for={field}>
+              <div style={{ height: 800 }}>{field} tall content</div>
+            </div>
+          )}
+        />
+      )
+    }
+
+    const onSectionChange = vi.fn()
+    const { container, rerender } = render(
+      <CanvasHarness activeSection="storyFrame" onSectionChange={onSectionChange} />,
+    )
+    const storyCanvas = container.querySelector<HTMLElement>(
+      '.aw-section-canvas[data-canvas-for="storyFrame"]',
+    )
+    expect(storyCanvas).not.toBeNull()
+    storyCanvas!.scrollTop = 137
+    expect(storyCanvas!.scrollTop).toBe(137)
+
+    rerender(<CanvasHarness activeSection="volumeMap" onSectionChange={onSectionChange} />)
+    rerender(<CanvasHarness activeSection="storyFrame" onSectionChange={onSectionChange} />)
+
+    const again = container.querySelector<HTMLElement>(
+      '.aw-section-canvas[data-canvas-for="storyFrame"]',
+    )
+    expect(again).toBe(storyCanvas)
+    expect(again!.isConnected).toBe(true)
+    expect(again!.scrollTop).toBe(137)
+  })
+})
