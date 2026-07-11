@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
@@ -105,6 +112,73 @@ export function SectionPanel({
   // User override via toggle button takes precedence until issues change.
   const [annotationOverride, setAnnotationOverride] = useState<boolean | null>(null)
   const ensureInline = () => setAnnotationOverride(true)
+  const annotationButtonRef = useRef<HTMLButtonElement>(null)
+  const railRef = useRef<HTMLElement>(null)
+  const closeTimerRef = useRef<number | null>(null)
+  const suppressFocusOpenRef = useRef(false)
+  const [railPreviewOpen, setRailPreviewOpen] = useState(false)
+  const [railPinned, setRailPinned] = useState(false)
+  const railOpen = railPinned || railPreviewOpen
+
+  const cancelRailClose = useCallback(() => {
+    if (closeTimerRef.current === null) return
+    window.clearTimeout(closeTimerRef.current)
+    closeTimerRef.current = null
+  }, [])
+
+  const openRailPreview = useCallback(() => {
+    cancelRailClose()
+    setRailPreviewOpen(true)
+  }, [cancelRailClose])
+
+  const handleAnnotationFocus = useCallback(() => {
+    if (suppressFocusOpenRef.current) {
+      suppressFocusOpenRef.current = false
+      return
+    }
+    openRailPreview()
+  }, [openRailPreview])
+
+  const closeRail = useCallback(() => {
+    cancelRailClose()
+    setRailPinned(false)
+    setRailPreviewOpen(false)
+  }, [cancelRailClose])
+
+  const scheduleRailClose = useCallback(() => {
+    cancelRailClose()
+    if (railPinned) return
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null
+      setRailPreviewOpen(false)
+    }, 160)
+  }, [cancelRailClose, railPinned])
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isActive) closeRail()
+  }, [isActive, closeRail])
+
+  useEffect(() => {
+    if (!railOpen || railPinned) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (annotationButtonRef.current?.contains(target)) return
+      if (railRef.current?.contains(target)) return
+      closeRail()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [railOpen, railPinned, closeRail])
+
   // U3: reset the manual override whenever a new marker run lands so
   // freshly-generated annotations show up automatically. runId is stable
   // across re-renders of the same marker run.
@@ -179,11 +253,38 @@ export function SectionPanel({
         )}
         {showAnnotationToggle && (
           <button
+            ref={annotationButtonRef}
             className={`aw-section-action aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
             onClick={() => setAnnotationOverride(!annotationMode)}
-            disabled={effDisabled}
+            disabled={disabled}
             title={annotationToggleTitle(field, annotationMode)}
+            aria-label={annotationToggleTitle(field, annotationMode)}
             aria-pressed={annotationMode}
+            aria-controls={`aw-comment-rail-${field}`}
+            onPointerEnter={openRailPreview}
+            onPointerLeave={scheduleRailClose}
+            onFocus={handleAnnotationFocus}
+            onBlur={(event) => {
+              const next = event.relatedTarget
+              if (next instanceof Node && railRef.current?.contains(next)) return
+              scheduleRailClose()
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && railOpen) {
+                event.preventDefault()
+                closeRail()
+                return
+              }
+              if (event.key !== 'ArrowDown') return
+              event.preventDefault()
+              openRailPreview()
+              window.requestAnimationFrame(() => {
+                const entry = railRef.current?.querySelector<HTMLElement>('[data-rail-entry]')
+                const pin = railRef.current?.querySelector<HTMLElement>('[data-rail-pin]')
+                const target = entry ?? pin
+                target?.focus()
+              })
+            }}
           >
             {annotationMode ? <IconSparkle size={11} /> : <IconEye size={11} />}
           </button>
@@ -220,8 +321,35 @@ export function SectionPanel({
           })}
         </div>
         <CommentRail
+          ref={railRef}
           section={field}
           issues={openIssues}
+          open={railOpen}
+          pinned={railPinned}
+          onTogglePin={() => {
+            cancelRailClose()
+            setRailPinned((prev) => {
+              const next = !prev
+              if (next) setRailPreviewOpen(true)
+              return next
+            })
+          }}
+          onEscape={() => {
+            closeRail()
+            suppressFocusOpenRef.current = true
+            annotationButtonRef.current?.focus()
+          }}
+          onPointerEnter={openRailPreview}
+          onPointerLeave={scheduleRailClose}
+          onFocusCapture={openRailPreview}
+          onBlurCapture={(event) => {
+            const next = event.relatedTarget
+            if (next instanceof Node) {
+              if (railRef.current?.contains(next)) return
+              if (annotationButtonRef.current?.contains(next)) return
+            }
+            scheduleRailClose()
+          }}
           renderIssueCard={(issue) => (
             <SectionIssueCard
               issue={issue}

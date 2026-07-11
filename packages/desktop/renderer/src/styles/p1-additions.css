@@ -570,10 +570,11 @@
   padding:8px 49px 10px;
 }
 .aw-slide-grid{
+  position:relative;
   min-height:0;
   flex:1;
   display:grid;
-  grid-template-columns:minmax(0,1fr) 205px;
+  grid-template-columns:minmax(0,1fr);
   border:1px solid var(--border);
   border-top:0;
   border-radius:0 0 var(--r-md) var(--r-md);
@@ -589,19 +590,45 @@
   scrollbar-color:var(--border-default) transparent;
 }
 .aw-comment-rail{
+  position:absolute;
+  z-index:3;
+  inset:0 0 0 auto;
+  width:clamp(260px,42cqi,300px);
   min-width:0;
   min-height:0;
   overflow-y:auto;
   padding:8px;
   border-left:1px solid var(--border);
   background:rgba(28,25,23,.72);
+  opacity:0;
+  visibility:hidden;
+  transform:translateX(calc(100% + 8px));
+  transition:opacity var(--t-base) var(--ease),
+             transform var(--t-base) var(--ease),
+             visibility 0s linear var(--t-base);
+  box-shadow:var(--shadow-md);
+}
+.aw-comment-rail[data-open="true"]{
+  opacity:1;
+  visibility:visible;
+  transform:translateX(0);
+  transition-delay:0s;
 }
 .aw-comment-rail-head{
   display:flex;align-items:center;justify-content:space-between;gap:6px;
   margin-bottom:7px;color:var(--text-3);
   font:600 10px/1 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;
 }
-.aw-comment-rail-count{color:var(--text-4)}
+.aw-comment-rail-count{color:var(--text-4);margin-left:auto}
+.aw-comment-rail-pin{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:22px;margin:0;padding:0;
+  border:1px solid var(--border);border-radius:var(--r-xs);
+  color:var(--text-3);background:var(--surface-hover-subtle);cursor:pointer;
+}
+.aw-comment-rail-pin[aria-pressed="true"]{
+  color:var(--brand-hover);border-color:var(--brand-border);background:var(--brand-soft);
+}
 .aw-comment-rail-list{
   list-style:none;margin:0;padding:0;
   display:flex;flex-direction:column;gap:7px;
@@ -669,11 +696,31 @@
   padding:14px;border:1px dashed var(--border);border-radius:var(--r-sm);
   color:var(--text-4);text-align:center;font:400 11px/1.45 var(--font-sans);
 }
-/* <1100px single-column degrade: rail form factor is a G2 decision (spec Q5) —
-   G1 minimal commitment is to not show it at all. */
+@container draft-viewer (max-width:519px){
+  .aw-comment-rail{width:calc(100% - 32px)}
+}
+@container draft-viewer (min-width:520px) and (max-width:759px){
+  .aw-comment-rail{width:clamp(260px,42cqi,300px)}
+}
+@container draft-viewer (min-width:760px){
+  .aw-slide-grid{grid-template-columns:minmax(0,1fr) 205px}
+  .aw-comment-rail{
+    position:relative;
+    z-index:auto;
+    inset:auto;
+    width:auto;
+    opacity:1;
+    visibility:visible;
+    transform:none;
+    transition:none;
+    box-shadow:none;
+  }
+  .aw-comment-rail-pin{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  .aw-comment-rail{transition:none}
+}
 @media (max-width:1100px){
-  .aw-slide-grid{grid-template-columns:minmax(0,1fr)}
-  .aw-comment-rail{display:none}
   .aw-draft-viewer,.aw-audit-panel{min-height:390px}
 }
 .aw-section-edge{

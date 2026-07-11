@@ -135,7 +135,9 @@ describe('SectionDeck', () => {
   it('moves focus out of an outgoing slide without stealing outside focus', () => {
     const { container, rerender } = render(deck('storyFrame'))
     const outgoingSlide = getSlide(container, 'storyFrame')
-    const outgoingButton = within(outgoingSlide).getByRole('button')
+    const outgoingButton = within(outgoingSlide).getByRole('button', {
+      name: /编辑 storyFrame/,
+    })
     outgoingButton.focus()
 
     rerender(deck('roles'))

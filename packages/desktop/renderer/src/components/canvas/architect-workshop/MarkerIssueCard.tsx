@@ -106,7 +106,7 @@ function RailCard({
         className="aw-marker-rail-select"
         data-rail-entry
         onClick={onSelect}
-        disabled={disabled || !onSelect}
+        disabled={!onSelect}
         aria-label={`${SEVERITY_LABELS[issue.severity]} · ${issue.dimension} · ${issue.description}`}
       >
         <span className="aw-marker-rail-meta">

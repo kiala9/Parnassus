@@ -112,7 +112,8 @@ describe('G1R Draft Viewer slide and edge port', () => {
       'border-radius:var(--r-md) var(--r-md) 0 0',
     ])
     expectDeclarations('.aw-slide-grid', [
-      'grid-template-columns:minmax(0,1fr) 205px',
+      'position:relative',
+      'grid-template-columns:minmax(0,1fr)',
       'border:1px solid var(--border)',
       'border-top:0',
       'background:rgba(21,17,15,.58)',
@@ -129,9 +130,43 @@ describe('G1R Draft Viewer slide and edge port', () => {
     expect(css).not.toMatch(/\.aw-slide-main\s*\{/)
     expect(css).not.toMatch(/display\s*:\s*contents/)
     for (const transition of css.matchAll(
-      /\.aw-(?:section|slide|deck)[^{}]*\{[^{}]*transition(?:-property)?\s*:\s*([^;}]+)/g,
+      /\.aw-(?:section|slide|deck|comment|marker|volume)[^{}]*\{[^{}]*transition(?:-property)?\s*:\s*([^;}]+)/g,
     )) {
-      expect(transition[1] ?? '').not.toMatch(/\b(?:all|width|flex-basis|grid-template)\b/)
+      expect(transition[1] ?? '').not.toMatch(
+        /\b(?:all|width|flex-basis|grid-template|left|right)\b/,
+      )
     }
+  })
+})
+
+describe('G1 adaptive comment rail bands', () => {
+  it('uses container queries instead of viewport display:none', () => {
+    expect(css).not.toMatch(
+      /@media\s*\(max-width:1100px\)[^{]*\{[^}]*\.aw-comment-rail\s*\{[^}]*display\s*:\s*none/s,
+    )
+    expect(css).toContain('@container draft-viewer (max-width:519px)')
+    expect(css).toContain('@container draft-viewer (min-width:520px) and (max-width:759px)')
+    expect(css).toContain('@container draft-viewer (min-width:760px)')
+  })
+
+  it('keeps overlay base and immersive permanent-rail declarations', () => {
+    const overlay = ruleBody(css, '.aw-comment-rail')
+    expect(overlay).toContain(normalize('position:absolute'))
+    expect(overlay).toContain(normalize('inset:0 0 0 auto'))
+    expect(overlay).toContain(normalize('visibility:hidden'))
+    expect(overlay).toMatch(/opacity|transform/)
+
+    expect(css).toMatch(
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?grid-template-columns:minmax\(0,1fr\) 205px/,
+    )
+    expect(css).toMatch(
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\{[^}]*position:relative/,
+    )
+    expect(css).toMatch(
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\{[^}]*visibility:visible/,
+    )
+    expect(css).toMatch(
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\{[^}]*transform:none/,
+    )
   })
 })
