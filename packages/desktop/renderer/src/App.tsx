@@ -18,6 +18,7 @@ import { BookshelfPage } from './components/bookshelf/BookshelfPage'
 import { EditorTabsProvider } from './hooks/use-editor-tabs'
 import { RunTabsProvider } from './hooks/use-run-tabs'
 import { RightSidebarProvider } from './hooks/use-right-sidebar'
+import { WorkshopAuditTabProvider } from './hooks/useWorkshopAuditTab'
 import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
@@ -105,6 +106,7 @@ function AppContent() {
   // workshop instantly after the user opens it.
   const handleOpenOutlineWorkshop = useCallback(() => setOutlineWorkshopOpen(true), [])
   const handleCloseOutlineWorkshop = useCallback(() => setOutlineWorkshopOpen(false), [])
+  const revealRightSidebar = useCallback(() => setRightOpen(true), [])
 
   const peekTimer = useRef<number | null>(null)
 
@@ -392,6 +394,7 @@ function AppContent() {
     <RightSidebarProvider>
     <EditorTabsProvider scope={scope}>
     <RunTabsProvider>
+    <WorkshopAuditTabProvider onReveal={revealRightSidebar}>
     <LiveRunAutoOpenBridge state={runState} bookId={currentBook?.bookId ?? 'scratch'} />
     <div className="app-shell" style={shellStyle}>
       <AppTitleBar
@@ -547,6 +550,7 @@ function AppContent() {
         />
       )}
     </div>
+    </WorkshopAuditTabProvider>
     </RunTabsProvider>
     </EditorTabsProvider>
     </RightSidebarProvider>
