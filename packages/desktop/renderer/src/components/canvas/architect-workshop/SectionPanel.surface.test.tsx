@@ -95,6 +95,44 @@ describe('SectionPanel surface modes', () => {
     expect(container.querySelector('.aw-hook-summary-card')).toBeNull()
   })
 
+  it('keeps annotation-mode GFM tables on the same 9px scale surface as read mode', () => {
+    const table = [
+      '| 伏笔 | 埋设章 | 回收章 |',
+      '| --- | --- | --- |',
+      '| 钥匙 | 1 | 10 |',
+    ].join('\n')
+    const annotIssue: MarkerIssue = {
+      id: 'hook-1',
+      dimension: '伏笔回收',
+      severity: 'info',
+      section: 'pendingHooks',
+      evidence: '钥匙',
+      description: 'open annotation for table surface',
+      suggestion: 'keep columns',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+    }
+    const { container } = render(
+      <SectionPanel
+        {...baseProps({
+          field: 'pendingHooks',
+          value: table,
+          markerIssues: [annotIssue],
+          markerIssueStates: { 'hook-1': 'open' },
+        })}
+      />,
+    )
+    const host = container.querySelector('.aw-cm-host')
+    expect(host).not.toBeNull()
+    expect(host).toHaveAttribute('data-editable', 'false')
+    // Live-preview table widget or row chrome must exist; no summary cards.
+    const hasTableChrome =
+      host?.querySelector('.cm-lp-table, .cm-lp-table-row, table') !== null
+    expect(hasTableChrome).toBe(true)
+    expect(container.querySelector('.aw-hook-summary-card')).toBeNull()
+    // Density contract is source-guarded; also assert no legacy 13px table class remains in host markup.
+    expect(host?.innerHTML.includes('font-size:13px')).toBe(false)
+  })
+
   it('keeps roles/bookRules on structured form paths when annotating', () => {
     const { container: roles } = render(
       <SectionPanel

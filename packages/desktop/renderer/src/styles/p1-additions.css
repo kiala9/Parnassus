@@ -793,7 +793,7 @@
   border-radius:0;
   background:transparent;
   font:400 10px/1.62 var(--font-sans);
-  color:var(--text-1);
+  color:var(--text-2);
 }
 .aw-section-content > *:first-child{margin-top:0}
 .aw-section-content > *:last-child{margin-bottom:0}
@@ -3539,10 +3539,10 @@
   font:400 11.5px var(--font-sans);color:var(--text-4);
 }
 
-/* ── Live-preview pipe-table styling ──────────────────────────── */
+/* ── Live-preview pipe-table styling (direct-film 9px scale) ──── */
 .aw-cm-host .cm-lp-table-row{
   font-family:var(--font-mono, ui-monospace, monospace);
-  font-size:13px;
+  font-size:9px;
   letter-spacing:0;
   white-space:pre;
 }
@@ -3565,17 +3565,18 @@
   text-indent:2em;
 }
 
-/* ── Live-preview pipe-table block widget ──────────────────────── */
+/* ── Live-preview pipe-table block widget (match read 9px scale) ─ */
 .aw-cm-host .cm-lp-table-wrap{
   margin:8px 0;
   overflow-x:auto;
+  overflow-y:visible;
 }
 .aw-cm-host .cm-lp-table{
   width:100%;
   border-collapse:collapse;
   border:1px solid var(--border-subtle);
   border-radius:var(--r-sm);
-  font:400 13px/1.55 var(--font-sans);
+  font:400 9px/1.55 var(--font-sans);
   background:var(--surface-1);
   /* CJK content + ASCII labels mix freely; allow soft-wrap inside cells
      but stop hyphenation/mid-glyph breaks for the CJK side. */
@@ -3583,7 +3584,7 @@
   overflow-wrap:anywhere;
 }
 .aw-cm-host .cm-lp-table thead th{
-  padding:6px 10px;
+  padding:3px 6px;
   background:var(--surface-hover);
   border-bottom:1px solid var(--border);
   text-align:left;
@@ -3592,7 +3593,7 @@
   white-space:nowrap;
 }
 .aw-cm-host .cm-lp-table tbody td{
-  padding:6px 10px;
+  padding:3px 6px;
   border-bottom:1px solid var(--border-subtle);
   vertical-align:top;
   color:var(--text-2);

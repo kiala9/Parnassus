@@ -160,6 +160,7 @@ describe('G1 flattened reading surface', () => {
       'border-radius:0',
       'background:transparent',
       'font:400 10px/1.62 var(--font-sans)',
+      'color:var(--text-2)',
     ])
     expectDeclarations('.aw-cm-host', [
       'padding:0',
@@ -172,6 +173,19 @@ describe('G1 flattened reading surface', () => {
       'border-radius:var(--r-sm)',
       'background:var(--color-app)',
     ])
+  })
+
+  it('keeps live-preview tables on the 9px direct-film scale', () => {
+    expectDeclarations('.aw-cm-host .cm-lp-table-row', ['font-size:9px'])
+    expectDeclarations('.aw-cm-host .cm-lp-table', ['font:400 9px/1.55 var(--font-sans)'])
+    expectDeclarations('.aw-cm-host .cm-lp-table thead th', ['padding:3px 6px'])
+    expectDeclarations('.aw-cm-host .cm-lp-table tbody td', ['padding:3px 6px'])
+    expectDeclarations('.aw-cm-host .cm-lp-table-wrap', ['overflow-x:auto'])
+    expect(ruleBody(css, '.aw-cm-host .cm-lp-table-row')).not.toMatch(/font-size:13px/)
+    expect(ruleBody(css, '.aw-cm-host .cm-lp-table')).not.toMatch(/font:400 13px/)
+    expect(ruleBody(css, '.aw-cm-host .cm-lp-table-wrap')).not.toMatch(
+      /overflow-y:(?:auto|scroll)/,
+    )
   })
 
   it('rejects nested vertical scrollers on content surfaces', () => {
