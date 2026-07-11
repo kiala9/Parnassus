@@ -38,8 +38,10 @@ const externalSync = Annotation.define<boolean>()
 // and reflows with the content, unlike a body-portal box). Drives both the
 // "selection parked while the prompt panel is open" highlight and the live
 // rewrite region. Empty range (from>=to) clears it.
-const setRegionEffect = StateEffect.define<{ from: number; to: number } | null>()
-const regionMark = Decoration.mark({ class: 'cm-ed-region' })
+type ActiveRegionPhase = 'selection' | 'covering' | 'revealing'
+const setRegionEffect = StateEffect.define<{ from: number; to: number; phase: ActiveRegionPhase } | null>()
+const regionMark = (phase: ActiveRegionPhase) =>
+  Decoration.mark({ class: `cm-ed-region cm-ed-${phase}` })
 const regionField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(deco, tr) {
@@ -48,7 +50,7 @@ const regionField = StateField.define<DecorationSet>({
       if (e.is(setRegionEffect)) {
         deco =
           e.value && e.value.to > e.value.from
-            ? Decoration.set([regionMark.range(e.value.from, e.value.to)])
+            ? Decoration.set([regionMark(e.value.phase).range(e.value.from, e.value.to)])
             : Decoration.none
       }
     }
@@ -57,12 +59,12 @@ const regionField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 })
 
-// ── RX accepted traces (redaction-reveal, spec 2026-07-06) ───────────────────
-// A settled rewrite leaves a faint trace over its span. Toggling a trace to
+// ── RX pending-review trace (redaction-reveal) ───────────────────────────────
+// A completed rewrite leaves a faint trace only while awaiting a verdict.
+// Toggling the trace to
 // 原文 renders the ORIGINAL text as a Decoration.replace widget — a pure-view
 // substitution: the document (and thus autosave, undo, accept semantics)
-// always holds the accepted new text. Traces live until clearRxTraces() /
-// docId change; ranges map through user edits via the decoration set.
+// always holds the generated new text. Accept/reject/retry removes the trace.
 export interface RxTraceSpec {
   id: string
   from: number
@@ -225,7 +227,7 @@ export interface CodeEditorApi {
   /** Viewport rect of a doc position (caret-style, width 0). null if not laid out. */
   coordsAtPos(pos: number): SelectionRect | null
   /** Paint/clear the active-region highlight. Pass from>=to (e.g. -1,-1) to clear. */
-  setActiveRegion(from: number, to: number): void
+  setActiveRegion(from: number, to: number, phase?: ActiveRegionPhase): void
   /** Place block-widget containers in the prose flow for embedded audit cards. */
   setAuditEmbeds(embeds: AuditEmbed[]): void
   /** Scroll a line to center and briefly flash it (quick-locate from the console). */
@@ -312,9 +314,29 @@ const editorTheme = EditorView.theme({
   },
   '.cm-ed-region': {
     backgroundColor: 'var(--rx-bar)',
-    color: 'var(--rx-ink)',
     borderRadius: '3px',
     boxShadow: '0 0 0 1px var(--rx-bar-edge) inset',
+    WebkitBoxDecorationBreak: 'clone',
+    boxDecorationBreak: 'clone',
+  },
+  '.cm-ed-selection': {
+    backgroundColor: 'var(--brand-soft-hover)',
+    color: 'inherit',
+    boxShadow: '0 0 0 1px var(--brand-border) inset',
+  },
+  '.cm-ed-covering': {
+    color: 'transparent',
+    textShadow: 'none',
+  },
+  '.cm-ed-covering *': {
+    color: 'transparent !important',
+    textShadow: 'none !important',
+  },
+  '.cm-ed-revealing': {
+    color: 'var(--rx-ink)',
+  },
+  '.cm-ed-revealing *': {
+    color: 'var(--rx-ink) !important',
   },
   '.cm-audit-flash': {
     backgroundColor: 'var(--brand-soft)',
@@ -641,13 +663,13 @@ export function CodeEditor({
         if (!c) return null
         return { top: c.top, left: c.left, width: 0, height: c.bottom - c.top }
       },
-      setActiveRegion(from: number, to: number) {
+      setActiveRegion(from: number, to: number, phase: ActiveRegionPhase = 'selection') {
         const view = viewRef.current
         if (!view) return
         const len = view.state.doc.length
         const value =
           to > from
-            ? { from: Math.max(0, Math.min(from, len)), to: Math.max(0, Math.min(to, len)) }
+            ? { from: Math.max(0, Math.min(from, len)), to: Math.max(0, Math.min(to, len)), phase }
             : null
         view.dispatch({ effects: setRegionEffect.of(value) })
       },
@@ -796,7 +818,7 @@ export function CodeEditor({
       effects: [
         historyComp.current.reconfigure(history()),
         setAuditEmbedsEffect.of([]),
-        // RX: traces never cross file boundaries (spec: 存续到切档为止)
+        // RX safety: a pending review trace must never cross file boundaries.
         clearRxTracesEffect.of(null),
       ],
     })

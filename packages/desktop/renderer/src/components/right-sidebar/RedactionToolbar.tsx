@@ -1,10 +1,7 @@
 import { IconCheck, IconRetry, IconSquare, IconX } from '../icons'
-import type { EditOpCard } from './transcript/boards/boards-view'
-import { issueChip, TOOL_LABEL } from './transcript/boards/EditOpCard'
 import type { RxView } from './transcript/boards/redaction-lifecycle'
 
-type EditorProps = {
-  mode: 'editor'
+export type RedactionToolbarProps = {
   phase: 'streaming' | 'done' | 'error'
   charCount: number
   modelLabel?: string | undefined
@@ -17,20 +14,7 @@ type EditorProps = {
   onRetry: () => void
 }
 
-type ReviseProps = {
-  mode: 'revise'
-  view: RxView
-  onToggleView: () => void
-  tool: EditOpCard['tool']
-  range: EditOpCard['range']
-  issueIds: readonly string[]
-  state: EditOpCard['state']
-  error?: EditOpCard['error'] | undefined
-}
-
-export type RedactionToolbarProps = EditorProps | ReviseProps
-
-function ViewButton({ view, onToggleView }: Pick<EditorProps, 'view' | 'onToggleView'>) {
+function ViewButton({ view, onToggleView }: Pick<RedactionToolbarProps, 'view' | 'onToggleView'>) {
   return (
     <button
       className="rx-btn rx-btn-view"
@@ -50,23 +34,6 @@ function ViewButton({ view, onToggleView }: Pick<EditorProps, 'view' | 'onToggle
 }
 
 export function RedactionToolbar(props: RedactionToolbarProps) {
-  if (props.mode === 'revise') {
-    const start = props.range?.lineStart
-    const end = props.range?.lineEnd
-    const range = start === undefined ? null : `L${start}${end !== undefined && end !== start ? `–${end}` : ''}`
-    return (
-      <div className="rx-pill" role="toolbar" aria-label="修订痕迹">
-        <ViewButton view={props.view} onToggleView={props.onToggleView} />
-        <span className="tool">{TOOL_LABEL[props.tool]}</span>
-        {range && <span className="rng">{range}</span>}
-        {props.issueIds.map((id) => <span key={id} className="iss">{issueChip(id)}</span>)}
-        <span className="st" title={props.error ? `${props.error.code}: ${props.error.message}` : undefined}>
-          {props.state === 'applied' ? '已应用' : props.state}
-        </span>
-      </div>
-    )
-  }
-
   const model = props.modelLabel && (
     <span className="rx-model" data-testid="ed-rw-model" title={props.modelLabel}>{props.modelLabel}</span>
   )

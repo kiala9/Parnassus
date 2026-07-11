@@ -220,29 +220,43 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   const [geomTick, setGeomTick] = useState(0)
   const [regionRect, setRegionRect] = useState<SelectionRect | null>(null)
   const regionFrom = rewrite.region?.from ?? null
+  const regionTo = rewrite.region?.to ?? null
   useEffect(() => {
     const api = editorApiRef.current
     if (!isChapterFile || regionFrom == null || !api?.coordsAtPos) {
       setRegionRect(null)
       return
     }
-    setRegionRect(api.coordsAtPos(regionFrom))
-  }, [regionFrom, geomTick, isChapterFile])
+    const start = api.coordsAtPos(regionFrom)
+    const end = regionTo == null ? null : api.coordsAtPos(regionTo)
+    if (!start) {
+      setRegionRect(null)
+      return
+    }
+    setRegionRect({
+      ...start,
+      width: end && Math.abs(end.top - start.top) < 2 ? Math.max(0, end.left - start.left) : 0,
+    })
+  }, [regionFrom, regionTo, geomTick, isChapterFile])
 
   // Single owner of the in-editor highlight decoration: the live rewrite region
   // while a rewrite is active, otherwise the parked selection while the prompt
   // panel is open (so the highlight survives focus moving into the textarea).
-  const markFrom = rewrite.region?.from ?? (promptOpen ? editorSelection?.from ?? null : null)
-  const markTo = rewrite.region?.to ?? (promptOpen ? editorSelection?.to ?? null : null)
   useEffect(() => {
     const api = editorApiRef.current
     if (!api?.setActiveRegion) return
-    if (markFrom != null && markTo != null && markTo > markFrom) {
-      api.setActiveRegion(markFrom, markTo)
+    if (rewrite.state === 'streaming' && rewrite.region && rewrite.region.to > rewrite.region.from) {
+      api.setActiveRegion(
+        rewrite.region.from,
+        rewrite.region.to,
+        rewrite.revealStarted ? 'revealing' : 'covering',
+      )
+    } else if (promptOpen && editorSelection && editorSelection.to > editorSelection.from) {
+      api.setActiveRegion(editorSelection.from, editorSelection.to, 'selection')
     } else {
       api.setActiveRegion(-1, -1)
     }
-  }, [markFrom, markTo])
+  }, [rewrite.state, rewrite.region, rewrite.revealStarted, promptOpen, editorSelection])
 
   // Reconcile the editor buffer with disk on every content/file change. This
   // single effect replaces the old split (a sync effect that early-returned on a

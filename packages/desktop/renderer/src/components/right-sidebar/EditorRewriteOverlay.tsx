@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SelectionRect } from './EditorSelectionOverlay'
 import { RedactionToolbar } from './RedactionToolbar'
@@ -33,16 +34,35 @@ export function EditorRewriteOverlay({
   onRetry,
   onReject,
 }: EditorRewriteOverlayProps) {
+  const anchorRef = useRef<HTMLDivElement | null>(null)
+  const desiredCenter = rect ? rect.left + rect.width / 2 : 0
+  const [left, setLeft] = useState(desiredCenter)
+
+  useLayoutEffect(() => {
+    if (!rect) return
+    const clampToViewport = (): void => {
+      const width = anchorRef.current?.getBoundingClientRect().width ?? 0
+      const half = width / 2
+      const margin = 12
+      const min = margin + half
+      const max = Math.max(min, window.innerWidth - margin - half)
+      setLeft(Math.min(Math.max(desiredCenter, min), max))
+    }
+    clampToViewport()
+    window.addEventListener('resize', clampToViewport)
+    return () => window.removeEventListener('resize', clampToViewport)
+  }, [desiredCenter, rect])
+
   if (typeof document === 'undefined' || !rect) return null
 
   const node = (
     <div
+      ref={anchorRef}
       className="rx-toolbar-anchor"
-      style={{ top: `${rect.top - 44}px`, left: `${rect.left}px` }}
+      style={{ top: `${rect.top - 44}px`, left: `${left}px` }}
       onMouseDown={(event) => event.preventDefault()}
     >
       <RedactionToolbar
-        mode="editor"
         phase={phase}
         charCount={charCount}
         modelLabel={model}
