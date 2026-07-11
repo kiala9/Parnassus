@@ -4,19 +4,22 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join, relative } from 'node:path'
 
 /**
- * Guard: the renderer must NEVER import @muses/writing-core.
+ * Guard: the renderer must NEVER import @muses/writing-core or
+ * @muses/writing-agents.
  *
  * writing-core's barrel re-exports node-only modules (util/id → node:crypto),
  * which Vite externalizes for the browser — a runtime import crashes the
- * renderer with "Module node:crypto has been externalized". Pure helpers the
- * renderer needs (e.g. computeAnchor) live in the browser-safe
- * @muses/writing-contracts instead. This test pins that convention so a stray
- * `import … from '@muses/writing-core'` can never silently ship again.
+ * renderer with "Module node:crypto has been externalized". writing-agents is
+ * renderer-unsafe the same way: its barrel reaches Node-only modules (and
+ * writing-core itself). Pure helpers the renderer needs (e.g. computeAnchor)
+ * live in the browser-safe @muses/writing-contracts instead; proven regexes
+ * are copied with provenance (see volume-map-parser.ts). This test pins that
+ * convention so a stray import can never silently ship again.
  *
  * See renderer/src/utils/model-classes.ts for the same constraint.
  */
 const SRC_ROOT = dirname(fileURLToPath(import.meta.url))
-const WRITING_CORE = /from\s+['"]@muses\/writing-core['"]/
+const WRITING_CORE = /from\s+['"]@muses\/writing-(core|agents)['"]/
 
 function walk(dir: string): string[] {
   const out: string[] = []
@@ -34,7 +37,7 @@ function walk(dir: string): string[] {
 }
 
 describe('renderer import hygiene', () => {
-  it('no renderer source imports @muses/writing-core (use @muses/writing-contracts)', () => {
+  it('no renderer source imports @muses/writing-core or @muses/writing-agents (use @muses/writing-contracts)', () => {
     const offenders = walk(SRC_ROOT)
       .filter((file) => WRITING_CORE.test(readFileSync(file, 'utf-8')))
       .map((file) => relative(SRC_ROOT, file))
