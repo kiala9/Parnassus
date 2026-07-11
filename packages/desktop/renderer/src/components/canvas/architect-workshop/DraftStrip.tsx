@@ -20,6 +20,19 @@ interface PendingFlip {
   firstLeftByIndex: Map<number, number>
 }
 
+function centerCardInStrip(
+  strip: HTMLElement,
+  card: HTMLElement,
+  behavior: ScrollBehavior,
+): void {
+  const targetLeft = card.offsetLeft - (strip.clientWidth - card.offsetWidth) / 2
+  const maxLeft = Math.max(0, strip.scrollWidth - strip.clientWidth)
+  strip.scrollTo({
+    left: Math.min(maxLeft, Math.max(0, targetLeft)),
+    behavior,
+  })
+}
+
 function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   if (score < 60) return 'red'
   if (score < 80) return 'yellow'
@@ -108,7 +121,10 @@ export function DraftStrip({
 
   const scrollToActive = useCallback(() => {
     if (activeIndex === null) return
-    chipRefs.current.get(activeIndex)?.scrollIntoView({ inline: 'center', behavior: 'smooth', block: 'nearest' })
+    const strip = stripRef.current
+    const card = cardRefs.current.get(activeIndex)
+    if (!strip || !card) return
+    centerCardInStrip(strip, card, 'smooth')
   }, [activeIndex])
 
   const scrollStrip = useCallback((direction: -1 | 1) => {
@@ -131,11 +147,14 @@ export function DraftStrip({
     const targetIndex = flipTargetRef.current
     flipTargetRef.current = null
     if (!center || targetIndex === null) return
-    chipRefs.current.get(targetIndex)?.scrollIntoView({
-      inline: 'center',
-      behavior: flipReducedMotionRef.current ? 'auto' : 'smooth',
-      block: 'nearest',
-    })
+    const strip = stripRef.current
+    const card = cardRefs.current.get(targetIndex)
+    if (!strip || !card) return
+    centerCardInStrip(
+      strip,
+      card,
+      flipReducedMotionRef.current ? 'auto' : 'smooth',
+    )
   }, [])
 
   useEffect(() => () => finishFlip(false), [finishFlip])

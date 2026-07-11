@@ -155,6 +155,7 @@ beforeEach(() => {
   window.IntersectionObserver = MockIntersectionObserver
   Element.prototype.scrollIntoView = vi.fn()
   Element.prototype.scrollBy = vi.fn()
+  Element.prototype.scrollTo = vi.fn()
 })
 
 afterEach(() => {
@@ -224,6 +225,7 @@ describe('DraftStrip card rail', () => {
   it('observes the active tab and exposes the matching left or right return anchor', () => {
     const { container } = renderStrip({ activeIndex: 6 })
     const strip = container.querySelector<HTMLElement>('.aw-drafts-strip')!
+    const activeCard = container.querySelector<HTMLElement>('.aw-draft-card[data-index="6"]')!
     const activeFace = screen.getByRole('tab', { name: '草稿 6' })
     const observer = MockIntersectionObserver.instances.at(-1)!
     const leftAnchor = container.querySelector<HTMLButtonElement>('.aw-drafts-anchor-left')!
@@ -237,6 +239,14 @@ describe('DraftStrip card rail', () => {
     vi.spyOn(activeFace, 'getBoundingClientRect')
       .mockReturnValueOnce(rect(40, 144))
       .mockReturnValueOnce(rect(700, 804))
+    Object.defineProperties(strip, {
+      clientWidth: { configurable: true, value: 400 },
+      scrollWidth: { configurable: true, value: 1000 },
+    })
+    Object.defineProperties(activeCard, {
+      offsetLeft: { configurable: true, value: 480 },
+      offsetWidth: { configurable: true, value: 376 },
+    })
 
     act(() => observer.trigger({ isIntersecting: false }))
     expect(leftAnchor).toHaveClass('is-visible')
@@ -244,11 +254,11 @@ describe('DraftStrip card rail', () => {
     expect(rightAnchor).not.toHaveClass('is-visible')
 
     fireEvent.click(leftAnchor)
-    expect(activeFace.scrollIntoView).toHaveBeenCalledWith({
-      inline: 'center',
+    expect(strip.scrollTo).toHaveBeenCalledWith({
+      left: 468,
       behavior: 'smooth',
-      block: 'nearest',
     })
+    expect(activeFace.scrollIntoView).not.toHaveBeenCalled()
 
     act(() => observer.trigger({ isIntersecting: false }))
     expect(rightAnchor).toHaveClass('is-visible')
@@ -435,6 +445,15 @@ describe('DraftStrip FLIP motion', () => {
     const card = (index: number) => (
       container.querySelector<HTMLElement>(`.aw-draft-card[data-index="${index}"]`)
     )!
+    const strip = container.querySelector<HTMLElement>('.aw-drafts-strip')!
+    Object.defineProperties(strip, {
+      clientWidth: { configurable: true, value: 600 },
+      scrollWidth: { configurable: true, value: 1600 },
+    })
+    Object.defineProperties(card(7), {
+      offsetLeft: { configurable: true, value: 900 },
+      offsetWidth: { configurable: true, value: 376 },
+    })
     expect(card(5)).toHaveStyle({ transform: 'translateX(272px)' })
     expect(card(6)).toHaveStyle({ transform: 'translateX(272px)' })
     expect(card(4)).not.toHaveClass('is-flip-moving')
@@ -445,37 +464,47 @@ describe('DraftStrip FLIP motion', () => {
     expect(card(5)).toHaveStyle({ transform: 'translateX(0px)' })
 
     fireEvent.transitionEnd(card(5), { propertyName: 'transform' })
-    expect(screen.getByRole('tab', { name: '草稿 7' }).scrollIntoView).toHaveBeenCalledWith({
-      inline: 'center',
+    expect(strip.scrollTo).toHaveBeenCalledWith({
+      left: 788,
       behavior: 'smooth',
-      block: 'nearest',
     })
+    expect(screen.getByRole('tab', { name: '草稿 7' }).scrollIntoView).not.toHaveBeenCalled()
   })
 
-  it('centers immediately without scheduling FLIP frames for reduced motion', () => {
+  it('clamps rightmost centering inside the strip without moving outer ancestors', () => {
     const requestFrame = vi.fn()
     vi.stubGlobal('requestAnimationFrame', requestFrame)
     vi.stubGlobal('cancelAnimationFrame', vi.fn())
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })))
-    const { rerender, props } = renderStrip({
+    const { container, rerender, props } = renderStrip({
       activeIndex: 4,
       activeDraft: makeActiveDraft(),
     })
+    const strip = container.querySelector<HTMLElement>('.aw-drafts-strip')!
+    const rightmostCard = container.querySelector<HTMLElement>('.aw-draft-card[data-index="12"]')!
+    Object.defineProperties(strip, {
+      clientWidth: { configurable: true, value: 600 },
+      scrollWidth: { configurable: true, value: 1400 },
+    })
+    Object.defineProperties(rightmostCard, {
+      offsetLeft: { configurable: true, value: 1120 },
+      offsetWidth: { configurable: true, value: 376 },
+    })
 
-    fireEvent.click(screen.getByRole('tab', { name: '草稿 7' }))
+    fireEvent.click(screen.getByRole('tab', { name: '草稿 12' }))
     rerender(
       <DraftStrip
         {...props}
-        activeIndex={7}
-        activeDraft={{ ...makeActiveDraft(), index: 7 }}
+        activeIndex={12}
+        activeDraft={{ ...makeActiveDraft(), index: 12 }}
       />,
     )
 
     expect(requestFrame).not.toHaveBeenCalled()
-    expect(screen.getByRole('tab', { name: '草稿 7' }).scrollIntoView).toHaveBeenCalledWith({
-      inline: 'center',
+    expect(strip.scrollTo).toHaveBeenCalledWith({
+      left: 800,
       behavior: 'auto',
-      block: 'nearest',
     })
+    expect(screen.getByRole('tab', { name: '草稿 12' }).scrollIntoView).not.toHaveBeenCalled()
   })
 })
