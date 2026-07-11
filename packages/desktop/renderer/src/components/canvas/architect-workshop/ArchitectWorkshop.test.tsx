@@ -37,6 +37,7 @@ afterAll(() => {
 })
 
 let auditProbe: ReturnType<typeof useWorkshopAuditTab>
+const revealSpy = vi.fn()
 function AuditHost() {
   auditProbe = useWorkshopAuditTab()
   // Production-faithful lifecycle: host exists ONLY while the audit tab does.
@@ -46,7 +47,7 @@ function AuditHost() {
 function Harness({ showWorkshop = true }: { showWorkshop?: boolean }) {
   return (
     <RightSidebarProvider>
-      <WorkshopAuditTabProvider>
+      <WorkshopAuditTabProvider onReveal={revealSpy}>
         <AuditHost />
         {showWorkshop && <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />}
       </WorkshopAuditTabProvider>
@@ -381,6 +382,24 @@ function makeUnauditedDraft(): BookBibleDraftWithDiff {
   return draft
 }
 
+/** Generating+stalled draft so the 继续生成 resume affordance renders (L801 branch). */
+function installMusesMocksStalled() {
+  const draft = makeDraft()
+  draft.status = 'generating'
+  ;(draft as { stalled?: boolean }).stalled = true
+  installMusesMocks(draft)
+}
+
+/** Unaudited manual-edit child with a checkHarness-passing parent diff →
+ *  WorkshopFooter renders 申请重审 enabled (L63-68/L190-218 gates). */
+function makeReauditableChildDraft(): BookBibleDraftWithDiff {
+  const draft = makeUnauditedDraft()
+  draft.status = 'manual-edit'
+  draft.parentIndex = 2
+  draft.diffAgainstParent = [{ field: 'storyFrame', added: 40, removed: 15 }] // added+removed >= 50
+  return draft
+}
+
 async function flushEffects(): Promise<void> {
   await act(async () => {
     await Promise.resolve()
@@ -391,6 +410,7 @@ async function flushEffects(): Promise<void> {
 beforeEach(() => {
   window.IntersectionObserver = MockIntersectionObserver
   Element.prototype.scrollIntoView = vi.fn()
+  revealSpy.mockClear()
 })
 
 afterEach(() => {
@@ -673,5 +693,275 @@ describe('ArchitectWorkshop audit portal + affordance', () => {
     rerender(<Harness showWorkshop={false} />)   // Workshop unmounts; providers stay
     expect(auditProbe.tab).toBeNull()            // live probe, not a stale capture
     expect(screen.queryByTestId('audit-host')).toBeNull() // host follows the tab down
+  })
+})
+
+describe('ArchitectWorkshop audit-completion auto-open', () => {
+  it('reauditDraft completion auto-opens exactly once, reached from real UI', async () => {
+    // Production-faithful reachability (R5-1): idle unaudited draft → the
+    // Delta #3 affordance is the real entry; it mounts the host, the portal
+    // reveals AuditPanel's no-audit pending state, whose 重新审核 (live
+    // L329-348, the ONLY onReauditDraft caller) drives the direct IPC.
+    installMusesMocks(makeUnauditedDraft())
+    window.muses!.pipeline.reauditDraft = vi.fn().mockResolvedValue(undefined)
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    expect(auditProbe.tab).toBeNull()          // load alone never opens
+    expect(revealSpy).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    expect(revealSpy).toHaveBeenCalledTimes(1) // the affordance open
+    fireEvent.click(within(screen.getByTestId('audit-host') as HTMLElement)
+      .getByRole('button', { name: /重新审核/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.reauditDraft).toHaveBeenCalledTimes(1)) // evidence: site 5
+    await waitFor(() => expect(revealSpy).toHaveBeenCalledTimes(2))
+    // exactly ONE additional open from the completion transition — not more
+    expect(auditProbe.active).toBe(true)
+  })
+
+  it('historical audited load never opens (no driving needed)', async () => {
+    installMusesMocks(makeDraft())             // audited fixture = the historical case
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    expect(auditProbe.tab).toBeNull()
+    expect(revealSpy).not.toHaveBeenCalled()
+  })
+
+  it('requestReaudit (申请重审, enabled parent-revision branch) auto-opens exactly once', async () => {
+    // 申请重审 renders/enables only for an unaudited manual-edit child whose
+    // diffAgainstParent passes checkHarness (live WorkshopFooter L63-68/L190-218):
+    installMusesMocks(makeReauditableChildDraft())
+    window.muses!.pipeline.requestRevisionReaudit = vi.fn().mockResolvedValue(undefined)
+    window.muses!.pipeline.reauditDraft = vi.fn().mockResolvedValue(undefined)
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /申请重审/ }))
+    await waitFor(() => expect(auditProbe.tab).not.toBeNull())
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+    // evidence the PARENT branch drove it (review R4-4): the parent IPC fired,
+    // the direct one did not — control-label inference is not enough.
+    expect(window.muses!.pipeline.requestRevisionReaudit).toHaveBeenCalledTimes(1)
+    expect(window.muses!.pipeline.reauditDraft).not.toHaveBeenCalled()
+  })
+
+  it('retry completion (Retry / streamArchitectCycle) auto-opens exactly once', async () => {
+    installMusesMocks(makeDraft())
+    window.muses!.pipeline.streamArchitectCycle = vi.fn().mockResolvedValue({ draftIndex: 2 })
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
+    await waitFor(() => expect(revealSpy).toHaveBeenCalledTimes(1))
+  })
+
+  it('resume completion (继续生成 / resumeArchitect) auto-opens exactly once', async () => {
+    installMusesMocksStalled() // stalled/generating fixture: the resume affordance renders (L801 branch)
+    let resumeFired = false
+    window.muses!.pipeline.resumeArchitect = vi.fn(async () => {
+      resumeFired = true
+      return { draftIndex: 1 }
+    })
+    // Initial load returns the stalled draft (so 继续生成 renders); after resume
+    // completes, verifyAndOpenAudit re-reads and gets an audited draft.
+    const stalledDraft = makeDraft()
+    stalledDraft.status = 'generating'
+    ;(stalledDraft as { stalled?: boolean }).stalled = true
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () =>
+      resumeFired ? makeDraft() : stalledDraft)
+    renderWorkshop()
+    fireEvent.click(await screen.findByRole('button', { name: /继续生成/ }))
+    await waitFor(() => expect(revealSpy).toHaveBeenCalledTimes(1))
+  })
+
+  it('bootstrap completion auto-opens (fresh audit path)', async () => {
+    installMusesMocksBootstrap()
+    renderWorkshop()
+    await waitFor(() => expect(revealSpy).toHaveBeenCalledTimes(1))
+  })
+
+  it('failure branch adds no completion open', async () => {
+    installMusesMocks(makeUnauditedDraft())
+    window.muses!.pipeline.reauditDraft = vi.fn().mockRejectedValue(new Error('boom'))
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))   // reveal #1 (affordance)
+    fireEvent.click(within(screen.getByTestId('audit-host') as HTMLElement)
+      .getByRole('button', { name: /重新审核/ }))
+    await waitFor(() => expect(screen.getByText(/boom/)).toBeInTheDocument())
+    expect(revealSpy).toHaveBeenCalledTimes(1) // no second open from the failed attempt
+  })
+
+  it('sticky close: a REAL re-render with no new completion does not re-open', async () => {
+    installMusesMocks(makeUnauditedDraft())
+    window.muses!.pipeline.reauditDraft = vi.fn().mockResolvedValue(undefined)
+    const { rerender } = render(<Harness />)
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))   // reveal #1
+    fireEvent.click(within(screen.getByTestId('audit-host') as HTMLElement)
+      .getByRole('button', { name: /重新审核/ }))
+    await waitFor(() => expect(revealSpy).toHaveBeenCalledTimes(2))     // reveal #2 = completion
+    act(() => auditProbe.closeTab())
+    rerender(<Harness />)                        // full tree re-render, provider state retained
+    expect(auditProbe.tab).toBeNull()
+    expect(revealSpy).toHaveBeenCalledTimes(2)   // no third open without a new completion
+  })
+})
+
+describe('ArchitectWorkshop resolved-abort does not open audit', () => {
+  /** Preserved generating draft: streamArchitectCycle/resumeArchitect can resolve
+   *  with a draftIndex after an abort while the persisted draft is still
+   *  generating. The result alone is NOT an audit-completion signal. */
+  function makeGeneratingDraft(): BookBibleDraftWithDiff {
+    const draft = makeDraft()
+    draft.status = 'generating'
+    draft.auditReport = null
+    for (const rev of draft.revisions!) delete (rev as { auditReport?: unknown }).auditReport
+    return draft
+  }
+
+  it('bootstrap resolved-abort (preserved generating) does not open Audit', async () => {
+    installMusesMocksBootstrap()
+    // Override: streamArchitectCycle resolves (abort-like), but the draft is
+    // still generating — no audit was persisted.
+    window.muses!.pipeline.readBookBibleDraft = vi.fn().mockResolvedValue(makeGeneratingDraft())
+    renderWorkshop()
+    // Give the bootstrap+verify chain time to settle; no reveal should fire.
+    await waitFor(() =>
+      expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+    expect(auditProbe.tab).toBeNull()
+  })
+
+  it('retry resolved-abort (preserved generating) does not open Audit', async () => {
+    installMusesMocks(makeDraft())
+    // Retry's streamArchitectCycle resolves with a draftIndex, but the
+    // re-read returns a generating draft (abort preserved it).
+    const generatingDraft = makeGeneratingDraft()
+    let retryFired = false
+    window.muses!.pipeline.streamArchitectCycle = vi.fn(async () => {
+      retryFired = true
+      return { draftIndex: 1 }
+    })
+    // Initial load returns audited; post-retry verify returns generating.
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () =>
+      retryFired ? generatingDraft : makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+  })
+
+  it('resume resolved-abort (preserved generating) does not open Audit', async () => {
+    installMusesMocksStalled()
+    // resumeArchitect resolves with a draftIndex, but the draft is still
+    // generating (abort preserved it).
+    const generatingDraft = makeGeneratingDraft()
+    let resumeFired = false
+    window.muses!.pipeline.resumeArchitect = vi.fn(async () => {
+      resumeFired = true
+      return { draftIndex: 1 }
+    })
+    // Initial load returns the stalled draft (so 继续生成 renders); post-resume
+    // verify returns a non-stalled generating draft.
+    const stalledDraft = makeDraft()
+    stalledDraft.status = 'generating'
+    ;(stalledDraft as { stalled?: boolean }).stalled = true
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () =>
+      resumeFired ? generatingDraft : stalledDraft)
+    renderWorkshop()
+    fireEvent.click(await screen.findByRole('button', { name: /继续生成/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.resumeArchitect).toHaveBeenCalledTimes(1))
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+  })
+
+  it('retry no-result fallback (draftIndex -1) does not open Audit', async () => {
+    installMusesMocks(makeDraft())
+    // streamArchitectCycle resolves with no usable draftIndex — the else arm.
+    window.muses!.pipeline.streamArchitectCycle = vi.fn().mockResolvedValue({ draftIndex: -1 })
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+  })
+
+  it('unmount after verify pending: late audited resolve does not resurrect tab', async () => {
+    // Race: verifyAndOpenAudit's readBookBibleDraft promise is pending when
+    // the Workshop unmounts (Task 3 cleanup closes the tab). The late
+    // resolution to an audited draft must NOT call openTab.
+    installMusesMocksBootstrap()
+    let resolveRead: ((d: BookBibleDraftWithDiff) => void) | null = null
+    const pendingRead = new Promise<BookBibleDraftWithDiff>((resolve) => {
+      resolveRead = resolve
+    })
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(() => pendingRead)
+    const { unmount } = renderWorkshop()
+    // bootstrap fires streamArchitectCycle → resolve {draftIndex:1} → verify
+    await waitFor(() =>
+      expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    // Unmount before readBookBibleDraft resolves (provider survives via Harness)
+    unmount()
+    expect(auditProbe.tab).toBeNull() // Task 3 cleanup ran
+    // Now the late read resolves to a fully audited draft:
+    await act(async () => { resolveRead?.(makeDraft()); await pendingRead })
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+    expect(auditProbe.tab).toBeNull()
+  })
+
+  it('requestReaudit unmount race: late resolve does not resurrect tab (provider survives)', async () => {
+    // Race: requestRevisionReaudit promise is pending when the Workshop
+    // unmounts (Task 3 cleanup closes the tab). The late resolve must NOT
+    // dispatch RUN_OK or call openTab — providers survive via Harness.
+    installMusesMocks(makeReauditableChildDraft())
+    let resolveReaudit: (() => void) | null = null
+    const pendingReaudit = new Promise<void>((resolve) => { resolveReaudit = resolve })
+    window.muses!.pipeline.requestRevisionReaudit = vi.fn(() => pendingReaudit)
+    const { rerender } = render(<Harness />)
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /申请重审/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.requestRevisionReaudit).toHaveBeenCalledTimes(1))
+    // Unmount Workshop while IPC is still pending; providers survive
+    rerender(<Harness showWorkshop={false} />)
+    expect(auditProbe.tab).toBeNull() // Task 3 cleanup ran
+    // Late IPC resolve — must NOT openTab
+    await act(async () => { resolveReaudit?.(); await pendingReaudit })
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+    expect(auditProbe.tab).toBeNull()
+  })
+
+  it('direct reauditDraft unmount race: late resolve does not resurrect tab (provider survives)', async () => {
+    // Race: reauditDraft promise is pending when the Workshop unmounts
+    // (Task 3 cleanup closes the tab). The late resolve must NOT dispatch
+    // RUN_OK or call openTab — providers survive via Harness.
+    installMusesMocks(makeUnauditedDraft())
+    let resolveReaudit: (() => void) | null = null
+    const pendingReaudit = new Promise<void>((resolve) => { resolveReaudit = resolve })
+    window.muses!.pipeline.reauditDraft = vi.fn(() => pendingReaudit)
+    const { rerender } = render(<Harness />)
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ })) // reveal #1 (affordance)
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(screen.getByTestId('audit-host') as HTMLElement)
+      .getByRole('button', { name: /重新审核/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.reauditDraft).toHaveBeenCalledTimes(1))
+    // Unmount Workshop while IPC is still pending; providers survive
+    rerender(<Harness showWorkshop={false} />)
+    expect(auditProbe.tab).toBeNull() // Task 3 cleanup ran
+    // Late IPC resolve — must NOT add a second reveal
+    await act(async () => { resolveReaudit?.(); await pendingReaudit })
+    await flushEffects()
+    expect(revealSpy).toHaveBeenCalledTimes(1) // only the affordance, no completion open
+    expect(auditProbe.tab).toBeNull()
   })
 })

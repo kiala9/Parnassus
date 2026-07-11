@@ -132,13 +132,38 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const { drafts, finalIndex, loading, openDraft, refresh, requestRevisionReaudit } =
     useBookBibleDrafts(bookId)
   const [activeDraft, setActiveDraft] = useState<BookBibleDraftWithDiff | null>(null)
-  const auditTab = useWorkshopAuditTab()
+  const { openTab, closeTab: closeAuditTab, hostElement: auditHostElement } = useWorkshopAuditTab()
+
+  // Mounted guard: a pending verifyAndOpenAudit can resolve after the Workshop
+  // unmounts (Task 3 cleanup closes the tab). Without this gate the late
+  // openTab would resurrect a dangling tab with no portal source.
+  const mountedRef = useRef(true)
+
+  // Audit-completion gate (review fix): streamArchitectCycle and resumeArchitect
+  // can resolve with { draftIndex } after an abort while the persisted draft is
+  // still generating. Re-read the draft and require status === 'audited' before
+  // opening Audit. A read failure or missing API conservatively suppresses the
+  // auto-open (does NOT turn a completed run into RUN_FAIL). The mounted guard
+  // suppresses openTab if the Workshop has already unmounted.
+  const verifyAndOpenAudit = useCallback(async (draftIndex: number): Promise<void> => {
+    try {
+      const draft = await window.muses?.pipeline.readBookBibleDraft(bookId, draftIndex)
+      if (mountedRef.current && draft && draft.status === 'audited') openTab('架构评审')
+    } catch {
+      // Suppress auto-open on read failure; do not surface as error.
+    }
+  }, [bookId, openTab])
 
   // Unmount cleanup (spec §5.4): a dangling tab without a portal source is a
-  // contract violation.
+  // contract violation. Flip the mounted guard BEFORE closing so any in-flight
+  // verifyAndOpenAudit that resolves after this point sees mounted=false.
   useEffect(() => {
-    return () => { auditTab.closeTab() }
-  }, [auditTab.closeTab])
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      closeAuditTab()
+    }
+  }, [closeAuditTab])
 
   const [state, dispatch] = useReducer(workshopReducer, initialState)
   const { state: editState, dispatch: editDispatch } = useDraftEdit()
@@ -166,6 +191,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       .then((r) => {
         if (!cancelled && r && r.draftIndex !== -1) {
           dispatch({ type: 'BOOTSTRAP_OK', draftIndex: r.draftIndex })
+          void verifyAndOpenAudit(r.draftIndex)
         }
       })
       .catch((e) => {
@@ -179,7 +205,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         }
       })
     return () => { cancelled = true }
-  }, [state.mode, bookId])
+  }, [state.mode, bookId, verifyAndOpenAudit])
 
   const activeIndex = 'activeIndex' in state ? state.activeIndex : null
   const activeSummary = useMemo(
@@ -407,6 +433,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       const r = await window.muses?.pipeline.streamArchitectCycle(bookId)
       if (r && r.draftIndex !== -1) {
         dispatch({ type: 'RUN_OK', newActiveIndex: r.draftIndex })
+        void verifyAndOpenAudit(r.draftIndex)
       } else {
         dispatch({ type: 'RUN_OK' })
       }
@@ -501,8 +528,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       } else {
         await window.muses?.pipeline.reauditDraft(bookId, activeIndex, revision)
       }
+      if (!mountedRef.current) return
       dispatch({ type: 'RUN_OK' })
+      openTab('架构评审')
     } catch (e) {
+      if (!mountedRef.current) return
       const msg = e instanceof Error ? e.message : String(e)
       dispatch({ type: 'RUN_FAIL', error: msg })
     }
@@ -514,8 +544,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     dispatch({ type: 'START_RUN', submode: 'reaudit', label: 'Reviewer 审核中（约 30-60s）' })
     try {
       await window.muses?.pipeline.reauditDraft(bookId, activeIndex, revision)
+      if (!mountedRef.current) return
       dispatch({ type: 'RUN_OK' })
+      openTab('架构评审')
     } catch (e) {
+      if (!mountedRef.current) return
       const msg = e instanceof Error ? e.message : String(e)
       if (msg.toLowerCase().includes('aborted') || msg.startsWith('PipelineAbortError:')) {
         dispatch({ type: 'RUN_CANCELLED' })
@@ -554,7 +587,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     dispatch({ type: 'RESUME_ARCHITECT', draftIndex: activeIndex })
     try {
       const r = await window.muses?.pipeline.resumeArchitect(bookId, activeIndex)
-      if (r) dispatch({ type: 'RESUME_OK', draftIndex: r.draftIndex })
+      if (r) { dispatch({ type: 'RESUME_OK', draftIndex: r.draftIndex }); void verifyAndOpenAudit(r.draftIndex) }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       if (msg.toLowerCase().includes('aborted') || msg.startsWith('PipelineAbortError:')) {
@@ -693,7 +726,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           <button
             type="button"
             className="aw-header-audit-btn"
-            onClick={() => auditTab.openTab('架构评审')}
+            onClick={() => openTab('架构评审')}
             title="在右侧 Transcript 打开架构评审"
           >
             <IconEye size={12} />
@@ -883,7 +916,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         </div>
       )}
 
-      {activeDraft && auditTab.hostElement && createPortal(
+      {activeDraft && auditHostElement && createPortal(
         <AuditPanel
           draft={activeDraft}
           activeRevision={uiActiveRevision}
@@ -898,7 +931,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
               : undefined
           }
         />,
-        auditTab.hostElement,
+        auditHostElement,
       )}
 
       {drafts.length > 0 && (
