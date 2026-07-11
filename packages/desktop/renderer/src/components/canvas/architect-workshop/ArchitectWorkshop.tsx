@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useReducer } from 'react'
+import { createPortal } from 'react-dom'
 import type {
   BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
@@ -7,8 +8,10 @@ import type {
 import {
   useBookBibleDrafts,
 } from '../../../hooks/use-bookbible-drafts'
+import { useWorkshopAuditTab } from '../../../hooks/useWorkshopAuditTab'
 import {
   IconCheck,
+  IconEye,
   IconRetry,
   IconSparkle,
   IconX,
@@ -129,6 +132,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const { drafts, finalIndex, loading, openDraft, refresh, requestRevisionReaudit } =
     useBookBibleDrafts(bookId)
   const [activeDraft, setActiveDraft] = useState<BookBibleDraftWithDiff | null>(null)
+  const auditTab = useWorkshopAuditTab()
+
+  // Unmount cleanup (spec §5.4): a dangling tab without a portal source is a
+  // contract violation.
+  useEffect(() => {
+    return () => { auditTab.closeTab() }
+  }, [auditTab.closeTab])
 
   const [state, dispatch] = useReducer(workshopReducer, initialState)
   const { state: editState, dispatch: editDispatch } = useDraftEdit()
@@ -679,6 +689,17 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             </span>
           </div>
         )}
+        {activeDraft && (
+          <button
+            type="button"
+            className="aw-header-audit-btn"
+            onClick={() => auditTab.openTab('架构评审')}
+            title="在右侧 Transcript 打开架构评审"
+          >
+            <IconEye size={12} />
+            <span>查看评审</span>
+          </button>
+        )}
       </header>
 
       {drafts.length > 0 && (
@@ -859,21 +880,25 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             </div>
           </div>
 
-          <AuditPanel
-            draft={activeDraft}
-            activeRevision={uiActiveRevision}
-            running={isRunning}
-            runningLabel={runningLabel}
-            bookId={bookId}
-            {...(workingDiffStats ? { workingDiffStats } : {})}
-            {...(workingHarnessResult ? { workingHarnessResult } : {})}
-            onReauditDraft={
-              viewedRevisionAudit === null && !isRunning && activeIndex !== null
-                ? () => { void handleReauditDraft() }
-                : undefined
-            }
-          />
         </div>
+      )}
+
+      {activeDraft && auditTab.hostElement && createPortal(
+        <AuditPanel
+          draft={activeDraft}
+          activeRevision={uiActiveRevision}
+          running={isRunning}
+          runningLabel={runningLabel}
+          bookId={bookId}
+          {...(workingDiffStats ? { workingDiffStats } : {})}
+          {...(workingHarnessResult ? { workingHarnessResult } : {})}
+          onReauditDraft={
+            viewedRevisionAudit === null && !isRunning && activeIndex !== null
+              ? () => { void handleReauditDraft() }
+              : undefined
+          }
+        />,
+        auditTab.hostElement,
       )}
 
       {drafts.length > 0 && (

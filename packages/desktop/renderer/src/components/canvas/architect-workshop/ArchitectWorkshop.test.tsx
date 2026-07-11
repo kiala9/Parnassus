@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { useEffect, useState } from 'react'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   BookBibleDraftIndex,
   BookBibleDraftEditableContent,
@@ -12,11 +13,60 @@ import type {
   MarkerIssue,
   MarkerResult,
 } from '../../../../../shared/ipc-contract'
+import {
+  WorkshopAuditTabProvider,
+  useWorkshopAuditTab,
+} from '../../../hooks/useWorkshopAuditTab'
+import { RightSidebarProvider } from '../../../hooks/use-right-sidebar'
 import { ArchitectWorkshop } from './ArchitectWorkshop'
 import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
 
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
+
+// BASELINE FIX (R5-3): DraftStrip delayed FLIP centerCardInStrip calls strip.scrollTo.
+beforeAll(() => {
+  Object.defineProperty(Element.prototype, 'scrollTo', {
+    value: () => {},
+    writable: true,
+    configurable: true,
+  })
+})
+afterAll(() => {
+  delete (Element.prototype as { scrollTo?: unknown }).scrollTo
+})
+
+let auditProbe: ReturnType<typeof useWorkshopAuditTab>
+function AuditHost() {
+  auditProbe = useWorkshopAuditTab()
+  // Production-faithful lifecycle: host exists ONLY while the audit tab does.
+  if (!auditProbe.tab) return null
+  return <div data-testid="audit-host" ref={auditProbe.registerHost} />
+}
+function Harness({ showWorkshop = true }: { showWorkshop?: boolean }) {
+  return (
+    <RightSidebarProvider>
+      <WorkshopAuditTabProvider>
+        <AuditHost />
+        {showWorkshop && <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />}
+      </WorkshopAuditTabProvider>
+    </RightSidebarProvider>
+  )
+}
+function renderWorkshop() {
+  return render(<Harness />)
+}
+
+/** Provider wrap for pre-existing ArchitectWorkshop renders (post-portal suite green). */
+function withAuditProviders(node: ReactNode) {
+  return (
+    <RightSidebarProvider>
+      <WorkshopAuditTabProvider>
+        {node}
+      </WorkshopAuditTabProvider>
+    </RightSidebarProvider>
+  )
+}
 
 const originalMuses = window.muses
 
@@ -288,18 +338,47 @@ function installMusesMocks(draft: BookBibleDraftWithDiff) {
       stopBookBibleRevisionStream: vi.fn(),
       acceptBookBibleRevision: vi.fn(),
     },
-    events: {
-      onRunEnded: vi.fn(() => unsubscribe),
-      onBookBibleDraftCreated: vi.fn(() => unsubscribe),
-      onBookBibleSectionCompleted: vi.fn(() => unsubscribe),
-      onBookBibleRevisionDelta: vi.fn(() => unsubscribe),
-      onBookBibleRevisionDone: vi.fn(() => unsubscribe),
-      onBookBibleDraftAudited: vi.fn(() => unsubscribe),
-      onBookBibleFinalSet: vi.fn(() => unsubscribe),
-      onBookBibleDraftDeleted: vi.fn(() => unsubscribe),
-      onBookBibleMarkerUpdated: vi.fn(() => unsubscribe),
-    },
+    events: new Proxy(
+      {
+        onRunEnded: vi.fn(() => unsubscribe),
+        onBookBibleDraftCreated: vi.fn(() => unsubscribe),
+        onBookBibleSectionCompleted: vi.fn(() => unsubscribe),
+        onBookBibleRevisionDelta: vi.fn(() => unsubscribe),
+        onBookBibleRevisionDone: vi.fn(() => unsubscribe),
+        onBookBibleDraftAudited: vi.fn(() => unsubscribe),
+        onBookBibleFinalSet: vi.fn(() => unsubscribe),
+        onBookBibleDraftDeleted: vi.fn(() => unsubscribe),
+        onBookBibleMarkerUpdated: vi.fn(() => unsubscribe),
+      },
+      {
+        // WorkshopProgress / use-bookbible-run subscribe additional event channels
+        // during bootstrap; return a stable unsubscribe for any missing key.
+        get(target, prop, receiver) {
+          if (prop in target) return Reflect.get(target, prop, receiver)
+          const stub = vi.fn(() => unsubscribe)
+          Reflect.set(target, prop, stub)
+          return stub
+        },
+      },
+    ),
   } as unknown as Window['muses']
+}
+
+/** Zero-draft index so the workshop runs its bootstrap effect. */
+function installMusesMocksBootstrap() {
+  installMusesMocks(makeDraft())
+  window.muses!.pipeline.listBookBibleDrafts = vi.fn().mockResolvedValue({
+    drafts: [], finalIndex: null, nextIndex: 1,
+  })
+  window.muses!.pipeline.streamArchitectCycle = vi.fn().mockResolvedValue({ draftIndex: 1 })
+}
+
+/** Active revision WITHOUT audit → AuditPanel pending / 重新审核 surface. */
+function makeUnauditedDraft(): BookBibleDraftWithDiff {
+  const draft = makeDraft()
+  draft.auditReport = null
+  for (const rev of draft.revisions!) delete (rev as { auditReport?: unknown }).auditReport
+  return draft
 }
 
 async function flushEffects(): Promise<void> {
@@ -315,6 +394,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   window.muses = originalMuses
   vi.restoreAllMocks()
 })
@@ -323,12 +403,12 @@ describe('ArchitectWorkshop revision switching', () => {
   it('keeps the selected same-draft revision after sync effects settle', async () => {
     installMusesMocks(makeDraft())
 
-    render(
+    render(withAuditProviders(
       <ArchitectWorkshop
         bookId="book-1"
         bookTitle="Test Book"
       />,
-    )
+    ))
 
     await screen.findByText('V2 story active')
     fireEvent.click(screen.getByRole('tab', { name: /草稿 1/ }))
@@ -357,9 +437,9 @@ describe('ArchitectWorkshop revision switching', () => {
       index === 2 ? draftTwo : delayedDraftOne
     ))
 
-    const { container } = render(
+    const { container } = render(withAuditProviders(
       <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
-    )
+    ))
     await within(container).findByText('Draft 2 revision 7')
     expect(within(container).getByText('v7 · 当前', { exact: true })).toBeInTheDocument()
     const viewerHeader = container.querySelector<HTMLElement>('.aw-deck-head')!
@@ -398,18 +478,18 @@ describe('ArchitectWorkshop revision switching', () => {
 describe('ArchitectWorkshop section deck (T2 soul)', () => {
   it('keeps five comment rails mounted after rail construction moves into SectionPanel', async () => {
     installMusesMocks(makeDraft())
-    const { container } = render(
+    const { container } = render(withAuditProviders(
       <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
-    )
+    ))
     await within(container).findByText('V2 story active')
     expect(container.querySelectorAll('.aw-comment-rail')).toHaveLength(5)
   })
 
   it('section switch keeps all five panels mounted (DOM node identity preserved)', async () => {
     installMusesMocks(makeDraft())
-    const { container } = render(
+    const { container } = render(withAuditProviders(
       <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
-    )
+    ))
     await within(container).findByText('V2 story active')
 
     expect(container.querySelectorAll('.aw-section')).toHaveLength(5)
@@ -430,9 +510,9 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 
   it('switching away moves focus out of the now-inert slide', async () => {
     installMusesMocks(makeDraft())
-    const { container } = render(
+    const { container } = render(withAuditProviders(
       <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
-    )
+    ))
     await within(container).findByText('V2 story active')
 
     const storySlide = container.querySelector<HTMLElement>(
@@ -459,16 +539,14 @@ describe('ArchitectWorkshop audit navigation', () => {
   it('activates the issue section before scrolling to its annotation', async () => {
     installMusesMocks(makeDraftWithPendingHookMarker())
 
-    const { container } = render(
-      <ArchitectWorkshop
-        bookId="book-1"
-        bookTitle="Test Book"
-      />,
-    )
+    // Portal surface: open tab so AuditHost mounts and AuditPanel rehosts.
+    const { container } = renderWorkshop()
 
     await within(container).findByText('V2 story active')
-    await userEvent.click(await within(container).findByRole('button', { name: /核心冲突/ }))
-    const issueCard = await within(container).findByRole('button', { name: /T3 跨区伏笔定位/ })
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    const issueCard = await within(host).findByRole('button', { name: /T3 跨区伏笔定位/ })
     const pendingHooksSlide = container.querySelector<HTMLElement>(
       '.aw-section-slide[data-section="pendingHooks"]',
     )
@@ -522,5 +600,78 @@ describe('ArchitectWorkshop audit navigation', () => {
     await flushEffects()
 
     expect(scrollSpy).toHaveBeenCalledTimes(servedCallCount)
+  })
+})
+
+describe('ArchitectWorkshop audit portal + affordance', () => {
+  it('renders no AuditPanel inside .aw-body; portals it into the host', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    expect(container.querySelector('.aw-body .aw-audit-panel')).toBeNull()
+    expect(screen.queryByTestId('audit-host')).toBeNull() // no tab yet, no host
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    // real root is aside.aw-audit-panel (no accessible label) — query directly:
+    expect(
+      screen.getByTestId('audit-host').querySelector('.aw-audit-panel'),
+    ).not.toBeNull()
+  })
+
+  it('SCROLL_TO_ISSUE dispatched from the portaled panel reaches the workshop context', async () => {
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ })) // mounts the host
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    const issueCard = await within(host).findByRole('button', { name: /T3 跨区伏笔定位/ })
+    await userEvent.click(issueCard)
+    const progress = screen.getByRole('tablist', { name: /节导航|正文五节/ })
+    await waitFor(() => {
+      expect(within(progress).getByRole('tab', { name: /初始伏笔/ }))
+        .toHaveAttribute('aria-current', 'step')
+    })
+  })
+
+  it('查看评审 renders for audited AND unaudited drafts (Delta #3)', async () => {
+    installMusesMocks(makeDraft())
+    const first = renderWorkshop()
+    await screen.findByText('V2 story active')
+    expect(screen.getByRole('button', { name: /查看评审/ })).toBeInTheDocument()
+    first.unmount()
+    installMusesMocks(makeUnauditedDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    expect(screen.getByRole('button', { name: /查看评审/ })).toBeInTheDocument()
+  })
+
+  it('查看评审 absent only when no draft exists', async () => {
+    installMusesMocksBootstrap()
+    // hold bootstrap unresolved so no draft ever materialises:
+    window.muses!.pipeline.streamArchitectCycle = vi.fn(() => new Promise<{ draftIndex: number }>(() => {}))
+    renderWorkshop()
+    await waitFor(() =>
+      expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('button', { name: /查看评审/ })).toBeNull()
+  })
+
+  it('clicking 查看评审 opens the tab', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    expect(auditProbe.tab).toEqual({ title: '架构评审' })
+    expect(auditProbe.active).toBe(true)
+  })
+
+  it('unmounting the WORKSHOP (provider survives) closes the tab and empties the host', async () => {
+    installMusesMocks(makeDraft())
+    const { rerender } = render(<Harness />)
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    expect(auditProbe.tab).not.toBeNull()
+    rerender(<Harness showWorkshop={false} />)   // Workshop unmounts; providers stay
+    expect(auditProbe.tab).toBeNull()            // live probe, not a stale capture
+    expect(screen.queryByTestId('audit-host')).toBeNull() // host follows the tab down
   })
 })
