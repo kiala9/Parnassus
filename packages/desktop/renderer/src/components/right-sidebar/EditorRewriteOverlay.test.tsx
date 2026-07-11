@@ -103,7 +103,51 @@ describe('EditorRewriteOverlay', () => {
     expect(css).toMatch(/\.rx-toolbar\s*\{[^}]*border-radius:\s*var\(--r-pill\)/s)
     expect(css).toMatch(/\.rx-toolbar\s*\{[^}]*white-space:\s*nowrap/s)
     expect(css).toMatch(/\.rx-btn\s*\{[^}]*border-radius:\s*var\(--r-pill\)/s)
-    expect(editor).toMatch(/'\.cm-ed-region':\s*\{[^}]*var\(--rx-bar\)[^}]*var\(--rx-ink\)/s)
+    expect(editor).toMatch(/'\.cm-ed-region':\s*\{[^}]*var\(--rx-bar\)/s)
+    expect(editor).toMatch(/'\.cm-ed-covering':\s*\{[^}]*color:\s*'transparent'/s)
+    expect(editor).toMatch(/'\.cm-ed-revealing':\s*\{[^}]*var\(--rx-ink\)/s)
     expect(editor).not.toMatch(/'\.cm-ed-region':\s*\{[^}]*brand-soft/s)
+  })
+
+  it('centers the portal toolbar on the rewrite anchor and has no revise mode API', () => {
+    render(
+      <EditorRewriteOverlay rect={rect} phase="done" onStop={noop} onAccept={noop} onReject={noop} onRetry={noop} />,
+    )
+    expect(document.querySelector('.rx-toolbar-anchor')).toHaveStyle({ left: '125px' })
+    const source = readFileSync(
+      join(process.cwd(), 'renderer/src/components/right-sidebar/RedactionToolbar.tsx'),
+      'utf8',
+    )
+    expect(source).not.toContain("mode: 'revise'")
+    expect(source).not.toContain('EditOpCard')
+    expect(source).not.toContain('TOOL_LABEL')
+    expect(source).not.toContain('issueChip')
+  })
+
+  it('clamps the centered toolbar only at viewport edges, not the editor pane', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 })
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 300,
+      height: 36,
+      top: 0,
+      left: 0,
+      right: 300,
+      bottom: 36,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    render(
+      <EditorRewriteOverlay
+        rect={{ top: 100, left: 950, width: 100, height: 20 }}
+        phase="done"
+        onStop={noop}
+        onAccept={noop}
+        onReject={noop}
+        onRetry={noop}
+      />,
+    )
+    expect(document.querySelector('.rx-toolbar-anchor')).toHaveStyle({ left: '838px' })
+    rectSpy.mockRestore()
   })
 })

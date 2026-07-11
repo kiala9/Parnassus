@@ -91,42 +91,41 @@ describe('useEditorRewrite — RX view toggle (redaction-reveal T4)', () => {
     expect(result.current.view).toBe('new')
   })
 
-  it('done → toggleView registers the live trace once and flips the view', async () => {
+  it('done settles the live rewrite into one temporary trace before toggle', async () => {
     const editorApi = mockApi()
     const stream = stubMusesStream()
     const { result } = renderHook(() => useEditorRewrite({ editorApi, bookId: 'b', chapter: 1 }))
     await streamToDone(result, stream)
     expect(result.current.state).toBe('done')
-    act(() => result.current.toggleView())
     expect(editorApi.addRxTrace).toHaveBeenCalledTimes(1)
     expect(editorApi.addRxTrace).toHaveBeenCalledWith(
       expect.objectContaining({ from: 4, oldText: '旧文' }),
     )
+    act(() => result.current.toggleView())
+    expect(editorApi.addRxTrace).toHaveBeenCalledTimes(1)
     expect(result.current.view).toBe('old')
   })
 
-  it('accept in 原文态 flips back to 改文 view and KEEPS the trace (no removal)', async () => {
+  it('accept in 原文态 lands 改文 and immediately removes the temporary trace', async () => {
     const editorApi = mockApi()
     const stream = stubMusesStream()
     const { result } = renderHook(() => useEditorRewrite({ editorApi, bookId: 'b', chapter: 1 }))
     await streamToDone(result, stream)
     act(() => result.current.toggleView())
     act(() => result.current.accept())
-    // flipped back so the reader sees the accepted 改文…
     expect(editorApi.toggleRxTrace).toHaveBeenCalledTimes(2) // to old, then back
-    // …and the settled trace survives the session (spec: 存续到切档)
-    expect(editorApi.removeRxTrace).not.toHaveBeenCalled()
+    expect(editorApi.removeRxTrace).toHaveBeenCalledTimes(1)
     expect(result.current.state).toBe('idle')
   })
 
-  it('accept without ever toggling still leaves a trace', async () => {
+  it('accept without toggling removes the done trace instead of leaving history', async () => {
     const editorApi = mockApi()
     const stream = stubMusesStream()
     const { result } = renderHook(() => useEditorRewrite({ editorApi, bookId: 'b', chapter: 1 }))
     await streamToDone(result, stream)
     act(() => result.current.accept())
     expect(editorApi.addRxTrace).toHaveBeenCalledTimes(1)
-    expect(editorApi.removeRxTrace).not.toHaveBeenCalled()
+    expect(editorApi.removeRxTrace).toHaveBeenCalledTimes(1)
   })
 
   it('reject removes the live trace and reverts — no trace left behind', async () => {

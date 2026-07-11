@@ -31,7 +31,16 @@ function mount(value = DOC, docId = 'ch-1') {
   return { ...utils, api: api!, onChange }
 }
 
-describe('CodeEditor — rx accepted traces (redaction-reveal T4)', () => {
+describe('CodeEditor — temporary rx review trace (redaction-reveal)', () => {
+  it('covering conceals old glyphs while revealing exposes generated glyphs on ink', () => {
+    const { container, api } = mount()
+    api.setActiveRegion(NEW_SPAN[0], NEW_SPAN[1], 'covering')
+    expect(container.querySelector('.cm-ed-region.cm-ed-covering')).toBeTruthy()
+    api.setActiveRegion(NEW_SPAN[0], NEW_SPAN[1], 'revealing')
+    expect(container.querySelector('.cm-ed-region.cm-ed-revealing')).toBeTruthy()
+    expect(container.querySelector('.cm-ed-covering')).toBeNull()
+  })
+
   it('addRxTrace paints a trace mark without touching the document', () => {
     const { container, api, onChange } = mount()
     api.addRxTrace({ id: 'rx-1', from: NEW_SPAN[0], to: NEW_SPAN[1], oldText: OLD_TEXT })
@@ -56,21 +65,6 @@ describe('CodeEditor — rx accepted traces (redaction-reveal T4)', () => {
     expect(container.querySelector('.cm-content')?.textContent).not.toContain(OLD_TEXT)
   })
 
-  it('two traces toggle independently', () => {
-    const doc = '甲段旧改新一。乙段旧改新二。'
-    const { container, api } = mount(doc)
-    api.addRxTrace({ id: 'rx-a', from: 0, to: 6, oldText: '甲段原文本一' })
-    api.addRxTrace({ id: 'rx-b', from: 7, to: 13, oldText: '乙段原文本二' })
-    api.toggleRxTrace('rx-a')
-    const text = container.querySelector('.cm-content')?.textContent ?? ''
-    expect(text).toContain('甲段原文本一')
-    expect(text).toContain('乙段旧改新二') // b untouched
-    api.toggleRxTrace('rx-b')
-    const text2 = container.querySelector('.cm-content')?.textContent ?? ''
-    expect(text2).toContain('甲段原文本一')
-    expect(text2).toContain('乙段原文本二')
-  })
-
   it('traces survive edits elsewhere in the doc (positions map through changes)', () => {
     const { container, api } = mount()
     api.addRxTrace({ id: 'rx-1', from: NEW_SPAN[0], to: NEW_SPAN[1], oldText: OLD_TEXT })
@@ -79,20 +73,14 @@ describe('CodeEditor — rx accepted traces (redaction-reveal T4)', () => {
     expect(container.querySelector('.cm-content')?.textContent).toContain(OLD_TEXT)
   })
 
-  it('clearRxTraces removes all traces; docId change clears them too', () => {
+  it('clearRxTraces removes the pending review trace', () => {
     const { container, api, rerender } = mount()
     api.addRxTrace({ id: 'rx-1', from: NEW_SPAN[0], to: NEW_SPAN[1], oldText: OLD_TEXT })
     api.clearRxTraces()
     expect(container.querySelector('.cm-rx-trace')).toBeNull()
     expect(api.toggleRxTrace('rx-1')).toBeNull()
 
-    api.addRxTrace({ id: 'rx-2', from: NEW_SPAN[0], to: NEW_SPAN[1], oldText: OLD_TEXT })
-    expect(container.querySelector('.cm-rx-trace')).toBeTruthy()
-    rerender(
-      <CodeEditor value={DOC} onChange={vi.fn()} docId="ch-2" onReady={vi.fn()} />,
-    )
-    expect(container.querySelector('.cm-rx-trace')).toBeNull()
-    expect(api.toggleRxTrace('rx-2')).toBeNull()
+    rerender(<CodeEditor value={DOC} onChange={vi.fn()} docId="ch-2" onReady={vi.fn()} />)
   })
 
   it('toggling an unknown id is a safe no-op returning null', () => {

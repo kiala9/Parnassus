@@ -42,6 +42,7 @@ export function useEditorRewrite({
   // RX view toggle (原文↔改文) for the in-flight rewrite — pure view: the doc
   // always holds the streamed new text; 'old' renders a replace-widget overlay.
   const [view, setView] = useState<'new' | 'old'>('new')
+  const [revealStarted, setRevealStarted] = useState(false)
 
   const originalTextRef = useRef<string>('')
   const fromRef = useRef<number>(0)
@@ -67,6 +68,7 @@ export function useEditorRewrite({
       setState('streaming')
       setError(null)
       setView('new')
+      setRevealStarted(false)
       rxLiveIdRef.current = null
       originalTextRef.current = params.selection
       fromRef.current = params.range.from
@@ -125,6 +127,7 @@ export function useEditorRewrite({
     setState('idle')
     setError(null)
     setView('new')
+    setRevealStarted(false)
     streamIdRef.current = null
     // Collapse the leftover selection (the streamed/reverted span stays selected
     // after a rewrite) so the selection toolbar doesn't linger when we go idle.
@@ -158,12 +161,12 @@ export function useEditorRewrite({
   }, [state, editorApi, ensureLiveTrace])
 
   const accept = useCallback(() => {
-    // Land in the 改文 view, then keep the trace alive past the session
-    // (spec: accepted rewrites stay hover-toggleable until the doc switches).
+    // Land in 改文, then remove the temporary review trace immediately.
     const id = ensureLiveTrace()
     if (id && editorApi) {
       const entryView = view
       if (entryView === 'old') editorApi.toggleRxTrace(id)
+      editorApi.removeRxTrace(id)
     }
     rxLiveIdRef.current = null
     resetSession()
@@ -202,6 +205,7 @@ export function useEditorRewrite({
         writtenToRef.current = fromRef.current
         isFirstDeltaRef.current = false
         wroteRef.current = true
+        setRevealStarted(true)
       }
 
       const at = writtenToRef.current
@@ -214,7 +218,8 @@ export function useEditorRewrite({
       if (payload.streamId !== streamIdRef.current) return
 
       if (payload.ok || stoppedRef.current || payload.error === 'aborted') {
-        // Success, or a user-initiated stop: keep whatever streamed and review.
+        // Success/stop: atomically leave the ink phase and enter temporary review.
+        ensureLiveTrace()
         setState('done')
       } else {
         setState('error')
@@ -226,13 +231,14 @@ export function useEditorRewrite({
       offStream?.()
       offDone?.()
     }
-  }, [editorApi])
+  }, [editorApi, ensureLiveTrace])
 
   return {
     state,
     region,
     error,
     view,
+    revealStarted,
     toggleView,
     start,
     stop,

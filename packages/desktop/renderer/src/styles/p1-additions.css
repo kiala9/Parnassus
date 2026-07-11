@@ -1531,6 +1531,7 @@
 .rx-toolbar-anchor {
   position: fixed;
   z-index: 1001;
+  transform: translateX(-50%);
 }
 
 .rx-toolbar {
