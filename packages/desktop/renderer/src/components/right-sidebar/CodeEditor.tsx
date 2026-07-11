@@ -305,16 +305,16 @@ const editorTheme = EditorView.theme({
   '.cm-line': { padding: '0' },
   '&.cm-focused': { outline: 'none' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--brand)' },
-  // Live selection is rendered natively (it scrolls + reflows with the content,
-  // no body-portal drift). The persistent parked / rewrite highlight is the
-  // .cm-ed-region decoration below, sharing the same hue so overlap never doubles.
+  // Live selection keeps the native selection hue. The bound AI rewrite is a
+  // redaction ink bar, visually distinct from a user selection.
   '.cm-content ::selection': {
     backgroundColor: 'var(--brand-soft)',
   },
   '.cm-ed-region': {
-    backgroundColor: 'var(--brand-soft-hover)',
-    borderRadius: '2px',
-    boxShadow: '0 0 0 1px var(--brand-border) inset',
+    backgroundColor: 'var(--rx-bar)',
+    color: 'var(--rx-ink)',
+    borderRadius: '3px',
+    boxShadow: '0 0 0 1px var(--rx-bar-edge) inset',
   },
   '.cm-audit-flash': {
     backgroundColor: 'var(--brand-soft)',
