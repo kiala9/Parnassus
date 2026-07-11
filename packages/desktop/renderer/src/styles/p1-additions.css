@@ -737,6 +737,114 @@
 @media (prefers-reduced-motion:reduce){
   .aw-comment-rail{transition:none}
 }
+
+/* Task 7 volume map — selector-as-subject (mockup .cvo-volume-* L541-582
+   vocabulary on the contracted flexible geometry: horizontal card sequence,
+   active card expands via flex-basis, no fixed three-column tab grid).
+   Only paint properties transition — geometry never does. */
+.aw-volume-map{display:grid;gap:7px;min-width:0}
+.aw-volume-leading{color:var(--text-2)}
+.aw-volume-sequence{
+  display:flex;gap:7px;
+  overflow-x:auto;overflow-y:visible;
+  scroll-snap-type:x proximity;
+  padding-bottom:2px;
+  scrollbar-width:thin;scrollbar-color:var(--border-default) transparent;
+}
+.aw-volume-card{
+  flex:0 0 92px;min-width:0;
+  scroll-snap-align:start;
+  overflow:hidden;
+  border:1px solid var(--border-subtle);border-radius:var(--r-sm);
+  background:var(--surface-hover-subtle);
+  transition:border-color var(--t-fast) var(--ease),
+    background-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+.aw-volume-card:hover{border-color:var(--border-default)}
+.aw-volume-card.is-active{
+  flex-basis:min(460px,calc(100% - 16px));
+  border-color:var(--brand-border);
+  background:rgba(24,19,17,.72);
+}
+.aw-volume-selector{
+  width:100%;min-width:0;
+  display:grid;grid-template-columns:22px minmax(0,1fr);align-items:center;gap:6px;
+  padding:6px 7px;border:0;
+  color:var(--text-4);background:transparent;
+  text-align:left;cursor:pointer;
+}
+.aw-volume-selector:hover{color:var(--text-2)}
+.aw-volume-card.is-active .aw-volume-selector{
+  color:var(--text-1);
+  background:linear-gradient(90deg,var(--brand-soft),transparent);
+  box-shadow:inset 0 -2px 0 var(--brand);
+}
+.aw-volume-index{color:var(--brand-hover);font:700 8.5px/1 var(--font-mono)}
+.aw-volume-copy{min-width:0}
+.aw-volume-copy strong{
+  display:block;overflow:hidden;
+  color:inherit;font:650 8.5px/1.15 var(--font-serif);
+  white-space:nowrap;text-overflow:ellipsis;
+}
+.aw-volume-copy .aw-volume-tone{
+  display:block;margin-top:3px;overflow:hidden;
+  color:var(--text-3);font:500 7.5px/1 var(--font-mono);
+  white-space:nowrap;text-overflow:ellipsis;
+}
+.aw-volume-card-body{
+  display:grid;
+  grid-template-columns:minmax(0,1.1fr) minmax(145px,.9fr);
+  gap:8px;padding:8px 9px 9px;
+  border-top:1px solid var(--border-subtle);
+}
+.aw-volume-main{min-width:0}
+.aw-volume-facts{display:grid;align-content:start;gap:5px;min-width:0}
+.aw-volume-block-group{min-width:0}
+.aw-volume-main .aw-volume-block-group{margin-bottom:7px}
+.aw-volume-main .aw-volume-block-group:last-child{margin-bottom:0}
+.aw-volume-label{
+  display:block;margin-bottom:4px;
+  color:var(--text-3);font:600 7.2px/1 var(--font-mono);
+  letter-spacing:.08em;text-transform:uppercase;
+}
+.aw-volume-block{min-width:0;color:var(--text-2);font:400 8px/1.4 var(--font-sans)}
+.aw-volume-block-group[data-kind="objective"] .aw-volume-block{
+  font:550 9px/1.45 var(--font-sans);
+}
+.aw-volume-block-group[data-kind="bridgePromise"] .aw-volume-block,
+.aw-volume-block-group[data-kind="irreversibleEvent"] .aw-volume-block{
+  padding:6px 7px;
+  border:1px solid var(--border-subtle);border-radius:var(--r-xs);
+  background:var(--surface-hover-subtle);
+}
+.aw-volume-block-group[data-kind="irreversibleEvent"] .aw-volume-block{
+  border-color:color-mix(in srgb,var(--brand) 28%,var(--border-subtle));
+}
+.aw-volume-block.is-selected{
+  border-radius:var(--r-xs);
+  background:var(--brand-soft);
+  box-shadow:0 0 0 1px var(--brand);
+}
+.aw-volume-block > :first-child{margin-top:0}
+.aw-volume-block p{margin:0 0 4px}
+.aw-volume-block p:last-child{margin-bottom:0}
+.aw-volume-block ul,
+.aw-volume-block ol{margin:0;padding-left:14px}
+.aw-volume-issue-slot{margin-top:5px}
+.aw-volume-pacing{
+  display:flex;align-items:center;gap:6px;
+  color:var(--text-3);font:500 7.2px/1.4 var(--font-mono);
+}
+.aw-volume-pacing::before{
+  width:15px;height:1px;content:'';flex:0 0 auto;
+  background:var(--gold);
+}
+.aw-volume-pacing p{margin:0}
+@container draft-viewer (max-width:519px){
+  .aw-volume-card.is-active{flex-basis:calc(100% - 8px)}
+  .aw-volume-card-body{grid-template-columns:minmax(0,1fr)}
+}
 @media (max-width:1100px){
   .aw-draft-viewer,.aw-audit-panel{min-height:390px}
 }

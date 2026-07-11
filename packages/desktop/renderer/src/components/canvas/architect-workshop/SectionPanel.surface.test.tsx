@@ -178,3 +178,104 @@ describe('SectionPanel surface modes', () => {
     expect(rules.querySelector('.aw-section-content')).toBeNull()
   })
 })
+
+describe('SectionPanel volumeMap routing (Task 7)', () => {
+  const validVolume = '## 第一卷 出发\n### Objective\n离开港口。'
+  const invalidVolume = '自由文本，没有任何卷头。'
+  const volumeIssue: MarkerIssue = {
+    ...openIssue,
+    id: 'vol-issue-1',
+    section: 'volumeMap',
+    evidence: '离开港口',
+    anchor: {
+      matchQuality: 'exact',
+      charStart: validVolume.indexOf('离开港口'),
+      charEnd: validVolume.indexOf('离开港口') + 4,
+    },
+  }
+
+  it('read mode with a valid parse uses VolumeMapView', () => {
+    const { container } = render(
+      <SectionPanel {...baseProps({ field: 'volumeMap', value: validVolume })} />,
+    )
+    expect(container.querySelector('.aw-volume-map')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+  })
+
+  it('annotation mode with a valid parse stays on VolumeMapView, not CM6', () => {
+    const { container } = render(
+      <SectionPanel
+        {...baseProps({
+          field: 'volumeMap',
+          value: validVolume,
+          markerIssues: [volumeIssue],
+          markerIssueStates: { 'vol-issue-1': 'open' },
+        })}
+      />,
+    )
+    expect(container.querySelector('.aw-volume-map')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+  })
+
+  it('edit mode uses CM6 with the exact raw source', () => {
+    const onEditChange = vi.fn()
+    const { container } = render(
+      <SectionPanel
+        {...baseProps({
+          field: 'volumeMap',
+          value: validVolume,
+          isEditing: true,
+          editValue: validVolume,
+          onEditChange,
+        })}
+      />,
+    )
+    const host = container.querySelector('.aw-cm-host')
+    expect(host).not.toBeNull()
+    expect(host).toHaveAttribute('data-editable', 'true')
+    expect(container.querySelector('.aw-volume-map')).toBeNull()
+    // Entering edit must not serialize the derived card model back into raw.
+    expect(onEditChange).not.toHaveBeenCalled()
+  })
+
+  it('invalid parse in read mode falls back to ReactMarkdown content', () => {
+    const { container } = render(
+      <SectionPanel {...baseProps({ field: 'volumeMap', value: invalidVolume })} />,
+    )
+    expect(container.querySelector('.aw-volume-map')).toBeNull()
+    const content = container.querySelector('.aw-section-content')
+    expect(content).not.toBeNull()
+    expect(content?.textContent).toContain('自由文本，没有任何卷头。')
+  })
+
+  it('invalid parse in annotation mode falls back to the CM6 annotation surface', () => {
+    const { container } = render(
+      <SectionPanel
+        {...baseProps({
+          field: 'volumeMap',
+          value: invalidVolume,
+          markerIssues: [{ ...volumeIssue, anchor: { matchQuality: 'none' } }],
+          markerIssueStates: { 'vol-issue-1': 'open' },
+        })}
+      />,
+    )
+    expect(container.querySelector('.aw-volume-map')).toBeNull()
+    const host = container.querySelector('.aw-cm-host')
+    expect(host).not.toBeNull()
+    expect(host).toHaveAttribute('data-editable', 'false')
+  })
+
+  it('toggling edit and back does not rewrite the derived model', () => {
+    const onEditChange = vi.fn()
+    const props = baseProps({ field: 'volumeMap', value: validVolume, onEditChange })
+    const { container, rerender } = render(<SectionPanel {...props} />)
+    expect(container.querySelector('.aw-volume-map')).not.toBeNull()
+
+    rerender(<SectionPanel {...props} isEditing={true} editValue={validVolume} />)
+    expect(container.querySelector('.aw-cm-host')).toHaveAttribute('data-editable', 'true')
+
+    rerender(<SectionPanel {...props} />)
+    expect(container.querySelector('.aw-volume-map')).not.toBeNull()
+    expect(onEditChange).not.toHaveBeenCalled()
+  })
+})

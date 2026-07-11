@@ -232,3 +232,30 @@ describe('G1 adaptive comment rail bands', () => {
     )
   })
 })
+
+describe('Task 7 volume map selector geometry', () => {
+  it('ports the flexible selector-as-subject geometry', () => {
+    expectDeclarations('.aw-volume-sequence', [
+      'display:flex',
+      'gap:7px',
+      'overflow-x:auto',
+      'overflow-y:visible',
+    ])
+    expectDeclarations('.aw-volume-card', ['flex:0 0 92px'])
+    expectDeclarations('.aw-volume-card.is-active', [
+      'flex-basis:min(460px,calc(100% - 16px))',
+    ])
+    expectDeclarations('.aw-volume-card-body', [
+      'grid-template-columns:minmax(0,1.1fr) minmax(145px,.9fr)',
+    ])
+  })
+
+  it('flattens the active card under the narrow container band', () => {
+    expect(css).toMatch(
+      /@container draft-viewer \(max-width:519px\)[\s\S]*?\.aw-volume-card\.is-active\{[^}]*flex-basis:calc\(100% - 8px\)/,
+    )
+    expect(css).toMatch(
+      /@container draft-viewer \(max-width:519px\)[\s\S]*?\.aw-volume-card-body\{[^}]*grid-template-columns:minmax\(0,1fr\)/,
+    )
+  })
+})

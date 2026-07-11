@@ -27,6 +27,8 @@ import {
   IconX,
 } from '../../icons'
 import { SectionAnnotationEditor } from './SectionAnnotationEditor'
+import { parseVolumeMap, type ParsedVolumeMap } from './volume-map-parser'
+import { VolumeMapView } from './VolumeMapView'
 import { CommentRail } from './CommentRail'
 import { SectionIssueCard } from './SectionIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
@@ -195,6 +197,17 @@ export function SectionPanel({
   const showAnnotationToggle = hasAnnotatable && !isEditing
   const presentation = SECTION_PRESENTATION[field]
 
+  // Task 7: derived volume model, computed once at component scope (renderBody
+  // is a plain function and must not call hooks). Display-only — the edit
+  // path keeps raw markdown and nothing serializes cards back.
+  const volumeRaw = field === 'volumeMap' && typeof value === 'string' ? value : ''
+  const parsedVolumeMap = useMemo<ParsedVolumeMap | null>(
+    () => (field === 'volumeMap' ? parseVolumeMap(volumeRaw) : null),
+    [field, volumeRaw],
+  )
+  const selectedIssueId =
+    markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
+
   // Scroll request scoped to this field (only fire when the requested issue
   // lives in this section).
   const scrollRequest = useMemo(() => {
@@ -318,6 +331,8 @@ export function SectionPanel({
             streamRegion,
             sectionStatus,
             ensureInline,
+            parsedVolumeMap,
+            selectedIssueId,
           })}
         </div>
         <CommentRail
@@ -392,6 +407,8 @@ function renderBody(props: {
   streamRegion: { from: number; to: number } | null
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
   ensureInline: () => void
+  parsedVolumeMap: ParsedVolumeMap | null
+  selectedIssueId: string | null
 }) {
   const {
     field,
@@ -408,6 +425,8 @@ function renderBody(props: {
     streamRegion,
     sectionStatus,
     ensureInline,
+    parsedVolumeMap,
+    selectedIssueId,
   } = props
   // Coerce nullable inputs to strings up-front. The type signature
   // promises non-null, but a legacy draft whose architectOutput lacks
@@ -489,6 +508,28 @@ function renderBody(props: {
           renderIssueCard={renderIssueCard}
           streamRegion={streamRegion}
           scrollRequest={scrollRequest}
+        />
+        {sectionStatus === 'partial' && (
+          <span className="aw-section-partial-label">(未完成)</span>
+        )}
+      </div>
+    )
+  }
+  // Task 7 branch order: volumeMap edit stays raw CM6 (below); a valid parse
+  // owns read AND annotation modes here; an invalid parse falls through to
+  // the CM6 annotation / ReactMarkdown read fallbacks.
+  if (field === 'volumeMap' && !isEditing && parsedVolumeMap?.parsed) {
+    return (
+      <div className="aw-section-content">
+        <VolumeMapView
+          raw={value}
+          parsed={parsedVolumeMap}
+          issues={issues}
+          issueStates={states}
+          annotationsVisible={annotationMode}
+          selectedIssueId={selectedIssueId}
+          scrollRequest={scrollRequest}
+          renderIssueCard={renderIssueCard}
         />
         {sectionStatus === 'partial' && (
           <span className="aw-section-partial-label">(未完成)</span>
