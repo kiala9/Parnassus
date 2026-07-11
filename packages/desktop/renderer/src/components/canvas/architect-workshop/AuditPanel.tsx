@@ -46,6 +46,12 @@ export interface AuditPanelProps {
    *  string with the WorkshopFooter's 申请重审 gate. */
   workingDiffStats?: ReadonlyArray<FieldDiffStats>
   workingHarnessResult?: HarnessResult
+  /**
+   * Shell presentation. `'preview'` hides mutable surfaces (working-diff,
+   * marker workshop entry, batch bar) and omits batch checkboxes; default
+   * `'full'` is the tab surface.
+   */
+  presentation?: 'full' | 'preview'
 }
 
 export function AuditPanel({
@@ -57,7 +63,9 @@ export function AuditPanel({
   bookId,
   workingDiffStats,
   workingHarnessResult,
+  presentation = 'full',
 }: AuditPanelProps) {
+  const isPreview = presentation === 'preview'
   const activeRevisionNum = activeRevisionProp ?? draft.activeRevision ?? 1
   const viewedRevision = draft.revisions?.find(
     (revision) => revision.version === activeRevisionNum,
@@ -256,7 +264,8 @@ export function AuditPanel({
                           onSelect?: () => void
                           disabled?: boolean
                         } = {}
-                        if (markerDispatch && status === 'open') {
+                        // Preview is read-only for batch staging; keep location onSelect.
+                        if (!isPreview && markerDispatch && status === 'open') {
                           optionalProps.checked = checked
                           optionalProps.onToggleChecked = () => handleToggleChecked(issue.id)
                         }
@@ -278,18 +287,20 @@ export function AuditPanel({
               )
             })}
           </div>
-          {workingDiffStats && workingHarnessResult && (
+          {!isPreview && workingDiffStats && workingHarnessResult && (
             <WorkingDiffCard
               stats={workingDiffStats}
               harness={workingHarnessResult}
             />
           )}
-          <MarkerControl
-            bookId={bookId}
-            markerResult={activeRevisionMarker}
-            running={markerRunning}
-            onRun={handleRunMarker}
-          />
+          {!isPreview && (
+            <MarkerControl
+              bookId={bookId}
+              markerResult={activeRevisionMarker}
+              running={markerRunning}
+              onRun={handleRunMarker}
+            />
+          )}
           {revisionRelevance && (
             <section
               className={
@@ -315,7 +326,7 @@ export function AuditPanel({
               </div>
             </section>
           )}
-          {markerState?.mode === 'loaded' && (
+          {!isPreview && markerState?.mode === 'loaded' && (
             <BatchControls
               checkedCount={checkedCount}
               batch={batch}

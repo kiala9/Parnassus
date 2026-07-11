@@ -1719,3 +1719,6 @@
  * UNIQUE SHELL
  * ═══════════════════════════════════════════════════════════════════ */
 
+
+/* D3 Task 5 — island panel shell override (mirrors p1; this file loads after) */
+.aw-audit-island>.aw-audit-panel{flex:1;min-height:0;width:100%;margin:0;border:0;border-radius:0}

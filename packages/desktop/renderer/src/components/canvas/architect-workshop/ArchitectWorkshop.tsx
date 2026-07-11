@@ -22,6 +22,7 @@ import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 
 import { SectionPanel } from './SectionPanel'
 import { AuditPanel } from './AuditPanel'
+import { AuditPreviewIsland } from './AuditPreviewIsland'
 import { WorkshopFooter } from './WorkshopFooter'
 import { WorkshopProgress } from './WorkshopProgress'
 import { workshopReducer, initialState } from './workshop-reducer'
@@ -132,12 +133,80 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const { drafts, finalIndex, loading, openDraft, refresh, requestRevisionReaudit } =
     useBookBibleDrafts(bookId)
   const [activeDraft, setActiveDraft] = useState<BookBibleDraftWithDiff | null>(null)
-  const { openTab, closeTab: closeAuditTab, hostElement: auditHostElement } = useWorkshopAuditTab()
+  const {
+    tab: auditTabEntry,
+    active: auditTabActive,
+    openTab,
+    closeTab: closeAuditTab,
+    hostElement: auditHostElement,
+  } = useWorkshopAuditTab()
 
   // Mounted guard: a pending verifyAndOpenAudit can resolve after the Workshop
   // unmounts (Task 3 cleanup closes the tab). Without this gate the late
   // openTab would resurrect a dangling tab with no portal source.
   const mountedRef = useRef(true)
+
+  // D3 transient input-island preview state (hover/focus → read-only island;
+  // click / 固定到侧栏 → promote to Transcript tab).
+  const auditTriggerRef = useRef<HTMLButtonElement>(null)
+  const auditIslandRef = useRef<HTMLDivElement>(null)
+  const auditCloseTimerRef = useRef<number | null>(null)
+  const [previewAnchor, setPreviewAnchor] = useState<DOMRect | null>(null)
+
+  const cancelPreviewClose = useCallback(() => {
+    if (auditCloseTimerRef.current === null) return
+    window.clearTimeout(auditCloseTimerRef.current)
+    auditCloseTimerRef.current = null
+  }, [])
+  const closePreview = useCallback(() => {
+    cancelPreviewClose()
+    setPreviewAnchor(null)
+  }, [cancelPreviewClose])
+  const schedulePreviewClose = useCallback(() => {
+    cancelPreviewClose()
+    auditCloseTimerRef.current = window.setTimeout(() => {
+      auditCloseTimerRef.current = null
+      setPreviewAnchor(null)
+    }, 180)
+  }, [cancelPreviewClose])
+  const openPreview = useCallback(() => {
+    if (auditTabEntry && auditTabActive) return
+    cancelPreviewClose()
+    setPreviewAnchor((current) => current ?? auditTriggerRef.current?.getBoundingClientRect() ?? null)
+  }, [auditTabEntry, auditTabActive, cancelPreviewClose])
+  const closePreviewAndRestoreFocus = useCallback(() => {
+    closePreview()
+    window.requestAnimationFrame(() => auditTriggerRef.current?.focus({ preventScroll: true }))
+  }, [closePreview])
+  const promoteAudit = useCallback(() => {
+    closePreview()
+    openTab('架构评审')
+  }, [openTab, closePreview])
+
+  useEffect(() => {
+    if (!previewAnchor) return
+    const insideIsland = (target: EventTarget | null): boolean =>
+      target instanceof Node && auditIslandRef.current?.contains(target) === true
+    const onScroll = (event: Event): void => {
+      if (!insideIsland(event.target)) closePreview()
+    }
+    const onPointerDown = (event: PointerEvent): void => {
+      if (insideIsland(event.target)) return
+      if (event.target instanceof Node && auditTriggerRef.current?.contains(event.target)) return
+      closePreview()
+    }
+    document.addEventListener('scroll', onScroll, true)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      document.removeEventListener('scroll', onScroll, true)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [previewAnchor, closePreview])
+
+  useEffect(() => {
+    if (auditTabActive) closePreview()
+  }, [auditTabActive, closePreview])
+  useEffect(() => () => cancelPreviewClose(), [cancelPreviewClose])
 
   // Audit-completion gate (review fix): streamArchitectCycle and resumeArchitect
   // can resolve with { draftIndex } after an abort while the persisted draft is
@@ -707,6 +776,38 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     activeDraft?.revisions?.find((revision) => revision.version === uiActiveRevision)
       ?.auditReport ?? activeDraft?.auditReport ?? null
 
+  // Single source-owned AuditPanel expression: either the transient preview
+  // island or the Transcript host — never both.
+  const auditPanel = activeDraft ? (
+    <AuditPanel
+      draft={activeDraft}
+      activeRevision={uiActiveRevision}
+      running={isRunning}
+      runningLabel={runningLabel}
+      bookId={bookId}
+      presentation={previewAnchor ? 'preview' : 'full'}
+      {...(workingDiffStats ? { workingDiffStats } : {})}
+      {...(workingHarnessResult ? { workingHarnessResult } : {})}
+      onReauditDraft={
+        viewedRevisionAudit === null && !isRunning && activeIndex !== null
+          ? () => { void handleReauditDraft() }
+          : undefined
+      }
+    />
+  ) : null
+  const auditSurface = previewAnchor && auditPanel ? (
+    <AuditPreviewIsland
+      anchorRect={previewAnchor}
+      shellRef={auditIslandRef}
+      onRequestClose={closePreviewAndRestoreFocus}
+      onPin={promoteAudit}
+      onKeepOpen={cancelPreviewClose}
+      onScheduleClose={schedulePreviewClose}
+    >
+      {auditPanel}
+    </AuditPreviewIsland>
+  ) : auditPanel && auditHostElement ? createPortal(auditPanel, auditHostElement) : null
+
   return (
     <div className="aw-workshop">
       <header className="aw-header">
@@ -724,10 +825,30 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         )}
         {activeDraft && (
           <button
+            ref={auditTriggerRef}
             type="button"
             className="aw-header-audit-btn"
-            onClick={() => openTab('架构评审')}
             title="在右侧 Transcript 打开架构评审"
+            aria-haspopup="dialog"
+            aria-expanded={previewAnchor !== null}
+            {...(previewAnchor ? { 'aria-controls': 'aw-audit-preview' } : {})}
+            onPointerEnter={openPreview}
+            onPointerLeave={schedulePreviewClose}
+            onFocus={openPreview}
+            onBlur={(event) => {
+              const next = event.relatedTarget
+              if (
+                next instanceof Node
+                && (
+                  auditIslandRef.current?.contains(next)
+                  || auditTriggerRef.current?.contains(next)
+                )
+              ) {
+                return
+              }
+              schedulePreviewClose()
+            }}
+            onClick={promoteAudit}
           >
             <IconEye size={12} />
             <span>查看评审</span>
@@ -916,23 +1037,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         </div>
       )}
 
-      {activeDraft && auditHostElement && createPortal(
-        <AuditPanel
-          draft={activeDraft}
-          activeRevision={uiActiveRevision}
-          running={isRunning}
-          runningLabel={runningLabel}
-          bookId={bookId}
-          {...(workingDiffStats ? { workingDiffStats } : {})}
-          {...(workingHarnessResult ? { workingHarnessResult } : {})}
-          onReauditDraft={
-            viewedRevisionAudit === null && !isRunning && activeIndex !== null
-              ? () => { void handleReauditDraft() }
-              : undefined
-          }
-        />,
-        auditHostElement,
-      )}
+      {auditSurface}
 
       {drafts.length > 0 && (
         <WorkshopFooter

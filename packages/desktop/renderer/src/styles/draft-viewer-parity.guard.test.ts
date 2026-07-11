@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../../..')
 const css = readFileSync(join(here, 'p1-additions.css'), 'utf8')
+const engagedCss = readFileSync(join(here, 'engaged-cards.css'), 'utf8')
 const mockup = readFileSync(
   join(repoRoot, 'designs/picker-codesign/cards/codex-draftstrip-focus-window-v4-audit-glass.html'),
   'utf8',
@@ -273,5 +274,24 @@ describe('Task 7 volume map selector geometry', () => {
     expect(css).toMatch(
       /@container draft-viewer \(max-width:519px\)[\s\S]*?\.aw-volume-card-body\{[^}]*grid-template-columns:minmax\(0,1fr\)/,
     )
+  })
+})
+
+describe('D3 Task 5 audit preview island CSS', () => {
+  it('declares fixed island geometry + overscroll containment in p1-additions', () => {
+    const island = ruleBody(css, '.aw-audit-island')
+    expect(island).toContain(normalize('position:fixed'))
+    expect(island).toContain(normalize('overscroll-behavior:none'))
+    expect(island).not.toMatch(/transition/)
+    const body = ruleBody(css, '.aw-audit-island .aw-audit-body')
+    expect(body).toContain(normalize('overscroll-behavior:contain'))
+  })
+
+  it('mirrors the direct-child panel shell override in both cascade owners', () => {
+    for (const source of [css, engagedCss]) {
+      const body = ruleBody(source, '.aw-audit-island>.aw-audit-panel')
+      expect(body).toContain(normalize('margin:0'))
+      expect(body).toContain(normalize('min-height:0'))
+    }
   })
 })

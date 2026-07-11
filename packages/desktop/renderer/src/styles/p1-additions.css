@@ -4203,3 +4203,11 @@
   color: var(--text-2);
   background: var(--surface-hover);
 }
+
+/* D3 Task 5 - transient audit preview island */
+.aw-audit-island{position:fixed;z-index:60;width:380px;max-height:70vh;display:flex;flex-direction:column;overscroll-behavior:none;border:1px solid var(--brand-border);border-radius:var(--r-md);box-shadow:var(--shadow-md);background:var(--color-panel);overflow:hidden}
+.aw-audit-island>.aw-audit-panel{flex:1;min-height:0;width:100%;margin:0;border:0;border-radius:0}
+.aw-audit-island .aw-audit-body{overscroll-behavior:contain;flex:1;min-height:0;overflow:auto}
+.aw-audit-island-head{display:flex;align-items:center;justify-content:space-between;gap:8px;height:32px;padding:0 10px;border-bottom:1px solid var(--border);color:var(--text-2);font:500 11px var(--font-sans);flex-shrink:0}
+.aw-audit-island-pin{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border:1px solid var(--brand-border);border-radius:var(--r-sm);color:var(--brand-hover);background:var(--brand-soft);font:500 11px var(--font-sans);cursor:pointer}
+.aw-audit-island-pin:hover{color:var(--text-1);background:var(--brand-soft-hover)}

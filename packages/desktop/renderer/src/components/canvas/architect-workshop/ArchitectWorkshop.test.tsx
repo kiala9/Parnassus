@@ -965,3 +965,201 @@ describe('ArchitectWorkshop resolved-abort does not open audit', () => {
     expect(auditProbe.tab).toBeNull()
   })
 })
+
+describe('ArchitectWorkshop D3 audit preview island', () => {
+  it('case 1: hover opens island immediately as a body child outside .aw-workshop', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    const trigger = screen.getByRole('button', { name: /查看评审/ })
+    fireEvent.pointerEnter(trigger)
+    const island = document.getElementById('aw-audit-preview')
+    expect(island).toBeTruthy()
+    expect(island!.parentElement).toBe(document.body)
+    expect(container.querySelector('.aw-workshop')!.contains(island)).toBe(false)
+    expect(island).toHaveClass('aw-audit-island')
+  })
+
+  it('case 2: 180ms close grace; re-enter cancels scheduled close', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    vi.useFakeTimers()
+    try {
+      const trigger = screen.getByRole('button', { name: /查看评审/ })
+      fireEvent.pointerEnter(trigger)
+      expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+      fireEvent.pointerLeave(trigger)
+      act(() => { vi.advanceTimersByTime(179) })
+      expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+      const island = document.getElementById('aw-audit-preview')!
+      fireEvent.pointerEnter(island)
+      act(() => { vi.advanceTimersByTime(200) })
+      expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+      fireEvent.pointerLeave(island)
+      act(() => { vi.advanceTimersByTime(180) })
+      expect(document.getElementById('aw-audit-preview')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('case 3: focus transfer into island keeps open; leave both schedules close', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    vi.useFakeTimers()
+    try {
+      const trigger = screen.getByRole('button', { name: /查看评审/ })
+      fireEvent.focus(trigger)
+      expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+      const island = document.getElementById('aw-audit-preview')!
+      const pin = within(island).getByRole('button', { name: /固定到侧栏/ })
+      // Transfer focus into the island: relatedTarget keeps trigger blur from
+      // scheduling a close; island focus/pointer keep-open cancels any timer.
+      fireEvent.blur(trigger, { relatedTarget: pin })
+      fireEvent.focus(pin)
+      fireEvent.pointerEnter(island)
+      act(() => { vi.advanceTimersByTime(200) })
+      expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+      fireEvent.pointerLeave(island)
+      fireEvent.blur(island, { relatedTarget: document.body })
+      act(() => { vi.advanceTimersByTime(180) })
+      expect(document.getElementById('aw-audit-preview')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('case 4: Escape closes island only and refocuses 查看评审', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    const trigger = screen.getByRole('button', { name: /查看评审/ })
+    fireEvent.pointerEnter(trigger)
+    expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+    expect(auditProbe.tab).toBeNull()
+    fireEvent.keyDown(document.getElementById('aw-audit-preview')!, { key: 'Escape' })
+    await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
+    expect(auditProbe.tab).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it('case 5: external draft-viewer scroll closes island without geometry follow', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    const trigger = screen.getByRole('button', { name: /查看评审/ })
+    fireEvent.pointerEnter(trigger)
+    const island = document.getElementById('aw-audit-preview')!
+    const left = island.style.left
+    const top = island.style.top
+    const scroller = container.querySelector('.aw-draft-viewer-scroll')!
+    fireEvent.scroll(scroller)
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+    // Geometry was frozen while open (snapshot before close).
+    expect(left).not.toBe('')
+    expect(top).not.toBe('')
+  })
+
+  it('case 5b: preview compact issue onSelect; workshop scroll closes island', async () => {
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    const island = document.getElementById('aw-audit-preview')!
+    await userEvent.click(await within(island).findByRole('button', { name: /核心冲突/ }))
+    await userEvent.click(await within(island).findByRole('button', { name: /T3 跨区伏笔定位/ }))
+    // Intentional workshop scroll (SCROLL_TO_ISSUE path) closes the island.
+    fireEvent.scroll(container.querySelector('.aw-draft-viewer-scroll')!)
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+  })
+
+  it('case 6: pin promotes once; single panel rehosts into transcript host', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    expect(document.querySelectorAll('.aw-audit-panel')).toHaveLength(1)
+    fireEvent.click(within(document.getElementById('aw-audit-preview')!).getByRole('button', { name: /固定到侧栏/ }))
+    await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+    expect(auditProbe.tab).toEqual({ title: '架构评审' })
+    expect(auditProbe.active).toBe(true)
+    expect(document.querySelectorAll('.aw-audit-panel')).toHaveLength(1)
+    expect(screen.getByTestId('audit-host').querySelector('.aw-audit-panel')).not.toBeNull()
+  })
+
+  it('case 7: preview hides mutable shells; full tab restores marker section', async () => {
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    const island = document.getElementById('aw-audit-preview')!
+    expect(island.querySelector('.aw-working-diff')).toBeNull()
+    expect(island.querySelector('.aw-marker-section')).toBeNull()
+    expect(island.querySelector('.aw-marker-batch-bar')).toBeNull()
+    await userEvent.click(await within(island).findByRole('button', { name: /核心冲突/ }))
+    expect(island.querySelector('.aw-marker-check')).toBeNull()
+    fireEvent.click(within(island).getByRole('button', { name: /固定到侧栏/ }))
+    await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
+    const host = screen.getByTestId('audit-host')
+    expect(host.querySelector('.aw-marker-section')).not.toBeNull()
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    // Full presentation restores batch checkboxes on open issues.
+    expect(host.querySelector('.aw-marker-check')).not.toBeNull()
+  })
+
+  it('case 8: hover while audit tab is ACTIVE does not open island', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    expect(auditProbe.active).toBe(true)
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+  })
+
+  it('case 9: direct click promotes immediately; openTab once', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+    expect(auditProbe.active).toBe(true)
+    expect(screen.getByTestId('audit-host').querySelector('.aw-audit-panel')).not.toBeNull()
+  })
+
+  it('case 10: trigger ARIA mirrors preview open/close', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    const trigger = screen.getByRole('button', { name: /查看评审/ })
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).not.toHaveAttribute('aria-controls')
+    fireEvent.pointerEnter(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(trigger).toHaveAttribute('aria-controls', 'aw-audit-preview')
+    fireEvent.keyDown(document.getElementById('aw-audit-preview')!, { key: 'Escape' })
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
+    expect(trigger).not.toHaveAttribute('aria-controls')
+  })
+
+  it('case 11: activating audit tab while preview open rehosts full panel', async () => {
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+    // Auto-open equivalent: create-or-activate the audit tab while preview is open.
+    act(() => { auditProbe.openTab('架构评审') })
+    await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
+    expect(document.querySelectorAll('.aw-audit-panel')).toHaveLength(1)
+    const host = screen.getByTestId('audit-host')
+    expect(host.querySelector('.aw-audit-panel')).not.toBeNull()
+    expect(host.querySelector('.aw-marker-section')).not.toBeNull()
+  })
+})
