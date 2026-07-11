@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, describe, it, expect } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, it, expect, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { EditorRewriteOverlay } from './EditorRewriteOverlay'
 
@@ -10,7 +12,7 @@ const rect = { top: 100, left: 100, width: 50, height: 20 }
 const noop = () => {}
 
 describe('EditorRewriteOverlay', () => {
-  it('shows the model name alongside 生成中 while streaming', () => {
+  it('shows the model name alongside 显影中 while streaming', () => {
     render(
       <EditorRewriteOverlay
         rect={rect}
@@ -22,8 +24,12 @@ describe('EditorRewriteOverlay', () => {
         onRetry={noop}
       />,
     )
-    expect(screen.getByText('生成中')).toBeInTheDocument()
+    expect(screen.getByText('显影中 · 0 字')).toBeInTheDocument()
     expect(screen.getByText('gpt-5')).toBeInTheDocument()
+    const toolbar = screen.getByRole('toolbar', { name: 'AI 润色' })
+    expect(toolbar).toHaveClass('rx-toolbar')
+    expect(toolbar).not.toHaveClass('ed-rewrite-toolbar')
+    expect(screen.getByRole('button', { name: '停止生成' })).toHaveClass('rx-btn')
   })
 
   it('omits the model chip when no model is provided', () => {
@@ -37,7 +43,67 @@ describe('EditorRewriteOverlay', () => {
         onRetry={noop}
       />,
     )
-    expect(screen.getByText('生成中')).toBeInTheDocument()
+    expect(screen.getByText('显影中 · 0 字')).toBeInTheDocument()
     expect(screen.queryByTestId('ed-rw-model')).toBeNull()
+  })
+
+  it('renders the done phase actions and preserves their callbacks', () => {
+    const onToggleView = vi.fn()
+    const onAccept = vi.fn()
+    const onRetry = vi.fn()
+    const onReject = vi.fn()
+    render(
+      <EditorRewriteOverlay
+        rect={rect}
+        phase="done"
+        model="gpt-5"
+        view="new"
+        onToggleView={onToggleView}
+        onStop={noop}
+        onAccept={onAccept}
+        onReject={onReject}
+        onRetry={onRetry}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '看原文' }))
+    fireEvent.click(screen.getByRole('button', { name: '接受修改' }))
+    fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
+    fireEvent.click(screen.getByRole('button', { name: '放弃并还原' }))
+    expect(onToggleView).toHaveBeenCalledOnce()
+    expect(onAccept).toHaveBeenCalledOnce()
+    expect(onRetry).toHaveBeenCalledOnce()
+    expect(onReject).toHaveBeenCalledOnce()
+    expect(screen.getAllByRole('button').every((button) => button.classList.contains('rx-btn'))).toBe(true)
+  })
+
+  it('renders retry and close actions in the error phase', () => {
+    render(
+      <EditorRewriteOverlay
+        rect={rect}
+        phase="error"
+        error="offline"
+        onStop={noop}
+        onAccept={noop}
+        onReject={noop}
+        onRetry={noop}
+      />,
+    )
+    expect(screen.getByText('生成失败：offline')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试生成' })).toHaveClass('rx-btn')
+    expect(screen.getByRole('button', { name: '关闭' })).toHaveClass('rx-btn')
+  })
+
+  it('locks the pill and nowrap CSS contract and uses rx ink for the editor region', () => {
+    const css = readFileSync(join(process.cwd(), 'renderer/src/styles/p1-additions.css'), 'utf8')
+    const editor = readFileSync(
+      join(process.cwd(), 'renderer/src/components/right-sidebar/CodeEditor.tsx'),
+      'utf8',
+    )
+    expect(css).toMatch(/\.rx-toolbar\s*\{[^}]*border-radius:\s*var\(--r-pill\)/s)
+    expect(css).toMatch(/\.rx-toolbar\s*\{[^}]*white-space:\s*nowrap/s)
+    expect(css).toMatch(/\.rx-btn\s*\{[^}]*border-radius:\s*var\(--r-pill\)/s)
+    expect(editor).toMatch(/'\.cm-ed-region':\s*\{[^}]*var\(--rx-bar\)[^}]*var\(--rx-ink\)/s)
+    expect(editor).not.toMatch(/'\.cm-ed-region':\s*\{[^}]*brand-soft/s)
   })
 })

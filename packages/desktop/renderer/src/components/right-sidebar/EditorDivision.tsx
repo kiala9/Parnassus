@@ -338,7 +338,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
     }
     const onDown = (e: MouseEvent): void => {
       const target = e.target as HTMLElement | null
-      if (target?.closest('.ed-rewrite-toolbar')) return
+      if (target?.closest('.rx-toolbar')) return
       if (rewrite.state === 'streaming') return
       if (rewrite.state === 'done') rewrite.accept()
       else rewrite.reject()
@@ -647,6 +647,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
           phase={rewrite.state as RewritePhase}
           error={rewrite.error}
           model={rewriteModel}
+          charCount={rewrite.region ? Math.max(0, rewrite.region.to - rewrite.region.from) : 0}
           view={rewrite.view}
           onToggleView={rewrite.toggleView}
           onStop={rewrite.stop}
