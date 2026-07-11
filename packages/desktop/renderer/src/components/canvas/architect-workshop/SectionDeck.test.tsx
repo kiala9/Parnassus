@@ -30,8 +30,8 @@ const VIEWER_META = {
   draftIndex: 4,
   revision: 3,
   characterCount: 1842,
-  status: 'manual-edit',
-  score: 72,
+  status: 'final',
+  score: 86,
 } as const
 
 function makeIssue(id: string, section: EditableField): MarkerIssue {
@@ -155,6 +155,7 @@ describe('SectionDeck progress + edges (T2)', () => {
   it('renders the fixed document header around a simple five-tab selector', () => {
     const { container } = render(deck('roles'))
     const header = container.querySelector<HTMLElement>('.aw-deck-head')!
+    expect(header.children).toHaveLength(3)
     expect(Array.from(header.children).map((child) => child.className)).toEqual([
       'aw-deck-document',
       'aw-section-progress',
@@ -163,8 +164,8 @@ describe('SectionDeck progress + edges (T2)', () => {
     expect(within(header).getByText('Draft Viewer')).toBeInTheDocument()
     expect(within(header).getByText('4')).toHaveClass('aw-viewer-number')
     expect(within(header).getByText('v3 · 1,842 字')).toBeInTheDocument()
-    expect(within(header).getByText('手动编辑')).toBeInTheDocument()
-    expect(within(header).getByText('72')).toHaveClass('aw-viewer-score')
+    expect(within(header).getByText('最终稿')).toBeInTheDocument()
+    expect(within(header).getByText('86')).toHaveClass('aw-viewer-score')
 
     const progress = within(header).getByRole('tablist', { name: '正文五节' })
     expect(within(progress).getAllByRole('tab')).toHaveLength(5)

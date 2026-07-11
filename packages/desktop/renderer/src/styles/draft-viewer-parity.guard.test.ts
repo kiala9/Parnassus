@@ -60,6 +60,8 @@ describe('G1R Draft Viewer header port', () => {
       'padding:10px 16px 12px',
     ])
     expectDeclarations('.aw-draft-viewer', [
+      'container-name:draft-viewer',
+      'container-type:inline-size',
       'min-width:0',
       'border:1px solid var(--brand-border)',
       'border-radius:var(--r-lg)',
@@ -68,13 +70,23 @@ describe('G1R Draft Viewer header port', () => {
     ])
     expectDeclarations('.aw-deck-head', [
       'height:58px',
-      'grid-template-columns:170px minmax(250px,1fr) 138px',
-      'gap:11px',
+      'grid-template-columns:152px minmax(0,1fr) minmax(96px,max-content)',
+      'gap:8px',
       'padding:7px 11px',
       'border-bottom:1px solid var(--border)',
     ])
+    expectDeclarations('.aw-section-progress', [
+      'width:min(100%,480px)',
+      'justify-self:start',
+    ])
+    expectDeclarations('.aw-viewer-state', [
+      'min-width:96px',
+      'justify-content:flex-end',
+    ])
+    expectDeclarations('.aw-viewer-status-chip', ['flex:0 0 auto'])
     expectDeclarations('.aw-viewer-number', ['font:700 28px/.9 var(--font-mono)'])
     expectDeclarations('.aw-viewer-score', [
+      'flex:0 0 auto',
       'color:var(--gold)',
       'font:700 17px/1 var(--font-mono)',
     ])
