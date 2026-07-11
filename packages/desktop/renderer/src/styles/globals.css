@@ -1081,6 +1081,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
    live run's streaming/thinking state survives the switch. */
 .rs-keepalive{flex:1;min-height:0;display:flex;flex-direction:column}
 .rs-keepalive.rs-hidden{display:none}
+.rs-audit-host{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.rs-audit-host.rs-hidden{display:none}
+.rs-audit-host .aw-audit-panel{flex:1;min-height:0}
 
 /* Diff division */
 .rs-diff{display:flex;flex-direction:column;height:100%;min-height:0}
