@@ -87,8 +87,16 @@ const LABEL_MATCHERS: ReadonlyArray<{
   inline: new RegExp(`^\\s*${body}\\s*[：:]`, 'iu'),
 }))
 
+// Pacing is a label family like the others (spec §13.2): a Markdown heading
+// form or a line-start inline-label form — a prose substring is never promoted.
 const PACING_HEADING_RE =
   /^\s{0,3}#{1,6}\s*(?:节奏原则|节奏规则|Pacing\s+Rules?|Pacing|节奏).*$/iu
+const PACING_INLINE_RE =
+  /^\s*(?:节奏原则|节奏规则|Pacing\s+Rules?|Pacing|节奏)\s*[：:]/iu
+
+function isPacingLabelLine(text: string): boolean {
+  return PACING_HEADING_RE.test(text) || PACING_INLINE_RE.test(text)
+}
 
 const HEADER_PARSE_RE = new RegExp(
   `^#{1,6}\\s*(第\\s*(${CHINESE_VOLUME_NUMERAL})\\s*卷|卷\\s*(${CHINESE_VOLUME_NUMERAL})|Volume\\s+(\\d+)|Vol\\.?\\s*(\\d+))\\s*(.*)$`,
@@ -276,12 +284,12 @@ export function parseVolumeMap(raw: string): ParsedVolumeMap {
     }
   }
 
-  // Pacing: the first anchored pacing heading outside volume-header lines.
-  // Its block runs to the next volume header (or raw end) and is excluded
-  // from adjacent volume/leading complements.
+  // Pacing: the first anchored pacing label (heading or line-start inline)
+  // outside volume-header lines. Its block runs to the next volume header
+  // (or raw end) and is excluded from adjacent volume/leading complements.
   const headerStartSet = new Set(headerStarts)
   const pacingLine = lines.find(
-    (line) => !headerStartSet.has(line.from) && PACING_HEADING_RE.test(line.text),
+    (line) => !headerStartSet.has(line.from) && isPacingLabelLine(line.text),
   )
   let pacing: SourceSlice | null = null
   let pacingFrom = -1

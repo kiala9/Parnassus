@@ -297,6 +297,30 @@ describe('parseVolumeMap · pacing', () => {
     expect(parseVolumeMap(ONE_VOLUME).pacing).toBeNull()
     expect(parseVolumeMap(FIVE_VOLUMES).pacing).toBeNull()
   })
+
+  it('line-start inline 节奏原则 label is extracted as pacing, not the last volume', () => {
+    const raw = '## 第一卷\n目标：走出港口。\n\n节奏原则：每卷至少一个小高潮。\n补充节奏说明行。'
+    const parsed = parseVolumeMap(raw)
+    expect(parsed.pacing?.text).toBe('节奏原则：每卷至少一个小高潮。\n补充节奏说明行。')
+    expect(parsed.volumes).toHaveLength(1)
+    expect(parsed.volumes[0]!.source.text).not.toContain('节奏原则')
+  })
+
+  it('line-start inline Pacing label (English) is extracted as pacing', () => {
+    const raw = '## Volume 1\n目标：走出港口。\n\nPacing: slow burn first act.'
+    const parsed = parseVolumeMap(raw)
+    expect(parsed.pacing?.text).toBe('Pacing: slow burn first act.')
+    expect(parsed.volumes[0]!.source.text).not.toContain('Pacing')
+  })
+
+  it('a mid-line prose mention of 节奏原则 is never promoted to pacing', () => {
+    const raw = '## 第一卷\n正文提及节奏原则但不是字段：应留在卷内。\n目标：走出港口。'
+    const parsed = parseVolumeMap(raw)
+    expect(parsed.pacing).toBeNull()
+    const volume = parsed.volumes[0]!
+    const remainderText = volume.remainder.map((slice) => slice.text).join('\n')
+    expect(remainderText).toContain('正文提及节奏原则但不是字段：应留在卷内。')
+  })
 })
 
 describe('parseVolumeMap · malformed input', () => {
