@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EditorView } from '@codemirror/view'
 import type {
   BookBibleDraftIndex,
   BookBibleDraftEditableContent,
@@ -1124,12 +1125,42 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
     expect(screen.getByTestId('audit-host').querySelector('.aw-audit-panel')).not.toBeNull()
   })
 
-  it('case 7: preview hides mutable shells; full tab restores marker section', async () => {
+  it('case 7: preview hides mutable shells; full tab restores working-diff + marker', async () => {
+    // Brief: fixture with workingDiffStats — must enter working edit state and
+    // produce a real field delta so .aw-working-diff would render under full
+    // presentation. A pure viewing fixture makes the preview absence assertion
+    // false-green if the presentation gate is deleted.
     installMusesMocks(makeDraftWithPendingHookMarker())
-    renderWorkshop()
+    if (!('ResizeObserver' in globalThis)) {
+      ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      }
+    }
+    const { container } = renderWorkshop()
     await screen.findByText('V2 story active')
+
+    // Enter working edit on storyFrame and produce a non-empty field diff.
+    await userEvent.click(screen.getByRole('button', { name: /编辑 storyFrame/ }))
+    await waitFor(() => {
+      expect(container.querySelector('.aw-cm-host[data-editable="true"] .cm-content')).toBeTruthy()
+    })
+    const cmContent = container.querySelector('.cm-content') as HTMLElement
+    const view = EditorView.findFromDOM(cmContent)
+    if (!view) throw new Error('Expected CodeMirror EditorView for storyFrame edit')
+    const delta = '【working-diff fixture】额外编辑进度用文本'.repeat(3)
+    act(() => {
+      view.dispatch({
+        changes: { from: view.state.doc.length, insert: delta },
+      })
+    })
+    // Sanity: full presentation would show working-diff once the panel is open
+    // (asserted after promotion). Still in preview-closed state here.
+
     fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
     const island = document.getElementById('aw-audit-preview')!
+    // Preview gate must hide the card even though workingDiffStats is live.
     expect(island.querySelector('.aw-working-diff')).toBeNull()
     expect(island.querySelector('.aw-marker-section')).toBeNull()
     expect(island.querySelector('.aw-marker-batch-bar')).toBeNull()
@@ -1138,6 +1169,10 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
     fireEvent.click(within(island).getByRole('button', { name: /固定到侧栏/ }))
     await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
     const host = screen.getByTestId('audit-host')
+    // Full presentation restores working-diff (proves fixture actually produced stats).
+    await waitFor(() => {
+      expect(host.querySelector('.aw-working-diff')).not.toBeNull()
+    })
     expect(host.querySelector('.aw-marker-section')).not.toBeNull()
     await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
     // Full presentation restores batch checkboxes on open issues.
