@@ -393,4 +393,134 @@ describe('SectionIssueCard shared controller', () => {
       expect(aiBtn).not.toBeNull()
     },
   )
+
+  it.each(['error', 'aborted'] as const)(
+    'inline Retry after terminal %s clears the slot and starts a second stream IPC',
+    async (terminal) => {
+      function TerminalDriver({ children }: { children: ReactNode }) {
+        const { dispatch, state } = useMarkerRevision()
+        const doneRef = useRef(false)
+        useEffect(() => {
+          if (doneRef.current) return
+          if (state.mode !== 'loaded' || !state.streaming) return
+          if (state.streaming.status !== 'streaming') return
+          // Only terminalize the first stream id.
+          if (state.streaming.streamId !== 'stream-1') return
+          doneRef.current = true
+          dispatch({
+            type: 'AI_REVISE_DONE',
+            streamId: 'stream-1',
+            status: terminal,
+            ...(terminal === 'error' ? { error: 'boom' } : {}),
+          })
+        }, [dispatch, state])
+        return <>{children}</>
+      }
+
+      const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+      start
+        .mockResolvedValueOnce({ streamId: 'stream-1' })
+        .mockResolvedValueOnce({ streamId: 'stream-2' })
+
+      render(
+        <MarkerRevisionProvider>
+          <MarkersLoader>
+            <TerminalDriver>
+              <SectionIssueCard
+                issue={issue}
+                status="open"
+                variant="inline"
+                field="roles"
+                bookId="book-1"
+                sectionText="old role text more"
+                onManualEdit={vi.fn()}
+              />
+            </TerminalDriver>
+            <StateProbe />
+          </MarkersLoader>
+        </MarkerRevisionProvider>,
+      )
+
+      // Inline AI opens a prompt first; confirm to start the stream.
+      await userEvent.click(screen.getByRole('button', { name: 'AI 改' }))
+      await userEvent.click(screen.getByRole('button', { name: '开始改写' }))
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+      })
+      expect(start).toHaveBeenCalledTimes(1)
+
+      await userEvent.click(screen.getByRole('button', { name: '重试' }))
+      await waitFor(() => {
+        expect(start).toHaveBeenCalledTimes(2)
+      })
+      await waitFor(() => {
+        expect(readState().streamingIssueId).toBe('issue-1')
+      })
+    },
+  )
+
+  it('disables AI start on every card while any stream slot is live (two-issue)', async () => {
+    const issueB: MarkerIssue = {
+      ...issue,
+      id: 'issue-2',
+      description: 'second issue',
+      suggestion: 'other suggestion',
+    }
+
+    function LoadTwo({ children }: { children: ReactNode }) {
+      const { dispatch } = useMarkerRevision()
+      const loadedRef = useRef(false)
+      useEffect(() => {
+        if (loadedRef.current) return
+        loadedRef.current = true
+        dispatch({
+          type: 'MARKERS_LOADED',
+          draftIndex: 0,
+          revision: 1,
+          markerResult: {
+            ...markerResult,
+            issues: [issue, issueB],
+          },
+          issueStates: { 'issue-1': 'open', 'issue-2': 'open' },
+        })
+      }, [dispatch])
+      return <>{children}</>
+    }
+
+    const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+    render(
+      <MarkerRevisionProvider>
+        <LoadTwo>
+          <SectionIssueCard
+            issue={issue}
+            status="open"
+            variant="rail"
+            field="roles"
+            bookId="book-1"
+            onManualEdit={vi.fn()}
+          />
+          <SectionIssueCard
+            issue={issueB}
+            status="open"
+            variant="rail"
+            field="roles"
+            bookId="book-1"
+            onManualEdit={vi.fn()}
+          />
+          <StateProbe />
+        </LoadTwo>
+      </MarkerRevisionProvider>,
+    )
+
+    const aiButtons = screen.getAllByRole('button', { name: 'AI 改' })
+    expect(aiButtons).toHaveLength(2)
+    await userEvent.click(aiButtons[0]!)
+    await waitFor(() => expect(readState().streamingIssueId).toBe('issue-1'))
+
+    const after = screen.getAllByRole('button', { name: 'AI 改' })
+    expect(after.every((btn) => (btn as HTMLButtonElement).disabled)).toBe(true)
+    const calls = start.mock.calls.length
+    await userEvent.click(after[1]!)
+    expect(start.mock.calls.length).toBe(calls)
+  })
 })

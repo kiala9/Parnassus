@@ -102,11 +102,18 @@ export function SectionIssueCard({
     dispatch?.({ type: 'SCROLL_TO_ISSUE', issueId: issue.id })
   }
 
-  const startStream = async (prompt: string) => {
+  const anyStreamLive =
+    markerState?.mode === 'loaded' && markerState.streaming !== null
+
+  // `allowWhileSlotClearing` is only for inline Retry: AI_REVISE_RETRY has
+  // already been dispatched (or is about to clear the slot) so the render-
+  // closure guard on streaming must not block the replacement IPC.
+  const startStream = async (
+    prompt: string,
+    opts?: { allowWhileSlotClearing?: boolean },
+  ) => {
     if (!canDriveStream || !bookId || draftIndex === null || baseRevision === null) return
-    // Guard: do not open a second backend stream while any stream slot is live
-    // (including complete/error/aborted awaiting inline accept/reject/retry).
-    if (markerState?.mode === 'loaded' && markerState.streaming !== null) return
+    if (!opts?.allowWhileSlotClearing && anyStreamLive) return
     selectAndLocate()
     try {
       const r = await window.muses?.pipeline.startBookBibleRevisionStream({
@@ -197,8 +204,10 @@ export function SectionIssueCard({
 
   const retryStream = async (prompt: string) => {
     if (!dispatch) return
+    // Clear the terminal slot first; startStream bypasses the stale-closure
+    // anyStreamLive guard so the replacement IPC can fire.
     dispatch({ type: 'AI_REVISE_RETRY', issueId: issue.id })
-    await startStream(prompt)
+    await startStream(prompt, { allowWhileSlotClearing: true })
   }
 
   const handleManualEdit = () => {
@@ -239,7 +248,9 @@ export function SectionIssueCard({
     optionalProps.disabled = true
   }
 
-  if (canDriveStream) {
+  // New-start AI is globally unavailable while any stream slot exists
+  // (prevents dead-click on other cards). Inline Retry uses onRetryStream.
+  if (canDriveStream && !anyStreamLive) {
     optionalProps.onAIRevise = (prompt) => { void startStream(prompt) }
   }
 
