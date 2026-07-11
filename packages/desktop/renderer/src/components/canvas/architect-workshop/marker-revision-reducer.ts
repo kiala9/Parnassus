@@ -47,6 +47,7 @@ export type MarkerRevisionState =
       checked: CheckedIssues
       streaming: StreamingState | null
       batch: BatchState | null
+      selectedIssueId: string | null
       scrollRequest: { issueId: string; nonce: number } | null
     }
   | {
@@ -171,6 +172,7 @@ export function markerRevisionReducer(
         checked: { ids: [] },
         streaming: null,
         batch: null,
+        selectedIssueId: null,
         scrollRequest: null,
       }
 
@@ -187,9 +189,12 @@ export function markerRevisionReducer(
 
     case 'UPDATE_ISSUE_STATE': {
       if (state.mode !== 'loaded') return state
+      const clearsSelection =
+        action.status !== 'open' && state.selectedIssueId === action.issueId
       return {
         ...state,
         issueStates: { ...state.issueStates, [action.issueId]: action.status },
+        selectedIssueId: clearsSelection ? null : state.selectedIssueId,
       }
     }
 
@@ -260,6 +265,8 @@ export function markerRevisionReducer(
           ...state.issueStates,
           [action.issueId]: 'accepted',
         },
+        selectedIssueId:
+          state.selectedIssueId === action.issueId ? null : state.selectedIssueId,
       }
     }
 
@@ -365,9 +372,14 @@ export function markerRevisionReducer(
 
     case 'SCROLL_TO_ISSUE': {
       if (state.mode !== 'loaded') return state
+      const exists = state.markerResult.issues.some(
+        (issue) => issue.id === action.issueId,
+      )
+      if (!exists) return state
       const prev = state.scrollRequest?.nonce ?? 0
       return {
         ...state,
+        selectedIssueId: action.issueId,
         scrollRequest: { issueId: action.issueId, nonce: prev + 1 },
       }
     }
