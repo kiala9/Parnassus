@@ -782,7 +782,11 @@
 }
 .aw-volume-index{color:var(--brand-hover);font:700 8.5px/1 var(--font-mono)}
 .aw-volume-copy{min-width:0}
-.aw-volume-copy strong{
+/* Cascade-sensitive vocabulary is scoped under .aw-volume-map (0,2,1) so the
+   generic equal-specificity .aw-section-content descendant rules (12px
+   margins, 2em text-indent, 22px list inset) can never override it,
+   regardless of source order. */
+.aw-volume-map .aw-volume-copy strong{
   display:block;overflow:hidden;
   color:inherit;font:650 8.5px/1.15 var(--font-serif);
   white-space:nowrap;text-overflow:ellipsis;
@@ -826,11 +830,11 @@
   background:var(--brand-soft);
   box-shadow:0 0 0 1px var(--brand);
 }
-.aw-volume-block > :first-child{margin-top:0}
-.aw-volume-block p{margin:0 0 4px}
-.aw-volume-block p:last-child{margin-bottom:0}
-.aw-volume-block ul,
-.aw-volume-block ol{margin:0;padding-left:14px}
+.aw-volume-map .aw-volume-block > :first-child{margin-top:0}
+.aw-volume-map .aw-volume-block p{margin:0 0 4px;color:inherit;text-indent:0}
+.aw-volume-map .aw-volume-block p:last-child{margin-bottom:0}
+.aw-volume-map .aw-volume-block ul,
+.aw-volume-map .aw-volume-block ol{margin:0;padding-left:14px}
 .aw-volume-issue-slot{margin-top:5px}
 .aw-volume-pacing{
   display:flex;align-items:center;gap:6px;
@@ -840,7 +844,7 @@
   width:15px;height:1px;content:'';flex:0 0 auto;
   background:var(--gold);
 }
-.aw-volume-pacing p{margin:0}
+.aw-volume-map .aw-volume-pacing p{margin:0;text-indent:0}
 @container draft-viewer (max-width:519px){
   .aw-volume-card.is-active{flex-basis:calc(100% - 8px)}
   .aw-volume-card-body{grid-template-columns:minmax(0,1fr)}

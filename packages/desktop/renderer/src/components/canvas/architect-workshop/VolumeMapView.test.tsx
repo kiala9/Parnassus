@@ -338,6 +338,118 @@ describe('VolumeMapView issue placement', () => {
   })
 })
 
+describe('VolumeMapView review regressions (0592801a findings)', () => {
+  it('an exact theme/tone issue selects its rendered block and mounts the sibling card', async () => {
+    const issue = makeIssue('i-tone', {
+      anchor: { ...rangeOf(RAW, '昂扬 → 窒息'), matchQuality: 'exact' },
+    })
+    const { container } = render(
+      <VolumeMapView
+        {...makeProps({
+          issues: [issue],
+          issueStates: { 'i-tone': 'open' },
+          annotationsVisible: true,
+          selectedIssueId: 'i-tone',
+        })}
+      />,
+    )
+    await userEvent.click(screen.getByRole('tab', { name: /借名渡海/ }))
+
+    const selected = container.querySelectorAll<HTMLElement>('.aw-volume-block.is-selected')
+    expect(selected).toHaveLength(1)
+    expect(selected[0]!.textContent).toContain('昂扬 → 窒息')
+
+    const slot = container.querySelector<HTMLElement>(
+      '.aw-volume-issue-slot[data-issue-id="i-tone"]',
+    )
+    expect(slot).not.toBeNull()
+    expect(slot?.previousElementSibling).toBe(selected[0])
+    expect(screen.getByTestId('issue-card-i-tone')).toBeInTheDocument()
+  })
+
+  it('resets active card and roving tab stop when an edit invalidates every volume id', async () => {
+    const { container, rerender } = render(<VolumeMapView {...makeProps()} />)
+    await userEvent.click(screen.getByRole('tab', { name: /借名渡海/ }))
+    expect(activeCard(container).dataset.volumeId).toBe(PARSED.volumes[1]!.id)
+
+    const shifted = `前言改动行。\n\n${RAW}`
+    const shiftedParsed = parseVolumeMap(shifted)
+    rerender(<VolumeMapView {...makeProps({ raw: shifted, parsed: shiftedParsed })} />)
+
+    expect(activeCard(container).dataset.volumeId).toBe(shiftedParsed.volumes[0]!.id)
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.filter((tab) => tab.tabIndex === 0)).toHaveLength(1)
+    expect(tabs[0]!.tabIndex).toBe(0)
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('keeps exactly one reachable tab stop after the volume count shrinks', async () => {
+    const { rerender } = render(<VolumeMapView {...makeProps()} />)
+    await userEvent.click(screen.getByRole('tab', { name: /永夜归鞘/ }))
+
+    const twoRaw = [
+      '## 第一卷 甲',
+      '### Objective',
+      '目标甲。',
+      '',
+      '## 第二卷 乙',
+      '### Objective',
+      '目标乙。',
+    ].join('\n')
+    const twoParsed = parseVolumeMap(twoRaw)
+    rerender(<VolumeMapView {...makeProps({ raw: twoRaw, parsed: twoParsed })} />)
+
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs).toHaveLength(2)
+    expect(tabs.filter((tab) => tab.tabIndex === 0)).toHaveLength(1)
+  })
+
+  it('a scrollRequest activation moves the roving tab stop to the owning volume', () => {
+    const issue = makeIssue('i5', {
+      anchor: { ...rangeOf(RAW, '封闭海眼。'), matchQuality: 'exact' },
+    })
+    render(
+      <VolumeMapView
+        {...makeProps({
+          issues: [issue],
+          issueStates: { i5: 'open' },
+          annotationsVisible: true,
+          scrollRequest: { issueId: 'i5', nonce: 1 },
+        })}
+      />,
+    )
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs[4]!.tabIndex).toBe(0)
+    expect(tabs.filter((tab) => tab.tabIndex === 0)).toHaveLength(1)
+  })
+
+  it('an invalid numeric anchor on a volume-only location lands after the last preserved block', async () => {
+    const issue = makeIssue('i-neg', {
+      evidence: '## 第五卷 永夜归鞘',
+      anchor: { matchQuality: 'fuzzy', charStart: -5, charEnd: -1 },
+    })
+    const { container } = render(
+      <VolumeMapView
+        {...makeProps({
+          issues: [issue],
+          issueStates: { 'i-neg': 'open' },
+          annotationsVisible: true,
+        })}
+      />,
+    )
+    await userEvent.click(screen.getByRole('tab', { name: /永夜归鞘/ }))
+
+    const slot = container.querySelector<HTMLElement>(
+      '.aw-volume-issue-slot[data-issue-id="i-neg"]',
+    )
+    expect(slot).not.toBeNull()
+    const anchorBlock = slot?.previousElementSibling as HTMLElement
+    expect(anchorBlock.classList.contains('aw-volume-block')).toBe(true)
+    // Last preserved block of the volume, not the first/nearest-to-garbage.
+    expect(anchorBlock.textContent).toContain('海眼封闭。')
+  })
+})
+
 describe('VolumeMapView fallback', () => {
   it('returns null for parsed:false input instead of a blank selector', () => {
     const raw = '没有卷头的自由文本。'

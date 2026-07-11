@@ -73,6 +73,9 @@ interface RenderBlock {
 
 function volumeBlocks(volume: ParsedVolume): RenderBlock[] {
   const blocks: RenderBlock[] = []
+  if (volume.themeTone) {
+    blocks.push({ key: 'themeTone', kind: 'themeTone', slice: volume.themeTone, column: 'main' })
+  }
   if (volume.objective) {
     blocks.push({ key: 'objective', kind: 'objective', slice: volume.objective, column: 'main' })
   }
@@ -106,18 +109,26 @@ function anchorBlockKey(
   blocks: readonly RenderBlock[],
   location: VolumeIssueLocation,
   issue: MarkerIssue,
+  volume: ParsedVolume,
 ): string | null {
   if (blocks.length === 0) return null
+  // A semantic location must land on its exact rendered block — a stale or
+  // unrendered slice never degrades to nearest-block placement.
   if (location.sliceKind !== null) {
     const exact = blocks.find(
       (block) => block.slice.from === location.from && block.slice.to === location.to,
     )
-    if (exact) return exact.key
+    return exact ? exact.key : null
   }
-  // Volume-only location: deterministic nearest preserved block by absolute
-  // distance to the issue's valid anchor start; without one, the last block.
+  // Volume-only location (the only approved nearest-block path): use the
+  // issue's anchor start only when it is a real offset inside this volume;
+  // otherwise the last preserved block.
   const anchorStart = issue.anchor.charStart
-  if (typeof anchorStart !== 'number') return blocks[blocks.length - 1]!.key
+  const validAnchor =
+    typeof anchorStart === 'number' &&
+    anchorStart >= volume.source.from &&
+    anchorStart < volume.source.to
+  if (!validAnchor) return blocks[blocks.length - 1]!.key
   let best = blocks[0]!
   let bestDistance = Number.POSITIVE_INFINITY
   for (const block of blocks) {
@@ -145,6 +156,21 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
   const activeVolume = volumes.find((volume) => volume.id === activeId) ?? volumes[0] ?? null
 
   const [focusIndex, setFocusIndex] = useState(0)
+
+  // P1b (review 0592801a): parser ids embed source offsets, so ordinary edits
+  // can invalidate every id. Re-sync state whenever the parsed volumes change:
+  // a vanished active id resets selection AND the roving tab stop together; a
+  // stale roving index (count shrink) is pulled back onto the active card.
+  useEffect(() => {
+    const index = volumes.findIndex((volume) => volume.id === activeId)
+    if (index === -1) {
+      setActiveId(volumes[0]?.id ?? null)
+      setFocusIndex(0)
+      return
+    }
+    setFocusIndex((previous) => (previous >= volumes.length ? index : previous))
+  }, [volumes, activeId])
+
   const cardRefs = useRef(new Map<string, HTMLElement>())
   const selectorRefs = useRef(new Map<string, HTMLButtonElement>())
   const rootRef = useRef<HTMLDivElement>(null)
@@ -205,7 +231,10 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
     if (!located) return
     pendingScroll.current = { issueId: located.issue.id, location: located.location }
     setActiveId(located.location.volumeId)
-  }, [scrollRequest, annotationsVisible, locatedIssues])
+    // Keep the roving tab stop on the volume a request just activated.
+    const index = volumes.findIndex((volume) => volume.id === located.location.volumeId)
+    if (index >= 0) setFocusIndex(index)
+  }, [scrollRequest, annotationsVisible, locatedIssues, volumes])
 
   useEffect(() => {
     const pending = pendingScroll.current
@@ -239,7 +268,7 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
     const issuesByBlock = new Map<string, MarkerIssue[]>()
     for (const { issue, location } of locatedIssues) {
       if (location.volumeId !== volume.id) continue
-      const key = anchorBlockKey(blocks, location, issue)
+      const key = anchorBlockKey(blocks, location, issue, volume)
       if (key === null) continue
       const list = issuesByBlock.get(key) ?? []
       list.push(issue)

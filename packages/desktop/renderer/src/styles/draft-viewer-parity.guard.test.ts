@@ -250,6 +250,22 @@ describe('Task 7 volume map selector geometry', () => {
     ])
   })
 
+  it('pins cascade-sensitive volume vocabulary against generic content rules', () => {
+    expectDeclarations('.aw-volume-map .aw-volume-block p', [
+      'margin:0 0 4px',
+      'color:inherit',
+      'text-indent:0',
+    ])
+    expectDeclarations('.aw-volume-map .aw-volume-block ol', [
+      'margin:0',
+      'padding-left:14px',
+    ])
+    expectDeclarations('.aw-volume-map .aw-volume-copy strong', [
+      'font:650 8.5px/1.15 var(--font-serif)',
+    ])
+    expectDeclarations('.aw-volume-map .aw-volume-pacing p', ['margin:0'])
+  })
+
   it('flattens the active card under the narrow container band', () => {
     expect(css).toMatch(
       /@container draft-viewer \(max-width:519px\)[\s\S]*?\.aw-volume-card\.is-active\{[^}]*flex-basis:calc\(100% - 8px\)/,
