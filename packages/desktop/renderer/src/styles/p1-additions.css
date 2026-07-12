@@ -4218,3 +4218,8 @@
   font:500 11px var(--font-sans);cursor:pointer;
 }
 .aw-header-audit-btn:hover{color:var(--text-1);background:var(--brand-soft-hover)}
+.aw-header-audit-btn[aria-pressed="true"]{
+  color:var(--text-1);border-color:var(--brand);background:rgb(53,36,33);
+  box-shadow:var(--inset-highlight);
+}
+.aw-header-audit-btn[aria-pressed="true"]:hover{background:rgb(53,36,33)}

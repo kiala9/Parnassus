@@ -313,4 +313,10 @@ describe('D3 Task 6 single body and audit pane fit', () => {
     expect(globals).toMatch(/\.rs-audit-host\{[^}]*overflow:hidden/s)
     expect(globals).not.toMatch(/\.rs-audit-host\{[^}]*overflow-y:auto/s)
   })
+
+  it('distinguishes the on-board audit trigger from its idle treatment', () => {
+    expectDeclarations('.aw-header-audit-btn[aria-pressed="true"]', [
+      'background:rgb(53,36,33)',
+    ])
+  })
 })

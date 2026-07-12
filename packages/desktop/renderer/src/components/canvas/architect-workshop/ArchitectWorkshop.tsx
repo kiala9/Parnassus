@@ -193,6 +193,14 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     closePreview()
     openTab('架构评审')
   }, [openTab, closePreview])
+  const toggleAudit = useCallback(() => {
+    closePreview()
+    if (auditTabActive) {
+      closeAuditTab()
+      return
+    }
+    openTab('架构评审')
+  }, [auditTabActive, closeAuditTab, closePreview, openTab])
 
   useEffect(() => {
     if (!previewAnchor) return
@@ -839,8 +847,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             ref={auditTriggerRef}
             type="button"
             className="aw-header-audit-btn"
-            title="在右侧 Transcript 打开架构评审"
+            title={auditTabActive
+              ? '关闭右侧 Transcript 架构评审'
+              : '在右侧 Transcript 打开架构评审'}
             aria-haspopup="dialog"
+            aria-pressed={auditTabActive}
             aria-expanded={previewAnchor !== null}
             {...(previewAnchor ? { 'aria-controls': 'aw-audit-preview' } : {})}
             onPointerEnter={openPreview}
@@ -859,7 +870,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
               }
               schedulePreviewClose()
             }}
-            onClick={promoteAudit}
+            onClick={toggleAudit}
           >
             <IconEye size={12} />
             <span>查看评审</span>

@@ -1267,6 +1267,26 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
     expect(screen.getByTestId('audit-host').querySelector('.aw-audit-panel')).not.toBeNull()
   })
 
+  it('case 9b: 查看评审 toggles the active transcript audit host closed', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    const trigger = screen.getByRole('button', { name: /查看评审/ })
+
+    expect(trigger).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-pressed', 'true')
+    expect(auditProbe.active).toBe(true)
+    expect(screen.getByTestId('audit-host').querySelector('.aw-audit-panel')).not.toBeNull()
+
+    fireEvent.click(trigger)
+    await waitFor(() => expect(auditProbe.tab).toBeNull())
+    expect(auditProbe.active).toBe(false)
+    expect(trigger).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByTestId('audit-host')).toBeNull()
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('case 10: trigger ARIA mirrors preview open/close', async () => {
     installMusesMocks(makeDraft())
     renderWorkshop()
