@@ -19,7 +19,7 @@ function ViewButton({
 }: Pick<SectionRewriteToolbarProps, 'view' | 'onToggleView'>) {
   return (
     <button
-      className="rx-btn rx-btn-view"
+      className="rx-btn"
       onClick={onToggleView}
       title={view === 'new' ? '原地查看原文（纯视图，接受仍落改文）' : '切回改文'}
       aria-label={view === 'new' ? '看原文' : '看改文'}

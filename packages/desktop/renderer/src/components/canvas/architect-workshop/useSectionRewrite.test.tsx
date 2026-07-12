@@ -86,6 +86,20 @@ function renderAdapter(args: HookArgs = defaultArgs) {
 
 type AdapterHarness = ReturnType<typeof renderAdapter>
 
+function deferred<T>() {
+  let resolve: ((value: T) => void) | undefined
+  let reject: ((reason?: unknown) => void) | undefined
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return {
+    promise,
+    resolve: (value: T) => resolve?.(value),
+    reject: (reason?: unknown) => reject?.(reason),
+  }
+}
+
 function loadMarkers(
   harness: AdapterHarness,
   issues: readonly MarkerIssue[] = markerResult.issues,
@@ -249,8 +263,11 @@ describe('useSectionRewrite', () => {
   })
 
   it('accepts after IPC success, projects the resolved merge, then clears the slot', async () => {
-    const onContentAccepted = vi.fn()
-    const harness = renderAdapter({ ...defaultArgs, onContentAccepted })
+    let harness: AdapterHarness
+    const onContentAccepted = vi.fn(() => {
+      expect(harness.result.current.rewrite.slot?.phase).toBe('done')
+    })
+    harness = renderAdapter({ ...defaultArgs, onContentAccepted })
     loadMarkers(harness)
     startStream(harness)
     appendCandidate(harness, 'new role text')
@@ -308,12 +325,124 @@ describe('useSectionRewrite', () => {
     )
   })
 
+  it('serializes accept against competing accept, restore, retry, and stop actions', async () => {
+    const acceptDeferred = deferred<void>()
+    const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+    accept.mockReturnValue(acceptDeferred.promise)
+    const onContentAccepted = vi.fn()
+    const harness = renderAdapter({ ...defaultArgs, onContentAccepted })
+    loadMarkers(harness)
+    startStream(harness)
+    appendCandidate(harness, 'new role text')
+    finishStream(harness, 'complete')
+    const lifecycle = harness.result.current.rewrite
+
+    let owner: Promise<void> | undefined
+    let duplicate: Promise<void> | undefined
+    let restore: Promise<void> | undefined
+    let retry: Promise<void> | undefined
+    act(() => {
+      owner = lifecycle.accept()
+      duplicate = lifecycle.accept()
+      restore = lifecycle.restore()
+      retry = lifecycle.retry('competing prompt')
+      lifecycle.stop()
+    })
+
+    const whilePending = {
+      acceptCalls: accept.mock.calls.length,
+      stopCalls: vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream).mock.calls.length,
+      startCalls: vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream).mock.calls.length,
+      phase: harness.result.current.rewrite.slot?.phase,
+    }
+    acceptDeferred.resolve(undefined)
+    await act(async () => {
+      await Promise.all([owner, duplicate, restore, retry])
+    })
+
+    expect(whilePending).toEqual({
+      acceptCalls: 1,
+      stopCalls: 0,
+      startCalls: 0,
+      phase: 'done',
+    })
+    expect(onContentAccepted).toHaveBeenCalledTimes(1)
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('does not let a stale accept project or clear an externally replaced stream', async () => {
+    const acceptDeferred = deferred<void>()
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+      .mockReturnValueOnce(acceptDeferred.promise)
+    const onContentAccepted = vi.fn()
+    const harness = renderAdapter({ ...defaultArgs, onContentAccepted })
+    loadMarkers(harness)
+    startStream(harness)
+    appendCandidate(harness, 'stale candidate')
+    finishStream(harness, 'complete')
+
+    let owner: Promise<void> | undefined
+    act(() => {
+      owner = harness.result.current.rewrite.accept()
+    })
+    act(() => {
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_RETRY',
+        issueId: 'issue-1',
+      })
+      harness.result.current.marker.dispatch({
+        type: 'START_AI_REVISE',
+        issueId: 'issue-1',
+        section: 'roles',
+        streamId: 'stream-replacement',
+      })
+    })
+    expect(harness.result.current.rewrite.slot?.streamId).toBe('stream-replacement')
+
+    acceptDeferred.resolve(undefined)
+    await act(async () => {
+      await owner
+    })
+
+    expect(onContentAccepted).not.toHaveBeenCalled()
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      streamId: 'stream-replacement',
+      phase: 'streaming',
+    })
+    expect(harness.result.current.marker.state).toMatchObject({
+      issueStates: { 'issue-1': 'open' },
+    })
+  })
+
+  it('releases lifecycle ownership after accept failure for explicit recovery', async () => {
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+      .mockRejectedValueOnce(new Error('accept failed'))
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startStream(harness)
+    finishStream(harness, 'complete')
+
+    await act(async () => {
+      await harness.result.current.rewrite.accept()
+    })
+    expect(harness.result.current.rewrite.slot?.phase).toBe('done')
+
+    await act(async () => {
+      await harness.result.current.rewrite.restore()
+    })
+    expect(window.muses!.pipeline.stopBookBibleRevisionStream).toHaveBeenCalledTimes(1)
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
   it('reloads and projects the sidecar before accepting an unresolved anchor', async () => {
     const unresolvedIssue: MarkerIssue = {
       ...storyIssue,
       anchor: { matchQuality: 'none' },
     }
-    const onContentAccepted = vi.fn()
+    let harness: AdapterHarness
+    const onContentAccepted = vi.fn(() => {
+      expect(harness.result.current.rewrite.slot?.phase).toBe('done')
+    })
     const args: HookArgs = {
       field: 'storyFrame',
       issues: [unresolvedIssue],
@@ -321,7 +450,7 @@ describe('useSectionRewrite', () => {
       sectionText: 'old world',
       onContentAccepted,
     }
-    const harness = renderAdapter(args)
+    harness = renderAdapter(args)
     loadMarkers(harness, [unresolvedIssue])
     startStream(harness, unresolvedIssue)
     appendCandidate(harness, 'candidate')
@@ -344,17 +473,27 @@ describe('useSectionRewrite', () => {
     const readSidecar = vi.mocked(window.muses!.pipeline.readWorkingSidecar)
     readSidecar.mockResolvedValueOnce(sidecar)
 
+    const acceptDeferred = deferred<void>()
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+      .mockReturnValueOnce(acceptDeferred.promise)
+
+    let operation: Promise<void> | undefined
+    act(() => {
+      operation = harness.result.current.rewrite.accept()
+    })
+
+    expect(readSidecar).not.toHaveBeenCalled()
+    expect(onContentAccepted).not.toHaveBeenCalled()
+    expect(harness.result.current.rewrite.slot?.phase).toBe('done')
+
+    acceptDeferred.resolve(undefined)
     await act(async () => {
-      await harness.result.current.rewrite.accept()
+      await operation
     })
 
     expect(readSidecar).toHaveBeenCalledWith('book-1', 0)
     expect(onContentAccepted).toHaveBeenCalledWith('persisted world')
     expect(harness.result.current.rewrite.slot).toBeNull()
-    const acceptOrder = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
-      .mock.invocationCallOrder[0]
-    const readOrder = readSidecar.mock.invocationCallOrder[0]
-    expect(acceptOrder).toBeLessThan(readOrder ?? Number.POSITIVE_INFINITY)
   })
 
   it('keeps the unresolved slot when the accepted sidecar field is not a string', async () => {
@@ -403,6 +542,33 @@ describe('useSectionRewrite', () => {
       bookId: 'book-1',
       streamId: 'stream-1',
     })
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('keeps restore ownership until its best-effort stop settles', async () => {
+    const stopDeferred = deferred<void>()
+    const stop = vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream)
+    stop.mockReturnValue(stopDeferred.promise)
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startStream(harness)
+    const lifecycle = harness.result.current.rewrite
+
+    let owner: Promise<void> | undefined
+    let duplicate: Promise<void> | undefined
+    act(() => {
+      owner = lifecycle.restore()
+      duplicate = lifecycle.restore()
+      lifecycle.stop()
+    })
+
+    const stopCallsWhilePending = stop.mock.calls.length
+    stopDeferred.resolve(undefined)
+    await act(async () => {
+      await Promise.all([owner, duplicate])
+    })
+
+    expect(stopCallsWhilePending).toBe(1)
     expect(harness.result.current.rewrite.slot).toBeNull()
   })
 
@@ -462,6 +628,84 @@ describe('useSectionRewrite', () => {
       })
     },
   )
+
+  it('keeps retry ownership while start is pending and blocks stale lifecycle closures', async () => {
+    const startDeferred = deferred<{ streamId: string }>()
+    const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+    start.mockReturnValue(startDeferred.promise)
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startStream(harness)
+    finishStream(harness, 'complete')
+    const lifecycle = harness.result.current.rewrite
+
+    let owner: Promise<void> | undefined
+    let duplicate: Promise<void> | undefined
+    let accept: Promise<void> | undefined
+    let restore: Promise<void> | undefined
+    act(() => {
+      owner = lifecycle.retry('first prompt')
+      duplicate = lifecycle.retry('second prompt')
+      accept = lifecycle.accept()
+      restore = lifecycle.restore()
+      lifecycle.stop()
+    })
+
+    const whilePending = {
+      startCalls: start.mock.calls.length,
+      acceptCalls: vi.mocked(window.muses!.pipeline.acceptBookBibleRevision).mock.calls.length,
+      stopCalls: vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream).mock.calls.length,
+    }
+    startDeferred.resolve({ streamId: 'stream-2' })
+    await act(async () => {
+      await Promise.all([owner, duplicate, accept, restore])
+    })
+
+    expect(whilePending).toEqual({
+      startCalls: 1,
+      acceptCalls: 0,
+      stopCalls: 0,
+    })
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      streamId: 'stream-2',
+      phase: 'streaming',
+    })
+  })
+
+  it('discards a retry result when an external stream takes the slot first', async () => {
+    const startDeferred = deferred<{ streamId: string }>()
+    vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+      .mockReturnValueOnce(startDeferred.promise)
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startStream(harness)
+    finishStream(harness, 'complete')
+
+    let owner: Promise<void> | undefined
+    act(() => {
+      owner = harness.result.current.rewrite.retry('first prompt')
+    })
+    act(() => {
+      harness.result.current.marker.dispatch({
+        type: 'START_AI_REVISE',
+        issueId: 'issue-1',
+        section: 'roles',
+        streamId: 'stream-external',
+      })
+    })
+    expect(harness.result.current.rewrite.slot?.streamId).toBe('stream-external')
+
+    startDeferred.resolve({ streamId: 'stream-orphan' })
+    await act(async () => {
+      await owner
+    })
+
+    expect(harness.result.current.rewrite.slot?.streamId).toBe('stream-external')
+    expect(window.muses!.pipeline.stopBookBibleRevisionStream).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      streamId: 'stream-orphan',
+    })
+  })
 
   it('toggles only the local view and resets it for a new stream id', async () => {
     const harness = renderAdapter()
@@ -627,7 +871,10 @@ describe('SectionRewriteToolbar', () => {
   it('renders view, accept, retry, and restore actions when done', () => {
     render(<SectionRewriteToolbar {...props} phase="done" />)
 
-    fireEvent.click(screen.getByRole('button', { name: '看原文' }))
+    const viewButton = screen.getByRole('button', { name: '看原文' })
+    expect(viewButton).toHaveClass('rx-btn')
+    expect(viewButton).not.toHaveClass('rx-btn-view')
+    fireEvent.click(viewButton)
     fireEvent.click(screen.getByRole('button', { name: '接受修改' }))
     fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
     fireEvent.click(screen.getByRole('button', { name: '放弃并还原' }))

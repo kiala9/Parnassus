@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   computeStructuredSectionAnchor,
   type AuditAnchor,
@@ -42,6 +42,10 @@ export interface SectionRewriteTarget {
   onRestore: () => void
   onStop: () => void
   onRetry: () => void
+}
+
+interface SectionRewriteOperationToken {
+  readonly streamId: string
 }
 
 function resolveAnchor(
@@ -94,6 +98,9 @@ export function useSectionRewrite(args: {
   const markerCtx = useOptionalMarkerRevision()
   const [view, setView] = useState<RxView>('new')
   const markerState = markerCtx?.state
+  const markerStateRef = useRef(markerState)
+  const operationRef = useRef<SectionRewriteOperationToken | null>(null)
+  markerStateRef.current = markerState
   const streaming = markerState?.mode === 'loaded' ? markerState.streaming : null
   const issue = useMemo(
     () => args.issues.find((candidate) => candidate.id === streaming?.issueId),
@@ -146,6 +153,42 @@ export function useSectionRewrite(args: {
     setView((currentView) => currentView === 'new' ? 'old' : 'new')
   }, [])
 
+  const acquireOperation = useCallback(
+    (streamIdToOwn: string): SectionRewriteOperationToken | null => {
+      if (operationRef.current !== null) return null
+      const token: SectionRewriteOperationToken = { streamId: streamIdToOwn }
+      operationRef.current = token
+      return token
+    },
+    [],
+  )
+
+  const ownsOperation = useCallback(
+    (token: SectionRewriteOperationToken): boolean => operationRef.current === token,
+    [],
+  )
+
+  const releaseOperation = useCallback((token: SectionRewriteOperationToken): void => {
+    if (operationRef.current === token) operationRef.current = null
+  }, [])
+
+  const isCurrentStream = useCallback((streamIdToCheck: string): boolean => {
+    const latest = markerStateRef.current
+    return (
+      latest?.mode === 'loaded' &&
+      latest.streaming?.streamId === streamIdToCheck
+    )
+  }, [])
+
+  const retrySlotIsAvailable = useCallback((previousStreamId: string): boolean => {
+    const latest = markerStateRef.current
+    if (latest?.mode !== 'loaded') return false
+    return (
+      latest.streaming === null ||
+      latest.streaming.streamId === previousStreamId
+    )
+  }, [])
+
   const accept = useCallback(async (): Promise<void> => {
     if (
       !markerCtx ||
@@ -173,69 +216,100 @@ export function useSectionRewrite(args: {
       return
     }
 
-    try {
-      await pipeline.acceptBookBibleRevision({
-        bookId: args.bookId,
-        draftIndex: markerCtx.state.draftIndex,
-        streamId: current.streamId,
-      })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      console.warn('acceptBookBibleRevision failed:', message)
-      return
-    }
+    const operation = acquireOperation(current.streamId)
+    if (!operation) return
 
-    if (anchorResolved) {
-      if (resolvedMerge !== null) args.onContentAccepted?.(resolvedMerge)
-    } else {
-      let sidecar
+    try {
       try {
-        sidecar = await pipeline.readWorkingSidecar(
-          args.bookId,
-          markerCtx.state.draftIndex,
-        )
+        await pipeline.acceptBookBibleRevision({
+          bookId: args.bookId,
+          draftIndex: markerCtx.state.draftIndex,
+          streamId: current.streamId,
+        })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        console.warn('readWorkingSidecar failed after rewrite accept:', message)
+        console.warn('acceptBookBibleRevision failed:', message)
         return
       }
-      const projected = sidecar?.content?.[args.field]
-      if (typeof projected !== 'string') {
-        console.warn(`Section rewrite sidecar invariant failed for field ${args.field}`)
-        return
-      }
-      args.onContentAccepted?.(projected)
-    }
+      if (!ownsOperation(operation) || !isCurrentStream(operation.streamId)) return
 
-    markerCtx.dispatch({ type: 'AI_REVISE_ACCEPT', issueId: issue.id })
+      if (anchorResolved) {
+        if (resolvedMerge !== null) args.onContentAccepted?.(resolvedMerge)
+      } else {
+        let sidecar
+        try {
+          sidecar = await pipeline.readWorkingSidecar(
+            args.bookId,
+            markerCtx.state.draftIndex,
+          )
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          console.warn('readWorkingSidecar failed after rewrite accept:', message)
+          return
+        }
+        if (!ownsOperation(operation) || !isCurrentStream(operation.streamId)) return
+        const projected = sidecar?.content?.[args.field]
+        if (typeof projected !== 'string') {
+          console.warn(`Section rewrite sidecar invariant failed for field ${args.field}`)
+          return
+        }
+        args.onContentAccepted?.(projected)
+      }
+
+      if (!ownsOperation(operation) || !isCurrentStream(operation.streamId)) return
+      markerCtx.dispatch({ type: 'AI_REVISE_ACCEPT', issueId: issue.id })
+    } finally {
+      releaseOperation(operation)
+    }
   }, [
+    acquireOperation,
     anchorResolved,
     args.bookId,
     args.field,
     args.onContentAccepted,
     args.sectionText,
     current,
+    isCurrentStream,
     issue,
     markerCtx,
+    ownsOperation,
+    releaseOperation,
   ])
 
   const restore = useCallback(async (): Promise<void> => {
     if (!markerCtx || markerCtx.state.mode !== 'loaded' || !current) return
-    if (
-      args.bookId &&
-      !current.streamId.startsWith('start-fail:') &&
-      window.muses?.pipeline
-    ) {
-      void window.muses.pipeline.stopBookBibleRevisionStream({
-        bookId: args.bookId,
-        streamId: current.streamId,
-      }).catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
-        console.warn('stopBookBibleRevisionStream failed:', message)
-      })
+    const operation = acquireOperation(current.streamId)
+    if (!operation) return
+    try {
+      let stopPromise: Promise<void> | null = null
+      if (
+        args.bookId &&
+        !current.streamId.startsWith('start-fail:') &&
+        window.muses?.pipeline
+      ) {
+        try {
+          stopPromise = window.muses.pipeline.stopBookBibleRevisionStream({
+            bookId: args.bookId,
+            streamId: current.streamId,
+          })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          console.warn('stopBookBibleRevisionStream failed:', message)
+        }
+      }
+      markerCtx.dispatch({ type: 'AI_REVISE_REJECT', issueId: current.issueId })
+      if (stopPromise) {
+        try {
+          await stopPromise
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          console.warn('stopBookBibleRevisionStream failed:', message)
+        }
+      }
+    } finally {
+      releaseOperation(operation)
     }
-    markerCtx.dispatch({ type: 'AI_REVISE_REJECT', issueId: current.issueId })
-  }, [args.bookId, current, markerCtx])
+  }, [acquireOperation, args.bookId, current, markerCtx, releaseOperation])
 
   const retry = useCallback(async (prompt: string): Promise<void> => {
     if (
@@ -250,57 +324,88 @@ export function useSectionRewrite(args: {
     }
     const pipeline = window.muses?.pipeline
     if (!pipeline) return
+    const operation = acquireOperation(current.streamId)
+    if (!operation) return
     const { draftIndex, revision: baseRevision } = markerCtx.state
     markerCtx.dispatch({ type: 'AI_REVISE_RETRY', issueId: current.issueId })
 
     try {
-      const result = await pipeline.startBookBibleRevisionStream({
-        bookId: args.bookId,
-        draftIndex,
-        baseRevision,
-        section: issue.section,
-        issueId: issue.id,
-        prompt,
-      })
-      if (result) {
+      try {
+        const result = await pipeline.startBookBibleRevisionStream({
+          bookId: args.bookId,
+          draftIndex,
+          baseRevision,
+          section: issue.section,
+          issueId: issue.id,
+          prompt,
+        })
+        if (!ownsOperation(operation)) return
+        if (!retrySlotIsAvailable(operation.streamId)) {
+          if (result) {
+            try {
+              await pipeline.stopBookBibleRevisionStream({
+                bookId: args.bookId,
+                streamId: result.streamId,
+              })
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error)
+              console.warn('stopBookBibleRevisionStream failed for stale retry:', message)
+            }
+          }
+          return
+        }
+        if (result) {
+          markerCtx.dispatch({
+            type: 'START_AI_REVISE',
+            issueId: issue.id,
+            section: issue.section,
+            streamId: result.streamId,
+          })
+          return
+        }
+        const localStreamId = `start-fail:${issue.id}`
         markerCtx.dispatch({
           type: 'START_AI_REVISE',
           issueId: issue.id,
           section: issue.section,
-          streamId: result.streamId,
+          streamId: localStreamId,
         })
-        return
+        markerCtx.dispatch({
+          type: 'AI_REVISE_DONE',
+          streamId: localStreamId,
+          status: 'error',
+          error: '改写未能启动',
+        })
+      } catch (error) {
+        if (!ownsOperation(operation) || !retrySlotIsAvailable(operation.streamId)) return
+        const message = error instanceof Error ? error.message : String(error)
+        const localStreamId = `start-fail:${issue.id}`
+        markerCtx.dispatch({
+          type: 'START_AI_REVISE',
+          issueId: issue.id,
+          section: issue.section,
+          streamId: localStreamId,
+        })
+        markerCtx.dispatch({
+          type: 'AI_REVISE_DONE',
+          streamId: localStreamId,
+          status: 'error',
+          error: message,
+        })
       }
-      const localStreamId = `start-fail:${issue.id}`
-      markerCtx.dispatch({
-        type: 'START_AI_REVISE',
-        issueId: issue.id,
-        section: issue.section,
-        streamId: localStreamId,
-      })
-      markerCtx.dispatch({
-        type: 'AI_REVISE_DONE',
-        streamId: localStreamId,
-        status: 'error',
-        error: '改写未能启动',
-      })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      const localStreamId = `start-fail:${issue.id}`
-      markerCtx.dispatch({
-        type: 'START_AI_REVISE',
-        issueId: issue.id,
-        section: issue.section,
-        streamId: localStreamId,
-      })
-      markerCtx.dispatch({
-        type: 'AI_REVISE_DONE',
-        streamId: localStreamId,
-        status: 'error',
-        error: message,
-      })
+    } finally {
+      releaseOperation(operation)
     }
-  }, [args.bookId, current, issue, markerCtx])
+  }, [
+    acquireOperation,
+    args.bookId,
+    current,
+    issue,
+    markerCtx,
+    ownsOperation,
+    releaseOperation,
+    retrySlotIsAvailable,
+  ])
 
   const stop = useCallback(() => {
     if (current?.status !== 'streaming') return
