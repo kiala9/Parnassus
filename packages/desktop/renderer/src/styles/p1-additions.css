@@ -4211,13 +4211,6 @@
 
 /* D3 Task 6 - single workshop body + transcript audit pane fit */
 .rs-audit-host .aw-audit-panel{margin:0;border-left:0;border-right:0;border-radius:0}
-.aw-header-audit-btn{
-  display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;
-  border:1px solid var(--brand-border);border-radius:var(--r-sm);
-  color:var(--brand-hover);background:var(--brand-soft);
-  font:500 11px var(--font-sans);cursor:pointer;
-}
-.aw-header-audit-btn:hover{color:var(--text-1);background:var(--brand-soft-hover)}
 .aw-header-audit-btn[aria-pressed="true"]{
   color:var(--text-1);border-color:var(--brand);background:rgb(53,36,33);
   box-shadow:var(--inset-highlight);

@@ -846,7 +846,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           <button
             ref={auditTriggerRef}
             type="button"
-            className="aw-header-audit-btn"
+            className="util-btn aw-header-audit-btn"
             title={auditTabActive
               ? '关闭右侧 Transcript 架构评审'
               : '在右侧 Transcript 打开架构评审'}

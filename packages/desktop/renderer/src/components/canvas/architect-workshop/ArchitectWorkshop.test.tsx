@@ -674,7 +674,7 @@ describe('ArchitectWorkshop audit portal + affordance', () => {
     installMusesMocks(makeDraft())
     const first = renderWorkshop()
     await screen.findByText('V2 story active')
-    expect(screen.getByRole('button', { name: /查看评审/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /查看评审/ })).toHaveClass('util-btn')
     first.unmount()
     installMusesMocks(makeUnauditedDraft())
     renderWorkshop()
