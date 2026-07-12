@@ -16,6 +16,7 @@ import {
   IconTrash,
 } from '../../icons'
 import { SectionAnnotationEditor } from './SectionAnnotationEditor'
+import type { SectionRewriteTarget } from './useSectionRewrite'
 
 export interface RolesFormEditorProps {
   raw: string
@@ -30,6 +31,8 @@ export interface RolesFormEditorProps {
    *  RolesFormEditor maps it to the role whose content contains those
    *  offsets and translates to that role's local coordinates. */
   streamRegion?: { from: number; to: number } | null
+  /** Semantic rewrite target in section coordinates; localized via editorFrom/editorTo. */
+  rewriteTarget?: SectionRewriteTarget
   /** When set, auto-expand the role that owns the issue and forward the
    *  request to that role's nested editor (with a fresh nonce so the
    *  nested editor's scroll effect re-fires). */
@@ -39,9 +42,16 @@ export interface RolesFormEditorProps {
 interface RoleBlockInfo {
   index: number
   content: string
-  /** Half-open document offsets of role.content inside `raw`. */
+  /** Half-open document offsets of the raw content span (post ---CONTENT---). */
   contentFrom: number
   contentTo: number
+  /**
+   * Parser-normalized offsets matching `role.content` after the leading
+   * newline strip performed by parseRolesSection. Prefer these for
+   * rewrite localization — do not subtract an ad-hoc off-by-one.
+   */
+  editorFrom: number
+  editorTo: number
 }
 
 interface ResolvedRoleIssues {
@@ -112,16 +122,68 @@ function indexRoleBlocks(
       nextRole && nextRole.index !== undefined
         ? contentFrom + nextRole.index
         : raw.length
+    // Mirror parseRolesSection: strip a single leading newline after the
+    // ---CONTENT--- marker so editor offsets align with role.content.
+    const roleContent = roles[roleIdx]!.content
+    let editorFrom = contentFrom
+    if (raw[editorFrom] === '\n') editorFrom += 1
+    const editorTo = editorFrom + roleContent.length
     info.push({
       index: roleIdx,
-      content: roles[roleIdx]!.content,
+      content: roleContent,
       contentFrom,
       contentTo,
+      editorFrom,
+      editorTo,
     })
     cursor = contentTo
     roleIdx++
   }
   return info
+}
+
+/**
+ * Translate a section-level rewrite range onto a single role's nested
+ * editor using parser-normalized editorFrom/editorTo. Returns null when
+ * localization fails (metadata hits, multi-role ambiguity, out of range).
+ */
+export function localizeRolesRewriteTarget(
+  raw: string,
+  target: SectionRewriteTarget,
+): { roleIndex: number; local: SectionRewriteTarget } | null {
+  const { slot } = target
+  if (!slot.anchorResolved) return null
+  const from = slot.anchor.charStart
+  const to = slot.anchor.charEnd
+  if (typeof from !== 'number' || typeof to !== 'number') return null
+  const { roles } = parseRolesSection(raw)
+  const blocks = indexRoleBlocks(raw, roles)
+  for (const block of blocks) {
+    if (block === null) continue
+    if (from < block.editorFrom || to > block.editorTo) continue
+    const localFrom = from - block.editorFrom
+    const localTo = to - block.editorFrom
+    if (localFrom < 0 || localTo > block.content.length || localFrom > localTo) {
+      return null
+    }
+    return {
+      roleIndex: block.index,
+      local: {
+        ...target,
+        slot: {
+          ...slot,
+          originalText: block.content.slice(localFrom, localTo),
+          anchor: {
+            ...slot.anchor,
+            charStart: localFrom,
+            charEnd: localTo,
+            line: lineOfOffset(block.content, localFrom),
+          },
+        },
+      },
+    }
+  }
+  return null
 }
 
 /**
@@ -222,6 +284,7 @@ export function RolesFormEditor({
   disabled,
   renderIssueCard,
   streamRegion,
+  rewriteTarget,
   scrollRequest,
 }: RolesFormEditorProps) {
   const parsed = useMemo(() => parseRolesSection(raw), [raw])
@@ -232,6 +295,10 @@ export function RolesFormEditor({
   const resolved = useMemo(
     () => resolveRoleMarkers(markerIssues ?? [], blocks),
     [markerIssues, blocks],
+  )
+  const localizedRewrite = useMemo(
+    () => (rewriteTarget ? localizeRolesRewriteTarget(raw, rewriteTarget) : null),
+    [raw, rewriteTarget],
   )
 
   // Expanded state per role index. Default: expand the first role + any
@@ -286,6 +353,19 @@ export function RolesFormEditor({
       return next
     })
   }, [scrollTargetRoleIdx])
+
+  // Rewrite-targeted roles expand by streamId independently of marker-card
+  // resolution — even when ordinary evidence matching says stale/ambiguous.
+  useEffect(() => {
+    if (!localizedRewrite) return
+    const roleIdx = localizedRewrite.roleIndex
+    setExpanded((prev) => {
+      if (prev.has(roleIdx)) return prev
+      const next = new Set(prev)
+      next.add(roleIdx)
+      return next
+    })
+  }, [localizedRewrite?.roleIndex, rewriteTarget?.slot.streamId, localizedRewrite])
 
   const emitChange = (
     nextRoles: ParsedRole[],
@@ -390,17 +470,21 @@ export function RolesFormEditor({
           const issues = resolved.perRole.get(idx) ?? []
           const isExpanded = expanded.has(idx)
           // Translate the section-level stream region to role-local
-          // coordinates when it falls inside this role's content range.
+          // coordinates using parser-normalized editor offsets.
           const localStreamRegion =
             streamRegion &&
             block &&
-            streamRegion.from >= block.contentFrom &&
-            streamRegion.to <= block.contentTo
+            streamRegion.from >= block.editorFrom &&
+            streamRegion.to <= block.editorTo
               ? {
-                  from: streamRegion.from - block.contentFrom,
-                  to: streamRegion.to - block.contentFrom,
+                  from: streamRegion.from - block.editorFrom,
+                  to: streamRegion.to - block.editorFrom,
                 }
               : null
+          const roleRewriteTarget =
+            localizedRewrite && localizedRewrite.roleIndex === idx
+              ? localizedRewrite.local
+              : undefined
           return (
             <li key={idx} className="aw-role-form-card">
               <header className="aw-role-form-head">
@@ -462,6 +546,7 @@ export function RolesFormEditor({
                       onChange={(next) => setRoleContent(idx, next)}
                       issues={issues}
                       streamRegion={localStreamRegion}
+                      {...(roleRewriteTarget ? { rewriteTarget: roleRewriteTarget } : {})}
                       scrollRequest={
                         scrollTargetRoleIdx === idx
                           ? scrollRequest ?? null

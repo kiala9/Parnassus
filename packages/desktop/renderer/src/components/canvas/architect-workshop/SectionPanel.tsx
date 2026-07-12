@@ -26,15 +26,27 @@ import {
   IconSparkle,
   IconX,
 } from '../../icons'
-import { SectionAnnotationEditor } from './SectionAnnotationEditor'
-import { parseVolumeMap, type ParsedVolumeMap } from './volume-map-parser'
+import { SectionAnnotationEditor, WorkshopRewriteSurface } from './SectionAnnotationEditor'
+import {
+  locateVolumeIssue,
+  parseVolumeMap,
+  type ParsedVolumeMap,
+  type VolumeIssueLocation,
+} from './volume-map-parser'
 import { VolumeMapView } from './VolumeMapView'
 import { CommentRail } from './CommentRail'
 import { SectionIssueCard } from './SectionIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { isLockedForSection } from './marker-revision-reducer'
-import { RolesFormEditor } from './RolesFormEditor'
-import { BookRulesFormEditor } from './BookRulesFormEditor'
+import { RolesFormEditor, localizeRolesRewriteTarget } from './RolesFormEditor'
+import {
+  BookRulesFormEditor,
+  localizeBookRulesRewriteTarget,
+} from './BookRulesFormEditor'
+import {
+  useSectionRewrite,
+  type SectionRewriteTarget,
+} from './useSectionRewrite'
 
 type EditableField = keyof BookBibleDraftEditableContent
 
@@ -219,20 +231,98 @@ export function SectionPanel({
     return isActive && targets ? req : null
   }, [markerCtx, issues, isActive])
 
-  // Streaming region (for cm-ed-region styling) — only when current section
-  // is the streamed one.
-  const streamRegion = useMemo(() => {
-    if (markerCtx?.state.mode !== 'loaded') return null
-    const stream = markerCtx.state.streaming
-    if (!stream) return null
-    if (stream.section !== field) return null
-    const issue = issues.find((i) => i.id === stream.issueId)
-    if (!issue) return null
-    if (issue.anchor.charStart === undefined) return null
-    const from = issue.anchor.charStart
-    const to = issue.anchor.charEnd ?? from
-    return { from, to }
-  }, [markerCtx, field, issues])
+  // Single rewrite adapter for this section (component scope — not inside
+  // renderBody, which is a plain function and must not call hooks).
+  const rewrite = useSectionRewrite({
+    field,
+    issues,
+    sectionText: typeof liveSource === 'string' ? liveSource : '',
+    ...(bookId !== undefined ? { bookId } : {}),
+    ...(onAcceptRevision
+      ? {
+          onContentAccepted: (merged: string) => onAcceptRevision(field, merged),
+        }
+      : {}),
+  })
+
+  const rewriteIssue = useMemo(() => {
+    if (!rewrite.slot) return null
+    return issues.find((issue) => issue.id === rewrite.slot!.issueId) ?? null
+  }, [issues, rewrite.slot])
+
+  const rewriteTarget = useMemo<SectionRewriteTarget | null>(() => {
+    if (!rewrite.slot || !rewriteIssue) return null
+    const issue = rewriteIssue
+    return {
+      slot: rewrite.slot,
+      onToggleView: rewrite.toggleView,
+      onAccept: () => {
+        void rewrite.accept()
+      },
+      onRestore: () => {
+        void rewrite.restore()
+      },
+      onStop: rewrite.stop,
+      onRetry: () => {
+        void rewrite.retry(issue.suggestion)
+      },
+    }
+  }, [
+    rewrite.slot,
+    rewrite.toggleView,
+    rewrite.accept,
+    rewrite.restore,
+    rewrite.stop,
+    rewrite.retry,
+    rewriteIssue,
+  ])
+
+  // Authoritative parsed volume surface predicate (binding live-code correction).
+  const useParsedVolumeSurface =
+    field === 'volumeMap' && !isEditing && parsedVolumeMap?.parsed === true
+
+  const volumeRewriteLocation = useMemo<VolumeIssueLocation | null>(() => {
+    if (!useParsedVolumeSurface || !rewrite.slot || !rewriteIssue || !parsedVolumeMap) {
+      return null
+    }
+    return locateVolumeIssue(
+      typeof liveSource === 'string' ? liveSource : '',
+      parsedVolumeMap,
+      rewriteIssue,
+    )
+  }, [useParsedVolumeSurface, rewrite.slot, rewriteIssue, parsedVolumeMap, liveSource])
+
+  // Structured form localization — a failed translate is also fallback authority.
+  const structuredLocalized = useMemo(() => {
+    if (!rewriteTarget || !rewriteTarget.slot.anchorResolved) return false
+    if (field === 'roles') {
+      return localizeRolesRewriteTarget(
+        typeof liveSource === 'string' ? liveSource : '',
+        rewriteTarget,
+      ) !== null
+    }
+    if (field === 'bookRules') {
+      return localizeBookRulesRewriteTarget(
+        typeof liveSource === 'string' ? liveSource : '',
+        rewriteTarget,
+      ) !== null
+    }
+    return true
+  }, [field, liveSource, rewriteTarget])
+
+  const showRewriteFallback = Boolean(
+    rewriteTarget &&
+      (
+        !rewriteTarget.slot.anchorResolved ||
+        (field === 'roles' || field === 'bookRules' ? !structuredLocalized : false) ||
+        (useParsedVolumeSurface && volumeRewriteLocation === null)
+      ),
+  )
+
+  // Surface-bound target is suppressed when the header fallback is authoritative
+  // so we never double-render a guessed position.
+  const surfaceRewriteTarget =
+    rewriteTarget && !showRewriteFallback ? rewriteTarget : undefined
 
   return (
     <>
@@ -312,6 +402,12 @@ export function SectionPanel({
           {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
         </button>
       </header>
+      {showRewriteFallback && rewriteTarget && (
+        <div className="aw-rewrite-fallback" data-stream-id={rewriteTarget.slot.streamId}>
+          <span className="aw-rewrite-fallback-label">无法定位到原文段</span>
+          <WorkshopRewriteSurface target={rewriteTarget} showCandidateText />
+        </div>
+      )}
       <div className="aw-slide-grid">
         <div className="aw-section-canvas">
           {!collapsed && renderBody({
@@ -328,11 +424,15 @@ export function SectionPanel({
             bookId,
             onAcceptRevision,
             scrollRequest,
-            streamRegion,
             sectionStatus,
             ensureInline,
             parsedVolumeMap,
             selectedIssueId,
+            rewriteTarget: surfaceRewriteTarget,
+            volumeRewriteLocation:
+              useParsedVolumeSurface && surfaceRewriteTarget
+                ? volumeRewriteLocation
+                : null,
           })}
         </div>
         <CommentRail
@@ -404,11 +504,12 @@ function renderBody(props: {
   bookId: string | undefined
   onAcceptRevision: ((field: EditableField, mergedContent: string) => void) | undefined
   scrollRequest: { issueId: string; nonce: number } | null
-  streamRegion: { from: number; to: number } | null
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
   ensureInline: () => void
   parsedVolumeMap: ParsedVolumeMap | null
   selectedIssueId: string | null
+  rewriteTarget: SectionRewriteTarget | undefined
+  volumeRewriteLocation: VolumeIssueLocation | null
 }) {
   const {
     field,
@@ -422,11 +523,12 @@ function renderBody(props: {
     bookId,
     onAcceptRevision,
     scrollRequest,
-    streamRegion,
     sectionStatus,
     ensureInline,
     parsedVolumeMap,
     selectedIssueId,
+    rewriteTarget,
+    volumeRewriteLocation,
   } = props
   // Coerce nullable inputs to strings up-front. The type signature
   // promises non-null, but a legacy draft whose architectOutput lacks
@@ -487,7 +589,7 @@ function renderBody(props: {
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled}
           renderIssueCard={renderIssueCard}
-          streamRegion={streamRegion}
+          {...(rewriteTarget ? { rewriteTarget } : {})}
           scrollRequest={scrollRequest}
         />
         {sectionStatus === 'partial' && (
@@ -506,7 +608,7 @@ function renderBody(props: {
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled}
           renderIssueCard={renderIssueCard}
-          streamRegion={streamRegion}
+          {...(rewriteTarget ? { rewriteTarget } : {})}
           scrollRequest={scrollRequest}
         />
         {sectionStatus === 'partial' && (
@@ -530,6 +632,10 @@ function renderBody(props: {
           selectedIssueId={selectedIssueId}
           scrollRequest={scrollRequest}
           renderIssueCard={renderIssueCard}
+          {...(rewriteTarget ? { rewriteTarget } : {})}
+          {...(volumeRewriteLocation
+            ? { rewriteLocation: volumeRewriteLocation }
+            : { rewriteLocation: null })}
         />
         {sectionStatus === 'partial' && (
           <span className="aw-section-partial-label">(未完成)</span>
@@ -554,7 +660,7 @@ function renderBody(props: {
             : {})}
           issues={issues}
           scrollRequest={scrollRequest}
-          streamRegion={streamRegion}
+          {...(rewriteTarget ? { rewriteTarget } : {})}
           livePreview
           renderIssueCard={renderIssueCard}
         />

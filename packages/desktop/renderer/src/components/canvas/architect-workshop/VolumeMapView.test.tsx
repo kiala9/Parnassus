@@ -459,3 +459,112 @@ describe('VolumeMapView fallback', () => {
     expect(container.firstChild).toBeNull()
   })
 })
+
+describe('VolumeMapView rewrite slot placement', () => {
+  it('appends a slice rewrite after the owning .aw-volume-block, never under ReactMarkdown', () => {
+    const needle = '确认潮历被改写。'
+    const range = rangeOf(RAW, needle)
+    const volume = PARSED.volumes[0]!
+    const objective = volume.objective
+    expect(objective).not.toBeNull()
+    const rewriteTarget = {
+      slot: {
+        issueId: 'vol-rw',
+        streamId: 'stream-vol',
+        section: 'volumeMap' as const,
+        phase: 'streaming' as const,
+        terminalStatus: null,
+        candidate: '改写后的目标',
+        view: 'new' as const,
+        anchor: {
+          matchQuality: 'exact' as const,
+          charStart: range.charStart,
+          charEnd: range.charEnd,
+        },
+        originalText: needle,
+        anchorResolved: true,
+      },
+      onToggleView: vi.fn(),
+      onAccept: vi.fn(),
+      onRestore: vi.fn(),
+      onStop: vi.fn(),
+      onRetry: vi.fn(),
+    }
+    const { container } = render(
+      <VolumeMapView
+        {...makeProps({
+          rewriteTarget,
+          rewriteLocation: {
+            volumeId: volume.id,
+            volumeOrdinal: volume.ordinal,
+            sliceKind: 'objective',
+            sliceIndex: 0,
+            from: objective!.from,
+            to: objective!.to,
+          },
+        })}
+      />,
+    )
+    const slots = container.querySelectorAll('.aw-rewrite-slot')
+    expect(slots).toHaveLength(1)
+    const slot = slots[0]!
+    const group = slot.closest('.aw-volume-block-group')
+    expect(group).not.toBeNull()
+    const block = group!.querySelector('.aw-volume-block')
+    expect(block).not.toBeNull()
+    expect(block!.querySelector('.aw-rewrite-slot')).toBeNull()
+    expect(block!.querySelector('.rx-host')).toBeNull()
+    expect(slot.querySelector('.rx-host, .rx-toolbar')).not.toBeNull()
+  })
+
+  it('places a volume-only rewrite after .aw-volume-card-body once', () => {
+    const volume = PARSED.volumes[0]!
+    const rewriteTarget = {
+      slot: {
+        issueId: 'vol-only',
+        streamId: 'stream-vol-only',
+        section: 'volumeMap' as const,
+        phase: 'done' as const,
+        terminalStatus: 'complete' as const,
+        candidate: '卷级改写',
+        view: 'new' as const,
+        anchor: {
+          matchQuality: 'exact' as const,
+          charStart: volume.source.from,
+          charEnd: volume.source.from + 4,
+        },
+        originalText: RAW.slice(volume.source.from, volume.source.from + 4),
+        anchorResolved: true,
+      },
+      onToggleView: vi.fn(),
+      onAccept: vi.fn(),
+      onRestore: vi.fn(),
+      onStop: vi.fn(),
+      onRetry: vi.fn(),
+    }
+    const { container } = render(
+      <VolumeMapView
+        {...makeProps({
+          rewriteTarget,
+          rewriteLocation: {
+            volumeId: volume.id,
+            volumeOrdinal: volume.ordinal,
+            sliceKind: null,
+            sliceIndex: null,
+            from: volume.source.from,
+            to: volume.source.to,
+          },
+        })}
+      />,
+    )
+    const active = activeCard(container)
+    const body = active.querySelector('.aw-volume-card-body')
+    expect(body).not.toBeNull()
+    const slots = active.querySelectorAll('.aw-rewrite-slot')
+    expect(slots).toHaveLength(1)
+    expect(body!.contains(slots[0]!)).toBe(false)
+    expect(
+      body!.compareDocumentPosition(slots[0]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+})

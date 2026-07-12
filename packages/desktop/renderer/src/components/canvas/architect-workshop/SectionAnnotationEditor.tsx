@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
 import {
   Annotation,
@@ -26,7 +33,18 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags as t } from '@lezer/highlight'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import {
+  rxAdvance,
+  rxTickChars,
+  type RxTrace,
+} from '../../right-sidebar/transcript/boards/redaction-lifecycle'
 import { livePreviewPlugin } from './live-preview-plugin'
+import { SectionRewriteToolbar } from './SectionRewriteToolbar'
+import {
+  createSectionRewriteTrace,
+  syncSectionRewriteTrace,
+  type SectionRewriteTarget,
+} from './useSectionRewrite'
 
 const externalSync = Annotation.define<boolean>()
 
@@ -83,6 +101,18 @@ const streamRegionField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 })
 
+/** Rewrite decoration payload driven from React. */
+interface RewriteDecoSpec {
+  streamId: string
+  from: number
+  to: number
+  table: boolean
+  /** False on error/aborted so the original document range stays authoritative. */
+  showCover: boolean
+}
+
+const setRewriteDecoEffect = StateEffect.define<RewriteDecoSpec | null>()
+
 const markerMarks: Record<MarkerIssue['severity'], ReturnType<typeof Decoration.mark>> = {
   block: Decoration.mark({ class: 'aw-cm-mark aw-cm-mark-block' }),
   warn: Decoration.mark({ class: 'aw-cm-mark aw-cm-mark-warn' }),
@@ -131,6 +161,74 @@ class IssueCardWidget extends WidgetType {
     const el = document.createElement('div')
     el.className = 'aw-cm-issue-card-slot'
     el.dataset.issueId = this.issueId
+    return el
+  }
+  override ignoreEvent(): boolean {
+    return true
+  }
+}
+
+/** Inline replace widget hosting the cover/reveal surface (stable by streamId). */
+class RewriteCoverWidget extends WidgetType {
+  constructor(readonly streamId: string) {
+    super()
+  }
+  override eq(other: RewriteCoverWidget): boolean {
+    return other.streamId === this.streamId
+  }
+  override toDOM(): HTMLElement {
+    const el = document.createElement('span')
+    el.className = 'aw-cm-rewrite-cover'
+    el.dataset.streamId = this.streamId
+    return el
+  }
+  override ignoreEvent(): boolean {
+    return false
+  }
+}
+
+/** Block toolbar slot at the end of the containing document line. */
+class RewriteToolbarWidget extends WidgetType {
+  constructor(readonly streamId: string) {
+    super()
+  }
+  override eq(other: RewriteToolbarWidget): boolean {
+    return other.streamId === this.streamId
+  }
+  override toDOM(): HTMLElement {
+    const el = document.createElement('div')
+    el.className = 'aw-cm-rewrite-toolbar-slot'
+    el.dataset.streamId = this.streamId
+    return el
+  }
+  override ignoreEvent(): boolean {
+    return true
+  }
+}
+
+/**
+ * Zero-length block widget before the first table row (side:0 so it sits
+ * closer to the table than issue widgets at side:-1). Hosts both cover and
+ * toolbar; never injects into pipe rows.
+ */
+class RewriteTableWidget extends WidgetType {
+  constructor(readonly streamId: string) {
+    super()
+  }
+  override eq(other: RewriteTableWidget): boolean {
+    return other.streamId === this.streamId
+  }
+  override toDOM(): HTMLElement {
+    const el = document.createElement('div')
+    el.className = 'aw-cm-rewrite-table-slot'
+    el.dataset.streamId = this.streamId
+    const cover = document.createElement('div')
+    cover.className = 'aw-cm-rewrite-cover'
+    cover.dataset.streamId = this.streamId
+    const toolbar = document.createElement('div')
+    toolbar.className = 'aw-cm-rewrite-toolbar-slot'
+    toolbar.dataset.streamId = this.streamId
+    el.append(cover, toolbar)
     return el
   }
   override ignoreEvent(): boolean {
@@ -210,10 +308,86 @@ const issueWidgetsField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 })
 
+const rewriteDecoField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(_deco, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setRewriteDecoEffect)) {
+        const spec = e.value
+        if (!spec) return Decoration.none
+        const doc = tr.state.doc
+        const docLen = doc.length
+        const from = clamp(spec.from, 0, docLen)
+        const to = clamp(spec.to, from, docLen)
+        if (spec.table) {
+          // Derive the table line from the live target.from, not a stale
+          // issue.anchor.line.
+          let tableTop: number | null = null
+          if (docLen > 0 || from === 0) {
+            const lineNo = doc.lineAt(Math.min(from, Math.max(0, docLen))).number
+            tableTop = findTableFirstRow(doc, lineNo)
+          }
+          if (tableTop === null) {
+            // Fall through to ordinary placement if the live line is no
+            // longer a pipe row.
+          } else {
+            const pos = doc.line(tableTop).from
+            return Decoration.set([
+              Decoration.widget({
+                widget: new RewriteTableWidget(spec.streamId),
+                block: true,
+                side: 0,
+              }).range(pos),
+            ])
+          }
+        }
+        const ranges = []
+        if (spec.showCover && to > from) {
+          ranges.push(
+            Decoration.replace({
+              widget: new RewriteCoverWidget(spec.streamId),
+            }).range(from, to),
+          )
+        }
+        // Toolbar at the end of the containing document line — never mid-line.
+        const line = doc.lineAt(Math.min(Math.max(from, to > from ? to - 1 : to), Math.max(0, docLen)))
+        ranges.push(
+          Decoration.widget({
+            widget: new RewriteToolbarWidget(spec.streamId),
+            block: true,
+            side: 1,
+          }).range(line.to),
+        )
+        return Decoration.set(ranges, true)
+      }
+    }
+    return _deco.map(tr.changes)
+  },
+  provide: (f) => EditorView.decorations.from(f),
+})
+
 function collectIssueSlots(view: EditorView): { issueId: string; el: HTMLElement }[] {
   return Array.from(view.dom.querySelectorAll<HTMLElement>('.aw-cm-issue-card-slot')).map(
     (el) => ({ issueId: el.dataset.issueId ?? '', el }),
   )
+}
+
+interface RewritePortalSlots {
+  streamId: string
+  coverEl: HTMLElement | null
+  toolbarEl: HTMLElement | null
+}
+
+function collectRewriteSlots(view: EditorView, streamId: string): RewritePortalSlots {
+  const escaped =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(streamId)
+      : streamId.replace(/"/g, '\\"')
+  const coverEl =
+    view.dom.querySelector<HTMLElement>(`.aw-cm-rewrite-cover[data-stream-id="${escaped}"]`)
+  const toolbarEl =
+    view.dom.querySelector<HTMLElement>(`.aw-cm-rewrite-toolbar-slot[data-stream-id="${escaped}"]`)
+  return { streamId, coverEl, toolbarEl }
 }
 
 const highlightStyle = HighlightStyle.define([
@@ -275,7 +449,208 @@ const editorTheme = EditorView.theme({
   '.aw-cm-issue-card-slot': {
     margin: '4px 0',
   },
+  '.aw-cm-rewrite-toolbar-slot': {
+    margin: '4px 0',
+  },
+  '.aw-cm-rewrite-table-slot': {
+    margin: '6px 0',
+  },
 })
+
+// ── Shared rewrite presentation (CM6 portals + volume/fallback) ─────────
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+function phaseLiveMessage(target: SectionRewriteTarget): string {
+  const { slot } = target
+  if (slot.phase === 'streaming') return '改写中'
+  if (slot.phase === 'done') return '改写完成，请确认是否采纳'
+  if (slot.terminalStatus === 'aborted') return '改写已取消'
+  return slot.error ? `改写失败：${slot.error}` : '改写失败'
+}
+
+export function RewriteCoverView({
+  target,
+  trace,
+}: {
+  target: SectionRewriteTarget
+  trace: RxTrace
+}): JSX.Element {
+  const { slot } = target
+  // error/aborted: original remains authoritative — show original only when
+  // the host still mounts a cover (fallback/table). Streaming/done use the
+  // cover/reveal/settled path.
+  if (slot.phase === 'error') {
+    return (
+      <span className="rx-host" data-rx-stream={slot.streamId}>
+        {slot.originalText ? (
+          <span className="rx-trace showing-old">{slot.originalText}</span>
+        ) : null}
+      </span>
+    )
+  }
+
+  if (trace.phase === 'covering') {
+    const ghost = slot.originalText || slot.candidate || '\u00a0'
+    return (
+      <span className="rx-host" data-rx-stream={slot.streamId}>
+        <span className="rx-bar">
+          <span className="rx-ghost">{ghost}</span>
+        </span>
+      </span>
+    )
+  }
+
+  if (trace.phase === 'revealing') {
+    const shown = slot.candidate.slice(0, trace.revealedChars)
+    const ghostLen = Math.max(0, slot.originalText.length - trace.revealedChars)
+    return (
+      <span className="rx-host" data-rx-stream={slot.streamId}>
+        <span className="rx-bar">
+          {shown}
+          <span className="rx-cursor" aria-hidden="true" />
+          {ghostLen > 0 && (
+            <span className="rx-ghost">
+              {slot.originalText.slice(slot.originalText.length - ghostLen)}
+            </span>
+          )}
+        </span>
+      </span>
+    )
+  }
+
+  const text = slot.view === 'old' ? slot.originalText : slot.candidate
+  return (
+    <span className="rx-host" data-rx-stream={slot.streamId}>
+      <span className={`rx-trace${slot.view === 'old' ? ' showing-old' : ''}`}>
+        {text}
+      </span>
+    </span>
+  )
+}
+
+export function useWorkshopRewriteTrace(
+  target: SectionRewriteTarget | null | undefined,
+): RxTrace | null {
+  const [trace, setTrace] = useState<RxTrace | null>(null)
+  const streamId = target?.slot.streamId ?? null
+  const candidateLen = target?.slot.candidate.length ?? 0
+  const complete = target?.slot.phase === 'done'
+  const view = target?.slot.view ?? 'new'
+  const phase = target?.slot.phase
+
+  // Reseed on streamId change.
+  useEffect(() => {
+    if (!target || !streamId) {
+      setTrace(null)
+      return
+    }
+    const reduced = prefersReducedMotion()
+    const next = createSectionRewriteTrace({
+      streamId,
+      candidateLength: target.slot.candidate.length,
+      complete: target.slot.phase === 'done',
+      reducedMotion: reduced,
+      view: target.slot.view,
+    })
+    setTrace(next)
+    if (next.phase === 'settled') return
+
+    const timer = window.setInterval(() => {
+      setTrace((prev) => {
+        if (!prev || prev.phase === 'settled') return prev
+        if (prev.opId !== `workshop:${streamId}`) return prev
+        const backlog = prev.targetChars - prev.revealedChars
+        return rxAdvance(prev, rxTickChars(backlog))
+      })
+    }, 45)
+    return () => window.clearInterval(timer)
+    // Intentionally only reseed when streamId identity changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streamId])
+
+  // Sync candidate growth / completion / view without remounting the stream.
+  useEffect(() => {
+    if (!target || !streamId) return
+    setTrace((prev) => {
+      if (!prev || prev.opId !== `workshop:${streamId}`) return prev
+      return syncSectionRewriteTrace(prev, {
+        candidateLength: candidateLen,
+        complete,
+        reducedMotion: prefersReducedMotion(),
+        view,
+      })
+    })
+  }, [candidateLen, complete, view, streamId, target, phase])
+
+  return trace
+}
+
+export function WorkshopRewriteSurface({
+  target,
+  className,
+  showCandidateText = false,
+}: {
+  target: SectionRewriteTarget
+  className?: string
+  /** When true (fallback bar), also print the candidate string under the label. */
+  showCandidateText?: boolean
+}): JSX.Element {
+  const trace = useWorkshopRewriteTrace(target)
+  const liveKey = `${target.slot.streamId}:${target.slot.phase}:${target.slot.terminalStatus ?? ''}`
+  const liveMessage = useMemo(() => phaseLiveMessage(target), [liveKey, target])
+
+  return (
+    <div className={className}>
+      {showCandidateText && target.slot.phase !== 'error' && target.slot.candidate && (
+        <div className="aw-rewrite-fallback-candidate">{target.slot.candidate}</div>
+      )}
+      {trace && target.slot.phase !== 'error' && (
+        <RewriteCoverView target={target} trace={trace} />
+      )}
+      {target.slot.phase === 'error' && target.slot.originalText && (
+        <RewriteCoverView
+          target={target}
+          trace={
+            trace ??
+            createSectionRewriteTrace({
+              streamId: target.slot.streamId,
+              candidateLength: 0,
+              complete: true,
+              reducedMotion: true,
+              view: 'old',
+            })
+          }
+        />
+      )}
+      <SectionRewriteToolbar
+        phase={target.slot.phase}
+        charCount={target.slot.candidate.length}
+        error={target.slot.error}
+        view={target.slot.view}
+        onToggleView={target.onToggleView}
+        onAccept={target.onAccept}
+        onRestore={target.onRestore}
+        onStop={target.onStop}
+        onRetry={target.onRetry}
+      />
+      <span
+        className="aw-sr-only"
+        aria-live="polite"
+        aria-atomic="true"
+        data-rewrite-live="true"
+      >
+        {liveMessage}
+      </span>
+    </div>
+  )
+}
 
 export interface SectionAnnotationEditorProps {
   value: string
@@ -286,6 +661,8 @@ export interface SectionAnnotationEditorProps {
   scrollRequest?: { issueId: string; nonce: number } | null
   /** Optional active streaming region for cm-ed-region styling. */
   streamRegion?: { from: number; to: number } | null
+  /** Semantic rewrite target — replaces the plain streamRegion highlight. */
+  rewriteTarget?: SectionRewriteTarget
   /** Whether to enable live-preview decorations (hide syntax on non-cursor lines). Defaults to false if omitted. */
   livePreview?: boolean
   /** Render an issue card for a given issue ID. Portaled into block widget. */
@@ -299,6 +676,7 @@ export function SectionAnnotationEditor({
   issues,
   scrollRequest,
   streamRegion,
+  rewriteTarget,
   livePreview,
   renderIssueCard,
 }: SectionAnnotationEditorProps) {
@@ -309,8 +687,20 @@ export function SectionAnnotationEditor({
 
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
+  const rewriteStreamIdRef = useRef<string | null>(null)
+  rewriteStreamIdRef.current = rewriteTarget?.slot.streamId ?? null
 
   const [slots, setSlots] = useState<{ issueId: string; el: HTMLElement }[]>([])
+  const [rewriteSlots, setRewriteSlots] = useState<RewritePortalSlots | null>(null)
+  const rewriteTrace = useWorkshopRewriteTrace(rewriteTarget)
+  const liveKey = rewriteTarget
+    ? `${rewriteTarget.slot.streamId}:${rewriteTarget.slot.phase}:${rewriteTarget.slot.terminalStatus ?? ''}`
+    : ''
+  const liveMessage = useMemo(
+    () => (rewriteTarget ? phaseLiveMessage(rewriteTarget) : ''),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveKey],
+  )
 
   useEffect(() => {
     if (!hostRef.current) return
@@ -324,8 +714,24 @@ export function SectionAnnotationEditor({
       const issueWidgetsTouched = update.transactions.some((tr) =>
         tr.effects.some((e) => e.is(setIssueWidgetsEffect)),
       )
+      const rewriteWidgetsTouched = update.transactions.some((tr) =>
+        tr.effects.some((e) => e.is(setRewriteDecoEffect)),
+      )
       if (update.docChanged || update.viewportChanged || issueWidgetsTouched) {
         setSlots(collectIssueSlots(update.view))
+      }
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        rewriteWidgetsTouched ||
+        issueWidgetsTouched
+      ) {
+        const streamId = rewriteStreamIdRef.current
+        if (streamId) {
+          setRewriteSlots(collectRewriteSlots(update.view, streamId))
+        } else {
+          setRewriteSlots(null)
+        }
       }
     })
 
@@ -343,6 +749,7 @@ export function SectionAnnotationEditor({
           markerMarksField,
           issueWidgetsField,
           streamRegionField,
+          rewriteDecoField,
           editableComp.current.of([
             EditorView.editable.of(editable),
             EditorState.readOnly.of(!editable),
@@ -433,14 +840,73 @@ export function SectionAnnotationEditor({
     })
   }, [scrollRequest?.nonce, scrollRequest?.issueId, issues])
 
-  // Apply streaming region.
+  // Legacy streamRegion highlight — suppressed while a rewrite target is live
+  // so the old plain mark never coexists with the cover/reveal surface.
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
     view.dispatch({
-      effects: setStreamRegionEffect.of(streamRegion ?? null),
+      effects: setStreamRegionEffect.of(
+        rewriteTarget ? null : (streamRegion ?? null),
+      ),
     })
-  }, [streamRegion?.from, streamRegion?.to])
+  }, [streamRegion?.from, streamRegion?.to, rewriteTarget?.slot.streamId, rewriteTarget])
+
+  // Rewrite decorations: replace range + toolbar widget (or table block widget).
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    if (!rewriteTarget || !rewriteTarget.slot.anchorResolved) {
+      view.dispatch({ effects: setRewriteDecoEffect.of(null) })
+      setRewriteSlots(null)
+      return
+    }
+    const { slot } = rewriteTarget
+    const from = slot.anchor.charStart
+    const to = slot.anchor.charEnd
+    if (typeof from !== 'number' || typeof to !== 'number') {
+      view.dispatch({ effects: setRewriteDecoEffect.of(null) })
+      setRewriteSlots(null)
+      return
+    }
+    const doc = view.state.doc
+    // Live table detection from target.from, not a stale anchor.line.
+    const lineNo = doc.lineAt(clamp(from, 0, doc.length)).number
+    const tableTop = findTableFirstRow(doc, lineNo)
+    const showCover = slot.phase !== 'error'
+    view.dispatch({
+      effects: setRewriteDecoEffect.of({
+        streamId: slot.streamId,
+        from,
+        to,
+        table: tableTop !== null,
+        showCover,
+      }),
+    })
+    setRewriteSlots(collectRewriteSlots(view, slot.streamId))
+  }, [
+    rewriteTarget?.slot.streamId,
+    rewriteTarget?.slot.anchor.charStart,
+    rewriteTarget?.slot.anchor.charEnd,
+    rewriteTarget?.slot.anchorResolved,
+    rewriteTarget?.slot.phase,
+    rewriteTarget,
+    value,
+  ])
+
+  // Portal height changes (toolbar phase, multi-line candidate) must remeasure.
+  useLayoutEffect(() => {
+    const view = viewRef.current
+    if (!view || !rewriteSlots) return
+    view.requestMeasure()
+  }, [
+    rewriteSlots,
+    rewriteTrace?.phase,
+    rewriteTrace?.revealedChars,
+    rewriteTarget?.slot.phase,
+    rewriteTarget?.slot.candidate,
+    rewriteTarget?.slot.view,
+  ])
 
   return (
     <div className="aw-cm-host" data-editable={editable ? 'true' : 'false'}>
@@ -454,6 +920,38 @@ export function SectionAnnotationEditor({
         if (!issue) return null
         return createPortal(renderIssueCard(issue), el, issueId)
       })}
+      {rewriteTarget && rewriteTrace && rewriteSlots?.coverEl && rewriteTarget.slot.phase !== 'error' &&
+        createPortal(
+          <RewriteCoverView target={rewriteTarget} trace={rewriteTrace} />,
+          rewriteSlots.coverEl,
+          `rw-cover:${rewriteTarget.slot.streamId}`,
+        )}
+      {rewriteTarget && rewriteSlots?.toolbarEl &&
+        createPortal(
+          <>
+            <SectionRewriteToolbar
+              phase={rewriteTarget.slot.phase}
+              charCount={rewriteTarget.slot.candidate.length}
+              error={rewriteTarget.slot.error}
+              view={rewriteTarget.slot.view}
+              onToggleView={rewriteTarget.onToggleView}
+              onAccept={rewriteTarget.onAccept}
+              onRestore={rewriteTarget.onRestore}
+              onStop={rewriteTarget.onStop}
+              onRetry={rewriteTarget.onRetry}
+            />
+            <span
+              className="aw-sr-only"
+              aria-live="polite"
+              aria-atomic="true"
+              data-rewrite-live="true"
+            >
+              {liveMessage}
+            </span>
+          </>,
+          rewriteSlots.toolbarEl,
+          `rw-toolbar:${rewriteTarget.slot.streamId}`,
+        )}
     </div>
   )
 }

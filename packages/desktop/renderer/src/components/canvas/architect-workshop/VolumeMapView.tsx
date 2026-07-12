@@ -17,6 +17,8 @@ import {
   type SourceSlice,
   type VolumeIssueLocation,
 } from './volume-map-parser'
+import { WorkshopRewriteSurface } from './SectionAnnotationEditor'
+import type { SectionRewriteTarget } from './useSectionRewrite'
 
 export interface VolumeMapViewProps {
   raw: string
@@ -27,6 +29,10 @@ export interface VolumeMapViewProps {
   selectedIssueId: string | null
   scrollRequest: { issueId: string; nonce: number } | null
   renderIssueCard: (issue: MarkerIssue) => ReactNode
+  /** Semantic rewrite target for the active streaming/done revision. */
+  rewriteTarget?: SectionRewriteTarget
+  /** Authoritative volume location; null is handled by the section fallback. */
+  rewriteLocation?: VolumeIssueLocation | null
 }
 
 /**
@@ -148,7 +154,15 @@ function anchorBlockKey(
 }
 
 export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
-  const { raw, parsed, annotationsVisible, scrollRequest, selectedIssueId } = props
+  const {
+    raw,
+    parsed,
+    annotationsVisible,
+    scrollRequest,
+    selectedIssueId,
+    rewriteTarget,
+    rewriteLocation,
+  } = props
   const volumes = parsed.volumes
 
   const [activeId, setActiveId] = useState<string | null>(volumes[0]?.id ?? null)
@@ -275,6 +289,20 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
       issuesByBlock.set(key, list)
     }
 
+    // Slice rewrites append after the owning .aw-volume-block. Volume-only
+    // (sliceKind === null) rewrites append once after .aw-volume-card-body
+    // and deliberately bypass anchorBlockKey.
+    const rewriteForVolume =
+      rewriteTarget &&
+      rewriteLocation &&
+      rewriteLocation.volumeId === volume.id
+        ? { target: rewriteTarget, location: rewriteLocation }
+        : null
+    const volumeOnlyRewrite =
+      rewriteForVolume && rewriteForVolume.location.sliceKind === null
+        ? rewriteForVolume.target
+        : null
+
     const renderBlock = (block: RenderBlock): ReactNode => {
       const { label, body } = splitLabel(block.slice)
       const selectedHere =
@@ -284,6 +312,13 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
         selectedLocation.from === block.slice.from &&
         selectedLocation.to === block.slice.to
       const blockIssues = issuesByBlock.get(block.key) ?? []
+      const sliceRewriteHere =
+        rewriteForVolume &&
+        rewriteForVolume.location.sliceKind !== null &&
+        rewriteForVolume.location.from === block.slice.from &&
+        rewriteForVolume.location.to === block.slice.to
+          ? rewriteForVolume.target
+          : null
       return (
         <div key={block.key} className="aw-volume-block-group" data-kind={block.kind}>
           <div
@@ -303,6 +338,11 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
               {props.renderIssueCard(issue)}
             </div>
           ))}
+          {sliceRewriteHere && (
+            <div className="aw-rewrite-slot" data-stream-id={sliceRewriteHere.slot.streamId}>
+              <WorkshopRewriteSurface target={sliceRewriteHere} />
+            </div>
+          )}
         </div>
       )
     }
@@ -310,17 +350,24 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
     const mainBlocks = blocks.filter((block) => block.column === 'main')
     const factBlocks = blocks.filter((block) => block.column === 'facts')
     return (
-      <div
-        className="aw-volume-card-body"
-        role="tabpanel"
-        id={`aw-volume-panel-${volume.id}`}
-        aria-labelledby={`aw-volume-tab-${volume.id}`}
-      >
-        <div className="aw-volume-main">{mainBlocks.map(renderBlock)}</div>
-        {factBlocks.length > 0 && (
-          <div className="aw-volume-facts">{factBlocks.map(renderBlock)}</div>
+      <>
+        <div
+          className="aw-volume-card-body"
+          role="tabpanel"
+          id={`aw-volume-panel-${volume.id}`}
+          aria-labelledby={`aw-volume-tab-${volume.id}`}
+        >
+          <div className="aw-volume-main">{mainBlocks.map(renderBlock)}</div>
+          {factBlocks.length > 0 && (
+            <div className="aw-volume-facts">{factBlocks.map(renderBlock)}</div>
+          )}
+        </div>
+        {volumeOnlyRewrite && (
+          <div className="aw-rewrite-slot" data-stream-id={volumeOnlyRewrite.slot.streamId}>
+            <WorkshopRewriteSurface target={volumeOnlyRewrite} />
+          </div>
         )}
-      </div>
+      </>
     )
   }
 
