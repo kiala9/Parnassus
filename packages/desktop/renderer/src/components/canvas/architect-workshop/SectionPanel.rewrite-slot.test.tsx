@@ -1456,12 +1456,12 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     const tb2 = await waitForToolbar(c2)
     await act(async () => {
       fireEvent.click(within(tb2).getByRole('button', { name: '接受修改' }))
-      await Promise.resolve()
-      await Promise.resolve()
     })
-    expect(onAccept2).not.toHaveBeenCalled()
-    expect(c2.querySelector('.rx-toolbar')).not.toBeNull()
-    expect(within(tb2).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(onAccept2).not.toHaveBeenCalled()
+      expect(c2.querySelector('.rx-toolbar')).not.toBeNull()
+      expect(within(tb2).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    })
   })
 
   it('T5-5. 还原 clears surface and AI-active projections', async () => {
@@ -1580,6 +1580,36 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     })
     expect(container.querySelector('.aw-role-form-head .rx-host')).toBeNull()
     expect(container.querySelector('.aw-role-meta-list .rx-host')).toBeNull()
+
+    const toolbar = await waitForToolbar(container)
+    await act(async () => {
+      fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
+    })
+    await waitFor(() => {
+      expect(onAcceptRevision).toHaveBeenCalled()
+      expect(container.querySelector('.rx-toolbar')).toBeNull()
+    })
+  })
+
+  it('T5-8-bookRules. bookRules full cycle start→done→accept inside nested body; KV never hosts slot', async () => {
+    const onAcceptRevision = vi.fn()
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'bookRules',
+      value: BOOK_RULES_RAW,
+      issues: [rulesIssue],
+      onAcceptRevision,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(rulesIssue)
+      getDriver().delta('关键句必须绝对硬。')
+      getDriver().done('complete')
+    })
+    await waitFor(() => {
+      expect(container.querySelector('.aw-bookrules-form-body .rx-toolbar')).not.toBeNull()
+    })
+    expect(container.querySelector('.aw-bookrules-form-kv .rx-host')).toBeNull()
+    expect(container.querySelector('.aw-bookrules-form-kv .rx-toolbar')).toBeNull()
 
     const toolbar = await waitForToolbar(container)
     await act(async () => {
