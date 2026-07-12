@@ -9,6 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../../..')
 const css = readFileSync(join(here, 'p1-additions.css'), 'utf8')
 const engagedCss = readFileSync(join(here, 'engaged-cards.css'), 'utf8')
+const globals = readFileSync(join(here, 'globals.css'), 'utf8')
 const mockup = readFileSync(
   join(repoRoot, 'designs/picker-codesign/cards/codex-draftstrip-focus-window-v4-audit-glass.html'),
   'utf8',
@@ -56,7 +57,7 @@ describe('G1R Draft Viewer frozen source', () => {
 describe('G1R Draft Viewer header port', () => {
   it('ports the shell and fixed three-zone header declarations', () => {
     expectDeclarations('.aw-body', [
-      'grid-template-columns:minmax(0,1.4fr) minmax(300px,1fr)',
+      'grid-template-columns:minmax(0,1fr)',
       'gap:8px',
       'padding:10px 16px 12px',
     ])
@@ -293,5 +294,23 @@ describe('D3 Task 5 audit preview island CSS', () => {
       expect(body).toContain(normalize('margin:0'))
       expect(body).toContain(normalize('min-height:0'))
     }
+  })
+})
+
+describe('D3 Task 6 single body and audit pane fit', () => {
+  it('retires the workshop audit column and its old viewport stack rule', () => {
+    expectDeclarations('.aw-body', ['grid-template-columns:minmax(0,1fr)'])
+    expect(css).not.toMatch(/@media\s*\(max-width:1100px\)[^{]*\{[^}]*\.aw-body/s)
+  })
+
+  it('pins the transcript audit pane shell in both cascade owners', () => {
+    for (const source of [css, engagedCss]) {
+      expect(source).toMatch(/\.rs-audit-host \.aw-audit-panel\{[^}]*margin:0/s)
+    }
+  })
+
+  it('keeps the transcript host clipped so the audit body owns vertical scroll', () => {
+    expect(globals).toMatch(/\.rs-audit-host\{[^}]*overflow:hidden/s)
+    expect(globals).not.toMatch(/\.rs-audit-host\{[^}]*overflow-y:auto/s)
   })
 })

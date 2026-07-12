@@ -1722,3 +1722,6 @@
 
 /* D3 Task 5 — island panel shell override (mirrors p1; this file loads after) */
 .aw-audit-island>.aw-audit-panel{flex:1;min-height:0;width:100%;margin:0;border:0;border-radius:0}
+
+/* D3 Task 6 — transcript audit pane fit (mirrors p1; this file loads after) */
+.rs-audit-host .aw-audit-panel{margin:0;border-left:0;border-right:0;border-radius:0}

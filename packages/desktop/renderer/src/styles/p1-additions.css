@@ -422,12 +422,9 @@
   min-height:0;
   overflow:hidden;
   display:grid;
-  grid-template-columns:minmax(0,1.4fr) minmax(300px,1fr);
+  grid-template-columns:minmax(0,1fr);
   gap:8px;
   padding:10px 16px 12px;
-}
-@media (max-width:1100px){
-  .aw-body{grid-template-columns:1fr;grid-template-rows:1fr auto}
 }
 
 .aw-draft-viewer{
@@ -850,7 +847,7 @@
   .aw-volume-card-body{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:1100px){
-  .aw-draft-viewer,.aw-audit-panel{min-height:390px}
+  .aw-draft-viewer{min-height:390px}
 }
 .aw-section-edge{
   position:absolute;
@@ -4211,3 +4208,13 @@
 .aw-audit-island-head{display:flex;align-items:center;justify-content:space-between;gap:8px;height:32px;padding:0 10px;border-bottom:1px solid var(--border);color:var(--text-2);font:500 11px var(--font-sans);flex-shrink:0}
 .aw-audit-island-pin{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border:1px solid var(--brand-border);border-radius:var(--r-sm);color:var(--brand-hover);background:var(--brand-soft);font:500 11px var(--font-sans);cursor:pointer}
 .aw-audit-island-pin:hover{color:var(--text-1);background:var(--brand-soft-hover)}
+
+/* D3 Task 6 - single workshop body + transcript audit pane fit */
+.rs-audit-host .aw-audit-panel{margin:0;border-left:0;border-right:0;border-radius:0}
+.aw-header-audit-btn{
+  display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;
+  border:1px solid var(--brand-border);border-radius:var(--r-sm);
+  color:var(--brand-hover);background:var(--brand-soft);
+  font:500 11px var(--font-sans);cursor:pointer;
+}
+.aw-header-audit-btn:hover{color:var(--text-1);background:var(--brand-soft-hover)}
