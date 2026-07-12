@@ -1043,7 +1043,7 @@ describe('SectionRewriteToolbar', () => {
 
     const viewButton = screen.getByRole('button', { name: '看原文' })
     expect(viewButton).toHaveClass('rx-btn')
-    expect(viewButton).not.toHaveClass('rx-btn-view')
+    expect(viewButton).toHaveClass('rx-btn-view')
     fireEvent.click(viewButton)
     fireEvent.click(screen.getByRole('button', { name: '接受修改' }))
     fireEvent.click(screen.getByRole('button', { name: '重试生成' }))

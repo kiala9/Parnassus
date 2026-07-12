@@ -355,7 +355,10 @@ const rewriteDecoField = StateField.define<DecorationSet>({
           Decoration.widget({
             widget: new RewriteToolbarWidget(spec.streamId),
             block: true,
-            side: 1,
+            // The inline issue card is also anchored at line.to with side: 1.
+            // Keep the verdict toolbar before that potentially tall card so
+            // accepting/restoring never falls below the visible viewport.
+            side: 0,
           }).range(line.to),
         )
         return Decoration.set(ranges, true)

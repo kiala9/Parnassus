@@ -747,6 +747,15 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(within(toolbar).getByRole('button', { name: '重试生成' })).toBeInTheDocument()
     expect(within(toolbar).getByRole('button', { name: '看原文' })).toBeInTheDocument()
 
+    const inlineCard = await waitFor(() => {
+      const card = container.querySelector('.aw-marker-card:not(.aw-marker-card-rail)')
+      expect(card).not.toBeNull()
+      return card as HTMLElement
+    })
+    expect(
+      toolbar.compareDocumentPosition(inlineCard) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
     await waitFor(() => {
       const host = container.querySelector('.rx-host')
       expect(host?.textContent).toContain('cosmos')
