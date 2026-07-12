@@ -30,6 +30,7 @@ export interface DraftViewerMeta {
   characterCount: number
   status: BookBibleDraftWithDiff['status']
   score: number | null
+  reviewRunning?: boolean
 }
 
 export interface SectionDeckProps {
@@ -44,10 +45,19 @@ function padIndex(i: number): string {
   return String(i + 1).padStart(2, '0')
 }
 
-function viewerStatus(status: BookBibleDraftWithDiff['status']): {
+function viewerStatus(
+  status: BookBibleDraftWithDiff['status'],
+  reviewRunning = false,
+): {
   label: string
   icon: ReactNode
 } {
+  if (reviewRunning) {
+    return {
+      label: '待审核',
+      icon: <span className="aw-spinner aw-spinner-chip" aria-hidden />,
+    }
+  }
   switch (status) {
     case 'generating':
       return {
@@ -170,7 +180,13 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
   const prevField = activeIndex > 0 ? EDITABLE_FIELDS[activeIndex - 1] ?? null : null
   const nextField =
     activeIndex < EDITABLE_FIELDS.length - 1 ? EDITABLE_FIELDS[activeIndex + 1] ?? null : null
-  const status = viewerStatus(props.viewerMeta.status)
+  const status = viewerStatus(
+    props.viewerMeta.status,
+    props.viewerMeta.reviewRunning,
+  )
+  const viewerStatusKey = props.viewerMeta.reviewRunning
+    ? 'pending'
+    : props.viewerMeta.status
 
   return (
     <div className="aw-deck">
@@ -223,7 +239,11 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
           })}
         </nav>
         <div className="aw-viewer-state">
-          <span className="aw-viewer-status-chip" data-status={props.viewerMeta.status}>
+          <span
+            className="aw-viewer-status-chip"
+            data-status={viewerStatusKey}
+            aria-live="polite"
+          >
             {status.icon}
             <span>{status.label}</span>
           </span>

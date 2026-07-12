@@ -177,6 +177,28 @@ describe('SectionDeck progress + edges (T2)', () => {
     expect(progress.querySelector('.aw-progress-badge')).toBeNull()
   })
 
+  it('moves the reviewer spinner into the pending viewer-status pill', () => {
+    const reviewViewerMeta = {
+      ...VIEWER_META,
+      status: 'pending' as const,
+      reviewRunning: true,
+    }
+    const { container } = render(
+      <SectionDeck
+        viewerMeta={reviewViewerMeta}
+        activeSection="storyFrame"
+        onSectionChange={vi.fn()}
+        sectionMeta={SECTION_META}
+        renderSection={() => null}
+      />,
+    )
+
+    const chip = container.querySelector<HTMLElement>('.aw-viewer-status-chip')
+    expect(chip).toHaveAttribute('data-status', 'pending')
+    expect(chip).toHaveTextContent('待审核')
+    expect(chip?.querySelector('.aw-spinner')).not.toBeNull()
+  })
+
   it('renders five progress chips; active has aria-current=step', () => {
     render(deck('roles'))
     const progress = progressNav()

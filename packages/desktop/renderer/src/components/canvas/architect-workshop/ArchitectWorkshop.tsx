@@ -697,6 +697,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     state.mode === 'bootstrapping' ||
     state.mode === 'resuming' ||
     isSaving
+  const isReauditing = state.mode === 'running' && state.submode === 'reaudit'
   const isEditing = editState.mode === 'working'
   const errorMsg = (state.mode === 'viewing' ? state.error : null)
     ?? (state.mode === 'idle-error' ? state.error : null)
@@ -1016,6 +1017,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                   characterCount: viewerCharacterCount,
                   status: activeDraft.status,
                   score: viewerAuditReport?.totalScore ?? null,
+                  reviewRunning: isReauditing,
                 }}
                 activeSection={activeSection}
                 onSectionChange={setActiveSection}
