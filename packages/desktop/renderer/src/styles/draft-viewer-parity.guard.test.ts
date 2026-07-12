@@ -355,7 +355,16 @@ describe('D2 Task 2 shared section rewrite primitives', () => {
     expect(globals).toContain(
       '/* ported verbatim from feat/gui-rewrite 606f5d64 (p1-additions L898-976) — unify into one shared file at branch integration */',
     )
-    expect(css).not.toContain('.rx-toolbar')
+
+    const rxToolbarOwner = /(?:^|[{};,])\s*\.rx-toolbar(?![-_a-zA-Z0-9])/m
+    const p1WithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '')
+
+    // Ancestor-context overrides may target the shared toolbar, but p1 must
+    // never re-own the base selector or any vocabulary beneath that owner.
+    expect('.aw-rewrite-slot .rx-toolbar{position:relative}').not.toMatch(rxToolbarOwner)
+    expect('.rx-toolbar{display:flex}').toMatch(rxToolbarOwner)
+    expect('.rx-toolbar .rx-btn{display:inline-flex}').toMatch(rxToolbarOwner)
+    expect(p1WithoutComments).not.toMatch(rxToolbarOwner)
   })
 
   it('keeps the Workshop adapter independent from editor-only rewrite hosts', () => {
