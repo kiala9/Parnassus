@@ -47,6 +47,7 @@ import {
   useSectionRewrite,
   type SectionRewriteTarget,
 } from './useSectionRewrite'
+import { reanchorSectionIssues } from './section-issue-anchors'
 
 type EditableField = keyof BookBibleDraftEditableContent
 
@@ -112,7 +113,11 @@ export function SectionPanel({
   // markerRevisionReducer. Propagates to edit toggle, textarea, annotation
   // controls, and inline issue card actions.
   const effDisabled = disabled || markerLocked
-  const issues = markerIssues ?? []
+  const liveSource = isEditing && editValue !== null ? editValue : value
+  const issues = useMemo(
+    () => reanchorSectionIssues(markerIssues ?? [], liveSource, field),
+    [field, liveSource, markerIssues],
+  )
   const states = markerIssueStates ?? {}
   const openIssues = useMemo(
     () => issues.filter((issue) => (states[issue.id] ?? 'open') === 'open'),
@@ -120,7 +125,6 @@ export function SectionPanel({
   )
   const openIssueCount = openIssues.length
   const hasAnnotatable = issues.length > 0
-  const liveSource = isEditing && editValue !== null ? editValue : value
 
   // Annotation mode: auto-on when there are open issues, off when none.
   // User override via toggle button takes precedence until issues change.
