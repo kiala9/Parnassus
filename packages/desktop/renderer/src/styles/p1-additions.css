@@ -690,6 +690,13 @@
 .aw-marker-rail-meta{
   display:flex;align-items:center;gap:5px;
 }
+.aw-marker-card-rail .aw-marker-badge{
+  font:600 10px/1 var(--font-sans);
+}
+.aw-marker-card-rail .aw-marker-dim{
+  min-width:0;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  font:500 10px/1 var(--font-sans);
+}
 .aw-marker-card-rail .aw-marker-desc{
   margin:0;color:var(--text-2);font:500 11px/1.42 var(--font-sans);
 }
@@ -700,7 +707,9 @@
   display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;
 }
 .aw-marker-rail-actions .aw-marker-btn{
-  min-width:0;height:22px;padding:0 4px;font-size:10px;
+  min-width:0;height:24px;display:flex;align-items:center;justify-content:center;gap:3px;
+  padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font:500 10px/1 var(--font-sans);
 }
 /* .aw-marker-card selected state moved to engaged-cards.css (single owner) */
 .aw-comment-rail-empty{
@@ -710,6 +719,9 @@
 }
 @container draft-viewer (max-width:519px){
   .aw-comment-rail{width:calc(100% - 32px)}
+  .aw-marker-card-rail .aw-marker-desc{font:500 11.5px/1.45 var(--font-sans)}
+  .aw-marker-card-rail .aw-marker-sugg{font:400 10.5px/1.42 var(--font-sans)}
+  .aw-marker-rail-actions .aw-marker-btn{height:26px;font:500 10.5px/1 var(--font-sans)}
 }
 @container draft-viewer (min-width:520px) and (max-width:759px){
   .aw-comment-rail{width:clamp(260px,42cqi,300px)}

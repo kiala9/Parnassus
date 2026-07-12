@@ -263,6 +263,37 @@ describe('G1 adaptive comment rail bands', () => {
   })
 })
 
+describe('Task 6 rail responsive density', () => {
+  it('centers rail action labels and keeps them on one line', () => {
+    expectDeclarations('.aw-marker-rail-actions .aw-marker-btn', [
+      'justify-content:center',
+      'white-space:nowrap',
+    ])
+  })
+
+  it('keeps every CJK-bearing rail declaration at or above 10px', () => {
+    const CJK_RAIL_SELECTORS = [
+      '.aw-marker-card-rail .aw-marker-badge',
+      '.aw-marker-card-rail .aw-marker-dim',
+      '.aw-marker-card-rail .aw-marker-desc',
+      '.aw-marker-card-rail .aw-marker-sugg',
+      '.aw-marker-rail-actions .aw-marker-btn',
+    ]
+
+    for (const selector of CJK_RAIL_SELECTORS) {
+      const body = ruleBody(css, selector)
+      const sizes = [
+        ...body.matchAll(/font:\d{3}([\d.]+)px/g),
+        ...body.matchAll(/font-size:([\d.]+)px/g),
+      ]
+      expect(sizes.length, `${selector} declares no font size`).toBeGreaterThan(0)
+      for (const match of sizes) {
+        expect(Number(match[1]), `${selector} ${match[0]}`).toBeGreaterThanOrEqual(10)
+      }
+    }
+  })
+})
+
 describe('Task 7 volume map selector geometry', () => {
   it('ports the flexible selector-as-subject geometry', () => {
     expectDeclarations('.aw-volume-sequence', [
