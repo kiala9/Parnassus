@@ -155,7 +155,14 @@ export function useSectionRewrite(args: {
 
   const acquireOperation = useCallback(
     (streamIdToOwn: string): SectionRewriteOperationToken | null => {
-      if (operationRef.current !== null) return null
+      const latest = markerStateRef.current
+      if (
+        latest?.mode !== 'loaded' ||
+        latest.streaming?.streamId !== streamIdToOwn
+      ) {
+        return null
+      }
+      if (operationRef.current?.streamId === streamIdToOwn) return null
       const token: SectionRewriteOperationToken = { streamId: streamIdToOwn }
       operationRef.current = token
       return token
@@ -322,8 +329,23 @@ export function useSectionRewrite(args: {
     ) {
       return
     }
+    const bookId = args.bookId
     const pipeline = window.muses?.pipeline
     if (!pipeline) return
+    const stopStaleRetryResult = (streamId: string): void => {
+      try {
+        void pipeline.stopBookBibleRevisionStream({
+          bookId,
+          streamId,
+        }).catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error)
+          console.warn('stopBookBibleRevisionStream failed for stale retry:', message)
+        })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        console.warn('stopBookBibleRevisionStream failed for stale retry:', message)
+      }
+    }
     const operation = acquireOperation(current.streamId)
     if (!operation) return
     const { draftIndex, revision: baseRevision } = markerCtx.state
@@ -332,26 +354,19 @@ export function useSectionRewrite(args: {
     try {
       try {
         const result = await pipeline.startBookBibleRevisionStream({
-          bookId: args.bookId,
+          bookId,
           draftIndex,
           baseRevision,
           section: issue.section,
           issueId: issue.id,
           prompt,
         })
-        if (!ownsOperation(operation)) return
+        if (!ownsOperation(operation)) {
+          if (result) stopStaleRetryResult(result.streamId)
+          return
+        }
         if (!retrySlotIsAvailable(operation.streamId)) {
-          if (result) {
-            try {
-              await pipeline.stopBookBibleRevisionStream({
-                bookId: args.bookId,
-                streamId: result.streamId,
-              })
-            } catch (error) {
-              const message = error instanceof Error ? error.message : String(error)
-              console.warn('stopBookBibleRevisionStream failed for stale retry:', message)
-            }
-          }
+          if (result) stopStaleRetryResult(result.streamId)
           return
         }
         if (result) {
