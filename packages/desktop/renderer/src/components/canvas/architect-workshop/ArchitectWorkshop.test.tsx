@@ -1148,11 +1148,9 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
     expect(screen.getByTestId('audit-host').querySelector('.aw-audit-panel')).not.toBeNull()
   })
 
-  it('case 7: preview hides mutable shells; full tab restores working-diff + marker', async () => {
-    // Brief: fixture with workingDiffStats — must enter working edit state and
-    // produce a real field delta so .aw-working-diff would render under full
-    // presentation. A pure viewing fixture makes the preview absence assertion
-    // false-green if the presentation gate is deleted.
+  it('case 7: preview hides mutable shells; full tab restores working-diff + batch bar', async () => {
+    // Brief: fixture with workingDiffStats + checked issue so batch bar is real.
+    // Preview must hide them even when state would render them under full.
     installMusesMocks(makeDraftWithPendingHookMarker())
     if (!('ResizeObserver' in globalThis)) {
       ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
@@ -1178,12 +1176,24 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
         changes: { from: view.state.doc.length, insert: delta },
       })
     })
-    // Sanity: full presentation would show working-diff once the panel is open
-    // (asserted after promotion). Still in preview-closed state here.
 
+    // Full tab first: construct a checked issue so batch bar is non-null under full.
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = await screen.findByTestId('audit-host')
+    await waitFor(() => expect(host.querySelector('.aw-working-diff')).not.toBeNull())
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    const check = await within(host).findByRole('checkbox')
+    await userEvent.click(check)
+    await waitFor(() => {
+      expect(host.querySelector('.aw-marker-batch-bar')).not.toBeNull()
+      expect(host.querySelector('.aw-marker-batch-bar')).toHaveTextContent(/已选 1 条/)
+    })
+
+    // Deactivate tab surface so hover can open the preview (active suppresses open).
+    act(() => { auditProbe.deactivate() })
     fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
     const island = document.getElementById('aw-audit-preview')!
-    // Preview gate must hide the card even though workingDiffStats is live.
+    // Preview gate hides shells that are live under full presentation.
     expect(island.querySelector('.aw-working-diff')).toBeNull()
     expect(island.querySelector('.aw-marker-section')).toBeNull()
     expect(island.querySelector('.aw-marker-batch-bar')).toBeNull()
@@ -1191,15 +1201,48 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
     expect(island.querySelector('.aw-marker-check')).toBeNull()
     fireEvent.click(within(island).getByRole('button', { name: /固定到侧栏/ }))
     await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
-    const host = screen.getByTestId('audit-host')
-    // Full presentation restores working-diff (proves fixture actually produced stats).
+    const hostAfter = screen.getByTestId('audit-host')
     await waitFor(() => {
-      expect(host.querySelector('.aw-working-diff')).not.toBeNull()
+      expect(hostAfter.querySelector('.aw-working-diff')).not.toBeNull()
+      expect(hostAfter.querySelector('.aw-marker-batch-bar')).not.toBeNull()
     })
-    expect(host.querySelector('.aw-marker-section')).not.toBeNull()
+    expect(hostAfter.querySelector('.aw-marker-batch-bar')).toHaveTextContent(/已选 1 条/)
+    expect(hostAfter.querySelector('.aw-marker-section')).not.toBeNull()
+  })
+
+  it('preview keeps compact onSelect enabled while isLocked (batch)', async () => {
+    // Full tab locks compact cards via disabled={isLocked}; preview must NOT
+    // disable location navigation when a batch lock is active.
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    window.muses!.pipeline.startBookBibleBatchRevision = vi.fn().mockResolvedValue({
+      batchId: 'batch-lock-1',
+    })
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = await screen.findByTestId('audit-host')
     await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
-    // Full presentation restores batch checkboxes on open issues.
-    expect(host.querySelector('.aw-marker-check')).not.toBeNull()
+    await userEvent.click(await within(host).findByRole('checkbox'))
+    await userEvent.click(within(host).getByRole('button', { name: /AI 批量修改/ }))
+    await waitFor(() => {
+      expect(host.querySelector('.aw-marker-batch-bar-active')).toBeTruthy()
+    })
+    // Full presentation: locked compact card is disabled.
+    const fullIssue = within(host).getByRole('button', { name: /T3 跨区伏笔定位/ })
+    expect(fullIssue).toBeDisabled()
+
+    act(() => { auditProbe.deactivate() })
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    const island = document.getElementById('aw-audit-preview')!
+    await userEvent.click(await within(island).findByRole('button', { name: /核心冲突/ }))
+    const previewIssue = within(island).getByRole('button', { name: /T3 跨区伏笔定位/ })
+    expect(previewIssue).not.toBeDisabled()
+    await userEvent.click(previewIssue)
+    const progress = screen.getByRole('tablist', { name: /节导航|正文五节/ })
+    await waitFor(() => {
+      expect(within(progress).getByRole('tab', { name: /初始伏笔/ }))
+        .toHaveAttribute('aria-current', 'step')
+    })
   })
 
   it('case 8: hover while audit tab is ACTIVE does not open island', async () => {

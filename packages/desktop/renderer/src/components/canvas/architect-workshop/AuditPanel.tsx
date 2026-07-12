@@ -270,7 +270,9 @@ export function AuditPanel({
                           optionalProps.onToggleChecked = () => handleToggleChecked(issue.id)
                         }
                         optionalProps.onSelect = () => handleSelect(issue.id)
-                        if (isLocked) optionalProps.disabled = true
+                        // isLocked disables mutation controls in full tab, but preview
+                        // compact cards must stay clickable for location (onSelect).
+                        if (isLocked && !isPreview) optionalProps.disabled = true
                         return (
                           <MarkerIssueCard
                             key={issue.id}
