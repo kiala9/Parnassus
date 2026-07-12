@@ -622,3 +622,101 @@ describe('SectionIssueCard shared controller', () => {
     expect(start.mock.calls.length).toBe(calls)
   })
 })
+
+describe('D2 Task5 card film / dual-root integration lock', () => {
+  it('T5-card-10. start IPC reject leaves no card stream/verdict UI; both roots stay AI-active', async () => {
+    vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream).mockRejectedValueOnce(
+      new Error('start-boom'),
+    )
+    render(
+      withMarkers(
+        <>
+          <SectionIssueCard
+            issue={issue}
+            status="open"
+            variant="rail"
+            field="roles"
+            bookId="book-1"
+            onManualEdit={vi.fn()}
+          />
+          <SectionIssueCard
+            issue={issue}
+            status="open"
+            variant="inline"
+            field="roles"
+            bookId="book-1"
+            onManualEdit={vi.fn()}
+          />
+        </>,
+      ),
+    )
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'AI 改' })[0]!)
+    await waitFor(() => {
+      expect(readState().streamStatus).toBe('error')
+    })
+    expect(document.querySelector('.aw-marker-stream')).toBeNull()
+    expect(screen.queryByRole('button', { name: '采纳' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '拒绝' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    expect(document.querySelector('.aw-marker-card-rail')?.getAttribute('data-ai-active')).toBe(
+      'true',
+    )
+    expect(document.querySelector('.aw-marker-card')?.getAttribute('data-ai-active')).toBe('true')
+  })
+
+  it('T5-card-7. dual roots keep data-ai-active while complete; no candidate DOM in cards', async () => {
+    function CompleteDriver({ children }: { children: ReactNode }) {
+      const { dispatch, state } = useMarkerRevision()
+      const doneRef = useRef(false)
+      useEffect(() => {
+        if (doneRef.current) return
+        if (state.mode !== 'loaded' || !state.streaming) return
+        if (state.streaming.status !== 'streaming') return
+        doneRef.current = true
+        const streamId = state.streaming.streamId
+        dispatch({ type: 'AI_REVISE_DELTA', streamId, delta: 'card-candidate-leak' })
+        dispatch({ type: 'AI_REVISE_DONE', streamId, status: 'complete' })
+      }, [dispatch, state])
+      return <>{children}</>
+    }
+
+    render(
+      <MarkerRevisionProvider>
+        <MarkersLoader>
+          <CompleteDriver>
+            <SectionIssueCard
+              issue={issue}
+              status="open"
+              variant="rail"
+              field="roles"
+              bookId="book-1"
+              onManualEdit={vi.fn()}
+            />
+            <SectionIssueCard
+              issue={issue}
+              status="open"
+              variant="inline"
+              field="roles"
+              bookId="book-1"
+              onManualEdit={vi.fn()}
+            />
+          </CompleteDriver>
+          <StateProbe />
+        </MarkersLoader>
+      </MarkerRevisionProvider>,
+    )
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'AI 改' })[0]!)
+    await waitFor(() => {
+      expect(readState().streamStatus).toBe('complete')
+    })
+    const rail = document.querySelector('.aw-marker-card-rail')!
+    const inline = document.querySelector('.aw-marker-card')!
+    expect(rail.getAttribute('data-ai-active')).toBe('true')
+    expect(inline.getAttribute('data-ai-active')).toBe('true')
+    expect(rail.getAttribute('data-selected')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('card-candidate-leak')
+    expect(document.querySelector('.aw-marker-stream')).toBeNull()
+  })
+})
