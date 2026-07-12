@@ -146,6 +146,18 @@ describe('markerRevisionReducer issue selection', () => {
     expect(state).toEqual(loadedState())
   })
 
+  it('clears the selected issue and pending locate on section change', () => {
+    const selected = reduce(loadedState(), {
+      type: 'SCROLL_TO_ISSUE',
+      issueId: 'issue-1',
+    })
+    const cleared = reduce(selected, { type: 'CLEAR_SELECTION' })
+    expect(cleared.mode).toBe('loaded')
+    if (cleared.mode !== 'loaded') return
+    expect(cleared.selectedIssueId).toBeNull()
+    expect(cleared.scrollRequest).toBeNull()
+  })
+
   it.each(['accepted', 'dismissed'] as const)(
     'clears selection when the selected issue becomes %s',
     (status) => {

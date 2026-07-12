@@ -1,0 +1,587 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  type WheelEvent,
+} from 'react'
+import { createPortal } from 'react-dom'
+import type { EditableField } from './draft-edit-reducer'
+
+export type FloatingCommentSection = Extract<EditableField, 'storyFrame' | 'bookRules'>
+
+export interface CommentOverlayAnchor {
+  issueId: string
+  section: FloatingCommentSection
+  validityToken: string
+  renderCard: () => ReactNode
+  getFragments: () => readonly DOMRect[]
+  getScrollOwner: () => HTMLElement | null
+  scrollLocallyIntoView: () => void
+}
+
+interface CommentOverlayApi {
+  registerAnchor: (anchor: CommentOverlayAnchor) => () => void
+  enterAnchor: (issueId: string, pointerY: number) => void
+  leaveAnchor: (issueId: string) => void
+  openFromRail: (issueId: string) => void
+  invalidateIssue: (issueId: string) => void
+}
+
+interface VisiblePanel {
+  issueId: string
+  generation: number
+  source: 'anchor' | 'rail'
+  pointerY: number | null
+  expiresAt: number
+  closing: boolean
+}
+
+interface PanelPlacement {
+  left: number
+  top: number
+  width: number
+  notchX: number
+  side: 'below' | 'above'
+}
+
+const PANEL_LIFETIME_MS = 3000
+const PANEL_EXIT_MS = 160
+const PANEL_MAX_WIDTH = 365
+const PANEL_MIN_WIDTH = 220
+const PANEL_GAP = 8
+const PANEL_INSET = 12
+
+const CommentOverlayContext = createContext<CommentOverlayApi | null>(null)
+
+function reducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+function requestFrame(callback: FrameRequestCallback): number {
+  if (typeof window.requestAnimationFrame === 'function') {
+    return window.requestAnimationFrame(callback)
+  }
+  return window.setTimeout(() => callback(performance.now()), 0)
+}
+
+function cancelFrame(id: number | null): void {
+  if (id === null) return
+  if (typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(id)
+  } else {
+    window.clearTimeout(id)
+  }
+}
+
+function rectIsVisible(rect: DOMRect, bounds: DOMRect): boolean {
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.right > bounds.left &&
+    rect.left < bounds.right &&
+    rect.bottom > bounds.top &&
+    rect.top < bounds.bottom
+  )
+}
+
+function chooseFragment(
+  fragments: readonly DOMRect[],
+  bounds: DOMRect,
+  source: VisiblePanel['source'],
+  pointerY: number | null,
+): DOMRect | null {
+  const visible = fragments.filter((rect) => rectIsVisible(rect, bounds))
+  if (visible.length === 0) return null
+  if (source === 'rail') {
+    return [...visible].sort((a, b) => a.bottom - b.bottom).at(-1) ?? null
+  }
+  if (pointerY === null) return visible[0] ?? null
+  const containing = visible.find(
+    (rect) => pointerY >= rect.top && pointerY <= rect.bottom,
+  )
+  if (containing) return containing
+  return [...visible].sort(
+    (a, b) =>
+      Math.abs((a.top + a.bottom) / 2 - pointerY) -
+      Math.abs((b.top + b.bottom) / 2 - pointerY),
+  )[0] ?? null
+}
+
+function visibleRailRightBoundary(owner: HTMLElement): number | null {
+  const grid = owner.closest('.aw-slide-grid')
+  const rail = grid?.querySelector<HTMLElement>('.aw-comment-rail')
+  if (!rail) return null
+  const style = window.getComputedStyle(rail)
+  const immersive = style.position === 'relative'
+  const overlayOpen = rail.dataset.open === 'true'
+  if ((!immersive && !overlayOpen) || style.display === 'none') return null
+  const rect = rail.getBoundingClientRect()
+  return rect.width > 0 ? rect.left : null
+}
+
+export function useOptionalCommentOverlay(): CommentOverlayApi | null {
+  return useContext(CommentOverlayContext)
+}
+
+export function CommentOverlayProvider({
+  activeSection,
+  scopeKey,
+  deckRef,
+  children,
+}: {
+  activeSection: EditableField
+  scopeKey: string
+  deckRef: RefObject<HTMLDivElement | null>
+  children: ReactNode
+}): JSX.Element {
+  const registrationsRef = useRef(new Map<string, CommentOverlayAnchor>())
+  const hoveredRef = useRef(new Set<string>())
+  const suppressedRef = useRef(new Set<string>())
+  const generationRef = useRef(0)
+  const visibleRef = useRef<VisiblePanel | null>(null)
+  const lifetimeTimerRef = useRef<number | null>(null)
+  const exitTimerRef = useRef<number | null>(null)
+  const placementFrameRef = useRef<number | null>(null)
+  const railFrameOneRef = useRef<number | null>(null)
+  const railFrameTwoRef = useRef<number | null>(null)
+  const pendingRailRef = useRef<VisiblePanel | null>(null)
+  const reportedFailuresRef = useRef(new Set<string>())
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const [portalNode, setPortalNode] = useState<HTMLDivElement | null>(null)
+  const [visible, setVisibleState] = useState<VisiblePanel | null>(null)
+  const [placement, setPlacement] = useState<PanelPlacement | null>(null)
+
+  const setVisible = useCallback((next: VisiblePanel | null) => {
+    visibleRef.current = next
+    setVisibleState(next)
+  }, [])
+
+  const clearLifetimeTimer = useCallback(() => {
+    if (lifetimeTimerRef.current === null) return
+    window.clearTimeout(lifetimeTimerRef.current)
+    lifetimeTimerRef.current = null
+  }, [])
+
+  const clearExitTimer = useCallback(() => {
+    if (exitTimerRef.current === null) return
+    window.clearTimeout(exitTimerRef.current)
+    exitTimerRef.current = null
+  }, [])
+
+  const clearRailFrames = useCallback(() => {
+    cancelFrame(railFrameOneRef.current)
+    cancelFrame(railFrameTwoRef.current)
+    railFrameOneRef.current = null
+    railFrameTwoRef.current = null
+  }, [])
+
+  const unmountGeneration = useCallback((generation: number) => {
+    if (generationRef.current !== generation) return
+    const current = visibleRef.current
+    if (current && current.generation !== generation) return
+    setVisible(null)
+    setPlacement(null)
+  }, [setVisible])
+
+  const expireGeneration = useCallback((generation: number) => {
+    if (generationRef.current !== generation) return
+    lifetimeTimerRef.current = null
+    const current = visibleRef.current
+    if (!current || current.generation !== generation) {
+      if (pendingRailRef.current?.generation === generation) {
+        pendingRailRef.current = null
+      }
+      generationRef.current += 1
+      return
+    }
+    if (current.source === 'anchor' && hoveredRef.current.has(current.issueId)) {
+      suppressedRef.current.add(current.issueId)
+    }
+    if (reducedMotion()) {
+      unmountGeneration(generation)
+      return
+    }
+    const closing = { ...current, closing: true }
+    setVisible(closing)
+    exitTimerRef.current = window.setTimeout(() => {
+      exitTimerRef.current = null
+      unmountGeneration(generation)
+    }, PANEL_EXIT_MS)
+  }, [setVisible, unmountGeneration])
+
+  const armLifetime = useCallback((generation: number, delay: number) => {
+    clearLifetimeTimer()
+    lifetimeTimerRef.current = window.setTimeout(
+      () => expireGeneration(generation),
+      Math.max(0, delay),
+    )
+  }, [clearLifetimeTimer, expireGeneration])
+
+  const invalidateAll = useCallback(() => {
+    generationRef.current += 1
+    clearLifetimeTimer()
+    clearExitTimer()
+    clearRailFrames()
+    pendingRailRef.current = null
+    cancelFrame(placementFrameRef.current)
+    placementFrameRef.current = null
+    setVisible(null)
+    setPlacement(null)
+  }, [clearExitTimer, clearLifetimeTimer, clearRailFrames, setVisible])
+
+  const beginTrigger = useCallback((
+    issueId: string,
+    source: VisiblePanel['source'],
+    pointerY: number | null,
+  ): VisiblePanel => {
+    const generation = generationRef.current + 1
+    generationRef.current = generation
+    clearLifetimeTimer()
+    clearExitTimer()
+    clearRailFrames()
+    pendingRailRef.current = null
+    cancelFrame(placementFrameRef.current)
+    placementFrameRef.current = null
+    setPlacement(null)
+    const next: VisiblePanel = {
+      issueId,
+      generation,
+      source,
+      pointerY,
+      expiresAt: Date.now() + PANEL_LIFETIME_MS,
+      closing: false,
+    }
+    armLifetime(generation, PANEL_LIFETIME_MS)
+    return next
+  }, [armLifetime, clearExitTimer, clearLifetimeTimer, clearRailFrames])
+
+  const scheduleRailMount = useCallback((
+    next: VisiblePanel,
+    registration: CommentOverlayAnchor,
+  ) => {
+    registration.scrollLocallyIntoView()
+    railFrameOneRef.current = requestFrame(() => {
+      railFrameOneRef.current = null
+      if (
+        generationRef.current !== next.generation ||
+        registrationsRef.current.get(next.issueId) !== registration
+      ) {
+        return
+      }
+      railFrameTwoRef.current = requestFrame(() => {
+        railFrameTwoRef.current = null
+        if (
+          generationRef.current !== next.generation ||
+          registrationsRef.current.get(next.issueId) !== registration ||
+          Date.now() >= next.expiresAt
+        ) {
+          return
+        }
+        setVisible(next)
+      })
+    })
+  }, [setVisible])
+
+  const registerAnchor = useCallback((anchor: CommentOverlayAnchor) => {
+    const previous = registrationsRef.current.get(anchor.issueId)
+    if (
+      previous &&
+      previous.validityToken !== anchor.validityToken &&
+      visibleRef.current?.issueId === anchor.issueId
+    ) {
+      invalidateAll()
+    }
+    registrationsRef.current.set(anchor.issueId, anchor)
+    const pending = pendingRailRef.current
+    if (
+      pending &&
+      pending.issueId === anchor.issueId &&
+      pending.generation === generationRef.current &&
+      anchor.section === activeSection
+    ) {
+      pendingRailRef.current = null
+      scheduleRailMount(pending, anchor)
+    }
+    return () => {
+      if (registrationsRef.current.get(anchor.issueId) !== anchor) return
+      registrationsRef.current.delete(anchor.issueId)
+      hoveredRef.current.delete(anchor.issueId)
+      suppressedRef.current.delete(anchor.issueId)
+      if (visibleRef.current?.issueId === anchor.issueId) invalidateAll()
+    }
+  }, [activeSection, invalidateAll, scheduleRailMount])
+
+  const enterAnchor = useCallback((issueId: string, pointerY: number) => {
+    hoveredRef.current.add(issueId)
+    if (suppressedRef.current.has(issueId)) return
+    const registration = registrationsRef.current.get(issueId)
+    if (!registration || registration.section !== activeSection) return
+    setVisible(beginTrigger(issueId, 'anchor', pointerY))
+  }, [activeSection, beginTrigger, setVisible])
+
+  const leaveAnchor = useCallback((issueId: string) => {
+    hoveredRef.current.delete(issueId)
+    suppressedRef.current.delete(issueId)
+  }, [])
+
+  const openFromRail = useCallback((issueId: string) => {
+    const next = beginTrigger(issueId, 'rail', null)
+    setVisible(null)
+    const registration = registrationsRef.current.get(issueId)
+    if (!registration || registration.section !== activeSection) {
+      pendingRailRef.current = next
+      return
+    }
+    scheduleRailMount(next, registration)
+  }, [activeSection, beginTrigger, scheduleRailMount, setVisible])
+
+  const invalidateIssue = useCallback((issueId: string) => {
+    if (
+      visibleRef.current?.issueId === issueId ||
+      pendingRailRef.current?.issueId === issueId
+    ) {
+      invalidateAll()
+    }
+  }, [invalidateAll])
+
+  const reportPlacementFailure = useCallback((issueId: string, reason: string) => {
+    if (!import.meta.env.DEV) return
+    const key = `${scopeKey}:${issueId}:${reason}`
+    if (reportedFailuresRef.current.has(key)) return
+    reportedFailuresRef.current.add(key)
+    console.warn(`Comment overlay suppressed for ${issueId}: ${reason}`)
+  }, [scopeKey])
+
+  const measurePlacement = useCallback((generation: number) => {
+    if (generationRef.current !== generation) return
+    const current = visibleRef.current
+    const panel = panelRef.current
+    const deck = deckRef.current
+    if (!current || current.generation !== generation || current.closing || !panel || !deck) {
+      return
+    }
+    const registration = registrationsRef.current.get(current.issueId)
+    if (!registration || registration.section !== activeSection) {
+      reportPlacementFailure(current.issueId, 'stale registration')
+      invalidateAll()
+      return
+    }
+    const owner = registration.getScrollOwner()
+    const viewport = deck.querySelector<HTMLElement>('.aw-deck-viewport')
+    if (!owner || !viewport) {
+      reportPlacementFailure(current.issueId, 'missing local scroll geometry')
+      invalidateAll()
+      return
+    }
+    const ownerRect = owner.getBoundingClientRect()
+    const viewportRect = viewport.getBoundingClientRect()
+    const visibleBounds = {
+      left: Math.max(ownerRect.left, viewportRect.left),
+      right: Math.min(ownerRect.right, viewportRect.right),
+      top: Math.max(ownerRect.top, viewportRect.top),
+      bottom: Math.min(ownerRect.bottom, viewportRect.bottom),
+    }
+    const boundsRect = {
+      ...visibleBounds,
+      width: Math.max(0, visibleBounds.right - visibleBounds.left),
+      height: Math.max(0, visibleBounds.bottom - visibleBounds.top),
+      x: visibleBounds.left,
+      y: visibleBounds.top,
+      toJSON: () => ({}),
+    } as DOMRect
+    const fragment = chooseFragment(
+      registration.getFragments(),
+      boundsRect,
+      current.source,
+      current.pointerY,
+    )
+    if (!fragment) {
+      reportPlacementFailure(current.issueId, 'no visible anchor fragment')
+      invalidateAll()
+      return
+    }
+    let leftBound = visibleBounds.left + PANEL_INSET
+    let rightBound = visibleBounds.right - PANEL_INSET
+    const railLeft = visibleRailRightBoundary(owner)
+    if (railLeft !== null && railLeft < rightBound) {
+      rightBound = railLeft - PANEL_INSET
+    }
+    const topBound = visibleBounds.top + PANEL_INSET
+    const bottomBound = visibleBounds.bottom - PANEL_INSET
+    const availableWidth = rightBound - leftBound
+    if (availableWidth < PANEL_MIN_WIDTH || bottomBound <= topBound) {
+      reportPlacementFailure(current.issueId, 'insufficient horizontal space')
+      invalidateAll()
+      return
+    }
+    const width = Math.min(PANEL_MAX_WIDTH, availableWidth)
+    panel.style.width = `${width}px`
+    const height = panel.getBoundingClientRect().height
+    const below = fragment.bottom + PANEL_GAP
+    const above = fragment.top - PANEL_GAP - height
+    const fitsBelow = below + height <= bottomBound
+    const fitsAbove = above >= topBound
+    if (!fitsBelow && !fitsAbove) {
+      reportPlacementFailure(current.issueId, 'insufficient vertical space')
+      invalidateAll()
+      return
+    }
+    const side: PanelPlacement['side'] = fitsBelow ? 'below' : 'above'
+    const top = side === 'below' ? below : above
+    const desiredLeft = fragment.left
+    const left = Math.max(leftBound, Math.min(desiredLeft, rightBound - width))
+    const anchorX = Math.max(fragment.left, Math.min(fragment.right, fragment.left + fragment.width / 2))
+    const notchX = Math.max(18, Math.min(width - 18, anchorX - left))
+    const deckRect = deck.getBoundingClientRect()
+    setPlacement({
+      left: left - deckRect.left,
+      top: top - deckRect.top,
+      width,
+      notchX,
+      side,
+    })
+  }, [activeSection, deckRef, invalidateAll, reportPlacementFailure])
+
+  const schedulePlacement = useCallback((generation: number) => {
+    cancelFrame(placementFrameRef.current)
+    placementFrameRef.current = requestFrame(() => {
+      placementFrameRef.current = null
+      measurePlacement(generation)
+    })
+  }, [measurePlacement])
+
+  useLayoutEffect(() => {
+    if (!visible || visible.closing) return
+    measurePlacement(visible.generation)
+  }, [measurePlacement, visible?.generation, visible?.closing])
+
+  useEffect(() => {
+    if (!visible || visible.closing) return
+    const registration = registrationsRef.current.get(visible.issueId)
+    const owner = registration?.getScrollOwner() ?? null
+    const deck = deckRef.current
+    if (!registration || !owner || !deck) return
+    const generation = visible.generation
+    const onGeometryChange = () => schedulePlacement(generation)
+    owner.addEventListener('scroll', onGeometryChange, { passive: true })
+    window.addEventListener('resize', onGeometryChange)
+    const observer =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(onGeometryChange)
+        : null
+    observer?.observe(owner)
+    observer?.observe(deck)
+    if (panelRef.current) observer?.observe(panelRef.current)
+    const rail = owner.closest('.aw-slide-grid')?.querySelector<HTMLElement>('.aw-comment-rail')
+    if (rail) observer?.observe(rail)
+    return () => {
+      owner.removeEventListener('scroll', onGeometryChange)
+      window.removeEventListener('resize', onGeometryChange)
+      observer?.disconnect()
+    }
+  }, [deckRef, schedulePlacement, visible?.generation, visible?.issueId, visible?.closing])
+
+  useEffect(() => {
+    hoveredRef.current.clear()
+    suppressedRef.current.clear()
+    reportedFailuresRef.current.clear()
+    invalidateAll()
+  }, [activeSection, invalidateAll, scopeKey])
+
+  useEffect(() => {
+    return () => {
+      clearLifetimeTimer()
+      clearExitTimer()
+      clearRailFrames()
+      cancelFrame(placementFrameRef.current)
+    }
+  }, [clearExitTimer, clearLifetimeTimer, clearRailFrames])
+
+  const api = useMemo<CommentOverlayApi>(() => ({
+    registerAnchor,
+    enterAnchor,
+    leaveAnchor,
+    openFromRail,
+    invalidateIssue,
+  }), [enterAnchor, invalidateIssue, leaveAnchor, openFromRail, registerAnchor])
+
+  const pauseLifetime = () => {
+    const current = visibleRef.current
+    if (!current || current.closing) return
+    clearLifetimeTimer()
+  }
+
+  const resumeLifetime = () => {
+    const current = visibleRef.current
+    if (!current || current.closing) return
+    const next = {
+      ...current,
+      expiresAt: Date.now() + PANEL_LIFETIME_MS,
+    }
+    setVisible(next)
+    armLifetime(next.generation, PANEL_LIFETIME_MS)
+  }
+
+  const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
+    const current = visibleRef.current
+    if (!current) return
+    const owner = registrationsRef.current.get(current.issueId)?.getScrollOwner()
+    if (!owner) return
+    event.preventDefault()
+    owner.scrollTop += event.deltaY
+    owner.scrollLeft += event.deltaX
+  }
+
+  const registration = visible
+    ? registrationsRef.current.get(visible.issueId) ?? null
+    : null
+  const panelStyle = {
+    left: placement?.left ?? 0,
+    top: placement?.top ?? 0,
+    width: placement?.width ?? PANEL_MAX_WIDTH,
+    visibility: placement ? 'visible' : 'hidden',
+    '--aw-comment-notch-x': `${placement?.notchX ?? 56}px`,
+  } as CSSProperties
+
+  return (
+    <CommentOverlayContext.Provider value={api}>
+      {children}
+      <div
+        ref={setPortalNode}
+        className="aw-comment-overlay-layer"
+        data-comment-overlay-layer
+      />
+      {portalNode && visible && registration &&
+        createPortal(
+          <div
+            ref={panelRef}
+            className="aw-floating-comment-panel"
+            style={panelStyle}
+            data-issue-id={visible.issueId}
+            data-generation={visible.generation}
+            data-placement={placement?.side ?? 'below'}
+            data-closing={visible.closing ? 'true' : 'false'}
+            onPointerEnter={pauseLifetime}
+            onPointerLeave={resumeLifetime}
+            onWheel={handleWheel}
+          >
+            {registration.renderCard()}
+          </div>,
+          portalNode,
+          `comment-overlay:${visible.generation}`,
+        )}
+    </CommentOverlayContext.Provider>
+  )
+}

@@ -118,6 +118,7 @@ export type MarkerRevisionAction =
   | { type: 'BATCH_DONE'; batchId: string; status: 'complete' | 'aborted' | 'error' }
   | { type: 'BATCH_ABORT'; batchId: string }
   | { type: 'SCROLL_TO_ISSUE'; issueId: string }
+  | { type: 'CLEAR_SELECTION' }
 
 export const initialMarkerRevisionState: MarkerRevisionState = { mode: 'idle' }
 
@@ -381,6 +382,20 @@ export function markerRevisionReducer(
         ...state,
         selectedIssueId: action.issueId,
         scrollRequest: { issueId: action.issueId, nonce: prev + 1 },
+      }
+    }
+
+    case 'CLEAR_SELECTION': {
+      if (
+        state.mode !== 'loaded' ||
+        (state.selectedIssueId === null && state.scrollRequest === null)
+      ) {
+        return state
+      }
+      return {
+        ...state,
+        selectedIssueId: null,
+        scrollRequest: null,
       }
     }
 

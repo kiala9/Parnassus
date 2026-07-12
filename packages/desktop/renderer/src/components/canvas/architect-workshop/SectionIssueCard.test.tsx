@@ -152,6 +152,26 @@ describe('SectionIssueCard shared controller', () => {
     expect(screen.getByRole('button', { name: /忽略/ })).toBeInTheDocument()
   })
 
+  it('uses the shared card body for floating presentation without adding controls to Tab order', () => {
+    render(
+      <MarkerIssueCard
+        issue={issue}
+        status="open"
+        variant="floating"
+        onManualEdit={vi.fn()}
+        onAIRevise={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    )
+
+    const card = document.querySelector('.aw-marker-card-floating')
+    expect(card).not.toBeNull()
+    expect(card).toHaveAttribute('data-floating', 'true')
+    for (const control of within(card as HTMLElement).getAllByRole('button')) {
+      expect(control).toHaveAttribute('tabindex', '-1')
+    }
+  })
+
   it('CompactCard retains section-tag DOM', () => {
     render(
       <MarkerIssueCard
@@ -191,6 +211,7 @@ describe('SectionIssueCard shared controller', () => {
 
   it('selects the issue and ensures inline when the rail body is clicked', async () => {
     const onEnsureInline = vi.fn()
+    const onLocatePresentation = vi.fn()
     render(
       withMarkers(
         <SectionIssueCard
@@ -200,15 +221,38 @@ describe('SectionIssueCard shared controller', () => {
           field="roles"
           onManualEdit={vi.fn()}
           onEnsureInline={onEnsureInline}
+          onLocatePresentation={onLocatePresentation}
         />,
       ),
     )
 
     await userEvent.click(screen.getByRole('button', { name: /needs stronger contrast/i }))
     expect(onEnsureInline).toHaveBeenCalledTimes(1)
+    expect(onLocatePresentation).toHaveBeenCalledTimes(1)
     await waitFor(() => {
       expect(readState().selectedIssueId).toBe('issue-1')
     })
+  })
+
+  it('does not treat a Rail mutation action as a floating-panel locate trigger', async () => {
+    const onLocatePresentation = vi.fn()
+    const onManualEdit = vi.fn()
+    render(
+      withMarkers(
+        <SectionIssueCard
+          issue={issue}
+          status="open"
+          variant="rail"
+          field="roles"
+          onManualEdit={onManualEdit}
+          onLocatePresentation={onLocatePresentation}
+        />,
+      ),
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: '手动改' }))
+    expect(onManualEdit).toHaveBeenCalledTimes(1)
+    expect(onLocatePresentation).not.toHaveBeenCalled()
   })
 
   it('starts AI revise from rail with suggestion prompt and marks both variants active', async () => {

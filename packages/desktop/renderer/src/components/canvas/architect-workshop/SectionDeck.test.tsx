@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect, useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import type { MarkerIssue, MarkerResult } from '../../../../../shared/ipc-contract'
 import type { EditableField } from './draft-edit-reducer'
+import {
+  MarkerRevisionProvider,
+  useMarkerRevision,
+} from './MarkerRevisionContext'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
 
@@ -103,6 +108,52 @@ function progressNav(): HTMLElement {
   return screen.getByRole('tablist', { name: /正文五节|节导航|section/i })
 }
 
+function SelectionSwitchHarness() {
+  const { state, dispatch } = useMarkerRevision()
+  const [activeSection, setActiveSection] = useState<EditableField>('storyFrame')
+  const loadedRef = useRef(false)
+  useEffect(() => {
+    if (loadedRef.current) return
+    loadedRef.current = true
+    const selectedIssue = makeIssue('selected-story', 'storyFrame')
+    const markerResult: MarkerResult = {
+      issues: [selectedIssue],
+      runId: 'selection-switch',
+      generatedAt: '2026-07-13T00:00:00.000Z',
+      model: 'test',
+      provider: 'test',
+      promptRef: 'test',
+      markerStatus: 'complete',
+    }
+    dispatch({
+      type: 'MARKERS_LOADED',
+      draftIndex: 4,
+      revision: 3,
+      markerResult,
+      issueStates: { 'selected-story': 'open' },
+    })
+    dispatch({ type: 'SCROLL_TO_ISSUE', issueId: 'selected-story' })
+  }, [dispatch])
+
+  return (
+    <>
+      <button type="button" onClick={() => setActiveSection('roles')}>
+        switch section
+      </button>
+      <output data-testid="selected-issue">
+        {state.mode === 'loaded' ? (state.selectedIssueId ?? 'none') : 'loading'}
+      </output>
+      <SectionDeck
+        viewerMeta={VIEWER_META}
+        activeSection={activeSection}
+        onSectionChange={setActiveSection}
+        sectionMeta={SECTION_META}
+        renderSection={() => null}
+      />
+    </>
+  )
+}
+
 describe('SectionDeck', () => {
   it('mounts all five sections and makes only the active section interactive', () => {
     const { container } = render(deck('roles'))
@@ -152,6 +203,22 @@ describe('SectionDeck', () => {
     rerender(deck('bookRules'))
 
     expect(outsideButton).toHaveFocus()
+  })
+
+  it('clears durable Rail selection when the active section changes', async () => {
+    render(
+      <MarkerRevisionProvider>
+        <SelectionSwitchHarness />
+      </MarkerRevisionProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('selected-issue')).toHaveTextContent('selected-story'),
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'switch section' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('selected-issue')).toHaveTextContent('none'),
+    )
   })
 })
 

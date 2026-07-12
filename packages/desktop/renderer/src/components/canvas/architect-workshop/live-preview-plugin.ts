@@ -309,6 +309,8 @@ class TableWidget extends WidgetType {
   override toDOM(view: EditorView): HTMLElement {
     const wrap = document.createElement('div')
     wrap.className = 'cm-lp-table-wrap'
+    wrap.dataset.sourceStartLine = String(this.table.startLine)
+    wrap.dataset.sourceEndLine = String(this.table.endLine)
     const table = this.buildTableEl(view)
     wrap.appendChild(table)
     return wrap
@@ -321,6 +323,7 @@ class TableWidget extends WidgetType {
       : 'cm-lp-table'
     const thead = document.createElement('thead')
     const trh = document.createElement('tr')
+    trh.dataset.sourceLine = String(this.table.startLine)
     for (let i = 0; i < this.table.header.length; i++) {
       const th = document.createElement('th')
       this.prepareCell(th, 0, i, this.table.header[i] ?? '')
@@ -331,6 +334,7 @@ class TableWidget extends WidgetType {
     const tbody = document.createElement('tbody')
     for (let r = 0; r < this.table.body.length; r++) {
       const tr = document.createElement('tr')
+      tr.dataset.sourceLine = String(this.table.startLine + 2 + r)
       const row = this.table.body[r]!
       const cols = Math.max(row.length, this.table.header.length)
       for (let i = 0; i < cols; i++) {

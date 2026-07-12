@@ -12,7 +12,7 @@ export type IssueStatus = 'open' | 'accepted' | 'dismissed'
 export interface MarkerIssueCardProps {
   issue: MarkerIssue
   status: IssueStatus
-  variant: 'inline' | 'rail' | 'compact'
+  variant: 'inline' | 'floating' | 'rail' | 'compact'
   disabled?: boolean
   selected?: boolean
 
@@ -52,7 +52,7 @@ function severityClass(sev: MarkerIssue['severity']): string {
 export function MarkerIssueCard(props: MarkerIssueCardProps) {
   if (props.variant === 'compact') return <CompactCard {...props} />
   if (props.variant === 'rail') return <RailCard {...props} />
-  return <InlineCard {...props} />
+  return <InlineCard {...props} floating={props.variant === 'floating'} />
 }
 
 function RailCard({
@@ -207,7 +207,8 @@ function InlineCard({
   onDismiss,
   onReopen,
   aiActive = false,
-}: MarkerIssueCardProps) {
+  floating = false,
+}: MarkerIssueCardProps & { floating?: boolean }) {
   const sevCls = severityClass(issue.severity)
   const [promptOpen, setPromptOpen] = useState(false)
   const [promptValue, setPromptValue] = useState(issue.suggestion)
@@ -237,12 +238,14 @@ function InlineCard({
   }, [status, onReopen])
 
   const isInert = status === 'accepted' || status === 'dismissed'
+  const transientTabIndex = floating ? -1 : undefined
 
   return (
     <div
-      className={`aw-marker-card ${sevCls}${isInert ? ' aw-marker-inert' : ''}${selected ? ' is-selected' : ''}`}
+      className={`aw-marker-card${floating ? ' aw-marker-card-floating' : ''} ${sevCls}${isInert ? ' aw-marker-inert' : ''}${selected ? ' is-selected' : ''}`}
       role="region"
       aria-label={`${SEVERITY_LABELS[issue.severity]} · ${issue.dimension}`}
+      data-floating={floating ? 'true' : undefined}
       data-selected={selected ? 'true' : 'false'}
       data-ai-active={aiActive ? 'true' : 'false'}
       aria-current={selected ? 'true' : undefined}
@@ -278,6 +281,7 @@ function InlineCard({
           <button
             type="button"
             className="aw-marker-btn"
+            tabIndex={transientTabIndex}
             onClick={onManualEdit}
             disabled={disabled}
             title="手动编辑此段"
@@ -288,6 +292,7 @@ function InlineCard({
           <button
             type="button"
             className="aw-marker-btn aw-marker-btn-primary"
+            tabIndex={transientTabIndex}
             onClick={() => setPromptOpen(true)}
             disabled={disabled || !onAIRevise}
             title="AI 辅助修改"
@@ -298,6 +303,7 @@ function InlineCard({
           <button
             type="button"
             className="aw-marker-btn"
+            tabIndex={transientTabIndex}
             onClick={onDismiss}
             disabled={disabled}
             title="忽略此条建议"
@@ -313,6 +319,7 @@ function InlineCard({
           <textarea
             ref={promptRef}
             className="aw-marker-prompt-input"
+            tabIndex={transientTabIndex}
             value={promptValue}
             onChange={(e) => setPromptValue(e.target.value)}
             placeholder="改写指令（可编辑）"
@@ -323,6 +330,7 @@ function InlineCard({
             <button
               type="button"
               className="aw-marker-btn"
+              tabIndex={transientTabIndex}
               onClick={() => {
                 setPromptOpen(false)
                 setPromptValue(issue.suggestion)
@@ -334,6 +342,7 @@ function InlineCard({
             <button
               type="button"
               className="aw-marker-btn aw-marker-btn-primary"
+              tabIndex={transientTabIndex}
               onClick={() => {
                 if (!onAIRevise) return
                 onAIRevise(promptValue.trim() || issue.suggestion)
@@ -353,6 +362,7 @@ function InlineCard({
             ref={reopenRef}
             type="button"
             className="aw-marker-btn"
+            tabIndex={transientTabIndex}
             onClick={onReopen}
             disabled={disabled}
             title="重新打开此条建议"

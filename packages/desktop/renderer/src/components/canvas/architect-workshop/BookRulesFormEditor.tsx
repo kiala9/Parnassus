@@ -13,6 +13,7 @@ import {
 import { IconPlus, IconTrash } from '../../icons'
 import { SectionAnnotationEditor } from './SectionAnnotationEditor'
 import type { SectionRewriteTarget } from './useSectionRewrite'
+import type { FloatingCommentSection } from './CommentOverlayContext'
 
 export interface BookRulesFormEditorProps {
   raw: string
@@ -21,6 +22,8 @@ export interface BookRulesFormEditorProps {
   onContentChange: (newRaw: string) => void
   disabled?: boolean
   renderIssueCard: (issue: MarkerIssue) => ReactNode
+  commentPresentation?: 'inline' | 'floating'
+  floatingSection?: FloatingCommentSection
   /** Optional stream region (charStart/charEnd in section coordinates).
    *  If it falls inside the md body, it's translated to body-local
    *  coordinates for the nested editor. */
@@ -182,6 +185,8 @@ export function BookRulesFormEditor({
   onContentChange,
   disabled,
   renderIssueCard,
+  commentPresentation,
+  floatingSection,
   streamRegion,
   rewriteTarget,
   scrollRequest,
@@ -316,6 +321,8 @@ export function BookRulesFormEditor({
               : null
           }
           livePreview
+          {...(commentPresentation ? { commentPresentation } : {})}
+          {...(floatingSection ? { floatingSection } : {})}
           renderIssueCard={renderIssueCard}
         />
       </div>

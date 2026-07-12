@@ -48,6 +48,10 @@ import {
   type SectionRewriteTarget,
 } from './useSectionRewrite'
 import { reanchorSectionIssues } from './section-issue-anchors'
+import {
+  useOptionalCommentOverlay,
+  type FloatingCommentSection,
+} from './CommentOverlayContext'
 
 type EditableField = keyof BookBibleDraftEditableContent
 
@@ -108,6 +112,8 @@ export function SectionPanel({
   markerIssues, markerIssueStates, bookId, onAcceptRevision,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
+  const commentOverlay = useOptionalCommentOverlay()
+  const floatingComments = field === 'storyFrame' || field === 'bookRules'
   const markerLocked = markerCtx ? isLockedForSection(markerCtx.state, field) : false
   // Effective disable: workshop running OR batch/AI-revise lock from
   // markerRevisionReducer. Propagates to edit toggle, textarea, annotation
@@ -119,12 +125,25 @@ export function SectionPanel({
     [field, liveSource, markerIssues],
   )
   const states = markerIssueStates ?? {}
+  const previousIssueStatesRef = useRef<MarkerIssueStates>(states)
   const openIssues = useMemo(
     () => issues.filter((issue) => (states[issue.id] ?? 'open') === 'open'),
     [issues, states],
   )
   const openIssueCount = openIssues.length
   const hasAnnotatable = issues.length > 0
+
+  useEffect(() => {
+    const previous = previousIssueStatesRef.current
+    if (floatingComments) {
+      for (const issue of issues) {
+        const before = previous[issue.id] ?? 'open'
+        const after = states[issue.id] ?? 'open'
+        if (before !== after) commentOverlay?.invalidateIssue(issue.id)
+      }
+    }
+    previousIssueStatesRef.current = states
+  }, [commentOverlay, floatingComments, issues, states])
 
   // Annotation mode: auto-on when there are open issues, off when none.
   // User override via toggle button takes precedence until issues change.
@@ -437,6 +456,7 @@ export function SectionPanel({
             scrollRequest,
             sectionStatus,
             ensureInline,
+            floatingComments,
             parsedVolumeMap,
             selectedIssueId,
             rewriteTarget: surfaceRewriteTarget,
@@ -485,6 +505,14 @@ export function SectionPanel({
               disabled={effDisabled}
               onManualEdit={() => onToggleEdit(field)}
               onEnsureInline={ensureInline}
+              {...(floatingComments
+                ? {
+                    onLocatePresentation: () => {
+                      if (!railPinned) setRailPreviewOpen(false)
+                      commentOverlay?.openFromRail(issue.id)
+                    },
+                  }
+                : {})}
               {...(bookId !== undefined ? { bookId } : {})}
             />
           )}
@@ -510,6 +538,7 @@ function renderBody(props: {
   scrollRequest: { issueId: string; nonce: number } | null
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
   ensureInline: () => void
+  floatingComments: boolean
   parsedVolumeMap: ParsedVolumeMap | null
   selectedIssueId: string | null
   rewriteTarget: SectionRewriteTarget | undefined
@@ -529,6 +558,7 @@ function renderBody(props: {
     scrollRequest,
     sectionStatus,
     ensureInline,
+    floatingComments,
     parsedVolumeMap,
     selectedIssueId,
     rewriteTarget,
@@ -559,12 +589,14 @@ function renderBody(props: {
   // serialize back into onEditChange so a typo in a name input flows
   // through the same UPDATE_FIELD path the CM6 surface uses.
   const liveSource = isEditing && editValue !== null ? editValue : value
+  const surfaceIssues =
+    floatingComments && !annotationMode ? [] : issues
 
   const renderIssueCard = (issue: MarkerIssue): ReactNode => (
     <SectionIssueCard
       issue={issue}
       status={states[issue.id] ?? 'open'}
-      variant="inline"
+      variant={floatingComments ? 'floating' : 'inline'}
       field={field}
       onManualEdit={() => onToggleEdit(field)}
       onEnsureInline={ensureInline}
@@ -603,11 +635,15 @@ function renderBody(props: {
       <div className="aw-section-annotation">
         <BookRulesFormEditor
           raw={liveSource}
-          markerIssues={issues}
+          markerIssues={surfaceIssues}
           markerIssueStates={states}
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled}
           renderIssueCard={renderIssueCard}
+          commentPresentation={floatingComments ? 'floating' : 'inline'}
+          {...(floatingComments
+            ? { floatingSection: field as FloatingCommentSection }
+            : {})}
           {...(rewriteTarget ? { rewriteTarget } : {})}
           scrollRequest={scrollRequest}
         />
@@ -658,10 +694,14 @@ function renderBody(props: {
           {...(isEditing
             ? { onChange: (next: string) => onEditChange(field, next) }
             : {})}
-          issues={issues}
+          issues={surfaceIssues}
           scrollRequest={scrollRequest}
           {...(rewriteTarget ? { rewriteTarget } : {})}
           livePreview
+          commentPresentation={floatingComments ? 'floating' : 'inline'}
+          {...(floatingComments
+            ? { floatingSection: field as FloatingCommentSection }
+            : {})}
           renderIssueCard={renderIssueCard}
         />
         {sectionStatus === 'partial' && (

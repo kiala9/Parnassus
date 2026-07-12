@@ -4,6 +4,8 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import type { EditableField } from './draft-edit-reducer'
+import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
 
 const openIssue: MarkerIssue = {
@@ -32,6 +34,49 @@ function baseProps(overrides: Partial<Parameters<typeof SectionPanel>[0]> = {}) 
     disabled: false,
     ...overrides,
   }
+}
+
+const FLOATING_META: Readonly<Record<EditableField, SectionDeckMeta>> = {
+  storyFrame: { label: '世界设定', issueCount: 1 },
+  volumeMap: { label: '卷纲', issueCount: 0 },
+  roles: { label: '角色', issueCount: 0 },
+  bookRules: { label: '规则', issueCount: 1 },
+  pendingHooks: { label: '初始伏笔', issueCount: 1 },
+}
+
+function productionDeck(
+  field: EditableField,
+  value: string,
+  markerIssues: readonly MarkerIssue[],
+) {
+  return (
+    <SectionDeck
+      viewerMeta={{
+        draftIndex: 4,
+        revision: 3,
+        characterCount: value.length,
+        status: 'audited',
+        score: 76,
+      }}
+      activeSection={field}
+      onSectionChange={vi.fn()}
+      sectionMeta={FLOATING_META}
+      renderSection={(candidate) =>
+        candidate === field ? (
+          <SectionPanel
+            {...baseProps({
+              field,
+              value,
+              markerIssues,
+              markerIssueStates: Object.fromEntries(
+                markerIssues.map((item) => [item.id, 'open' as const]),
+              ),
+            })}
+          />
+        ) : null
+      }
+    />
+  )
 }
 
 describe('SectionPanel surface modes', () => {
@@ -176,6 +221,98 @@ describe('SectionPanel surface modes', () => {
     )
     expect(rules.querySelector('.aw-bookrules-form')).not.toBeNull()
     expect(rules.querySelector('.aw-section-content')).toBeNull()
+  })
+})
+
+describe('SectionPanel Phase-1 floating comment scope', () => {
+  it.each([
+    {
+      field: 'storyFrame' as const,
+      value: '## 世界设定\n\n潮汐法则维持城市运转。',
+      evidence: '潮汐法则',
+    },
+    {
+      field: 'bookRules' as const,
+      value: '# 规则正文\n\n潮汐法则维持城市运转。',
+      evidence: '潮汐法则',
+    },
+  ])('$field keeps marks but emits no inline card slot', ({ field, value, evidence }) => {
+    const issue: MarkerIssue = {
+      ...openIssue,
+      id: `floating-${field}`,
+      section: field,
+      evidence,
+      anchor: {
+        matchQuality: 'exact',
+        charStart: value.indexOf(evidence),
+        charEnd: value.indexOf(evidence) + evidence.length,
+      },
+    }
+    const { container } = render(productionDeck(field, value, [issue]))
+
+    expect(container.querySelector('.aw-cm-host')).not.toBeNull()
+    expect(container.querySelector('[data-comment-issue-id]')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-issue-card-slot')).toBeNull()
+  })
+
+  it('keeps an unresolved Phase-1 issue Rail-only without fabricating a mark or slot', () => {
+    const issue: MarkerIssue = {
+      ...openIssue,
+      id: 'floating-unresolved',
+      anchor: { matchQuality: 'none' },
+    }
+    const { container } = render(
+      productionDeck('storyFrame', '## 世界设定\n\n无法定位的正文。', [issue]),
+    )
+
+    expect(container.querySelector('[data-comment-issue-id]')).toBeNull()
+    expect(container.querySelector('.aw-cm-issue-card-slot')).toBeNull()
+    expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
+  })
+
+  it('retains the legacy inline-card path for a pending section', () => {
+    const value = '伏笔钥匙将在第三章回收。'
+    const issue: MarkerIssue = {
+      ...openIssue,
+      id: 'pending-inline',
+      section: 'pendingHooks',
+      evidence: '伏笔钥匙',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: 0,
+        charEnd: 4,
+      },
+    }
+    const { container } = render(productionDeck('pendingHooks', value, [issue]))
+
+    expect(container.querySelector('.aw-cm-issue-card-slot')).not.toBeNull()
+    expect(container.querySelector('.aw-marker-card')).not.toBeNull()
+  })
+
+  it('exposes table source geometry without inserting comment DOM into the table', () => {
+    const value = [
+      '| 规则 | 说明 |',
+      '| --- | --- |',
+      '| 潮汐法则 | 关键值 |',
+    ].join('\n')
+    const issue: MarkerIssue = {
+      ...openIssue,
+      id: 'floating-table',
+      evidence: '关键值',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: value.indexOf('关键值'),
+        charEnd: value.indexOf('关键值') + 3,
+      },
+    }
+    const { container } = render(productionDeck('storyFrame', value, [issue]))
+
+    const tableWrapper = container.querySelector(
+      '.cm-lp-table-wrap[data-source-start-line][data-source-end-line]',
+    )
+    expect(tableWrapper).not.toBeNull()
+    expect(tableWrapper?.querySelector('.aw-cm-issue-card-slot')).toBeNull()
+    expect(container.querySelector('.aw-cm-issue-card-slot')).toBeNull()
   })
 })
 

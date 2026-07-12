@@ -10,12 +10,14 @@ type EditableField = keyof BookBibleDraftEditableContent
 export interface SectionIssueCardProps {
   issue: MarkerIssue
   status: IssueStatus
-  variant: 'inline' | 'rail'
+  variant: 'inline' | 'floating' | 'rail'
   field: EditableField
   disabled?: boolean
   bookId?: string
   onManualEdit: () => void
   onEnsureInline?: () => void
+  /** Explicit floating-panel trigger for the Rail entry only. */
+  onLocatePresentation?: () => void
 }
 
 export function SectionIssueCard({
@@ -27,6 +29,7 @@ export function SectionIssueCard({
   bookId,
   onManualEdit,
   onEnsureInline,
+  onLocatePresentation,
 }: SectionIssueCardProps) {
   const markerCtx = useOptionalMarkerRevision()
   const dispatch = markerCtx?.dispatch
@@ -135,7 +138,10 @@ export function SectionIssueCard({
   if (aiActive) optionalProps.aiActive = true
 
   if (dispatch) {
-    optionalProps.onSelect = () => selectAndLocate()
+    optionalProps.onSelect = () => {
+      selectAndLocate()
+      if (variant === 'rail') onLocatePresentation?.()
+    }
     optionalProps.onDismiss = () =>
       dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'dismissed' })
     optionalProps.onReopen = () =>

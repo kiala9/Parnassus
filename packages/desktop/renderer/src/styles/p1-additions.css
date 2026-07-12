@@ -449,10 +449,98 @@
   overflow:hidden;
 }
 .aw-deck{
+  position:relative;
+  isolation:isolate;
   height:100%;
   min-width:0;
   min-height:0;
   display:flex;flex-direction:column;
+}
+.aw-comment-overlay-layer{
+  position:absolute;
+  z-index:6;
+  inset:0;
+  overflow:visible;
+  pointer-events:none;
+}
+.aw-floating-comment-panel{
+  --aw-comment-enter-y:-4px;
+  position:absolute;
+  box-sizing:border-box;
+  max-width:calc(100% - 24px);
+  pointer-events:auto;
+  container-name:floating-comment;
+  container-type:inline-size;
+  animation:aw-floating-comment-in var(--t-base) var(--ease-out);
+  will-change:opacity,transform;
+}
+.aw-floating-comment-panel[data-placement="above"]{
+  --aw-comment-enter-y:4px;
+}
+.aw-floating-comment-panel[data-closing="true"]{
+  pointer-events:none;
+  animation:aw-floating-comment-out 160ms var(--ease) forwards;
+}
+.aw-floating-comment-panel::before{
+  position:absolute;
+  z-index:2;
+  left:var(--aw-comment-notch-x);
+  width:8px;height:8px;
+  border-top:1px solid var(--brand-border);
+  border-left:1px solid var(--brand-border);
+  background:#3d2925;
+  content:'';
+  transform:translateX(-50%) rotate(45deg);
+}
+.aw-floating-comment-panel[data-placement="below"]::before{top:-4px}
+.aw-floating-comment-panel[data-placement="above"]::before{
+  bottom:-4px;
+  border:0;
+  border-right:1px solid var(--brand-border);
+  border-bottom:1px solid var(--brand-border);
+}
+.aw-floating-comment-panel .aw-marker-card{
+  z-index:1;
+  width:100%;
+  margin:0;
+  animation:none;
+}
+.aw-floating-comment-panel .aw-marker-card::before{display:none}
+.aw-marker-card-floating .aw-marker-actions{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:6px;
+}
+.aw-marker-card-floating .aw-marker-btn{
+  min-width:0;
+  justify-content:center;
+  padding-inline:6px;
+  white-space:nowrap;
+  font-size:clamp(10px,3.2cqi,11.5px);
+}
+.aw-marker-card-floating .aw-marker-desc{
+  font-size:clamp(11px,3.45cqi,12.5px);
+}
+.aw-marker-card-floating .aw-marker-sugg{
+  font-size:clamp(10px,3.3cqi,12px);
+}
+.aw-marker-card-floating .aw-marker-prompt-actions{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+@keyframes aw-floating-comment-in{
+  from{opacity:0;transform:translateY(var(--aw-comment-enter-y))}
+  to{opacity:1;transform:translateY(0)}
+}
+@keyframes aw-floating-comment-out{
+  from{opacity:1;transform:translateY(0)}
+  to{opacity:0;transform:translateY(var(--aw-comment-enter-y))}
+}
+@media (prefers-reduced-motion:reduce){
+  .aw-floating-comment-panel,
+  .aw-floating-comment-panel[data-closing="true"]{
+    animation:none;
+  }
 }
 .aw-deck-head{
   position:relative;

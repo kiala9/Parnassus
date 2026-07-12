@@ -9,6 +9,8 @@ import {
 import type { BookBibleDraftWithDiff } from '../../../../../shared/ipc-contract'
 import { IconCheck, IconEdit, IconX } from '../../icons'
 import type { EditableField } from './draft-edit-reducer'
+import { CommentOverlayProvider } from './CommentOverlayContext'
+import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 
 const EDITABLE_FIELDS: readonly EditableField[] = [
   'storyFrame',
@@ -125,6 +127,8 @@ function EdgeButton(props: {
 }
 
 export function SectionDeck(props: SectionDeckProps): JSX.Element {
+  const deckRef = useRef<HTMLDivElement | null>(null)
+  const markerCtx = useOptionalMarkerRevision()
   const slideRefs = useRef<Record<EditableField, HTMLElement | null>>({
     storyFrame: null,
     volumeMap: null,
@@ -151,8 +155,9 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
     if (activeElement && outgoingSlide?.contains(activeElement)) {
       slideRefs.current[props.activeSection]?.focus()
     }
+    markerCtx?.dispatch({ type: 'CLEAR_SELECTION' })
     previousActiveSection.current = props.activeSection
-  }, [props.activeSection])
+  }, [markerCtx, props.activeSection])
 
   const goTo = useCallback(
     (field: EditableField) => {
@@ -189,7 +194,12 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
     : props.viewerMeta.status
 
   return (
-    <div className="aw-deck">
+    <div ref={deckRef} className="aw-deck">
+      <CommentOverlayProvider
+        activeSection={props.activeSection}
+        scopeKey={`${props.viewerMeta.draftIndex}:${props.viewerMeta.revision}`}
+        deckRef={deckRef}
+      >
       <header className="aw-deck-head">
         <div className="aw-deck-document">
           <div className="aw-viewer-number">{props.viewerMeta.draftIndex}</div>
@@ -293,6 +303,7 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
           onGo={goTo}
         />
       </div>
+      </CommentOverlayProvider>
     </div>
   )
 }

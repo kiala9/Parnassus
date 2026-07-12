@@ -45,6 +45,10 @@ import {
   syncSectionRewriteTrace,
   type SectionRewriteTarget,
 } from './useSectionRewrite'
+import {
+  useOptionalCommentOverlay,
+  type FloatingCommentSection,
+} from './CommentOverlayContext'
 
 const externalSync = Annotation.define<boolean>()
 
@@ -113,12 +117,6 @@ interface RewriteDecoSpec {
 
 const setRewriteDecoEffect = StateEffect.define<RewriteDecoSpec | null>()
 
-const markerMarks: Record<MarkerIssue['severity'], ReturnType<typeof Decoration.mark>> = {
-  block: Decoration.mark({ class: 'aw-cm-mark aw-cm-mark-block' }),
-  warn: Decoration.mark({ class: 'aw-cm-mark aw-cm-mark-warn' }),
-  info: Decoration.mark({ class: 'aw-cm-mark aw-cm-mark-info' }),
-}
-
 const markerMarksField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(deco, tr) {
@@ -140,7 +138,14 @@ const markerMarksField = StateField.define<DecorationSet>({
           .filter((m) => m.to > m.from)
           .sort((a, b) => a.from - b.from || a.to - b.to)
         return Decoration.set(
-          sorted.map((m) => markerMarks[m.severity].range(m.from, m.to)),
+          sorted.map((m) =>
+            Decoration.mark({
+              class: `aw-cm-mark aw-cm-mark-${m.severity}`,
+              attributes: {
+                'data-comment-issue-id': m.issueId,
+              },
+            }).range(m.from, m.to),
+          ),
           true,
         )
       }
@@ -677,6 +682,9 @@ export interface SectionAnnotationEditorProps {
   rewriteTarget?: SectionRewriteTarget
   /** Whether to enable live-preview decorations (hide syntax on non-cursor lines). Defaults to false if omitted. */
   livePreview?: boolean
+  /** Phase-1 comment presentation. Floating requires a SectionDeck provider. */
+  commentPresentation?: 'inline' | 'floating'
+  floatingSection?: FloatingCommentSection
   /** Render an issue card for a given issue ID. Portaled into block widget. */
   renderIssueCard: (issue: MarkerIssue) => ReactNode
 }
@@ -690,12 +698,29 @@ export function SectionAnnotationEditor({
   streamRegion,
   rewriteTarget,
   livePreview,
+  commentPresentation = 'inline',
+  floatingSection,
   renderIssueCard,
 }: SectionAnnotationEditorProps) {
+  const commentOverlay = useOptionalCommentOverlay()
+  const floatingEnabled =
+    commentPresentation === 'floating' &&
+    floatingSection !== undefined &&
+    commentOverlay !== null
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const servedNonceRef = useRef<number | null>(null)
   const editableComp = useRef(new Compartment())
+  const issuesRef = useRef(issues)
+  const renderIssueCardRef = useRef(renderIssueCard)
+  const floatingEnabledRef = useRef(floatingEnabled)
+  const pointerFrameRef = useRef<number | null>(null)
+  const pointerPointRef = useRef<{ x: number; y: number } | null>(null)
+  const hoveredIssueIdsRef = useRef<readonly string[]>([])
+
+  issuesRef.current = issues
+  renderIssueCardRef.current = renderIssueCard
+  floatingEnabledRef.current = floatingEnabled
 
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
@@ -730,7 +755,11 @@ export function SectionAnnotationEditor({
         tr.effects.some((e) => e.is(setRewriteDecoEffect)),
       )
       if (update.docChanged || update.viewportChanged || issueWidgetsTouched) {
-        setSlots(collectIssueSlots(update.view))
+        setSlots(
+          floatingEnabledRef.current
+            ? []
+            : collectIssueSlots(update.view),
+        )
       }
       if (
         update.docChanged ||
@@ -820,11 +849,103 @@ export function SectionAnnotationEditor({
     view.dispatch({
       effects: [
         setMarkerDecosEffect.of(decos),
-        setIssueWidgetsEffect.of(decos),
+        setIssueWidgetsEffect.of(floatingEnabled ? [] : decos),
       ],
     })
-    setSlots(collectIssueSlots(view))
-  }, [issues, value])
+    setSlots(floatingEnabled ? [] : collectIssueSlots(view))
+  }, [floatingEnabled, issues, value])
+
+  // Phase-1 floating comments register live geometry instead of block widgets.
+  // The getters query the current CM6/table DOM on demand so scroll and
+  // remeasurement never reuse a frozen DOMRect.
+  useEffect(() => {
+    const view = viewRef.current
+    if (!floatingEnabled || !floatingSection || !commentOverlay || !view) return
+    const cleanups = issues
+      .filter(isFloatingCommentEligible)
+      .map((issue) =>
+        commentOverlay.registerAnchor({
+          issueId: issue.id,
+          section: floatingSection,
+          validityToken: [
+            issue.id,
+            issue.anchor.matchQuality,
+            issue.anchor.charStart ?? '',
+            issue.anchor.charEnd ?? '',
+            value.length,
+          ].join(':'),
+          renderCard: () => {
+            const current = issuesRef.current.find((candidate) => candidate.id === issue.id)
+            return current ? renderIssueCardRef.current(current) : null
+          },
+          getFragments: () => collectFloatingCommentFragments(view, issue),
+          getScrollOwner: () =>
+            hostRef.current?.closest<HTMLElement>('.aw-section-canvas') ?? null,
+          scrollLocallyIntoView: () => scrollIssueLocally(view, issue),
+        }),
+      )
+    return () => {
+      for (const issueId of hoveredIssueIdsRef.current) {
+        commentOverlay.leaveAnchor(issueId)
+      }
+      hoveredIssueIdsRef.current = []
+      for (const cleanup of cleanups) cleanup()
+    }
+  }, [
+    commentOverlay,
+    floatingEnabled,
+    floatingSection,
+    issues,
+    value,
+  ])
+
+  // One delegated pointer sampler keeps hover sessions stable across CM6 DOM
+  // redraws. Replacing a mark node under a stationary pointer cannot reopen an
+  // expired panel; only an actual pointer move/leave changes the logical set.
+  useEffect(() => {
+    const view = viewRef.current
+    if (!floatingEnabled || !commentOverlay || !view) return
+
+    const flushPointer = () => {
+      pointerFrameRef.current = null
+      const point = pointerPointRef.current
+      if (!point) return
+      const next = hitTestFloatingIssues(view, issuesRef.current, point.x, point.y)
+      const previous = hoveredIssueIdsRef.current
+      for (const issueId of previous) {
+        if (!next.includes(issueId)) commentOverlay.leaveAnchor(issueId)
+      }
+      for (const issueId of next) {
+        if (!previous.includes(issueId)) {
+          commentOverlay.enterAnchor(issueId, point.y)
+        }
+      }
+      hoveredIssueIdsRef.current = next
+    }
+
+    const onPointerMove = (event: PointerEvent) => {
+      pointerPointRef.current = { x: event.clientX, y: event.clientY }
+      cancelCommentFrame(pointerFrameRef.current)
+      pointerFrameRef.current = requestCommentFrame(flushPointer)
+    }
+    const onPointerLeave = () => {
+      cancelCommentFrame(pointerFrameRef.current)
+      pointerFrameRef.current = null
+      pointerPointRef.current = null
+      for (const issueId of hoveredIssueIdsRef.current) {
+        commentOverlay.leaveAnchor(issueId)
+      }
+      hoveredIssueIdsRef.current = []
+    }
+
+    view.dom.addEventListener('pointermove', onPointerMove)
+    view.dom.addEventListener('pointerleave', onPointerLeave)
+    return () => {
+      view.dom.removeEventListener('pointermove', onPointerMove)
+      view.dom.removeEventListener('pointerleave', onPointerLeave)
+      onPointerLeave()
+    }
+  }, [commentOverlay, floatingEnabled])
 
   // Scroll-to-issue.
   useEffect(() => {
@@ -833,6 +954,11 @@ export function SectionAnnotationEditor({
     const view = viewRef.current
     if (!view) return
     servedNonceRef.current = scrollRequest.nonce
+    const issue = issues.find((i) => i.id === scrollRequest.issueId)
+    if (floatingEnabled) {
+      if (issue) scrollIssueLocally(view, issue)
+      return
+    }
     const slot = view.dom.querySelector<HTMLElement>(
       `.aw-cm-issue-card-slot[data-issue-id="${cssEscape(scrollRequest.issueId)}"]`,
     )
@@ -841,7 +967,6 @@ export function SectionAnnotationEditor({
       return
     }
     // Fallback: scroll to first decoration matching that issue's anchor line.
-    const issue = issues.find((i) => i.id === scrollRequest.issueId)
     if (!issue) return
     const docLen = view.state.doc.length
     const lines = view.state.doc.lines
@@ -850,7 +975,7 @@ export function SectionAnnotationEditor({
     view.dispatch({
       effects: EditorView.scrollIntoView(Math.min(pos, docLen), { y: 'center' }),
     })
-  }, [scrollRequest?.nonce, scrollRequest?.issueId, issues])
+  }, [floatingEnabled, scrollRequest?.nonce, scrollRequest?.issueId, issues])
 
   // Legacy streamRegion highlight — suppressed while a rewrite target is live
   // so the old plain mark never coexists with the cover/reveal surface.
@@ -994,6 +1119,116 @@ function computeMarkerDecos(
     })
   }
   return out
+}
+
+function isFloatingCommentEligible(issue: MarkerIssue): boolean {
+  return (
+    issue.anchor.matchQuality !== 'none' &&
+    typeof issue.anchor.charStart === 'number' &&
+    typeof issue.anchor.charEnd === 'number' &&
+    issue.anchor.charEnd > issue.anchor.charStart
+  )
+}
+
+function collectFloatingCommentFragments(
+  view: EditorView,
+  issue: MarkerIssue,
+): DOMRect[] {
+  if (!isFloatingCommentEligible(issue)) return []
+  const selector =
+    `[data-comment-issue-id="${cssEscape(issue.id)}"]`
+  const markRects = Array.from(
+    view.dom.querySelectorAll<HTMLElement>(selector),
+  ).flatMap((element) => Array.from(element.getClientRects()))
+  if (markRects.length > 0) return markRects
+
+  // Live-preview tables replace their source ranges, so CM6 mark spans are
+  // intentionally absent. Resolve the issue line to the existing rendered
+  // row/wrapper without inserting any comment widget into the table.
+  const doc = view.state.doc
+  const offset = clamp(issue.anchor.charStart ?? 0, 0, doc.length)
+  const issueLine = issue.anchor.line ?? doc.lineAt(offset).number
+  const table = Array.from(
+    view.dom.querySelectorAll<HTMLElement>(
+      '.cm-lp-table-wrap[data-source-start-line][data-source-end-line]',
+    ),
+  ).find((element) => {
+    const start = Number(element.dataset.sourceStartLine)
+    const end = Number(element.dataset.sourceEndLine)
+    return Number.isFinite(start) && Number.isFinite(end) &&
+      issueLine >= start && issueLine <= end
+  })
+  if (!table) return []
+  const row = table.querySelector<HTMLElement>(
+    `[data-source-line="${issueLine}"]`,
+  )
+  const target = row ?? table
+  return Array.from(target.getClientRects())
+}
+
+function hitTestFloatingIssues(
+  view: EditorView,
+  issues: readonly MarkerIssue[],
+  x: number,
+  y: number,
+): string[] {
+  const hits: string[] = []
+  for (const issue of issues) {
+    if (!isFloatingCommentEligible(issue)) continue
+    const hit = collectFloatingCommentFragments(view, issue).some(
+      (rect) =>
+        x >= rect.left &&
+        x <= rect.right &&
+        y >= rect.top &&
+        y <= rect.bottom,
+    )
+    if (hit) hits.push(issue.id)
+  }
+  return hits
+}
+
+function scrollIssueLocally(view: EditorView, issue: MarkerIssue): void {
+  const owner = view.dom.closest<HTMLElement>('.aw-section-canvas')
+  if (!owner || !isFloatingCommentEligible(issue)) return
+  const ownerRect = owner.getBoundingClientRect()
+  const fragments = collectFloatingCommentFragments(view, issue)
+  let delta = 0
+  if (fragments.length > 0) {
+    const target = fragments.at(-1)!
+    const topLimit = ownerRect.top + 12
+    const bottomLimit = ownerRect.bottom - 12
+    if (target.top < topLimit) {
+      delta = target.top - topLimit
+    } else if (target.bottom > bottomLimit) {
+      delta = target.bottom - bottomLimit
+    }
+  } else {
+    const pos = clamp(issue.anchor.charStart ?? 0, 0, view.state.doc.length)
+    const block = view.lineBlockAt(pos)
+    const targetY = view.documentTop + block.top + block.height / 2
+    delta = targetY - (ownerRect.top + ownerRect.height / 2)
+  }
+  if (delta !== 0) {
+    const maxScroll = Math.max(0, owner.scrollHeight - owner.clientHeight)
+    owner.scrollTop = clamp(owner.scrollTop + delta, 0, maxScroll)
+    view.requestMeasure()
+  }
+}
+
+function requestCommentFrame(callback: FrameRequestCallback): number {
+  if (typeof window.requestAnimationFrame === 'function') {
+    return window.requestAnimationFrame(callback)
+  }
+  return window.setTimeout(() => callback(performance.now()), 0)
+}
+
+function cancelCommentFrame(frame: number | null): void {
+  if (frame === null) return
+  if (typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(frame)
+  } else {
+    window.clearTimeout(frame)
+  }
 }
 
 function clamp(n: number, lo: number, hi: number): number {
