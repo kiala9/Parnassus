@@ -349,6 +349,55 @@ describe('D3 Task 6 single body and audit pane fit', () => {
   })
 })
 
+describe('D2 Task 4 inline issue card film port', () => {
+  it('ports slot geometry, engaged film card, and single rail pulse owner', () => {
+    expectDeclarations('.aw-cm-issue-card-slot', [
+      'width:100%',
+      'display:grid',
+      'justify-items:start',
+      'padding:8px 6px 2px 16px',
+    ])
+    for (const decl of [
+      'width:min(365px,100%)',
+      'padding:11px',
+      'border-radius:var(--r-md)',
+      'animation:aw-inline-comment-in var(--t-base) var(--ease-out)',
+    ]) {
+      expect(engagedCss).toMatch(
+        new RegExp(
+          `\\.aw-marker-card\\{[^}]*${decl.replace(/[().,*+?[\]{}|^$\\/-]/g, '\\$&')}`,
+          's',
+        ),
+      )
+    }
+    expect(engagedCss).toMatch(/\.aw-marker-card::before\{[^}]*transform:rotate\(45deg\)/s)
+    expect(engagedCss).toMatch(/@keyframes aw-inline-comment-in/)
+    expect(engagedCss).toMatch(
+      /@media \(prefers-reduced-motion:reduce\)\{[^}]*\.aw-marker-card\{[^}]*animation:none/s,
+    )
+    expect(engagedCss).toMatch(
+      /\.aw-marker-card\[data-ai-active="true"\]\{[^}]*background:linear-gradient/s,
+    )
+    expect(engagedCss).toMatch(
+      /\.aw-marker-card\[data-ai-active="true"\]\{[^}]*box-shadow:0 0 0 1px/s,
+    )
+    // Single live pulse owner remains the rail contract in p1.
+    expect(css).toContain('animation:aw-rail-ai-pulse')
+    expect(css).toMatch(/@keyframes aw-rail-ai-pulse/)
+    expect(css).toMatch(
+      /@media\s*\(prefers-reduced-motion:reduce\)[\s\S]*?\.aw-marker-card-rail\s+\.aw-marker-btn-primary[\s\S]*?animation:none/,
+    )
+    expect(css).not.toContain('aw-ai-active-pulse')
+    expect(engagedCss).not.toContain('aw-ai-active-pulse')
+    // Deletions in the engaged owner; CompactCard keeps section-tag CSS.
+    expect(engagedCss).not.toContain('.aw-marker-sugg-toggle')
+    expect(engagedCss).toContain('.aw-marker-section-tag')
+    expect(engagedCss).not.toMatch(/\.aw-marker-card\.aw-marker-has-stream/)
+    expect(engagedCss).not.toMatch(/\.aw-marker-stream(?:-|\{)/)
+    expect(engagedCss).not.toContain('.aw-marker-actions-stream')
+  })
+})
+
 describe('D2 Task 2 shared section rewrite primitives', () => {
   it('owns the ported rx-toolbar vocabulary in globals', () => {
     expect(globals).toContain('.rx-toolbar')

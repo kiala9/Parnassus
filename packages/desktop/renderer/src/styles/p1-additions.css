@@ -702,11 +702,7 @@
 .aw-marker-rail-actions .aw-marker-btn{
   min-width:0;height:22px;padding:0 4px;font-size:10px;
 }
-.aw-marker-card.is-selected,
-.aw-marker-card[data-selected="true"]{
-  border-color:var(--brand);
-  box-shadow:0 0 0 1px rgba(225,112,104,.12);
-}
+/* .aw-marker-card selected state moved to engaged-cards.css (single owner) */
 .aw-comment-rail-empty{
   min-height:118px;display:flex;align-items:center;justify-content:center;
   padding:14px;border:1px dashed var(--border);border-radius:var(--r-sm);
@@ -3290,7 +3286,7 @@
   background:var(--color-app);
 }
 .aw-cm-editor{width:100%}
-.aw-cm-issue-card-slot{margin:4px 0}
+.aw-cm-issue-card-slot{width:100%;display:grid;justify-items:start;padding:8px 6px 2px 16px}
 
 /* ── AuditPanel dimension-grouped issues + batch (Task 11) ──── */
 

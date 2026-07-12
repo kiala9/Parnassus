@@ -479,15 +479,8 @@ export function SectionPanel({
               variant="rail"
               field={field}
               disabled={effDisabled}
-              sectionText={typeof liveSource === 'string' ? liveSource : ''}
               onManualEdit={() => onToggleEdit(field)}
               onEnsureInline={ensureInline}
-              {...(onAcceptRevision
-                ? {
-                    onContentAccepted: (mergedContent: string) =>
-                      onAcceptRevision(field, mergedContent),
-                  }
-                : {})}
               {...(bookId !== undefined ? { bookId } : {})}
             />
           )}
@@ -572,10 +565,6 @@ function renderBody(props: {
       onManualEdit={() => onToggleEdit(field)}
       onEnsureInline={ensureInline}
       disabled={effDisabled}
-      sectionText={liveSource}
-      {...(onAcceptRevision
-        ? { onContentAccepted: (mergedContent: string) => onAcceptRevision(field, mergedContent) }
-        : {})}
       {...(bookId !== undefined ? { bookId } : {})}
     />
   )

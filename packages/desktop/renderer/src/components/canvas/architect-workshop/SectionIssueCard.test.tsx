@@ -20,6 +20,7 @@ import {
   MarkerRevisionProvider,
   useMarkerRevision,
 } from './MarkerRevisionContext'
+import { MarkerIssueCard } from './MarkerIssueCard'
 import { SectionIssueCard } from './SectionIssueCard'
 
 const issue: MarkerIssue = {
@@ -114,7 +115,57 @@ beforeEach(() => {
   })
 })
 
+function renderInlineCard() {
+  return render(
+    withMarkers(
+      <SectionIssueCard
+        issue={issue}
+        status="open"
+        variant="inline"
+        field="roles"
+        bookId="book-1"
+        onManualEdit={vi.fn()}
+      />,
+    ),
+  )
+}
+
 describe('SectionIssueCard shared controller', () => {
+  it('inline meta row: severity badge is text-only, no section tag in the INLINE DOM', () => {
+    renderInlineCard()
+    const badge = document.querySelector('.aw-marker-badge')!
+    expect(badge.querySelector('svg')).toBeNull()
+    expect(badge.textContent).toContain('建议')
+    expect(document.querySelector('.aw-marker-section-tag')).toBeNull()
+  })
+
+  it('non-empty suggestion is visible with zero toggle interaction', () => {
+    renderInlineCard()
+    expect(screen.getByText(issue.suggestion)).toBeVisible()
+    expect(document.querySelector('.aw-marker-sugg-toggle')).toBeNull()
+  })
+
+  it('preserved controls survive the reskin', () => {
+    renderInlineCard()
+    expect(screen.getByRole('button', { name: /手动改/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /AI 改|AI 辅助/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /忽略/ })).toBeInTheDocument()
+  })
+
+  it('CompactCard retains section-tag DOM', () => {
+    render(
+      <MarkerIssueCard
+        issue={issue}
+        status="open"
+        variant="compact"
+        onSelect={vi.fn()}
+      />,
+    )
+    const tag = document.querySelector('.aw-marker-section-tag')
+    expect(tag).not.toBeNull()
+    expect(tag?.textContent).toBe('角色')
+  })
+
   it('renders rail severity, dimension, description, suggestion, and actions', () => {
     render(
       withMarkers(
@@ -211,7 +262,7 @@ describe('SectionIssueCard shared controller', () => {
     expect(inlineCard?.getAttribute('data-ai-active')).toBe('true')
   })
 
-  it('shows complete stream candidate only on the inline card', async () => {
+  it('complete slot projects AI-active to both cards without candidate DOM', async () => {
     function CompleteDriver({ children }: { children: ReactNode }) {
       const { dispatch, state } = useMarkerRevision()
       const doneRef = useRef(false)
@@ -253,7 +304,6 @@ describe('SectionIssueCard shared controller', () => {
               variant="inline"
               field="roles"
               bookId="book-1"
-              sectionText="old role text more"
               onManualEdit={vi.fn()}
             />
           </CompleteDriver>
@@ -264,12 +314,54 @@ describe('SectionIssueCard shared controller', () => {
 
     await userEvent.click(screen.getAllByRole('button', { name: 'AI 改' })[0]!)
     await waitFor(() => {
-      expect(screen.getByText('new role text')).toBeInTheDocument()
+      expect(readState().streamStatus).toBe('complete')
     })
     const rail = document.querySelector('.aw-marker-card-rail')
-    expect(rail?.textContent).not.toContain('new role text')
-    expect(rail?.querySelector('.aw-marker-stream')).toBeNull()
-    expect(document.querySelector('.aw-marker-card .aw-marker-stream')).not.toBeNull()
+    const inline = document.querySelector('.aw-marker-card')
+    expect(rail?.getAttribute('data-ai-active')).toBe('true')
+    expect(inline?.getAttribute('data-ai-active')).toBe('true')
+    expect(document.body.textContent).not.toContain('new role text')
+    expect(document.querySelector('.aw-marker-stream')).toBeNull()
+    expect(screen.queryByRole('button', { name: '采纳' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '拒绝' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+  })
+
+  it('active Inline hides its initiation and prompt rows', async () => {
+    render(
+      withMarkers(
+        <>
+          <SectionIssueCard
+            issue={issue}
+            status="open"
+            variant="rail"
+            field="roles"
+            bookId="book-1"
+            onManualEdit={vi.fn()}
+          />
+          <SectionIssueCard
+            issue={issue}
+            status="open"
+            variant="inline"
+            field="roles"
+            bookId="book-1"
+            onManualEdit={vi.fn()}
+          />
+        </>,
+      ),
+    )
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'AI 改' })[0]!)
+    await waitFor(() => {
+      expect(readState().streamingIssueId).toBe('issue-1')
+    })
+    const inline = document.querySelector('.aw-marker-card') as HTMLElement
+    expect(inline.getAttribute('data-ai-active')).toBe('true')
+    expect(within(inline).queryByRole('button', { name: '手动改' })).toBeNull()
+    expect(within(inline).queryByRole('button', { name: 'AI 改' })).toBeNull()
+    expect(within(inline).queryByRole('button', { name: '忽略' })).toBeNull()
+    expect(inline.querySelector('.aw-marker-prompt')).toBeNull()
+    expect(inline.querySelector('.aw-marker-stream')).toBeNull()
   })
 
   it('dismiss clears selection through the shared reducer', async () => {
@@ -356,7 +448,6 @@ describe('SectionIssueCard shared controller', () => {
                 variant="inline"
                 field="roles"
                 bookId="book-1"
-                sectionText="old role text more"
                 onManualEdit={vi.fn()}
               />
             </TerminalDriver>
@@ -371,23 +462,24 @@ describe('SectionIssueCard shared controller', () => {
       })
       await waitFor(() => {
         const rail = document.querySelector('.aw-marker-card-rail')
+        const inline = document.querySelector('.aw-marker-card')
         expect(rail?.getAttribute('data-ai-active')).toBe('true')
+        expect(inline?.getAttribute('data-ai-active')).toBe('true')
         const select = rail?.querySelector<HTMLButtonElement>('[data-rail-entry]')
         expect(select).not.toBeNull()
         expect(select).not.toBeDisabled()
         expect(within(rail as HTMLElement).getByRole('button', { name: '手动改' })).toBeDisabled()
         expect(within(rail as HTMLElement).getByRole('button', { name: 'AI 改' })).toBeDisabled()
         expect(within(rail as HTMLElement).getByRole('button', { name: '忽略' })).toBeDisabled()
-        expect(rail?.querySelector('.aw-marker-stream')).toBeNull()
-        expect(
-          within(rail as HTMLElement).queryByRole('button', { name: '采纳' }),
-        ).toBeNull()
+        expect(document.querySelector('.aw-marker-stream')).toBeNull()
+        expect(screen.queryByRole('button', { name: '采纳' })).toBeNull()
+        expect(screen.queryByRole('button', { name: '拒绝' })).toBeNull()
+        expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+        expect(screen.queryByRole('button', { name: '取消' })).toBeNull()
+        if (terminal === 'complete') {
+          expect(document.body.textContent).not.toContain('candidate body')
+        }
       })
-
-      if (terminal === 'complete') {
-        expect(document.querySelector('.aw-marker-card .aw-marker-stream')).not.toBeNull()
-        expect(screen.getByRole('button', { name: '采纳' })).toBeInTheDocument()
-      }
 
       const callsBefore = start.mock.calls.length
       await userEvent.click(within(document.querySelector('.aw-marker-card-rail') as HTMLElement).getByRole('button', { name: 'AI 改' }))
@@ -397,74 +489,6 @@ describe('SectionIssueCard shared controller', () => {
         '.aw-marker-card-rail .aw-marker-btn-primary[data-ai-active="true"]',
       )
       expect(aiBtn).not.toBeNull()
-    },
-  )
-
-  it.each(['error', 'aborted'] as const)(
-    'inline Retry after terminal %s clears the slot and starts a second stream IPC',
-    async (terminal) => {
-      function TerminalDriver({ children }: { children: ReactNode }) {
-        const { dispatch, state } = useMarkerRevision()
-        const doneRef = useRef(false)
-        useEffect(() => {
-          if (doneRef.current) return
-          if (state.mode !== 'loaded' || !state.streaming) return
-          if (state.streaming.status !== 'streaming') return
-          // Only terminalize the first stream id.
-          if (state.streaming.streamId !== 'stream-1') return
-          doneRef.current = true
-          dispatch({
-            type: 'AI_REVISE_DONE',
-            streamId: 'stream-1',
-            status: terminal,
-            ...(terminal === 'error' ? { error: 'boom' } : {}),
-          })
-        }, [dispatch, state])
-        return <>{children}</>
-      }
-
-      const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
-      start
-        .mockResolvedValueOnce({ streamId: 'stream-1' })
-        .mockResolvedValueOnce({ streamId: 'stream-2' })
-
-      render(
-        <MarkerRevisionProvider>
-          <MarkersLoader>
-            <TerminalDriver>
-              <SectionIssueCard
-                issue={issue}
-                status="open"
-                variant="inline"
-                field="roles"
-                bookId="book-1"
-                sectionText="old role text more"
-                onManualEdit={vi.fn()}
-              />
-            </TerminalDriver>
-            <StateProbe />
-          </MarkersLoader>
-        </MarkerRevisionProvider>,
-      )
-
-      // Inline AI opens a prompt first; confirm to start the stream.
-      await userEvent.click(screen.getByRole('button', { name: 'AI 改' }))
-      await userEvent.click(screen.getByRole('button', { name: '开始改写' }))
-      await waitFor(() => {
-        expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
-      })
-      expect(start).toHaveBeenCalledTimes(1)
-
-      await userEvent.click(screen.getByRole('button', { name: '重试' }))
-      await waitFor(() => {
-        expect(start).toHaveBeenCalledTimes(2)
-      })
-      await waitFor(() => {
-        const state = readState()
-        expect(state.streamingIssueId).toBe('issue-1')
-        expect(state.streamId).toBe('stream-2')
-        expect(state.streamStatus).toBe('streaming')
-      })
     },
   )
 
