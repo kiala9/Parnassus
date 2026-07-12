@@ -33,6 +33,19 @@ function centerCardInStrip(
   })
 }
 
+/** List-local visibility correction. scrollIntoView is forbidden here: it
+ * walks scrollable ancestors and drags the strip/canvas (9837f302). */
+export function correctListScroll(list: HTMLElement, row: HTMLElement): void {
+  const listRect = list.getBoundingClientRect()
+  const rowRect = row.getBoundingClientRect()
+  const rowTop = rowRect.top - listRect.top + list.scrollTop
+  const rowBottom = rowTop + rowRect.height
+  let next = list.scrollTop
+  if (rowTop < next) next = rowTop
+  else if (rowBottom > next + list.clientHeight) next = rowBottom - list.clientHeight
+  list.scrollTop = Math.max(0, Math.min(next, list.scrollHeight - list.clientHeight))
+}
+
 function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   if (score < 60) return 'red'
   if (score < 80) return 'yellow'
@@ -104,6 +117,7 @@ export function DraftStrip({
   actionsDisabled,
 }: DraftStripProps) {
   const stripRef = useRef<HTMLDivElement>(null)
+  const drawerListRef = useRef<HTMLDivElement>(null)
   const chipRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
   const cardRefs = useRef<Map<number, HTMLElement>>(new Map())
   const pendingFlipRef = useRef<PendingFlip | null>(null)
@@ -251,13 +265,37 @@ export function DraftStrip({
       // ArrowDown enters the embedded drawer only from the active card.
       if (e.key === 'ArrowDown' && index === activeIndex) {
         e.preventDefault()
-        document
-          .getElementById(`aw-version-drawer-${index}`)
-          ?.querySelector<HTMLButtonElement>('.aw-version-row:not(:disabled)')
-          ?.focus()
+        const list = drawerListRef.current
+        const target = list?.querySelector<HTMLButtonElement>('.aw-version-row:not(:disabled)')
+        if (!list || !target) return
+        target.focus({ preventScroll: true })
+        correctListScroll(list, target)
       }
     },
     [activeIndex, drafts],
+  )
+
+  const handleRowKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+      const list = drawerListRef.current
+      const rows = list?.querySelectorAll<HTMLButtonElement>('.aw-version-row')
+      if (!list || !rows || rows.length === 0) return
+      let next: number | null = null
+      if (e.key === 'ArrowDown') next = Math.min(index + 1, rows.length - 1)
+      else if (e.key === 'ArrowUp') next = Math.max(index - 1, 0)
+      else if (e.key === 'Home') next = 0
+      else if (e.key === 'End') next = rows.length - 1
+      if (next === null || next === index) {
+        if (next !== null) e.preventDefault()
+        return
+      }
+      e.preventDefault()
+      const target = rows[next]
+      if (!target) return
+      target.focus({ preventScroll: true })
+      correctListScroll(list, target)
+    },
+    [],
   )
 
   const handleDrawerFork = useCallback(() => {
@@ -399,13 +437,18 @@ export function DraftStrip({
                     )}
                     <span>{drawerRevisions.length} 个</span>
                   </header>
-                  <div className="aw-version-list" role="listbox" aria-label="子版本列表">
+                  <div
+                    ref={drawerListRef}
+                    className="aw-version-list"
+                    role="listbox"
+                    aria-label="子版本列表"
+                  >
                     {!drawerDraft ? (
                       <span className="aw-version-empty">载入版本…</span>
                     ) : drawerRevisions.length === 0 ? (
                       <span className="aw-version-empty">无版本信息</span>
                     ) : null}
-                    {drawerDraft && drawerRevisions.map((revision) => {
+                    {drawerDraft && drawerRevisions.map((revision, revisionIndex) => {
                       const isCurrent = revision.version === drawerActiveRevision
                       const isFinal = revision.version === drawerFinalRevision
                       const revisionScore = revision.auditReport?.totalScore
@@ -419,6 +462,7 @@ export function DraftStrip({
                           role="option"
                           aria-selected={isCurrent}
                           className={`aw-version-row${isCurrent ? ' is-current' : ''}${isFinal ? ' is-final' : ''}`}
+                          onKeyDown={(e) => handleRowKeyDown(e, revisionIndex)}
                           onClick={() => {
                             if (actionsDisabled || isCurrent) return
                             onSwitchRevision?.(revision.version)

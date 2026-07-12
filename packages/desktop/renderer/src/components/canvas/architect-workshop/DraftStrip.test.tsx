@@ -7,7 +7,7 @@ import type {
   BookBibleDraftIndex,
   BookBibleDraftWithDiff,
 } from '../../../../../shared/ipc-contract'
-import { DraftStrip, type DraftStripProps } from './DraftStrip'
+import { correctListScroll, DraftStrip, type DraftStripProps } from './DraftStrip'
 
 type DraftSummary = BookBibleDraftIndex['drafts'][number]
 
@@ -282,6 +282,25 @@ describe('DraftStrip active version drawer', () => {
     })
   }
 
+  function renderDrawer12() {
+    const revisions = Array.from({ length: 12 }, (_, i) => ({
+      version: i + 1,
+      label: `修订 ${i + 1}`,
+      content: editableContent(`v${i + 1}`),
+      createdAt: `2026-07-11T0${(i % 9) + 1}:00:00+08:00`,
+      source: 'manual' as const,
+    }))
+    return renderDrawer({
+      activeDraft: { ...makeActiveDraft(), revisions, activeRevision: 12 },
+      activeRevision: 12,
+      finalRevisionForActive: 2,
+    })
+  }
+
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, 'scrollIntoView')
+  })
+
   it('mounts one drawer beside, not inside, the active card face', () => {
     const { container } = renderDrawer()
     const activeCard = container.querySelector<HTMLElement>('.aw-draft-card[data-index="4"]')!
@@ -349,6 +368,71 @@ describe('DraftStrip active version drawer', () => {
     fireEvent.click(save)
     expect(onSwitchRevision).not.toHaveBeenCalled()
     expect(onCommitFork).not.toHaveBeenCalled()
+  })
+
+  it('drawer traversal uses focus({preventScroll:true}) and never scrollIntoView', () => {
+    renderDrawer12()
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+    const rows = screen.getAllByRole('option')
+    rows[0]!.focus()
+    focusSpy.mockClear()
+    for (let i = 0; i < 11; i++) {
+      fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+    }
+    expect(document.activeElement).toBe(rows[11])
+    for (const call of focusSpy.mock.calls) {
+      expect(call[0]).toEqual({ preventScroll: true })
+    }
+    expect(focusSpy).toHaveBeenCalledTimes(11)
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+    focusSpy.mockRestore()
+  })
+
+  it('face ArrowDown entry also passes preventScroll:true', () => {
+    renderDrawer12()
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+    const face = screen.getByRole('tab', { name: '草稿 4' })
+    face.focus()
+    focusSpy.mockClear()
+    fireEvent.keyDown(face, { key: 'ArrowDown' })
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+    focusSpy.mockRestore()
+  })
+
+  it('ArrowUp/Home/End clamp without wrap', () => {
+    renderDrawer12()
+    const rows = screen.getAllByRole('option')
+    rows[0]!.focus()
+    fireEvent.keyDown(rows[0]!, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(rows[0])
+    fireEvent.keyDown(rows[0]!, { key: 'End' })
+    expect(document.activeElement).toBe(rows[11])
+    fireEvent.keyDown(rows[11]!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(rows[11])
+    fireEvent.keyDown(rows[11]!, { key: 'Home' })
+    expect(document.activeElement).toBe(rows[0])
+  })
+
+  it('corrects list scrollTop per the rect formula, clamped', () => {
+    const list = document.createElement('ul')
+    const row = document.createElement('button')
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect)
+    Object.defineProperty(list, 'clientHeight', { value: 120, configurable: true })
+    Object.defineProperty(list, 'scrollHeight', { value: 408, configurable: true })
+    list.scrollTop = 0
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: 260, height: 34 } as DOMRect)
+    correctListScroll(list, row)
+    expect(list.scrollTop).toBe(74)
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: 100 - 74 + 40, height: 34 } as DOMRect)
+    correctListScroll(list, row)
+    expect(list.scrollTop).toBe(40)
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: 100 - 40 + 500, height: 34 } as DOMRect)
+    correctListScroll(list, row)
+    expect(list.scrollTop).toBe(288)
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: 100 - 288 - 50, height: 34 } as DOMRect)
+    correctListScroll(list, row)
+    expect(list.scrollTop).toBe(0)
   })
 })
 

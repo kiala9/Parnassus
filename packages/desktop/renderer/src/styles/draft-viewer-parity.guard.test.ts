@@ -294,6 +294,16 @@ describe('Task 6 rail responsive density', () => {
   })
 })
 
+describe('Task 7 version drawer row geometry', () => {
+  it('uses fixed rows instead of distributing available drawer height', () => {
+    expectDeclarations('.aw-version-drawer .aw-version-row', [
+      'flex:0 0 auto',
+      'min-height:34px',
+    ])
+    expect(css).not.toMatch(/\.aw-version-drawer \.aw-version-row\{[^}]*flex:1/s)
+  })
+})
+
 describe('Task 7 volume map selector geometry', () => {
   it('ports the flexible selector-as-subject geometry', () => {
     expectDeclarations('.aw-volume-sequence', [
