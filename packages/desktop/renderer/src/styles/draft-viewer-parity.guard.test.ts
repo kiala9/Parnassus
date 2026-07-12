@@ -10,6 +10,13 @@ const repoRoot = join(here, '../../../../..')
 const css = readFileSync(join(here, 'p1-additions.css'), 'utf8')
 const engagedCss = readFileSync(join(here, 'engaged-cards.css'), 'utf8')
 const globals = readFileSync(join(here, 'globals.css'), 'utf8')
+const sectionRewrite = readFileSync(
+  join(
+    here,
+    '../components/canvas/architect-workshop/useSectionRewrite.ts',
+  ),
+  'utf8',
+)
 const mockup = readFileSync(
   join(repoRoot, 'designs/picker-codesign/cards/codex-draftstrip-focus-window-v4-audit-glass.html'),
   'utf8',
@@ -339,5 +346,21 @@ describe('D3 Task 6 single body and audit pane fit', () => {
     expectDeclarations('.aw-header-audit-btn[aria-pressed="true"]', [
       'background:rgb(53,36,33)',
     ])
+  })
+})
+
+describe('D2 Task 2 shared section rewrite primitives', () => {
+  it('owns the ported rx-toolbar vocabulary in globals', () => {
+    expect(globals).toContain('.rx-toolbar')
+    expect(globals).toContain(
+      '/* ported verbatim from feat/gui-rewrite 606f5d64 (p1-additions L898-976) — unify into one shared file at branch integration */',
+    )
+    expect(css).not.toContain('.rx-toolbar')
+  })
+
+  it('keeps the Workshop adapter independent from editor-only rewrite hosts', () => {
+    expect(sectionRewrite).not.toMatch(
+      /use-editor-rewrite|EditorRewriteOverlay|EditorDivision|RedactionToolbar/,
+    )
   })
 })
