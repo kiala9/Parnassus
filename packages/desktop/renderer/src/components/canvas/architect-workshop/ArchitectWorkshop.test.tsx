@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { useEffect, useState } from 'react'
-import type { ReactNode } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode, WheelEvent as ReactWheelEvent } from 'react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditorView } from '@codemirror/view'
@@ -39,24 +39,39 @@ afterAll(() => {
 
 let auditProbe: ReturnType<typeof useWorkshopAuditTab>
 const revealSpy = vi.fn()
+const canvasWheelProbe = vi.fn()
 function AuditHost() {
   auditProbe = useWorkshopAuditTab()
   // Production-faithful lifecycle: host exists ONLY while the audit tab does.
   if (!auditProbe.tab) return null
   return <div data-testid="audit-host" ref={auditProbe.registerHost} />
 }
-function Harness({ showWorkshop = true }: { showWorkshop?: boolean }) {
+function Harness({
+  showWorkshop = true,
+  onCanvasWheel,
+}: {
+  showWorkshop?: boolean
+  /** React-tree wheel probe above ArchitectWorkshop (portal events bubble here). */
+  onCanvasWheel?: (event: ReactWheelEvent<HTMLDivElement>) => void
+}) {
   return (
     <RightSidebarProvider>
       <WorkshopAuditTabProvider onReveal={revealSpy}>
         <AuditHost />
-        {showWorkshop && <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />}
+        {showWorkshop && (
+          <div
+            data-testid="canvas-wheel-probe"
+            onWheel={onCanvasWheel ?? canvasWheelProbe}
+          >
+            <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />
+          </div>
+        )}
       </WorkshopAuditTabProvider>
     </RightSidebarProvider>
   )
 }
-function renderWorkshop() {
-  return render(<Harness />)
+function renderWorkshop(props?: { onCanvasWheel?: (event: ReactWheelEvent<HTMLDivElement>) => void }) {
+  return render(<Harness {...(props?.onCanvasWheel ? { onCanvasWheel: props.onCanvasWheel } : {})} />)
 }
 
 /** Provider wrap for pre-existing ArchitectWorkshop renders (post-portal suite green). */
@@ -412,6 +427,7 @@ beforeEach(() => {
   window.IntersectionObserver = MockIntersectionObserver
   Element.prototype.scrollIntoView = vi.fn()
   revealSpy.mockClear()
+  canvasWheelProbe.mockClear()
 })
 
 afterEach(() => {
@@ -1067,30 +1083,30 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
 
   it('case 5: wheel/scroll inside island body keeps open; cancelable wheel not prevented and does not reach canvas', async () => {
     installMusesMocks(makeDraft())
-    const { container } = renderWorkshop()
+    // React-tree probe: portal events bubble through the React ancestor of the
+    // portal source (Harness canvas wrapper), not merely the DOM body path.
+    // If island stopPropagation is removed, this onWheel fires.
+    const reactCanvasWheelProbe = vi.fn()
+    const { container } = renderWorkshop({ onCanvasWheel: reactCanvasWheelProbe })
     await screen.findByText('V2 story active')
     fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
     const island = document.getElementById('aw-audit-preview')!
     const body = island.querySelector('.aw-audit-body') as HTMLElement
     expect(body).toBeTruthy()
+    expect(screen.getByTestId('canvas-wheel-probe')).toBeTruthy()
 
-    // Portal is under document.body (not .aw-workshop). Bubble-phase probe on
-    // document.body would fire if island failed to stopPropagation on capture.
-    const canvasWheelProbe = vi.fn()
-    document.body.addEventListener('wheel', canvasWheelProbe)
-
-    const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 40 })
-    body.dispatchEvent(wheel)
-    expect(wheel.defaultPrevented).toBe(false)
-    expect(canvasWheelProbe).not.toHaveBeenCalled()
+    // Dispatch via Testing Library so React synthetic bubbling is exercised
+    // through the portal → canvas-wheel-probe React ancestor.
+    const wheelEvent = createEvent.wheel(body, { deltaY: 40, bubbles: true, cancelable: true })
+    fireEvent(body, wheelEvent)
+    expect(wheelEvent.defaultPrevented).toBe(false)
+    expect(reactCanvasWheelProbe).not.toHaveBeenCalled()
     expect(document.getElementById('aw-audit-preview')).toBeTruthy()
 
     // Scroll inside the island body must not close (document capture ignores
     // targets contained by the island).
     fireEvent.scroll(body)
     expect(document.getElementById('aw-audit-preview')).toBeTruthy()
-
-    document.body.removeEventListener('wheel', canvasWheelProbe)
 
     // Existing external close path still holds.
     fireEvent.scroll(container.querySelector('.aw-draft-viewer-scroll')!)
@@ -1105,7 +1121,14 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
     const island = document.getElementById('aw-audit-preview')!
     await userEvent.click(await within(island).findByRole('button', { name: /核心冲突/ }))
     await userEvent.click(await within(island).findByRole('button', { name: /T3 跨区伏笔定位/ }))
-    // Intentional workshop scroll (SCROLL_TO_ISSUE path) closes the island.
+    // Prove onSelect → SCROLL_TO_ISSUE reached the Workshop (section tab flips).
+    // Without preview onSelect this wait fails — not a false-green on manual scroll alone.
+    const progress = screen.getByRole('tablist', { name: /节导航|正文五节/ })
+    await waitFor(() => {
+      expect(within(progress).getByRole('tab', { name: /初始伏笔/ }))
+        .toHaveAttribute('aria-current', 'step')
+    })
+    // Intentional workshop scroll after navigation closes the island.
     fireEvent.scroll(container.querySelector('.aw-draft-viewer-scroll')!)
     expect(document.getElementById('aw-audit-preview')).toBeNull()
   })
