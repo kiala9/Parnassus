@@ -233,6 +233,27 @@ describe('G1 adaptive comment rail bands', () => {
       /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\{[^}]*transform:none/,
     )
   })
+
+  it('C1: overlay blur vs immersive solid film', () => {
+    // overlay base (the .aw-comment-rail base rule) gains blur + mixed backing:
+    expectDeclarations('.aw-comment-rail', [
+      'background:color-mix(in srgb, var(--color-panel) 88%, transparent)',
+      '-webkit-backdrop-filter:blur(14px) saturate(1.35)',
+      'backdrop-filter:blur(14px) saturate(1.35)',
+    ])
+    // immersive band kills blur and restores the mockup solid:
+    // Match the full min-width:760px container (single-level nested braces).
+    const immersive = css.match(
+      /@container draft-viewer \(min-width:760px\)\{(?:[^{}]|\{[^{}]*\})*\}/,
+    )![0]
+    expect(immersive).toContain('backdrop-filter:none')
+    expect(immersive).toContain('-webkit-backdrop-filter:none')
+    expect(immersive).toContain('background:rgba(28,25,23,.72)')
+    // reduced-transparency fallback exists:
+    expect(css).toMatch(
+      /@media \(prefers-reduced-transparency: ?reduce\)\{[^}]*\.aw-comment-rail\{[^}]*backdrop-filter:none/s,
+    )
+  })
 })
 
 describe('Task 7 volume map selector geometry', () => {
