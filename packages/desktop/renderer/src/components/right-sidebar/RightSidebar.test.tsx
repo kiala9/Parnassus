@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { RunTabsProvider } from '../../hooks/use-run-tabs.js'
 import { EditorTabsProvider } from '../../hooks/use-editor-tabs.js'
 import { RightSidebarProvider } from '../../hooks/use-right-sidebar.js'
+import { WorkshopAuditTabProvider } from '../../hooks/useWorkshopAuditTab.js'
 import { RunGateStoreProvider } from '../../contexts/run-gate-store.js'
 import { RightSidebar } from './RightSidebar.js'
 import type { BookFileSnapshot } from '../../../../shared/ipc-contract.js'
@@ -98,7 +99,9 @@ describe('RightSidebar History→Transcript run open', () => {
       <RightSidebarProvider>
         <EditorTabsProvider scope={{ kind: 'scratch' }}>
           <RunTabsProvider>
-            <RightSidebar activeSessionId={null} />
+            <WorkshopAuditTabProvider>
+              <RightSidebar activeSessionId={null} />
+            </WorkshopAuditTabProvider>
           </RunTabsProvider>
         </EditorTabsProvider>
       </RightSidebarProvider>
@@ -119,7 +122,9 @@ describe('RightSidebar History→Transcript run open', () => {
       <RightSidebarProvider>
         <EditorTabsProvider scope={{ kind: 'scratch' }}>
           <RunTabsProvider>
-            <RightSidebar activeSessionId={null} />
+            <WorkshopAuditTabProvider>
+              <RightSidebar activeSessionId={null} />
+            </WorkshopAuditTabProvider>
           </RunTabsProvider>
         </EditorTabsProvider>
       </RightSidebarProvider>
@@ -144,7 +149,9 @@ describe('RightSidebar History→Transcript run open', () => {
       <RightSidebarProvider>
         <EditorTabsProvider scope={{ kind: 'book', bookId: 'book-1' }}>
           <RunTabsProvider>
-            <RightSidebar activeSessionId={null} />
+            <WorkshopAuditTabProvider>
+              <RightSidebar activeSessionId={null} />
+            </WorkshopAuditTabProvider>
           </RunTabsProvider>
         </EditorTabsProvider>
       </RightSidebarProvider>
