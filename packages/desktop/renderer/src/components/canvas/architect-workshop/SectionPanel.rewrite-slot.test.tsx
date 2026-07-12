@@ -6,6 +6,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -28,6 +29,8 @@ import {
   useMarkerRevision,
 } from './MarkerRevisionContext'
 import { SectionPanel } from './SectionPanel'
+import { useWorkshopRewriteTrace } from './SectionAnnotationEditor'
+import type { SectionRewriteTarget } from './useSectionRewrite'
 import type { EditableField } from './marker-revision-reducer'
 
 // ── DOM polyfills needed by CM6 in jsdom ────────────────────────────────
@@ -399,7 +402,299 @@ async function waitForToolbar(root: ParentNode = document): Promise<HTMLElement>
   return root.querySelector('.rx-toolbar') as HTMLElement
 }
 
+function makeRewriteTarget(opts: {
+  streamId: string
+  phase: 'streaming' | 'done' | 'error'
+  candidate: string
+  originalText: string
+  terminalStatus?: 'complete' | 'error' | 'aborted' | null
+  error?: string
+}): SectionRewriteTarget {
+  return {
+    slot: {
+      issueId: 'story-1',
+      streamId: opts.streamId,
+      section: 'storyFrame',
+      phase: opts.phase,
+      terminalStatus: opts.terminalStatus ?? null,
+      candidate: opts.candidate,
+      view: 'new',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: STORY_FROM,
+        charEnd: STORY_TO,
+      },
+      originalText: opts.originalText,
+      anchorResolved: true,
+      ...(opts.error !== undefined ? { error: opts.error } : {}),
+    },
+    onToggleView: vi.fn(),
+    onAccept: vi.fn(),
+    onRestore: vi.fn(),
+    onStop: vi.fn(),
+    onRetry: vi.fn(),
+  }
+}
+
 // ── Cases ───────────────────────────────────────────────────────────────
+
+describe('useWorkshopRewriteTrace lifecycle', () => {
+  it('11a. empty streaming candidate stays ready past 45ms; first delta reveals (not instant settle)', () => {
+    vi.useFakeTimers()
+    const streamId = 'stream-empty'
+    const base = makeRewriteTarget({
+      streamId,
+      phase: 'streaming',
+      candidate: '',
+      originalText: 'world',
+    })
+
+    try {
+      const { result, rerender } = renderHook(
+        ({ target }) => useWorkshopRewriteTrace(target),
+        { initialProps: { target: base } },
+      )
+
+      expect(result.current).toMatchObject({
+        phase: 'covering',
+        revealedChars: 0,
+        targetChars: 0,
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(90)
+      })
+      expect(result.current).toMatchObject({
+        phase: 'covering',
+        revealedChars: 0,
+        targetChars: 0,
+      })
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId,
+          phase: 'streaming',
+          candidate: 'cosmos',
+          originalText: 'world',
+        }),
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(45)
+      })
+
+      expect(result.current?.phase).toBe('revealing')
+      expect(result.current?.revealedChars).toBeGreaterThan(0)
+      expect(result.current?.revealedChars).toBeLessThan('cosmos'.length)
+      expect(result.current?.targetChars).toBe('cosmos'.length)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('11b. after catch-up settle, later delta re-arms reveal monotonically', () => {
+    vi.useFakeTimers()
+    const streamId = 'stream-grow'
+
+    try {
+      const { result, rerender } = renderHook(
+        ({ target }) => useWorkshopRewriteTrace(target),
+        {
+          initialProps: {
+            target: makeRewriteTarget({
+              streamId,
+              phase: 'streaming',
+              candidate: 'ab',
+              originalText: 'world',
+            }),
+          },
+        },
+      )
+
+      act(() => {
+        vi.advanceTimersByTime(45 * 20)
+      })
+      expect(result.current).toMatchObject({
+        phase: 'settled',
+        revealedChars: 2,
+        targetChars: 2,
+      })
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId,
+          phase: 'streaming',
+          candidate: 'abcdef',
+          originalText: 'world',
+        }),
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(45)
+      })
+
+      expect(result.current?.phase).toBe('revealing')
+      expect(result.current?.revealedChars).toBeGreaterThanOrEqual(2)
+      expect(result.current?.revealedChars).toBeLessThan(6)
+      expect(result.current?.targetChars).toBe(6)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('11c. done/error/unmount clear the 45ms interval; reduced motion never starts it', () => {
+    vi.useFakeTimers()
+
+    try {
+      const streamId = 'stream-clear'
+      const { rerender, unmount } = renderHook(
+        ({ target }) => useWorkshopRewriteTrace(target),
+        {
+          initialProps: {
+            target: makeRewriteTarget({
+              streamId,
+              phase: 'streaming',
+              candidate: 'cosmos',
+              originalText: 'world',
+            }),
+          },
+        },
+      )
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId,
+          phase: 'done',
+          candidate: 'cosmos',
+          originalText: 'world',
+          terminalStatus: 'complete',
+        }),
+      })
+      expect(vi.getTimerCount()).toBe(0)
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId: 'stream-err',
+          phase: 'streaming',
+          candidate: 'x',
+          originalText: 'world',
+        }),
+      })
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId: 'stream-err',
+          phase: 'error',
+          candidate: 'x',
+          originalText: 'world',
+          terminalStatus: 'error',
+          error: 'boom',
+        }),
+      })
+      expect(vi.getTimerCount()).toBe(0)
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId: 'stream-unmount',
+          phase: 'streaming',
+          candidate: 'y',
+          originalText: 'world',
+        }),
+      })
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+      unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const matchMedia = vi.fn((query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    vi.stubGlobal('matchMedia', matchMedia)
+    vi.useFakeTimers()
+    try {
+      const before = vi.getTimerCount()
+      const { result } = renderHook(() =>
+        useWorkshopRewriteTrace(
+          makeRewriteTarget({
+            streamId: 'stream-reduced',
+            phase: 'streaming',
+            candidate: 'cosmos',
+            originalText: 'world',
+          }),
+        ),
+      )
+      expect(vi.getTimerCount()).toBe(before)
+      expect(result.current).toMatchObject({
+        phase: 'settled',
+        revealedChars: 'cosmos'.length,
+        targetChars: 'cosmos'.length,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('11d. candidate growth on the same stream does not restart the reveal interval', () => {
+    vi.useFakeTimers()
+    const setIntervalSpy = vi.spyOn(window, 'setInterval')
+    const clearIntervalSpy = vi.spyOn(window, 'clearInterval')
+    const streamId = 'stream-stable-timer'
+
+    try {
+      const { rerender } = renderHook(
+        ({ target }) => useWorkshopRewriteTrace(target),
+        {
+          initialProps: {
+            target: makeRewriteTarget({
+              streamId,
+              phase: 'streaming',
+              candidate: '',
+              originalText: 'world',
+            }),
+          },
+        },
+      )
+
+      expect(setIntervalSpy.mock.calls.filter(([, ms]) => ms === 45)).toHaveLength(1)
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId,
+          phase: 'streaming',
+          candidate: 'co',
+          originalText: 'world',
+        }),
+      })
+      rerender({
+        target: makeRewriteTarget({
+          streamId,
+          phase: 'streaming',
+          candidate: 'cosmos',
+          originalText: 'world',
+        }),
+      })
+
+      expect(setIntervalSpy.mock.calls.filter(([, ms]) => ms === 45)).toHaveLength(1)
+      expect(clearIntervalSpy).not.toHaveBeenCalled()
+    } finally {
+      setIntervalSpy.mockRestore()
+      clearIntervalSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+})
 
 describe('SectionPanel rewrite slot renderer', () => {
   it('1. markdown streaming slot renders one rx-host cover/reveal; streamRegion highlight is gone', async () => {
@@ -795,5 +1090,118 @@ describe('SectionPanel rewrite slot renderer', () => {
       expect(live?.textContent).toMatch(/完成|确认/)
       expect(live?.textContent).not.toContain('cosmos')
     })
+  })
+
+  it('10. accept projection throw is consumed at toolbar boundary; slot stays open', async () => {
+    const sentinel = new Error('projection-sentinel')
+    const onAcceptRevision = vi.fn(() => {
+      throw sentinel
+    })
+    const unhandled: unknown[] = []
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      unhandled.push(event.reason)
+      event.preventDefault()
+    }
+    window.addEventListener('unhandledrejection', onUnhandled)
+
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+      onAcceptRevision,
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+      getDriver().done('complete')
+    })
+
+    const toolbar = await waitForToolbar(container)
+    const acceptBtn = within(toolbar).getByRole('button', { name: '接受修改' })
+
+    await act(async () => {
+      fireEvent.click(acceptBtn)
+    })
+
+    await waitFor(() => {
+      expect(onAcceptRevision).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(console.warn)).toHaveBeenCalledWith(
+        expect.stringMatching(/rewrite|accept|lifecycle|toolbar/i),
+        expect.anything(),
+      )
+    })
+    expect(unhandled).toEqual([])
+    // Completed slot remains — no AI_REVISE_ACCEPT landed.
+    expect(within(toolbar).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    expect(container.querySelector('.rx-host')).not.toBeNull()
+    expect(container.querySelector('.rx-toolbar')).not.toBeNull()
+
+    window.removeEventListener('unhandledrejection', onUnhandled)
+  })
+
+  it('12a. unresolved fallback error/aborted renders controls only — no rx-host duplicate', async () => {
+    const unresolved: MarkerIssue = {
+      ...storyIssue,
+      anchor: { matchQuality: 'none' },
+    }
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [unresolved],
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(unresolved)
+      getDriver().delta('mystery')
+      getDriver().done('error', 'stream-1', 'boom')
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('.aw-rewrite-fallback')).not.toBeNull()
+    })
+    const fallback = container.querySelector('.aw-rewrite-fallback') as HTMLElement
+    const toolbars = fallback.querySelectorAll('.rx-toolbar')
+    expect(toolbars).toHaveLength(1)
+    expect(within(fallback).getByRole('button', { name: '重试生成' })).toBeInTheDocument()
+    expect(within(fallback).getByRole('button', { name: '关闭' })).toBeInTheDocument()
+    expect(fallback.querySelector('.rx-host')).toBeNull()
+    expect(within(fallback).queryByRole('button', { name: '接受修改' })).toBeNull()
+    expect(fallback.textContent).not.toContain('mystery')
+    // Authoritative section content remains outside the rewrite surface.
+    expect(container.textContent ?? '').toContain('Hello world of legends')
+    expect(fallback.querySelector('.aw-rewrite-fallback-candidate')).toBeNull()
+  })
+
+  it('12b. parsed volume error/aborted renders controls only; original stays outside slot', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'volumeMap',
+      value: VOLUME_RAW,
+      issues: [volumeIssue],
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(volumeIssue)
+      getDriver().delta('驶离港口。')
+      getDriver().done('aborted')
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('.aw-rewrite-slot')).not.toBeNull()
+    })
+    const slot = container.querySelector('.aw-rewrite-slot') as HTMLElement
+    expect(slot.querySelectorAll('.rx-toolbar')).toHaveLength(1)
+    expect(within(slot).getByRole('button', { name: '重试生成' })).toBeInTheDocument()
+    expect(within(slot).getByRole('button', { name: '关闭' })).toBeInTheDocument()
+    expect(slot.querySelector('.rx-host')).toBeNull()
+    expect(within(slot).queryByRole('button', { name: '接受修改' })).toBeNull()
+    expect(slot.textContent).not.toContain('驶离港口')
+    // Authoritative original remains in the volume block outside the rewrite surface.
+    const block = container.querySelector('.aw-volume-block') as HTMLElement
+    expect(block?.textContent).toContain('离开港口')
+    expect(block.querySelector('.rx-host')).toBeNull()
   })
 })

@@ -250,6 +250,12 @@ export function SectionPanel({
     return issues.find((issue) => issue.id === rewrite.slot!.issueId) ?? null
   }, [issues, rewrite.slot])
 
+  const runRewriteLifecycle = useCallback((action: () => Promise<void>): void => {
+    void action().catch((error: unknown) => {
+      console.warn('section rewrite toolbar action failed:', error)
+    })
+  }, [])
+
   const rewriteTarget = useMemo<SectionRewriteTarget | null>(() => {
     if (!rewrite.slot || !rewriteIssue) return null
     const issue = rewriteIssue
@@ -257,14 +263,14 @@ export function SectionPanel({
       slot: rewrite.slot,
       onToggleView: rewrite.toggleView,
       onAccept: () => {
-        void rewrite.accept()
+        runRewriteLifecycle(() => rewrite.accept())
       },
       onRestore: () => {
-        void rewrite.restore()
+        runRewriteLifecycle(() => rewrite.restore())
       },
       onStop: rewrite.stop,
       onRetry: () => {
-        void rewrite.retry(issue.suggestion)
+        runRewriteLifecycle(() => rewrite.retry(issue.suggestion))
       },
     }
   }, [
@@ -275,6 +281,7 @@ export function SectionPanel({
     rewrite.stop,
     rewrite.retry,
     rewriteIssue,
+    runRewriteLifecycle,
   ])
 
   // Authoritative parsed volume surface predicate (binding live-code correction).

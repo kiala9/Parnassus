@@ -545,39 +545,29 @@ export function useWorkshopRewriteTrace(
   const view = target?.slot.view ?? 'new'
   const phase = target?.slot.phase
 
-  // Reseed on streamId change.
+  // Reseed exclusively on streamId identity.
   useEffect(() => {
     if (!target || !streamId) {
       setTrace(null)
       return
     }
     const reduced = prefersReducedMotion()
-    const next = createSectionRewriteTrace({
-      streamId,
-      candidateLength: target.slot.candidate.length,
-      complete: target.slot.phase === 'done',
-      reducedMotion: reduced,
-      view: target.slot.view,
-    })
-    setTrace(next)
-    if (next.phase === 'settled') return
-
-    const timer = window.setInterval(() => {
-      setTrace((prev) => {
-        if (!prev || prev.phase === 'settled') return prev
-        if (prev.opId !== `workshop:${streamId}`) return prev
-        const backlog = prev.targetChars - prev.revealedChars
-        return rxAdvance(prev, rxTickChars(backlog))
-      })
-    }, 45)
-    return () => window.clearInterval(timer)
+    setTrace(
+      createSectionRewriteTrace({
+        streamId,
+        candidateLength: target.slot.candidate.length,
+        complete: target.slot.phase === 'done',
+        reducedMotion: reduced,
+        view: target.slot.view,
+      }),
+    )
     // Intentionally only reseed when streamId identity changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamId])
 
   // Sync candidate growth / completion / view without remounting the stream.
   useEffect(() => {
-    if (!target || !streamId) return
+    if (!streamId) return
     setTrace((prev) => {
       if (!prev || prev.opId !== `workshop:${streamId}`) return prev
       return syncSectionRewriteTrace(prev, {
@@ -587,7 +577,41 @@ export function useWorkshopRewriteTrace(
         view,
       })
     })
-  }, [candidateLen, complete, view, streamId, target, phase])
+  }, [candidateLen, complete, view, streamId, phase])
+
+  // Timer ownership is separate from reseeding: only while streaming, never
+  // under reduced motion. Completion/error/stream change/unmount clear it.
+  useEffect(() => {
+    if (!streamId) return
+    if (phase !== 'streaming') return
+    if (prefersReducedMotion()) return
+
+    const timer = window.setInterval(() => {
+      setTrace((prev) => {
+        if (!prev || prev.opId !== `workshop:${streamId}`) return prev
+
+        let current = prev
+        // Catch-up settle + later growth: re-arm a non-settled reveal while
+        // preserving revealed progress (Task 2 sync stays monotonic on target).
+        if (
+          current.phase === 'settled' &&
+          current.targetChars > current.revealedChars
+        ) {
+          current = {
+            ...current,
+            phase: current.revealedChars === 0 ? 'covering' : 'revealing',
+          }
+        }
+
+        const backlog = current.targetChars - current.revealedChars
+        // Zero-length startup must remain ready — do not settle at empty.
+        if (backlog <= 0) return current
+        return rxAdvance(current, rxTickChars(backlog))
+      })
+    }, 45)
+
+    return () => window.clearInterval(timer)
+  }, [streamId, phase])
 
   return trace
 }
@@ -613,21 +637,6 @@ export function WorkshopRewriteSurface({
       )}
       {trace && target.slot.phase !== 'error' && (
         <RewriteCoverView target={target} trace={trace} />
-      )}
-      {target.slot.phase === 'error' && target.slot.originalText && (
-        <RewriteCoverView
-          target={target}
-          trace={
-            trace ??
-            createSectionRewriteTrace({
-              streamId: target.slot.streamId,
-              candidateLength: 0,
-              complete: true,
-              reducedMotion: true,
-              view: 'old',
-            })
-          }
-        />
       )}
       <SectionRewriteToolbar
         phase={target.slot.phase}
