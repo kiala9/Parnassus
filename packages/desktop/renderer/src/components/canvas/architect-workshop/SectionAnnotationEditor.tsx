@@ -32,11 +32,16 @@ import { keymap } from '@codemirror/view'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags as t } from '@lezer/highlight'
-import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import type {
+  MarkerIssue,
+  SectionRevisionChange,
+} from '../../../../../shared/ipc-contract'
 import {
   rxAdvance,
   rxTickChars,
+  type RxKind,
   type RxTrace,
+  type RxView,
 } from '../../right-sidebar/transcript/boards/redaction-lifecycle'
 import { livePreviewPlugin } from './live-preview-plugin'
 import { SectionRewriteToolbar } from './SectionRewriteToolbar'
@@ -106,13 +111,15 @@ const streamRegionField = StateField.define<DecorationSet>({
 })
 
 /** Rewrite decoration payload driven from React. */
-interface RewriteDecoSpec {
-  streamId: string
+interface RewriteChangeDecoSpec {
+  changeId: string
   from: number
   to: number
-  table: boolean
-  /** False on error/aborted so the original document range stays authoritative. */
-  showCover: boolean
+}
+
+interface RewriteDecoSpec {
+  streamId: string
+  changes: readonly RewriteChangeDecoSpec[]
 }
 
 const setRewriteDecoEffect = StateEffect.define<RewriteDecoSpec | null>()
@@ -173,18 +180,25 @@ class IssueCardWidget extends WidgetType {
   }
 }
 
-/** Inline replace widget hosting the cover/reveal surface (stable by streamId). */
+/** Inline replace/insert widget hosting one stable change cover. */
 class RewriteCoverWidget extends WidgetType {
-  constructor(readonly streamId: string) {
+  constructor(
+    readonly streamId: string,
+    readonly changeId: string,
+  ) {
     super()
   }
   override eq(other: RewriteCoverWidget): boolean {
-    return other.streamId === this.streamId
+    return (
+      other.streamId === this.streamId &&
+      other.changeId === this.changeId
+    )
   }
   override toDOM(): HTMLElement {
     const el = document.createElement('span')
     el.className = 'aw-cm-rewrite-cover'
     el.dataset.streamId = this.streamId
+    el.dataset.changeId = this.changeId
     return el
   }
   override ignoreEvent(): boolean {
@@ -212,28 +226,33 @@ class RewriteToolbarWidget extends WidgetType {
 }
 
 /**
- * Zero-length block widget before the first table row (side:0 so it sits
- * closer to the table than issue widgets at side:-1). Hosts both cover and
- * toolbar; never injects into pipe rows.
+ * Block cover before the first table row. It keeps rewrite widgets out of
+ * pipe-delimited row DOM while preserving one independently keyed cover per
+ * semantic change.
  */
-class RewriteTableWidget extends WidgetType {
-  constructor(readonly streamId: string) {
+class RewriteTableCoverWidget extends WidgetType {
+  constructor(
+    readonly streamId: string,
+    readonly changeId: string,
+  ) {
     super()
   }
-  override eq(other: RewriteTableWidget): boolean {
-    return other.streamId === this.streamId
+  override eq(other: RewriteTableCoverWidget): boolean {
+    return (
+      other.streamId === this.streamId &&
+      other.changeId === this.changeId
+    )
   }
   override toDOM(): HTMLElement {
     const el = document.createElement('div')
     el.className = 'aw-cm-rewrite-table-slot'
     el.dataset.streamId = this.streamId
+    el.dataset.changeId = this.changeId
     const cover = document.createElement('div')
     cover.className = 'aw-cm-rewrite-cover'
     cover.dataset.streamId = this.streamId
-    const toolbar = document.createElement('div')
-    toolbar.className = 'aw-cm-rewrite-toolbar-slot'
-    toolbar.dataset.streamId = this.streamId
-    el.append(cover, toolbar)
+    cover.dataset.changeId = this.changeId
+    el.append(cover)
     return el
   }
   override ignoreEvent(): boolean {
@@ -322,50 +341,85 @@ const rewriteDecoField = StateField.define<DecorationSet>({
         if (!spec) return Decoration.none
         const doc = tr.state.doc
         const docLen = doc.length
-        const from = clamp(spec.from, 0, docLen)
-        const to = clamp(spec.to, from, docLen)
-        if (spec.table) {
-          // Derive the table line from the live target.from, not a stale
-          // issue.anchor.line.
-          let tableTop: number | null = null
-          if (docLen > 0 || from === 0) {
-            const lineNo = doc.lineAt(Math.min(from, Math.max(0, docLen))).number
-            tableTop = findTableFirstRow(doc, lineNo)
+        const positioned = spec.changes.map((change) => {
+          const from = clamp(change.from, 0, docLen)
+          const to = clamp(change.to, from, docLen)
+          const lineNo = doc.lineAt(from).number
+          return {
+            ...change,
+            from,
+            to,
+            tableTop: findTableFirstRow(doc, lineNo),
           }
-          if (tableTop === null) {
-            // Fall through to ordinary placement if the live line is no
-            // longer a pipe row.
-          } else {
-            const pos = doc.line(tableTop).from
-            return Decoration.set([
-              Decoration.widget({
-                widget: new RewriteTableWidget(spec.streamId),
-                block: true,
-                side: 0,
-              }).range(pos),
-            ])
+        })
+        if (positioned.length === 0) return Decoration.none
+
+        const ranges = positioned.map((change) => {
+          if (change.tableTop !== null) {
+            // A block widget inside a pipe row splits CodeMirror's table DOM.
+            // Park each table edit immediately above that table instead.
+            return Decoration.widget({
+              widget: new RewriteTableCoverWidget(
+                spec.streamId,
+                change.changeId,
+              ),
+              block: true,
+              side: 0,
+            }).range(doc.line(change.tableTop).from)
           }
-        }
-        const ranges = []
-        if (spec.showCover && to > from) {
+          if (change.to > change.from) {
+            return Decoration.replace({
+              widget: new RewriteCoverWidget(
+                spec.streamId,
+                change.changeId,
+              ),
+            }).range(change.from, change.to)
+          }
+          // Inserts have no baseline span to replace. A zero-length inline
+          // widget pins the reveal surface at the exact insertion boundary.
+          return Decoration.widget({
+            widget: new RewriteCoverWidget(
+              spec.streamId,
+              change.changeId,
+            ),
+            side: -1,
+          }).range(change.from)
+        })
+
+        const toolbarChange = positioned.reduce((rightmost, change) => {
+          if (change.from !== rightmost.from) {
+            return change.from > rightmost.from ? change : rightmost
+          }
+          return change.to > rightmost.to ? change : rightmost
+        })
+        if (toolbarChange.tableTop !== null) {
+          // Keep the one session toolbar adjacent to, but outside, a table.
           ranges.push(
-            Decoration.replace({
-              widget: new RewriteCoverWidget(spec.streamId),
-            }).range(from, to),
+            Decoration.widget({
+              widget: new RewriteToolbarWidget(spec.streamId),
+              block: true,
+              side: 1,
+            }).range(doc.line(toolbarChange.tableTop).from),
+          )
+        } else {
+          // Toolbar at the end of the rightmost change's document line —
+          // never mid-line, and never duplicated per cover.
+          const anchor = toolbarChange.to > toolbarChange.from
+            ? toolbarChange.to - 1
+            : toolbarChange.from
+          const line = doc.lineAt(clamp(anchor, 0, docLen))
+          ranges.push(
+            Decoration.widget({
+              widget: new RewriteToolbarWidget(spec.streamId),
+              block: true,
+              // The inline issue card is also anchored at line.to with side: 1.
+              // Keep the verdict toolbar before that potentially tall card.
+              side: 0,
+            }).range(line.to),
           )
         }
-        // Toolbar at the end of the containing document line — never mid-line.
-        const line = doc.lineAt(Math.min(Math.max(from, to > from ? to - 1 : to), Math.max(0, docLen)))
-        ranges.push(
-          Decoration.widget({
-            widget: new RewriteToolbarWidget(spec.streamId),
-            block: true,
-            // The inline issue card is also anchored at line.to with side: 1.
-            // Keep the verdict toolbar before that potentially tall card so
-            // accepting/restoring never falls below the visible viewport.
-            side: 0,
-          }).range(line.to),
-        )
+        // Ask RangeSet to sort — covers may be out of document order, and the
+        // single session toolbar is appended after the cover list.
         return Decoration.set(ranges, true)
       }
     }
@@ -382,7 +436,7 @@ function collectIssueSlots(view: EditorView): { issueId: string; el: HTMLElement
 
 interface RewritePortalSlots {
   streamId: string
-  coverEl: HTMLElement | null
+  covers: readonly { changeId: string; el: HTMLElement }[]
   toolbarEl: HTMLElement | null
 }
 
@@ -391,11 +445,14 @@ function collectRewriteSlots(view: EditorView, streamId: string): RewritePortalS
     typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
       ? CSS.escape(streamId)
       : streamId.replace(/"/g, '\\"')
-  const coverEl =
-    view.dom.querySelector<HTMLElement>(`.aw-cm-rewrite-cover[data-stream-id="${escaped}"]`)
+  const covers = Array.from(
+    view.dom.querySelectorAll<HTMLElement>(
+      `.aw-cm-rewrite-cover[data-stream-id="${escaped}"]`,
+    ),
+  ).map((el) => ({ changeId: el.dataset.changeId ?? '', el }))
   const toolbarEl =
     view.dom.querySelector<HTMLElement>(`.aw-cm-rewrite-toolbar-slot[data-stream-id="${escaped}"]`)
-  return { streamId, coverEl, toolbarEl }
+  return { streamId, covers, toolbarEl }
 }
 
 const highlightStyle = HighlightStyle.define([
@@ -483,31 +540,46 @@ function phaseLiveMessage(target: SectionRewriteTarget): string {
   return slot.error ? `改写失败：${slot.error}` : '改写失败'
 }
 
-export function RewriteCoverView({
-  target,
+function RewriteCoverContent({
+  streamId,
+  changeId,
+  phase,
+  originalText,
+  candidate,
   trace,
 }: {
-  target: SectionRewriteTarget
+  streamId: string
+  changeId?: string
+  phase: SectionRewriteTarget['slot']['phase']
+  originalText: string
+  candidate: string
   trace: RxTrace
 }): JSX.Element {
-  const { slot } = target
   // error/aborted: original remains authoritative — show original only when
   // the host still mounts a cover (fallback/table). Streaming/done use the
   // cover/reveal/settled path.
-  if (slot.phase === 'error') {
+  if (phase === 'error') {
     return (
-      <span className="rx-host" data-rx-stream={slot.streamId}>
-        {slot.originalText ? (
-          <span className="rx-trace showing-old">{slot.originalText}</span>
+      <span
+        className="rx-host"
+        data-rx-stream={streamId}
+        data-change-id={changeId}
+      >
+        {originalText ? (
+          <span className="rx-trace showing-old">{originalText}</span>
         ) : null}
       </span>
     )
   }
 
   if (trace.phase === 'covering') {
-    const ghost = slot.originalText || slot.candidate || '\u00a0'
+    const ghost = originalText || candidate || '\u00a0'
     return (
-      <span className="rx-host" data-rx-stream={slot.streamId}>
+      <span
+        className="rx-host"
+        data-rx-stream={streamId}
+        data-change-id={changeId}
+      >
         <span className="rx-bar">
           <span className="rx-ghost">{ghost}</span>
         </span>
@@ -516,16 +588,20 @@ export function RewriteCoverView({
   }
 
   if (trace.phase === 'revealing') {
-    const shown = slot.candidate.slice(0, trace.revealedChars)
-    const ghostLen = Math.max(0, slot.originalText.length - trace.revealedChars)
+    const shown = candidate.slice(0, trace.revealedChars)
+    const ghostLen = Math.max(0, originalText.length - trace.revealedChars)
     return (
-      <span className="rx-host" data-rx-stream={slot.streamId}>
+      <span
+        className="rx-host"
+        data-rx-stream={streamId}
+        data-change-id={changeId}
+      >
         <span className="rx-bar">
           {shown}
           <span className="rx-cursor" aria-hidden="true" />
           {ghostLen > 0 && (
             <span className="rx-ghost">
-              {slot.originalText.slice(slot.originalText.length - ghostLen)}
+              {originalText.slice(originalText.length - ghostLen)}
             </span>
           )}
         </span>
@@ -533,70 +609,118 @@ export function RewriteCoverView({
     )
   }
 
-  const text = slot.view === 'old' ? slot.originalText : slot.candidate
+  const showingOld = trace.view === 'old'
+  const content = trace.kind === 'delete' && !showingOld ? (
+    <span className="rx-strike" aria-label="已删除内容" />
+  ) : trace.kind === 'insert' && showingOld ? (
+    <span className="rx-bar rx-ins-veil" aria-label="原文无此内容">
+      <span className="rx-ghost">{candidate || '\u00a0'}</span>
+    </span>
+  ) : (
+    <span
+      className={`rx-trace${showingOld ? ' showing-old' : ''}${
+        trace.kind === 'insert' ? ' rx-ins-new' : ''
+      }`}
+    >
+      {showingOld ? originalText : candidate}
+    </span>
+  )
   return (
-    <span className="rx-host" data-rx-stream={slot.streamId}>
-      <span className={`rx-trace${slot.view === 'old' ? ' showing-old' : ''}`}>
-        {text}
-      </span>
+    <span
+      className="rx-host"
+      data-rx-stream={streamId}
+      data-change-id={changeId}
+    >
+      {content}
     </span>
   )
 }
 
-export function useWorkshopRewriteTrace(
-  target: SectionRewriteTarget | null | undefined,
-): RxTrace | null {
-  const [trace, setTrace] = useState<RxTrace | null>(null)
-  const streamId = target?.slot.streamId ?? null
-  const candidateLen = target?.slot.candidate.length ?? 0
-  const complete = target?.slot.phase === 'done'
-  const view = target?.slot.view ?? 'new'
-  const phase = target?.slot.phase
+export function RewriteCoverView({
+  target,
+  trace,
+}: {
+  target: SectionRewriteTarget
+  trace: RxTrace
+}): JSX.Element {
+  return (
+    <RewriteCoverContent
+      streamId={target.slot.streamId}
+      phase={target.slot.phase}
+      originalText={target.slot.originalText}
+      candidate={target.slot.candidate}
+      trace={trace}
+    />
+  )
+}
 
-  // Reseed exclusively on streamId identity.
+interface RewriteTraceInput {
+  traceId: string
+  candidateLength: number
+  complete: boolean
+  view: RxView
+  phase: SectionRewriteTarget['slot']['phase']
+  kind: RxKind
+}
+
+function useRewriteTrace(input: RewriteTraceInput | null): RxTrace | null {
+  const [trace, setTrace] = useState<RxTrace | null>(null)
+  const traceId = input?.traceId ?? null
+  const candidateLen = input?.candidateLength ?? 0
+  const complete = input?.complete ?? false
+  const view = input?.view ?? 'new'
+  const phase = input?.phase
+  const kind = input?.kind ?? 'replace'
+
+  // Reseed exclusively on semantic identity. Candidate growth and shared
+  // view changes sync below without replaying an existing cover.
   useEffect(() => {
-    if (!target || !streamId) {
+    if (!traceId) {
       setTrace(null)
       return
     }
     const reduced = prefersReducedMotion()
-    setTrace(
-      createSectionRewriteTrace({
-        streamId,
-        candidateLength: target.slot.candidate.length,
-        complete: target.slot.phase === 'done',
+    setTrace({
+      ...createSectionRewriteTrace({
+        streamId: traceId,
+        candidateLength: candidateLen,
+        complete,
         reducedMotion: reduced,
-        view: target.slot.view,
+        view,
       }),
-    )
-    // Intentionally only reseed when streamId identity changes.
+      kind,
+    })
+    // Intentionally only reseed when semantic identity changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [streamId])
+  }, [traceId])
 
   // Sync candidate growth / completion / view without remounting the stream.
   useEffect(() => {
-    if (!streamId) return
+    if (!traceId) return
     setTrace((prev) => {
-      if (!prev || prev.opId !== `workshop:${streamId}`) return prev
-      return syncSectionRewriteTrace(prev, {
-        candidateLength: candidateLen,
-        complete,
-        reducedMotion: prefersReducedMotion(),
-        view,
-      })
+      if (!prev || prev.opId !== `workshop:${traceId}`) return prev
+      return {
+        ...syncSectionRewriteTrace(prev, {
+          candidateLength: candidateLen,
+          complete,
+          reducedMotion: prefersReducedMotion(),
+          view,
+        }),
+        kind,
+      }
     })
-  }, [candidateLen, complete, view, streamId, phase])
+  }, [candidateLen, complete, view, traceId, phase, kind])
 
   // Timer ownership is separate from reseeding: only while streaming, never
   // under reduced motion. Completion/error/stream change/unmount clear it.
   useEffect(() => {
-    if (!streamId) return
+    if (!traceId) return
     if (phase !== 'streaming') return
     if (prefersReducedMotion()) return
 
     const timer = window.setInterval(() => {
       setTrace((prev) => {
-        if (!prev || prev.opId !== `workshop:${streamId}`) return prev
+        if (!prev || prev.opId !== `workshop:${traceId}`) return prev
 
         let current = prev
         // Catch-up settle + later growth: re-arm a non-settled reveal while
@@ -612,43 +736,136 @@ export function useWorkshopRewriteTrace(
         }
 
         const backlog = current.targetChars - current.revealedChars
-        // Zero-length startup must remain ready — do not settle at empty.
-        if (backlog <= 0) return current
+        // A delete has nothing to reveal and settles into its strike mark.
+        // An empty compatibility stream stays armed for later text growth.
+        if (backlog <= 0) {
+          return current.kind === 'delete' ? rxAdvance(current, 0) : current
+        }
         return rxAdvance(current, rxTickChars(backlog))
       })
     }, 45)
 
     return () => window.clearInterval(timer)
-  }, [streamId, phase])
+  }, [traceId, phase])
 
   return trace
 }
 
+export function useWorkshopRewriteTrace(
+  target: SectionRewriteTarget | null | undefined,
+): RxTrace | null {
+  return useRewriteTrace(target ? {
+    traceId: target.slot.streamId,
+    candidateLength: target.slot.candidate.length,
+    complete: target.slot.phase === 'done',
+    view: target.slot.view,
+    phase: target.slot.phase,
+    // Compatibility wrapper retains the original aggregate replace trace.
+    kind: 'replace',
+  } : null)
+}
+
+function rewriteChangeKind(change: SectionRevisionChange): RxKind {
+  if (change.from === change.to) return 'insert'
+  if (change.newText.length === 0) return 'delete'
+  return 'replace'
+}
+
+function changesMatchBaseline(
+  value: string,
+  changes: readonly SectionRevisionChange[],
+): boolean {
+  let previousTo = 0
+  return changes.every((change, index) => {
+    const { from, to, oldText } = change
+    if (
+      !Number.isInteger(from) ||
+      !Number.isInteger(to) ||
+      from < 0 ||
+      to < from ||
+      to > value.length ||
+      (index > 0 && from < previousTo)
+    ) {
+      return false
+    }
+    previousTo = to
+    return from === to
+      ? oldText.length === 0
+      : value.slice(from, to) === oldText
+  })
+}
+
+function RewriteChangePortal({
+  target,
+  change,
+  host,
+  editorView,
+}: {
+  target: SectionRewriteTarget
+  change: SectionRevisionChange
+  host: HTMLElement
+  editorView: EditorView | null
+}): JSX.Element | null {
+  const sessionId = target.slot.sessionId || target.slot.streamId
+  const traceId = `${sessionId}:change:${change.id}`
+  const trace = useRewriteTrace({
+    traceId,
+    // Deletes still need a non-zero trace budget so the cover settles into
+    // its deletion state instead of looking like an empty/no-op revision.
+    candidateLength: Math.max(change.oldText.length, change.newText.length),
+    complete: target.slot.phase === 'done',
+    view: target.slot.view,
+    phase: target.slot.phase,
+    kind: rewriteChangeKind(change),
+  })
+
+  useLayoutEffect(() => {
+    if (!trace || !editorView) return
+    editorView.requestMeasure()
+  }, [
+    change.newText,
+    editorView,
+    trace?.phase,
+    trace?.revealedChars,
+    trace?.view,
+  ])
+
+  if (!trace) return null
+  return createPortal(
+    <RewriteCoverContent
+      streamId={target.slot.streamId}
+      changeId={change.id}
+      phase={target.slot.phase}
+      originalText={change.oldText}
+      candidate={change.newText}
+      trace={trace}
+    />,
+    host,
+    `rw-cover:${traceId}`,
+  )
+}
+
+/**
+ * Non-CM host binding for the shared Rx toolbar (e.g. volume slice hosts).
+ * D2R forbids `.aw-rewrite-fallback`, whole-section candidate panels, and any
+ * aggregate cover reconstructed from joined change texts — those live only as
+ * per-change CM6 portals inside {@link SectionAnnotationEditor}.
+ */
 export function WorkshopRewriteSurface({
   target,
   className,
-  showCandidateText = false,
 }: {
   target: SectionRewriteTarget
   className?: string
-  /** When true (fallback bar), also print the candidate string under the label. */
-  showCandidateText?: boolean
 }): JSX.Element {
-  const trace = useWorkshopRewriteTrace(target)
   const liveKey = `${target.slot.streamId}:${target.slot.phase}:${target.slot.terminalStatus ?? ''}`
   const liveMessage = useMemo(() => phaseLiveMessage(target), [liveKey, target])
 
   return (
     <div className={className}>
-      {showCandidateText && target.slot.phase !== 'error' && target.slot.candidate && (
-        <div className="aw-rewrite-fallback-candidate">{target.slot.candidate}</div>
-      )}
-      {trace && target.slot.phase !== 'error' && (
-        <RewriteCoverView target={target} trace={trace} />
-      )}
       <SectionRewriteToolbar
         phase={target.slot.phase}
-        charCount={target.slot.candidate.length}
+        charCount={target.slot.charCount}
         error={target.slot.error}
         view={target.slot.view}
         onToggleView={target.onToggleView}
@@ -729,7 +946,6 @@ export function SectionAnnotationEditor({
 
   const [slots, setSlots] = useState<{ issueId: string; el: HTMLElement }[]>([])
   const [rewriteSlots, setRewriteSlots] = useState<RewritePortalSlots | null>(null)
-  const rewriteTrace = useWorkshopRewriteTrace(rewriteTarget)
   const liveKey = rewriteTarget
     ? `${rewriteTarget.slot.streamId}:${rewriteTarget.slot.phase}:${rewriteTarget.slot.terminalStatus ?? ''}`
     : ''
@@ -989,59 +1205,44 @@ export function SectionAnnotationEditor({
     })
   }, [streamRegion?.from, streamRegion?.to, rewriteTarget?.slot.streamId, rewriteTarget])
 
-  // Rewrite decorations: replace range + toolbar widget (or table block widget).
+  // Rewrite decorations: one baseline-localised cover per effective change,
+  // plus exactly one shared toolbar for the session.
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
-    if (!rewriteTarget || !rewriteTarget.slot.anchorResolved) {
+    if (
+      !rewriteTarget ||
+      rewriteTarget.slot.changes.length === 0 ||
+      !changesMatchBaseline(value, rewriteTarget.slot.changes)
+    ) {
       view.dispatch({ effects: setRewriteDecoEffect.of(null) })
       setRewriteSlots(null)
       return
     }
     const { slot } = rewriteTarget
-    const from = slot.anchor.charStart
-    const to = slot.anchor.charEnd
-    if (typeof from !== 'number' || typeof to !== 'number') {
-      view.dispatch({ effects: setRewriteDecoEffect.of(null) })
-      setRewriteSlots(null)
-      return
-    }
-    const doc = view.state.doc
-    // Live table detection from target.from, not a stale anchor.line.
-    const lineNo = doc.lineAt(clamp(from, 0, doc.length)).number
-    const tableTop = findTableFirstRow(doc, lineNo)
-    const showCover = slot.phase !== 'error'
     view.dispatch({
       effects: setRewriteDecoEffect.of({
         streamId: slot.streamId,
-        from,
-        to,
-        table: tableTop !== null,
-        showCover,
+        changes: slot.changes.map((change) => ({
+          changeId: change.id,
+          from: change.from,
+          to: change.to,
+        })),
       }),
     })
     setRewriteSlots(collectRewriteSlots(view, slot.streamId))
-  }, [
-    rewriteTarget?.slot.streamId,
-    rewriteTarget?.slot.anchor.charStart,
-    rewriteTarget?.slot.anchor.charEnd,
-    rewriteTarget?.slot.anchorResolved,
-    rewriteTarget?.slot.phase,
-    rewriteTarget,
-    value,
-  ])
+  }, [rewriteTarget, value])
 
-  // Portal height changes (toolbar phase, multi-line candidate) must remeasure.
+  // Shared-toolbar height changes must remeasure. Each cover owns the same
+  // request in RewriteChangePortal so independent reveals remain measured.
   useLayoutEffect(() => {
     const view = viewRef.current
     if (!view || !rewriteSlots) return
     view.requestMeasure()
   }, [
     rewriteSlots,
-    rewriteTrace?.phase,
-    rewriteTrace?.revealedChars,
     rewriteTarget?.slot.phase,
-    rewriteTarget?.slot.candidate,
+    rewriteTarget?.slot.charCount,
     rewriteTarget?.slot.view,
   ])
 
@@ -1057,18 +1258,28 @@ export function SectionAnnotationEditor({
         if (!issue) return null
         return createPortal(renderIssueCard(issue), el, issueId)
       })}
-      {rewriteTarget && rewriteTrace && rewriteSlots?.coverEl && rewriteTarget.slot.phase !== 'error' &&
-        createPortal(
-          <RewriteCoverView target={rewriteTarget} trace={rewriteTrace} />,
-          rewriteSlots.coverEl,
-          `rw-cover:${rewriteTarget.slot.streamId}`,
-        )}
+      {rewriteTarget && rewriteSlots?.covers.map(({ changeId, el }) => {
+        const change = rewriteTarget.slot.changes.find(
+          (candidate) => candidate.id === changeId,
+        )
+        if (!change) return null
+        const sessionId = rewriteTarget.slot.sessionId || rewriteTarget.slot.streamId
+        return (
+          <RewriteChangePortal
+            key={`${sessionId}:change:${change.id}`}
+            target={rewriteTarget}
+            change={change}
+            host={el}
+            editorView={viewRef.current}
+          />
+        )
+      })}
       {rewriteTarget && rewriteSlots?.toolbarEl &&
         createPortal(
           <>
             <SectionRewriteToolbar
               phase={rewriteTarget.slot.phase}
-              charCount={rewriteTarget.slot.candidate.length}
+              charCount={rewriteTarget.slot.charCount}
               error={rewriteTarget.slot.error}
               view={rewriteTarget.slot.view}
               onToggleView={rewriteTarget.onToggleView}

@@ -2,18 +2,20 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type {
-  AgentRuntime,
-  AgentRuntimeRequest,
-  AgentRuntimeResult,
-  AgentRuntimeStreamCallbacks,
+import type { ToolCall } from '@earendil-works/pi-ai'
+import {
+  EventBus,
+  draftRevision,
+  type AgentRuntime,
+  type AgentRuntimeRequest,
+  type AgentRuntimeResult,
 } from '@muses/writing-core'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type { BookBibleDraft, MarkerIssue, RendererEvents } from '../../shared/ipc-contract'
+import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
 import {
   acceptBookBibleRevision,
-  executeRevisionReadTool,
-  extractAnchorContext,
+  findActiveBookBibleRevisionSession,
   startBookBibleBatchRevision,
   startBookBibleRevisionStream,
   stopBookBibleRevisionStream,
@@ -27,20 +29,26 @@ type BroadcastCall<K extends keyof RendererEvents = keyof RendererEvents> = [
 
 type TestRevisionStreamDeps = BookBibleRevisionStreamDeps & {
   readonly calls: BroadcastCall[]
+  readonly requests: AgentRuntimeRequest[]
 }
+
+type ScriptedPayload = { readonly content?: string; readonly toolCalls?: ToolCall[] }
+type ScriptedReply =
+  | ScriptedPayload
+  | ((req: AgentRuntimeRequest) => ScriptedPayload | Promise<ScriptedPayload>)
 
 function content(overrides: Partial<BookBibleDraft['architectOutput']> = {}): BookBibleDraft['architectOutput'] {
   return {
     storyFrame: '故事线第一行\n故事线第二行',
     volumeMap: '卷纲',
-    roles: '角色旧文本',
+    roles: '开头文本。角色旧文本。结尾文本。',
     bookRules: '规则',
     pendingHooks: '伏笔',
     ...overrides,
   }
 }
 
-function issue(overrides: Partial<MarkerIssue>): MarkerIssue {
+function issue(overrides: Partial<MarkerIssue> = {}): MarkerIssue {
   return {
     id: 'issue-1',
     dimension: '角色区分度',
@@ -54,8 +62,8 @@ function issue(overrides: Partial<MarkerIssue>): MarkerIssue {
   }
 }
 
-function makeDraft(issues: MarkerIssue[]): BookBibleDraft {
-  const base = content()
+function makeDraft(issues: MarkerIssue[], rolesText?: string): BookBibleDraft {
+  const base = content(rolesText !== undefined ? { roles: rolesText } : {})
   return {
     index: 1,
     architectOutput: base,
@@ -82,20 +90,103 @@ function makeDraft(issues: MarkerIssue[]): BookBibleDraft {
   }
 }
 
-function runtimeWithStream(
-  stream: (req: AgentRuntimeRequest, callbacks: AgentRuntimeStreamCallbacks) => Promise<AgentRuntimeResult>,
-): AgentRuntime {
-  return {
-    execute: vi.fn(),
-    stream: vi.fn(stream),
-  } as unknown as AgentRuntime
+function seedDraft(root: string, issues: MarkerIssue[] = [issue()], rolesText?: string): void {
+  bookBibleDraftStore.write(root, makeDraft(issues, rolesText))
 }
 
-function makeDeps(root: string, runtime: AgentRuntime): TestRevisionStreamDeps {
+function replaceCall(
+  id: string,
+  baselineRevision: string,
+  oldText: string,
+  newText: string,
+  issueId = 'issue-1',
+): ToolCall {
+  return {
+    type: 'toolCall',
+    id,
+    name: 'replace_range',
+    arguments: {
+      baselineRevision,
+      oldText,
+      newText,
+      issueIds: [issueId],
+      summary: '定点替换',
+    },
+  } as ToolCall
+}
+
+function insertCall(
+  id: string,
+  baselineRevision: string,
+  anchorText: string,
+  text: string,
+  position: 'before' | 'after' = 'after',
+): ToolCall {
+  return {
+    type: 'toolCall',
+    id,
+    name: 'insert',
+    arguments: {
+      baselineRevision,
+      anchorText,
+      position,
+      text,
+      issueIds: ['issue-1'],
+      summary: '插入补句',
+    },
+  } as ToolCall
+}
+
+function finishCall(
+  id: string,
+  fixedIssueIds: string[] = ['issue-1'],
+  summary = '完成定点修改',
+): ToolCall {
+  return {
+    type: 'toolCall',
+    id,
+    name: 'finish_revision',
+    arguments: { fixedIssueIds, summary },
+  } as ToolCall
+}
+
+function runtimeWithScript(replies: ScriptedReply[]): {
+  runtime: AgentRuntime
+  requests: AgentRuntimeRequest[]
+} {
+  const requests: AgentRuntimeRequest[] = []
+  const queue = [...replies]
+  const execute = async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+    requests.push(req)
+    if (req.signal?.aborted) {
+      const error = new Error('Aborted')
+      error.name = 'AbortError'
+      throw error
+    }
+    const next = queue.shift()
+    if (next === undefined) throw new Error('fake runtime: no scripted reply left')
+    const reply = await (typeof next === 'function' ? next(req) : next)
+    return {
+      content: reply.content ?? '',
+      sessionId: `runtime-${requests.length}`,
+      ...(reply.toolCalls !== undefined ? { toolCalls: reply.toolCalls } : {}),
+    }
+  }
+  return {
+    runtime: {
+      execute: vi.fn(execute),
+      stream: vi.fn(execute),
+    } as unknown as AgentRuntime,
+    requests,
+  }
+}
+
+function makeDeps(root: string, runtime: AgentRuntime, requests: AgentRuntimeRequest[] = []): TestRevisionStreamDeps {
   const calls: BroadcastCall[] = []
   return {
     bookRoot: root,
     runtime,
+    bus: new EventBus(),
     resolveRoute: vi.fn(() => ({
       matched: true,
       provider: 'test',
@@ -106,84 +197,36 @@ function makeDeps(root: string, runtime: AgentRuntime): TestRevisionStreamDeps {
       calls.push([channel, payload] as BroadcastCall)
     }),
     genId: vi.fn()
-      .mockReturnValueOnce('stream-1')
-      .mockReturnValueOnce('stream-2')
-      .mockReturnValueOnce('stream-3'),
+      .mockReturnValueOnce('session-1')
+      .mockReturnValueOnce('session-2')
+      .mockReturnValueOnce('session-3'),
     nextSaveSeq: vi.fn()
       .mockReturnValueOnce(10)
       .mockReturnValueOnce(11)
       .mockReturnValueOnce(12),
-    revisionCandidates: new Map(),
-    activeStreams: new Map(),
+    revisionSessions: new Map(),
     activeBatches: new Map(),
     calls,
+    requests,
   }
 }
 
-describe('bookbible revision targeted context helpers', () => {
-  it('extracts anchor context at section start and end', () => {
-    const startText = '锚点文本。后文第一句。后文第二句。'
-    const start = extractAnchorContext(startText, 0, '锚点文本'.length, 300)
-    expect(start.before).toBe('')
-    expect(start.anchor).toBe('锚点文本')
-    expect(start.after).toContain('后文第一句')
-    expect(start.contextStart).toBe(0)
-
-    const endText = '前文第一句。前文第二句。锚点文本'
-    const anchorStart = endText.indexOf('锚点文本')
-    const end = extractAnchorContext(endText, anchorStart, endText.length, 300)
-    expect(end.before).toContain('前文第二句')
-    expect(end.anchor).toBe('锚点文本')
-    expect(end.after).toBe('')
-    expect(end.contextEnd).toBe(endText.length)
-  })
-
-  it('keeps short sections whole when the context window exceeds the section', () => {
-    const text = '前文。锚点文本。后文。'
-    const anchorStart = text.indexOf('锚点文本')
-    const anchorEnd = anchorStart + '锚点文本'.length
-    const context = extractAnchorContext(text, anchorStart, anchorEnd, 300)
-
-    expect(context.contextStart).toBe(0)
-    expect(context.contextEnd).toBe(text.length)
-    expect(context.before).toBe('前文。')
-    expect(context.after).toBe('。后文。')
-  })
-
-  it('clips context on sentence boundaries inside the requested window', () => {
-    const farBefore = '前'.repeat(80)
-    const farAfter = '后'.repeat(80)
-    const text = `${farBefore}。近前句。锚点文本。近后句。${farAfter}`
-    const anchorStart = text.indexOf('锚点文本')
-    const anchorEnd = anchorStart + '锚点文本'.length
-    const context = extractAnchorContext(text, anchorStart, anchorEnd, 30)
-
-    expect(context.before).toBe('近前句。')
-    expect(context.anchor).toBe('锚点文本')
-    expect(context.after).toBe('。近后句。')
-  })
-
-  it('read_full_section returns the full short section with a single anchored region', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const text = '前文。锚点文本。后文。'
-    const anchorStart = text.indexOf('锚点文本')
-    const anchorEnd = anchorStart + '锚点文本'.length
-
-    const result = executeRevisionReadTool('read_full_section', {}, {
-      sectionText: text,
-      anchorRange: { start: anchorStart, end: anchorEnd },
-    })
-
-    expect(result).toContain('前文。')
-    expect(result).toContain('锚点文本')
-    expect(result).toContain('。后文。')
-    expect((result.match(/<<<ANCHOR_START>>>/g) ?? [])).toHaveLength(1)
-    expect(warn).toHaveBeenCalledOnce()
-    warn.mockRestore()
+describe('projectSectionRevisionChanges', () => {
+  it('projects insert/delete/replace hunks against the baseline', () => {
+    expect(projectSectionRevisionChanges('甲乙丙', '甲新乙丙')).toEqual([
+      { id: 'change-1', from: 1, to: 1, oldText: '', newText: '新' },
+    ])
+    expect(projectSectionRevisionChanges('甲旧乙', '甲乙')).toEqual([
+      { id: 'change-1', from: 1, to: 2, oldText: '旧', newText: '' },
+    ])
+    expect(projectSectionRevisionChanges('开头。旧。结尾。', '开头。新。结尾。')).toEqual([
+      { id: 'change-1', from: 3, to: 4, oldText: '旧', newText: '新' },
+    ])
+    expect(projectSectionRevisionChanges('same', 'same')).toEqual([])
   })
 })
 
-describe('bookbible revision stream runner', () => {
+describe('bookbible native reviser coordinator', () => {
   let tmpRoot: string
 
   beforeEach(() => {
@@ -194,36 +237,17 @@ describe('bookbible revision stream runner', () => {
     rmSync(tmpRoot, { recursive: true, force: true })
   })
 
-  it('streams a single issue through the reviser route and buffers the completed candidate', async () => {
+  it('starts a session with sessionId + baselineRevision and projects validated operations', async () => {
     const roles = '开头文本。角色旧文本。结尾文本。'
-    bookBibleDraftStore.write(tmpRoot, makeDraft([
-      issue({
-        id: 'issue-1',
-        evidence: '角色旧文本',
-        anchor: {
-          matchQuality: 'exact',
-          charStart: roles.indexOf('角色旧文本'),
-          charEnd: roles.indexOf('角色旧文本') + '角色旧文本'.length,
-        },
-      }),
-    ]))
-    const draft = bookBibleDraftStore.read(tmpRoot, 1)
-    if (!draft?.revisions?.[0]) throw new Error('draft setup failed')
-    bookBibleDraftStore.write(tmpRoot, {
-      ...draft,
-      architectOutput: content({ roles }),
-      revisions: [{ ...draft.revisions[0], content: content({ roles }) }],
-    })
-    const capturedRequests: AgentRuntimeRequest[] = []
-    const runtime = runtimeWithStream(async (req, callbacks) => {
-      capturedRequests.push(req)
-      callbacks.onTextDelta?.('新')
-      callbacks.onTextDelta?.('角色')
-      return { content: '新角色', sessionId: 's1' }
-    })
-    const deps = makeDeps(tmpRoot, runtime)
+    seedDraft(tmpRoot, [issue()], roles)
+    const baselineRevision = draftRevision(roles)
+    const { runtime, requests } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', baselineRevision, '角色旧文本', '角色新文本')] },
+      { toolCalls: [finishCall('call-2')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
 
-    const result = startBookBibleRevisionStream({
+    const started = startBookBibleRevisionStream({
       bookId: 'book-1',
       draftIndex: 1,
       baseRevision: 1,
@@ -231,214 +255,208 @@ describe('bookbible revision stream runner', () => {
       issueId: 'issue-1',
       prompt: '更清晰',
     }, deps)
-    expect(result.streamId).toBe('stream-1')
-    await result.done
 
-    const capturedRequest = capturedRequests[0]
-    expect(capturedRequest).toBeDefined()
-    expect(capturedRequest).toMatchObject({
-      agent: 'reviser',
-      stage: 'revising',
-      bookId: 'book-1',
-      route: expect.objectContaining({ model: 'reviser-model' }),
+    expect(started.sessionId).toBe('session-1')
+    expect(started.baselineRevision).toBe(baselineRevision)
+    await started.done
+
+    expect(requests[0]?.agent).toBe('reviser')
+    expect(requests[0]?.route).toMatchObject({ model: 'reviser-model' })
+    const system = requests[0]?.messages.find((message) => message.role === 'system')?.content ?? ''
+    const user = requests[0]?.messages.find((message) => message.role === 'user')?.content ?? ''
+    expect(system).toContain('文稿')
+    expect(user).toContain('设定稿 · 角色')
+    expect(user).toContain('## 用户补充指令')
+    expect(user).toContain('更清晰')
+    expect(user).not.toContain('第 0 章')
+
+    const operations = deps.calls.filter(([channel]) => channel === 'event:bookbible-revision-operation')
+    expect(operations).toHaveLength(1)
+    expect(operations[0]?.[1]).toMatchObject({
+      sessionId: 'session-1',
+      issueId: 'issue-1',
+      section: 'roles',
+      opIndex: 0,
+      operation: expect.objectContaining({
+        operation: expect.objectContaining({
+          tool: 'replace_range',
+          oldText: '角色旧文本',
+          newText: '角色新文本',
+        }),
+      }),
     })
-    expect(capturedRequest!.messages[1]?.content).toContain(
-      '<<<ANCHOR_START>>>',
-    )
-    expect(capturedRequest!.messages[1]?.content).not.toContain('Fix this issue in following text:')
-    expect(deps.calls).toContainEqual([
-      'event:bookbible-revision-delta',
-      {
-        streamId: 'stream-1',
-        issueId: 'issue-1',
-        section: 'roles',
-        delta: '新',
-        charIndex: 0,
-      },
-    ])
+    // Display projection is char-diff of baseline→scratch (not the full tool old/new).
+    expect(operations[0]?.[1]).toMatchObject({
+      changes: projectSectionRevisionChanges(roles, '开头文本。角色新文本。结尾文本。'),
+    })
+
     expect(deps.calls).toContainEqual([
       'event:bookbible-revision-done',
       {
-        streamId: 'stream-1',
+        sessionId: 'session-1',
         issueId: 'issue-1',
         section: 'roles',
-        status: 'complete',
+        baselineRevision,
+        status: 'reviewing',
+        reason: '完成定点修改',
+      },
+    ])
+    expect(deps.calls.some(([channel]) => channel === 'event:bookbible-revision-delta')).toBe(false)
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+
+    const accepted = await acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: 'session-1',
+    }, deps)
+    expect(accepted).toEqual({
+      content: '开头文本。角色新文本。结尾文本。',
+      rebased: false,
+    })
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.roles).toBe(
+      '开头文本。角色新文本。结尾文本。',
+    )
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisionStates?.[1]?.markerIssueStates?.['issue-1'])
+      .toBe('accepted')
+  })
+
+  it('projects insert operations and accepts via exact-anchor rebase when baseline moved', async () => {
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    seedDraft(tmpRoot, [issue()], roles)
+    const baselineRevision = draftRevision(roles)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [insertCall('call-1', baselineRevision, '角色旧文本', '【补】', 'before')] },
+      { toolCalls: [finishCall('call-2')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    const op = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-operation')
+    expect(op?.[1]).toMatchObject({
+      sessionId: 'session-1',
+      operation: expect.objectContaining({
+        operation: expect.objectContaining({ tool: 'insert', newText: '【补】' }),
+      }),
+    })
+
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: content({ roles: `前缀。${roles}` }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-07-13T00:00:00.000Z',
+      clientSessionId: 'manual',
+      saveSeq: 1,
+    })
+
+    const accepted = await acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: 'session-1',
+    }, deps)
+    expect(accepted.rebased).toBe(true)
+    expect(accepted.content).toBe(`前缀。开头文本。【补】角色旧文本。结尾文本。`)
+  })
+
+  it('returns conflict when accept cannot uniquely rebase validated descriptors', async () => {
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    seedDraft(tmpRoot, [issue()], roles)
+    const baselineRevision = draftRevision(roles)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', baselineRevision, '角色旧文本', '角色新文本')] },
+      { toolCalls: [finishCall('call-2')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    // Two exact matches for the validated oldText → fail closed, no offset guess.
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: content({ roles: '角色旧文本。夹层。角色旧文本。' }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-07-13T00:00:00.000Z',
+      clientSessionId: 'manual',
+      saveSeq: 1,
+    })
+
+    await expect(acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: 'session-1',
+    }, deps)).rejects.toThrow(/conflict|rebased/i)
+
+    expect(deps.calls).toContainEqual([
+      'event:bookbible-revision-done',
+      {
+        sessionId: 'session-1',
+        issueId: 'issue-1',
+        section: 'roles',
+        baselineRevision,
+        status: 'conflict',
+        reason: '正文已变化；无法唯一重新定位原修改',
+      },
+    ])
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.roles).toBe(
+      '角色旧文本。夹层。角色旧文本。',
+    )
+  })
+
+  it('normalizes finish-with-empty-fix and non-empty summary to no_change', async () => {
+    seedDraft(tmpRoot)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [finishCall('call-1', [], '此处无需修改：证据已成立')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(deps.calls.some(([channel]) => channel === 'event:bookbible-revision-operation')).toBe(false)
+    expect(deps.calls).toContainEqual([
+      'event:bookbible-revision-done',
+      {
+        sessionId: 'session-1',
+        issueId: 'issue-1',
+        section: 'roles',
+        baselineRevision: draftRevision(content().roles),
+        status: 'no_change',
+        reason: '此处无需修改：证据已成立',
       },
     ])
     expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
-    expect(deps.revisionCandidates.get('stream-1')?.content).toBe('开头文本。新角色。结尾文本。')
-
-    acceptBookBibleRevision({
-      bookId: 'book-1',
-      draftIndex: 1,
-      streamId: 'stream-1',
-    }, deps)
-    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.roles).toBe('开头文本。新角色。结尾文本。')
   })
 
-  it('anchors roles revisions inside CONTENT when the same evidence appears in metadata', async () => {
-    const evidence = '低信任，观察癖，证据洁癖，冷幽默，抗压型善意'
-    const roles = [
-      '---ROLE---',
-      'name: 米可',
-      `traits: ${evidence}`,
-      '---CONTENT---',
-      `核心标签：${evidence}。`,
-    ].join('\n')
-    const metaStart = roles.indexOf(evidence)
-    bookBibleDraftStore.write(tmpRoot, makeDraft([
-      issue({
-        id: 'issue-1',
-        evidence,
-        anchor: {
-          matchQuality: 'exact',
-          charStart: metaStart,
-          charEnd: metaStart + evidence.length,
-        },
-      }),
-    ]))
-    const draft = bookBibleDraftStore.read(tmpRoot, 1)
-    if (!draft?.revisions?.[0]) throw new Error('draft setup failed')
-    bookBibleDraftStore.write(tmpRoot, {
-      ...draft,
-      architectOutput: content({ roles }),
-      revisions: [{ ...draft.revisions[0], content: content({ roles }) }],
-    })
-    const capturedRequests: AgentRuntimeRequest[] = []
-    const runtime = runtimeWithStream(async (req, callbacks) => {
-      capturedRequests.push(req)
-      callbacks.onTextDelta?.('低信任但愿意校准证据链')
-      return { content: '低信任但愿意校准证据链', sessionId: 's1' }
-    })
-    const deps = makeDeps(tmpRoot, runtime)
-
-    const result = startBookBibleRevisionStream({
-      bookId: 'book-1',
-      draftIndex: 1,
-      baseRevision: 1,
-      section: 'roles',
-      issueId: 'issue-1',
-      prompt: '改写正文标签',
-    }, deps)
-    await result.done
-
-    const prompt = capturedRequests[0]?.messages[1]?.content ?? ''
-    const anchored = prompt.match(/<<<ANCHOR_START>>>\n([\s\S]*?)\n<<<ANCHOR_END>>>/)?.[1]
-    expect(anchored).toBe(evidence)
-    const candidate = deps.revisionCandidates.get('stream-1')?.content ?? ''
-    expect(candidate).toContain(`traits: ${evidence}`)
-    expect(candidate).toContain('---ROLE---\nname: 米可')
-    expect(candidate).toContain('---CONTENT---')
-    expect(candidate).toContain('核心标签：低信任但愿意校准证据链。')
-    expect(candidate).not.toContain(`核心标签：${evidence}。`)
-  })
-
-  it('continues length-truncated replacement text before buffering the candidate', async () => {
-    const roles = '开头文本。角色旧文本。结尾文本。'
-    bookBibleDraftStore.write(tmpRoot, makeDraft([
-      issue({
-        id: 'issue-1',
-        evidence: '角色旧文本',
-        anchor: {
-          matchQuality: 'exact',
-          charStart: roles.indexOf('角色旧文本'),
-          charEnd: roles.indexOf('角色旧文本') + '角色旧文本'.length,
-        },
-      }),
-    ]))
-    const draft = bookBibleDraftStore.read(tmpRoot, 1)
-    if (!draft?.revisions?.[0]) throw new Error('draft setup failed')
-    bookBibleDraftStore.write(tmpRoot, {
-      ...draft,
-      architectOutput: content({ roles }),
-      revisions: [{ ...draft.revisions[0], content: content({ roles }) }],
-    })
-    const capturedRequests: AgentRuntimeRequest[] = []
-    let calls = 0
-    const runtime = runtimeWithStream(async (req, callbacks) => {
-      calls += 1
-      capturedRequests.push(req)
-      if (calls === 1) {
-        callbacks.onTextDelta?.('新')
-        return { content: '新', sessionId: 's1', stopReason: 'length' }
-      }
-      callbacks.onTextDelta?.('角色')
-      return { content: '角色', sessionId: 's2' }
-    })
-    const deps = makeDeps(tmpRoot, runtime)
-
-    const result = startBookBibleRevisionStream({
-      bookId: 'book-1',
-      draftIndex: 1,
-      baseRevision: 1,
-      section: 'roles',
-      issueId: 'issue-1',
-      prompt: '更清晰',
-    }, deps)
-    await result.done
-
-    expect(capturedRequests).toHaveLength(2)
-    expect(capturedRequests[1]?.messages.at(-1)?.content).toContain(
-      '你的输出被截断了，请从截断处继续输出替换文本。',
-    )
-    expect(deps.revisionCandidates.get('stream-1')?.content).toBe('开头文本。新角色。结尾文本。')
-    expect(deps.calls.filter(([channel]) => channel === 'event:bookbible-revision-delta')).toEqual([
-      [
-        'event:bookbible-revision-delta',
-        {
-          streamId: 'stream-1',
-          issueId: 'issue-1',
-          section: 'roles',
-          delta: '新角色',
-          charIndex: 0,
-        },
-      ],
+  it('fails closed on invalid finish claims (changed without target / target without change)', async () => {
+    const roles = content().roles
+    seedDraft(tmpRoot)
+    const baselineRevision = draftRevision(roles)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', baselineRevision, '角色旧文本', '角色新文本')] },
+      { toolCalls: [finishCall('call-2', [], '声称没改但已改')] },
     ])
-  })
-
-  it('continues length-truncated tool-call rounds without executing partial tool calls', async () => {
-    const roles = '开头文本。角色旧文本。结尾文本。'
-    const anchorStart = roles.indexOf('角色旧文本')
-    const anchorEnd = anchorStart + '角色旧文本'.length
-    bookBibleDraftStore.write(tmpRoot, makeDraft([
-      issue({
-        id: 'issue-1',
-        evidence: '角色旧文本',
-        anchor: { matchQuality: 'exact', charStart: anchorStart, charEnd: anchorEnd },
-      }),
-    ]))
-    const draft = bookBibleDraftStore.read(tmpRoot, 1)
-    if (!draft?.revisions?.[0]) throw new Error('draft setup failed')
-    bookBibleDraftStore.write(tmpRoot, {
-      ...draft,
-      architectOutput: content({ roles }),
-      revisions: [{ ...draft.revisions[0], content: content({ roles }) }],
-    })
-    const capturedRequests: AgentRuntimeRequest[] = []
-    let calls = 0
-    const runtime = runtimeWithStream(async (req, callbacks) => {
-      calls += 1
-      capturedRequests.push(req)
-      if (calls === 1) {
-        callbacks.onTextDelta?.('我需要')
-        return {
-          content: '我需要',
-          sessionId: 's1',
-          stopReason: 'length',
-          toolCalls: [{
-            type: 'toolCall',
-            id: 'tool-1',
-            name: 'read_surrounding',
-            arguments: { direction: 'both', chars: 40 },
-          }],
-        }
-      }
-      callbacks.onTextDelta?.('新角色')
-      return { content: '新角色', sessionId: 's2' }
-    })
     const deps = makeDeps(tmpRoot, runtime)
-
-    const result = startBookBibleRevisionStream({
+    const started = startBookBibleRevisionStream({
       bookId: 'book-1',
       draftIndex: 1,
       baseRevision: 1,
@@ -446,59 +464,50 @@ describe('bookbible revision stream runner', () => {
       issueId: 'issue-1',
       prompt: '',
     }, deps)
-    await result.done
+    await started.done
 
-    expect(capturedRequests).toHaveLength(2)
-    const continuationMessage = capturedRequests[1]?.messages.at(-1)?.content ?? ''
-    expect(continuationMessage).toContain('你的输出被截断了，请从截断处继续输出替换文本。')
-    expect(continuationMessage).not.toContain('[tool read_surrounding result]')
-    expect(deps.revisionCandidates.get('stream-1')?.content).toBe('开头文本。新角色。结尾文本。')
+    expect(deps.calls).toContainEqual([
+      'event:bookbible-revision-done',
+      {
+        sessionId: 'session-1',
+        issueId: 'issue-1',
+        section: 'roles',
+        baselineRevision,
+        status: 'failed',
+        reason: 'invalid_finish',
+      },
+    ])
   })
 
-  it('lets the model read surrounding context before streaming the final replacement', async () => {
-    const farBefore = '前'.repeat(420)
-    const farAfter = '后'.repeat(420)
-    const roles = `${farBefore}。近前句。角色旧文本。近后句。${farAfter}`
-    const anchorStart = roles.indexOf('角色旧文本')
-    const anchorEnd = anchorStart + '角色旧文本'.length
-    bookBibleDraftStore.write(tmpRoot, makeDraft([
-      issue({
-        id: 'issue-1',
-        evidence: '角色旧文本',
-        anchor: { matchQuality: 'exact', charStart: anchorStart, charEnd: anchorEnd },
-      }),
-    ]))
-    const draft = bookBibleDraftStore.read(tmpRoot, 1)
-    if (!draft?.revisions?.[0]) throw new Error('draft setup failed')
-    bookBibleDraftStore.write(tmpRoot, {
-      ...draft,
-      architectOutput: content({ roles }),
-      revisions: [{ ...draft.revisions[0], content: content({ roles }) }],
+  it('returns the existing non-terminal session instead of starting a second one', async () => {
+    seedDraft(tmpRoot, [issue(), issue({ id: 'issue-2', description: 'second issue' })])
+    let releaseHang: (() => void) | undefined
+    const hang = new Promise<void>((resolve) => {
+      releaseHang = resolve
     })
-    const capturedRequests: AgentRuntimeRequest[] = []
-    let calls = 0
-    const runtime = runtimeWithStream(async (req, callbacks) => {
-      calls += 1
-      capturedRequests.push(req)
-      if (calls === 1) {
-        callbacks.onTextDelta?.('需要更多上下文')
-        return {
-          content: '',
-          sessionId: 's1',
-          toolCalls: [{
-            type: 'toolCall',
-            id: 'tool-1',
-            name: 'read_surrounding',
-            arguments: { direction: 'both', chars: 40 },
-          }],
-        }
-      }
-      callbacks.onTextDelta?.('新角色')
-      return { content: '新角色', sessionId: 's2' }
-    })
+    const { runtime } = runtimeWithScript([
+      async (req) => {
+        await new Promise<void>((resolve, reject) => {
+          const onAbort = () => {
+            const error = new Error('Aborted')
+            error.name = 'AbortError'
+            reject(error)
+          }
+          if (req.signal?.aborted) {
+            onAbort()
+            return
+          }
+          req.signal?.addEventListener('abort', onAbort, { once: true })
+          void hang.then(() => {
+            req.signal?.removeEventListener('abort', onAbort)
+            resolve()
+          })
+        })
+        return { toolCalls: [finishCall('call-1', [], 'still open')] }
+      },
+    ])
     const deps = makeDeps(tmpRoot, runtime)
-
-    const result = startBookBibleRevisionStream({
+    const first = startBookBibleRevisionStream({
       bookId: 'book-1',
       draftIndex: 1,
       baseRevision: 1,
@@ -506,93 +515,70 @@ describe('bookbible revision stream runner', () => {
       issueId: 'issue-1',
       prompt: '',
     }, deps)
-    await result.done
+    expect(first.sessionId).toBe('session-1')
+    expect(first.issueId).toBe('issue-1')
 
-    expect(capturedRequests).toHaveLength(2)
-    expect(capturedRequests[0]!.tools?.map((tool) => tool.name)).toEqual([
-      'read_surrounding',
-      'read_full_section',
-    ])
-    const initialPrompt = capturedRequests[0]!.messages[1]?.content ?? ''
-    expect(initialPrompt).toContain('<<<ANCHOR_START>>>')
-    expect(initialPrompt).toContain('近前句')
-    expect(initialPrompt).toContain('近后句')
-    expect(initialPrompt).not.toContain(farBefore)
-    expect(initialPrompt).not.toContain(farAfter)
-    const secondPrompt = capturedRequests[1]!.messages.at(-1)?.content ?? ''
-    expect(secondPrompt).toContain('[tool read_surrounding result]')
-    expect(secondPrompt).toContain('<<<ANCHOR_START>>>')
-    expect(deps.calls.filter(([channel]) => channel === 'event:bookbible-revision-delta')).toEqual([
-      [
-        'event:bookbible-revision-delta',
-        {
-          streamId: 'stream-1',
-          issueId: 'issue-1',
-          section: 'roles',
-          delta: '新角色',
-          charIndex: 0,
-        },
-      ],
-    ])
-    expect(deps.revisionCandidates.get('stream-1')?.content).toBe(
-      `${farBefore}。近前句。新角色。近后句。${farAfter}`,
-    )
-  })
-
-  it('runs batch issues sequentially and reuses the buffered section candidate for the next issue', async () => {
-    bookBibleDraftStore.write(tmpRoot, makeDraft([
-      issue({ id: 'issue-1', description: '第一处' }),
-      issue({ id: 'issue-2', description: '第二处' }),
-    ]))
-    const seenPrompts: string[] = []
-    const runtime = runtimeWithStream(async (req, callbacks) => {
-      seenPrompts.push(req.messages[1]?.content ?? '')
-      const next = seenPrompts.length === 1 ? '第一轮文本' : '第二轮文本'
-      callbacks.onTextDelta?.(next)
-      return { content: next, sessionId: `s${seenPrompts.length}` }
-    })
-    const deps = makeDeps(tmpRoot, runtime)
-
-    const result = startBookBibleBatchRevision({
+    const second = startBookBibleRevisionStream({
       bookId: 'book-1',
       draftIndex: 1,
       baseRevision: 1,
-      issueIds: ['issue-1', 'issue-2'],
+      section: 'roles',
+      issueId: 'issue-2',
+      prompt: '第二次应复用',
     }, deps)
-    await result.done
+    expect(second.sessionId).toBe('session-1')
+    expect(second.baselineRevision).toBe(first.baselineRevision)
+    expect(second.issueId).toBe('issue-1')
+    expect(findActiveBookBibleRevisionSession(
+      { draftIndex: 1, section: 'roles' },
+      deps,
+    )?.sessionId).toBe('session-1')
+    expect(deps.genId).toHaveBeenCalledTimes(1)
 
-    expect(result.batchId).toBe('stream-1')
-    expect(seenPrompts).toHaveLength(2)
-    expect(seenPrompts[1]).toContain('第一轮文本')
-    const doneCalls = deps.calls.filter(([channel]) => channel === 'event:bookbible-revision-done')
-    expect(doneCalls).toHaveLength(2)
-    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
-    expect(deps.revisionCandidates.get('stream-2')?.content).toBe('第一轮文本')
-    expect(deps.revisionCandidates.get('stream-3')?.content).toBe('第二轮文本')
+    const otherRoot = mkdtempSync(join(tmpdir(), 'bookbible-revision-other-book-'))
+    try {
+      const otherBookDeps = { ...deps, bookRoot: otherRoot }
+      expect(findActiveBookBibleRevisionSession(
+        { draftIndex: 1, section: 'roles' },
+        otherBookDeps,
+      )).toBeNull()
+      expect(() => stopBookBibleRevisionStream(
+        { bookId: 'book-2', sessionId: 'session-1' },
+        otherBookDeps,
+      )).toThrow('Revision session book mismatch')
+    } finally {
+      rmSync(otherRoot, { recursive: true, force: true })
+    }
 
-    acceptBookBibleRevision({
-      bookId: 'book-1',
-      draftIndex: 1,
-      streamId: 'stream-3',
-    }, deps)
-    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.roles).toBe('第二轮文本')
+    stopBookBibleRevisionStream({ bookId: 'book-1', sessionId: 'session-1' }, deps)
+    releaseHang?.()
+    await first.done
+    await second.done
   })
 
-  it('aborts an active stream and broadcasts aborted done', async () => {
-    bookBibleDraftStore.write(tmpRoot, makeDraft([issue({ id: 'issue-1' })]))
-    let streamSignal: AbortSignal | undefined
-    const runtime = runtimeWithStream(async (req) => {
-      streamSignal = req.signal
-      await new Promise<void>((resolve) => {
-        req.signal?.addEventListener('abort', () => resolve(), { once: true })
-      })
-      const error = new Error('Aborted')
-      error.name = 'AbortError'
-      throw error
+  it('aborts a running session and broadcasts aborted', async () => {
+    seedDraft(tmpRoot)
+    let sawAbort = false
+    let signalRuntimeEntered: (() => void) | undefined
+    const runtimeEntered = new Promise<void>((resolve) => {
+      signalRuntimeEntered = resolve
     })
+    const { runtime } = runtimeWithScript([
+      async (req) => {
+        signalRuntimeEntered?.()
+        await new Promise<void>((resolve, reject) => {
+          req.signal?.addEventListener('abort', () => {
+            sawAbort = true
+            const error = new Error('Aborted')
+            error.name = 'AbortError'
+            reject(error)
+          }, { once: true })
+        })
+        return {}
+      },
+    ])
     const deps = makeDeps(tmpRoot, runtime)
-
-    const result = startBookBibleRevisionStream({
+    const started = startBookBibleRevisionStream({
       bookId: 'book-1',
       draftIndex: 1,
       baseRevision: 1,
@@ -600,18 +586,37 @@ describe('bookbible revision stream runner', () => {
       issueId: 'issue-1',
       prompt: '停止',
     }, deps)
-    stopBookBibleRevisionStream({ bookId: 'book-1', streamId: result.streamId }, deps)
-    await result.done
 
-    expect(streamSignal?.aborted).toBe(true)
+    // The coordinator intentionally defers native invocation until after the
+    // IPC start response can carry session identity to the renderer. Wait for
+    // that invocation before asserting propagation to the runtime signal.
+    await runtimeEntered
+    stopBookBibleRevisionStream({ bookId: 'book-1', sessionId: started.sessionId }, deps)
+    await started.done
+
+    expect(sawAbort).toBe(true)
     expect(deps.calls).toContainEqual([
       'event:bookbible-revision-done',
       {
-        streamId: 'stream-1',
+        sessionId: 'session-1',
         issueId: 'issue-1',
         section: 'roles',
+        baselineRevision: started.baselineRevision,
         status: 'aborted',
+        reason: '改写已取消',
       },
     ])
+  })
+
+  it('fails closed for batch revision until a native batch host exists', () => {
+    seedDraft(tmpRoot)
+    const { runtime } = runtimeWithScript([])
+    const deps = makeDeps(tmpRoot, runtime)
+    expect(() => startBookBibleBatchRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      issueIds: ['issue-1', 'issue-2'],
+    }, deps)).toThrow(/批量修改/)
   })
 })

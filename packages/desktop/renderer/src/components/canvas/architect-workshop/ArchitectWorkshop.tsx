@@ -256,6 +256,38 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const [state, dispatch] = useReducer(workshopReducer, initialState)
   const { state: editState, dispatch: editDispatch } = useDraftEdit()
   const { state: markerState, dispatch: markerDispatch } = useMarkerRevision()
+  const revisionSessionIdsRef = useRef<Set<string>>(new Set())
+
+  // Renderer session state is intentionally ephemeral. When a draft/revision
+  // switch drops projections (or the Workshop unmounts), discard the matching
+  // main-process scratch sessions so a later start cannot revive an invisible
+  // reviewing session without replaying its operations.
+  useEffect(() => {
+    const currentIds = new Set<string>()
+    if (markerState.mode === 'loaded') {
+      for (const session of Object.values(markerState.revisions)) {
+        if (session) currentIds.add(session.sessionId)
+      }
+    }
+    for (const sessionId of revisionSessionIdsRef.current) {
+      if (currentIds.has(sessionId)) continue
+      void window.muses?.pipeline.stopBookBibleRevisionStream({ bookId, sessionId })
+        .catch((error: unknown) => {
+          console.warn('discard detached BookBible revision session failed:', error)
+        })
+    }
+    revisionSessionIdsRef.current = currentIds
+  }, [bookId, markerState])
+
+  useEffect(() => () => {
+    for (const sessionId of revisionSessionIdsRef.current) {
+      void window.muses?.pipeline.stopBookBibleRevisionStream({ bookId, sessionId })
+        .catch((error: unknown) => {
+          console.warn('discard unmounted BookBible revision session failed:', error)
+        })
+    }
+    revisionSessionIdsRef.current.clear()
+  }, [bookId])
 
   const [activeSection, setActiveSection] = useState<EditableField>('storyFrame')
 
@@ -479,39 +511,24 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         [p.field]: 'complete',
       }))
     })
-    // Task 14: stream-delta / stream-done fan-in to markerRevisionReducer.
-    const offDelta = window.muses?.events.onBookBibleRevisionDelta((p) => {
+    const offOperation = window.muses?.events.onBookBibleRevisionOperation((p) => {
       markerDispatch({
-        type: 'AI_REVISE_DELTA',
-        streamId: p.streamId,
-        delta: p.delta,
+        type: 'AI_REVISE_OPERATION',
+        sessionId: p.sessionId,
+        opIndex: p.opIndex,
+        operation: p.operation,
+        changes: p.changes,
       })
-      if (p.batchId !== undefined) {
-        markerDispatch({
-          type: 'BATCH_PROGRESS',
-          batchId: p.batchId,
-          section: p.section,
-          issueId: p.issueId,
-          delta: p.delta,
-        })
-      }
     })
     const offDone = window.muses?.events.onBookBibleRevisionDone((p) => {
       markerDispatch({
         type: 'AI_REVISE_DONE',
-        streamId: p.streamId,
+        sessionId: p.sessionId,
         status: p.status,
+        ...(p.reason ? { reason: p.reason } : {}),
       })
-      if (p.batchId !== undefined) {
-        markerDispatch({
-          type: 'BATCH_SECTION_DONE',
-          batchId: p.batchId,
-          section: p.section,
-          status: p.status,
-        })
-      }
     })
-    return () => { offEnded?.(); offCreated?.(); offSection?.(); offDelta?.(); offDone?.() }
+    return () => { offEnded?.(); offCreated?.(); offSection?.(); offOperation?.(); offDone?.() }
   }, [bookId, state.mode, markerDispatch])
 
   const handleRetry = async () => {

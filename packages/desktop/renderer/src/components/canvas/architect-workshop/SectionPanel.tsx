@@ -26,23 +26,18 @@ import {
   IconSparkle,
   IconX,
 } from '../../icons'
-import { SectionAnnotationEditor, WorkshopRewriteSurface } from './SectionAnnotationEditor'
+import { SectionAnnotationEditor } from './SectionAnnotationEditor'
 import {
-  locateVolumeIssue,
   parseVolumeMap,
   type ParsedVolumeMap,
-  type VolumeIssueLocation,
 } from './volume-map-parser'
 import { VolumeMapView } from './VolumeMapView'
 import { CommentRail } from './CommentRail'
 import { SectionIssueCard } from './SectionIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { isLockedForSection } from './marker-revision-reducer'
-import { RolesFormEditor, localizeRolesRewriteTarget } from './RolesFormEditor'
-import {
-  BookRulesFormEditor,
-  localizeBookRulesRewriteTarget,
-} from './BookRulesFormEditor'
+import { RolesFormEditor } from './RolesFormEditor'
+import { BookRulesFormEditor } from './BookRulesFormEditor'
 import {
   useSectionRewrite,
   type SectionRewriteTarget,
@@ -243,14 +238,16 @@ export function SectionPanel({
   const selectedIssueId =
     markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
   const activeRevision =
-    markerCtx?.state.mode === 'loaded' ? markerCtx.state.streaming : null
+    markerCtx?.state.mode === 'loaded' ? markerCtx.state.revisions[field] ?? null : null
   const railFocusIssueId =
-    isActive && activeRevision && activeRevision.section === field
+    isActive &&
+    activeRevision &&
+    (activeRevision.status === 'running' || activeRevision.status === 'reviewing')
       ? activeRevision.issueId
       : null
   const railFocusRequest =
     railFocusIssueId && activeRevision
-      ? `${activeRevision.streamId}:${railFocusIssueId}`
+      ? `${activeRevision.sessionId}:${railFocusIssueId}`
       : null
 
   useEffect(() => {
@@ -296,7 +293,6 @@ export function SectionPanel({
   const rewrite = useSectionRewrite({
     field,
     issues,
-    sectionText: typeof liveSource === 'string' ? liveSource : '',
     ...(bookId !== undefined ? { bookId } : {}),
     ...(onAcceptRevision
       ? {
@@ -318,7 +314,6 @@ export function SectionPanel({
 
   const rewriteTarget = useMemo<SectionRewriteTarget | null>(() => {
     if (!rewrite.slot || !rewriteIssue) return null
-    const issue = rewriteIssue
     return {
       slot: rewrite.slot,
       onToggleView: rewrite.toggleView,
@@ -330,7 +325,7 @@ export function SectionPanel({
       },
       onStop: rewrite.stop,
       onRetry: () => {
-        runRewriteLifecycle(() => rewrite.retry(issue.suggestion))
+        runRewriteLifecycle(() => rewrite.retry())
       },
     }
   }, [
@@ -344,52 +339,9 @@ export function SectionPanel({
     runRewriteLifecycle,
   ])
 
-  // Authoritative parsed volume surface predicate (binding live-code correction).
-  const useParsedVolumeSurface =
-    field === 'volumeMap' && !isEditing && parsedVolumeMap?.parsed === true
-
-  const volumeRewriteLocation = useMemo<VolumeIssueLocation | null>(() => {
-    if (!useParsedVolumeSurface || !rewrite.slot || !rewriteIssue || !parsedVolumeMap) {
-      return null
-    }
-    return locateVolumeIssue(
-      typeof liveSource === 'string' ? liveSource : '',
-      parsedVolumeMap,
-      rewriteIssue,
-    )
-  }, [useParsedVolumeSurface, rewrite.slot, rewriteIssue, parsedVolumeMap, liveSource])
-
-  // Structured form localization — a failed translate is also fallback authority.
-  const structuredLocalized = useMemo(() => {
-    if (!rewriteTarget || !rewriteTarget.slot.anchorResolved) return false
-    if (field === 'roles') {
-      return localizeRolesRewriteTarget(
-        typeof liveSource === 'string' ? liveSource : '',
-        rewriteTarget,
-      ) !== null
-    }
-    if (field === 'bookRules') {
-      return localizeBookRulesRewriteTarget(
-        typeof liveSource === 'string' ? liveSource : '',
-        rewriteTarget,
-      ) !== null
-    }
-    return true
-  }, [field, liveSource, rewriteTarget])
-
-  const showRewriteFallback = Boolean(
-    rewriteTarget &&
-      (
-        !rewriteTarget.slot.anchorResolved ||
-        (field === 'roles' || field === 'bookRules' ? !structuredLocalized : false) ||
-        (useParsedVolumeSurface && volumeRewriteLocation === null)
-      ),
-  )
-
-  // Surface-bound target is suppressed when the header fallback is authoritative
-  // so we never double-render a guessed position.
-  const surfaceRewriteTarget =
-    rewriteTarget && !showRewriteFallback ? rewriteTarget : undefined
+  // D2R ships only the text-backed storyFrame host. Structured surfaces fail
+  // closed in SectionIssueCard until their dedicated adapters exist.
+  const surfaceRewriteTarget = field === 'storyFrame' ? rewriteTarget ?? undefined : undefined
 
   return (
     <>
@@ -469,12 +421,6 @@ export function SectionPanel({
           {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
         </button>
       </header>
-      {showRewriteFallback && rewriteTarget && (
-        <div className="aw-rewrite-fallback" data-stream-id={rewriteTarget.slot.streamId}>
-          <span className="aw-rewrite-fallback-label">无法定位到原文段</span>
-          <WorkshopRewriteSurface target={rewriteTarget} showCandidateText />
-        </div>
-      )}
       <div className="aw-slide-grid">
         <div className="aw-section-canvas">
           {!collapsed && renderBody({
@@ -489,7 +435,6 @@ export function SectionPanel({
             issues,
             states,
             bookId,
-            onAcceptRevision,
             scrollRequest,
             sectionStatus,
             ensureInline,
@@ -497,10 +442,6 @@ export function SectionPanel({
             parsedVolumeMap,
             selectedIssueId,
             rewriteTarget: surfaceRewriteTarget,
-            volumeRewriteLocation:
-              useParsedVolumeSurface && surfaceRewriteTarget
-                ? volumeRewriteLocation
-                : null,
           })}
         </div>
         <CommentRail
@@ -571,7 +512,6 @@ function renderBody(props: {
   issues: readonly MarkerIssue[]
   states: MarkerIssueStates
   bookId: string | undefined
-  onAcceptRevision: ((field: EditableField, mergedContent: string) => void) | undefined
   scrollRequest: { issueId: string; nonce: number } | null
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
   ensureInline: () => void
@@ -579,7 +519,6 @@ function renderBody(props: {
   parsedVolumeMap: ParsedVolumeMap | null
   selectedIssueId: string | null
   rewriteTarget: SectionRewriteTarget | undefined
-  volumeRewriteLocation: VolumeIssueLocation | null
 }) {
   const {
     field,
@@ -591,7 +530,6 @@ function renderBody(props: {
     issues,
     states,
     bookId,
-    onAcceptRevision,
     scrollRequest,
     sectionStatus,
     ensureInline,
@@ -599,7 +537,6 @@ function renderBody(props: {
     parsedVolumeMap,
     selectedIssueId,
     rewriteTarget,
-    volumeRewriteLocation,
   } = props
   // Coerce nullable inputs to strings up-front. The type signature
   // promises non-null, but a legacy draft whose architectOutput lacks
@@ -658,7 +595,6 @@ function renderBody(props: {
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled}
           renderIssueCard={renderIssueCard}
-          {...(rewriteTarget ? { rewriteTarget } : {})}
           scrollRequest={scrollRequest}
         />
         {sectionStatus === 'partial' && (
@@ -681,7 +617,6 @@ function renderBody(props: {
           {...(floatingComments
             ? { floatingSection: field as FloatingCommentSection }
             : {})}
-          {...(rewriteTarget ? { rewriteTarget } : {})}
           scrollRequest={scrollRequest}
         />
         {sectionStatus === 'partial' && (
@@ -705,10 +640,7 @@ function renderBody(props: {
           selectedIssueId={selectedIssueId}
           scrollRequest={scrollRequest}
           renderIssueCard={renderIssueCard}
-          {...(rewriteTarget ? { rewriteTarget } : {})}
-          {...(volumeRewriteLocation
-            ? { rewriteLocation: volumeRewriteLocation }
-            : { rewriteLocation: null })}
+          rewriteLocation={null}
         />
         {sectionStatus === 'partial' && (
           <span className="aw-section-partial-label">(未完成)</span>

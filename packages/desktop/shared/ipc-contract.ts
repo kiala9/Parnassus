@@ -41,6 +41,7 @@ import type {
   BookshelfImportResponse,
   BookshelfStoreEntry,
 } from '@muses/writing-contracts'
+import type { DraftAppliedEdit } from '@muses/writing-core'
 import type {
   ChatMessage,
   ChatMessageMetadata,
@@ -421,6 +422,26 @@ export type BookBibleDraftEditableContent = Pick<
 >
 
 export type EditableField = keyof BookBibleDraftEditableContent
+
+export type BookBibleRevisionPhase =
+  | 'running'
+  | 'reviewing'
+  | 'no_change'
+  | 'failed'
+  | 'aborted'
+  | 'conflict'
+
+/** Host-neutral validated edit operation projected across the IPC boundary. */
+export type BookBibleRevisionOperation = DraftAppliedEdit
+
+/** Renderer-only projection of the current scratch against its immutable baseline. */
+export interface SectionRevisionChange {
+  id: string
+  from: number
+  to: number
+  oldText: string
+  newText: string
+}
 
 export interface MarkerIssue {
   id: string
@@ -944,7 +965,13 @@ export interface IpcRequest {
   }
 
   'pipeline:start-bookbible-revision-stream': {
-    bookId: string; draftIndex: number; baseRevision: number; section: EditableField; issueId: string; prompt: string
+    bookId: string
+    draftIndex: number
+    baseRevision: number
+    section: EditableField
+    issueId: string
+    /** Optional host-neutral user instruction; empty/omitted keeps issue semantics unchanged. */
+    prompt?: string
   }
 
   'pipeline:start-bookbible-batch-revision': {
@@ -952,11 +979,11 @@ export interface IpcRequest {
   }
 
   'pipeline:stop-bookbible-revision-stream': {
-    bookId: string; streamId?: string; batchId?: string
+    bookId: string; sessionId?: string; batchId?: string
   }
 
   'pipeline:accept-bookbible-revision': {
-    bookId: string; draftIndex: number; streamId: string
+    bookId: string; draftIndex: number; sessionId: string
   }
 
   // P1: native folder picker (used by NewBookWizard)
@@ -1267,10 +1294,15 @@ export interface IpcResponse {
     issueCount: number
     markerStatus: 'complete' | 'failed' | 'retryable'
   }
-  'pipeline:start-bookbible-revision-stream': { streamId: string }
+  'pipeline:start-bookbible-revision-stream': {
+    sessionId: string
+    baselineRevision: string
+    /** Canonical owner, including when an existing section session is reused. */
+    issueId: string
+  }
   'pipeline:start-bookbible-batch-revision': { batchId: string }
   'pipeline:stop-bookbible-revision-stream': void
-  'pipeline:accept-bookbible-revision': void
+  'pipeline:accept-bookbible-revision': { content: string; rebased: boolean }
 
   // P1: native folder picker
   'dialog:pick-folder': { path: string | null }
@@ -1573,6 +1605,7 @@ export interface RendererEvents {
     issueCount: number
     status: 'complete' | 'failed' | 'retryable'
   }
+  /** @deprecated D2R uses validated operation events as revision truth. */
   'event:bookbible-revision-delta': {
     streamId: string
     batchId?: string
@@ -1581,12 +1614,21 @@ export interface RendererEvents {
     delta: string
     charIndex: number
   }
-  'event:bookbible-revision-done': {
-    streamId: string
-    batchId?: string
+  'event:bookbible-revision-operation': {
+    sessionId: string
     issueId: string
     section: EditableField
-    status: 'complete' | 'aborted' | 'error'
+    opIndex: number
+    operation: BookBibleRevisionOperation
+    changes: SectionRevisionChange[]
+  }
+  'event:bookbible-revision-done': {
+    sessionId: string
+    issueId: string
+    section: EditableField
+    baselineRevision: string
+    status: Exclude<BookBibleRevisionPhase, 'running'>
+    reason?: string
   }
 
   // Books / providers mutated — empty payload, consumers refetch list+current.

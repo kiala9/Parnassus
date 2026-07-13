@@ -1,84 +1,59 @@
-import type { AgentMessage, AgentRuntime, AgentRuntimeResult, Tool, ToolCall } from '@muses/writing-core'
-import { computeStructuredSectionAnchor, type ResolvedRoute } from '@muses/writing-contracts'
+import type { ToolCall } from '@earendil-works/pi-ai'
+import { runReviserToolLoop } from '@muses/writing-agents'
+import type { AuditIssue, ResolvedRoute } from '@muses/writing-contracts'
+import {
+  createDraftEditScratch,
+  DRAFT_EDIT_TOOLS,
+  draftRevision,
+  executeDraftToolCall,
+  type AgentRuntime,
+  type AgentToolHost,
+  type DraftAppliedEdit,
+  type DraftEditScratch,
+  type EventBus,
+} from '@muses/writing-core'
 import {
   bookBibleDraftStore,
   type BookBibleDraft,
   type EditableField,
 } from '../sessions/bookbible-draft-store'
-import type { IpcRequest, MarkerIssue, RendererEvents, WorkingSidecar } from '../../shared/ipc-contract'
-import { STREAM_STALL_TIMEOUT_MS, streamWithStallGuard } from './streaming-turn'
+import type {
+  BookBibleRevisionPhase,
+  IpcRequest,
+  IpcResponse,
+  MarkerIssue,
+  RendererEvents,
+  WorkingSidecar,
+} from '../../shared/ipc-contract'
+import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
 
-interface ActiveRevisionStream {
-  readonly controller: AbortController
-  readonly batchId?: string
+type SessionStatus = BookBibleRevisionPhase | 'applied'
+
+interface RebaseDescriptor {
+  readonly call: ToolCall
+  readonly edit: DraftAppliedEdit
 }
 
-interface RevisionCandidate {
+export interface BookBibleRevisionSession {
+  readonly sessionId: string
+  readonly bookRoot: string
   readonly draftIndex: number
   readonly baseRevision: number
   readonly issueId: string
   readonly section: EditableField
-  readonly content: string
-  readonly batchId?: string
+  readonly baselineRevision: string
+  readonly originalText: string
+  readonly scratch: DraftEditScratch
+  readonly descriptors: RebaseDescriptor[]
+  readonly controller: AbortController
+  status: SessionStatus
+  reason?: string
 }
-
-export interface AnchorRange {
-  readonly start: number
-  readonly end: number
-}
-
-export interface AnchorContext {
-  readonly anchorStart: number
-  readonly anchorEnd: number
-  readonly contextStart: number
-  readonly contextEnd: number
-  readonly before: string
-  readonly anchor: string
-  readonly after: string
-}
-
-const INITIAL_CONTEXT_WINDOW_CHARS = 300
-const DEFAULT_READ_CHARS = 500
-const MAX_REVISION_TOOL_ROUNDS = 5
-
-const REVISION_READ_TOOLS: Tool[] = [
-  {
-    name: 'read_surrounding',
-    description: '读取被标注位置附近的更多上下文。默认读取前后各 500 字。',
-    parameters: {
-      type: 'object',
-      properties: {
-        direction: {
-          type: 'string',
-          enum: ['before', 'after', 'both'],
-          description: '读取锚点前、后或两侧上下文',
-        },
-        chars: {
-          type: 'integer',
-          minimum: 1,
-          maximum: 4000,
-          description: '每个方向读取的字符数，默认 500',
-        },
-      },
-      required: ['direction'],
-      additionalProperties: false,
-    } as Tool['parameters'],
-  },
-  {
-    name: 'read_full_section',
-    description: '读取当前设定稿 section 全文。仅在局部上下文不足以判断时使用。',
-    parameters: {
-      type: 'object',
-      properties: {},
-      required: [],
-      additionalProperties: false,
-    } as Tool['parameters'],
-  },
-]
 
 export interface BookBibleRevisionStreamDeps {
   readonly bookRoot: string
   readonly runtime: AgentRuntime
+  readonly bus: EventBus
   readonly parentSignal?: AbortSignal
   readonly resolveRoute: () => ResolvedRoute
   readonly broadcast: <K extends keyof RendererEvents>(
@@ -87,13 +62,14 @@ export interface BookBibleRevisionStreamDeps {
   ) => void
   readonly genId: () => string
   readonly nextSaveSeq: () => number
-  readonly revisionCandidates: Map<string, RevisionCandidate>
-  readonly activeStreams: Map<string, ActiveRevisionStream>
+  readonly revisionSessions: Map<string, BookBibleRevisionSession>
   readonly activeBatches: Map<string, AbortController>
 }
 
 export interface StartedBookBibleRevisionStream {
-  readonly streamId: string
+  readonly sessionId: string
+  readonly baselineRevision: string
+  readonly issueId: string
   readonly done: Promise<void>
 }
 
@@ -102,53 +78,387 @@ export interface StartedBookBibleBatchRevision {
   readonly done: Promise<void>
 }
 
+export function findActiveBookBibleRevisionSession(
+  input: Pick<IpcRequest['pipeline:start-bookbible-revision-stream'], 'draftIndex' | 'section'>,
+  deps: Pick<BookBibleRevisionStreamDeps, 'bookRoot' | 'revisionSessions'>,
+): BookBibleRevisionSession | null {
+  for (const session of deps.revisionSessions.values()) {
+    if (
+      session.bookRoot === deps.bookRoot &&
+      session.draftIndex === input.draftIndex &&
+      session.section === input.section &&
+      (session.status === 'running' || session.status === 'reviewing')
+    ) {
+      return session
+    }
+  }
+  return null
+}
+
 export function startBookBibleRevisionStream(
   input: IpcRequest['pipeline:start-bookbible-revision-stream'],
   deps: BookBibleRevisionStreamDeps,
 ): StartedBookBibleRevisionStream {
-  const streamId = deps.genId()
+  const existing = findActiveBookBibleRevisionSession(input, deps)
+  if (existing) {
+    return {
+      sessionId: existing.sessionId,
+      baselineRevision: existing.baselineRevision,
+      issueId: existing.issueId,
+      done: Promise.resolve(),
+    }
+  }
+
+  discardTerminalSessionsForSection(
+    deps.bookRoot,
+    input.draftIndex,
+    input.section,
+    deps.revisionSessions,
+  )
+  const draft = readDraft(input.draftIndex, deps)
+  const revision = findRevision(draft, input.baseRevision)
+  const issue = resolveIssueFromRevision(revision, input.issueId)
+  if (issue.section !== input.section) {
+    throw new Error(`Marker issue ${issue.id} belongs to ${issue.section}, not ${input.section}`)
+  }
+  const sectionText = readCurrentContent(input.draftIndex, revision.content, deps)[issue.section]
+  const sessionId = deps.genId()
   const controller = new AbortController()
   linkParentAbort(controller, deps.parentSignal)
-  deps.activeStreams.set(streamId, { controller })
-  const done = runOneIssue(input, deps, { streamId, controller })
-  return { streamId, done }
+  const scratch = createDraftEditScratch({ attemptId: sessionId, text: sectionText })
+  const session: BookBibleRevisionSession = {
+    sessionId,
+    bookRoot: deps.bookRoot,
+    draftIndex: input.draftIndex,
+    baseRevision: input.baseRevision,
+    issueId: issue.id,
+    section: issue.section,
+    baselineRevision: scratch.revision,
+    originalText: sectionText,
+    scratch,
+    descriptors: [],
+    controller,
+    status: 'running',
+  }
+  deps.revisionSessions.set(sessionId, session)
+  // Let the invoke response carrying sessionId/baselineRevision leave main
+  // before a very fast/local runtime can emit its first operation. Otherwise
+  // the renderer correctly rejects that unknown-session event and the newly
+  // returned session can remain stuck in running with no replay source.
+  const done = new Promise<void>((resolve) => {
+    setImmediate(() => {
+      void runNativeRevision(input, issue, session, deps).then(resolve)
+    })
+  })
+  return {
+    sessionId,
+    baselineRevision: session.baselineRevision,
+    issueId: session.issueId,
+    done,
+  }
 }
 
+/** D2R deliberately fails closed until a user-reviewable native batch host exists. */
 export function startBookBibleBatchRevision(
-  input: IpcRequest['pipeline:start-bookbible-batch-revision'],
-  deps: BookBibleRevisionStreamDeps,
+  _input: IpcRequest['pipeline:start-bookbible-batch-revision'],
+  _deps: BookBibleRevisionStreamDeps,
 ): StartedBookBibleBatchRevision {
-  const batchId = deps.genId()
-  const controller = new AbortController()
-  linkParentAbort(controller, deps.parentSignal)
-  deps.activeBatches.set(batchId, controller)
+  throw new Error('批量修改将在原生 Reviser 批处理适配后恢复')
+}
 
-  const done = (async (): Promise<void> => {
-    try {
-      for (const issueId of input.issueIds) {
-        if (controller.signal.aborted) break
-        const issue = resolveIssue(input.draftIndex, input.baseRevision, issueId, deps)
-        const streamId = deps.genId()
-        deps.activeStreams.set(streamId, { controller, batchId })
-        await runOneIssue(
-          {
-            bookId: input.bookId,
-            draftIndex: input.draftIndex,
-            baseRevision: input.baseRevision,
-            section: issue.section,
-            issueId,
-            prompt: '',
-          },
-          deps,
-          { streamId, batchId, controller },
-        )
-      }
-    } finally {
-      deps.activeBatches.delete(batchId)
+export function stopBookBibleRevisionStream(
+  input: IpcRequest['pipeline:stop-bookbible-revision-stream'],
+  deps: Pick<BookBibleRevisionStreamDeps, 'bookRoot' | 'revisionSessions' | 'activeBatches'>,
+): void {
+  if (input.sessionId) {
+    const session = deps.revisionSessions.get(input.sessionId)
+    if (session && session.bookRoot !== deps.bookRoot) {
+      throw new Error('Revision session book mismatch')
     }
-  })()
+    if (session?.status === 'running') {
+      session.controller.abort()
+    } else if (session) {
+      deps.revisionSessions.delete(input.sessionId)
+    }
+  }
+  if (input.batchId) deps.activeBatches.get(input.batchId)?.abort()
+}
 
-  return { batchId, done }
+export async function acceptBookBibleRevision(
+  input: IpcRequest['pipeline:accept-bookbible-revision'],
+  deps: Pick<
+    BookBibleRevisionStreamDeps,
+    'bookRoot' | 'nextSaveSeq' | 'revisionSessions' | 'broadcast'
+  >,
+): Promise<IpcResponse['pipeline:accept-bookbible-revision']> {
+  const session = deps.revisionSessions.get(input.sessionId)
+  if (!session) throw new Error(`Revision session ${input.sessionId} not found`)
+  if (session.bookRoot !== deps.bookRoot) {
+    throw new Error('Revision session book mismatch')
+  }
+  if (session.draftIndex !== input.draftIndex) {
+    throw new Error('Revision session draftIndex mismatch')
+  }
+  if (session.status !== 'reviewing') {
+    throw new Error(`Revision session ${input.sessionId} is not reviewable`)
+  }
+
+  const draft = bookBibleDraftStore.read(deps.bookRoot, input.draftIndex)
+  if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+  const revision = findRevision(draft, session.baseRevision)
+  const previousSidecar = bookBibleDraftStore.readWorkingSidecar(deps.bookRoot, input.draftIndex)
+  const currentContent = previousSidecar?.content ?? revision.content
+  const currentText = currentContent[session.section]
+  const currentRevision = draftRevision(currentText)
+  let acceptedText = session.scratch.text
+  let rebased = false
+
+  if (currentRevision !== session.baselineRevision) {
+    const rebasedScratch = createDraftEditScratch({
+      attemptId: `${session.sessionId}:rebase`,
+      text: currentText,
+    })
+    for (const descriptor of session.descriptors) {
+      const result = await executeDraftToolCall(rebasedScratch, descriptor.call)
+      if (!result.ok) {
+        markConflict(session, deps, '正文已变化；无法唯一重新定位原修改')
+        throw new Error('Revision conflict: current section could not be safely rebased')
+      }
+    }
+    acceptedText = rebasedScratch.text
+    rebased = true
+  }
+
+  const nextSidecar: WorkingSidecar = {
+    baseRevision: session.baseRevision,
+    content: {
+      ...currentContent,
+      [session.section]: acceptedText,
+    },
+    dirtyFields: Array.from(new Set([
+      ...(previousSidecar?.dirtyFields ?? []),
+      session.section,
+    ])),
+    updatedAt: new Date().toISOString(),
+    clientSessionId: 'bookbible-native-reviser',
+    saveSeq: deps.nextSaveSeq(),
+  }
+
+  bookBibleDraftStore.writeWorkingSidecar(deps.bookRoot, input.draftIndex, nextSidecar)
+  try {
+    markIssueAccepted(deps.bookRoot, draft, session)
+  } catch (error) {
+    restoreSidecar(deps.bookRoot, input.draftIndex, previousSidecar)
+    throw error
+  }
+
+  session.status = 'applied'
+  deps.revisionSessions.delete(session.sessionId)
+  return { content: acceptedText, rebased }
+}
+
+async function runNativeRevision(
+  input: IpcRequest['pipeline:start-bookbible-revision-stream'],
+  issue: MarkerIssue,
+  session: BookBibleRevisionSession,
+  deps: BookBibleRevisionStreamDeps,
+): Promise<void> {
+  const toolHost: AgentToolHost = {
+    attemptId: session.sessionId,
+    draft: {
+      chapter: 0,
+      attemptId: session.sessionId,
+      revision: session.baselineRevision,
+      text: session.originalText,
+      path: `bookbible://${session.draftIndex}/${session.section}`,
+    },
+    tools: DRAFT_EDIT_TOOLS,
+    executeTool: async (call) => {
+      if (session.controller.signal.aborted) return abortedToolResult()
+      const result = await executeDraftToolCall(session.scratch, call)
+      if (session.controller.signal.aborted || session.status !== 'running') return result
+      const data = result.data as { kind?: unknown; edit?: DraftAppliedEdit } | undefined
+      if (result.ok && data?.kind === 'edit-applied' && data.edit) {
+        session.descriptors.push({ call: sanitizeRebaseCall(call), edit: data.edit })
+        deps.broadcast('event:bookbible-revision-operation', {
+          sessionId: session.sessionId,
+          issueId: session.issueId,
+          section: session.section,
+          opIndex: session.descriptors.length - 1,
+          operation: data.edit,
+          changes: projectSectionRevisionChanges(session.originalText, session.scratch.text),
+        })
+      }
+      return result
+    },
+  }
+
+  try {
+    const outcome = await runReviserToolLoop(
+      {
+        mode: 'targeted',
+        issues: [toAuditIssue(issue)],
+        chapterNumber: 0,
+        chapterTitle: '',
+        documentLabel: `设定稿 · ${sectionLabel(issue.section)}`,
+        ...(input.prompt?.trim() ? { userInstruction: input.prompt.trim() } : {}),
+      },
+      {
+        runtime: deps.runtime,
+        bus: deps.bus,
+        bookId: input.bookId,
+        chapter: 0,
+        stage: 'revising',
+        route: deps.resolveRoute(),
+        signal: session.controller.signal,
+        toolHost,
+      },
+    )
+
+    if (session.controller.signal.aborted) {
+      finishSession(session, deps, 'aborted', '改写已取消')
+      return
+    }
+    if (outcome.status === 'failed') {
+      finishSession(session, deps, 'failed', outcome.reason)
+      return
+    }
+
+    const changed = session.scratch.revision !== session.baselineRevision
+    const targetFixed = outcome.finish.fixedIssueIds.includes(session.issueId)
+    const summary = outcome.finish.summary.trim()
+    if (changed && targetFixed) {
+      finishSession(session, deps, 'reviewing', summary || undefined)
+      return
+    }
+    if (!changed && !targetFixed && summary.length > 0) {
+      finishSession(session, deps, 'no_change', summary)
+      return
+    }
+    finishSession(session, deps, 'failed', 'invalid_finish')
+  } catch (error) {
+    if (session.controller.signal.aborted || isAbortLike(error)) {
+      finishSession(session, deps, 'aborted', '改写已取消')
+      return
+    }
+    finishSession(session, deps, 'failed', error instanceof Error ? error.message : String(error))
+  }
+}
+
+function finishSession(
+  session: BookBibleRevisionSession,
+  deps: Pick<BookBibleRevisionStreamDeps, 'broadcast' | 'revisionSessions'>,
+  status: Exclude<BookBibleRevisionPhase, 'running'>,
+  reason?: string,
+): void {
+  if (session.status !== 'running' && status !== 'conflict') return
+  session.status = status
+  if (reason) session.reason = reason
+  deps.broadcast('event:bookbible-revision-done', {
+    sessionId: session.sessionId,
+    issueId: session.issueId,
+    section: session.section,
+    baselineRevision: session.baselineRevision,
+    status,
+    ...(reason ? { reason } : {}),
+  })
+}
+
+function markConflict(
+  session: BookBibleRevisionSession,
+  deps: Pick<BookBibleRevisionStreamDeps, 'broadcast' | 'revisionSessions'>,
+  reason: string,
+): void {
+  session.status = 'reviewing'
+  finishSession(session, deps, 'conflict', reason)
+}
+
+function sanitizeRebaseCall(call: ToolCall): ToolCall {
+  const args = asRecord(call.arguments)
+  const { charStart: _charStart, charEnd: _charEnd, ...stableArgs } = args
+  return { ...call, arguments: stableArgs }
+}
+
+function markIssueAccepted(
+  bookRoot: string,
+  draft: BookBibleDraft,
+  session: BookBibleRevisionSession,
+): void {
+  const revisionStates = draft.revisionStates ?? {}
+  const revisionState = revisionStates[session.baseRevision]
+  bookBibleDraftStore.update(bookRoot, session.draftIndex, {
+    revisionStates: {
+      ...revisionStates,
+      [session.baseRevision]: {
+        markerIssueStates: {
+          ...(revisionState?.markerIssueStates ?? {}),
+          [session.issueId]: 'accepted',
+        },
+      },
+    },
+  })
+}
+
+function restoreSidecar(
+  bookRoot: string,
+  draftIndex: number,
+  previous: WorkingSidecar | null,
+): void {
+  bookBibleDraftStore.deleteWorkingSidecar(bookRoot, draftIndex)
+  if (previous) bookBibleDraftStore.writeWorkingSidecar(bookRoot, draftIndex, previous)
+}
+
+function abortedToolResult(): {
+  readonly ok: false
+  readonly content: string
+  readonly error: { readonly code: string; readonly message: string; readonly retryable: false }
+} {
+  return {
+    ok: false,
+    content: JSON.stringify({ ok: false, code: 'aborted', message: 'revision aborted' }),
+    error: { code: 'aborted', message: 'revision aborted', retryable: false },
+  }
+}
+
+function toAuditIssue(issue: MarkerIssue): AuditIssue {
+  return {
+    id: issue.id,
+    severity: issue.severity,
+    dimension: issue.dimension,
+    description: issue.description,
+    ...(issue.suggestion ? { suggestion: issue.suggestion } : {}),
+    ...(issue.evidence ? { evidence: issue.evidence } : {}),
+    anchor: issue.anchor,
+  }
+}
+
+function sectionLabel(section: EditableField): string {
+  return ({
+    storyFrame: '世界设定',
+    volumeMap: '卷纲',
+    roles: '角色',
+    bookRules: '规则',
+    pendingHooks: '伏笔',
+  } satisfies Record<EditableField, string>)[section]
+}
+
+function discardTerminalSessionsForSection(
+  bookRoot: string,
+  draftIndex: number,
+  section: EditableField,
+  sessions: Map<string, BookBibleRevisionSession>,
+): void {
+  for (const [sessionId, session] of sessions) {
+    if (
+      session.bookRoot === bookRoot &&
+      session.draftIndex === draftIndex &&
+      session.section === section &&
+      session.status !== 'running' &&
+      session.status !== 'reviewing'
+    ) {
+      sessions.delete(sessionId)
+    }
+  }
 }
 
 function linkParentAbort(controller: AbortController, parentSignal: AbortSignal | undefined): void {
@@ -160,445 +470,7 @@ function linkParentAbort(controller: AbortController, parentSignal: AbortSignal 
   parentSignal.addEventListener('abort', () => controller.abort(), { once: true })
 }
 
-export function stopBookBibleRevisionStream(
-  input: IpcRequest['pipeline:stop-bookbible-revision-stream'],
-  deps: Pick<BookBibleRevisionStreamDeps, 'activeStreams' | 'activeBatches'>,
-): void {
-  if (input.streamId) deps.activeStreams.get(input.streamId)?.controller.abort()
-  if (input.batchId) deps.activeBatches.get(input.batchId)?.abort()
-}
-
-export function acceptBookBibleRevision(
-  input: IpcRequest['pipeline:accept-bookbible-revision'],
-  deps: Pick<BookBibleRevisionStreamDeps, 'bookRoot' | 'nextSaveSeq' | 'revisionCandidates'>,
-): void {
-  const candidate = deps.revisionCandidates.get(input.streamId)
-  if (!candidate) throw new Error(`Revision candidate ${input.streamId} not found`)
-  if (candidate.draftIndex !== input.draftIndex) {
-    throw new Error('Revision candidate draftIndex mismatch')
-  }
-
-  const draft = bookBibleDraftStore.read(deps.bookRoot, input.draftIndex)
-  if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
-  const revision = findRevision(draft, candidate.baseRevision)
-  const existing = bookBibleDraftStore.readWorkingSidecar(deps.bookRoot, input.draftIndex)?.content
-    ?? revision.content
-  bookBibleDraftStore.writeWorkingSidecar(deps.bookRoot, input.draftIndex, {
-    baseRevision: candidate.baseRevision,
-    content: {
-      ...existing,
-      [candidate.section]: candidate.content,
-    },
-    dirtyFields: [candidate.section],
-    updatedAt: new Date().toISOString(),
-    clientSessionId: 'bookbible-reviser',
-    saveSeq: deps.nextSaveSeq(),
-  })
-}
-
-async function runOneIssue(
-  input: IpcRequest['pipeline:start-bookbible-revision-stream'],
-  deps: BookBibleRevisionStreamDeps,
-  context: {
-    readonly streamId: string
-    readonly batchId?: string
-    readonly controller: AbortController
-  },
-): Promise<void> {
-  let section: EditableField = input.section
-  let issueId = input.issueId
-  try {
-    const draft = readDraft(input.draftIndex, deps)
-    const revision = findRevision(draft, input.baseRevision)
-    const issue = resolveIssueFromRevision(revision, input.issueId)
-    section = issue.section
-    issueId = issue.id
-    const currentContent = currentEditableContent(input.draftIndex, revision.content, deps)
-    const sectionText = currentContent[issue.section]
-    const anchorRange = resolveAnchorRange(sectionText, issue)
-    const prompt = buildRevisionPrompt(sectionText, issue, input.prompt, anchorRange)
-    const route = deps.resolveRoute()
-    let accumulated = ''
-    const replacement = await runTargetedRevisionLoop({
-      runtime: deps.runtime,
-      request: {
-        agent: 'reviser',
-        stage: 'revising',
-        bookId: input.bookId,
-        messages: buildMessages(prompt),
-        route,
-        signal: context.controller.signal,
-      },
-      sectionText,
-      anchorRange,
-      onFinalTextDelta: (delta) => {
-        const charIndex = accumulated.length
-        accumulated += delta
-        deps.broadcast('event:bookbible-revision-delta', {
-          streamId: context.streamId,
-          ...(context.batchId ? { batchId: context.batchId } : {}),
-          issueId,
-          section,
-          delta,
-          charIndex,
-        })
-      },
-    })
-    const revisedSection = applyReplacement(sectionText, anchorRange, replacement)
-    deps.revisionCandidates.set(context.streamId, {
-      draftIndex: input.draftIndex,
-      baseRevision: input.baseRevision,
-      issueId,
-      section,
-      content: revisedSection,
-      ...(context.batchId ? { batchId: context.batchId } : {}),
-    })
-    deps.broadcast('event:bookbible-revision-done', {
-      streamId: context.streamId,
-      ...(context.batchId ? { batchId: context.batchId } : {}),
-      issueId,
-      section,
-      status: 'complete',
-    })
-  } catch {
-    deps.broadcast('event:bookbible-revision-done', {
-      streamId: context.streamId,
-      ...(context.batchId ? { batchId: context.batchId } : {}),
-      issueId,
-      section,
-      status: context.controller.signal.aborted ? 'aborted' : 'error',
-    })
-  } finally {
-    deps.activeStreams.delete(context.streamId)
-  }
-}
-
-function buildMessages(prompt: string): AgentMessage[] {
-  return [
-    {
-      role: 'system',
-      content: [
-        '你是设定稿编辑助手。你将看到设定稿中被标注的一段文字及其上下文。',
-        '你的任务是根据审阅意见修改被标注的部分。',
-        '',
-        '规则：',
-        '1. 只输出修改后的文字，替换 <<<ANCHOR_START>>> 到 <<<ANCHOR_END>>> 之间的内容',
-        '2. 不要输出标记符号本身',
-        '3. 如果上下文不够判断，使用 read_surrounding 或 read_full_section 工具获取更多信息',
-        '4. 最小化修改，只改需要改的，保持原文风格和语气',
-        '5. 直接输出替换文本，不要解释、不要 markdown 包裹',
-      ].join('\n'),
-    },
-    { role: 'user', content: prompt },
-  ]
-}
-
-function buildRevisionPrompt(
-  sectionText: string,
-  issue: MarkerIssue,
-  userPrompt: string,
-  anchorRange: AnchorRange,
-): string {
-  const context = extractAnchorContext(
-    sectionText,
-    anchorRange.start,
-    anchorRange.end,
-    INITIAL_CONTEXT_WINDOW_CHARS,
-  )
-  return [
-    '请只改写标注范围内的原文。',
-    '',
-    '## 标注上下文',
-    renderAnchorContext(context),
-    '',
-    '## 审阅意见',
-    `dimension: ${issue.dimension}`,
-    `severity: ${issue.severity}`,
-    `description: ${issue.description}`,
-    `suggestion: ${issue.suggestion}`,
-    '',
-    '## 用户补充指令',
-    userPrompt.trim().length > 0 ? userPrompt : '（无）',
-  ].join('\n')
-}
-
-async function runTargetedRevisionLoop(args: {
-  readonly runtime: AgentRuntime
-  readonly request: {
-    readonly agent: 'reviser'
-    readonly stage: 'revising'
-    readonly bookId: string
-    readonly messages: AgentMessage[]
-    readonly route: ResolvedRoute
-    readonly signal: AbortSignal
-  }
-  readonly sectionText: string
-  readonly anchorRange: AnchorRange
-  readonly onFinalTextDelta: (delta: string) => void
-}): Promise<string> {
-  const messages: AgentMessage[] = [...args.request.messages]
-  let partialReplacement = ''
-  for (let round = 0; round < MAX_REVISION_TOOL_ROUNDS; round += 1) {
-    const textDeltas: string[] = []
-    const result = await streamWithStallGuard(
-      args.runtime,
-      {
-        ...args.request,
-        messages,
-        tools: REVISION_READ_TOOLS,
-      },
-      {
-        onTextDelta: (delta) => {
-          textDeltas.push(delta)
-        },
-      },
-      STREAM_STALL_TIMEOUT_MS,
-    )
-    const toolCalls = result.toolCalls ?? []
-    const replacement = result.content.length > 0 ? result.content : textDeltas.join('')
-    if (isLengthResult(result)) {
-      if (toolCalls.length === 0 && replacement.length > 0) {
-        partialReplacement += replacement
-      }
-      const assistantContent = toolCalls.length > 0
-        ? replacement.length > 0
-          ? `${replacement}\n\n${describeToolCalls(toolCalls)}`
-          : describeToolCalls(toolCalls)
-        : replacement
-      if (assistantContent.length > 0) {
-        messages.push({ role: 'assistant', content: assistantContent })
-      }
-      messages.push({
-        role: 'user',
-        content: '你的输出被截断了，请从截断处继续输出替换文本。',
-      })
-      continue
-    }
-    if (toolCalls.length === 0 && replacement.length > 0) {
-      const finalReplacement = partialReplacement + replacement
-      emitFinalTextDeltas(
-        finalReplacement,
-        partialReplacement.length > 0 ? [finalReplacement] : textDeltas,
-        args.onFinalTextDelta,
-      )
-      return finalReplacement
-    }
-
-    if (toolCalls.length === 0) {
-      messages.push({
-        role: 'user',
-        content: '你刚才既没有输出替换文本，也没有调用读取工具。请直接输出替换文本；如果上下文不够，请调用 read_surrounding 或 read_full_section。',
-      })
-      continue
-    }
-
-    messages.push({
-      role: 'assistant',
-      content: result.content.length > 0
-        ? `${result.content}\n\n${describeToolCalls(toolCalls)}`
-        : describeToolCalls(toolCalls),
-    })
-    for (const call of toolCalls) {
-      messages.push({
-        role: 'user',
-        content: `[tool ${call.name} result]\n${executeRevisionReadTool(call.name, call.arguments, {
-          sectionText: args.sectionText,
-          anchorRange: args.anchorRange,
-        })}`,
-      })
-    }
-  }
-  throw new Error(`模型在 ${MAX_REVISION_TOOL_ROUNDS} 轮内未输出替换文本`)
-}
-
-function isLengthResult(result: AgentRuntimeResult): boolean {
-  return result.stopReason === 'length'
-}
-
-function emitFinalTextDeltas(
-  replacement: string,
-  textDeltas: readonly string[],
-  onDelta: (delta: string) => void,
-): void {
-  const deltas = textDeltas.length > 0 ? textDeltas : [replacement]
-  for (const delta of deltas) onDelta(delta)
-}
-
-function describeToolCalls(calls: readonly ToolCall[]): string {
-  return calls
-    .map((call) => {
-      let args: string
-      try {
-        args = JSON.stringify(call.arguments)
-      } catch {
-        args = String(call.arguments)
-      }
-      return `[tool call ${call.name} (${call.id})]\n${args}`
-    })
-    .join('\n\n')
-}
-
-function resolveAnchorRange(sectionText: string, issue: MarkerIssue): AnchorRange {
-  const sectionAnchor = issue.section === 'roles' || issue.section === 'bookRules'
-    ? computeStructuredSectionAnchor(issue.evidence, sectionText, issue.section, issue.anchor)
-    : issue.anchor
-  const start = sectionAnchor.charStart
-  const end = sectionAnchor.charEnd
-  if (
-    typeof start === 'number' &&
-    typeof end === 'number' &&
-    start >= 0 &&
-    end >= start &&
-    end <= sectionText.length
-  ) {
-    return { start, end }
-  }
-  if (typeof start === 'number' && start >= 0 && start <= sectionText.length) {
-    const fallbackEnd = Math.min(sectionText.length, start + issue.evidence.length)
-    return { start, end: fallbackEnd }
-  }
-  if (issue.evidence.length > 0) {
-    const evidenceStart = sectionText.indexOf(issue.evidence)
-    if (evidenceStart >= 0) {
-      return { start: evidenceStart, end: evidenceStart + issue.evidence.length }
-    }
-  }
-  return { start: 0, end: sectionText.length }
-}
-
-function applyReplacement(
-  sectionText: string,
-  range: AnchorRange,
-  replacement: string,
-): string {
-  return sectionText.slice(0, range.start) + replacement + sectionText.slice(range.end)
-}
-
-export function extractAnchorContext(
-  sectionText: string,
-  charStart: number,
-  charEnd: number,
-  windowChars: number = INITIAL_CONTEXT_WINDOW_CHARS,
-): AnchorContext {
-  const anchorStart = clampInt(Math.min(charStart, charEnd), 0, sectionText.length)
-  const anchorEnd = clampInt(Math.max(charStart, charEnd), anchorStart, sectionText.length)
-  const desiredStart = Math.max(0, anchorStart - Math.max(0, windowChars))
-  const desiredEnd = Math.min(sectionText.length, anchorEnd + Math.max(0, windowChars))
-  const contextStart = desiredStart === 0
-    ? 0
-    : firstBoundaryEndBetween(sectionText, desiredStart, anchorStart) ?? desiredStart
-  const contextEnd = desiredEnd === sectionText.length
-    ? sectionText.length
-    : lastBoundaryEndBetween(sectionText, anchorEnd, desiredEnd) ?? desiredEnd
-  return {
-    anchorStart,
-    anchorEnd,
-    contextStart,
-    contextEnd,
-    before: sectionText.slice(contextStart, anchorStart),
-    anchor: sectionText.slice(anchorStart, anchorEnd),
-    after: sectionText.slice(anchorEnd, contextEnd),
-  }
-}
-
-function renderAnchorContext(context: AnchorContext): string {
-  return [
-    context.before,
-    '<<<ANCHOR_START>>>',
-    context.anchor,
-    '<<<ANCHOR_END>>>',
-    context.after,
-  ].join('\n')
-}
-
-export function executeRevisionReadTool(
-  name: string,
-  rawArgs: unknown,
-  ctx: { readonly sectionText: string; readonly anchorRange: AnchorRange },
-): string {
-  switch (name) {
-    case 'read_surrounding':
-      return readSurrounding(rawArgs, ctx)
-    case 'read_full_section':
-      console.warn('bookbible revision read_full_section called')
-      return [
-        '[read_full_section]',
-        renderAnchorContext({
-          anchorStart: ctx.anchorRange.start,
-          anchorEnd: ctx.anchorRange.end,
-          contextStart: 0,
-          contextEnd: ctx.sectionText.length,
-          before: ctx.sectionText.slice(0, ctx.anchorRange.start),
-          anchor: ctx.sectionText.slice(ctx.anchorRange.start, ctx.anchorRange.end),
-          after: ctx.sectionText.slice(ctx.anchorRange.end),
-        }),
-      ].join('\n')
-    default:
-      return `ERROR: unknown read tool ${name}`
-  }
-}
-
-function readSurrounding(
-  rawArgs: unknown,
-  ctx: { readonly sectionText: string; readonly anchorRange: AnchorRange },
-): string {
-  const args = asRecord(rawArgs)
-  const direction = args.direction === 'before' || args.direction === 'after' || args.direction === 'both'
-    ? args.direction
-    : 'both'
-  const chars = typeof args.chars === 'number' && Number.isFinite(args.chars)
-    ? clampInt(Math.floor(args.chars), 1, 4000)
-    : DEFAULT_READ_CHARS
-  const beforeStart = Math.max(0, ctx.anchorRange.start - chars)
-  const afterEnd = Math.min(ctx.sectionText.length, ctx.anchorRange.end + chars)
-  const before = direction === 'before' || direction === 'both'
-    ? ctx.sectionText.slice(beforeStart, ctx.anchorRange.start)
-    : ''
-  const after = direction === 'after' || direction === 'both'
-    ? ctx.sectionText.slice(ctx.anchorRange.end, afterEnd)
-    : ''
-  return [
-    `[read_surrounding direction=${direction} chars=${chars}]`,
-    renderAnchorContext({
-      anchorStart: ctx.anchorRange.start,
-      anchorEnd: ctx.anchorRange.end,
-      contextStart: direction === 'after' ? ctx.anchorRange.start : beforeStart,
-      contextEnd: direction === 'before' ? ctx.anchorRange.end : afterEnd,
-      before,
-      anchor: ctx.sectionText.slice(ctx.anchorRange.start, ctx.anchorRange.end),
-      after,
-    }),
-  ].join('\n')
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
-}
-
-function clampInt(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
-}
-
-function firstBoundaryEndBetween(text: string, start: number, end: number): number | null {
-  for (let index = start; index < end; index += 1) {
-    if (isBoundaryChar(text[index] ?? '')) return index + 1
-  }
-  return null
-}
-
-function lastBoundaryEndBetween(text: string, start: number, end: number): number | null {
-  let found: number | null = null
-  for (let index = start; index < end; index += 1) {
-    if (isBoundaryChar(text[index] ?? '')) found = index + 1
-  }
-  return found
-}
-
-function isBoundaryChar(char: string): boolean {
-  return char === '\n' || char === '。' || char === '！' || char === '？' || char === '.' || char === '!' || char === '?'
-}
-
-function readDraft(draftIndex: number, deps: BookBibleRevisionStreamDeps): BookBibleDraft {
+function readDraft(draftIndex: number, deps: Pick<BookBibleRevisionStreamDeps, 'bookRoot'>): BookBibleDraft {
   const draft = bookBibleDraftStore.read(deps.bookRoot, draftIndex)
   if (!draft) throw new Error(`Draft ${draftIndex} not found`)
   return draft
@@ -613,18 +485,6 @@ function findRevision(
   return revision
 }
 
-function resolveIssue(
-  draftIndex: number,
-  baseRevision: number,
-  issueId: string,
-  deps: BookBibleRevisionStreamDeps,
-): MarkerIssue {
-  return resolveIssueFromRevision(
-    findRevision(readDraft(draftIndex, deps), baseRevision),
-    issueId,
-  )
-}
-
 function resolveIssueFromRevision(
   revision: NonNullable<BookBibleDraft['revisions']>[number],
   issueId: string,
@@ -634,18 +494,19 @@ function resolveIssueFromRevision(
   return issue
 }
 
-function currentEditableContent(
+function readCurrentContent(
   draftIndex: number,
   revisionContent: WorkingSidecar['content'],
-  deps: BookBibleRevisionStreamDeps,
+  deps: Pick<BookBibleRevisionStreamDeps, 'bookRoot'>,
 ): WorkingSidecar['content'] {
-  const content = {
-    ...revisionContent,
-    ...(bookBibleDraftStore.readWorkingSidecar(deps.bookRoot, draftIndex)?.content ?? {}),
-  }
-  for (const candidate of deps.revisionCandidates.values()) {
-    if (candidate.draftIndex !== draftIndex) continue
-    content[candidate.section] = candidate.content
-  }
-  return content
+  return bookBibleDraftStore.readWorkingSidecar(deps.bookRoot, draftIndex)?.content
+    ?? revisionContent
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
+}
+
+function isAbortLike(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
 }

@@ -19,10 +19,12 @@ import {
   type ReactNode,
 } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DraftAppliedEdit } from '@muses/writing-core'
 import type {
   MarkerIssue,
   MarkerIssueStates,
   MarkerResult,
+  SectionRevisionChange,
 } from '../../../../../shared/ipc-contract'
 import {
   MarkerRevisionProvider,
@@ -50,8 +52,15 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
   vi.stubGlobal('muses', {
     pipeline: {
-      startBookBibleRevisionStream: vi.fn(async () => ({ streamId: 'stream-1' })),
-      acceptBookBibleRevision: vi.fn(async () => undefined),
+      startBookBibleRevisionStream: vi.fn(async () => ({
+        sessionId: 'session-1',
+        baselineRevision: 'baseline-1',
+        issueId: 'story-1',
+      })),
+      acceptBookBibleRevision: vi.fn(async () => ({
+        content: 'Hello cosmos of legends and maps.',
+        rebased: false,
+      })),
       stopBookBibleRevisionStream: vi.fn(async () => undefined),
       readWorkingSidecar: vi.fn(async () => null),
     },
@@ -169,16 +178,64 @@ function markerResultFor(issues: readonly MarkerIssue[]): MarkerResult {
 
 // ── Harness (comment-rail MarkersLoader + MarkerRevisionProvider) ───────
 
+function makeChange(
+  issue: MarkerIssue,
+  newText: string,
+): SectionRevisionChange {
+  const oldText = issue.evidence
+  const from = issue.anchor.charStart ?? 0
+  const to = issue.anchor.charEnd ?? from + oldText.length
+  return {
+    id: 'change-1',
+    from,
+    to,
+    oldText,
+    newText,
+  }
+}
+
+function makeOperation(
+  issue: MarkerIssue,
+  newText: string,
+  baselineRevision = 'baseline-1',
+): DraftAppliedEdit {
+  const change = makeChange(issue, newText)
+  return {
+    beforeRevision: 'rev-a',
+    afterRevision: 'rev-b',
+    operation: {
+      opId: 'op-1',
+      toolCallId: 'call-1',
+      attemptId: 'attempt-1',
+      baselineRevision,
+      issueIds: [issue.id],
+      summary: 'revise',
+      tool: 'replace_range',
+      range: { charStart: change.from, charEnd: change.to },
+      oldText: change.oldText,
+      newText,
+    },
+    range: {
+      baselineRevision,
+      charStart: change.from,
+      charEnd: change.to,
+      lineStart: 1,
+      lineEnd: 1,
+    },
+    stats: { added: newText.length, removed: change.oldText.length },
+  }
+}
+
 function MarkersLoader({
   children,
   issues,
   startStream = false,
-  streamId = 'stream-1',
+  sessionId = 'session-1',
 }: {
   children: ReactNode
   issues: readonly MarkerIssue[]
   startStream?: boolean
-  streamId?: string
+  sessionId?: string
 }) {
   const { dispatch } = useMarkerRevision()
   const loadedRef = useRef(false)
@@ -201,50 +258,76 @@ function MarkersLoader({
           type: 'START_AI_REVISE',
           issueId: first.id,
           section: first.section,
-          streamId,
+          sessionId,
+          baselineRevision: 'baseline-1',
         })
       }
     }
-  }, [dispatch, issues, startStream, streamId])
+  }, [dispatch, issues, startStream, sessionId])
   return <>{children}</>
+}
+
+type TerminalStatus = 'reviewing' | 'no_change' | 'failed' | 'aborted' | 'conflict'
+type LegacyDoneStatus = 'complete' | 'error' | 'aborted' | TerminalStatus
+
+function mapDoneStatus(status: LegacyDoneStatus): TerminalStatus {
+  if (status === 'complete') return 'reviewing'
+  if (status === 'error') return 'failed'
+  return status
 }
 
 function StreamDriver({
   children,
 }: {
   children: (api: {
-    start: (issue: MarkerIssue, streamId?: string) => void
-    delta: (text: string, streamId?: string) => void
+    start: (issue: MarkerIssue, sessionId?: string) => void
+    delta: (text: string, sessionId?: string, projectionIssue?: MarkerIssue) => void
     done: (
-      status: 'complete' | 'error' | 'aborted',
-      streamId?: string,
-      error?: string,
+      status: LegacyDoneStatus,
+      sessionId?: string,
+      reason?: string,
     ) => void
   }) => ReactNode
 }) {
   const { dispatch } = useMarkerRevision()
+  const lastIssueRef = useRef<MarkerIssue | null>(null)
+  const lastOpIndexRef = useRef(-1)
   const api = {
-    start: (issue: MarkerIssue, streamId = 'stream-1') => {
+    start: (issue: MarkerIssue, sessionId = 'session-1') => {
+      lastIssueRef.current = issue
+      lastOpIndexRef.current = -1
       dispatch({
         type: 'START_AI_REVISE',
         issueId: issue.id,
         section: issue.section,
-        streamId,
+        sessionId,
+        baselineRevision: 'baseline-1',
       })
     },
-    delta: (text: string, streamId = 'stream-1') => {
-      dispatch({ type: 'AI_REVISE_DELTA', streamId, delta: text })
+    delta: (text: string, sessionId = 'session-1', projectionIssue?: MarkerIssue) => {
+      const issue = projectionIssue ?? lastIssueRef.current
+      if (!issue) throw new Error('delta before start')
+      const opIndex = lastOpIndexRef.current + 1
+      lastOpIndexRef.current = opIndex
+      const change = { ...makeChange(issue, text), id: `change-${opIndex + 1}` }
+      dispatch({
+        type: 'AI_REVISE_OPERATION',
+        sessionId,
+        opIndex,
+        operation: makeOperation(issue, text),
+        changes: [change],
+      })
     },
     done: (
-      status: 'complete' | 'error' | 'aborted',
-      streamId = 'stream-1',
-      error?: string,
+      status: LegacyDoneStatus,
+      sessionId = 'session-1',
+      reason?: string,
     ) => {
       dispatch({
         type: 'AI_REVISE_DONE',
-        streamId,
-        status,
-        ...(error !== undefined ? { error } : {}),
+        sessionId,
+        status: mapDoneStatus(status),
+        ...(reason !== undefined ? { reason } : {}),
       })
     },
   }
@@ -326,12 +409,12 @@ function harnessWithDriver(opts: {
   annotationOff?: boolean
 }) {
   let driver: {
-    start: (issue: MarkerIssue, streamId?: string) => void
-    delta: (text: string, streamId?: string) => void
+    start: (issue: MarkerIssue, sessionId?: string) => void
+    delta: (text: string, sessionId?: string, projectionIssue?: MarkerIssue) => void
     done: (
-      status: 'complete' | 'error' | 'aborted',
-      streamId?: string,
-      error?: string,
+      status: LegacyDoneStatus,
+      sessionId?: string,
+      reason?: string,
     ) => void
   } | null = null
 
@@ -411,13 +494,25 @@ function makeRewriteTarget(opts: {
   terminalStatus?: 'complete' | 'error' | 'aborted' | null
   error?: string
 }): SectionRewriteTarget {
+  const changes: SectionRevisionChange[] = opts.candidate
+    ? [{
+        id: 'change-1',
+        from: STORY_FROM,
+        to: STORY_TO,
+        oldText: opts.originalText,
+        newText: opts.candidate,
+      }]
+    : []
   return {
     slot: {
       issueId: 'story-1',
+      sessionId: opts.streamId,
       streamId: opts.streamId,
       section: 'storyFrame',
       phase: opts.phase,
       terminalStatus: opts.terminalStatus ?? null,
+      changes,
+      charCount: opts.candidate.length,
       candidate: opts.candidate,
       view: 'new',
       anchor: {
@@ -792,112 +887,75 @@ describe('SectionPanel rewrite slot renderer', () => {
     })
   })
 
-  it('4. roles structured target sits in nested content editor, never between meta inputs', async () => {
+  it('4-fail-closed. roles card AI 改 is disabled with 该板块改写适配中 note', async () => {
+    const { container } = render(
+      harness({
+        field: 'roles',
+        value: ROLES_RAW,
+        issues: [rolesIssue],
+      }),
+    )
+    await waitFor(() => {
+      expect(container.querySelector('.aw-marker-revision-note')).not.toBeNull()
+    })
+    expect(container.textContent ?? '').toContain('该板块改写适配中')
+    const ai = within(container.querySelector('.aw-marker-card-rail') as HTMLElement)
+      .getByRole('button', { name: 'AI 改' })
+    expect(ai).toBeDisabled()
+  })
+
+  it('4. roles structured surface is fail-closed — no rewrite host even with reducer session', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'roles',
       value: ROLES_RAW,
       issues: [rolesIssue],
     })
     const { container } = render(ui)
-
     act(() => {
       getDriver().start(rolesIssue)
       getDriver().delta('洞察力')
     })
-
     await waitFor(() => {
-      expect(container.querySelector('.aw-roles-form')).not.toBeNull()
-      expect(container.querySelector('.aw-role-form-content .aw-cm-host .rx-host')).not.toBeNull()
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
     })
-
-    const content = container.querySelector('.aw-role-form-content') as HTMLElement
-    expect(content.querySelector('.rx-host')).not.toBeNull()
-    expect(content.querySelector('.rx-toolbar')).not.toBeNull()
-
-    // Never between role name/tier or meta list controls.
-    expect(container.querySelector('.aw-role-form-head .rx-host')).toBeNull()
-    expect(container.querySelector('.aw-role-form-head .rx-toolbar')).toBeNull()
-    expect(container.querySelector('.aw-role-meta-list .rx-host')).toBeNull()
-    expect(container.querySelector('.aw-rewrite-fallback')).toBeNull()
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
-  it('4-bookRules. bookRules slot sits beside Markdown body content, not KV controls', async () => {
+  it('4-bookRules. bookRules structured surface is fail-closed — no rewrite host', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'bookRules',
       value: BOOK_RULES_RAW,
       issues: [rulesIssue],
     })
     const { container } = render(ui)
-
     act(() => {
       getDriver().start(rulesIssue)
       getDriver().delta('关键句必须绝对硬。')
     })
-
     await waitFor(() => {
-      expect(container.querySelector('.aw-bookrules-form-body .aw-cm-host .rx-host')).not.toBeNull()
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
     })
-    expect(container.querySelector('.aw-bookrules-form-kv .rx-host')).toBeNull()
-    expect(container.querySelector('.aw-bookrules-form-kv .rx-toolbar')).toBeNull()
-    expect(container.querySelector('.aw-rewrite-fallback')).toBeNull()
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
-  it('4b. parsed volumeMap places one slot after .aw-volume-block; no ReactMarkdown inject; null → fallback', async () => {
+  it('4b. volumeMap structured surface is fail-closed — no rewrite slot mount', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'volumeMap',
       value: VOLUME_RAW,
       issues: [volumeIssue],
     })
     const { container } = render(ui)
-
     act(() => {
       getDriver().start(volumeIssue)
       getDriver().delta('驶离港口。')
     })
-
     await waitFor(() => {
-      expect(container.querySelector('.aw-volume-map')).not.toBeNull()
-      expect(container.querySelectorAll('.aw-rewrite-slot')).toHaveLength(1)
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
     })
-
-    const slot = container.querySelector('.aw-rewrite-slot') as HTMLElement
-    const group = slot.closest('.aw-volume-block-group')
-    expect(group).not.toBeNull()
-    expect(group?.querySelector('.aw-volume-block')).not.toBeNull()
-    // Slot is a sibling after the block, not nested under ReactMarkdown.
-    const block = group!.querySelector('.aw-volume-block') as HTMLElement
-    expect(block.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(block.querySelector('.aw-rewrite-slot')).toBeNull()
-    expect(block.querySelector('.rx-host')).toBeNull()
-    expect(slot.querySelector('.rx-host')).not.toBeNull()
-    expect(slot.querySelector('.rx-toolbar')).not.toBeNull()
-
-    // Null location (unresolved range) forces header fallback.
-    cleanup()
-    const unresolved: MarkerIssue = {
-      ...volumeIssue,
-      id: 'vol-null',
-      evidence: '不存在的证据片段',
-      anchor: { matchQuality: 'none' },
-    }
-    const { ui: ui2, getDriver: getDriver2 } = harnessWithDriver({
-      field: 'volumeMap',
-      value: VOLUME_RAW,
-      issues: [unresolved],
-    })
-    const { container: c2 } = render(ui2)
-    act(() => {
-      getDriver2().start(unresolved)
-      getDriver2().delta('fallback candidate')
-    })
-    await waitFor(() => {
-      expect(c2.querySelector('.aw-rewrite-fallback')).not.toBeNull()
-    })
-    expect(c2.querySelector('.aw-rewrite-slot')).toBeNull()
-    expect(c2.querySelector('.aw-rewrite-fallback')?.textContent).toContain('无法定位到原文段')
+    expect(container.querySelector('.aw-rewrite-slot, .rx-host, .rx-toolbar')).toBeNull()
   })
 
-  it('5. unresolved anchor uses header fallback only — no guessed surface', async () => {
+  it('5. unresolved issue anchor uses validated OPERATION; legacy fallback stays removed', async () => {
     const unresolved: MarkerIssue = {
       ...storyIssue,
       anchor: { matchQuality: 'none' },
@@ -911,27 +969,16 @@ describe('SectionPanel rewrite slot renderer', () => {
 
     act(() => {
       getDriver().start(unresolved)
-      getDriver().delta('mystery')
+      // Reviser operations carry their own validated range. The Marker issue
+      // anchor is not a second source of truth for the CM6 projection.
+      getDriver().delta('mystery', 'session-1', storyIssue)
+      getDriver().done('reviewing')
     })
 
-    await waitFor(() => {
-      expect(container.querySelector('.aw-rewrite-fallback')).not.toBeNull()
-    })
-    const fallback = container.querySelector('.aw-rewrite-fallback') as HTMLElement
-    expect(fallback.textContent).toContain('无法定位到原文段')
-    expect(fallback.querySelector('.rx-toolbar')).not.toBeNull()
-    expect(fallback.textContent).toContain('mystery')
-
-    // Fallback sits directly under the section header.
-    const header = container.querySelector('.aw-section-header')
-    expect(header).not.toBeNull()
-    expect(
-      header!.compareDocumentPosition(fallback) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-
-    // No CM6 guessed surface.
-    expect(container.querySelector('.aw-cm-host .rx-host')).toBeNull()
-    expect(container.querySelectorAll('.aw-rewrite-fallback')).toHaveLength(1)
+    const host = await waitForRewriteHost(container)
+    await waitFor(() => expect(host.textContent).toContain('mystery'))
+    expect(container.querySelector('.aw-cm-host .rx-toolbar')).not.toBeNull()
+    expect(container.querySelector('.aw-rewrite-fallback')).toBeNull()
   })
 
   it('6. accept lands onContentAccepted(merged) and unmounts; 还原 restores and unmounts', async () => {
@@ -990,62 +1037,50 @@ describe('SectionPanel rewrite slot renderer', () => {
     })
   })
 
-  it('7. read-mode markdown + AI start force-enables annotation then hosts CM6 surface', async () => {
-    render(
-      harness({
-        field: 'storyFrame',
-        value: STORY_TEXT,
-        issues: [storyIssue],
-        annotationOff: true,
-      }),
-    )
+  it('7. read-mode markdown + AI start force-enables annotation; OPERATION hosts CM6 surface', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    render(ui)
 
+    const annotationToggle = await screen.findByRole('button', { name: '关闭批注模式' })
+    await userEvent.click(annotationToggle)
     await waitFor(() => {
       expect(document.querySelector('.aw-section-content')).not.toBeNull()
     })
     expect(document.querySelector('.aw-cm-host')).toBeNull()
 
-    // Rail card AI 改 calls landed ensure-inline + starts the stream.
     const aiBtn = await screen.findByRole('button', { name: 'AI 改' })
     await userEvent.click(aiBtn)
 
     await waitFor(() => {
       expect(document.querySelector('.aw-cm-host')).not.toBeNull()
     })
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+    })
     await waitForRewriteHost(document.querySelector('.aw-cm-host') as HTMLElement)
     expect(document.querySelector('.aw-cm-host .rx-toolbar')).not.toBeNull()
   })
 
-  it('8. GFM-table anchor mounts one block surface before first row; no inline pipe widgets', async () => {
+  it('8. pendingHooks/GFM-table structured surface is fail-closed — no rewrite host', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'pendingHooks',
       value: TABLE_RAW,
       issues: [tableIssue],
     })
     const { container } = render(ui)
-
     act(() => {
       getDriver().start(tableIssue)
       getDriver().delta('银钥')
     })
-
-    const host = await waitFor(() => {
-      const el = container.querySelector('.aw-cm-host')
-      expect(el).not.toBeNull()
-      return el as HTMLElement
+    await waitFor(() => {
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
     })
-    await waitForRewriteHost(host)
-    expect(host.querySelectorAll('.rx-host')).toHaveLength(1)
-    expect(host.querySelector('.rx-toolbar')).not.toBeNull()
-
-    // No rewrite cover injected inside pipe-delimited rows.
-    const pipeRows = Array.from(host.querySelectorAll('.cm-line')).filter((line) =>
-      (line.textContent ?? '').trimStart().startsWith('|'),
-    )
-    for (const row of pipeRows) {
-      expect(row.querySelector('.rx-host')).toBeNull()
-      expect(row.querySelector('.aw-cm-rewrite-cover')).toBeNull()
-    }
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
   it('9. aria-live announces phase transitions only; reduced motion settles without ticking reveal', async () => {
@@ -1151,7 +1186,7 @@ describe('SectionPanel rewrite slot renderer', () => {
     window.removeEventListener('unhandledrejection', onUnhandled)
   })
 
-  it('12a. unresolved fallback error/aborted renders controls only — no rx-host duplicate', async () => {
+  it('12a. failed terminal clears rewrite surface; card shows 改写失败; original stays', async () => {
     const unresolved: MarkerIssue = {
       ...storyIssue,
       anchor: { matchQuality: 'none' },
@@ -1166,26 +1201,20 @@ describe('SectionPanel rewrite slot renderer', () => {
     act(() => {
       getDriver().start(unresolved)
       getDriver().delta('mystery')
-      getDriver().done('error', 'stream-1', 'boom')
+      getDriver().done('failed', 'session-1', 'boom')
     })
 
     await waitFor(() => {
-      expect(container.querySelector('.aw-rewrite-fallback')).not.toBeNull()
+      expect(container.querySelector('.rx-host, .aw-rewrite-fallback')).toBeNull()
+      expect(container.querySelector('.aw-marker-revision-status.is-failed')).not.toBeNull()
     })
-    const fallback = container.querySelector('.aw-rewrite-fallback') as HTMLElement
-    const toolbars = fallback.querySelectorAll('.rx-toolbar')
-    expect(toolbars).toHaveLength(1)
-    expect(within(fallback).getByRole('button', { name: '重试生成' })).toBeInTheDocument()
-    expect(within(fallback).getByRole('button', { name: '关闭' })).toBeInTheDocument()
-    expect(fallback.querySelector('.rx-host')).toBeNull()
-    expect(within(fallback).queryByRole('button', { name: '接受修改' })).toBeNull()
-    expect(fallback.textContent).not.toContain('mystery')
-    // Authoritative section content remains outside the rewrite surface.
+    expect(container.textContent ?? '').toContain('改写失败')
+    expect(container.textContent ?? '').toContain('boom')
     expect(container.textContent ?? '').toContain('Hello world of legends')
-    expect(fallback.querySelector('.aw-rewrite-fallback-candidate')).toBeNull()
+    expect(container.textContent ?? '').not.toContain('mystery')
   })
 
-  it('12b. parsed volume error/aborted renders controls only; original stays outside slot', async () => {
+  it('12b. aborted volume terminal clears rewrite slot; original volume block remains', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'volumeMap',
       value: VOLUME_RAW,
@@ -1200,19 +1229,12 @@ describe('SectionPanel rewrite slot renderer', () => {
     })
 
     await waitFor(() => {
-      expect(container.querySelector('.aw-rewrite-slot')).not.toBeNull()
+      expect(container.querySelector('.aw-rewrite-slot, .rx-host, .rx-toolbar')).toBeNull()
+      expect(container.querySelector('.aw-marker-revision-status.is-aborted')).not.toBeNull()
     })
-    const slot = container.querySelector('.aw-rewrite-slot') as HTMLElement
-    expect(slot.querySelectorAll('.rx-toolbar')).toHaveLength(1)
-    expect(within(slot).getByRole('button', { name: '重试生成' })).toBeInTheDocument()
-    expect(within(slot).getByRole('button', { name: '关闭' })).toBeInTheDocument()
-    expect(slot.querySelector('.rx-host')).toBeNull()
-    expect(within(slot).queryByRole('button', { name: '接受修改' })).toBeNull()
-    expect(slot.textContent).not.toContain('驶离港口')
-    // Authoritative original remains in the volume block outside the rewrite surface.
+    expect(container.textContent ?? '').toContain('改写已取消')
     const block = container.querySelector('.aw-volume-block') as HTMLElement
     expect(block?.textContent).toContain('离开港口')
-    expect(block.querySelector('.rx-host')).toBeNull()
   })
 })
 
@@ -1240,14 +1262,13 @@ function assertSingleRewriteTarget(root: ParentNode = document): HTMLElement {
 }
 
 describe('D2 Task5 rewrite lifecycle integration lock', () => {
-  it('T5-1. Rail AI 改 → one target; rail pulse + dual data-ai-active; no card candidate', async () => {
-    const { container } = render(
-      harness({
-        field: 'storyFrame',
-        value: STORY_TEXT,
-        issues: [storyIssue],
-      }),
-    )
+  it('T5-1. Rail AI 改 → running AI-active; OPERATION mounts one target; no card candidate', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
 
     await waitFor(() => {
       expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
@@ -1257,22 +1278,30 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     ) as HTMLButtonElement
     await userEvent.click(railAi)
 
+    await waitFor(() => assertDualCardAiActive(container))
+    // Start alone has no changes yet — rewrite surface waits for OPERATION.
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback')).toBeNull()
+
+    act(() => {
+      // Session already running from card start; apply first operation under same session id.
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+    })
     await waitFor(() => {
       assertSingleRewriteTarget(container)
     })
     assertDualCardAiActive(container)
     assertNoCardStreamDom(container)
-    expect(container.textContent).not.toMatch(/cosmos|mystery/)
+    expect(container.querySelector('.aw-marker-card')?.textContent ?? '').not.toMatch(/cosmos/)
   })
 
-  it('T5-2. Floating one-click start → identical single target surface', async () => {
-    const { container } = render(
-      harness({
-        field: 'storyFrame',
-        value: STORY_TEXT,
-        issues: [storyIssue],
-      }),
-    )
+  it('T5-2. Floating one-click start → AI-active; OPERATION mounts single target', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
 
     await waitFor(() => {
       expect(container.querySelector('.aw-marker-card')).not.toBeNull()
@@ -1280,6 +1309,15 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     const floating = container.querySelector('.aw-marker-card-floating') as HTMLElement
     await userEvent.click(within(floating).getByRole('button', { name: 'AI 改' }))
 
+    await waitFor(() => {
+      expect(
+        container.querySelector('.aw-marker-card[data-ai-active="true"], .aw-marker-card-rail[data-ai-active="true"]'),
+      ).not.toBeNull()
+    })
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+    })
     await waitFor(() => {
       assertSingleRewriteTarget(container)
     })
@@ -1304,12 +1342,12 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     }
 
     let driver: {
-      start: (issue: MarkerIssue, streamId?: string) => void
-      delta: (text: string, streamId?: string) => void
+      start: (issue: MarkerIssue, sessionId?: string) => void
+      delta: (text: string, sessionId?: string) => void
       done: (
-        status: 'complete' | 'error' | 'aborted',
-        streamId?: string,
-        error?: string,
+        status: LegacyDoneStatus,
+        sessionId?: string,
+        reason?: string,
       ) => void
     } | null = null
 
@@ -1325,7 +1363,7 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
               dispatch({
                 type: 'MARKERS_LOADED',
                 draftIndex: 0,
-                revision: 1,
+                revision: 2,
                 markerResult: {
                   ...markerResultFor([storyIssue]),
                   runId: 'run-rewrite-NEW',
@@ -1500,9 +1538,13 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     )
   })
 
-  it('T5-6. retry restarts streaming at the same single target', async () => {
+  it('T5-6. retry clears reviewing preview and starts a fresh sessionId', async () => {
     const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
-    start.mockResolvedValue({ streamId: 'stream-retry' })
+    start.mockResolvedValue({
+      sessionId: 'session-retry',
+      baselineRevision: 'baseline-1',
+      issueId: storyIssue.id,
+    })
 
     const { ui, getDriver } = harnessWithDriver({
       field: 'storyFrame',
@@ -1522,10 +1564,22 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     })
     await waitFor(() => {
       expect(start.mock.calls.length).toBeGreaterThan(callsBefore)
-      const tb = container.querySelector('.rx-toolbar')
-      expect(tb?.textContent).toMatch(/显影中/)
+      // Fresh session is running but has no OPERATION yet — rewrite surface waits.
+      expect(container.querySelector('.rx-host, .aw-rewrite-fallback')).toBeNull()
     })
-    expect(container.querySelectorAll('.rx-host, .aw-rewrite-fallback')).toHaveLength(1)
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookId: 'book-1',
+        issueId: storyIssue.id,
+      }),
+    )
+    act(() => {
+      getDriver().start(storyIssue, 'session-retry')
+      getDriver().delta('cosmos-2', 'session-retry')
+    })
+    await waitFor(() => {
+      expect(container.querySelectorAll('.rx-host, .aw-rewrite-fallback')).toHaveLength(1)
+    })
   })
 
   it('T5-7. 看原文/看改文 leaves dual-card data-ai-active / data-selected unchanged', async () => {
@@ -1569,67 +1623,43 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     expect(inline.getAttribute('data-ai-active')).toBe(before.inlineAi)
   })
 
-  it('T5-8. roles full cycle start→done→accept inside nested content; meta never hosts slot', async () => {
-    const onAcceptRevision = vi.fn()
+  it('T5-8. roles fail-closed — session may run but surface never mounts', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'roles',
       value: ROLES_RAW,
       issues: [rolesIssue],
-      onAcceptRevision,
     })
     const { container } = render(ui)
     act(() => {
       getDriver().start(rolesIssue)
       getDriver().delta('洞察力')
-      getDriver().done('complete')
+      getDriver().done('reviewing')
     })
     await waitFor(() => {
-      expect(container.querySelector('.aw-role-form-content .rx-toolbar')).not.toBeNull()
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
     })
-    expect(container.querySelector('.aw-role-form-head .rx-host')).toBeNull()
-    expect(container.querySelector('.aw-role-meta-list .rx-host')).toBeNull()
-
-    const toolbar = await waitForToolbar(container)
-    await act(async () => {
-      fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
-    })
-    await waitFor(() => {
-      expect(onAcceptRevision).toHaveBeenCalled()
-      expect(container.querySelector('.rx-toolbar')).toBeNull()
-    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
-  it('T5-8-bookRules. bookRules full cycle start→done→accept inside nested body; KV never hosts slot', async () => {
-    const onAcceptRevision = vi.fn()
+  it('T5-8-bookRules. bookRules fail-closed — session may run but surface never mounts', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'bookRules',
       value: BOOK_RULES_RAW,
       issues: [rulesIssue],
-      onAcceptRevision,
     })
     const { container } = render(ui)
     act(() => {
       getDriver().start(rulesIssue)
       getDriver().delta('关键句必须绝对硬。')
-      getDriver().done('complete')
+      getDriver().done('reviewing')
     })
     await waitFor(() => {
-      expect(container.querySelector('.aw-bookrules-form-body .rx-toolbar')).not.toBeNull()
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
     })
-    expect(container.querySelector('.aw-bookrules-form-kv .rx-host')).toBeNull()
-    expect(container.querySelector('.aw-bookrules-form-kv .rx-toolbar')).toBeNull()
-
-    const toolbar = await waitForToolbar(container)
-    await act(async () => {
-      fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
-    })
-    await waitFor(() => {
-      expect(onAcceptRevision).toHaveBeenCalled()
-      expect(container.querySelector('.rx-toolbar')).toBeNull()
-    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
-  it('T5-8b. GFM table target exposes streaming toolbar (placement already locked)', async () => {
+  it('T5-8b. pendingHooks fail-closed — session may run but surface never mounts', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'pendingHooks',
       value: TABLE_RAW,
@@ -1639,48 +1669,42 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     act(() => {
       getDriver().start(tableIssue)
       getDriver().delta('银钥')
+      getDriver().done('reviewing')
     })
-    const toolbar = await waitForToolbar(container)
-    expect(within(toolbar).getByText(/显影中/)).toBeInTheDocument()
-    expect(container.querySelectorAll('.rx-host')).toHaveLength(1)
+    await waitFor(() => {
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
-  it('T5-8c. volume slice accept/restore smoke at semantic sibling', async () => {
-    const onAcceptRevision = vi.fn()
+  it('T5-8c. volumeMap fail-closed — session may run but surface never mounts', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'volumeMap',
       value: VOLUME_RAW,
       issues: [volumeIssue],
-      onAcceptRevision,
     })
     const { container } = render(ui)
     act(() => {
       getDriver().start(volumeIssue)
       getDriver().delta('驶离港口。')
-      getDriver().done('complete')
+      getDriver().done('reviewing')
     })
     await waitFor(() => {
-      expect(container.querySelector('.aw-rewrite-slot .rx-toolbar')).not.toBeNull()
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
     })
-    const toolbar = container.querySelector('.aw-rewrite-slot .rx-toolbar') as HTMLElement
-    await act(async () => {
-      fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
-    })
-    await waitFor(() => {
-      expect(onAcceptRevision).toHaveBeenCalled()
-      expect(container.querySelector('.aw-rewrite-slot')).toBeNull()
-    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
-  it('T5-9. unresolved fallback accept projects full sidecar field; no CM rx-host', async () => {
+  it('T5-9. unresolved issue accepts canonical native result; fallback never returns', async () => {
     const unresolved: MarkerIssue = {
       ...storyIssue,
       anchor: { matchQuality: 'none' },
     }
     const sidecarField = 'FULL_SIDECAR_STORY_FRAME_BODY'
-    vi.mocked(window.muses!.pipeline.readWorkingSidecar).mockResolvedValueOnce({
-      content: { storyFrame: sidecarField },
-    } as never)
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision).mockResolvedValueOnce({
+      content: sidecarField,
+      rebased: false,
+    })
     const onAcceptRevision = vi.fn()
     const { ui, getDriver } = harnessWithDriver({
       field: 'storyFrame',
@@ -1691,24 +1715,22 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     const { container } = render(ui)
     act(() => {
       getDriver().start(unresolved)
-      getDriver().delta('mystery')
+      getDriver().delta('mystery', 'session-1', storyIssue)
       getDriver().done('complete')
     })
-    await waitFor(() => {
-      expect(container.querySelector('.aw-rewrite-fallback')).not.toBeNull()
-    })
-    expect(container.querySelector('.aw-cm-host .rx-host')).toBeNull()
+    await waitForRewriteHost(container)
+    expect(container.querySelector('.aw-rewrite-fallback')).toBeNull()
     const toolbar = await waitForToolbar(container)
     await act(async () => {
       fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
     })
     await waitFor(() => {
       expect(onAcceptRevision).toHaveBeenCalledWith('storyFrame', sidecarField)
-      expect(container.querySelector('.aw-rewrite-fallback')).toBeNull()
+      expect(container.querySelector('.rx-host, .rx-toolbar')).toBeNull()
     })
   })
 
-  it('T5-10. start IPC reject → target/fallback error toolbar; no card error UI', async () => {
+  it('T5-10. start IPC reject → card failed status; no rewrite surface', async () => {
     vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream).mockRejectedValueOnce(
       new Error('start-boom'),
     )
@@ -1724,18 +1746,15 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     ) as HTMLButtonElement
     await userEvent.click(railAi ?? (await screen.findAllByRole('button', { name: 'AI 改' }))[0]!)
     await waitFor(() => {
-      const tb = container.querySelector('.rx-toolbar')
-      expect(tb).not.toBeNull()
-      expect(within(tb as HTMLElement).getByRole('button', { name: '重试生成' })).toBeInTheDocument()
-      expect(within(tb as HTMLElement).getByRole('button', { name: '关闭' })).toBeInTheDocument()
+      expect(container.querySelector('.aw-marker-revision-status.is-failed')).not.toBeNull()
     })
-    expect(within(container.querySelector('.rx-toolbar') as HTMLElement).queryByRole('button', { name: '接受修改' })).toBeNull()
+    expect(container.textContent ?? '').toContain('改写失败')
+    expect(container.textContent ?? '').toContain('start-boom')
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
     assertNoCardStreamDom(container)
-    expect(screen.queryByRole('button', { name: '采纳' })).toBeNull()
-    expect(container.querySelector('.rx-toolbar')?.textContent ?? '').toMatch(/生成失败|start-boom/)
   })
 
-  it('T5-11. terminal error: no accept; AI-active until 关闭 clears', async () => {
+  it('T5-11. terminal failed clears rewrite slot; card shows 改写失败 (not AI-active)', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'storyFrame',
       value: STORY_TEXT,
@@ -1745,22 +1764,15 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     act(() => {
       getDriver().start(storyIssue)
       getDriver().delta('partial')
-      getDriver().done('error', 'stream-1', 'boom')
-    })
-    const toolbar = await waitForToolbar(container)
-    expect(within(toolbar).queryByRole('button', { name: '接受修改' })).toBeNull()
-    expect(within(toolbar).getByRole('button', { name: '重试生成' })).toBeInTheDocument()
-    expect(within(toolbar).getByRole('button', { name: '关闭' })).toBeInTheDocument()
-    await waitFor(() => assertDualCardAiActive(container))
-
-    await act(async () => {
-      fireEvent.click(within(toolbar).getByRole('button', { name: '关闭' }))
+      getDriver().done('failed', 'session-1', 'boom')
     })
     await waitFor(() => {
-      expect(container.querySelector('.rx-toolbar')).toBeNull()
-      expect(container.querySelector('.aw-marker-card-rail')?.getAttribute('data-ai-active')).not.toBe(
-        'true',
-      )
+      expect(container.querySelector('.rx-toolbar, .rx-host')).toBeNull()
+      expect(container.querySelector('.aw-marker-revision-status.is-failed')).not.toBeNull()
     })
+    expect(container.textContent ?? '').toContain('改写失败')
+    expect(container.querySelector('.aw-marker-card-rail')?.getAttribute('data-ai-active')).not.toBe(
+      'true',
+    )
   })
 })

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import type {
+  BookBibleRevisionPhase,
+  MarkerIssue,
+} from '../../../../../shared/ipc-contract'
 import {
   IconCheck,
   IconEdit,
@@ -8,6 +11,7 @@ import {
 } from '../../icons'
 
 export type IssueStatus = 'open' | 'accepted' | 'dismissed'
+export type RevisionTerminalPhase = Exclude<BookBibleRevisionPhase, 'running' | 'reviewing'>
 
 export interface MarkerIssueCardProps {
   issue: MarkerIssue
@@ -23,12 +27,15 @@ export interface MarkerIssueCardProps {
 
   // Inline / rail variant
   onManualEdit?: () => void
-  onAIRevise?: (prompt: string) => void
+  onAIRevise?: (prompt?: string) => void
+  onAIRetry?: () => void
   onDismiss?: () => void
   onReopen?: () => void
 
   // Shared AI-active projection (any non-null streaming slot for this issue)
   aiActive?: boolean
+  aiUnavailableReason?: string
+  revisionStatus?: { phase: RevisionTerminalPhase; reason?: string }
 }
 
 const SECTION_LABELS: Record<MarkerIssue['section'], string> = {
@@ -63,8 +70,11 @@ function RailCard({
   onSelect,
   onManualEdit,
   onAIRevise,
+  onAIRetry,
   onDismiss,
   aiActive = false,
+  aiUnavailableReason,
+  revisionStatus,
 }: MarkerIssueCardProps) {
   const sevCls = severityClass(issue.severity)
   const isInert = status === 'accepted' || status === 'dismissed'
@@ -106,6 +116,15 @@ function RailCard({
         {suggestion.length > 0 && (
           <p className="aw-marker-sugg">{suggestion}</p>
         )}
+        {(aiActive || revisionStatus) && (
+          <RevisionStatusLine
+            aiActive={aiActive}
+            {...(revisionStatus ? { status: revisionStatus } : {})}
+          />
+        )}
+        {aiUnavailableReason && (
+          <p className="aw-marker-revision-note">{aiUnavailableReason}</p>
+        )}
       </button>
       {!isInert && (
         <div className="aw-marker-rail-actions">
@@ -123,19 +142,19 @@ function RailCard({
             type="button"
             className={`aw-marker-btn aw-marker-btn-primary${aiActive ? ' is-ai-active' : ''}`}
             onClick={() => {
-              if (!onAIRevise || mutationsLocked) return
-              onAIRevise(issue.suggestion)
+              if (mutationsLocked) return
+              if (revisionStatus) onAIRetry?.()
+              else onAIRevise?.()
             }}
             disabled={
               mutationsLocked ||
-              !onAIRevise ||
-              suggestion.length === 0
+              (revisionStatus ? !onAIRetry : !onAIRevise)
             }
-            title="AI 辅助修改"
+            title={aiUnavailableReason ?? (revisionStatus ? '基于当前正文重新定位并修改' : 'AI 辅助修改')}
             data-ai-active={aiActive ? 'true' : 'false'}
           >
             <IconWand size={11} />
-            <span>AI 改</span>
+            <span>{revisionStatus ? '重试' : 'AI 改'}</span>
           </button>
           <button
             type="button"
@@ -204,15 +223,18 @@ function InlineCard({
   selected,
   onManualEdit,
   onAIRevise,
+  onAIRetry,
   onDismiss,
   onReopen,
   aiActive = false,
+  aiUnavailableReason,
+  revisionStatus,
   floating = false,
 }: MarkerIssueCardProps & { floating?: boolean }) {
   const sevCls = severityClass(issue.severity)
   const suggestion = issue.suggestion.trim()
   const [promptOpen, setPromptOpen] = useState(false)
-  const [promptValue, setPromptValue] = useState(issue.suggestion)
+  const [promptValue, setPromptValue] = useState('')
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const reopenRef = useRef<HTMLButtonElement>(null)
   const actionsRef = useRef<HTMLDivElement>(null)
@@ -277,6 +299,16 @@ function InlineCard({
         <p className="aw-marker-sugg">{issue.suggestion}</p>
       )}
 
+      {(aiActive || revisionStatus) && (
+        <RevisionStatusLine
+          aiActive={aiActive}
+          {...(revisionStatus ? { status: revisionStatus } : {})}
+        />
+      )}
+      {aiUnavailableReason && (
+        <p className="aw-marker-revision-note">{aiUnavailableReason}</p>
+      )}
+
       {!isInert && !aiActive && !promptOpen && (
         <div className="aw-marker-actions" ref={actionsRef}>
           <button
@@ -295,21 +327,26 @@ function InlineCard({
             className="aw-marker-btn aw-marker-btn-primary"
             tabIndex={transientTabIndex}
             onClick={() => {
+              if (revisionStatus) {
+                onAIRetry?.()
+                return
+              }
               if (floating) {
-                onAIRevise?.(suggestion)
+                onAIRevise?.()
                 return
               }
               setPromptOpen(true)
             }}
             disabled={
               disabled ||
-              !onAIRevise ||
-              (floating && suggestion.length === 0)
+              (revisionStatus
+                ? !onAIRetry
+                : !onAIRevise)
             }
-            title="AI 辅助修改"
+            title={aiUnavailableReason ?? (revisionStatus ? '基于当前正文重新定位并修改' : 'AI 辅助修改')}
           >
             <IconWand size={11} />
-            <span>AI 改</span>
+            <span>{revisionStatus ? '重试' : 'AI 改'}</span>
           </button>
           <button
             type="button"
@@ -325,7 +362,7 @@ function InlineCard({
         </div>
       )}
 
-      {!isInert && !aiActive && promptOpen && (
+      {!isInert && !aiActive && !revisionStatus && promptOpen && (
         <div className="aw-marker-prompt">
           <textarea
             ref={promptRef}
@@ -333,7 +370,7 @@ function InlineCard({
             tabIndex={transientTabIndex}
             value={promptValue}
             onChange={(e) => setPromptValue(e.target.value)}
-            placeholder="改写指令（可编辑）"
+            placeholder="可选：补充修改要求"
             rows={3}
             disabled={disabled}
           />
@@ -344,7 +381,7 @@ function InlineCard({
               tabIndex={transientTabIndex}
               onClick={() => {
                 setPromptOpen(false)
-                setPromptValue(issue.suggestion)
+                setPromptValue('')
               }}
               disabled={disabled}
             >
@@ -356,9 +393,10 @@ function InlineCard({
               tabIndex={transientTabIndex}
               onClick={() => {
                 if (!onAIRevise) return
-                onAIRevise(promptValue.trim() || issue.suggestion)
+                const instruction = promptValue.trim()
+                onAIRevise(instruction.length > 0 ? instruction : undefined)
               }}
-              disabled={disabled || !onAIRevise || promptValue.trim().length === 0}
+              disabled={disabled || !onAIRevise}
             >
               <IconWand size={11} />
               <span>开始改写</span>
@@ -383,5 +421,33 @@ function InlineCard({
         </div>
       )}
     </div>
+  )
+}
+
+function RevisionStatusLine({
+  aiActive,
+  status,
+}: {
+  aiActive: boolean
+  status?: { phase: RevisionTerminalPhase; reason?: string }
+}) {
+  if (aiActive) {
+    return <p className="aw-marker-revision-status is-active">AI 正在定位并修改</p>
+  }
+  if (!status) return null
+  const label = ({
+    no_change: '无改动',
+    failed: '改写失败',
+    aborted: '改写已取消',
+    conflict: '正文已变化',
+  } satisfies Record<RevisionTerminalPhase, string>)[status.phase]
+  const reason = status.phase === 'conflict'
+    ? '基于当前正文重新定位并修改'
+    : status.reason
+  return (
+    <p className={`aw-marker-revision-status is-${status.phase}`}>
+      <strong>{label}</strong>
+      {reason ? <span>{reason}</span> : null}
+    </p>
   )
 }

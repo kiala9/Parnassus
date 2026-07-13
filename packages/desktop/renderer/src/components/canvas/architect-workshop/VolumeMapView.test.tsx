@@ -470,10 +470,19 @@ describe('VolumeMapView rewrite slot placement', () => {
     const rewriteTarget = {
       slot: {
         issueId: 'vol-rw',
-        streamId: 'stream-vol',
+        sessionId: 'session-vol',
+        streamId: 'session-vol',
         section: 'volumeMap' as const,
         phase: 'streaming' as const,
         terminalStatus: null,
+        changes: [{
+          id: 'change-1',
+          from: range.charStart,
+          to: range.charEnd,
+          oldText: needle,
+          newText: '改写后的目标',
+        }],
+        charCount: '改写后的目标'.length,
         candidate: '改写后的目标',
         view: 'new' as const,
         anchor: {
@@ -482,7 +491,7 @@ describe('VolumeMapView rewrite slot placement', () => {
           charEnd: range.charEnd,
         },
         originalText: needle,
-        anchorResolved: true,
+        anchorResolved: true as const,
       },
       onToggleView: vi.fn(),
       onAccept: vi.fn(),
@@ -519,13 +528,23 @@ describe('VolumeMapView rewrite slot placement', () => {
 
   it('places a volume-only rewrite after .aw-volume-card-body once', () => {
     const volume = PARSED.volumes[0]!
+    const originalText = RAW.slice(volume.source.from, volume.source.from + 4)
     const rewriteTarget = {
       slot: {
         issueId: 'vol-only',
-        streamId: 'stream-vol-only',
+        sessionId: 'session-vol-only',
+        streamId: 'session-vol-only',
         section: 'volumeMap' as const,
         phase: 'done' as const,
         terminalStatus: 'complete' as const,
+        changes: [{
+          id: 'change-1',
+          from: volume.source.from,
+          to: volume.source.from + 4,
+          oldText: originalText,
+          newText: '卷级改写',
+        }],
+        charCount: '卷级改写'.length,
         candidate: '卷级改写',
         view: 'new' as const,
         anchor: {
@@ -533,8 +552,8 @@ describe('VolumeMapView rewrite slot placement', () => {
           charStart: volume.source.from,
           charEnd: volume.source.from + 4,
         },
-        originalText: RAW.slice(volume.source.from, volume.source.from + 4),
-        anchorResolved: true,
+        originalText,
+        anchorResolved: true as const,
       },
       onToggleView: vi.fn(),
       onAccept: vi.fn(),

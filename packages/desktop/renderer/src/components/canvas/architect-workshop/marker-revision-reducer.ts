@@ -1,21 +1,26 @@
 import type {
+  BookBibleDraftEditableContent,
+  BookBibleRevisionOperation,
+  BookBibleRevisionPhase,
   MarkerIssue,
   MarkerIssueStates,
   MarkerResult,
-  BookBibleDraftEditableContent,
+  SectionRevisionChange,
 } from '../../../../../shared/ipc-contract'
 
 export type EditableField = keyof BookBibleDraftEditableContent
 
-export interface StreamingState {
+export interface RevisionSessionState {
   issueId: string
   section: EditableField
-  streamId: string
-  batchId?: string
-  candidate: string
+  sessionId: string
+  baselineRevision: string
   startedAt: number
-  status: 'streaming' | 'complete' | 'error' | 'aborted'
-  error?: string
+  status: BookBibleRevisionPhase
+  edits: readonly BookBibleRevisionOperation[]
+  changes: readonly SectionRevisionChange[]
+  lastOpIndex: number
+  reason?: string
 }
 
 export interface BatchSectionProgress {
@@ -36,6 +41,8 @@ export interface CheckedIssues {
   ids: readonly string[]
 }
 
+export type RevisionSessionsBySection = Partial<Record<EditableField, RevisionSessionState>>
+
 export type MarkerRevisionState =
   | { mode: 'idle' }
   | {
@@ -45,7 +52,7 @@ export type MarkerRevisionState =
       markerResult: MarkerResult
       issueStates: MarkerIssueStates
       checked: CheckedIssues
-      streaming: StreamingState | null
+      revisions: RevisionSessionsBySection
       batch: BatchState | null
       selectedIssueId: string | null
       scrollRequest: { issueId: string; nonce: number } | null
@@ -79,23 +86,25 @@ export type MarkerRevisionAction =
       type: 'START_AI_REVISE'
       issueId: string
       section: EditableField
-      streamId: string
-      batchId?: string
+      sessionId: string
+      baselineRevision: string
     }
   | {
-      type: 'AI_REVISE_DELTA'
-      streamId: string
-      delta: string
+      type: 'AI_REVISE_OPERATION'
+      sessionId: string
+      opIndex: number
+      operation: BookBibleRevisionOperation
+      changes: readonly SectionRevisionChange[]
     }
   | {
       type: 'AI_REVISE_DONE'
-      streamId: string
-      status: 'complete' | 'error' | 'aborted'
-      error?: string
+      sessionId: string
+      status: Exclude<BookBibleRevisionPhase, 'running'>
+      reason?: string
     }
-  | { type: 'AI_REVISE_ACCEPT'; issueId: string }
-  | { type: 'AI_REVISE_REJECT'; issueId: string }
-  | { type: 'AI_REVISE_RETRY'; issueId: string }
+  | { type: 'AI_REVISE_ACCEPT'; issueId: string; sessionId: string }
+  | { type: 'AI_REVISE_REJECT'; issueId: string; sessionId: string }
+  | { type: 'AI_REVISE_RETRY'; issueId: string; sessionId: string }
   | {
       type: 'START_BATCH'
       batchId: string
@@ -124,7 +133,9 @@ export const initialMarkerRevisionState: MarkerRevisionState = { mode: 'idle' }
 
 export function isLocked(state: MarkerRevisionState): boolean {
   if (state.mode !== 'loaded') return false
-  return state.batch !== null || state.streaming?.status === 'streaming'
+  return state.batch !== null || Object.values(state.revisions).some(
+    (session) => session?.status === 'running' || session?.status === 'reviewing',
+  )
 }
 
 export function isLockedForSection(
@@ -132,10 +143,17 @@ export function isLockedForSection(
   section: EditableField,
 ): boolean {
   if (state.mode !== 'loaded') return false
-  if (state.streaming?.status === 'streaming' && state.streaming.section === section) {
-    return true
-  }
+  const status = state.revisions[section]?.status
+  if (status === 'running' || status === 'reviewing') return true
   return state.batch?.sections.some((sec) => sec.section === section) ?? false
+}
+
+export function revisionSessionForIssue(
+  state: MarkerRevisionState | undefined,
+  issueId: string,
+): RevisionSessionState | null {
+  if (state?.mode !== 'loaded') return null
+  return Object.values(state.revisions).find((session) => session?.issueId === issueId) ?? null
 }
 
 export function mergeIssueStates(
@@ -143,18 +161,14 @@ export function mergeIssueStates(
   next: readonly MarkerIssue[],
 ): MarkerIssueStates {
   const merged: MarkerIssueStates = {}
-  for (const issue of next) {
-    merged[issue.id] = prev[issue.id] ?? 'open'
-  }
+  for (const issue of next) merged[issue.id] = prev[issue.id] ?? 'open'
   return merged
 }
 
-export function openIssues(
-  state: MarkerRevisionState,
-): readonly MarkerIssue[] {
+export function openIssues(state: MarkerRevisionState): readonly MarkerIssue[] {
   if (state.mode !== 'loaded') return []
   return state.markerResult.issues.filter(
-    (i) => (state.issueStates[i.id] ?? 'open') === 'open',
+    (issue) => (state.issueStates[issue.id] ?? 'open') === 'open',
   )
 }
 
@@ -163,20 +177,24 @@ export function markerRevisionReducer(
   action: MarkerRevisionAction,
 ): MarkerRevisionState {
   switch (action.type) {
-    case 'MARKERS_LOADED':
+    case 'MARKERS_LOADED': {
+      const preserveSessions =
+        state.mode === 'loaded' &&
+        state.draftIndex === action.draftIndex &&
+        state.revision === action.revision
       return {
         mode: 'loaded',
         draftIndex: action.draftIndex,
         revision: action.revision,
         markerResult: action.markerResult,
         issueStates: action.issueStates,
-        checked: { ids: [] },
-        streaming: null,
-        batch: null,
-        selectedIssueId: null,
-        scrollRequest: null,
+        checked: preserveSessions ? state.checked : { ids: [] },
+        revisions: preserveSessions ? state.revisions : {},
+        batch: preserveSessions ? state.batch : null,
+        selectedIssueId: preserveSessions ? state.selectedIssueId : null,
+        scrollRequest: preserveSessions ? state.scrollRequest : null,
       }
-
+    }
     case 'MARKER_FAILED':
       return {
         mode: 'failed',
@@ -184,222 +202,199 @@ export function markerRevisionReducer(
         revision: action.revision,
         error: action.error,
       }
-
     case 'CLEAR':
       return { mode: 'idle' }
-
     case 'UPDATE_ISSUE_STATE': {
       if (state.mode !== 'loaded') return state
-      const clearsSelection =
-        action.status !== 'open' && state.selectedIssueId === action.issueId
+      const clearsSelection = action.status !== 'open' && state.selectedIssueId === action.issueId
+      const session = revisionSessionForIssue(state, action.issueId)
       return {
         ...state,
         issueStates: { ...state.issueStates, [action.issueId]: action.status },
+        revisions:
+          action.status !== 'open' && session
+            ? withoutSection(state.revisions, session.section)
+            : state.revisions,
         selectedIssueId: clearsSelection ? null : state.selectedIssueId,
       }
     }
-
     case 'TOGGLE_CHECKED': {
       if (state.mode !== 'loaded') return state
-      const has = state.checked.ids.includes(action.issueId)
-      const next = has
+      const ids = state.checked.ids.includes(action.issueId)
         ? state.checked.ids.filter((id) => id !== action.issueId)
         : [...state.checked.ids, action.issueId]
-      return { ...state, checked: { ids: next } }
+      return { ...state, checked: { ids } }
     }
-
-    case 'SET_CHECKED': {
-      if (state.mode !== 'loaded') return state
-      return { ...state, checked: { ids: action.ids } }
-    }
-
-    case 'CLEAR_CHECKED': {
-      if (state.mode !== 'loaded') return state
-      return { ...state, checked: { ids: [] } }
-    }
-
+    case 'SET_CHECKED':
+      return state.mode === 'loaded' ? { ...state, checked: { ids: action.ids } } : state
+    case 'CLEAR_CHECKED':
+      return state.mode === 'loaded' ? { ...state, checked: { ids: [] } } : state
     case 'START_AI_REVISE': {
-      if (state.mode !== 'loaded') return state
-      if (state.streaming !== null || state.batch !== null) return state
-      const streaming: StreamingState = {
-        issueId: action.issueId,
-        section: action.section,
-        streamId: action.streamId,
-        candidate: '',
-        startedAt: 0,
-        status: 'streaming',
-      }
-      if (action.batchId !== undefined) streaming.batchId = action.batchId
-      return { ...state, streaming }
-    }
-
-    case 'AI_REVISE_DELTA': {
-      if (state.mode !== 'loaded' || !state.streaming) return state
-      if (state.streaming.streamId !== action.streamId) return state
+      if (state.mode !== 'loaded' || state.batch !== null) return state
+      const current = state.revisions[action.section]
+      if (current && (current.status === 'running' || current.status === 'reviewing')) return state
       return {
         ...state,
-        streaming: {
-          ...state.streaming,
-          candidate: state.streaming.candidate + action.delta,
+        revisions: {
+          ...state.revisions,
+          [action.section]: {
+            issueId: action.issueId,
+            section: action.section,
+            sessionId: action.sessionId,
+            baselineRevision: action.baselineRevision,
+            startedAt: Date.now(),
+            status: 'running',
+            edits: [],
+            changes: [],
+            lastOpIndex: -1,
+          },
         },
       }
     }
-
+    case 'AI_REVISE_OPERATION': {
+      if (state.mode !== 'loaded') return state
+      const located = locateSession(state.revisions, action.sessionId)
+      if (!located || located.session.status !== 'running') return state
+      if (action.opIndex !== located.session.lastOpIndex + 1) return state
+      return {
+        ...state,
+        revisions: {
+          ...state.revisions,
+          [located.section]: {
+            ...located.session,
+            edits: [...located.session.edits, action.operation],
+            changes: [...action.changes],
+            lastOpIndex: action.opIndex,
+          },
+        },
+      }
+    }
     case 'AI_REVISE_DONE': {
-      if (state.mode !== 'loaded' || !state.streaming) return state
-      if (state.streaming.streamId !== action.streamId) return state
-      const next: StreamingState = {
-        ...state.streaming,
-        status: action.status,
-      }
-      if (action.error !== undefined) next.error = action.error
-      return { ...state, streaming: next }
-    }
-
-    case 'AI_REVISE_ACCEPT': {
-      if (state.mode !== 'loaded' || !state.streaming) return state
-      if (state.streaming.issueId !== action.issueId) return state
+      if (state.mode !== 'loaded') return state
+      const located = locateSession(state.revisions, action.sessionId)
+      if (!located) return state
+      const canAcceptDone =
+        located.session.status === 'running'
+        || (located.session.status === 'reviewing' && action.status === 'conflict')
+      if (!canAcceptDone) return state
+      const retainPreview = action.status === 'reviewing'
       return {
         ...state,
-        streaming: null,
-        issueStates: {
-          ...state.issueStates,
-          [action.issueId]: 'accepted',
+        revisions: {
+          ...state.revisions,
+          [located.section]: {
+            ...located.session,
+            status: action.status,
+            edits: retainPreview ? located.session.edits : [],
+            changes: retainPreview ? located.session.changes : [],
+            ...(action.reason ? { reason: action.reason } : {}),
+          },
         },
-        selectedIssueId:
-          state.selectedIssueId === action.issueId ? null : state.selectedIssueId,
       }
     }
-
-    case 'AI_REVISE_REJECT': {
-      if (state.mode !== 'loaded' || !state.streaming) return state
-      if (state.streaming.issueId !== action.issueId) return state
-      return { ...state, streaming: null }
-    }
-
-    case 'AI_REVISE_RETRY': {
-      if (state.mode !== 'loaded' || !state.streaming) return state
-      if (state.streaming.issueId !== action.issueId) return state
-      return { ...state, streaming: null }
-    }
-
-    case 'START_BATCH': {
+    case 'AI_REVISE_ACCEPT': {
       if (state.mode !== 'loaded') return state
-      if (state.batch !== null || state.streaming !== null) return state
-      const sections: BatchSectionProgress[] = action.sections.map((section) => ({
-        section,
-        status: 'pending',
-        completedIssueIds: [],
-      }))
+      const located = locateSession(state.revisions, action.sessionId)
+      if (!located || located.session.issueId !== action.issueId) return state
+      return {
+        ...state,
+        revisions: withoutSection(state.revisions, located.section),
+        issueStates: { ...state.issueStates, [action.issueId]: 'accepted' },
+        selectedIssueId: state.selectedIssueId === action.issueId ? null : state.selectedIssueId,
+      }
+    }
+    case 'AI_REVISE_REJECT':
+    case 'AI_REVISE_RETRY': {
+      if (state.mode !== 'loaded') return state
+      const located = locateSession(state.revisions, action.sessionId)
+      if (!located || located.session.issueId !== action.issueId) return state
+      return { ...state, revisions: withoutSection(state.revisions, located.section) }
+    }
+    case 'START_BATCH': {
+      if (state.mode !== 'loaded' || state.batch !== null || Object.keys(state.revisions).length > 0) return state
       return {
         ...state,
         batch: {
           batchId: action.batchId,
           issueIds: action.issueIds,
-          sections,
+          sections: action.sections.map((section) => ({
+            section,
+            status: 'pending',
+            completedIssueIds: [],
+          })),
           currentIssueId: null,
-          startedAt: 0,
+          startedAt: Date.now(),
         },
       }
     }
-
     case 'BATCH_PROGRESS': {
-      if (state.mode !== 'loaded' || !state.batch) return state
-      if (state.batch.batchId !== action.batchId) return state
-      const sections = state.batch.sections.map((sec) => {
-        if (sec.section !== action.section) return sec
-        return {
-          ...sec,
-          status: 'in-flight' as const,
-        }
-      })
+      if (state.mode !== 'loaded' || state.batch?.batchId !== action.batchId) return state
       return {
         ...state,
         batch: {
           ...state.batch,
-          sections,
           currentIssueId: action.issueId,
+          sections: state.batch.sections.map((section) => section.section === action.section
+            ? { ...section, status: 'in-flight' }
+            : section),
         },
       }
     }
-
     case 'BATCH_SECTION_DONE': {
-      if (state.mode !== 'loaded' || !state.batch) return state
-      if (state.batch.batchId !== action.batchId) return state
-      const sections = state.batch.sections.map((sec) => {
-        if (sec.section !== action.section) return sec
-        return { ...sec, status: action.status }
-      })
-      // B4: when every section is in a terminal state (complete / error /
-      // aborted), release the batch lock so the UI can return to idle.
-      const allDone = sections.every(
-        (sec) =>
-          sec.status === 'complete' ||
-          sec.status === 'error' ||
-          sec.status === 'aborted',
-      )
-      if (allDone) {
-        return {
-          ...state,
-          batch: null,
-          checked: { ids: [] },
-        }
-      }
-      return {
-        ...state,
-        batch: { ...state.batch, sections },
-      }
+      if (state.mode !== 'loaded' || state.batch?.batchId !== action.batchId) return state
+      const sections = state.batch.sections.map((section) => section.section === action.section
+        ? { ...section, status: action.status }
+        : section)
+      const allDone = sections.every((section) =>
+        section.status === 'complete' || section.status === 'error' || section.status === 'aborted')
+      return allDone
+        ? { ...state, batch: null, checked: { ids: [] } }
+        : { ...state, batch: { ...state.batch, sections } }
     }
-
-    case 'BATCH_DONE': {
-      if (state.mode !== 'loaded' || !state.batch) return state
-      if (state.batch.batchId !== action.batchId) return state
-      return { ...state, batch: null, checked: { ids: [] } }
-    }
-
-    case 'BATCH_ABORT': {
-      if (state.mode !== 'loaded' || !state.batch) return state
-      if (state.batch.batchId !== action.batchId) return state
-      // B5: abort releases the lock immediately. Sections that were
-      // mid-flight are conceptually rolled back upstream; the reducer
-      // doesn't need to keep them around. checked is also cleared so
-      // the BatchControls bar disappears.
-      return {
-        ...state,
-        batch: null,
-        checked: { ids: [] },
-      }
-    }
-
+    case 'BATCH_DONE':
+    case 'BATCH_ABORT':
+      return state.mode === 'loaded' && state.batch?.batchId === action.batchId
+        ? { ...state, batch: null, checked: { ids: [] } }
+        : state
     case 'SCROLL_TO_ISSUE': {
       if (state.mode !== 'loaded') return state
-      const exists = state.markerResult.issues.some(
-        (issue) => issue.id === action.issueId,
-      )
-      if (!exists) return state
-      const prev = state.scrollRequest?.nonce ?? 0
+      if (!state.markerResult.issues.some((issue) => issue.id === action.issueId)) return state
       return {
         ...state,
         selectedIssueId: action.issueId,
-        scrollRequest: { issueId: action.issueId, nonce: prev + 1 },
+        scrollRequest: {
+          issueId: action.issueId,
+          nonce: (state.scrollRequest?.nonce ?? 0) + 1,
+        },
       }
     }
-
-    case 'CLEAR_SELECTION': {
-      if (
-        state.mode !== 'loaded' ||
-        (state.selectedIssueId === null && state.scrollRequest === null)
-      ) {
-        return state
-      }
-      return {
-        ...state,
-        selectedIssueId: null,
-        scrollRequest: null,
-      }
-    }
-
+    case 'CLEAR_SELECTION':
+      return state.mode === 'loaded'
+        ? { ...state, selectedIssueId: null, scrollRequest: null }
+        : state
     default:
       return state
   }
+}
+
+function locateSession(
+  sessions: RevisionSessionsBySection,
+  sessionId: string,
+): { section: EditableField; session: RevisionSessionState } | null {
+  for (const [section, session] of Object.entries(sessions) as Array<[
+    EditableField,
+    RevisionSessionState | undefined,
+  ]>) {
+    if (session?.sessionId === sessionId) return { section, session }
+  }
+  return null
+}
+
+function withoutSection(
+  sessions: RevisionSessionsBySection,
+  section: EditableField,
+): RevisionSessionsBySection {
+  const next = { ...sessions }
+  delete next[section]
+  return next
 }

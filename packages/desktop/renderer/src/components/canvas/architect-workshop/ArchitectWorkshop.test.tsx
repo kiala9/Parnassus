@@ -1262,26 +1262,18 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
     expect(hostAfter.querySelector('.aw-marker-section')).not.toBeNull()
   })
 
-  it('preview keeps compact onSelect enabled while isLocked (batch)', async () => {
-    // Full tab locks compact cards via disabled={isLocked}; preview must NOT
-    // disable location navigation when a batch lock is active.
+  it('keeps compact navigation available while native batch revision is fail-closed', async () => {
     installMusesMocks(makeDraftWithPendingHookMarker())
-    window.muses!.pipeline.startBookBibleBatchRevision = vi.fn().mockResolvedValue({
-      batchId: 'batch-lock-1',
-    })
     renderWorkshop()
     await screen.findByText('V2 story active')
     fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
     const host = await screen.findByTestId('audit-host')
     await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
     await userEvent.click(await within(host).findByRole('checkbox'))
-    await userEvent.click(within(host).getByRole('button', { name: /AI 批量修改/ }))
-    await waitFor(() => {
-      expect(host.querySelector('.aw-marker-batch-bar-active')).toBeTruthy()
-    })
-    // Full presentation: locked compact card is disabled.
+    expect(within(host).getByRole('button', { name: /批量修改适配中/ })).toBeDisabled()
+    expect(window.muses!.pipeline.startBookBibleBatchRevision).not.toHaveBeenCalled()
     const fullIssue = within(host).getByRole('button', { name: /T3 跨区伏笔定位/ })
-    expect(fullIssue).toBeDisabled()
+    expect(fullIssue).not.toBeDisabled()
 
     act(() => { auditProbe.deactivate() })
     fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))

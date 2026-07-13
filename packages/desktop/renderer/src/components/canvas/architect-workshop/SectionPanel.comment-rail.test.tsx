@@ -69,7 +69,8 @@ function MarkersLoader({
         type: 'START_AI_REVISE',
         issueId: 'issue-1',
         section: 'roles',
-        streamId: 'stream-lock',
+        sessionId: 'session-lock',
+        baselineRevision: 'baseline-1',
       })
     }
   }, [dispatch, startStream])

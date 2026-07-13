@@ -35,6 +35,10 @@ export interface ReviserToolLoopInput {
   readonly issues: ReadonlyArray<AuditIssue>;
   readonly chapterNumber: number;
   readonly chapterTitle: string;
+  /** Host-neutral document name. Existing chapter callers omit this field. */
+  readonly documentLabel?: string;
+  /** Optional user-authored instruction, kept separate from issue semantics. */
+  readonly userInstruction?: string;
   readonly chapterMemo?: string;
   readonly tasteSpec?: string;
 }
@@ -111,7 +115,7 @@ export async function runReviserToolLoop(
   // Deliberately ignores ctx.continuationFrom: tool-loop revisions never
   // continue a partial assistant text stream (spec review checklist).
   const messages: AgentMessage[] = [
-    { role: "system", content: buildToolLoopSystemPrompt() },
+    { role: "system", content: buildToolLoopSystemPrompt(input.documentLabel !== undefined) },
     { role: "user", content: buildToolLoopUserMessage(input, toolHost) },
   ];
 
@@ -351,20 +355,27 @@ function describeToolCalls(calls: readonly ToolCall[]): string {
     .join("\n\n");
 }
 
-function buildToolLoopSystemPrompt(): string {
+function buildToolLoopSystemPrompt(hostNeutral: boolean): string {
+  // §4.5.2: documentLabel present → host-neutral 文稿/全文 wording; chapter
+  // callers omit documentLabel and keep the original 章节/整章 phrasing.
+  const documentNoun = hostNeutral ? "文稿" : "章节草稿";
+  const wholeDocument = hostNeutral ? "全文" : "全章";
+  const rewriteScope = hostNeutral ? "整份文稿" : "整章";
+  const bodyNoun = hostNeutral ? "全文正文" : "整章正文";
   return [
-    "你是一名中文网文改稿编辑，通过编辑工具对章节草稿做定点修改。",
+    `你是一名中文网文改稿编辑，通过编辑工具对${documentNoun}做定点修改。`,
     "",
     "规则：",
     "1. 只能通过工具修改草稿：replace_range（替换）、insert（插入）、delete（删除）。",
-    "2. 用文字定位，不用偏移：oldText / anchorText 必须从草稿逐字复制（含标点和换行）且在全章唯一；不唯一就扩大上下文。不要提供字符偏移。",
+    `2. 用文字定位，不用偏移：oldText / anchorText 必须从草稿逐字复制（含标点和换行）且在${wholeDocument}唯一；不唯一就扩大上下文。不要提供字符偏移。`,
     "3. 可以在一条消息里同时发出多个互不依赖的编辑调用：宿主会按顺序逐个应用到最新草稿上，并按 oldText / anchorText 原文定位（同批调用可共用同一个 baselineRevision）。每次工具结果会返回最新 revision；若某次调用因原文已被前一编辑改动而失败（old_text_mismatch），先读工具结果再重发。",
     "4. 每个编辑操作在 issueIds 里标注它服务的 issue id（来自给定子集，不得扩展）。",
-    "5. 只处理给定的 issue 子集；做最小必要修改，不要重写整章。",
+    `5. 只处理给定的 issue 子集；做最小必要修改，不要重写${rewriteScope}。`,
     "6. 全部修改完成后必须调用 finish_revision 收尾，列出已修复的 issue id。",
-    "7. 不要输出修改说明、issue 清单、整章正文或任何解释性文字——一切信息通过工具参数表达。",
+    `7. 不要输出修改说明、issue 清单、${bodyNoun}或任何解释性文字——一切信息通过工具参数表达。`,
     "8. 工具结果的 applied 字段列出你已应用的全部修改。每个 issue 修复一次就够了：禁止再插入与已应用修改语义重复的内容，禁止在同一位置反复补写。",
     "9. 调用 finish_revision 前自查 applied 清单：所列的每个 issue 都应有至少一个对应编辑（issueIds 标注了它）；还有 issue 没处理就继续编辑，不要提前收尾。确实无法修复的 issue 不要硬改，也不要把它列进 fixedIssueIds。",
+    "10. 如果判断无需修改，调用 finish_revision，fixedIssueIds 留空，并在 summary 中给出非空原因。",
   ].join("\n");
 }
 
@@ -373,7 +384,9 @@ function buildToolLoopUserMessage(
   toolHost: AgentToolHost,
 ): string {
   const lines: string[] = [
-    `请修订第 ${input.chapterNumber} 章「${input.chapterTitle}」。`,
+    input.documentLabel
+      ? `请修订${input.documentLabel}。`
+      : `请修订第 ${input.chapterNumber} 章「${input.chapterTitle}」。`,
     "",
     "## 模式（caller 显式指定）",
     `mode: ${input.mode}`,
@@ -383,6 +396,9 @@ function buildToolLoopUserMessage(
   ];
   if (input.chapterMemo) {
     lines.push("", "## 章节备忘（参考，不得改写它）", input.chapterMemo);
+  }
+  if (input.userInstruction?.trim()) {
+    lines.push("", "## 用户补充指令", input.userInstruction.trim());
   }
   appendTasteSpec(lines, input.tasteSpec);
   lines.push(

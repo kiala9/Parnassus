@@ -28,6 +28,7 @@ export * from "./reconciler-watchdog.js";
 export * from "./auditor.js";
 export * from "./continuity-auditor.js";
 export * from "./reviser.js";
+export * from "./reviser-tool-loop.js";
 export * from "./consolidator.js";
 export * from "./foundation-reviewer.js";
 export * from "./marker-agent.js";

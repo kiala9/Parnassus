@@ -140,31 +140,6 @@ export function AuditPanel({
     if (!markerDispatch) return
     markerDispatch({ type: 'SCROLL_TO_ISSUE', issueId })
   }
-  const handleStartBatch = async () => {
-    if (!markerDispatch || markerState?.mode !== 'loaded') return
-    if (checkedIds.length === 0) return
-    if (!bookId) return
-    const issues = markerState.markerResult.issues.filter((i) => checkedSet.has(i.id))
-    const sections = Array.from(new Set(issues.map((i) => i.section)))
-    try {
-      const r = await window.muses?.pipeline.startBookBibleBatchRevision({
-        bookId,
-        draftIndex: markerState.draftIndex,
-        baseRevision: markerState.revision,
-        issueIds: [...checkedIds],
-      })
-      if (r) {
-        markerDispatch({
-          type: 'START_BATCH',
-          batchId: r.batchId,
-          issueIds: checkedIds,
-          sections,
-        })
-      }
-    } catch (e) {
-      console.warn('startBookBibleBatchRevision failed:', e instanceof Error ? e.message : String(e))
-    }
-  }
   const handleAbortBatch = async () => {
     if (!markerDispatch || !batch) return
     if (bookId) {
@@ -333,7 +308,6 @@ export function AuditPanel({
               checkedCount={checkedCount}
               batch={batch}
               isLocked={isLocked}
-              onStartBatch={handleStartBatch}
               onAbort={handleAbortBatch}
               onClearChecked={() => markerDispatch?.({ type: 'CLEAR_CHECKED' })}
             />
@@ -372,14 +346,12 @@ function BatchControls({
   checkedCount,
   batch,
   isLocked,
-  onStartBatch,
   onAbort,
   onClearChecked,
 }: {
   checkedCount: number
   batch: { batchId: string; sections: readonly { section: string; status: string; completedIssueIds: readonly string[] }[]; currentIssueId: string | null } | null
   isLocked: boolean
-  onStartBatch: () => void
   onAbort: () => void
   onClearChecked: () => void
 }) {
@@ -420,11 +392,11 @@ function BatchControls({
       <button
         type="button"
         className="aw-btn aw-btn-primary"
-        onClick={onStartBatch}
-        disabled={isLocked || checkedCount === 0}
+        disabled
+        title="批量修改将在原生 Reviser 批处理适配后恢复"
       >
         <IconWand size={11} />
-        AI 批量修改 ({checkedCount})
+        批量修改适配中
       </button>
     </footer>
   )

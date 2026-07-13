@@ -560,6 +560,9 @@ declare global {
         onBookBibleRevisionDelta: (
           cb: (p: RendererEvents['event:bookbible-revision-delta']) => void,
         ) => () => void
+        onBookBibleRevisionOperation: (
+          cb: (p: RendererEvents['event:bookbible-revision-operation']) => void,
+        ) => () => void
         onBookBibleRevisionDone: (
           cb: (p: RendererEvents['event:bookbible-revision-done']) => void,
         ) => () => void
