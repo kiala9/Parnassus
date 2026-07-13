@@ -519,6 +519,26 @@
   grid-template-columns:repeat(3,minmax(0,1fr));
   gap:6px;
 }
+/* §4.5.10: floating running state — one full-width progress row replaces the
+   three-button action grid. No dormant buttons remain mounted. */
+.aw-marker-card-floating .aw-marker-ai-progress{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  width:100%;
+  min-height:28px;
+  padding:6px 8px;
+  border:1px solid var(--brand-border);
+  border-radius:var(--r-xs);
+  background:var(--brand-soft);
+  color:var(--brand-hover);
+  font:500 clamp(10px,3.2cqi,11.5px)/1.3 var(--font-sans);
+  box-sizing:border-box;
+}
+.aw-marker-card-floating .aw-marker-ai-progress .aw-spinner{
+  flex:0 0 auto;
+}
 .aw-marker-card-floating .aw-marker-btn{
   position:relative;
   z-index:2;

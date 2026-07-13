@@ -500,6 +500,33 @@ export function CommentOverlayProvider({
     invalidateAll()
   }, [activeSection, invalidateAll, scopeKey])
 
+  // §18: capture-phase document pointerdown outside the portal panel kills the
+  // visible generation immediately. Inside-panel downs (incl. action buttons)
+  // never dismiss; same physical origin hover stays suppressed until leave/re-enter.
+  useEffect(() => {
+    if (!visible) return
+
+    const onPointerDownCapture = (event: PointerEvent): void => {
+      const panel = panelRef.current
+      if (!panel) return
+      const target = event.target
+      if (target instanceof Node && panel.contains(target)) return
+
+      const current = visibleRef.current
+      if (!current) return
+      // Preserve expired-hover suppression for the still-hovered origin.
+      if (hoveredRef.current.has(current.issueId)) {
+        suppressedRef.current.add(current.issueId)
+      }
+      invalidateAll()
+    }
+
+    document.addEventListener('pointerdown', onPointerDownCapture, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDownCapture, true)
+    }
+  }, [invalidateAll, visible])
+
   useEffect(() => {
     return () => {
       clearLifetimeTimer()

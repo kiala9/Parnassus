@@ -299,14 +299,28 @@ function InlineCard({
         <p className="aw-marker-sugg">{issue.suggestion}</p>
       )}
 
-      {(aiActive || revisionStatus) && (
+      {/* Floating running state owns the action-row slot (§4.5.10); keep the
+          compact status line for inline/non-floating and for terminals. */}
+      {((aiActive && !floating) || revisionStatus) && (
         <RevisionStatusLine
-          aiActive={aiActive}
+          aiActive={aiActive && !floating}
           {...(revisionStatus ? { status: revisionStatus } : {})}
         />
       )}
       {aiUnavailableReason && (
         <p className="aw-marker-revision-note">{aiUnavailableReason}</p>
+      )}
+
+      {!isInert && floating && aiActive && (
+        <div
+          className="aw-marker-ai-progress"
+          role="status"
+          aria-live="polite"
+          data-ai-progress="true"
+        >
+          <span className="aw-spinner aw-spinner-sm" aria-hidden="true" />
+          <span>AI 正在定位并修改</span>
+        </div>
       )}
 
       {!isInert && !aiActive && !promptOpen && (

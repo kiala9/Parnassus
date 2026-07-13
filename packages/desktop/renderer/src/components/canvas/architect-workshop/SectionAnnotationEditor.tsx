@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -547,6 +548,7 @@ function RewriteCoverContent({
   originalText,
   candidate,
   trace,
+  onToggleView,
 }: {
   streamId: string
   changeId?: string
@@ -554,6 +556,7 @@ function RewriteCoverContent({
   originalText: string
   candidate: string
   trace: RxTrace
+  onToggleView?: () => void
 }): JSX.Element {
   // error/aborted: original remains authoritative — show original only when
   // the host still mounts a cover (fallback/table). Streaming/done use the
@@ -611,7 +614,22 @@ function RewriteCoverContent({
 
   const showingOld = trace.view === 'old'
   const content = trace.kind === 'delete' && !showingOld ? (
-    <span className="rx-strike" aria-label="已删除内容" />
+    onToggleView ? (
+      <span
+        className="rx-strike"
+        role="button"
+        tabIndex={0}
+        aria-label="已删除内容，切换查看原文"
+        onClick={onToggleView}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          event.preventDefault()
+          onToggleView()
+        }}
+      />
+    ) : (
+      <span className="rx-strike" aria-label="已删除内容" />
+    )
   ) : trace.kind === 'insert' && showingOld ? (
     <span className="rx-bar rx-ins-veil" aria-label="原文无此内容">
       <span className="rx-ghost">{candidate || '\u00a0'}</span>
@@ -650,6 +668,7 @@ export function RewriteCoverView({
       originalText={target.slot.originalText}
       candidate={target.slot.candidate}
       trace={trace}
+      onToggleView={target.onToggleView}
     />
   )
 }
@@ -839,6 +858,7 @@ function RewriteChangePortal({
       originalText={change.oldText}
       candidate={change.newText}
       trace={trace}
+      onToggleView={target.onToggleView}
     />,
     host,
     `rw-cover:${traceId}`,
@@ -944,6 +964,23 @@ export function SectionAnnotationEditor({
   const rewriteStreamIdRef = useRef<string | null>(null)
   rewriteStreamIdRef.current = rewriteTarget?.slot.streamId ?? null
 
+  /** Sessions that already consumed their one-shot camera opportunity. */
+  const focusedSessionsRef = useRef<Set<string>>(new Set())
+  const userControlledRef = useRef(false)
+  const cameraIdleTimerRef = useRef<number | null>(null)
+  const suppressProgrammaticScrollRef = useRef(false)
+
+  const markUserCameraControl = useCallback(() => {
+    userControlledRef.current = true
+    if (cameraIdleTimerRef.current !== null) {
+      window.clearTimeout(cameraIdleTimerRef.current)
+    }
+    cameraIdleTimerRef.current = window.setTimeout(() => {
+      userControlledRef.current = false
+      cameraIdleTimerRef.current = null
+    }, CAMERA_IDLE_MS)
+  }, [])
+
   const [slots, setSlots] = useState<{ issueId: string; el: HTMLElement }[]>([])
   const [rewriteSlots, setRewriteSlots] = useState<RewritePortalSlots | null>(null)
   const liveKey = rewriteTarget
@@ -955,7 +992,9 @@ export function SectionAnnotationEditor({
     [liveKey],
   )
 
-  useEffect(() => {
+  // Mount in useLayoutEffect so later layout work (one-shot camera focus) can
+  // see viewRef on the same commit when rewriteTarget already carries changes.
+  useLayoutEffect(() => {
     if (!hostRef.current) return
     const updateListener = EditorView.updateListener.of((update: ViewUpdate) => {
       const isExternalSync = update.transactions.some((tr) =>
@@ -1024,6 +1063,94 @@ export function SectionAnnotationEditor({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // User takeover: gestures inside the owning canvas steal future one-shot focus
+  // until a 1s idle window clears eligibility for later sessions.
+  useEffect(() => {
+    const eventTargetInsideCanvas = (target: EventTarget | null): boolean => {
+      const view = viewRef.current
+      if (!view || !(target instanceof Node)) return false
+      const canvas = view.dom.closest('.aw-section-canvas')
+      return !!(canvas && canvas.contains(target))
+    }
+
+    const onWheel = (event: Event): void => {
+      if (!eventTargetInsideCanvas(event.target)) return
+      markUserCameraControl()
+    }
+    const onPointerDown = (event: Event): void => {
+      if (!eventTargetInsideCanvas(event.target)) return
+      markUserCameraControl()
+    }
+    const onKeyDown = (event: Event): void => {
+      if (!(event instanceof KeyboardEvent)) return
+      if (!eventTargetInsideCanvas(event.target)) return
+      if (isModifierOnlyKey(event)) return
+      markUserCameraControl()
+    }
+    const onScroll = (event: Event): void => {
+      if (suppressProgrammaticScrollRef.current) return
+      const view = viewRef.current
+      if (!view) return
+      const canvas = view.dom.closest('.aw-section-canvas')
+      if (!canvas || event.target !== canvas) return
+      markUserCameraControl()
+    }
+
+    document.addEventListener('wheel', onWheel, { capture: true, passive: true })
+    document.addEventListener('pointerdown', onPointerDown, { capture: true })
+    document.addEventListener('keydown', onKeyDown, { capture: true })
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => {
+      document.removeEventListener('wheel', onWheel, true)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('scroll', onScroll, true)
+      if (cameraIdleTimerRef.current !== null) {
+        window.clearTimeout(cameraIdleTimerRef.current)
+        cameraIdleTimerRef.current = null
+      }
+    }
+  }, [markUserCameraControl])
+
+  // One-shot camera focus: first baseline-valid change per sessionId centers
+  // locally in `.aw-section-canvas`. User-controlled consumes without replay.
+  useLayoutEffect(() => {
+    const view = viewRef.current
+    if (!view || !rewriteTarget) return
+    const { slot } = rewriteTarget
+    if (
+      slot.changes.length === 0 ||
+      !changesMatchBaseline(value, slot.changes)
+    ) {
+      return
+    }
+    const sessionId = slot.sessionId || slot.streamId
+    if (!sessionId || focusedSessionsRef.current.has(sessionId)) return
+
+    focusedSessionsRef.current.add(sessionId)
+    if (userControlledRef.current) return
+
+    const first = slot.changes[0]!
+    suppressProgrammaticScrollRef.current = true
+    scrollChangeRangeLocally(view, first)
+    const clearSuppress = (): void => {
+      suppressProgrammaticScrollRef.current = false
+    }
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(clearSuppress)
+      })
+    } else {
+      window.setTimeout(clearSuppress, 0)
+    }
+  }, [
+    rewriteTarget,
+    rewriteTarget?.slot.sessionId,
+    rewriteTarget?.slot.streamId,
+    rewriteTarget?.slot.changes,
+    value,
+  ])
 
   // Sync external value into doc with a minimal diff so caret/selection
   // survives parent round-trips (form re-parse, revision switch, etc.).
@@ -1424,6 +1551,45 @@ function scrollIssueLocally(view: EditorView, issue: MarkerIssue): void {
     owner.scrollTop = clamp(owner.scrollTop + delta, 0, maxScroll)
     view.requestMeasure()
   }
+}
+
+const CAMERA_IDLE_MS = 1000
+
+function isModifierOnlyKey(event: KeyboardEvent): boolean {
+  return (
+    event.key === 'Shift' ||
+    event.key === 'Control' ||
+    event.key === 'Alt' ||
+    event.key === 'Meta'
+  )
+}
+
+/** Center a baseline-localised change range inside the owning section canvas. */
+function scrollChangeRangeLocally(
+  view: EditorView,
+  change: SectionRevisionChange,
+): void {
+  const owner = view.dom.closest<HTMLElement>('.aw-section-canvas')
+  if (!owner) return
+  const ownerRect = owner.getBoundingClientRect()
+  const docLen = view.state.doc.length
+  const from = clamp(change.from, 0, docLen)
+  const to = clamp(change.to, from, docLen)
+  const start = view.coordsAtPos(from)
+  const end = view.coordsAtPos(to)
+  let delta = 0
+  if (start && end) {
+    const midY = (start.top + end.bottom) / 2
+    delta = midY - (ownerRect.top + ownerRect.height / 2)
+  } else {
+    const block = view.lineBlockAt(from)
+    const targetY = view.documentTop + block.top + block.height / 2
+    delta = targetY - (ownerRect.top + ownerRect.height / 2)
+  }
+  if (Math.abs(delta) < 0.5) return
+  const maxScroll = Math.max(0, owner.scrollHeight - owner.clientHeight)
+  owner.scrollTop = clamp(owner.scrollTop + delta, 0, maxScroll)
+  view.requestMeasure()
 }
 
 function requestCommentFrame(callback: FrameRequestCallback): number {

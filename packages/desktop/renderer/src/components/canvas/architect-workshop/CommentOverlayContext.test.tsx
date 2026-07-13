@@ -201,7 +201,9 @@ describe('CommentOverlayProvider lifetime and replacement', () => {
     fireEvent.pointerEnter(panel()!)
     fireEvent.click(screen.getByRole('button', { name: 'AI 改' }))
 
-    expect(onAIRevise).toHaveBeenCalledWith(issue.suggestion)
+    // Floating one-click AI fires with no prompt arg (prompt UI is not mounted).
+    expect(onAIRevise).toHaveBeenCalledTimes(1)
+    expect(onAIRevise).toHaveBeenCalledWith()
     expect(screen.queryByRole('button', { name: '开始改写' })).toBeNull()
   })
 
@@ -324,5 +326,92 @@ describe('CommentOverlayProvider lifetime and replacement', () => {
 
     fireEvent.click(screen.getByTestId('card-A'))
     expect(onAction).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('CommentOverlayProvider outside dismissal (§18)', () => {
+  it('removes the portal on capture-phase document pointerdown outside the panel', () => {
+    const anchors = [anchor('A', [domRect(100, 120, 120, 20)])]
+    render(<Harness anchors={anchors} />)
+
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
+    expect(panel()).not.toBeNull()
+
+    fireEvent.pointerDown(document.body)
+    expect(panel()).toBeNull()
+  })
+
+  it('does not dismiss when pointerdown lands inside the floating panel', () => {
+    const anchors = [anchor('A', [domRect(100, 120, 120, 20)])]
+    render(<Harness anchors={anchors} />)
+
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
+    const visiblePanel = panel()
+    expect(visiblePanel).not.toBeNull()
+
+    fireEvent.pointerDown(visiblePanel!)
+    expect(panel()).not.toBeNull()
+    expect(screen.getByTestId('card-A')).toBeInTheDocument()
+  })
+
+  it('lets AI 改 / 手动改 / 忽略 run after pointerdown inside the panel', () => {
+    const onAIRevise = vi.fn()
+    const onManualEdit = vi.fn()
+    const onDismiss = vi.fn()
+    const issue: MarkerIssue = {
+      id: 'A',
+      dimension: '世界一致性',
+      severity: 'warn',
+      section: 'storyFrame',
+      evidence: '旧规则',
+      description: '规则边界不够清晰',
+      suggestion: '补全规则边界',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 3 },
+    }
+    const target = anchor('A', [domRect(100, 120, 120, 20)])
+    target.renderCard = () => (
+      <MarkerIssueCard
+        issue={issue}
+        status="open"
+        variant="floating"
+        onAIRevise={onAIRevise}
+        onManualEdit={onManualEdit}
+        onDismiss={onDismiss}
+      />
+    )
+    render(<Harness anchors={[target]} />)
+
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
+    const visiblePanel = panel()
+    expect(visiblePanel).not.toBeNull()
+
+    fireEvent.pointerDown(visiblePanel!)
+    fireEvent.click(screen.getByRole('button', { name: 'AI 改' }))
+    fireEvent.click(screen.getByRole('button', { name: '手动改' }))
+    fireEvent.click(screen.getByRole('button', { name: '忽略' }))
+
+    expect(onAIRevise).toHaveBeenCalledTimes(1)
+    expect(onManualEdit).toHaveBeenCalledTimes(1)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    expect(panel()).not.toBeNull()
+  })
+
+  it('suppresses same-origin reopen after outside dismiss until leave/re-enter', () => {
+    const anchors = [anchor('A', [domRect(100, 120, 120, 20)])]
+    render(<Harness anchors={anchors} />)
+
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
+    expect(panel()).not.toBeNull()
+
+    fireEvent.pointerDown(document.body)
+    expect(panel()).toBeNull()
+
+    // Same physical hover (no leave) must not reopen.
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
+    expect(panel()).toBeNull()
+
+    fireEvent.pointerLeave(screen.getByTestId('origin-A'))
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
+    expect(screen.getByTestId('card-A')).toBeInTheDocument()
   })
 })

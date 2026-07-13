@@ -6389,19 +6389,29 @@ button.tx-op-head { cursor: pointer; }
   border-bottom: 1px dashed color-mix(in srgb, var(--text-3) 45%, transparent);
   color: var(--text-3);
 }
-/* delete op settles into a short ink dash */
+/* A settled delete keeps a discoverable notch without reading as a censor bar. */
 .rx-strike {
+  appearance: none;
   display: inline-block;
-  width: 26px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--rx-strike);
+  width: 16px;
+  height: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px dashed color-mix(in srgb, var(--rx-strike) 62%, transparent);
+  background: transparent;
   vertical-align: middle;
-  margin: 0 3px;
+  margin: 0 2px;
   cursor: pointer;
-  box-shadow: 0 0 4px color-mix(in srgb, var(--brand) 25%, transparent);
+  transition: border-color var(--t-fast) var(--ease);
 }
-.rx-strike:hover { background: var(--brand); }
+.rx-strike:hover,
+.rx-strike:focus-visible {
+  border-top-color: var(--brand-hover);
+}
+.rx-strike:focus-visible {
+  outline: 1px solid var(--brand-border);
+  outline-offset: 2px;
+}
 /* RX-E17 (boss 拍板): 删/增行区分 — delete rides --accent-red (划掉 = 被移除),
    insert rides --gold (金字 = 新增; film token, theme-invariant), and an
    insert's 原文 view is covered by censor ink (原文无此行 = 墨条盖住). Color is

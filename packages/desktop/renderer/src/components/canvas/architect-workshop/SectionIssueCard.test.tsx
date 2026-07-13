@@ -291,6 +291,80 @@ describe('SectionIssueCard shared controller', () => {
     expect(screen.queryByRole('button', { name: '开始改写' })).toBeNull()
   })
 
+  it('§4.5.10 floating running state replaces the action row with a spinner progress row', () => {
+    render(
+      <MarkerIssueCard
+        issue={issue}
+        status="open"
+        variant="floating"
+        aiActive
+        onManualEdit={vi.fn()}
+        onAIRevise={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    )
+
+    const card = document.querySelector('.aw-marker-card-floating') as HTMLElement
+    expect(card).not.toBeNull()
+    expect(card).toHaveAttribute('data-ai-active', 'true')
+
+    const progress = within(card).getByRole('status')
+    expect(progress).toHaveAttribute('data-ai-progress', 'true')
+    expect(progress.querySelector('.aw-spinner')).not.toBeNull()
+    expect(progress).toHaveTextContent('AI 正在定位并修改')
+
+    expect(within(card).queryByRole('button', { name: '手动改' })).toBeNull()
+    expect(within(card).queryByRole('button', { name: 'AI 改' })).toBeNull()
+    expect(within(card).queryByRole('button', { name: '忽略' })).toBeNull()
+    expect(card.querySelector('.aw-marker-actions')).toBeNull()
+    expect(card.querySelector('.aw-marker-revision-status')).toBeNull()
+  })
+
+  it('§4.5.10 floating terminal retry keeps the three-button action row', () => {
+    render(
+      <MarkerIssueCard
+        issue={issue}
+        status="open"
+        variant="floating"
+        revisionStatus={{ phase: 'conflict', reason: '基于当前正文重新定位并修改' }}
+        onManualEdit={vi.fn()}
+        onAIRetry={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    )
+
+    const card = document.querySelector('.aw-marker-card-floating') as HTMLElement
+    expect(within(card).queryByRole('status')).toBeNull()
+    expect(card.querySelector('.aw-marker-ai-progress')).toBeNull()
+    expect(within(card).getByText('正文已变化')).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '手动改' })).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '忽略' })).toBeInTheDocument()
+  })
+
+  it('§4.5.10 Rail keeps compact AI-active projection (no floating progress row)', () => {
+    render(
+      <MarkerIssueCard
+        issue={issue}
+        status="open"
+        variant="rail"
+        aiActive
+        onSelect={vi.fn()}
+        onManualEdit={vi.fn()}
+        onAIRevise={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    )
+
+    const rail = document.querySelector('.aw-marker-card-rail') as HTMLElement
+    expect(rail.querySelector('.aw-marker-ai-progress')).toBeNull()
+    expect(within(rail).getByText('AI 正在定位并修改')).toBeInTheDocument()
+    expect(rail.querySelector('.aw-marker-revision-status.is-active')).not.toBeNull()
+    expect(
+      rail.querySelector('.aw-marker-btn-primary[data-ai-active="true"]'),
+    ).not.toBeNull()
+  })
+
   it('starts the shared revision stream from one floating-card AI click', async () => {
     const onEnsureInline = vi.fn()
     render(

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { EditorView } from '@codemirror/view'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SectionRevisionChange } from '../../../../../shared/ipc-contract'
 import {
@@ -30,6 +32,7 @@ afterEach(() => {
   cleanup()
   HTMLElement.prototype.scrollIntoView = originalScrollIntoView
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 const BASE =
@@ -48,8 +51,8 @@ function change(
 function makeTarget(
   changes: readonly SectionRevisionChange[],
   phase: SectionRewriteTarget['slot']['phase'] = 'done',
+  sessionId = 'sess-d2r-1',
 ): SectionRewriteTarget {
-  const sessionId = 'sess-d2r-1'
   return {
     slot: {
       issueId: 'issue-1',
@@ -79,6 +82,61 @@ function makeTarget(
     onRestore: vi.fn(),
     onStop: vi.fn(),
     onRetry: vi.fn(),
+  }
+}
+
+/** Canvas host with metrics ready before the editor mounts. */
+function renderInCanvas(
+  ui: ReactNode,
+  options: { emitScrollOnWrite?: boolean } = {},
+): {
+  canvas: HTMLElement
+  rerender: (next: ReactNode) => void
+  setScrollTopSilently: (value: number) => void
+} {
+  const canvas = document.createElement('div')
+  canvas.className = 'aw-section-canvas'
+  canvas.dataset.testid = 'section-canvas'
+  let scrollTopValue = 0
+  Object.defineProperty(canvas, 'scrollTop', {
+    configurable: true,
+    get: () => scrollTopValue,
+    set: (v: number) => {
+      scrollTopValue = Number(v)
+      if (options.emitScrollOnWrite) {
+        canvas.dispatchEvent(new Event('scroll'))
+      }
+    },
+  })
+  Object.defineProperty(canvas, 'clientHeight', {
+    configurable: true,
+    get: () => 80,
+  })
+  Object.defineProperty(canvas, 'scrollHeight', {
+    configurable: true,
+    get: () => 4000,
+  })
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    bottom: 80,
+    right: 400,
+    width: 400,
+    height: 80,
+    toJSON: () => ({}),
+  })
+  document.body.appendChild(canvas)
+  const utils = render(ui, { container: canvas })
+  return {
+    canvas,
+    rerender: (next: ReactNode) => {
+      utils.rerender(next)
+    },
+    setScrollTopSilently: (value: number) => {
+      scrollTopValue = value
+    },
   }
 }
 
@@ -180,5 +238,195 @@ describe('SectionAnnotationEditor D2R projection', () => {
     expect(container.querySelector('.aw-rewrite-fallback-candidate')).toBeNull()
     expect(container.querySelector('.rx-host')).toBeNull()
     expect(container.querySelector('[data-testid="shared-redaction-toolbar"]')).not.toBeNull()
+  })
+
+  it('keeps a settled delete keyboard-focusable and toggles the shared Rx view', async () => {
+    const omegaFrom = BASE.indexOf('Omega')
+    const target = makeTarget([
+      change('delete-omega', omegaFrom, omegaFrom + 'Omega'.length, 'Omega', ''),
+    ])
+    const { container } = render(
+      <SectionAnnotationEditor
+        value={BASE}
+        editable={false}
+        issues={[]}
+        rewriteTarget={target}
+        renderIssueCard={() => null}
+      />,
+    )
+
+    const strike = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>('.rx-strike')
+      expect(element).not.toBeNull()
+      return element!
+    })
+    expect(strike.getAttribute('role')).toBe('button')
+    expect(strike.getAttribute('tabindex')).toBe('0')
+    expect(strike.getAttribute('aria-label')).toBe('已删除内容，切换查看原文')
+    strike.focus()
+    expect(document.activeElement).toBe(strike)
+    fireEvent.keyDown(strike, { key: 'Enter' })
+    expect(target.onToggleView).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('SectionAnnotationEditor §4.5.10 one-shot camera focus', () => {
+  const omegaFrom = BASE.indexOf('Omega')
+  const omegaTo = omegaFrom + 'Omega'.length
+  const omegaChange = () =>
+    change('c-omega', omegaFrom, omegaTo, 'Omega', 'OMEGA')
+  const insertAt = BASE.indexOf('Insert marker here.')
+  const insertChange = () =>
+    change('c-insert', insertAt, insertAt, '', 'NEW ')
+
+  beforeEach(() => {
+    // jsdom coords are flat; map doc pos → vertical offset so local scroll moves.
+    vi.spyOn(EditorView.prototype, 'coordsAtPos').mockImplementation(function (
+      this: EditorView,
+      pos: number,
+    ) {
+      const y = pos * 4
+      return { left: 0, right: 40, top: y, bottom: y + 14 }
+    })
+  })
+
+  function editor(target: SectionRewriteTarget | undefined) {
+    return (
+      <SectionAnnotationEditor
+        value={BASE}
+        editable={false}
+        issues={[]}
+        {...(target ? { rewriteTarget: target } : {})}
+        renderIssueCard={() => null}
+      />
+    )
+  }
+
+  it('centers the first baseline-valid change locally once per sessionId', async () => {
+    const { canvas, rerender } = renderInCanvas(
+      editor(makeTarget([omegaChange()], 'streaming', 'sess-a')),
+    )
+
+    await waitFor(() => {
+      expect(canvas.querySelector('.aw-cm-rewrite-cover')).not.toBeNull()
+    })
+    expect(canvas.scrollTop).toBeGreaterThan(0)
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled()
+    const afterFirst = canvas.scrollTop
+
+    // Document order: insert precedes omega. Extra ops same session must not refocus.
+    rerender(
+      editor(
+        makeTarget(
+          [insertChange(), omegaChange()],
+          'streaming',
+          'sess-a',
+        ),
+      ),
+    )
+    await waitFor(() => {
+      expect(canvas.querySelectorAll('.aw-cm-rewrite-cover').length).toBe(2)
+    })
+    expect(canvas.scrollTop).toBe(afterFirst)
+  })
+
+  it('retry / new sessionId earns a fresh one-shot focus', async () => {
+    const { canvas, rerender } = renderInCanvas(
+      editor(makeTarget([omegaChange()], 'done', 'sess-old')),
+    )
+    await waitFor(() => expect(canvas.scrollTop).toBeGreaterThan(0))
+    canvas.scrollTop = 0
+
+    rerender(editor(makeTarget([omegaChange()], 'streaming', 'sess-retry')))
+    await waitFor(() => expect(canvas.scrollTop).toBeGreaterThan(0))
+  })
+
+  it('consumes the focus opportunity while user-controlled and never delayed-replays', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { canvas, rerender } = renderInCanvas(
+      editor(makeTarget([], 'streaming', 'sess-take')),
+    )
+    await waitFor(() => {
+      expect(canvas.querySelector('.cm-content')).not.toBeNull()
+    })
+
+    fireEvent.wheel(canvas.querySelector('.cm-content')!)
+    expect(canvas.scrollTop).toBe(0)
+
+    rerender(editor(makeTarget([omegaChange()], 'streaming', 'sess-take')))
+    await waitFor(() => {
+      expect(canvas.querySelector('.aw-cm-rewrite-cover')).not.toBeNull()
+    })
+    expect(canvas.scrollTop).toBe(0)
+
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(canvas.scrollTop).toBe(0)
+
+    rerender(editor(makeTarget([omegaChange()], 'streaming', 'sess-later')))
+    await waitFor(() => expect(canvas.scrollTop).toBeGreaterThan(0))
+  })
+
+  it('ignores modifier-only keydown for takeover', async () => {
+    const { canvas, rerender } = renderInCanvas(
+      editor(makeTarget([], 'streaming', 'sess-mod')),
+    )
+    await waitFor(() => {
+      expect(canvas.querySelector('.cm-content')).not.toBeNull()
+    })
+    fireEvent.keyDown(canvas.querySelector('.cm-content')!, { key: 'Shift' })
+
+    rerender(editor(makeTarget([omegaChange()], 'streaming', 'sess-mod')))
+    await waitFor(() => expect(canvas.scrollTop).toBeGreaterThan(0))
+  })
+
+  it('treats pointerdown inside the canvas as user takeover', async () => {
+    const { canvas, rerender } = renderInCanvas(
+      editor(makeTarget([], 'streaming', 'sess-pointer')),
+    )
+    await waitFor(() => {
+      expect(canvas.querySelector('.cm-content')).not.toBeNull()
+    })
+    fireEvent.pointerDown(canvas.querySelector('.cm-content')!)
+
+    rerender(editor(makeTarget([omegaChange()], 'streaming', 'sess-pointer')))
+    await waitFor(() => {
+      expect(canvas.querySelector('.aw-cm-rewrite-cover')).not.toBeNull()
+    })
+    expect(canvas.scrollTop).toBe(0)
+  })
+
+  it('treats non-modifier keydown inside the canvas as user takeover', async () => {
+    const { canvas, rerender } = renderInCanvas(
+      editor(makeTarget([], 'streaming', 'sess-key')),
+    )
+    await waitFor(() => {
+      expect(canvas.querySelector('.cm-content')).not.toBeNull()
+    })
+    fireEvent.keyDown(canvas.querySelector('.cm-content')!, { key: 'a' })
+
+    rerender(editor(makeTarget([omegaChange()], 'streaming', 'sess-key')))
+    await waitFor(() => {
+      expect(canvas.querySelector('.aw-cm-rewrite-cover')).not.toBeNull()
+    })
+    expect(canvas.scrollTop).toBe(0)
+  })
+
+  it('does not treat programmatic focus scroll as user takeover', async () => {
+    const { canvas, rerender, setScrollTopSilently } = renderInCanvas(
+      editor(makeTarget([], 'streaming', 'sess-before-prog')),
+      { emitScrollOnWrite: true },
+    )
+    await waitFor(() => {
+      expect(canvas.querySelector('.cm-content')).not.toBeNull()
+    })
+
+    rerender(editor(makeTarget([omegaChange()], 'streaming', 'sess-prog')))
+    await waitFor(() => expect(canvas.scrollTop).toBeGreaterThan(0))
+    setScrollTopSilently(0)
+
+    rerender(editor(makeTarget([omegaChange()], 'streaming', 'sess-prog-2')))
+    await waitFor(() => expect(canvas.scrollTop).toBeGreaterThan(0))
   })
 })
