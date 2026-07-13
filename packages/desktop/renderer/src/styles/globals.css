@@ -6518,6 +6518,8 @@ button.tx-op-head { cursor: pointer; }
 }
 
 .rx-toolbar {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -6529,6 +6531,46 @@ button.tx-op-head { cursor: pointer; }
   backdrop-filter: blur(10px);
   white-space: nowrap;
   font-family: var(--font-sans);
+}
+
+@property --rx-toolbar-flow-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.rx-toolbar[data-phase="streaming"] {
+  border-color: color-mix(in srgb, var(--brand) 42%, var(--border-default));
+  box-shadow:
+    var(--shadow-md),
+    0 0 14px color-mix(in srgb, var(--brand) 18%, transparent);
+}
+
+.rx-toolbar[data-phase="streaming"]::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--rx-toolbar-flow-angle),
+    transparent 0deg 252deg,
+    color-mix(in srgb, var(--brand) 35%, transparent) 274deg,
+    var(--brand-hover) 298deg,
+    var(--gold) 312deg,
+    transparent 338deg 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: rx-toolbar-edge-flow 2.4s linear infinite;
+}
+
+@keyframes rx-toolbar-edge-flow {
+  to { --rx-toolbar-flow-angle: 360deg; }
 }
 
 .rx-toolbar .stat {
@@ -6590,6 +6632,10 @@ button.tx-op-head { cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
   .rx-toolbar .stat .sp { animation: none; }
+  .rx-toolbar[data-phase="streaming"]::before {
+    --rx-toolbar-flow-angle: 110deg;
+    animation: none;
+  }
 }
 
 /* RX:oppill BEGIN — boards revise-mode hover pill on settled traces */

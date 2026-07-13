@@ -28,6 +28,7 @@ describe('EditorRewriteOverlay', () => {
     expect(screen.getByText('gpt-5')).toBeInTheDocument()
     const toolbar = screen.getByRole('toolbar', { name: 'AI 润色' })
     expect(toolbar).toHaveClass('rx-toolbar')
+    expect(toolbar).toHaveAttribute('data-phase', 'streaming')
     expect(toolbar).not.toHaveClass('ed-rewrite-toolbar')
     expect(screen.getByRole('button', { name: '停止生成' })).toHaveClass('rx-btn')
   })
@@ -74,6 +75,7 @@ describe('EditorRewriteOverlay', () => {
     expect(onAccept).toHaveBeenCalledOnce()
     expect(onRetry).toHaveBeenCalledOnce()
     expect(onReject).toHaveBeenCalledOnce()
+    expect(screen.getByRole('toolbar', { name: 'AI 润色' })).toHaveAttribute('data-phase', 'done')
     expect(screen.getAllByRole('button').every((button) => button.classList.contains('rx-btn'))).toBe(true)
   })
 
@@ -90,12 +92,13 @@ describe('EditorRewriteOverlay', () => {
       />,
     )
     expect(screen.getByText('生成失败：offline')).toBeInTheDocument()
+    expect(screen.getByRole('toolbar', { name: 'AI 润色' })).toHaveAttribute('data-phase', 'error')
     expect(screen.getByRole('button', { name: '重试生成' })).toHaveClass('rx-btn')
     expect(screen.getByRole('button', { name: '关闭' })).toHaveClass('rx-btn')
   })
 
   it('locks the pill and nowrap CSS contract and uses rx ink for the editor region', () => {
-    const css = readFileSync(join(process.cwd(), 'renderer/src/styles/p1-additions.css'), 'utf8')
+    const css = readFileSync(join(process.cwd(), 'renderer/src/styles/globals.css'), 'utf8')
     const editor = readFileSync(
       join(process.cwd(), 'renderer/src/components/right-sidebar/CodeEditor.tsx'),
       'utf8',
@@ -107,6 +110,15 @@ describe('EditorRewriteOverlay', () => {
     expect(editor).toMatch(/'\.cm-ed-covering':\s*\{[^}]*color:\s*'transparent'/s)
     expect(editor).toMatch(/'\.cm-ed-revealing':\s*\{[^}]*var\(--rx-ink\)/s)
     expect(editor).not.toMatch(/'\.cm-ed-region':\s*\{[^}]*brand-soft/s)
+  })
+
+  it('gives only the streaming toolbar a reduced-motion-safe edge flow', () => {
+    const css = readFileSync(join(process.cwd(), 'renderer/src/styles/globals.css'), 'utf8')
+    expect(css).toMatch(/\.rx-toolbar\[data-phase="streaming"\]::before\s*\{[^}]*animation:\s*rx-toolbar-edge-flow/s)
+    expect(css).toMatch(/@keyframes\s+rx-toolbar-edge-flow/)
+    expect(css).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.rx-toolbar\[data-phase="streaming"\]::before\s*\{[^}]*animation:\s*none/s,
+    )
   })
 
   it('centers the portal toolbar on the rewrite anchor and has no revise mode API', () => {
