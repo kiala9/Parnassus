@@ -242,6 +242,43 @@ export function SectionPanel({
   )
   const selectedIssueId =
     markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
+  const activeRevision =
+    markerCtx?.state.mode === 'loaded' ? markerCtx.state.streaming : null
+  const railFocusIssueId =
+    isActive && activeRevision && activeRevision.section === field
+      ? activeRevision.issueId
+      : null
+  const railFocusRequest =
+    railFocusIssueId && activeRevision
+      ? `${activeRevision.streamId}:${railFocusIssueId}`
+      : null
+
+  useEffect(() => {
+    if (!railFocusRequest || !railFocusIssueId) return
+    cancelRailClose()
+    setRailPreviewOpen(true)
+    const frame = window.requestAnimationFrame(() => {
+      const rail = railRef.current
+      if (!rail) return
+      const card = Array.from(
+        rail.querySelectorAll<HTMLElement>('.aw-marker-card-rail[data-issue-id]'),
+      ).find((candidate) => candidate.dataset.issueId === railFocusIssueId)
+      if (!card) return
+      const railRect = rail.getBoundingClientRect()
+      const cardRect = card.getBoundingClientRect()
+      const topInset = 8
+      const bottomInset = 8
+      if (cardRect.top < railRect.top + topInset) {
+        rail.scrollTop += cardRect.top - railRect.top - topInset
+      } else if (cardRect.bottom > railRect.bottom - bottomInset) {
+        rail.scrollTop += cardRect.bottom - railRect.bottom + bottomInset
+      }
+      card
+        .querySelector<HTMLButtonElement>('[data-rail-entry]')
+        ?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [cancelRailClose, railFocusIssueId, railFocusRequest])
 
   // Scroll request scoped to this field (only fire when the requested issue
   // lives in this section).

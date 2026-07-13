@@ -469,6 +469,10 @@
   box-sizing:border-box;
   max-width:calc(100% - 24px);
   pointer-events:auto;
+  border-radius:var(--r-md);
+  background:color-mix(in srgb,var(--film-base) 82%,transparent);
+  -webkit-backdrop-filter:blur(16px) saturate(1.2);
+  backdrop-filter:blur(16px) saturate(1.2);
   container-name:floating-comment;
   container-type:inline-size;
   animation:aw-floating-comment-in var(--t-base) var(--ease-out);
@@ -506,13 +510,20 @@
   animation:none;
 }
 .aw-floating-comment-panel .aw-marker-card::before{display:none}
+.aw-marker-card-floating{
+  background:linear-gradient(145deg,rgba(69,42,38,.9),rgba(21,17,15,.98));
+  box-shadow:0 10px 26px rgba(0,0,0,.42);
+}
 .aw-marker-card-floating .aw-marker-actions{
   display:grid;
   grid-template-columns:repeat(3,minmax(0,1fr));
   gap:6px;
 }
 .aw-marker-card-floating .aw-marker-btn{
+  position:relative;
+  z-index:2;
   min-width:0;
+  pointer-events:auto;
   justify-content:center;
   padding-inline:6px;
   white-space:nowrap;

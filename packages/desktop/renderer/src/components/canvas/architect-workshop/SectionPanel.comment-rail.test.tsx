@@ -299,6 +299,21 @@ describe('SectionPanel comment rail disclosure', () => {
     expect(getRail()).toHaveAttribute('data-open', 'false')
   })
 
+  it('opens and focuses the matching Rail entry when AI revise becomes active', () => {
+    render(harness({ startStream: true }))
+    act(() => {
+      vi.advanceTimersByTime(20)
+    })
+
+    const rail = getRail()
+    const entry = rail.querySelector<HTMLElement>(
+      '.aw-marker-card-rail[data-issue-id="issue-1"] [data-rail-entry]',
+    )
+    expect(rail).toHaveAttribute('data-open', 'true')
+    expect(entry).not.toBeNull()
+    expect(entry).toHaveFocus()
+  })
+
   it('zero issues: no annotation trigger, empty rail still mounted', () => {
     render(harness({ markerIssues: [] }))
     expect(document.querySelector('.aw-section-annot-btn')).toBeNull()

@@ -28,13 +28,19 @@ function anchor(
   issueId: string,
   fragments: readonly DOMRect[],
   scrollLocallyIntoView = vi.fn(),
+  onAction = vi.fn(),
 ): CommentOverlayAnchor {
   return {
     issueId,
     section: 'storyFrame',
     validityToken: `${issueId}:1`,
     renderCard: () => (
-      <button type="button" tabIndex={-1} data-testid={`card-${issueId}`}>
+      <button
+        type="button"
+        tabIndex={-1}
+        data-testid={`card-${issueId}`}
+        onClick={onAction}
+      >
         {issueId}
       </button>
     ),
@@ -273,5 +279,17 @@ describe('CommentOverlayProvider lifetime and replacement', () => {
 
     rerender(<Harness anchors={anchors} scopeKey="4:4" />)
     expect(panel()).toBeNull()
+  })
+
+  it('keeps pointer actions clickable through the pointer-transparent portal layer', () => {
+    const onAction = vi.fn()
+    const anchors = [
+      anchor('A', [domRect(100, 120, 120, 20)], vi.fn(), onAction),
+    ]
+    render(<Harness anchors={anchors} />)
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
+
+    fireEvent.click(screen.getByTestId('card-A'))
+    expect(onAction).toHaveBeenCalledTimes(1)
   })
 })

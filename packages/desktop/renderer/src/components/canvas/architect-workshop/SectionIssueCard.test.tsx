@@ -152,15 +152,18 @@ describe('SectionIssueCard shared controller', () => {
     expect(screen.getByRole('button', { name: /忽略/ })).toBeInTheDocument()
   })
 
-  it('uses the shared card body for floating presentation without adding controls to Tab order', () => {
+  it('keeps floating pointer actions live without adding controls to Tab order', async () => {
+    const onManualEdit = vi.fn()
+    const onAIRevise = vi.fn()
+    const onDismiss = vi.fn()
     render(
       <MarkerIssueCard
         issue={issue}
         status="open"
         variant="floating"
-        onManualEdit={vi.fn()}
-        onAIRevise={vi.fn()}
-        onDismiss={vi.fn()}
+        onManualEdit={onManualEdit}
+        onAIRevise={onAIRevise}
+        onDismiss={onDismiss}
       />,
     )
 
@@ -170,6 +173,14 @@ describe('SectionIssueCard shared controller', () => {
     for (const control of within(card as HTMLElement).getAllByRole('button')) {
       expect(control).toHaveAttribute('tabindex', '-1')
     }
+
+    await userEvent.click(screen.getByRole('button', { name: '手动改' }))
+    await userEvent.click(screen.getByRole('button', { name: '忽略' }))
+    await userEvent.click(screen.getByRole('button', { name: 'AI 改' }))
+    await userEvent.click(screen.getByRole('button', { name: '开始改写' }))
+    expect(onManualEdit).toHaveBeenCalledTimes(1)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    expect(onAIRevise).toHaveBeenCalledWith(issue.suggestion)
   })
 
   it('CompactCard retains section-tag DOM', () => {
