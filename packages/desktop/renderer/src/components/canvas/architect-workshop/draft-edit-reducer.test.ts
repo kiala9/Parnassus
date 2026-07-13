@@ -87,6 +87,57 @@ describe('draftEditReducer AI revision application', () => {
     }
   })
 
+  it('keeps an accepted AI revision when its section editor is closed', () => {
+    const viewing = reduce(initialDraftEditState, {
+      type: 'INIT',
+      draftIndex: 1,
+      activeRevision: 2,
+      original: content(),
+    })
+    const accepted = reduce(viewing, {
+      type: 'APPLY_AI_REVISION',
+      field: 'storyFrame',
+      value: 'story accepted from AI',
+    })
+
+    const closed = reduce(accepted, {
+      type: 'TOGGLE_FIELD',
+      field: 'storyFrame',
+    })
+
+    expect(closed.mode).toBe('working')
+    if (closed.mode === 'working') {
+      expect(closed.editingFields).toEqual([])
+      expect(closed.editDraft.storyFrame).toBe('story accepted from AI')
+      expect(closed.original.storyFrame).toBe('story original')
+      expect(hasDirtyFields(closed)).toBe(true)
+    }
+  })
+
+  it('returns to viewing when the last clean section editor is closed', () => {
+    const viewing = reduce(initialDraftEditState, {
+      type: 'INIT',
+      draftIndex: 1,
+      activeRevision: 2,
+      original: content(),
+    })
+    const working = reduce(viewing, {
+      type: 'START_EDIT',
+      field: 'storyFrame',
+      original: content(),
+    })
+
+    const closed = reduce(working, {
+      type: 'TOGGLE_FIELD',
+      field: 'storyFrame',
+    })
+
+    expect(closed.mode).toBe('viewing')
+    if (closed.mode === 'viewing') {
+      expect(closed.original.storyFrame).toBe('story original')
+    }
+  })
+
   it('does not apply accepted AI revisions while saving or idle', () => {
     const viewing = reduce(initialDraftEditState, {
       type: 'INIT',

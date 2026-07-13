@@ -463,8 +463,8 @@ export function SectionPanel({
           className="aw-section-action aw-section-edit-btn"
           onClick={() => onToggleEdit(field)}
           disabled={effDisabled}
-          title={isEditing ? '取消编辑此段' : '编辑此段'}
-          aria-label={isEditing ? `取消编辑 ${field}` : `编辑 ${field}`}
+          title={isEditing ? '结束编辑此段' : '编辑此段'}
+          aria-label={isEditing ? `结束编辑 ${field}` : `编辑 ${field}`}
         >
           {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
         </button>

@@ -570,6 +570,58 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
       expect(document.activeElement!.closest('[inert]')).toBeNull()
     })
   })
+
+  it('keeps a dirty section visible and saves it after the section editor closes', async () => {
+    installMusesMocks(makeDraft())
+    const pipeline = window.muses?.pipeline
+    if (!pipeline) throw new Error('Missing pipeline mock')
+    vi.mocked(pipeline.saveManualBookBibleEdit).mockResolvedValue({
+      draftIndex: 1,
+      revision: 3,
+    })
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+    await within(container).findByText('V2 story active')
+
+    await userEvent.click(within(container).getByRole('button', { name: '编辑 storyFrame' }))
+    const cmContent = await waitFor(() => {
+      const node = container.querySelector<HTMLElement>(
+        '.aw-cm-host[data-editable="true"] .cm-content',
+      )
+      expect(node).not.toBeNull()
+      return node!
+    })
+    const view = EditorView.findFromDOM(cmContent)
+    if (!view) throw new Error('Expected CodeMirror EditorView for storyFrame edit')
+    const acceptedText = 'Accepted rewrite persists after closing'
+    act(() => {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: acceptedText },
+      })
+    })
+
+    await userEvent.click(within(container).getByRole('button', { name: '结束编辑 storyFrame' }))
+
+    expect(await within(container).findByText(acceptedText)).toBeInTheDocument()
+    expect(within(container).getByRole('button', { name: '编辑 storyFrame' })).toBeInTheDocument()
+    const footer = container.querySelector<HTMLElement>('footer.aw-actions')
+    if (!footer) throw new Error('Missing workshop footer')
+    const saveButton = within(footer).getByRole('button', { name: '保存' })
+    expect(saveButton).toBeEnabled()
+
+    await userEvent.click(saveButton)
+
+    await waitFor(() => {
+      expect(pipeline.saveManualBookBibleEdit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bookId: 'book-1',
+          fromDraftIndex: 1,
+          edited: expect.objectContaining({ storyFrame: acceptedText }),
+        }),
+      )
+    })
+  })
 })
 
 describe('ArchitectWorkshop audit navigation', () => {

@@ -560,11 +560,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     kind: 'commit' | 'fork',
   ) => {
     if (editState.mode !== 'working' || !activeDraft) return
-    const base = extractEditable(activeDraft)
-    const payload: BookBibleDraftEditableContent = { ...base }
-    for (const f of editState.editingFields) {
-      payload[f] = editState.editDraft[f]
-    }
+    const payload: BookBibleDraftEditableContent = { ...editState.editDraft }
     editDispatch(
       kind === 'fork'
         ? { type: 'START_FORK', label }
@@ -777,8 +773,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       : activeDraft.activeRevision ?? 1
   const viewedEditable = activeDraft === null
     ? null
-    : editState.mode !== 'idle' && editStateMatchesViewer
-      ? editState.original
+    : editStateMatchesViewer &&
+        (editState.mode === 'working' || editState.mode === 'saving')
+      ? editState.editDraft
+      : editState.mode === 'viewing' && editStateMatchesViewer
+        ? editState.original
       : extractEditable(activeDraft)
   const viewerCharacterCount = viewedEditable === null
     ? 0
