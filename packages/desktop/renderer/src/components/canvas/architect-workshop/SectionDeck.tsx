@@ -233,12 +233,22 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
                 }
                 aria-selected={isActive}
                 aria-current={isActive ? 'step' : undefined}
+                aria-label={
+                  meta.issueCount > 0
+                    ? `${meta.label}，${meta.issueCount} 条待处理建议`
+                    : meta.label
+                }
                 tabIndex={focusIndex === index ? 0 : -1}
                 onClick={() => goTo(field)}
                 onKeyDown={(event) => onChipKeyDown(event, index)}
                 onFocus={() => setFocusIndex(index)}
               >
                 <span className="aw-progress-label">{meta.label}</span>
+                {meta.issueCount > 0 && (
+                  <span className="aw-progress-badge" aria-hidden="true">
+                    {meta.issueCount > 9 ? '9+' : meta.issueCount}
+                  </span>
+                )}
                 <i
                   className="aw-progress-line"
                   data-status={sectionStatus ?? 'none'}

@@ -241,7 +241,7 @@ describe('SectionDeck progress + edges (T2)', () => {
     const progress = within(header).getByRole('tablist', { name: '正文五节' })
     expect(within(progress).getAllByRole('tab')).toHaveLength(5)
     expect(progress.querySelector('.aw-progress-index')).toBeNull()
-    expect(progress.querySelector('.aw-progress-badge')).toBeNull()
+    expect(progress.querySelectorAll('.aw-progress-badge')).toHaveLength(2)
   })
 
   it('moves the reviewer spinner into the pending viewer-status pill', () => {
@@ -289,12 +289,39 @@ describe('SectionDeck progress + edges (T2)', () => {
     expect(onChange).toHaveBeenCalledWith('roles')
   })
 
-  it('keeps issue counts out of the compact top selector and in edge navigation', () => {
+  it('shows unresolved issue counts in both the compact selector and edge navigation', () => {
     render(deck('roles'))
     const progress = progressNav()
-    expect(progress.querySelector('.aw-progress-badge')).toBeNull()
+    const volumeTab = within(progress).getByRole('tab', {
+      name: '卷纲，2 条待处理建议',
+    })
+    expect(volumeTab.querySelector('.aw-progress-badge')).toHaveTextContent('2')
+    expect(
+      within(progress).getByRole('tab', { name: '世界设定' })
+        .querySelector('.aw-progress-badge'),
+    ).toBeNull()
     expect(screen.getByRole('button', { name: /上一节：卷纲/ })).toHaveTextContent('2')
     expect(screen.getByRole('button', { name: /下一节：规则/ })).toHaveTextContent('1')
+  })
+
+  it('clamps the visible badge to 9+ while exposing the exact count, then removes it at zero', () => {
+    const crowdedMeta = {
+      ...SECTION_META,
+      roles: { ...SECTION_META.roles, issueCount: 12 },
+    }
+    const { rerender } = render(deck('roles', vi.fn(), crowdedMeta))
+    const crowdedTab = within(progressNav()).getByRole('tab', {
+      name: '角色，12 条待处理建议',
+    })
+    expect(crowdedTab.querySelector('.aw-progress-badge')).toHaveTextContent('9+')
+    expect(crowdedTab.querySelector('.aw-progress-badge')).toHaveAttribute(
+      'aria-hidden',
+      'true',
+    )
+
+    rerender(deck('roles'))
+    const clearedTab = within(progressNav()).getByRole('tab', { name: '角色' })
+    expect(clearedTab.querySelector('.aw-progress-badge')).toBeNull()
   })
 
   it('keeps boundary edge controls visible and disabled as the boss exception', async () => {

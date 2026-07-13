@@ -592,6 +592,7 @@
   margin:0;
 }
 .aw-section-progress .aw-progress-step{
+  position:relative;
   min-width:0;height:34px;
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
   padding:0 3px;border:1px solid transparent;border-radius:var(--r-sm);
@@ -614,6 +615,11 @@
   box-shadow:0 0 8px color-mix(in srgb,var(--brand) 42%,transparent);
 }
 .aw-section-progress .aw-progress-step.is-partial .aw-progress-line{background:var(--accent-amber)}
+.aw-progress-badge{
+  position:absolute;top:3px;right:4px;
+  opacity:.58;pointer-events:none;
+}
+.aw-section-progress .aw-progress-step.is-active .aw-progress-badge{opacity:1}
 .aw-viewer-state{
   min-width:96px;
   display:flex;align-items:center;justify-content:flex-end;gap:7px;
@@ -998,7 +1004,7 @@
   letter-spacing:.14em;
 }
 .aw-edge-index{color:var(--brand-hover);font:600 7px/1 var(--font-mono)}
-.aw-edge-badge{
+.aw-edge-badge,.aw-progress-badge{
   min-width:12px;height:12px;padding:0 3px;border-radius:var(--r-pill);
   font:600 8px/12px var(--font-mono);text-align:center;
   color:var(--text-1);background:var(--brand);
