@@ -210,6 +210,7 @@ function InlineCard({
   floating = false,
 }: MarkerIssueCardProps & { floating?: boolean }) {
   const sevCls = severityClass(issue.severity)
+  const suggestion = issue.suggestion.trim()
   const [promptOpen, setPromptOpen] = useState(false)
   const [promptValue, setPromptValue] = useState(issue.suggestion)
   const promptRef = useRef<HTMLTextAreaElement>(null)
@@ -293,8 +294,18 @@ function InlineCard({
             type="button"
             className="aw-marker-btn aw-marker-btn-primary"
             tabIndex={transientTabIndex}
-            onClick={() => setPromptOpen(true)}
-            disabled={disabled || !onAIRevise}
+            onClick={() => {
+              if (floating) {
+                onAIRevise?.(suggestion)
+                return
+              }
+              setPromptOpen(true)
+            }}
+            disabled={
+              disabled ||
+              !onAIRevise ||
+              (floating && suggestion.length === 0)
+            }
             title="AI 辅助修改"
           >
             <IconWand size={11} />

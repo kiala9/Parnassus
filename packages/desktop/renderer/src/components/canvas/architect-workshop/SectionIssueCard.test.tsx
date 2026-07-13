@@ -177,10 +177,49 @@ describe('SectionIssueCard shared controller', () => {
     await userEvent.click(screen.getByRole('button', { name: '手动改' }))
     await userEvent.click(screen.getByRole('button', { name: '忽略' }))
     await userEvent.click(screen.getByRole('button', { name: 'AI 改' }))
-    await userEvent.click(screen.getByRole('button', { name: '开始改写' }))
     expect(onManualEdit).toHaveBeenCalledTimes(1)
     expect(onDismiss).toHaveBeenCalledTimes(1)
     expect(onAIRevise).toHaveBeenCalledWith(issue.suggestion)
+    expect(screen.queryByRole('button', { name: '开始改写' })).toBeNull()
+  })
+
+  it('starts the shared revision stream from one floating-card AI click', async () => {
+    const onEnsureInline = vi.fn()
+    render(
+      withMarkers(
+        <SectionIssueCard
+          issue={issue}
+          status="open"
+          variant="floating"
+          field="roles"
+          bookId="book-1"
+          onManualEdit={vi.fn()}
+          onEnsureInline={onEnsureInline}
+        />,
+      ),
+    )
+
+    const aiButton = screen.getByRole('button', { name: 'AI 改' })
+    await waitFor(() => expect(aiButton).toBeEnabled())
+    await userEvent.click(aiButton)
+
+    await waitFor(() => {
+      expect(window.muses?.pipeline.startBookBibleRevisionStream).toHaveBeenCalledWith({
+        bookId: 'book-1',
+        draftIndex: 0,
+        baseRevision: 1,
+        section: issue.section,
+        issueId: issue.id,
+        prompt: issue.suggestion,
+      })
+    })
+    expect(onEnsureInline).toHaveBeenCalledTimes(1)
+    expect(readState()).toMatchObject({
+      selectedIssueId: issue.id,
+      streamingIssueId: issue.id,
+      streamId: 'stream-1',
+      streamStatus: 'streaming',
+    })
   })
 
   it('CompactCard retains section-tag DOM', () => {

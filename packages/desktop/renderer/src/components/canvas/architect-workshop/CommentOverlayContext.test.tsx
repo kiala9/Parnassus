@@ -4,11 +4,13 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import {
   CommentOverlayProvider,
   useOptionalCommentOverlay,
   type CommentOverlayAnchor,
 } from './CommentOverlayContext'
+import { MarkerIssueCard } from './MarkerIssueCard'
 
 function domRect(left: number, top: number, width: number, height: number): DOMRect {
   return {
@@ -172,6 +174,37 @@ afterEach(() => {
 })
 
 describe('CommentOverlayProvider lifetime and replacement', () => {
+  it('routes a one-click floating AI action through the portal hit target', () => {
+    const onAIRevise = vi.fn()
+    const issue: MarkerIssue = {
+      id: 'A',
+      dimension: '世界一致性',
+      severity: 'warn',
+      section: 'storyFrame',
+      evidence: '旧规则',
+      description: '规则边界不够清晰',
+      suggestion: '补全规则边界',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 3 },
+    }
+    const target = anchor('A', [domRect(100, 120, 120, 20)])
+    target.renderCard = () => (
+      <MarkerIssueCard
+        issue={issue}
+        status="open"
+        variant="floating"
+        onAIRevise={onAIRevise}
+      />
+    )
+    render(<Harness anchors={[target]} />)
+
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
+    fireEvent.pointerEnter(panel()!)
+    fireEvent.click(screen.getByRole('button', { name: 'AI 改' }))
+
+    expect(onAIRevise).toHaveBeenCalledWith(issue.suggestion)
+    expect(screen.queryByRole('button', { name: '开始改写' })).toBeNull()
+  })
+
   it('expires after 3000 ms and suppresses the same hover session until leave/re-enter', () => {
     const anchors = [anchor('A', [domRect(100, 120, 120, 20)])]
     render(<Harness anchors={anchors} />)

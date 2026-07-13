@@ -1265,7 +1265,7 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     expect(container.textContent).not.toMatch(/cosmos|mystery/)
   })
 
-  it('T5-2. Inline prompt-flow start → identical single target surface', async () => {
+  it('T5-2. Floating one-click start → identical single target surface', async () => {
     const { container } = render(
       harness({
         field: 'storyFrame',
@@ -1277,9 +1277,8 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     await waitFor(() => {
       expect(container.querySelector('.aw-marker-card')).not.toBeNull()
     })
-    const inline = container.querySelector('.aw-marker-card:not(.aw-marker-card-rail)') as HTMLElement
-    await userEvent.click(within(inline).getByRole('button', { name: 'AI 改' }))
-    await userEvent.click(within(inline).getByRole('button', { name: '开始改写' }))
+    const floating = container.querySelector('.aw-marker-card-floating') as HTMLElement
+    await userEvent.click(within(floating).getByRole('button', { name: 'AI 改' }))
 
     await waitFor(() => {
       assertSingleRewriteTarget(container)
