@@ -612,37 +612,73 @@ function RewriteCoverContent({
     )
   }
 
+  // Settled: port Transcript RedactionSpan toggle semantics so delete dash,
+  // showing-old/new rx-trace, and insert-old veil are all bidirectional
+  // mouse+keyboard view switches (pure view — accept still lands revised).
   const showingOld = trace.view === 'old'
-  const content = trace.kind === 'delete' && !showingOld ? (
-    onToggleView ? (
+  const onSettledKeyDown = (
+    event: { key: string; preventDefault: () => void },
+  ): void => {
+    if (!onToggleView) return
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    onToggleView()
+  }
+  const content =
+    trace.kind === 'delete' && !showingOld ? (
+      onToggleView ? (
+        <span
+          className="rx-strike"
+          role="button"
+          tabIndex={0}
+          aria-label="已删除内容，切换查看原文"
+          onClick={onToggleView}
+          onKeyDown={onSettledKeyDown}
+        />
+      ) : (
+        <span className="rx-strike" aria-label="已删除内容" />
+      )
+    ) : trace.kind === 'insert' && showingOld ? (
+      onToggleView ? (
+        <span
+          className="rx-bar rx-ins-veil"
+          role="button"
+          tabIndex={0}
+          aria-label="原文无此内容（点击切回改文）"
+          onClick={onToggleView}
+          onKeyDown={onSettledKeyDown}
+        >
+          <span className="rx-ghost">{candidate || '\u00a0'}</span>
+        </span>
+      ) : (
+        <span className="rx-bar rx-ins-veil" aria-label="原文无此内容">
+          <span className="rx-ghost">{candidate || '\u00a0'}</span>
+        </span>
+      )
+    ) : onToggleView ? (
       <span
-        className="rx-strike"
+        className={`rx-trace${showingOld ? ' showing-old' : ''}${
+          trace.kind === 'insert' ? ' rx-ins-new' : ''
+        }`}
         role="button"
         tabIndex={0}
-        aria-label="已删除内容，切换查看原文"
+        aria-label={
+          showingOld ? '原文（点击切回改文）' : '本处已修改（点击查看原文）'
+        }
         onClick={onToggleView}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return
-          event.preventDefault()
-          onToggleView()
-        }}
-      />
+        onKeyDown={onSettledKeyDown}
+      >
+        {showingOld ? originalText : candidate}
+      </span>
     ) : (
-      <span className="rx-strike" aria-label="已删除内容" />
+      <span
+        className={`rx-trace${showingOld ? ' showing-old' : ''}${
+          trace.kind === 'insert' ? ' rx-ins-new' : ''
+        }`}
+      >
+        {showingOld ? originalText : candidate}
+      </span>
     )
-  ) : trace.kind === 'insert' && showingOld ? (
-    <span className="rx-bar rx-ins-veil" aria-label="原文无此内容">
-      <span className="rx-ghost">{candidate || '\u00a0'}</span>
-    </span>
-  ) : (
-    <span
-      className={`rx-trace${showingOld ? ' showing-old' : ''}${
-        trace.kind === 'insert' ? ' rx-ins-new' : ''
-      }`}
-    >
-      {showingOld ? originalText : candidate}
-    </span>
-  )
   return (
     <span
       className="rx-host"

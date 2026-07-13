@@ -342,7 +342,7 @@ describe('SectionIssueCard shared controller', () => {
     expect(within(card).getByRole('button', { name: '忽略' })).toBeInTheDocument()
   })
 
-  it('§4.5.10 Rail keeps compact AI-active projection (no floating progress row)', () => {
+  it('Rail running state replaces the action row with the shared spinner progress row', () => {
     render(
       <MarkerIssueCard
         issue={issue}
@@ -357,12 +357,16 @@ describe('SectionIssueCard shared controller', () => {
     )
 
     const rail = document.querySelector('.aw-marker-card-rail') as HTMLElement
-    expect(rail.querySelector('.aw-marker-ai-progress')).toBeNull()
-    expect(within(rail).getByText('AI 正在定位并修改')).toBeInTheDocument()
-    expect(rail.querySelector('.aw-marker-revision-status.is-active')).not.toBeNull()
-    expect(
-      rail.querySelector('.aw-marker-btn-primary[data-ai-active="true"]'),
-    ).not.toBeNull()
+    const progress = within(rail).getByRole('status')
+    expect(progress).toHaveAttribute('data-ai-progress', 'true')
+    expect(progress.querySelector('.aw-spinner')).not.toBeNull()
+    expect(progress).toHaveTextContent('AI 正在定位并修改')
+
+    expect(rail.querySelector('.aw-marker-revision-status.is-active')).toBeNull()
+    expect(rail.querySelector('.aw-marker-rail-actions')).toBeNull()
+    expect(within(rail).queryByRole('button', { name: '手动改' })).toBeNull()
+    expect(within(rail).queryByRole('button', { name: 'AI 改' })).toBeNull()
+    expect(within(rail).queryByRole('button', { name: '忽略' })).toBeNull()
   })
 
   it('starts the shared revision stream from one floating-card AI click', async () => {
@@ -753,9 +757,12 @@ describe('SectionIssueCard shared controller', () => {
         if (terminal === 'reviewing') {
           expect(rail?.getAttribute('data-ai-active')).toBe('true')
           expect(inline?.getAttribute('data-ai-active')).toBe('true')
-          expect(within(rail as HTMLElement).getByRole('button', { name: '手动改' })).toBeDisabled()
-          expect(within(rail as HTMLElement).getByRole('button', { name: 'AI 改' })).toBeDisabled()
-          expect(within(rail as HTMLElement).getByRole('button', { name: '忽略' })).toBeDisabled()
+          const progress = within(rail as HTMLElement).getByRole('status')
+          expect(progress).toHaveAttribute('data-ai-progress', 'true')
+          expect(progress).toHaveTextContent('AI 正在定位并修改')
+          expect(within(rail as HTMLElement).queryByRole('button', { name: '手动改' })).toBeNull()
+          expect(within(rail as HTMLElement).queryByRole('button', { name: 'AI 改' })).toBeNull()
+          expect(within(rail as HTMLElement).queryByRole('button', { name: '忽略' })).toBeNull()
           expect(document.body.textContent).not.toContain('new world text')
         } else {
           expect(rail?.getAttribute('data-ai-active')).toBe('false')
@@ -775,17 +782,10 @@ describe('SectionIssueCard shared controller', () => {
       const callsBefore = start.mock.calls.length
       const rail = document.querySelector('.aw-marker-card-rail') as HTMLElement
       if (terminal === 'reviewing') {
-        await userEvent.click(within(rail).getByRole('button', { name: 'AI 改' }))
+        expect(within(rail).queryByRole('button', { name: 'AI 改' })).toBeNull()
         expect(start.mock.calls.length).toBe(callsBefore)
       } else {
         expect(within(rail).getByRole('button', { name: '重试' })).toBeInTheDocument()
-      }
-
-      if (terminal === 'reviewing') {
-        const aiBtn = document.querySelector(
-          '.aw-marker-card-rail .aw-marker-btn-primary[data-ai-active="true"]',
-        )
-        expect(aiBtn).not.toBeNull()
       }
     },
   )

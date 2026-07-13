@@ -116,17 +116,19 @@ function RailCard({
         {suggestion.length > 0 && (
           <p className="aw-marker-sugg">{suggestion}</p>
         )}
-        {(aiActive || revisionStatus) && (
+        {/* Running/reviewing owns the footer progress row; keep terminal copy here. */}
+        {revisionStatus && !aiActive && (
           <RevisionStatusLine
-            aiActive={aiActive}
-            {...(revisionStatus ? { status: revisionStatus } : {})}
+            aiActive={false}
+            status={revisionStatus}
           />
         )}
         {aiUnavailableReason && (
           <p className="aw-marker-revision-note">{aiUnavailableReason}</p>
         )}
       </button>
-      {!isInert && (
+      {!isInert && aiActive && <AiRunningProgressRow />}
+      {!isInert && !aiActive && (
         <div className="aw-marker-rail-actions">
           <button
             type="button"
@@ -140,7 +142,7 @@ function RailCard({
           </button>
           <button
             type="button"
-            className={`aw-marker-btn aw-marker-btn-primary${aiActive ? ' is-ai-active' : ''}`}
+            className="aw-marker-btn aw-marker-btn-primary"
             onClick={() => {
               if (mutationsLocked) return
               if (revisionStatus) onAIRetry?.()
@@ -151,7 +153,6 @@ function RailCard({
               (revisionStatus ? !onAIRetry : !onAIRevise)
             }
             title={aiUnavailableReason ?? (revisionStatus ? '基于当前正文重新定位并修改' : 'AI 辅助修改')}
-            data-ai-active={aiActive ? 'true' : 'false'}
           >
             <IconWand size={11} />
             <span>{revisionStatus ? '重试' : 'AI 改'}</span>
@@ -311,17 +312,7 @@ function InlineCard({
         <p className="aw-marker-revision-note">{aiUnavailableReason}</p>
       )}
 
-      {!isInert && floating && aiActive && (
-        <div
-          className="aw-marker-ai-progress"
-          role="status"
-          aria-live="polite"
-          data-ai-progress="true"
-        >
-          <span className="aw-spinner aw-spinner-sm" aria-hidden="true" />
-          <span>AI 正在定位并修改</span>
-        </div>
-      )}
+      {!isInert && floating && aiActive && <AiRunningProgressRow />}
 
       {!isInert && !aiActive && !promptOpen && (
         <div className="aw-marker-actions" ref={actionsRef}>
@@ -434,6 +425,20 @@ function InlineCard({
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+function AiRunningProgressRow(): JSX.Element {
+  return (
+    <div
+      className="aw-marker-ai-progress"
+      role="status"
+      aria-live="polite"
+      data-ai-progress="true"
+    >
+      <span className="aw-spinner aw-spinner-sm" aria-hidden="true" />
+      <span>AI 正在定位并修改</span>
     </div>
   )
 }

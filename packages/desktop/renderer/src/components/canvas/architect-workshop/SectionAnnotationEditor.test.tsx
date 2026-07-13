@@ -240,12 +240,12 @@ describe('SectionAnnotationEditor D2R projection', () => {
     expect(container.querySelector('[data-testid="shared-redaction-toolbar"]')).not.toBeNull()
   })
 
-  it('keeps a settled delete keyboard-focusable and toggles the shared Rx view', async () => {
+  it('lets a settled delete toggle from revised to original and back', async () => {
     const omegaFrom = BASE.indexOf('Omega')
     const target = makeTarget([
       change('delete-omega', omegaFrom, omegaFrom + 'Omega'.length, 'Omega', ''),
     ])
-    const { container } = render(
+    const { container, rerender } = render(
       <SectionAnnotationEditor
         value={BASE}
         editable={false}
@@ -266,6 +266,62 @@ describe('SectionAnnotationEditor D2R projection', () => {
     strike.focus()
     expect(document.activeElement).toBe(strike)
     fireEvent.keyDown(strike, { key: 'Enter' })
+    expect(target.onToggleView).toHaveBeenCalledTimes(1)
+
+    const originalTarget: SectionRewriteTarget = {
+      ...target,
+      slot: { ...target.slot, view: 'old' },
+    }
+    rerender(
+      <SectionAnnotationEditor
+        value={BASE}
+        editable={false}
+        issues={[]}
+        rewriteTarget={originalTarget}
+        renderIssueCard={() => null}
+      />,
+    )
+
+    const original = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>('.rx-trace.showing-old')
+      expect(element).not.toBeNull()
+      return element!
+    })
+    expect(original.getAttribute('role')).toBe('button')
+    expect(original.getAttribute('tabindex')).toBe('0')
+    expect(original.getAttribute('aria-label')).toBe('原文（点击切回改文）')
+    fireEvent.keyDown(original, { key: 'Enter' })
+    expect(target.onToggleView).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets an insertion veil switch from original back to revised view', async () => {
+    const insertAt = BASE.indexOf('Insert marker here.')
+    const target = makeTarget([
+      change('insert-new', insertAt, insertAt, '', 'NEW '),
+    ])
+    const originalTarget: SectionRewriteTarget = {
+      ...target,
+      slot: { ...target.slot, view: 'old' },
+    }
+    const { container } = render(
+      <SectionAnnotationEditor
+        value={BASE}
+        editable={false}
+        issues={[]}
+        rewriteTarget={originalTarget}
+        renderIssueCard={() => null}
+      />,
+    )
+
+    const veil = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>('.rx-ins-veil')
+      expect(element).not.toBeNull()
+      return element!
+    })
+    expect(veil.getAttribute('role')).toBe('button')
+    expect(veil.getAttribute('tabindex')).toBe('0')
+    expect(veil.getAttribute('aria-label')).toBe('原文无此内容（点击切回改文）')
+    fireEvent.keyDown(veil, { key: 'Enter' })
     expect(target.onToggleView).toHaveBeenCalledTimes(1)
   })
 })
