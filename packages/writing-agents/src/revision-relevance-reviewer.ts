@@ -2,7 +2,7 @@
  * RevisionRelevanceReviewerAgent — P2-8 Call B for reaudit harness.
  *
  * Independently judges whether a user's revision actually addresses the
- * previous reviewer's feedback. Output is pass/fail + ≤30-char Chinese
+ * previous reviewer's feedback. Output is pass/fail + a concise Chinese
  * rationale; NOT included in the main score (anti-bias decision).
  *
  * The main score (Call A) comes from FoundationReviewerAgent invoked
@@ -49,11 +49,9 @@ export interface RevisionRelevanceInput {
 
 export interface RevisionRelevanceResult {
   passed: boolean
-  /** Truncated to 30 chars by parser. */
+  /** Concise rationale preserved verbatim for the audit surface. */
   rationale: string
 }
-
-const RATIONALE_MAX_CHARS = 30
 
 export class RevisionRelevanceReviewerAgent extends BaseAgent<
   RevisionRelevanceInput,
@@ -123,7 +121,7 @@ export function buildRelevanceSystemPrompt(): string {
 - 未切中 = 改动散乱 / 改的字段跟反馈不相关 / 仅微调表面
 
 ## 输出格式（严格 JSON，无额外说明文字）
-{ "passed": true | false, "rationale": "≤ 30 字中文" }`
+{ "passed": true | false, "rationale": "简洁中文短句" }`
 }
 
 export function buildRelevanceUserMessage(input: RevisionRelevanceInput): string {
@@ -191,12 +189,5 @@ export function parseRelevanceResult(raw: string): RevisionRelevanceResult {
   }
 
   const { passed, rationale } = parsed as { passed: boolean; rationale: string }
-  // 4. Truncate rationale to 30 chars (UI guarantee)
-  return {
-    passed,
-    rationale:
-      rationale.length > RATIONALE_MAX_CHARS
-        ? `${rationale.slice(0, RATIONALE_MAX_CHARS)}…`
-        : rationale,
-  }
+  return { passed, rationale }
 }

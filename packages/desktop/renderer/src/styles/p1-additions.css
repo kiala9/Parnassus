@@ -4523,15 +4523,6 @@
   white-space:nowrap;
   text-overflow:ellipsis;
 }
-.aw-audit-panel.aw-audit-glass .aw-dim-subtitle{
-  display:block;
-  overflow:hidden;
-  margin-top:2px;
-  color:var(--text-4);
-  font:400 10px/1.2 var(--font-sans);
-  white-space:nowrap;
-  text-overflow:ellipsis;
-}
 .aw-dim-track{position:relative;height:4px;border-radius:2px;background:rgba(255,255,255,.07)}
 .aw-dim-track::after{
   position:absolute;
@@ -4667,12 +4658,17 @@
 .aw-audit-summary-toggle:hover{color:var(--text-2)}
 .aw-audit-summary-toggle:focus-visible{outline:1px solid var(--brand);outline-offset:2px}
 .aw-audit-surface{
+  flex:0 0 auto;
   overflow:hidden;
   margin:0 1px 0 4px;
   border:1px solid var(--border);
   border-radius:var(--r-sm);
   background:rgba(21,17,15,.58);
 }
+.aw-audit-panel.aw-audit-glass .aw-diff-stats-card,
+.aw-audit-panel.aw-audit-glass .aw-audit-main,
+.aw-audit-panel.aw-audit-glass .aw-audit-summary,
+.aw-audit-panel.aw-audit-glass .aw-audit-foot{flex:0 0 auto}
 .aw-audit-surface-head{
   min-height:28px;
   display:flex;

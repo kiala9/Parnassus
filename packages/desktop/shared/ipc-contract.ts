@@ -398,7 +398,7 @@ export interface BookBibleReviewResult {
    */
   revisionRelevance?: {
     passed: boolean
-    rationale: string  // 中文短句 ≤ 30 字
+    rationale: string  // 简洁中文短句；renderer 负责完整显示
     diffStats: ReadonlyArray<{
       field: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
       added: number

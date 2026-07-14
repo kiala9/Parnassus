@@ -56,7 +56,7 @@ function makeDraft(overallFeedback = '结构骨架立得住，但角色驱动力
     passed: false,
     totalScore: 72,
     dimensions: [
-      { name: '世界一致性', score: 82, feedback: '世界规则自洽。' },
+      { name: '世界一致性（世界观是否内洽）', score: 82, feedback: '世界规则自洽。' },
       { name: '角色驱动力', score: 68, feedback: '角色仍缺少即时压力。' },
       { name: '长线承载力', score: 55, feedback: '卷间因果需要补齐。' },
     ],
@@ -156,6 +156,9 @@ describe('AuditPanel integrated mockup parity', () => {
     expect(engagedCss).toContain('container-type:inline-size')
     expect(engagedCss).toContain('.aw-dim-track::after')
     expect(engagedCss).toContain('.aw-audit-panel.aw-audit-glass>.aw-marker-batch-bar')
+    expect(engagedCss).toMatch(
+      /\.aw-audit-surface\s*\{[^}]*flex:0 0 auto/,
+    )
   })
 
   it('renders the glass header, parent diff, score rail, dimension tracks, summary, and footer hierarchy', async () => {
@@ -186,6 +189,12 @@ describe('AuditPanel integrated mockup parity', () => {
     expect(roleRow.querySelector('.aw-dim-fill')).toHaveStyle({ width: '68%' })
     expect(roleRow.querySelector('.aw-dim-score')).toHaveTextContent('68')
     expect(roleRow.querySelector('.aw-dim-issue-count')).toHaveTextContent('1')
+
+    const worldRow = screen.getByRole('button', { name: /世界一致性/ })
+    const worldTitle = worldRow.querySelector('.aw-dim-name')
+    expect(worldTitle).toHaveTextContent('世界一致性')
+    expect(worldTitle).toHaveAttribute('title', '世界观是否内洽')
+    expect(worldTitle?.querySelector('.aw-dim-subtitle')).toBeNull()
 
     expect(panel.querySelector('blockquote.aw-audit-summary')).toHaveTextContent('结构骨架立得住')
     expect(panel.querySelector('.aw-audit-summary-by')).toHaveTextContent('Auditor · 架构师总评')

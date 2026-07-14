@@ -33,6 +33,16 @@ function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   return 'green'
 }
 
+function splitDimensionName(name: string): { label: string; description?: string } {
+  const open = name.indexOf('（')
+  if (open === -1 || !name.endsWith('）')) return { label: name }
+
+  return {
+    label: name.slice(0, open),
+    description: name.slice(open + 1, -1),
+  }
+}
+
 const SUMMARY_COMPACT_CHAR_THRESHOLD = 180
 
 export interface AuditPanelProps {
@@ -214,6 +224,7 @@ export function AuditPanel({
                 const expanded = expandedDims.has(d.name)
                 const dimIssues = issuesByDim[d.name] ?? []
                 const bucket = scoreBucket(d.score)
+                const dimensionName = splitDimensionName(d.name)
                 return (
                   <div
                     key={d.name}
@@ -226,17 +237,11 @@ export function AuditPanel({
                       aria-expanded={expanded}
                     >
                       <span className="aw-dim-rail" aria-hidden />
-                      <span className="aw-dim-name">
-                        {(() => {
-                          const pi = d.name.indexOf('（')
-                          if (pi === -1) return d.name
-                          return (
-                            <>
-                              {d.name.slice(0, pi)}
-                              <span className="aw-dim-subtitle">{d.name.slice(pi + 1, -1)}</span>
-                            </>
-                          )
-                        })()}
+                      <span
+                        className="aw-dim-name"
+                        title={dimensionName.description}
+                      >
+                        {dimensionName.label}
                       </span>
                       <span className="aw-dim-track" aria-hidden>
                         <span
