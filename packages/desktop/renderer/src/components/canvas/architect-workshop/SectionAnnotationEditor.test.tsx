@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SectionRevisionChange } from '../../../../../shared/ipc-contract'
+import type { MarkerIssue, SectionRevisionChange } from '../../../../../shared/ipc-contract'
 import {
   SectionAnnotationEditor,
   WorkshopRewriteSurface,
@@ -16,6 +16,7 @@ vi.mock('../../right-sidebar/RedactionToolbar', () => ({
 }))
 
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+const originalRangeGetClientRects = Range.prototype.getClientRects
 
 beforeEach(() => {
   if (!('ResizeObserver' in globalThis)) {
@@ -26,17 +27,79 @@ beforeEach(() => {
     }
   }
   HTMLElement.prototype.scrollIntoView = vi.fn()
+  if (typeof Range.prototype.getClientRects !== 'function') {
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [],
+    })
+  }
 })
 
 afterEach(() => {
   cleanup()
   HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+  if (originalRangeGetClientRects) {
+    Range.prototype.getClientRects = originalRangeGetClientRects
+  } else {
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects
+  }
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
 const BASE =
   'Alpha rule stays. Beta clause goes. Insert marker here. Omega remains.'
+
+describe('SectionAnnotationEditor scroll containment', () => {
+  it('locates an inline issue inside its section canvas without scrolling ancestors', async () => {
+    const needle = 'Omega remains.'
+    const from = BASE.indexOf(needle)
+    const issue: MarkerIssue = {
+      id: 'issue-inline-local-scroll',
+      dimension: '核心冲突',
+      severity: 'warn',
+      section: 'storyFrame',
+      evidence: needle,
+      description: '定位到正文下方',
+      suggestion: '保持局部滚动',
+      anchor: {
+        charStart: from,
+        charEnd: from + needle.length,
+        matchQuality: 'exact',
+      },
+    }
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList.contains('aw-cm-issue-card-slot')) {
+        return {
+          x: 0, y: 220, top: 220, left: 0, right: 300, bottom: 260,
+          width: 300, height: 40, toJSON: () => ({}),
+        }
+      }
+      return {
+        x: 0, y: 0, top: 0, left: 0, right: 300, bottom: 20,
+        width: 300, height: 20, toJSON: () => ({}),
+      }
+    })
+
+    const { canvas } = renderInCanvas(
+      <SectionAnnotationEditor
+        value={BASE}
+        editable={false}
+        issues={[issue]}
+        scrollRequest={{ issueId: issue.id, nonce: 1 }}
+        renderIssueCard={() => <div>定位卡片</div>}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(canvas.querySelector('.aw-cm-issue-card-slot')).not.toBeNull()
+    })
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled()
+    expect(canvas.scrollTop).toBeGreaterThan(0)
+  })
+})
 
 function change(
   id: string,

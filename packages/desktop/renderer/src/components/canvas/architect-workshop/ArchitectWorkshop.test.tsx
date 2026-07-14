@@ -26,15 +26,27 @@ import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
 
 // BASELINE FIX (R5-3): DraftStrip delayed FLIP centerCardInStrip calls strip.scrollTo.
+const originalRangeGetClientRects = Range.prototype.getClientRects
 beforeAll(() => {
   Object.defineProperty(Element.prototype, 'scrollTo', {
     value: () => {},
     writable: true,
     configurable: true,
   })
+  if (typeof Range.prototype.getClientRects !== 'function') {
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [],
+    })
+  }
 })
 afterAll(() => {
   delete (Element.prototype as { scrollTo?: unknown }).scrollTo
+  if (originalRangeGetClientRects) {
+    Range.prototype.getClientRects = originalRangeGetClientRects
+  } else {
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects
+  }
 })
 
 let auditProbe: ReturnType<typeof useWorkshopAuditTab>
@@ -180,6 +192,65 @@ const pendingHookMarkerResult: MarkerResult = {
 const pendingHookIssueStates = {
   [pendingHookIssue.id]: 'open',
 } as const
+
+const VOLUME_NAVIGATION_TEXT = [
+  '## 第一卷 起潮',
+  '### Objective',
+  '建立远航队。',
+  '',
+  '## 第二卷 永夜归鞘',
+  '### Objective',
+  '封闭海眼。',
+].join('\n')
+const volumeNavigationNeedle = '封闭海眼。'
+const volumeNavigationFrom = VOLUME_NAVIGATION_TEXT.indexOf(volumeNavigationNeedle)
+const volumeNavigationIssue: MarkerIssue = {
+  id: 'volume-navigation-target',
+  dimension: '核心冲突',
+  severity: 'warn',
+  section: 'volumeMap',
+  evidence: volumeNavigationNeedle,
+  description: '第二卷目标需要补强',
+  suggestion: '让封闭海眼成为不可逆动作',
+  anchor: {
+    charStart: volumeNavigationFrom,
+    charEnd: volumeNavigationFrom + volumeNavigationNeedle.length,
+    matchQuality: 'exact',
+  },
+}
+
+function makeDraftWithVolumeMarker(): BookBibleDraftWithDiff {
+  const draft = makeDraft()
+  const activeRevision = draft.activeRevision ?? 1
+  const markerResult: MarkerResult = {
+    issues: [volumeNavigationIssue],
+    runId: 'volume-navigation-run',
+    generatedAt: '2026-06-15T00:02:00.000Z',
+    model: 'gpt-5.5',
+    provider: 'test',
+    promptRef: 'test-prompt',
+    markerStatus: 'complete',
+  }
+  const activeContent = {
+    ...draft.architectOutput,
+    volumeMap: VOLUME_NAVIGATION_TEXT,
+  }
+  return {
+    ...draft,
+    activeRevision,
+    architectOutput: activeContent,
+    revisions: (draft.revisions ?? []).map((revision) => (
+      revision.version === activeRevision
+        ? { ...revision, content: activeContent, markerResult }
+        : revision
+    )),
+    revisionStates: {
+      [activeRevision]: {
+        markerIssueStates: { [volumeNavigationIssue.id]: 'open' },
+      },
+    },
+  }
+}
 
 function makeDraftWithPendingHookMarker(): BookBibleDraftWithDiff {
   const draft = makeDraft()
@@ -423,6 +494,39 @@ async function flushEffects(): Promise<void> {
   })
 }
 
+function mockLocalIssueScrollGeometry(): void {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.classList.contains('aw-cm-issue-card-slot')) {
+      return {
+        x: 0, y: 220, top: 220, left: 0, right: 300, bottom: 260,
+        width: 300, height: 40, toJSON: () => ({}),
+      }
+    }
+    if (this.classList.contains('aw-section-canvas')) {
+      return {
+        x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 100,
+        width: 400, height: 100, toJSON: () => ({}),
+      }
+    }
+    return {
+      x: 0, y: 0, top: 0, left: 0, right: 300, bottom: 20,
+      width: 300, height: 20, toJSON: () => ({}),
+    }
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('aw-section-canvas') ? 100 : 0
+  })
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('aw-section-canvas') ? 1000 : 0
+  })
+}
+
 beforeEach(() => {
   window.IntersectionObserver = MockIntersectionObserver
   Element.prototype.scrollIntoView = vi.fn()
@@ -625,8 +729,36 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 })
 
 describe('ArchitectWorkshop audit navigation', () => {
+  it('opens the owning volume and target block from an Audit issue without ancestor scrolling', async () => {
+    installMusesMocks(makeDraftWithVolumeMarker())
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView')
+    const { container } = renderWorkshop()
+
+    await within(container).findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    await userEvent.click(
+      await within(host).findByRole('button', { name: /第二卷目标需要补强/ }),
+    )
+
+    const volumeSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="volumeMap"]',
+    )
+    if (!volumeSlide) throw new Error('Missing volumeMap slide')
+    await waitFor(() => {
+      expect(volumeSlide).not.toHaveAttribute('inert')
+      expect(volumeSlide.querySelector('.aw-volume-card.is-active')).toHaveTextContent('永夜归鞘')
+      expect(volumeSlide.querySelector('.aw-volume-block.is-selected')).toHaveTextContent(
+        volumeNavigationNeedle,
+      )
+    })
+    expect(scrollSpy).not.toHaveBeenCalled()
+  })
+
   it('activates the issue section before scrolling to its annotation', async () => {
     installMusesMocks(makeDraftWithPendingHookMarker())
+    mockLocalIssueScrollGeometry()
 
     // Portal surface: open tab so AuditHost mounts and AuditPanel rehosts.
     const { container } = renderWorkshop()
@@ -642,24 +774,23 @@ describe('ArchitectWorkshop audit navigation', () => {
     if (!pendingHooksSlide) throw new Error('Missing pendingHooks slide')
     expect(pendingHooksSlide).toHaveAttribute('inert')
 
-    const calls: boolean[] = []
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(
-      function (this: Element) {
-        calls.push(this.closest('.aw-section-slide')?.hasAttribute('inert') ?? true)
-      },
+      () => {},
     )
 
     await userEvent.click(issueCard)
 
     await waitFor(() => {
       expect(pendingHooksSlide).not.toHaveAttribute('inert')
-      expect(scrollSpy).toHaveBeenCalled()
+      expect(
+        pendingHooksSlide.querySelector<HTMLElement>('.aw-section-canvas')?.scrollTop,
+      ).toBeGreaterThan(0)
     })
-    expect(calls.length).toBeGreaterThan(0)
-    expect(calls.every((wasInert) => !wasInert)).toBe(true)
+    expect(scrollSpy).not.toHaveBeenCalled()
   })
 
   it('does not scroll the same request again when its section becomes active again', async () => {
+    mockLocalIssueScrollGeometry()
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
     const { container } = render(
       <MarkerRevisionProvider>
@@ -677,18 +808,23 @@ describe('ArchitectWorkshop audit navigation', () => {
 
     await waitFor(() => {
       expect(pendingHooksSlide).not.toHaveAttribute('inert')
-      expect(scrollSpy).toHaveBeenCalled()
+      expect(
+        pendingHooksSlide.querySelector<HTMLElement>('.aw-section-canvas')?.scrollTop,
+      ).toBeGreaterThan(0)
     })
-    const servedCallCount = scrollSpy.mock.calls.length
+    const pendingCanvas = pendingHooksSlide.querySelector<HTMLElement>('.aw-section-canvas')
+    if (!pendingCanvas) throw new Error('Missing pendingHooks canvas')
 
     await userEvent.click(within(container).getByRole('button', { name: 'Show storyFrame' }))
     await waitFor(() => expect(storyFrameSlide).not.toHaveAttribute('inert'))
+    pendingCanvas.scrollTop = 0
 
     await userEvent.click(within(container).getByRole('button', { name: 'Show pendingHooks' }))
     await waitFor(() => expect(pendingHooksSlide).not.toHaveAttribute('inert'))
     await flushEffects()
 
-    expect(scrollSpy).toHaveBeenCalledTimes(servedCallCount)
+    expect(pendingCanvas.scrollTop).toBe(0)
+    expect(scrollSpy).not.toHaveBeenCalled()
   })
 })
 

@@ -140,12 +140,34 @@ describe('VolumeMapView selector structure', () => {
 
   it('clicking a selector activates its card and scrolls it into horizontal view', async () => {
     const { container } = render(<VolumeMapView {...makeProps()} />)
+    const sequence = container.querySelector<HTMLElement>('.aw-volume-sequence')!
+    const targetCard = container.querySelectorAll<HTMLElement>('.aw-volume-card')[3]!
+    let scrollLeft = 0
+    Object.defineProperties(sequence, {
+      scrollLeft: {
+        configurable: true,
+        get: () => scrollLeft,
+        set: (value: number) => { scrollLeft = value },
+      },
+      clientWidth: { configurable: true, value: 300 },
+      scrollWidth: { configurable: true, value: 800 },
+    })
+    vi.spyOn(sequence, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, top: 0, left: 0, right: 300, bottom: 160,
+      width: 300, height: 160, toJSON: () => ({}),
+    })
+    vi.spyOn(targetCard, 'getBoundingClientRect').mockReturnValue({
+      x: 400, y: 0, top: 0, left: 400, right: 500, bottom: 160,
+      width: 100, height: 160, toJSON: () => ({}),
+    })
+
     await userEvent.click(screen.getByRole('tab', { name: /旧州名册/ }))
 
     const active = activeCard(container)
     expect(active.dataset.volumeId).toBe(PARSED.volumes[3]!.id)
     expect(within(active).getByRole('tabpanel').textContent).toContain('找到名册真相。')
-    expect(scrollIntoViewSpy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' })
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled()
+    expect(scrollLeft).toBe(300)
   })
 
   it('ArrowRight/ArrowLeft move selection without wrapping at first/last', async () => {

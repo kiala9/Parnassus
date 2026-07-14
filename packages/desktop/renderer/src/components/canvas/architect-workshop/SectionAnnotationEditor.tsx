@@ -45,6 +45,7 @@ import {
   type RxView,
 } from '../../right-sidebar/transcript/boards/redaction-lifecycle'
 import { livePreviewPlugin } from './live-preview-plugin'
+import { centerElementLocally } from './local-scroll'
 import { SectionRewriteToolbar } from './SectionRewriteToolbar'
 import {
   createSectionRewriteTrace,
@@ -1342,7 +1343,8 @@ export function SectionAnnotationEditor({
       `.aw-cm-issue-card-slot[data-issue-id="${cssEscape(scrollRequest.issueId)}"]`,
     )
     if (slot) {
-      slot.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      const owner = view.dom.closest<HTMLElement>('.aw-section-canvas')
+      if (owner) centerElementLocally(owner, slot, 'vertical')
       return
     }
     // Fallback: scroll to first decoration matching that issue's anchor line.

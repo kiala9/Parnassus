@@ -155,7 +155,20 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
     if (activeElement && outgoingSlide?.contains(activeElement)) {
       slideRefs.current[props.activeSection]?.focus()
     }
-    markerCtx?.dispatch({ type: 'CLEAR_SELECTION' })
+    const navigationRequest =
+      markerCtx?.state.mode === 'loaded' ? markerCtx.state.scrollRequest : null
+    const navigationIssueId = navigationRequest?.issueId ?? null
+    const preservesIssueNavigation =
+      markerCtx?.state.mode === 'loaded' &&
+      markerCtx.state.selectedIssueId === navigationIssueId &&
+      markerCtx.state.markerResult.issues.some(
+        (issue) =>
+          issue.id === navigationIssueId &&
+          issue.section === props.activeSection,
+      )
+    if (!preservesIssueNavigation) {
+      markerCtx?.dispatch({ type: 'CLEAR_SELECTION' })
+    }
     previousActiveSection.current = props.activeSection
   }, [markerCtx, props.activeSection])
 

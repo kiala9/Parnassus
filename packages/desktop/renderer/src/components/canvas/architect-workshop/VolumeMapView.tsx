@@ -17,6 +17,7 @@ import {
   type SourceSlice,
   type VolumeIssueLocation,
 } from './volume-map-parser'
+import { centerElementLocally } from './local-scroll'
 import { WorkshopRewriteSurface } from './SectionAnnotationEditor'
 import type { SectionRewriteTarget } from './useSectionRewrite'
 
@@ -188,6 +189,7 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
   const cardRefs = useRef(new Map<string, HTMLElement>())
   const selectorRefs = useRef(new Map<string, HTMLButtonElement>())
   const rootRef = useRef<HTMLDivElement>(null)
+  const sequenceRef = useRef<HTMLDivElement>(null)
 
   const openIssues = useMemo(
     () => props.issues.filter((issue) => (props.issueStates[issue.id] ?? 'open') === 'open'),
@@ -209,7 +211,9 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
       setActiveId(id)
       const index = volumes.findIndex((volume) => volume.id === id)
       if (index >= 0) setFocusIndex(index)
-      cardRefs.current.get(id)?.scrollIntoView({ inline: 'center', block: 'nearest' })
+      const sequence = sequenceRef.current
+      const card = cardRefs.current.get(id)
+      if (sequence && card) centerElementLocally(sequence, card, 'horizontal')
     },
     [volumes],
   )
@@ -267,7 +271,9 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
     const block = root.querySelector<HTMLElement>(
       `.aw-volume-block[data-source-from="${pending.location.from}"]`,
     )
-    ;(slot ?? block)?.scrollIntoView({ block: 'center' })
+    const target = slot ?? block
+    const owner = root.closest<HTMLElement>('.aw-section-canvas')
+    if (owner && target) centerElementLocally(owner, target, 'vertical')
   })
 
   if (!parsed.parsed || !activeVolume) return null
@@ -378,7 +384,12 @@ export function VolumeMapView(props: VolumeMapViewProps): JSX.Element | null {
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{parsed.leading.text}</ReactMarkdown>
         </div>
       )}
-      <div className="aw-volume-sequence" role="tablist" aria-label="卷纲卷次">
+      <div
+        className="aw-volume-sequence"
+        role="tablist"
+        aria-label="卷纲卷次"
+        ref={sequenceRef}
+      >
         {volumes.map((volume, index) => {
           const isActive = volume.id === activeVolume.id
           const tone = volume.themeTone ? splitLabel(volume.themeTone).body : null
