@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type {
   BookBibleDraftWithDiff,
   MarkerIssue,
@@ -10,15 +10,16 @@ import {
   type HarnessResult,
 } from '../../../../../shared/bookbible-diff'
 import {
-  IconCheck,
   IconChevronDown,
   IconChevronRight,
   IconClock,
   IconEdit,
   IconGitBranch,
+  IconFileText,
   IconRetry,
   IconSparkle,
   IconStar,
+  IconTarget,
   IconWand,
   IconX,
 } from '../../icons'
@@ -31,6 +32,8 @@ function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   if (score < 80) return 'yellow'
   return 'green'
 }
+
+const SUMMARY_COMPACT_CHAR_THRESHOLD = 180
 
 export interface AuditPanelProps {
   draft: BookBibleDraftWithDiff
@@ -81,6 +84,10 @@ export function AuditPanel({
   const revisionRelevance = auditReport?.revisionRelevance
 
   const [expandedDims, setExpandedDims] = useState<Set<string>>(new Set())
+  const [summaryExpanded, setSummaryExpanded] = useState(false)
+  useEffect(() => {
+    setSummaryExpanded(false)
+  }, [activeRevisionNum, draft.index])
   const toggleDim = (name: string) => {
     setExpandedDims((prev) => {
       const next = new Set(prev)
@@ -294,9 +301,27 @@ export function AuditPanel({
               })}
             </div>
           </div>
-          <blockquote className="aw-audit-summary">
-            {auditReport.overallFeedback}
-            <span className="aw-audit-summary-by">Auditor · 架构师总评</span>
+          <blockquote
+            className="aw-audit-summary"
+            data-expanded={summaryExpanded ? 'true' : 'false'}
+          >
+            <span className="aw-audit-summary-copy">{auditReport.overallFeedback}</span>
+            <span className="aw-audit-summary-by">
+              <span>Auditor · 架构师总评</span>
+              {auditReport.overallFeedback.length > SUMMARY_COMPACT_CHAR_THRESHOLD && (
+                <button
+                  type="button"
+                  className="aw-audit-summary-toggle"
+                  aria-label={summaryExpanded ? '收起总评' : '展开总评'}
+                  onClick={() => setSummaryExpanded((expanded) => !expanded)}
+                >
+                  {summaryExpanded ? '收起' : '展开'}
+                  {summaryExpanded
+                    ? <IconChevronDown size={10} />
+                    : <IconChevronRight size={10} />}
+                </button>
+              )}
+            </span>
           </blockquote>
           {!isPreview && workingDiffStats && workingHarnessResult && (
             <WorkingDiffCard
@@ -316,24 +341,22 @@ export function AuditPanel({
             <section
               className={
                 revisionRelevance.passed
-                  ? 'aw-relevance-card aw-relevance-pass'
-                  : 'aw-relevance-card aw-relevance-fail'
+                  ? 'aw-audit-surface aw-relevance-card aw-relevance-pass'
+                  : 'aw-audit-surface aw-relevance-card aw-relevance-fail'
               }
               aria-label="修订针对性"
             >
-              <header className="aw-relevance-header">
-                <IconSparkle size={12} />
-                <span>修订针对性</span>
+              <header className="aw-audit-surface-head aw-relevance-header">
+                <span className="aw-audit-surface-title">
+                  <IconTarget size={11} />
+                  修订针对性
+                </span>
+                <span className={`aw-audit-surface-pill ${revisionRelevance.passed ? 'aw-audit-surface-pill-pass' : 'aw-audit-surface-pill-fail'}`}>
+                  {revisionRelevance.passed ? '切中' : '未对症'}
+                </span>
               </header>
-              <div className="aw-relevance-body">
-                <span className="aw-relevance-verdict">
-                  {revisionRelevance.passed
-                    ? <><IconCheck size={11} /> 切中</>
-                    : <><IconX size={11} /> 未对症</>}
-                </span>
-                <span className="aw-relevance-rationale">
-                  — {revisionRelevance.rationale}
-                </span>
+              <div className="aw-audit-surface-body aw-relevance-body">
+                <span className="aw-relevance-rationale">{revisionRelevance.rationale}</span>
               </div>
             </section>
           )}
@@ -468,48 +491,46 @@ function WorkingDiffCard({
 
   return (
     <section
-      className={`aw-working-diff ${harness.passed ? 'aw-working-diff-pass' : 'aw-working-diff-fail'}`}
-      aria-label="编辑进度"
+      className={`aw-audit-surface aw-working-diff ${harness.passed ? 'aw-working-diff-pass' : 'aw-working-diff-fail'}`}
+      aria-label="编辑中改动"
     >
-      <header className="aw-working-diff-head">
-        <IconEdit size={11} />
-        <span>编辑进度</span>
+      <header className="aw-audit-surface-head aw-working-diff-head">
+        <span className="aw-audit-surface-title">
+          <IconEdit size={11} />
+          编辑中改动 · 未保存
+        </span>
+        <span className="aw-audit-surface-status">
+          {harness.passed ? '改动充分' : '改动不足'}
+        </span>
       </header>
-      <div className="aw-working-diff-fields">
-        {changed.map((s) => (
-          <span key={s.field} className="aw-working-diff-chip">
-            <span className="aw-working-diff-chip-field">{SECTION_LABELS[s.field]}</span>
-            {s.added > 0 && (
-              <span className="aw-working-diff-added">+{s.added}字</span>
-            )}
-            {s.removed > 0 && (
-              <span className="aw-working-diff-removed">-{s.removed}字</span>
-            )}
+      <div className="aw-audit-surface-body">
+        <div className="aw-working-diff-fields">
+          {changed.map((s) => (
+            <span key={s.field} className="aw-working-diff-chip">
+              <span className="aw-working-diff-chip-field">{SECTION_LABELS[s.field]}</span>
+              {s.added > 0 && (
+                <span className="aw-working-diff-added">+{s.added}字</span>
+              )}
+              {s.removed > 0 && (
+                <span className="aw-working-diff-removed">-{s.removed}字</span>
+              )}
+            </span>
+          ))}
+        </div>
+        <div
+          className="aw-working-diff-verdict"
+          title={harness.passed ? undefined : harness.reason}
+        >
+          <span className="aw-working-diff-bar" aria-hidden>
+            <span
+              className="aw-working-diff-bar-fill"
+              style={{ width: `${harness.passed ? 100 : progressPct}%` }}
+            />
           </span>
-        ))}
-      </div>
-      <div
-        className="aw-working-diff-verdict"
-        title={harness.passed ? undefined : harness.reason}
-      >
-        {harness.passed ? (
-          <>
-            <IconCheck size={11} />
-            <span>达标 — 可申请重审</span>
-          </>
-        ) : (
-          <>
-            <span className="aw-working-diff-bar" aria-hidden>
-              <span
-                className="aw-working-diff-bar-fill"
-                style={{ width: `${progressPct}%` }}
-              />
-            </span>
-            <span className="aw-working-diff-reason">
-              未达标 — 至少修改 {FIELD_MIN_DIFF_CHARS} 字
-            </span>
-          </>
-        )}
+          <span className="aw-working-diff-reason">
+            {harness.passed ? '已达标' : `${maxFieldDiff} / ${FIELD_MIN_DIFF_CHARS}`}
+          </span>
+        </div>
       </div>
     </section>
   )
@@ -537,19 +558,15 @@ function MarkerControl({
   // State B — marker running (takes precedence)
   if (running) {
     return (
-      <section className="aw-marker-section" aria-label="问题标注 — 生成中">
-        <header className="aw-marker-section-head">
-          <span className="aw-marker-section-title">问题标注</span>
-          <button
-            type="button"
-            className="aw-btn aw-btn-primary aw-marker-btn-action"
-            disabled
-          >
-            <span className="aw-spinner aw-marker-spinner" aria-hidden />
-            标注中…
-          </button>
+      <section className="aw-audit-surface aw-marker-section" aria-label="标注工房 — 生成中">
+        <header className="aw-audit-surface-head aw-marker-section-head">
+          <span className="aw-audit-surface-title aw-marker-section-title">
+            <IconFileText size={11} />
+            标注工房
+          </span>
+          <span className="aw-audit-surface-status">生成中</span>
         </header>
-        <div className="aw-marker-status-msg aw-marker-status-running">
+        <div className="aw-audit-surface-body aw-marker-status-msg aw-marker-status-running">
           <span className="aw-spinner aw-marker-spinner" aria-hidden />
           <span>正在从审核意见中提取问题…</span>
         </div>
@@ -563,9 +580,16 @@ function MarkerControl({
   // State A — has audit, no marker yet
   if (!markerResult) {
     return (
-      <section className="aw-marker-section" aria-label="问题标注 — 待生成">
-        <header className="aw-marker-section-head">
-          <span className="aw-marker-section-title">问题标注</span>
+      <section className="aw-audit-surface aw-marker-section" aria-label="标注工房 — 待生成">
+        <header className="aw-audit-surface-head aw-marker-section-head">
+          <span className="aw-audit-surface-title aw-marker-section-title">
+            <IconFileText size={11} />
+            标注工房
+          </span>
+          <span className="aw-audit-surface-status">尚未生成</span>
+        </header>
+        <div className="aw-audit-surface-body">
+          <span className="aw-marker-section-subtitle">从审核意见中提取可定位的问题标注</span>
           <button
             type="button"
             className="aw-btn aw-btn-primary aw-marker-btn-action"
@@ -575,9 +599,6 @@ function MarkerControl({
             <IconSparkle size={11} />
             生成标注
           </button>
-        </header>
-        <div className="aw-marker-section-subtitle">
-          从审核意见中提取可定位的问题标注
         </div>
       </section>
     )
@@ -589,9 +610,22 @@ function MarkerControl({
     markerResult.markerStatus === 'retryable'
   ) {
     return (
-      <section className="aw-marker-section" aria-label="问题标注 — 失败">
-        <header className="aw-marker-section-head">
-          <span className="aw-marker-section-title">问题标注</span>
+      <section className="aw-audit-surface aw-marker-section" aria-label="标注工房 — 失败">
+        <header className="aw-audit-surface-head aw-marker-section-head">
+          <span className="aw-audit-surface-title aw-marker-section-title">
+            <IconFileText size={11} />
+            标注工房
+          </span>
+          <span className="aw-audit-surface-status">失败</span>
+        </header>
+        <div className="aw-audit-surface-body aw-marker-surface-failed">
+          <div className="aw-marker-status-msg aw-marker-status-failed">
+            <IconX size={12} />
+            <span>
+              标注生成失败
+              {markerResult.error ? ` — ${markerResult.error}` : ''}
+            </span>
+          </div>
           <button
             type="button"
             className="aw-btn aw-marker-btn-action aw-marker-btn-danger"
@@ -601,13 +635,6 @@ function MarkerControl({
             <IconRetry size={11} />
             重试标注
           </button>
-        </header>
-        <div className="aw-marker-status-msg aw-marker-status-failed">
-          <IconX size={12} />
-          <span>
-            标注生成失败
-            {markerResult.error ? ` — ${markerResult.error}` : ''}
-          </span>
         </div>
         <div className="aw-marker-section-footnote">
           审核结果不受影响，可继续使用
@@ -627,24 +654,15 @@ function MarkerControl({
   }
   const totalIssues = markerResult.issues.length
   return (
-    <section className="aw-marker-section" aria-label="问题标注 — 已完成">
-      <header className="aw-marker-section-head">
-        <span className="aw-marker-section-title">问题标注</span>
-        <button
-          type="button"
-          className="aw-btn aw-marker-btn-action aw-marker-btn-subtle"
-          onClick={onRun}
-          title="如内容已变动，重新生成标注以匹配最新文本"
-        >
-          <IconRetry size={11} />
-          刷新标注
-        </button>
+    <section className="aw-audit-surface aw-marker-section" aria-label="标注工房 — 已完成">
+      <header className="aw-audit-surface-head aw-marker-section-head">
+        <span className="aw-audit-surface-title aw-marker-section-title">
+          <IconFileText size={11} />
+          标注工房
+        </span>
+        <span className="aw-audit-surface-status">{totalIssues} 项</span>
       </header>
-      <div className="aw-marker-status-msg aw-marker-status-done">
-        <IconCheck size={12} />
-        <span>已标注 {totalIssues} 条问题</span>
-      </div>
-      {totalIssues > 0 && (
+      <div className="aw-audit-surface-body">
         <div className="aw-marker-issue-counts">
           {blockN > 0 && (
             <span className="aw-marker-issue-tag aw-marker-issue-tag-block">
@@ -665,7 +683,16 @@ function MarkerControl({
             </span>
           )}
         </div>
-      )}
+        <button
+          type="button"
+          className="aw-btn aw-marker-btn-action aw-marker-btn-subtle"
+          onClick={onRun}
+          title="如内容已变动，重新生成标注以匹配最新文本"
+        >
+          <IconRetry size={11} />
+          刷新
+        </button>
+      </div>
     </section>
   )
 }

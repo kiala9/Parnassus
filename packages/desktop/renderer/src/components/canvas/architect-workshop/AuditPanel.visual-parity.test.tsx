@@ -51,7 +51,7 @@ const markerResult: MarkerResult = {
   markerStatus: 'complete',
 }
 
-function makeDraft(): BookBibleDraftWithDiff {
+function makeDraft(overallFeedback = '结构骨架立得住，但角色驱动力和长线回收仍偏薄。'): BookBibleDraftWithDiff {
   const auditReport = {
     passed: false,
     totalScore: 72,
@@ -60,7 +60,7 @@ function makeDraft(): BookBibleDraftWithDiff {
       { name: '角色驱动力', score: 68, feedback: '角色仍缺少即时压力。' },
       { name: '长线承载力', score: 55, feedback: '卷间因果需要补齐。' },
     ],
-    overallFeedback: '结构骨架立得住，但角色驱动力和长线回收仍偏薄。',
+    overallFeedback,
     revisionRelevance: {
       passed: true,
       rationale: '改动集中于上一轮点名问题。',
@@ -108,12 +108,15 @@ function LoadMarkers({ children }: { children: ReactNode }) {
   return children
 }
 
-function renderPanel(presentation: 'full' | 'preview' = 'full') {
+function renderPanel(
+  presentation: 'full' | 'preview' = 'full',
+  overallFeedback?: string,
+) {
   return render(
     <MarkerRevisionProvider>
       <LoadMarkers>
         <AuditPanel
-          draft={makeDraft()}
+          draft={makeDraft(overallFeedback)}
           activeRevision={3}
           running={false}
           runningLabel={null}
@@ -210,6 +213,43 @@ describe('AuditPanel integrated mockup parity', () => {
     expect(container.querySelector('.aw-working-diff')).toBeNull()
     expect(container.querySelector('.aw-marker-section')).toBeNull()
     expect(container.querySelector('.aw-marker-batch-bar')).toBeNull()
+  })
+
+  it('keeps long overall feedback compact until the reader asks to expand it', () => {
+    const longFeedback = '这是一段需要保留全文的架构师总评。'.repeat(18)
+    const { container } = renderPanel('full', longFeedback)
+    const summary = container.querySelector('.aw-audit-summary')!
+    const copy = summary.querySelector('.aw-audit-summary-copy')!
+
+    expect(summary).toHaveAttribute('data-expanded', 'false')
+    expect(copy).toHaveTextContent(longFeedback)
+
+    const toggle = within(summary as HTMLElement).getByRole('button', { name: '展开总评' })
+    fireEvent.click(toggle)
+
+    expect(summary).toHaveAttribute('data-expanded', 'true')
+    expect(toggle).toHaveAccessibleName('收起总评')
+  })
+
+  it('uses the mockup surface hierarchy for editing, marker workshop, and relevance', () => {
+    const { container } = renderPanel()
+
+    const working = within(container).getByRole('region', { name: '编辑中改动' })
+    expect(within(working).getByText('编辑中改动 · 未保存')).toBeInTheDocument()
+    expect(within(working).getByText('改动不足')).toBeInTheDocument()
+    expect(working.querySelector('.aw-audit-surface-head')).not.toBeNull()
+    expect(working.querySelector('.aw-audit-surface-body')).not.toBeNull()
+
+    const marker = within(container).getByRole('region', { name: '标注工房 — 已完成' })
+    expect(within(marker).getByText('标注工房')).toBeInTheDocument()
+    expect(within(marker).getByText('1 项')).toBeInTheDocument()
+    expect(within(marker).getByText('阻塞 1')).toBeInTheDocument()
+
+    const relevance = within(container).getByRole('region', { name: '修订针对性' })
+    expect(within(relevance).getByText('修订针对性')).toBeInTheDocument()
+    expect(within(relevance).getByText('切中')).toBeInTheDocument()
+    expect(relevance.querySelector('.aw-audit-surface-head')).not.toBeNull()
+    expect(relevance.querySelector('.aw-audit-surface-body')).not.toBeNull()
   })
 
   it('keeps the batch bar outside the scrolling audit body', async () => {

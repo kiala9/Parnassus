@@ -4634,38 +4634,111 @@
   background:linear-gradient(145deg,var(--brand-soft),rgba(21,17,15,.82));
   font:400 10.5px/1.6 var(--font-serif);
 }
-.aw-audit-summary-by{
+.aw-audit-summary-copy{
+  display:-webkit-box;
+  overflow:hidden;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:5;
+}
+.aw-audit-summary[data-expanded='true'] .aw-audit-summary-copy{
   display:block;
+  overflow:visible;
+}
+.aw-audit-summary-by{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
   margin-top:4px;
   color:var(--text-4);
   font:500 10px/1 var(--font-mono);
 }
-.aw-audit-panel.aw-audit-glass .aw-working-diff,
-.aw-audit-panel.aw-audit-glass .aw-marker-section,
-.aw-audit-panel.aw-audit-glass .aw-relevance-card{
+.aw-audit-summary-toggle{
+  display:inline-flex;
+  align-items:center;
+  gap:3px;
+  padding:2px 0;
+  border:0;
+  color:var(--text-4);
+  background:transparent;
+  font:500 10px/1 var(--font-sans);
+  cursor:pointer;
+}
+.aw-audit-summary-toggle:hover{color:var(--text-2)}
+.aw-audit-summary-toggle:focus-visible{outline:1px solid var(--brand);outline-offset:2px}
+.aw-audit-surface{
   overflow:hidden;
-  display:flex;
-  flex-direction:column;
-  gap:7px;
   margin:0 1px 0 4px;
-  padding:8px;
   border:1px solid var(--border);
   border-radius:var(--r-sm);
   background:rgba(21,17,15,.58);
+}
+.aw-audit-surface-head{
+  min-height:28px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:6px 8px;
+  border-bottom:1px solid var(--border-subtle);
+  background:color-mix(in srgb,var(--color-panel-muted) 32%,transparent);
+}
+.aw-audit-surface-title{
+  min-width:0;
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  color:var(--text-2);
+  font:600 10px/1 var(--font-mono);
+  letter-spacing:.04em;
+}
+.aw-audit-surface-title svg{flex:0 0 auto;color:var(--brand-hover)}
+.aw-audit-surface-status{
+  flex:0 0 auto;
+  color:var(--text-4);
+  font:500 10px/1 var(--font-mono);
+}
+.aw-audit-surface-body{
+  min-height:34px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:7px 8px;
+  color:var(--text-3);
+  font:400 10.5px/1.4 var(--font-sans);
+}
+.aw-audit-surface-pill{
+  display:inline-flex;
+  align-items:center;
+  padding:2px 6px;
+  border:1px solid;
+  border-radius:var(--r-pill);
+  font:600 10px/1 var(--font-mono);
+}
+.aw-audit-surface-pill-pass{
+  color:var(--accent-green);
+  border-color:color-mix(in srgb,var(--accent-green) 42%,transparent);
+  background:color-mix(in srgb,var(--accent-green) 11%,transparent);
+}
+.aw-audit-surface-pill-fail{
+  color:var(--accent-amber);
+  border-color:color-mix(in srgb,var(--accent-amber) 42%,transparent);
+  background:color-mix(in srgb,var(--accent-amber) 11%,transparent);
+}
+.aw-audit-panel.aw-audit-glass .aw-working-diff,
+.aw-audit-panel.aw-audit-glass .aw-marker-section,
+.aw-audit-panel.aw-audit-glass .aw-relevance-card{
+  margin:0 1px 0 4px;
+  padding:0;
 }
 .aw-audit-panel.aw-audit-glass .aw-working-diff-pass{border-color:color-mix(in srgb,var(--accent-green) 30%,transparent)}
 .aw-audit-panel.aw-audit-glass .aw-working-diff-head,
 .aw-audit-panel.aw-audit-glass .aw-marker-section-head,
 .aw-audit-panel.aw-audit-glass .aw-relevance-header{
-  min-height:22px;
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:8px;
-  color:var(--text-2);
-  font:600 10px/1 var(--font-mono);
-  letter-spacing:.04em;
+  min-height:28px;
 }
+.aw-audit-panel.aw-audit-glass .aw-working-diff-fields{min-width:0;display:flex;flex-wrap:wrap;gap:4px}
 .aw-audit-panel.aw-audit-glass .aw-working-diff-chip,
 .aw-audit-panel.aw-audit-glass .aw-marker-issue-tag{font-size:10px}
 .aw-audit-panel.aw-audit-glass .aw-working-diff-verdict,
@@ -4675,6 +4748,23 @@
   color:var(--text-3);
   font:400 10.5px/1.45 var(--font-sans);
 }
+.aw-audit-panel.aw-audit-glass .aw-working-diff-verdict{
+  flex:0 0 auto;
+  justify-content:flex-end;
+  gap:5px;
+}
+.aw-audit-panel.aw-audit-glass .aw-working-diff-bar{width:54px;min-width:54px;max-width:54px}
+.aw-audit-panel.aw-audit-glass .aw-working-diff-reason{white-space:nowrap;font:500 10px/1 var(--font-mono)}
+.aw-audit-panel.aw-audit-glass .aw-marker-issue-counts{min-width:0;display:flex;flex-wrap:wrap;gap:4px}
+.aw-audit-panel.aw-audit-glass .aw-marker-btn-action{
+  flex:0 0 auto;
+  min-height:24px;
+  padding:0 8px;
+  font:500 10px/1 var(--font-sans);
+}
+.aw-audit-panel.aw-audit-glass .aw-marker-surface-failed{align-items:flex-start}
+.aw-audit-panel.aw-audit-glass .aw-marker-section-footnote{margin:0;padding:0 8px 7px;font-size:10px}
+.aw-audit-panel.aw-audit-glass .aw-relevance-body{display:block}
 .aw-audit-panel.aw-audit-glass .aw-relevance-pass{border-left:2px solid var(--accent-green)}
 .aw-audit-panel.aw-audit-glass .aw-relevance-fail{border-left:2px solid var(--accent-red)}
 .aw-audit-panel.aw-audit-glass .aw-audit-foot{
