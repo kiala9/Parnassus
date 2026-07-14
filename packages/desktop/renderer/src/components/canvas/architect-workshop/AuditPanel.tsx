@@ -15,8 +15,10 @@ import {
   IconChevronRight,
   IconClock,
   IconEdit,
+  IconGitBranch,
   IconRetry,
   IconSparkle,
+  IconStar,
   IconWand,
   IconX,
 } from '../../icons'
@@ -151,14 +153,32 @@ export function AuditPanel({
     markerDispatch({ type: 'BATCH_ABORT', batchId: batch.batchId })
   }
 
+  const belowFloorCount = auditReport?.dimensions.filter(
+    (dimension) => dimension.score < 60,
+  ).length ?? 0
+
   return (
-    <aside className="aw-audit-panel">
+    <aside className="aw-audit-panel aw-audit-glass" aria-label="审阅面板">
+      <header className="aw-audit-glass-head">
+        <div className="aw-audit-title">
+          <h2>Audit</h2>
+          <p>架构师 · 大纲评审</p>
+        </div>
+        <span className="aw-audit-stamp">第 {draft.index} 稿 · v{activeRevisionNum}</span>
+      </header>
       <div className="aw-audit-body">
       {isChild && diffStats && (
-        <section className="aw-diff-stats-card" aria-label="相对原稿的修改统计">
+        <section className="aw-diff-stats-card" aria-label="与父稿差异" role="region">
           <header className="aw-diff-stats-header">
-            <IconEdit size={12} />
-            <span>相对原稿 (#{draft.parentIndex}) 的修改</span>
+            <span className="aw-diff-stats-title">
+              <IconGitBranch size={12} />
+              <span>与父稿差异 · 第 {draft.parentIndex} 稿</span>
+            </span>
+            {harnessResult && (
+              <span className={`aw-diff-stats-pill aw-diff-stats-pill-${harnessResult.passed ? 'pass' : 'fail'}`}>
+                {harnessResult.passed ? '改动充分' : '改动不足'}
+              </span>
+            )}
           </header>
           <DiffStatsBody
             stats={diffStats}
@@ -169,101 +189,115 @@ export function AuditPanel({
       )}
       {auditReport ? (
         <>
-          <div
-            className={`aw-audit-overall aw-audit-${auditReport.passed ? 'pass' : 'fail'}`}
-          >
-            <span className="aw-audit-overall-label">
-              总分 {auditReport.totalScore}
-            </span>
-            <span className="aw-audit-overall-verdict">
-              {auditReport.passed
-                ? <><IconCheck size={12} /> 通过 — 可以开始写作</>
-                : (() => {
-                    const belowFloor = auditReport.dimensions.find((d) => d.score < 60)
-                    return belowFloor
-                      ? `${belowFloor.name.split('（')[0]} ${belowFloor.score} < 60 及格线`
-                      : `总分 ${auditReport.totalScore} < 80`
-                  })()}
-            </span>
-          </div>
-          <p className="aw-audit-summary">
-            {auditReport.overallFeedback}
-          </p>
-          <div className="aw-audit-dims">
-            {auditReport.dimensions.map((d) => {
-              const expanded = expandedDims.has(d.name)
-              const dimIssues = issuesByDim[d.name] ?? []
-              return (
-                <div
-                  key={d.name}
-                  className={`aw-dim aw-dim-${scoreBucket(d.score)}`}
-                >
-                  <button
-                    className="aw-dim-header"
-                    onClick={() => toggleDim(d.name)}
-                    aria-expanded={expanded}
+          <div className="aw-audit-main">
+            <div className="aw-audit-score-rail">
+              <IconStar size={18} />
+              <span className="aw-audit-score-value">{auditReport.totalScore}</span>
+              <span className="aw-audit-score-of">/ 100</span>
+              <span className={`aw-audit-verdict aw-audit-verdict-${auditReport.passed ? 'pass' : 'fail'}`}>
+                {auditReport.passed ? '通过' : '需修订'}
+              </span>
+            </div>
+            <div className="aw-audit-dims">
+              <div className="aw-audit-dims-label">
+                <span>维度评分</span>
+                <span>及格线 60</span>
+              </div>
+              {auditReport.dimensions.map((d) => {
+                const expanded = expandedDims.has(d.name)
+                const dimIssues = issuesByDim[d.name] ?? []
+                const bucket = scoreBucket(d.score)
+                return (
+                  <div
+                    key={d.name}
+                    className={`aw-dim aw-dim-${bucket}`}
+                    data-band={bucket}
                   >
-                    <span className="aw-dim-toggle">
-                      {expanded ? <IconChevronDown size={10} /> : <IconChevronRight size={10} />}
-                    </span>
-                    <span className="aw-dim-name">
-                      {(() => {
-                        const pi = d.name.indexOf('（')
-                        if (pi === -1) return d.name
-                        return (
-                          <>
-                            {d.name.slice(0, pi)}
-                            <span className="aw-dim-subtitle">{d.name.slice(pi + 1, -1)}</span>
-                          </>
-                        )
-                      })()}
-                    </span>
-                    {dimIssues.length > 0 && (
-                      <span className="aw-dim-issue-count" aria-label={`${dimIssues.length} 条建议`}>
-                        {dimIssues.length}
+                    <button
+                      className="aw-dim-header"
+                      onClick={() => toggleDim(d.name)}
+                      aria-expanded={expanded}
+                    >
+                      <span className="aw-dim-rail" aria-hidden />
+                      <span className="aw-dim-name">
+                        {(() => {
+                          const pi = d.name.indexOf('（')
+                          if (pi === -1) return d.name
+                          return (
+                            <>
+                              {d.name.slice(0, pi)}
+                              <span className="aw-dim-subtitle">{d.name.slice(pi + 1, -1)}</span>
+                            </>
+                          )
+                        })()}
                       </span>
+                      <span className="aw-dim-track" aria-hidden>
+                        <span
+                          className="aw-dim-fill"
+                          style={{ width: `${Math.max(0, Math.min(100, d.score))}%` }}
+                        />
+                      </span>
+                      <span className="aw-dim-score">{d.score}</span>
+                      {dimIssues.length > 0 ? (
+                        <span className="aw-dim-issue-count" aria-label={`${dimIssues.length} 条建议`}>
+                          {dimIssues.length}
+                        </span>
+                      ) : (
+                        <span className="aw-dim-issue-count aw-dim-issue-count-empty" aria-hidden />
+                      )}
+                      <span className="aw-dim-toggle" aria-hidden>
+                        {expanded ? <IconChevronDown size={10} /> : <IconChevronRight size={10} />}
+                      </span>
+                    </button>
+                    {expanded && (
+                      <div className="aw-dim-detail">
+                        <p className="aw-dim-feedback">{d.feedback}</p>
+                        {dimIssues.length > 0 && (
+                          <>
+                            <div className="aw-dim-issues-cap">标注 · {dimIssues.length} 项</div>
+                            <div className="aw-dim-issues">
+                              {dimIssues.map((issue) => {
+                                const status = issueStates[issue.id] ?? 'open'
+                                const checked = checkedSet.has(issue.id)
+                                const optionalProps: {
+                                  checked?: boolean
+                                  onToggleChecked?: () => void
+                                  onSelect?: () => void
+                                  disabled?: boolean
+                                } = {}
+                                // Preview is read-only for batch staging; keep location onSelect.
+                                if (!isPreview && markerDispatch && status === 'open') {
+                                  optionalProps.checked = checked
+                                  optionalProps.onToggleChecked = () => handleToggleChecked(issue.id)
+                                }
+                                optionalProps.onSelect = () => handleSelect(issue.id)
+                                // isLocked disables mutation controls in full tab, but preview
+                                // compact cards must stay clickable for location (onSelect).
+                                if (isLocked && !isPreview) optionalProps.disabled = true
+                                return (
+                                  <MarkerIssueCard
+                                    key={issue.id}
+                                    issue={issue}
+                                    status={status}
+                                    variant="compact"
+                                    {...optionalProps}
+                                  />
+                                )
+                              })}
+                            </div>
+                          </>
+                        )}
+                      </div>
                     )}
-                    <span className={`aw-dim-score aw-dim-score-${scoreBucket(d.score)}`}>{d.score}</span>
-                  </button>
-                  {expanded && (
-                    <div className="aw-dim-feedback">{d.feedback}</div>
-                  )}
-                  {expanded && dimIssues.length > 0 && (
-                    <div className="aw-dim-issues">
-                      {dimIssues.map((issue) => {
-                        const status = issueStates[issue.id] ?? 'open'
-                        const checked = checkedSet.has(issue.id)
-                        const optionalProps: {
-                          checked?: boolean
-                          onToggleChecked?: () => void
-                          onSelect?: () => void
-                          disabled?: boolean
-                        } = {}
-                        // Preview is read-only for batch staging; keep location onSelect.
-                        if (!isPreview && markerDispatch && status === 'open') {
-                          optionalProps.checked = checked
-                          optionalProps.onToggleChecked = () => handleToggleChecked(issue.id)
-                        }
-                        optionalProps.onSelect = () => handleSelect(issue.id)
-                        // isLocked disables mutation controls in full tab, but preview
-                        // compact cards must stay clickable for location (onSelect).
-                        if (isLocked && !isPreview) optionalProps.disabled = true
-                        return (
-                          <MarkerIssueCard
-                            key={issue.id}
-                            issue={issue}
-                            status={status}
-                            variant="compact"
-                            {...optionalProps}
-                          />
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+                  </div>
+                )
+              })}
+            </div>
           </div>
+          <blockquote className="aw-audit-summary">
+            {auditReport.overallFeedback}
+            <span className="aw-audit-summary-by">Auditor · 架构师总评</span>
+          </blockquote>
           {!isPreview && workingDiffStats && workingHarnessResult && (
             <WorkingDiffCard
               stats={workingDiffStats}
@@ -303,15 +337,13 @@ export function AuditPanel({
               </div>
             </section>
           )}
-          {!isPreview && markerState?.mode === 'loaded' && (
-            <BatchControls
-              checkedCount={checkedCount}
-              batch={batch}
-              isLocked={isLocked}
-              onAbort={handleAbortBatch}
-              onClearChecked={() => markerDispatch?.({ type: 'CLEAR_CHECKED' })}
-            />
-          )}
+          <footer className="aw-audit-foot">
+            <span>
+              <strong>{belowFloorCount}</strong> 项低于 60
+              {!auditReport.passed && auditReport.totalScore < 80 ? ' · 总分未达 80' : ''}
+            </span>
+            <span>Reviewer · v{activeRevisionNum}</span>
+          </footer>
         </>
       ) : (
         <div className="aw-audit-pending">
@@ -338,6 +370,15 @@ export function AuditPanel({
         </div>
       )}
       </div>
+      {!isPreview && auditReport && markerState?.mode === 'loaded' && (
+        <BatchControls
+          checkedCount={checkedCount}
+          batch={batch}
+          isLocked={isLocked}
+          onAbort={handleAbortBatch}
+          onClearChecked={() => markerDispatch?.({ type: 'CLEAR_CHECKED' })}
+        />
+      )}
     </aside>
   )
 }
@@ -642,6 +683,13 @@ function DiffStatsBody({
   const maxFieldDiff = changed.length > 0
     ? Math.max(...changed.map((s) => s.added + s.removed))
     : 0
+  const maxDirectionalDiff = changed.length > 0
+    ? Math.max(1, ...changed.flatMap((s) => [s.added, s.removed]))
+    : 1
+  const barWidth = (value: number) => {
+    if (value <= 0) return 0
+    return Math.max(3, Math.min(48, Math.round((value / maxDirectionalDiff) * 48)))
+  }
   return (
     <div className="aw-diff-stats-body">
       <div className="aw-diff-stats-fields">
@@ -649,12 +697,23 @@ function DiffStatsBody({
           <span className="aw-diff-stats-empty">(无字段改动)</span>
         ) : (
           changed.map((s) => (
-            <span key={s.field} className="aw-diff-stats-field-chip">
-              {s.field}{' '}
-              <span className="aw-diff-stats-added">+{s.added}</span>
-              {' / '}
-              <span className="aw-diff-stats-removed">-{s.removed}</span>
-            </span>
+            <div key={s.field} className="aw-diff-stats-field">
+              <span className="aw-diff-stats-field-name">{SECTION_LABELS[s.field]}</span>
+              <span className="aw-diff-stats-bi-bar" aria-hidden>
+                <span
+                  className="aw-diff-stats-minus"
+                  style={{ width: `${barWidth(s.removed)}%` }}
+                />
+                <span
+                  className="aw-diff-stats-plus"
+                  style={{ width: `${barWidth(s.added)}%` }}
+                />
+              </span>
+              <span className="aw-diff-stats-delta">
+                <b>+{s.added}</b>
+                <em>−{s.removed}</em>
+              </span>
+            </div>
           ))
         )}
       </div>

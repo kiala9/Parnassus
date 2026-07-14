@@ -4269,6 +4269,452 @@
   background: var(--surface-hover);
 }
 
+/* G3 — AuditPanel integrated v4 visual parity.
+   Keep this source block mirrored in engaged-cards.css, which owns the final cascade. */
+.aw-audit-panel.aw-audit-glass{
+  container-type:inline-size;
+  border-color:var(--brand-border);
+  background:
+    repeating-linear-gradient(115deg,rgba(255,255,255,.014) 0 2px,transparent 2px 8px),
+    radial-gradient(280px 150px at 82% 0%,color-mix(in srgb,var(--brand) 10%,transparent),transparent 70%),
+    linear-gradient(160deg,#2a201c,var(--film-base));
+  box-shadow:0 8px 24px rgba(0,0,0,.36);
+}
+.aw-audit-panel.aw-audit-glass::before{
+  z-index:0;
+  background:linear-gradient(145deg,rgba(255,255,255,.018),rgba(21,17,15,.16));
+  -webkit-backdrop-filter:blur(22px) saturate(1.45);
+  backdrop-filter:blur(22px) saturate(1.45);
+}
+.aw-audit-glass-head{
+  position:relative;
+  z-index:2;
+  height:58px;
+  flex:0 0 58px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:7px 11px;
+  border-bottom:1px solid var(--border);
+  background:linear-gradient(90deg,rgba(225,112,104,.055),rgba(21,17,15,.2) 44%,rgba(21,17,15,.7));
+}
+.aw-audit-title{min-width:0}
+.aw-audit-title h2{
+  margin:0 0 4px;
+  color:var(--text-1);
+  font:650 13px/1 var(--font-serif);
+}
+.aw-audit-title p{
+  margin:0;
+  overflow:hidden;
+  color:var(--text-4);
+  font:500 10px/1 var(--font-mono);
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.aw-audit-stamp{
+  flex:0 0 auto;
+  padding:3px 7px;
+  border:1px solid var(--border);
+  border-radius:var(--r-xs);
+  color:var(--text-4);
+  background:var(--surface-hover-subtle);
+  font:500 10px/1 var(--font-mono);
+}
+.aw-audit-panel.aw-audit-glass>.aw-audit-body{
+  position:relative;
+  z-index:1;
+  flex:1;
+  min-height:0;
+  overflow-y:auto;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:8px 9px 9px;
+  scrollbar-gutter:stable;
+  scrollbar-width:thin;
+  scrollbar-color:var(--border-default) transparent;
+}
+.aw-audit-panel.aw-audit-glass .aw-diff-stats-card{
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+  gap:0;
+  margin:0;
+  padding:0;
+  border:1px solid var(--border);
+  border-radius:var(--r-sm);
+  background:rgba(21,17,15,.58);
+}
+.aw-audit-panel.aw-audit-glass .aw-diff-stats-header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:7px 8px;
+  border-bottom:1px solid var(--border-subtle);
+  background:color-mix(in srgb,var(--color-panel-muted) 32%,transparent);
+}
+.aw-diff-stats-title{
+  min-width:0;
+  display:flex;
+  align-items:center;
+  gap:5px;
+  color:var(--text-3);
+  font:600 10px/1 var(--font-mono);
+  letter-spacing:.04em;
+}
+.aw-diff-stats-title svg{flex:0 0 auto;color:var(--brand-hover)}
+.aw-diff-stats-title span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.aw-diff-stats-pill{
+  flex:0 0 auto;
+  display:inline-flex;
+  align-items:center;
+  padding:2px 6px;
+  border:1px solid;
+  border-radius:var(--r-pill);
+  font:600 10px/1 var(--font-mono);
+}
+.aw-diff-stats-pill-pass{
+  color:var(--accent-green);
+  border-color:color-mix(in srgb,var(--accent-green) 42%,transparent);
+  background:color-mix(in srgb,var(--accent-green) 11%,transparent);
+}
+.aw-diff-stats-pill-fail{
+  color:var(--accent-amber);
+  border-color:color-mix(in srgb,var(--accent-amber) 42%,transparent);
+  background:color-mix(in srgb,var(--accent-amber) 11%,transparent);
+}
+.aw-audit-panel.aw-audit-glass .aw-diff-stats-body{display:flex;flex-direction:column;gap:7px;padding:7px 8px}
+.aw-audit-panel.aw-audit-glass .aw-diff-stats-fields{display:grid;gap:6px}
+.aw-diff-stats-field{
+  display:grid;
+  grid-template-columns:58px minmax(32px,1fr) 62px;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+  color:var(--text-3);
+  font:500 10px/1 var(--font-sans);
+}
+.aw-diff-stats-field-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.aw-diff-stats-bi-bar{
+  position:relative;
+  display:flex;
+  justify-content:center;
+  height:4px;
+  border-radius:2px;
+  background:rgba(255,255,255,.07);
+}
+.aw-diff-stats-bi-bar::before{
+  position:absolute;
+  top:-2px;
+  bottom:-2px;
+  left:50%;
+  border-left:1px solid var(--border-default);
+  content:'';
+}
+.aw-diff-stats-minus,.aw-diff-stats-plus{position:absolute;top:0;height:100%}
+.aw-diff-stats-minus{
+  right:50%;
+  border-radius:2px 0 0 2px;
+  background:color-mix(in srgb,var(--accent-red) 64%,transparent);
+}
+.aw-diff-stats-plus{
+  left:50%;
+  border-radius:0 2px 2px 0;
+  background:color-mix(in srgb,var(--accent-green) 64%,transparent);
+}
+.aw-diff-stats-delta{
+  display:flex;
+  justify-content:flex-end;
+  gap:5px;
+  font:600 10px/1 var(--font-mono);
+}
+.aw-diff-stats-delta b{color:var(--accent-green);font-weight:600}
+.aw-diff-stats-delta em{color:var(--accent-red);font-style:normal}
+.aw-audit-main{
+  display:grid;
+  grid-template-columns:74px minmax(0,1fr);
+  gap:10px;
+  padding:7px 1px 7px 4px;
+}
+.aw-audit-score-rail{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  padding:3px 10px 0 0;
+  border-right:1px solid var(--border);
+}
+.aw-audit-score-rail>svg{color:var(--gold)}
+.aw-audit-score-value{
+  margin-top:3px;
+  color:var(--gold);
+  font:700 35px/.92 var(--font-sans);
+  letter-spacing:-.05em;
+}
+.aw-audit-score-of{color:var(--text-4);font:500 10px/1.4 var(--font-mono)}
+.aw-audit-verdict{
+  margin-top:5px;
+  padding:2px 6px;
+  border:1px solid;
+  border-radius:var(--r-pill);
+  font:600 10px/1 var(--font-mono);
+  white-space:nowrap;
+}
+.aw-audit-verdict-fail{
+  color:var(--accent-amber);
+  border-color:color-mix(in srgb,var(--accent-amber) 40%,transparent);
+  background:color-mix(in srgb,var(--accent-amber) 11%,transparent);
+}
+.aw-audit-verdict-pass{
+  color:var(--accent-green);
+  border-color:color-mix(in srgb,var(--accent-green) 40%,transparent);
+  background:color-mix(in srgb,var(--accent-green) 11%,transparent);
+}
+.aw-audit-panel.aw-audit-glass .aw-audit-dims{min-width:0;display:block}
+.aw-audit-dims-label{
+  display:flex;
+  justify-content:space-between;
+  margin:0 0 4px;
+  color:var(--text-4);
+  font:500 10px/1 var(--font-mono);
+  letter-spacing:.04em;
+  text-transform:uppercase;
+}
+.aw-audit-panel.aw-audit-glass .aw-dim{
+  padding:0;
+  border:0;
+  border-bottom:1px solid var(--border-subtle);
+  border-radius:0;
+  background:transparent;
+}
+.aw-audit-panel.aw-audit-glass .aw-dim:last-child{border-bottom:0}
+.aw-audit-panel.aw-audit-glass .aw-dim-header{
+  width:100%;
+  min-height:29px;
+  display:grid;
+  grid-template-columns:3px minmax(60px,78px) minmax(34px,1fr) 24px 18px 10px;
+  align-items:center;
+  gap:6px;
+  margin:0;
+  padding:0;
+  border:0;
+  color:var(--text-3);
+  background:transparent;
+  font:inherit;
+  text-align:left;
+  cursor:pointer;
+}
+.aw-audit-panel.aw-audit-glass .aw-dim-header:hover{background:rgba(255,255,255,.025)}
+.aw-audit-panel.aw-audit-glass .aw-dim-header:focus-visible{
+  outline:1px solid var(--brand);
+  outline-offset:1px;
+  border-radius:var(--r-xs);
+}
+.aw-dim-rail{width:3px;height:19px;border-radius:2px;background:var(--accent-amber)}
+.aw-dim-green .aw-dim-rail,.aw-dim-green .aw-dim-fill{background:var(--accent-green)}
+.aw-dim-red .aw-dim-rail,.aw-dim-red .aw-dim-fill{background:var(--accent-red)}
+.aw-audit-panel.aw-audit-glass .aw-dim-name{
+  min-width:0;
+  overflow:hidden;
+  color:var(--text-2);
+  font:500 10.5px/1.2 var(--font-sans);
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.aw-audit-panel.aw-audit-glass .aw-dim-subtitle{
+  display:block;
+  overflow:hidden;
+  margin-top:2px;
+  color:var(--text-4);
+  font:400 10px/1.2 var(--font-sans);
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.aw-dim-track{position:relative;height:4px;border-radius:2px;background:rgba(255,255,255,.07)}
+.aw-dim-track::after{
+  position:absolute;
+  top:-2px;
+  bottom:-2px;
+  left:60%;
+  border-left:1px dashed rgba(245,245,244,.44);
+  content:'';
+}
+.aw-dim-fill{
+  display:block;
+  height:100%;
+  border-radius:inherit;
+  background:var(--accent-amber);
+  transition:width var(--t-base) var(--ease);
+}
+.aw-audit-panel.aw-audit-glass .aw-dim-score{
+  min-width:0;
+  color:var(--accent-amber);
+  font:600 10px/1 var(--font-mono);
+  text-align:right;
+}
+.aw-audit-panel.aw-audit-glass .aw-dim-green .aw-dim-score{color:var(--accent-green)}
+.aw-audit-panel.aw-audit-glass .aw-dim-red .aw-dim-score{color:var(--accent-red)}
+.aw-audit-panel.aw-audit-glass .aw-dim-issue-count{
+  min-width:16px;
+  width:16px;
+  height:16px;
+  padding:0;
+  margin:0;
+  border:1px solid var(--brand-border);
+  border-radius:var(--r-pill);
+  color:var(--brand-hover);
+  background:var(--brand-soft);
+  font:600 10px/1 var(--font-mono);
+}
+.aw-audit-panel.aw-audit-glass .aw-dim-issue-count-empty{visibility:hidden}
+.aw-audit-panel.aw-audit-glass .aw-dim-toggle{
+  display:flex;
+  align-items:center;
+  color:var(--text-4);
+  transition:transform var(--t-fast) var(--ease);
+}
+.aw-dim-detail{padding:2px 0 7px 9px}
+.aw-audit-panel.aw-audit-glass .aw-dim-feedback{
+  margin:0 0 5px;
+  padding:7px 8px;
+  border-left:2px solid var(--brand-border);
+  border-radius:var(--r-sm);
+  color:var(--text-2);
+  background:var(--surface-hover-subtle);
+  font:400 10.5px/1.55 var(--font-serif);
+}
+.aw-dim-issues-cap{
+  margin:0 0 4px;
+  color:var(--text-4);
+  font:500 10px/1 var(--font-mono);
+  letter-spacing:.05em;
+  text-transform:uppercase;
+}
+.aw-audit-panel.aw-audit-glass .aw-dim-issues{display:flex;flex-direction:column;gap:4px;padding:0}
+.aw-audit-panel.aw-audit-glass .aw-marker-card-compact{
+  min-height:30px;
+  display:grid;
+  grid-template-columns:14px 6px 34px minmax(0,1fr) auto;
+  align-items:center;
+  gap:5px;
+  padding:5px 6px;
+  border:1px solid var(--border);
+  border-left-width:1px;
+  background:var(--surface-hover-subtle);
+  font:400 10px/1.3 var(--font-sans);
+}
+.aw-audit-panel.aw-audit-glass .aw-marker-card-compact:hover:not(:disabled){
+  border-color:var(--brand-border);
+  background:var(--brand-soft);
+}
+.aw-audit-panel.aw-audit-glass .aw-marker-card-compact:focus-visible{
+  outline:2px solid var(--brand);
+  outline-offset:1px;
+}
+.aw-audit-panel.aw-audit-glass .aw-marker-check{width:14px;height:14px;background:transparent}
+.aw-audit-panel.aw-audit-glass .aw-marker-dot{width:6px;height:6px}
+.aw-audit-panel.aw-audit-glass .aw-marker-section-tag{
+  overflow:hidden;
+  padding:0;
+  color:var(--text-4);
+  background:transparent;
+  font:600 10px/1 var(--font-mono);
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.aw-audit-panel.aw-audit-glass .aw-audit-summary{
+  margin:0 1px 0 4px;
+  padding:9px 10px;
+  border:1px solid var(--brand-border);
+  border-left:2px solid var(--brand);
+  border-radius:var(--r-sm);
+  color:var(--text-2);
+  background:linear-gradient(145deg,var(--brand-soft),rgba(21,17,15,.82));
+  font:400 10.5px/1.6 var(--font-serif);
+}
+.aw-audit-summary-by{
+  display:block;
+  margin-top:4px;
+  color:var(--text-4);
+  font:500 10px/1 var(--font-mono);
+}
+.aw-audit-panel.aw-audit-glass .aw-working-diff,
+.aw-audit-panel.aw-audit-glass .aw-marker-section,
+.aw-audit-panel.aw-audit-glass .aw-relevance-card{
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+  gap:7px;
+  margin:0 1px 0 4px;
+  padding:8px;
+  border:1px solid var(--border);
+  border-radius:var(--r-sm);
+  background:rgba(21,17,15,.58);
+}
+.aw-audit-panel.aw-audit-glass .aw-working-diff-pass{border-color:color-mix(in srgb,var(--accent-green) 30%,transparent)}
+.aw-audit-panel.aw-audit-glass .aw-working-diff-head,
+.aw-audit-panel.aw-audit-glass .aw-marker-section-head,
+.aw-audit-panel.aw-audit-glass .aw-relevance-header{
+  min-height:22px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  color:var(--text-2);
+  font:600 10px/1 var(--font-mono);
+  letter-spacing:.04em;
+}
+.aw-audit-panel.aw-audit-glass .aw-working-diff-chip,
+.aw-audit-panel.aw-audit-glass .aw-marker-issue-tag{font-size:10px}
+.aw-audit-panel.aw-audit-glass .aw-working-diff-verdict,
+.aw-audit-panel.aw-audit-glass .aw-relevance-body,
+.aw-audit-panel.aw-audit-glass .aw-marker-status-msg,
+.aw-audit-panel.aw-audit-glass .aw-marker-section-subtitle{
+  color:var(--text-3);
+  font:400 10.5px/1.45 var(--font-sans);
+}
+.aw-audit-panel.aw-audit-glass .aw-relevance-pass{border-left:2px solid var(--accent-green)}
+.aw-audit-panel.aw-audit-glass .aw-relevance-fail{border-left:2px solid var(--accent-red)}
+.aw-audit-panel.aw-audit-glass .aw-audit-foot{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  margin:0 1px 0 4px;
+  padding:8px 1px 2px;
+  border-top:1px solid var(--border-subtle);
+  color:var(--text-4);
+  font:500 10px/1 var(--font-mono);
+}
+.aw-audit-panel.aw-audit-glass .aw-audit-foot strong{color:var(--accent-amber)}
+.aw-audit-panel.aw-audit-glass>.aw-marker-batch-bar{
+  position:relative;
+  z-index:3;
+  bottom:auto;
+  flex:0 0 auto;
+  min-height:36px;
+  margin:0 9px 8px;
+  padding:6px 7px;
+  border-color:var(--brand-border);
+  background:color-mix(in srgb,var(--color-panel-muted) 94%,transparent);
+  -webkit-backdrop-filter:blur(10px) saturate(1.1);
+  backdrop-filter:blur(10px) saturate(1.1);
+}
+.aw-audit-panel.aw-audit-glass .aw-marker-batch-status{font-size:10.5px}
+.aw-audit-panel.aw-audit-glass .aw-audit-pending{margin:auto 0;padding:18px 12px}
+@container (max-width:350px){
+  .aw-audit-main{grid-template-columns:62px minmax(0,1fr);gap:7px;padding-left:1px}
+  .aw-audit-score-rail{padding-right:7px}
+  .aw-audit-score-value{font-size:30px}
+  .aw-audit-panel.aw-audit-glass .aw-dim-header{
+    grid-template-columns:3px minmax(50px,62px) minmax(28px,1fr) 21px 16px 9px;
+    gap:4px;
+  }
+  .aw-diff-stats-field{grid-template-columns:52px minmax(28px,1fr) 58px;gap:5px}
+}
+
 /* D3 Task 5 - transient audit preview island */
 .aw-audit-island{position:fixed;z-index:60;width:380px;max-height:70vh;display:flex;flex-direction:column;overscroll-behavior:none;border:1px solid var(--brand-border);border-radius:var(--r-md);box-shadow:var(--shadow-md);background:var(--color-panel);overflow:hidden}
 .aw-audit-island>.aw-audit-panel{flex:1;min-height:0;width:100%;margin:0;border:0;border-radius:0}

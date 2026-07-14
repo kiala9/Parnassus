@@ -195,6 +195,7 @@ function CompactCard({
       {onToggleChecked && (
         <span
           role="checkbox"
+          aria-label="选择此项"
           aria-checked={checked}
           tabIndex={-1}
           className={`aw-marker-check${checked ? ' is-checked' : ''}`}
