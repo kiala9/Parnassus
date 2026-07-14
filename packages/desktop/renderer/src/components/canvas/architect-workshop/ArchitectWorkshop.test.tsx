@@ -902,6 +902,28 @@ describe('ArchitectWorkshop audit portal + affordance', () => {
 })
 
 describe('ArchitectWorkshop audit-completion auto-open', () => {
+  it('projects reaudit activity only into the viewer status pill', async () => {
+    installMusesMocks(makeUnauditedDraft())
+    let resolveReaudit: (() => void) | null = null
+    const pendingReaudit = new Promise<void>((resolve) => { resolveReaudit = resolve })
+    window.muses!.pipeline.reauditDraft = vi.fn(() => pendingReaudit)
+
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    fireEvent.click(within(screen.getByTestId('audit-host') as HTMLElement)
+      .getByRole('button', { name: /重新审核/ }))
+
+    await waitFor(() =>
+      expect(window.muses!.pipeline.reauditDraft).toHaveBeenCalledTimes(1))
+    const viewerStatus = container.querySelector('.aw-viewer-status-chip')
+    expect(viewerStatus).toHaveTextContent('待审核')
+    expect(viewerStatus?.querySelector('.aw-spinner-chip')).not.toBeNull()
+    expect(container.querySelector('.aw-progress')).toBeNull()
+
+    await act(async () => { resolveReaudit?.(); await pendingReaudit })
+  })
+
   it('reauditDraft completion auto-opens exactly once, reached from real UI', async () => {
     // Production-faithful reachability (R5-1): idle unaudited draft → the
     // Delta #3 affordance is the real entry; it mounts the host, the portal

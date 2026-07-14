@@ -974,7 +974,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         </div>
       )}
 
-      {(state.mode === 'bootstrapping' || state.mode === 'resuming' || (state.mode === 'running' && (state.submode === 'retry' || state.submode === 'reaudit'))) && (
+      {(state.mode === 'bootstrapping' || state.mode === 'resuming' || (state.mode === 'running' && state.submode === 'retry')) && (
         <WorkshopProgress
           fallbackLabel={
             state.mode === 'running' ? state.label
