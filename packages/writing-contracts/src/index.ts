@@ -31,3 +31,4 @@ export * from "./codex.js";
 export * from "./codex-projection.js";
 export * from "./bookshelf.js";
 export * from "./prompt-template.js";
+export * from "./bookbible-format.js";
