@@ -1,0 +1,265 @@
+/**
+ * Renderer helpers for MarkerIssue semantic location (Task 6).
+ * Optional contract fields may lag shared typings — read them here fail-closed.
+ */
+import {
+  stableContentHash,
+  parseHookDocument,
+  repairHookDocument,
+  repairVolumeMapDocument,
+  type BookBibleSemanticTarget,
+  type HookDocumentField,
+  type HookDocumentV1,
+  type VolumeMapDocumentV1,
+  type VolumeMapField,
+} from '@muses/writing-formats'
+import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+
+/** Optional contract fields (Grok / shared may land incrementally). */
+export type MarkerIssueSemanticFields = {
+  readonly semanticTarget?: BookBibleSemanticTarget | null
+  readonly semanticTargetAvailable?: boolean
+  /**
+   * Exact section source-map content hash at Marker time.
+   * Required for Hook/volume location; mismatch or absent → 位置不可用.
+   */
+  readonly semanticSourceHash?: string | null
+}
+
+export type MarkerIssueWithSemantic = MarkerIssue & MarkerIssueSemanticFields
+
+export const SEMANTIC_LOCATION_UNAVAILABLE = '位置不可用'
+
+const HOOK_FIELDS = [
+  'description',
+  'type',
+  'status',
+  'startChapter',
+  'lastAdvancedChapter',
+  'expectedPayoff',
+  'payoffTiming',
+  'coreHook',
+  'notes',
+] as const satisfies readonly HookDocumentField[]
+
+const VOLUME_FIELDS = [
+  'title',
+  'theme',
+  'emotionalArc',
+  'objective',
+  'bridgePromise',
+  'irreversibleEvent',
+] as const satisfies readonly VolumeMapField[]
+
+const HOOK_FIELD_SET: ReadonlySet<string> = new Set(HOOK_FIELDS)
+const VOLUME_FIELD_SET: ReadonlySet<string> = new Set(VOLUME_FIELDS)
+
+export function isStructuredSemanticSection(
+  section: MarkerIssue['section'],
+): section is 'pendingHooks' | 'volumeMap' {
+  return section === 'pendingHooks' || section === 'volumeMap'
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+function isHookField(value: unknown): value is HookDocumentField {
+  return typeof value === 'string' && HOOK_FIELD_SET.has(value)
+}
+
+function isVolumeField(value: unknown): value is VolumeMapField {
+  return typeof value === 'string' && VOLUME_FIELD_SET.has(value)
+}
+
+/**
+ * Strict shape validation for persisted/legacy JSON.
+ * Rejects Hook field `id`, volume field `keyResults`, fractional indexes, etc.
+ */
+export function parseSemanticTarget(
+  value: unknown,
+): BookBibleSemanticTarget | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Record<string, unknown>
+
+  if (raw.section === 'pending_hooks') {
+    if (typeof raw.recordId !== 'string' || raw.recordId.length === 0) return null
+    if (!isHookField(raw.field)) return null
+    return {
+      section: 'pending_hooks',
+      recordId: raw.recordId,
+      field: raw.field,
+    }
+  }
+
+  if (raw.section !== 'volume_map') return null
+
+  if (raw.list === 'pacingPrinciples') {
+    if ('volumeId' in raw && raw.volumeId !== undefined) return null
+    if (!isNonNegativeInteger(raw.index)) return null
+    return {
+      section: 'volume_map',
+      list: 'pacingPrinciples',
+      index: raw.index,
+    }
+  }
+
+  if (raw.list === 'keyResults') {
+    if (typeof raw.volumeId !== 'string' || raw.volumeId.length === 0) return null
+    if (!isNonNegativeInteger(raw.index)) return null
+    if ('field' in raw && raw.field !== undefined) return null
+    return {
+      section: 'volume_map',
+      volumeId: raw.volumeId,
+      list: 'keyResults',
+      index: raw.index,
+    }
+  }
+
+  if (typeof raw.volumeId !== 'string' || raw.volumeId.length === 0) return null
+  if (!isVolumeField(raw.field)) return null
+  if ('list' in raw && raw.list !== undefined) return null
+  if ('index' in raw && raw.index !== undefined) return null
+  return {
+    section: 'volume_map',
+    volumeId: raw.volumeId,
+    field: raw.field,
+  }
+}
+
+export function readSemanticTarget(
+  issue: MarkerIssue,
+): BookBibleSemanticTarget | null {
+  const extended = issue as MarkerIssueWithSemantic
+  if (extended.semanticTargetAvailable === false) return null
+  return parseSemanticTarget(extended.semanticTarget)
+}
+
+export function readSemanticSourceHash(issue: MarkerIssue): string | null {
+  const extended = issue as MarkerIssueWithSemantic
+  const hash = extended.semanticSourceHash
+  return typeof hash === 'string' && hash.length > 0 ? hash : null
+}
+
+export type SemanticLocationResolution =
+  | { readonly status: 'available'; readonly target: BookBibleSemanticTarget }
+  | { readonly status: 'unavailable'; readonly reason: typeof SEMANTIC_LOCATION_UNAVAILABLE }
+
+function projectHooks(raw: string): readonly HookDocumentV1[] {
+  try {
+    return parseHookDocument(raw).document
+  } catch {
+    const repaired = repairHookDocument(raw)
+    return repaired.document ?? []
+  }
+}
+
+function projectVolumeMap(raw: string): VolumeMapDocumentV1 | null {
+  const repaired = repairVolumeMapDocument(raw)
+  return repaired.document ?? null
+}
+
+function targetResolvesInDocument(
+  target: BookBibleSemanticTarget,
+  raw: string,
+): boolean {
+  if (target.section === 'pending_hooks') {
+    if (!isHookField(target.field)) return false
+    const hooks = projectHooks(raw)
+    return hooks.some((hook) => hook.id === target.recordId)
+  }
+
+  const document = projectVolumeMap(raw)
+  if (!document) return false
+
+  if ('list' in target && target.list === 'pacingPrinciples') {
+    if (!isNonNegativeInteger(target.index)) return false
+    return target.index < document.pacingPrinciples.length
+  }
+
+  if (!('volumeId' in target)) return false
+  const volume = document.volumes.find((entry) => entry.id === target.volumeId)
+  if (!volume) return false
+
+  if ('list' in target && target.list === 'keyResults') {
+    if (!isNonNegativeInteger(target.index)) return false
+    return target.index < volume.keyResults.length
+  }
+
+  if ('field' in target) {
+    return isVolumeField(target.field)
+  }
+
+  return false
+}
+
+/**
+ * Hook/volume: fail-closed without unique resolvable semantic target +
+ * matching Marker-time source hash (provenance).
+ */
+export function resolveSemanticIssueLocation(
+  issue: MarkerIssue,
+  sectionRaw: string,
+): SemanticLocationResolution {
+  if (!isStructuredSemanticSection(issue.section)) {
+    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
+  }
+
+  const sourceHash = readSemanticSourceHash(issue)
+  if (!sourceHash) {
+    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
+  }
+  if (sourceHash !== stableContentHash(sectionRaw)) {
+    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
+  }
+
+  const target = readSemanticTarget(issue)
+  if (!target) {
+    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
+  }
+
+  if (issue.section === 'pendingHooks' && target.section !== 'pending_hooks') {
+    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
+  }
+  if (issue.section === 'volumeMap' && target.section !== 'volume_map') {
+    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
+  }
+
+  if (!targetResolvesInDocument(target, sectionRaw)) {
+    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
+  }
+
+  return { status: 'available', target }
+}
+
+/** CSS / DOM selectors for structured semantic highlight. */
+export function semanticTargetSelector(
+  target: BookBibleSemanticTarget,
+): string {
+  if (target.section === 'pending_hooks') {
+    const id = cssEscape(target.recordId)
+    const field = cssEscape(target.field)
+    return `[data-hook-id="${id}"] [data-semantic-field="${field}"]`
+  }
+  if ('list' in target && target.list === 'pacingPrinciples') {
+    return `[data-semantic-list="pacingPrinciples"][data-semantic-index="${target.index}"]`
+  }
+  if ('volumeId' in target) {
+    const id = cssEscape(target.volumeId)
+    if ('list' in target && target.list === 'keyResults') {
+      return `[data-volume-id="${id}"] [data-semantic-list="keyResults"][data-semantic-index="${target.index}"]`
+    }
+    if ('field' in target) {
+      const field = cssEscape(target.field)
+      return `[data-volume-id="${id}"] [data-semantic-field="${field}"]`
+    }
+  }
+  return ''
+}
+
+function cssEscape(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value)
+  }
+  return value.replace(/["\\]/gu, '\\$&')
+}

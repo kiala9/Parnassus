@@ -11,6 +11,7 @@ import type {
   AuditIssue,
   AuditReport,
   BookBibleFormatReport,
+  BookBibleSemanticTarget,
   CandidateToken,
   CodexEntry,
   CodexEntryInput,
@@ -453,6 +454,21 @@ export interface MarkerIssue {
   description: string
   suggestion: string
   anchor: AuditAnchor
+  /**
+   * Deterministic semantic location for Hook/volume issues (Task 6).
+   * Present only when mapping is unique. Other sections omit these fields.
+   */
+  semanticTarget?: BookBibleSemanticTarget
+  /**
+   * For Hook/volume: false means location unavailable — never use range tools.
+   * Undefined = legacy payload / non-structured section.
+   */
+  semanticTargetAvailable?: boolean
+  /**
+   * Exact section source-map contentHash at Marker enrichment time.
+   * Live section hash must match before trusting semanticTarget.
+   */
+  semanticSourceHash?: string
 }
 
 export interface MarkerResult {
@@ -1727,7 +1743,14 @@ export interface RendererEvents {
     opId: string
     seq: number
     state: 'proposed' | 'running' | 'applied' | 'failed' | 'skipped'
-    tool: 'replace_range' | 'insert' | 'delete' | 'finish_revision'
+    tool:
+      | 'replace_range'
+      | 'insert'
+      | 'delete'
+      | 'finish_revision'
+      | 'write_field'
+      | 'insert_list_item'
+      | 'delete_list_item'
     issueIds: string[]
     summary: string
     range?: {

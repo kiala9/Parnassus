@@ -2,16 +2,52 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import {
+  parseHookDocument,
+  serializeHookDocument,
+  serializeVolumeMapDocument,
+  stableContentHash,
+} from '@muses/writing-formats'
 import { bookBibleDraftStore, type BookBibleDraft } from '../sessions/bookbible-draft-store'
 import type { BookBibleDraftContent, BookSummary, MarkerIssue } from '../../shared/ipc-contract'
-import { handleRunBookBibleMarker } from './bookbible-marker-handler'
+import {
+  enrichMarkerIssuesWithSemanticTargets,
+  handleRunBookBibleMarker,
+} from './bookbible-marker-handler'
+
+const validHooks = serializeHookDocument([{
+  id: 'H001',
+  description: '父亲名字旁的红点',
+  type: 'mystery',
+  status: 'planted',
+  startChapter: 0,
+  lastAdvancedChapter: 0,
+  expectedPayoff: '查清父亲案卷',
+  payoffTiming: 'mid-arc',
+  coreHook: true,
+  notes: '',
+}])
+
+const validVolume = serializeVolumeMapDocument({
+  volumes: [{
+    id: 'V001',
+    title: '潮起',
+    theme: '主题正文',
+    emotionalArc: '弧',
+    objective: '目标',
+    keyResults: ['KR甲'],
+    bridgePromise: '桥',
+    irreversibleEvent: '不可逆',
+  }],
+  pacingPrinciples: ['节奏甲'],
+})
 
 const content: BookBibleDraftContent = {
   storyFrame: '主角发现星门正在崩塌。',
-  volumeMap: '第一卷：星门危机。',
+  volumeMap: validVolume,
   roles: '主角：林澈。',
   bookRules: '星门只能在午夜开启。',
-  pendingHooks: '星门钥匙失踪。',
+  pendingHooks: validHooks,
 }
 
 function makeDraft(index: number): BookBibleDraft {
@@ -166,5 +202,181 @@ describe('handleRunBookBibleMarker', () => {
       issueCount: 0,
       status: 'failed',
     })
+  })
+})
+
+describe('enrichMarkerIssuesWithSemanticTargets', () => {
+  it('attaches unique semanticTarget + semanticSourceHash for Hook/volume', () => {
+    const hookParsed = parseHookDocument(validHooks)
+    const desc = hookParsed.sourceMap.entries.find(
+      (entry) => entry.target.section === 'pending_hooks' && entry.target.field === 'description',
+    )!
+    const issues: MarkerIssue[] = [
+      {
+        id: 'mk-hook',
+        dimension: '伏笔',
+        severity: 'warn',
+        section: 'pendingHooks',
+        evidence: '父亲名字旁的红点',
+        description: '伏笔孤立',
+        suggestion: '补回收',
+        anchor: {
+          matchQuality: 'exact',
+          charStart: desc.range.from,
+          charEnd: desc.range.to,
+        },
+      },
+      {
+        id: 'mk-role',
+        dimension: '角色',
+        severity: 'info',
+        section: 'roles',
+        evidence: '主角：林澈。',
+        description: 'ok',
+        suggestion: 'ok',
+        anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+      },
+    ]
+    const revision = {
+      version: 1,
+      label: '初稿',
+      content,
+      createdAt: '2026-06-14T00:00:00Z',
+      source: 'architect' as const,
+      formatReport: {
+        status: 'valid' as const,
+        pendingHooks: {
+          status: 'valid' as const,
+          section: 'pending_hooks' as const,
+          diagnostics: [],
+          sourceMap: hookParsed.sourceMap,
+          operations: [],
+          beforeHash: hookParsed.sourceMap.contentHash,
+          afterHash: hookParsed.sourceMap.contentHash,
+          document: hookParsed.document,
+          canonical: validHooks,
+        },
+        volumeMap: {
+          status: 'valid' as const,
+          section: 'volume_map' as const,
+          diagnostics: [],
+          sourceMap: { contentHash: stableContentHash(validVolume), entries: [] },
+          operations: [],
+          beforeHash: stableContentHash(validVolume),
+          afterHash: stableContentHash(validVolume),
+          document: {
+            volumes: [],
+            pacingPrinciples: [],
+          },
+          canonical: validVolume,
+        },
+      },
+    }
+
+    const enriched = enrichMarkerIssuesWithSemanticTargets(issues, revision)
+    expect(enriched[0]).toMatchObject({
+      id: 'mk-hook',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'pending_hooks',
+        recordId: 'H001',
+        field: 'description',
+      },
+      semanticSourceHash: hookParsed.sourceMap.contentHash,
+    })
+    // non-structured section untouched
+    expect(enriched[1]?.semanticTargetAvailable).toBeUndefined()
+    expect(enriched[1]?.semanticTarget).toBeUndefined()
+  })
+
+  it('retains unavailable Hook issues without dropping them', () => {
+    const issues: MarkerIssue[] = [{
+      id: 'mk-miss',
+      dimension: '伏笔',
+      severity: 'warn',
+      section: 'pendingHooks',
+      evidence: '不存在的证据',
+      description: '无法定位',
+      suggestion: '换证据',
+      anchor: { matchQuality: 'none' },
+    }]
+    const revision = {
+      version: 1,
+      label: '初稿',
+      content,
+      createdAt: '2026-06-14T00:00:00Z',
+      source: 'architect' as const,
+    }
+    const enriched = enrichMarkerIssuesWithSemanticTargets(issues, revision)
+    expect(enriched).toHaveLength(1)
+    expect(enriched[0]).toMatchObject({
+      id: 'mk-miss',
+      semanticTargetAvailable: false,
+    })
+    expect(enriched[0]?.semanticTarget).toBeUndefined()
+    expect(enriched[0]?.semanticSourceHash).toBeUndefined()
+  })
+
+  it('stamps semanticSourceHash from sectionText even when knownMap hash is stale', () => {
+    const hookParsed = parseHookDocument(validHooks)
+    const desc = hookParsed.sourceMap.entries.find(
+      (entry) => entry.target.section === 'pending_hooks' && entry.target.field === 'description',
+    )!
+    const issues: MarkerIssue[] = [{
+      id: 'mk-stale-map',
+      dimension: '伏笔',
+      severity: 'warn',
+      section: 'pendingHooks',
+      evidence: '父亲名字旁的红点',
+      description: '伏笔',
+      suggestion: '补',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: desc.range.from,
+        charEnd: desc.range.to,
+      },
+    }]
+    const liveHash = stableContentHash(validHooks)
+    const revision = {
+      version: 1,
+      label: '初稿',
+      content,
+      createdAt: '2026-06-14T00:00:00Z',
+      source: 'architect' as const,
+      formatReport: {
+        status: 'valid' as const,
+        pendingHooks: {
+          status: 'valid' as const,
+          section: 'pending_hooks' as const,
+          diagnostics: [],
+          // stale known map hash — resolver re-parses live text
+          sourceMap: { ...hookParsed.sourceMap, contentHash: 'fnv1a64:deadbeefdeadbeef' },
+          operations: [],
+          beforeHash: liveHash,
+          afterHash: liveHash,
+          document: hookParsed.document,
+          canonical: validHooks,
+        },
+        volumeMap: {
+          status: 'valid' as const,
+          section: 'volume_map' as const,
+          diagnostics: [],
+          sourceMap: { contentHash: stableContentHash(validVolume), entries: [] },
+          operations: [],
+          beforeHash: stableContentHash(validVolume),
+          afterHash: stableContentHash(validVolume),
+          document: { volumes: [], pacingPrinciples: [] },
+          canonical: validVolume,
+        },
+      },
+    }
+
+    const enriched = enrichMarkerIssuesWithSemanticTargets(issues, revision)
+    expect(enriched[0]).toMatchObject({
+      semanticTargetAvailable: true,
+      semanticSourceHash: liveHash,
+    })
+    // Must NOT stamp the stale known-map hash.
+    expect(enriched[0]?.semanticSourceHash).not.toBe('fnv1a64:deadbeefdeadbeef')
   })
 })

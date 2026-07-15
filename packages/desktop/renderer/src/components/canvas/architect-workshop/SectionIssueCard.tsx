@@ -6,6 +6,11 @@ import type {
 import { MarkerIssueCard, type IssueStatus } from './MarkerIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { revisionSessionForIssue } from './marker-revision-reducer'
+import {
+  isStructuredSemanticSection,
+  resolveSemanticIssueLocation,
+  SEMANTIC_LOCATION_UNAVAILABLE,
+} from './semantic-marker-target'
 
 type EditableField = keyof BookBibleDraftEditableContent
 
@@ -16,6 +21,8 @@ export interface SectionIssueCardProps {
   field: EditableField
   disabled?: boolean
   bookId?: string
+  /** Live section raw used to resolve Hook/volume semantic targets. */
+  sectionRaw?: string
   onManualEdit: () => void
   onEnsureInline?: () => void
   /** Explicit floating-panel trigger for the Rail entry only. */
@@ -29,6 +36,7 @@ export function SectionIssueCard({
   field,
   disabled,
   bookId,
+  sectionRaw = '',
   onManualEdit,
   onEnsureInline,
   onLocatePresentation,
@@ -44,9 +52,23 @@ export function SectionIssueCard({
   const draftIndex = markerState?.mode === 'loaded' ? markerState.draftIndex : null
   const baseRevision = markerState?.mode === 'loaded' ? markerState.revision : null
   const sectionSession = markerState?.mode === 'loaded' ? markerState.revisions[field] : undefined
-  const structuredUnavailable = field !== 'storyFrame'
+
+  const structuredSemantic = isStructuredSemanticSection(field)
+  const semanticResolution = structuredSemantic
+    ? resolveSemanticIssueLocation(issue, sectionRaw)
+    : null
+  const semanticLocationAvailable = semanticResolution?.status === 'available'
+  const locationUnavailableReason = structuredSemantic && !semanticLocationAvailable
+    ? SEMANTIC_LOCATION_UNAVAILABLE
+    : undefined
+
+  // storyFrame keeps range tools; Hook/volume only when semantic target resolves.
+  // roles/bookRules stay on the existing "适配中" gate.
+  const rangeAiSection = field === 'storyFrame'
+  const semanticAiSection = structuredSemantic && semanticLocationAvailable
+  const adaptationPending = !rangeAiSection && !structuredSemantic
   const canDriveSession =
-    !structuredUnavailable &&
+    (rangeAiSection || semanticAiSection) &&
     bookId !== undefined &&
     draftIndex !== null &&
     baseRevision !== null &&
@@ -54,6 +76,10 @@ export function SectionIssueCard({
 
   const selectAndLocate = (issueId: string = issue.id) => {
     onEnsureInline?.()
+    if (locationUnavailableReason) {
+      // Fail-closed: never fire range-based jump for unresolved Hook/volume.
+      return
+    }
     dispatch?.({ type: 'SCROLL_TO_ISSUE', issueId })
   }
 
@@ -77,6 +103,7 @@ export function SectionIssueCard({
   const startSession = async (prompt?: string) => {
     if (!canDriveSession || !bookId || draftIndex === null || baseRevision === null) return
     if (markerState?.mode !== 'loaded' || markerState.batch !== null) return
+    if (locationUnavailableReason) return
     if (
       sectionSession &&
       (sectionSession.status === 'running' || sectionSession.status === 'reviewing')
@@ -162,7 +189,11 @@ export function SectionIssueCard({
 
   const handleManualEdit = () => {
     discardTerminalSession()
-    selectAndLocate()
+    if (!locationUnavailableReason) {
+      selectAndLocate()
+    } else {
+      onEnsureInline?.()
+    }
     onManualEdit()
   }
 
@@ -171,6 +202,7 @@ export function SectionIssueCard({
     selected: boolean
     aiActive: boolean
     aiUnavailableReason: string
+    locationUnavailableReason: string
     revisionStatus: {
       phase: Exclude<NonNullable<typeof session>['status'], 'running' | 'reviewing'>
       reason?: string
@@ -186,7 +218,12 @@ export function SectionIssueCard({
   if (disabled !== undefined) optionalProps.disabled = disabled
   if (selected) optionalProps.selected = true
   if (aiActive) optionalProps.aiActive = true
-  if (structuredUnavailable) optionalProps.aiUnavailableReason = '该板块改写适配中'
+  if (locationUnavailableReason) {
+    optionalProps.locationUnavailableReason = locationUnavailableReason
+    optionalProps.aiUnavailableReason = locationUnavailableReason
+  } else if (adaptationPending) {
+    optionalProps.aiUnavailableReason = '该板块改写适配中'
+  }
   if (session && session.status !== 'running' && session.status !== 'reviewing') {
     optionalProps.revisionStatus = {
       phase: session.status,
@@ -195,9 +232,11 @@ export function SectionIssueCard({
   }
 
   if (dispatch) {
-    optionalProps.onSelect = () => {
-      selectAndLocate()
-      if (variant === 'rail') onLocatePresentation?.()
+    if (!locationUnavailableReason) {
+      optionalProps.onSelect = () => {
+        selectAndLocate()
+        if (variant === 'rail') onLocatePresentation?.()
+      }
     }
     optionalProps.onDismiss = () => {
       discardTerminalSession()

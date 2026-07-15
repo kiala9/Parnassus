@@ -35,6 +35,8 @@ export interface MarkerIssueCardProps {
   // Shared AI-active projection (any non-null streaming slot for this issue)
   aiActive?: boolean
   aiUnavailableReason?: string
+  /** Hook/volume semantic location fail-closed notice (e.g. 位置不可用). */
+  locationUnavailableReason?: string
   revisionStatus?: { phase: RevisionTerminalPhase; reason?: string }
 }
 
@@ -74,6 +76,7 @@ function RailCard({
   onDismiss,
   aiActive = false,
   aiUnavailableReason,
+  locationUnavailableReason,
   revisionStatus,
 }: MarkerIssueCardProps) {
   const sevCls = severityClass(issue.severity)
@@ -115,6 +118,11 @@ function RailCard({
         <p className="aw-marker-desc">{issue.description}</p>
         {suggestion.length > 0 && (
           <p className="aw-marker-sugg">{suggestion}</p>
+        )}
+        {locationUnavailableReason && (
+          <p className="aw-marker-location-unavailable" role="status">
+            {locationUnavailableReason}
+          </p>
         )}
         {/* Running/reviewing owns the footer progress row; keep terminal copy here. */}
         {revisionStatus && !aiActive && (
@@ -180,17 +188,19 @@ function CompactCard({
   checked,
   onToggleChecked,
   onSelect,
+  locationUnavailableReason,
 }: MarkerIssueCardProps) {
   const sevCls = severityClass(issue.severity)
   const isInert = status === 'accepted' || status === 'dismissed'
+  const locateDisabled = Boolean(locationUnavailableReason) || !onSelect
   return (
     <button
       type="button"
-      className={`aw-marker-card-compact ${sevCls}${isInert ? ' aw-marker-inert' : ''}`}
+      className={`aw-marker-card-compact ${sevCls}${isInert ? ' aw-marker-inert' : ''}${locationUnavailableReason ? ' is-location-unavailable' : ''}`}
       onClick={onSelect}
-      disabled={disabled}
-      title={issue.description}
-      aria-label={`${SEVERITY_LABELS[issue.severity]} · ${SECTION_LABELS[issue.section]} · ${issue.description}`}
+      disabled={disabled || locateDisabled}
+      title={locationUnavailableReason ?? issue.description}
+      aria-label={`${SEVERITY_LABELS[issue.severity]} · ${SECTION_LABELS[issue.section]} · ${issue.description}${locationUnavailableReason ? ` · ${locationUnavailableReason}` : ''}`}
     >
       {onToggleChecked && (
         <span
@@ -210,6 +220,11 @@ function CompactCard({
       <span className={`aw-marker-dot ${sevCls}`} aria-hidden />
       <span className="aw-marker-section-tag">{SECTION_LABELS[issue.section]}</span>
       <span className="aw-marker-compact-desc">{issue.description}</span>
+      {locationUnavailableReason && (
+        <span className="aw-marker-location-unavailable aw-marker-location-unavailable--compact">
+          {locationUnavailableReason}
+        </span>
+      )}
       <span className={`aw-marker-status aw-marker-status-${status}`} aria-hidden>
         {status === 'accepted' && <IconCheck size={10} />}
         {status === 'dismissed' && <IconX size={10} />}
@@ -230,6 +245,7 @@ function InlineCard({
   onReopen,
   aiActive = false,
   aiUnavailableReason,
+  locationUnavailableReason,
   revisionStatus,
   floating = false,
 }: MarkerIssueCardProps & { floating?: boolean }) {
@@ -299,6 +315,12 @@ function InlineCard({
 
       {issue.suggestion.trim() !== '' && (
         <p className="aw-marker-sugg">{issue.suggestion}</p>
+      )}
+
+      {locationUnavailableReason && (
+        <p className="aw-marker-location-unavailable" role="status">
+          {locationUnavailableReason}
+        </p>
       )}
 
       {/* Floating running state owns the action-row slot (§4.5.10); keep the

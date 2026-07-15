@@ -6,12 +6,19 @@ import {
   DRAFT_EDIT_TOOLS,
   draftRevision,
   executeDraftToolCall,
+  executeSemanticBookBibleToolCall,
+  SEMANTIC_BOOK_BIBLE_TOOLS,
   type AgentRuntime,
   type AgentToolHost,
   type DraftAppliedEdit,
   type DraftEditScratch,
   type EventBus,
 } from '@muses/writing-core'
+import {
+  parseHookDocument,
+  parseVolumeMapDocument,
+  stableContentHash,
+} from '@muses/writing-formats'
 import {
   bookBibleDraftStore,
   type BookBibleDraft,
@@ -273,6 +280,16 @@ async function runNativeRevision(
   session: BookBibleRevisionSession,
   deps: BookBibleRevisionStreamDeps,
 ): Promise<void> {
+  const semanticSection = issue.section === 'pendingHooks' || issue.section === 'volumeMap'
+  // Task 6: Hook/volume fail-closed without live-validated semantic target — never range tools.
+  if (semanticSection) {
+    const live = resolveLiveSemanticSession(issue, session.originalText)
+    if (!live.ok) {
+      finishSession(session, deps, 'conflict', live.reason)
+      return
+    }
+  }
+
   const toolHost: AgentToolHost = {
     attemptId: session.sessionId,
     draft: {
@@ -282,9 +299,72 @@ async function runNativeRevision(
       text: session.originalText,
       path: `bookbible://${session.draftIndex}/${session.section}`,
     },
-    tools: DRAFT_EDIT_TOOLS,
+    tools: semanticSection ? SEMANTIC_BOOK_BIBLE_TOOLS : DRAFT_EDIT_TOOLS,
     executeTool: async (call) => {
-      if (session.controller.signal.aborted) return abortedToolResult()
+      if (session.controller.signal.aborted || session.status !== 'running') {
+        return abortedToolResult()
+      }
+      if (semanticSection) {
+        if (!issue.semanticTarget) {
+          markConflict(session, deps, '位置不可用：缺少语义目标')
+          return {
+            ok: false,
+            content: JSON.stringify({
+              ok: false,
+              code: 'semantic_target_unavailable',
+              message: 'missing authorized semanticTarget',
+            }),
+            error: {
+              code: 'semantic_target_unavailable',
+              message: 'missing authorized semanticTarget',
+              retryable: false,
+            },
+          }
+        }
+        const result = await executeSemanticBookBibleToolCall(
+          session.scratch,
+          issue.section as 'pendingHooks' | 'volumeMap',
+          injectSemanticDefaults(call, issue, session.scratch),
+          {
+            issueId: issue.id,
+            authorizedTarget: issue.semanticTarget,
+          },
+        )
+        if (session.status !== 'running') return result
+        if (!result.ok) {
+          const code = result.error?.code
+          if (
+            code === 'stale_content'
+            || code === 'target_deleted'
+            || code === 'invalid_semantic_target'
+            || code === 'semantic_target_unavailable'
+            || code === 'unauthorized_target'
+            || code === 'list_structure_locked'
+          ) {
+            markConflict(
+              session,
+              deps,
+              result.error?.message ?? `semantic conflict: ${code}`,
+            )
+            return result
+          }
+        }
+        if (session.status !== 'running') return result
+        const data = result.data as { kind?: unknown; edit?: DraftAppliedEdit } | undefined
+        if (result.ok && data?.kind === 'edit-applied' && data.edit) {
+          session.descriptors.push({ call: sanitizeRebaseCall(call), edit: data.edit })
+          deps.broadcast('event:bookbible-revision-operation', {
+            sessionId: session.sessionId,
+            issueId: session.issueId,
+            section: session.section,
+            opIndex: session.descriptors.length - 1,
+            operation: data.edit,
+            changes: projectSectionRevisionChanges(session.originalText, session.scratch.text),
+          })
+        }
+        return result
+      }
+
       const result = await executeDraftToolCall(session.scratch, call)
       if (session.controller.signal.aborted || session.status !== 'running') return result
       const data = result.data as { kind?: unknown; edit?: DraftAppliedEdit } | undefined
@@ -304,6 +384,24 @@ async function runNativeRevision(
   }
 
   try {
+    const userInstruction = semanticSection
+      ? [
+          input.prompt?.trim() ?? '',
+          '本 section 仅允许语义工具 write_field / insert_list_item / delete_list_item / finish_revision。',
+          '每轮助手消息只允许一次 mutation 工具调用。',
+          '两段 CAS：每次成功 mutation 后，下一次调用必须同时使用返回的 revision 作为 baselineRevision，以及返回的 contentHash 作为 contentHash；任一过期都会 conflict。',
+          `currentContentHash=${stableContentHash(session.originalText)}`,
+          `currentBaselineRevision=${session.scratch.revision}`,
+          issue.semanticTarget
+            ? `issue.semanticTarget=${JSON.stringify(issue.semanticTarget)}`
+            : '',
+          issue.semanticSourceHash
+            ? `issue.semanticSourceHash=${issue.semanticSourceHash}`
+            : '',
+          '列表结构 mutation（insert_list_item / delete_list_item）本 session 只允许一次。禁止创建/删除整条 Hook 或整卷。',
+        ].filter(Boolean).join('\n')
+      : (input.prompt?.trim() || undefined)
+
     const outcome = await runReviserToolLoop(
       {
         mode: 'targeted',
@@ -311,7 +409,7 @@ async function runNativeRevision(
         chapterNumber: 0,
         chapterTitle: '',
         documentLabel: `设定稿 · ${sectionLabel(issue.section)}`,
-        ...(input.prompt?.trim() ? { userInstruction: input.prompt.trim() } : {}),
+        ...(userInstruction ? { userInstruction } : {}),
       },
       {
         runtime: deps.runtime,
@@ -324,6 +422,9 @@ async function runNativeRevision(
         toolHost,
       },
     )
+
+    // Conflict already broadcast — never overwrite as failed/aborted.
+    if (session.status === 'conflict') return
 
     if (session.controller.signal.aborted) {
       finishSession(session, deps, 'aborted', '改写已取消')
@@ -347,6 +448,7 @@ async function runNativeRevision(
     }
     finishSession(session, deps, 'failed', 'invalid_finish')
   } catch (error) {
+    if (session.status === 'conflict') return
     if (session.controller.signal.aborted || isAbortLike(error)) {
       finishSession(session, deps, 'aborted', '改写已取消')
       return
@@ -439,6 +541,103 @@ function toAuditIssue(issue: MarkerIssue): AuditIssue {
     ...(issue.suggestion ? { suggestion: issue.suggestion } : {}),
     ...(issue.evidence ? { evidence: issue.evidence } : {}),
     anchor: issue.anchor,
+  }
+}
+
+/**
+ * Live-validate Hook/volume semantic session before exposing tools.
+ * Fail closed for provenance-free / unavailable issues — never re-map
+ * legacy anchors against a shifted sidecar (matches renderer behavior).
+ */
+function resolveLiveSemanticSession(
+  issue: MarkerIssue,
+  sectionText: string,
+): { ok: true } | { ok: false; reason: string } {
+  if (issue.section !== 'pendingHooks' && issue.section !== 'volumeMap') {
+    return { ok: true }
+  }
+  const liveHash = stableContentHash(sectionText)
+
+  if (issue.semanticTargetAvailable === false) {
+    return { ok: false, reason: '位置不可用：无唯一语义映射' }
+  }
+
+  // Require modern provenance: target + source hash. No silent re-resolve.
+  if (!issue.semanticTarget || issue.semanticTargetAvailable !== true) {
+    return { ok: false, reason: '位置不可用：缺少语义目标（legacy issue 不可自动 remap）' }
+  }
+  if (!issue.semanticSourceHash) {
+    return { ok: false, reason: '位置不可用：缺少 semanticSourceHash 溯源' }
+  }
+  if (issue.semanticSourceHash !== liveHash) {
+    return {
+      ok: false,
+      reason: 'conflict: semanticSourceHash 与当前 section 不一致（内容已变/列表重排）',
+    }
+  }
+  if (!semanticTargetExistsInSection(issue.section, sectionText, issue.semanticTarget)) {
+    return { ok: false, reason: 'conflict: 语义目标已删除或不存在' }
+  }
+  return { ok: true }
+}
+
+function semanticTargetExistsInSection(
+  section: 'pendingHooks' | 'volumeMap',
+  sectionText: string,
+  target: NonNullable<MarkerIssue['semanticTarget']>,
+): boolean {
+  try {
+    if (section === 'pendingHooks') {
+      if (target.section !== 'pending_hooks') return false
+      const doc = parseHookDocument(sectionText).document
+      const hook = doc.find((row) => row.id === target.recordId)
+      if (!hook) return false
+      return Object.prototype.hasOwnProperty.call(hook, target.field)
+    }
+    if (target.section !== 'volume_map') return false
+    const doc = parseVolumeMapDocument(sectionText).document
+    if ('list' in target && target.list === 'pacingPrinciples') {
+      return target.index >= 0 && target.index < doc.pacingPrinciples.length
+    }
+    if ('volumeId' in target) {
+      const volume = doc.volumes.find((row) => row.id === target.volumeId)
+      if (!volume) return false
+      if ('list' in target && target.list === 'keyResults') {
+        return target.index >= 0 && target.index < volume.keyResults.length
+      }
+      if ('field' in target) {
+        return Object.prototype.hasOwnProperty.call(volume, target.field)
+      }
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+function injectSemanticDefaults(
+  call: ToolCall,
+  issue: MarkerIssue,
+  _scratch: DraftEditScratch,
+): ToolCall {
+  if (
+    call.name !== 'write_field'
+    && call.name !== 'insert_list_item'
+    && call.name !== 'delete_list_item'
+  ) {
+    return call
+  }
+  const args = asRecord(call.arguments)
+  // Do NOT default contentHash — optimistic concurrency requires the model
+  // (or caller) to echo the expected hash; missing/mismatch fails closed.
+  return {
+    ...call,
+    arguments: {
+      ...args,
+      ...(args.target == null && issue.semanticTarget
+        ? { target: issue.semanticTarget }
+        : {}),
+    },
   }
 }
 

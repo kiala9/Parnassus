@@ -21,6 +21,7 @@ import {
   IconPlus,
   IconTrash,
 } from '../../icons'
+import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import {
   diagnosticMessages,
   hydratePartialVolumeMap,
@@ -30,6 +31,10 @@ import {
   type StructuredLocalEditorState,
 } from './format-report-ui'
 import { centerElementLocally } from './local-scroll'
+import {
+  resolveSemanticIssueLocation,
+  semanticTargetSelector,
+} from './semantic-marker-target'
 
 interface VolumeWorkshopEditorProps {
   raw: string
@@ -42,6 +47,9 @@ interface VolumeWorkshopEditorProps {
    * Parent uses this to invalidate audit-only repair targets.
    */
   onLocalEditorStateChange?: (state: StructuredLocalEditorState) => void
+  /** Marker scroll/locate requests — resolved via semanticTarget only. */
+  scrollRequest?: { issueId: string; nonce: number } | null
+  markerIssues?: readonly MarkerIssue[]
 }
 
 interface ParsedEditorVolumeMap {
@@ -390,6 +398,8 @@ export function VolumeWorkshopEditor({
   disabled,
   formatSection,
   onLocalEditorStateChange,
+  scrollRequest = null,
+  markerIssues = [],
 }: VolumeWorkshopEditorProps) {
   const initial = parseEditorVolumeMap(raw, formatSection)
   const [document, setDocument] = useState<VolumeMapDocumentV1 | null>(initial.document)
@@ -404,12 +414,15 @@ export function VolumeWorkshopEditor({
   const [newPacingDraft, setNewPacingDraft] = useState<string | null>(null)
   const [newKeyResultDraft, setNewKeyResultDraft] = useState<{ volumeId: string; text: string } | null>(null)
   const [wholeDraft, setWholeDraft] = useState<WholeDocumentDraft | null>(null)
+  const [highlightIssueId, setHighlightIssueId] = useState<string | null>(null)
   const observedRawRef = useRef(raw)
   const observedReportRef = useRef(formatSection)
   const canonicalizeSourceRef = useRef<string | null>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const sequenceRef = useRef<HTMLDivElement>(null)
   const cardRefs = useRef(new Map<string, HTMLElement>())
   const selectorRefs = useRef(new Map<string, HTMLButtonElement>())
+  const handledScrollNonce = useRef<number | null>(null)
   const localStateRef = useRef<StructuredLocalEditorState>({
     unpersisted: false,
     serializable: initial.document !== null && trySerialize(initial.document) !== null,
@@ -825,6 +838,45 @@ export function VolumeWorkshopEditor({
   const diagnosticList = diagnosticMessages(diagnostics)
   const showSource = Boolean(originalSource && (incomplete || isSectionFormatBlocked(formatSection)))
 
+  // Semantic locate only — never fall back to raw source ranges.
+  useEffect(() => {
+    if (!scrollRequest || scrollRequest.nonce === handledScrollNonce.current) return
+    handledScrollNonce.current = scrollRequest.nonce
+    const issue = markerIssues.find((entry) => entry.id === scrollRequest.issueId)
+    if (!issue || issue.section !== 'volumeMap') {
+      setHighlightIssueId(null)
+      return
+    }
+    const resolved = resolveSemanticIssueLocation(issue, raw)
+    if (resolved.status !== 'available' || resolved.target.section !== 'volume_map') {
+      setHighlightIssueId(null)
+      return
+    }
+    if ('volumeId' in resolved.target) {
+      activate(resolved.target.volumeId)
+    }
+    setHighlightIssueId(issue.id)
+  }, [scrollRequest, markerIssues, raw, activate])
+
+  useEffect(() => {
+    if (!highlightIssueId) return
+    const issue = markerIssues.find((entry) => entry.id === highlightIssueId)
+    if (!issue) return
+    const resolved = resolveSemanticIssueLocation(issue, raw)
+    if (resolved.status !== 'available') return
+    const root = rootRef.current
+    if (!root) return
+    const selector = semanticTargetSelector(resolved.target)
+    if (!selector) return
+    const el = root.querySelector<HTMLElement>(selector)
+    if (!el) return
+    el.classList.add('is-semantic-target')
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    return () => {
+      el.classList.remove('is-semantic-target')
+    }
+  }, [highlightIssueId, activeId, markerIssues, raw, document])
+
   if (wholeDraft) {
     const volumeReady = draftToVolume('V000', wholeDraft.volume) !== null
     const ready = volumeReady && wholeDraft.pacing.trim().length > 0
@@ -953,7 +1005,7 @@ export function VolumeWorkshopEditor({
   const newVolumeReady = newVolumeDraft ? draftToVolume('V000', newVolumeDraft) !== null : false
 
   return (
-    <div className="aw-volume-workshop">
+    <div className="aw-volume-workshop" ref={rootRef}>
       {(incomplete || diagnosticList.length > 0) && (
         <div className="aw-format-banner" role="status">
           <strong>卷纲格式待补全</strong>
@@ -1038,6 +1090,7 @@ export function VolumeWorkshopEditor({
                         <Field label="标题">
                           <input
                             aria-label={`${volume.id} 标题`}
+                            data-semantic-field="title"
                             value={volume.title}
                             disabled={disabled}
                             required
@@ -1049,6 +1102,7 @@ export function VolumeWorkshopEditor({
                         <Field label="主题" wide>
                           <textarea
                             aria-label={`${volume.id} 主题`}
+                            data-semantic-field="theme"
                             rows={2}
                             value={volume.theme}
                             disabled={disabled}
@@ -1061,6 +1115,7 @@ export function VolumeWorkshopEditor({
                         <Field label="情绪弧" wide>
                           <textarea
                             aria-label={`${volume.id} 情绪弧`}
+                            data-semantic-field="emotionalArc"
                             rows={2}
                             value={volume.emotionalArc}
                             disabled={disabled}
@@ -1073,6 +1128,7 @@ export function VolumeWorkshopEditor({
                         <Field label="目标" wide>
                           <textarea
                             aria-label={`${volume.id} 目标`}
+                            data-semantic-field="objective"
                             rows={2}
                             value={volume.objective}
                             disabled={disabled}
@@ -1103,6 +1159,8 @@ export function VolumeWorkshopEditor({
                             <li key={`${volume.id}-kr-${krIndex}`}>
                               <input
                                 aria-label={`${volume.id} 关键结果 ${krIndex + 1}`}
+                                data-semantic-list="keyResults"
+                                data-semantic-index={krIndex}
                                 value={item}
                                 disabled={disabled}
                                 onChange={(event) => updateKeyResult(
@@ -1178,6 +1236,7 @@ export function VolumeWorkshopEditor({
                         <Field label="桥接承诺" wide>
                           <textarea
                             aria-label={`${volume.id} 桥接承诺`}
+                            data-semantic-field="bridgePromise"
                             rows={2}
                             value={volume.bridgePromise}
                             disabled={disabled}
@@ -1190,6 +1249,7 @@ export function VolumeWorkshopEditor({
                         <Field label="不可逆事件" wide>
                           <textarea
                             aria-label={`${volume.id} 不可逆事件`}
+                            data-semantic-field="irreversibleEvent"
                             rows={2}
                             value={volume.irreversibleEvent}
                             disabled={disabled}
@@ -1295,6 +1355,8 @@ export function VolumeWorkshopEditor({
             <li key={`pacing-${index}`}>
               <input
                 aria-label={`节奏原则 ${index + 1}`}
+                data-semantic-list="pacingPrinciples"
+                data-semantic-index={index}
                 value={item}
                 disabled={disabled}
                 onChange={(event) => updatePacing(index, event.target.value)}

@@ -45,6 +45,7 @@ import {
   useSectionRewrite,
   type SectionRewriteTarget,
 } from './useSectionRewrite'
+import { SemanticRewriteReview } from './SemanticRewriteReview'
 import { reanchorSectionIssues } from './section-issue-anchors'
 import {
   useOptionalCommentOverlay,
@@ -347,9 +348,14 @@ export function SectionPanel({
     runRewriteLifecycle,
   ])
 
-  // D2R ships only the text-backed storyFrame host. Structured surfaces fail
-  // closed in SectionIssueCard until their dedicated adapters exist.
-  const surfaceRewriteTarget = field === 'storyFrame' ? rewriteTarget ?? undefined : undefined
+  // storyFrame → CM6 rewrite covers; Hook/volume → SemanticRewriteReview toolbar
+  // (no CM6/raw). roles/bookRules stay without rewrite surface.
+  const surfaceRewriteTarget =
+    field === 'storyFrame'
+    || field === 'pendingHooks'
+    || field === 'volumeMap'
+      ? rewriteTarget ?? undefined
+      : undefined
 
   return (
     <>
@@ -448,6 +454,7 @@ export function SectionPanel({
             ensureInline,
             floatingComments,
             rewriteTarget: surfaceRewriteTarget,
+            liveSource,
             ...(formatSection ? { formatSection } : {}),
             ...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {}),
           })}
@@ -488,6 +495,7 @@ export function SectionPanel({
               status={states[issue.id] ?? 'open'}
               variant="rail"
               field={field}
+              sectionRaw={liveSource}
               disabled={effDisabled}
               onManualEdit={() => onToggleEdit(field)}
               onEnsureInline={ensureInline}
@@ -529,6 +537,7 @@ function renderBody(props: {
     | BookBibleSectionFormatReport<readonly HookDocumentV1[]>
     | BookBibleSectionFormatReport<VolumeMapDocumentV1>
   onLocalEditorStateChange?: (state: StructuredLocalEditorState) => void
+  liveSource: string
 }) {
   const {
     field,
@@ -547,6 +556,7 @@ function renderBody(props: {
     rewriteTarget,
     formatSection,
     onLocalEditorStateChange,
+    liveSource: liveSourceProp,
   } = props
   // Coerce nullable inputs to strings up-front. The type signature
   // promises non-null, but a legacy draft whose architectOutput lacks
@@ -574,7 +584,7 @@ function renderBody(props: {
   // working mode, fall back to the read-mode value. Both form editors
   // serialize back into onEditChange so a typo in a name input flows
   // through the same UPDATE_FIELD path the CM6 surface uses.
-  const liveSource = isEditing && editValue !== null ? editValue : value
+  const liveSource = liveSourceProp || (isEditing && editValue !== null ? editValue : value)
   const surfaceIssues =
     floatingComments && !annotationMode ? [] : issues
 
@@ -584,6 +594,7 @@ function renderBody(props: {
       status={states[issue.id] ?? 'open'}
       variant={floatingComments ? 'floating' : 'inline'}
       field={field}
+      sectionRaw={liveSource}
       onManualEdit={() => onToggleEdit(field)}
       onEnsureInline={ensureInline}
       disabled={effDisabled}
@@ -600,10 +611,13 @@ function renderBody(props: {
   if (isPendingHooks) {
     return (
       <div className="aw-section-annotation">
+        {rewriteTarget ? <SemanticRewriteReview target={rewriteTarget} /> : null}
         <HookWorkshopEditor
           raw={liveSource}
           onContentChange={(next) => onEditChange(field, next)}
-          disabled={formDisabled}
+          disabled={formDisabled || Boolean(rewriteTarget)}
+          scrollRequest={scrollRequest}
+          markerIssues={issues}
           {...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {})}
           {...(formatSection && formatSection.section === 'pending_hooks'
             ? {
@@ -622,10 +636,13 @@ function renderBody(props: {
   if (isVolumeMap) {
     return (
       <div className="aw-section-annotation">
+        {rewriteTarget ? <SemanticRewriteReview target={rewriteTarget} /> : null}
         <VolumeWorkshopEditor
           raw={liveSource}
           onContentChange={(next) => onEditChange(field, next)}
-          disabled={formDisabled}
+          disabled={formDisabled || Boolean(rewriteTarget)}
+          scrollRequest={scrollRequest}
+          markerIssues={issues}
           {...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {})}
           {...(formatSection && formatSection.section === 'volume_map'
             ? {

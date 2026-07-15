@@ -10,7 +10,7 @@ function issue(
   const charStart = source.indexOf(evidence)
   return {
     id,
-    section: 'volumeMap',
+    section: 'storyFrame',
     dimension: '开篇节奏',
     severity: 'block',
     evidence,
@@ -34,7 +34,7 @@ describe('reanchorSectionIssues', () => {
     ]
     const rewritten = '开场。第一处问题已经改写成更长的事件链。第二处问题。收束。'
 
-    const anchored = reanchorSectionIssues(issues, rewritten, 'volumeMap')
+    const anchored = reanchorSectionIssues(issues, rewritten, 'storyFrame')
 
     expect(anchored[1]?.anchor).toEqual({
       matchQuality: 'exact',
@@ -52,7 +52,7 @@ describe('reanchorSectionIssues', () => {
     ]
     const rewritten = '开场。两处问题已合并成新的事件链。收束。'
 
-    const anchored = reanchorSectionIssues(issues, rewritten, 'volumeMap')
+    const anchored = reanchorSectionIssues(issues, rewritten, 'storyFrame')
 
     expect(anchored[1]?.anchor).toEqual({ matchQuality: 'none' })
   })
@@ -64,8 +64,20 @@ describe('reanchorSectionIssues', () => {
       anchor: { matchQuality: 'none' as const },
     }
 
-    const [anchored] = reanchorSectionIssues([unresolved], source, 'volumeMap')
+    const [anchored] = reanchorSectionIssues([unresolved], source, 'storyFrame')
 
     expect(anchored?.anchor).toEqual({ matchQuality: 'none' })
+  })
+
+  it('does not range-reanchor Hook/volume issues (semanticTarget fail-closed)', () => {
+    const source = '开场。第一处问题。收束。'
+    const volumeIssue = {
+      ...issue('vol', '第一处问题', source),
+      section: 'volumeMap' as const,
+    }
+
+    const [anchored] = reanchorSectionIssues([volumeIssue], '开场。改写后仍含第一处问题。收束。', 'volumeMap')
+
+    expect(anchored?.anchor).toEqual(volumeIssue.anchor)
   })
 })

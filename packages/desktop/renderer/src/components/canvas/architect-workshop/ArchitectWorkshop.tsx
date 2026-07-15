@@ -1097,6 +1097,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       running={isRunning}
       runningLabel={runningLabel}
       bookId={bookId}
+      liveEditable={viewedEditable}
       presentation={previewAnchor ? 'preview' : 'full'}
       {...(workingDiffStats ? { workingDiffStats } : {})}
       {...(workingHarnessResult ? { workingHarnessResult } : {})}

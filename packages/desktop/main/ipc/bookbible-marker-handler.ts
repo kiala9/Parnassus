@@ -1,9 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentDispatchRequest } from '@muses/writing-core'
-import type { RouteQuery, ResolvedRoute } from '@muses/writing-contracts'
+import type {
+  BookBibleFormatSourceMap,
+  RouteQuery,
+  ResolvedRoute,
+} from '@muses/writing-contracts'
+import {
+  resolveBookBibleSemanticTarget,
+  stableContentHash,
+} from '@muses/writing-formats'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
   BookSummary,
+  DraftRevision,
   IpcRequest,
   IpcResponse,
   MarkerIssue,
@@ -67,7 +76,10 @@ export async function handleRunBookBibleMarker(
         sections: revision.content,
       },
     })
-    const issues = parseMarkerIssues(output)
+    const issues = enrichMarkerIssuesWithSemanticTargets(
+      parseMarkerIssues(output),
+      revision,
+    )
     const markerResult: MarkerResult = {
       ...baseResult,
       issues,
@@ -129,4 +141,45 @@ function parseMarkerIssues(output: unknown): MarkerIssue[] {
     throw new Error('MarkerAgent returned non-array output')
   }
   return output as MarkerIssue[]
+}
+
+/**
+ * Attach unique BookBibleSemanticTarget for Hook/volume issues via formatReport
+ * source maps (Task 6). Non-unique / missing → semanticTargetAvailable=false.
+ * Other sections left unchanged (legacy range tools).
+ */
+export function enrichMarkerIssuesWithSemanticTargets(
+  issues: readonly MarkerIssue[],
+  revision: DraftRevision,
+): MarkerIssue[] {
+  return issues.map((issue) => {
+    if (issue.section !== 'pendingHooks' && issue.section !== 'volumeMap') {
+      return issue
+    }
+    const sectionText = revision.content[issue.section]
+    const sectionReport = issue.section === 'pendingHooks'
+      ? revision.formatReport?.pendingHooks
+      : revision.formatReport?.volumeMap
+    const knownMap = sectionReport?.sourceMap as BookBibleFormatSourceMap | undefined
+    const resolved = resolveBookBibleSemanticTarget({
+      section: issue.section,
+      sectionText,
+      anchor: issue.anchor,
+      ...(knownMap ? { knownMap } : {}),
+    })
+    if (resolved.available && resolved.target) {
+      // Provenance: hash of the exact section text that was resolved against
+      // (not the knownMap hash, which may be stale when re-parse was used).
+      return {
+        ...issue,
+        semanticTarget: resolved.target,
+        semanticTargetAvailable: true,
+        semanticSourceHash: stableContentHash(sectionText),
+      }
+    }
+    return {
+      ...issue,
+      semanticTargetAvailable: false,
+    }
+  })
 }

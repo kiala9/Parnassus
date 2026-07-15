@@ -3,6 +3,7 @@ import { hashString } from "../util/hash.js";
 export type DraftStage = "writing" | "revising" | "manual-edit" | "import";
 export type DraftAgent = "writer" | "reviser" | "user" | "importer";
 export type DraftAttemptStatus = "working" | "committed" | "failed" | "aborted" | "superseded";
+/** Host edit-operation bookkeeping tools (range projection only). */
 export type DraftEditTool = "replace_range" | "insert" | "delete";
 
 export interface DraftRouteRef {

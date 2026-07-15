@@ -18,6 +18,7 @@ import type {
 import {
   DRAFT_EDIT_TOOLS,
   EventBus,
+  SEMANTIC_BOOK_BIBLE_TOOLS,
   createDraftEditScratch,
   draftRevision,
   executeDraftToolCall,
@@ -27,6 +28,7 @@ import {
   runReviserToolLoop,
   type ReviserToolLoopInput,
 } from "./reviser-tool-loop.js";
+import type { Tool } from "@earendil-works/pi-ai";
 
 const DRAFT_TEXT = "第一段。\n\n第二段有问题。\n\n第三段。";
 
@@ -38,6 +40,7 @@ function buildHarness(replies: ScriptedReply[], opts: {
   readonly signal?: AbortSignal;
   readonly continuationFrom?: string;
   readonly hangUntilAbort?: boolean;
+  readonly tools?: readonly Tool[];
 } = {}): {
   ctx: AgentContext;
   requests: AgentRuntimeRequest[];
@@ -83,7 +86,7 @@ function buildHarness(replies: ScriptedReply[], opts: {
       text: DRAFT_TEXT,
       path: ".swarm/drafts/0007/draft.md",
     },
-    tools: DRAFT_EDIT_TOOLS,
+    tools: opts.tools ?? DRAFT_EDIT_TOOLS,
     executeTool: (call) => executeDraftToolCall(scratch, call),
   };
   const route: RouteSpec = { provider: "mock", model: "mock-model", temperature: 0.5, matched: true };
@@ -501,5 +504,66 @@ describe("runReviserToolLoop — conversation fidelity (anti duplicate-insert)",
     const feedback = requests[1]!.messages.filter((m) => m.role === "user").at(-1);
     expect(feedback?.content).toContain("applied");
     expect(feedback?.content).toContain("收紧第二段"); // op summary recap
+  });
+
+  it("semantic toolHost gets semantic system prompt (no permitted range edits) and one-mutation rule", async () => {
+    const { ctx, requests } = buildHarness(
+      [{ toolCalls: [finishCall("f1")] }],
+      { tools: SEMANTIC_BOOK_BIBLE_TOOLS },
+    );
+    // finish with empty fixed so no_change/invalid doesn't matter — we only assert prompts
+    const result = await runReviserToolLoop(
+      {
+        ...buildInput(),
+        documentLabel: "设定稿 · 伏笔",
+      },
+      ctx,
+    );
+    expect(result.status === "finished" || result.status === "failed").toBe(true);
+    const system = requests[0]?.messages.find((m) => m.role === "system")?.content ?? "";
+    expect(system).toContain("write_field");
+    expect(system).toContain("contentHash");
+    expect(system).toContain("baselineRevision");
+    expect(system).toMatch(/两段 CAS|revision.*baselineRevision|contentHash.*contentHash/);
+    expect(system).toContain("每轮助手消息只允许一次语义 mutation");
+    expect(system).not.toContain("replace_range（替换）");
+    expect(system).not.toContain("oldText / anchorText");
+  });
+
+  it("range toolHost keeps classic replace_range system prompt wording", async () => {
+    const { ctx, requests } = buildHarness([
+      { toolCalls: [replaceCall("c1", draftRevision(DRAFT_TEXT))] },
+      { toolCalls: [finishCall("f1")] },
+    ]);
+    await runReviserToolLoop(buildInput(), ctx);
+    const system = requests[0]?.messages.find((m) => m.role === "system")?.content ?? "";
+    expect(system).toContain("replace_range（替换）");
+    expect(system).toContain("oldText / anchorText");
+    expect(system).not.toContain("write_field");
+  });
+
+  it("semantic text-only nudge mentions semantic tools not range tools", async () => {
+    const { ctx, requests } = buildHarness(
+      [
+        { content: "我先想想" },
+        { toolCalls: [finishCall("f1")] },
+      ],
+      { tools: SEMANTIC_BOOK_BIBLE_TOOLS },
+    );
+    await runReviserToolLoop(
+      { ...buildInput(), documentLabel: "设定稿 · 卷纲" },
+      ctx,
+    );
+    const nudge = requests[1]?.messages.filter((m) => m.role === "user").at(-1)?.content ?? "";
+    // After first text-only turn, second request includes the nudge user message from prior turn
+    // Inspect messages accumulated: find nudge in any request
+    const allUser = requests.flatMap((r) => r.messages.filter((m) => m.role === "user").map((m) => m.content));
+    expect(allUser.some((c) =>
+      c.includes("write_field")
+      && c.includes("contentHash")
+      && c.includes("baselineRevision")
+    )).toBe(true);
+    expect(allUser.some((c) => c.includes("replace_range / insert / delete"))).toBe(false);
+    expect(nudge.length).toBeGreaterThanOrEqual(0);
   });
 });

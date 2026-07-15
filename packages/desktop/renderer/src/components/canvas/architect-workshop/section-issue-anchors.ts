@@ -8,6 +8,10 @@ export function reanchorSectionIssues(
   field: EditableField,
 ): readonly MarkerIssue[] {
   return issues.map((issue) => {
+    // Hook/volume navigate via semanticTarget only — never promote a raw
+    // range guess that would silently revive range-tool jump/revise paths.
+    if (field === 'pendingHooks' || field === 'volumeMap') return issue
+
     // `none` is an explicit auditor verdict, not merely a stale coordinate.
     // Preserve it so live rendering never promotes an intentionally unplaced
     // issue into a guessed inline card just because its evidence happens to

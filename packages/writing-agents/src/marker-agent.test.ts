@@ -10,7 +10,7 @@ describe('MarkerAgent', () => {
     pendingHooks: '星门钥匙失踪。',
   }
 
-  it('extracts anchored marker issues and filters unusable evidence', async () => {
+  it('extracts marker issues, drops empty evidence, drops range-section unanchored', async () => {
     const agent = new MarkerAgent()
     const response = JSON.stringify([
       {
@@ -34,7 +34,7 @@ describe('MarkerAgent', () => {
         severity: 'info',
         section: 'bookRules',
         evidence: '不存在的原文证据',
-        description: '无法定位应丢弃。',
+        description: 'range section unanchored must be dropped.',
         suggestion: '换证据。',
       },
     ])
@@ -45,6 +45,7 @@ describe('MarkerAgent', () => {
     }, async () => response)
 
     expect(agent.name).toBe('marker')
+    // empty evidence dropped; bookRules matchQuality:none dropped (range fail-closed)
     expect(issues).toHaveLength(1)
     expect(issues[0]).toMatchObject({
       dimension: '核心冲突',
@@ -59,6 +60,53 @@ describe('MarkerAgent', () => {
       },
     })
     expect(issues[0]?.id).toMatch(/^mk-[a-f0-9]{12}$/)
+  })
+
+  it('retains Hook/volume unanchored issues but drops range-section unanchored', async () => {
+    const agent = new MarkerAgent()
+    const response = JSON.stringify([
+      {
+        dimension: '伏笔',
+        severity: 'warn',
+        section: 'pendingHooks',
+        evidence: '不存在的伏笔证据',
+        description: 'Hook unanchored retained as 位置不可用.',
+        suggestion: '换证据。',
+      },
+      {
+        dimension: '卷纲',
+        severity: 'info',
+        section: 'volumeMap',
+        evidence: '不存在的卷纲证据',
+        description: 'volume unanchored retained.',
+        suggestion: '换证据。',
+      },
+      {
+        dimension: '角色',
+        severity: 'warn',
+        section: 'roles',
+        evidence: '不存在的角色证据',
+        description: 'range unanchored dropped.',
+        suggestion: '换证据。',
+      },
+      {
+        dimension: '设定',
+        severity: 'info',
+        section: 'storyFrame',
+        evidence: '不存在的设定证据',
+        description: 'range unanchored dropped.',
+        suggestion: '换证据。',
+      },
+    ])
+
+    const issues = await agent.invoke({
+      dimensions: [{ name: '伏笔', feedback: 'x' }],
+      sections,
+    }, async () => response)
+
+    expect(issues).toHaveLength(2)
+    expect(issues.map((row) => row.section).sort()).toEqual(['pendingHooks', 'volumeMap'])
+    expect(issues.every((row) => row.anchor.matchQuality === 'none')).toBe(true)
   })
 
   it('generates stable ids for the same dimension, section, and evidence', async () => {

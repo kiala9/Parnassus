@@ -98,6 +98,12 @@ export interface DraftEditScratch {
   revision: string;
   nextOpIndex: number;
   readonly applied: DraftAppliedEdit[];
+  /**
+   * Semantic BookBible sessions only: set after a successful
+   * insert_list_item / delete_list_item so later index-sensitive list
+   * mutations fail closed (index drift after structure change).
+   */
+  semanticListMutated?: boolean;
 }
 
 export interface DraftAppliedEdit {
@@ -123,7 +129,14 @@ export type DraftEditValidationErrorCode =
   | "not_an_edit_tool"
   | "old_text_mismatch"
   | "ambiguous_old_text"
-  | "no_op_edit";
+  | "no_op_edit"
+  | "stale_content"
+  | "target_deleted"
+  | "invalid_semantic_target"
+  | "unauthorized_target"
+  | "list_structure_locked"
+  | "round_trip_failed"
+  | "semantic_target_unavailable";
 
 export class DraftEditValidationError extends Error {
   readonly code: DraftEditValidationErrorCode;

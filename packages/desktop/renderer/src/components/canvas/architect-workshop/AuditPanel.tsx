@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type {
+  BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
   MarkerIssue,
 } from '../../../../../shared/ipc-contract'
@@ -26,6 +27,11 @@ import {
 import { MarkerIssueCard } from './MarkerIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { isLocked as computeIsLocked } from './marker-revision-reducer'
+import {
+  isStructuredSemanticSection,
+  resolveSemanticIssueLocation,
+  SEMANTIC_LOCATION_UNAVAILABLE,
+} from './semantic-marker-target'
 
 function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   if (score < 60) return 'red'
@@ -54,6 +60,12 @@ export interface AuditPanelProps {
   onReauditDraft?: (() => void) | undefined
   /** Required for AI batch revise IPC. */
   bookId?: string
+  /**
+   * Live viewed/working editable content (ArchitectWorkshop viewedEditable).
+   * Semantic Hook/volume location must resolve against this, not stale
+   * revision snapshots.
+   */
+  liveEditable?: BookBibleDraftEditableContent | null
   /** Per-field char-level diffs between current working content and the
    *  baseRevision content. When provided AND any field has changes, the
    *  panel renders a "working progress" card showing the harness gate
@@ -76,6 +88,7 @@ export function AuditPanel({
   runningLabel,
   onReauditDraft,
   bookId,
+  liveEditable = null,
   workingDiffStats,
   workingHarnessResult,
   presentation = 'full',
@@ -155,8 +168,24 @@ export function AuditPanel({
     if (!markerDispatch) return
     markerDispatch({ type: 'TOGGLE_CHECKED', issueId })
   }
+  const liveSectionRaw = (section: MarkerIssue['section']): string => (
+    liveEditable?.[section]
+    ?? viewedRevision?.content?.[section]
+    ?? draft.architectOutput[section]
+    ?? ''
+  )
+
   const handleSelect = (issueId: string) => {
-    if (!markerDispatch) return
+    if (!markerDispatch || markerState?.mode !== 'loaded') return
+    const issue = markerState.markerResult.issues.find((entry) => entry.id === issueId)
+    if (issue && isStructuredSemanticSection(issue.section)) {
+      const resolved = resolveSemanticIssueLocation(issue, liveSectionRaw(issue.section))
+      if (resolved.status === 'unavailable') {
+        // Fail-closed: keep the issue visible (card shows 位置不可用) but
+        // never fire a range-based jump for Hook/volume.
+        return
+      }
+    }
     markerDispatch({ type: 'SCROLL_TO_ISSUE', issueId })
   }
   const handleAbortBatch = async () => {
@@ -271,18 +300,36 @@ export function AuditPanel({
                               {dimIssues.map((issue) => {
                                 const status = issueStates[issue.id] ?? 'open'
                                 const checked = checkedSet.has(issue.id)
+                                const locationUnavailableReason =
+                                  isStructuredSemanticSection(issue.section)
+                                    ? (() => {
+                                      const resolved = resolveSemanticIssueLocation(
+                                        issue,
+                                        liveSectionRaw(issue.section),
+                                      )
+                                      return resolved.status === 'unavailable'
+                                        ? SEMANTIC_LOCATION_UNAVAILABLE
+                                        : undefined
+                                    })()
+                                    : undefined
                                 const optionalProps: {
                                   checked?: boolean
                                   onToggleChecked?: () => void
                                   onSelect?: () => void
                                   disabled?: boolean
+                                  locationUnavailableReason?: string
                                 } = {}
                                 // Preview is read-only for batch staging; keep location onSelect.
                                 if (!isPreview && markerDispatch && status === 'open') {
                                   optionalProps.checked = checked
                                   optionalProps.onToggleChecked = () => handleToggleChecked(issue.id)
                                 }
-                                optionalProps.onSelect = () => handleSelect(issue.id)
+                                if (!locationUnavailableReason) {
+                                  optionalProps.onSelect = () => handleSelect(issue.id)
+                                } else {
+                                  optionalProps.locationUnavailableReason =
+                                    locationUnavailableReason
+                                }
                                 // isLocked disables mutation controls in full tab, but preview
                                 // compact cards must stay clickable for location (onSelect).
                                 if (isLocked && !isPreview) optionalProps.disabled = true

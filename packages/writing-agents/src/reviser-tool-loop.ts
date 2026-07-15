@@ -114,9 +114,13 @@ export async function runReviserToolLoop(
 
   // Deliberately ignores ctx.continuationFrom: tool-loop revisions never
   // continue a partial assistant text stream (spec review checklist).
+  const toolMode = detectReviserToolMode(toolHost);
   const messages: AgentMessage[] = [
-    { role: "system", content: buildToolLoopSystemPrompt(input.documentLabel !== undefined) },
-    { role: "user", content: buildToolLoopUserMessage(input, toolHost) },
+    {
+      role: "system",
+      content: buildToolLoopSystemPrompt(input.documentLabel !== undefined, toolMode),
+    },
+    { role: "user", content: buildToolLoopUserMessage(input, toolHost, toolMode) },
   ];
 
   let rounds = 0;
@@ -177,8 +181,7 @@ export async function runReviserToolLoop(
         }
         messages.push({
           role: "user",
-          content:
-            "你刚才的回复没有调用任何工具，纯文本会被丢弃。请继续用编辑工具（replace_range / insert / delete）修改草稿；如果修改已全部完成，调用 finish_revision 收尾。不要输出说明文字。",
+          content: textOnlyNudgeMessage(toolMode),
         });
         continue;
       }
@@ -355,13 +358,47 @@ function describeToolCalls(calls: readonly ToolCall[]): string {
     .join("\n\n");
 }
 
-function buildToolLoopSystemPrompt(hostNeutral: boolean): string {
+type ReviserToolMode = "range" | "semantic";
+
+function detectReviserToolMode(toolHost: AgentToolHost): ReviserToolMode {
+  const names = new Set((toolHost.tools ?? []).map((tool) => tool.name));
+  if (names.has("write_field") || names.has("insert_list_item") || names.has("delete_list_item")) {
+    return "semantic";
+  }
+  return "range";
+}
+
+function textOnlyNudgeMessage(mode: ReviserToolMode): string {
+  if (mode === "semantic") {
+    return "你刚才的回复没有调用任何工具，纯文本会被丢弃。请继续用语义编辑工具（write_field / insert_list_item / delete_list_item）修改草稿；每次调用必须同时回传最新 baselineRevision（= 上一次成功结果的 revision）与 contentHash（= 上一次成功结果的 contentHash）；如果修改已全部完成，调用 finish_revision 收尾。不要输出说明文字。";
+  }
+  return "你刚才的回复没有调用任何工具，纯文本会被丢弃。请继续用编辑工具（replace_range / insert / delete）修改草稿；如果修改已全部完成，调用 finish_revision 收尾。不要输出说明文字。";
+}
+
+function buildToolLoopSystemPrompt(hostNeutral: boolean, mode: ReviserToolMode): string {
   // §4.5.2: documentLabel present → host-neutral 文稿/全文 wording; chapter
   // callers omit documentLabel and keep the original 章节/整章 phrasing.
   const documentNoun = hostNeutral ? "文稿" : "章节草稿";
   const wholeDocument = hostNeutral ? "全文" : "全章";
   const rewriteScope = hostNeutral ? "整份文稿" : "整章";
   const bodyNoun = hostNeutral ? "全文正文" : "整章正文";
+  if (mode === "semantic") {
+    return [
+      `你是一名中文网文改稿编辑，通过语义编辑工具对结构化${documentNoun}做定点修改。`,
+      "",
+      "规则：",
+      "1. 只能通过工具修改草稿：write_field（写字段）、insert_list_item（插入列表项）、delete_list_item（删除列表项）。禁止创建/删除整条 Hook 或整卷；禁止使用 replace_range / insert / delete 范围工具。",
+      "2. **两段 CAS**：每次 mutation 必须同时携带 baselineRevision 与 contentHash。首次用任务给出的 currentBaselineRevision / currentContentHash；之后必须用上一次成功工具结果返回的 revision 作为下一次 baselineRevision，以及返回的 contentHash 作为下一次 contentHash。任一过期 → stale_content/conflict。",
+      "3. write_field 的 target 必须是 issue 的字段型 semanticTarget；delete_list_item 的 target 必须是列表项 semanticTarget（含 index）；insert_list_item 使用 list 容器定位（仅当 issue 本身是该 list 目标时：keyResults 需同 volumeId；pacingPrinciples 全局）+ 可选插入 index（默认 append）。字段型 issue 无列表权限。目标不存在会 conflict。",
+      "4. **每轮助手消息只允许一次语义 mutation 工具调用**（write_field / insert_list_item / delete_list_item 三选一恰好一个）。同 session 列表结构 mutation（insert/delete list）只允许一次（防 index 漂移）。连续字段 write_field 在刷新两段 CAS 后可多次。finish_revision 仅在全部修改完成、且已消费最后一次 mutation 结果后单独调用。",
+      "5. 每个编辑操作在 issueIds 里标注它服务的 issue id（来自给定子集，不得扩展）。",
+      `6. 只处理给定的 issue 子集；做最小必要修改，不要重写${rewriteScope}。`,
+      "7. 全部修改完成后必须调用 finish_revision 收尾，列出已修复的 issue id。",
+      `8. 不要输出修改说明、issue 清单、${bodyNoun}或任何解释性文字——一切信息通过工具参数表达。`,
+      "9. 工具结果的 applied 字段列出你已应用的全部修改。每个 issue 修复一次就够了。",
+      "10. 如果判断无需修改，调用 finish_revision，fixedIssueIds 留空，并在 summary 中给出非空原因。",
+    ].join("\n");
+  }
   return [
     `你是一名中文网文改稿编辑，通过编辑工具对${documentNoun}做定点修改。`,
     "",
@@ -382,6 +419,7 @@ function buildToolLoopSystemPrompt(hostNeutral: boolean): string {
 function buildToolLoopUserMessage(
   input: ReviserToolLoopInput,
   toolHost: AgentToolHost,
+  mode: ReviserToolMode,
 ): string {
   const lines: string[] = [
     input.documentLabel
@@ -390,6 +428,7 @@ function buildToolLoopUserMessage(
     "",
     "## 模式（caller 显式指定）",
     `mode: ${input.mode}`,
+    `toolMode: ${mode}`,
     "",
     "## 待处理 issue 子集（只处理这些，不许扩展）",
     formatIssues(input.issues),
@@ -409,7 +448,9 @@ function buildToolLoopUserMessage(
     "## 草稿正文",
     toolHost.draft.text,
     "",
-    "通过工具完成修改，最后调用 finish_revision。不要输出任何正文或解释。",
+    mode === "semantic"
+      ? "通过语义工具完成修改（每次回传 contentHash），最后调用 finish_revision。不要输出任何正文或解释。"
+      : "通过工具完成修改，最后调用 finish_revision。不要输出任何正文或解释。",
   );
   return lines.join("\n");
 }

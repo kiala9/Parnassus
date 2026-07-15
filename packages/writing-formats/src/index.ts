@@ -19,6 +19,12 @@ export {
   serializeVolumeMapDocument,
 } from "./volume-map-codec.js";
 export { adaptLegacyVolumeMap } from "./legacy-volume-adapter.js";
+export {
+  resolveBookBibleSemanticTarget,
+  resolveSemanticTargetFromSourceMap,
+  type SemanticResolveResult,
+  type SemanticSection,
+} from "./semantic-map.js";
 
 export type {
   BookBibleFormatReport,

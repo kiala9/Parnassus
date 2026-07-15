@@ -33,7 +33,14 @@ export interface PipelineEditOpEvent {
   readonly attemptId: string;
   readonly opId: string;
   readonly state: "applied" | "failed";
-  readonly tool: "replace_range" | "insert" | "delete" | "finish_revision";
+  readonly tool:
+    | "replace_range"
+    | "insert"
+    | "delete"
+    | "finish_revision"
+    | "write_field"
+    | "insert_list_item"
+    | "delete_list_item";
   readonly issueIds: readonly string[];
   readonly summary: string;
   readonly range?: {

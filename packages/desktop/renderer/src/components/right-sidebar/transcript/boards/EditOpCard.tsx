@@ -9,6 +9,9 @@ export const TOOL_LABEL: Record<EditOpCard['tool'], string> = {
   insert: '插入',
   delete: '删除',
   finish_revision: '完成修订',
+  write_field: '写字段',
+  insert_list_item: '插入列表项',
+  delete_list_item: '删除列表项',
 }
 
 type NonAppliedState = Exclude<EditOpCard['state'], 'applied'>

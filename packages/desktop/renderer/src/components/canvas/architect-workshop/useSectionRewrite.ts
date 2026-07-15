@@ -71,9 +71,16 @@ export function useSectionRewrite(args: {
   useEffect(() => setView('new'), [current?.sessionId])
 
   const slot = useMemo<SectionRewriteSlot | null>(() => {
-    if (!current || !issue || current.changes.length === 0) return null
+    if (!current || !issue) return null
     if (current.status !== 'running' && current.status !== 'reviewing') return null
-    const first = current.changes[0]!
+    // Range storyFrame keeps requiring projected changes for inline covers.
+    // Hook/volume semantic sessions must still expose accept/restore while
+    // reviewing even if the change list is empty (finish-only).
+    const structuredSemantic =
+      current.section === 'pendingHooks' || current.section === 'volumeMap'
+    if (current.changes.length === 0 && !structuredSemantic) return null
+    if (current.changes.length === 0 && current.status === 'running') return null
+    const first = current.changes[0]
     return {
       issueId: current.issueId,
       sessionId: current.sessionId,
@@ -89,12 +96,14 @@ export function useSectionRewrite(args: {
       ),
       candidate: current.changes.map((change) => change.newText).join(''),
       originalText: current.changes.map((change) => change.oldText).join(''),
-      anchor: {
-        matchQuality: 'exact',
-        line: 1,
-        charStart: first.from,
-        charEnd: first.to,
-      },
+      anchor: first
+        ? {
+            matchQuality: 'exact',
+            line: 1,
+            charStart: first.from,
+            charEnd: first.to,
+          }
+        : { matchQuality: 'none' },
       anchorResolved: true,
     }
   }, [current, issue, view])

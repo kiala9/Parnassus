@@ -125,8 +125,13 @@ export class MarkerAgent {
       if (!EDITABLE_FIELDS.has(issue.section)) continue
       const sectionText = sections[issue.section]
       if (!sectionText) continue
+      // Unanchored retention is scoped to Hook/volume only (semantic path can
+      // still surface 位置不可用). Range-tool sections (storyFrame/roles/
+      // bookRules) fail closed: drop matchQuality:none.
       const anchor = computeAnchor(evidence, sectionText)
-      if (anchor.matchQuality === 'none') continue
+      const semanticSection =
+        issue.section === 'pendingHooks' || issue.section === 'volumeMap'
+      if (!semanticSection && anchor.matchQuality === 'none') continue
       issues.push({
         id: this.stableId(issue.dimension, issue.section, evidence),
         dimension: issue.dimension,

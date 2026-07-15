@@ -1,0 +1,503 @@
+import { describe, expect, it } from "vitest";
+import type { ToolCall } from "@earendil-works/pi-ai";
+import {
+  parseHookDocument,
+  parseVolumeMapDocument,
+  serializeHookDocument,
+  serializeVolumeMapDocument,
+  stableContentHash,
+} from "@muses/writing-formats";
+import { draftRevision } from "./draft-store.js";
+import { createDraftEditScratch } from "./edit-tool.js";
+import {
+  applySemanticBookBibleTool,
+  executeSemanticBookBibleToolCall,
+} from "./semantic-edit-tool.js";
+
+function hookText(): string {
+  return serializeHookDocument([
+    {
+      id: "H001",
+      description: "父亲名字旁的红点",
+      type: "mystery",
+      status: "planted",
+      startChapter: 0,
+      lastAdvancedChapter: 0,
+      expectedPayoff: "查清父亲案卷",
+      payoffTiming: "mid-arc",
+      coreHook: true,
+      notes: "",
+    },
+  ]);
+}
+
+function volumeText(): string {
+  return serializeVolumeMapDocument({
+    volumes: [
+      {
+        id: "V001",
+        title: "潮起",
+        theme: "主题正文",
+        emotionalArc: "弧",
+        objective: "目标",
+        keyResults: ["KR甲", "KR乙"],
+        bridgePromise: "桥",
+        irreversibleEvent: "不可逆",
+      },
+    ],
+    pacingPrinciples: ["节奏甲", "节奏乙"],
+  });
+}
+
+function call(name: string, args: Record<string, unknown>): ToolCall {
+  return { type: "toolCall", id: `c-${name}`, name, arguments: args } as ToolCall;
+}
+
+describe("semantic-edit-tool", () => {
+  it("writes a Hook field and projects a real replace_range op", () => {
+    const text = hookText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const hash = stableContentHash(text);
+    const applied = applySemanticBookBibleTool(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: hash,
+        target: { section: "pending_hooks", recordId: "H001", field: "description" },
+        value: "新的伏笔描述",
+        issueIds: ["mk-1"],
+        summary: "改描述",
+      }),
+    );
+    expect(applied.operation.tool).toBe("replace_range");
+    expect(applied.operation.oldText).toContain("父亲名字旁的红点");
+    expect(applied.operation.newText).toContain("新的伏笔描述");
+    expect(applied.stats.removed).toBeGreaterThan(0);
+    expect(parseHookDocument(scratch.text).document[0]?.description).toBe("新的伏笔描述");
+    expect(serializeHookDocument(parseHookDocument(scratch.text).document)).toBe(scratch.text);
+  });
+
+  it("writes a volume field", () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    applySemanticBookBibleTool(
+      scratch,
+      "volumeMap",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: { section: "volume_map", volumeId: "V001", field: "theme" },
+        value: "新主题",
+        summary: "改主题",
+      }),
+    );
+    expect(parseVolumeMapDocument(scratch.text).document.volumes[0]?.theme).toBe("新主题");
+  });
+
+  it("inserts a list item via container locator", () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    applySemanticBookBibleTool(
+      scratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(scratch.text),
+        list: { section: "volume_map", list: "keyResults", volumeId: "V001" },
+        value: "KR丙",
+        index: 1,
+        summary: "插入KR",
+      }),
+    );
+    expect(parseVolumeMapDocument(scratch.text).document.volumes[0]?.keyResults).toEqual([
+      "KR甲",
+      "KR丙",
+      "KR乙",
+    ]);
+  });
+
+  it("deletes a list item via item target index (fresh session)", () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    applySemanticBookBibleTool(
+      scratch,
+      "volumeMap",
+      call("delete_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(scratch.text),
+        target: { section: "volume_map", volumeId: "V001", list: "keyResults", index: 1 },
+        summary: "删KR乙",
+      }),
+    );
+    expect(parseVolumeMapDocument(scratch.text).document.volumes[0]?.keyResults).toEqual([
+      "KR甲",
+    ]);
+  });
+
+  it("fails closed on missing or mismatched contentHash", async () => {
+    const text = hookText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const missing = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        target: { section: "pending_hooks", recordId: "H001", field: "notes" },
+        value: "x",
+        summary: "x",
+      }),
+    );
+    expect(missing.ok).toBe(false);
+    expect(missing.error?.code).toBe("invalid_arguments");
+
+    const mismatched = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: "fnv1a64:deadbeefdeadbeef",
+        target: { section: "pending_hooks", recordId: "H001", field: "notes" },
+        value: "x",
+        summary: "x",
+      }),
+    );
+    expect(mismatched.ok).toBe(false);
+    expect(mismatched.error?.code).toBe("stale_content");
+  });
+
+  it("fails closed when target is deleted", async () => {
+    const text = hookText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const result = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: { section: "pending_hooks", recordId: "H999", field: "description" },
+        value: "gone",
+        summary: "missing hook",
+      }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error?.code).toBe("target_deleted");
+  });
+
+  it("rejects list tools on Hook section (no whole-hook create/delete path)", async () => {
+    const text = hookText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const result = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("insert_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        list: { section: "volume_map", list: "pacingPrinciples" },
+        value: "x",
+        summary: "no",
+      }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error?.code).toBe("invalid_tool");
+  });
+
+  it("returns next contentHash on successful tool result", async () => {
+    const text = hookText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const result = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: { section: "pending_hooks", recordId: "H001", field: "notes" },
+        value: "备注",
+        summary: "notes",
+      }),
+    );
+    expect(result.ok).toBe(true);
+    const data = result.data as { contentHash?: string; revision?: string };
+    expect(data.contentHash).toBe(stableContentHash(scratch.text));
+    expect(data.revision).toBe(scratch.revision);
+  });
+
+  it("fails closed on baselineRevision mismatch (CAS)", async () => {
+    const text = hookText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const result = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: "sha256:not-the-current-revision",
+        contentHash: stableContentHash(text),
+        target: { section: "pending_hooks", recordId: "H001", field: "notes" },
+        value: "x",
+        summary: "stale rev",
+      }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error?.code).toBe("stale_content");
+  });
+
+  it("authorizes write_field against session issue target only", async () => {
+    const text = hookText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const authorized = {
+      section: "pending_hooks" as const,
+      recordId: "H001",
+      field: "description" as const,
+    };
+    const foreign = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: { section: "pending_hooks", recordId: "H001", field: "notes" },
+        value: "sneak",
+        issueIds: ["other-issue"],
+        summary: "wrong field",
+      }),
+      { issueId: "mk-1", authorizedTarget: authorized },
+    );
+    expect(foreign.ok).toBe(false);
+    expect(foreign.error?.code).toBe("unauthorized_target");
+
+    const ok = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: authorized,
+        value: "授权描述",
+        issueIds: ["forged-id"],
+        summary: "ok",
+      }),
+      { issueId: "mk-1", authorizedTarget: authorized },
+    );
+    expect(ok.ok).toBe(true);
+    const edit = (ok.data as { edit?: { operation?: { issueIds?: string[] } } }).edit;
+    expect(edit?.operation?.issueIds).toEqual(["mk-1"]);
+    expect(parseHookDocument(scratch.text).document[0]?.description).toBe("授权描述");
+  });
+
+  it("authorizes insert_list_item container from issue target volume/pacing only", async () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const krAuth = {
+      section: "volume_map" as const,
+      volumeId: "V001",
+      list: "keyResults" as const,
+      index: 0,
+    };
+    const wrongVolume = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        list: { section: "volume_map", list: "keyResults", volumeId: "V999" },
+        value: "sneak",
+        summary: "wrong volume",
+      }),
+      { issueId: "mk-kr", authorizedTarget: krAuth },
+    );
+    expect(wrongVolume.ok).toBe(false);
+    expect(wrongVolume.error?.code).toBe("unauthorized_target");
+
+    const pacingOnKr = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        list: { section: "volume_map", list: "pacingPrinciples" },
+        value: "sneak",
+        summary: "wrong list",
+      }),
+      { issueId: "mk-kr", authorizedTarget: krAuth },
+    );
+    expect(pacingOnKr.ok).toBe(false);
+    expect(pacingOnKr.error?.code).toBe("unauthorized_target");
+
+    const ok = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        list: { section: "volume_map", list: "keyResults", volumeId: "V001" },
+        value: "KR授权",
+        summary: "ok insert",
+      }),
+      { issueId: "mk-kr", authorizedTarget: krAuth },
+    );
+    expect(ok.ok).toBe(true);
+    expect(parseVolumeMapDocument(scratch.text).document.volumes[0]?.keyResults).toContain("KR授权");
+  });
+
+  it("rejects list tools when authorized target is a Hook field", async () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const result = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        list: { section: "volume_map", list: "pacingPrinciples" },
+        value: "x",
+        summary: "hook no list",
+      }),
+      {
+        issueId: "mk-hook",
+        authorizedTarget: {
+          section: "pending_hooks",
+          recordId: "H001",
+          field: "description",
+        },
+      },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error?.code).toBe("unauthorized_target");
+  });
+
+  it("does not let volume field targets authorize keyResults insertion", async () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const fieldAuth = {
+      section: "volume_map" as const,
+      volumeId: "V001",
+      field: "theme" as const,
+    };
+    const result = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        list: { section: "volume_map", list: "keyResults", volumeId: "V001" },
+        value: "sneak KR",
+        summary: "field has no list authority",
+      }),
+      { issueId: "mk-theme", authorizedTarget: fieldAuth },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error?.code).toBe("unauthorized_target");
+  });
+
+  it("locks further list-structure mutations after one succeeds (index drift fail-closed)", async () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const krAuth = {
+      section: "volume_map" as const,
+      volumeId: "V001",
+      list: "keyResults" as const,
+      index: 0,
+    };
+    const first = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(scratch.text),
+        list: { section: "volume_map", list: "keyResults", volumeId: "V001" },
+        value: "KR新",
+        index: 0,
+        summary: "first list mut",
+      }),
+      { issueId: "mk-kr", authorizedTarget: krAuth },
+    );
+    expect(first.ok).toBe(true);
+    expect(scratch.semanticListMutated).toBe(true);
+
+    // Even with fresh two-part CAS, second list mutation is locked.
+    const second = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("delete_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(scratch.text),
+        target: krAuth,
+        summary: "would delete wrong item after shift",
+      }),
+      { issueId: "mk-kr", authorizedTarget: krAuth },
+    );
+    expect(second.ok).toBe(false);
+    expect(second.error?.code).toBe("list_structure_locked");
+  });
+
+  it("allows successive field mutations when both baselineRevision and contentHash are refreshed", async () => {
+    const text = hookText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const auth = {
+      section: "pending_hooks" as const,
+      recordId: "H001",
+      field: "description" as const,
+    };
+    const first = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(scratch.text),
+        target: auth,
+        value: "第一次",
+        summary: "first",
+      }),
+      { issueId: "mk-1", authorizedTarget: auth },
+    );
+    expect(first.ok).toBe(true);
+    const firstData = first.data as { revision: string; contentHash: string };
+
+    // stale contentHash alone → conflict
+    const staleHash = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: firstData.revision,
+        contentHash: stableContentHash(text), // old hash
+        target: auth,
+        value: "坏",
+        summary: "stale hash",
+      }),
+      { issueId: "mk-1", authorizedTarget: auth },
+    );
+    expect(staleHash.ok).toBe(false);
+    expect(staleHash.error?.code).toBe("stale_content");
+
+    // stale revision alone → conflict
+    const staleRev = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: draftRevision(text), // original revision
+        contentHash: firstData.contentHash,
+        target: auth,
+        value: "坏",
+        summary: "stale rev",
+      }),
+      { issueId: "mk-1", authorizedTarget: auth },
+    );
+    expect(staleRev.ok).toBe(false);
+    expect(staleRev.error?.code).toBe("stale_content");
+
+    // both latest → ok
+    const second = await executeSemanticBookBibleToolCall(
+      scratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: firstData.revision,
+        contentHash: firstData.contentHash,
+        target: auth,
+        value: "第二次",
+        summary: "second",
+      }),
+      { issueId: "mk-1", authorizedTarget: auth },
+    );
+    expect(second.ok).toBe(true);
+    expect(parseHookDocument(scratch.text).document[0]?.description).toBe("第二次");
+  });
+});

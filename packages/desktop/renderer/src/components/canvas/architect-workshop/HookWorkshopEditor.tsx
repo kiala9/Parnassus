@@ -8,6 +8,7 @@ import {
   type HookDocumentV1,
   type HookPayoffTiming,
 } from '@muses/writing-formats'
+import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import {
   IconArrowDown,
   IconArrowUp,
@@ -24,6 +25,10 @@ import {
   sectionPartialDocument,
   type StructuredLocalEditorState,
 } from './format-report-ui'
+import {
+  resolveSemanticIssueLocation,
+  semanticTargetSelector,
+} from './semantic-marker-target'
 
 const HOOK_STATUSES: readonly HookDocumentStatus[] = [
   'planted',
@@ -53,6 +58,9 @@ interface HookWorkshopEditorProps {
    * Parent uses this to invalidate audit-only repair targets.
    */
   onLocalEditorStateChange?: (state: StructuredLocalEditorState) => void
+  /** Marker scroll/locate requests — resolved via semanticTarget only. */
+  scrollRequest?: { issueId: string; nonce: number } | null
+  markerIssues?: readonly MarkerIssue[]
 }
 
 interface ParsedEditorHooks {
@@ -211,6 +219,8 @@ export function HookWorkshopEditor({
   disabled,
   formatSection,
   onLocalEditorStateChange,
+  scrollRequest = null,
+  markerIssues = [],
 }: HookWorkshopEditorProps) {
   const initial = parseEditorHooks(raw, formatSection)
   const [hooks, setHooks] = useState<HookDocumentV1[]>(initial.hooks)
@@ -221,8 +231,11 @@ export function HookWorkshopEditor({
   const [rebuildMode, setRebuildMode] = useState(!initial.canProject && initial.incomplete)
   const [expandedId, setExpandedId] = useState<string | null>(initial.hooks[0]?.id ?? null)
   const [newHookDraft, setNewHookDraft] = useState<NewHookDraft | null>(null)
+  const [highlightIssueId, setHighlightIssueId] = useState<string | null>(null)
   const observedRawRef = useRef(raw)
   const observedReportRef = useRef(formatSection)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const handledScrollNonce = useRef<number | null>(null)
   const localStateRef = useRef<StructuredLocalEditorState>({
     unpersisted: false,
     serializable: trySerializeHooks(initial.hooks) !== null,
@@ -409,6 +422,43 @@ export function HookWorkshopEditor({
   const messages = diagnosticMessages(diagnostics)
   const showSource = Boolean(originalSource && (incomplete || isSectionFormatBlocked(formatSection)))
 
+  // Semantic locate only — never fall back to raw source ranges.
+  useEffect(() => {
+    if (!scrollRequest || scrollRequest.nonce === handledScrollNonce.current) return
+    handledScrollNonce.current = scrollRequest.nonce
+    const issue = markerIssues.find((entry) => entry.id === scrollRequest.issueId)
+    if (!issue || issue.section !== 'pendingHooks') {
+      setHighlightIssueId(null)
+      return
+    }
+    const resolved = resolveSemanticIssueLocation(issue, raw)
+    if (resolved.status !== 'available' || resolved.target.section !== 'pending_hooks') {
+      setHighlightIssueId(null)
+      return
+    }
+    setExpandedId(resolved.target.recordId)
+    setHighlightIssueId(issue.id)
+  }, [scrollRequest, markerIssues, raw])
+
+  useEffect(() => {
+    if (!highlightIssueId) return
+    const issue = markerIssues.find((entry) => entry.id === highlightIssueId)
+    if (!issue) return
+    const resolved = resolveSemanticIssueLocation(issue, raw)
+    if (resolved.status !== 'available') return
+    const root = rootRef.current
+    if (!root) return
+    const selector = semanticTargetSelector(resolved.target)
+    if (!selector) return
+    const el = root.querySelector<HTMLElement>(selector)
+    if (!el) return
+    el.classList.add('is-semantic-target')
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    return () => {
+      el.classList.remove('is-semantic-target')
+    }
+  }, [highlightIssueId, expandedId, markerIssues, raw, hooks])
+
   if (!canProject && !rebuildMode) {
     return (
       <div className="aw-hooks-form aw-hooks-format-error" role="alert">
@@ -426,7 +476,7 @@ export function HookWorkshopEditor({
   }
 
   return (
-    <div className="aw-hooks-form">
+    <div className="aw-hooks-form" ref={rootRef}>
       {(incomplete || messages.length > 0) && (
         <div className="aw-format-banner" role="status">
           <strong>伏笔格式待补全</strong>
@@ -471,6 +521,7 @@ export function HookWorkshopEditor({
                       <span>描述</span>
                       <input
                         aria-label={`${hook.id} 描述`}
+                        data-semantic-field="description"
                         value={hook.description}
                         required
                         disabled={disabled}
@@ -483,6 +534,7 @@ export function HookWorkshopEditor({
                       <span>类型</span>
                       <input
                         aria-label={`${hook.id} 类型`}
+                        data-semantic-field="type"
                         value={hook.type}
                         required
                         disabled={disabled}
@@ -495,6 +547,7 @@ export function HookWorkshopEditor({
                       <span>状态</span>
                       <select
                         aria-label={`${hook.id} 状态`}
+                        data-semantic-field="status"
                         value={hook.status}
                         disabled={disabled}
                         onChange={(event) => updateHook(
@@ -512,6 +565,7 @@ export function HookWorkshopEditor({
                       <span>起始章</span>
                       <input
                         aria-label={`${hook.id} 起始章`}
+                        data-semantic-field="startChapter"
                         type="number"
                         min={0}
                         value={hook.startChapter}
@@ -527,6 +581,7 @@ export function HookWorkshopEditor({
                       <span>最后推进章</span>
                       <input
                         aria-label={`${hook.id} 最后推进章`}
+                        data-semantic-field="lastAdvancedChapter"
                         type="number"
                         min={0}
                         value={hook.lastAdvancedChapter}
@@ -542,6 +597,7 @@ export function HookWorkshopEditor({
                       <span>预期回收</span>
                       <input
                         aria-label={`${hook.id} 预期回收`}
+                        data-semantic-field="expectedPayoff"
                         value={hook.expectedPayoff}
                         required
                         disabled={disabled}
@@ -554,6 +610,7 @@ export function HookWorkshopEditor({
                       <span>回收时机</span>
                       <select
                         aria-label={`${hook.id} 回收时机`}
+                        data-semantic-field="payoffTiming"
                         value={hook.payoffTiming}
                         disabled={disabled}
                         onChange={(event) => updateHook(
@@ -570,6 +627,7 @@ export function HookWorkshopEditor({
                     <label className="aw-hook-field aw-hook-field-check">
                       <input
                         aria-label={`${hook.id} 核心伏笔`}
+                        data-semantic-field="coreHook"
                         type="checkbox"
                         checked={hook.coreHook}
                         disabled={disabled}
@@ -581,6 +639,7 @@ export function HookWorkshopEditor({
                       <span>备注</span>
                       <textarea
                         aria-label={`${hook.id} 备注`}
+                        data-semantic-field="notes"
                         rows={2}
                         value={hook.notes}
                         disabled={disabled}

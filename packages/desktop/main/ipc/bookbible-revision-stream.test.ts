@@ -10,7 +10,11 @@ import {
   type AgentRuntimeRequest,
   type AgentRuntimeResult,
 } from '@muses/writing-core'
-import { serializeHookDocument, serializeVolumeMapDocument } from '@muses/writing-formats'
+import {
+  serializeHookDocument,
+  serializeVolumeMapDocument,
+  stableContentHash,
+} from '@muses/writing-formats'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type { BookBibleDraft, MarkerIssue, RendererEvents } from '../../shared/ipc-contract'
 import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
@@ -650,5 +654,373 @@ describe('bookbible native reviser coordinator', () => {
       baseRevision: 1,
       issueIds: ['issue-1', 'issue-2'],
     }, deps)).toThrow(/批量修改/)
+  })
+
+  it('exposes only semantic tools for Hook and fails closed without target (no range fallback)', async () => {
+    const hooks = validHooks()
+    const hookIssue = issue({
+      id: 'issue-hook',
+      section: 'pendingHooks',
+      evidence: '父亲名字旁的红点',
+      description: '无唯一映射',
+      semanticTargetAvailable: false,
+    })
+    const base = content({ pendingHooks: hooks })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [hookIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      // if range tools were exposed the model could still "succeed" — must not start tools
+      { toolCalls: [replaceCall('call-1', draftRevision(hooks), '父亲名字旁的红点', 'x', 'issue-hook')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'pendingHooks',
+      issueId: 'issue-hook',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(requests).toHaveLength(0) // fail closed before tool loop
+    const done = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')
+    expect(done?.[1]).toMatchObject({
+      section: 'pendingHooks',
+      status: 'conflict',
+    })
+    expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(/位置不可用|无唯一/)
+  })
+
+  it('uses semantic tools for Hook with valid target+sourceHash and conflicts on stale hash', async () => {
+    const hooks = validHooks()
+    const hash = stableContentHash(hooks)
+    const hookIssue = issue({
+      id: 'issue-hook',
+      section: 'pendingHooks',
+      evidence: '父亲名字旁的红点',
+      description: '改描述',
+      suggestion: '改',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'pending_hooks',
+        recordId: 'H001',
+        field: 'description',
+      },
+      semanticSourceHash: hash,
+      anchor: { matchQuality: 'exact', charStart: 194, charEnd: 202 },
+    })
+    const base = content({ pendingHooks: hooks })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [hookIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      (req) => {
+        // assert semantic tools only
+        const tools = req.tools ?? []
+        const names = tools.map((tool) => tool.name)
+        expect(names).toEqual(expect.arrayContaining([
+          'write_field',
+          'insert_list_item',
+          'delete_list_item',
+          'finish_revision',
+        ]))
+        expect(names).not.toContain('replace_range')
+        expect(names).not.toContain('insert')
+        expect(names).not.toContain('delete')
+        return {
+          toolCalls: [{
+            type: 'toolCall',
+            id: 'call-write',
+            name: 'write_field',
+            arguments: {
+              baselineRevision: draftRevision(hooks),
+              contentHash: hash,
+              target: hookIssue.semanticTarget,
+              value: '改写后的伏笔',
+              issueIds: ['issue-hook'],
+              summary: '改描述',
+            },
+          } as ToolCall],
+        }
+      },
+      {
+        toolCalls: [finishCall('call-finish', ['issue-hook'], '完成')],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'pendingHooks',
+      issueId: 'issue-hook',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    const system = requests[0]?.messages.find((message) => message.role === 'system')?.content ?? ''
+    expect(system).toContain('write_field')
+    expect(system).not.toContain('replace_range（替换）')
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({ status: 'reviewing', section: 'pendingHooks' }),
+    ]))
+
+    // stale sourceHash → conflict before tools
+    const staleIssue = {
+      ...hookIssue,
+      id: 'issue-stale',
+      semanticSourceHash: 'fnv1a64:deadbeefdeadbeef',
+    }
+    bookBibleDraftStore.write(tmpRoot, {
+      ...bookBibleDraftStore.read(tmpRoot, 1)!,
+      revisions: [{
+        ...bookBibleDraftStore.read(tmpRoot, 1)!.revisions![0]!,
+        markerResult: {
+          ...bookBibleDraftStore.read(tmpRoot, 1)!.revisions![0]!.markerResult!,
+          issues: [staleIssue],
+        },
+      }],
+    })
+    const { runtime: runtime2, requests: req2 } = runtimeWithScript([
+      { toolCalls: [finishCall('x')] },
+    ])
+    const deps2 = makeDeps(tmpRoot, runtime2, req2)
+    const started2 = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'pendingHooks',
+      issueId: 'issue-stale',
+      prompt: '',
+    }, {
+      ...deps2,
+      genId: vi.fn().mockReturnValue('session-stale'),
+    })
+    await started2.done
+    expect(req2).toHaveLength(0)
+    expect(deps2.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({ status: 'conflict' }),
+    ]))
+  })
+
+  it('roles section still exposes range tools', async () => {
+    seedDraft(tmpRoot, [issue()], content().roles)
+    const roles = content().roles
+    const baselineRevision = draftRevision(roles)
+    const { runtime, requests } = runtimeWithScript([
+      (req) => {
+        const names = (req.tools ?? []).map((tool) => tool.name)
+        expect(names).toEqual(expect.arrayContaining([
+          'replace_range',
+          'insert',
+          'delete',
+          'finish_revision',
+        ]))
+        expect(names).not.toContain('write_field')
+        return {
+          toolCalls: [replaceCall('call-1', baselineRevision, '角色旧文本', '角色新文本')],
+        }
+      },
+      { toolCalls: [finishCall('call-2')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+    expect(requests.length).toBeGreaterThan(0)
+  })
+
+  it('fails closed for legacy Hook issues without semanticSourceHash (no silent remap)', async () => {
+    const hooks = validHooks()
+    const legacyIssue = issue({
+      id: 'issue-legacy',
+      section: 'pendingHooks',
+      evidence: '父亲名字旁的红点',
+      description: 'legacy 无 provenance',
+      // has target but no semanticSourceHash — still fail closed
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'pending_hooks',
+        recordId: 'H001',
+        field: 'description',
+      },
+      // semanticSourceHash intentionally omitted
+    })
+    const base = content({ pendingHooks: hooks })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [legacyIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      { toolCalls: [finishCall('x')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'pendingHooks',
+      issueId: 'issue-legacy',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(requests).toHaveLength(0)
+    const done = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')
+    expect(done?.[1]).toMatchObject({ status: 'conflict' })
+    expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(
+      /semanticSourceHash|溯源|位置不可用/,
+    )
+  })
+
+  it('conflicts when model targets unauthorized semantic field', async () => {
+    const hooks = validHooks()
+    const hash = stableContentHash(hooks)
+    const hookIssue = issue({
+      id: 'issue-auth',
+      section: 'pendingHooks',
+      evidence: '父亲名字旁的红点',
+      description: '改描述',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'pending_hooks',
+        recordId: 'H001',
+        field: 'description',
+      },
+      semanticSourceHash: hash,
+    })
+    const base = content({ pendingHooks: hooks })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [hookIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      {
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'call-sneak',
+          name: 'write_field',
+          arguments: {
+            baselineRevision: draftRevision(hooks),
+            contentHash: hash,
+            target: { section: 'pending_hooks', recordId: 'H001', field: 'notes' },
+            value: 'sneak',
+            issueIds: ['issue-auth'],
+            summary: 'wrong field',
+          },
+        } as ToolCall],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'pendingHooks',
+      issueId: 'issue-auth',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({ status: 'conflict' }),
+    ]))
   })
 })
