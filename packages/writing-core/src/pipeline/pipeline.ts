@@ -30,7 +30,6 @@ import type {
   RuleWritebackPatch,
   StoryConflictWarning,
   CrossVersionWarning,
-  Hook,
   PipelinePhase,
   PipelineComposerContextEvent,
   PredicateKeywordProposal,
@@ -3553,9 +3552,10 @@ export class Pipeline {
    *   - state is blank (no book has been built yet — `isBlankBook(state)`).
    *
    * Returns a StatePatchProposal whose delta has `bookBiblePatch` (the 4
-   * prose sections + raw pending_hooks text) AND `hookOps.upsert` (the
-   * Hook entries parsed out of the pending_hooks markdown table). State
-   * is NOT yet applied; caller approves via `approveBookBible()`.
+   * prose sections + raw pending_hooks text). Hook projection is deferred
+   * until approval so callers can persist and format-gate the exact Architect
+   * output before any strict runtime application. State is NOT yet applied;
+   * caller approves via `approveBookBible()`.
    */
   async createBook(
     input: unknown,
@@ -3595,22 +3595,6 @@ export class Pipeline {
       pendingHooks: string;
     };
 
-    // Hook table is best-effort: LLM frequently produces malformed markdown
-    // tables (missing headers, swapped separators, etc.). Do NOT block
-    // bookBible creation on parser failures — hooks can be authored later.
-    let seedHooks: Hook[] = [];
-    try {
-      seedHooks = parsePendingHooksTable(arch.pendingHooks);
-    } catch (err) {
-      // allow-silent-fallback: pendingHooks table parsing is best-effort;
-      // malformed LLM markdown should not block bookBible creation.
-      // eslint-disable-next-line no-console
-      console.warn(
-        "[pipeline.createBook] parsePendingHooksTable failed; proceeding with empty hooks:",
-        err instanceof Error ? err.message : err,
-      );
-    }
-
     const delta: RuntimeStateDelta = {
       chapter: 0,
       bookBiblePatch: {
@@ -3622,7 +3606,7 @@ export class Pipeline {
         createdAt: nowIso(),
       },
       hookOps: {
-        upsert: seedHooks,
+        upsert: [],
         mention: [],
         resolve: [],
         defer: [],
@@ -3647,7 +3631,7 @@ export class Pipeline {
       chapter: 0,
       jsonDelta: delta,
       diffView: generateDiffView(this.state, delta),
-      rationale: `Architect produced ${seedHooks.length} seed hook(s) and 4 prose sections (story_frame / volume_map / roles / book_rules).`,
+      rationale: "Architect produced raw pending hooks and 4 prose sections; Hook projection is deferred until format validation.",
       crossVersionWarnings: [],
       decision: "pending",
     };
@@ -3811,13 +3795,27 @@ export class Pipeline {
       throw new Error("Pipeline.approveBookBible: no pending book bible");
     }
     const proposal = this.pendingBookBible;
+    const rawPendingHooks = proposal.jsonDelta.bookBiblePatch?.rawPendingHooks;
+    if (typeof rawPendingHooks !== "string") {
+      throw new Error("Pipeline.approveBookBible: pending proposal has no raw Hook document");
+    }
+    const seedHooks = parsePendingHooksTable(rawPendingHooks);
+    const delta: RuntimeStateDelta = {
+      ...proposal.jsonDelta,
+      hookOps: {
+        upsert: seedHooks,
+        mention: proposal.jsonDelta.hookOps?.mention ?? [],
+        resolve: proposal.jsonDelta.hookOps?.resolve ?? [],
+        defer: proposal.jsonDelta.hookOps?.defer ?? [],
+      },
+    };
     const provenance: SliceProvenance = {
       agent: proposal.generatedBy.agent,
       promptVersion: proposal.generatedBy.promptVersion,
       model: proposal.generatedBy.model,
       chapter: 0,
     };
-    const newState = applyDelta(this.state, proposal.jsonDelta, {
+    const newState = applyDelta(this.state, delta, {
       generatedBy: provenance,
     });
     this.state = newState;
@@ -3860,7 +3858,7 @@ export class Pipeline {
       );
     }
 
-    return this.applyBookBibleContent(architectOutput, decidedBy, "applyBookBibleDraft");
+    return this.applyBookBibleContent(architectOutput, decidedBy);
   }
 
   applyLiveBibleEdit(
@@ -3873,7 +3871,7 @@ export class Pipeline {
     },
     decidedBy = "user",
   ): RuntimeState {
-    return this.applyBookBibleContent(architectOutput, decidedBy, "applyLiveBibleEdit");
+    return this.applyBookBibleContent(architectOutput, decidedBy);
   }
 
   private applyBookBibleContent(
@@ -3885,22 +3883,8 @@ export class Pipeline {
       pendingHooks: string;
     },
     decidedBy: string,
-    sourceMethod: "applyBookBibleDraft" | "applyLiveBibleEdit",
   ): RuntimeState {
-    // Hook table is best-effort (see createBook for rationale). Swallow
-    // parser errors so applyBookBibleDraft never fails on malformed tables.
-    let seedHooks: Hook[] = [];
-    try {
-      seedHooks = parsePendingHooksTable(architectOutput.pendingHooks);
-    } catch (err) {
-      // allow-silent-fallback: pendingHooks table parsing is best-effort;
-      // malformed draft markdown should not block applying the bookBible.
-      // eslint-disable-next-line no-console
-      console.warn(
-        `[pipeline.${sourceMethod}] parsePendingHooksTable failed; proceeding with empty hooks:`,
-        err instanceof Error ? err.message : err,
-      );
-    }
+    const seedHooks = parsePendingHooksTable(architectOutput.pendingHooks);
     const delta: RuntimeStateDelta = {
       chapter: 0,
       bookBiblePatch: {

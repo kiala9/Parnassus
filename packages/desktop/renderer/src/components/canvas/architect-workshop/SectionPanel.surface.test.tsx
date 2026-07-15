@@ -116,11 +116,11 @@ describe('SectionPanel surface modes', () => {
     expect(host).toHaveAttribute('data-editable', 'true')
   })
 
-  it('keeps pendingHooks GFM table columns instead of summary cards', () => {
+  it('renders pendingHooks as structured cards without exposing the GFM source', () => {
     const table = [
-      '| 伏笔 | 埋设章 | 回收章 | 状态 | 备注A | 备注B | 备注C | 备注D | 备注E | 备注F |',
+      '| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |',
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-      '| 钥匙 | 1 | 10 | 待收 | a | b | c | d | e | f |',
+      '| H001 | 钥匙丢失 | mystery | planted | 0 | 0 | 找回钥匙 | near-term | true | 起手埋设 |',
     ].join('\n')
     const { container } = render(
       <SectionPanel
@@ -130,21 +130,18 @@ describe('SectionPanel surface modes', () => {
         })}
       />,
     )
-    const content = container.querySelector('.aw-section-content')
-    expect(content).not.toBeNull()
-    expect(content?.querySelector('table')).not.toBeNull()
-    expect(content?.textContent).toContain('伏笔')
-    expect(content?.textContent).toContain('埋设章')
-    expect(content?.textContent).toContain('回收章')
-    expect(content?.textContent).toContain('备注F')
-    expect(container.querySelector('.aw-hook-summary-card')).toBeNull()
+    expect(container.querySelector('.aw-hooks-form')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+    expect(container.querySelector('table')).toBeNull()
+    expect(screen.getByLabelText('H001 ID')).toHaveTextContent('H001')
+    expect(screen.getByText('钥匙丢失')).toBeInTheDocument()
   })
 
-  it('keeps annotation-mode GFM tables on the same 9px scale surface as read mode', () => {
+  it('keeps pendingHooks on the structured surface in edit and annotation modes', () => {
     const table = [
-      '| 伏笔 | 埋设章 | 回收章 |',
-      '| --- | --- | --- |',
-      '| 钥匙 | 1 | 10 |',
+      '| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| H001 | 钥匙丢失 | mystery | planted | 0 | 0 | 找回钥匙 | near-term | true | |',
     ].join('\n')
     const annotIssue: MarkerIssue = {
       id: 'hook-1',
@@ -161,21 +158,16 @@ describe('SectionPanel surface modes', () => {
         {...baseProps({
           field: 'pendingHooks',
           value: table,
+          isEditing: true,
+          editValue: table,
           markerIssues: [annotIssue],
           markerIssueStates: { 'hook-1': 'open' },
         })}
       />,
     )
-    const host = container.querySelector('.aw-cm-host')
-    expect(host).not.toBeNull()
-    expect(host).toHaveAttribute('data-editable', 'false')
-    // Live-preview table widget or row chrome must exist; no summary cards.
-    const hasTableChrome =
-      host?.querySelector('.cm-lp-table, .cm-lp-table-row, table') !== null
-    expect(hasTableChrome).toBe(true)
-    expect(container.querySelector('.aw-hook-summary-card')).toBeNull()
-    // Density contract is source-guarded; also assert no legacy 13px table class remains in host markup.
-    expect(host?.innerHTML.includes('font-size:13px')).toBe(false)
+    expect(container.querySelector('.aw-hooks-form')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+    expect(screen.getByLabelText('H001 描述')).toBeEnabled()
   })
 
   it('keeps roles/bookRules on structured form paths when annotating', () => {
@@ -270,8 +262,12 @@ describe('SectionPanel Phase-1 floating comment scope', () => {
     expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
   })
 
-  it('retains the legacy inline-card path for a pending section', () => {
-    const value = '伏笔钥匙将在第三章回收。'
+  it('keeps pendingHooks issues in the rail without restoring a source editor', () => {
+    const value = [
+      '| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| H001 | 伏笔钥匙 | mystery | planted | 0 | 0 | 第三章回收 | near-term | true | |',
+    ].join('\n')
     const issue: MarkerIssue = {
       ...openIssue,
       id: 'pending-inline',
@@ -285,8 +281,10 @@ describe('SectionPanel Phase-1 floating comment scope', () => {
     }
     const { container } = render(productionDeck('pendingHooks', value, [issue]))
 
-    expect(container.querySelector('.aw-cm-issue-card-slot')).not.toBeNull()
-    expect(container.querySelector('.aw-marker-card')).not.toBeNull()
+    expect(container.querySelector('.aw-hooks-form')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+    expect(container.querySelector('.aw-cm-issue-card-slot')).toBeNull()
+    expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
   })
 
   it('exposes table source geometry without inserting comment DOM into the table', () => {

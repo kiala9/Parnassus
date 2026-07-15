@@ -38,6 +38,7 @@ import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { isLockedForSection } from './marker-revision-reducer'
 import { RolesFormEditor } from './RolesFormEditor'
 import { BookRulesFormEditor } from './BookRulesFormEditor'
+import { HookWorkshopEditor } from './HookWorkshopEditor'
 import {
   useSectionRewrite,
   type SectionRewriteTarget,
@@ -53,7 +54,7 @@ type EditableField = keyof BookBibleDraftEditableContent
 /**
  * Annotation toggle wears two semantics now:
  *   - markdown sections: '批注模式' = inline marker cards over CM6
- *   - roles / bookRules: '结构化视图' = form editor vs. compact read view
+ *   - roles / bookRules / pendingHooks: '结构化视图' = form editor vs. compact read view
  * Branching the label avoids confusing the user when the same icon flips
  * fundamentally different surfaces.
  */
@@ -61,7 +62,7 @@ function annotationToggleTitle(
   field: EditableField,
   annotationMode: boolean,
 ): string {
-  if (field === 'roles' || field === 'bookRules') {
+  if (field === 'roles' || field === 'bookRules' || field === 'pendingHooks') {
     return annotationMode ? '切换为只读视图' : '切换为结构化编辑'
   }
   return annotationMode ? '关闭批注模式' : '打开批注模式'
@@ -76,7 +77,7 @@ const SECTION_PRESENTATION: Record<EditableField, {
   volumeMap: { index: '02', label: '卷纲', surface: 'volumeMap · Markdown / 卷级结构' },
   roles: { index: '03', label: '角色', surface: 'roles · 秘典派生预览' },
   bookRules: { index: '04', label: '规则', surface: 'bookRules · 结构化编辑' },
-  pendingHooks: { index: '05', label: '初始伏笔', surface: 'pendingHooks · 10-field GFM' },
+  pendingHooks: { index: '05', label: '初始伏笔', surface: 'pendingHooks · 结构化卡片' },
 }
 
 export interface SectionPanelProps {
@@ -552,7 +553,8 @@ function renderBody(props: {
 
   const isRoles = field === 'roles'
   const isBookRules = field === 'bookRules'
-  const isMarkdown = !isRoles && !isBookRules
+  const isPendingHooks = field === 'pendingHooks'
+  const isMarkdown = !isRoles && !isBookRules && !isPendingHooks
   // Form editors are the canonical surface for roles/bookRules whenever
   // the user is in annotation OR edit mode (the form IS the editor for
   // those sections — no separate textarea path).
@@ -585,6 +587,20 @@ function renderBody(props: {
   // dispatch → input bounces back → silent data loss. Gate editability
   // on isEditing so the form follows the same invariant as the CM6 path.
   const formDisabled = effDisabled || !isEditing
+  if (isPendingHooks) {
+    return (
+      <div className="aw-section-annotation">
+        <HookWorkshopEditor
+          raw={liveSource}
+          onContentChange={(next) => onEditChange(field, next)}
+          disabled={formDisabled}
+        />
+        {sectionStatus === 'partial' && (
+          <span className="aw-section-partial-label">(未完成)</span>
+        )}
+      </div>
+    )
+  }
   if (useFormEditor && isRoles) {
     return (
       <div className="aw-section-annotation">

@@ -3738,6 +3738,135 @@
   font:400 11.5px var(--font-sans);color:var(--text-4);
 }
 
+/* ── HookWorkshopEditor ───────────────────────────────────────── */
+.aw-hooks-form{
+  display:flex;flex-direction:column;gap:10px;
+}
+.aw-hooks-list{
+  list-style:none;margin:0;padding:0;
+  display:flex;flex-direction:column;gap:8px;
+}
+.aw-hook-form-card{
+  display:flex;flex-direction:column;
+  background:var(--surface-1);
+  border:1px solid var(--border);border-radius:var(--r-md);
+  overflow:hidden;
+}
+.aw-hook-form-head{
+  display:flex;align-items:center;gap:8px;
+  min-height:38px;padding:6px 10px 6px 6px;
+  background:var(--surface-hover);
+}
+.aw-hook-form-toggle{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:22px;flex:0 0 22px;
+  background:transparent;border:0;border-radius:var(--r-sm);
+  color:var(--text-3);cursor:pointer;
+}
+.aw-hook-form-toggle:hover{background:var(--surface-hover-strong);color:var(--text-1)}
+.aw-hook-form-id{
+  flex:0 0 auto;
+  font:600 10.5px var(--font-mono);letter-spacing:.04em;color:var(--brand);
+}
+.aw-hook-form-summary{
+  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font:600 12.5px var(--font-sans);color:var(--text-1);
+}
+.aw-hook-status{
+  flex:0 0 auto;padding:2px 7px;
+  background:var(--surface-hover-strong);border:1px solid var(--border-subtle);
+  border-radius:var(--r-pill);
+  font:600 9.5px var(--font-mono);color:var(--text-3);
+}
+.aw-hook-form-body{
+  display:flex;flex-direction:column;gap:12px;
+  padding:12px;border-top:1px solid var(--border-subtle);
+}
+.aw-hook-form-grid{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;
+}
+.aw-hook-field{
+  display:flex;flex-direction:column;gap:5px;min-width:0;
+}
+.aw-hook-field>span{
+  font:600 10.5px var(--font-sans);letter-spacing:.02em;color:var(--text-3);
+}
+.aw-hook-field-wide{grid-column:1 / -1}
+.aw-hook-field input,
+.aw-hook-field select,
+.aw-hook-field textarea,
+.aw-hook-field output{
+  box-sizing:border-box;width:100%;min-width:0;
+  padding:6px 8px;background:var(--surface-hover);
+  border:1px solid var(--border-subtle);border-radius:var(--r-sm);
+  font:400 12px var(--font-sans);line-height:1.45;color:var(--text-1);
+  outline:none;
+}
+.aw-hook-field textarea{resize:vertical}
+.aw-hook-field input:focus,
+.aw-hook-field select:focus,
+.aw-hook-field textarea:focus{background:var(--surface-1);border-color:var(--brand)}
+.aw-hook-field input:disabled,
+.aw-hook-field select:disabled,
+.aw-hook-field textarea:disabled{opacity:.72;cursor:not-allowed}
+.aw-hook-field-id output{
+  color:var(--text-3);font-family:var(--font-mono);user-select:text;
+}
+.aw-hook-field-check{
+  flex-direction:row;align-items:center;align-self:end;min-height:31px;
+}
+.aw-hook-field-check input{width:14px;height:14px;margin:0;accent-color:var(--brand)}
+.aw-hook-form-actions{
+  display:flex;align-items:center;gap:6px;
+}
+.aw-hook-form-actions button,
+.aw-hooks-add{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  padding:5px 9px;background:transparent;border:1px solid var(--border);
+  border-radius:var(--r-sm);color:var(--text-3);
+  font:600 10.5px var(--font-sans);cursor:pointer;
+}
+.aw-hook-form-actions button:hover:not(:disabled),
+.aw-hooks-add:hover:not(:disabled){background:var(--surface-hover);color:var(--text-1)}
+.aw-hook-form-actions button:disabled,
+.aw-hooks-add:disabled{opacity:.4;cursor:not-allowed}
+.aw-hook-form-actions .aw-hook-form-delete{
+  margin-left:auto;border-color:transparent;color:var(--text-4);
+}
+.aw-hook-form-actions .aw-hook-form-delete:hover:not(:disabled){
+  background:color-mix(in srgb, var(--accent-red) 14%, transparent);color:var(--accent-red);
+}
+.aw-hooks-add{align-self:flex-start;border-style:dashed}
+.aw-hook-create{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;
+  padding:12px;background:var(--surface-1);
+  border:1px dashed var(--brand-border);border-radius:var(--r-md);
+}
+.aw-hook-create-actions{
+  grid-column:1 / -1;display:flex;justify-content:flex-end;gap:6px;
+}
+.aw-hook-create-actions button{
+  padding:5px 9px;background:transparent;border:1px solid var(--border);
+  border-radius:var(--r-sm);color:var(--text-3);
+  font:600 10.5px var(--font-sans);cursor:pointer;
+}
+.aw-hook-create-actions button:hover:not(:disabled){background:var(--surface-hover);color:var(--text-1)}
+.aw-hook-create-actions button:disabled{opacity:.4;cursor:not-allowed}
+.aw-hooks-format-error{
+  padding:12px;background:var(--surface-hover);
+  border:1px solid var(--border);border-radius:var(--r-md);
+  color:var(--text-3);
+}
+.aw-hooks-format-error strong{color:var(--text-1);font:600 12px var(--font-sans)}
+.aw-hooks-format-error span{font:400 11.5px var(--font-sans)}
+
+@media (max-width:760px){
+  .aw-hook-form-grid{grid-template-columns:1fr}
+  .aw-hook-create{grid-template-columns:1fr}
+  .aw-hook-create-actions{grid-column:auto}
+  .aw-hook-field-wide{grid-column:auto}
+}
+
 /* ── Live-preview pipe-table styling (direct-film 9px scale) ──── */
 .aw-cm-host .cm-lp-table-row{
   font-family:var(--font-mono, ui-monospace, monospace);

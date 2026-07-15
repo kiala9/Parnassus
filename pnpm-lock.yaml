@@ -167,6 +167,9 @@ importers:
       '@muses/writing-contracts':
         specifier: workspace:*
         version: link:../writing-contracts
+      '@muses/writing-formats':
+        specifier: workspace:*
+        version: link:../writing-formats
       undici:
         specifier: ^7.25.0
         version: 7.25.0

@@ -49,6 +49,9 @@ import {
 } from "./pipeline.js";
 import { synthesizeTargetedAudit } from "./revise-verification.js";
 
+const EMPTY_HOOK_TABLE = `| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |`;
+
 function buildHarness() {
   const bus = new EventBus();
   const router = new Router({
@@ -1102,6 +1105,38 @@ describe("Pipeline.rejectConsolidation archive integration", () => {
   });
 });
 
+describe("Pipeline.createBook Hook projection", () => {
+  it("preserves malformed Hook text for the desktop format gate", async () => {
+    const h = buildHarness();
+    h.registry.register(
+      makeLlmHandler("architect", {
+        storyFrame: "story",
+        volumeMap: "volumes",
+        roles: "roles",
+        bookRules: "rules",
+        pendingHooks: "Architect produced no hooks yet.",
+        rawResponse: "raw",
+      }),
+    );
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+
+    const proposal = await pipe.createBook({
+      bookTitle: "T",
+      genre: "G",
+      platform: "P",
+      targetChapters: 100,
+      chapterWordCount: 2000,
+    });
+    expect(proposal.jsonDelta.bookBiblePatch?.rawPendingHooks).toBe(
+      "Architect produced no hooks yet.",
+    );
+    expect(pipe.pendingBookBibleProposal()).toBeDefined();
+    expect(isBlankBook(pipe.runtimeState())).toBe(true);
+    expect(() => pipe.approveBookBible()).toThrow();
+    expect(pipe.pendingBookBibleProposal()).toBeDefined();
+  });
+});
+
 describe("Pipeline.rejectBookBible archive integration", () => {
   it("archives the book bible and emits archivePath", async () => {
     const h = buildHarness();
@@ -1114,7 +1149,7 @@ describe("Pipeline.rejectBookBible archive integration", () => {
         volumeMap: "volumes",
         roles: "roles",
         bookRules: "rules",
-        pendingHooks: "",
+        pendingHooks: EMPTY_HOOK_TABLE,
         rawResponse: "",
       }),
     );
@@ -1173,7 +1208,7 @@ describe("Pipeline.applyBookBibleDraft", () => {
       volumeMap: "map",
       roles: "roles",
       bookRules: "rules",
-      pendingHooks: "",
+      pendingHooks: EMPTY_HOOK_TABLE,
     };
 
     const newState = pipe.applyBookBibleDraft(draft);
@@ -1191,14 +1226,14 @@ describe("Pipeline.applyBookBibleDraft", () => {
       volumeMap: "m1",
       roles: "r1",
       bookRules: "br1",
-      pendingHooks: "",
+      pendingHooks: EMPTY_HOOK_TABLE,
     });
     const newState = pipe.applyBookBibleDraft({
       storyFrame: "v2",
       volumeMap: "m2",
       roles: "r2",
       bookRules: "br2",
-      pendingHooks: "",
+      pendingHooks: EMPTY_HOOK_TABLE,
     });
 
     expect(newState.bookBible.storyFrame).toBe("v2");
@@ -1214,7 +1249,7 @@ describe("Pipeline.applyBookBibleDraft", () => {
         volumeMap: "x",
         roles: "x",
         bookRules: "x",
-        pendingHooks: "",
+        pendingHooks: EMPTY_HOOK_TABLE,
       }),
     ).toThrow(/locked after chapter/);
   });
@@ -1227,7 +1262,7 @@ describe("Pipeline.applyBookBibleDraft", () => {
       volumeMap: "live map",
       roles: "live roles",
       bookRules: "live rules",
-      pendingHooks: "| hook |\n| live |",
+      pendingHooks: EMPTY_HOOK_TABLE,
     };
 
     expect(() => pipe.applyBookBibleDraft(live)).toThrow(/locked after chapter/);
@@ -1238,7 +1273,44 @@ describe("Pipeline.applyBookBibleDraft", () => {
     expect(newState.bookBible.volumeMap).toBe("live map");
     expect(newState.bookBible.roles).toBe("live roles");
     expect(newState.bookBible.bookRules).toBe("live rules");
-    expect(newState.bookBible.rawPendingHooks).toBe("| hook |\n| live |");
+    expect(newState.bookBible.rawPendingHooks).toBe(EMPTY_HOOK_TABLE);
+  });
+
+  it("projects canonical hooks through schema defaults", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pendingHooks = `${EMPTY_HOOK_TABLE}\n| H001 | 门上的红点 | mystery | planted | 0 | 0 | 查清来源 | mid-arc | true | 起手即埋 |`;
+
+    const newState = pipe.applyBookBibleDraft({
+      storyFrame: "frame",
+      volumeMap: "map",
+      roles: "roles",
+      bookRules: "rules",
+      pendingHooks,
+    });
+
+    expect(newState.hooks).toEqual([
+      expect.objectContaining({
+        id: "H001",
+        description: "门上的红点",
+        promoted: false,
+        dependsOn: [],
+      }),
+    ]);
+  });
+
+  it("rejects malformed Hook text instead of applying an empty projection", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+
+    expect(() => pipe.applyBookBibleDraft({
+      storyFrame: "frame",
+      volumeMap: "map",
+      roles: "roles",
+      bookRules: "rules",
+      pendingHooks: "Architect produced no hooks yet.",
+    })).toThrow();
+    expect(isBlankBook(pipe.runtimeState())).toBe(true);
   });
 });
 
@@ -2631,7 +2703,7 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
           volumeMap: "volume",
           roles: "roles",
           bookRules: "rules",
-          pendingHooks: "",
+          pendingHooks: EMPTY_HOOK_TABLE,
           rawResponse: "raw",
         };
       },
