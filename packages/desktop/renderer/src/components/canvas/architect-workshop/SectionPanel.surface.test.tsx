@@ -480,4 +480,63 @@ title: 潮起
     expect(container.querySelector('.aw-cm-issue-card-slot')).toBeNull()
     expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
   })
+
+  it('format-blocked volume map shows diagnostics + read-only source reference, never CM6', () => {
+    const { container } = render(
+      <SectionPanel
+        {...baseProps({
+          field: 'volumeMap',
+          value: invalidVolume,
+          isEditing: true,
+          editValue: invalidVolume,
+          formatSection: {
+            section: 'volume_map',
+            status: 'needs_input',
+            diagnostics: [{ code: 'volume.theme', message: '主题缺失' }],
+            sourceMap: { contentHash: 'x', entries: [] },
+            operations: [],
+            beforeHash: 'x',
+            afterHash: 'x',
+            originalSource: invalidVolume,
+          },
+        })}
+      />,
+    )
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+    expect(container.querySelector('textarea.aw-section-editor')).toBeNull()
+    expect(container.textContent).toContain('卷纲格式待补全')
+    expect(container.textContent).toContain('主题缺失')
+    expect(container.querySelector('.aw-format-source-ref')).not.toBeNull()
+    expect(container.querySelector('.aw-format-source-pre')?.textContent).toContain(invalidVolume)
+  })
+
+  it('format-blocked pendingHooks shows diagnostics + read-only source reference, never CM6', () => {
+    const brokenHooks = '| not a real hook table'
+    const { container } = render(
+      <SectionPanel
+        {...baseProps({
+          field: 'pendingHooks',
+          value: brokenHooks,
+          isEditing: true,
+          editValue: brokenHooks,
+          formatSection: {
+            section: 'pending_hooks',
+            status: 'invalid',
+            diagnostics: [{ code: 'hooks.table', message: '表头无法识别' }],
+            sourceMap: { contentHash: 'h', entries: [] },
+            operations: [],
+            beforeHash: 'h',
+            afterHash: 'h',
+            originalSource: brokenHooks,
+          },
+        })}
+      />,
+    )
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+    expect(container.querySelector('textarea.aw-section-editor')).toBeNull()
+    expect(container.textContent).toContain('伏笔格式待补全')
+    expect(container.textContent).toContain('表头无法识别')
+    expect(container.querySelector('.aw-format-source-ref')).not.toBeNull()
+    expect(container.querySelector('.aw-hooks-form')).not.toBeNull()
+  })
 })

@@ -1,0 +1,235 @@
+import {
+  stableContentHash,
+  type BookBibleFormatReport,
+  type BookBibleSectionFormatReport,
+  type DeepPartial,
+  type FormatDiagnostic,
+  type HookDocumentV1,
+  type SectionRepairResult,
+  type VolumeMapDocumentV1,
+  type VolumeMapVolumeV1,
+} from '@muses/writing-formats'
+import type {
+  BookBibleDraftEditableContent,
+  WorkingSidecar,
+} from '../../../../../shared/ipc-contract'
+
+/** Local structured-editor state that may not yet reach parent draft content. */
+export interface StructuredLocalEditorState {
+  /** True when the editor has local mutations or open create drafts not in parent. */
+  readonly unpersisted: boolean
+  /** True when the current local document/hooks can serialize to canonical raw. */
+  readonly serializable: boolean
+}
+
+/** True when parent must not audit-only / save stale parent raw over visible local form. */
+export function isStructuredLocalBlocking(
+  state: StructuredLocalEditorState | undefined | null,
+): boolean {
+  if (!state) return false
+  return state.unpersisted || !state.serializable
+}
+
+export function isFormatBlocked(
+  status: BookBibleFormatReport['status'] | undefined | null,
+): boolean {
+  return status === 'needs_input' || status === 'invalid'
+}
+
+export function isSectionFormatBlocked(
+  section: BookBibleSectionFormatReport | undefined | null,
+): boolean {
+  return isFormatBlocked(section?.status)
+}
+
+/** Prefer sidecar report (content-aligned working draft), else revision report. */
+export function resolveFormatReport(input: {
+  readonly revisionReport?: BookBibleFormatReport
+  readonly sidecar?: WorkingSidecar | null
+}): BookBibleFormatReport | undefined {
+  if (input.sidecar?.formatReport) return input.sidecar.formatReport
+  return input.revisionReport
+}
+
+export function sectionOriginalSource(
+  section: SectionRepairResult<unknown> | BookBibleSectionFormatReport | undefined | null,
+): string | null {
+  if (!section) return null
+  if ('originalSource' in section && typeof section.originalSource === 'string') {
+    return section.originalSource
+  }
+  return null
+}
+
+export function sectionPartialDocument<T>(
+  section: SectionRepairResult<T> | BookBibleSectionFormatReport<T> | undefined | null,
+): DeepPartial<T> | undefined {
+  if (!section) return undefined
+  if ('partialDocument' in section) return section.partialDocument as DeepPartial<T> | undefined
+  return undefined
+}
+
+export function sectionFormatMatchesContent(
+  section: BookBibleSectionFormatReport | undefined | null,
+  content: string,
+): boolean {
+  if (!section) return false
+  const hash = stableContentHash(content)
+  return (
+    hash === section.beforeHash
+    || hash === section.afterHash
+    || hash === section.sourceMap.contentHash
+  )
+}
+
+/**
+ * Prefer a working section report when it still describes this section raw;
+ * otherwise fall back to the revision section report when it matches.
+ * Independent per section — editing volume must not drop a still-valid Hook report.
+ */
+export function selectMatchingSectionReport<T>(
+  workingSection: BookBibleSectionFormatReport<T> | undefined,
+  revisionSection: BookBibleSectionFormatReport<T> | undefined,
+  content: string,
+): BookBibleSectionFormatReport<T> | undefined {
+  if (sectionFormatMatchesContent(workingSection, content)) return workingSection
+  if (sectionFormatMatchesContent(revisionSection, content)) return revisionSection
+  return undefined
+}
+
+/** True when at least one gated section still describes the given content. */
+export function formatReportTouchesContent(
+  report: BookBibleFormatReport | undefined | null,
+  content: BookBibleDraftEditableContent,
+): boolean {
+  if (!report) return false
+  return (
+    sectionFormatMatchesContent(report.pendingHooks, content.pendingHooks)
+    || sectionFormatMatchesContent(report.volumeMap, content.volumeMap)
+  )
+}
+
+/**
+ * @deprecated Prefer section-local selectMatchingSectionReport.
+ * Kept for callers that need a whole-report AND match.
+ */
+export function formatReportMatchesContent(
+  report: BookBibleFormatReport | undefined | null,
+  content: BookBibleDraftEditableContent,
+): boolean {
+  if (!report) return false
+  return (
+    sectionFormatMatchesContent(report.pendingHooks, content.pendingHooks)
+    && sectionFormatMatchesContent(report.volumeMap, content.volumeMap)
+  )
+}
+
+export function describeFormatGateError(error: unknown): string {
+  const name =
+    error && typeof error === 'object' && 'name' in error
+      ? String((error as { name?: unknown }).name ?? '')
+      : ''
+  const message = error instanceof Error ? error.message : String(error)
+  const blob = `${name} ${message}`
+  if (/BookBibleFormatGateError|BookBible format needs_input/i.test(blob)) {
+    return '格式待补全：请先补全伏笔/卷纲后再继续（长按定稿不能绕过格式门禁）'
+  }
+  if (/BookBible format invalid/i.test(blob)) {
+    return '格式无效：请修复伏笔/卷纲格式后再继续（长按定稿不能绕过格式门禁）'
+  }
+  return message
+}
+
+export function diagnosticMessages(
+  diagnostics: readonly FormatDiagnostic[] | undefined,
+): string[] {
+  if (!diagnostics || diagnostics.length === 0) return []
+  return diagnostics.map((item) => item.message).filter(Boolean)
+}
+
+const HOOK_DEFAULTS: Omit<HookDocumentV1, 'id' | 'description' | 'type' | 'expectedPayoff'> = {
+  status: 'planted',
+  startChapter: 0,
+  lastAdvancedChapter: 0,
+  payoffTiming: 'mid-arc',
+  coreHook: false,
+  notes: '',
+}
+
+export function hydratePartialHooks(
+  partial: DeepPartial<readonly HookDocumentV1[]> | undefined,
+  allocateId: (hooks: readonly Pick<HookDocumentV1, 'id'>[]) => string,
+): HookDocumentV1[] {
+  if (!partial || partial.length === 0) return []
+  const hooks: HookDocumentV1[] = []
+  for (const row of partial) {
+    if (!row || typeof row !== 'object') continue
+    const id = typeof row.id === 'string' && row.id.trim()
+      ? row.id.trim()
+      : allocateId(hooks)
+    hooks.push({
+      id,
+      description: typeof row.description === 'string' ? row.description : '',
+      type: typeof row.type === 'string' && row.type.trim() ? row.type : 'mystery',
+      status: row.status ?? HOOK_DEFAULTS.status,
+      startChapter: typeof row.startChapter === 'number' ? row.startChapter : 0,
+      lastAdvancedChapter:
+        typeof row.lastAdvancedChapter === 'number' ? row.lastAdvancedChapter : 0,
+      expectedPayoff: typeof row.expectedPayoff === 'string' ? row.expectedPayoff : '',
+      payoffTiming: row.payoffTiming ?? HOOK_DEFAULTS.payoffTiming,
+      coreHook: typeof row.coreHook === 'boolean' ? row.coreHook : false,
+      notes: typeof row.notes === 'string' ? row.notes : '',
+    })
+  }
+  return hooks
+}
+
+function emptyVolume(): VolumeMapVolumeV1 {
+  return {
+    id: 'V001',
+    title: '',
+    theme: '',
+    emotionalArc: '',
+    objective: '',
+    keyResults: [],
+    bridgePromise: '',
+    irreversibleEvent: '',
+  }
+}
+
+export function hydratePartialVolumeMap(
+  partial: DeepPartial<VolumeMapDocumentV1> | undefined,
+  allocateVolumeId: (volumes: readonly Pick<VolumeMapVolumeV1, 'id'>[]) => string,
+): VolumeMapDocumentV1 | null {
+  if (!partial) return null
+  const volumes: VolumeMapVolumeV1[] = []
+  for (const row of partial.volumes ?? []) {
+    if (!row || typeof row !== 'object') continue
+    const id = typeof row.id === 'string' && row.id.trim()
+      ? row.id.trim()
+      : allocateVolumeId(volumes)
+    const keyResults = Array.isArray(row.keyResults)
+      ? row.keyResults.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : []
+    volumes.push({
+      id,
+      title: typeof row.title === 'string' ? row.title : '',
+      theme: typeof row.theme === 'string' ? row.theme : '',
+      emotionalArc: typeof row.emotionalArc === 'string' ? row.emotionalArc : '',
+      objective: typeof row.objective === 'string' ? row.objective : '',
+      keyResults,
+      bridgePromise: typeof row.bridgePromise === 'string' ? row.bridgePromise : '',
+      irreversibleEvent: typeof row.irreversibleEvent === 'string' ? row.irreversibleEvent : '',
+    })
+  }
+  const pacingPrinciples = Array.isArray(partial.pacingPrinciples)
+    ? partial.pacingPrinciples.filter(
+      (item): item is string => typeof item === 'string' && item.trim().length > 0,
+    )
+    : []
+  if (volumes.length === 0 && pacingPrinciples.length === 0) return null
+  if (volumes.length === 0) {
+    return { volumes: [{ ...emptyVolume(), id: allocateVolumeId([]) }], pacingPrinciples }
+  }
+  return { volumes, pacingPrinciples }
+}

@@ -501,6 +501,12 @@ export interface WorkingSidecar {
   updatedAt: string
   clientSessionId: string
   saveSeq: number
+  /**
+   * Content-aligned workshop format gate report for `content`.
+   * Copied onto the DraftRevision when the sidecar is committed.
+   * Must not describe a different text than `content`.
+   */
+  formatReport?: BookBibleFormatReport
 }
 
 export type DraftStatus =
@@ -955,7 +961,20 @@ export interface IpcRequest {
     /** Legacy child-draft caller; kept during renderer migration. */
     childDraftIndex?: number
   }
-  'pipeline:reaudit-draft': { bookId: string; draftIndex: number; revision?: number }
+  'pipeline:reaudit-draft': {
+    bookId: string
+    draftIndex: number
+    revision?: number
+    /**
+     * `foundation` — always run a fresh FoundationReviewer pass on the exact
+     * revision (no revision-relevance; does not require the base revision to
+     * be audited). Used by “补全并审核” after saving a structured fix over an
+     * unaudited needs_input primary.
+     * Omitted / `auto` — preserve legacy routing: revisions with baseRevision
+     * go through reAuditBookBibleRevision (relevance + foundation).
+     */
+    mode?: 'foundation' | 'auto'
+  }
   'pipeline:set-bookbible-final': { bookId: string; draftIndex: number; revision?: number }
   'pipeline:list-bookbible-drafts': { bookId: string }
   'pipeline:read-bookbible-draft': { bookId: string; draftIndex: number }

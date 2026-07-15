@@ -85,6 +85,12 @@ function formatTime(iso: string): string {
   return `${month}-${day} ${hour}:${minute}`
 }
 
+function isFormatBlockedStatus(
+  status: string | undefined | null,
+): boolean {
+  return status === 'needs_input' || status === 'invalid'
+}
+
 export interface DraftStripProps {
   drafts: readonly DraftSummary[]
   activeIndex: number | null
@@ -100,6 +106,8 @@ export interface DraftStripProps {
   /** Whether forking is currently possible (user has working changes). */
   canFork?: boolean
   actionsDisabled?: boolean
+  /** Active revision/sidecar is format-blocked (needs_input / invalid). */
+  formatBlockedForActive?: boolean
 }
 
 export function DraftStrip({
@@ -115,6 +123,7 @@ export function DraftStrip({
   onCommitFork,
   canFork,
   actionsDisabled,
+  formatBlockedForActive,
 }: DraftStripProps) {
   const stripRef = useRef<HTMLDivElement>(null)
   const drawerListRef = useRef<HTMLDivElement>(null)
@@ -367,6 +376,7 @@ export function DraftStrip({
             .sort((a, b) => b.version - a.version)
           const drawerActiveRevision = activeRevision ?? drawerDraft?.activeRevision ?? summaryVersion
           const drawerFinalRevision = finalRevisionForActive ?? drawerDraft?.finalRevision
+          const showFormatBadge = isActive && formatBlockedForActive === true
           return (
             <article
               key={d.index}
@@ -374,7 +384,7 @@ export function DraftStrip({
                 if (element) cardRefs.current.set(d.index, element)
                 else cardRefs.current.delete(d.index)
               }}
-              className={`aw-draft-card${isActive ? ' is-active' : ''}${isFinalChip ? ' is-final' : ''}${isWorking ? ' has-working-draft' : ''}`}
+              className={`aw-draft-card${isActive ? ' is-active' : ''}${isFinalChip ? ' is-final' : ''}${isWorking ? ' has-working-draft' : ''}${showFormatBadge ? ' has-format-issue' : ''}`}
               data-index={d.index}
               data-status={d.status}
               data-score={score}
@@ -392,14 +402,14 @@ export function DraftStrip({
                 }}
                 type="button"
                 role="tab"
-                aria-label={`草稿 ${d.index}`}
+                aria-label={`草稿 ${d.index}${showFormatBadge ? ' · 格式问题' : ''}`}
                 aria-selected={isActive}
                 aria-expanded={isActive}
                 aria-controls={isActive ? drawerId : undefined}
                 className="aw-draft-face"
                 onClick={() => handleChipClick(d.index)}
                 onKeyDown={(e) => handleChipKeyDown(e, d.index)}
-                title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}`}
+                title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}${showFormatBadge ? ' · 格式问题' : ''}`}
               >
                 {isWorking && (
                   <span className="aw-draft-working-dot" aria-label="有未保存编辑" />
@@ -408,6 +418,9 @@ export function DraftStrip({
                   <span className="aw-draft-status-icon">{badge}</span>
                   {label}
                 </span>
+                {showFormatBadge && (
+                  <span className="aw-draft-format-badge">格式问题</span>
+                )}
                 <span className="aw-draft-number">{d.index}</span>
                 <span className="aw-draft-version">
                   v{version}{isActive ? ' · 当前' : ''}
@@ -455,13 +468,16 @@ export function DraftStrip({
                       const added = revision.diffStats?.added ?? 0
                       const removed = revision.diffStats?.removed ?? 0
                       const diffText = added + removed > 0 ? ` · +${added} −${removed}` : ''
+                      const revisionFormatBlocked = isFormatBlockedStatus(
+                        revision.formatReport?.status,
+                      )
                       return (
                         <button
                           key={revision.version}
                           type="button"
                           role="option"
                           aria-selected={isCurrent}
-                          className={`aw-version-row${isCurrent ? ' is-current' : ''}${isFinal ? ' is-final' : ''}`}
+                          className={`aw-version-row${isCurrent ? ' is-current' : ''}${isFinal ? ' is-final' : ''}${revisionFormatBlocked ? ' has-format-issue' : ''}`}
                           onKeyDown={(e) => handleRowKeyDown(e, revisionIndex)}
                           onClick={() => {
                             if (actionsDisabled || isCurrent) return
@@ -474,7 +490,9 @@ export function DraftStrip({
                           <span className="aw-version-time">
                             {formatTime(revision.createdAt)}{diffText}
                           </span>
-                          {isFinal ? (
+                          {revisionFormatBlocked ? (
+                            <span className="aw-version-format-badge">格式问题</span>
+                          ) : isFinal ? (
                             <span className="aw-version-final-mark">
                               <IconCheck size={8} /> 终
                             </span>

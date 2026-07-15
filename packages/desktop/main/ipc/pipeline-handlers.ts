@@ -112,6 +112,7 @@ import {
 import type {
   ActiveRunKind,
   AuditGateSummary,
+  BookBibleDraftEditableContent,
   BookBibleReviewResult,
   IpcRequest,
   IpcResponse,
@@ -153,7 +154,11 @@ import {
   stopBookBibleRevisionStream,
   type BookBibleRevisionStreamDeps,
 } from './bookbible-revision-stream.js'
-import { gateArchitectBookBible } from './bookbible-format-gate.js'
+import {
+  BookBibleFormatGateError,
+  gateArchitectBookBible,
+  gateWorkshopBookBible,
+} from './bookbible-format-gate.js'
 import { toBibleSnapshotRef } from '../sessions/bible-snapshot-projection.js'
 import {
   buildWorkingSidecar,
@@ -2939,18 +2944,47 @@ export function registerPipelineHandlers(
       const draft = bookBibleDraftStore.read(current.summary.path, draftIndex)
       if (!draft) throw new Error(`Draft ${draftIndex} not found`)
       const baseRevision = input.baseRevision ?? draft.activeRevision ?? 1
+
+      // Autosave: ungated incomplete form OK; never carry a stale formatReport
+      // (buildWorkingSidecar omits report unless the caller passes one).
+      if (input.isAutoSave) {
+        const sidecar = buildWorkingSidecar(
+          draft,
+          baseRevision,
+          input.edited,
+          input.clientSessionId,
+          input.saveSeq,
+        )
+        bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, sidecar)
+        return { draftIndex, revision: baseRevision }
+      }
+
+      // Explicit commit: gate first, then content-aligned sidecar report.
+      const gate = gateWorkshopBookBible(input.edited)
+      if (gate.status === 'needs_input' || gate.status === 'invalid') {
+        // Keep original edited content + report in sidecar; do not commit;
+        // do not stamp baseRevision.
+        const failSidecar = buildWorkingSidecar(
+          draft,
+          baseRevision,
+          input.edited,
+          input.clientSessionId,
+          input.saveSeq,
+          gate.formatReport,
+        )
+        bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, failSidecar)
+        throw new BookBibleFormatGateError(gate.status, gate.formatReport)
+      }
+
       const sidecar = buildWorkingSidecar(
         draft,
         baseRevision,
-        input.edited,
+        gate.content,
         input.clientSessionId,
         input.saveSeq,
+        gate.formatReport,
       )
       bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, sidecar)
-
-      if (input.isAutoSave) {
-        return { draftIndex, revision: baseRevision }
-      }
 
       const revision = bookBibleDraftStore.commitSidecar(
         current.summary.path,
@@ -2958,6 +2992,7 @@ export function registerPipelineHandlers(
         input.label?.trim() || '手动修改',
         'manual',
       )
+      // formatReport inherited from sidecar via commitSidecar — no separate stamp.
       broadcastForHandler(null, 'event:bookbible-draft-created', {
         bookId: input.bookId,
         index: draftIndex,
@@ -3051,7 +3086,12 @@ export function registerPipelineHandlers(
           if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
           const revision = input.revision ?? draft.activeRevision ?? 1
           const targetRevision = findDraftRevision(draft, revision)
-          if (targetRevision.baseRevision !== undefined) {
+          // foundation mode: always fresh FoundationReviewer on this revision
+          // (补全并审核 over unaudited needs_input base). Default auto keeps
+          // revision-relevance when baseRevision is present.
+          const useRelevancePath =
+            input.mode !== 'foundation' && targetRevision.baseRevision !== undefined
+          if (useRelevancePath) {
             await reAuditBookBibleRevision({
               bookId: input.bookId,
               bookRoot: current.summary.path,
@@ -3067,11 +3107,16 @@ export function registerPipelineHandlers(
             return
           }
 
-          const revisionContent = targetRevision.content
+          const gated = applyWorkshopFormatGateToRevision(
+            current.summary.path,
+            input.draftIndex,
+            revision,
+            targetRevision.content,
+          )
 
           const auditReport = await invokeFoundationReviewer(
             current.pipeline,
-            revisionContent,
+            gated,
             signal,
           )
           bookBibleDraftStore.updateRevisionAuditReport(
@@ -3154,9 +3199,16 @@ export function registerPipelineHandlers(
             )
           }
 
+          const gatedChild = applyWorkshopFormatGateToRevision(
+            current.summary.path,
+            input.childDraftIndex,
+            child.activeRevision ?? 1,
+            child.architectOutput,
+          )
+
           const diffStats = computeDiffStats(
             parent.architectOutput,
-            child.architectOutput,
+            gatedChild,
           )
           const harness = checkHarness(diffStats)
           if (!harness.passed) {
@@ -3166,7 +3218,7 @@ export function registerPipelineHandlers(
           const reviewerSettled = Promise.allSettled([
             invokeFoundationReviewer(
               current.pipeline,
-              child.architectOutput,
+              gatedChild,
               signal,
             ),
             invokeRevisionRelevanceReviewer(
@@ -3177,7 +3229,7 @@ export function registerPipelineHandlers(
                   overallFeedback: parent.auditReport.overallFeedback,
                 },
                 diffStats,
-                child: child.architectOutput,
+                child: gatedChild,
               },
               signal,
             ),
@@ -3263,10 +3315,46 @@ export function registerPipelineHandlers(
       )
       if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
       const revision = input.revision ?? draft.activeRevision ?? 1
+
+      // Non-mutating finalizability precheck BEFORE any runtime apply.
+      // markRevisionFinal also enforces these, but must not run after apply.
+      if (bookBibleDraftStore.readWorkingSidecar(current.summary.path, input.draftIndex)) {
+        throw new Error('Cannot finalize while working sidecar exists')
+      }
       const revisionContent = findDraftRevision(draft, revision).content
 
+      // Format gate before any final/runtime mutation. Force/long-press may
+      // skip audit upstream, but cannot bypass this validation.
+      const gate = gateWorkshopBookBible(revisionContent)
+      if (gate.status === 'needs_input' || gate.status === 'invalid') {
+        bookBibleDraftStore.updateRevisionFormatReport(
+          current.summary.path,
+          input.draftIndex,
+          revision,
+          gate.formatReport,
+        )
+        throw new BookBibleFormatGateError(gate.status, gate.formatReport)
+      }
+      if (gate.status === 'repaired') {
+        bookBibleDraftStore.patchRevision(
+          current.summary.path,
+          input.draftIndex,
+          revision,
+          { content: gate.content, formatReport: gate.formatReport },
+        )
+      } else {
+        bookBibleDraftStore.updateRevisionFormatReport(
+          current.summary.path,
+          input.draftIndex,
+          revision,
+          gate.formatReport,
+        )
+      }
+
+      // Runtime apply BEFORE markRevisionFinal so a runtime failure cannot
+      // leave persisted final state ahead of the live BookBible.
+      current.pipeline.applyBookBibleDraft(gate.content, 'user')
       bookBibleDraftStore.markRevisionFinal(current.summary.path, input.draftIndex, revision)
-      current.pipeline.applyBookBibleDraft(revisionContent, 'user')
       current.summary.hasBookBible = true
       broadcastForHandler(null, 'event:bookbible-final-set', {
         bookId: input.bookId,
@@ -3503,7 +3591,14 @@ async function reAuditBookBibleRevision(input: {
     throw new Error('Base revision is unaudited; cannot evaluate revision relevance')
   }
 
-  const diffStats = computeDiffStats(parent.content, child.content)
+  const gatedChild = applyWorkshopFormatGateToRevision(
+    input.bookRoot,
+    input.draftIndex,
+    input.revision,
+    child.content,
+  )
+
+  const diffStats = computeDiffStats(parent.content, gatedChild)
   if (!input.skipHarness) {
     const harness = checkHarness(diffStats)
     if (!harness.passed) {
@@ -3512,7 +3607,7 @@ async function reAuditBookBibleRevision(input: {
   }
 
   const reviewerSettled = Promise.allSettled([
-    invokeFoundationReviewer(input.pipeline, child.content, input.signal),
+    invokeFoundationReviewer(input.pipeline, gatedChild, input.signal),
     invokeRevisionRelevanceReviewer(
       input.pipeline,
       {
@@ -3521,7 +3616,7 @@ async function reAuditBookBibleRevision(input: {
           overallFeedback: parent.auditReport.overallFeedback,
         },
         diffStats,
-        child: child.content,
+        child: gatedChild,
       },
       input.signal,
     ),
@@ -4057,6 +4152,45 @@ function applyArchitectFormatGate(
       bookRoot,
       draftIndex,
       activeRevision,
+      gate.formatReport,
+    )
+  }
+  return gate.content
+}
+
+/**
+ * Workshop / re-review format gate for an existing revision.
+ * needs_input/invalid → persist formatReport (content unchanged), skip
+ * Reviewer/Marker by throwing BookBibleFormatGateError so the IPC/active-run
+ * path surfaces failure (not silent success).
+ * valid/repaired → persist canonical content when repaired; always refresh report.
+ */
+function applyWorkshopFormatGateToRevision(
+  bookRoot: string,
+  draftIndex: number,
+  revision: number,
+  content: BookBibleDraftEditableContent,
+): BookBibleDraftEditableContent {
+  const gate = gateWorkshopBookBible(content)
+  if (gate.status === 'needs_input' || gate.status === 'invalid') {
+    bookBibleDraftStore.updateRevisionFormatReport(
+      bookRoot,
+      draftIndex,
+      revision,
+      gate.formatReport,
+    )
+    throw new BookBibleFormatGateError(gate.status, gate.formatReport)
+  }
+  if (gate.status === 'repaired') {
+    bookBibleDraftStore.patchRevision(bookRoot, draftIndex, revision, {
+      content: gate.content,
+      formatReport: gate.formatReport,
+    })
+  } else {
+    bookBibleDraftStore.updateRevisionFormatReport(
+      bookRoot,
+      draftIndex,
+      revision,
       gate.formatReport,
     )
   }

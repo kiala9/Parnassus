@@ -120,7 +120,12 @@ declare global {
         streamArchitectCycle: (bookId: string, reviewFeedback?: string) => Promise<{ draftIndex: number }>
         resumeArchitect: (bookId: string, draftIndex: number) => Promise<{ draftIndex: number }>
         discardGeneratingDraft: (bookId: string, draftIndex: number) => Promise<void>
-        reauditDraft: (bookId: string, draftIndex: number, revision?: number) => Promise<void>
+        reauditDraft: (
+          bookId: string,
+          draftIndex: number,
+          revision?: number,
+          mode?: 'foundation' | 'auto',
+        ) => Promise<void>
         setBookBibleFinal: (
           bookId: string,
           draftIndex: number,

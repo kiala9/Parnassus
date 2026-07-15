@@ -6,6 +6,7 @@ import type {
 import type {
   BookBibleDraft,
   BookBibleDraftContent,
+  BookBibleDraftEditableContent,
   BookBibleDraftIndex,
   BookBibleReviewResult,
   DraftRevision,
@@ -140,6 +141,9 @@ function deriveStatus(draft: StatusSource): DraftStatus {
   const activeRevision = draft.activeRevision ?? 1
   const activeRev = draft.revisions?.find((revision) => revision.version === activeRevision)
   if (activeRev?.auditReport) return 'audited'
+  // Preserve workshop manual-edit status across formatReport-only patches
+  // (e.g. fail-closed format gate before re-review).
+  if (draft.status === 'manual-edit') return 'manual-edit'
   return 'pending'
 }
 
@@ -329,6 +333,7 @@ export class BookBibleDraftStore {
       source,
       baseRevision: sidecar.baseRevision,
       ...(diffStats ? { diffStats } : {}),
+      ...(sidecar.formatReport ? { formatReport: sidecar.formatReport } : {}),
     })
     this.update(bookRoot, index, { committedSeq: sidecar.saveSeq })
     this.deleteWorkingSidecar(bookRoot, index)
@@ -384,6 +389,27 @@ export class BookBibleDraftStore {
     formatReport: BookBibleFormatReport,
   ): void {
     this.updateRevision(bookRoot, index, revision, (current) => ({ ...current, formatReport }))
+  }
+
+  /**
+   * Patch an existing revision's content and/or formatReport (e.g. after a
+   * persistence-boundary format repair). Syncs architectOutput when the
+   * patched revision is active.
+   */
+  patchRevision(
+    bookRoot: string,
+    index: number,
+    revision: number,
+    patch: {
+      readonly content?: BookBibleDraftEditableContent
+      readonly formatReport?: BookBibleFormatReport
+    },
+  ): void {
+    this.updateRevision(bookRoot, index, revision, (current) => ({
+      ...current,
+      ...(patch.content ? { content: patch.content } : {}),
+      ...(patch.formatReport ? { formatReport: patch.formatReport } : {}),
+    }))
   }
 
   /**

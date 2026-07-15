@@ -70,6 +70,7 @@ export function buildWorkingSidecar(
   edited: BookBibleDraftContent,
   clientSessionId: string | undefined,
   saveSeq: number | undefined,
+  formatReport?: WorkingSidecar['formatReport'],
 ): WorkingSidecar {
   const baseContent = findDraftRevision(draft, baseRevision).content
   const dirtyFields = EDITABLE_FIELDS.filter((field) => baseContent[field] !== edited[field])
@@ -80,6 +81,9 @@ export function buildWorkingSidecar(
     updatedAt: new Date().toISOString(),
     clientSessionId: clientSessionId ?? 'manual-edit',
     saveSeq: saveSeq ?? Date.now(),
+    // Only attach when provided and content-aligned by the caller.
+    // Ungated autosave omits this so a prior report cannot outlive content edits.
+    ...(formatReport ? { formatReport } : {}),
   }
 }
 

@@ -25,6 +25,8 @@ export interface WorkshopFooterProps {
   /** Save current edits as a forked revision with a user-supplied label. */
   onForkEdit?: () => void
   onRequestReaudit: () => void
+  /** Format-blocked path: explicit structured save then re-audit. */
+  onCompleteAndAudit?: () => void
   onSetFinal: () => void
   hasDirtyFields: boolean
   /** True while a manual save/fork commit is in flight. */
@@ -35,6 +37,13 @@ export interface WorkshopFooterProps {
    *  content. Required to gate 申请重审 when a sidecar exists — without
    *  it the sidecar path skipped the harness entirely. */
   workingHarnessResult?: HarnessResult
+  /** Active revision/sidecar format gate is needs_input or invalid. */
+  formatBlocked?: boolean
+  /**
+   * Entered via needs_input/invalid; keep 补全并审核 after local edits make
+   * the form valid (current formatBlocked may already be false).
+   */
+  formatRepairSession?: boolean
 }
 
 export function WorkshopFooter({
@@ -50,12 +59,18 @@ export function WorkshopFooter({
   onSaveEdit,
   onForkEdit,
   onRequestReaudit,
+  onCompleteAndAudit,
   onSetFinal,
   hasDirtyFields,
   isSaving,
   hasWorkingSidecar,
   workingHarnessResult,
+  formatBlocked,
+  formatRepairSession,
 }: WorkshopFooterProps) {
+  const showCompleteAndAudit = Boolean(
+    onCompleteAndAudit && (formatBlocked || formatRepairSession),
+  )
   const isFinal =
     finalIndex !== null &&
     finalIndex === activeIndex &&
@@ -153,6 +168,17 @@ export function WorkshopFooter({
           <IconSparkle size={13} />
           保存为新版本
         </button>
+        {showCompleteAndAudit ? (
+          <button
+            className="aw-btn"
+            onClick={onCompleteAndAudit}
+            disabled={running || isSaving || isGenerating}
+            title="先结构化保存当前补全，再提交审核；格式门禁失败会留在待补全状态"
+          >
+            <IconEdit size={13} />
+            补全并审核
+          </button>
+        ) : null}
         <span className="aw-actions-spacer" />
         <button
           className="aw-btn"
@@ -182,12 +208,22 @@ export function WorkshopFooter({
         className="aw-btn"
         onClick={onRetry}
         disabled={running || isGenerating}
-        title="重新起草一份新的设定稿"
+        title={showCompleteAndAudit ? '重新起草整份设定稿（非本地重置）' : '重新起草一份新的设定稿'}
       >
         <IconRetry size={13} />
-        Retry
+        {showCompleteAndAudit ? 'Retry 整稿' : 'Retry'}
       </button>
-      {(isUnauditedManualEdit && isChild) || hasWorkingSidecar ? (() => {
+      {showCompleteAndAudit ? (
+        <button
+          className="aw-btn aw-btn-primary"
+          onClick={onCompleteAndAudit}
+          disabled={running || isSaving || isGenerating}
+          title="先结构化保存当前补全，再提交审核；格式门禁失败会留在待补全状态"
+        >
+          <IconEdit size={13} />
+          补全并审核
+        </button>
+      ) : (isUnauditedManualEdit && isChild) || hasWorkingSidecar ? (() => {
         // Pick the harness result that applies to the current entry path:
         // sidecar takes precedence (modern revision flow), legacy
         // manual-edit child falls back to the parent-vs-child diff harness.
@@ -218,7 +254,7 @@ export function WorkshopFooter({
       })() : null}
       <span className="aw-actions-spacer" />
       <button
-        className={`aw-btn aw-btn-primary${requiresHold ? ' aw-btn-final-hold' : ''}`}
+        className={`aw-btn${showCompleteAndAudit ? '' : ' aw-btn-primary'}${requiresHold ? ' aw-btn-final-hold' : ''}${formatBlocked ? ' aw-btn-format-blocked' : ''}`}
         onClick={requiresHold ? undefined : handleSetFinal}
         onMouseDown={requiresHold && !running && !setFinalBlockedBySidecar ? startHold : undefined}
         onMouseUp={requiresHold ? cancelHold : undefined}
@@ -241,11 +277,13 @@ export function WorkshopFooter({
         title={
           setFinalBlockedBySidecar
             ? '请先保存再定稿（有未保存编辑）'
-            : requiresHold
-              ? '请先申请重审通过；或长按 1.5s 强制 finalize 跳过 audit'
-              : isFinal
-                ? '已经是最终稿'
-                : '将此稿作为正式 bookBible（写入磁盘 + 关闭工作室）'
+            : formatBlocked || formatRepairSession
+              ? '格式未通过时无法定稿；长按仅跳过审核，不能绕过格式门禁'
+              : requiresHold
+                ? '请先申请重审通过；或长按 1.5s 强制 finalize 跳过 audit'
+                : isFinal
+                  ? '已经是最终稿'
+                  : '将此稿作为正式 bookBible（写入磁盘 + 关闭工作室）'
         }
       >
         <IconCheck size={13} />

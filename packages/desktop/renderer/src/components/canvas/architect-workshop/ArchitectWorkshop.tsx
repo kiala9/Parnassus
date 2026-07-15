@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useReducer } from 'react'
 import { createPortal } from 'react-dom'
+import type { BookBibleFormatReport } from '@muses/writing-formats'
 import type {
   BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
@@ -41,6 +42,14 @@ import {
   type FieldDiffStats,
   type HarnessResult,
 } from '../../../../../shared/bookbible-diff'
+import {
+  describeFormatGateError,
+  formatReportTouchesContent,
+  isSectionFormatBlocked,
+  isStructuredLocalBlocking,
+  selectMatchingSectionReport,
+  type StructuredLocalEditorState,
+} from './format-report-ui'
 
 export interface ArchitectWorkshopProps {
   onClose?: () => void
@@ -130,8 +139,15 @@ export function ArchitectWorkshop(props: ArchitectWorkshopProps) {
 }
 
 function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshopProps) {
-  const { drafts, finalIndex, loading, openDraft, refresh, requestRevisionReaudit } =
-    useBookBibleDrafts(bookId)
+  const {
+    drafts,
+    finalIndex,
+    loading,
+    openDraft,
+    refresh,
+    invalidateDraft,
+    requestRevisionReaudit,
+  } = useBookBibleDrafts(bookId)
   const [activeDraft, setActiveDraft] = useState<BookBibleDraftWithDiff | null>(null)
   const {
     tab: auditTabEntry,
@@ -295,7 +311,62 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     Record<string, 'empty' | 'partial' | 'complete'> | null
   >(null)
   const [sidecarPending, setSidecarPending] = useState<SidecarPrompt | null>(null)
+  /** Format report carried by a restored/failed working sidecar (edit-session scoped). */
+  const [workingFormatReport, setWorkingFormatReport] = useState<BookBibleFormatReport | undefined>()
+  /**
+   * Repair-session origin: entered via needs_input/invalid. Keeps 补全并审核
+   * available after local edits make the form valid (section reports no longer
+   * match) until successful complete+audit or explicit lifecycle reset.
+   */
+  const [formatRepairSession, setFormatRepairSession] = useState(false)
+  /**
+   * Exact revision already saved during this repair session and awaiting
+   * foundation audit. Retry 补全并审核 without creating another revision.
+   * Cleared when content is edited again (new save required).
+   */
+  const [repairAuditTarget, setRepairAuditTarget] = useState<{
+    readonly draftIndex: number
+    readonly revision: number
+  } | null>(null)
+  /**
+   * Per-field local structured-editor state. May be dirty/invalid even when
+   * parent editDraft is unchanged (serializer refused onContentChange).
+   */
+  const [structuredLocalState, setStructuredLocalState] = useState<
+    Partial<Record<'pendingHooks' | 'volumeMap', StructuredLocalEditorState>>
+  >({})
   const draftSyncSnapshotRef = useRef<DraftSyncSnapshot | null>(null)
+
+  const clearFormatRepairLifecycle = useCallback(() => {
+    setFormatRepairSession(false)
+    setRepairAuditTarget(null)
+  }, [])
+
+  const handleStructuredLocalStateChange = useCallback((
+    field: 'pendingHooks' | 'volumeMap',
+    state: StructuredLocalEditorState,
+  ): void => {
+    setStructuredLocalState((prev) => {
+      const current = prev[field]
+      if (
+        current
+        && current.unpersisted === state.unpersisted
+        && current.serializable === state.serializable
+      ) {
+        return prev
+      }
+      return { ...prev, [field]: state }
+    })
+    // Any local mutation / unserialized form invalidates audit-only target.
+    if (state.unpersisted || !state.serializable) {
+      setRepairAuditTarget(null)
+    }
+  }, [])
+
+  const refreshWorkingFormatReport = useCallback(async (draftIndex: number): Promise<void> => {
+    const sidecar = await window.muses?.pipeline.readWorkingSidecar(bookId, draftIndex)
+    setWorkingFormatReport(sidecar?.formatReport)
+  }, [bookId])
 
   useEffect(() => {
     if (loading) return
@@ -335,12 +406,25 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const activeStatus = activeSummary?.status
   const activeScore = activeSummary?.auditTotalScore
 
+  const refreshActiveDraft = useCallback(async (): Promise<BookBibleDraftWithDiff | null> => {
+    if (activeIndex === null) return null
+    // Format-gate failures stamp formatReport without audited/final events —
+    // bust cache so openDraft force-reads the updated revision body.
+    invalidateDraft(activeIndex)
+    await refresh()
+    const draft = await openDraft(activeIndex)
+    if (draft) setActiveDraft(draft)
+    return draft ?? null
+  }, [activeIndex, invalidateDraft, openDraft, refresh])
+
   useEffect(() => {
     if (activeIndex === null) { setActiveDraft(null); return }
     let cancelled = false
+    setWorkingFormatReport(undefined)
+    clearFormatRepairLifecycle()
     void openDraft(activeIndex).then((d) => { if (!cancelled) setActiveDraft(d) })
     return () => { cancelled = true }
-  }, [activeIndex, activeStatus, activeScore, openDraft])
+  }, [activeIndex, activeStatus, activeScore, openDraft, clearFormatRepairLifecycle])
 
   // Sync editState scope to externally changed draft data. Revision
   // navigation inside an already-synced draft is handled by SWITCH_REVISION;
@@ -406,6 +490,17 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
 
   const handleRestoreSidecar = useCallback(() => {
     if (!sidecarPending) return
+    const report = sidecarPending.sidecar.formatReport
+    setWorkingFormatReport(report)
+    if (
+      report
+      && (
+        isSectionFormatBlocked(report.pendingHooks)
+        || isSectionFormatBlocked(report.volumeMap)
+      )
+    ) {
+      setFormatRepairSession(true)
+    }
     editDispatch({
       type: 'SIDECAR_RESTORED',
       sidecar: sidecarPending.sidecar,
@@ -420,14 +515,17 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     const { draftIndex } = sidecarPending
     await window.muses?.pipeline.discardWorkingSidecar(bookId, draftIndex)
     setSidecarPending(null)
+    setWorkingFormatReport(undefined)
+    clearFormatRepairLifecycle()
     editDispatch({
       type: 'INIT',
       draftIndex,
       activeRevision: activeDraft.activeRevision ?? 1,
       original: extractEditable(activeDraft),
     })
+    invalidateDraft(draftIndex)
     void refresh()
-  }, [sidecarPending, activeDraft, bookId, editDispatch, refresh])
+  }, [sidecarPending, activeDraft, bookId, editDispatch, invalidateDraft, refresh, clearFormatRepairLifecycle])
 
   // Sync marker context to active draft / revision. Pulls markerResult from
   // the active revision and merges with persisted issue states; clears when
@@ -569,15 +667,20 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   }, [editDispatch])
 
   const handleCancelEdit = () => {
+    setWorkingFormatReport(undefined)
+    clearFormatRepairLifecycle()
     editDispatch({ type: 'CANCEL_EDIT' })
   }
+
+  type ManualSaveResult = { readonly draftIndex: number; readonly revision: number }
 
   const commitManualEdit = async (
     label: string,
     kind: 'commit' | 'fork',
-  ) => {
-    if (editState.mode !== 'working' || !activeDraft) return
+  ): Promise<ManualSaveResult | null> => {
+    if (editState.mode !== 'working' || !activeDraft) return null
     const payload: BookBibleDraftEditableContent = { ...editState.editDraft }
+    const draftIndex = activeDraft.index
     editDispatch(
       kind === 'fork'
         ? { type: 'START_FORK', label }
@@ -586,22 +689,32 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     try {
       const r = await window.muses?.pipeline.saveManualBookBibleEdit({
         bookId,
-        fromDraftIndex: activeDraft.index,
+        fromDraftIndex: draftIndex,
         edited: payload,
         label,
       })
+      const saved: ManualSaveResult = {
+        draftIndex: r?.draftIndex ?? draftIndex,
+        revision: r?.revision ?? 1,
+      }
+      setWorkingFormatReport(undefined)
+      // Ordinary Save during repair → audit-only retry target (no duplicate save).
+      if (formatRepairSession) setRepairAuditTarget(saved)
       editDispatch({
         type: 'SAVE_OK',
-        newActiveRevision: r?.revision ?? 1,
+        newActiveRevision: saved.revision,
         newOriginal: payload,
       })
-      if (r) {
-        dispatch({ type: 'RUN_OK', newActiveIndex: r.draftIndex })
-      }
+      dispatch({ type: 'RUN_OK', newActiveIndex: saved.draftIndex })
+      await refreshActiveDraft()
+      return saved
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
+      const msg = describeFormatGateError(e)
       editDispatch({ type: 'SAVE_FAIL', error: msg })
       dispatch({ type: 'RUN_FAIL', error: msg })
+      await refreshWorkingFormatReport(draftIndex)
+      await refreshActiveDraft()
+      return null
     }
   }
 
@@ -619,44 +732,142 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     await commitManualEdit(trimmed, 'fork')
   }
 
-  const handleRequestReaudit = async () => {
-    if (activeIndex === null || !activeDraft) return
-    const revision = resolveUiActiveRevision(editState, activeDraft)
-    dispatch({ type: 'START_RUN', submode: 'reaudit', label: '双 reviewer 审核中（主分 fresh + 修订针对性 ~30-60s）' })
+  /**
+   * Shared reaudit invoke with exact revision targeting.
+   * Omit mode (or pass `auto`) so main can inspect baseRevision and run
+   * relevance+foundation for ordinary in-draft revisions.
+   * Pass `foundation` only for 补全并审核 over an unaudited invalid base.
+   */
+  const runReauditDraft = async (
+    draftIndex: number,
+    revision: number,
+    mode?: 'foundation' | 'auto',
+  ): Promise<boolean> => {
+    dispatch({ type: 'START_RUN', submode: 'reaudit', label: 'Reviewer 审核中（约 30-60s）' })
     try {
-      if (activeDraft.parentIndex !== undefined) {
-        await requestRevisionReaudit(activeIndex)
-      } else {
-        await window.muses?.pipeline.reauditDraft(bookId, activeIndex, revision)
-      }
-      if (!mountedRef.current) return
+      await window.muses?.pipeline.reauditDraft(bookId, draftIndex, revision, mode)
+      if (!mountedRef.current) return false
+      setWorkingFormatReport(undefined)
       dispatch({ type: 'RUN_OK' })
       openTab('架构评审')
+      await refreshActiveDraft()
+      return true
     } catch (e) {
-      if (!mountedRef.current) return
-      const msg = e instanceof Error ? e.message : String(e)
-      dispatch({ type: 'RUN_FAIL', error: msg })
+      if (!mountedRef.current) return false
+      const msg = describeFormatGateError(e)
+      if (msg.toLowerCase().includes('aborted') || msg.startsWith('PipelineAbortError:')) {
+        dispatch({ type: 'RUN_CANCELLED' })
+      } else {
+        dispatch({ type: 'RUN_FAIL', error: msg })
+        await refreshActiveDraft()
+      }
+      return false
     }
+  }
+
+  const handleRequestReaudit = async (): Promise<boolean> => {
+    if (activeIndex === null || !activeDraft) return false
+    const revision = resolveUiActiveRevision(editState, activeDraft)
+    // Legacy child drafts keep the dedicated revision-relevance IPC.
+    if (activeDraft.parentIndex !== undefined) {
+      dispatch({ type: 'START_RUN', submode: 'reaudit', label: '双 reviewer 审核中（主分 fresh + 修订针对性 ~30-60s）' })
+      try {
+        await requestRevisionReaudit(activeIndex)
+        if (!mountedRef.current) return false
+        setWorkingFormatReport(undefined)
+        dispatch({ type: 'RUN_OK' })
+        openTab('架构评审')
+        await refreshActiveDraft()
+        return true
+      } catch (e) {
+        if (!mountedRef.current) return false
+        const msg = describeFormatGateError(e)
+        dispatch({ type: 'RUN_FAIL', error: msg })
+        await refreshActiveDraft()
+        return false
+      }
+    }
+    // Modern in-draft revisions: omit mode so main auto-routes via baseRevision.
+    return runReauditDraft(activeIndex, revision)
+  }
+
+  const handleCompleteAndAudit = async () => {
+    if (activeIndex === null || !activeDraft) return
+
+    const localBlocking =
+      isStructuredLocalBlocking(structuredLocalState.pendingHooks)
+      || isStructuredLocalBlocking(structuredLocalState.volumeMap)
+
+    // Visible local form is dirty or serializer-invalid: never audit/save the
+    // stale parent revision while ignoring what the user sees.
+    if (localBlocking) {
+      dispatch({
+        type: 'RUN_FAIL',
+        error: '结构化编辑尚未可序列化写入。请补全必填字段后再点「补全并审核」。',
+      })
+      setRepairAuditTarget(null)
+      return
+    }
+
+    const workingDirty =
+      editState.mode === 'working' && computeHasDirtyFields(editState)
+
+    // Already saved in this repair session and content unchanged → audit only.
+    if (repairAuditTarget && !workingDirty) {
+      const audited = await runReauditDraft(
+        repairAuditTarget.draftIndex,
+        repairAuditTarget.revision,
+        'foundation',
+      )
+      if (audited) clearFormatRepairLifecycle()
+      return
+    }
+
+    // Explicit structured save → foundation reaudit of the exact new revision.
+    let saved: ManualSaveResult | null = null
+    if (editState.mode === 'working') {
+      saved = await commitManualEdit('补全版', 'commit')
+      if (!saved) return
+    } else {
+      const draftIndex = activeDraft.index
+      const payload =
+        editState.mode === 'viewing'
+          ? editState.original
+          : extractEditable(activeDraft)
+      try {
+        const r = await window.muses?.pipeline.saveManualBookBibleEdit({
+          bookId,
+          fromDraftIndex: draftIndex,
+          edited: payload,
+          label: '补全版',
+        })
+        saved = {
+          draftIndex: r?.draftIndex ?? draftIndex,
+          revision: r?.revision ?? 1,
+        }
+        setWorkingFormatReport(undefined)
+        setRepairAuditTarget(saved)
+        await refreshActiveDraft()
+      } catch (e) {
+        const msg = describeFormatGateError(e)
+        dispatch({ type: 'RUN_FAIL', error: msg })
+        await refreshWorkingFormatReport(draftIndex)
+        await refreshActiveDraft()
+        return
+      }
+    }
+
+    // commitManualEdit already stamped repairAuditTarget when in repair session.
+    setRepairAuditTarget(saved)
+    const audited = await runReauditDraft(saved.draftIndex, saved.revision, 'foundation')
+    if (audited) clearFormatRepairLifecycle()
   }
 
   const handleReauditDraft = async () => {
     if (activeIndex === null || !activeDraft) return
     const revision = resolveUiActiveRevision(editState, activeDraft)
-    dispatch({ type: 'START_RUN', submode: 'reaudit', label: 'Reviewer 审核中（约 30-60s）' })
-    try {
-      await window.muses?.pipeline.reauditDraft(bookId, activeIndex, revision)
-      if (!mountedRef.current) return
-      dispatch({ type: 'RUN_OK' })
-      openTab('架构评审')
-    } catch (e) {
-      if (!mountedRef.current) return
-      const msg = e instanceof Error ? e.message : String(e)
-      if (msg.toLowerCase().includes('aborted') || msg.startsWith('PipelineAbortError:')) {
-        dispatch({ type: 'RUN_CANCELLED' })
-      } else {
-        dispatch({ type: 'RUN_FAIL', error: msg })
-      }
-    }
+    // Ordinary AuditPanel re-audit: let main auto-route (relevance + foundation).
+    await runReauditDraft(activeIndex, revision)
   }
 
   const handleSetFinal = async () => {
@@ -673,10 +884,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     dispatch({ type: 'START_RUN', submode: 'setFinal', label: '应用设定稿' })
     try {
       await window.muses?.pipeline.setBookBibleFinal(bookId, activeIndex, revision)
+      setWorkingFormatReport(undefined)
       dispatch({ type: 'RUN_OK' })
+      await refreshActiveDraft()
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
+      const msg = describeFormatGateError(e)
       dispatch({ type: 'RUN_FAIL', error: msg })
+      await refreshActiveDraft()
     }
   }
 
@@ -796,6 +1010,68 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       : editState.mode === 'viewing' && editStateMatchesViewer
         ? editState.original
       : extractEditable(activeDraft)
+  const revisionFormatReport = activeDraft?.revisions?.find(
+    (revision) => revision.version === uiActiveRevision,
+  )?.formatReport
+  // Section-local ownership: Hook and volume reports match independently
+  // against their own raw. Editing one section must not drop the other.
+  // Never annotate from an unrestored sidecarPending report.
+  const hooksFormatSection = viewedEditable
+    ? selectMatchingSectionReport(
+      workingFormatReport?.pendingHooks,
+      revisionFormatReport?.pendingHooks,
+      viewedEditable.pendingHooks,
+    )
+    : undefined
+  const volumeFormatSection = viewedEditable
+    ? selectMatchingSectionReport(
+      workingFormatReport?.volumeMap,
+      revisionFormatReport?.volumeMap,
+      viewedEditable.volumeMap,
+    )
+    : undefined
+  const formatBlocked =
+    isSectionFormatBlocked(hooksFormatSection)
+    || isSectionFormatBlocked(volumeFormatSection)
+
+  // Latch repair-session origin when a blocked report is present; do not clear
+  // here when local edits make formatBlocked false (completion action must stay).
+  useEffect(() => {
+    if (formatBlocked) setFormatRepairSession(true)
+  }, [formatBlocked])
+
+  // Further edits after a repair save invalidate the audit-only target.
+  useEffect(() => {
+    if (!repairAuditTarget) return
+    if (editState.mode === 'working' && computeHasDirtyFields(editState)) {
+      setRepairAuditTarget(null)
+      return
+    }
+    if (
+      isStructuredLocalBlocking(structuredLocalState.pendingHooks)
+      || isStructuredLocalBlocking(structuredLocalState.volumeMap)
+    ) {
+      setRepairAuditTarget(null)
+    }
+  }, [repairAuditTarget, editState, structuredLocalState])
+
+  // Drop local structured signals when leaving a working edit session.
+  useEffect(() => {
+    if (editState.mode === 'working' || editState.mode === 'saving') return
+    setStructuredLocalState({})
+  }, [editState.mode])
+
+  // Drop a working report only when neither gated section still matches.
+  useEffect(() => {
+    if (!workingFormatReport) return
+    if (editState.mode !== 'working' && editState.mode !== 'saving') {
+      setWorkingFormatReport(undefined)
+      return
+    }
+    if (!formatReportTouchesContent(workingFormatReport, editState.editDraft)) {
+      setWorkingFormatReport(undefined)
+    }
+  }, [workingFormatReport, editState])
   const viewerCharacterCount = viewedEditable === null
     ? 0
     : EDITABLE_FIELDS.reduce((total, field) => total + viewedEditable[field].length, 0)
@@ -915,6 +1191,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             if (!activeDraft) return
             const target = activeDraft.revisions?.find((r) => r.version === version)
             if (!target) return
+            setWorkingFormatReport(undefined)
+            clearFormatRepairLifecycle()
             editDispatch({
               type: 'SWITCH_REVISION',
               activeRevision: version,
@@ -926,6 +1204,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           }}
           canFork={editState.mode === 'working' && hasDirtyFields}
           actionsDisabled={isRunning}
+          formatBlockedForActive={formatBlocked}
         />
           {sidecarPending && sidecarPending.draftIndex === activeIndex && (
             <div
@@ -1057,6 +1336,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                       editValue={editState.mode === 'working' ? editState.editDraft[field] : null}
                       onEditChange={(f, v) => {
                         if (editState.mode === 'working') {
+                          if (repairAuditTarget) setRepairAuditTarget(null)
                           editDispatch({ type: 'UPDATE_FIELD', field: f, value: v })
                         }
                       }}
@@ -1067,6 +1347,19 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                       markerIssueStates={issueStates}
                       bookId={bookId}
                       onAcceptRevision={handleAcceptRevision}
+                      {...(field === 'pendingHooks' || field === 'volumeMap'
+                        ? {
+                            onLocalEditorStateChange: (state: StructuredLocalEditorState) => {
+                              handleStructuredLocalStateChange(field, state)
+                            },
+                          }
+                        : {})}
+                      {...(field === 'pendingHooks' && hooksFormatSection
+                        ? { formatSection: hooksFormatSection }
+                        : {})}
+                      {...(field === 'volumeMap' && volumeFormatSection
+                        ? { formatSection: volumeFormatSection }
+                        : {})}
                     />
                   )
                 }}
@@ -1093,10 +1386,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           onSaveEdit={handleSaveEdit}
           onForkEdit={handleForkEdit}
           onRequestReaudit={handleRequestReaudit}
+          onCompleteAndAudit={handleCompleteAndAudit}
           onSetFinal={handleSetFinal}
           hasDirtyFields={hasDirtyFields}
           isSaving={isSaving}
           hasWorkingSidecar={hasWorkingSidecar}
+          formatBlocked={formatBlocked}
+          formatRepairSession={formatRepairSession}
           {...(workingHarnessResult ? { workingHarnessResult } : {})}
         />
       )}

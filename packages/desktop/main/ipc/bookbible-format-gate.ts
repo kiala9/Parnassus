@@ -9,12 +9,33 @@ import {
   type SectionRepairResult,
   type VolumeMapDocumentV1,
 } from '@muses/writing-formats'
-import type { BookBibleDraftContent } from '../../shared/ipc-contract.js'
+import type {
+  BookBibleDraftContent,
+  BookBibleDraftEditableContent,
+} from '../../shared/ipc-contract.js'
 
 export interface ArchitectBookBibleGateResult {
   readonly status: BookBibleFormatReport['status']
   readonly content: BookBibleDraftContent
   readonly formatReport: BookBibleFormatReport
+}
+
+export type WorkshopBookBibleGateResult = {
+  readonly status: BookBibleFormatReport['status']
+  readonly content: BookBibleDraftEditableContent
+  readonly formatReport: BookBibleFormatReport
+}
+
+export class BookBibleFormatGateError extends Error {
+  readonly status: 'needs_input' | 'invalid'
+  readonly formatReport: BookBibleFormatReport
+
+  constructor(status: 'needs_input' | 'invalid', formatReport: BookBibleFormatReport) {
+    super(`BookBible format ${status}`)
+    this.name = 'BookBibleFormatGateError'
+    this.status = status
+    this.formatReport = formatReport
+  }
 }
 
 const STATUS_PRIORITY: Readonly<Record<BookBibleFormatReport['status'], number>> = {
@@ -110,22 +131,11 @@ function aggregateStatus(
   ), 'valid')
 }
 
-/**
- * Deterministic gate for a completed Architect document. Callers must pass
- * section bodies (not `=== SECTION: ... ===` wrappers) and must never invoke
- * this for partial stream buffers.
- */
-export function gateArchitectBookBible(
-  input: BookBibleDraftContent,
-): ArchitectBookBibleGateResult {
-  const pendingHooksResult = enforceHookGenerationCounts(
-    input.pendingHooks,
-    repairHookDocument(input.pendingHooks),
-  )
-  const volumeMapResult = enforceVolumeGenerationCounts(
-    input.volumeMap,
-    repairVolumeMapDocument(input.volumeMap),
-  )
+function gateEditableContent(
+  input: BookBibleDraftEditableContent,
+  pendingHooksResult: SectionRepairResult<readonly HookDocumentV1[]>,
+  volumeMapResult: SectionRepairResult<VolumeMapDocumentV1>,
+): WorkshopBookBibleGateResult {
   const pendingHooks = withSection('pending_hooks', pendingHooksResult)
   const volumeMap = withSection('volume_map', volumeMapResult)
   const status = aggregateStatus([pendingHooks.status, volumeMap.status])
@@ -147,4 +157,66 @@ export function gateArchitectBookBible(
     }
   }
   return { status, content: input, formatReport }
+}
+
+/**
+ * Deterministic gate for a completed Architect document. Callers must pass
+ * section bodies (not `=== SECTION: ... ===` wrappers) and must never invoke
+ * this for partial stream buffers.
+ *
+ * Enforces Architect generation counts (hooks ≥3, volumes=5, KR=3, pacing=6).
+ */
+export function gateArchitectBookBible(
+  input: BookBibleDraftContent,
+): ArchitectBookBibleGateResult {
+  const pendingHooksResult = enforceHookGenerationCounts(
+    input.pendingHooks,
+    repairHookDocument(input.pendingHooks),
+  )
+  const volumeMapResult = enforceVolumeGenerationCounts(
+    input.volumeMap,
+    repairVolumeMapDocument(input.volumeMap),
+  )
+  const gated = gateEditableContent(input, pendingHooksResult, volumeMapResult)
+  return {
+    status: gated.status,
+    content: {
+      ...input,
+      ...gated.content,
+    },
+    formatReport: gated.formatReport,
+  }
+}
+
+/**
+ * Workshop / persistence gate: format-only (no generation-count quotas).
+ * Use at manual save, re-review, AI revision accept, and set-bookbible-final.
+ */
+export function gateWorkshopBookBible(
+  input: BookBibleDraftEditableContent,
+): WorkshopBookBibleGateResult {
+  return gateEditableContent(
+    input,
+    repairHookDocument(input.pendingHooks),
+    repairVolumeMapDocument(input.volumeMap),
+  )
+}
+
+/** Fail-closed helper: throw when gate cannot produce persistable canonical content. */
+export function requireWorkshopBookBible(
+  input: BookBibleDraftEditableContent,
+): {
+  readonly status: 'valid' | 'repaired'
+  readonly content: BookBibleDraftEditableContent
+  readonly formatReport: BookBibleFormatReport
+} {
+  const gate = gateWorkshopBookBible(input)
+  if (gate.status === 'needs_input' || gate.status === 'invalid') {
+    throw new BookBibleFormatGateError(gate.status, gate.formatReport)
+  }
+  return {
+    status: gate.status,
+    content: gate.content,
+    formatReport: gate.formatReport,
+  }
 }

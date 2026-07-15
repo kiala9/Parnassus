@@ -186,11 +186,13 @@ const api = {
       bookId: string,
       draftIndex: number,
       revision?: number,
+      mode?: IpcRequest['pipeline:reaudit-draft']['mode'],
     ): Promise<IpcResponse['pipeline:reaudit-draft']> =>
       ipcRenderer.invoke('pipeline:reaudit-draft', {
         bookId,
         draftIndex,
         ...(revision !== undefined ? { revision } : {}),
+        ...(mode !== undefined ? { mode } : {}),
       } satisfies IpcRequest['pipeline:reaudit-draft']),
     setBookBibleFinal: (
       bookId: string,

@@ -26,6 +26,7 @@ import type {
   WorkingSidecar,
 } from '../../shared/ipc-contract'
 import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
+import { requireWorkshopBookBible } from './bookbible-format-gate.js'
 
 type SessionStatus = BookBibleRevisionPhase | 'applied'
 
@@ -229,12 +230,20 @@ export async function acceptBookBibleRevision(
     rebased = true
   }
 
+  const proposedContent = {
+    ...currentContent,
+    [session.section]: acceptedText,
+  }
+  // Persistence boundary: format-gate fail-closed before sidecar mutation.
+  // Content-aligned carrier: successful gate formatReport rides on the sidecar
+  // next to canonical content; commitSidecar copies it onto the new revision.
+  // Never stamp baseRevision (content would not match).
+  // Failure: BookBibleFormatGateError carries formatReport; no base/sidecar write.
+  const gate = requireWorkshopBookBible(proposedContent)
+
   const nextSidecar: WorkingSidecar = {
     baseRevision: session.baseRevision,
-    content: {
-      ...currentContent,
-      [session.section]: acceptedText,
-    },
+    content: gate.content,
     dirtyFields: Array.from(new Set([
       ...(previousSidecar?.dirtyFields ?? []),
       session.section,
@@ -242,6 +251,7 @@ export async function acceptBookBibleRevision(
     updatedAt: new Date().toISOString(),
     clientSessionId: 'bookbible-native-reviser',
     saveSeq: deps.nextSaveSeq(),
+    formatReport: gate.formatReport,
   }
 
   bookBibleDraftStore.writeWorkingSidecar(deps.bookRoot, input.draftIndex, nextSidecar)
@@ -254,7 +264,7 @@ export async function acceptBookBibleRevision(
 
   session.status = 'applied'
   deps.revisionSessions.delete(session.sessionId)
-  return { content: acceptedText, rebased }
+  return { content: gate.content[session.section], rebased }
 }
 
 async function runNativeRevision(

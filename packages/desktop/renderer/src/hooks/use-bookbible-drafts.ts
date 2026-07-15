@@ -14,6 +14,12 @@ export interface UseBookBibleDraftsResult {
   openDraft: (index: number) => Promise<BookBibleDraftWithDiff | null>
   refresh: () => Promise<void>
   /**
+   * Drop a cached draft body so the next openDraft force-reads from main.
+   * Required when format-gate failures persist a report without emitting
+   * audited/final/created events that would otherwise bust the cache.
+   */
+  invalidateDraft: (index: number) => void
+  /**
    * Trigger dual-reviewer reaudit. Pass revision for modern in-draft
    * revisions; omit revision for legacy manual-edit child drafts.
    */
@@ -126,6 +132,7 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
     draftCache: cacheRef.current,
     openDraft,
     refresh,
+    invalidateDraft: bustCache,
     requestRevisionReaudit,
   }
 }

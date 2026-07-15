@@ -121,15 +121,46 @@ function mockMainResult(): BookBibleReviewResult {
   }
 }
 
+function validHooksFixture(): string {
+  return serializeHookDocument([{
+    id: 'H001',
+    description: '伏笔描述',
+    type: 'mystery',
+    status: 'planted',
+    startChapter: 0,
+    lastAdvancedChapter: 0,
+    expectedPayoff: '回收',
+    payoffTiming: 'mid-arc',
+    coreHook: true,
+    notes: '',
+  }])
+}
+
+function validVolumeMapFixture(): string {
+  return serializeVolumeMapDocument({
+    volumes: [{
+      id: 'V001',
+      title: '第一卷',
+      theme: '主题',
+      emotionalArc: '压抑 → 反抗',
+      objective: '完成目标',
+      keyResults: ['结果一'],
+      bridgePromise: '进入下一卷',
+      irreversibleEvent: '事件不可逆',
+    }],
+    pacingPrinciples: ['节奏一'],
+  })
+}
+
 function makeDraft(overrides: Partial<BookBibleDraft>): BookBibleDraft {
   return {
     index: 1,
     architectOutput: {
       storyFrame: '原稿',
-      volumeMap: '原稿',
+      volumeMap: validVolumeMapFixture(),
       roles: '原稿',
       bookRules: '原稿',
-      pendingHooks: '原稿',
+      pendingHooks: validHooksFixture(),
     },
     auditReport: null,
     status: 'pending',
@@ -141,10 +172,10 @@ function makeDraft(overrides: Partial<BookBibleDraft>): BookBibleDraft {
 function editedContent(overrides: Partial<BookBibleDraft['architectOutput']> = {}): BookBibleDraft['architectOutput'] {
   return {
     storyFrame: '原稿',
-    volumeMap: '原稿',
+    volumeMap: validVolumeMapFixture(),
     roles: '原稿',
     bookRules: '原稿',
-    pendingHooks: '原稿',
+    pendingHooks: validHooksFixture(),
     ...overrides,
   }
 }
@@ -873,6 +904,56 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     expect(auditReport?.revisionRelevance?.passed).toBe(true)
   })
 
+  it('mode=foundation audits a child revision without requiring an audited base', async () => {
+    const revisionOne = editedContent({ roles: 'needs_input 原角色' })
+    const revisionTwo = editedContent({ roles: '补全后角色'.repeat(20) })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: revisionTwo,
+      revisions: [
+        {
+          version: 1,
+          label: '初稿',
+          content: revisionOne,
+          createdAt: '2026-06-14T00:00:00.000Z',
+          source: 'architect',
+          // unaudited primary (needs_input path never reached Reviewer)
+        },
+        {
+          version: 2,
+          label: '补全',
+          content: revisionTwo,
+          createdAt: '2026-06-14T00:01:00.000Z',
+          source: 'manual',
+          baseRevision: 1,
+        },
+      ],
+      activeRevision: 2,
+    }))
+
+    const pipeline = makeFakePipeline({})
+    registerWithBook(bookId, tmpRoot, pipeline)
+    const handler = handlers.get('pipeline:reaudit-draft')!
+
+    // auto mode still requires audited base → fails closed
+    await expect(
+      handler({}, { bookId, draftIndex: 1, revision: 2 }),
+    ).rejects.toThrow(/unaudited|Base revision/i)
+
+    await handler({}, { bookId, draftIndex: 1, revision: 2, mode: 'foundation' })
+
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalledWith(
+      revisionTwo,
+      'original',
+      expect.any(AbortSignal),
+    )
+    expect(pipeline.invokeRevisionRelevanceReviewer).not.toHaveBeenCalled()
+    const auditReport = bookBibleDraftStore.read(tmpRoot, 1)!
+      .revisions?.find((revision) => revision.version === 2)?.auditReport
+    expect(auditReport?.totalScore).toBe(85)
+    expect(auditReport?.revisionRelevance).toBeUndefined()
+  })
+
   it('manual draft re-audit skips the harness minimum diff gate', async () => {
     const revisionOne = editedContent({ roles: '旧角色' })
     const revisionTwo = editedContent({ roles: '新角色改' })
@@ -970,6 +1051,8 @@ describe('revision-aware BookBible draft IPC handlers', () => {
 
     await expect(handler({}, { bookId, draftIndex: 1, revision: 2 }))
       .rejects.toThrow(/working sidecar/)
+    // Sidecar precheck runs before runtime apply — no mutation on reject.
+    expect(pipeline.applyBookBibleDraft).not.toHaveBeenCalled()
 
     bookBibleDraftStore.deleteWorkingSidecar(tmpRoot, 1)
     await handler({}, { bookId, draftIndex: 1, revision: 2 })

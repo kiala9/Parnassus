@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { serializeHookDocument } from '@muses/writing-formats'
 import type { BookBibleDraftContent } from '../../shared/ipc-contract.js'
-import { gateArchitectBookBible } from './bookbible-format-gate.js'
+import {
+  BookBibleFormatGateError,
+  gateArchitectBookBible,
+  gateWorkshopBookBible,
+  requireWorkshopBookBible,
+} from './bookbible-format-gate.js'
 
 function hooks(count = 3): string {
   return serializeHookDocument(Array.from({ length: count }, (_, index) => ({
@@ -119,5 +124,38 @@ describe('gateArchitectBookBible', () => {
     expect(result.status).toBe('invalid')
     expect(result.content).toEqual(original)
     expect(result.formatReport.pendingHooks).toEqual(expect.objectContaining({ originalSource: duplicateHooks }))
+  })
+})
+
+describe('gateWorkshopBookBible', () => {
+  it('does not enforce Architect generation counts', () => {
+    const result = gateWorkshopBookBible(content({
+      pendingHooks: hooks(1),
+      volumeMap: volumeMap(1, 1, 1),
+    }))
+
+    expect(result.status).toBe('valid')
+    expect(result.content.pendingHooks).toBe(hooks(1))
+    expect(result.content.volumeMap).toBe(volumeMap(1, 1, 1))
+  })
+
+  it('repairs representation-only noise and fail-closes on invalid structure', () => {
+    const rawHooks = hooks(1).replace('planted', 'PLANTED')
+    const repaired = gateWorkshopBookBible(content({
+      pendingHooks: rawHooks,
+      volumeMap: volumeMap(1, 1, 1),
+    }))
+    expect(repaired.status).toBe('repaired')
+    expect(repaired.content.pendingHooks).toBe(hooks(1))
+
+    const broken = gateWorkshopBookBible(content({
+      pendingHooks: hooks(1).replace('| H001 |', '| HX |'),
+      volumeMap: volumeMap(1, 1, 1),
+    }))
+    expect(broken.status).toBe('needs_input')
+    expect(broken.content.pendingHooks).toContain('| HX |')
+
+    expect(() => requireWorkshopBookBible(content({ pendingHooks: 'not a table', volumeMap: 'nope' })))
+      .toThrow(BookBibleFormatGateError)
   })
 })

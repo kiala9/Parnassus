@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import {
   repairHookDocument,
   serializeHookDocument,
+  type BookBibleSectionFormatReport,
+  type FormatDiagnostic,
   type HookDocumentStatus,
   type HookDocumentV1,
   type HookPayoffTiming,
@@ -14,6 +16,14 @@ import {
   IconPlus,
   IconTrash,
 } from '../../icons'
+import {
+  diagnosticMessages,
+  hydratePartialHooks,
+  isSectionFormatBlocked,
+  sectionOriginalSource,
+  sectionPartialDocument,
+  type StructuredLocalEditorState,
+} from './format-report-ui'
 
 const HOOK_STATUSES: readonly HookDocumentStatus[] = [
   'planted',
@@ -36,21 +46,28 @@ interface HookWorkshopEditorProps {
   raw: string
   onContentChange: (next: string) => void
   disabled: boolean
+  /** Optional content-aligned format gate section report from main. */
+  formatSection?: BookBibleSectionFormatReport<readonly HookDocumentV1[]>
+  /**
+   * Local mutation/validity even when serialization fails (no malformed raw write).
+   * Parent uses this to invalidate audit-only repair targets.
+   */
+  onLocalEditorStateChange?: (state: StructuredLocalEditorState) => void
 }
 
 interface ParsedEditorHooks {
   hooks: HookDocumentV1[]
-  error: string | null
+  diagnostics: FormatDiagnostic[]
+  originalSource: string | null
+  incomplete: boolean
+  canProject: boolean
 }
 
-function parseEditorHooks(raw: string): ParsedEditorHooks {
-  const result = repairHookDocument(raw)
-  if ((result.status === 'valid' || result.status === 'repaired') && result.document) {
-    return { hooks: result.document.map((hook) => ({ ...hook })), error: null }
-  }
-  return {
-    hooks: [],
-    error: result.diagnostics[0]?.message ?? '伏笔格式无法解析',
+function trySerializeHooks(hooks: readonly HookDocumentV1[]): string | null {
+  try {
+    return serializeHookDocument(hooks)
+  } catch {
+    return null
   }
 }
 
@@ -62,6 +79,88 @@ export function allocateNextHookId(hooks: readonly Pick<HookDocumentV1, 'id'>[])
     return Number.isSafeInteger(value) ? Math.max(highest, value) : highest
   }, 0)
   return `H${String(max + 1).padStart(3, '0')}`
+}
+
+function parseEditorHooks(
+  raw: string,
+  formatSection?: BookBibleSectionFormatReport<readonly HookDocumentV1[]>,
+): ParsedEditorHooks {
+  const repaired = repairHookDocument(raw)
+  const sectionBlocked = isSectionFormatBlocked(formatSection)
+  const gateDiagnostics = formatSection?.diagnostics ?? []
+  const gateSource = sectionOriginalSource(formatSection)
+
+  // Live raw wins once it projects; gate report is fallback + diagnostics/source.
+  if ((repaired.status === 'valid' || repaired.status === 'repaired') && repaired.document) {
+    return {
+      hooks: repaired.document.map((hook) => ({ ...hook })),
+      diagnostics: sectionBlocked ? [...gateDiagnostics] : [],
+      originalSource: sectionBlocked ? (gateSource ?? raw) : null,
+      incomplete: sectionBlocked,
+      canProject: true,
+    }
+  }
+
+  const localHydrated = hydratePartialHooks(
+    sectionPartialDocument(repaired),
+    allocateNextHookId,
+  )
+  if (localHydrated.length > 0) {
+    return {
+      hooks: localHydrated,
+      diagnostics: [
+        ...gateDiagnostics,
+        ...repaired.diagnostics,
+      ],
+      originalSource: gateSource ?? sectionOriginalSource(repaired) ?? raw,
+      incomplete: true,
+      canProject: true,
+    }
+  }
+
+  if (sectionBlocked && formatSection) {
+    if (formatSection.document && formatSection.document.length > 0) {
+      return {
+        hooks: formatSection.document.map((hook) => ({ ...hook })),
+        diagnostics: [...gateDiagnostics],
+        originalSource: gateSource ?? raw,
+        incomplete: true,
+        canProject: true,
+      }
+    }
+    const reportHydrated = hydratePartialHooks(
+      sectionPartialDocument(formatSection),
+      allocateNextHookId,
+    )
+    if (reportHydrated.length > 0) {
+      return {
+        hooks: reportHydrated,
+        diagnostics: [...gateDiagnostics],
+        originalSource: gateSource ?? raw,
+        incomplete: true,
+        canProject: true,
+      }
+    }
+    return {
+      hooks: [],
+      diagnostics: gateDiagnostics.length > 0
+        ? [...gateDiagnostics]
+        : [{ code: 'hooks.unparseable', message: '伏笔格式无法解析' }],
+      originalSource: gateSource ?? raw,
+      incomplete: true,
+      canProject: false,
+    }
+  }
+
+  return {
+    hooks: [],
+    diagnostics: repaired.diagnostics.length > 0
+      ? [...repaired.diagnostics]
+      : [{ code: 'hooks.unparseable', message: '伏笔格式无法解析' }],
+    originalSource: sectionOriginalSource(repaired) ?? raw,
+    incomplete: true,
+    canProject: false,
+  }
 }
 
 interface NewHookDraft {
@@ -85,37 +184,147 @@ function newHook(id: string, draft: NewHookDraft): HookDocumentV1 {
   }
 }
 
+function FormatDiagnostics({ items }: { items: readonly string[] }) {
+  if (items.length === 0) return null
+  return (
+    <ul className="aw-format-diagnostics" aria-label="格式诊断">
+      {items.map((message) => (
+        <li key={message}>{message}</li>
+      ))}
+    </ul>
+  )
+}
+
+function OriginalSourcePanel({ source }: { source: string }) {
+  if (!source.trim()) return null
+  return (
+    <details className="aw-format-source-ref">
+      <summary>原始伏笔源文本（只读参考）</summary>
+      <pre className="aw-format-source-pre">{source}</pre>
+    </details>
+  )
+}
+
 export function HookWorkshopEditor({
   raw,
   onContentChange,
   disabled,
+  formatSection,
+  onLocalEditorStateChange,
 }: HookWorkshopEditorProps) {
-  const initial = parseEditorHooks(raw)
+  const initial = parseEditorHooks(raw, formatSection)
   const [hooks, setHooks] = useState<HookDocumentV1[]>(initial.hooks)
-  const [formatError, setFormatError] = useState<string | null>(initial.error)
+  const [diagnostics, setDiagnostics] = useState<FormatDiagnostic[]>(initial.diagnostics)
+  const [originalSource, setOriginalSource] = useState<string | null>(initial.originalSource)
+  const [incomplete, setIncomplete] = useState(initial.incomplete)
+  const [canProject, setCanProject] = useState(initial.canProject)
+  const [rebuildMode, setRebuildMode] = useState(!initial.canProject && initial.incomplete)
   const [expandedId, setExpandedId] = useState<string | null>(initial.hooks[0]?.id ?? null)
   const [newHookDraft, setNewHookDraft] = useState<NewHookDraft | null>(null)
   const observedRawRef = useRef(raw)
+  const observedReportRef = useRef(formatSection)
+  const localStateRef = useRef<StructuredLocalEditorState>({
+    unpersisted: false,
+    serializable: trySerializeHooks(initial.hooks) !== null,
+  })
+  const newHookDraftRef = useRef<NewHookDraft | null>(null)
+  newHookDraftRef.current = newHookDraft
+
+  const emitLocalState = (next: StructuredLocalEditorState): void => {
+    const prev = localStateRef.current
+    if (prev.unpersisted === next.unpersisted && prev.serializable === next.serializable) {
+      return
+    }
+    localStateRef.current = next
+    onLocalEditorStateChange?.(next)
+  }
+
+  const localStateFor = (
+    nextHooks: readonly HookDocumentV1[],
+    draft: NewHookDraft | null,
+  ): StructuredLocalEditorState => {
+    const serializable = trySerializeHooks(nextHooks) !== null
+    return {
+      unpersisted: draft !== null || !serializable,
+      serializable,
+    }
+  }
 
   useEffect(() => {
-    if (observedRawRef.current === raw) return
+    if (observedRawRef.current === raw) {
+      // Same content: refresh gate chrome only; keep in-progress local form.
+      if (observedReportRef.current !== formatSection) {
+        observedReportRef.current = formatSection
+        if (isSectionFormatBlocked(formatSection)) {
+          setDiagnostics([...(formatSection?.diagnostics ?? [])])
+          const source = sectionOriginalSource(formatSection)
+          if (source) setOriginalSource(source)
+          setIncomplete(true)
+        } else if (formatSection) {
+          // Explicit valid/repaired report — drop blocked chrome.
+          setDiagnostics([])
+          setOriginalSource(null)
+          setIncomplete(false)
+        } else {
+          // Report disappeared while raw unchanged (sibling section edited).
+          // Reparse local raw so invalid/incomplete chrome survives.
+          const parsed = parseEditorHooks(raw, undefined)
+          setDiagnostics(parsed.diagnostics)
+          setOriginalSource(parsed.originalSource)
+          setIncomplete(parsed.incomplete)
+          setCanProject(parsed.canProject)
+        }
+      }
+      return
+    }
     observedRawRef.current = raw
-    const parsed = parseEditorHooks(raw)
+    observedReportRef.current = formatSection
+    const parsed = parseEditorHooks(raw, formatSection)
     setHooks(parsed.hooks)
-    setFormatError(parsed.error)
+    setDiagnostics(parsed.diagnostics)
+    setOriginalSource(parsed.originalSource)
+    setIncomplete(parsed.incomplete)
+    setCanProject(parsed.canProject)
+    setRebuildMode(!parsed.canProject && parsed.incomplete)
     setNewHookDraft(null)
+    newHookDraftRef.current = null
     setExpandedId((current) => (
       current && parsed.hooks.some((hook) => hook.id === current)
         ? current
         : parsed.hooks[0]?.id ?? null
     ))
-  }, [raw])
+    emitLocalState(localStateFor(parsed.hooks, null))
+  }, [raw, formatSection])
 
-  const applyHooks = (next: HookDocumentV1[]): void => {
+  /**
+   * Persist only when serializer-valid.
+   * `closeDraft` applies only after success — emit then sees the create form closed.
+   * A successful edit must not clear unpersisted while newHookDraft remains open.
+   */
+  const flushHooks = (
+    next: HookDocumentV1[],
+    options?: { readonly closeDraft?: boolean },
+  ): boolean => {
     setHooks(next)
-    const serialized = serializeHookDocument(next)
-    setFormatError(null)
+    const serialized = trySerializeHooks(next)
+    if (serialized === null) {
+      setIncomplete(true)
+      emitLocalState(localStateFor(next, newHookDraftRef.current))
+      return false
+    }
+    setIncomplete(false)
+    setDiagnostics([])
+    const draft = options?.closeDraft ? null : newHookDraftRef.current
+    if (options?.closeDraft) {
+      setNewHookDraft(null)
+      newHookDraftRef.current = null
+    }
+    // Stamp before parent callback so the raw-sync effect treats this as self-originated
+    // and does not clear an in-progress newHookDraft (mirror VolumeWorkshopEditor).
+    observedRawRef.current = serialized
+    emitLocalState(localStateFor(next, draft))
     onContentChange(serialized)
+    return true
   }
 
   const updateHook = <Field extends keyof HookDocumentV1>(
@@ -126,7 +335,7 @@ export function HookWorkshopEditor({
     const next = hooks.map((hook, candidate) => (
       candidate === index ? { ...hook, [field]: value } : hook
     ))
-    applyHooks(next)
+    flushHooks(next)
   }
 
   const moveHook = (index: number, offset: -1 | 1): void => {
@@ -136,13 +345,13 @@ export function HookWorkshopEditor({
     const [moved] = next.splice(index, 1)
     if (!moved) return
     next.splice(target, 0, moved)
-    applyHooks(next)
+    flushHooks(next)
   }
 
   const removeHook = (index: number): void => {
     const next = hooks.filter((_, candidate) => candidate !== index)
     const removed = hooks[index]
-    applyHooks(next)
+    flushHooks(next)
     if (removed?.id === expandedId) {
       setExpandedId(next[Math.min(index, next.length - 1)]?.id ?? null)
     }
@@ -151,22 +360,82 @@ export function HookWorkshopEditor({
   const addHook = (): void => {
     if (!newHookDraft) return
     const id = allocateNextHookId(hooks)
-    applyHooks([...hooks, newHook(id, newHookDraft)])
-    setNewHookDraft(null)
+    const next = [...hooks, newHook(id, newHookDraft)]
+    if (!flushHooks(next, { closeDraft: true })) return
     setExpandedId(id)
+    setRebuildMode(false)
+    setCanProject(true)
   }
 
-  if (formatError && hooks.length === 0) {
+  const startRebuild = (): void => {
+    setHooks([])
+    const draft: NewHookDraft = {
+      description: '',
+      type: 'mystery',
+      expectedPayoff: '',
+    }
+    setNewHookDraft(draft)
+    newHookDraftRef.current = draft
+    setRebuildMode(true)
+    setCanProject(true)
+    setExpandedId(null)
+    emitLocalState(localStateFor([], draft))
+  }
+
+  const openNewHookDraft = (): void => {
+    const draft: NewHookDraft = {
+      description: '',
+      type: 'mystery',
+      expectedPayoff: '',
+    }
+    setNewHookDraft(draft)
+    newHookDraftRef.current = draft
+    emitLocalState(localStateFor(hooks, draft))
+  }
+
+  const cancelNewHookDraft = (): void => {
+    setNewHookDraft(null)
+    newHookDraftRef.current = null
+    if (hooks.length === 0 && incomplete) setRebuildMode(false)
+    emitLocalState(localStateFor(hooks, null))
+  }
+
+  const touchNewHookDraft = (next: NewHookDraft): void => {
+    setNewHookDraft(next)
+    newHookDraftRef.current = next
+    emitLocalState(localStateFor(hooks, next))
+  }
+
+  const messages = diagnosticMessages(diagnostics)
+  const showSource = Boolean(originalSource && (incomplete || isSectionFormatBlocked(formatSection)))
+
+  if (!canProject && !rebuildMode) {
     return (
       <div className="aw-hooks-form aw-hooks-format-error" role="alert">
         <strong>伏笔格式待补全</strong>
-        <span>{formatError}</span>
+        <span>无法投影为结构化伏笔。不开放源文本编辑；可 Retry 整稿，或从空结构重建。</span>
+        <FormatDiagnostics items={messages} />
+        {showSource && originalSource ? <OriginalSourcePanel source={originalSource} /> : null}
+        {!disabled && (
+          <button type="button" className="aw-hooks-rebuild" onClick={startRebuild}>
+            从空结构重建
+          </button>
+        )}
       </div>
     )
   }
 
   return (
     <div className="aw-hooks-form">
+      {(incomplete || messages.length > 0) && (
+        <div className="aw-format-banner" role="status">
+          <strong>伏笔格式待补全</strong>
+          <span>确认必填字段后才会写入草稿；不开放源文本编辑。</span>
+          <FormatDiagnostics items={messages} />
+        </div>
+      )}
+      {showSource && originalSource ? <OriginalSourcePanel source={originalSource} /> : null}
+
       <ol className="aw-hooks-list">
         {hooks.map((hook, index) => {
           const expanded = hook.id === expandedId
@@ -206,9 +475,7 @@ export function HookWorkshopEditor({
                         required
                         disabled={disabled}
                         onChange={(event) => {
-                          if (event.target.value.trim()) {
-                            updateHook(index, 'description', event.target.value)
-                          }
+                          updateHook(index, 'description', event.target.value)
                         }}
                       />
                     </label>
@@ -220,9 +487,7 @@ export function HookWorkshopEditor({
                         required
                         disabled={disabled}
                         onChange={(event) => {
-                          if (event.target.value.trim()) {
-                            updateHook(index, 'type', event.target.value)
-                          }
+                          updateHook(index, 'type', event.target.value)
                         }}
                       />
                     </label>
@@ -281,9 +546,7 @@ export function HookWorkshopEditor({
                         required
                         disabled={disabled}
                         onChange={(event) => {
-                          if (event.target.value.trim()) {
-                            updateHook(index, 'expectedPayoff', event.target.value)
-                          }
+                          updateHook(index, 'expectedPayoff', event.target.value)
                         }}
                       />
                     </label>
@@ -369,7 +632,7 @@ export function HookWorkshopEditor({
               autoFocus
               value={newHookDraft.description}
               disabled={disabled}
-              onChange={(event) => setNewHookDraft({
+              onChange={(event) => touchNewHookDraft({
                 ...newHookDraft,
                 description: event.target.value,
               })}
@@ -381,7 +644,7 @@ export function HookWorkshopEditor({
               aria-label="新伏笔 类型"
               value={newHookDraft.type}
               disabled={disabled}
-              onChange={(event) => setNewHookDraft({
+              onChange={(event) => touchNewHookDraft({
                 ...newHookDraft,
                 type: event.target.value,
               })}
@@ -393,7 +656,7 @@ export function HookWorkshopEditor({
               aria-label="新伏笔 预期回收"
               value={newHookDraft.expectedPayoff}
               disabled={disabled}
-              onChange={(event) => setNewHookDraft({
+              onChange={(event) => touchNewHookDraft({
                 ...newHookDraft,
                 expectedPayoff: event.target.value,
               })}
@@ -403,7 +666,7 @@ export function HookWorkshopEditor({
             <button
               type="button"
               disabled={disabled}
-              onClick={() => setNewHookDraft(null)}
+              onClick={cancelNewHookDraft}
             >
               取消
             </button>
@@ -427,11 +690,7 @@ export function HookWorkshopEditor({
         type="button"
         className="aw-hooks-add"
         disabled={disabled || newHookDraft !== null}
-        onClick={() => setNewHookDraft({
-          description: '',
-          type: 'mystery',
-          expectedPayoff: '',
-        })}
+        onClick={openNewHookDraft}
       >
         <IconPlus size={11} /> 添加伏笔
       </button>

@@ -10,6 +10,8 @@ import {
   adaptLegacyVolumeMap,
   repairVolumeMapDocument,
   serializeVolumeMapDocument,
+  type BookBibleSectionFormatReport,
+  type FormatDiagnostic,
   type VolumeMapDocumentV1,
   type VolumeMapVolumeV1,
 } from '@muses/writing-formats'
@@ -19,17 +21,35 @@ import {
   IconPlus,
   IconTrash,
 } from '../../icons'
+import {
+  diagnosticMessages,
+  hydratePartialVolumeMap,
+  isSectionFormatBlocked,
+  sectionOriginalSource,
+  sectionPartialDocument,
+  type StructuredLocalEditorState,
+} from './format-report-ui'
 import { centerElementLocally } from './local-scroll'
 
 interface VolumeWorkshopEditorProps {
   raw: string
   onContentChange: (next: string) => void
   disabled: boolean
+  /** Optional content-aligned format gate section report from main. */
+  formatSection?: BookBibleSectionFormatReport<VolumeMapDocumentV1>
+  /**
+   * Local mutation/validity even when serialization fails (no malformed raw write).
+   * Parent uses this to invalidate audit-only repair targets.
+   */
+  onLocalEditorStateChange?: (state: StructuredLocalEditorState) => void
 }
 
 interface ParsedEditorVolumeMap {
   document: VolumeMapDocumentV1 | null
   error: string | null
+  diagnostics: FormatDiagnostic[]
+  originalSource: string | null
+  incomplete: boolean
   /** Legacy (or non-canonical) projection that still needs a sentinel emit on edit enter. */
   needsCanonicalEmit: boolean
 }
@@ -69,18 +89,63 @@ function trySerialize(document: VolumeMapDocumentV1): string | null {
   }
 }
 
-function parseEditorVolumeMap(raw: string): ParsedEditorVolumeMap {
-  if (!raw.trim()) {
-    return { document: cloneDocument(EMPTY_DOCUMENT), error: null, needsCanonicalEmit: false }
+function parseEditorVolumeMap(
+  raw: string,
+  formatSection?: BookBibleSectionFormatReport<VolumeMapDocumentV1>,
+): ParsedEditorVolumeMap {
+  const sectionBlocked = isSectionFormatBlocked(formatSection)
+  const gateDiagnostics = formatSection?.diagnostics ?? []
+  const gateSource = sectionOriginalSource(formatSection)
+
+  if (!raw.trim() && !sectionBlocked) {
+    return {
+      document: cloneDocument(EMPTY_DOCUMENT),
+      error: null,
+      diagnostics: [],
+      originalSource: null,
+      incomplete: false,
+      needsCanonicalEmit: false,
+    }
   }
 
   const repaired = repairVolumeMapDocument(raw)
+  // Live raw wins once it projects; gate report is fallback + diagnostics/source.
   if ((repaired.status === 'valid' || repaired.status === 'repaired') && repaired.document) {
     const canonical = trySerialize(repaired.document)
     return {
       document: cloneDocument(repaired.document),
       error: null,
-      needsCanonicalEmit: canonical !== null && canonical !== raw,
+      diagnostics: sectionBlocked ? [...gateDiagnostics] : [],
+      originalSource: sectionBlocked ? (gateSource ?? raw) : null,
+      incomplete: sectionBlocked,
+      needsCanonicalEmit: !sectionBlocked && canonical !== null && canonical !== raw,
+    }
+  }
+
+  if (repaired.status === 'needs_input' || repaired.status === 'invalid') {
+    if (repaired.document) {
+      return {
+        document: cloneDocument(repaired.document),
+        error: null,
+        diagnostics: [...gateDiagnostics, ...repaired.diagnostics],
+        originalSource: gateSource ?? sectionOriginalSource(repaired) ?? raw,
+        incomplete: true,
+        needsCanonicalEmit: false,
+      }
+    }
+    const hydrated = hydratePartialVolumeMap(
+      sectionPartialDocument(repaired),
+      allocateNextVolumeId,
+    )
+    if (hydrated) {
+      return {
+        document: cloneDocument(hydrated),
+        error: null,
+        diagnostics: [...gateDiagnostics, ...repaired.diagnostics],
+        originalSource: gateSource ?? sectionOriginalSource(repaired) ?? raw,
+        incomplete: true,
+        needsCanonicalEmit: false,
+      }
     }
   }
 
@@ -89,7 +154,62 @@ function parseEditorVolumeMap(raw: string): ParsedEditorVolumeMap {
     return {
       document: cloneDocument(adapted.document),
       error: null,
-      needsCanonicalEmit: true,
+      diagnostics: sectionBlocked ? [...gateDiagnostics] : [],
+      originalSource: sectionBlocked ? (gateSource ?? raw) : null,
+      incomplete: sectionBlocked,
+      needsCanonicalEmit: !sectionBlocked,
+    }
+  }
+
+  if (adapted.status === 'needs_input' || adapted.status === 'invalid') {
+    const hydrated = hydratePartialVolumeMap(
+      sectionPartialDocument(adapted),
+      allocateNextVolumeId,
+    )
+    if (hydrated) {
+      return {
+        document: cloneDocument(hydrated),
+        error: null,
+        diagnostics: [...gateDiagnostics, ...adapted.diagnostics],
+        originalSource: gateSource ?? sectionOriginalSource(adapted) ?? raw,
+        incomplete: true,
+        needsCanonicalEmit: false,
+      }
+    }
+  }
+
+  if (sectionBlocked && formatSection) {
+    if (formatSection.document) {
+      return {
+        document: cloneDocument(formatSection.document),
+        error: null,
+        diagnostics: [...gateDiagnostics],
+        originalSource: gateSource ?? raw,
+        incomplete: true,
+        needsCanonicalEmit: false,
+      }
+    }
+    const reportHydrated = hydratePartialVolumeMap(
+      sectionPartialDocument(formatSection),
+      allocateNextVolumeId,
+    )
+    if (reportHydrated) {
+      return {
+        document: cloneDocument(reportHydrated),
+        error: null,
+        diagnostics: [...gateDiagnostics],
+        originalSource: gateSource ?? raw,
+        incomplete: true,
+        needsCanonicalEmit: false,
+      }
+    }
+    return {
+      document: null,
+      error: formatSection.diagnostics[0]?.message ?? '卷纲格式无法解析',
+      diagnostics: [...gateDiagnostics],
+      originalSource: gateSource ?? raw,
+      incomplete: true,
+      needsCanonicalEmit: false,
     }
   }
 
@@ -99,6 +219,11 @@ function parseEditorVolumeMap(raw: string): ParsedEditorVolumeMap {
       adapted.diagnostics[0]?.message
       ?? repaired.diagnostics[0]?.message
       ?? '卷纲格式无法解析',
+    diagnostics: [
+      ...(adapted.diagnostics.length > 0 ? adapted.diagnostics : repaired.diagnostics),
+    ],
+    originalSource: sectionOriginalSource(adapted) ?? sectionOriginalSource(repaired) ?? raw,
+    incomplete: true,
     needsCanonicalEmit: false,
   }
 }
@@ -263,10 +388,15 @@ export function VolumeWorkshopEditor({
   raw,
   onContentChange,
   disabled,
+  formatSection,
+  onLocalEditorStateChange,
 }: VolumeWorkshopEditorProps) {
-  const initial = parseEditorVolumeMap(raw)
+  const initial = parseEditorVolumeMap(raw, formatSection)
   const [document, setDocument] = useState<VolumeMapDocumentV1 | null>(initial.document)
   const [formatError, setFormatError] = useState<string | null>(initial.error)
+  const [diagnostics, setDiagnostics] = useState<FormatDiagnostic[]>(initial.diagnostics)
+  const [originalSource, setOriginalSource] = useState<string | null>(initial.originalSource)
+  const [incomplete, setIncomplete] = useState(initial.incomplete)
   const [needsCanonicalEmit, setNeedsCanonicalEmit] = useState(initial.needsCanonicalEmit)
   const [activeId, setActiveId] = useState<string | null>(initial.document?.volumes[0]?.id ?? null)
   const [focusIndex, setFocusIndex] = useState(0)
@@ -275,22 +405,119 @@ export function VolumeWorkshopEditor({
   const [newKeyResultDraft, setNewKeyResultDraft] = useState<{ volumeId: string; text: string } | null>(null)
   const [wholeDraft, setWholeDraft] = useState<WholeDocumentDraft | null>(null)
   const observedRawRef = useRef(raw)
+  const observedReportRef = useRef(formatSection)
   const canonicalizeSourceRef = useRef<string | null>(null)
   const sequenceRef = useRef<HTMLDivElement>(null)
   const cardRefs = useRef(new Map<string, HTMLElement>())
   const selectorRefs = useRef(new Map<string, HTMLButtonElement>())
+  const localStateRef = useRef<StructuredLocalEditorState>({
+    unpersisted: false,
+    serializable: initial.document !== null && trySerialize(initial.document) !== null,
+  })
+  const draftsRef = useRef<{
+    volume: NewVolumeDraft | null
+    pacing: string | null
+    keyResult: { volumeId: string; text: string } | null
+    whole: WholeDocumentDraft | null
+  }>({
+    volume: null,
+    pacing: null,
+    keyResult: null,
+    whole: null,
+  })
+
+  const emitLocalState = useCallback((next: StructuredLocalEditorState): void => {
+    const prev = localStateRef.current
+    if (prev.unpersisted === next.unpersisted && prev.serializable === next.serializable) {
+      return
+    }
+    localStateRef.current = next
+    onLocalEditorStateChange?.(next)
+  }, [onLocalEditorStateChange])
+
+  const documentSerializable = (doc: VolumeMapDocumentV1 | null): boolean => (
+    doc !== null && trySerialize(doc) !== null
+  )
+
+  type DraftSnapshot = {
+    volume: NewVolumeDraft | null
+    pacing: string | null
+    keyResult: { volumeId: string; text: string } | null
+    whole: WholeDocumentDraft | null
+  }
+
+  const resolveDrafts = (patch?: Partial<DraftSnapshot>): DraftSnapshot => {
+    const base = draftsRef.current
+    return {
+      volume: patch?.volume !== undefined ? patch.volume : base.volume,
+      pacing: patch?.pacing !== undefined ? patch.pacing : base.pacing,
+      keyResult: patch?.keyResult !== undefined ? patch.keyResult : base.keyResult,
+      whole: patch?.whole !== undefined ? patch.whole : base.whole,
+    }
+  }
+
+  const hasOpenDraft = (drafts: DraftSnapshot): boolean => (
+    drafts.volume !== null
+    || drafts.pacing !== null
+    || drafts.keyResult !== null
+    || drafts.whole !== null
+  )
+
+  const localStateFor = (
+    doc: VolumeMapDocumentV1 | null,
+    drafts: DraftSnapshot,
+  ): StructuredLocalEditorState => {
+    const serializable = documentSerializable(doc)
+    return {
+      unpersisted: hasOpenDraft(drafts) || !serializable,
+      serializable,
+    }
+  }
+
+  const applyDraftSnapshot = (drafts: DraftSnapshot): void => {
+    draftsRef.current = drafts
+    setNewVolumeDraft(drafts.volume)
+    setNewPacingDraft(drafts.pacing)
+    setNewKeyResultDraft(drafts.keyResult)
+    setWholeDraft(drafts.whole)
+  }
 
   useEffect(() => {
-    if (observedRawRef.current === raw) return
+    if (observedRawRef.current === raw) {
+      if (observedReportRef.current !== formatSection) {
+        observedReportRef.current = formatSection
+        if (isSectionFormatBlocked(formatSection)) {
+          setDiagnostics([...(formatSection?.diagnostics ?? [])])
+          const source = sectionOriginalSource(formatSection)
+          if (source) setOriginalSource(source)
+          setIncomplete(true)
+        } else if (formatSection) {
+          // Explicit valid/repaired report — drop blocked chrome.
+          setDiagnostics([])
+          setOriginalSource(null)
+          setIncomplete(false)
+        } else {
+          // Report disappeared while raw unchanged (sibling section edited).
+          // Reparse local raw so invalid/incomplete chrome survives.
+          const parsed = parseEditorVolumeMap(raw, undefined)
+          setFormatError(parsed.error)
+          setDiagnostics(parsed.diagnostics)
+          setOriginalSource(parsed.originalSource)
+          setIncomplete(parsed.incomplete)
+        }
+      }
+      return
+    }
     observedRawRef.current = raw
-    const parsed = parseEditorVolumeMap(raw)
+    observedReportRef.current = formatSection
+    const parsed = parseEditorVolumeMap(raw, formatSection)
     setDocument(parsed.document)
     setFormatError(parsed.error)
+    setDiagnostics(parsed.diagnostics)
+    setOriginalSource(parsed.originalSource)
+    setIncomplete(parsed.incomplete)
     setNeedsCanonicalEmit(parsed.needsCanonicalEmit)
-    setNewVolumeDraft(null)
-    setNewPacingDraft(null)
-    setNewKeyResultDraft(null)
-    setWholeDraft(null)
+    applyDraftSnapshot({ volume: null, pacing: null, keyResult: null, whole: null })
     setActiveId((current) => (
       current && parsed.document?.volumes.some((volume) => volume.id === current)
         ? current
@@ -298,7 +525,13 @@ export function VolumeWorkshopEditor({
     ))
     setFocusIndex(0)
     canonicalizeSourceRef.current = null
-  }, [raw])
+    emitLocalState(localStateFor(parsed.document, {
+      volume: null,
+      pacing: null,
+      keyResult: null,
+      whole: null,
+    }))
+  }, [raw, formatSection, emitLocalState])
 
   // Entering editable structured mode: emit sentinel once for legacy / non-canonical raw.
   useEffect(() => {
@@ -330,17 +563,47 @@ export function VolumeWorkshopEditor({
     setFocusIndex((previous) => (previous >= volumes.length ? index : previous))
   }, [volumes, activeId])
 
-  /** Persist only when serializer-valid. Never leave confirmed-but-unpersisted state. */
-  const flushDocument = useCallback((next: VolumeMapDocumentV1): boolean => {
+  /**
+   * Persist only when serializer-valid.
+   * `closeDrafts` applies only after a successful flush — emit then sees drafts closed.
+   * Failed flush keeps drafts open and still reports unpersisted.
+   */
+  const flushDocument = useCallback((
+    next: VolumeMapDocumentV1,
+    closeDrafts?: Partial<DraftSnapshot>,
+  ): boolean => {
     const serialized = trySerialize(next)
-    if (serialized === null) return false
+    if (serialized === null) {
+      setDocument(next)
+      setIncomplete(true)
+      emitLocalState(localStateFor(next, draftsRef.current))
+      return false
+    }
     setDocument(next)
     setFormatError(null)
+    setDiagnostics([])
+    setIncomplete(false)
     setNeedsCanonicalEmit(false)
     observedRawRef.current = serialized
+    const drafts = closeDrafts ? resolveDrafts(closeDrafts) : draftsRef.current
+    if (closeDrafts) applyDraftSnapshot(drafts)
+    emitLocalState(localStateFor(next, drafts))
     onContentChange(serialized)
     return true
-  }, [onContentChange])
+  }, [onContentChange, emitLocalState])
+
+  const markOpenDraft = useCallback((
+    next: {
+      volume?: NewVolumeDraft | null
+      pacing?: string | null
+      keyResult?: { volumeId: string; text: string } | null
+      whole?: WholeDocumentDraft | null
+    },
+  ): void => {
+    const drafts = resolveDrafts(next)
+    applyDraftSnapshot(drafts)
+    emitLocalState(localStateFor(document, drafts))
+  }, [document, emitLocalState])
 
   const activate = useCallback((id: string) => {
     setActiveId(id)
@@ -383,7 +646,7 @@ export function VolumeWorkshopEditor({
   }
 
   const updateKeyResult = (volumeId: string, index: number, value: string): void => {
-    if (!document || !value.trim()) return
+    if (!document) return
     flushDocument({
       ...document,
       volumes: document.volumes.map((volume) => {
@@ -397,15 +660,17 @@ export function VolumeWorkshopEditor({
 
   const commitKeyResultDraft = (): void => {
     if (!document || !newKeyResultDraft || !newKeyResultDraft.text.trim()) return
-    const ok = flushDocument({
-      ...document,
-      volumes: document.volumes.map((volume) => (
-        volume.id === newKeyResultDraft.volumeId
-          ? { ...volume, keyResults: [...volume.keyResults, newKeyResultDraft.text.trim()] }
-          : volume
-      )),
-    })
-    if (ok) setNewKeyResultDraft(null)
+    flushDocument(
+      {
+        ...document,
+        volumes: document.volumes.map((volume) => (
+          volume.id === newKeyResultDraft.volumeId
+            ? { ...volume, keyResults: [...volume.keyResults, newKeyResultDraft.text.trim()] }
+            : volume
+        )),
+      },
+      { keyResult: null },
+    )
   }
 
   const removeKeyResult = (volumeId: string, index: number): void => {
@@ -453,11 +718,12 @@ export function VolumeWorkshopEditor({
     if (!document) return
     const removed = document.volumes[index]
     const volumesNext = document.volumes.filter((_, i) => i !== index)
-    const ok = flushDocument({ ...document, volumes: volumesNext })
+    const closeKeyResult =
+      removed && newKeyResultDraft?.volumeId === removed.id
+        ? { keyResult: null as { volumeId: string; text: string } | null }
+        : undefined
+    const ok = flushDocument({ ...document, volumes: volumesNext }, closeKeyResult)
     if (!ok) return
-    if (removed && newKeyResultDraft?.volumeId === removed.id) {
-      setNewKeyResultDraft(null)
-    }
     if (removed?.id === activeId) {
       setActiveId(volumesNext[Math.min(index, volumesNext.length - 1)]?.id ?? null)
     }
@@ -468,11 +734,11 @@ export function VolumeWorkshopEditor({
     const id = allocateNextVolumeId(document.volumes)
     const volume = draftToVolume(id, newVolumeDraft)
     if (!volume) return
-    const ok = flushDocument({ ...document, volumes: [...document.volumes, volume] })
-    if (ok) {
-      setNewVolumeDraft(null)
-      setActiveId(id)
-    }
+    const ok = flushDocument(
+      { ...document, volumes: [...document.volumes, volume] },
+      { volume: null },
+    )
+    if (ok) setActiveId(id)
   }
 
   const commitWholeDraft = (): void => {
@@ -493,9 +759,8 @@ export function VolumeWorkshopEditor({
             ? [...document.pacingPrinciples, wholeDraft.pacing.trim()]
             : [wholeDraft.pacing.trim()],
         }
-    const ok = flushDocument(next)
+    const ok = flushDocument(next, { whole: null })
     if (ok) {
-      setWholeDraft(null)
       setFormatError(null)
       setActiveId(id)
     }
@@ -503,23 +768,25 @@ export function VolumeWorkshopEditor({
 
   const startRebuild = (): void => {
     if (disabled) return
-    setWholeDraft({ volume: emptyVolumeDraft(), pacing: '' })
-    setNewVolumeDraft(null)
-    setNewPacingDraft(null)
-    setNewKeyResultDraft(null)
+    markOpenDraft({
+      whole: { volume: emptyVolumeDraft(), pacing: '' },
+      volume: null,
+      pacing: null,
+      keyResult: null,
+    })
   }
 
   const startAddVolume = (): void => {
     if (disabled) return
     if (requiresWholeDraft) {
-      setWholeDraft({ volume: emptyVolumeDraft(), pacing: '' })
+      markOpenDraft({ whole: { volume: emptyVolumeDraft(), pacing: '' } })
       return
     }
-    setNewVolumeDraft(emptyVolumeDraft())
+    markOpenDraft({ volume: emptyVolumeDraft() })
   }
 
   const updatePacing = (index: number, value: string): void => {
-    if (!document || !value.trim()) return
+    if (!document) return
     const pacingPrinciples = [...document.pacingPrinciples]
     pacingPrinciples[index] = value
     flushDocument({ ...document, pacingPrinciples })
@@ -527,11 +794,13 @@ export function VolumeWorkshopEditor({
 
   const commitPacing = (): void => {
     if (!document || newPacingDraft === null || !newPacingDraft.trim()) return
-    const ok = flushDocument({
-      ...document,
-      pacingPrinciples: [...document.pacingPrinciples, newPacingDraft.trim()],
-    })
-    if (ok) setNewPacingDraft(null)
+    flushDocument(
+      {
+        ...document,
+        pacingPrinciples: [...document.pacingPrinciples, newPacingDraft.trim()],
+      },
+      { pacing: null },
+    )
   }
 
   const removePacing = (index: number): void => {
@@ -553,35 +822,53 @@ export function VolumeWorkshopEditor({
     flushDocument({ ...document, pacingPrinciples })
   }
 
+  const diagnosticList = diagnosticMessages(diagnostics)
+  const showSource = Boolean(originalSource && (incomplete || isSectionFormatBlocked(formatSection)))
+
   if (wholeDraft) {
     const volumeReady = draftToVolume('V000', wholeDraft.volume) !== null
     const ready = volumeReady && wholeDraft.pacing.trim().length > 0
     return (
       <div className="aw-volume-workshop">
+        {showSource && originalSource ? (
+          <details className="aw-format-source-ref">
+            <summary>原始卷纲源文本（只读参考）</summary>
+            <pre className="aw-format-source-pre">{originalSource}</pre>
+          </details>
+        ) : null}
         <div className="aw-volume-create" role="group" aria-label="重建卷纲">
           <strong className="aw-volume-rebuild-title">重建结构化卷纲</strong>
           <span className="aw-volume-format-hint">
             确认前不会写入草稿。需同时填完整卷与至少一条节奏原则。
           </span>
+          {diagnosticList.length > 0 && (
+            <ul className="aw-format-diagnostics" aria-label="格式诊断">
+              {diagnosticList.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+          )}
           <VolumeDraftFields
             draft={wholeDraft.volume}
             disabled={disabled}
             idPrefix="重建卷"
-            onChange={(volume) => setWholeDraft({ ...wholeDraft, volume })}
+            onChange={(volume) => markOpenDraft({ whole: { ...wholeDraft, volume } })}
           />
           <Field label="节奏原则" wide>
             <input
               aria-label="重建卷纲 节奏原则"
               value={wholeDraft.pacing}
               disabled={disabled}
-              onChange={(event) => setWholeDraft({ ...wholeDraft, pacing: event.target.value })}
+              onChange={(event) => markOpenDraft({
+                whole: { ...wholeDraft, pacing: event.target.value },
+              })}
             />
           </Field>
           <div className="aw-volume-create-actions">
             <button
               type="button"
               disabled={disabled}
-              onClick={() => setWholeDraft(null)}
+              onClick={() => markOpenDraft({ whole: null })}
             >
               取消
             </button>
@@ -606,6 +893,19 @@ export function VolumeWorkshopEditor({
         <span className="aw-volume-format-hint">
           无法投影为结构化卷纲。不开放源文本编辑；可 Retry 整稿，或在编辑模式下从空结构重建。
         </span>
+        {diagnosticList.length > 0 && (
+          <ul className="aw-format-diagnostics" aria-label="格式诊断">
+            {diagnosticList.map((message) => (
+              <li key={message}>{message}</li>
+            ))}
+          </ul>
+        )}
+        {showSource && originalSource ? (
+          <details className="aw-format-source-ref">
+            <summary>原始卷纲源文本（只读参考）</summary>
+            <pre className="aw-format-source-pre">{originalSource}</pre>
+          </details>
+        ) : null}
         {!disabled && (
           <button
             type="button"
@@ -624,6 +924,19 @@ export function VolumeWorkshopEditor({
       <div className="aw-volume-workshop aw-volume-format-error" role="alert">
         <strong>卷纲格式待补全</strong>
         <span>卷纲内容为空或无法解析。</span>
+        {diagnosticList.length > 0 && (
+          <ul className="aw-format-diagnostics" aria-label="格式诊断">
+            {diagnosticList.map((message) => (
+              <li key={message}>{message}</li>
+            ))}
+          </ul>
+        )}
+        {showSource && originalSource ? (
+          <details className="aw-format-source-ref">
+            <summary>原始卷纲源文本（只读参考）</summary>
+            <pre className="aw-format-source-pre">{originalSource}</pre>
+          </details>
+        ) : null}
         {!disabled && (
           <button
             type="button"
@@ -641,6 +954,25 @@ export function VolumeWorkshopEditor({
 
   return (
     <div className="aw-volume-workshop">
+      {(incomplete || diagnosticList.length > 0) && (
+        <div className="aw-format-banner" role="status">
+          <strong>卷纲格式待补全</strong>
+          <span>确认必填字段后才会写入草稿；不开放源文本编辑。</span>
+          {diagnosticList.length > 0 && (
+            <ul className="aw-format-diagnostics" aria-label="格式诊断">
+              {diagnosticList.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {showSource && originalSource ? (
+        <details className="aw-format-source-ref">
+          <summary>原始卷纲源文本（只读参考）</summary>
+          <pre className="aw-format-source-pre">{originalSource}</pre>
+        </details>
+      ) : null}
       {volumes.length === 0 && !newVolumeDraft && (
         <div className="aw-volume-empty">
           <span>尚无卷次。添加第一卷（需同时具备节奏原则）以开始结构化编辑。</span>
@@ -710,9 +1042,7 @@ export function VolumeWorkshopEditor({
                             disabled={disabled}
                             required
                             onChange={(event) => {
-                              if (event.target.value.trim()) {
-                                updateVolume(volume.id, 'title', event.target.value)
-                              }
+                              updateVolume(volume.id, 'title', event.target.value)
                             }}
                           />
                         </Field>
@@ -724,9 +1054,7 @@ export function VolumeWorkshopEditor({
                             disabled={disabled}
                             required
                             onChange={(event) => {
-                              if (event.target.value.trim()) {
-                                updateVolume(volume.id, 'theme', event.target.value)
-                              }
+                              updateVolume(volume.id, 'theme', event.target.value)
                             }}
                           />
                         </Field>
@@ -738,9 +1066,7 @@ export function VolumeWorkshopEditor({
                             disabled={disabled}
                             required
                             onChange={(event) => {
-                              if (event.target.value.trim()) {
-                                updateVolume(volume.id, 'emotionalArc', event.target.value)
-                              }
+                              updateVolume(volume.id, 'emotionalArc', event.target.value)
                             }}
                           />
                         </Field>
@@ -752,9 +1078,7 @@ export function VolumeWorkshopEditor({
                             disabled={disabled}
                             required
                             onChange={(event) => {
-                              if (event.target.value.trim()) {
-                                updateVolume(volume.id, 'objective', event.target.value)
-                              }
+                              updateVolume(volume.id, 'objective', event.target.value)
                             }}
                           />
                         </Field>
@@ -767,7 +1091,9 @@ export function VolumeWorkshopEditor({
                             type="button"
                             className="aw-volume-list-add"
                             disabled={disabled || newKeyResultDraft !== null}
-                            onClick={() => setNewKeyResultDraft({ volumeId: volume.id, text: '' })}
+                            onClick={() => markOpenDraft({
+                              keyResult: { volumeId: volume.id, text: '' },
+                            })}
                           >
                             <IconPlus size={11} /> 添加
                           </button>
@@ -821,16 +1147,18 @@ export function VolumeWorkshopEditor({
                               autoFocus
                               value={newKeyResultDraft.text}
                               disabled={disabled}
-                              onChange={(event) => setNewKeyResultDraft({
-                                volumeId: volume.id,
-                                text: event.target.value,
+                              onChange={(event) => markOpenDraft({
+                                keyResult: {
+                                  volumeId: volume.id,
+                                  text: event.target.value,
+                                },
                               })}
                             />
                             <div className="aw-volume-create-actions">
                               <button
                                 type="button"
                                 disabled={disabled}
-                                onClick={() => setNewKeyResultDraft(null)}
+                                onClick={() => markOpenDraft({ keyResult: null })}
                               >
                                 取消
                               </button>
@@ -855,9 +1183,7 @@ export function VolumeWorkshopEditor({
                             disabled={disabled}
                             required
                             onChange={(event) => {
-                              if (event.target.value.trim()) {
-                                updateVolume(volume.id, 'bridgePromise', event.target.value)
-                              }
+                              updateVolume(volume.id, 'bridgePromise', event.target.value)
                             }}
                           />
                         </Field>
@@ -869,9 +1195,7 @@ export function VolumeWorkshopEditor({
                             disabled={disabled}
                             required
                             onChange={(event) => {
-                              if (event.target.value.trim()) {
-                                updateVolume(volume.id, 'irreversibleEvent', event.target.value)
-                              }
+                              updateVolume(volume.id, 'irreversibleEvent', event.target.value)
                             }}
                           />
                         </Field>
@@ -919,10 +1243,14 @@ export function VolumeWorkshopEditor({
             draft={newVolumeDraft}
             disabled={disabled}
             idPrefix="新卷"
-            onChange={setNewVolumeDraft}
+            onChange={(volume) => markOpenDraft({ volume })}
           />
           <div className="aw-volume-create-actions">
-            <button type="button" disabled={disabled} onClick={() => setNewVolumeDraft(null)}>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => markOpenDraft({ volume: null })}
+            >
               取消
             </button>
             <button
@@ -952,7 +1280,7 @@ export function VolumeWorkshopEditor({
             type="button"
             className="aw-volume-list-add"
             disabled={disabled || newPacingDraft !== null || (!hasPersistedPacing && volumes.length === 0)}
-            onClick={() => setNewPacingDraft('')}
+            onClick={() => markOpenDraft({ pacing: '' })}
           >
             <IconPlus size={11} /> 添加
           </button>
@@ -1007,10 +1335,14 @@ export function VolumeWorkshopEditor({
               autoFocus
               value={newPacingDraft}
               disabled={disabled}
-              onChange={(event) => setNewPacingDraft(event.target.value)}
+              onChange={(event) => markOpenDraft({ pacing: event.target.value })}
             />
             <div className="aw-volume-create-actions">
-              <button type="button" disabled={disabled} onClick={() => setNewPacingDraft(null)}>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => markOpenDraft({ pacing: null })}
+              >
                 取消
               </button>
               <button

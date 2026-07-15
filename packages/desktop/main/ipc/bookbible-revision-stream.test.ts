@@ -10,6 +10,7 @@ import {
   type AgentRuntimeRequest,
   type AgentRuntimeResult,
 } from '@muses/writing-core'
+import { serializeHookDocument, serializeVolumeMapDocument } from '@muses/writing-formats'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type { BookBibleDraft, MarkerIssue, RendererEvents } from '../../shared/ipc-contract'
 import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
@@ -37,13 +38,44 @@ type ScriptedReply =
   | ScriptedPayload
   | ((req: AgentRuntimeRequest) => ScriptedPayload | Promise<ScriptedPayload>)
 
+function validHooks(): string {
+  return serializeHookDocument([{
+    id: 'H001',
+    description: '伏笔描述',
+    type: 'mystery',
+    status: 'planted',
+    startChapter: 0,
+    lastAdvancedChapter: 0,
+    expectedPayoff: '回收',
+    payoffTiming: 'mid-arc',
+    coreHook: true,
+    notes: '',
+  }])
+}
+
+function validVolumeMap(): string {
+  return serializeVolumeMapDocument({
+    volumes: [{
+      id: 'V001',
+      title: '第一卷',
+      theme: '主题',
+      emotionalArc: '压抑 → 反抗',
+      objective: '完成目标',
+      keyResults: ['结果一'],
+      bridgePromise: '进入下一卷',
+      irreversibleEvent: '事件不可逆',
+    }],
+    pacingPrinciples: ['节奏一'],
+  })
+}
+
 function content(overrides: Partial<BookBibleDraft['architectOutput']> = {}): BookBibleDraft['architectOutput'] {
   return {
     storyFrame: '故事线第一行\n故事线第二行',
-    volumeMap: '卷纲',
+    volumeMap: validVolumeMap(),
     roles: '开头文本。角色旧文本。结尾文本。',
     bookRules: '规则',
-    pendingHooks: '伏笔',
+    pendingHooks: validHooks(),
     ...overrides,
   }
 }

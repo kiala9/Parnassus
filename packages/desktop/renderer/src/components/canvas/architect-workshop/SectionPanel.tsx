@@ -9,6 +9,11 @@ import {
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
+  BookBibleSectionFormatReport,
+  HookDocumentV1,
+  VolumeMapDocumentV1,
+} from '@muses/writing-formats'
+import type {
   BookBibleDraftEditableContent,
   MarkerIssue,
   MarkerIssueStates,
@@ -35,6 +40,7 @@ import { RolesFormEditor } from './RolesFormEditor'
 import { BookRulesFormEditor } from './BookRulesFormEditor'
 import { HookWorkshopEditor } from './HookWorkshopEditor'
 import { VolumeWorkshopEditor } from './VolumeWorkshopEditor'
+import type { StructuredLocalEditorState } from './format-report-ui'
 import {
   useSectionRewrite,
   type SectionRewriteTarget,
@@ -101,12 +107,22 @@ export interface SectionPanelProps {
   /** Required when marker AI-revise IPC needs to be triggered. */
   bookId?: string
   onAcceptRevision?: (field: EditableField, mergedContent: string) => void
+  /** Content-aligned format gate section report (hooks / volume map). */
+  formatSection?:
+    | BookBibleSectionFormatReport<readonly HookDocumentV1[]>
+    | BookBibleSectionFormatReport<VolumeMapDocumentV1>
+  /**
+   * Structured editor local dirty/validity (even when serialization fails).
+   * Only fired for pendingHooks / volumeMap form editors.
+   */
+  onLocalEditorStateChange?: (state: StructuredLocalEditorState) => void
 }
 
 export function SectionPanel({
   field, value, isActive, isEditing, editValue, onEditChange,
   onToggleEdit, collapsed = false, onToggleCollapse, collapsible = true, disabled, sectionStatus,
-  markerIssues, markerIssueStates, bookId, onAcceptRevision,
+  markerIssues, markerIssueStates, bookId, onAcceptRevision, formatSection,
+  onLocalEditorStateChange,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
   const commentOverlay = useOptionalCommentOverlay()
@@ -432,6 +448,8 @@ export function SectionPanel({
             ensureInline,
             floatingComments,
             rewriteTarget: surfaceRewriteTarget,
+            ...(formatSection ? { formatSection } : {}),
+            ...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {}),
           })}
         </div>
         <CommentRail
@@ -507,6 +525,10 @@ function renderBody(props: {
   ensureInline: () => void
   floatingComments: boolean
   rewriteTarget: SectionRewriteTarget | undefined
+  formatSection?:
+    | BookBibleSectionFormatReport<readonly HookDocumentV1[]>
+    | BookBibleSectionFormatReport<VolumeMapDocumentV1>
+  onLocalEditorStateChange?: (state: StructuredLocalEditorState) => void
 }) {
   const {
     field,
@@ -523,6 +545,8 @@ function renderBody(props: {
     ensureInline,
     floatingComments,
     rewriteTarget,
+    formatSection,
+    onLocalEditorStateChange,
   } = props
   // Coerce nullable inputs to strings up-front. The type signature
   // promises non-null, but a legacy draft whose architectOutput lacks
@@ -580,6 +604,14 @@ function renderBody(props: {
           raw={liveSource}
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled}
+          {...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {})}
+          {...(formatSection && formatSection.section === 'pending_hooks'
+            ? {
+                formatSection: formatSection as BookBibleSectionFormatReport<
+                  readonly HookDocumentV1[]
+                >,
+              }
+            : {})}
         />
         {sectionStatus === 'partial' && (
           <span className="aw-section-partial-label">(未完成)</span>
@@ -594,6 +626,14 @@ function renderBody(props: {
           raw={liveSource}
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled}
+          {...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {})}
+          {...(formatSection && formatSection.section === 'volume_map'
+            ? {
+                formatSection: formatSection as BookBibleSectionFormatReport<
+                  VolumeMapDocumentV1
+                >,
+              }
+            : {})}
         />
         {sectionStatus === 'partial' && (
           <span className="aw-section-partial-label">(未完成)</span>
