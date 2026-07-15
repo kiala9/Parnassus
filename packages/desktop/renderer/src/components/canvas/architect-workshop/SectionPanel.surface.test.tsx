@@ -314,30 +314,69 @@ describe('SectionPanel Phase-1 floating comment scope', () => {
   })
 })
 
-describe('SectionPanel volumeMap routing (Task 7)', () => {
-  const validVolume = '## 第一卷 出发\n### Objective\n离开港口。'
+describe('SectionPanel volumeMap routing (Task 4)', () => {
+  const validVolume = `---VOLUME---
+id: V001
+title: 潮起
+---THEME---
+名与遗忘。
+---EMOTIONAL_ARC---
+窒息 → 试探 → 第一次反抗。
+---OBJECTIVE---
+取得离港资格。
+---KEY_RESULTS---
+1. 获得剑名
+2. 查清测潮碑异常
+3. 建立第一批盟友
+---BRIDGE_PROMISE---
+下一卷进入远海。
+---IRREVERSIBLE_EVENT---
+主角之名被海眼记录。
+---END_VOLUME---
+
+---PACING_PRINCIPLES---
+1. 前三章一个小高潮。
+---END_VOLUME_MAP---`
+  const legacyVolume = `## 第一卷：潮起
+### 主题
+名与遗忘。
+### 情绪弧
+压抑到反抗。
+### 核心目标
+取得离港资格。
+### 关键结果
+1. 获得剑名
+2. 查清测潮碑异常
+### 桥接承诺
+下一卷进入远海。
+### 不可逆事件
+主角之名被记录。
+
+## 节奏原则
+1. 三章一转折。`
   const invalidVolume = '自由文本，没有任何卷头。'
   const volumeIssue: MarkerIssue = {
     ...openIssue,
     id: 'vol-issue-1',
     section: 'volumeMap',
-    evidence: '离开港口',
+    evidence: '取得离港资格',
     anchor: {
       matchQuality: 'exact',
-      charStart: validVolume.indexOf('离开港口'),
-      charEnd: validVolume.indexOf('离开港口') + 4,
+      charStart: validVolume.indexOf('取得离港资格'),
+      charEnd: validVolume.indexOf('取得离港资格') + 6,
     },
   }
 
-  it('read mode with a valid parse uses VolumeMapView', () => {
+  it('read mode uses structured VolumeWorkshopEditor without CM6', () => {
     const { container } = render(
       <SectionPanel {...baseProps({ field: 'volumeMap', value: validVolume })} />,
     )
+    expect(container.querySelector('.aw-volume-workshop')).not.toBeNull()
     expect(container.querySelector('.aw-volume-map')).not.toBeNull()
     expect(container.querySelector('.aw-cm-host')).toBeNull()
   })
 
-  it('annotation mode with a valid parse stays on VolumeMapView, not CM6', () => {
+  it('annotation mode stays on structured volume workshop, not CM6', () => {
     const { container } = render(
       <SectionPanel
         {...baseProps({
@@ -348,11 +387,11 @@ describe('SectionPanel volumeMap routing (Task 7)', () => {
         })}
       />,
     )
-    expect(container.querySelector('.aw-volume-map')).not.toBeNull()
+    expect(container.querySelector('.aw-volume-workshop')).not.toBeNull()
     expect(container.querySelector('.aw-cm-host')).toBeNull()
   })
 
-  it('edit mode uses CM6 with the exact raw source', () => {
+  it('edit mode keeps structured workshop and does not expose a source editor', () => {
     const onEditChange = vi.fn()
     const { container } = render(
       <SectionPanel
@@ -365,52 +404,80 @@ describe('SectionPanel volumeMap routing (Task 7)', () => {
         })}
       />,
     )
-    const host = container.querySelector('.aw-cm-host')
-    expect(host).not.toBeNull()
-    expect(host).toHaveAttribute('data-editable', 'true')
-    expect(container.querySelector('.aw-volume-map')).toBeNull()
-    // Entering edit must not serialize the derived card model back into raw.
+    expect(container.querySelector('.aw-volume-workshop')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
     expect(onEditChange).not.toHaveBeenCalled()
   })
 
-  it('invalid parse in read mode falls back to ReactMarkdown content', () => {
+  it('projects parseable legacy Markdown and canonicalizes to sentinel on edit enter', () => {
+    const onEditChange = vi.fn()
+    const { container } = render(
+      <SectionPanel
+        {...baseProps({
+          field: 'volumeMap',
+          value: legacyVolume,
+          isEditing: true,
+          editValue: legacyVolume,
+          onEditChange,
+        })}
+      />,
+    )
+    expect(container.querySelector('.aw-volume-workshop')).not.toBeNull()
+    expect(screen.getByLabelText('V001 标题')).toHaveValue('潮起')
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+    expect(onEditChange).toHaveBeenCalledTimes(1)
+    const emitted = onEditChange.mock.calls[0]?.[1] as string
+    expect(emitted).toContain('---VOLUME---')
+    expect(emitted).toContain('---END_VOLUME_MAP---')
+    expect(emitted).toContain('id: V001')
+  })
+
+  it('read-only legacy projection does not rewrite parent content', () => {
+    const onEditChange = vi.fn()
+    render(
+      <SectionPanel
+        {...baseProps({
+          field: 'volumeMap',
+          value: legacyVolume,
+          isEditing: false,
+          onEditChange,
+        })}
+      />,
+    )
+    expect(onEditChange).not.toHaveBeenCalled()
+  })
+
+  it('unparseable volume map shows incomplete state without a source editor', () => {
     const { container } = render(
       <SectionPanel {...baseProps({ field: 'volumeMap', value: invalidVolume })} />,
     )
-    expect(container.querySelector('.aw-volume-map')).toBeNull()
-    const content = container.querySelector('.aw-section-content')
-    expect(content).not.toBeNull()
-    expect(content?.textContent).toContain('自由文本，没有任何卷头。')
+    expect(container.querySelector('.aw-volume-format-error')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+    expect(container.textContent).toContain('卷纲格式待补全')
+    expect(container.querySelector('.aw-volume-rebuild')).toBeNull()
   })
 
-  it('invalid parse in annotation mode falls back to the CM6 annotation surface', () => {
+  it('edit mode exposes rebuild action for unparseable volume maps', () => {
     const { container } = render(
       <SectionPanel
         {...baseProps({
           field: 'volumeMap',
           value: invalidVolume,
-          markerIssues: [{ ...volumeIssue, anchor: { matchQuality: 'none' } }],
-          markerIssueStates: { 'vol-issue-1': 'open' },
+          isEditing: true,
+          editValue: invalidVolume,
         })}
       />,
     )
-    expect(container.querySelector('.aw-volume-map')).toBeNull()
-    const host = container.querySelector('.aw-cm-host')
-    expect(host).not.toBeNull()
-    expect(host).toHaveAttribute('data-editable', 'false')
+    expect(container.querySelector('.aw-volume-format-error')).not.toBeNull()
+    expect(container.querySelector('.aw-volume-rebuild')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
   })
 
-  it('toggling edit and back does not rewrite the derived model', () => {
-    const onEditChange = vi.fn()
-    const props = baseProps({ field: 'volumeMap', value: validVolume, onEditChange })
-    const { container, rerender } = render(<SectionPanel {...props} />)
-    expect(container.querySelector('.aw-volume-map')).not.toBeNull()
-
-    rerender(<SectionPanel {...props} isEditing={true} editValue={validVolume} />)
-    expect(container.querySelector('.aw-cm-host')).toHaveAttribute('data-editable', 'true')
-
-    rerender(<SectionPanel {...props} />)
-    expect(container.querySelector('.aw-volume-map')).not.toBeNull()
-    expect(onEditChange).not.toHaveBeenCalled()
+  it('keeps volumeMap issues rail-only without restoring a source editor', () => {
+    const { container } = render(productionDeck('volumeMap', validVolume, [volumeIssue]))
+    expect(container.querySelector('.aw-volume-workshop')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+    expect(container.querySelector('.aw-cm-issue-card-slot')).toBeNull()
+    expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
   })
 })

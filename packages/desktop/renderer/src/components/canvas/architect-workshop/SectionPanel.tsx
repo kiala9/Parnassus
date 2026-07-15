@@ -27,11 +27,6 @@ import {
   IconX,
 } from '../../icons'
 import { SectionAnnotationEditor } from './SectionAnnotationEditor'
-import {
-  parseVolumeMap,
-  type ParsedVolumeMap,
-} from './volume-map-parser'
-import { VolumeMapView } from './VolumeMapView'
 import { CommentRail } from './CommentRail'
 import { SectionIssueCard } from './SectionIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
@@ -39,6 +34,7 @@ import { isLockedForSection } from './marker-revision-reducer'
 import { RolesFormEditor } from './RolesFormEditor'
 import { BookRulesFormEditor } from './BookRulesFormEditor'
 import { HookWorkshopEditor } from './HookWorkshopEditor'
+import { VolumeWorkshopEditor } from './VolumeWorkshopEditor'
 import {
   useSectionRewrite,
   type SectionRewriteTarget,
@@ -62,7 +58,12 @@ function annotationToggleTitle(
   field: EditableField,
   annotationMode: boolean,
 ): string {
-  if (field === 'roles' || field === 'bookRules' || field === 'pendingHooks') {
+  if (
+    field === 'roles'
+    || field === 'bookRules'
+    || field === 'pendingHooks'
+    || field === 'volumeMap'
+  ) {
     return annotationMode ? '切换为只读视图' : '切换为结构化编辑'
   }
   return annotationMode ? '关闭批注模式' : '打开批注模式'
@@ -74,7 +75,7 @@ const SECTION_PRESENTATION: Record<EditableField, {
   surface: string
 }> = {
   storyFrame: { index: '01', label: '世界设定', surface: 'storyFrame · Markdown / CM6' },
-  volumeMap: { index: '02', label: '卷纲', surface: 'volumeMap · Markdown / 卷级结构' },
+  volumeMap: { index: '02', label: '卷纲', surface: 'volumeMap · 结构化卷卡' },
   roles: { index: '03', label: '角色', surface: 'roles · 秘典派生预览' },
   bookRules: { index: '04', label: '规则', surface: 'bookRules · 结构化编辑' },
   pendingHooks: { index: '05', label: '初始伏笔', surface: 'pendingHooks · 结构化卡片' },
@@ -228,16 +229,6 @@ export function SectionPanel({
   const showAnnotationToggle = hasAnnotatable && !isEditing
   const presentation = SECTION_PRESENTATION[field]
 
-  // Task 7: derived volume model, computed once at component scope (renderBody
-  // is a plain function and must not call hooks). Display-only — the edit
-  // path keeps raw markdown and nothing serializes cards back.
-  const volumeRaw = field === 'volumeMap' && typeof value === 'string' ? value : ''
-  const parsedVolumeMap = useMemo<ParsedVolumeMap | null>(
-    () => (field === 'volumeMap' ? parseVolumeMap(volumeRaw) : null),
-    [field, volumeRaw],
-  )
-  const selectedIssueId =
-    markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
   const activeRevision =
     markerCtx?.state.mode === 'loaded' ? markerCtx.state.revisions[field] ?? null : null
   const railFocusIssueId =
@@ -440,8 +431,6 @@ export function SectionPanel({
             sectionStatus,
             ensureInline,
             floatingComments,
-            parsedVolumeMap,
-            selectedIssueId,
             rewriteTarget: surfaceRewriteTarget,
           })}
         </div>
@@ -517,8 +506,6 @@ function renderBody(props: {
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
   ensureInline: () => void
   floatingComments: boolean
-  parsedVolumeMap: ParsedVolumeMap | null
-  selectedIssueId: string | null
   rewriteTarget: SectionRewriteTarget | undefined
 }) {
   const {
@@ -535,8 +522,6 @@ function renderBody(props: {
     sectionStatus,
     ensureInline,
     floatingComments,
-    parsedVolumeMap,
-    selectedIssueId,
     rewriteTarget,
   } = props
   // Coerce nullable inputs to strings up-front. The type signature
@@ -554,7 +539,8 @@ function renderBody(props: {
   const isRoles = field === 'roles'
   const isBookRules = field === 'bookRules'
   const isPendingHooks = field === 'pendingHooks'
-  const isMarkdown = !isRoles && !isBookRules && !isPendingHooks
+  const isVolumeMap = field === 'volumeMap'
+  const isMarkdown = !isRoles && !isBookRules && !isPendingHooks && !isVolumeMap
   // Form editors are the canonical surface for roles/bookRules whenever
   // the user is in annotation OR edit mode (the form IS the editor for
   // those sections — no separate textarea path).
@@ -601,6 +587,20 @@ function renderBody(props: {
       </div>
     )
   }
+  if (isVolumeMap) {
+    return (
+      <div className="aw-section-annotation">
+        <VolumeWorkshopEditor
+          raw={liveSource}
+          onContentChange={(next) => onEditChange(field, next)}
+          disabled={formDisabled}
+        />
+        {sectionStatus === 'partial' && (
+          <span className="aw-section-partial-label">(未完成)</span>
+        )}
+      </div>
+    )
+  }
   if (useFormEditor && isRoles) {
     return (
       <div className="aw-section-annotation">
@@ -634,29 +634,6 @@ function renderBody(props: {
             ? { floatingSection: field as FloatingCommentSection }
             : {})}
           scrollRequest={scrollRequest}
-        />
-        {sectionStatus === 'partial' && (
-          <span className="aw-section-partial-label">(未完成)</span>
-        )}
-      </div>
-    )
-  }
-  // Task 7 branch order: volumeMap edit stays raw CM6 (below); a valid parse
-  // owns read AND annotation modes here; an invalid parse falls through to
-  // the CM6 annotation / ReactMarkdown read fallbacks.
-  if (field === 'volumeMap' && !isEditing && parsedVolumeMap?.parsed) {
-    return (
-      <div className="aw-section-content">
-        <VolumeMapView
-          raw={value}
-          parsed={parsedVolumeMap}
-          issues={issues}
-          issueStates={states}
-          annotationsVisible={annotationMode}
-          selectedIssueId={selectedIssueId}
-          scrollRequest={scrollRequest}
-          renderIssueCard={renderIssueCard}
-          rewriteLocation={null}
         />
         {sectionStatus === 'partial' && (
           <span className="aw-section-partial-label">(未完成)</span>
