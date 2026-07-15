@@ -40,6 +40,25 @@ describe("loadPrompt", () => {
     expect(loaded.ref.version).toBe("0.0.1");
   });
 
+  it("pins Architect to the Hook GFM and volume-map sentinel generation contracts", () => {
+    const loaded = loadPrompt({
+      agent: "architect",
+      language: "zh",
+      domain: "webnovel",
+      version: "0.0.1",
+    });
+
+    expect(loaded.systemPrompt).toContain("---VOLUME---");
+    expect(loaded.systemPrompt).toContain("---KEY_RESULTS---");
+    expect(loaded.systemPrompt).toContain("---PACING_PRINCIPLES---");
+    expect(loaded.systemPrompt).toContain("---END_VOLUME_MAP---");
+    expect(loaded.systemPrompt).toContain("| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |")
+    expect(loaded.systemPrompt).toContain("5 卷")
+    expect(loaded.systemPrompt).toContain("每卷恰好 3 条 Key Results")
+    expect(loaded.systemPrompt).toContain("恰好 6 条节奏原则")
+    expect(loaded.systemPrompt).toContain("至少 3 条 Hook")
+  });
+
   it("rejects mismatched version when allowLatest=false", () => {
     const ref: PromptRef = { agent: "writer", language: "zh", domain: "webnovel", version: "9.9.9" };
     expect(() => loadPrompt(ref, { allowLatest: false })).toThrow(

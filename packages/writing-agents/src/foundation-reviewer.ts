@@ -297,6 +297,9 @@ const VOLUME_HEADER_RE = new RegExp(
 )
 const ROLE_HEADER_RE = /^#{2,6}\s+\S.*$/mu
 const PACING_HEADER_RE = /^#{1,6}\s*(?:节奏规则|节奏|Pacing Rules?|Pacing).*$/imu
+const SENTINEL_VOLUME_HEADER_RE = /^---VOLUME---$/mu
+const SENTINEL_PACING_HEADER_RE = /^---PACING_PRINCIPLES---$/mu
+const SENTINEL_MARKER_RE = /^---[A-Z_]+---$/u
 
 function truncatePlainText(
   text: string,
@@ -321,18 +324,25 @@ function truncateVolumeMap(
     return text
   }
 
-  const pacingStart = findHeaderStart(text, PACING_HEADER_RE)
+  const usesSentinel = findHeaderStart(text, SENTINEL_VOLUME_HEADER_RE) >= 0
+  const pacingStart = findHeaderStart(
+    text,
+    usesSentinel ? SENTINEL_PACING_HEADER_RE : PACING_HEADER_RE,
+  )
   const outlineText = pacingStart >= 0 ? text.slice(0, pacingStart).trimEnd() : text
   const pacingText = pacingStart >= 0 ? text.slice(pacingStart).trim() : ''
-  const volumeBlocks = splitHeaderBlocks(outlineText, VOLUME_HEADER_RE)
+  const volumeBlocks = splitHeaderBlocks(
+    outlineText,
+    usesSentinel ? SENTINEL_VOLUME_HEADER_RE : VOLUME_HEADER_RE,
+  )
 
   if (volumeBlocks.length === 0) {
     return truncatePlainText(text, limit, language)
   }
 
-  const renderableBlocks = volumeBlocks.map((block) =>
-    parseProtectedBlock(block, isProtectedVolumeLine),
-  )
+  const renderableBlocks = volumeBlocks.map((block) => usesSentinel
+    ? parseSentinelVolumeBlock(block)
+    : parseProtectedBlock(block, isProtectedVolumeLine))
   const leadingText = outlineText.slice(0, volumeBlocks[0]!.start).trim()
   const protectedSegments = [
     ...(leadingText ? [leadingText] : []),
@@ -525,6 +535,39 @@ export function foundationCoverageValidator(_content: string, trace: ToolTrace):
   return {
     status: 'nudge',
     message: `你还没有读取以下 section 的完整内容：${unread.map((field) => FOUNDATION_FIELD_LABELS[field]).join('、')}。请调用 read_section 读取后再评分。`,
+  }
+}
+
+function parseSentinelVolumeBlock(block: { readonly text: string }): RenderableBlock {
+  const lines = block.text.split(/\r?\n/u)
+  const protectedLines: string[] = []
+  const detailLines: string[] = []
+  let activeMarker = ''
+
+  lines.forEach((line) => {
+    if (SENTINEL_MARKER_RE.test(line)) {
+      activeMarker = line
+      protectedLines.push(line)
+      return
+    }
+    if (/^(?:id|title):\s*\S/u.test(line)) {
+      protectedLines.push(line)
+      return
+    }
+    if (
+      activeMarker === '---OBJECTIVE---'
+      || activeMarker === '---KEY_RESULTS---'
+      || activeMarker === '---IRREVERSIBLE_EVENT---'
+    ) {
+      protectedLines.push(line)
+      return
+    }
+    detailLines.push(line)
+  })
+
+  return {
+    protectedText: protectedLines.join('\n').trim(),
+    detail: detailLines.join('\n').trim(),
   }
 }
 

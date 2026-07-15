@@ -50,6 +50,9 @@ importers:
       '@muses/writing-core':
         specifier: workspace:*
         version: link:../writing-core
+      '@muses/writing-formats':
+        specifier: workspace:*
+        version: link:../writing-formats
       chokidar:
         specifier: ^4.0.1
         version: 4.0.3
@@ -133,6 +136,9 @@ importers:
         specifier: ^4.4.0
         version: 4.4.3
     devDependencies:
+      '@muses/writing-formats':
+        specifier: workspace:*
+        version: link:../writing-formats
       typescript:
         specifier: ^5.6.0
         version: 5.9.3

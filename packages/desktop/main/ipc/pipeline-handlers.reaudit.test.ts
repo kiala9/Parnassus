@@ -13,6 +13,7 @@ import {
   type OutlineSnapshotStore,
   Pipeline,
 } from '@muses/writing-core'
+import { serializeHookDocument, serializeVolumeMapDocument } from '@muses/writing-formats'
 import type {
   CandidateToken,
   ChapterSummary,
@@ -7104,10 +7105,33 @@ function mockArchitectProposal(): Awaited<ReturnType<Pipeline['createBook']>> {
     jsonDelta: {
       bookBiblePatch: {
         storyFrame: 'sf',
-        volumeMap: 'vm',
+        volumeMap: serializeVolumeMapDocument({
+          volumes: Array.from({ length: 5 }, (_, index) => ({
+            id: `V${String(index + 1).padStart(3, '0')}`,
+            title: `第${index + 1}卷`,
+            theme: `主题 ${index + 1}`,
+            emotionalArc: `压抑 ${index + 1} → 反抗 ${index + 1}`,
+            objective: `目标 ${index + 1}`,
+            keyResults: [1, 2, 3].map((item) => `结果 ${index + 1}-${item}`),
+            bridgePromise: `桥接 ${index + 1}`,
+            irreversibleEvent: `不可逆 ${index + 1}`,
+          })),
+          pacingPrinciples: [1, 2, 3, 4, 5, 6].map((item) => `节奏 ${item}`),
+        }),
         roles: 'r',
         bookRules: 'br',
-        rawPendingHooks: 'h',
+        rawPendingHooks: serializeHookDocument(Array.from({ length: 3 }, (_, index) => ({
+          id: `H${String(index + 1).padStart(3, '0')}`,
+          description: `伏笔 ${index + 1}`,
+          type: 'mystery',
+          status: 'planted' as const,
+          startChapter: 0,
+          lastAdvancedChapter: 0,
+          expectedPayoff: `回收 ${index + 1}`,
+          payoffTiming: 'mid-arc' as const,
+          coreHook: index === 0,
+          notes: '',
+        }))),
       },
     },
   } as Awaited<ReturnType<Pipeline['createBook']>>
@@ -7313,6 +7337,23 @@ describe('bookbible cycle abort + rollback (B5-B9, B12, B13)', () => {
       .calls
       .at(-1)
     expect(lastInFlightCall?.[0]).toBe(false)
+  })
+
+  it('keeps malformed non-streaming Architect output pending and skips Reviewer', async () => {
+    const proposal = mockArchitectProposal()
+    const patch = proposal.jsonDelta.bookBiblePatch
+    if (!patch || typeof patch.rawPendingHooks !== 'string') throw new Error('fixture mismatch')
+    patch.rawPendingHooks = patch.rawPendingHooks.replace('H002', 'H001')
+    vi.mocked(pipeline.createBook).mockResolvedValue(proposal)
+
+    const result = await handlers.get('pipeline:bootstrap-architect-cycle')!(null, { bookId })
+
+    expect(result).toEqual({ draftIndex: 1 })
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)
+    expect(draft?.status).toBe('pending')
+    expect(draft?.revisions?.[0]?.formatReport?.status).toBe('invalid')
+    expect(vi.mocked(pipeline.invokeFoundationReviewer)).not.toHaveBeenCalled()
+    expect(broadcastChannels()).not.toContain('event:bookbible-draft-audited')
   })
 })
 

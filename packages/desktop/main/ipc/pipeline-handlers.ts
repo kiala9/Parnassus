@@ -153,6 +153,7 @@ import {
   stopBookBibleRevisionStream,
   type BookBibleRevisionStreamDeps,
 } from './bookbible-revision-stream.js'
+import { gateArchitectBookBible } from './bookbible-format-gate.js'
 import { toBibleSnapshotRef } from '../sessions/bible-snapshot-projection.js'
 import {
   buildWorkingSidecar,
@@ -3751,9 +3752,14 @@ async function runBookBibleCycleWithAbort(
       return { draftIndex: -1 }
     }
 
+    const reviewInput = applyArchitectFormatGate(summary.path, draft.index, architectOutput)
+    if (!reviewInput) {
+      return { draftIndex: draft.index }
+    }
+
     const auditReport = await invokeFoundationReviewer(
       pipeline,
-      architectOutput,
+      reviewInput,
       signal,
     )
 
@@ -3877,9 +3883,18 @@ async function runStreamingArchitectCycle(
     }
 
     bookBibleDraftStore.foldProgress(summary.path, draftIndex)
+    const foldedDraft = bookBibleDraftStore.read(summary.path, draftIndex)
+    if (!foldedDraft) throw new Error(`Draft ${draftIndex} not found after folding progress`)
+    const reviewInput = applyArchitectFormatGate(summary.path, draftIndex, {
+      ...foldedDraft.architectOutput,
+      ...(architectOutput.rawResponse !== undefined ? { rawResponse: architectOutput.rawResponse } : {}),
+    })
+    if (!reviewInput) {
+      return { draftIndex }
+    }
     const auditReport = await invokeFoundationReviewer(
       pipeline,
-      architectOutput,
+      reviewInput,
       signal,
     )
 
@@ -3980,9 +3995,18 @@ async function runResumingArchitectCycle(
     }
 
     bookBibleDraftStore.foldProgress(summary.path, draftIndex)
+    const foldedDraft = bookBibleDraftStore.read(summary.path, draftIndex)
+    if (!foldedDraft) throw new Error(`Draft ${draftIndex} not found after folding progress`)
+    const reviewInput = applyArchitectFormatGate(summary.path, draftIndex, {
+      ...foldedDraft.architectOutput,
+      ...(architectOutput.rawResponse !== undefined ? { rawResponse: architectOutput.rawResponse } : {}),
+    })
+    if (!reviewInput) {
+      return { draftIndex }
+    }
     const auditReport = await invokeFoundationReviewer(
       pipeline,
-      architectOutput,
+      reviewInput,
       signal,
     )
 
@@ -4004,6 +4028,39 @@ async function runResumingArchitectCycle(
 
     return { draftIndex }
   }, options)
+}
+
+function applyArchitectFormatGate(
+  bookRoot: string,
+  draftIndex: number,
+  architectOutput: BookBibleDraftContent,
+): BookBibleDraftContent | null {
+  const gate = gateArchitectBookBible(architectOutput)
+  const activeRevision = bookBibleDraftStore.read(bookRoot, draftIndex)?.activeRevision ?? 1
+
+  if (gate.status === 'needs_input' || gate.status === 'invalid') {
+    bookBibleDraftStore.updateRevisionFormatReport(
+      bookRoot,
+      draftIndex,
+      activeRevision,
+      gate.formatReport,
+    )
+    return null
+  }
+
+  bookBibleDraftStore.update(bookRoot, draftIndex, {
+    architectOutput: gate.content,
+    status: 'pending',
+  })
+  if (gate.status === 'repaired') {
+    bookBibleDraftStore.updateRevisionFormatReport(
+      bookRoot,
+      draftIndex,
+      activeRevision,
+      gate.formatReport,
+    )
+  }
+  return gate.content
 }
 
 function markGeneratingDraftStalledAndRefresh(

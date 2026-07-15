@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BookBibleDraftStore, type BookBibleDraft } from '../bookbible-draft-store.js'
 import type { DraftRevision, MarkerResult, WorkingSidecar } from '../../../shared/ipc-contract.js'
+import type { BookBibleFormatReport } from '@muses/writing-contracts'
 
 const sampleContent = {
   storyFrame: 'story',
@@ -31,6 +32,30 @@ const makeSidecar = (overrides: Partial<WorkingSidecar> = {}): WorkingSidecar =>
   saveSeq: 1,
   ...overrides,
 })
+
+const sampleFormatReport: BookBibleFormatReport = {
+  status: 'invalid',
+  pendingHooks: {
+    section: 'pending_hooks',
+    status: 'invalid',
+    diagnostics: [{ code: 'hook.duplicate_id', message: 'duplicate H001' }],
+    sourceMap: { contentHash: 'hooks-hash', entries: [] },
+    operations: [],
+    beforeHash: 'hooks-hash',
+    afterHash: 'hooks-hash',
+    originalSource: 'hooks',
+  },
+  volumeMap: {
+    section: 'volume_map',
+    status: 'invalid',
+    diagnostics: [{ code: 'volume.unmarked_prose', message: 'unknown prose' }],
+    sourceMap: { contentHash: 'volume-hash', entries: [] },
+    operations: [],
+    beforeHash: 'volume-hash',
+    afterHash: 'volume-hash',
+    originalSource: 'volumes',
+  },
+}
 
 describe('BookBibleDraftStore revision operations', () => {
   let tmp: string
@@ -229,6 +254,14 @@ describe('BookBibleDraftStore revision operations', () => {
     expect(draft?.revisions?.[0]?.auditReport?.totalScore).toBe(91)
     expect(draft?.auditReport?.totalScore).toBe(91)
     expect(draft?.status).toBe('audited')
+  })
+
+  it('updateRevisionFormatReport persists the gate report on the target revision', () => {
+    store.updateRevisionFormatReport(tmp, 1, 1, sampleFormatReport)
+
+    const reloaded = new BookBibleDraftStore().read(tmp, 1)
+    expect(reloaded?.revisions?.[0]?.formatReport).toEqual(sampleFormatReport)
+    expect(reloaded?.status).toBe('pending')
   })
 
   it('index entry reflects revision and working sidecar fields', () => {

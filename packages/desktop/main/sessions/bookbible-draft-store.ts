@@ -1,6 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import type {
+  BookBibleFormatReport,
+} from '@muses/writing-contracts'
+import type {
   BookBibleDraft,
   BookBibleDraftContent,
   BookBibleDraftIndex,
@@ -372,6 +375,15 @@ export class BookBibleDraftStore {
     auditReport: BookBibleReviewResult,
   ): void {
     this.updateRevision(bookRoot, index, revision, (current) => ({ ...current, auditReport }))
+  }
+
+  updateRevisionFormatReport(
+    bookRoot: string,
+    index: number,
+    revision: number,
+    formatReport: BookBibleFormatReport,
+  ): void {
+    this.updateRevision(bookRoot, index, revision, (current) => ({ ...current, formatReport }))
   }
 
   /**

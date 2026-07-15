@@ -9,6 +9,7 @@ import type {
   ToolTrace,
 } from '@muses/writing-core'
 import { BIBLE_FIELDS, MockAgentRuntime } from '@muses/writing-core'
+import { serializeVolumeMapDocument } from '@muses/writing-formats'
 import {
   FoundationReviewerAgent,
   foundationCoverageValidator,
@@ -215,6 +216,78 @@ describe("FoundationReviewerAgent — signal threading (P3-2-1.5)", () => {
 })
 
 describe("FoundationReviewerAgent — structured excerpt truncation", () => {
+  it("preserves all sentinel volume objectives, key results, irreversible events, and pacing principles", async () => {
+    let observedUserMessage = ""
+    const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      observedUserMessage = req.messages.find((message) => message.role === "user")?.content ?? ""
+      return {
+        content: [
+          "=== DIMENSION: 1 ===", "分数：85", "意见：ok",
+          "=== DIMENSION: 2 ===", "分数：80", "意见：ok",
+          "=== DIMENSION: 3 ===", "分数：80", "意见：ok",
+          "=== DIMENSION: 4 ===", "分数：85", "意见：ok",
+          "=== DIMENSION: 5 ===", "分数：85", "意见：ok",
+          "=== OVERALL ===", "总分：83", "通过：是", "总评：ok",
+        ].join("\n"),
+        sessionId: "s-sentinel",
+      }
+    })
+    const fill = (label: string, length: number) => `${label}：${"铺".repeat(length)}`
+    const volumeMap = serializeVolumeMapDocument({
+      volumes: Array.from({ length: 5 }, (_, index) => ({
+        id: `V${String(index + 1).padStart(3, "0")}`,
+        title: `第${index + 1}卷`,
+        theme: fill(`主题${index + 1}`, 100),
+        emotionalArc: fill(`情绪${index + 1}`, 100),
+        objective: fill(`目标${index + 1}`, 100),
+        keyResults: [1, 2, 3].map((item) => fill(`KR${index + 1}-${item}`, 80)),
+        bridgePromise: fill(`桥接${index + 1}`, 100),
+        irreversibleEvent: fill(`不可逆${index + 1}`, 100),
+      })),
+      pacingPrinciples: [1, 2, 3, 4, 5, 6].map((item) => fill(`节奏${item}`, 40)),
+    })
+    expect(volumeMap.length).toBeGreaterThan(3000)
+
+    await new FoundationReviewerAgent({ language: "zh" }).invoke(
+      {
+        foundation: {
+          storyFrame: "世界设定",
+          volumeMap,
+          roles: "角色",
+          bookRules: "规则",
+          pendingHooks: "伏笔",
+        },
+        mode: "original",
+      },
+      {
+        runtime: new MockAgentRuntime().setDefault(responder),
+        bus: {} as EventBus,
+        bookId: "bk1",
+        chapter: 0,
+        stage: "writing",
+        route: {
+          matched: true,
+          provider: "test",
+          model: "legacy-no-tools",
+          temperature: 0,
+          retries: { on: "never" },
+        },
+      } as unknown as AgentContext,
+    )
+
+    for (const volume of [1, 2, 3, 4, 5]) {
+      expect(observedUserMessage).toContain(`id: V${String(volume).padStart(3, "0")}`)
+      expect(observedUserMessage).toContain(`目标${volume}：`)
+      expect(observedUserMessage).toContain(`KR${volume}-3：`)
+      expect(observedUserMessage).toContain(`不可逆${volume}：`)
+    }
+    for (const principle of [1, 2, 3, 4, 5, 6]) {
+      expect(observedUserMessage).toContain(`节奏${principle}：`)
+    }
+    expect(observedUserMessage).toContain("---PACING_PRINCIPLES---")
+    expect(observedUserMessage).toContain("[...此处省略约")
+  })
+
   it("preserves every volume header, OKR, irreversible event, and pacing rules when volumeMap is over budget", async () => {
     let observedUserMessage = ""
     const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {

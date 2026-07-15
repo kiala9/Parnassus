@@ -9,6 +9,10 @@ import {
   type OutlineSnapshotStore,
   PipelineAbortError,
 } from '@muses/writing-core'
+import {
+  serializeHookDocument,
+  serializeVolumeMapDocument,
+} from '@muses/writing-formats'
 import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
 import type { BookBibleReviewResult, BookSummary } from '../../shared/ipc-contract'
 import { registerPipelineHandlers } from './pipeline-handlers'
@@ -99,12 +103,43 @@ function makeBookSummary(bookId: string, root: string): BookSummary {
 function completeOutput(): BookBibleDraftContent {
   return {
     storyFrame: 'Frame',
-    volumeMap: 'Map',
+    volumeMap: serializeVolumeMapDocument({
+      volumes: Array.from({ length: 5 }, (_, index) => ({
+        id: `V${String(index + 1).padStart(3, '0')}`,
+        title: `第${index + 1}卷`,
+        theme: `主题 ${index + 1}`,
+        emotionalArc: `压抑 ${index + 1} → 反抗 ${index + 1}`,
+        objective: `完成目标 ${index + 1}`,
+        keyResults: [1, 2, 3].map((item) => `结果 ${index + 1}-${item}`),
+        bridgePromise: `进入下一卷 ${index + 1}`,
+        irreversibleEvent: `事件 ${index + 1} 不可逆`,
+      })),
+      pacingPrinciples: [1, 2, 3, 4, 5, 6].map((item) => `节奏 ${item}`),
+    }),
     roles: 'Roles',
     bookRules: 'Rules',
-    pendingHooks: 'Hooks',
+    pendingHooks: serializeHookDocument(Array.from({ length: 3 }, (_, index) => ({
+      id: `H${String(index + 1).padStart(3, '0')}`,
+      description: `伏笔 ${index + 1}`,
+      type: 'mystery',
+      status: 'planted' as const,
+      startChapter: 0,
+      lastAdvancedChapter: 0,
+      expectedPayoff: `回收 ${index + 1}`,
+      payoffTiming: 'mid-arc' as const,
+      coreHook: index === 0,
+      notes: '',
+    }))),
     rawResponse: 'raw',
   }
+}
+
+function emitCompleteOutput(callbacks: StreamCallbacks, output: BookBibleDraftContent): void {
+  callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
+  callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
+  callbacks.onSectionComplete({ field: 'roles', content: output.roles })
+  callbacks.onSectionComplete({ field: 'bookRules', content: output.bookRules })
+  callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
 }
 
 function makePipeline(
@@ -114,11 +149,7 @@ function makePipeline(
   return {
     streamArchitect: vi.fn(async (input: unknown, callbacks: StreamCallbacks) => {
       if (streamImpl) return streamImpl(input, callbacks)
-      callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
-      callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
-      callbacks.onSectionComplete({ field: 'roles', content: output.roles })
-      callbacks.onSectionComplete({ field: 'bookRules', content: output.bookRules })
-      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+      emitCompleteOutput(callbacks, output)
       return output
     }),
     invokeFoundationReviewer: vi.fn(async () => mockReview()),
@@ -170,11 +201,7 @@ describe('pipeline:stream-architect-cycle', () => {
       expect(bookBibleDraftStore.list(tmp).drafts[0]?.status).toBe('generating')
       expect(bookBibleDraftStore.readProgress(tmp, 1)).not.toBeNull()
       const output = completeOutput()
-      callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
-      callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
-      callbacks.onSectionComplete({ field: 'roles', content: output.roles })
-      callbacks.onSectionComplete({ field: 'bookRules', content: output.bookRules })
-      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+      emitCompleteOutput(callbacks, output)
       return output
     })
     registerWithBook('book-1', tmp, pipeline)
@@ -199,7 +226,7 @@ describe('pipeline:stream-architect-cycle', () => {
     })
     const draft = bookBibleDraftStore.read(tmp, 1)
     expect(draft?.status).toBe('audited')
-    expect(draft?.architectOutput.pendingHooks).toBe('Hooks')
+    expect(draft?.architectOutput.pendingHooks).toBe(completeOutput().pendingHooks)
     expect(draft?.auditReport?.totalScore).toBe(88)
     expect(pipeline.dispatchStandalone).toHaveBeenCalledWith(expect.objectContaining({
       agent: 'marker',
@@ -230,10 +257,66 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(progress?.sections.storyFrame.status).toBe('complete')
     expect(progress?.sections.volumeMap.status).toBe('partial')
     expect(progress?.rawPartial).toBe('Half map')
+    expect(draft?.revisions?.[0]?.formatReport).toBeUndefined()
+    expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
+    expect(pipeline.dispatchStandalone).not.toHaveBeenCalled()
     expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:bookbible-draft-created', {
       bookId: 'book-1',
       index: 1,
     })
+  })
+
+  it('keeps completed malformed output pending and skips Reviewer and Marker', async () => {
+    const malformed = completeOutput()
+    malformed.pendingHooks = malformed.pendingHooks.replace('H002', 'H001')
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      emitCompleteOutput(callbacks, malformed)
+      return completeOutput()
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
+    await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+    const draft = bookBibleDraftStore.read(tmp, 1)
+    expect(draft?.status).toBe('pending')
+    expect(draft?.architectOutput.pendingHooks).toBe(malformed.pendingHooks)
+    expect(draft?.revisions?.[0]?.formatReport?.status).toBe('invalid')
+    expect(draft?.revisions?.[0]?.formatReport?.pendingHooks).toEqual(expect.objectContaining({
+      originalSource: malformed.pendingHooks,
+      partialDocument: expect.any(Array),
+    }))
+    expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
+    expect(pipeline.dispatchStandalone).not.toHaveBeenCalled()
+  })
+
+  it('canonicalizes deterministic repairs before Reviewer and persists the report', async () => {
+    const canonical = completeOutput()
+    const repairable = {
+      ...canonical,
+      volumeMap: canonical.volumeMap.replace('---VOLUME---', '---volume---'),
+      pendingHooks: canonical.pendingHooks.replace('planted', 'PLANTED').replace('true', 'YES'),
+    }
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      emitCompleteOutput(callbacks, repairable)
+      return repairable
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
+    await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        volumeMap: canonical.volumeMap,
+        pendingHooks: canonical.pendingHooks,
+      }),
+      'original',
+      expect.any(AbortSignal),
+    )
+    const draft = bookBibleDraftStore.read(tmp, 1)
+    expect(draft?.status).toBe('audited')
+    expect(draft?.architectOutput.volumeMap).toBe(canonical.volumeMap)
+    expect(draft?.architectOutput.pendingHooks).toBe(canonical.pendingHooks)
+    expect(draft?.revisions?.[0]?.formatReport?.status).toBe('repaired')
   })
 
   it('refuses when a generating draft already exists', async () => {
@@ -293,16 +376,17 @@ describe('pipeline:stream-architect-cycle', () => {
       stalled: true,
     })
     const pipeline = makePipeline(async (_input, callbacks) => {
-      callbacks.onSectionComplete({ field: 'volumeMap', content: 'Map paragraph one. Continued map' })
+      const output = completeOutput()
+      callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
       callbacks.onSectionComplete({ field: 'roles', content: 'Roles' })
       callbacks.onSectionComplete({ field: 'bookRules', content: 'Rules' })
-      callbacks.onSectionComplete({ field: 'pendingHooks', content: 'Hooks' })
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
       return {
         storyFrame: 'Frame',
-        volumeMap: 'Map paragraph one. Continued map',
+        volumeMap: output.volumeMap,
         roles: 'Roles',
         bookRules: 'Rules',
-        pendingHooks: 'Hooks',
+        pendingHooks: output.pendingHooks,
         rawResponse: 'raw',
       }
     })
@@ -318,7 +402,7 @@ describe('pipeline:stream-architect-cycle', () => {
       expect.anything(),
       expect.anything(),
       {
-        prefill: expect.stringContaining('=== SECTION: story_frame ==='),
+        prefill: expect.stringMatching(/=== SECTION: story_frame ===[\s\S]*Map paragraph one\./),
         resumeState: {
           alreadyComplete: ['storyFrame'],
           activeField: 'volumeMap',

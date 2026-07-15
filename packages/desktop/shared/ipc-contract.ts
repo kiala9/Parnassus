@@ -10,6 +10,7 @@
 import type {
   AuditIssue,
   AuditReport,
+  BookBibleFormatReport,
   CandidateToken,
   CodexEntry,
   CodexEntryInput,
@@ -479,6 +480,7 @@ export interface DraftRevision {
   source: 'architect' | 'manual' | 'ai-revise' | 'user-live-edit'
   baseRevision?: number
   auditReport?: BookBibleReviewResult
+  formatReport?: BookBibleFormatReport
   markerResult?: MarkerResult
   diffStats?: { added: number; removed: number }
 }
