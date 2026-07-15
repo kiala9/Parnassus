@@ -141,7 +141,10 @@ export function draftEditReducer(
       const next = has
         ? state.editingFields.filter((f) => f !== action.field)
         : [...state.editingFields, action.field]
-      if (next.length === 0) {
+      if (
+        next.length === 0 &&
+        computeDirtyFields(state.editDraft, state.original).length === 0
+      ) {
         return {
           mode: 'viewing',
           draftIndex: state.draftIndex,

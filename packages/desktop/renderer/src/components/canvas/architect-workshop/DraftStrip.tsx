@@ -1,16 +1,50 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   BookBibleDraftIndex,
   BookBibleDraftWithDiff,
 } from '../../../../../shared/ipc-contract'
 import {
   IconCheck,
+  IconChevronRight,
   IconEdit,
   IconX,
 } from '../../icons'
-import { VersionPopover } from './VersionPopover'
 
 type DraftSummary = BookBibleDraftIndex['drafts'][number]
+
+const FLIP_DURATION_MS = 240
+
+interface PendingFlip {
+  sourceIndex: number | null
+  targetIndex: number
+  firstLeftByIndex: Map<number, number>
+}
+
+function centerCardInStrip(
+  strip: HTMLElement,
+  card: HTMLElement,
+  behavior: ScrollBehavior,
+): void {
+  const targetLeft = card.offsetLeft - (strip.clientWidth - card.offsetWidth) / 2
+  const maxLeft = Math.max(0, strip.scrollWidth - strip.clientWidth)
+  strip.scrollTo({
+    left: Math.min(maxLeft, Math.max(0, targetLeft)),
+    behavior,
+  })
+}
+
+/** List-local visibility correction. scrollIntoView is forbidden here: it
+ * walks scrollable ancestors and drags the strip/canvas (9837f302). */
+export function correctListScroll(list: HTMLElement, row: HTMLElement): void {
+  const listRect = list.getBoundingClientRect()
+  const rowRect = row.getBoundingClientRect()
+  const rowTop = rowRect.top - listRect.top + list.scrollTop
+  const rowBottom = rowTop + rowRect.height
+  let next = list.scrollTop
+  if (rowTop < next) next = rowTop
+  else if (rowBottom > next + list.clientHeight) next = rowBottom - list.clientHeight
+  list.scrollTop = Math.max(0, Math.min(next, list.scrollHeight - list.clientHeight))
+}
 
 function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   if (score < 60) return 'red'
@@ -25,8 +59,30 @@ function statusBadge(status: DraftSummary['status']): ReactNode {
     case 'final': return <IconCheck size={10} />
     case 'superseded': return <IconX size={10} />
     case 'pending': return <span className="aw-chip-dot" aria-hidden />
-    default: return null
+    case 'audited': return <IconCheck size={10} />
   }
+}
+
+function statusLabel(status: DraftSummary['status']): string {
+  switch (status) {
+    case 'generating': return '生成中'
+    case 'pending': return '待审核'
+    case 'audited': return '已审阅'
+    case 'manual-edit': return '手动编辑'
+    case 'final': return '最终稿'
+    case 'superseded': return '已替代'
+  }
+}
+
+function formatTime(iso: string): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso.slice(0, 16).replace('T', ' ')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  const hour = String(date.getHours()).padStart(2, '0')
+  const minute = String(date.getMinutes()).padStart(2, '0')
+  return `${month}-${day} ${hour}:${minute}`
 }
 
 export interface DraftStripProps {
@@ -34,7 +90,7 @@ export interface DraftStripProps {
   activeIndex: number | null
   finalIndex: number | null
   onSelect: (index: number) => void
-  /** Active draft body — used as a hot fallback for the popover. */
+  /** Active draft body used by the embedded version drawer. */
   activeDraft?: BookBibleDraftWithDiff | null
   activeRevision?: number
   finalRevisionForActive?: number | undefined
@@ -43,10 +99,7 @@ export interface DraftStripProps {
   onCommitFork?: (label: string) => void
   /** Whether forking is currently possible (user has working changes). */
   canFork?: boolean
-  popoverDisabled?: boolean
-  /** Fetch any chip's draft body so the popover can preview non-active
-   *  chips on hover (B6). */
-  onLoadDraft?: (index: number) => Promise<BookBibleDraftWithDiff | null>
+  actionsDisabled?: boolean
 }
 
 export function DraftStrip({
@@ -61,37 +114,18 @@ export function DraftStrip({
   onSwitchRevision,
   onCommitFork,
   canFork,
-  popoverDisabled,
-  onLoadDraft,
+  actionsDisabled,
 }: DraftStripProps) {
-  const [hoveredDraft, setHoveredDraft] = useState<BookBibleDraftWithDiff | null>(null)
   const stripRef = useRef<HTMLDivElement>(null)
+  const drawerListRef = useRef<HTMLDivElement>(null)
   const chipRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
+  const cardRefs = useRef<Map<number, HTMLElement>>(new Map())
+  const pendingFlipRef = useRef<PendingFlip | null>(null)
+  const flipTargetRef = useRef<number | null>(null)
+  const flipFrameRef = useRef<number | null>(null)
+  const flipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flipReducedMotionRef = useRef(false)
   const [anchor, setAnchor] = useState<'left' | 'right' | null>(null)
-  const [popoverIndex, setPopoverIndex] = useState<number | null>(null)
-  const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
-  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const clearOpenTimer = useCallback(() => {
-    if (openTimerRef.current !== null) {
-      clearTimeout(openTimerRef.current)
-      openTimerRef.current = null
-    }
-  }, [])
-  const clearCloseTimer = useCallback(() => {
-    if (closeTimerRef.current !== null) {
-      clearTimeout(closeTimerRef.current)
-      closeTimerRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    return () => {
-      clearOpenTimer()
-      clearCloseTimer()
-    }
-  }, [clearOpenTimer, clearCloseTimer])
 
   const onWheel = useCallback((e: React.WheelEvent) => {
     if (!stripRef.current || e.deltaY === 0) return
@@ -101,8 +135,43 @@ export function DraftStrip({
 
   const scrollToActive = useCallback(() => {
     if (activeIndex === null) return
-    chipRefs.current.get(activeIndex)?.scrollIntoView({ inline: 'center', behavior: 'smooth', block: 'nearest' })
+    const strip = stripRef.current
+    const card = cardRefs.current.get(activeIndex)
+    if (!strip || !card) return
+    centerCardInStrip(strip, card, 'smooth')
   }, [activeIndex])
+
+  const scrollStrip = useCallback((direction: -1 | 1) => {
+    stripRef.current?.scrollBy({ left: direction * 320, behavior: 'smooth' })
+  }, [])
+
+  const finishFlip = useCallback((center: boolean) => {
+    if (flipFrameRef.current !== null) {
+      cancelAnimationFrame(flipFrameRef.current)
+      flipFrameRef.current = null
+    }
+    if (flipTimerRef.current !== null) {
+      clearTimeout(flipTimerRef.current)
+      flipTimerRef.current = null
+    }
+    for (const card of cardRefs.current.values()) {
+      card.classList.remove('is-flip-prepared', 'is-flip-moving')
+      card.style.removeProperty('transform')
+    }
+    const targetIndex = flipTargetRef.current
+    flipTargetRef.current = null
+    if (!center || targetIndex === null) return
+    const strip = stripRef.current
+    const card = cardRefs.current.get(targetIndex)
+    if (!strip || !card) return
+    centerCardInStrip(
+      strip,
+      card,
+      flipReducedMotionRef.current ? 'auto' : 'smooth',
+    )
+  }, [])
+
+  useEffect(() => () => finishFlip(false), [finishFlip])
 
   useEffect(() => {
     const strip = stripRef.current
@@ -124,60 +193,64 @@ export function DraftStrip({
 
   const handleChipClick = useCallback(
     (index: number) => {
-      // Click only selects; popover is hover-driven.
-      onSelect(index)
-    },
-    [onSelect],
-  )
-
-  // Shared open-popover side effect. `delayMs` lets hover wait 300ms (avoid
-  // flashing during scrub) while focus opens immediately (user explicitly
-  // moved keyboard focus to this chip).
-  const openPopoverFor = useCallback(
-    (index: number, delayMs: number) => {
-      clearCloseTimer()
-      clearOpenTimer()
-      const fire = () => {
-        openTimerRef.current = null
-        const chip = chipRefs.current.get(index)
-        if (!chip) return
-        setAnchorRect(chip.getBoundingClientRect())
-        setPopoverIndex(index)
-        // Load the hovered/focused chip's draft body so the popover renders
-        // its revision list (B6). Active draft is the fast-path cache;
-        // others round-trip through onLoadDraft (typically cache-hit too).
-        if (activeDraft && activeDraft.index === index) {
-          setHoveredDraft(activeDraft)
-        } else if (onLoadDraft) {
-          void onLoadDraft(index).then((d) => {
-            // Guard against fast hover-to-another-chip races: only set
-            // when this index is still the focused one.
-            if (d && d.index === index) setHoveredDraft(d)
-          })
-        } else {
-          setHoveredDraft(null)
+      finishFlip(false)
+      if (index !== activeIndex) {
+        const firstLeftByIndex = new Map<number, number>()
+        for (const [draftIndex, card] of cardRefs.current) {
+          firstLeftByIndex.set(draftIndex, card.getBoundingClientRect().left)
+        }
+        pendingFlipRef.current = {
+          sourceIndex: activeIndex,
+          targetIndex: index,
+          firstLeftByIndex,
         }
       }
-      if (delayMs <= 0) fire()
-      else openTimerRef.current = setTimeout(fire, delayMs)
+      onSelect(index)
     },
-    [clearCloseTimer, clearOpenTimer, activeDraft, onLoadDraft],
+    [activeIndex, finishFlip, onSelect],
   )
 
-  const handleChipEnter = useCallback(
-    (index: number) => openPopoverFor(index, 300),
-    [openPopoverFor],
-  )
+  useLayoutEffect(() => {
+    const pending = pendingFlipRef.current
+    if (activeIndex === null || !pending || pending.targetIndex !== activeIndex) return
+    pendingFlipRef.current = null
+    flipTargetRef.current = activeIndex
+    flipReducedMotionRef.current =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-  const handleChipFocus = useCallback(
-    (index: number) => openPopoverFor(index, 0),
-    [openPopoverFor],
-  )
+    if (flipReducedMotionRef.current) {
+      finishFlip(true)
+      return
+    }
+
+    const movingCards: HTMLElement[] = []
+    for (const [draftIndex, card] of cardRefs.current) {
+      if (draftIndex === pending.sourceIndex || draftIndex === pending.targetIndex) continue
+      const firstLeft = pending.firstLeftByIndex.get(draftIndex)
+      if (firstLeft === undefined) continue
+      const lastLeft = card.getBoundingClientRect().left
+      const deltaX = firstLeft - lastLeft
+      if (Math.abs(deltaX) < 0.5) continue
+      card.classList.add('is-flip-prepared')
+      card.style.transform = `translateX(${deltaX}px)`
+      movingCards.push(card)
+    }
+
+    flipFrameRef.current = requestAnimationFrame(() => {
+      flipFrameRef.current = null
+      for (const card of movingCards) {
+        card.classList.remove('is-flip-prepared')
+        card.classList.add('is-flip-moving')
+        card.style.transform = 'translateX(0px)'
+      }
+      flipTimerRef.current = setTimeout(() => finishFlip(true), FLIP_DURATION_MS + 40)
+    })
+  }, [activeIndex, finishFlip])
 
   const handleChipKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-      // Arrow Left/Right move focus between chips. The new chip's onFocus
-      // opens its own popover via the focus path above.
+      // Arrow Left/Right move focus between cards without wrapping.
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         e.preventDefault()
         const order = drafts.map((d) => d.index)
@@ -189,110 +262,244 @@ export function DraftStrip({
         chipRefs.current.get(next)?.focus()
         return
       }
-      // ArrowDown / Enter / Space → open popover (Enter/Space already select
-      // via onClick; we also surface the popover so the user can tab into
-      // the revision list).
-      if (e.key === 'ArrowDown') {
+      // ArrowDown enters the embedded drawer only from the active card.
+      if (e.key === 'ArrowDown' && index === activeIndex) {
         e.preventDefault()
-        openPopoverFor(index, 0)
+        const list = drawerListRef.current
+        const target = list?.querySelector<HTMLButtonElement>('.aw-version-row:not(:disabled)')
+        if (!list || !target) return
+        target.focus({ preventScroll: true })
+        correctListScroll(list, target)
       }
     },
-    [drafts, openPopoverFor],
+    [activeIndex, drafts],
   )
 
-  const handleChipLeave = useCallback(() => {
-    clearOpenTimer()
-    // Delay close so user can move into the popover without flicker.
-    clearCloseTimer()
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null
-      setPopoverIndex(null)
-      setAnchorRect(null)
-      setHoveredDraft(null)
-    }, 200)
-  }, [clearOpenTimer, clearCloseTimer])
+  const handleRowKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+      const list = drawerListRef.current
+      const rows = list?.querySelectorAll<HTMLButtonElement>('.aw-version-row')
+      if (!list || !rows || rows.length === 0) return
+      let next: number | null = null
+      if (e.key === 'ArrowDown') next = Math.min(index + 1, rows.length - 1)
+      else if (e.key === 'ArrowUp') next = Math.max(index - 1, 0)
+      else if (e.key === 'Home') next = 0
+      else if (e.key === 'End') next = rows.length - 1
+      if (next === null || next === index) {
+        if (next !== null) e.preventDefault()
+        return
+      }
+      e.preventDefault()
+      const target = rows[next]
+      if (!target) return
+      target.focus({ preventScroll: true })
+      correctListScroll(list, target)
+    },
+    [],
+  )
 
-  const handlePopoverEnter = useCallback(() => {
-    clearCloseTimer()
-  }, [clearCloseTimer])
+  const handleDrawerFork = useCallback(() => {
+    if (!canFork || actionsDisabled || !onCommitFork) return
+    const label = window.prompt('版本名称', '修改版')
+    if (label === null) return
+    const trimmed = label.trim()
+    if (trimmed.length === 0) return
+    onCommitFork(trimmed)
+  }, [actionsDisabled, canFork, onCommitFork])
 
-  const handlePopoverLeave = useCallback(() => {
-    clearOpenTimer()
-    clearCloseTimer()
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null
-      setPopoverIndex(null)
-      setAnchorRect(null)
-      setHoveredDraft(null)
-    }, 200)
-  }, [clearOpenTimer, clearCloseTimer])
-
-  const handleClosePopover = useCallback(() => {
-    clearOpenTimer()
-    clearCloseTimer()
-    setPopoverIndex(null)
-    setAnchorRect(null)
-    setHoveredDraft(null)
-  }, [clearOpenTimer, clearCloseTimer])
-
-  // B6: popover can preview any chip on hover, not just the active one.
-  const popoverDraft =
-    hoveredDraft && popoverIndex !== null && hoveredDraft.index === popoverIndex
-      ? hoveredDraft
-      : popoverIndex !== null && activeDraft && activeDraft.index === popoverIndex
-        ? activeDraft
-        : null
-  const popoverActive =
-    popoverIndex !== null && popoverDraft !== null && anchorRect !== null
-  const popoverIsActiveDraft =
-    popoverActive && popoverDraft !== null && popoverDraft.index === activeIndex
+  const saveDisabled = Boolean(actionsDisabled || !canFork || !onCommitFork)
+  const saveTitle = actionsDisabled
+    ? '工作室运行中，暂时无法保存新版本'
+    : !onCommitFork
+      ? '当前环境不支持保存新版本'
+      : !canFork
+        ? '当前没有可保存的编辑'
+        : '保存当前编辑为新版本'
 
   return (
-    <>
-      <div className="aw-drafts-wrap">
+    <section className="aw-drafts-wrap aw-strip-shell" aria-label="稿件导航">
+      <div className="aw-strip-top">
+        <strong>稿件序列</strong>
+        <span>{drafts.length} 个稿件 · 当前 {activeIndex ?? '—'} / {drafts.length}</span>
+        <span className="aw-strip-top-line" aria-hidden />
+        <span>横向滚动</span>
+        <button
+          type="button"
+          className="aw-scroll-button"
+          aria-label="向左滚动"
+          onClick={() => scrollStrip(-1)}
+        >
+          <IconChevronRight size={11} className="aw-scroll-icon-left" />
+        </button>
+        <button
+          type="button"
+          className="aw-scroll-button"
+          aria-label="向右滚动"
+          onClick={() => scrollStrip(1)}
+        >
+          <IconChevronRight size={11} />
+        </button>
+      </div>
+      <div className="aw-strip-viewport">
       <button
         className={`aw-drafts-anchor aw-drafts-anchor-left${anchor === 'left' ? ' is-visible' : ''}`}
         onClick={scrollToActive}
         tabIndex={anchor === 'left' ? 0 : -1}
+        aria-label={activeIndex === null ? '回到当前草稿' : `回到草稿 ${activeIndex}`}
       >
-        <span className="aw-drafts-anchor-arrow" aria-hidden>&lsaquo;</span>
-        <span>草稿 {activeIndex}</span>
+        <IconChevronRight size={11} className="aw-scroll-icon-left" />
+        <span>回到 <strong>{activeIndex ?? '—'}</strong></span>
       </button>
       <div className="aw-drafts-strip" role="tablist" aria-label="设定稿草稿" ref={stripRef} onWheel={onWheel}>
         {drafts.map((d) => {
           const isActive = activeIndex === d.index
           const isFinalChip = finalIndex !== null && finalIndex === d.index
           const badge = statusBadge(d.status)
+          const label = statusLabel(d.status)
           const isWorking = d.hasWorkingDraft === true
+          const summaryVersion = d.activeRevision ?? 1
+          const version = isActive ? activeRevision ?? summaryVersion : summaryVersion
+          const score = d.auditTotalScore
+          const scoreBand = score === undefined ? undefined : scoreBucket(score)
+          const drawerDraft = isActive && activeDraft?.index === d.index ? activeDraft : null
+          const drawerId = `aw-version-drawer-${d.index}`
+          const drawerRevisions = [...(drawerDraft?.revisions ?? [])]
+            .sort((a, b) => b.version - a.version)
+          const drawerActiveRevision = activeRevision ?? drawerDraft?.activeRevision ?? summaryVersion
+          const drawerFinalRevision = finalRevisionForActive ?? drawerDraft?.finalRevision
           return (
-            <button
+            <article
               key={d.index}
-              ref={(el) => {
-                if (el) chipRefs.current.set(d.index, el)
-                else chipRefs.current.delete(d.index)
+              ref={(element) => {
+                if (element) cardRefs.current.set(d.index, element)
+                else cardRefs.current.delete(d.index)
               }}
-              role="tab"
-              aria-selected={isActive}
-              aria-expanded={isActive && popoverIndex === d.index}
-              className={`aw-draft-chip${isActive ? ' aw-draft-chip-active' : ''}${isFinalChip ? ' aw-draft-chip-final' : ''}${isWorking ? ' aw-draft-chip-working' : ''}`}
-              onClick={() => handleChipClick(d.index)}
-              onMouseEnter={() => handleChipEnter(d.index)}
-              onMouseLeave={handleChipLeave}
-              onFocus={() => handleChipFocus(d.index)}
-              onKeyDown={(e) => handleChipKeyDown(e, d.index)}
-              title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}`}
+              className={`aw-draft-card${isActive ? ' is-active' : ''}${isFinalChip ? ' is-final' : ''}${isWorking ? ' has-working-draft' : ''}`}
+              data-index={d.index}
+              data-status={d.status}
+              data-score={score}
+              data-version={`v${version}`}
+              onTransitionEnd={(event) => {
+                if (event.propertyName === 'transform' && event.currentTarget.classList.contains('is-flip-moving')) {
+                  finishFlip(true)
+                }
+              }}
             >
-              {badge && <span className="aw-chip-badge" aria-hidden>{badge}</span>}
-              <span>草稿 {d.index}</span>
-              {isWorking && (
-                <span className="aw-chip-working-dot" aria-label="有未保存编辑" />
-              )}
-              {d.auditTotalScore !== undefined && (
-                <span className={`aw-score aw-score-${scoreBucket(d.auditTotalScore)}`}>
-                  {d.auditTotalScore}
+              <button
+                ref={(el) => {
+                  if (el) chipRefs.current.set(d.index, el)
+                  else chipRefs.current.delete(d.index)
+                }}
+                type="button"
+                role="tab"
+                aria-label={`草稿 ${d.index}`}
+                aria-selected={isActive}
+                aria-expanded={isActive}
+                aria-controls={isActive ? drawerId : undefined}
+                className="aw-draft-face"
+                onClick={() => handleChipClick(d.index)}
+                onKeyDown={(e) => handleChipKeyDown(e, d.index)}
+                title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}`}
+              >
+                {isWorking && (
+                  <span className="aw-draft-working-dot" aria-label="有未保存编辑" />
+                )}
+                <span className="aw-draft-status-chip" aria-hidden>
+                  <span className="aw-draft-status-icon">{badge}</span>
+                  {label}
                 </span>
+                <span className="aw-draft-number">{d.index}</span>
+                <span className="aw-draft-version">
+                  v{version}{isActive ? ' · 当前' : ''}
+                </span>
+                {score !== undefined && scoreBand !== undefined && (
+                  <span className="aw-draft-score" data-band={scoreBand} aria-hidden>
+                    <span>审阅</span>
+                    <strong className="aw-draft-score-value">{score}</strong>
+                    <span className="aw-draft-score-meter" data-band={scoreBand}>
+                      <span style={{ width: `${score}%` }} />
+                    </span>
+                  </span>
+                )}
+              </button>
+              {isActive && (
+                <section
+                  id={drawerId}
+                  className="aw-version-drawer"
+                  aria-label="当前稿子版本"
+                  aria-busy={!drawerDraft}
+                >
+                  <div className={`aw-version-content${drawerDraft ? ' is-ready' : ''}`}>
+                  <header className="aw-version-head">
+                    <strong>当前稿子版本</strong>
+                    {hasWorkingDraftForActive && (
+                      <span className="aw-version-working" aria-label="有未保存编辑" />
+                    )}
+                    <span>{drawerRevisions.length} 个</span>
+                  </header>
+                  <div
+                    ref={drawerListRef}
+                    className="aw-version-list"
+                    role="listbox"
+                    aria-label="子版本列表"
+                  >
+                    {!drawerDraft ? (
+                      <span className="aw-version-empty">载入版本…</span>
+                    ) : drawerRevisions.length === 0 ? (
+                      <span className="aw-version-empty">无版本信息</span>
+                    ) : null}
+                    {drawerDraft && drawerRevisions.map((revision, revisionIndex) => {
+                      const isCurrent = revision.version === drawerActiveRevision
+                      const isFinal = revision.version === drawerFinalRevision
+                      const revisionScore = revision.auditReport?.totalScore
+                      const added = revision.diffStats?.added ?? 0
+                      const removed = revision.diffStats?.removed ?? 0
+                      const diffText = added + removed > 0 ? ` · +${added} −${removed}` : ''
+                      return (
+                        <button
+                          key={revision.version}
+                          type="button"
+                          role="option"
+                          aria-selected={isCurrent}
+                          className={`aw-version-row${isCurrent ? ' is-current' : ''}${isFinal ? ' is-final' : ''}`}
+                          onKeyDown={(e) => handleRowKeyDown(e, revisionIndex)}
+                          onClick={() => {
+                            if (actionsDisabled || isCurrent) return
+                            onSwitchRevision?.(revision.version)
+                          }}
+                          disabled={actionsDisabled}
+                        >
+                          <span className="aw-version-tag">v{revision.version}</span>
+                          <span className="aw-version-name">{revision.label}</span>
+                          <span className="aw-version-time">
+                            {formatTime(revision.createdAt)}{diffText}
+                          </span>
+                          {isFinal ? (
+                            <span className="aw-version-final-mark">
+                              <IconCheck size={8} /> 终
+                            </span>
+                          ) : revisionScore !== undefined ? (
+                            <span className="aw-version-row-score">{revisionScore}</span>
+                          ) : null}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <footer className="aw-version-foot">
+                    <button
+                      type="button"
+                      className="aw-version-save"
+                      onClick={handleDrawerFork}
+                      disabled={saveDisabled}
+                      title={saveTitle}
+                    >
+                      + 保存当前编辑为新版本
+                    </button>
+                  </footer>
+                  </div>
+                </section>
               )}
-            </button>
+            </article>
           )
         })}
       </div>
@@ -300,41 +507,12 @@ export function DraftStrip({
         className={`aw-drafts-anchor aw-drafts-anchor-right${anchor === 'right' ? ' is-visible' : ''}`}
         onClick={scrollToActive}
         tabIndex={anchor === 'right' ? 0 : -1}
+        aria-label={activeIndex === null ? '回到当前草稿' : `回到草稿 ${activeIndex}`}
       >
-        <span>草稿 {activeIndex}</span>
-        <span className="aw-drafts-anchor-arrow" aria-hidden>&rsaquo;</span>
+        <span>回到 <strong>{activeIndex ?? '—'}</strong></span>
+        <IconChevronRight size={11} />
       </button>
       </div>
-      {popoverActive && popoverDraft && anchorRect && (
-        <VersionPopover
-          draft={popoverDraft}
-          activeRevision={
-            popoverIsActiveDraft
-              ? activeRevision ?? popoverDraft.activeRevision ?? 1
-              : popoverDraft.activeRevision ?? 1
-          }
-          finalRevision={
-            popoverIsActiveDraft
-              ? finalRevisionForActive
-              : popoverDraft.finalRevision
-          }
-          hasWorkingDraft={
-            popoverIsActiveDraft
-              ? (hasWorkingDraftForActive ?? false)
-              : drafts.find((d) => d.index === popoverDraft.index)?.hasWorkingDraft ?? false
-          }
-          anchorRect={anchorRect}
-          onSwitchRevision={(v) => onSwitchRevision?.(v)}
-          onCommitFork={(label) => onCommitFork?.(label)}
-          onClose={handleClosePopover}
-          onMouseEnter={handlePopoverEnter}
-          onMouseLeave={handlePopoverLeave}
-          /* Forking only ever happens on the active draft; preview popovers
-             for inactive chips should not enable the fork button. */
-          canFork={popoverIsActiveDraft ? (canFork ?? false) : false}
-          disabled={popoverDisabled ?? false}
-        />
-      )}
-    </>
+      </section>
   )
 }

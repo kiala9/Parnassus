@@ -1,0 +1,518 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useEffect, useRef, useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { MarkerIssue, MarkerResult } from '../../../../../shared/ipc-contract'
+import type { EditableField } from './draft-edit-reducer'
+import {
+  MarkerRevisionProvider,
+  useMarkerRevision,
+} from './MarkerRevisionContext'
+import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
+import { SectionPanel } from './SectionPanel'
+
+const EDITABLE_FIELDS: readonly EditableField[] = [
+  'storyFrame',
+  'volumeMap',
+  'roles',
+  'bookRules',
+  'pendingHooks',
+]
+
+const SECTION_META: Readonly<Record<EditableField, SectionDeckMeta>> = {
+  storyFrame: { label: '世界设定', issueCount: 0, sectionStatus: 'complete' },
+  volumeMap: { label: '卷纲', issueCount: 2, sectionStatus: 'partial' },
+  roles: { label: '角色', issueCount: 0 },
+  bookRules: { label: '规则', issueCount: 1 },
+  pendingHooks: { label: '初始伏笔', issueCount: 0 },
+}
+
+const VIEWER_META = {
+  draftIndex: 4,
+  revision: 3,
+  characterCount: 1842,
+  status: 'final',
+  score: 86,
+} as const
+
+function makeIssue(id: string, section: EditableField): MarkerIssue {
+  return {
+    id,
+    section,
+    dimension: '世界一致性',
+    severity: 'warn',
+    evidence: '证据片段',
+    description: '占位行不应渲染的描述',
+    suggestion: '占位行不应渲染的建议',
+    anchor: { matchQuality: 'none' },
+  }
+}
+
+const SECTION_ISSUES: Readonly<Record<EditableField, readonly MarkerIssue[]>> = {
+  storyFrame: [],
+  volumeMap: [makeIssue('vm-1', 'volumeMap'), makeIssue('vm-2', 'volumeMap')],
+  roles: [],
+  bookRules: [makeIssue('br-1', 'bookRules')],
+  pendingHooks: [],
+}
+
+afterEach(() => cleanup())
+
+function deck(
+  activeSection: EditableField,
+  onSectionChange = vi.fn(),
+  sectionMeta: Readonly<Record<EditableField, SectionDeckMeta>> = SECTION_META,
+) {
+  return (
+    <>
+      <button type="button">Deck 外部</button>
+      <SectionDeck
+        viewerMeta={VIEWER_META}
+        activeSection={activeSection}
+        onSectionChange={onSectionChange}
+        sectionMeta={sectionMeta}
+        renderSection={(field) => (
+          <SectionPanel
+            field={field}
+            value={`${field} content`}
+            isActive={field === activeSection}
+            isEditing={false}
+            editValue={null}
+            onEditChange={vi.fn()}
+            onToggleEdit={vi.fn()}
+            collapsible={false}
+            disabled={false}
+            markerIssues={SECTION_ISSUES[field]}
+            markerIssueStates={Object.fromEntries(
+              SECTION_ISSUES[field].map((issue) => [issue.id, 'open' as const]),
+            )}
+          />
+        )}
+      />
+    </>
+  )
+}
+
+function getSlide(container: HTMLElement, field: EditableField): HTMLElement {
+  const slide = container.querySelector<HTMLElement>(
+    `.aw-section-slide[data-section="${field}"]`,
+  )
+  if (!slide) throw new Error(`Missing slide for ${field}`)
+  return slide
+}
+
+function progressNav(): HTMLElement {
+  return screen.getByRole('tablist', { name: /正文五节|节导航|section/i })
+}
+
+function SelectionSwitchHarness() {
+  const { state, dispatch } = useMarkerRevision()
+  const [activeSection, setActiveSection] = useState<EditableField>('storyFrame')
+  const loadedRef = useRef(false)
+  useEffect(() => {
+    if (loadedRef.current) return
+    loadedRef.current = true
+    const selectedIssue = makeIssue('selected-story', 'storyFrame')
+    const markerResult: MarkerResult = {
+      issues: [selectedIssue],
+      runId: 'selection-switch',
+      generatedAt: '2026-07-13T00:00:00.000Z',
+      model: 'test',
+      provider: 'test',
+      promptRef: 'test',
+      markerStatus: 'complete',
+    }
+    dispatch({
+      type: 'MARKERS_LOADED',
+      draftIndex: 4,
+      revision: 3,
+      markerResult,
+      issueStates: { 'selected-story': 'open' },
+    })
+    dispatch({ type: 'SCROLL_TO_ISSUE', issueId: 'selected-story' })
+  }, [dispatch])
+
+  return (
+    <>
+      <button type="button" onClick={() => setActiveSection('roles')}>
+        switch section
+      </button>
+      <output data-testid="selected-issue">
+        {state.mode === 'loaded' ? (state.selectedIssueId ?? 'none') : 'loading'}
+      </output>
+      <SectionDeck
+        viewerMeta={VIEWER_META}
+        activeSection={activeSection}
+        onSectionChange={setActiveSection}
+        sectionMeta={SECTION_META}
+        renderSection={() => null}
+      />
+    </>
+  )
+}
+
+describe('SectionDeck', () => {
+  it('mounts all five sections and makes only the active section interactive', () => {
+    const { container } = render(deck('roles'))
+    const slides = Array.from(
+      container.querySelectorAll<HTMLElement>('.aw-section-slide[data-section]'),
+    )
+
+    expect(slides.map((slide) => slide.dataset.section)).toEqual(EDITABLE_FIELDS)
+    expect(slides).toHaveLength(5)
+    for (const slide of slides) {
+      if (slide.dataset.section === 'roles') {
+        expect(slide).not.toHaveAttribute('inert')
+        expect(slide).not.toHaveAttribute('aria-hidden')
+      } else {
+        expect(slide).toHaveAttribute('inert')
+        expect(slide).toHaveAttribute('aria-hidden', 'true')
+      }
+      expect(slide).toHaveAttribute('tabindex', '-1')
+    }
+  })
+
+  it('translates the track to the active section index', () => {
+    const { container } = render(deck('roles'))
+
+    expect(container.querySelector('.aw-section-track')).toHaveStyle({
+      transform: 'translateX(-200%)',
+    })
+  })
+
+  it('moves focus out of an outgoing slide without stealing outside focus', () => {
+    const { container, rerender } = render(deck('storyFrame'))
+    const outgoingSlide = getSlide(container, 'storyFrame')
+    const outgoingButton = within(outgoingSlide).getByRole('button', {
+      name: /编辑 storyFrame/,
+    })
+    outgoingButton.focus()
+
+    rerender(deck('roles'))
+
+    const rolesSlide = getSlide(container, 'roles')
+    expect(rolesSlide).toHaveFocus()
+    expect(outgoingSlide).toHaveAttribute('inert')
+    expect(outgoingSlide.contains(document.activeElement)).toBe(false)
+
+    const outsideButton = screen.getByRole('button', { name: 'Deck 外部' })
+    outsideButton.focus()
+    rerender(deck('bookRules'))
+
+    expect(outsideButton).toHaveFocus()
+  })
+
+  it('clears durable Rail selection when the active section changes', async () => {
+    render(
+      <MarkerRevisionProvider>
+        <SelectionSwitchHarness />
+      </MarkerRevisionProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('selected-issue')).toHaveTextContent('selected-story'),
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'switch section' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('selected-issue')).toHaveTextContent('none'),
+    )
+  })
+})
+
+describe('SectionDeck progress + edges (T2)', () => {
+  it('renders the fixed document header around a simple five-tab selector', () => {
+    const { container } = render(deck('roles'))
+    const header = container.querySelector<HTMLElement>('.aw-deck-head')!
+    expect(header.children).toHaveLength(3)
+    expect(Array.from(header.children).map((child) => child.className)).toEqual([
+      'aw-deck-document',
+      'aw-section-progress',
+      'aw-viewer-state',
+    ])
+    expect(within(header).getByText('Draft Viewer')).toBeInTheDocument()
+    expect(within(header).getByText('4')).toHaveClass('aw-viewer-number')
+    expect(within(header).getByText('v3 · 1,842 字')).toBeInTheDocument()
+    expect(within(header).getByText('最终稿')).toBeInTheDocument()
+    expect(within(header).getByText('86')).toHaveClass('aw-viewer-score')
+
+    const progress = within(header).getByRole('tablist', { name: '正文五节' })
+    expect(within(progress).getAllByRole('tab')).toHaveLength(5)
+    expect(progress.querySelector('.aw-progress-index')).toBeNull()
+    expect(progress.querySelectorAll('.aw-progress-badge')).toHaveLength(2)
+  })
+
+  it('moves the reviewer spinner into the pending viewer-status pill', () => {
+    const reviewViewerMeta = {
+      ...VIEWER_META,
+      status: 'pending' as const,
+      reviewRunning: true,
+    }
+    const { container } = render(
+      <SectionDeck
+        viewerMeta={reviewViewerMeta}
+        activeSection="storyFrame"
+        onSectionChange={vi.fn()}
+        sectionMeta={SECTION_META}
+        renderSection={() => null}
+      />,
+    )
+
+    const chip = container.querySelector<HTMLElement>('.aw-viewer-status-chip')
+    expect(chip).toHaveAttribute('data-status', 'pending')
+    expect(chip).toHaveTextContent('待审核')
+    expect(chip?.querySelector('.aw-spinner')).not.toBeNull()
+  })
+
+  it('renders five progress chips; active has aria-current=step', () => {
+    render(deck('roles'))
+    const progress = progressNav()
+    const tabs = within(progress).getAllByRole('tab')
+    expect(tabs).toHaveLength(5)
+    const active = within(progress).getByRole('tab', { name: /角色/ })
+    expect(active).toHaveAttribute('aria-current', 'step')
+    expect(active).toHaveAttribute('aria-selected', 'true')
+    for (const tab of tabs) {
+      if (tab !== active) {
+        expect(tab).not.toHaveAttribute('aria-current')
+      }
+    }
+  })
+
+  it('clicking a progress chip calls onSectionChange for that field', async () => {
+    const onChange = vi.fn()
+    render(deck('storyFrame', onChange))
+    const progress = progressNav()
+    await userEvent.click(within(progress).getByRole('tab', { name: /角色/ }))
+    expect(onChange).toHaveBeenCalledWith('roles')
+  })
+
+  it('shows unresolved issue counts in both the compact selector and edge navigation', () => {
+    render(deck('roles'))
+    const progress = progressNav()
+    const volumeTab = within(progress).getByRole('tab', {
+      name: '卷纲，2 条待处理建议',
+    })
+    expect(volumeTab.querySelector('.aw-progress-badge')).toHaveTextContent('2')
+    expect(
+      within(progress).getByRole('tab', { name: '世界设定' })
+        .querySelector('.aw-progress-badge'),
+    ).toBeNull()
+    expect(screen.getByRole('button', { name: /上一节：卷纲/ })).toHaveTextContent('2')
+    expect(screen.getByRole('button', { name: /下一节：规则/ })).toHaveTextContent('1')
+  })
+
+  it('clamps the visible badge to 9+ while exposing the exact count, then removes it at zero', () => {
+    const crowdedMeta = {
+      ...SECTION_META,
+      roles: { ...SECTION_META.roles, issueCount: 12 },
+    }
+    const { rerender } = render(deck('roles', vi.fn(), crowdedMeta))
+    const crowdedTab = within(progressNav()).getByRole('tab', {
+      name: '角色，12 条待处理建议',
+    })
+    expect(crowdedTab.querySelector('.aw-progress-badge')).toHaveTextContent('9+')
+    expect(crowdedTab.querySelector('.aw-progress-badge')).toHaveAttribute(
+      'aria-hidden',
+      'true',
+    )
+
+    rerender(deck('roles'))
+    const clearedTab = within(progressNav()).getByRole('tab', { name: '角色' })
+    expect(clearedTab.querySelector('.aw-progress-badge')).toBeNull()
+  })
+
+  it('keeps boundary edge controls visible and disabled as the boss exception', async () => {
+    const onChange = vi.fn()
+    const { rerender } = render(deck('storyFrame', onChange))
+    const firstBoundary = screen.getByRole('button', { name: '上一节（已是第一节）' })
+    expect(firstBoundary).toBeDisabled()
+    expect(firstBoundary).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('button', { name: /下一节：卷纲/ })).toBeInTheDocument()
+    await userEvent.click(firstBoundary)
+    expect(onChange).not.toHaveBeenCalled()
+
+    rerender(deck('pendingHooks', onChange))
+    expect(screen.getByRole('button', { name: /上一节：规则/ })).toBeInTheDocument()
+    const lastBoundary = screen.getByRole('button', { name: '下一节（已是最后一节）' })
+    expect(lastBoundary).toBeDisabled()
+    expect(lastBoundary).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(lastBoundary)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('edge buttons navigate to adjacent sections', async () => {
+    const onChange = vi.fn()
+    render(deck('roles', onChange))
+    await userEvent.click(screen.getByRole('button', { name: /上一节：卷纲/ }))
+    expect(onChange).toHaveBeenCalledWith('volumeMap')
+    await userEvent.click(screen.getByRole('button', { name: /下一节：规则/ }))
+    expect(onChange).toHaveBeenCalledWith('bookRules')
+  })
+
+  it('edge shows sectionStatus mark for adjacent section (complete → data-status)', () => {
+    // active roles → prev is volumeMap (partial), next is bookRules (no status)
+    // re-render with storyFrame as prev of volumeMap having complete
+    render(deck('volumeMap'))
+    const prev = screen.getByRole('button', { name: /上一节：世界设定/ })
+    const mark = prev.querySelector('.aw-edge-status')
+    expect(mark).toBeTruthy()
+    expect(mark).toHaveAttribute('data-status', 'complete')
+    expect(mark).toHaveAttribute('aria-label', '状态 complete')
+
+    const next = screen.getByRole('button', { name: /下一节：角色/ })
+    expect(next.querySelector('.aw-edge-status')).toHaveAttribute('data-status', 'none')
+  })
+
+  it('Arrow L/R on progress chips move focus without wrapping', async () => {
+    render(deck('storyFrame'))
+    const progress = progressNav()
+    const tabs = within(progress).getAllByRole('tab')
+    tabs[0]!.focus()
+    expect(tabs[0]).toHaveFocus()
+
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(tabs[0]).toHaveFocus() // no wrap
+
+    await userEvent.keyboard('{ArrowRight}')
+    expect(tabs[1]).toHaveFocus()
+
+    tabs[4]!.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(tabs[4]).toHaveFocus() // no wrap at end
+  })
+})
+
+describe('SectionDeck comment rail (T4)', () => {
+  function getRail(container: HTMLElement, field: EditableField): HTMLElement {
+    const rail = container.querySelector<HTMLElement>(
+      `.aw-comment-rail[data-section="${field}"]`,
+    )
+    if (!rail) throw new Error(`Missing comment rail for ${field}`)
+    return rail
+  }
+
+  it('renders the rail in every slide, active or not (常驻)', () => {
+    const { container } = render(deck('roles'))
+    for (const field of EDITABLE_FIELDS) {
+      const slide = getSlide(container, field)
+      const rail = slide.querySelector('.aw-comment-rail')
+      expect(rail).not.toBeNull()
+      expect(slide.querySelector('.aw-slide-grid')).not.toBeNull()
+    }
+  })
+
+  it('ports every mounted slide to direct header plus canvas and rail siblings', () => {
+    const { container } = render(deck('roles'))
+    const slides = Array.from(
+      container.querySelectorAll<HTMLElement>('article.aw-section-slide.aw-section'),
+    )
+    expect(slides).toHaveLength(5)
+    for (const slide of slides) {
+      expect(Array.from(slide.children).map((child) => child.className)).toEqual([
+        'aw-section-header',
+        'aw-slide-grid',
+      ])
+      const grid = slide.querySelector<HTMLElement>(':scope > .aw-slide-grid')!
+      expect(Array.from(grid.children).map((child) => child.className)).toEqual([
+        'aw-section-canvas',
+        'aw-comment-rail',
+      ])
+    }
+    expect(container.querySelector('.aw-slide-main')).toBeNull()
+  })
+
+  it('shows the empty state on sections without open issues', () => {
+    const { container } = render(deck('roles'))
+    const rail = getRail(container, 'roles')
+    expect(rail.querySelector('.aw-comment-rail-empty')).toHaveTextContent('本节无评论')
+    expect(rail.querySelectorAll('.aw-comment-rail-item')).toHaveLength(0)
+    expect(rail.querySelector('.aw-comment-rail-count')).toHaveTextContent('0')
+  })
+
+  it('shows one real rail card per open issue, keyed by issue id, plus the count', () => {
+    const { container } = render(deck('volumeMap'))
+    const rail = getRail(container, 'volumeMap')
+    const cards = Array.from(rail.querySelectorAll<HTMLElement>('.aw-marker-card-rail'))
+    expect(cards.map((card) => card.dataset.issueId)).toEqual(['vm-1', 'vm-2'])
+    expect(rail.querySelector('.aw-comment-rail-count')).toHaveTextContent('2')
+    expect(rail.querySelector('.aw-comment-rail-empty')).toBeNull()
+    expect(rail.textContent).toContain('占位行不应渲染的描述')
+    expect(rail.textContent).toContain('占位行不应渲染的建议')
+  })
+})
+
+describe('SectionPanel', () => {
+  it('keeps the section label while omitting the collapse control', () => {
+    render(
+      <SectionPanel
+        field="storyFrame"
+        value="测试内容"
+        isActive={true}
+        isEditing={false}
+        editValue={null}
+        onEditChange={vi.fn()}
+        onToggleEdit={vi.fn()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        collapsible={false}
+        disabled={false}
+        markerIssues={[]}
+        markerIssueStates={{}}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '折叠 storyFrame' })).not.toBeInTheDocument()
+    expect(screen.getByText('世界设定')).toBeInTheDocument()
+    expect(screen.getByText('storyFrame · Markdown / CM6')).toBeInTheDocument()
+  })
+})
+
+describe('SectionDeck canvas scroll retention', () => {
+  it('keeps the same .aw-section-canvas element and its scrollTop across section switches', () => {
+    function CanvasHarness({
+      activeSection,
+      onSectionChange,
+    }: {
+      activeSection: EditableField
+      onSectionChange: (field: EditableField) => void
+    }) {
+      return (
+        <SectionDeck
+          viewerMeta={VIEWER_META}
+          activeSection={activeSection}
+          onSectionChange={onSectionChange}
+          sectionMeta={SECTION_META}
+          renderSection={(field) => (
+            <div className="aw-section-canvas" data-canvas-for={field}>
+              <div style={{ height: 800 }}>{field} tall content</div>
+            </div>
+          )}
+        />
+      )
+    }
+
+    const onSectionChange = vi.fn()
+    const { container, rerender } = render(
+      <CanvasHarness activeSection="storyFrame" onSectionChange={onSectionChange} />,
+    )
+    const storyCanvas = container.querySelector<HTMLElement>(
+      '.aw-section-canvas[data-canvas-for="storyFrame"]',
+    )
+    expect(storyCanvas).not.toBeNull()
+    storyCanvas!.scrollTop = 137
+    expect(storyCanvas!.scrollTop).toBe(137)
+
+    rerender(<CanvasHarness activeSection="volumeMap" onSectionChange={onSectionChange} />)
+    rerender(<CanvasHarness activeSection="storyFrame" onSectionChange={onSectionChange} />)
+
+    const again = container.querySelector<HTMLElement>(
+      '.aw-section-canvas[data-canvas-for="storyFrame"]',
+    )
+    expect(again).toBe(storyCanvas)
+    expect(again!.isConnected).toBe(true)
+    expect(again!.scrollTop).toBe(137)
+  })
+})

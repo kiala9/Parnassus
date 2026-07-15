@@ -1,0 +1,1778 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DraftAppliedEdit } from '@muses/writing-core'
+import type {
+  MarkerIssue,
+  MarkerIssueStates,
+  MarkerResult,
+  SectionRevisionChange,
+} from '../../../../../shared/ipc-contract'
+import {
+  MarkerRevisionProvider,
+  useMarkerRevision,
+} from './MarkerRevisionContext'
+import { SectionPanel } from './SectionPanel'
+import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
+import { useWorkshopRewriteTrace } from './SectionAnnotationEditor'
+import type { SectionRewriteTarget } from './useSectionRewrite'
+import type { EditableField } from './marker-revision-reducer'
+
+// ── DOM polyfills needed by CM6 in jsdom ────────────────────────────────
+
+const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+
+beforeEach(() => {
+  if (!('ResizeObserver' in globalThis)) {
+    ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+  }
+  HTMLElement.prototype.scrollIntoView = vi.fn()
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  vi.stubGlobal('muses', {
+    pipeline: {
+      startBookBibleRevisionStream: vi.fn(async () => ({
+        sessionId: 'session-1',
+        baselineRevision: 'baseline-1',
+        issueId: 'story-1',
+      })),
+      acceptBookBibleRevision: vi.fn(async () => ({
+        content: 'Hello cosmos of legends and maps.',
+        rebased: false,
+      })),
+      stopBookBibleRevisionStream: vi.fn(async () => undefined),
+      readWorkingSidecar: vi.fn(async () => null),
+    },
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+// ── Fixtures ────────────────────────────────────────────────────────────
+
+const STORY_TEXT = 'Hello world of legends and maps.'
+const STORY_FROM = STORY_TEXT.indexOf('world')
+const STORY_TO = STORY_FROM + 'world'.length
+
+const storyIssue: MarkerIssue = {
+  id: 'story-1',
+  dimension: '世界一致性',
+  severity: 'warn',
+  section: 'storyFrame',
+  evidence: 'world',
+  description: 'needs a firmer rule',
+  suggestion: 'rewrite world rule',
+  anchor: { matchQuality: 'exact', charStart: STORY_FROM, charEnd: STORY_TO },
+}
+
+const ROLES_RAW = '---ROLE---\nname: 米可\n---CONTENT---\n观察癖与神秘感'
+const ROLE_EVIDENCE = '观察癖'
+const ROLES_FROM = ROLES_RAW.indexOf(ROLE_EVIDENCE)
+const ROLES_TO = ROLES_FROM + ROLE_EVIDENCE.length
+
+const rolesIssue: MarkerIssue = {
+  id: 'role-1',
+  dimension: '角色区分度',
+  severity: 'warn',
+  section: 'roles',
+  evidence: ROLE_EVIDENCE,
+  description: 'needs stronger contrast',
+  suggestion: 'rewrite role tags',
+  anchor: { matchQuality: 'exact', charStart: ROLES_FROM, charEnd: ROLES_TO },
+}
+
+const BOOK_RULES_RAW = 'tone: dark\n\n- 规则正文里的关键句必须更硬。'
+const RULES_EVIDENCE = '关键句必须更硬'
+const RULES_FROM = BOOK_RULES_RAW.indexOf(RULES_EVIDENCE)
+const RULES_TO = RULES_FROM + RULES_EVIDENCE.length
+
+const rulesIssue: MarkerIssue = {
+  id: 'rule-1',
+  dimension: '规则一致性',
+  severity: 'info',
+  section: 'bookRules',
+  evidence: RULES_EVIDENCE,
+  description: 'tighten the rule',
+  suggestion: 'harden the rule sentence',
+  anchor: { matchQuality: 'exact', charStart: RULES_FROM, charEnd: RULES_TO },
+}
+
+const VOLUME_RAW = '## 第一卷 出发\n### Objective\n离开港口。'
+const VOLUME_EVIDENCE = '离开港口'
+const VOLUME_FROM = VOLUME_RAW.indexOf(VOLUME_EVIDENCE)
+const VOLUME_TO = VOLUME_FROM + VOLUME_EVIDENCE.length
+
+const volumeIssue: MarkerIssue = {
+  id: 'vol-1',
+  dimension: '长线承载力',
+  severity: 'warn',
+  section: 'volumeMap',
+  evidence: VOLUME_EVIDENCE,
+  description: 'volume objective needs punch',
+  suggestion: 'rewrite objective',
+  anchor: { matchQuality: 'exact', charStart: VOLUME_FROM, charEnd: VOLUME_TO },
+}
+
+const TABLE_RAW = [
+  '| 伏笔 | 埋设章 |',
+  '| --- | --- |',
+  '| 钥匙 | 1 |',
+].join('\n')
+const TABLE_EVIDENCE = '钥匙'
+const TABLE_FROM = TABLE_RAW.indexOf(TABLE_EVIDENCE)
+const TABLE_TO = TABLE_FROM + TABLE_EVIDENCE.length
+
+const tableIssue: MarkerIssue = {
+  id: 'hook-1',
+  dimension: '伏笔回收',
+  severity: 'info',
+  section: 'pendingHooks',
+  evidence: TABLE_EVIDENCE,
+  description: 'hook needs recovery note',
+  suggestion: 'clarify recovery',
+  anchor: {
+    matchQuality: 'exact',
+    charStart: TABLE_FROM,
+    charEnd: TABLE_TO,
+    line: 3,
+  },
+}
+
+function markerResultFor(issues: readonly MarkerIssue[]): MarkerResult {
+  return {
+    issues: [...issues],
+    runId: 'run-rewrite-1',
+    generatedAt: '2026-06-15T00:00:00.000Z',
+    model: 'gpt-5.5',
+    provider: 'opencode-go',
+    promptRef: 'prompt',
+    markerStatus: 'complete',
+  }
+}
+
+// ── Harness (comment-rail MarkersLoader + MarkerRevisionProvider) ───────
+
+function makeChange(
+  issue: MarkerIssue,
+  newText: string,
+): SectionRevisionChange {
+  const oldText = issue.evidence
+  const from = issue.anchor.charStart ?? 0
+  const to = issue.anchor.charEnd ?? from + oldText.length
+  return {
+    id: 'change-1',
+    from,
+    to,
+    oldText,
+    newText,
+  }
+}
+
+function makeOperation(
+  issue: MarkerIssue,
+  newText: string,
+  baselineRevision = 'baseline-1',
+): DraftAppliedEdit {
+  const change = makeChange(issue, newText)
+  return {
+    beforeRevision: 'rev-a',
+    afterRevision: 'rev-b',
+    operation: {
+      opId: 'op-1',
+      toolCallId: 'call-1',
+      attemptId: 'attempt-1',
+      baselineRevision,
+      issueIds: [issue.id],
+      summary: 'revise',
+      tool: 'replace_range',
+      range: { charStart: change.from, charEnd: change.to },
+      oldText: change.oldText,
+      newText,
+    },
+    range: {
+      baselineRevision,
+      charStart: change.from,
+      charEnd: change.to,
+      lineStart: 1,
+      lineEnd: 1,
+    },
+    stats: { added: newText.length, removed: change.oldText.length },
+  }
+}
+
+function MarkersLoader({
+  children,
+  issues,
+  startStream = false,
+  sessionId = 'session-1',
+}: {
+  children: ReactNode
+  issues: readonly MarkerIssue[]
+  startStream?: boolean
+  sessionId?: string
+}) {
+  const { dispatch } = useMarkerRevision()
+  const loadedRef = useRef(false)
+  useEffect(() => {
+    if (loadedRef.current) return
+    loadedRef.current = true
+    const issueStates: MarkerIssueStates = {}
+    for (const issue of issues) issueStates[issue.id] = 'open'
+    dispatch({
+      type: 'MARKERS_LOADED',
+      draftIndex: 0,
+      revision: 1,
+      markerResult: markerResultFor(issues),
+      issueStates,
+    })
+    if (startStream) {
+      const first = issues[0]
+      if (first) {
+        dispatch({
+          type: 'START_AI_REVISE',
+          issueId: first.id,
+          section: first.section,
+          sessionId,
+          baselineRevision: 'baseline-1',
+        })
+      }
+    }
+  }, [dispatch, issues, startStream, sessionId])
+  return <>{children}</>
+}
+
+type TerminalStatus = 'reviewing' | 'no_change' | 'failed' | 'aborted' | 'conflict'
+type LegacyDoneStatus = 'complete' | 'error' | 'aborted' | TerminalStatus
+
+function mapDoneStatus(status: LegacyDoneStatus): TerminalStatus {
+  if (status === 'complete') return 'reviewing'
+  if (status === 'error') return 'failed'
+  return status
+}
+
+function StreamDriver({
+  children,
+}: {
+  children: (api: {
+    start: (issue: MarkerIssue, sessionId?: string) => void
+    delta: (text: string, sessionId?: string, projectionIssue?: MarkerIssue) => void
+    done: (
+      status: LegacyDoneStatus,
+      sessionId?: string,
+      reason?: string,
+    ) => void
+  }) => ReactNode
+}) {
+  const { dispatch } = useMarkerRevision()
+  const lastIssueRef = useRef<MarkerIssue | null>(null)
+  const lastOpIndexRef = useRef(-1)
+  const api = {
+    start: (issue: MarkerIssue, sessionId = 'session-1') => {
+      lastIssueRef.current = issue
+      lastOpIndexRef.current = -1
+      dispatch({
+        type: 'START_AI_REVISE',
+        issueId: issue.id,
+        section: issue.section,
+        sessionId,
+        baselineRevision: 'baseline-1',
+      })
+    },
+    delta: (text: string, sessionId = 'session-1', projectionIssue?: MarkerIssue) => {
+      const issue = projectionIssue ?? lastIssueRef.current
+      if (!issue) throw new Error('delta before start')
+      const opIndex = lastOpIndexRef.current + 1
+      lastOpIndexRef.current = opIndex
+      const change = { ...makeChange(issue, text), id: `change-${opIndex + 1}` }
+      dispatch({
+        type: 'AI_REVISE_OPERATION',
+        sessionId,
+        opIndex,
+        operation: makeOperation(issue, text),
+        changes: [change],
+      })
+    },
+    done: (
+      status: LegacyDoneStatus,
+      sessionId = 'session-1',
+      reason?: string,
+    ) => {
+      dispatch({
+        type: 'AI_REVISE_DONE',
+        sessionId,
+        status: mapDoneStatus(status),
+        ...(reason !== undefined ? { reason } : {}),
+      })
+    },
+  }
+  return <>{children(api)}</>
+}
+
+function harness(opts: {
+  field: EditableField
+  value: string
+  issues: readonly MarkerIssue[]
+  startStream?: boolean
+  isEditing?: boolean
+  onAcceptRevision?: (field: EditableField, merged: string) => void
+  annotationOff?: boolean
+}) {
+  const issues = opts.issues
+  const onAcceptRevision = opts.onAcceptRevision
+
+  function PanelShell() {
+    const [editing, setEditing] = useState(opts.isEditing ?? false)
+    const [editValue, setEditValue] = useState<string | null>(
+      opts.isEditing ? opts.value : null,
+    )
+    return (
+      <SectionPanel
+        field={opts.field}
+        value={opts.value}
+        isActive
+        isEditing={editing}
+        editValue={editValue}
+        onEditChange={(_field, next) => setEditValue(next)}
+        onToggleEdit={() => {
+          setEditing((prev) => {
+            const next = !prev
+            setEditValue(next ? opts.value : null)
+            return next
+          })
+        }}
+        collapsible={false}
+        disabled={false}
+        markerIssues={issues}
+        markerIssueStates={Object.fromEntries(
+          issues.map((issue) => [issue.id, 'open' as const]),
+        )}
+        bookId="book-1"
+        {...(onAcceptRevision ? { onAcceptRevision } : {})}
+      />
+    )
+  }
+
+  function MaybeCloseAnnotation({ children }: { children: ReactNode }) {
+    const { state } = useMarkerRevision()
+    useEffect(() => {
+      if (!opts.annotationOff) return
+      // Wait until markers have loaded so annotation auto-opens, then close it.
+      if (state.mode !== 'loaded') return
+      const btn = document.querySelector<HTMLButtonElement>('.aw-section-annot-btn.is-on')
+      btn?.click()
+    }, [state.mode])
+    return <>{children}</>
+  }
+
+  return (
+    <MarkerRevisionProvider>
+      <MarkersLoader issues={issues} startStream={opts.startStream ?? false}>
+        <MaybeCloseAnnotation>
+          <PanelShell />
+        </MaybeCloseAnnotation>
+      </MarkersLoader>
+    </MarkerRevisionProvider>
+  )
+}
+
+function harnessWithDriver(opts: {
+  field: EditableField
+  value: string
+  issues: readonly MarkerIssue[]
+  onAcceptRevision?: (field: EditableField, merged: string) => void
+  annotationOff?: boolean
+}) {
+  let driver: {
+    start: (issue: MarkerIssue, sessionId?: string) => void
+    delta: (text: string, sessionId?: string, projectionIssue?: MarkerIssue) => void
+    done: (
+      status: LegacyDoneStatus,
+      sessionId?: string,
+      reason?: string,
+    ) => void
+  } | null = null
+
+  function PanelShell() {
+    const [editing, setEditing] = useState(false)
+    const [editValue, setEditValue] = useState<string | null>(null)
+    return (
+      <SectionPanel
+        field={opts.field}
+        value={opts.value}
+        isActive
+        isEditing={editing}
+        editValue={editValue}
+        onEditChange={(_field, next) => setEditValue(next)}
+        onToggleEdit={() => {
+          setEditing((prev) => {
+            const next = !prev
+            setEditValue(next ? opts.value : null)
+            return next
+          })
+        }}
+        collapsible={false}
+        disabled={false}
+        markerIssues={opts.issues}
+        markerIssueStates={Object.fromEntries(
+          opts.issues.map((issue) => [issue.id, 'open' as const]),
+        )}
+        bookId="book-1"
+        {...(opts.onAcceptRevision
+          ? { onAcceptRevision: opts.onAcceptRevision }
+          : {})}
+      />
+    )
+  }
+
+  const ui = (
+    <MarkerRevisionProvider>
+      <MarkersLoader issues={opts.issues} startStream={false}>
+        <StreamDriver>
+          {(api) => {
+            driver = api
+            return <PanelShell />
+          }}
+        </StreamDriver>
+      </MarkersLoader>
+    </MarkerRevisionProvider>
+  )
+
+  return {
+    ui,
+    getDriver: () => {
+      if (!driver) throw new Error('stream driver not ready')
+      return driver
+    },
+  }
+}
+
+async function waitForRewriteHost(root: ParentNode = document): Promise<HTMLElement> {
+  await waitFor(() => {
+    expect(root.querySelector('.rx-host')).not.toBeNull()
+  })
+  return root.querySelector('.rx-host') as HTMLElement
+}
+
+async function waitForToolbar(root: ParentNode = document): Promise<HTMLElement> {
+  await waitFor(() => {
+    expect(root.querySelector('.rx-toolbar')).not.toBeNull()
+  })
+  return root.querySelector('.rx-toolbar') as HTMLElement
+}
+
+function makeRewriteTarget(opts: {
+  streamId: string
+  phase: 'streaming' | 'done' | 'error'
+  candidate: string
+  originalText: string
+  terminalStatus?: 'complete' | 'error' | 'aborted' | null
+  error?: string
+}): SectionRewriteTarget {
+  const changes: SectionRevisionChange[] = opts.candidate
+    ? [{
+        id: 'change-1',
+        from: STORY_FROM,
+        to: STORY_TO,
+        oldText: opts.originalText,
+        newText: opts.candidate,
+      }]
+    : []
+  return {
+    slot: {
+      issueId: 'story-1',
+      sessionId: opts.streamId,
+      streamId: opts.streamId,
+      section: 'storyFrame',
+      phase: opts.phase,
+      terminalStatus: opts.terminalStatus ?? null,
+      changes,
+      charCount: opts.candidate.length,
+      candidate: opts.candidate,
+      view: 'new',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: STORY_FROM,
+        charEnd: STORY_TO,
+      },
+      originalText: opts.originalText,
+      anchorResolved: true,
+      ...(opts.error !== undefined ? { error: opts.error } : {}),
+    },
+    onToggleView: vi.fn(),
+    onAccept: vi.fn(),
+    onRestore: vi.fn(),
+    onStop: vi.fn(),
+    onRetry: vi.fn(),
+  }
+}
+
+// ── Cases ───────────────────────────────────────────────────────────────
+
+describe('useWorkshopRewriteTrace lifecycle', () => {
+  it('11a. empty streaming candidate stays ready past 45ms; first delta reveals (not instant settle)', () => {
+    vi.useFakeTimers()
+    const streamId = 'stream-empty'
+    const base = makeRewriteTarget({
+      streamId,
+      phase: 'streaming',
+      candidate: '',
+      originalText: 'world',
+    })
+
+    try {
+      const { result, rerender } = renderHook(
+        ({ target }) => useWorkshopRewriteTrace(target),
+        { initialProps: { target: base } },
+      )
+
+      expect(result.current).toMatchObject({
+        phase: 'covering',
+        revealedChars: 0,
+        targetChars: 0,
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(90)
+      })
+      expect(result.current).toMatchObject({
+        phase: 'covering',
+        revealedChars: 0,
+        targetChars: 0,
+      })
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId,
+          phase: 'streaming',
+          candidate: 'cosmos',
+          originalText: 'world',
+        }),
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(45)
+      })
+
+      expect(result.current?.phase).toBe('revealing')
+      expect(result.current?.revealedChars).toBeGreaterThan(0)
+      expect(result.current?.revealedChars).toBeLessThan('cosmos'.length)
+      expect(result.current?.targetChars).toBe('cosmos'.length)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('11b. after catch-up settle, later delta re-arms reveal monotonically', () => {
+    vi.useFakeTimers()
+    const streamId = 'stream-grow'
+
+    try {
+      const { result, rerender } = renderHook(
+        ({ target }) => useWorkshopRewriteTrace(target),
+        {
+          initialProps: {
+            target: makeRewriteTarget({
+              streamId,
+              phase: 'streaming',
+              candidate: 'ab',
+              originalText: 'world',
+            }),
+          },
+        },
+      )
+
+      act(() => {
+        vi.advanceTimersByTime(45 * 20)
+      })
+      expect(result.current).toMatchObject({
+        phase: 'settled',
+        revealedChars: 2,
+        targetChars: 2,
+      })
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId,
+          phase: 'streaming',
+          candidate: 'abcdef',
+          originalText: 'world',
+        }),
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(45)
+      })
+
+      expect(result.current?.phase).toBe('revealing')
+      expect(result.current?.revealedChars).toBeGreaterThanOrEqual(2)
+      expect(result.current?.revealedChars).toBeLessThan(6)
+      expect(result.current?.targetChars).toBe(6)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('11c. done/error/unmount clear the 45ms interval; reduced motion never starts it', () => {
+    vi.useFakeTimers()
+
+    try {
+      const streamId = 'stream-clear'
+      const { rerender, unmount } = renderHook(
+        ({ target }) => useWorkshopRewriteTrace(target),
+        {
+          initialProps: {
+            target: makeRewriteTarget({
+              streamId,
+              phase: 'streaming',
+              candidate: 'cosmos',
+              originalText: 'world',
+            }),
+          },
+        },
+      )
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId,
+          phase: 'done',
+          candidate: 'cosmos',
+          originalText: 'world',
+          terminalStatus: 'complete',
+        }),
+      })
+      expect(vi.getTimerCount()).toBe(0)
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId: 'stream-err',
+          phase: 'streaming',
+          candidate: 'x',
+          originalText: 'world',
+        }),
+      })
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId: 'stream-err',
+          phase: 'error',
+          candidate: 'x',
+          originalText: 'world',
+          terminalStatus: 'error',
+          error: 'boom',
+        }),
+      })
+      expect(vi.getTimerCount()).toBe(0)
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId: 'stream-unmount',
+          phase: 'streaming',
+          candidate: 'y',
+          originalText: 'world',
+        }),
+      })
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+      unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const matchMedia = vi.fn((query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    vi.stubGlobal('matchMedia', matchMedia)
+    vi.useFakeTimers()
+    try {
+      const before = vi.getTimerCount()
+      const { result } = renderHook(() =>
+        useWorkshopRewriteTrace(
+          makeRewriteTarget({
+            streamId: 'stream-reduced',
+            phase: 'streaming',
+            candidate: 'cosmos',
+            originalText: 'world',
+          }),
+        ),
+      )
+      expect(vi.getTimerCount()).toBe(before)
+      expect(result.current).toMatchObject({
+        phase: 'settled',
+        revealedChars: 'cosmos'.length,
+        targetChars: 'cosmos'.length,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('11d. candidate growth on the same stream does not restart the reveal interval', () => {
+    vi.useFakeTimers()
+    const setIntervalSpy = vi.spyOn(window, 'setInterval')
+    const clearIntervalSpy = vi.spyOn(window, 'clearInterval')
+    const streamId = 'stream-stable-timer'
+
+    try {
+      const { rerender } = renderHook(
+        ({ target }) => useWorkshopRewriteTrace(target),
+        {
+          initialProps: {
+            target: makeRewriteTarget({
+              streamId,
+              phase: 'streaming',
+              candidate: '',
+              originalText: 'world',
+            }),
+          },
+        },
+      )
+
+      expect(setIntervalSpy.mock.calls.filter(([, ms]) => ms === 45)).toHaveLength(1)
+
+      rerender({
+        target: makeRewriteTarget({
+          streamId,
+          phase: 'streaming',
+          candidate: 'co',
+          originalText: 'world',
+        }),
+      })
+      rerender({
+        target: makeRewriteTarget({
+          streamId,
+          phase: 'streaming',
+          candidate: 'cosmos',
+          originalText: 'world',
+        }),
+      })
+
+      expect(setIntervalSpy.mock.calls.filter(([, ms]) => ms === 45)).toHaveLength(1)
+      expect(clearIntervalSpy).not.toHaveBeenCalled()
+    } finally {
+      setIntervalSpy.mockRestore()
+      clearIntervalSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+})
+
+describe('SectionPanel rewrite slot renderer', () => {
+  it('1. markdown streaming slot renders one rx-host cover/reveal; streamRegion highlight is gone', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+    })
+
+    const host = await waitFor(() => {
+      const el = container.querySelector('.aw-cm-host')
+      expect(el).not.toBeNull()
+      return el as HTMLElement
+    })
+    const rx = await waitForRewriteHost(host)
+    expect(host.querySelectorAll('.rx-host')).toHaveLength(1)
+    expect(rx.querySelector('.rx-bar, .rx-ghost, .rx-trace')).not.toBeNull()
+    expect(container.querySelector('.aw-cm-stream-region')).toBeNull()
+
+    const toolbar = await waitForToolbar(container)
+    expect(toolbar).toHaveAttribute('aria-label', 'AI 润色')
+    expect(within(toolbar).getByText(/显影中/)).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '停止生成' })).toBeInTheDocument()
+  })
+
+  it('2. done phase settles candidate text and exposes 接受/还原/重试/看原文', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+      getDriver().done('complete')
+    })
+
+    const toolbar = await waitForToolbar(container)
+    expect(within(toolbar).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '重试生成' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '看原文' })).toBeInTheDocument()
+
+    const inlineCard = await waitFor(() => {
+      const card = container.querySelector('.aw-marker-card:not(.aw-marker-card-rail)')
+      expect(card).not.toBeNull()
+      return card as HTMLElement
+    })
+    expect(
+      toolbar.compareDocumentPosition(inlineCard) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    await waitFor(() => {
+      const host = container.querySelector('.rx-host')
+      expect(host?.textContent).toContain('cosmos')
+    })
+  })
+
+  it('3. 看原文 shows original; 看改文 restores candidate; verdict controls stay', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+      getDriver().done('complete')
+    })
+
+    const toolbar = await waitForToolbar(container)
+    fireEvent.click(within(toolbar).getByRole('button', { name: '看原文' }))
+
+    await waitFor(() => {
+      expect(container.querySelector('.rx-host')?.textContent).toContain('world')
+      expect(container.querySelector('.rx-host')?.textContent).not.toContain('cosmos')
+    })
+    expect(within(toolbar).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
+
+    fireEvent.click(within(toolbar).getByRole('button', { name: '看改文' }))
+    await waitFor(() => {
+      expect(container.querySelector('.rx-host')?.textContent).toContain('cosmos')
+    })
+  })
+
+  it('4-fail-closed. roles card AI 改 is disabled with 该板块改写适配中 note', async () => {
+    const { container } = render(
+      harness({
+        field: 'roles',
+        value: ROLES_RAW,
+        issues: [rolesIssue],
+      }),
+    )
+    await waitFor(() => {
+      expect(container.querySelector('.aw-marker-revision-note')).not.toBeNull()
+    })
+    expect(container.textContent ?? '').toContain('该板块改写适配中')
+    const ai = within(container.querySelector('.aw-marker-card-rail') as HTMLElement)
+      .getByRole('button', { name: 'AI 改' })
+    expect(ai).toBeDisabled()
+  })
+
+  it('4. roles structured surface is fail-closed — no rewrite host even with reducer session', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'roles',
+      value: ROLES_RAW,
+      issues: [rolesIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(rolesIssue)
+      getDriver().delta('洞察力')
+    })
+    await waitFor(() => {
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+  })
+
+  it('4-bookRules. bookRules structured surface is fail-closed — no rewrite host', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'bookRules',
+      value: BOOK_RULES_RAW,
+      issues: [rulesIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(rulesIssue)
+      getDriver().delta('关键句必须绝对硬。')
+    })
+    await waitFor(() => {
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+  })
+
+  it('4b. volumeMap structured surface is fail-closed — no rewrite slot mount', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'volumeMap',
+      value: VOLUME_RAW,
+      issues: [volumeIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(volumeIssue)
+      getDriver().delta('驶离港口。')
+    })
+    await waitFor(() => {
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    })
+    expect(container.querySelector('.aw-rewrite-slot, .rx-host, .rx-toolbar')).toBeNull()
+  })
+
+  it('5. unresolved issue anchor uses validated OPERATION; legacy fallback stays removed', async () => {
+    const unresolved: MarkerIssue = {
+      ...storyIssue,
+      anchor: { matchQuality: 'none' },
+    }
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [unresolved],
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(unresolved)
+      // Reviser operations carry their own validated range. The Marker issue
+      // anchor is not a second source of truth for the CM6 projection.
+      getDriver().delta('mystery', 'session-1', storyIssue)
+      getDriver().done('reviewing')
+    })
+
+    const host = await waitForRewriteHost(container)
+    await waitFor(() => expect(host.textContent).toContain('mystery'))
+    expect(container.querySelector('.aw-cm-host .rx-toolbar')).not.toBeNull()
+    expect(container.querySelector('.aw-rewrite-fallback')).toBeNull()
+  })
+
+  it('6. accept lands onContentAccepted(merged) and unmounts; 还原 restores and unmounts', async () => {
+    const onAcceptRevision = vi.fn()
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+      onAcceptRevision,
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+      getDriver().done('complete')
+    })
+
+    const toolbar = await waitForToolbar(container)
+    await act(async () => {
+      fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
+    })
+
+    await waitFor(() => {
+      expect(onAcceptRevision).toHaveBeenCalledTimes(1)
+    })
+    const merged = onAcceptRevision.mock.calls[0]![1] as string
+    expect(merged).toBe(
+      STORY_TEXT.slice(0, STORY_FROM) + 'cosmos' + STORY_TEXT.slice(STORY_TO),
+    )
+    await waitFor(() => {
+      expect(container.querySelector('.rx-host')).toBeNull()
+      expect(container.querySelector('.rx-toolbar')).toBeNull()
+    })
+
+    // Restore path on a fresh stream.
+    cleanup()
+    const { ui: ui2, getDriver: getDriver2 } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container: c2 } = render(ui2)
+    act(() => {
+      getDriver2().start(storyIssue, 'stream-2')
+      getDriver2().delta('cosmos', 'stream-2')
+      getDriver2().done('complete', 'stream-2')
+    })
+    const toolbar2 = await waitForToolbar(c2)
+    await act(async () => {
+      fireEvent.click(within(toolbar2).getByRole('button', { name: '放弃并还原' }))
+    })
+    await waitFor(() => {
+      expect(c2.querySelector('.rx-host')).toBeNull()
+      expect(c2.querySelector('.rx-toolbar')).toBeNull()
+    })
+  })
+
+  it('7. read-mode markdown + AI start force-enables annotation; OPERATION hosts CM6 surface', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    render(ui)
+
+    const annotationToggle = await screen.findByRole('button', { name: '关闭批注模式' })
+    await userEvent.click(annotationToggle)
+    await waitFor(() => {
+      expect(document.querySelector('.aw-section-content')).not.toBeNull()
+    })
+    expect(document.querySelector('.aw-cm-host')).toBeNull()
+
+    const aiBtn = await screen.findByRole('button', { name: 'AI 改' })
+    await userEvent.click(aiBtn)
+
+    await waitFor(() => {
+      expect(document.querySelector('.aw-cm-host')).not.toBeNull()
+    })
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+    })
+    await waitForRewriteHost(document.querySelector('.aw-cm-host') as HTMLElement)
+    expect(document.querySelector('.aw-cm-host .rx-toolbar')).not.toBeNull()
+  })
+
+  it('8. pendingHooks/GFM-table structured surface is fail-closed — no rewrite host', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'pendingHooks',
+      value: TABLE_RAW,
+      issues: [tableIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(tableIssue)
+      getDriver().delta('银钥')
+    })
+    await waitFor(() => {
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+  })
+
+  it('9. aria-live announces phase transitions only; reduced motion settles without ticking reveal', async () => {
+    const matchMedia = vi.fn((query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    vi.stubGlobal('matchMedia', matchMedia)
+
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+    })
+
+    await waitFor(() => {
+      // Prefer the rewrite-owned live region — CM6 also mounts an empty
+      // aria-live="polite" announcer that would otherwise win querySelector.
+      const live = container.querySelector('.aw-sr-only[aria-live="polite"]')
+      expect(live).not.toBeNull()
+      expect(live?.textContent).toMatch(/改写/)
+      // Candidate deltas must never become live-region text.
+      expect(live?.textContent).not.toContain('cosmos')
+    })
+
+    // Reduced motion → settled cover (no covering/revealing tick required).
+    await waitFor(() => {
+      const host = container.querySelector('.rx-host')
+      expect(host).not.toBeNull()
+      // Settled shows candidate directly (trace view), not a covering bar ghost.
+      expect(host?.textContent).toContain('cosmos')
+    })
+
+    act(() => {
+      getDriver().done('complete')
+    })
+
+    await waitFor(() => {
+      const live = container.querySelector('.aw-sr-only[aria-live="polite"]')
+      expect(live?.textContent).toMatch(/完成|确认/)
+      expect(live?.textContent).not.toContain('cosmos')
+    })
+  })
+
+  it('10. accept projection throw is consumed at toolbar boundary; slot stays open', async () => {
+    const sentinel = new Error('projection-sentinel')
+    const onAcceptRevision = vi.fn(() => {
+      throw sentinel
+    })
+    const unhandled: unknown[] = []
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      unhandled.push(event.reason)
+      event.preventDefault()
+    }
+    window.addEventListener('unhandledrejection', onUnhandled)
+
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+      onAcceptRevision,
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+      getDriver().done('complete')
+    })
+
+    const toolbar = await waitForToolbar(container)
+    const acceptBtn = within(toolbar).getByRole('button', { name: '接受修改' })
+
+    await act(async () => {
+      fireEvent.click(acceptBtn)
+    })
+
+    await waitFor(() => {
+      expect(onAcceptRevision).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(console.warn)).toHaveBeenCalledWith(
+        expect.stringMatching(/rewrite|accept|lifecycle|toolbar/i),
+        expect.anything(),
+      )
+    })
+    expect(unhandled).toEqual([])
+    // Completed slot remains — no AI_REVISE_ACCEPT landed.
+    expect(within(toolbar).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    expect(container.querySelector('.rx-host')).not.toBeNull()
+    expect(container.querySelector('.rx-toolbar')).not.toBeNull()
+
+    window.removeEventListener('unhandledrejection', onUnhandled)
+  })
+
+  it('12a. failed terminal clears rewrite surface; card shows 改写失败; original stays', async () => {
+    const unresolved: MarkerIssue = {
+      ...storyIssue,
+      anchor: { matchQuality: 'none' },
+    }
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [unresolved],
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(unresolved)
+      getDriver().delta('mystery')
+      getDriver().done('failed', 'session-1', 'boom')
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('.rx-host, .aw-rewrite-fallback')).toBeNull()
+      expect(container.querySelector('.aw-marker-revision-status.is-failed')).not.toBeNull()
+    })
+    expect(container.textContent ?? '').toContain('改写失败')
+    expect(container.textContent ?? '').toContain('boom')
+    expect(container.textContent ?? '').toContain('Hello world of legends')
+    expect(container.textContent ?? '').not.toContain('mystery')
+  })
+
+  it('12b. aborted volume terminal clears rewrite slot; original volume block remains', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'volumeMap',
+      value: VOLUME_RAW,
+      issues: [volumeIssue],
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(volumeIssue)
+      getDriver().delta('驶离港口。')
+      getDriver().done('aborted')
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('.aw-rewrite-slot, .rx-host, .rx-toolbar')).toBeNull()
+      expect(container.querySelector('.aw-marker-revision-status.is-aborted')).not.toBeNull()
+    })
+    expect(container.textContent ?? '').toContain('改写已取消')
+    const block = container.querySelector('.aw-volume-block') as HTMLElement
+    expect(block?.textContent).toContain('离开港口')
+  })
+})
+
+// ── Task 5: lifecycle + structured-target integration lock ──────────────
+
+function assertNoCardStreamDom(root: ParentNode = document): void {
+  expect(root.querySelector('.aw-marker-stream')).toBeNull()
+  expect(root.querySelector('[class*="aw-marker-stream"]')).toBeNull()
+}
+
+function assertDualCardAiActive(root: ParentNode = document): void {
+  const rail = root.querySelector('.aw-marker-card-rail')
+  const inline = root.querySelector('.aw-marker-card:not(.aw-marker-card-rail)')
+  expect(rail?.getAttribute('data-ai-active')).toBe('true')
+  expect(inline?.getAttribute('data-ai-active')).toBe('true')
+  const pulseBtn = rail?.querySelector('.aw-marker-btn-primary.is-ai-active')
+  expect(pulseBtn).not.toBeNull()
+  expect(pulseBtn?.getAttribute('data-ai-active')).toBe('true')
+}
+
+function assertSingleRewriteTarget(root: ParentNode = document): HTMLElement {
+  const targets = root.querySelectorAll('.rx-host, .aw-rewrite-fallback')
+  expect(targets).toHaveLength(1)
+  return targets[0] as HTMLElement
+}
+
+describe('D2 Task5 rewrite lifecycle integration lock', () => {
+  it('T5-1. Rail AI 改 → running AI-active; OPERATION mounts one target; no card candidate', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
+
+    await waitFor(() => {
+      expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
+    })
+    const railAi = container.querySelector(
+      '.aw-marker-card-rail .aw-marker-btn-primary',
+    ) as HTMLButtonElement
+    await userEvent.click(railAi)
+
+    await waitFor(() => assertDualCardAiActive(container))
+    // Start alone has no changes yet — rewrite surface waits for OPERATION.
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback')).toBeNull()
+
+    act(() => {
+      // Session already running from card start; apply first operation under same session id.
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+    })
+    await waitFor(() => {
+      assertSingleRewriteTarget(container)
+    })
+    assertDualCardAiActive(container)
+    assertNoCardStreamDom(container)
+    expect(container.querySelector('.aw-marker-card')?.textContent ?? '').not.toMatch(/cosmos/)
+  })
+
+  it('T5-2. Floating one-click start → AI-active; OPERATION mounts single target', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
+
+    await waitFor(() => {
+      expect(container.querySelector('.aw-marker-card')).not.toBeNull()
+    })
+    const floating = container.querySelector('.aw-marker-card-floating') as HTMLElement
+    await userEvent.click(within(floating).getByRole('button', { name: 'AI 改' }))
+
+    await waitFor(() => {
+      expect(
+        container.querySelector('.aw-marker-card[data-ai-active="true"], .aw-marker-card-rail[data-ai-active="true"]'),
+      ).not.toBeNull()
+    })
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+    })
+    await waitFor(() => {
+      assertSingleRewriteTarget(container)
+    })
+    assertNoCardStreamDom(container)
+    expect(container.querySelectorAll('.rx-toolbar')).toHaveLength(1)
+  })
+
+  it('T5-3. complete slot persists across SectionDeck switch; new runId MARKERS_LOADED clears', async () => {
+    const DECK_META: Readonly<Record<EditableField, SectionDeckMeta>> = {
+      storyFrame: { label: '世界设定', issueCount: 1, sectionStatus: 'partial' },
+      volumeMap: { label: '卷纲', issueCount: 0, sectionStatus: 'complete' },
+      roles: { label: '角色', issueCount: 0, sectionStatus: 'complete' },
+      bookRules: { label: '规则', issueCount: 0, sectionStatus: 'complete' },
+      pendingHooks: { label: '初始伏笔', issueCount: 0, sectionStatus: 'complete' },
+    }
+    const VIEWER = {
+      draftIndex: 0,
+      revision: 1,
+      characterCount: 32,
+      status: 'audited' as const,
+      score: 80,
+    }
+
+    let driver: {
+      start: (issue: MarkerIssue, sessionId?: string) => void
+      delta: (text: string, sessionId?: string) => void
+      done: (
+        status: LegacyDoneStatus,
+        sessionId?: string,
+        reason?: string,
+      ) => void
+    } | null = null
+
+    function DeckHarness() {
+      const [active, setActive] = useState<EditableField>('storyFrame')
+      const { dispatch } = useMarkerRevision()
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="reload-new-run"
+            onClick={() => {
+              dispatch({
+                type: 'MARKERS_LOADED',
+                draftIndex: 0,
+                revision: 2,
+                markerResult: {
+                  ...markerResultFor([storyIssue]),
+                  runId: 'run-rewrite-NEW',
+                },
+                issueStates: { [storyIssue.id]: 'open' },
+              })
+            }}
+          >
+            new-run
+          </button>
+          <SectionDeck
+            viewerMeta={VIEWER}
+            activeSection={active}
+            onSectionChange={setActive}
+            sectionMeta={DECK_META}
+            renderSection={(field) => (
+              <SectionPanel
+                field={field}
+                value={field === 'storyFrame' ? STORY_TEXT : 'placeholder'}
+                isActive={field === active}
+                isEditing={false}
+                editValue={null}
+                onEditChange={() => undefined}
+                onToggleEdit={() => undefined}
+                collapsible={false}
+                disabled={false}
+                markerIssues={field === 'storyFrame' ? [storyIssue] : []}
+                markerIssueStates={
+                  field === 'storyFrame' ? { [storyIssue.id]: 'open' } : {}
+                }
+                bookId="book-1"
+              />
+            )}
+          />
+          <button
+            type="button"
+            data-testid="go-volume"
+            onClick={() => setActive('volumeMap')}
+          >
+            go-volume
+          </button>
+          <button
+            type="button"
+            data-testid="go-story"
+            onClick={() => setActive('storyFrame')}
+          >
+            go-story
+          </button>
+        </>
+      )
+    }
+
+    const { container } = render(
+      <MarkerRevisionProvider>
+        <MarkersLoader issues={[storyIssue]} startStream={false}>
+          <StreamDriver>
+            {(api) => {
+              driver = api
+              return <DeckHarness />
+            }}
+          </StreamDriver>
+        </MarkersLoader>
+      </MarkerRevisionProvider>,
+    )
+
+    act(() => {
+      driver!.start(storyIssue)
+      driver!.delta('cosmos')
+      driver!.done('complete')
+    })
+    await waitFor(() => {
+      expect(container.querySelector('.rx-host, .aw-rewrite-fallback')).not.toBeNull()
+    })
+
+    await userEvent.click(screen.getByTestId('go-volume'))
+    await userEvent.click(screen.getByTestId('go-story'))
+    await waitFor(() => {
+      expect(container.querySelectorAll('.rx-host, .aw-rewrite-fallback').length).toBe(1)
+    })
+
+    await userEvent.click(screen.getByTestId('reload-new-run'))
+    await waitFor(() => {
+      expect(container.querySelector('.rx-host, .aw-rewrite-fallback')).toBeNull()
+      expect(
+        container.querySelector('.aw-marker-card-rail')?.getAttribute('data-ai-active'),
+      ).not.toBe('true')
+    })
+  })
+
+  it('T5-4. accept success clears surface + AI-active; accept IPC reject keeps slot open', async () => {
+    const onAcceptRevision = vi.fn()
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+      onAcceptRevision,
+    })
+    const { container } = render(ui)
+
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+      getDriver().done('complete')
+    })
+    const toolbar = await waitForToolbar(container)
+    await act(async () => {
+      fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
+    })
+    await waitFor(() => {
+      expect(onAcceptRevision).toHaveBeenCalled()
+      expect(container.querySelector('.rx-host')).toBeNull()
+      expect(container.querySelector('.rx-toolbar')).toBeNull()
+    })
+    expect(container.querySelector('.aw-marker-card-rail')?.getAttribute('data-ai-active')).not.toBe(
+      'true',
+    )
+
+    // Reject path on a fresh stream.
+    cleanup()
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision).mockRejectedValueOnce(
+      new Error('accept-denied'),
+    )
+    const onAccept2 = vi.fn()
+    const { ui: ui2, getDriver: getDriver2 } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+      onAcceptRevision: onAccept2,
+    })
+    const { container: c2 } = render(ui2)
+    act(() => {
+      getDriver2().start(storyIssue, 'stream-rej')
+      getDriver2().delta('cosmos', 'stream-rej')
+      getDriver2().done('complete', 'stream-rej')
+    })
+    const tb2 = await waitForToolbar(c2)
+    await act(async () => {
+      fireEvent.click(within(tb2).getByRole('button', { name: '接受修改' }))
+    })
+    await waitFor(() => {
+      expect(onAccept2).not.toHaveBeenCalled()
+      expect(c2.querySelector('.rx-toolbar')).not.toBeNull()
+      expect(within(tb2).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    })
+  })
+
+  it('T5-5. 还原 clears surface and AI-active projections', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+      getDriver().done('complete')
+    })
+    const toolbar = await waitForToolbar(container)
+    await waitFor(() => {
+      assertDualCardAiActive(container)
+    })
+    await act(async () => {
+      fireEvent.click(within(toolbar).getByRole('button', { name: '放弃并还原' }))
+    })
+    await waitFor(() => {
+      expect(container.querySelector('.rx-host')).toBeNull()
+      expect(container.querySelector('.rx-toolbar')).toBeNull()
+    })
+    expect(container.querySelector('.aw-marker-card-rail')?.getAttribute('data-ai-active')).not.toBe(
+      'true',
+    )
+  })
+
+  it('T5-6. retry clears reviewing preview and starts a fresh sessionId', async () => {
+    const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+    start.mockResolvedValue({
+      sessionId: 'session-retry',
+      baselineRevision: 'baseline-1',
+      issueId: storyIssue.id,
+    })
+
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+      getDriver().done('complete')
+    })
+    const toolbar = await waitForToolbar(container)
+    const callsBefore = start.mock.calls.length
+    await act(async () => {
+      fireEvent.click(within(toolbar).getByRole('button', { name: '重试生成' }))
+    })
+    await waitFor(() => {
+      expect(start.mock.calls.length).toBeGreaterThan(callsBefore)
+      // Fresh session is running but has no OPERATION yet — rewrite surface waits.
+      expect(container.querySelector('.rx-host, .aw-rewrite-fallback')).toBeNull()
+    })
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookId: 'book-1',
+        issueId: storyIssue.id,
+      }),
+    )
+    act(() => {
+      getDriver().start(storyIssue, 'session-retry')
+      getDriver().delta('cosmos-2', 'session-retry')
+    })
+    await waitFor(() => {
+      expect(container.querySelectorAll('.rx-host, .aw-rewrite-fallback')).toHaveLength(1)
+    })
+  })
+
+  it('T5-7. 看原文/看改文 leaves dual-card data-ai-active / data-selected unchanged', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('cosmos')
+      getDriver().done('complete')
+    })
+    const toolbar = await waitForToolbar(container)
+    await waitFor(() => assertDualCardAiActive(container))
+
+    const rail = container.querySelector('.aw-marker-card-rail')!
+    const inline = container.querySelector('.aw-marker-card:not(.aw-marker-card-rail)')!
+    const before = {
+      railAi: rail.getAttribute('data-ai-active'),
+      inlineAi: inline.getAttribute('data-ai-active'),
+      railSel: rail.getAttribute('data-selected'),
+      inlineSel: inline.getAttribute('data-selected'),
+    }
+
+    fireEvent.click(within(toolbar).getByRole('button', { name: '看原文' }))
+    await waitFor(() => {
+      expect(container.querySelector('.rx-host')?.textContent).toContain('world')
+    })
+    expect(rail.getAttribute('data-ai-active')).toBe(before.railAi)
+    expect(inline.getAttribute('data-ai-active')).toBe(before.inlineAi)
+    expect(rail.getAttribute('data-selected')).toBe(before.railSel)
+    expect(inline.getAttribute('data-selected')).toBe(before.inlineSel)
+
+    fireEvent.click(within(toolbar).getByRole('button', { name: '看改文' }))
+    await waitFor(() => {
+      expect(container.querySelector('.rx-host')?.textContent).toContain('cosmos')
+    })
+    expect(rail.getAttribute('data-ai-active')).toBe(before.railAi)
+    expect(inline.getAttribute('data-ai-active')).toBe(before.inlineAi)
+  })
+
+  it('T5-8. roles fail-closed — session may run but surface never mounts', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'roles',
+      value: ROLES_RAW,
+      issues: [rolesIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(rolesIssue)
+      getDriver().delta('洞察力')
+      getDriver().done('reviewing')
+    })
+    await waitFor(() => {
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+  })
+
+  it('T5-8-bookRules. bookRules fail-closed — session may run but surface never mounts', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'bookRules',
+      value: BOOK_RULES_RAW,
+      issues: [rulesIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(rulesIssue)
+      getDriver().delta('关键句必须绝对硬。')
+      getDriver().done('reviewing')
+    })
+    await waitFor(() => {
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+  })
+
+  it('T5-8b. pendingHooks fail-closed — session may run but surface never mounts', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'pendingHooks',
+      value: TABLE_RAW,
+      issues: [tableIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(tableIssue)
+      getDriver().delta('银钥')
+      getDriver().done('reviewing')
+    })
+    await waitFor(() => {
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+  })
+
+  it('T5-8c. volumeMap fail-closed — session may run but surface never mounts', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'volumeMap',
+      value: VOLUME_RAW,
+      issues: [volumeIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(volumeIssue)
+      getDriver().delta('驶离港口。')
+      getDriver().done('reviewing')
+    })
+    await waitFor(() => {
+      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    })
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+  })
+
+  it('T5-9. unresolved issue accepts canonical native result; fallback never returns', async () => {
+    const unresolved: MarkerIssue = {
+      ...storyIssue,
+      anchor: { matchQuality: 'none' },
+    }
+    const sidecarField = 'FULL_SIDECAR_STORY_FRAME_BODY'
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision).mockResolvedValueOnce({
+      content: sidecarField,
+      rebased: false,
+    })
+    const onAcceptRevision = vi.fn()
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [unresolved],
+      onAcceptRevision,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(unresolved)
+      getDriver().delta('mystery', 'session-1', storyIssue)
+      getDriver().done('complete')
+    })
+    await waitForRewriteHost(container)
+    expect(container.querySelector('.aw-rewrite-fallback')).toBeNull()
+    const toolbar = await waitForToolbar(container)
+    await act(async () => {
+      fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
+    })
+    await waitFor(() => {
+      expect(onAcceptRevision).toHaveBeenCalledWith('storyFrame', sidecarField)
+      expect(container.querySelector('.rx-host, .rx-toolbar')).toBeNull()
+    })
+  })
+
+  it('T5-10. start IPC reject → card failed status; no rewrite surface', async () => {
+    vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream).mockRejectedValueOnce(
+      new Error('start-boom'),
+    )
+    const { container } = render(
+      harness({
+        field: 'storyFrame',
+        value: STORY_TEXT,
+        issues: [storyIssue],
+      }),
+    )
+    const railAi = container.querySelector(
+      '.aw-marker-card-rail .aw-marker-btn-primary',
+    ) as HTMLButtonElement
+    await userEvent.click(railAi ?? (await screen.findAllByRole('button', { name: 'AI 改' }))[0]!)
+    await waitFor(() => {
+      expect(container.querySelector('.aw-marker-revision-status.is-failed')).not.toBeNull()
+    })
+    expect(container.textContent ?? '').toContain('改写失败')
+    expect(container.textContent ?? '').toContain('start-boom')
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+    assertNoCardStreamDom(container)
+  })
+
+  it('T5-11. terminal failed clears rewrite slot; card shows 改写失败 (not AI-active)', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storyIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(storyIssue)
+      getDriver().delta('partial')
+      getDriver().done('failed', 'session-1', 'boom')
+    })
+    await waitFor(() => {
+      expect(container.querySelector('.rx-toolbar, .rx-host')).toBeNull()
+      expect(container.querySelector('.aw-marker-revision-status.is-failed')).not.toBeNull()
+    })
+    expect(container.textContent ?? '').toContain('改写失败')
+    expect(container.querySelector('.aw-marker-card-rail')?.getAttribute('data-ai-active')).not.toBe(
+      'true',
+    )
+  })
+})

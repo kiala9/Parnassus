@@ -1,0 +1,465 @@
+// @vitest-environment node
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const repoRoot = join(here, '../../../../..')
+const css = readFileSync(join(here, 'p1-additions.css'), 'utf8')
+const engagedCss = readFileSync(join(here, 'engaged-cards.css'), 'utf8')
+const globals = readFileSync(join(here, 'globals.css'), 'utf8')
+const sectionRewrite = readFileSync(
+  join(
+    here,
+    '../components/canvas/architect-workshop/useSectionRewrite.ts',
+  ),
+  'utf8',
+)
+const mockup = readFileSync(
+  join(repoRoot, 'designs/picker-codesign/cards/codex-draftstrip-focus-window-v4-audit-glass.html'),
+  'utf8',
+)
+
+const MOCKUP_SHA = '5a29e459a3ba48f1d7ae0f5fce81e54b9d657493ca1451f2a7e208ea96c73287'
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function normalize(value: string): string {
+  return value.replace(/\s+/g, '')
+}
+
+function ruleBody(source: string, selector: string): string {
+  const match = source.match(new RegExp(`${escapeRegExp(selector)}\\s*\\{([^{}]*)\\}`))
+  expect(match, `missing rule ${selector}`).not.toBeNull()
+  return normalize(match?.[1] ?? '')
+}
+
+function expectDeclarations(selector: string, declarations: readonly string[]): void {
+  const body = ruleBody(css, selector)
+  for (const declaration of declarations) {
+    expect(body, `${selector} missing ${declaration}`).toContain(normalize(declaration))
+  }
+}
+
+describe('G1R Draft Viewer frozen source', () => {
+  it('pins the selected mockup and its required source selectors', () => {
+    expect(createHash('sha256').update(mockup).digest('hex')).toBe(MOCKUP_SHA)
+    for (const selector of [
+      '.cvo-workshop-body',
+      '.cvo-viewer',
+      '.cvo-deck-head',
+      '.cvo-slide-head',
+      '.cvo-slide-grid',
+      '.cvo-section-edge',
+    ]) {
+      expect(mockup).toContain(selector)
+    }
+  })
+})
+
+describe('G1R Draft Viewer header port', () => {
+  it('ports the shell and fixed three-zone header declarations', () => {
+    expectDeclarations('.aw-body', [
+      'grid-template-columns:minmax(0,1fr)',
+      'gap:8px',
+      'padding:10px 16px 12px',
+    ])
+    expectDeclarations('.aw-draft-viewer', [
+      'container-name:draft-viewer',
+      'container-type:inline-size',
+      'min-width:0',
+      'border:1px solid var(--brand-border)',
+      'border-radius:var(--r-lg)',
+      'repeating-linear-gradient(115deg,rgba(255,255,255,.014) 0 2px,transparent 2px 8px)',
+      'box-shadow:0 8px 24px rgba(0,0,0,.36)',
+    ])
+    expectDeclarations('.aw-deck-head', [
+      'height:58px',
+      'grid-template-columns:152px minmax(0,1fr) minmax(96px,max-content)',
+      'gap:8px',
+      'padding:7px 11px',
+      'border-bottom:1px solid var(--border)',
+    ])
+    expectDeclarations('.aw-section-progress', [
+      'width:min(100%,480px)',
+      'justify-self:start',
+    ])
+    expectDeclarations('.aw-viewer-state', [
+      'min-width:96px',
+      'justify-content:flex-end',
+    ])
+    expectDeclarations('.aw-viewer-status-chip', ['flex:0 0 auto'])
+    expectDeclarations('.aw-viewer-number', ['font:700 28px/.9 var(--font-mono)'])
+    expectDeclarations('.aw-viewer-score', [
+      'flex:0 0 auto',
+      'color:var(--gold)',
+      'font:700 17px/1 var(--font-mono)',
+    ])
+  })
+
+  it('removes the old glass overlay and compensating viewer margin', () => {
+    expect(css).not.toMatch(/\.aw-draft-viewer::before\s*\{/)
+    expect(ruleBody(css, '.aw-draft-viewer')).not.toMatch(/(?:^|;)margin:/)
+  })
+})
+
+describe('G1R Draft Viewer slide and edge port', () => {
+  it('ports the direct slide frame declarations', () => {
+    expectDeclarations('.aw-section-slide', [
+      'height:100%',
+      'flex:0 0 100%',
+      'padding:8px 49px 10px',
+    ])
+    expectDeclarations('.aw-section-header', [
+      'height:39px',
+      'padding:0 10px',
+      'border:1px solid var(--border)',
+      'border-radius:var(--r-md) var(--r-md) 0 0',
+    ])
+    expectDeclarations('.aw-slide-grid', [
+      'position:relative',
+      'grid-template-columns:minmax(0,1fr)',
+      'border:1px solid var(--border)',
+      'border-top:0',
+      'background:rgba(21,17,15,.58)',
+    ])
+    expectDeclarations('.aw-section-canvas', [
+      'overflow:auto',
+      'padding:12px 13px',
+    ])
+    expectDeclarations('.aw-section-edge', ['width:41px', 'height:128px', 'gap:7px'])
+    expectDeclarations('.aw-edge-label', ['writing-mode:vertical-rl'])
+  })
+
+  it('rejects approximate wrappers and layout-bearing transitions', () => {
+    expect(css).not.toMatch(/\.aw-slide-main\s*\{/)
+    expect(css).not.toMatch(/display\s*:\s*contents/)
+    for (const transition of css.matchAll(
+      /\.aw-(?:section|slide|deck|comment|marker|volume)[^{}]*\{[^{}]*transition(?:-property)?\s*:\s*([^;}]+)/g,
+    )) {
+      expect(transition[1] ?? '').not.toMatch(
+        /\b(?:all|width|flex-basis|grid-template|left|right)\b/,
+      )
+    }
+  })
+})
+
+describe('G1 rail AI-active action pulse', () => {
+  it('defines a reduced-motion-safe pulse for the rail AI button', () => {
+    expect(css).toMatch(
+      /\.aw-marker-card-rail\s+\.aw-marker-btn-primary(?:\.is-ai-active|\[data-ai-active="true"\])/,
+    )
+    expect(css).toContain('animation:aw-rail-ai-pulse')
+    expect(css).toMatch(
+      /@media\s*\(prefers-reduced-motion:reduce\)[\s\S]*?\.aw-marker-card-rail\s+\.aw-marker-btn-primary[\s\S]*?animation:none/,
+    )
+  })
+})
+
+describe('G1 flattened reading surface', () => {
+  it('ports direct-film section content and CM host density', () => {
+    expectDeclarations('.aw-section-content', [
+      'padding:0',
+      'overflow:visible',
+      'border:0',
+      'border-radius:0',
+      'background:transparent',
+      'font:400 10px/1.62 var(--font-sans)',
+      'color:var(--text-2)',
+    ])
+    expectDeclarations('.aw-cm-host', [
+      'padding:0',
+      'border:0',
+      'background:transparent',
+    ])
+    expectDeclarations('.aw-cm-host[data-editable="true"]', [
+      'padding:10px 11px',
+      'border:1px solid var(--brand-border)',
+      'border-radius:var(--r-sm)',
+      'background:var(--color-app)',
+    ])
+  })
+
+  it('keeps live-preview tables on the 9px direct-film scale', () => {
+    expectDeclarations('.aw-cm-host .cm-lp-table-row', ['font-size:9px'])
+    expectDeclarations('.aw-cm-host .cm-lp-table', ['font:400 9px/1.55 var(--font-sans)'])
+    expectDeclarations('.aw-cm-host .cm-lp-table thead th', ['padding:3px 6px'])
+    expectDeclarations('.aw-cm-host .cm-lp-table tbody td', ['padding:3px 6px'])
+    expectDeclarations('.aw-cm-host .cm-lp-table-wrap', ['overflow-x:auto'])
+    expect(ruleBody(css, '.aw-cm-host .cm-lp-table-row')).not.toMatch(/font-size:13px/)
+    expect(ruleBody(css, '.aw-cm-host .cm-lp-table')).not.toMatch(/font:400 13px/)
+    expect(ruleBody(css, '.aw-cm-host .cm-lp-table-wrap')).not.toMatch(
+      /overflow-y:(?:auto|scroll)/,
+    )
+  })
+
+  it('rejects nested vertical scrollers on content surfaces', () => {
+    for (const selector of [
+      '.aw-section-content',
+      '.aw-cm-host',
+      '.aw-role-card',
+      '.aw-bookrules-form',
+    ]) {
+      const body = ruleBody(css, selector)
+      expect(body, selector).not.toMatch(/overflow-y:(?:auto|scroll)/)
+    }
+  })
+})
+
+describe('G1 adaptive comment rail bands', () => {
+  it('uses container queries instead of viewport display:none', () => {
+    expect(css).not.toMatch(
+      /@media\s*\(max-width:1100px\)[^{]*\{[^}]*\.aw-comment-rail\s*\{[^}]*display\s*:\s*none/s,
+    )
+    expect(css).toContain('@container draft-viewer (max-width:519px)')
+    expect(css).toContain('@container draft-viewer (min-width:520px) and (max-width:759px)')
+    expect(css).toContain('@container draft-viewer (min-width:760px)')
+  })
+
+  it('keeps overlay base and immersive permanent-rail declarations', () => {
+    const overlay = ruleBody(css, '.aw-comment-rail')
+    expect(overlay).toContain(normalize('position:absolute'))
+    expect(overlay).toContain(normalize('inset:0 0 0 auto'))
+    expect(overlay).toContain(normalize('visibility:hidden'))
+    expect(overlay).toMatch(/opacity|transform/)
+
+    expect(css).toMatch(
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?grid-template-columns:minmax\(0,1fr\) 205px/,
+    )
+    expect(css).toMatch(
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\{[^}]*position:relative/,
+    )
+    expect(css).toMatch(
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\{[^}]*visibility:visible/,
+    )
+    expect(css).toMatch(
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\{[^}]*transform:none/,
+    )
+  })
+
+  it('C1: overlay blur vs immersive solid film', () => {
+    // overlay base (the .aw-comment-rail base rule) gains blur + mixed backing:
+    expectDeclarations('.aw-comment-rail', [
+      'background:color-mix(in srgb, var(--color-panel) 88%, transparent)',
+      '-webkit-backdrop-filter:blur(14px) saturate(1.35)',
+      'backdrop-filter:blur(14px) saturate(1.35)',
+    ])
+    // immersive band kills blur and restores the mockup solid:
+    // Match the full min-width:760px container (single-level nested braces).
+    const immersive = css.match(
+      /@container draft-viewer \(min-width:760px\)\{(?:[^{}]|\{[^{}]*\})*\}/,
+    )![0]
+    expect(immersive).toContain('backdrop-filter:none')
+    expect(immersive).toContain('-webkit-backdrop-filter:none')
+    expect(immersive).toContain('background:rgba(28,25,23,.72)')
+    // reduced-transparency fallback exists:
+    expect(css).toMatch(
+      /@media \(prefers-reduced-transparency: ?reduce\)\{[^}]*\.aw-comment-rail\{[^}]*backdrop-filter:none/s,
+    )
+  })
+})
+
+describe('Task 6 rail responsive density', () => {
+  it('centers rail action labels and keeps them on one line', () => {
+    expectDeclarations('.aw-marker-rail-actions .aw-marker-btn', [
+      'justify-content:center',
+      'white-space:nowrap',
+    ])
+  })
+
+  it('keeps every CJK-bearing rail declaration at or above 10px', () => {
+    const CJK_RAIL_SELECTORS = [
+      '.aw-marker-card-rail .aw-marker-badge',
+      '.aw-marker-card-rail .aw-marker-dim',
+      '.aw-marker-card-rail .aw-marker-desc',
+      '.aw-marker-card-rail .aw-marker-sugg',
+      '.aw-marker-rail-actions .aw-marker-btn',
+    ]
+
+    for (const selector of CJK_RAIL_SELECTORS) {
+      const body = ruleBody(css, selector)
+      const sizes = [
+        ...body.matchAll(/font:\d{3}([\d.]+)px/g),
+        ...body.matchAll(/font-size:([\d.]+)px/g),
+      ]
+      expect(sizes.length, `${selector} declares no font size`).toBeGreaterThan(0)
+      for (const match of sizes) {
+        expect(Number(match[1]), `${selector} ${match[0]}`).toBeGreaterThanOrEqual(10)
+      }
+    }
+  })
+})
+
+describe('Task 7 version drawer row geometry', () => {
+  it('uses fixed rows instead of distributing available drawer height', () => {
+    expectDeclarations('.aw-version-drawer .aw-version-row', [
+      'flex:0 0 auto',
+      'min-height:34px',
+    ])
+    expect(css).not.toMatch(/\.aw-version-drawer \.aw-version-row\{[^}]*flex:1/s)
+  })
+})
+
+describe('Task 7 volume map selector geometry', () => {
+  it('ports the flexible selector-as-subject geometry', () => {
+    expectDeclarations('.aw-volume-sequence', [
+      'display:flex',
+      'gap:7px',
+      'overflow-x:auto',
+      'overflow-y:visible',
+    ])
+    expectDeclarations('.aw-volume-card', ['flex:0 0 92px'])
+    expectDeclarations('.aw-volume-card.is-active', [
+      'flex-basis:min(460px,calc(100% - 16px))',
+    ])
+    expectDeclarations('.aw-volume-card-body', [
+      'grid-template-columns:minmax(0,1.1fr) minmax(145px,.9fr)',
+    ])
+  })
+
+  it('pins cascade-sensitive volume vocabulary against generic content rules', () => {
+    expectDeclarations('.aw-volume-map .aw-volume-block p', [
+      'margin:0 0 4px',
+      'color:inherit',
+      'text-indent:0',
+    ])
+    expectDeclarations('.aw-volume-map .aw-volume-block ol', [
+      'margin:0',
+      'padding-left:14px',
+    ])
+    expectDeclarations('.aw-volume-map .aw-volume-copy strong', [
+      'font:650 8.5px/1.15 var(--font-serif)',
+    ])
+    expectDeclarations('.aw-volume-map .aw-volume-pacing p', ['margin:0'])
+  })
+
+  it('flattens the active card under the narrow container band', () => {
+    expect(css).toMatch(
+      /@container draft-viewer \(max-width:519px\)[\s\S]*?\.aw-volume-card\.is-active\{[^}]*flex-basis:calc\(100% - 8px\)/,
+    )
+    expect(css).toMatch(
+      /@container draft-viewer \(max-width:519px\)[\s\S]*?\.aw-volume-card-body\{[^}]*grid-template-columns:minmax\(0,1fr\)/,
+    )
+  })
+})
+
+describe('D3 Task 5 audit preview island CSS', () => {
+  it('declares fixed island geometry + overscroll containment in p1-additions', () => {
+    const island = ruleBody(css, '.aw-audit-island')
+    expect(island).toContain(normalize('position:fixed'))
+    expect(island).toContain(normalize('overscroll-behavior:none'))
+    expect(island).not.toMatch(/transition/)
+    const body = ruleBody(css, '.aw-audit-island .aw-audit-body')
+    expect(body).toContain(normalize('overscroll-behavior:contain'))
+  })
+
+  it('mirrors the direct-child panel shell override in both cascade owners', () => {
+    for (const source of [css, engagedCss]) {
+      const body = ruleBody(source, '.aw-audit-island>.aw-audit-panel')
+      expect(body).toContain(normalize('margin:0'))
+      expect(body).toContain(normalize('min-height:0'))
+    }
+  })
+})
+
+describe('D3 Task 6 single body and audit pane fit', () => {
+  it('retires the workshop audit column and its old viewport stack rule', () => {
+    expectDeclarations('.aw-body', ['grid-template-columns:minmax(0,1fr)'])
+    expect(css).not.toMatch(/@media\s*\(max-width:1100px\)[^{]*\{[^}]*\.aw-body/s)
+  })
+
+  it('pins the transcript audit pane shell in both cascade owners', () => {
+    for (const source of [css, engagedCss]) {
+      expect(source).toMatch(/\.rs-audit-host \.aw-audit-panel\{[^}]*margin:0/s)
+    }
+  })
+
+  it('keeps the transcript host clipped so the audit body owns vertical scroll', () => {
+    expect(globals).toMatch(/\.rs-audit-host\{[^}]*overflow:hidden/s)
+    expect(globals).not.toMatch(/\.rs-audit-host\{[^}]*overflow-y:auto/s)
+  })
+
+  it('distinguishes the on-board audit trigger from its idle treatment', () => {
+    expectDeclarations('.aw-header-audit-btn[aria-pressed="true"]', [
+      'background:rgb(53,36,33)',
+    ])
+  })
+})
+
+describe('D2 Task 4 inline issue card film port', () => {
+  it('ports slot geometry, engaged film card, and single rail pulse owner', () => {
+    expectDeclarations('.aw-cm-issue-card-slot', [
+      'width:100%',
+      'display:grid',
+      'justify-items:start',
+      'padding:8px 6px 2px 16px',
+    ])
+    for (const decl of [
+      'width:min(365px,100%)',
+      'padding:11px',
+      'border-radius:var(--r-md)',
+      'animation:aw-inline-comment-in var(--t-base) var(--ease-out)',
+    ]) {
+      expect(engagedCss).toMatch(
+        new RegExp(
+          `\\.aw-marker-card\\{[^}]*${decl.replace(/[().,*+?[\]{}|^$\\/-]/g, '\\$&')}`,
+          's',
+        ),
+      )
+    }
+    expect(engagedCss).toMatch(/\.aw-marker-card::before\{[^}]*transform:rotate\(45deg\)/s)
+    expect(engagedCss).toMatch(/@keyframes aw-inline-comment-in/)
+    expect(engagedCss).toMatch(
+      /@media \(prefers-reduced-motion:reduce\)\{[^}]*\.aw-marker-card\{[^}]*animation:none/s,
+    )
+    expect(engagedCss).toMatch(
+      /\.aw-marker-card\[data-ai-active="true"\]\{[^}]*background:linear-gradient/s,
+    )
+    expect(engagedCss).toMatch(
+      /\.aw-marker-card\[data-ai-active="true"\]\{[^}]*box-shadow:0 0 0 1px/s,
+    )
+    // Single live pulse owner remains the rail contract in p1.
+    expect(css).toContain('animation:aw-rail-ai-pulse')
+    expect(css).toMatch(/@keyframes aw-rail-ai-pulse/)
+    expect(css).toMatch(
+      /@media\s*\(prefers-reduced-motion:reduce\)[\s\S]*?\.aw-marker-card-rail\s+\.aw-marker-btn-primary[\s\S]*?animation:none/,
+    )
+    expect(css).not.toContain('aw-ai-active-pulse')
+    expect(engagedCss).not.toContain('aw-ai-active-pulse')
+    // Deletions in the engaged owner; CompactCard keeps section-tag CSS.
+    expect(engagedCss).not.toContain('.aw-marker-sugg-toggle')
+    expect(engagedCss).toContain('.aw-marker-section-tag')
+    expect(engagedCss).not.toMatch(/\.aw-marker-card\.aw-marker-has-stream/)
+    expect(engagedCss).not.toMatch(/\.aw-marker-stream(?:-|\{)/)
+    expect(engagedCss).not.toContain('.aw-marker-actions-stream')
+  })
+})
+
+describe('D2 Task 2 shared section rewrite primitives', () => {
+  it('owns the ported rx-toolbar vocabulary in globals', () => {
+    expect(globals).toContain('.rx-toolbar')
+    expect(globals).toContain(
+      '/* ported verbatim from feat/gui-rewrite 606f5d64 (p1-additions L898-976) — unify into one shared file at branch integration */',
+    )
+
+    const rxToolbarOwner = /(?:^|[{};,])\s*\.rx-toolbar(?![-_a-zA-Z0-9])/m
+    const p1WithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '')
+
+    // Ancestor-context overrides may target the shared toolbar, but p1 must
+    // never re-own the base selector or any vocabulary beneath that owner.
+    expect('.aw-rewrite-slot .rx-toolbar{position:relative}').not.toMatch(rxToolbarOwner)
+    expect('.rx-toolbar{display:flex}').toMatch(rxToolbarOwner)
+    expect('.rx-toolbar .rx-btn{display:inline-flex}').toMatch(rxToolbarOwner)
+    expect(p1WithoutComments).not.toMatch(rxToolbarOwner)
+  })
+
+  it('keeps the Workshop adapter independent from editor-only rewrite hosts', () => {
+    expect(sectionRewrite).not.toMatch(
+      /use-editor-rewrite|EditorRewriteOverlay|EditorDivision|RedactionToolbar/,
+    )
+  })
+})

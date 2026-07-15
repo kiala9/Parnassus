@@ -963,6 +963,9 @@ const api = {
     onBookBibleRevisionDelta: (
       cb: (p: RendererEvents['event:bookbible-revision-delta']) => void,
     ): (() => void) => subscribe('event:bookbible-revision-delta', cb),
+    onBookBibleRevisionOperation: (
+      cb: (p: RendererEvents['event:bookbible-revision-operation']) => void,
+    ): (() => void) => subscribe('event:bookbible-revision-operation', cb),
     onBookBibleRevisionDone: (
       cb: (p: RendererEvents['event:bookbible-revision-done']) => void,
     ): (() => void) => subscribe('event:bookbible-revision-done', cb),

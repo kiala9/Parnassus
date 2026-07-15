@@ -1,0 +1,1038 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DraftAppliedEdit } from '@muses/writing-core'
+import type {
+  MarkerIssue,
+  MarkerResult,
+  SectionRevisionChange,
+} from '../../../../../shared/ipc-contract'
+import {
+  MarkerRevisionProvider,
+  useMarkerRevision,
+} from './MarkerRevisionContext'
+import { SectionRewriteToolbar } from './SectionRewriteToolbar'
+import {
+  createSectionRewriteTrace,
+  syncSectionRewriteTrace,
+  useSectionRewrite,
+} from './useSectionRewrite'
+
+const issue: MarkerIssue = {
+  id: 'issue-1',
+  dimension: '角色区分度',
+  severity: 'warn',
+  section: 'roles',
+  evidence: 'old role text',
+  description: 'needs stronger contrast',
+  suggestion: 'rewrite role tags',
+  anchor: { matchQuality: 'exact', charStart: 0, charEnd: 13 },
+}
+
+const storyIssue: MarkerIssue = {
+  id: 'story-1',
+  dimension: '世界一致性',
+  severity: 'warn',
+  section: 'storyFrame',
+  evidence: 'old world',
+  description: 'needs a firmer rule',
+  suggestion: 'rewrite world rule',
+  anchor: { matchQuality: 'exact', charStart: 0, charEnd: 9 },
+}
+
+const markerResult: MarkerResult = {
+  issues: [issue, storyIssue],
+  runId: 'run-1',
+  generatedAt: '2026-06-15T00:00:00.000Z',
+  model: 'gpt-5.5',
+  provider: 'opencode-go',
+  promptRef: 'prompt',
+  markerStatus: 'complete',
+}
+
+type HookArgs = Parameters<typeof useSectionRewrite>[0]
+
+const defaultArgs: HookArgs = {
+  field: 'roles',
+  issues: markerResult.issues,
+  bookId: 'book-1',
+}
+
+function TestWrapper({ children }: { children: ReactNode }) {
+  return <MarkerRevisionProvider>{children}</MarkerRevisionProvider>
+}
+
+function renderAdapter(args: HookArgs = defaultArgs) {
+  return renderHook(
+    (props: HookArgs) => {
+      const rewrite = useSectionRewrite(props)
+      const marker = useMarkerRevision()
+      return { rewrite, marker }
+    },
+    { initialProps: args, wrapper: TestWrapper },
+  )
+}
+
+type AdapterHarness = ReturnType<typeof renderAdapter>
+
+function deferred<T>() {
+  let resolve: ((value: T) => void) | undefined
+  let reject: ((reason?: unknown) => void) | undefined
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return {
+    promise,
+    resolve: (value: T) => resolve?.(value),
+    reject: (reason?: unknown) => reject?.(reason),
+  }
+}
+
+function makeChange(oldText: string, newText: string, from = 0): SectionRevisionChange {
+  return { id: 'change-1', from, to: from + oldText.length, oldText, newText }
+}
+
+function makeOperation(oldText: string, newText: string, baselineRevision = 'baseline-1'): DraftAppliedEdit {
+  return {
+    beforeRevision: 'rev-a',
+    afterRevision: 'rev-b',
+    operation: {
+      opId: 'op-1',
+      toolCallId: 'call-1',
+      attemptId: 'attempt-1',
+      baselineRevision,
+      issueIds: ['issue-1'],
+      summary: 'revise',
+      tool: 'replace_range',
+      range: { charStart: 0, charEnd: oldText.length },
+      oldText,
+      newText,
+    },
+    range: {
+      baselineRevision,
+      charStart: 0,
+      charEnd: oldText.length,
+      lineStart: 1,
+      lineEnd: 1,
+    },
+    stats: { added: newText.length, removed: oldText.length },
+  }
+}
+
+function loadMarkers(
+  harness: AdapterHarness,
+  issues: readonly MarkerIssue[] = markerResult.issues,
+): void {
+  const issueStates: Record<string, 'open'> = {}
+  for (const markerIssue of issues) issueStates[markerIssue.id] = 'open'
+  act(() => {
+    harness.result.current.marker.dispatch({
+      type: 'MARKERS_LOADED',
+      draftIndex: 0,
+      revision: 1,
+      markerResult: { ...markerResult, issues: [...issues] },
+      issueStates,
+    })
+  })
+}
+
+function startSession(
+  harness: AdapterHarness,
+  markerIssue: MarkerIssue = issue,
+  sessionId = 'session-1',
+): void {
+  act(() => {
+    harness.result.current.marker.dispatch({
+      type: 'START_AI_REVISE',
+      issueId: markerIssue.id,
+      section: markerIssue.section,
+      sessionId,
+      baselineRevision: 'baseline-1',
+    })
+  })
+}
+
+function applyOperation(
+  harness: AdapterHarness,
+  oldText: string,
+  newText: string,
+  sessionId = 'session-1',
+  opIndex = 0,
+): void {
+  act(() => {
+    harness.result.current.marker.dispatch({
+      type: 'AI_REVISE_OPERATION',
+      sessionId,
+      opIndex,
+      operation: makeOperation(oldText, newText),
+      changes: [makeChange(oldText, newText)],
+    })
+  })
+}
+
+function finishSession(
+  harness: AdapterHarness,
+  status: 'reviewing' | 'no_change' | 'failed' | 'aborted' | 'conflict',
+  sessionId = 'session-1',
+  reason?: string,
+): void {
+  act(() => {
+    harness.result.current.marker.dispatch({
+      type: 'AI_REVISE_DONE',
+      sessionId,
+      status,
+      ...(reason !== undefined ? { reason } : {}),
+    })
+  })
+}
+
+function startReviewingSlot(
+  harness: AdapterHarness,
+  oldText = 'old role text',
+  newText = 'new role text',
+  sessionId = 'session-1',
+): void {
+  startSession(harness, issue, sessionId)
+  applyOperation(harness, oldText, newText, sessionId)
+  finishSession(harness, 'reviewing', sessionId)
+}
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  vi.stubGlobal('muses', {
+    pipeline: {
+      startBookBibleRevisionStream: vi.fn(async () => ({
+        sessionId: 'session-2',
+        baselineRevision: 'baseline-2',
+        issueId: 'issue-1',
+      })),
+      acceptBookBibleRevision: vi.fn(async () => ({
+        content: 'ACCEPTED',
+        rebased: false,
+      })),
+      stopBookBibleRevisionStream: vi.fn(async () => undefined),
+      readWorkingSidecar: vi.fn(async () => null),
+    },
+  })
+})
+
+describe('useSectionRewrite', () => {
+  it('returns no slot when marker context has no streaming revision', () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('returns null slot after start without any operation', () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startSession(harness)
+
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('projects a streaming slot for an issue in this field once changes arrive', () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startSession(harness)
+    applyOperation(harness, 'old role text', 'new role text')
+
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      issueId: 'issue-1',
+      sessionId: 'session-1',
+      streamId: 'session-1',
+      section: 'roles',
+      phase: 'streaming',
+      terminalStatus: null,
+      candidate: 'new role text',
+      view: 'new',
+      anchorResolved: true,
+      originalText: 'old role text',
+    })
+  })
+
+  it('does not expose a streaming slot owned by another field', () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startSession(harness, storyIssue)
+    applyOperation(harness, 'old world', 'new world')
+
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('retains a complete candidate as a done slot across rerender', () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      phase: 'done',
+      terminalStatus: 'complete',
+      candidate: 'new role text',
+    })
+
+    harness.rerender({ ...defaultArgs })
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      phase: 'done',
+      terminalStatus: 'complete',
+      candidate: 'new role text',
+    })
+  })
+
+  it.each([
+    { status: 'failed' as const, reason: 'boom' },
+    { status: 'aborted' as const, reason: undefined },
+  ])('clears the slot on terminal $status and blocks accept', async ({ status, reason }) => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startSession(harness)
+    applyOperation(harness, 'old role text', 'new role text')
+    finishSession(harness, status, 'session-1', reason)
+
+    expect(harness.result.current.rewrite.slot).toBeNull()
+    if (harness.result.current.marker.state.mode === 'loaded') {
+      expect(harness.result.current.marker.state.revisions.roles).toMatchObject({
+        status,
+        changes: [],
+        ...(reason !== undefined ? { reason } : {}),
+      })
+    }
+
+    await act(async () => {
+      await harness.result.current.rewrite.accept()
+    })
+    expect(window.muses!.pipeline.acceptBookBibleRevision).not.toHaveBeenCalled()
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('accepts after IPC success, forwards accepted content, then clears the slot', async () => {
+    const onContentAccepted = vi.fn()
+    const harness = renderAdapter({ ...defaultArgs, onContentAccepted })
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+
+    const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+    const acceptDeferred = deferred<{ content: string; rebased: boolean }>()
+    accept.mockReturnValueOnce(acceptDeferred.promise)
+
+    let operation: Promise<void> | undefined
+    act(() => {
+      operation = harness.result.current.rewrite.accept()
+    })
+
+    expect(accept).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      draftIndex: 0,
+      sessionId: 'session-1',
+    })
+    expect(onContentAccepted).not.toHaveBeenCalled()
+    expect(harness.result.current.rewrite.slot?.phase).toBe('done')
+
+    await act(async () => {
+      acceptDeferred.resolve({ content: 'ACCEPTED', rebased: false })
+      await operation
+    })
+
+    expect(onContentAccepted).toHaveBeenCalledWith('ACCEPTED')
+    expect(harness.result.current.rewrite.slot).toBeNull()
+    expect(harness.result.current.marker.state).toMatchObject({
+      issueStates: { 'issue-1': 'accepted' },
+    })
+  })
+
+  it('skips accept dispatch when onContentAccepted throws', async () => {
+    const sentinel = new Error('projection sentinel')
+    const onContentAccepted = vi.fn(() => {
+      throw sentinel
+    })
+    const harness = renderAdapter({ ...defaultArgs, onContentAccepted })
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+
+    let operation: Promise<void> | undefined
+    act(() => {
+      operation = harness.result.current.rewrite.accept()
+    })
+    await act(async () => {
+      await operation
+    })
+
+    expect(onContentAccepted).toHaveBeenCalledWith('ACCEPTED')
+    expect(console.warn).toHaveBeenCalledWith('acceptBookBibleRevision failed:', sentinel)
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      sessionId: 'session-1',
+      phase: 'done',
+    })
+    expect(harness.result.current.marker.state).toMatchObject({
+      issueStates: { 'issue-1': 'open' },
+    })
+
+    await act(async () => {
+      await harness.result.current.rewrite.restore()
+    })
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('keeps the complete slot when accept IPC rejects', async () => {
+    const onContentAccepted = vi.fn()
+    const harness = renderAdapter({ ...defaultArgs, onContentAccepted })
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+      .mockRejectedValueOnce(new Error('accept failed'))
+
+    await act(async () => {
+      await harness.result.current.rewrite.accept()
+    })
+
+    expect(onContentAccepted).not.toHaveBeenCalled()
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      phase: 'done',
+      candidate: 'new role text',
+    })
+    expect(console.warn).toHaveBeenCalledWith(
+      'acceptBookBibleRevision failed:',
+      expect.any(Error),
+    )
+  })
+
+  it('serializes accept against competing accept, restore, retry, and stop actions', async () => {
+    const acceptDeferred = deferred<{ content: string; rebased: boolean }>()
+    const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+    accept.mockReturnValue(acceptDeferred.promise)
+    const onContentAccepted = vi.fn()
+    const harness = renderAdapter({ ...defaultArgs, onContentAccepted })
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+    const lifecycle = harness.result.current.rewrite
+
+    let owner: Promise<void> | undefined
+    let duplicate: Promise<void> | undefined
+    let restore: Promise<void> | undefined
+    let retry: Promise<void> | undefined
+    act(() => {
+      owner = lifecycle.accept()
+    })
+    await waitFor(() => {
+      expect(accept).toHaveBeenCalledTimes(1)
+    })
+    act(() => {
+      duplicate = lifecycle.accept()
+      restore = lifecycle.restore()
+      retry = lifecycle.retry('competing prompt')
+      lifecycle.stop()
+    })
+
+    const whilePending = {
+      acceptCalls: accept.mock.calls.length,
+      stopCalls: vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream).mock.calls.length,
+      startCalls: vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream).mock.calls.length,
+      phase: harness.result.current.rewrite.slot?.phase,
+    }
+    acceptDeferred.resolve({ content: 'ACCEPTED', rebased: false })
+    await act(async () => {
+      await Promise.all([owner, duplicate, restore, retry])
+    })
+
+    expect(whilePending).toEqual({
+      acceptCalls: 1,
+      stopCalls: 0,
+      startCalls: 0,
+      phase: 'done',
+    })
+    expect(onContentAccepted).toHaveBeenCalledTimes(1)
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('does not let a stale accept project or clear an externally replaced session', async () => {
+    const acceptDeferred = deferred<{ content: string; rebased: boolean }>()
+    const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+    accept.mockReturnValueOnce(acceptDeferred.promise)
+    const onContentAccepted = vi.fn()
+    const harness = renderAdapter({ ...defaultArgs, onContentAccepted })
+    loadMarkers(harness)
+    startReviewingSlot(harness, 'old role text', 'stale candidate')
+
+    let owner: Promise<void> | undefined
+    act(() => {
+      owner = harness.result.current.rewrite.accept()
+    })
+    await waitFor(() => {
+      expect(accept).toHaveBeenCalledTimes(1)
+    })
+    act(() => {
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_RETRY',
+        issueId: 'issue-1',
+        sessionId: 'session-1',
+      })
+      harness.result.current.marker.dispatch({
+        type: 'START_AI_REVISE',
+        issueId: 'issue-1',
+        section: 'roles',
+        sessionId: 'session-replacement',
+        baselineRevision: 'baseline-1',
+      })
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_OPERATION',
+        sessionId: 'session-replacement',
+        opIndex: 0,
+        operation: makeOperation('old role text', 'replacement text'),
+        changes: [makeChange('old role text', 'replacement text')],
+      })
+    })
+    expect(harness.result.current.rewrite.slot?.sessionId).toBe('session-replacement')
+
+    acceptDeferred.resolve({ content: 'ACCEPTED', rebased: false })
+    await act(async () => {
+      await owner
+    })
+
+    expect(onContentAccepted).not.toHaveBeenCalled()
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      sessionId: 'session-replacement',
+      phase: 'streaming',
+    })
+    expect(harness.result.current.marker.state).toMatchObject({
+      issueStates: { 'issue-1': 'open' },
+    })
+  })
+
+  it('releases lifecycle ownership after accept failure for explicit recovery', async () => {
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+      .mockRejectedValueOnce(new Error('accept failed'))
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+
+    await act(async () => {
+      await harness.result.current.rewrite.accept()
+    })
+    expect(harness.result.current.rewrite.slot?.phase).toBe('done')
+
+    await act(async () => {
+      await harness.result.current.rewrite.restore()
+    })
+    expect(window.muses!.pipeline.stopBookBibleRevisionStream).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      sessionId: 'session-1',
+    })
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('restores with a best-effort backend stop and clears the slot', async () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startSession(harness)
+    applyOperation(harness, 'old role text', 'new role text')
+
+    await act(async () => {
+      await harness.result.current.rewrite.restore()
+    })
+
+    expect(window.muses!.pipeline.stopBookBibleRevisionStream).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      sessionId: 'session-1',
+    })
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('keeps restore ownership until its best-effort stop settles', async () => {
+    const stopDeferred = deferred<void>()
+    const stop = vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream)
+    stop.mockReturnValue(stopDeferred.promise)
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startSession(harness)
+    applyOperation(harness, 'old role text', 'new role text')
+    const lifecycle = harness.result.current.rewrite
+
+    let owner: Promise<void> | undefined
+    let duplicate: Promise<void> | undefined
+    act(() => {
+      owner = lifecycle.restore()
+    })
+    await waitFor(() => {
+      expect(stop).toHaveBeenCalledTimes(1)
+    })
+    // Slot remains until stop settles; duplicate restore is busy-gated.
+    expect(harness.result.current.rewrite.slot).not.toBeNull()
+    act(() => {
+      duplicate = lifecycle.restore()
+      // stop() is intentionally not busy-gated and may fire a second IPC.
+      lifecycle.stop()
+    })
+
+    const restoreBusyCalls = stop.mock.calls.length
+    stopDeferred.resolve(undefined)
+    await act(async () => {
+      await Promise.all([owner!, duplicate!])
+    })
+
+    expect(restoreBusyCalls).toBeGreaterThanOrEqual(1)
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('lets the current session supersede a prior generation with a hung stop', async () => {
+    const oldStop = deferred<void>()
+    const currentStop = deferred<void>()
+    const stop = vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream)
+    stop
+      .mockReturnValueOnce(oldStop.promise)
+      .mockReturnValueOnce(currentStop.promise)
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startSession(harness)
+    applyOperation(harness, 'old role text', 'new role text')
+    const oldLifecycle = harness.result.current.rewrite
+
+    let oldRestore: Promise<void> | undefined
+    act(() => {
+      oldRestore = oldLifecycle.restore()
+    })
+    await waitFor(() => {
+      expect(stop).toHaveBeenNthCalledWith(1, {
+        bookId: 'book-1',
+        sessionId: 'session-1',
+      })
+    })
+
+    // Clear reducer ownership for the hung generation without settling its stop.
+    // sessionId-scoped busyRef must still allow the next session to restore.
+    act(() => {
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_REJECT',
+        issueId: 'issue-1',
+        sessionId: 'session-1',
+      })
+      harness.result.current.marker.dispatch({
+        type: 'START_AI_REVISE',
+        issueId: 'issue-1',
+        section: 'roles',
+        sessionId: 'session-2',
+        baselineRevision: 'baseline-1',
+      })
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_OPERATION',
+        sessionId: 'session-2',
+        opIndex: 0,
+        operation: makeOperation('old role text', 'session two text'),
+        changes: [makeChange('old role text', 'session two text')],
+      })
+    })
+    expect(harness.result.current.rewrite.slot?.sessionId).toBe('session-2')
+
+    const currentLifecycle = harness.result.current.rewrite
+    let currentRestore: Promise<void> | undefined
+    let staleRestore: Promise<void> | undefined
+    act(() => {
+      currentRestore = currentLifecycle.restore()
+    })
+    await waitFor(() => {
+      expect(stop).toHaveBeenNthCalledWith(2, {
+        bookId: 'book-1',
+        sessionId: 'session-2',
+      })
+    })
+    act(() => {
+      staleRestore = oldLifecycle.restore()
+    })
+
+    const beforeOldStopSettles = {
+      stopCalls: stop.mock.calls.map(([input]) => input.sessionId),
+      slot: harness.result.current.rewrite.slot,
+    }
+    currentStop.resolve(undefined)
+    await act(async () => {
+      await Promise.all([currentRestore!, staleRestore!])
+    })
+
+    expect(beforeOldStopSettles.stopCalls.slice(0, 2)).toEqual(['session-1', 'session-2'])
+    expect(beforeOldStopSettles.slot?.sessionId).toBe('session-2')
+    expect(harness.result.current.rewrite.slot).toBeNull()
+
+    oldStop.resolve(undefined)
+    await act(async () => {
+      await oldRestore!
+    })
+  })
+
+  it('maps stop to restore semantics while streaming', () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startSession(harness)
+    applyOperation(harness, 'old role text', 'new role text')
+
+    act(() => {
+      harness.result.current.rewrite.stop()
+    })
+
+    expect(window.muses!.pipeline.stopBookBibleRevisionStream).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      sessionId: 'session-1',
+    })
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      phase: 'streaming',
+      sessionId: 'session-1',
+    })
+  })
+
+  it('retries a reviewing session by clearing first and starting a new session with the prompt', async () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+
+    const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+    const startDeferred = deferred<{
+      sessionId: string
+      baselineRevision: string
+      issueId: string
+    }>()
+    start.mockReturnValueOnce(startDeferred.promise)
+
+    let operation: Promise<void> | undefined
+    act(() => {
+      operation = harness.result.current.rewrite.retry('p')
+    })
+
+    await waitFor(() => {
+      expect(start).toHaveBeenCalledWith({
+        bookId: 'book-1',
+        draftIndex: 0,
+        baseRevision: 1,
+        section: 'roles',
+        issueId: 'issue-1',
+        prompt: 'p',
+      })
+    })
+
+    await act(async () => {
+      startDeferred.resolve({
+        sessionId: 'session-2-retry',
+        baselineRevision: 'baseline-2',
+        issueId: issue.id,
+      })
+      await operation
+    })
+
+    expect(harness.result.current.rewrite.slot).toBeNull()
+    if (harness.result.current.marker.state.mode === 'loaded') {
+      expect(harness.result.current.marker.state.revisions.roles).toMatchObject({
+        sessionId: 'session-2-retry',
+        status: 'running',
+        changes: [],
+      })
+    }
+  })
+
+  it('keeps retry ownership while start is pending and blocks stale lifecycle closures', async () => {
+    const startDeferred = deferred<{
+      sessionId: string
+      baselineRevision: string
+      issueId: string
+    }>()
+    const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+    start.mockReturnValue(startDeferred.promise)
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+    const lifecycle = harness.result.current.rewrite
+
+    let owner: Promise<void> | undefined
+    let duplicate: Promise<void> | undefined
+    let accept: Promise<void> | undefined
+    let restore: Promise<void> | undefined
+    act(() => {
+      owner = lifecycle.retry('first prompt')
+    })
+    await waitFor(() => {
+      expect(start).toHaveBeenCalledTimes(1)
+    })
+    act(() => {
+      duplicate = lifecycle.retry('second prompt')
+      accept = lifecycle.accept()
+      restore = lifecycle.restore()
+      lifecycle.stop()
+    })
+
+    const whilePending = {
+      startCalls: start.mock.calls.length,
+      acceptCalls: vi.mocked(window.muses!.pipeline.acceptBookBibleRevision).mock.calls.length,
+      stopCalls: vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream).mock.calls.length,
+    }
+    startDeferred.resolve({
+      sessionId: 'session-2',
+      baselineRevision: 'baseline-2',
+      issueId: issue.id,
+    })
+    await act(async () => {
+      await Promise.all([owner, duplicate, accept, restore])
+    })
+
+    expect(whilePending).toEqual({
+      startCalls: 1,
+      acceptCalls: 0,
+      stopCalls: 1,
+    })
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('stops a stale retry result after markers identity supersedes its ownership', async () => {
+    const startDeferred = deferred<{
+      sessionId: string
+      baselineRevision: string
+      issueId: string
+    }>()
+    const orphanStop = deferred<void>()
+    const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+    const stop = vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream)
+    start.mockReturnValueOnce(startDeferred.promise)
+    stop
+      .mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(orphanStop.promise)
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+
+    let owner: Promise<void> | undefined
+    act(() => {
+      owner = harness.result.current.rewrite.retry('first prompt')
+    })
+    await waitFor(() => {
+      expect(start).toHaveBeenCalledTimes(1)
+    })
+
+    act(() => {
+      harness.result.current.marker.dispatch({
+        type: 'MARKERS_LOADED',
+        draftIndex: 0,
+        revision: 1,
+        markerResult: { ...markerResult, issues: [storyIssue] },
+        issueStates: { 'story-1': 'open' },
+      })
+    })
+
+    startDeferred.resolve({
+      sessionId: 'session-orphan',
+      baselineRevision: 'baseline-2',
+      issueId: issue.id,
+    })
+    await waitFor(() => {
+      expect(stop).toHaveBeenCalledWith({
+        bookId: 'book-1',
+        sessionId: 'session-orphan',
+      })
+    })
+    orphanStop.resolve(undefined)
+    await act(async () => {
+      await owner
+    })
+    expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('toggles only the local view and resets it for a new session id', async () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+    const before = harness.result.current.marker.state
+
+    act(() => {
+      harness.result.current.rewrite.toggleView()
+    })
+    expect(harness.result.current.rewrite.slot?.view).toBe('old')
+    expect(harness.result.current.marker.state).toBe(before)
+
+    act(() => {
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_RETRY',
+        issueId: 'issue-1',
+        sessionId: 'session-1',
+      })
+      harness.result.current.marker.dispatch({
+        type: 'START_AI_REVISE',
+        issueId: 'issue-1',
+        section: 'roles',
+        sessionId: 'session-2',
+        baselineRevision: 'baseline-1',
+      })
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_OPERATION',
+        sessionId: 'session-2',
+        opIndex: 0,
+        operation: makeOperation('old role text', 'session two text'),
+        changes: [makeChange('old role text', 'session two text')],
+      })
+    })
+
+    await waitFor(() => {
+      expect(harness.result.current.rewrite.slot).toMatchObject({
+        sessionId: 'session-2',
+        view: 'new',
+      })
+    })
+  })
+
+  it('projects changes from the session even when the issue anchor is unresolved', () => {
+    const unresolvedIssue: MarkerIssue = {
+      ...storyIssue,
+      anchor: { matchQuality: 'none' },
+    }
+    const harness = renderAdapter({
+      field: 'storyFrame',
+      issues: [unresolvedIssue],
+      bookId: 'book-1',
+    })
+    loadMarkers(harness, [unresolvedIssue])
+    startSession(harness, unresolvedIssue)
+    applyOperation(harness, 'old world', 'new world', 'session-1')
+
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      issueId: 'story-1',
+      anchorResolved: true,
+      originalText: 'old world',
+      candidate: 'new world',
+    })
+  })
+})
+
+describe('section rewrite traces', () => {
+  it('grows targets without EditOpCard and settles complete or reduced-motion traces', () => {
+    const initial = createSectionRewriteTrace({
+      streamId: 'stream-1',
+      candidateLength: 3,
+      complete: false,
+      reducedMotion: false,
+      view: 'new',
+    })
+    expect(initial).toEqual({
+      opId: 'workshop:stream-1',
+      phase: 'covering',
+      view: 'new',
+      kind: 'replace',
+      revealedChars: 0,
+      targetChars: 3,
+    })
+
+    const progressed = { ...initial, phase: 'revealing' as const, revealedChars: 2 }
+    const grown = syncSectionRewriteTrace(progressed, {
+      candidateLength: 8,
+      complete: false,
+      reducedMotion: false,
+      view: 'old',
+    })
+    expect(grown).toMatchObject({
+      phase: 'revealing',
+      view: 'old',
+      revealedChars: 2,
+      targetChars: 8,
+    })
+
+    expect(syncSectionRewriteTrace(grown, {
+      candidateLength: 8,
+      complete: true,
+      reducedMotion: false,
+      view: 'old',
+    })).toMatchObject({
+      phase: 'settled',
+      revealedChars: 8,
+      targetChars: 8,
+    })
+
+    expect(syncSectionRewriteTrace(initial, {
+      candidateLength: 5,
+      complete: false,
+      reducedMotion: true,
+      view: 'new',
+    })).toMatchObject({
+      phase: 'settled',
+      revealedChars: 5,
+      targetChars: 5,
+    })
+  })
+
+  it('re-seeds progress, phase, and view for a new stream id on the same issue', () => {
+    const next = createSectionRewriteTrace({
+      streamId: 'stream-2',
+      candidateLength: 12,
+      complete: false,
+      reducedMotion: false,
+      view: 'new',
+    })
+
+    expect(next).toMatchObject({
+      opId: 'workshop:stream-2',
+      phase: 'covering',
+      view: 'new',
+      revealedChars: 0,
+      targetChars: 12,
+    })
+  })
+})
+
+describe('SectionRewriteToolbar', () => {
+  const props = {
+    phase: 'streaming' as const,
+    charCount: 12,
+    view: 'new' as const,
+    onToggleView: vi.fn(),
+    onAccept: vi.fn(),
+    onRestore: vi.fn(),
+    onStop: vi.fn(),
+    onRetry: vi.fn(),
+  }
+
+  it('renders the streaming status and stop action with shared classes', () => {
+    render(<SectionRewriteToolbar {...props} />)
+
+    expect(screen.getByRole('toolbar', { name: 'AI 润色' })).toHaveClass('rx-toolbar')
+    expect(screen.getByText('显影中 · 12 字')).toHaveClass('stat')
+    fireEvent.click(screen.getByRole('button', { name: '停止生成' }))
+    expect(props.onStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders retry and close for an error', () => {
+    render(<SectionRewriteToolbar {...props} phase="error" error="boom" />)
+
+    expect(screen.getByText('生成失败：boom')).toHaveClass('rx-error')
+    fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+    expect(props.onRetry).toHaveBeenCalledTimes(1)
+    expect(props.onRestore).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders view, accept, retry, and restore actions when done', () => {
+    render(<SectionRewriteToolbar {...props} phase="done" />)
+
+    const viewButton = screen.getByRole('button', { name: '看原文' })
+    expect(viewButton).toHaveClass('rx-btn')
+    expect(viewButton).toHaveClass('rx-btn-view')
+    fireEvent.click(viewButton)
+    fireEvent.click(screen.getByRole('button', { name: '接受修改' }))
+    fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
+    fireEvent.click(screen.getByRole('button', { name: '放弃并还原' }))
+    expect(props.onToggleView).toHaveBeenCalledTimes(1)
+    expect(props.onAccept).toHaveBeenCalledTimes(1)
+    expect(props.onRetry).toHaveBeenCalledTimes(1)
+    expect(props.onRestore).toHaveBeenCalledTimes(1)
+  })
+})

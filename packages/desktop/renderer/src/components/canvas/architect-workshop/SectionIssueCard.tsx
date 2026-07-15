@@ -1,0 +1,228 @@
+import { useRef } from 'react'
+import type {
+  BookBibleDraftEditableContent,
+  MarkerIssue,
+} from '../../../../../shared/ipc-contract'
+import { MarkerIssueCard, type IssueStatus } from './MarkerIssueCard'
+import { useOptionalMarkerRevision } from './MarkerRevisionContext'
+import { revisionSessionForIssue } from './marker-revision-reducer'
+
+type EditableField = keyof BookBibleDraftEditableContent
+
+export interface SectionIssueCardProps {
+  issue: MarkerIssue
+  status: IssueStatus
+  variant: 'inline' | 'floating' | 'rail'
+  field: EditableField
+  disabled?: boolean
+  bookId?: string
+  onManualEdit: () => void
+  onEnsureInline?: () => void
+  /** Explicit floating-panel trigger for the Rail entry only. */
+  onLocatePresentation?: () => void
+}
+
+export function SectionIssueCard({
+  issue,
+  status,
+  variant,
+  field,
+  disabled,
+  bookId,
+  onManualEdit,
+  onEnsureInline,
+  onLocatePresentation,
+}: SectionIssueCardProps) {
+  const markerCtx = useOptionalMarkerRevision()
+  const dispatch = markerCtx?.dispatch
+  const markerState = markerCtx?.state
+  const markerStateRef = useRef(markerState)
+  markerStateRef.current = markerState
+  const session = revisionSessionForIssue(markerState, issue.id)
+  const aiActive = session?.status === 'running' || session?.status === 'reviewing'
+  const selected = markerState?.mode === 'loaded' && markerState.selectedIssueId === issue.id
+  const draftIndex = markerState?.mode === 'loaded' ? markerState.draftIndex : null
+  const baseRevision = markerState?.mode === 'loaded' ? markerState.revision : null
+  const sectionSession = markerState?.mode === 'loaded' ? markerState.revisions[field] : undefined
+  const structuredUnavailable = field !== 'storyFrame'
+  const canDriveSession =
+    !structuredUnavailable &&
+    bookId !== undefined &&
+    draftIndex !== null &&
+    baseRevision !== null &&
+    dispatch !== undefined
+
+  const selectAndLocate = (issueId: string = issue.id) => {
+    onEnsureInline?.()
+    dispatch?.({ type: 'SCROLL_TO_ISSUE', issueId })
+  }
+
+  const discardTerminalSession = () => {
+    if (!session || aiActive) return
+    if (bookId) {
+      void window.muses?.pipeline.stopBookBibleRevisionStream({
+        bookId,
+        sessionId: session.sessionId,
+      }).catch((error: unknown) => {
+        console.warn('discard BookBible revision session failed:', error)
+      })
+    }
+    dispatch?.({
+      type: 'AI_REVISE_REJECT',
+      issueId: issue.id,
+      sessionId: session.sessionId,
+    })
+  }
+
+  const startSession = async (prompt?: string) => {
+    if (!canDriveSession || !bookId || draftIndex === null || baseRevision === null) return
+    if (markerState?.mode !== 'loaded' || markerState.batch !== null) return
+    if (
+      sectionSession &&
+      (sectionSession.status === 'running' || sectionSession.status === 'reviewing')
+    ) {
+      selectAndLocate(sectionSession.issueId)
+      return
+    }
+    selectAndLocate()
+    try {
+      const started = await window.muses?.pipeline.startBookBibleRevisionStream({
+        bookId,
+        draftIndex,
+        baseRevision,
+        section: issue.section,
+        issueId: issue.id,
+        ...(prompt ? { prompt } : {}),
+      })
+      if (!started) throw new Error('改写未能启动')
+      const latest = markerStateRef.current
+      const latestSectionSession = latest?.mode === 'loaded'
+        ? latest.revisions[field]
+        : undefined
+      if (
+        latestSectionSession &&
+        (latestSectionSession.status === 'running' || latestSectionSession.status === 'reviewing')
+      ) {
+        if (latest?.mode !== 'loaded' || latest.selectedIssueId !== latestSectionSession.issueId) {
+          selectAndLocate(latestSectionSession.issueId)
+        }
+        return
+      }
+      const ownerIssue = latest?.mode === 'loaded'
+        ? latest.markerResult.issues.find((candidate) => candidate.id === started.issueId)
+        : undefined
+      const stillOwnsStart =
+        latest?.mode === 'loaded' &&
+        latest.draftIndex === draftIndex &&
+        latest.revision === baseRevision &&
+        ownerIssue?.section === issue.section
+      if (!stillOwnsStart) {
+        if (started.issueId === issue.id) {
+          try {
+            await window.muses?.pipeline.stopBookBibleRevisionStream({
+              bookId,
+              sessionId: started.sessionId,
+            })
+          } catch (error) {
+            console.warn('stop stale BookBible revision session failed:', error)
+          }
+        }
+        return
+      }
+      if (latest.selectedIssueId !== started.issueId) {
+      // The initial click already opened the inline presentation. Re-focus
+      // the canonical backend owner without firing that presentation hook a
+      // second time when the newly created session belongs to this card.
+      dispatch({ type: 'SCROLL_TO_ISSUE', issueId: started.issueId })
+      }
+      dispatch({
+        type: 'START_AI_REVISE',
+        issueId: started.issueId,
+        section: issue.section,
+        sessionId: started.sessionId,
+        baselineRevision: started.baselineRevision,
+      })
+    } catch (error) {
+      const sessionId = `start-fail:${issue.id}:${Date.now()}`
+      dispatch({
+        type: 'START_AI_REVISE',
+        issueId: issue.id,
+        section: issue.section,
+        sessionId,
+        baselineRevision: '',
+      })
+      dispatch({
+        type: 'AI_REVISE_DONE',
+        sessionId,
+        status: 'failed',
+        reason: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  const handleManualEdit = () => {
+    discardTerminalSession()
+    selectAndLocate()
+    onManualEdit()
+  }
+
+  const optionalProps: Partial<{
+    disabled: boolean
+    selected: boolean
+    aiActive: boolean
+    aiUnavailableReason: string
+    revisionStatus: {
+      phase: Exclude<NonNullable<typeof session>['status'], 'running' | 'reviewing'>
+      reason?: string
+    }
+    onSelect: () => void
+    onManualEdit: () => void
+    onDismiss: () => void
+    onReopen: () => void
+    onAIRevise: (prompt?: string) => void
+    onAIRetry: () => void
+  }> = {}
+
+  if (disabled !== undefined) optionalProps.disabled = disabled
+  if (selected) optionalProps.selected = true
+  if (aiActive) optionalProps.aiActive = true
+  if (structuredUnavailable) optionalProps.aiUnavailableReason = '该板块改写适配中'
+  if (session && session.status !== 'running' && session.status !== 'reviewing') {
+    optionalProps.revisionStatus = {
+      phase: session.status,
+      ...(session.reason ? { reason: session.reason } : {}),
+    }
+  }
+
+  if (dispatch) {
+    optionalProps.onSelect = () => {
+      selectAndLocate()
+      if (variant === 'rail') onLocatePresentation?.()
+    }
+    optionalProps.onDismiss = () => {
+      discardTerminalSession()
+      dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'dismissed' })
+    }
+    optionalProps.onReopen = () =>
+      dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'open' })
+    optionalProps.onManualEdit = handleManualEdit
+  } else {
+    optionalProps.disabled = true
+  }
+
+  if (canDriveSession && markerState?.mode === 'loaded' && markerState.batch === null) {
+    optionalProps.onAIRevise = (prompt) => { void startSession(prompt) }
+    if (session && !aiActive) {
+      optionalProps.onAIRetry = () => { void startSession() }
+    }
+  }
+
+  return (
+    <MarkerIssueCard
+      issue={issue}
+      status={status}
+      variant={variant}
+      {...optionalProps}
+    />
+  )
+}

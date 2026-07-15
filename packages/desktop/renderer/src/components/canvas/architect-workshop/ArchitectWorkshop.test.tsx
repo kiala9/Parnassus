@@ -1,13 +1,101 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useEffect, useState } from 'react'
+import type { ReactNode, WheelEvent as ReactWheelEvent } from 'react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EditorView } from '@codemirror/view'
 import type {
   BookBibleDraftIndex,
+  BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
+  EditableField,
+  MarkerIssue,
+  MarkerResult,
 } from '../../../../../shared/ipc-contract'
+import {
+  WorkshopAuditTabProvider,
+  useWorkshopAuditTab,
+} from '../../../hooks/useWorkshopAuditTab'
+import { RightSidebarProvider } from '../../../hooks/use-right-sidebar'
 import { ArchitectWorkshop } from './ArchitectWorkshop'
+import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
+
+import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
+import { SectionPanel } from './SectionPanel'
+
+// BASELINE FIX (R5-3): DraftStrip delayed FLIP centerCardInStrip calls strip.scrollTo.
+const originalRangeGetClientRects = Range.prototype.getClientRects
+beforeAll(() => {
+  Object.defineProperty(Element.prototype, 'scrollTo', {
+    value: () => {},
+    writable: true,
+    configurable: true,
+  })
+  if (typeof Range.prototype.getClientRects !== 'function') {
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [],
+    })
+  }
+})
+afterAll(() => {
+  delete (Element.prototype as { scrollTo?: unknown }).scrollTo
+  if (originalRangeGetClientRects) {
+    Range.prototype.getClientRects = originalRangeGetClientRects
+  } else {
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects
+  }
+})
+
+let auditProbe: ReturnType<typeof useWorkshopAuditTab>
+const revealSpy = vi.fn()
+const canvasWheelProbe = vi.fn()
+function AuditHost() {
+  auditProbe = useWorkshopAuditTab()
+  // Production-faithful lifecycle: host exists ONLY while the audit tab does.
+  if (!auditProbe.tab) return null
+  return <div data-testid="audit-host" ref={auditProbe.registerHost} />
+}
+function Harness({
+  showWorkshop = true,
+  onCanvasWheel,
+}: {
+  showWorkshop?: boolean
+  /** React-tree wheel probe above ArchitectWorkshop (portal events bubble here). */
+  onCanvasWheel?: (event: ReactWheelEvent<HTMLDivElement>) => void
+}) {
+  return (
+    <RightSidebarProvider>
+      <WorkshopAuditTabProvider onReveal={revealSpy}>
+        <AuditHost />
+        {showWorkshop && (
+          <div
+            data-testid="canvas-wheel-probe"
+            onWheel={onCanvasWheel ?? canvasWheelProbe}
+          >
+            <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />
+          </div>
+        )}
+      </WorkshopAuditTabProvider>
+    </RightSidebarProvider>
+  )
+}
+function renderWorkshop(props?: { onCanvasWheel?: (event: ReactWheelEvent<HTMLDivElement>) => void }) {
+  return render(<Harness {...(props?.onCanvasWheel ? { onCanvasWheel: props.onCanvasWheel } : {})} />)
+}
+
+/** Provider wrap for pre-existing ArchitectWorkshop renders (post-portal suite green). */
+function withAuditProviders(node: ReactNode) {
+  return (
+    <RightSidebarProvider>
+      <WorkshopAuditTabProvider>
+        {node}
+      </WorkshopAuditTabProvider>
+    </RightSidebarProvider>
+  )
+}
 
 const originalMuses = window.muses
 
@@ -22,7 +110,7 @@ class MockIntersectionObserver implements IntersectionObserver {
   unobserve(): void {}
 }
 
-function editableContent(storyFrame: string) {
+function editableContent(storyFrame: string): BookBibleDraftEditableContent {
   return {
     storyFrame,
     volumeMap: 'Volume map',
@@ -75,6 +163,210 @@ function makeDraft(): BookBibleDraftWithDiff {
   }
 }
 
+const pendingHookIssue: MarkerIssue = {
+  id: 'pending-hook-navigation-target',
+  dimension: '核心冲突',
+  severity: 'warn',
+  section: 'pendingHooks',
+  evidence: 'Hooks',
+  description: 'T3 跨区伏笔定位',
+  suggestion: '先切换到伏笔区再定位',
+  anchor: {
+    line: 1,
+    charStart: 0,
+    charEnd: 5,
+    matchQuality: 'exact',
+  },
+}
+
+const pendingHookMarkerResult: MarkerResult = {
+  issues: [pendingHookIssue],
+  runId: 'pending-hook-navigation-run',
+  generatedAt: '2026-06-15T00:02:00.000Z',
+  model: 'gpt-5.5',
+  provider: 'test',
+  promptRef: 'test-prompt',
+  markerStatus: 'complete',
+}
+
+const pendingHookIssueStates = {
+  [pendingHookIssue.id]: 'open',
+} as const
+
+const VOLUME_NAVIGATION_TEXT = [
+  '## 第一卷 起潮',
+  '### Objective',
+  '建立远航队。',
+  '',
+  '## 第二卷 永夜归鞘',
+  '### Objective',
+  '封闭海眼。',
+].join('\n')
+const volumeNavigationNeedle = '封闭海眼。'
+const volumeNavigationFrom = VOLUME_NAVIGATION_TEXT.indexOf(volumeNavigationNeedle)
+const volumeNavigationIssue: MarkerIssue = {
+  id: 'volume-navigation-target',
+  dimension: '核心冲突',
+  severity: 'warn',
+  section: 'volumeMap',
+  evidence: volumeNavigationNeedle,
+  description: '第二卷目标需要补强',
+  suggestion: '让封闭海眼成为不可逆动作',
+  anchor: {
+    charStart: volumeNavigationFrom,
+    charEnd: volumeNavigationFrom + volumeNavigationNeedle.length,
+    matchQuality: 'exact',
+  },
+}
+
+function makeDraftWithVolumeMarker(): BookBibleDraftWithDiff {
+  const draft = makeDraft()
+  const activeRevision = draft.activeRevision ?? 1
+  const markerResult: MarkerResult = {
+    issues: [volumeNavigationIssue],
+    runId: 'volume-navigation-run',
+    generatedAt: '2026-06-15T00:02:00.000Z',
+    model: 'gpt-5.5',
+    provider: 'test',
+    promptRef: 'test-prompt',
+    markerStatus: 'complete',
+  }
+  const activeContent = {
+    ...draft.architectOutput,
+    volumeMap: VOLUME_NAVIGATION_TEXT,
+  }
+  return {
+    ...draft,
+    activeRevision,
+    architectOutput: activeContent,
+    revisions: (draft.revisions ?? []).map((revision) => (
+      revision.version === activeRevision
+        ? { ...revision, content: activeContent, markerResult }
+        : revision
+    )),
+    revisionStates: {
+      [activeRevision]: {
+        markerIssueStates: { [volumeNavigationIssue.id]: 'open' },
+      },
+    },
+  }
+}
+
+function makeDraftWithPendingHookMarker(): BookBibleDraftWithDiff {
+  const draft = makeDraft()
+  const revisions = draft.revisions
+  if (!revisions) throw new Error('Expected revision fixture')
+  return {
+    ...draft,
+    revisions: revisions.map((revision) => (
+      revision.version === 2
+        ? {
+            ...revision,
+            markerResult: pendingHookMarkerResult,
+          }
+        : revision
+    )),
+    revisionStates: {
+      2: {
+        markerIssueStates: pendingHookIssueStates,
+      },
+    },
+  }
+}
+
+function makeSecondDraft(): BookBibleDraftWithDiff {
+  const revisionSeven = editableContent('Draft 2 revision 7')
+  return {
+    index: 2,
+    status: 'audited',
+    createdAt: '2026-06-15T00:03:00.000Z',
+    activeRevision: 7,
+    revisions: [
+      {
+        version: 7,
+        label: '第七版',
+        content: revisionSeven,
+        createdAt: '2026-06-15T00:03:00.000Z',
+        source: 'manual',
+        auditReport: makeAudit(88),
+      },
+    ],
+    architectOutput: revisionSeven,
+    auditReport: makeAudit(88),
+  }
+}
+
+const sameNonceContent = editableContent('Harness story frame')
+const sameNonceSectionMeta: Readonly<Record<EditableField, SectionDeckMeta>> = {
+  storyFrame: { label: '世界设定', issueCount: 0 },
+  volumeMap: { label: '卷纲', issueCount: 0 },
+  roles: { label: '角色', issueCount: 0 },
+  bookRules: { label: '规则', issueCount: 0 },
+  pendingHooks: { label: '初始伏笔', issueCount: 1 },
+}
+const noMarkerIssues: readonly MarkerIssue[] = []
+const pendingHookIssues: readonly MarkerIssue[] = [pendingHookIssue]
+
+function SameNonceNavigationHarness() {
+  const [activeSection, setActiveSection] = useState<EditableField>('pendingHooks')
+  const { state: markerState, dispatch: markerDispatch } = useMarkerRevision()
+
+  useEffect(() => {
+    markerDispatch({
+      type: 'MARKERS_LOADED',
+      draftIndex: 1,
+      revision: 2,
+      markerResult: pendingHookMarkerResult,
+      issueStates: pendingHookIssueStates,
+    })
+  }, [markerDispatch])
+
+  useEffect(() => {
+    if (markerState.mode !== 'loaded' || markerState.scrollRequest !== null) return
+    markerDispatch({ type: 'SCROLL_TO_ISSUE', issueId: pendingHookIssue.id })
+  }, [markerDispatch, markerState])
+
+  return (
+    <>
+      <button type="button" onClick={() => setActiveSection('storyFrame')}>
+        Show storyFrame
+      </button>
+      <button type="button" onClick={() => setActiveSection('pendingHooks')}>
+        Show pendingHooks
+      </button>
+      <SectionDeck
+        viewerMeta={{
+          draftIndex: 4,
+          revision: 3,
+          characterCount: 1842,
+          status: 'manual-edit',
+          score: 72,
+        }}
+        activeSection={activeSection}
+        onSectionChange={setActiveSection}
+        sectionMeta={sameNonceSectionMeta}
+        renderSection={(field) => (
+          <SectionPanel
+            field={field}
+            value={sameNonceContent[field]}
+            isActive={field === activeSection}
+            isEditing={false}
+            editValue={null}
+            onEditChange={vi.fn()}
+            onToggleEdit={vi.fn()}
+            collapsed={false}
+            onToggleCollapse={vi.fn()}
+            collapsible={false}
+            disabled={false}
+            markerIssues={field === 'pendingHooks' ? pendingHookIssues : noMarkerIssues}
+            markerIssueStates={pendingHookIssueStates}
+          />
+        )}
+      />
+    </>
+  )
+}
+
 function makeDraftIndex(): BookBibleDraftIndex {
   return {
     finalIndex: null,
@@ -88,6 +380,25 @@ function makeDraftIndex(): BookBibleDraftIndex {
         auditTotalScore: 85,
         activeRevision: 2,
         revisionCount: 2,
+      },
+    ],
+  }
+}
+
+function makeTwoDraftIndex(): BookBibleDraftIndex {
+  return {
+    finalIndex: null,
+    nextIndex: 3,
+    drafts: [
+      makeDraftIndex().drafts[0]!,
+      {
+        index: 2,
+        status: 'audited',
+        createdAt: '2026-06-15T00:03:00.000Z',
+        auditPassed: true,
+        auditTotalScore: 88,
+        activeRevision: 7,
+        revisionCount: 1,
       },
     ],
   }
@@ -115,18 +426,65 @@ function installMusesMocks(draft: BookBibleDraftWithDiff) {
       stopBookBibleRevisionStream: vi.fn(),
       acceptBookBibleRevision: vi.fn(),
     },
-    events: {
-      onRunEnded: vi.fn(() => unsubscribe),
-      onBookBibleDraftCreated: vi.fn(() => unsubscribe),
-      onBookBibleSectionCompleted: vi.fn(() => unsubscribe),
-      onBookBibleRevisionDelta: vi.fn(() => unsubscribe),
-      onBookBibleRevisionDone: vi.fn(() => unsubscribe),
-      onBookBibleDraftAudited: vi.fn(() => unsubscribe),
-      onBookBibleFinalSet: vi.fn(() => unsubscribe),
-      onBookBibleDraftDeleted: vi.fn(() => unsubscribe),
-      onBookBibleMarkerUpdated: vi.fn(() => unsubscribe),
-    },
+    events: new Proxy(
+      {
+        onRunEnded: vi.fn(() => unsubscribe),
+        onBookBibleDraftCreated: vi.fn(() => unsubscribe),
+        onBookBibleSectionCompleted: vi.fn(() => unsubscribe),
+        onBookBibleRevisionDelta: vi.fn(() => unsubscribe),
+        onBookBibleRevisionDone: vi.fn(() => unsubscribe),
+        onBookBibleDraftAudited: vi.fn(() => unsubscribe),
+        onBookBibleFinalSet: vi.fn(() => unsubscribe),
+        onBookBibleDraftDeleted: vi.fn(() => unsubscribe),
+        onBookBibleMarkerUpdated: vi.fn(() => unsubscribe),
+      },
+      {
+        // WorkshopProgress / use-bookbible-run subscribe additional event channels
+        // during bootstrap; return a stable unsubscribe for any missing key.
+        get(target, prop, receiver) {
+          if (prop in target) return Reflect.get(target, prop, receiver)
+          const stub = vi.fn(() => unsubscribe)
+          Reflect.set(target, prop, stub)
+          return stub
+        },
+      },
+    ),
   } as unknown as Window['muses']
+}
+
+/** Zero-draft index so the workshop runs its bootstrap effect. */
+function installMusesMocksBootstrap() {
+  installMusesMocks(makeDraft())
+  window.muses!.pipeline.listBookBibleDrafts = vi.fn().mockResolvedValue({
+    drafts: [], finalIndex: null, nextIndex: 1,
+  })
+  window.muses!.pipeline.streamArchitectCycle = vi.fn().mockResolvedValue({ draftIndex: 1 })
+}
+
+/** Active revision WITHOUT audit → AuditPanel pending / 重新审核 surface. */
+function makeUnauditedDraft(): BookBibleDraftWithDiff {
+  const draft = makeDraft()
+  draft.auditReport = null
+  for (const rev of draft.revisions!) delete (rev as { auditReport?: unknown }).auditReport
+  return draft
+}
+
+/** Generating+stalled draft so the 继续生成 resume affordance renders (L801 branch). */
+function installMusesMocksStalled() {
+  const draft = makeDraft()
+  draft.status = 'generating'
+  ;(draft as { stalled?: boolean }).stalled = true
+  installMusesMocks(draft)
+}
+
+/** Unaudited manual-edit child with a checkHarness-passing parent diff →
+ *  WorkshopFooter renders 申请重审 enabled (L63-68/L190-218 gates). */
+function makeReauditableChildDraft(): BookBibleDraftWithDiff {
+  const draft = makeUnauditedDraft()
+  draft.status = 'manual-edit'
+  draft.parentIndex = 2
+  draft.diffAgainstParent = [{ field: 'storyFrame', added: 40, removed: 15 }] // added+removed >= 50
+  return draft
 }
 
 async function flushEffects(): Promise<void> {
@@ -136,12 +494,48 @@ async function flushEffects(): Promise<void> {
   })
 }
 
+function mockLocalIssueScrollGeometry(): void {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.classList.contains('aw-cm-issue-card-slot')) {
+      return {
+        x: 0, y: 220, top: 220, left: 0, right: 300, bottom: 260,
+        width: 300, height: 40, toJSON: () => ({}),
+      }
+    }
+    if (this.classList.contains('aw-section-canvas')) {
+      return {
+        x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 100,
+        width: 400, height: 100, toJSON: () => ({}),
+      }
+    }
+    return {
+      x: 0, y: 0, top: 0, left: 0, right: 300, bottom: 20,
+      width: 300, height: 20, toJSON: () => ({}),
+    }
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('aw-section-canvas') ? 100 : 0
+  })
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('aw-section-canvas') ? 1000 : 0
+  })
+}
+
 beforeEach(() => {
   window.IntersectionObserver = MockIntersectionObserver
   Element.prototype.scrollIntoView = vi.fn()
+  revealSpy.mockClear()
+  canvasWheelProbe.mockClear()
 })
 
 afterEach(() => {
+  cleanup()
   window.muses = originalMuses
   vi.restoreAllMocks()
 })
@@ -150,21 +544,979 @@ describe('ArchitectWorkshop revision switching', () => {
   it('keeps the selected same-draft revision after sync effects settle', async () => {
     installMusesMocks(makeDraft())
 
-    render(
+    render(withAuditProviders(
       <ArchitectWorkshop
         bookId="book-1"
         bookTitle="Test Book"
       />,
-    )
+    ))
 
     await screen.findByText('V2 story active')
-    fireEvent.focus(screen.getByRole('tab', { name: /草稿 1/ }))
-    await userEvent.click(await screen.findByRole('button', { name: /v1/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /草稿 1/ }))
+    const drawer = await screen.findByLabelText('当前稿子版本')
+    await userEvent.click(within(drawer).getByRole('option', { name: /v1/ }))
     await flushEffects()
 
     await waitFor(() => {
       expect(screen.getByText('V1 story selected')).toBeInTheDocument()
       expect(screen.queryByText('V2 story active')).not.toBeInTheDocument()
     })
+  })
+
+  it('does not leak the previous draft revision while a cold selection resolves', async () => {
+    const draftOne = makeDraft()
+    const draftTwo = makeSecondDraft()
+    let resolveDraftOne: ((draft: BookBibleDraftWithDiff) => void) | null = null
+    const delayedDraftOne = new Promise<BookBibleDraftWithDiff>((resolve) => {
+      resolveDraftOne = resolve
+    })
+    installMusesMocks(draftTwo)
+    const pipeline = window.muses?.pipeline
+    if (!pipeline) throw new Error('Missing pipeline mock')
+    vi.mocked(pipeline.listBookBibleDrafts).mockResolvedValue(makeTwoDraftIndex())
+    vi.mocked(pipeline.readBookBibleDraft).mockImplementation(async (_bookId, index) => (
+      index === 2 ? draftTwo : delayedDraftOne
+    ))
+
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+    await within(container).findByText('Draft 2 revision 7')
+    expect(within(container).getByText('v7 · 当前', { exact: true })).toBeInTheDocument()
+    const viewerHeader = container.querySelector<HTMLElement>('.aw-deck-head')!
+    expect(within(viewerHeader).getByText('2')).toHaveClass('aw-viewer-number')
+    expect(within(viewerHeader).getByText(/v7 · \d+ 字/)).toBeInTheDocument()
+
+    fireEvent.click(within(container).getByRole('tab', { name: '草稿 1' }))
+    const draftOneCard = container.querySelector<HTMLElement>('.aw-draft-card[data-index="1"]')!
+    await waitFor(() => expect(draftOneCard).toHaveClass('is-active'))
+    expect(within(viewerHeader).getByText('2')).toHaveClass('aw-viewer-number')
+    expect(within(viewerHeader).queryByText(/v2 · \d+ 字/)).not.toBeInTheDocument()
+
+    expect(within(draftOneCard).getByText('v2 · 当前', { exact: true })).toBeInTheDocument()
+    expect(within(draftOneCard).queryByText('v7 · 当前', { exact: true })).not.toBeInTheDocument()
+    const loadingDrawer = within(draftOneCard).getByLabelText('当前稿子版本')
+    expect(loadingDrawer).toHaveAttribute('aria-busy', 'true')
+    expect(within(loadingDrawer).queryAllByRole('option')).toHaveLength(0)
+
+    await act(async () => {
+      resolveDraftOne?.(draftOne)
+      await delayedDraftOne
+    })
+    await waitFor(() => {
+      expect(within(draftOneCard).getByLabelText('当前稿子版本')).toHaveAttribute('aria-busy', 'false')
+      expect(within(draftOneCard).getByRole('option', { name: /v2.*修改版/ })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      )
+      expect(within(viewerHeader).getByText('1')).toHaveClass('aw-viewer-number')
+      expect(within(viewerHeader).getByText('v2 · 40 字')).toBeInTheDocument()
+      expect(within(viewerHeader).getByText('85')).toHaveClass('aw-viewer-score')
+    })
+  })
+})
+
+describe('ArchitectWorkshop section deck (T2 soul)', () => {
+  it('keeps five comment rails mounted after rail construction moves into SectionPanel', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+    await within(container).findByText('V2 story active')
+    expect(container.querySelectorAll('.aw-comment-rail')).toHaveLength(5)
+  })
+
+  it('section switch keeps all five panels mounted (DOM node identity preserved)', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+    await within(container).findByText('V2 story active')
+
+    expect(container.querySelectorAll('.aw-section')).toHaveLength(5)
+    const storyFrameNode = container.querySelector(
+      'article.aw-section-slide.aw-section[data-section="storyFrame"]',
+    )
+    expect(storyFrameNode).toBeTruthy()
+
+    const progress = within(container).getByRole('tablist', { name: /正文五节|节导航|section/i })
+    await userEvent.click(within(progress).getByRole('tab', { name: /角色/ }))
+    await userEvent.click(within(progress).getByRole('tab', { name: /世界设定/ }))
+
+    expect(container.querySelectorAll('.aw-section')).toHaveLength(5)
+    expect(
+      container.querySelector('article.aw-section-slide.aw-section[data-section="storyFrame"]'),
+    ).toBe(storyFrameNode)
+  })
+
+  it('switching away moves focus out of the now-inert slide', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+    await within(container).findByText('V2 story active')
+
+    const storySlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="storyFrame"]',
+    )
+    if (!storySlide) throw new Error('Missing storyFrame slide')
+    // Read mode has no textbox; focus an interactive control inside the slide
+    // (same inert-escape guarantee as plan §T2 soul test).
+    const focusable = within(storySlide).getByRole('button', { name: /编辑 storyFrame/ })
+    focusable.focus()
+    expect(storySlide.contains(document.activeElement)).toBe(true)
+
+    const progress = within(container).getByRole('tablist', { name: /正文五节|节导航|section/i })
+    await userEvent.click(within(progress).getByRole('tab', { name: /角色/ }))
+
+    await waitFor(() => {
+      expect(storySlide).toHaveAttribute('inert')
+      expect(document.activeElement!.closest('[inert]')).toBeNull()
+    })
+  })
+
+  it('keeps a dirty section visible and saves it after the section editor closes', async () => {
+    installMusesMocks(makeDraft())
+    const pipeline = window.muses?.pipeline
+    if (!pipeline) throw new Error('Missing pipeline mock')
+    vi.mocked(pipeline.saveManualBookBibleEdit).mockResolvedValue({
+      draftIndex: 1,
+      revision: 3,
+    })
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+    await within(container).findByText('V2 story active')
+
+    await userEvent.click(within(container).getByRole('button', { name: '编辑 storyFrame' }))
+    const cmContent = await waitFor(() => {
+      const node = container.querySelector<HTMLElement>(
+        '.aw-cm-host[data-editable="true"] .cm-content',
+      )
+      expect(node).not.toBeNull()
+      return node!
+    })
+    const view = EditorView.findFromDOM(cmContent)
+    if (!view) throw new Error('Expected CodeMirror EditorView for storyFrame edit')
+    const acceptedText = 'Accepted rewrite persists after closing'
+    act(() => {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: acceptedText },
+      })
+    })
+
+    await userEvent.click(within(container).getByRole('button', { name: '结束编辑 storyFrame' }))
+
+    expect(await within(container).findByText(acceptedText)).toBeInTheDocument()
+    expect(within(container).getByRole('button', { name: '编辑 storyFrame' })).toBeInTheDocument()
+    const footer = container.querySelector<HTMLElement>('footer.aw-actions')
+    if (!footer) throw new Error('Missing workshop footer')
+    const saveButton = within(footer).getByRole('button', { name: '保存' })
+    expect(saveButton).toBeEnabled()
+
+    await userEvent.click(saveButton)
+
+    await waitFor(() => {
+      expect(pipeline.saveManualBookBibleEdit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bookId: 'book-1',
+          fromDraftIndex: 1,
+          edited: expect.objectContaining({ storyFrame: acceptedText }),
+        }),
+      )
+    })
+  })
+})
+
+describe('ArchitectWorkshop audit navigation', () => {
+  it('opens the owning volume and target block from an Audit issue without ancestor scrolling', async () => {
+    installMusesMocks(makeDraftWithVolumeMarker())
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView')
+    const { container } = renderWorkshop()
+
+    await within(container).findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    await userEvent.click(
+      await within(host).findByRole('button', { name: /第二卷目标需要补强/ }),
+    )
+
+    const volumeSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="volumeMap"]',
+    )
+    if (!volumeSlide) throw new Error('Missing volumeMap slide')
+    await waitFor(() => {
+      expect(volumeSlide).not.toHaveAttribute('inert')
+      expect(volumeSlide.querySelector('.aw-volume-card.is-active')).toHaveTextContent('永夜归鞘')
+      expect(volumeSlide.querySelector('.aw-volume-block.is-selected')).toHaveTextContent(
+        volumeNavigationNeedle,
+      )
+    })
+    expect(scrollSpy).not.toHaveBeenCalled()
+  })
+
+  it('activates the issue section before scrolling to its annotation', async () => {
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    mockLocalIssueScrollGeometry()
+
+    // Portal surface: open tab so AuditHost mounts and AuditPanel rehosts.
+    const { container } = renderWorkshop()
+
+    await within(container).findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    const issueCard = await within(host).findByRole('button', { name: /T3 跨区伏笔定位/ })
+    const pendingHooksSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="pendingHooks"]',
+    )
+    if (!pendingHooksSlide) throw new Error('Missing pendingHooks slide')
+    expect(pendingHooksSlide).toHaveAttribute('inert')
+
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(
+      () => {},
+    )
+
+    await userEvent.click(issueCard)
+
+    await waitFor(() => {
+      expect(pendingHooksSlide).not.toHaveAttribute('inert')
+      expect(
+        pendingHooksSlide.querySelector<HTMLElement>('.aw-section-canvas')?.scrollTop,
+      ).toBeGreaterThan(0)
+    })
+    expect(scrollSpy).not.toHaveBeenCalled()
+  })
+
+  it('does not scroll the same request again when its section becomes active again', async () => {
+    mockLocalIssueScrollGeometry()
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const { container } = render(
+      <MarkerRevisionProvider>
+        <SameNonceNavigationHarness />
+      </MarkerRevisionProvider>,
+    )
+
+    const pendingHooksSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="pendingHooks"]',
+    )
+    const storyFrameSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="storyFrame"]',
+    )
+    if (!pendingHooksSlide || !storyFrameSlide) throw new Error('Missing harness slide')
+
+    await waitFor(() => {
+      expect(pendingHooksSlide).not.toHaveAttribute('inert')
+      expect(
+        pendingHooksSlide.querySelector<HTMLElement>('.aw-section-canvas')?.scrollTop,
+      ).toBeGreaterThan(0)
+    })
+    const pendingCanvas = pendingHooksSlide.querySelector<HTMLElement>('.aw-section-canvas')
+    if (!pendingCanvas) throw new Error('Missing pendingHooks canvas')
+
+    await userEvent.click(within(container).getByRole('button', { name: 'Show storyFrame' }))
+    await waitFor(() => expect(storyFrameSlide).not.toHaveAttribute('inert'))
+    pendingCanvas.scrollTop = 0
+
+    await userEvent.click(within(container).getByRole('button', { name: 'Show pendingHooks' }))
+    await waitFor(() => expect(pendingHooksSlide).not.toHaveAttribute('inert'))
+    await flushEffects()
+
+    expect(pendingCanvas.scrollTop).toBe(0)
+    expect(scrollSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('ArchitectWorkshop audit portal + affordance', () => {
+  it('renders no AuditPanel inside .aw-body; portals it into the host', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    expect(container.querySelector('.aw-body .aw-audit-panel')).toBeNull()
+    expect(screen.queryByTestId('audit-host')).toBeNull() // no tab yet, no host
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    // real root is aside.aw-audit-panel (no accessible label) — query directly:
+    expect(
+      screen.getByTestId('audit-host').querySelector('.aw-audit-panel'),
+    ).not.toBeNull()
+  })
+
+  it('SCROLL_TO_ISSUE dispatched from the portaled panel reaches the workshop context', async () => {
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ })) // mounts the host
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    const issueCard = await within(host).findByRole('button', { name: /T3 跨区伏笔定位/ })
+    await userEvent.click(issueCard)
+    const progress = screen.getByRole('tablist', { name: /节导航|正文五节/ })
+    await waitFor(() => {
+      expect(within(progress).getByRole('tab', { name: /初始伏笔/ }))
+        .toHaveAttribute('aria-current', 'step')
+    })
+  })
+
+  it('查看评审 renders for audited AND unaudited drafts (Delta #3)', async () => {
+    installMusesMocks(makeDraft())
+    const first = renderWorkshop()
+    await screen.findByText('V2 story active')
+    expect(screen.getByRole('button', { name: /查看评审/ })).toHaveClass('util-btn')
+    first.unmount()
+    installMusesMocks(makeUnauditedDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    expect(screen.getByRole('button', { name: /查看评审/ })).toBeInTheDocument()
+  })
+
+  it('查看评审 absent only when no draft exists', async () => {
+    installMusesMocksBootstrap()
+    // hold bootstrap unresolved so no draft ever materialises:
+    window.muses!.pipeline.streamArchitectCycle = vi.fn(() => new Promise<{ draftIndex: number }>(() => {}))
+    renderWorkshop()
+    await waitFor(() =>
+      expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('button', { name: /查看评审/ })).toBeNull()
+  })
+
+  it('clicking 查看评审 opens the tab', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    expect(auditProbe.tab).toEqual({ title: '架构评审' })
+    expect(auditProbe.active).toBe(true)
+  })
+
+  it('unmounting the WORKSHOP (provider survives) closes the tab and empties the host', async () => {
+    installMusesMocks(makeDraft())
+    const { rerender } = render(<Harness />)
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    expect(auditProbe.tab).not.toBeNull()
+    rerender(<Harness showWorkshop={false} />)   // Workshop unmounts; providers stay
+    expect(auditProbe.tab).toBeNull()            // live probe, not a stale capture
+    expect(screen.queryByTestId('audit-host')).toBeNull() // host follows the tab down
+  })
+})
+
+describe('ArchitectWorkshop audit-completion auto-open', () => {
+  it('projects reaudit activity only into the viewer status pill', async () => {
+    installMusesMocks(makeUnauditedDraft())
+    let resolveReaudit: (() => void) | null = null
+    const pendingReaudit = new Promise<void>((resolve) => { resolveReaudit = resolve })
+    window.muses!.pipeline.reauditDraft = vi.fn(() => pendingReaudit)
+
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    fireEvent.click(within(screen.getByTestId('audit-host') as HTMLElement)
+      .getByRole('button', { name: /重新审核/ }))
+
+    await waitFor(() =>
+      expect(window.muses!.pipeline.reauditDraft).toHaveBeenCalledTimes(1))
+    const viewerStatus = container.querySelector('.aw-viewer-status-chip')
+    expect(viewerStatus).toHaveTextContent('待审核')
+    expect(viewerStatus?.querySelector('.aw-spinner-chip')).not.toBeNull()
+    expect(container.querySelector('.aw-progress')).toBeNull()
+
+    await act(async () => { resolveReaudit?.(); await pendingReaudit })
+  })
+
+  it('reauditDraft completion auto-opens exactly once, reached from real UI', async () => {
+    // Production-faithful reachability (R5-1): idle unaudited draft → the
+    // Delta #3 affordance is the real entry; it mounts the host, the portal
+    // reveals AuditPanel's no-audit pending state, whose 重新审核 (live
+    // L329-348, the ONLY onReauditDraft caller) drives the direct IPC.
+    installMusesMocks(makeUnauditedDraft())
+    window.muses!.pipeline.reauditDraft = vi.fn().mockResolvedValue(undefined)
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    expect(auditProbe.tab).toBeNull()          // load alone never opens
+    expect(revealSpy).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    expect(revealSpy).toHaveBeenCalledTimes(1) // the affordance open
+    fireEvent.click(within(screen.getByTestId('audit-host') as HTMLElement)
+      .getByRole('button', { name: /重新审核/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.reauditDraft).toHaveBeenCalledTimes(1)) // evidence: site 5
+    await waitFor(() => expect(revealSpy).toHaveBeenCalledTimes(2))
+    // exactly ONE additional open from the completion transition — not more
+    expect(auditProbe.active).toBe(true)
+  })
+
+  it('historical audited load never opens (no driving needed)', async () => {
+    installMusesMocks(makeDraft())             // audited fixture = the historical case
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    expect(auditProbe.tab).toBeNull()
+    expect(revealSpy).not.toHaveBeenCalled()
+  })
+
+  it('requestReaudit (申请重审, enabled parent-revision branch) auto-opens exactly once', async () => {
+    // 申请重审 renders/enables only for an unaudited manual-edit child whose
+    // diffAgainstParent passes checkHarness (live WorkshopFooter L63-68/L190-218):
+    installMusesMocks(makeReauditableChildDraft())
+    window.muses!.pipeline.requestRevisionReaudit = vi.fn().mockResolvedValue(undefined)
+    window.muses!.pipeline.reauditDraft = vi.fn().mockResolvedValue(undefined)
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /申请重审/ }))
+    await waitFor(() => expect(auditProbe.tab).not.toBeNull())
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+    // evidence the PARENT branch drove it (review R4-4): the parent IPC fired,
+    // the direct one did not — control-label inference is not enough.
+    expect(window.muses!.pipeline.requestRevisionReaudit).toHaveBeenCalledTimes(1)
+    expect(window.muses!.pipeline.reauditDraft).not.toHaveBeenCalled()
+  })
+
+  it('retry completion (Retry / streamArchitectCycle) auto-opens exactly once', async () => {
+    installMusesMocks(makeDraft())
+    window.muses!.pipeline.streamArchitectCycle = vi.fn().mockResolvedValue({ draftIndex: 2 })
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
+    await waitFor(() => expect(revealSpy).toHaveBeenCalledTimes(1))
+  })
+
+  it('resume completion (继续生成 / resumeArchitect) auto-opens exactly once', async () => {
+    installMusesMocksStalled() // stalled/generating fixture: the resume affordance renders (L801 branch)
+    let resumeFired = false
+    window.muses!.pipeline.resumeArchitect = vi.fn(async () => {
+      resumeFired = true
+      return { draftIndex: 1 }
+    })
+    // Initial load returns the stalled draft (so 继续生成 renders); after resume
+    // completes, verifyAndOpenAudit re-reads and gets an audited draft.
+    const stalledDraft = makeDraft()
+    stalledDraft.status = 'generating'
+    ;(stalledDraft as { stalled?: boolean }).stalled = true
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () =>
+      resumeFired ? makeDraft() : stalledDraft)
+    renderWorkshop()
+    fireEvent.click(await screen.findByRole('button', { name: /继续生成/ }))
+    await waitFor(() => expect(revealSpy).toHaveBeenCalledTimes(1))
+  })
+
+  it('bootstrap completion auto-opens (fresh audit path)', async () => {
+    installMusesMocksBootstrap()
+    renderWorkshop()
+    await waitFor(() => expect(revealSpy).toHaveBeenCalledTimes(1))
+  })
+
+  it('failure branch adds no completion open', async () => {
+    installMusesMocks(makeUnauditedDraft())
+    window.muses!.pipeline.reauditDraft = vi.fn().mockRejectedValue(new Error('boom'))
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))   // reveal #1 (affordance)
+    fireEvent.click(within(screen.getByTestId('audit-host') as HTMLElement)
+      .getByRole('button', { name: /重新审核/ }))
+    await waitFor(() => expect(screen.getByText(/boom/)).toBeInTheDocument())
+    expect(revealSpy).toHaveBeenCalledTimes(1) // no second open from the failed attempt
+  })
+
+  it('sticky close: a REAL re-render with no new completion does not re-open', async () => {
+    installMusesMocks(makeUnauditedDraft())
+    window.muses!.pipeline.reauditDraft = vi.fn().mockResolvedValue(undefined)
+    const { rerender } = render(<Harness />)
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))   // reveal #1
+    fireEvent.click(within(screen.getByTestId('audit-host') as HTMLElement)
+      .getByRole('button', { name: /重新审核/ }))
+    await waitFor(() => expect(revealSpy).toHaveBeenCalledTimes(2))     // reveal #2 = completion
+    act(() => auditProbe.closeTab())
+    rerender(<Harness />)                        // full tree re-render, provider state retained
+    expect(auditProbe.tab).toBeNull()
+    expect(revealSpy).toHaveBeenCalledTimes(2)   // no third open without a new completion
+  })
+})
+
+describe('ArchitectWorkshop resolved-abort does not open audit', () => {
+  /** Preserved generating draft: streamArchitectCycle/resumeArchitect can resolve
+   *  with a draftIndex after an abort while the persisted draft is still
+   *  generating. The result alone is NOT an audit-completion signal. */
+  function makeGeneratingDraft(): BookBibleDraftWithDiff {
+    const draft = makeDraft()
+    draft.status = 'generating'
+    draft.auditReport = null
+    for (const rev of draft.revisions!) delete (rev as { auditReport?: unknown }).auditReport
+    return draft
+  }
+
+  it('bootstrap resolved-abort (preserved generating) does not open Audit', async () => {
+    installMusesMocksBootstrap()
+    // Override: streamArchitectCycle resolves (abort-like), but the draft is
+    // still generating — no audit was persisted.
+    window.muses!.pipeline.readBookBibleDraft = vi.fn().mockResolvedValue(makeGeneratingDraft())
+    renderWorkshop()
+    // Give the bootstrap+verify chain time to settle; no reveal should fire.
+    await waitFor(() =>
+      expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+    expect(auditProbe.tab).toBeNull()
+  })
+
+  it('retry resolved-abort (preserved generating) does not open Audit', async () => {
+    installMusesMocks(makeDraft())
+    // Retry's streamArchitectCycle resolves with a draftIndex, but the
+    // re-read returns a generating draft (abort preserved it).
+    const generatingDraft = makeGeneratingDraft()
+    let retryFired = false
+    window.muses!.pipeline.streamArchitectCycle = vi.fn(async () => {
+      retryFired = true
+      return { draftIndex: 1 }
+    })
+    // Initial load returns audited; post-retry verify returns generating.
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () =>
+      retryFired ? generatingDraft : makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+  })
+
+  it('resume resolved-abort (preserved generating) does not open Audit', async () => {
+    installMusesMocksStalled()
+    // resumeArchitect resolves with a draftIndex, but the draft is still
+    // generating (abort preserved it).
+    const generatingDraft = makeGeneratingDraft()
+    let resumeFired = false
+    window.muses!.pipeline.resumeArchitect = vi.fn(async () => {
+      resumeFired = true
+      return { draftIndex: 1 }
+    })
+    // Initial load returns the stalled draft (so 继续生成 renders); post-resume
+    // verify returns a non-stalled generating draft.
+    const stalledDraft = makeDraft()
+    stalledDraft.status = 'generating'
+    ;(stalledDraft as { stalled?: boolean }).stalled = true
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () =>
+      resumeFired ? generatingDraft : stalledDraft)
+    renderWorkshop()
+    fireEvent.click(await screen.findByRole('button', { name: /继续生成/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.resumeArchitect).toHaveBeenCalledTimes(1))
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+  })
+
+  it('retry no-result fallback (draftIndex -1) does not open Audit', async () => {
+    installMusesMocks(makeDraft())
+    // streamArchitectCycle resolves with no usable draftIndex — the else arm.
+    window.muses!.pipeline.streamArchitectCycle = vi.fn().mockResolvedValue({ draftIndex: -1 })
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+  })
+
+  it('unmount after verify pending: late audited resolve does not resurrect tab', async () => {
+    // Race: verifyAndOpenAudit's readBookBibleDraft promise is pending when
+    // the Workshop unmounts (Task 3 cleanup closes the tab). The late
+    // resolution to an audited draft must NOT call openTab.
+    installMusesMocksBootstrap()
+    let resolveRead: ((d: BookBibleDraftWithDiff) => void) | null = null
+    const pendingRead = new Promise<BookBibleDraftWithDiff>((resolve) => {
+      resolveRead = resolve
+    })
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(() => pendingRead)
+    const { unmount } = renderWorkshop()
+    // bootstrap fires streamArchitectCycle → resolve {draftIndex:1} → verify
+    await waitFor(() =>
+      expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    // Unmount before readBookBibleDraft resolves (provider survives via Harness)
+    unmount()
+    expect(auditProbe.tab).toBeNull() // Task 3 cleanup ran
+    // Now the late read resolves to a fully audited draft:
+    await act(async () => { resolveRead?.(makeDraft()); await pendingRead })
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+    expect(auditProbe.tab).toBeNull()
+  })
+
+  it('requestReaudit unmount race: late resolve does not resurrect tab (provider survives)', async () => {
+    // Race: requestRevisionReaudit promise is pending when the Workshop
+    // unmounts (Task 3 cleanup closes the tab). The late resolve must NOT
+    // dispatch RUN_OK or call openTab — providers survive via Harness.
+    installMusesMocks(makeReauditableChildDraft())
+    let resolveReaudit: (() => void) | null = null
+    const pendingReaudit = new Promise<void>((resolve) => { resolveReaudit = resolve })
+    window.muses!.pipeline.requestRevisionReaudit = vi.fn(() => pendingReaudit)
+    const { rerender } = render(<Harness />)
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /申请重审/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.requestRevisionReaudit).toHaveBeenCalledTimes(1))
+    // Unmount Workshop while IPC is still pending; providers survive
+    rerender(<Harness showWorkshop={false} />)
+    expect(auditProbe.tab).toBeNull() // Task 3 cleanup ran
+    // Late IPC resolve — must NOT openTab
+    await act(async () => { resolveReaudit?.(); await pendingReaudit })
+    await flushEffects()
+    expect(revealSpy).not.toHaveBeenCalled()
+    expect(auditProbe.tab).toBeNull()
+  })
+
+  it('direct reauditDraft unmount race: late resolve does not resurrect tab (provider survives)', async () => {
+    // Race: reauditDraft promise is pending when the Workshop unmounts
+    // (Task 3 cleanup closes the tab). The late resolve must NOT dispatch
+    // RUN_OK or call openTab — providers survive via Harness.
+    installMusesMocks(makeUnauditedDraft())
+    let resolveReaudit: (() => void) | null = null
+    const pendingReaudit = new Promise<void>((resolve) => { resolveReaudit = resolve })
+    window.muses!.pipeline.reauditDraft = vi.fn(() => pendingReaudit)
+    const { rerender } = render(<Harness />)
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ })) // reveal #1 (affordance)
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(screen.getByTestId('audit-host') as HTMLElement)
+      .getByRole('button', { name: /重新审核/ }))
+    await waitFor(() =>
+      expect(window.muses!.pipeline.reauditDraft).toHaveBeenCalledTimes(1))
+    // Unmount Workshop while IPC is still pending; providers survive
+    rerender(<Harness showWorkshop={false} />)
+    expect(auditProbe.tab).toBeNull() // Task 3 cleanup ran
+    // Late IPC resolve — must NOT add a second reveal
+    await act(async () => { resolveReaudit?.(); await pendingReaudit })
+    await flushEffects()
+    expect(revealSpy).toHaveBeenCalledTimes(1) // only the affordance, no completion open
+    expect(auditProbe.tab).toBeNull()
+  })
+})
+
+describe('ArchitectWorkshop D3 audit preview island', () => {
+  it('case 1: hover opens island immediately as a body child outside .aw-workshop', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    const trigger = screen.getByRole('button', { name: /查看评审/ })
+    fireEvent.pointerEnter(trigger)
+    const island = document.getElementById('aw-audit-preview')
+    expect(island).toBeTruthy()
+    expect(island!.parentElement).toBe(document.body)
+    expect(container.querySelector('.aw-workshop')!.contains(island)).toBe(false)
+    expect(island).toHaveClass('aw-audit-island')
+  })
+
+  it('case 2: 180ms close grace; re-enter cancels scheduled close', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    vi.useFakeTimers()
+    try {
+      const trigger = screen.getByRole('button', { name: /查看评审/ })
+      fireEvent.pointerEnter(trigger)
+      expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+      fireEvent.pointerLeave(trigger)
+      act(() => { vi.advanceTimersByTime(179) })
+      expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+      const island = document.getElementById('aw-audit-preview')!
+      fireEvent.pointerEnter(island)
+      act(() => { vi.advanceTimersByTime(200) })
+      expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+      fireEvent.pointerLeave(island)
+      act(() => { vi.advanceTimersByTime(180) })
+      expect(document.getElementById('aw-audit-preview')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('case 3: focus transfer into island keeps open; leave both schedules close', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    vi.useFakeTimers()
+    try {
+      const trigger = screen.getByRole('button', { name: /查看评审/ })
+      fireEvent.focus(trigger)
+      expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+      const island = document.getElementById('aw-audit-preview')!
+      const pin = within(island).getByRole('button', { name: /固定到侧栏/ })
+      // Transfer focus into the island: relatedTarget keeps trigger blur from
+      // scheduling a close; island focus/pointer keep-open cancels any timer.
+      fireEvent.blur(trigger, { relatedTarget: pin })
+      fireEvent.focus(pin)
+      fireEvent.pointerEnter(island)
+      act(() => { vi.advanceTimersByTime(200) })
+      expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+      fireEvent.pointerLeave(island)
+      fireEvent.blur(island, { relatedTarget: document.body })
+      act(() => { vi.advanceTimersByTime(180) })
+      expect(document.getElementById('aw-audit-preview')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('case 4: Escape closes island only and refocuses 查看评审', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    const trigger = screen.getByRole('button', { name: /查看评审/ })
+    fireEvent.pointerEnter(trigger)
+    expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+    expect(auditProbe.tab).toBeNull()
+    fireEvent.keyDown(document.getElementById('aw-audit-preview')!, { key: 'Escape' })
+    await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
+    expect(auditProbe.tab).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+  })
+
+  it('case 5: external draft-viewer scroll closes island without geometry follow', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    const trigger = screen.getByRole('button', { name: /查看评审/ })
+    fireEvent.pointerEnter(trigger)
+    const island = document.getElementById('aw-audit-preview')!
+    const left = island.style.left
+    const top = island.style.top
+    const scroller = container.querySelector('.aw-draft-viewer-scroll')!
+    fireEvent.scroll(scroller)
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+    // Geometry was frozen while open (snapshot before close).
+    expect(left).not.toBe('')
+    expect(top).not.toBe('')
+  })
+
+  it('case 5: wheel/scroll inside island body keeps open; cancelable wheel not prevented and does not reach canvas', async () => {
+    installMusesMocks(makeDraft())
+    // React-tree probe: portal events bubble through the React ancestor of the
+    // portal source (Harness canvas wrapper), not merely the DOM body path.
+    // If island stopPropagation is removed, this onWheel fires.
+    const reactCanvasWheelProbe = vi.fn()
+    const { container } = renderWorkshop({ onCanvasWheel: reactCanvasWheelProbe })
+    await screen.findByText('V2 story active')
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    const island = document.getElementById('aw-audit-preview')!
+    const body = island.querySelector('.aw-audit-body') as HTMLElement
+    expect(body).toBeTruthy()
+    expect(screen.getByTestId('canvas-wheel-probe')).toBeTruthy()
+
+    // Dispatch via Testing Library so React synthetic bubbling is exercised
+    // through the portal → canvas-wheel-probe React ancestor.
+    const wheelEvent = createEvent.wheel(body, { deltaY: 40, bubbles: true, cancelable: true })
+    fireEvent(body, wheelEvent)
+    expect(wheelEvent.defaultPrevented).toBe(false)
+    expect(reactCanvasWheelProbe).not.toHaveBeenCalled()
+    expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+
+    // Scroll inside the island body must not close (document capture ignores
+    // targets contained by the island).
+    fireEvent.scroll(body)
+    expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+
+    // Existing external close path still holds.
+    fireEvent.scroll(container.querySelector('.aw-draft-viewer-scroll')!)
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+  })
+
+  it('case 5b: preview compact issue onSelect; workshop scroll closes island', async () => {
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    const island = document.getElementById('aw-audit-preview')!
+    await userEvent.click(await within(island).findByRole('button', { name: /核心冲突/ }))
+    await userEvent.click(await within(island).findByRole('button', { name: /T3 跨区伏笔定位/ }))
+    // Prove onSelect → SCROLL_TO_ISSUE reached the Workshop (section tab flips).
+    // Without preview onSelect this wait fails — not a false-green on manual scroll alone.
+    const progress = screen.getByRole('tablist', { name: /节导航|正文五节/ })
+    await waitFor(() => {
+      expect(within(progress).getByRole('tab', { name: /初始伏笔/ }))
+        .toHaveAttribute('aria-current', 'step')
+    })
+    // Intentional workshop scroll after navigation closes the island.
+    fireEvent.scroll(container.querySelector('.aw-draft-viewer-scroll')!)
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+  })
+
+  it('case 6: pin promotes once; single panel rehosts into transcript host', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    expect(document.querySelectorAll('.aw-audit-panel')).toHaveLength(1)
+    fireEvent.click(within(document.getElementById('aw-audit-preview')!).getByRole('button', { name: /固定到侧栏/ }))
+    await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+    expect(auditProbe.tab).toEqual({ title: '架构评审' })
+    expect(auditProbe.active).toBe(true)
+    expect(document.querySelectorAll('.aw-audit-panel')).toHaveLength(1)
+    expect(screen.getByTestId('audit-host').querySelector('.aw-audit-panel')).not.toBeNull()
+  })
+
+  it('case 7: preview hides mutable shells; full tab restores working-diff + batch bar', async () => {
+    // Brief: fixture with workingDiffStats + checked issue so batch bar is real.
+    // Preview must hide them even when state would render them under full.
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    if (!('ResizeObserver' in globalThis)) {
+      ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      }
+    }
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+
+    // Enter working edit on storyFrame and produce a non-empty field diff.
+    await userEvent.click(screen.getByRole('button', { name: /编辑 storyFrame/ }))
+    await waitFor(() => {
+      expect(container.querySelector('.aw-cm-host[data-editable="true"] .cm-content')).toBeTruthy()
+    })
+    const cmContent = container.querySelector('.cm-content') as HTMLElement
+    const view = EditorView.findFromDOM(cmContent)
+    if (!view) throw new Error('Expected CodeMirror EditorView for storyFrame edit')
+    const delta = '【working-diff fixture】额外编辑进度用文本'.repeat(3)
+    act(() => {
+      view.dispatch({
+        changes: { from: view.state.doc.length, insert: delta },
+      })
+    })
+
+    // Full tab first: construct a checked issue so batch bar is non-null under full.
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = await screen.findByTestId('audit-host')
+    await waitFor(() => expect(host.querySelector('.aw-working-diff')).not.toBeNull())
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    const check = await within(host).findByRole('checkbox')
+    await userEvent.click(check)
+    await waitFor(() => {
+      expect(host.querySelector('.aw-marker-batch-bar')).not.toBeNull()
+      expect(host.querySelector('.aw-marker-batch-bar')).toHaveTextContent(/已选 1 条/)
+    })
+
+    // Deactivate tab surface so hover can open the preview (active suppresses open).
+    act(() => { auditProbe.deactivate() })
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    const island = document.getElementById('aw-audit-preview')!
+    // Preview gate hides shells that are live under full presentation.
+    expect(island.querySelector('.aw-working-diff')).toBeNull()
+    expect(island.querySelector('.aw-marker-section')).toBeNull()
+    expect(island.querySelector('.aw-marker-batch-bar')).toBeNull()
+    await userEvent.click(await within(island).findByRole('button', { name: /核心冲突/ }))
+    expect(island.querySelector('.aw-marker-check')).toBeNull()
+    fireEvent.click(within(island).getByRole('button', { name: /固定到侧栏/ }))
+    await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
+    const hostAfter = screen.getByTestId('audit-host')
+    await waitFor(() => {
+      expect(hostAfter.querySelector('.aw-working-diff')).not.toBeNull()
+      expect(hostAfter.querySelector('.aw-marker-batch-bar')).not.toBeNull()
+    })
+    expect(hostAfter.querySelector('.aw-marker-batch-bar')).toHaveTextContent(/已选 1 条/)
+    expect(hostAfter.querySelector('.aw-marker-section')).not.toBeNull()
+  })
+
+  it('keeps compact navigation available while native batch revision is fail-closed', async () => {
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = await screen.findByTestId('audit-host')
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    await userEvent.click(await within(host).findByRole('checkbox'))
+    expect(within(host).getByRole('button', { name: /批量修改适配中/ })).toBeDisabled()
+    expect(window.muses!.pipeline.startBookBibleBatchRevision).not.toHaveBeenCalled()
+    const fullIssue = within(host).getByRole('button', { name: /T3 跨区伏笔定位/ })
+    expect(fullIssue).not.toBeDisabled()
+
+    act(() => { auditProbe.deactivate() })
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    const island = document.getElementById('aw-audit-preview')!
+    await userEvent.click(await within(island).findByRole('button', { name: /核心冲突/ }))
+    const previewIssue = within(island).getByRole('button', { name: /T3 跨区伏笔定位/ })
+    expect(previewIssue).not.toBeDisabled()
+    await userEvent.click(previewIssue)
+    const progress = screen.getByRole('tablist', { name: /节导航|正文五节/ })
+    await waitFor(() => {
+      expect(within(progress).getByRole('tab', { name: /初始伏笔/ }))
+        .toHaveAttribute('aria-current', 'step')
+    })
+  })
+
+  it('case 8: hover while audit tab is ACTIVE does not open island', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    expect(auditProbe.active).toBe(true)
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+  })
+
+  it('case 9: direct click promotes immediately; openTab once', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    expect(document.getElementById('aw-audit-preview')).toBeNull()
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+    expect(auditProbe.active).toBe(true)
+    expect(screen.getByTestId('audit-host').querySelector('.aw-audit-panel')).not.toBeNull()
+  })
+
+  it('case 9b: 查看评审 toggles the active transcript audit host closed', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    const trigger = screen.getByRole('button', { name: /查看评审/ })
+
+    expect(trigger).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-pressed', 'true')
+    expect(auditProbe.active).toBe(true)
+    expect(screen.getByTestId('audit-host').querySelector('.aw-audit-panel')).not.toBeNull()
+
+    fireEvent.click(trigger)
+    await waitFor(() => expect(auditProbe.tab).toBeNull())
+    expect(auditProbe.active).toBe(false)
+    expect(trigger).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByTestId('audit-host')).toBeNull()
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('case 10: trigger ARIA mirrors preview open/close', async () => {
+    installMusesMocks(makeDraft())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    const trigger = screen.getByRole('button', { name: /查看评审/ })
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).not.toHaveAttribute('aria-controls')
+    fireEvent.pointerEnter(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(trigger).toHaveAttribute('aria-controls', 'aw-audit-preview')
+    fireEvent.keyDown(document.getElementById('aw-audit-preview')!, { key: 'Escape' })
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
+    expect(trigger).not.toHaveAttribute('aria-controls')
+  })
+
+  it('case 11: activating audit tab while preview open rehosts full panel', async () => {
+    installMusesMocks(makeDraftWithPendingHookMarker())
+    renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /查看评审/ }))
+    expect(document.getElementById('aw-audit-preview')).toBeTruthy()
+    // Auto-open equivalent: create-or-activate the audit tab while preview is open.
+    act(() => { auditProbe.openTab('架构评审') })
+    await waitFor(() => expect(document.getElementById('aw-audit-preview')).toBeNull())
+    expect(document.querySelectorAll('.aw-audit-panel')).toHaveLength(1)
+    const host = screen.getByTestId('audit-host')
+    expect(host.querySelector('.aw-audit-panel')).not.toBeNull()
+    expect(host.querySelector('.aw-marker-section')).not.toBeNull()
   })
 })

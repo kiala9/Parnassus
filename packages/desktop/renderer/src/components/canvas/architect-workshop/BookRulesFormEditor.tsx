@@ -12,6 +12,8 @@ import {
 } from './workshop-parsers'
 import { IconPlus, IconTrash } from '../../icons'
 import { SectionAnnotationEditor } from './SectionAnnotationEditor'
+import type { SectionRewriteTarget } from './useSectionRewrite'
+import type { FloatingCommentSection } from './CommentOverlayContext'
 
 export interface BookRulesFormEditorProps {
   raw: string
@@ -20,10 +22,14 @@ export interface BookRulesFormEditorProps {
   onContentChange: (newRaw: string) => void
   disabled?: boolean
   renderIssueCard: (issue: MarkerIssue) => ReactNode
+  commentPresentation?: 'inline' | 'floating'
+  floatingSection?: FloatingCommentSection
   /** Optional stream region (charStart/charEnd in section coordinates).
    *  If it falls inside the md body, it's translated to body-local
    *  coordinates for the nested editor. */
   streamRegion?: { from: number; to: number } | null
+  /** Semantic rewrite target in section coordinates; localized via findMdBodyOffsets. */
+  rewriteTarget?: SectionRewriteTarget
   /** Forwarded to the nested editor when the requested issue lives in
    *  the body. Stale (kv-anchored) requests are silently no-op since
    *  v1 doesn't anchor kv-value markers. */
@@ -68,6 +74,41 @@ function findMdBodyOffsets(
     cursor += line.length + 1
   }
   return null
+}
+
+/**
+ * Translate a section-level rewrite range onto the bookRules Markdown body.
+ * Returns null when the range falls outside the body (e.g. KV-only hits).
+ */
+export function localizeBookRulesRewriteTarget(
+  raw: string,
+  target: SectionRewriteTarget,
+): SectionRewriteTarget | null {
+  const { slot } = target
+  if (!slot.anchorResolved) return null
+  const from = slot.anchor.charStart
+  const to = slot.anchor.charEnd
+  if (typeof from !== 'number' || typeof to !== 'number') return null
+  const bodyOffsets = findMdBodyOffsets(raw)
+  if (!bodyOffsets) return null
+  if (from < bodyOffsets.from || to > bodyOffsets.to) return null
+  const localFrom = from - bodyOffsets.from
+  const localTo = to - bodyOffsets.from
+  const mdBody = parseBookRulesContent(raw).mdBody
+  if (localFrom < 0 || localTo > mdBody.length || localFrom > localTo) return null
+  return {
+    ...target,
+    slot: {
+      ...slot,
+      originalText: mdBody.slice(localFrom, localTo),
+      anchor: {
+        ...slot.anchor,
+        charStart: localFrom,
+        charEnd: localTo,
+        line: lineOfOffset(mdBody, localFrom),
+      },
+    },
+  }
 }
 
 /**
@@ -144,7 +185,10 @@ export function BookRulesFormEditor({
   onContentChange,
   disabled,
   renderIssueCard,
+  commentPresentation,
+  floatingSection,
   streamRegion,
+  rewriteTarget,
   scrollRequest,
 }: BookRulesFormEditorProps) {
   const parsed = useMemo(() => parseBookRulesContent(raw), [raw])
@@ -152,6 +196,10 @@ export function BookRulesFormEditor({
   const resolved = useMemo(
     () => resolveBookRulesMarkers(markerIssues ?? [], parsed.mdBody),
     [markerIssues, parsed.mdBody],
+  )
+  const localRewriteTarget = useMemo(
+    () => (rewriteTarget ? localizeBookRulesRewriteTarget(raw, rewriteTarget) : null),
+    [raw, rewriteTarget],
   )
 
   const emit = (
@@ -265,6 +313,7 @@ export function BookRulesFormEditor({
           onChange={setBody}
           issues={resolved.body}
           streamRegion={localStreamRegion}
+          {...(localRewriteTarget ? { rewriteTarget: localRewriteTarget } : {})}
           scrollRequest={
             scrollRequest &&
             resolved.body.some((i) => i.id === scrollRequest.issueId)
@@ -272,6 +321,8 @@ export function BookRulesFormEditor({
               : null
           }
           livePreview
+          {...(commentPresentation ? { commentPresentation } : {})}
+          {...(floatingSection ? { floatingSection } : {})}
           renderIssueCard={renderIssueCard}
         />
       </div>

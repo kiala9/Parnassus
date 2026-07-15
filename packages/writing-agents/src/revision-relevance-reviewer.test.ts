@@ -39,15 +39,14 @@ describe('parseRelevanceResult', () => {
     expect(() => parseRelevanceResult('not json at all {{{')).toThrow(/parse failed/)
   })
 
-  it('truncates rationale > 30 chars with ellipsis', () => {
+  it('preserves a long rationale instead of truncating audit evidence', () => {
     const longRationale = '一'.repeat(45)
     const raw = `{"passed": true, "rationale": "${longRationale}"}`
     const result = parseRelevanceResult(raw)
-    expect(result.rationale.length).toBe(31)  // 30 chars + …
-    expect(result.rationale).toBe('一'.repeat(30) + '…')
+    expect(result.rationale).toBe(longRationale)
   })
 
-  it('keeps rationale ≤ 30 chars untouched', () => {
+  it('keeps a short rationale untouched', () => {
     const raw = '{"passed": true, "rationale": "短理由"}'
     expect(parseRelevanceResult(raw).rationale).toBe('短理由')
   })

@@ -40,7 +40,7 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
 
   if (props.phase === 'streaming') {
     return (
-      <div className="rx-toolbar" role="toolbar" aria-label="AI 润色">
+      <div className="rx-toolbar" data-phase="streaming" role="toolbar" aria-label="AI 润色">
         {model}
         <span className="stat"><span className="sp" aria-hidden="true" />显影中 · {props.charCount} 字</span>
         <button className="rx-btn" onClick={props.onStop} title="停止生成" aria-label="停止生成">
@@ -52,7 +52,7 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
 
   if (props.phase === 'error') {
     return (
-      <div className="rx-toolbar" role="toolbar" aria-label="AI 润色">
+      <div className="rx-toolbar" data-phase="error" role="toolbar" aria-label="AI 润色">
         <span className="rx-error" title={props.error ?? undefined}>生成失败{props.error ? `：${props.error}` : ''}</span>
         <button className="rx-btn" onClick={props.onRetry} title="重试生成" aria-label="重试生成"><IconRetry size={12} />重试</button>
         <button className="rx-btn rej" onClick={props.onReject} title="关闭" aria-label="关闭"><IconX size={13} />关闭</button>
@@ -61,7 +61,7 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
   }
 
   return (
-    <div className="rx-toolbar" role="toolbar" aria-label="AI 润色">
+    <div className="rx-toolbar" data-phase="done" role="toolbar" aria-label="AI 润色">
       {model}
       <ViewButton view={props.view} onToggleView={props.onToggleView} />
       <button className="rx-btn acc" onClick={props.onAccept} title="接受修改" aria-label="接受修改"><IconCheck size={13} />接受</button>

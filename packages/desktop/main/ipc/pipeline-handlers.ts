@@ -148,7 +148,7 @@ import {
 } from './bookbible-marker-handler.js'
 import {
   acceptBookBibleRevision,
-  startBookBibleBatchRevision,
+  findActiveBookBibleRevisionSession,
   startBookBibleRevisionStream,
   stopBookBibleRevisionStream,
   type BookBibleRevisionStreamDeps,
@@ -205,9 +205,8 @@ interface ContinuityGateResumePlan extends ResumePlan {
 type ChapterResumePlan = ResumePlan | ContinuityGateResumePlan
 
 const EMPTY_RISK_BRIEF: RiskBrief = { riskLevel: 'low', reasons: [] }
-const activeBookBibleRevisionStreams: BookBibleRevisionStreamDeps['activeStreams'] = new Map()
 const activeBookBibleRevisionBatches: BookBibleRevisionStreamDeps['activeBatches'] = new Map()
-const bookBibleRevisionCandidates: BookBibleRevisionStreamDeps['revisionCandidates'] = new Map()
+const bookBibleRevisionSessions: BookBibleRevisionStreamDeps['revisionSessions'] = new Map()
 let bookBibleRevisionSaveSeq = Date.now()
 
 interface PipelineHandlerDependencies {
@@ -3362,17 +3361,30 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:start-bookbible-revision-stream'],
     ): Promise<IpcResponse['pipeline:start-bookbible-revision-stream']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const idleDeps = buildBookBibleRevisionStreamDeps(current, broadcastForHandler)
+      const existing = findActiveBookBibleRevisionSession(input, idleDeps)
+      if (existing) {
+        return {
+          sessionId: existing.sessionId,
+          baselineRevision: existing.baselineRevision,
+          issueId: existing.issueId,
+        }
+      }
       if (bookManager.isRunInFlight()) {
         throw new Error('pipeline: run in flight')
       }
-      let streamId = ''
+      let response: IpcResponse['pipeline:start-bookbible-revision-stream'] | null = null
       const run = runWithActiveRun(input.bookId, 'bookbible-revise', input.draftIndex, async (_runId, signal) => {
-        const current = requireActiveBookForHandler(input.bookId)
         const started = startBookBibleRevisionStream(
           input,
           buildBookBibleRevisionStreamDeps(current, broadcastForHandler, signal),
         )
-        streamId = started.streamId
+        response = {
+          sessionId: started.sessionId,
+          baselineRevision: started.baselineRevision,
+          issueId: started.issueId,
+        }
         await started.done
       }, {
         requireActiveBook: requireActiveBookForHandler,
@@ -3381,7 +3393,8 @@ export function registerPipelineHandlers(
       run.catch((error) => {
         console.warn('[bookbible-revision] stream failed:', error)
       })
-      return { streamId }
+      if (!response) throw new Error('bookbible revision session failed to start')
+      return response
     },
   )
 
@@ -3389,28 +3402,9 @@ export function registerPipelineHandlers(
     'pipeline:start-bookbible-batch-revision',
     async (
       _event,
-      input: IpcRequest['pipeline:start-bookbible-batch-revision'],
+      _input: IpcRequest['pipeline:start-bookbible-batch-revision'],
     ): Promise<IpcResponse['pipeline:start-bookbible-batch-revision']> => {
-      if (bookManager.isRunInFlight()) {
-        throw new Error('pipeline: run in flight')
-      }
-      let batchId = ''
-      const run = runWithActiveRun(input.bookId, 'bookbible-revise', input.draftIndex, async (_runId, signal) => {
-        const current = requireActiveBookForHandler(input.bookId)
-        const started = startBookBibleBatchRevision(
-          input,
-          buildBookBibleRevisionStreamDeps(current, broadcastForHandler, signal),
-        )
-        batchId = started.batchId
-        await started.done
-      }, {
-        requireActiveBook: requireActiveBookForHandler,
-        broadcast: broadcastForHandler,
-      })
-      run.catch((error) => {
-        console.warn('[bookbible-revision] batch failed:', error)
-      })
-      return { batchId }
+      throw new Error('批量修改将在原生 Reviser 批处理适配后恢复')
     },
   )
 
@@ -3420,8 +3414,10 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:stop-bookbible-revision-stream'],
     ): Promise<IpcResponse['pipeline:stop-bookbible-revision-stream']> => {
+      const current = requireActiveBookForHandler(input.bookId)
       stopBookBibleRevisionStream(input, {
-        activeStreams: activeBookBibleRevisionStreams,
+        bookRoot: current.summary.path,
+        revisionSessions: bookBibleRevisionSessions,
         activeBatches: activeBookBibleRevisionBatches,
       })
     },
@@ -3434,7 +3430,10 @@ export function registerPipelineHandlers(
       input: IpcRequest['pipeline:accept-bookbible-revision'],
     ): Promise<IpcResponse['pipeline:accept-bookbible-revision']> => {
       const current = requireActiveBookForHandler(input.bookId)
-      acceptBookBibleRevision(input, buildBookBibleRevisionStreamDeps(current, broadcastForHandler))
+      return acceptBookBibleRevision(
+        input,
+        buildBookBibleRevisionStreamDeps(current, broadcastForHandler),
+      )
     },
   )
 }
@@ -3457,6 +3456,7 @@ function buildBookBibleRevisionStreamDeps(
   return {
     bookRoot: current.summary.path,
     runtime: PipelineHost.get().buildAgentRuntime(),
+    bus: current.pipeline.eventBus,
     ...(parentSignal ? { parentSignal } : {}),
     resolveRoute: () => current.pipeline.router.resolve({ agent: 'reviser' }),
     broadcast: (channel, payload) => {
@@ -3464,8 +3464,7 @@ function buildBookBibleRevisionStreamDeps(
     },
     genId: () => randomUUID(),
     nextSaveSeq: nextBookBibleRevisionSaveSeq,
-    revisionCandidates: bookBibleRevisionCandidates,
-    activeStreams: activeBookBibleRevisionStreams,
+    revisionSessions: bookBibleRevisionSessions,
     activeBatches: activeBookBibleRevisionBatches,
   }
 }

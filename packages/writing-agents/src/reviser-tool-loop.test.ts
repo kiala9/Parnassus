@@ -421,6 +421,41 @@ describe("runReviserToolLoop", () => {
     expect(requests[0]!.messages[1]!.content).not.toContain("用户口味规则");
     expect(requests[0]!.messages[1]!.content).not.toContain("taste·必须");
   });
+
+  it("uses host-neutral system wording when documentLabel is set (§4.5.2)", async () => {
+    const { ctx, requests } = buildHarness([{ toolCalls: [finishCall("c1")] }]);
+
+    await runReviserToolLoop({
+      ...buildInput(),
+      documentLabel: "设定稿 · 角色",
+    }, ctx);
+
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toContain("对文稿做定点修改");
+    expect(system).toContain("且在全文唯一");
+    expect(system).toContain("不要重写整份文稿");
+    expect(system).toContain("全文正文");
+    expect(system).not.toContain("章节草稿");
+    expect(system).not.toContain("全章");
+    expect(system).not.toContain("整章");
+    expect(requests[0]!.messages[1]!.content).toContain("请修订设定稿 · 角色。");
+    expect(requests[0]!.messages[1]!.content).not.toContain("第 7 章");
+  });
+
+  it("keeps chapter system wording when documentLabel is omitted", async () => {
+    const { ctx, requests } = buildHarness([{ toolCalls: [finishCall("c1")] }]);
+
+    await runReviserToolLoop(buildInput(), ctx);
+
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toContain("对章节草稿做定点修改");
+    expect(system).toContain("且在全章唯一");
+    expect(system).toContain("不要重写整章");
+    expect(system).toContain("整章正文");
+    expect(system).not.toContain("整份文稿");
+    expect(system).not.toContain("全文正文");
+    expect(requests[0]!.messages[1]!.content).toContain('请修订第 7 章「第七章」。');
+  });
 });
 
 describe("runReviserToolLoop — conversation fidelity (anti duplicate-insert)", () => {

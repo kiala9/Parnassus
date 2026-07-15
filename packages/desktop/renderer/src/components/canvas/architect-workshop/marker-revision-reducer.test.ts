@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { MarkerIssue, MarkerIssueStates, MarkerResult } from '../../../../../shared/ipc-contract'
+import type { DraftAppliedEdit } from '@muses/writing-core'
+import type {
+  MarkerIssue,
+  MarkerIssueStates,
+  MarkerResult,
+  SectionRevisionChange,
+} from '../../../../../shared/ipc-contract'
 import {
   isLocked,
   isLockedForSection,
@@ -26,8 +32,19 @@ const issue: MarkerIssue = {
   anchor: { matchQuality: 'exact' },
 }
 
+const issue2: MarkerIssue = {
+  id: 'issue-2',
+  dimension: 'storyFrame',
+  severity: 'info',
+  section: 'storyFrame',
+  evidence: 'frame bit',
+  description: 'second issue',
+  suggestion: 'tweak frame',
+  anchor: { matchQuality: 'exact' },
+}
+
 const markerResult: MarkerResult = {
-  issues: [issue],
+  issues: [issue, issue2],
   runId: 'run-1',
   generatedAt: '2026-06-15T00:00:00.000Z',
   model: 'gpt-5.5',
@@ -38,6 +55,40 @@ const markerResult: MarkerResult = {
 
 const issueStates: MarkerIssueStates = {
   'issue-1': 'open',
+  'issue-2': 'open',
+}
+
+const change: SectionRevisionChange = {
+  id: 'change-1',
+  from: 0,
+  to: 8,
+  oldText: 'old role',
+  newText: 'new role',
+}
+
+const operation: DraftAppliedEdit = {
+  beforeRevision: 'rev-a',
+  afterRevision: 'rev-b',
+  operation: {
+    opId: 'op-1',
+    toolCallId: 'call-1',
+    attemptId: 'attempt-1',
+    baselineRevision: 'baseline-1',
+    issueIds: ['issue-1'],
+    summary: 'revise role',
+    tool: 'replace_range',
+    range: { charStart: 0, charEnd: 8 },
+    oldText: 'old role',
+    newText: 'new role',
+  },
+  range: {
+    baselineRevision: 'baseline-1',
+    charStart: 0,
+    charEnd: 8,
+    lineStart: 1,
+    lineEnd: 1,
+  },
+  stats: { added: 8, removed: 8 },
 }
 
 function loadedState(): MarkerRevisionState {
@@ -53,33 +104,43 @@ function loadedState(): MarkerRevisionState {
   )
 }
 
+function startSession(
+  state: MarkerRevisionState = loadedState(),
+  opts?: { sessionId?: string; section?: 'roles' | 'storyFrame'; issueId?: string },
+): MarkerRevisionState {
+  return reduce(state, {
+    type: 'START_AI_REVISE',
+    issueId: opts?.issueId ?? 'issue-1',
+    section: opts?.section ?? 'roles',
+    sessionId: opts?.sessionId ?? 'session-1',
+    baselineRevision: 'baseline-1',
+  })
+}
+
 describe('markerRevisionReducer locks', () => {
-  it('releases the global lock after an AI revise stream completes', () => {
-    const started = reduce(loadedState(), {
-      type: 'START_AI_REVISE',
-      issueId: 'issue-1',
-      section: 'roles',
-      streamId: 'stream-1',
-    })
+  it('keeps the global lock while reviewing and releases after accept', () => {
+    const started = startSession()
     expect(isLocked(started)).toBe(true)
 
-    const completed = reduce(started, {
+    const reviewing = reduce(started, {
       type: 'AI_REVISE_DONE',
-      streamId: 'stream-1',
-      status: 'complete',
+      sessionId: 'session-1',
+      status: 'reviewing',
     })
+    expect(isLocked(reviewing)).toBe(true)
+    expect(isLockedForSection(reviewing, 'roles')).toBe(true)
 
-    expect(isLocked(completed)).toBe(false)
-    expect(isLockedForSection(completed, 'roles')).toBe(false)
+    const accepted = reduce(reviewing, {
+      type: 'AI_REVISE_ACCEPT',
+      issueId: 'issue-1',
+      sessionId: 'session-1',
+    })
+    expect(isLocked(accepted)).toBe(false)
+    expect(isLockedForSection(accepted, 'roles')).toBe(false)
   })
 
-  it('locks only the section targeted by an active AI revise stream', () => {
-    const started = reduce(loadedState(), {
-      type: 'START_AI_REVISE',
-      issueId: 'issue-1',
-      section: 'roles',
-      streamId: 'stream-1',
-    })
+  it('locks only the section targeted by an active AI revise session', () => {
+    const started = startSession()
 
     expect(isLockedForSection(started, 'roles')).toBe(true)
     expect(isLockedForSection(started, 'storyFrame')).toBe(false)
@@ -97,5 +158,216 @@ describe('markerRevisionReducer locks', () => {
     expect(isLockedForSection(batched, 'roles')).toBe(true)
     expect(isLockedForSection(batched, 'bookRules')).toBe(true)
     expect(isLockedForSection(batched, 'storyFrame')).toBe(false)
+  })
+})
+
+describe('markerRevisionReducer operation + terminal phases', () => {
+  it('applies sequential AI_REVISE_OPERATION and retains preview on reviewing', () => {
+    const started = startSession()
+    const operated = reduce(started, {
+      type: 'AI_REVISE_OPERATION',
+      sessionId: 'session-1',
+      opIndex: 0,
+      operation,
+      changes: [change],
+    })
+    expect(operated.mode).toBe('loaded')
+    if (operated.mode !== 'loaded') return
+    expect(operated.revisions.roles).toMatchObject({
+      sessionId: 'session-1',
+      baselineRevision: 'baseline-1',
+      status: 'running',
+      lastOpIndex: 0,
+      changes: [change],
+    })
+
+    const reviewing = reduce(operated, {
+      type: 'AI_REVISE_DONE',
+      sessionId: 'session-1',
+      status: 'reviewing',
+    })
+    expect(reviewing.mode).toBe('loaded')
+    if (reviewing.mode !== 'loaded') return
+    expect(reviewing.revisions.roles).toMatchObject({
+      status: 'reviewing',
+      changes: [change],
+      edits: [operation],
+    })
+  })
+
+  it.each(['no_change', 'failed', 'aborted', 'conflict'] as const)(
+    'clears preview edits/changes on terminal %s',
+    (status) => {
+      const started = startSession()
+      const operated = reduce(started, {
+        type: 'AI_REVISE_OPERATION',
+        sessionId: 'session-1',
+        opIndex: 0,
+        operation,
+        changes: [change],
+      })
+      const done = reduce(operated, {
+        type: 'AI_REVISE_DONE',
+        sessionId: 'session-1',
+        status,
+        ...(status === 'failed' ? { reason: 'boom' } : {}),
+      })
+      expect(done.mode).toBe('loaded')
+      if (done.mode !== 'loaded') return
+      expect(done.revisions.roles).toMatchObject({
+        status,
+        edits: [],
+        changes: [],
+        ...(status === 'failed' ? { reason: 'boom' } : {}),
+      })
+    },
+  )
+
+  it('accepts reviewing → conflict (accept rebase miss) and clears preview with reason', () => {
+    const started = startSession()
+    const operated = reduce(started, {
+      type: 'AI_REVISE_OPERATION',
+      sessionId: 'session-1',
+      opIndex: 0,
+      operation,
+      changes: [change],
+    })
+    const reviewing = reduce(operated, {
+      type: 'AI_REVISE_DONE',
+      sessionId: 'session-1',
+      status: 'reviewing',
+    })
+    const conflicted = reduce(reviewing, {
+      type: 'AI_REVISE_DONE',
+      sessionId: 'session-1',
+      status: 'conflict',
+      reason: 'baseline moved',
+    })
+    expect(conflicted.mode).toBe('loaded')
+    if (conflicted.mode !== 'loaded') return
+    expect(conflicted.revisions.roles).toMatchObject({
+      status: 'conflict',
+      edits: [],
+      changes: [],
+      reason: 'baseline moved',
+    })
+  })
+
+  it('ignores non-conflict AI_REVISE_DONE while reviewing', () => {
+    const started = startSession()
+    const operated = reduce(started, {
+      type: 'AI_REVISE_OPERATION',
+      sessionId: 'session-1',
+      opIndex: 0,
+      operation,
+      changes: [change],
+    })
+    const reviewing = reduce(operated, {
+      type: 'AI_REVISE_DONE',
+      sessionId: 'session-1',
+      status: 'reviewing',
+    })
+    const ignored = reduce(reviewing, {
+      type: 'AI_REVISE_DONE',
+      sessionId: 'session-1',
+      status: 'failed',
+      reason: 'should-not-apply',
+    })
+    expect(ignored).toEqual(reviewing)
+  })
+
+  it('ignores out-of-order AI_REVISE_OPERATION', () => {
+    const started = startSession()
+    const skipped = reduce(started, {
+      type: 'AI_REVISE_OPERATION',
+      sessionId: 'session-1',
+      opIndex: 2,
+      operation,
+      changes: [change],
+    })
+    expect(skipped.mode).toBe('loaded')
+    if (skipped.mode !== 'loaded') return
+    expect(skipped.revisions.roles).toMatchObject({
+      lastOpIndex: -1,
+      changes: [],
+      edits: [],
+    })
+  })
+})
+
+describe('markerRevisionReducer issue selection', () => {
+  it('starts with no selected issue', () => {
+    const state = loadedState()
+    expect(state.mode).toBe('loaded')
+    if (state.mode !== 'loaded') return
+    expect(state.selectedIssueId).toBeNull()
+  })
+
+  it('selects and emits a fresh scroll nonce for repeated location requests', () => {
+    const once = reduce(loadedState(), {
+      type: 'SCROLL_TO_ISSUE',
+      issueId: 'issue-1',
+    })
+    const twice = reduce(once, {
+      type: 'SCROLL_TO_ISSUE',
+      issueId: 'issue-1',
+    })
+    expect(once.mode).toBe('loaded')
+    expect(twice.mode).toBe('loaded')
+    if (once.mode !== 'loaded' || twice.mode !== 'loaded') return
+    expect(once.selectedIssueId).toBe('issue-1')
+    expect(once.scrollRequest).toEqual({ issueId: 'issue-1', nonce: 1 })
+    expect(twice.selectedIssueId).toBe('issue-1')
+    expect(twice.scrollRequest).toEqual({ issueId: 'issue-1', nonce: 2 })
+  })
+
+  it('ignores an issue id absent from the loaded marker result', () => {
+    const state = reduce(loadedState(), {
+      type: 'SCROLL_TO_ISSUE',
+      issueId: 'missing',
+    })
+    expect(state).toEqual(loadedState())
+  })
+
+  it('clears the selected issue and pending locate on section change', () => {
+    const selected = reduce(loadedState(), {
+      type: 'SCROLL_TO_ISSUE',
+      issueId: 'issue-1',
+    })
+    const cleared = reduce(selected, { type: 'CLEAR_SELECTION' })
+    expect(cleared.mode).toBe('loaded')
+    if (cleared.mode !== 'loaded') return
+    expect(cleared.selectedIssueId).toBeNull()
+    expect(cleared.scrollRequest).toBeNull()
+  })
+
+  it.each(['accepted', 'dismissed'] as const)(
+    'clears selection when the selected issue becomes %s',
+    (status) => {
+      const selected = reduce(loadedState(), {
+        type: 'SCROLL_TO_ISSUE', issueId: 'issue-1',
+      })
+      const next = reduce(selected, {
+        type: 'UPDATE_ISSUE_STATE', issueId: 'issue-1', status,
+      })
+      expect(next.mode).toBe('loaded')
+      if (next.mode !== 'loaded') return
+      expect(next.selectedIssueId).toBeNull()
+    },
+  )
+
+  it('clears selection after accepting the selected AI revision', () => {
+    const selected = reduce(loadedState(), {
+      type: 'SCROLL_TO_ISSUE', issueId: 'issue-1',
+    })
+    const started = startSession(selected)
+    const accepted = reduce(started, {
+      type: 'AI_REVISE_ACCEPT',
+      issueId: 'issue-1',
+      sessionId: 'session-1',
+    })
+    expect(accepted.mode).toBe('loaded')
+    if (accepted.mode !== 'loaded') return
+    expect(accepted.selectedIssueId).toBeNull()
   })
 })

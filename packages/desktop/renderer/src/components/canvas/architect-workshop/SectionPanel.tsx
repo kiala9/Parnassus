@@ -1,7 +1,13 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { computeStructuredSectionAnchor } from '@muses/writing-contracts'
 import type {
   BookBibleDraftEditableContent,
   MarkerIssue,
@@ -21,44 +27,28 @@ import {
   IconX,
 } from '../../icons'
 import { SectionAnnotationEditor } from './SectionAnnotationEditor'
-import { MarkerIssueCard } from './MarkerIssueCard'
+import {
+  parseVolumeMap,
+  type ParsedVolumeMap,
+} from './volume-map-parser'
+import { VolumeMapView } from './VolumeMapView'
+import { CommentRail } from './CommentRail'
+import { SectionIssueCard } from './SectionIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { isLockedForSection } from './marker-revision-reducer'
 import { RolesFormEditor } from './RolesFormEditor'
 import { BookRulesFormEditor } from './BookRulesFormEditor'
+import {
+  useSectionRewrite,
+  type SectionRewriteTarget,
+} from './useSectionRewrite'
+import { reanchorSectionIssues } from './section-issue-anchors'
+import {
+  useOptionalCommentOverlay,
+  type FloatingCommentSection,
+} from './CommentOverlayContext'
 
 type EditableField = keyof BookBibleDraftEditableContent
-
-export function mergeAcceptedStreamCandidate(args: {
-  readonly field: EditableField
-  readonly sectionText: string
-  readonly issue: MarkerIssue
-  readonly candidate: string
-}): string | null {
-  const anchor = args.field === 'roles' || args.field === 'bookRules'
-    ? computeStructuredSectionAnchor(
-        args.issue.evidence,
-        args.sectionText,
-        args.field,
-        args.issue.anchor,
-      )
-    : args.issue.anchor
-  const { charStart, charEnd } = anchor
-  if (
-    typeof charStart !== 'number' ||
-    typeof charEnd !== 'number' ||
-    charStart < 0 ||
-    charEnd < charStart ||
-    charEnd > args.sectionText.length
-  ) {
-    return null
-  }
-  return (
-    args.sectionText.slice(0, charStart) +
-    args.candidate +
-    args.sectionText.slice(charEnd)
-  )
-}
 
 /**
  * Annotation toggle wears two semantics now:
@@ -77,23 +67,30 @@ function annotationToggleTitle(
   return annotationMode ? '关闭批注模式' : '打开批注模式'
 }
 
-const SECTION_TITLES: Record<EditableField, string> = {
-  storyFrame: '世界设定 (storyFrame)',
-  volumeMap: '卷纲 (volumeMap)',
-  roles: '角色 (roles)',
-  bookRules: '规则 (bookRules)',
-  pendingHooks: '初始伏笔 (pendingHooks)',
+const SECTION_PRESENTATION: Record<EditableField, {
+  index: string
+  label: string
+  surface: string
+}> = {
+  storyFrame: { index: '01', label: '世界设定', surface: 'storyFrame · Markdown / CM6' },
+  volumeMap: { index: '02', label: '卷纲', surface: 'volumeMap · Markdown / 卷级结构' },
+  roles: { index: '03', label: '角色', surface: 'roles · 秘典派生预览' },
+  bookRules: { index: '04', label: '规则', surface: 'bookRules · 结构化编辑' },
+  pendingHooks: { index: '05', label: '初始伏笔', surface: 'pendingHooks · 10-field GFM' },
 }
 
 export interface SectionPanelProps {
   field: EditableField
   value: string
+  isActive: boolean
   isEditing: boolean
   editValue: string | null
   onEditChange: (field: EditableField, value: string) => void
   onToggleEdit: (field: EditableField) => void
-  collapsed: boolean
-  onToggleCollapse: (field: EditableField) => void
+  /** Deck mode leaves these unset — body always shown (G1 T5). */
+  collapsed?: boolean
+  onToggleCollapse?: (field: EditableField) => void
+  collapsible?: boolean
   disabled: boolean
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
   /** Optional marker issues scoped to this field. */
@@ -105,27 +102,115 @@ export interface SectionPanelProps {
 }
 
 export function SectionPanel({
-  field, value, isEditing, editValue, onEditChange,
-  onToggleEdit, collapsed, onToggleCollapse, disabled, sectionStatus,
+  field, value, isActive, isEditing, editValue, onEditChange,
+  onToggleEdit, collapsed = false, onToggleCollapse, collapsible = true, disabled, sectionStatus,
   markerIssues, markerIssueStates, bookId, onAcceptRevision,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
+  const commentOverlay = useOptionalCommentOverlay()
+  const floatingComments = field === 'storyFrame' || field === 'bookRules'
   const markerLocked = markerCtx ? isLockedForSection(markerCtx.state, field) : false
   // Effective disable: workshop running OR batch/AI-revise lock from
   // markerRevisionReducer. Propagates to edit toggle, textarea, annotation
   // controls, and inline issue card actions.
   const effDisabled = disabled || markerLocked
-  const issues = markerIssues ?? []
+  const liveSource = isEditing && editValue !== null ? editValue : value
+  const issues = useMemo(
+    () => reanchorSectionIssues(markerIssues ?? [], liveSource, field),
+    [field, liveSource, markerIssues],
+  )
   const states = markerIssueStates ?? {}
-  const openIssueCount = useMemo(
-    () => issues.filter((i) => (states[i.id] ?? 'open') === 'open').length,
+  const previousIssueStatesRef = useRef<MarkerIssueStates>(states)
+  const openIssues = useMemo(
+    () => issues.filter((issue) => (states[issue.id] ?? 'open') === 'open'),
     [issues, states],
   )
+  const openIssueCount = openIssues.length
   const hasAnnotatable = issues.length > 0
+
+  useEffect(() => {
+    const previous = previousIssueStatesRef.current
+    if (floatingComments) {
+      for (const issue of issues) {
+        const before = previous[issue.id] ?? 'open'
+        const after = states[issue.id] ?? 'open'
+        if (before !== after) commentOverlay?.invalidateIssue(issue.id)
+      }
+    }
+    previousIssueStatesRef.current = states
+  }, [commentOverlay, floatingComments, issues, states])
 
   // Annotation mode: auto-on when there are open issues, off when none.
   // User override via toggle button takes precedence until issues change.
   const [annotationOverride, setAnnotationOverride] = useState<boolean | null>(null)
+  const ensureInline = () => setAnnotationOverride(true)
+  const annotationButtonRef = useRef<HTMLButtonElement>(null)
+  const railRef = useRef<HTMLElement>(null)
+  const closeTimerRef = useRef<number | null>(null)
+  const suppressFocusOpenRef = useRef(false)
+  const [railPreviewOpen, setRailPreviewOpen] = useState(false)
+  const [railPinned, setRailPinned] = useState(false)
+  const railOpen = railPinned || railPreviewOpen
+
+  const cancelRailClose = useCallback(() => {
+    if (closeTimerRef.current === null) return
+    window.clearTimeout(closeTimerRef.current)
+    closeTimerRef.current = null
+  }, [])
+
+  const openRailPreview = useCallback(() => {
+    cancelRailClose()
+    setRailPreviewOpen(true)
+  }, [cancelRailClose])
+
+  const handleAnnotationFocus = useCallback(() => {
+    if (suppressFocusOpenRef.current) {
+      suppressFocusOpenRef.current = false
+      return
+    }
+    openRailPreview()
+  }, [openRailPreview])
+
+  const closeRail = useCallback(() => {
+    cancelRailClose()
+    setRailPinned(false)
+    setRailPreviewOpen(false)
+  }, [cancelRailClose])
+
+  const scheduleRailClose = useCallback(() => {
+    cancelRailClose()
+    if (railPinned) return
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null
+      setRailPreviewOpen(false)
+    }, 160)
+  }, [cancelRailClose, railPinned])
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isActive) closeRail()
+  }, [isActive, closeRail])
+
+  useEffect(() => {
+    if (!railOpen || railPinned) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (annotationButtonRef.current?.contains(target)) return
+      if (railRef.current?.contains(target)) return
+      closeRail()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [railOpen, railPinned, closeRail])
+
   // U3: reset the manual override whenever a new marker run lands so
   // freshly-generated annotations show up automatically. runId is stable
   // across re-renders of the same marker run.
@@ -140,6 +225,57 @@ export function SectionPanel({
     annotationOverride ?? (openIssueCount > 0)
 
   const showAnnotationToggle = hasAnnotatable && !isEditing
+  const presentation = SECTION_PRESENTATION[field]
+
+  // Task 7: derived volume model, computed once at component scope (renderBody
+  // is a plain function and must not call hooks). Display-only — the edit
+  // path keeps raw markdown and nothing serializes cards back.
+  const volumeRaw = field === 'volumeMap' && typeof value === 'string' ? value : ''
+  const parsedVolumeMap = useMemo<ParsedVolumeMap | null>(
+    () => (field === 'volumeMap' ? parseVolumeMap(volumeRaw) : null),
+    [field, volumeRaw],
+  )
+  const selectedIssueId =
+    markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
+  const activeRevision =
+    markerCtx?.state.mode === 'loaded' ? markerCtx.state.revisions[field] ?? null : null
+  const railFocusIssueId =
+    isActive &&
+    activeRevision &&
+    (activeRevision.status === 'running' || activeRevision.status === 'reviewing')
+      ? activeRevision.issueId
+      : null
+  const railFocusRequest =
+    railFocusIssueId && activeRevision
+      ? `${activeRevision.sessionId}:${railFocusIssueId}`
+      : null
+
+  useEffect(() => {
+    if (!railFocusRequest || !railFocusIssueId) return
+    cancelRailClose()
+    setRailPreviewOpen(true)
+    const frame = window.requestAnimationFrame(() => {
+      const rail = railRef.current
+      if (!rail) return
+      const card = Array.from(
+        rail.querySelectorAll<HTMLElement>('.aw-marker-card-rail[data-issue-id]'),
+      ).find((candidate) => candidate.dataset.issueId === railFocusIssueId)
+      if (!card) return
+      const railRect = rail.getBoundingClientRect()
+      const cardRect = card.getBoundingClientRect()
+      const topInset = 8
+      const bottomInset = 8
+      if (cardRect.top < railRect.top + topInset) {
+        rail.scrollTop += cardRect.top - railRect.top - topInset
+      } else if (cardRect.bottom > railRect.bottom - bottomInset) {
+        rail.scrollTop += cardRect.bottom - railRect.bottom + bottomInset
+      }
+      card
+        .querySelector<HTMLButtonElement>('[data-rail-entry]')
+        ?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [cancelRailClose, railFocusIssueId, railFocusRequest])
 
   // Scroll request scoped to this field (only fire when the requested issue
   // lives in this section).
@@ -149,82 +285,218 @@ export function SectionPanel({
       : null
     if (!req) return null
     const targets = issues.some((i) => i.id === req.issueId)
-    return targets ? req : null
-  }, [markerCtx, issues])
+    return isActive && targets ? req : null
+  }, [markerCtx, issues, isActive])
 
-  // Streaming region (for cm-ed-region styling) — only when current section
-  // is the streamed one.
-  const streamRegion = useMemo(() => {
-    if (markerCtx?.state.mode !== 'loaded') return null
-    const stream = markerCtx.state.streaming
-    if (!stream) return null
-    if (stream.section !== field) return null
-    const issue = issues.find((i) => i.id === stream.issueId)
-    if (!issue) return null
-    if (issue.anchor.charStart === undefined) return null
-    const from = issue.anchor.charStart
-    const to = issue.anchor.charEnd ?? from
-    return { from, to }
-  }, [markerCtx, field, issues])
+  // Single rewrite adapter for this section (component scope — not inside
+  // renderBody, which is a plain function and must not call hooks).
+  const rewrite = useSectionRewrite({
+    field,
+    issues,
+    ...(bookId !== undefined ? { bookId } : {}),
+    ...(onAcceptRevision
+      ? {
+          onContentAccepted: (merged: string) => onAcceptRevision(field, merged),
+        }
+      : {}),
+  })
+
+  const rewriteIssue = useMemo(() => {
+    if (!rewrite.slot) return null
+    return issues.find((issue) => issue.id === rewrite.slot!.issueId) ?? null
+  }, [issues, rewrite.slot])
+
+  const runRewriteLifecycle = useCallback((action: () => Promise<void>): void => {
+    void action().catch((error: unknown) => {
+      console.warn('section rewrite toolbar action failed:', error)
+    })
+  }, [])
+
+  const rewriteTarget = useMemo<SectionRewriteTarget | null>(() => {
+    if (!rewrite.slot || !rewriteIssue) return null
+    return {
+      slot: rewrite.slot,
+      onToggleView: rewrite.toggleView,
+      onAccept: () => {
+        runRewriteLifecycle(() => rewrite.accept())
+      },
+      onRestore: () => {
+        runRewriteLifecycle(() => rewrite.restore())
+      },
+      onStop: rewrite.stop,
+      onRetry: () => {
+        runRewriteLifecycle(() => rewrite.retry())
+      },
+    }
+  }, [
+    rewrite.slot,
+    rewrite.toggleView,
+    rewrite.accept,
+    rewrite.restore,
+    rewrite.stop,
+    rewrite.retry,
+    rewriteIssue,
+    runRewriteLifecycle,
+  ])
+
+  // D2R ships only the text-backed storyFrame host. Structured surfaces fail
+  // closed in SectionIssueCard until their dedicated adapters exist.
+  const surfaceRewriteTarget = field === 'storyFrame' ? rewriteTarget ?? undefined : undefined
 
   return (
-    <section className="aw-section">
-      <div className="aw-section-header" role="group">
-        <button
-          className="aw-section-collapse-btn"
-          onClick={() => onToggleCollapse(field)}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? `展开 ${field}` : `折叠 ${field}`}
-        >
-          {collapsed
-            ? <IconChevronRight size={12} />
-            : <IconChevronDown size={12} />}
-          <span className="aw-section-title">{SECTION_TITLES[field]}</span>
-          {openIssueCount > 0 && (
-            <span className="aw-section-issue-count" title={`${openIssueCount} 条待处理建议`}>
-              {openIssueCount}
+    <>
+      <header className="aw-section-header" role="group">
+        <span className="aw-section-index">{presentation.index} / 05</span>
+        {collapsible && onToggleCollapse ? (
+          <button
+            className="aw-section-collapse-btn"
+            onClick={() => onToggleCollapse(field)}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? `展开 ${field}` : `折叠 ${field}`}
+          >
+            {collapsed
+              ? <IconChevronRight size={12} />
+              : <IconChevronDown size={12} />}
+            <span className="aw-section-title-block">
+              <strong>{presentation.label}</strong>
+              <span>{presentation.surface}</span>
             </span>
-          )}
-        </button>
+          </button>
+        ) : (
+          <span className="aw-section-title-block">
+            <strong>{presentation.label}</strong>
+            <span>{presentation.surface}</span>
+          </span>
+        )}
+        {openIssueCount > 0 && (
+          <span className="aw-section-issue-count" title={`${openIssueCount} 条待处理建议`}>
+            {openIssueCount}
+          </span>
+        )}
         {showAnnotationToggle && (
           <button
-            className={`aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
+            ref={annotationButtonRef}
+            className={`aw-section-action aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
             onClick={() => setAnnotationOverride(!annotationMode)}
-            disabled={effDisabled}
+            disabled={disabled}
             title={annotationToggleTitle(field, annotationMode)}
+            aria-label={annotationToggleTitle(field, annotationMode)}
             aria-pressed={annotationMode}
+            aria-controls={`aw-comment-rail-${field}`}
+            onPointerEnter={openRailPreview}
+            onPointerLeave={scheduleRailClose}
+            onFocus={handleAnnotationFocus}
+            onBlur={(event) => {
+              const next = event.relatedTarget
+              if (next instanceof Node && railRef.current?.contains(next)) return
+              scheduleRailClose()
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && railOpen) {
+                event.preventDefault()
+                closeRail()
+                return
+              }
+              if (event.key !== 'ArrowDown') return
+              event.preventDefault()
+              openRailPreview()
+              window.requestAnimationFrame(() => {
+                const entry = railRef.current?.querySelector<HTMLElement>('[data-rail-entry]')
+                const pin = railRef.current?.querySelector<HTMLElement>('[data-rail-pin]')
+                const target = entry ?? pin
+                target?.focus()
+              })
+            }}
           >
             {annotationMode ? <IconSparkle size={11} /> : <IconEye size={11} />}
           </button>
         )}
         <button
-          className="aw-section-edit-btn"
+          className="aw-section-action aw-section-edit-btn"
           onClick={() => onToggleEdit(field)}
           disabled={effDisabled}
-          title={isEditing ? '取消编辑此段' : '编辑此段'}
-          aria-label={isEditing ? `取消编辑 ${field}` : `编辑 ${field}`}
+          title={isEditing ? '结束编辑此段' : '编辑此段'}
+          aria-label={isEditing ? `结束编辑 ${field}` : `编辑 ${field}`}
         >
           {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
         </button>
+      </header>
+      <div className="aw-slide-grid">
+        <div className="aw-section-canvas">
+          {!collapsed && renderBody({
+            field,
+            value,
+            isEditing,
+            editValue,
+            onEditChange,
+            onToggleEdit,
+            effDisabled,
+            annotationMode,
+            issues,
+            states,
+            bookId,
+            scrollRequest,
+            sectionStatus,
+            ensureInline,
+            floatingComments,
+            parsedVolumeMap,
+            selectedIssueId,
+            rewriteTarget: surfaceRewriteTarget,
+          })}
+        </div>
+        <CommentRail
+          ref={railRef}
+          section={field}
+          issues={openIssues}
+          open={railOpen}
+          pinned={railPinned}
+          onTogglePin={() => {
+            cancelRailClose()
+            setRailPinned((prev) => {
+              const next = !prev
+              if (next) setRailPreviewOpen(true)
+              return next
+            })
+          }}
+          onEscape={() => {
+            closeRail()
+            suppressFocusOpenRef.current = true
+            annotationButtonRef.current?.focus()
+          }}
+          onPointerEnter={openRailPreview}
+          onPointerLeave={scheduleRailClose}
+          onFocusCapture={openRailPreview}
+          onBlurCapture={(event) => {
+            const next = event.relatedTarget
+            if (next instanceof Node) {
+              if (railRef.current?.contains(next)) return
+              if (annotationButtonRef.current?.contains(next)) return
+            }
+            scheduleRailClose()
+          }}
+          renderIssueCard={(issue) => (
+            <SectionIssueCard
+              issue={issue}
+              status={states[issue.id] ?? 'open'}
+              variant="rail"
+              field={field}
+              disabled={effDisabled}
+              onManualEdit={() => onToggleEdit(field)}
+              onEnsureInline={ensureInline}
+              {...(floatingComments
+                ? {
+                    onLocatePresentation: () => {
+                      if (!railPinned) setRailPreviewOpen(false)
+                      commentOverlay?.openFromRail(issue.id)
+                    },
+                  }
+                : {})}
+              {...(bookId !== undefined ? { bookId } : {})}
+            />
+          )}
+        />
       </div>
-      {!collapsed && renderBody({
-        field,
-        value,
-        isEditing,
-        editValue,
-        onEditChange,
-        onToggleEdit,
-        effDisabled,
-        annotationMode,
-        issues,
-        states,
-        bookId,
-        onAcceptRevision,
-        scrollRequest,
-        streamRegion,
-        sectionStatus,
-      })}
-    </section>
+    </>
   )
 }
 
@@ -240,10 +512,13 @@ function renderBody(props: {
   issues: readonly MarkerIssue[]
   states: MarkerIssueStates
   bookId: string | undefined
-  onAcceptRevision: ((field: EditableField, mergedContent: string) => void) | undefined
   scrollRequest: { issueId: string; nonce: number } | null
-  streamRegion: { from: number; to: number } | null
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
+  ensureInline: () => void
+  floatingComments: boolean
+  parsedVolumeMap: ParsedVolumeMap | null
+  selectedIssueId: string | null
+  rewriteTarget: SectionRewriteTarget | undefined
 }) {
   const {
     field,
@@ -255,10 +530,13 @@ function renderBody(props: {
     issues,
     states,
     bookId,
-    onAcceptRevision,
     scrollRequest,
-    streamRegion,
     sectionStatus,
+    ensureInline,
+    floatingComments,
+    parsedVolumeMap,
+    selectedIssueId,
+    rewriteTarget,
   } = props
   // Coerce nullable inputs to strings up-front. The type signature
   // promises non-null, but a legacy draft whose architectOutput lacks
@@ -285,18 +563,18 @@ function renderBody(props: {
   // serialize back into onEditChange so a typo in a name input flows
   // through the same UPDATE_FIELD path the CM6 surface uses.
   const liveSource = isEditing && editValue !== null ? editValue : value
+  const surfaceIssues =
+    floatingComments && !annotationMode ? [] : issues
 
   const renderIssueCard = (issue: MarkerIssue): ReactNode => (
-    <SectionInlineIssueCard
+    <SectionIssueCard
       issue={issue}
       status={states[issue.id] ?? 'open'}
+      variant={floatingComments ? 'floating' : 'inline'}
       field={field}
       onManualEdit={() => onToggleEdit(field)}
+      onEnsureInline={ensureInline}
       disabled={effDisabled}
-      sectionText={liveSource}
-      {...(onAcceptRevision
-        ? { onContentAccepted: (mergedContent: string) => onAcceptRevision(field, mergedContent) }
-        : {})}
       {...(bookId !== undefined ? { bookId } : {})}
     />
   )
@@ -317,7 +595,6 @@ function renderBody(props: {
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled}
           renderIssueCard={renderIssueCard}
-          streamRegion={streamRegion}
           scrollRequest={scrollRequest}
         />
         {sectionStatus === 'partial' && (
@@ -331,13 +608,39 @@ function renderBody(props: {
       <div className="aw-section-annotation">
         <BookRulesFormEditor
           raw={liveSource}
-          markerIssues={issues}
+          markerIssues={surfaceIssues}
           markerIssueStates={states}
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled}
           renderIssueCard={renderIssueCard}
-          streamRegion={streamRegion}
+          commentPresentation={floatingComments ? 'floating' : 'inline'}
+          {...(floatingComments
+            ? { floatingSection: field as FloatingCommentSection }
+            : {})}
           scrollRequest={scrollRequest}
+        />
+        {sectionStatus === 'partial' && (
+          <span className="aw-section-partial-label">(未完成)</span>
+        )}
+      </div>
+    )
+  }
+  // Task 7 branch order: volumeMap edit stays raw CM6 (below); a valid parse
+  // owns read AND annotation modes here; an invalid parse falls through to
+  // the CM6 annotation / ReactMarkdown read fallbacks.
+  if (field === 'volumeMap' && !isEditing && parsedVolumeMap?.parsed) {
+    return (
+      <div className="aw-section-content">
+        <VolumeMapView
+          raw={value}
+          parsed={parsedVolumeMap}
+          issues={issues}
+          issueStates={states}
+          annotationsVisible={annotationMode}
+          selectedIssueId={selectedIssueId}
+          scrollRequest={scrollRequest}
+          renderIssueCard={renderIssueCard}
+          rewriteLocation={null}
         />
         {sectionStatus === 'partial' && (
           <span className="aw-section-partial-label">(未完成)</span>
@@ -360,10 +663,14 @@ function renderBody(props: {
           {...(isEditing
             ? { onChange: (next: string) => onEditChange(field, next) }
             : {})}
-          issues={issues}
+          issues={surfaceIssues}
           scrollRequest={scrollRequest}
-          streamRegion={streamRegion}
+          {...(rewriteTarget ? { rewriteTarget } : {})}
           livePreview
+          commentPresentation={floatingComments ? 'floating' : 'inline'}
+          {...(floatingComments
+            ? { floatingSection: field as FloatingCommentSection }
+            : {})}
           renderIssueCard={renderIssueCard}
         />
         {sectionStatus === 'partial' && (
@@ -389,191 +696,6 @@ function renderBody(props: {
         <span className="aw-section-partial-label">(未完成)</span>
       )}
     </div>
-  )
-}
-
-function SectionInlineIssueCard({
-  issue,
-  status,
-  field,
-  onManualEdit,
-  disabled,
-  bookId,
-  sectionText,
-  onContentAccepted,
-}: {
-  issue: MarkerIssue
-  status: 'open' | 'accepted' | 'dismissed'
-  field: EditableField
-  onManualEdit: () => void
-  disabled?: boolean
-  bookId?: string
-  sectionText?: string
-  onContentAccepted?: (mergedContent: string) => void
-}) {
-  const markerCtx = useOptionalMarkerRevision()
-  const streaming = useMemo(() => {
-    if (markerCtx?.state.mode !== 'loaded') return undefined
-    const s = markerCtx.state.streaming
-    if (!s || s.issueId !== issue.id) return undefined
-    const ret: { candidate: string; status: 'streaming' | 'complete' | 'error' | 'aborted'; error?: string } = {
-      candidate: s.candidate,
-      status: s.status,
-    }
-    if (s.error !== undefined) ret.error = s.error
-    return ret
-  }, [markerCtx, issue.id])
-
-  const dispatch = markerCtx?.dispatch
-  const markerState = markerCtx?.state
-  const draftIndex = markerState?.mode === 'loaded' ? markerState.draftIndex : null
-  const baseRevision = markerState?.mode === 'loaded' ? markerState.revision : null
-
-  const canDriveStream =
-    bookId !== undefined &&
-    draftIndex !== null &&
-    baseRevision !== null &&
-    dispatch !== undefined
-
-  const startStream = async (prompt: string) => {
-    if (!canDriveStream || !bookId || draftIndex === null || baseRevision === null) return
-    try {
-      const r = await window.muses?.pipeline.startBookBibleRevisionStream({
-        bookId,
-        draftIndex,
-        baseRevision,
-        section: issue.section,
-        issueId: issue.id,
-        prompt,
-      })
-      if (r) {
-        dispatch?.({
-          type: 'START_AI_REVISE',
-          issueId: issue.id,
-          section: issue.section,
-          streamId: r.streamId,
-        })
-      } else {
-        // IPC returned undefined (preload missing / silent reject). Same UX
-        // shape as the throw path — surface an error card instead of a dead
-        // click. Reviewers flagged this as a parallel dead-click vector.
-        const localStreamId = `start-fail:${issue.id}`
-        dispatch?.({
-          type: 'START_AI_REVISE',
-          issueId: issue.id,
-          section: issue.section,
-          streamId: localStreamId,
-        })
-        dispatch?.({
-          type: 'AI_REVISE_DONE',
-          streamId: localStreamId,
-          status: 'error',
-          error: '改写未能启动',
-        })
-      }
-    } catch (e) {
-      // U2: start IPC failed BEFORE the stream registered, so the
-      // reducer has no streaming state to attach an error to. Synthesise
-      // one: open a streaming slot with a deterministic local id, then
-      // immediately mark it errored so the card flips into the
-      // retry/cancel branch instead of looking like a dead click.
-      const msg = e instanceof Error ? e.message : String(e)
-      const localStreamId = `start-fail:${issue.id}`
-      dispatch?.({
-        type: 'START_AI_REVISE',
-        issueId: issue.id,
-        section: issue.section,
-        streamId: localStreamId,
-      })
-      dispatch?.({
-        type: 'AI_REVISE_DONE',
-        streamId: localStreamId,
-        status: 'error',
-        error: msg,
-      })
-    }
-  }
-
-  const acceptStream = async () => {
-    if (!canDriveStream || !bookId || draftIndex === null || !streaming) return
-    const streamId = markerState?.mode === 'loaded' ? markerState.streaming?.streamId : null
-    if (!streamId) return
-    try {
-      await window.muses?.pipeline.acceptBookBibleRevision({
-        bookId,
-        draftIndex,
-        streamId,
-      })
-      if (sectionText !== undefined && onContentAccepted) {
-        const merged = mergeAcceptedStreamCandidate({
-          field,
-          sectionText,
-          issue,
-          candidate: streaming.candidate,
-        })
-        if (merged !== null) {
-          onContentAccepted(merged)
-        }
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      console.warn('acceptBookBibleRevision failed:', msg)
-    } finally {
-      dispatch?.({ type: 'AI_REVISE_ACCEPT', issueId: issue.id })
-    }
-  }
-
-  const rejectStream = async () => {
-    if (!dispatch) return
-    const streamId = markerState?.mode === 'loaded' ? markerState.streaming?.streamId : null
-    if (streamId && bookId) {
-      // Best-effort tell backend to stop / discard; ignore errors.
-      void window.muses?.pipeline.stopBookBibleRevisionStream({ bookId, streamId })
-    }
-    dispatch({ type: 'AI_REVISE_REJECT', issueId: issue.id })
-  }
-
-  const retryStream = async (prompt: string) => {
-    if (!dispatch) return
-    dispatch({ type: 'AI_REVISE_RETRY', issueId: issue.id })
-    await startStream(prompt)
-  }
-
-  const optionalProps: Partial<{
-    disabled: boolean
-    onDismiss: () => void
-    onReopen: () => void
-    onAIRevise: (prompt: string) => void
-    streaming: { candidate: string; status: 'streaming' | 'complete' | 'error' | 'aborted'; error?: string }
-    onAcceptStream: () => void
-    onRejectStream: () => void
-    onRetryStream: (prompt: string) => void
-  }> = {}
-  if (disabled !== undefined) optionalProps.disabled = disabled
-  if (dispatch) {
-    optionalProps.onDismiss = () =>
-      dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'dismissed' })
-    optionalProps.onReopen = () =>
-      dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'open' })
-  }
-  if (canDriveStream) {
-    optionalProps.onAIRevise = (prompt) => { void startStream(prompt) }
-  }
-  if (streaming) {
-    optionalProps.streaming = streaming
-    optionalProps.onAcceptStream = () => { void acceptStream() }
-    optionalProps.onRejectStream = () => { void rejectStream() }
-    optionalProps.onRetryStream = (prompt) => { void retryStream(prompt) }
-  }
-
-  return (
-    <MarkerIssueCard
-      issue={issue}
-      status={status}
-      variant="inline"
-      onManualEdit={onManualEdit}
-      {...optionalProps}
-    />
   )
 }
 

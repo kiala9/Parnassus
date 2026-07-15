@@ -1,9 +1,11 @@
-import { useRef, useState, type MutableRefObject } from 'react'
+import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { RsTabs, type RsTab } from '../RsTabs.js'
 import { useBoardsEvents } from './boards/use-boards-events.js'
 import { useRunTabsContext } from '../../../hooks/use-run-tabs.js'
+import { AUDIT_TAB_ID, useWorkshopAuditTab } from '../../../hooks/useWorkshopAuditTab.js'
 import { emitRendererRunPurged } from '../../../utils/run-purge-notification.js'
 import { BoardsTranscript, type FaultSurfaceInfo } from './boards/BoardsTranscript.js'
+import { IconEye } from '../../icons'
 
 function pad4(value: number): string {
   return String(value).padStart(4, '0')
@@ -26,14 +28,13 @@ function requestStagedTakeover(chapter: number): void {
 
 export function TranscriptDivision({ currentBookId }: { currentBookId?: string }) {
   const { runTabs, activeRunId, setActiveRun, closeRun } = useRunTabsContext()
+  const audit = useWorkshopAuditTab()
+  const hostFocusRef = useRef(false)
+  const emptyRef = useRef<HTMLDivElement | null>(null)
   // Fault chip (vune v4.1 层1): surface lifted from the boards shell of the
   // active run; the ref opens that shell's incident modal from up here.
   const [faultSurface, setFaultSurface] = useState<FaultSurfaceInfo | null>(null)
   const openFaultModalRef = useRef<(() => void) | null>(null)
-
-  if (runTabs.length === 0 || !activeRunId) {
-    return <div className="rs-empty">尚无运行 · 在 Composer 开始写章，或从 Session History 选择历史运行</div>
-  }
 
   // SP-K T7: foreign-book tabs (background runs / kanban deep links) get a
   // marker and their reads scoped to their own book's archive. Degrades to
@@ -54,43 +55,122 @@ export function TranscriptDivision({ currentBookId }: { currentBookId?: string }
       ? { badge: <span className="rs-tab-book" title={`所属书：${tab.bookId}`}>外书</span> }
       : {}),
   }))
+  if (audit.tab) {
+    tabs.push({ id: AUDIT_TAB_ID, title: audit.tab.title, icon: <IconEye size={11} /> })
+  }
+  const showStrip = runTabs.length > 0 || audit.tab !== null
+  const stripActiveId = audit.active ? AUDIT_TAB_ID : (activeRunId ?? AUDIT_TAB_ID)
   const active = runTabs.find((tab) => tab.runId === activeRunId)
 
-  if (!active) {
-    return <div className="rs-empty">尚无运行 · 在 Composer 开始写章，或从 Session History 选择历史运行</div>
+  const handleSelect = (id: string): void => {
+    if (id === AUDIT_TAB_ID) { audit.activate(); return }
+    audit.deactivate()
+    setActiveRun(id)
   }
+
+  // ONE restoration owner (review R4-1): every close path — strip ×, run-tab
+  // switch-away closes nothing, Workshop-unmount closeTab() — funnels through
+  // the tab non-null→null effect below, which runs AFTER React commits the
+  // removal. No synchronous restoration branch exists, so a synchronous rAF
+  // test stub cannot observe pre-commit DOM.
+  const restoreNeededRef = useRef(false)
+
+  const handleClose = (id: string): void => {
+    if (id === AUDIT_TAB_ID) {
+      // Tab-BUTTON focus is only reachable through the strip's × — flag it
+      // BEFORE the button unmounts (× uses mousedown preventDefault, so
+      // activeElement still tells the truth). Restoration itself happens in
+      // the effect, post-commit.
+      const ae = document.activeElement
+      restoreNeededRef.current =
+        stripActiveId === AUDIT_TAB_ID &&
+        ae instanceof HTMLElement &&
+        ae.closest('.rs-tab')?.classList.contains('rs-tab-active') === true
+      audit.closeTab()
+      return
+    }
+    closeRun(id)
+  }
+
+  // Fires on EVERY close path, including Workshop-unmount cleanup that calls
+  // closeTab() directly and bypasses handleClose (review R3-A3). Removing a
+  // focused subtree emits no blur event, so hostFocusRef still tells the truth.
+  const prevTabRef = useRef(audit.tab)
+  useEffect(() => {
+    const hadTab = prevTabRef.current !== null
+    prevTabRef.current = audit.tab
+    if (!hadTab || audit.tab !== null) return
+    const shouldRestore = hostFocusRef.current || restoreNeededRef.current
+    hostFocusRef.current = false
+    restoreNeededRef.current = false
+    if (!shouldRestore) return
+    requestAnimationFrame(() => {
+      // Two-branch fallback (spec §9.5) — the effect runs post-commit, so
+      // .rs-tab-active is already the surviving run tab (or the strip is gone):
+      const runTabBtn = document.querySelector<HTMLElement>('.rs-tab.rs-tab-active')
+      if (runTabBtn) runTabBtn.focus()
+      else emptyRef.current?.focus()
+    })
+  }, [audit.tab])
 
   return (
     <>
-      <RsTabs
-        tabs={tabs}
-        activeId={activeRunId}
-        onSelect={setActiveRun}
-        onClose={closeRun}
-        onAdd={() => {}}
-        allowEmpty
-        showAdd={false}
-        trailing={faultSurface ? (
-          <button
-            type="button"
-            className={`tx-fault-chip${faultSurface.kind === 'errored' ? ' is-fail' : ''}${faultSurface.active ? '' : ' is-quiet'}`}
-            title="查看事故历史"
-            aria-label={`事故 ${faultSurface.count} 次 · 查看历史`}
-            onClick={() => openFaultModalRef.current?.()}
-          >
-            <span className="beacon" />
-            {faultSurface.count}
-          </button>
-        ) : undefined}
-      />
-      <ActiveRun
-        runId={activeRunId}
-        {...(isForeignTab(active) ? { bookId: active.bookId } : {})}
-        live={active.status === 'running'}
-        onPurged={() => closeRun(activeRunId)}
-        onFaultSurfaceChange={setFaultSurface}
-        openFaultModalRef={openFaultModalRef}
-      />
+      {showStrip && (
+        <RsTabs
+          tabs={tabs}
+          activeId={stripActiveId}
+          onSelect={handleSelect}
+          onClose={handleClose}
+          onAdd={() => {}}
+          allowEmpty
+          showAdd={false}
+          trailing={faultSurface ? (
+            <button
+              type="button"
+              className={`tx-fault-chip${faultSurface.kind === 'errored' ? ' is-fail' : ''}${faultSurface.active ? '' : ' is-quiet'}`}
+              title="查看事故历史"
+              aria-label={`事故 ${faultSurface.count} 次 · 查看历史`}
+              onClick={() => openFaultModalRef.current?.()}
+            >
+              <span className="beacon" />
+              {faultSurface.count}
+            </button>
+          ) : undefined}
+        />
+      )}
+      {active && (
+        <div className={`rs-keepalive${audit.active ? ' rs-hidden' : ''}`}>
+          <ActiveRun
+            runId={active.runId}
+            {...(isForeignTab(active) ? { bookId: active.bookId } : {})}
+            live={active.status === 'running'}
+            onPurged={() => closeRun(active.runId)}
+            onFaultSurfaceChange={setFaultSurface}
+            openFaultModalRef={openFaultModalRef}
+          />
+        </div>
+      )}
+      {audit.tab && (
+        <div
+          ref={audit.registerHost}
+          className={`rs-audit-host${audit.active ? '' : ' rs-hidden'}`}
+          role="region"
+          aria-label="架构评审"
+          hidden={!audit.active}
+          onFocusCapture={() => { hostFocusRef.current = true }}
+          onBlurCapture={(e) => {
+            const next = e.relatedTarget
+            if (!(next instanceof Node) || !e.currentTarget.contains(next)) {
+              hostFocusRef.current = false
+            }
+          }}
+        />
+      )}
+      {runTabs.length === 0 && !audit.active && (
+        <div className="rs-empty" ref={emptyRef} tabIndex={-1}>
+          尚无运行 · 在 Composer 开始写章，或从 Session History 选择历史运行
+        </div>
+      )}
     </>
   )
 }

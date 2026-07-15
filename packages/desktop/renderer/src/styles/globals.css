@@ -1081,6 +1081,9 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
    live run's streaming/thinking state survives the switch. */
 .rs-keepalive{flex:1;min-height:0;display:flex;flex-direction:column}
 .rs-keepalive.rs-hidden{display:none}
+.rs-audit-host{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.rs-audit-host.rs-hidden{display:none}
+.rs-audit-host .aw-audit-panel{flex:1;min-height:0}
 
 /* Diff division */
 .rs-diff{display:flex;flex-direction:column;height:100%;min-height:0}
@@ -6386,19 +6389,29 @@ button.tx-op-head { cursor: pointer; }
   border-bottom: 1px dashed color-mix(in srgb, var(--text-3) 45%, transparent);
   color: var(--text-3);
 }
-/* delete op settles into a short ink dash */
+/* A settled delete keeps a discoverable notch without reading as a censor bar. */
 .rx-strike {
+  appearance: none;
   display: inline-block;
-  width: 26px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--rx-strike);
+  width: 16px;
+  height: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px dashed color-mix(in srgb, var(--rx-strike) 62%, transparent);
+  background: transparent;
   vertical-align: middle;
-  margin: 0 3px;
+  margin: 0 2px;
   cursor: pointer;
-  box-shadow: 0 0 4px color-mix(in srgb, var(--brand) 25%, transparent);
+  transition: border-color var(--t-fast) var(--ease);
 }
-.rx-strike:hover { background: var(--brand); }
+.rx-strike:hover,
+.rx-strike:focus-visible {
+  border-top-color: var(--brand-hover);
+}
+.rx-strike:focus-visible {
+  outline: 1px solid var(--brand-border);
+  outline-offset: 2px;
+}
 /* RX-E17 (boss 拍板): 删/增行区分 — delete rides --accent-red (划掉 = 被移除),
    insert rides --gold (金字 = 新增; film token, theme-invariant), and an
    insert's 原文 view is covered by censor ink (原文无此行 = 墨条盖住). Color is
@@ -6506,6 +6519,134 @@ button.tx-op-head { cursor: pointer; }
 }
 .cm-rx-pill-btn:hover { background: var(--brand-soft-hover); }
 /* RX:hover-pill END */
+
+/* ported verbatim from feat/gui-rewrite 606f5d64 (p1-additions L898-976) — unify into one shared file at branch integration */
+.rx-toolbar-anchor {
+  position: fixed;
+  z-index: 1001;
+  transform: translateX(-50%);
+}
+
+.rx-toolbar {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: rgba(26, 20, 18, 0.92);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-pill);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(10px);
+  white-space: nowrap;
+  font-family: var(--font-sans);
+}
+
+@property --rx-toolbar-flow-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.rx-toolbar[data-phase="streaming"] {
+  border-color: color-mix(in srgb, var(--brand) 42%, var(--border-default));
+  box-shadow:
+    var(--shadow-md),
+    0 0 14px color-mix(in srgb, var(--brand) 18%, transparent);
+}
+
+.rx-toolbar[data-phase="streaming"]::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--rx-toolbar-flow-angle),
+    transparent 0deg 252deg,
+    color-mix(in srgb, var(--brand) 35%, transparent) 274deg,
+    var(--brand-hover) 298deg,
+    var(--gold) 312deg,
+    transparent 338deg 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: rx-toolbar-edge-flow 2.4s linear infinite;
+}
+
+@keyframes rx-toolbar-edge-flow {
+  to { --rx-toolbar-flow-angle: 360deg; }
+}
+
+.rx-toolbar .stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  font: 500 10.5px var(--font-mono);
+  color: var(--text-3);
+}
+
+.rx-toolbar .stat .sp {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--brand-soft);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: rx-toolbar-spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes rx-toolbar-spin { to { transform: rotate(360deg); } }
+
+.rx-model {
+  max-width: 140px;
+  font: 500 10.5px var(--font-mono);
+  color: var(--text-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rx-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-3);
+  font: 600 10.5px/1.4 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rx-btn:hover { color: var(--text-1); border-color: var(--border-default); background: rgba(255, 255, 255, 0.05); }
+.rx-btn.acc { color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 40%, transparent); }
+.rx-btn.rej { color: #e57471; border-color: rgba(229, 116, 113, 0.4); }
+
+.rx-error {
+  max-width: 280px;
+  padding: 0 4px;
+  font: 500 10.5px/1.4 var(--font-sans);
+  color: var(--danger, #e0584e);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rx-toolbar .stat .sp { animation: none; }
+  .rx-toolbar[data-phase="streaming"]::before {
+    --rx-toolbar-flow-angle: 110deg;
+    animation: none;
+  }
+}
 
 /* RX:oppill BEGIN — boards revise-mode hover pill on settled traces */
 .rx-host { position: relative; }
