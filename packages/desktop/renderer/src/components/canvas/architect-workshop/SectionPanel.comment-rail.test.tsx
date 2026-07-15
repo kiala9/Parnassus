@@ -280,19 +280,18 @@ describe('SectionPanel comment rail disclosure', () => {
     expect(btn).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('active stream disables edit/AI/dismiss but still permits disclosure and selection', async () => {
+  it('active stream replaces edit/AI/dismiss with progress but still permits disclosure and selection', async () => {
     render(harness({ startStream: true }))
     const btn = getAnnotBtn()
     expect(btn).not.toBeDisabled()
     fireEvent.pointerEnter(btn)
     expect(getRail()).toHaveAttribute('data-open', 'true')
     const rail = getRail()
-    const dismiss = within(rail).getByRole('button', { name: '忽略' })
-    const ai = within(rail).getByRole('button', { name: 'AI 改' })
-    const manual = within(rail).getByRole('button', { name: '手动改' })
-    expect(dismiss).toBeDisabled()
-    expect(ai).toBeDisabled()
-    expect(manual).toBeDisabled()
+    // Range-section rail: AI-active swaps the action row for progress (not disabled buttons).
+    expect(within(rail).queryByRole('button', { name: '忽略' })).toBeNull()
+    expect(within(rail).queryByRole('button', { name: 'AI 改' })).toBeNull()
+    expect(within(rail).queryByRole('button', { name: '手动改' })).toBeNull()
+    expect(rail.querySelector('[data-ai-progress="true"]')).not.toBeNull()
     const select = rail.querySelector<HTMLElement>('[data-rail-entry]')
     expect(select).not.toBeNull()
     expect(select).not.toBeDisabled()

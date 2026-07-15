@@ -6,6 +6,11 @@ import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within }
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditorView } from '@codemirror/view'
+import {
+  serializeHookDocument,
+  serializeVolumeMapDocument,
+  stableContentHash,
+} from '@muses/writing-formats'
 import type {
   BookBibleDraftIndex,
   BookBibleDraftEditableContent,
@@ -24,6 +29,7 @@ import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionConte
 
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
+import type { MarkerIssueWithSemantic } from './semantic-marker-target'
 
 // BASELINE FIX (R5-3): DraftStrip delayed FLIP centerCardInStrip calls strip.scrollTo.
 const originalRangeGetClientRects = Range.prototype.getClientRects
@@ -163,12 +169,27 @@ function makeDraft(): BookBibleDraftWithDiff {
   }
 }
 
-const pendingHookIssue: MarkerIssue = {
+const NAV_HOOKS_RAW = serializeHookDocument([
+  {
+    id: 'H001',
+    description: 'T3 跨区伏笔定位锚点',
+    type: 'mystery',
+    status: 'planted',
+    startChapter: 1,
+    lastAdvancedChapter: 1,
+    expectedPayoff: '卷末揭晓',
+    payoffTiming: 'mid-arc',
+    coreHook: true,
+    notes: '',
+  },
+])
+
+const pendingHookIssue: MarkerIssueWithSemantic = {
   id: 'pending-hook-navigation-target',
   dimension: '核心冲突',
   severity: 'warn',
   section: 'pendingHooks',
-  evidence: 'Hooks',
+  evidence: 'T3 跨区伏笔定位锚点',
   description: 'T3 跨区伏笔定位',
   suggestion: '先切换到伏笔区再定位',
   anchor: {
@@ -177,6 +198,13 @@ const pendingHookIssue: MarkerIssue = {
     charEnd: 5,
     matchQuality: 'exact',
   },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'pending_hooks',
+    recordId: 'H001',
+    field: 'description',
+  },
+  semanticSourceHash: stableContentHash(NAV_HOOKS_RAW),
 }
 
 const pendingHookMarkerResult: MarkerResult = {
@@ -193,18 +221,33 @@ const pendingHookIssueStates = {
   [pendingHookIssue.id]: 'open',
 } as const
 
-const VOLUME_NAVIGATION_TEXT = [
-  '## 第一卷 起潮',
-  '### Objective',
-  '建立远航队。',
-  '',
-  '## 第二卷 永夜归鞘',
-  '### Objective',
-  '封闭海眼。',
-].join('\n')
 const volumeNavigationNeedle = '封闭海眼。'
-const volumeNavigationFrom = VOLUME_NAVIGATION_TEXT.indexOf(volumeNavigationNeedle)
-const volumeNavigationIssue: MarkerIssue = {
+const NAV_VOLUME_RAW = serializeVolumeMapDocument({
+  volumes: [
+    {
+      id: 'V001',
+      title: '起潮',
+      theme: '远航开局。',
+      emotionalArc: '试探 → 立约。',
+      objective: '建立远航队。',
+      keyResults: ['集结船员'],
+      bridgePromise: '下一卷进入永夜。',
+      irreversibleEvent: '旧港航路关闭。',
+    },
+    {
+      id: 'V002',
+      title: '永夜归鞘',
+      theme: '代价与归途。',
+      emotionalArc: '失重 → 承担。',
+      objective: volumeNavigationNeedle,
+      keyResults: ['封闭海眼'],
+      bridgePromise: '终局开启。',
+      irreversibleEvent: '海眼永久封闭。',
+    },
+  ],
+  pacingPrinciples: ['每卷至少一次关系逆转。'],
+})
+const volumeNavigationIssue: MarkerIssueWithSemantic = {
   id: 'volume-navigation-target',
   dimension: '核心冲突',
   severity: 'warn',
@@ -213,10 +256,17 @@ const volumeNavigationIssue: MarkerIssue = {
   description: '第二卷目标需要补强',
   suggestion: '让封闭海眼成为不可逆动作',
   anchor: {
-    charStart: volumeNavigationFrom,
-    charEnd: volumeNavigationFrom + volumeNavigationNeedle.length,
+    charStart: 0,
+    charEnd: volumeNavigationNeedle.length,
     matchQuality: 'exact',
   },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'volume_map',
+    volumeId: 'V002',
+    field: 'objective',
+  },
+  semanticSourceHash: stableContentHash(NAV_VOLUME_RAW),
 }
 
 function makeDraftWithVolumeMarker(): BookBibleDraftWithDiff {
@@ -233,7 +283,7 @@ function makeDraftWithVolumeMarker(): BookBibleDraftWithDiff {
   }
   const activeContent = {
     ...draft.architectOutput,
-    volumeMap: VOLUME_NAVIGATION_TEXT,
+    volumeMap: NAV_VOLUME_RAW,
   }
   return {
     ...draft,
@@ -256,12 +306,18 @@ function makeDraftWithPendingHookMarker(): BookBibleDraftWithDiff {
   const draft = makeDraft()
   const revisions = draft.revisions
   if (!revisions) throw new Error('Expected revision fixture')
+  const activeContent = {
+    ...draft.architectOutput,
+    pendingHooks: NAV_HOOKS_RAW,
+  }
   return {
     ...draft,
+    architectOutput: activeContent,
     revisions: revisions.map((revision) => (
       revision.version === 2
         ? {
             ...revision,
+            content: { ...revision.content, pendingHooks: NAV_HOOKS_RAW },
             markerResult: pendingHookMarkerResult,
           }
         : revision
@@ -296,7 +352,10 @@ function makeSecondDraft(): BookBibleDraftWithDiff {
   }
 }
 
-const sameNonceContent = editableContent('Harness story frame')
+const sameNonceContent: BookBibleDraftEditableContent = {
+  ...editableContent('Harness story frame'),
+  pendingHooks: NAV_HOOKS_RAW,
+}
 const sameNonceSectionMeta: Readonly<Record<EditableField, SectionDeckMeta>> = {
   storyFrame: { label: '世界设定', issueCount: 0 },
   volumeMap: { label: '卷纲', issueCount: 0 },
@@ -749,16 +808,21 @@ describe('ArchitectWorkshop audit navigation', () => {
     await waitFor(() => {
       expect(volumeSlide).not.toHaveAttribute('inert')
       expect(volumeSlide.querySelector('.aw-volume-card.is-active')).toHaveTextContent('永夜归鞘')
-      expect(volumeSlide.querySelector('.aw-volume-block.is-selected')).toHaveTextContent(
-        volumeNavigationNeedle,
+      const objective = volumeSlide.querySelector<HTMLTextAreaElement>(
+        '[data-semantic-field="objective"]',
       )
+      expect(objective).toHaveValue(volumeNavigationNeedle)
+      expect(objective?.classList.contains('is-semantic-target')).toBe(true)
     })
-    expect(scrollSpy).not.toHaveBeenCalled()
+    // Semantic locate may scrollIntoView the exact field (nearest); never require ancestor strip scroll.
+    expect(scrollSpy.mock.calls.every((call) => {
+      const opts = call[0] as ScrollIntoViewOptions | undefined
+      return !opts || opts.block === 'nearest'
+    })).toBe(true)
   })
 
   it('activates the issue section before scrolling to its annotation', async () => {
     installMusesMocks(makeDraftWithPendingHookMarker())
-    mockLocalIssueScrollGeometry()
 
     // Portal surface: open tab so AuditHost mounts and AuditPanel rehosts.
     const { container } = renderWorkshop()
@@ -774,23 +838,19 @@ describe('ArchitectWorkshop audit navigation', () => {
     if (!pendingHooksSlide) throw new Error('Missing pendingHooks slide')
     expect(pendingHooksSlide).toHaveAttribute('inert')
 
-    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(
-      () => {},
-    )
-
     await userEvent.click(issueCard)
 
     await waitFor(() => {
       expect(pendingHooksSlide).not.toHaveAttribute('inert')
       expect(
-        pendingHooksSlide.querySelector<HTMLElement>('.aw-section-canvas')?.scrollTop,
-      ).toBeGreaterThan(0)
+        pendingHooksSlide.querySelector(
+          '[data-hook-id="H001"] [data-semantic-field="description"].is-semantic-target',
+        ),
+      ).not.toBeNull()
     })
-    expect(scrollSpy).not.toHaveBeenCalled()
   })
 
   it('does not scroll the same request again when its section becomes active again', async () => {
-    mockLocalIssueScrollGeometry()
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
     const { container } = render(
       <MarkerRevisionProvider>
@@ -809,22 +869,22 @@ describe('ArchitectWorkshop audit navigation', () => {
     await waitFor(() => {
       expect(pendingHooksSlide).not.toHaveAttribute('inert')
       expect(
-        pendingHooksSlide.querySelector<HTMLElement>('.aw-section-canvas')?.scrollTop,
-      ).toBeGreaterThan(0)
+        pendingHooksSlide.querySelector(
+          '[data-hook-id="H001"] [data-semantic-field="description"].is-semantic-target',
+        ),
+      ).not.toBeNull()
     })
-    const pendingCanvas = pendingHooksSlide.querySelector<HTMLElement>('.aw-section-canvas')
-    if (!pendingCanvas) throw new Error('Missing pendingHooks canvas')
+    const scrollCallsAfterFirst = scrollSpy.mock.calls.length
+    expect(scrollCallsAfterFirst).toBeGreaterThan(0)
 
     await userEvent.click(within(container).getByRole('button', { name: 'Show storyFrame' }))
     await waitFor(() => expect(storyFrameSlide).not.toHaveAttribute('inert'))
-    pendingCanvas.scrollTop = 0
 
     await userEvent.click(within(container).getByRole('button', { name: 'Show pendingHooks' }))
     await waitFor(() => expect(pendingHooksSlide).not.toHaveAttribute('inert'))
     await flushEffects()
 
-    expect(pendingCanvas.scrollTop).toBe(0)
-    expect(scrollSpy).not.toHaveBeenCalled()
+    expect(scrollSpy.mock.calls.length).toBe(scrollCallsAfterFirst)
   })
 })
 

@@ -20,6 +20,11 @@ import {
 } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DraftAppliedEdit } from '@muses/writing-core'
+import {
+  serializeHookDocument,
+  serializeVolumeMapDocument,
+  stableContentHash,
+} from '@muses/writing-formats'
 import type {
   MarkerIssue,
   MarkerIssueStates,
@@ -35,10 +40,15 @@ import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { useWorkshopRewriteTrace } from './SectionAnnotationEditor'
 import type { SectionRewriteTarget } from './useSectionRewrite'
 import type { EditableField } from './marker-revision-reducer'
+import {
+  isStructuredSemanticSection,
+  type MarkerIssueWithSemantic,
+} from './semantic-marker-target'
 
-// ── DOM polyfills needed by CM6 in jsdom ────────────────────────────────
+// ── DOM polyfills needed by CM6 / annotation Range in jsdom ─────────────
 
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+const originalRangeGetClientRects = Range.prototype.getClientRects
 
 beforeEach(() => {
   if (!('ResizeObserver' in globalThis)) {
@@ -49,6 +59,12 @@ beforeEach(() => {
     }
   }
   HTMLElement.prototype.scrollIntoView = vi.fn()
+  if (typeof Range.prototype.getClientRects !== 'function') {
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [],
+    })
+  }
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
   vi.stubGlobal('muses', {
     pipeline: {
@@ -70,6 +86,11 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+  if (originalRangeGetClientRects) {
+    Range.prototype.getClientRects = originalRangeGetClientRects
+  } else {
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects
+  }
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -123,12 +144,24 @@ const rulesIssue: MarkerIssue = {
   anchor: { matchQuality: 'exact', charStart: RULES_FROM, charEnd: RULES_TO },
 }
 
-const VOLUME_RAW = '## 第一卷 出发\n### Objective\n离开港口。'
-const VOLUME_EVIDENCE = '离开港口'
-const VOLUME_FROM = VOLUME_RAW.indexOf(VOLUME_EVIDENCE)
-const VOLUME_TO = VOLUME_FROM + VOLUME_EVIDENCE.length
+const VOLUME_EVIDENCE = '离开港口。'
+const VOLUME_RAW = serializeVolumeMapDocument({
+  volumes: [
+    {
+      id: 'V001',
+      title: '出发',
+      theme: '远航开局。',
+      emotionalArc: '试探 → 立约。',
+      objective: VOLUME_EVIDENCE,
+      keyResults: ['集结船员'],
+      bridgePromise: '下一卷进入永夜。',
+      irreversibleEvent: '旧港航路关闭。',
+    },
+  ],
+  pacingPrinciples: ['每卷至少一次关系逆转。'],
+})
 
-const volumeIssue: MarkerIssue = {
+const volumeIssue: MarkerIssueWithSemantic = {
   id: 'vol-1',
   dimension: '长线承载力',
   severity: 'warn',
@@ -136,32 +169,53 @@ const volumeIssue: MarkerIssue = {
   evidence: VOLUME_EVIDENCE,
   description: 'volume objective needs punch',
   suggestion: 'rewrite objective',
-  anchor: { matchQuality: 'exact', charStart: VOLUME_FROM, charEnd: VOLUME_TO },
+  anchor: { matchQuality: 'exact', charStart: 0, charEnd: VOLUME_EVIDENCE.length },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'volume_map',
+    volumeId: 'V001',
+    field: 'objective',
+  },
+  semanticSourceHash: stableContentHash(VOLUME_RAW),
 }
 
-const TABLE_RAW = [
-  '| 伏笔 | 埋设章 |',
-  '| --- | --- |',
-  '| 钥匙 | 1 |',
-].join('\n')
-const TABLE_EVIDENCE = '钥匙'
-const TABLE_FROM = TABLE_RAW.indexOf(TABLE_EVIDENCE)
-const TABLE_TO = TABLE_FROM + TABLE_EVIDENCE.length
+const HOOK_EVIDENCE = '钥匙'
+const HOOK_RAW = serializeHookDocument([
+  {
+    id: 'H001',
+    description: HOOK_EVIDENCE,
+    type: 'mystery',
+    status: 'planted',
+    startChapter: 1,
+    lastAdvancedChapter: 1,
+    expectedPayoff: '卷末揭晓',
+    payoffTiming: 'mid-arc',
+    coreHook: true,
+    notes: '',
+  },
+])
 
-const tableIssue: MarkerIssue = {
+const hookIssue: MarkerIssueWithSemantic = {
   id: 'hook-1',
   dimension: '伏笔回收',
   severity: 'info',
   section: 'pendingHooks',
-  evidence: TABLE_EVIDENCE,
+  evidence: HOOK_EVIDENCE,
   description: 'hook needs recovery note',
   suggestion: 'clarify recovery',
   anchor: {
     matchQuality: 'exact',
-    charStart: TABLE_FROM,
-    charEnd: TABLE_TO,
-    line: 3,
+    charStart: 0,
+    charEnd: HOOK_EVIDENCE.length,
+    line: 1,
   },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'pending_hooks',
+    recordId: 'H001',
+    field: 'description',
+  },
+  semanticSourceHash: stableContentHash(HOOK_RAW),
 }
 
 function markerResultFor(issues: readonly MarkerIssue[]): MarkerResult {
@@ -224,6 +278,80 @@ function makeOperation(
     },
     stats: { added: newText.length, removed: change.oldText.length },
   }
+}
+
+/**
+ * Renderer IPC receives the host-projected DraftAppliedEdit after a successful
+ * semantic mutation (write_field / insert_list_item / delete_list_item).
+ * Production `semantic-edit-tool` projects that into a minimal `replace_range`
+ * edit; the model-facing semantic-only tool surface is covered by backend tests.
+ */
+function makeProjectedSemanticOperation(
+  issue: MarkerIssueWithSemantic,
+  newText: string,
+  baselineRevision = 'baseline-1',
+): DraftAppliedEdit {
+  if (
+    issue.semanticTargetAvailable !== true
+    || !issue.semanticTarget
+    || !issue.semanticSourceHash
+  ) {
+    throw new Error('semantic projection requires available target + source hash')
+  }
+  const oldText = issue.evidence
+  return {
+    beforeRevision: 'rev-a',
+    afterRevision: 'rev-b',
+    operation: {
+      opId: 'op-sem-1',
+      toolCallId: 'call-sem-1',
+      attemptId: 'attempt-1',
+      baselineRevision,
+      issueIds: [issue.id],
+      summary: 'projected semantic mutation',
+      tool: 'replace_range',
+      range: { charStart: 0, charEnd: oldText.length },
+      oldText,
+      newText,
+    },
+    range: {
+      baselineRevision,
+      charStart: 0,
+      charEnd: oldText.length,
+      lineStart: 1,
+      lineEnd: 1,
+    },
+    stats: { added: newText.length, removed: oldText.length },
+  }
+}
+
+function makeSemanticFieldChange(
+  issue: MarkerIssue,
+  newText: string,
+  id: string,
+): SectionRevisionChange {
+  return {
+    id,
+    from: 0,
+    to: issue.evidence.length,
+    oldText: issue.evidence,
+    newText,
+  }
+}
+
+function assertSemanticSessionReady(issue: MarkerIssue): MarkerIssueWithSemantic {
+  if (!isStructuredSemanticSection(issue.section)) {
+    throw new Error(`expected Hook/volume issue, got ${issue.section}`)
+  }
+  const extended = issue as MarkerIssueWithSemantic
+  if (
+    extended.semanticTargetAvailable !== true
+    || !extended.semanticTarget
+    || !extended.semanticSourceHash
+  ) {
+    throw new Error('Hook/volume session requires semanticTarget + matching source hash')
+  }
+  return extended
 }
 
 function MarkersLoader({
@@ -294,6 +422,9 @@ function StreamDriver({
   const lastOpIndexRef = useRef(-1)
   const api = {
     start: (issue: MarkerIssue, sessionId = 'session-1') => {
+      if (isStructuredSemanticSection(issue.section)) {
+        assertSemanticSessionReady(issue)
+      }
       lastIssueRef.current = issue
       lastOpIndexRef.current = -1
       dispatch({
@@ -309,6 +440,19 @@ function StreamDriver({
       if (!issue) throw new Error('delta before start')
       const opIndex = lastOpIndexRef.current + 1
       lastOpIndexRef.current = opIndex
+      if (isStructuredSemanticSection(issue.section)) {
+        // Hook/volume sessions still require semantic readiness; the IPC op is
+        // the projected replace_range DraftAppliedEdit (not a fabricated write_field).
+        const semantic = assertSemanticSessionReady(issue)
+        dispatch({
+          type: 'AI_REVISE_OPERATION',
+          sessionId,
+          opIndex,
+          operation: makeProjectedSemanticOperation(semantic, text),
+          changes: [makeSemanticFieldChange(semantic, text, `change-${opIndex + 1}`)],
+        })
+        return
+      }
       const change = { ...makeChange(issue, text), id: `change-${opIndex + 1}` }
       dispatch({
         type: 'AI_REVISE_OPERATION',
@@ -938,7 +1082,7 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
-  it('4b. volumeMap structured surface is fail-closed — no rewrite slot mount', async () => {
+  it('4b. volumeMap mounts semantic rewrite review — no CM6/raw editor', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'volumeMap',
       value: VOLUME_RAW,
@@ -948,11 +1092,19 @@ describe('SectionPanel rewrite slot renderer', () => {
     act(() => {
       getDriver().start(volumeIssue)
       getDriver().delta('驶离港口。')
+      getDriver().done('reviewing')
     })
-    await waitFor(() => {
-      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    const review = await waitFor(() => {
+      const node = container.querySelector('.aw-semantic-rewrite-review')
+      expect(node).not.toBeNull()
+      return node as HTMLElement
     })
-    expect(container.querySelector('.aw-rewrite-slot, .rx-host, .rx-toolbar')).toBeNull()
+    expect(review).toHaveAttribute('aria-label', '语义改写审阅')
+    expect(review.textContent ?? '').toContain('驶离港口。')
+    expect(within(review).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    expect(within(review).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
+    expect(container.querySelector('.rx-host, .aw-cm-host .rx-toolbar, .aw-rewrite-fallback')).toBeNull()
+    expect(container.textContent ?? '').not.toContain('该板块改写适配中')
   })
 
   it('5. unresolved issue anchor uses validated OPERATION; legacy fallback stays removed', async () => {
@@ -1066,21 +1218,29 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(document.querySelector('.aw-cm-host .rx-toolbar')).not.toBeNull()
   })
 
-  it('8. pendingHooks/GFM-table structured surface is fail-closed — no rewrite host', async () => {
+  it('8. pendingHooks mounts semantic rewrite review — no CM6/raw editor', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'pendingHooks',
-      value: TABLE_RAW,
-      issues: [tableIssue],
+      value: HOOK_RAW,
+      issues: [hookIssue],
     })
     const { container } = render(ui)
     act(() => {
-      getDriver().start(tableIssue)
+      getDriver().start(hookIssue)
       getDriver().delta('银钥')
+      getDriver().done('reviewing')
     })
-    await waitFor(() => {
-      expect(container.textContent ?? '').toContain('该板块改写适配中')
+    const review = await waitFor(() => {
+      const node = container.querySelector('.aw-semantic-rewrite-review')
+      expect(node).not.toBeNull()
+      return node as HTMLElement
     })
-    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+    expect(review).toHaveAttribute('aria-label', '语义改写审阅')
+    expect(review.textContent ?? '').toContain('银钥')
+    expect(within(review).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    expect(within(review).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
+    expect(container.querySelector('.rx-host, .aw-cm-host .rx-toolbar, .aw-rewrite-fallback')).toBeNull()
+    expect(container.textContent ?? '').not.toContain('该板块改写适配中')
   })
 
   it('9. aria-live announces phase transitions only; reduced motion settles without ticking reveal', async () => {
@@ -1214,7 +1374,7 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(container.textContent ?? '').not.toContain('mystery')
   })
 
-  it('12b. aborted volume terminal clears rewrite slot; original volume block remains', async () => {
+  it('12b. aborted volume terminal clears semantic review; original volume content remains', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'volumeMap',
       value: VOLUME_RAW,
@@ -1229,12 +1389,12 @@ describe('SectionPanel rewrite slot renderer', () => {
     })
 
     await waitFor(() => {
-      expect(container.querySelector('.aw-rewrite-slot, .rx-host, .rx-toolbar')).toBeNull()
+      expect(container.querySelector('.aw-semantic-rewrite-review, .aw-rewrite-slot, .rx-host, .rx-toolbar')).toBeNull()
       expect(container.querySelector('.aw-marker-revision-status.is-aborted')).not.toBeNull()
     })
     expect(container.textContent ?? '').toContain('改写已取消')
-    const block = container.querySelector('.aw-volume-block') as HTMLElement
-    expect(block?.textContent).toContain('离开港口')
+    expect(container.textContent ?? '').toContain('离开港口')
+    expect(container.querySelector('.rx-host, .aw-cm-host .rx-toolbar')).toBeNull()
   })
 })
 
@@ -1250,9 +1410,9 @@ function assertDualCardAiActive(root: ParentNode = document): void {
   const inline = root.querySelector('.aw-marker-card:not(.aw-marker-card-rail)')
   expect(rail?.getAttribute('data-ai-active')).toBe('true')
   expect(inline?.getAttribute('data-ai-active')).toBe('true')
-  const pulseBtn = rail?.querySelector('.aw-marker-btn-primary.is-ai-active')
-  expect(pulseBtn).not.toBeNull()
-  expect(pulseBtn?.getAttribute('data-ai-active')).toBe('true')
+  // AI-active rail swaps the primary button for the progress row.
+  expect(rail?.querySelector('[data-ai-progress="true"]')).not.toBeNull()
+  expect(rail?.querySelector('.aw-marker-btn-primary')).toBeNull()
 }
 
 function assertSingleRewriteTarget(root: ParentNode = document): HTMLElement {
@@ -1659,25 +1819,27 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
-  it('T5-8b. pendingHooks fail-closed — session may run but surface never mounts', async () => {
+  it('T5-8b. pendingHooks semantic review mounts — no CM6/raw editor', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'pendingHooks',
-      value: TABLE_RAW,
-      issues: [tableIssue],
+      value: HOOK_RAW,
+      issues: [hookIssue],
     })
     const { container } = render(ui)
     act(() => {
-      getDriver().start(tableIssue)
+      getDriver().start(hookIssue)
       getDriver().delta('银钥')
       getDriver().done('reviewing')
     })
     await waitFor(() => {
-      expect(container.textContent ?? '').toContain('该板块改写适配中')
+      expect(container.querySelector('.aw-semantic-rewrite-review')).not.toBeNull()
     })
-    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .aw-cm-host .rx-toolbar')).toBeNull()
+    expect(container.textContent ?? '').toContain('语义改写审阅')
+    expect(container.textContent ?? '').not.toContain('该板块改写适配中')
   })
 
-  it('T5-8c. volumeMap fail-closed — session may run but surface never mounts', async () => {
+  it('T5-8c. volumeMap semantic review mounts — no CM6/raw editor', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'volumeMap',
       value: VOLUME_RAW,
@@ -1690,9 +1852,11 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
       getDriver().done('reviewing')
     })
     await waitFor(() => {
-      expect(container.textContent ?? '').toContain('该板块改写适配中')
+      expect(container.querySelector('.aw-semantic-rewrite-review')).not.toBeNull()
     })
-    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
+    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .aw-cm-host .rx-toolbar')).toBeNull()
+    expect(container.textContent ?? '').toContain('语义改写审阅')
+    expect(container.textContent ?? '').not.toContain('该板块改写适配中')
   })
 
   it('T5-9. unresolved issue accepts canonical native result; fallback never returns', async () => {
