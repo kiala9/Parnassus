@@ -1186,6 +1186,17 @@
   scrollbar-width:thin;scrollbar-color:var(--border-default) transparent;
 }
 .aw-volume-principle-intro{margin:0 0 8px;color:var(--text-3);font:500 8px/1.4 var(--font-sans)}
+.aw-volume-principle-toolbar{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin-bottom:6px;
+}
+.aw-volume-principle-count{
+  color:var(--text-4);font:600 7.2px/1 var(--font-mono);letter-spacing:.04em;
+}
+.aw-volume-principle-toolbar .aw-volume-list-add{
+  min-height:20px;padding:3px 6px;border-color:var(--border-subtle);
+  font:600 7.5px/1 var(--font-sans);
+}
 .aw-volume-principle-list{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;
   margin:0;padding:0;list-style:none;counter-reset:principle;
@@ -1200,6 +1211,42 @@
   color:var(--gold);font:650 7.2px/1.4 var(--font-mono);
   content:counter(principle,decimal-leading-zero);
 }
+.aw-volume-principle-list>li.is-draft{
+  border-style:dashed;border-color:var(--brand-border);
+}
+.aw-volume-principle-card{
+  min-width:0;display:flex;flex-direction:column;gap:4px;
+}
+.aw-volume-principle-text{
+  box-sizing:border-box;width:100%;min-width:0;min-height:2.8em;
+  margin:0;padding:0;border:0;border-radius:0;
+  background:transparent;color:inherit;
+  overflow:hidden;font:400 8px/1.4 var(--font-sans);outline:none;resize:none;
+  field-sizing:content;
+}
+.aw-volume-principle-text:focus{
+  box-shadow:inset 0 -1px 0 var(--brand);
+}
+.aw-volume-principle-controls{
+  display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;
+  align-self:flex-end;opacity:.42;
+  transition:opacity var(--t-fast,120ms) ease;
+}
+.aw-volume-principle-list>li:hover .aw-volume-principle-controls,
+.aw-volume-principle-controls:focus-within{opacity:1}
+.aw-volume-principle-controls button{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:16px;height:16px;padding:0 3px;
+  border:0;border-radius:var(--r-xs);background:transparent;
+  color:var(--text-4);font:600 7px/1 var(--font-sans);cursor:pointer;
+}
+.aw-volume-principle-controls button:hover:not(:disabled){
+  color:var(--text-1);background:var(--surface-hover);
+}
+.aw-volume-principle-controls button:focus-visible{
+  outline:1px solid var(--brand);outline-offset:1px;
+}
+.aw-volume-principle-controls button:disabled{opacity:.35;cursor:not-allowed}
 .aw-volume-pacing{
   display:flex;align-items:center;gap:6px;
   color:var(--text-3);font:500 7.2px/1.4 var(--font-mono);

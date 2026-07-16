@@ -1536,15 +1536,17 @@ export function VolumeWorkshopEditor({
                       </ol>
                     ) : (
                       <>
-                        <div className="aw-volume-list-head">
-                          <span>节奏原则</span>
+                        <div className="aw-volume-principle-toolbar">
+                          <span className="aw-volume-principle-count">
+                            {document.pacingPrinciples.length} 条
+                          </span>
                           <button
                             type="button"
                             className="aw-volume-list-add"
                             disabled={newPacingDraft !== null || (!hasPersistedPacing && volumes.length === 0)}
                             onClick={() => markOpenDraft({ pacing: '' })}
                           >
-                            <IconPlus size={11} /> 添加
+                            <IconPlus size={9} /> 添加
                           </button>
                         </div>
                         {document.pacingPrinciples.length === 0 && newPacingDraft === null && (
@@ -1552,67 +1554,78 @@ export function VolumeWorkshopEditor({
                             尚无节奏原则。首次创建请用「添加卷」一并填写卷与节奏。
                           </span>
                         )}
-                        <ol className="aw-volume-list aw-volume-principle-edit-list">
+                        <ol className="aw-volume-principle-list">
                           {document.pacingPrinciples.map((item, index) => (
                             <li key={`pacing-${index}`}>
-                              <input
-                                aria-label={`节奏原则 ${index + 1}`}
-                                data-semantic-list="pacingPrinciples"
-                                data-semantic-index={index}
-                                value={item}
-                                onChange={(event) => updatePacing(index, event.target.value)}
-                              />
-                              <div className="aw-volume-list-actions">
-                                <button
-                                  type="button"
-                                  aria-label={`上移节奏原则 ${index + 1}`}
-                                  disabled={index === 0}
-                                  onClick={() => movePacing(index, -1)}
-                                >
-                                  <IconArrowUp size={11} />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`下移节奏原则 ${index + 1}`}
-                                  disabled={index === document.pacingPrinciples.length - 1}
-                                  onClick={() => movePacing(index, 1)}
-                                >
-                                  <IconArrowDown size={11} />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`删除节奏原则 ${index + 1}`}
-                                  disabled={document.pacingPrinciples.length <= 1}
-                                  onClick={() => removePacing(index)}
-                                >
-                                  <IconTrash size={11} />
-                                </button>
+                              <div className="aw-volume-principle-card">
+                                <textarea
+                                  className="aw-volume-principle-text"
+                                  aria-label={`节奏原则 ${index + 1}`}
+                                  data-semantic-list="pacingPrinciples"
+                                  data-semantic-index={index}
+                                  rows={3}
+                                  value={item}
+                                  onChange={(event) => updatePacing(index, event.target.value)}
+                                />
+                                <div className="aw-volume-principle-controls">
+                                  <button
+                                    type="button"
+                                    aria-label={`上移节奏原则 ${index + 1}`}
+                                    disabled={index === 0}
+                                    onClick={() => movePacing(index, -1)}
+                                  >
+                                    <IconArrowUp size={10} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`下移节奏原则 ${index + 1}`}
+                                    disabled={index === document.pacingPrinciples.length - 1}
+                                    onClick={() => movePacing(index, 1)}
+                                  >
+                                    <IconArrowDown size={10} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`删除节奏原则 ${index + 1}`}
+                                    disabled={document.pacingPrinciples.length <= 1}
+                                    onClick={() => removePacing(index)}
+                                  >
+                                    <IconTrash size={10} />
+                                  </button>
+                                </div>
                               </div>
                             </li>
                           ))}
+                          {newPacingDraft !== null && (
+                            <li className="is-draft">
+                              <div className="aw-volume-principle-card">
+                                <textarea
+                                  className="aw-volume-principle-text"
+                                  aria-label="新节奏原则"
+                                  autoFocus
+                                  rows={3}
+                                  value={newPacingDraft}
+                                  onChange={(event) => markOpenDraft({ pacing: event.target.value })}
+                                />
+                                <div className="aw-volume-principle-controls">
+                                  <button
+                                    type="button"
+                                    onClick={() => markOpenDraft({ pacing: null })}
+                                  >
+                                    取消
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={!newPacingDraft.trim()}
+                                    onClick={commitPacing}
+                                  >
+                                    确认
+                                  </button>
+                                </div>
+                              </div>
+                            </li>
+                          )}
                         </ol>
-                        {newPacingDraft !== null && (
-                          <div className="aw-volume-pacing-create">
-                            <input
-                              aria-label="新节奏原则"
-                              autoFocus
-                              value={newPacingDraft}
-                              onChange={(event) => markOpenDraft({ pacing: event.target.value })}
-                            />
-                            <div className="aw-volume-create-actions">
-                              <button type="button" onClick={() => markOpenDraft({ pacing: null })}>
-                                取消
-                              </button>
-                              <button
-                                type="button"
-                                disabled={!newPacingDraft.trim()}
-                                onClick={commitPacing}
-                              >
-                                确认添加
-                              </button>
-                            </div>
-                          </div>
-                        )}
                       </>
                     )}
                   </div>

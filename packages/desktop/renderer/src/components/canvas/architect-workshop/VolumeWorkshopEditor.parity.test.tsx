@@ -111,7 +111,13 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(screen.getByRole('button', { name: '删除 V001' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: /节奏原则/u }))
     expect(screen.getByLabelText('节奏原则 1')).toHaveValue('前三章一个小高潮。')
-    expect(container.querySelector('.aw-volume-principle-edit-list')).not.toBeNull()
+    const principlesPanel = container.querySelector('[data-volume-kind="principles"]')!
+    expect(principlesPanel.querySelector('.aw-volume-principle-list')).not.toBeNull()
+    expect(principlesPanel.querySelector('.aw-volume-principle-edit-list')).toBeNull()
+    expect(principlesPanel.querySelector('.aw-volume-list-head')).toBeNull()
+    expect(principlesPanel.querySelector('.aw-volume-principle-toolbar')).not.toBeNull()
+    expect(principlesPanel.querySelectorAll('.aw-volume-principle-text')).toHaveLength(2)
+    expect(principlesPanel.querySelectorAll('[data-semantic-list="pacingPrinciples"]')).toHaveLength(2)
     expect(screen.getByRole('button', { name: '添加卷' })).toBeEnabled()
   })
 
