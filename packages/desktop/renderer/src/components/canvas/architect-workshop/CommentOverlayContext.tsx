@@ -15,7 +15,10 @@ import {
 import { createPortal } from 'react-dom'
 import type { EditableField } from './draft-edit-reducer'
 
-export type FloatingCommentSection = Extract<EditableField, 'storyFrame' | 'bookRules'>
+export type FloatingCommentSection = Extract<
+  EditableField,
+  'storyFrame' | 'bookRules' | 'volumeMap'
+>
 
 export interface CommentOverlayAnchor {
   issueId: string

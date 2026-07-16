@@ -10,6 +10,7 @@ import {
   adaptLegacyVolumeMap,
   repairVolumeMapDocument,
   serializeVolumeMapDocument,
+  stableContentHash,
   type BookBibleSectionFormatReport,
   type FormatDiagnostic,
   type VolumeMapDocumentV1,
@@ -36,6 +37,10 @@ import {
   resolveSemanticIssueLocation,
   semanticTargetSelector,
 } from './semantic-marker-target'
+import {
+  useOptionalCommentOverlay,
+  type FloatingCommentSection,
+} from './CommentOverlayContext'
 
 interface VolumeWorkshopEditorProps {
   raw: string
@@ -51,6 +56,10 @@ interface VolumeWorkshopEditorProps {
   /** Marker scroll/locate requests — resolved via semanticTarget only. */
   scrollRequest?: { issueId: string; nonce: number } | null
   markerIssues?: readonly MarkerIssue[]
+  commentPresentation?: 'inline' | 'floating'
+  floatingSection?: FloatingCommentSection
+  renderIssueCard?: (issue: MarkerIssue) => ReactNode
+  selectedIssueId?: string | null
 }
 
 interface ParsedEditorVolumeMap {
@@ -72,6 +81,42 @@ const EMPTY_DOCUMENT: VolumeMapDocumentV1 = {
  *  carries no volumeId and never serializes. Pacing semantic locate activates
  *  this card instead of fabricating a volume target. */
 const PRINCIPLES_SENTINEL = '__principles__'
+
+const VOLUME_MARK_CLASSES = [
+  'aw-volume-mark',
+  'aw-volume-mark-block',
+  'aw-volume-mark-warn',
+  'aw-volume-mark-info',
+  'is-issue-selected',
+  'is-semantic-target',
+] as const
+
+const SEVERITY_RANK: Record<MarkerIssue['severity'], number> = {
+  block: 3,
+  warn: 2,
+  info: 1,
+}
+
+function clearVolumeMarkClasses(element: HTMLElement): void {
+  element.classList.remove(...VOLUME_MARK_CLASSES)
+  delete element.dataset.commentIssueIds
+}
+
+function requestCommentFrame(callback: FrameRequestCallback): number {
+  if (typeof window.requestAnimationFrame === 'function') {
+    return window.requestAnimationFrame(callback)
+  }
+  return window.setTimeout(() => callback(performance.now()), 0)
+}
+
+function cancelCommentFrame(id: number | null): void {
+  if (id === null) return
+  if (typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(id)
+  } else {
+    window.clearTimeout(id)
+  }
+}
 
 function cloneDocument(document: VolumeMapDocumentV1): VolumeMapDocumentV1 {
   return {
@@ -676,6 +721,10 @@ export function VolumeWorkshopEditor({
   onLocalEditorStateChange,
   scrollRequest = null,
   markerIssues = [],
+  commentPresentation = 'inline',
+  floatingSection,
+  renderIssueCard,
+  selectedIssueId,
 }: VolumeWorkshopEditorProps) {
   const initial = parseEditorVolumeMap(raw, formatSection)
   const [document, setDocument] = useState<VolumeMapDocumentV1 | null>(initial.document)
@@ -699,6 +748,21 @@ export function VolumeWorkshopEditor({
   const cardRefs = useRef(new Map<string, HTMLElement>())
   const selectorRefs = useRef(new Map<string, HTMLButtonElement>())
   const handledScrollNonce = useRef<number | null>(null)
+  const commentOverlay = useOptionalCommentOverlay()
+  const floatingEnabled =
+    commentPresentation === 'floating'
+    && floatingSection !== undefined
+    && commentOverlay !== null
+    && typeof renderIssueCard === 'function'
+  const issuesRef = useRef(markerIssues)
+  const renderIssueCardRef = useRef(renderIssueCard)
+  const rawRef = useRef(raw)
+  const hoveredIssueIdsRef = useRef<string[]>([])
+  const pointerPointRef = useRef<{ x: number; y: number } | null>(null)
+  const pointerFrameRef = useRef<number | null>(null)
+  issuesRef.current = markerIssues
+  renderIssueCardRef.current = renderIssueCard
+  rawRef.current = raw
   const localStateRef = useRef<StructuredLocalEditorState>({
     unpersisted: false,
     serializable: initial.document !== null && trySerialize(initial.document) !== null,
@@ -1180,6 +1244,15 @@ export function VolumeWorkshopEditor({
   }, [scrollRequest, markerIssues, raw, activate])
 
   useEffect(() => {
+    // Controlled selection owns persistent highlight. Explicit null must clear
+    // the scroll-latch residue; undefined keeps the direct-test fallback.
+    if (selectedIssueId === undefined) return
+    setHighlightIssueId(null)
+  }, [selectedIssueId])
+
+  useEffect(() => {
+    // Uncontrolled fallback only — scroll latch → is-semantic-target.
+    if (selectedIssueId !== undefined) return
     if (!highlightIssueId) return
     const issue = markerIssues.find((entry) => entry.id === highlightIssueId)
     if (!issue) return
@@ -1189,14 +1262,273 @@ export function VolumeWorkshopEditor({
     if (!root) return
     const selector = semanticTargetSelector(resolved.target)
     if (!selector) return
-    const el = root.querySelector<HTMLElement>(selector)
-    if (!el) return
-    el.classList.add('is-semantic-target')
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    return () => {
-      el.classList.remove('is-semantic-target')
+    let attempts = 8
+    let raf = 0
+    const locate = () => {
+      raf = 0
+      const el = root.querySelector<HTMLElement>(selector)
+      if (!el) {
+        if (attempts > 0) {
+          attempts -= 1
+          raf = requestCommentFrame(locate)
+        }
+        return
+      }
+      el.classList.add('is-semantic-target')
+      if (el.getClientRects().length === 0) {
+        if (attempts > 0) {
+          attempts -= 1
+          raf = requestCommentFrame(locate)
+        }
+        return
+      }
+      const owner =
+        el.closest<HTMLElement>('.aw-volume-panel-body, .aw-volume-principle-body')
+      if (owner) centerElementLocally(owner, el, 'vertical')
     }
-  }, [highlightIssueId, activeId, markerIssues, raw, document])
+    locate()
+    return () => {
+      cancelCommentFrame(raf)
+      const el = root.querySelector<HTMLElement>(selector)
+      el?.classList.remove('is-semantic-target')
+    }
+  }, [highlightIssueId, activeId, markerIssues, raw, document, selectedIssueId])
+
+  // Floating severity marks + selected highlight (layout-neutral, StoryFrame-aligned).
+  useEffect(() => {
+    if (!floatingEnabled) return
+    const root = rootRef.current
+    if (!root) return
+    const marked = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        '.aw-volume-mark, .is-issue-selected, .is-semantic-target',
+      ),
+    )
+    for (const element of marked) clearVolumeMarkClasses(element)
+
+    type MarkBucket = {
+      severity: MarkerIssue['severity']
+      issueIds: string[]
+    }
+    const buckets = new Map<string, MarkBucket>()
+    for (const issue of markerIssues) {
+      if (issue.section !== 'volumeMap') continue
+      const resolved = resolveSemanticIssueLocation(issue, raw)
+      if (resolved.status !== 'available') continue
+      const selector = semanticTargetSelector(resolved.target)
+      if (!selector) continue
+      const existing = buckets.get(selector)
+      if (!existing) {
+        buckets.set(selector, { severity: issue.severity, issueIds: [issue.id] })
+        continue
+      }
+      existing.issueIds.push(issue.id)
+      if (SEVERITY_RANK[issue.severity] > SEVERITY_RANK[existing.severity]) {
+        existing.severity = issue.severity
+      }
+    }
+
+    for (const [selector, bucket] of buckets) {
+      const el = root.querySelector<HTMLElement>(selector)
+      if (!el) continue
+      el.classList.add('aw-volume-mark', `aw-volume-mark-${bucket.severity}`)
+      el.dataset.commentIssueIds = bucket.issueIds.join(' ')
+    }
+
+    // Controlled selection: string applies; explicit null clears (already wiped above).
+    if (typeof selectedIssueId === 'string') {
+      const selected = markerIssues.find((entry) => entry.id === selectedIssueId)
+      if (selected) {
+        const resolved = resolveSemanticIssueLocation(selected, raw)
+        if (resolved.status === 'available') {
+          const selector = semanticTargetSelector(resolved.target)
+          const el = selector ? root.querySelector<HTMLElement>(selector) : null
+          el?.classList.add('is-issue-selected')
+        }
+      }
+    }
+
+    return () => {
+      const stale = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          '.aw-volume-mark, .is-issue-selected, .is-semantic-target',
+        ),
+      )
+      for (const element of stale) clearVolumeMarkClasses(element)
+    }
+  }, [floatingEnabled, markerIssues, raw, document, activeId, selectedIssueId])
+
+  // Register floating anchors via semantic targets only (fail-closed).
+  useEffect(() => {
+    if (!floatingEnabled || !floatingSection || !commentOverlay) return
+    const cleanups = markerIssues.flatMap((issue) => {
+      if (issue.section !== 'volumeMap') return []
+      const resolved = resolveSemanticIssueLocation(issue, raw)
+      if (resolved.status !== 'available' || resolved.target.section !== 'volume_map') {
+        return []
+      }
+      const target = resolved.target
+      const selector = semanticTargetSelector(target)
+      if (!selector) return []
+
+      const activateForTarget = () => {
+        if ('list' in target && target.list === 'pacingPrinciples') {
+          activate(PRINCIPLES_SENTINEL)
+        } else if ('volumeId' in target) {
+          activate(target.volumeId)
+        }
+      }
+
+      const findTargetElement = (): HTMLElement | null => {
+        const root = rootRef.current
+        if (!root) return null
+        return root.querySelector<HTMLElement>(selector)
+      }
+
+      const findScrollOwner = (): HTMLElement | null => {
+        const el = findTargetElement()
+        if (el) {
+          const panel = el.closest<HTMLElement>(
+            '.aw-volume-panel-body, .aw-volume-principle-body',
+          )
+          if (panel) return panel
+        }
+        const root = rootRef.current
+        if (!root) return null
+        if ('list' in target && target.list === 'pacingPrinciples') {
+          return root.querySelector<HTMLElement>(
+            '[data-volume-kind="principles"] .aw-volume-principle-body',
+          )
+        }
+        if ('volumeId' in target) {
+          return root.querySelector<HTMLElement>(
+            `[data-volume-id="${target.volumeId}"] .aw-volume-panel-body`,
+          )
+        }
+        return null
+      }
+
+      return [
+        commentOverlay.registerAnchor({
+          issueId: issue.id,
+          section: floatingSection,
+          validityToken: [
+            issue.id,
+            selector,
+            issue.severity,
+            stableContentHash(raw),
+          ].join(':'),
+          renderCard: () => {
+            const current = issuesRef.current.find((candidate) => candidate.id === issue.id)
+            const render = renderIssueCardRef.current
+            return current && render ? render(current) : null
+          },
+          getFragments: () => {
+            const el = findTargetElement()
+            if (!el || el.getClientRects().length === 0) return []
+            return Array.from(el.getClientRects())
+          },
+          getScrollOwner: findScrollOwner,
+          scrollLocallyIntoView: () => {
+            activateForTarget()
+            let attempts = 12
+            const run = () => {
+              const el = findTargetElement()
+              const owner = findScrollOwner()
+              if (el && owner && el.getClientRects().length > 0) {
+                centerElementLocally(owner, el, 'vertical')
+                return
+              }
+              if (attempts > 0) {
+                attempts -= 1
+                requestCommentFrame(run)
+              }
+            }
+            requestCommentFrame(run)
+          },
+        }),
+      ]
+    })
+
+    return () => {
+      for (const issueId of hoveredIssueIdsRef.current) {
+        commentOverlay.leaveAnchor(issueId)
+      }
+      hoveredIssueIdsRef.current = []
+      for (const cleanup of cleanups) cleanup()
+    }
+  }, [
+    activate,
+    commentOverlay,
+    floatingEnabled,
+    floatingSection,
+    markerIssues,
+    raw,
+  ])
+
+  // Delegated hover opens floating cards; multi-issue same target keeps all hits.
+  useEffect(() => {
+    if (!floatingEnabled || !commentOverlay) return
+    const root = rootRef.current
+    if (!root) return
+
+    const flushPointer = () => {
+      pointerFrameRef.current = null
+      const point = pointerPointRef.current
+      if (!point) return
+      const next: string[] = []
+      for (const issue of issuesRef.current) {
+        if (issue.section !== 'volumeMap') continue
+        const resolved = resolveSemanticIssueLocation(issue, rawRef.current)
+        if (resolved.status !== 'available') continue
+        const selector = semanticTargetSelector(resolved.target)
+        if (!selector) continue
+        const el = root.querySelector<HTMLElement>(selector)
+        if (!el) continue
+        const hit = Array.from(el.getClientRects()).some(
+          (rect) =>
+            point.x >= rect.left
+            && point.x <= rect.right
+            && point.y >= rect.top
+            && point.y <= rect.bottom,
+        )
+        if (hit) next.push(issue.id)
+      }
+      const previous = hoveredIssueIdsRef.current
+      for (const issueId of previous) {
+        if (!next.includes(issueId)) commentOverlay.leaveAnchor(issueId)
+      }
+      for (const issueId of next) {
+        if (!previous.includes(issueId)) {
+          commentOverlay.enterAnchor(issueId, point.y)
+        }
+      }
+      hoveredIssueIdsRef.current = next
+    }
+
+    const onPointerMove = (event: PointerEvent) => {
+      pointerPointRef.current = { x: event.clientX, y: event.clientY }
+      cancelCommentFrame(pointerFrameRef.current)
+      pointerFrameRef.current = requestCommentFrame(flushPointer)
+    }
+    const onPointerLeave = () => {
+      cancelCommentFrame(pointerFrameRef.current)
+      pointerFrameRef.current = null
+      pointerPointRef.current = null
+      for (const issueId of hoveredIssueIdsRef.current) {
+        commentOverlay.leaveAnchor(issueId)
+      }
+      hoveredIssueIdsRef.current = []
+    }
+
+    root.addEventListener('pointermove', onPointerMove)
+    root.addEventListener('pointerleave', onPointerLeave)
+    return () => {
+      root.removeEventListener('pointermove', onPointerMove)
+      root.removeEventListener('pointerleave', onPointerLeave)
+      onPointerLeave()
+    }
+  }, [commentOverlay, floatingEnabled])
 
   if (wholeDraft) {
     const volumeReady = draftToVolume('V000', wholeDraft.volume) !== null
@@ -1390,6 +1722,16 @@ export function VolumeWorkshopEditor({
                   <IconChevronRight size={10} />
                 </button>
               </div>
+              {!disabled ? (
+                <button
+                  type="button"
+                  className="aw-volume-add"
+                  disabled={newVolumeDraft !== null || wholeDraft !== null}
+                  onClick={startAddVolume}
+                >
+                  <IconPlus size={11} /> 添加卷
+                </button>
+              ) : null}
             </div>
             <div
               className="aw-volume-sequence aw-volume-reel"
@@ -1663,7 +2005,7 @@ export function VolumeWorkshopEditor({
         </div>
       )}
 
-      {!disabled && (
+      {!disabled && volumes.length === 0 && (
         <button
           type="button"
           className="aw-volume-add"

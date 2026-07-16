@@ -57,7 +57,8 @@ type EditableField = keyof BookBibleDraftEditableContent
 
 /**
  * Annotation toggle wears two semantics now:
- *   - markdown sections: '批注模式' = inline marker cards over CM6
+ *   - storyFrame / volumeMap: '批注模式'. VolumeMap stays on the structured
+ *     surface either way — the toggle only shows/hides floating annotations.
  *   - roles / bookRules / pendingHooks: '结构化视图' = form editor vs. compact read view
  * Branching the label avoids confusing the user when the same icon flips
  * fundamentally different surfaces.
@@ -70,7 +71,6 @@ function annotationToggleTitle(
     field === 'roles'
     || field === 'bookRules'
     || field === 'pendingHooks'
-    || field === 'volumeMap'
   ) {
     return annotationMode ? '切换为只读视图' : '切换为结构化编辑'
   }
@@ -133,7 +133,10 @@ export function SectionPanel({
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
   const commentOverlay = useOptionalCommentOverlay()
-  const floatingComments = field === 'storyFrame' || field === 'bookRules'
+  const floatingComments =
+    field === 'storyFrame' || field === 'bookRules' || field === 'volumeMap'
+  const markerSelectedIssueId =
+    markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
   const markerLocked = markerCtx ? isLockedForSection(markerCtx.state, field) : false
   // Effective disable: workshop running OR batch/AI-revise lock from
   // markerRevisionReducer. Propagates to edit toggle, textarea, annotation
@@ -464,6 +467,11 @@ export function SectionPanel({
             floatingComments,
             rewriteTarget: surfaceRewriteTarget,
             liveSource,
+            selectedIssueId:
+              typeof markerSelectedIssueId === 'string'
+              && issues.some((issue) => issue.id === markerSelectedIssueId)
+                ? markerSelectedIssueId
+                : null,
             ...(formatSection ? { formatSection } : {}),
             ...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {}),
           })}
@@ -547,6 +555,7 @@ function renderBody(props: {
     | BookBibleSectionFormatReport<VolumeMapDocumentV1>
   onLocalEditorStateChange?: (state: StructuredLocalEditorState) => void
   liveSource: string
+  selectedIssueId: string | null
 }) {
   const {
     field,
@@ -566,6 +575,7 @@ function renderBody(props: {
     formatSection,
     onLocalEditorStateChange,
     liveSource: liveSourceProp,
+    selectedIssueId,
   } = props
   // Coerce nullable inputs to strings up-front. The type signature
   // promises non-null, but a legacy draft whose architectOutput lacks
@@ -651,7 +661,13 @@ function renderBody(props: {
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled || Boolean(rewriteTarget)}
           scrollRequest={scrollRequest}
-          markerIssues={issues}
+          markerIssues={surfaceIssues}
+          renderIssueCard={renderIssueCard}
+          commentPresentation={floatingComments ? 'floating' : 'inline'}
+          selectedIssueId={selectedIssueId}
+          {...(floatingComments
+            ? { floatingSection: field as FloatingCommentSection }
+            : {})}
           {...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {})}
           {...(formatSection && formatSection.section === 'volume_map'
             ? {

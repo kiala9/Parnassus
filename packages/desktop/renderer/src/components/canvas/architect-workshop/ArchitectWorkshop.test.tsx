@@ -807,12 +807,13 @@ describe('ArchitectWorkshop audit navigation', () => {
     if (!volumeSlide) throw new Error('Missing volumeMap slide')
     await waitFor(() => {
       expect(volumeSlide).not.toHaveAttribute('inert')
-      expect(volumeSlide.querySelector('.aw-volume-card.is-active')).toHaveTextContent('永夜归鞘')
-      const objective = volumeSlide.querySelector<HTMLTextAreaElement>(
+      const activeCard = volumeSlide.querySelector<HTMLElement>('.aw-volume-card.is-active')
+      expect(activeCard).toHaveTextContent('永夜归鞘')
+      const objective = activeCard?.querySelector<HTMLElement>(
         '[data-semantic-field="objective"]',
       )
-      expect(objective).toHaveValue(volumeNavigationNeedle)
-      expect(objective?.classList.contains('is-semantic-target')).toBe(true)
+      expect(objective).toHaveTextContent(volumeNavigationNeedle)
+      expect(objective?.classList.contains('is-issue-selected')).toBe(true)
     })
     // Semantic locate may scrollIntoView the exact field (nearest); never require ancestor strip scroll.
     expect(scrollSpy.mock.calls.every((call) => {

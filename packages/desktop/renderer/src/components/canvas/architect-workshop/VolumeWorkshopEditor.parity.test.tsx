@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { stableContentHash } from '@muses/writing-formats'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import { CommentOverlayProvider } from './CommentOverlayContext'
 import { VolumeWorkshopEditor } from './VolumeWorkshopEditor'
 
 const RAW = `---VOLUME---
@@ -46,6 +47,8 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -118,7 +121,10 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(principlesPanel.querySelector('.aw-volume-principle-toolbar')).not.toBeNull()
     expect(principlesPanel.querySelectorAll('.aw-volume-principle-text')).toHaveLength(2)
     expect(principlesPanel.querySelectorAll('[data-semantic-list="pacingPrinciples"]')).toHaveLength(2)
-    expect(screen.getByRole('button', { name: '添加卷' })).toBeEnabled()
+    const addButton = screen.getByRole('button', { name: '添加卷' })
+    expect(addButton).toBeEnabled()
+    expect(container.querySelector('.aw-volume-reel-head .aw-volume-add')).toBe(addButton)
+    expect(container.querySelector('.aw-volume-workshop > .aw-volume-add')).toBeNull()
   })
 
   it('recenters against the expanded card geometry instead of the collapsed spine', () => {
@@ -229,5 +235,193 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(
       container.querySelector('[data-semantic-list="pacingPrinciples"][data-semantic-index="0"]'),
     ).toHaveClass('is-semantic-target')
+  })
+
+  it('keeps 添加卷 inside the reel head in edit mode', () => {
+    const { container } = render(
+      <VolumeWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled={false} />,
+    )
+    const add = screen.getByRole('button', { name: '添加卷' })
+    expect(container.querySelector('.aw-volume-reel-head')).toContainElement(add)
+    expect(container.querySelectorAll('.aw-volume-add')).toHaveLength(1)
+  })
+
+  it('applies floating severity marks and clears controlled selection', () => {
+    const deckRef = { current: null as HTMLDivElement | null }
+    const issue = {
+      id: 'obj-issue',
+      dimension: '目标',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence: '取得离港资格',
+      description: '目标偏弱',
+      suggestion: '收紧目标',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 1 },
+      semanticTargetAvailable: true,
+      semanticSourceHash: stableContentHash(RAW),
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        field: 'objective',
+      },
+    } as MarkerIssue
+
+    const { container, rerender } = render(
+      <div
+        ref={(node) => {
+          deckRef.current = node
+        }}
+        className="aw-deck"
+      >
+        <CommentOverlayProvider
+          activeSection="volumeMap"
+          scopeKey="volume-floating"
+          deckRef={deckRef}
+        >
+          <div className="aw-deck-viewport">
+            <div className="aw-section-canvas">
+              <VolumeWorkshopEditor
+                raw={RAW}
+                onContentChange={vi.fn()}
+                disabled
+                markerIssues={[issue]}
+                commentPresentation="floating"
+                floatingSection="volumeMap"
+                renderIssueCard={() => <div>floating-card</div>}
+                selectedIssueId="obj-issue"
+              />
+            </div>
+          </div>
+        </CommentOverlayProvider>
+      </div>,
+    )
+
+    const target = container.querySelector('[data-semantic-field="objective"]')
+    expect(target).toHaveClass('aw-volume-mark')
+    expect(target).toHaveClass('aw-volume-mark-warn')
+    expect(target).toHaveClass('is-issue-selected')
+    expect(target).toHaveAttribute('data-comment-issue-ids', 'obj-issue')
+
+    rerender(
+      <div
+        ref={(node) => {
+          deckRef.current = node
+        }}
+        className="aw-deck"
+      >
+        <CommentOverlayProvider
+          activeSection="volumeMap"
+          scopeKey="volume-floating"
+          deckRef={deckRef}
+        >
+          <div className="aw-deck-viewport">
+            <div className="aw-section-canvas">
+              <VolumeWorkshopEditor
+                raw={RAW}
+                onContentChange={vi.fn()}
+                disabled
+                markerIssues={[issue]}
+                commentPresentation="floating"
+                floatingSection="volumeMap"
+                renderIssueCard={() => <div>floating-card</div>}
+                selectedIssueId={null}
+              />
+            </div>
+          </div>
+        </CommentOverlayProvider>
+      </div>,
+    )
+
+    const cleared = container.querySelector('[data-semantic-field="objective"]')
+    expect(cleared).toHaveClass('aw-volume-mark-warn')
+    expect(cleared).not.toHaveClass('is-issue-selected')
+    expect(cleared).not.toHaveClass('is-semantic-target')
+  })
+
+  it('delegated hover opens floating comment for a semantic volume target', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      (callback: FrameRequestCallback) =>
+        window.setTimeout(() => callback(Date.now()), 16),
+    )
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function getTestRect(this: HTMLElement) {
+        if (this.classList.contains('aw-deck')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-deck-viewport')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-section-canvas')) return new DOMRect(20, 80, 620, 480)
+        if (this.classList.contains('aw-volume-panel-body')) return new DOMRect(40, 100, 360, 280)
+        if (this.classList.contains('aw-floating-comment-panel')) {
+          return new DOMRect(0, 0, Number.parseFloat(this.style.width) || 365, 120)
+        }
+        if (this.getAttribute('data-semantic-field') === 'objective') {
+          return new DOMRect(50, 140, 200, 24)
+        }
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+
+    const deckRef = { current: null as HTMLDivElement | null }
+    const issue = {
+      id: 'obj-hover',
+      dimension: '目标',
+      severity: 'info',
+      section: 'volumeMap',
+      evidence: '取得离港资格',
+      description: 'hover me',
+      suggestion: 'ok',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 1 },
+      semanticTargetAvailable: true,
+      semanticSourceHash: stableContentHash(RAW),
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        field: 'objective',
+      },
+    } as MarkerIssue
+
+    const { container } = render(
+      <div
+        ref={(node) => {
+          deckRef.current = node
+        }}
+        className="aw-deck"
+      >
+        <CommentOverlayProvider
+          activeSection="volumeMap"
+          scopeKey="volume-hover"
+          deckRef={deckRef}
+        >
+          <div className="aw-deck-viewport">
+            <div className="aw-section-canvas">
+              <VolumeWorkshopEditor
+                raw={RAW}
+                onContentChange={vi.fn()}
+                disabled
+                markerIssues={[issue]}
+                commentPresentation="floating"
+                floatingSection="volumeMap"
+                renderIssueCard={() => <div>hover-card</div>}
+                selectedIssueId={null}
+              />
+            </div>
+          </div>
+        </CommentOverlayProvider>
+      </div>,
+    )
+
+    const target = container.querySelector<HTMLElement>('[data-semantic-field="objective"]')!
+    Object.defineProperty(target, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(50, 140, 200, 24)],
+    })
+
+    fireEvent.pointerMove(target, { clientX: 60, clientY: 150 })
+    act(() => {
+      vi.advanceTimersByTime(32)
+    })
+
+    expect(document.querySelector('.aw-floating-comment-panel')?.textContent).toContain('hover-card')
   })
 })
