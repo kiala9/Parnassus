@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { stableContentHash } from '@muses/writing-formats'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
@@ -35,12 +35,22 @@ beforeAll(() => {
     configurable: true,
     value: vi.fn(),
   })
+  if (!('ResizeObserver' in globalThis)) {
+    ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  }
 })
 
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 describe('VolumeWorkshopEditor v4 reel parity', () => {
-  it('renders the read-only volume as a focus-window spine and presentational panel', () => {
+  it('renders inline panel with title primary, truncatable subtitle, and Vxxx pill', () => {
     const { container } = render(
       <VolumeWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled />,
     )
@@ -55,10 +65,15 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(volumeCard.querySelector('.aw-volume-selector-meta')).toHaveTextContent('V001')
     expect(volumeCard.querySelector('.aw-volume-selector-meter')).not.toBeNull()
     expect(volumeCard.querySelector('.aw-volume-panel-body')).not.toBeNull()
-    expect(volumeCard.querySelector('input, textarea')).toBeNull()
+    expect(volumeCard.querySelector('.aw-volume-panel-head .aw-volume-tone')).toHaveTextContent('V001')
+    expect(volumeCard.querySelector('.aw-volume-subtitle')).not.toBeNull()
     expect(volumeCard.querySelector('[data-semantic-field="title"]')).toHaveTextContent('潮起')
+    expect(volumeCard.querySelector('[data-semantic-field="theme"]')).toHaveTextContent('名与遗忘。')
+    expect(volumeCard.querySelector('[data-semantic-field="emotionalArc"]')).toHaveTextContent('窒息 → 反抗。')
+    expect(volumeCard.querySelectorAll('[data-semantic-field="emotionalArc"]')).toHaveLength(1)
     expect(volumeCard.querySelector('[data-semantic-field="objective"]')).toHaveTextContent('取得离港资格')
     expect(volumeCard.querySelectorAll('[data-semantic-list="keyResults"]')).toHaveLength(2)
+    expect(volumeCard.querySelector('input, textarea')).toBeNull()
   })
 
   it('keeps the final principles card in the same roving reel without a fake volume id', () => {
@@ -79,16 +94,100 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(tabs[1]).toHaveAttribute('tabindex', '0')
   })
 
-  it('retains structured edit controls inside the active reel panels', () => {
+  it('shares the same inline panel hierarchy for edit mode with CRUD controls', () => {
     const { container } = render(
       <VolumeWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled={false} />,
     )
 
+    const volumeCard = container.querySelector<HTMLElement>('[data-volume-id="V001"]')!
+    expect(volumeCard.querySelector('.aw-volume-panel-head')).not.toBeNull()
+    expect(volumeCard.querySelector('.aw-volume-subtitle')).not.toBeNull()
+    expect(volumeCard.querySelector('.aw-volume-panel-head .aw-volume-tone')).toHaveTextContent('V001')
+    expect(volumeCard.querySelectorAll('[data-semantic-field="emotionalArc"]')).toHaveLength(1)
     expect(screen.getByLabelText('V001 标题')).toHaveValue('潮起')
+    expect(screen.getByLabelText('V001 主题')).toHaveValue('名与遗忘。')
+    expect(screen.getByLabelText('V001 情绪弧')).toHaveValue('窒息 → 反抗。')
+    expect(screen.getByRole('button', { name: '上移 V001' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '删除 V001' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: /节奏原则/u }))
     expect(screen.getByLabelText('节奏原则 1')).toHaveValue('前三章一个小高潮。')
     expect(container.querySelector('.aw-volume-principle-edit-list')).not.toBeNull()
     expect(screen.getByRole('button', { name: '添加卷' })).toBeEnabled()
+  })
+
+  it('recenters against the expanded card geometry instead of the collapsed spine', () => {
+    let nextFrameId = 0
+    const frames = new Map<number, FrameRequestCallback>()
+    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
+      const id = ++nextFrameId
+      frames.set(id, callback)
+      return id
+    }))
+    vi.stubGlobal('cancelAnimationFrame', vi.fn((id: number) => {
+      frames.delete(id)
+    }))
+
+    let observed: Element | null = null
+    let resizeCallback: ResizeObserverCallback | null = null
+    let observerInstance: ResizeObserver | null = null
+    class TestResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallback = callback
+        observerInstance = this as unknown as ResizeObserver
+      }
+      observe(target: Element) { observed = target }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', TestResizeObserver)
+
+    const rect = (left: number, width: number): DOMRect => ({
+      x: left,
+      y: 0,
+      left,
+      right: left + width,
+      top: 0,
+      bottom: 100,
+      width,
+      height: 100,
+      toJSON: () => ({}),
+    })
+    const flushFrames = () => {
+      const pending = [...frames.values()]
+      frames.clear()
+      pending.forEach((callback) => callback(0))
+    }
+
+    const { container } = render(
+      <VolumeWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled />,
+    )
+    const sequence = container.querySelector<HTMLElement>('.aw-volume-sequence')!
+    const principles = container.querySelector<HTMLElement>('[data-volume-kind="principles"]')!
+    Object.defineProperties(sequence, {
+      scrollWidth: { configurable: true, value: 1000 },
+      clientWidth: { configurable: true, value: 300 },
+      scrollLeft: { configurable: true, value: 0, writable: true },
+      getBoundingClientRect: { configurable: true, value: () => rect(0, 300) },
+    })
+    let activeRect = rect(400, 58)
+    Object.defineProperty(principles, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => activeRect,
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: /节奏原则/u }))
+    expect(sequence.scrollLeft).toBe(0)
+    expect(observed).toBe(principles)
+
+    act(flushFrames)
+    expect(sequence.scrollLeft).toBe(279)
+
+    activeRect = rect(150, 344)
+    act(() => {
+      resizeCallback?.([], observerInstance!)
+      flushFrames()
+    })
+    expect(sequence.scrollLeft).toBe(451)
   })
 
   it('activates the principles card for a pacing semantic locate request', () => {

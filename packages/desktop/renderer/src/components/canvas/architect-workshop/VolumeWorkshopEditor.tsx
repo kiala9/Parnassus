@@ -398,60 +398,271 @@ function VolumeDraftFields({
   )
 }
 
-/** Read-mode volume panel (mockup .cvo-volume-panel L621-637). Mirrors the
- *  edit form's data-semantic-field anchors so semantic locate resolves in
- *  read mode too. No inputs, no mutation controls — pure presentation. */
-function VolumeReadPanel({ volume }: { volume: VolumeMapVolumeV1 }) {
+/** Shared read/edit volume panel — same visual hierarchy (inline WYSIWYG).
+ *  Title stays primary; theme + emotionalArc live in a truncatable subtitle;
+ *  right pill is volume id only. Each semantic field has exactly one anchor. */
+function VolumeInlinePanel({
+  volume,
+  index,
+  volumeCount,
+  disabled,
+  newKeyResultDraft,
+  onUpdateField,
+  onUpdateKeyResult,
+  onMoveKeyResult,
+  onRemoveKeyResult,
+  onStartKeyResultDraft,
+  onChangeKeyResultDraft,
+  onCancelKeyResultDraft,
+  onCommitKeyResultDraft,
+  onMoveVolume,
+  onRemoveVolume,
+}: {
+  volume: VolumeMapVolumeV1
+  index: number
+  volumeCount: number
+  disabled: boolean
+  newKeyResultDraft: { volumeId: string; text: string } | null
+  onUpdateField: <K extends keyof VolumeMapVolumeV1>(
+    field: K,
+    value: VolumeMapVolumeV1[K],
+  ) => void
+  onUpdateKeyResult: (krIndex: number, value: string) => void
+  onMoveKeyResult: (krIndex: number, offset: -1 | 1) => void
+  onRemoveKeyResult: (krIndex: number) => void
+  onStartKeyResultDraft: () => void
+  onChangeKeyResultDraft: (text: string) => void
+  onCancelKeyResultDraft: () => void
+  onCommitKeyResultDraft: () => void
+  onMoveVolume: (offset: -1 | 1) => void
+  onRemoveVolume: () => void
+}) {
+  const editing = !disabled
+  const draftOpen = newKeyResultDraft?.volumeId === volume.id
+
   return (
     <>
       <header className="aw-volume-panel-head">
         <span className="aw-volume-heading">
-          <strong data-semantic-field="title">{volume.title || '未命名卷'}</strong>
-          <span data-semantic-field="theme">主题：{volume.theme || '—'}</span>
+          {editing ? (
+            <input
+              className="aw-volume-inline-title"
+              aria-label={`${volume.id} 标题`}
+              data-semantic-field="title"
+              value={volume.title}
+              required
+              onChange={(event) => onUpdateField('title', event.target.value)}
+            />
+          ) : (
+            <strong data-semantic-field="title">{volume.title || '未命名卷'}</strong>
+          )}
+          <span className="aw-volume-subtitle">
+            {editing ? (
+              <>
+                <span className="aw-volume-subtitle-prefix" aria-hidden>主题：</span>
+                <input
+                  className="aw-volume-inline-sub"
+                  aria-label={`${volume.id} 主题`}
+                  data-semantic-field="theme"
+                  value={volume.theme}
+                  required
+                  onChange={(event) => onUpdateField('theme', event.target.value)}
+                />
+                <span className="aw-volume-subtitle-sep" aria-hidden>·</span>
+                <input
+                  className="aw-volume-inline-sub"
+                  aria-label={`${volume.id} 情绪弧`}
+                  data-semantic-field="emotionalArc"
+                  value={volume.emotionalArc}
+                  required
+                  onChange={(event) => onUpdateField('emotionalArc', event.target.value)}
+                />
+              </>
+            ) : (
+              <>
+                <span className="aw-volume-subtitle-prefix" aria-hidden>主题：</span>
+                <span data-semantic-field="theme">{volume.theme || '—'}</span>
+                <span className="aw-volume-subtitle-sep" aria-hidden>·</span>
+                <span data-semantic-field="emotionalArc">{volume.emotionalArc || '—'}</span>
+              </>
+            )}
+          </span>
         </span>
-        <span
-          className="aw-volume-tone-chip"
-          data-semantic-field="emotionalArc"
-        >
-          {volume.emotionalArc || '—'}
-        </span>
+        <span className="aw-volume-tone">{volume.id}</span>
       </header>
       <div className="aw-volume-panel-body">
         <div className="aw-volume-block-group" data-kind="objective">
           <span className="aw-volume-label">Objective</span>
-          <p
-            className="aw-volume-objective"
-            data-semantic-field="objective"
-          >
-            {volume.objective}
-          </p>
+          {editing ? (
+            <textarea
+              className="aw-volume-inline-block aw-volume-objective"
+              aria-label={`${volume.id} 目标`}
+              data-semantic-field="objective"
+              rows={2}
+              value={volume.objective}
+              required
+              onChange={(event) => onUpdateField('objective', event.target.value)}
+            />
+          ) : (
+            <p className="aw-volume-objective" data-semantic-field="objective">
+              {volume.objective}
+            </p>
+          )}
         </div>
         <div className="aw-volume-block-group" data-kind="keyResults">
-          <span className="aw-volume-label">Key Results</span>
-          <div className="aw-volume-krs">
-            {volume.keyResults.map((item, krIndex) => (
-              <span
-                key={`kr-${krIndex}`}
-                className="aw-volume-kr"
-                data-semantic-list="keyResults"
-                data-semantic-index={krIndex}
+          <div className="aw-volume-list-head">
+            <span className="aw-volume-label">Key Results</span>
+            {editing ? (
+              <button
+                type="button"
+                className="aw-volume-list-add"
+                disabled={newKeyResultDraft !== null}
+                onClick={onStartKeyResultDraft}
               >
-                <b>{`KR${krIndex + 1}`}</b>
-                <span>{item}</span>
-              </span>
-            ))}
+                <IconPlus size={11} /> 添加
+              </button>
+            ) : null}
           </div>
+          {editing ? (
+            <ol className="aw-volume-list">
+              {volume.keyResults.map((item, krIndex) => (
+                <li key={`${volume.id}-kr-${krIndex}`}>
+                  <b className="aw-volume-kr-index">{`KR${krIndex + 1}`}</b>
+                  <input
+                    className="aw-volume-inline-kr"
+                    aria-label={`${volume.id} 关键结果 ${krIndex + 1}`}
+                    data-semantic-list="keyResults"
+                    data-semantic-index={krIndex}
+                    value={item}
+                    onChange={(event) => onUpdateKeyResult(krIndex, event.target.value)}
+                  />
+                  <div className="aw-volume-list-actions">
+                    <button
+                      type="button"
+                      aria-label={`上移 ${volume.id} 关键结果 ${krIndex + 1}`}
+                      disabled={krIndex === 0}
+                      onClick={() => onMoveKeyResult(krIndex, -1)}
+                    >
+                      <IconArrowUp size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`下移 ${volume.id} 关键结果 ${krIndex + 1}`}
+                      disabled={krIndex === volume.keyResults.length - 1}
+                      onClick={() => onMoveKeyResult(krIndex, 1)}
+                    >
+                      <IconArrowDown size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`删除 ${volume.id} 关键结果 ${krIndex + 1}`}
+                      disabled={volume.keyResults.length <= 1}
+                      onClick={() => onRemoveKeyResult(krIndex)}
+                    >
+                      <IconTrash size={11} />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <div className="aw-volume-krs">
+              {volume.keyResults.map((item, krIndex) => (
+                <span
+                  key={`kr-${krIndex}`}
+                  className="aw-volume-kr"
+                  data-semantic-list="keyResults"
+                  data-semantic-index={krIndex}
+                >
+                  <b>{`KR${krIndex + 1}`}</b>
+                  <span>{item}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {editing && draftOpen && newKeyResultDraft ? (
+            <div className="aw-volume-pacing-create" role="group" aria-label="新关键结果">
+              <input
+                aria-label={`${volume.id} 新关键结果`}
+                autoFocus
+                value={newKeyResultDraft.text}
+                onChange={(event) => onChangeKeyResultDraft(event.target.value)}
+              />
+              <div className="aw-volume-create-actions">
+                <button type="button" onClick={onCancelKeyResultDraft}>取消</button>
+                <button
+                  type="button"
+                  disabled={!newKeyResultDraft.text.trim()}
+                  onClick={onCommitKeyResultDraft}
+                >
+                  确认添加
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
         <div className="aw-volume-facts">
           <div className="aw-volume-fact">
             <span className="aw-volume-label">卷间承诺</span>
-            <p data-semantic-field="bridgePromise">{volume.bridgePromise || '—'}</p>
+            {editing ? (
+              <textarea
+                className="aw-volume-inline-block"
+                aria-label={`${volume.id} 桥接承诺`}
+                data-semantic-field="bridgePromise"
+                rows={2}
+                value={volume.bridgePromise}
+                required
+                onChange={(event) => onUpdateField('bridgePromise', event.target.value)}
+              />
+            ) : (
+              <p data-semantic-field="bridgePromise">{volume.bridgePromise || '—'}</p>
+            )}
           </div>
           <div className="aw-volume-fact" data-kind="irreversible">
             <span className="aw-volume-label">不可逆事件</span>
-            <p data-semantic-field="irreversibleEvent">{volume.irreversibleEvent || '—'}</p>
+            {editing ? (
+              <textarea
+                className="aw-volume-inline-block"
+                aria-label={`${volume.id} 不可逆事件`}
+                data-semantic-field="irreversibleEvent"
+                rows={2}
+                value={volume.irreversibleEvent}
+                required
+                onChange={(event) => onUpdateField('irreversibleEvent', event.target.value)}
+              />
+            ) : (
+              <p data-semantic-field="irreversibleEvent">{volume.irreversibleEvent || '—'}</p>
+            )}
           </div>
         </div>
+        {editing ? (
+          <div className="aw-volume-form-actions">
+            <button
+              type="button"
+              aria-label={`上移 ${volume.id}`}
+              disabled={index === 0}
+              onClick={() => onMoveVolume(-1)}
+            >
+              <IconArrowUp size={11} /> 上移卷
+            </button>
+            <button
+              type="button"
+              aria-label={`下移 ${volume.id}`}
+              disabled={index === volumeCount - 1}
+              onClick={() => onMoveVolume(1)}
+            >
+              <IconArrowDown size={11} /> 下移卷
+            </button>
+            <button
+              type="button"
+              className="aw-volume-form-delete"
+              aria-label={`删除 ${volume.id}`}
+              onClick={onRemoveVolume}
+            >
+              <IconTrash size={11} /> 删除卷
+            </button>
+          </div>
+        ) : null}
       </div>
     </>
   )
@@ -631,6 +842,7 @@ export function VolumeWorkshopEditor({
     ...volumes.map((volume) => volume.id),
     ...(document ? [PRINCIPLES_SENTINEL] : []),
   ]
+  const reelOrderKey = reelKeys.join('|')
   const activeIsPrinciples = activeId === PRINCIPLES_SENTINEL
   const activeVolume = activeIsPrinciples
     ? null
@@ -691,6 +903,8 @@ export function VolumeWorkshopEditor({
     emitLocalState(localStateFor(document, drafts))
   }, [document, emitLocalState])
 
+  // Selection only — post-expand centering lives in the activeId effect below
+  // so it tracks the expanded card width via rAF + ResizeObserver.
   const activate = useCallback((id: string) => {
     setActiveId(id)
     const keys = [
@@ -699,10 +913,38 @@ export function VolumeWorkshopEditor({
     ]
     const index = keys.indexOf(id)
     if (index >= 0) setFocusIndex(index)
-    const sequence = sequenceRef.current
-    const card = cardRefs.current.get(id)
-    if (sequence && card) centerElementLocally(sequence, card, 'horizontal')
   }, [volumes, document])
+
+  useEffect(() => {
+    if (!activeId) return
+    const sequence = sequenceRef.current
+    const card = cardRefs.current.get(activeId)
+    if (!sequence || !card) return
+
+    let raf = 0
+    const center = () => {
+      raf = 0
+      centerElementLocally(sequence, card, 'horizontal')
+    }
+    const schedule = () => {
+      if (raf !== 0) return
+      raf = requestAnimationFrame(center)
+    }
+
+    schedule()
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    observer?.observe(card)
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target === card) schedule()
+    }
+    card.addEventListener('transitionend', onTransitionEnd)
+    return () => {
+      if (raf !== 0) cancelAnimationFrame(raf)
+      observer?.disconnect()
+      card.removeEventListener('transitionend', onTransitionEnd)
+    }
+  }, [activeId, reelOrderKey])
 
   const onSelectorKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -1203,217 +1445,27 @@ export function VolumeWorkshopEditor({
                     aria-labelledby={`aw-volume-tab-${volume.id}`}
                     hidden={!isActive}
                   >
-                      {disabled ? (
-                        <VolumeReadPanel volume={volume} />
-                      ) : (
-                      <div className="aw-volume-card-body aw-volume-form-body">
-                      <div className="aw-volume-form-grid">
-                        <Field label="ID">
-                          <output aria-label={`${volume.id} ID`}>{volume.id}</output>
-                        </Field>
-                        <Field label="标题">
-                          <input
-                            aria-label={`${volume.id} 标题`}
-                            data-semantic-field="title"
-                            value={volume.title}
-                            disabled={disabled}
-                            required
-                            onChange={(event) => {
-                              updateVolume(volume.id, 'title', event.target.value)
-                            }}
-                          />
-                        </Field>
-                        <Field label="主题" wide>
-                          <textarea
-                            aria-label={`${volume.id} 主题`}
-                            data-semantic-field="theme"
-                            rows={2}
-                            value={volume.theme}
-                            disabled={disabled}
-                            required
-                            onChange={(event) => {
-                              updateVolume(volume.id, 'theme', event.target.value)
-                            }}
-                          />
-                        </Field>
-                        <Field label="情绪弧" wide>
-                          <textarea
-                            aria-label={`${volume.id} 情绪弧`}
-                            data-semantic-field="emotionalArc"
-                            rows={2}
-                            value={volume.emotionalArc}
-                            disabled={disabled}
-                            required
-                            onChange={(event) => {
-                              updateVolume(volume.id, 'emotionalArc', event.target.value)
-                            }}
-                          />
-                        </Field>
-                        <Field label="目标" wide>
-                          <textarea
-                            aria-label={`${volume.id} 目标`}
-                            data-semantic-field="objective"
-                            rows={2}
-                            value={volume.objective}
-                            disabled={disabled}
-                            required
-                            onChange={(event) => {
-                              updateVolume(volume.id, 'objective', event.target.value)
-                            }}
-                          />
-                        </Field>
-                      </div>
-
-                      <div className="aw-volume-list-block">
-                        <div className="aw-volume-list-head">
-                          <span>关键结果</span>
-                          <button
-                            type="button"
-                            className="aw-volume-list-add"
-                            disabled={disabled || newKeyResultDraft !== null}
-                            onClick={() => markOpenDraft({
-                              keyResult: { volumeId: volume.id, text: '' },
-                            })}
-                          >
-                            <IconPlus size={11} /> 添加
-                          </button>
-                        </div>
-                        <ol className="aw-volume-list">
-                          {volume.keyResults.map((item, krIndex) => (
-                            <li key={`${volume.id}-kr-${krIndex}`}>
-                              <input
-                                aria-label={`${volume.id} 关键结果 ${krIndex + 1}`}
-                                data-semantic-list="keyResults"
-                                data-semantic-index={krIndex}
-                                value={item}
-                                disabled={disabled}
-                                onChange={(event) => updateKeyResult(
-                                  volume.id,
-                                  krIndex,
-                                  event.target.value,
-                                )}
-                              />
-                              <div className="aw-volume-list-actions">
-                                <button
-                                  type="button"
-                                  aria-label={`上移 ${volume.id} 关键结果 ${krIndex + 1}`}
-                                  disabled={disabled || krIndex === 0}
-                                  onClick={() => moveKeyResult(volume.id, krIndex, -1)}
-                                >
-                                  <IconArrowUp size={11} />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`下移 ${volume.id} 关键结果 ${krIndex + 1}`}
-                                  disabled={disabled || krIndex === volume.keyResults.length - 1}
-                                  onClick={() => moveKeyResult(volume.id, krIndex, 1)}
-                                >
-                                  <IconArrowDown size={11} />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`删除 ${volume.id} 关键结果 ${krIndex + 1}`}
-                                  disabled={disabled || volume.keyResults.length <= 1}
-                                  onClick={() => removeKeyResult(volume.id, krIndex)}
-                                >
-                                  <IconTrash size={11} />
-                                </button>
-                              </div>
-                            </li>
-                          ))}
-                        </ol>
-                        {newKeyResultDraft?.volumeId === volume.id && (
-                          <div className="aw-volume-pacing-create" role="group" aria-label="新关键结果">
-                            <input
-                              aria-label={`${volume.id} 新关键结果`}
-                              autoFocus
-                              value={newKeyResultDraft.text}
-                              disabled={disabled}
-                              onChange={(event) => markOpenDraft({
-                                keyResult: {
-                                  volumeId: volume.id,
-                                  text: event.target.value,
-                                },
-                              })}
-                            />
-                            <div className="aw-volume-create-actions">
-                              <button
-                                type="button"
-                                disabled={disabled}
-                                onClick={() => markOpenDraft({ keyResult: null })}
-                              >
-                                取消
-                              </button>
-                              <button
-                                type="button"
-                                disabled={disabled || !newKeyResultDraft.text.trim()}
-                                onClick={commitKeyResultDraft}
-                              >
-                                确认添加
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="aw-volume-form-grid">
-                        <Field label="桥接承诺" wide>
-                          <textarea
-                            aria-label={`${volume.id} 桥接承诺`}
-                            data-semantic-field="bridgePromise"
-                            rows={2}
-                            value={volume.bridgePromise}
-                            disabled={disabled}
-                            required
-                            onChange={(event) => {
-                              updateVolume(volume.id, 'bridgePromise', event.target.value)
-                            }}
-                          />
-                        </Field>
-                        <Field label="不可逆事件" wide>
-                          <textarea
-                            aria-label={`${volume.id} 不可逆事件`}
-                            data-semantic-field="irreversibleEvent"
-                            rows={2}
-                            value={volume.irreversibleEvent}
-                            disabled={disabled}
-                            required
-                            onChange={(event) => {
-                              updateVolume(volume.id, 'irreversibleEvent', event.target.value)
-                            }}
-                          />
-                        </Field>
-                      </div>
-
-                      <div className="aw-volume-form-actions">
-                        <button
-                          type="button"
-                          aria-label={`上移 ${volume.id}`}
-                          disabled={disabled || index === 0}
-                          onClick={() => moveVolume(index, -1)}
-                        >
-                          <IconArrowUp size={11} /> 上移卷
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`下移 ${volume.id}`}
-                          disabled={disabled || index === volumes.length - 1}
-                          onClick={() => moveVolume(index, 1)}
-                        >
-                          <IconArrowDown size={11} /> 下移卷
-                        </button>
-                        <button
-                          type="button"
-                          className="aw-volume-form-delete"
-                          aria-label={`删除 ${volume.id}`}
-                          disabled={disabled}
-                          onClick={() => removeVolume(index)}
-                        >
-                          <IconTrash size={11} /> 删除卷
-                        </button>
-                      </div>
-                      </div>
-                      )}
+                    <VolumeInlinePanel
+                      volume={volume}
+                      index={index}
+                      volumeCount={volumes.length}
+                      disabled={disabled}
+                      newKeyResultDraft={newKeyResultDraft}
+                      onUpdateField={(field, value) => updateVolume(volume.id, field, value)}
+                      onUpdateKeyResult={(krIndex, value) => updateKeyResult(volume.id, krIndex, value)}
+                      onMoveKeyResult={(krIndex, offset) => moveKeyResult(volume.id, krIndex, offset)}
+                      onRemoveKeyResult={(krIndex) => removeKeyResult(volume.id, krIndex)}
+                      onStartKeyResultDraft={() => markOpenDraft({
+                        keyResult: { volumeId: volume.id, text: '' },
+                      })}
+                      onChangeKeyResultDraft={(text) => markOpenDraft({
+                        keyResult: { volumeId: volume.id, text },
+                      })}
+                      onCancelKeyResultDraft={() => markOpenDraft({ keyResult: null })}
+                      onCommitKeyResultDraft={commitKeyResultDraft}
+                      onMoveVolume={(offset) => moveVolume(index, offset)}
+                      onRemoveVolume={() => removeVolume(index)}
+                    />
                   </section>
                 </article>
               )
