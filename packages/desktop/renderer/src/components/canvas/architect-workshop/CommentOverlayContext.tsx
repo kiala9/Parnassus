@@ -388,7 +388,13 @@ export function CommentOverlayProvider({
       invalidateAll()
       return
     }
-    const ownerRect = owner.getBoundingClientRect()
+    // Placement bounds must be the section canvas (StoryFrame parity). Local
+    // scroll owners like `.aw-volume-panel-body` are often shorter than the
+    // floating card, which previously fail-closed hover with
+    // "insufficient vertical space" / clipped header-field fragments.
+    const boundsSource =
+      owner.closest<HTMLElement>('.aw-section-canvas') ?? owner
+    const ownerRect = boundsSource.getBoundingClientRect()
     const viewportRect = viewport.getBoundingClientRect()
     const visibleBounds = {
       left: Math.max(ownerRect.left, viewportRect.left),
@@ -487,6 +493,10 @@ export function CommentOverlayProvider({
     observer?.observe(owner)
     observer?.observe(deck)
     if (panelRef.current) observer?.observe(panelRef.current)
+    const canvas = owner.closest<HTMLElement>('.aw-section-canvas')
+    if (canvas && canvas !== owner) observer?.observe(canvas)
+    const volumeCard = owner.closest<HTMLElement>('.aw-volume-card')
+    if (volumeCard) observer?.observe(volumeCard)
     const rail = owner.closest('.aw-slide-grid')?.querySelector<HTMLElement>('.aw-comment-rail')
     if (rail) observer?.observe(rail)
     return () => {

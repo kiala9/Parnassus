@@ -339,6 +339,10 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
   })
 
   it('delegated hover opens floating comment for a semantic volume target', () => {
+    // Geometry reproduces the runtime root cause: panel-body (~80px) is too
+    // short to host the floating card (~180px). Placement must use the larger
+    // section-canvas bounds (CommentOverlay canvas-bounds patch); otherwise
+    // measurePlacement fail-closes with "insufficient vertical space".
     vi.useFakeTimers()
     vi.stubGlobal(
       'requestAnimationFrame',
@@ -351,9 +355,9 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
         if (this.classList.contains('aw-deck')) return new DOMRect(0, 0, 800, 600)
         if (this.classList.contains('aw-deck-viewport')) return new DOMRect(0, 0, 800, 600)
         if (this.classList.contains('aw-section-canvas')) return new DOMRect(20, 80, 620, 480)
-        if (this.classList.contains('aw-volume-panel-body')) return new DOMRect(40, 100, 360, 280)
+        if (this.classList.contains('aw-volume-panel-body')) return new DOMRect(40, 120, 360, 80)
         if (this.classList.contains('aw-floating-comment-panel')) {
-          return new DOMRect(0, 0, Number.parseFloat(this.style.width) || 365, 120)
+          return new DOMRect(0, 0, Number.parseFloat(this.style.width) || 365, 180)
         }
         if (this.getAttribute('data-semantic-field') === 'objective') {
           return new DOMRect(50, 140, 200, 24)
