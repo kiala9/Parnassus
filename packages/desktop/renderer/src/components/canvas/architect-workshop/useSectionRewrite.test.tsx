@@ -226,6 +226,7 @@ beforeEach(() => {
         issueId: 'issue-1',
       })),
       acceptBookBibleRevision: vi.fn(async () => ({
+        ok: true as const,
         content: 'ACCEPTED',
         rebased: false,
       })),
@@ -332,7 +333,7 @@ describe('useSectionRewrite', () => {
     startReviewingSlot(harness)
 
     const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
-    const acceptDeferred = deferred<{ content: string; rebased: boolean }>()
+    const acceptDeferred = deferred<{ ok: true; content: string; rebased: boolean }>()
     accept.mockReturnValueOnce(acceptDeferred.promise)
 
     let operation: Promise<void> | undefined
@@ -349,7 +350,7 @@ describe('useSectionRewrite', () => {
     expect(harness.result.current.rewrite.slot?.phase).toBe('done')
 
     await act(async () => {
-      acceptDeferred.resolve({ content: 'ACCEPTED', rebased: false })
+      acceptDeferred.resolve({ ok: true, content: 'ACCEPTED', rebased: false })
       await operation
     })
 
@@ -409,6 +410,11 @@ describe('useSectionRewrite', () => {
     expect(harness.result.current.rewrite.slot).toMatchObject({
       phase: 'done',
       candidate: 'new role text',
+      error: 'accept failed',
+      acceptDisabled: false,
+    })
+    expect(harness.result.current.marker.state).toMatchObject({
+      issueStates: { 'issue-1': 'open' },
     })
     expect(console.warn).toHaveBeenCalledWith(
       'acceptBookBibleRevision failed:',
@@ -416,8 +422,227 @@ describe('useSectionRewrite', () => {
     )
   })
 
+  it('surfaces typed format_needs_input without accepting and disables Accept', async () => {
+    const onContentAccepted = vi.fn()
+    const volumeIssue: MarkerIssue = {
+      id: 'vol-issue',
+      dimension: '长线承载力',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence: '离开港口。',
+      description: 'volume objective needs punch',
+      suggestion: 'rewrite objective',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+    }
+    const harness = renderAdapter({
+      field: 'volumeMap',
+      issues: [volumeIssue],
+      bookId: 'book-1',
+      onContentAccepted,
+    })
+    act(() => {
+      harness.result.current.marker.dispatch({
+        type: 'MARKERS_LOADED',
+        draftIndex: 0,
+        revision: 1,
+        markerResult: {
+          issues: [volumeIssue],
+          runId: 'run-vol',
+          generatedAt: '2026-06-15T00:00:00.000Z',
+          model: 'gpt-5.5',
+          provider: 'test',
+          promptRef: 'prompt',
+          markerStatus: 'complete',
+        },
+        issueStates: { 'vol-issue': 'open' },
+      })
+      harness.result.current.marker.dispatch({
+        type: 'START_AI_REVISE',
+        issueId: 'vol-issue',
+        section: 'volumeMap',
+        sessionId: 'session-vol',
+        baselineRevision: 'baseline-1',
+      })
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_OPERATION',
+        sessionId: 'session-vol',
+        opIndex: 0,
+        operation: makeOperation('离开港口。', '驶离港口。'),
+        changes: [{
+          id: 'change-1',
+          from: 0,
+          to: '离开港口。'.length,
+          oldText: '离开港口。',
+          newText: '驶离港口。',
+        }],
+      })
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_DONE',
+        sessionId: 'session-vol',
+        status: 'reviewing',
+      })
+    })
+
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision).mockResolvedValueOnce({
+      ok: false,
+      code: 'format_needs_input',
+      message: 'BookBible format needs_input',
+      formatReport: {
+        status: 'needs_input',
+        pendingHooks: {
+          section: 'pending_hooks',
+          status: 'valid',
+          document: [],
+          canonical: '',
+          diagnostics: [],
+          sourceMap: { contentHash: 'a', entries: [] },
+          operations: [],
+          beforeHash: 'a',
+          afterHash: 'a',
+        },
+        volumeMap: {
+          section: 'volume_map',
+          status: 'needs_input',
+          originalSource: 'legacy volume',
+          diagnostics: [{ code: 'missing', message: 'legacy volume' }],
+          sourceMap: { contentHash: 'b', entries: [] },
+          operations: [],
+          beforeHash: 'b',
+          afterHash: 'b',
+        },
+      },
+    })
+
+    await act(async () => {
+      await harness.result.current.rewrite.accept()
+    })
+
+    expect(onContentAccepted).not.toHaveBeenCalled()
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      phase: 'done',
+      candidate: '驶离港口。',
+      error: '卷纲格式待补全',
+      acceptDisabled: true,
+    })
+    expect(harness.result.current.marker.state).toMatchObject({
+      issueStates: { 'vol-issue': 'open' },
+    })
+
+    await act(async () => {
+      await harness.result.current.rewrite.accept()
+    })
+    expect(window.muses!.pipeline.acceptBookBibleRevision).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces typed format_invalid with 格式无效 copy and keeps issue open', async () => {
+    const onContentAccepted = vi.fn()
+    const volumeIssue: MarkerIssue = {
+      id: 'vol-issue-invalid',
+      dimension: '长线承载力',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence: '离开港口。',
+      description: 'volume objective needs punch',
+      suggestion: 'rewrite objective',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+    }
+    const harness = renderAdapter({
+      field: 'volumeMap',
+      issues: [volumeIssue],
+      bookId: 'book-1',
+      onContentAccepted,
+    })
+    act(() => {
+      harness.result.current.marker.dispatch({
+        type: 'MARKERS_LOADED',
+        draftIndex: 0,
+        revision: 1,
+        markerResult: {
+          issues: [volumeIssue],
+          runId: 'run-vol-invalid',
+          generatedAt: '2026-06-15T00:00:00.000Z',
+          model: 'gpt-5.5',
+          provider: 'test',
+          promptRef: 'prompt',
+          markerStatus: 'complete',
+        },
+        issueStates: { 'vol-issue-invalid': 'open' },
+      })
+      harness.result.current.marker.dispatch({
+        type: 'START_AI_REVISE',
+        issueId: 'vol-issue-invalid',
+        section: 'volumeMap',
+        sessionId: 'session-vol-invalid',
+        baselineRevision: 'baseline-1',
+      })
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_OPERATION',
+        sessionId: 'session-vol-invalid',
+        opIndex: 0,
+        operation: makeOperation('离开港口。', '驶离港口。'),
+        changes: [{
+          id: 'change-1',
+          from: 0,
+          to: '离开港口。'.length,
+          oldText: '离开港口。',
+          newText: '驶离港口。',
+        }],
+      })
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_DONE',
+        sessionId: 'session-vol-invalid',
+        status: 'reviewing',
+      })
+    })
+
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision).mockResolvedValueOnce({
+      ok: false,
+      code: 'format_invalid',
+      message: 'BookBible format invalid',
+      formatReport: {
+        status: 'invalid',
+        pendingHooks: {
+          section: 'pending_hooks',
+          status: 'valid',
+          document: [],
+          canonical: '',
+          diagnostics: [],
+          sourceMap: { contentHash: 'a', entries: [] },
+          operations: [],
+          beforeHash: 'a',
+          afterHash: 'a',
+        },
+        volumeMap: {
+          section: 'volume_map',
+          status: 'invalid',
+          originalSource: 'conflicting volume',
+          diagnostics: [{ code: 'conflict', message: 'duplicate objective' }],
+          sourceMap: { contentHash: 'b', entries: [] },
+          operations: [],
+          beforeHash: 'b',
+          afterHash: 'b',
+        },
+      },
+    })
+
+    await act(async () => {
+      await harness.result.current.rewrite.accept()
+    })
+
+    expect(onContentAccepted).not.toHaveBeenCalled()
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      phase: 'done',
+      candidate: '驶离港口。',
+      error: '卷纲格式无效',
+      acceptDisabled: true,
+    })
+    expect(harness.result.current.marker.state).toMatchObject({
+      issueStates: { 'vol-issue-invalid': 'open' },
+    })
+  })
+
   it('serializes accept against competing accept, restore, retry, and stop actions', async () => {
-    const acceptDeferred = deferred<{ content: string; rebased: boolean }>()
+    const acceptDeferred = deferred<{ ok: true; content: string; rebased: boolean }>()
     const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
     accept.mockReturnValue(acceptDeferred.promise)
     const onContentAccepted = vi.fn()
@@ -449,7 +674,7 @@ describe('useSectionRewrite', () => {
       startCalls: vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream).mock.calls.length,
       phase: harness.result.current.rewrite.slot?.phase,
     }
-    acceptDeferred.resolve({ content: 'ACCEPTED', rebased: false })
+    acceptDeferred.resolve({ ok: true, content: 'ACCEPTED', rebased: false })
     await act(async () => {
       await Promise.all([owner, duplicate, restore, retry])
     })
@@ -465,7 +690,7 @@ describe('useSectionRewrite', () => {
   })
 
   it('does not let a stale accept project or clear an externally replaced session', async () => {
-    const acceptDeferred = deferred<{ content: string; rebased: boolean }>()
+    const acceptDeferred = deferred<{ ok: true; content: string; rebased: boolean }>()
     const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
     accept.mockReturnValueOnce(acceptDeferred.promise)
     const onContentAccepted = vi.fn()
@@ -503,7 +728,7 @@ describe('useSectionRewrite', () => {
     })
     expect(harness.result.current.rewrite.slot?.sessionId).toBe('session-replacement')
 
-    acceptDeferred.resolve({ content: 'ACCEPTED', rebased: false })
+    acceptDeferred.resolve({ ok: true, content: 'ACCEPTED', rebased: false })
     await act(async () => {
       await owner
     })
@@ -1034,5 +1259,31 @@ describe('SectionRewriteToolbar', () => {
     expect(props.onAccept).toHaveBeenCalledTimes(1)
     expect(props.onRetry).toHaveBeenCalledTimes(1)
     expect(props.onRestore).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows accept-format alert and disables Accept when acceptDisabled', () => {
+    render(
+      <SectionRewriteToolbar
+        {...props}
+        phase="done"
+        error="卷纲格式待补全"
+        acceptDisabled
+      />,
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('卷纲格式待补全')
+    expect(screen.getByRole('button', { name: '接受修改' })).toBeDisabled()
+  })
+
+  it('shows invalid-format alert and disables Accept', () => {
+    render(
+      <SectionRewriteToolbar
+        {...props}
+        phase="done"
+        error="卷纲格式无效"
+        acceptDisabled
+      />,
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('卷纲格式无效')
+    expect(screen.getByRole('button', { name: '接受修改' })).toBeDisabled()
   })
 })

@@ -10,6 +10,7 @@ import type {
 } from '../../right-sidebar/transcript/boards/redaction-lifecycle'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import type { EditableField } from './marker-revision-reducer'
+import { describeAcceptFormatFailure } from './format-report-ui'
 
 export interface SectionRewriteSlot {
   issueId: string
@@ -28,6 +29,8 @@ export interface SectionRewriteSlot {
   anchor: AuditAnchor
   anchorResolved: true
   error?: string
+  /** Typed format-gate block: Accept stays visible but disabled. */
+  acceptDisabled?: boolean
 }
 
 export interface UseSectionRewriteReturn {
@@ -48,6 +51,12 @@ export interface SectionRewriteTarget {
   onRetry: () => void
 }
 
+type AcceptSurfaceError = {
+  readonly sessionId: string
+  readonly message: string
+  readonly acceptDisabled: boolean
+}
+
 export function useSectionRewrite(args: {
   field: EditableField
   issues: readonly MarkerIssue[]
@@ -59,6 +68,7 @@ export function useSectionRewrite(args: {
   const markerStateRef = useRef(markerState)
   markerStateRef.current = markerState
   const [view, setView] = useState<RxView>('new')
+  const [acceptError, setAcceptError] = useState<AcceptSurfaceError | null>(null)
   const busyRef = useRef<string | null>(null)
   const current = markerState?.mode === 'loaded'
     ? markerState.revisions[args.field] ?? null
@@ -68,7 +78,10 @@ export function useSectionRewrite(args: {
     [args.issues, current?.issueId],
   )
 
-  useEffect(() => setView('new'), [current?.sessionId])
+  useEffect(() => {
+    setView('new')
+    setAcceptError(null)
+  }, [current?.sessionId])
 
   const slot = useMemo<SectionRewriteSlot | null>(() => {
     if (!current || !issue) return null
@@ -81,6 +94,10 @@ export function useSectionRewrite(args: {
     if (current.changes.length === 0 && !structuredSemantic) return null
     if (current.changes.length === 0 && current.status === 'running') return null
     const first = current.changes[0]
+    const sessionError =
+      acceptError && acceptError.sessionId === current.sessionId
+        ? acceptError
+        : null
     return {
       issueId: current.issueId,
       sessionId: current.sessionId,
@@ -105,8 +122,14 @@ export function useSectionRewrite(args: {
           }
         : { matchQuality: 'none' },
       anchorResolved: true,
+      ...(sessionError
+        ? {
+            error: sessionError.message,
+            acceptDisabled: sessionError.acceptDisabled,
+          }
+        : {}),
     }
-  }, [current, issue, view])
+  }, [acceptError, current, issue, view])
 
   const toggleView = useCallback(() => {
     setView((currentView) => currentView === 'new' ? 'old' : 'new')
@@ -128,49 +151,86 @@ export function useSectionRewrite(args: {
       !args.bookId ||
       busyRef.current === current.sessionId
     ) return
+    if (
+      acceptError
+      && acceptError.sessionId === current.sessionId
+      && acceptError.acceptDisabled
+    ) {
+      return
+    }
     const pipeline = window.muses?.pipeline
     if (!pipeline) return
     busyRef.current = current.sessionId
+    const sessionId = current.sessionId
+    const issueId = current.issueId
+    const section = current.section
     try {
       const accepted = await pipeline.acceptBookBibleRevision({
         bookId: args.bookId,
         draftIndex: markerCtx.state.draftIndex,
-        sessionId: current.sessionId,
+        sessionId,
       })
-      if (!stillCurrent(current.sessionId)) return
+      if (!stillCurrent(sessionId)) return
+      if (!accepted.ok) {
+        setAcceptError({
+          sessionId,
+          message: describeAcceptFormatFailure(accepted.formatReport, section),
+          acceptDisabled: true,
+        })
+        return
+      }
+      setAcceptError(null)
       args.onContentAccepted?.(accepted.content)
       markerCtx.dispatch({
         type: 'AI_REVISE_ACCEPT',
-        issueId: current.issueId,
-        sessionId: current.sessionId,
+        issueId,
+        sessionId,
       })
     } catch (error) {
       console.warn('acceptBookBibleRevision failed:', error)
+      if (!stillCurrent(sessionId)) return
+      const message = error instanceof Error && error.message.trim().length > 0
+        ? error.message
+        : '接受改写失败，请重试'
+      setAcceptError({
+        sessionId,
+        message,
+        acceptDisabled: false,
+      })
     } finally {
-      if (busyRef.current === current.sessionId) busyRef.current = null
+      if (busyRef.current === sessionId) busyRef.current = null
     }
-  }, [args.bookId, args.onContentAccepted, current, markerCtx, stillCurrent])
+  }, [
+    acceptError,
+    args.bookId,
+    args.onContentAccepted,
+    current,
+    markerCtx,
+    stillCurrent,
+  ])
 
   const restore = useCallback(async (): Promise<void> => {
     if (!markerCtx || markerCtx.state.mode !== 'loaded' || !current || !args.bookId) return
     const pipeline = window.muses?.pipeline
     if (!pipeline || busyRef.current === current.sessionId) return
     busyRef.current = current.sessionId
+    const sessionId = current.sessionId
     try {
       await pipeline.stopBookBibleRevisionStream({
         bookId: args.bookId,
-        sessionId: current.sessionId,
+        sessionId,
       })
-      if (!stillCurrent(current.sessionId)) return
+      if (!stillCurrent(sessionId)) return
+      setAcceptError(null)
       markerCtx.dispatch({
         type: 'AI_REVISE_REJECT',
         issueId: current.issueId,
-        sessionId: current.sessionId,
+        sessionId,
       })
     } catch (error) {
       console.warn('restore BookBible revision failed:', error)
     } finally {
-      if (busyRef.current === current.sessionId) busyRef.current = null
+      if (busyRef.current === sessionId) busyRef.current = null
     }
   }, [args.bookId, current, markerCtx, stillCurrent])
 
@@ -193,6 +253,7 @@ export function useSectionRewrite(args: {
         sessionId: previousSessionId,
       })
       if (!stillCurrent(previousSessionId)) return
+      setAcceptError(null)
       markerCtx.dispatch({
         type: 'AI_REVISE_RETRY',
         issueId: issue.id,

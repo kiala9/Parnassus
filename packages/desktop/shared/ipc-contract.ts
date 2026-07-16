@@ -1339,7 +1339,14 @@ export interface IpcResponse {
   }
   'pipeline:start-bookbible-batch-revision': { batchId: string }
   'pipeline:stop-bookbible-revision-stream': void
-  'pipeline:accept-bookbible-revision': { content: string; rebased: boolean }
+  'pipeline:accept-bookbible-revision':
+    | { ok: true; content: string; rebased: boolean }
+    | {
+        ok: false
+        code: 'format_needs_input' | 'format_invalid'
+        message: string
+        formatReport: BookBibleFormatReport
+      }
 
   // P1: native folder picker
   'dialog:pick-folder': { path: string | null }

@@ -148,10 +148,10 @@ import {
   triggerBookBibleMarker,
 } from './bookbible-marker-handler.js'
 import {
-  acceptBookBibleRevision,
   findActiveBookBibleRevisionSession,
   startBookBibleRevisionStream,
   stopBookBibleRevisionStream,
+  acceptBookBibleRevisionForIpc,
   type BookBibleRevisionStreamDeps,
 } from './bookbible-revision-stream.js'
 import {
@@ -3519,7 +3519,7 @@ export function registerPipelineHandlers(
       input: IpcRequest['pipeline:accept-bookbible-revision'],
     ): Promise<IpcResponse['pipeline:accept-bookbible-revision']> => {
       const current = requireActiveBookForHandler(input.bookId)
-      return acceptBookBibleRevision(
+      return acceptBookBibleRevisionForIpc(
         input,
         buildBookBibleRevisionStreamDeps(current, broadcastForHandler),
       )

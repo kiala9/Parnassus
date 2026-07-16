@@ -51,6 +51,7 @@ export function SemanticRewriteReview({
         onRestore={target.onRestore}
         onStop={target.onStop}
         onRetry={target.onRetry}
+        acceptDisabled={slot.acceptDisabled}
       />
     </div>
   )

@@ -11,6 +11,7 @@ export interface SectionRewriteToolbarProps {
   onRestore: () => void
   onStop: () => void
   onRetry: () => void
+  acceptDisabled?: boolean | undefined
 }
 
 export function SectionRewriteToolbar(
@@ -27,6 +28,7 @@ export function SectionRewriteToolbar(
       onReject={props.onRestore}
       onStop={props.onStop}
       onRetry={props.onRetry}
+      acceptDisabled={props.acceptDisabled}
     />
   )
 }

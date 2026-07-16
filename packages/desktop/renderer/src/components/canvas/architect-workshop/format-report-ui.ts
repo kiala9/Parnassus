@@ -140,6 +140,54 @@ export function describeFormatGateError(error: unknown): string {
   return message
 }
 
+/**
+ * Visible accept-surface copy for typed format-gate failures.
+ * Prefer the section being accepted when that section is blocked.
+ * `needs_input` → 待补全; `invalid` → 格式无效.
+ */
+function sectionAcceptFailureCopy(
+  status: BookBibleSectionFormatReport['status'] | undefined,
+  kind: 'volume' | 'hooks',
+): string | null {
+  if (status !== 'needs_input' && status !== 'invalid') return null
+  if (kind === 'volume') {
+    return status === 'invalid' ? '卷纲格式无效' : '卷纲格式待补全'
+  }
+  return status === 'invalid' ? '伏笔格式无效' : '伏笔格式待补全'
+}
+
+export function describeAcceptFormatFailure(
+  report: BookBibleFormatReport,
+  section?: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks',
+): string {
+  const hooksStatus = report.pendingHooks?.status
+  const volumeStatus = report.volumeMap?.status
+  const hooksBlocked = isSectionFormatBlocked(report.pendingHooks)
+  const volumeBlocked = isSectionFormatBlocked(report.volumeMap)
+
+  if (section === 'volumeMap') {
+    const copy = sectionAcceptFailureCopy(volumeStatus, 'volume')
+    if (copy) return copy
+  }
+  if (section === 'pendingHooks') {
+    const copy = sectionAcceptFailureCopy(hooksStatus, 'hooks')
+    if (copy) return copy
+  }
+  if (volumeBlocked && !hooksBlocked) {
+    return sectionAcceptFailureCopy(volumeStatus, 'volume') ?? '卷纲格式待补全'
+  }
+  if (hooksBlocked && !volumeBlocked) {
+    return sectionAcceptFailureCopy(hooksStatus, 'hooks') ?? '伏笔格式待补全'
+  }
+  if (volumeBlocked && hooksBlocked) {
+    if (section === 'pendingHooks') {
+      return sectionAcceptFailureCopy(hooksStatus, 'hooks') ?? '伏笔格式待补全'
+    }
+    return sectionAcceptFailureCopy(volumeStatus, 'volume') ?? '卷纲格式待补全'
+  }
+  return report.status === 'invalid' ? '格式无效，无法接受改写' : '格式待补全，无法接受改写'
+}
+
 export function diagnosticMessages(
   diagnostics: readonly FormatDiagnostic[] | undefined,
 ): string[] {

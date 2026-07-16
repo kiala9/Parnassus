@@ -39,4 +39,27 @@ describe('SectionRewriteToolbar', () => {
       onReject: onRestore,
     })
   })
+
+  it('forwards accept-format error and acceptDisabled to the shared toolbar', () => {
+    render(
+      <SectionRewriteToolbar
+        phase="done"
+        charCount={12}
+        view="new"
+        error="卷纲格式待补全"
+        acceptDisabled
+        onToggleView={vi.fn()}
+        onAccept={vi.fn()}
+        onRestore={vi.fn()}
+        onStop={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    )
+
+    expect(vi.mocked(RedactionToolbar).mock.calls[0]?.[0]).toMatchObject({
+      phase: 'done',
+      error: '卷纲格式待补全',
+      acceptDisabled: true,
+    })
+  })
 })

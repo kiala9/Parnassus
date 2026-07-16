@@ -194,7 +194,11 @@ beforeEach(() => {
         baselineRevision: 'baseline-1',
         issueId: 'story-1',
       })),
-      acceptBookBibleRevision: vi.fn(async () => ({ content: 'accepted body', rebased: false })),
+      acceptBookBibleRevision: vi.fn(async () => ({
+        ok: true as const,
+        content: 'accepted body',
+        rebased: false,
+      })),
       stopBookBibleRevisionStream: vi.fn(async () => undefined),
     },
   })

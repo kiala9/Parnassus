@@ -74,6 +74,7 @@ beforeEach(() => {
         issueId: 'story-1',
       })),
       acceptBookBibleRevision: vi.fn(async () => ({
+        ok: true as const,
         content: 'Hello cosmos of legends and maps.',
         rebased: false,
       })),
@@ -1866,6 +1867,7 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     }
     const sidecarField = 'FULL_SIDECAR_STORY_FRAME_BODY'
     vi.mocked(window.muses!.pipeline.acceptBookBibleRevision).mockResolvedValueOnce({
+      ok: true,
       content: sidecarField,
       rebased: false,
     })

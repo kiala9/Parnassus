@@ -12,6 +12,8 @@ export type RedactionToolbarProps = {
   onReject: () => void
   onStop: () => void
   onRetry: () => void
+  /** When true, Accept stays visible but cannot re-submit (typed format block). */
+  acceptDisabled?: boolean | undefined
 }
 
 function ViewButton({ view, onToggleView }: Pick<RedactionToolbarProps, 'view' | 'onToggleView'>) {
@@ -53,7 +55,7 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
   if (props.phase === 'error') {
     return (
       <div className="rx-toolbar" data-phase="error" role="toolbar" aria-label="AI 润色">
-        <span className="rx-error" title={props.error ?? undefined}>生成失败{props.error ? `：${props.error}` : ''}</span>
+        <span className="rx-error" role="alert" title={props.error ?? undefined}>生成失败{props.error ? `：${props.error}` : ''}</span>
         <button className="rx-btn" onClick={props.onRetry} title="重试生成" aria-label="重试生成"><IconRetry size={12} />重试</button>
         <button className="rx-btn rej" onClick={props.onReject} title="关闭" aria-label="关闭"><IconX size={13} />关闭</button>
       </div>
@@ -63,8 +65,19 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
   return (
     <div className="rx-toolbar" data-phase="done" role="toolbar" aria-label="AI 润色">
       {model}
+      {props.error ? (
+        <span className="rx-error" role="alert" title={props.error}>{props.error}</span>
+      ) : null}
       <ViewButton view={props.view} onToggleView={props.onToggleView} />
-      <button className="rx-btn acc" onClick={props.onAccept} title="接受修改" aria-label="接受修改"><IconCheck size={13} />接受</button>
+      <button
+        className="rx-btn acc"
+        onClick={props.onAccept}
+        disabled={Boolean(props.acceptDisabled)}
+        title={props.acceptDisabled ? (props.error ?? '无法接受修改') : '接受修改'}
+        aria-label="接受修改"
+      >
+        <IconCheck size={13} />接受
+      </button>
       <button className="rx-btn" onClick={props.onRetry} title="重试生成" aria-label="重试生成"><IconRetry size={12} />重试</button>
       <button className="rx-btn rej" onClick={props.onReject} title="放弃并还原" aria-label="放弃并还原"><IconX size={13} />还原</button>
     </div>

@@ -33,7 +33,7 @@ import type {
   WorkingSidecar,
 } from '../../shared/ipc-contract'
 import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
-import { requireWorkshopBookBible } from './bookbible-format-gate.js'
+import { requireWorkshopBookBible, serializeAcceptBookBibleFormatFailure } from './bookbible-format-gate.js'
 
 type SessionStatus = BookBibleRevisionPhase | 'applied'
 
@@ -198,7 +198,7 @@ export async function acceptBookBibleRevision(
     BookBibleRevisionStreamDeps,
     'bookRoot' | 'nextSaveSeq' | 'revisionSessions' | 'broadcast'
   >,
-): Promise<IpcResponse['pipeline:accept-bookbible-revision']> {
+): Promise<{ content: string; rebased: boolean }> {
   const session = deps.revisionSessions.get(input.sessionId)
   if (!session) throw new Error(`Revision session ${input.sessionId} not found`)
   if (session.bookRoot !== deps.bookRoot) {
@@ -272,6 +272,27 @@ export async function acceptBookBibleRevision(
   session.status = 'applied'
   deps.revisionSessions.delete(session.sessionId)
   return { content: gate.content[session.section], rebased }
+}
+
+/**
+ * IPC accept boundary used by `pipeline:accept-bookbible-revision`.
+ * Only BookBibleFormatGateError becomes `{ ok:false }`; other errors rethrow.
+ */
+export async function acceptBookBibleRevisionForIpc(
+  input: IpcRequest['pipeline:accept-bookbible-revision'],
+  deps: Pick<
+    BookBibleRevisionStreamDeps,
+    'bookRoot' | 'nextSaveSeq' | 'revisionSessions' | 'broadcast'
+  >,
+): Promise<IpcResponse['pipeline:accept-bookbible-revision']> {
+  try {
+    const accepted = await acceptBookBibleRevision(input, deps)
+    return { ok: true, content: accepted.content, rebased: accepted.rebased }
+  } catch (error) {
+    const typed = serializeAcceptBookBibleFormatFailure(error)
+    if (typed) return typed
+    throw error
+  }
 }
 
 async function runNativeRevision(

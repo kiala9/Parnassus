@@ -38,6 +38,27 @@ export class BookBibleFormatGateError extends Error {
   }
 }
 
+/** Typed accept-IPC failure payload (only BookBibleFormatGateError maps here). */
+export type AcceptBookBibleFormatFailure = {
+  readonly ok: false
+  readonly code: 'format_needs_input' | 'format_invalid'
+  readonly message: string
+  readonly formatReport: BookBibleFormatReport
+}
+
+/** IPC boundary: only BookBibleFormatGateError becomes a typed accept failure. */
+export function serializeAcceptBookBibleFormatFailure(
+  error: unknown,
+): AcceptBookBibleFormatFailure | null {
+  if (!(error instanceof BookBibleFormatGateError)) return null
+  return {
+    ok: false,
+    code: error.status === 'needs_input' ? 'format_needs_input' : 'format_invalid',
+    message: error.message,
+    formatReport: error.formatReport,
+  }
+}
+
 const STATUS_PRIORITY: Readonly<Record<BookBibleFormatReport['status'], number>> = {
   valid: 0,
   repaired: 1,

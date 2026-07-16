@@ -930,6 +930,7 @@ export function WorkshopRewriteSurface({
         onRestore={target.onRestore}
         onStop={target.onStop}
         onRetry={target.onRetry}
+        acceptDisabled={target.slot.acceptDisabled}
       />
       <span
         className="aw-sr-only"
@@ -1452,6 +1453,7 @@ export function SectionAnnotationEditor({
               onRestore={rewriteTarget.onRestore}
               onStop={rewriteTarget.onStop}
               onRetry={rewriteTarget.onRetry}
+              acceptDisabled={rewriteTarget.slot.acceptDisabled}
             />
             <span
               className="aw-sr-only"
