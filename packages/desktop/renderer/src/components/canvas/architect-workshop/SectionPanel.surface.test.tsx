@@ -133,7 +133,7 @@ describe('SectionPanel surface modes', () => {
     expect(container.querySelector('.aw-hooks-form')).not.toBeNull()
     expect(container.querySelector('.aw-cm-host')).toBeNull()
     expect(container.querySelector('table')).toBeNull()
-    expect(screen.getByLabelText('H001 ID')).toHaveTextContent('H001')
+    expect(screen.getByRole('tab', { name: '已展开 H001' })).toHaveTextContent('H001')
     expect(screen.getByText('钥匙丢失')).toBeInTheDocument()
   })
 

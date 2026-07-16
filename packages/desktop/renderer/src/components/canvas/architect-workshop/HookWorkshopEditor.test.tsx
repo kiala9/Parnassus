@@ -36,18 +36,27 @@ const RAW = serializeHookDocument([
 afterEach(() => cleanup())
 
 describe('HookWorkshopEditor', () => {
-  it('uses a single-expanded-card form with read-only stable IDs', () => {
-    render(<HookWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled={false} />)
+  it('uses a single-expanded-card tablist with read-only stable IDs', () => {
+    const { container } = render(
+      <HookWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled={false} />,
+    )
 
+    expect(screen.getByRole('tablist', { name: '伏笔详情' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '已展开 H002' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
     expect(screen.getByLabelText('H002 描述')).toHaveValue('门上的红点')
-    expect(screen.queryByLabelText('H010 描述')).toBeNull()
     expect(screen.getByLabelText('H002 ID')).toHaveTextContent('H002')
+    expect(container.querySelector('#aw-hook-detail-H002')).not.toHaveAttribute('hidden')
+    expect(container.querySelector('#aw-hook-detail-H010')).toHaveAttribute('hidden')
 
-    fireEvent.click(screen.getByRole('button', { name: '展开 H010' }))
+    fireEvent.click(screen.getByRole('tab', { name: '展开 H010' }))
 
-    expect(screen.queryByLabelText('H002 描述')).toBeNull()
     expect(screen.getByLabelText('H010 描述')).toHaveValue('师兄的真实身份')
     expect(screen.getByLabelText('H010 ID')).toHaveTextContent('H010')
+    expect(container.querySelector('#aw-hook-detail-H002')).toHaveAttribute('hidden')
+    expect(container.querySelector('#aw-hook-detail-H010')).not.toHaveAttribute('hidden')
   })
 
   it('serializes field edits and moves without changing IDs', () => {
@@ -63,7 +72,7 @@ describe('HookWorkshopEditor', () => {
       description: '门上反复出现的红点',
     })
 
-    fireEvent.click(screen.getByRole('button', { name: '展开 H010' }))
+    fireEvent.click(screen.getByRole('tab', { name: '展开 H010' }))
     fireEvent.click(screen.getByRole('button', { name: '上移 H010' }))
     parsed = parseHookDocument(onContentChange.mock.calls.at(-1)?.[0] as string)
     expect(parsed.document.map((hook) => hook.id)).toEqual(['H010', 'H002'])
@@ -81,23 +90,43 @@ describe('HookWorkshopEditor', () => {
       target: { value: '找到脚步声的主人' },
     })
     fireEvent.click(screen.getByRole('button', { name: '确认添加' }))
-    expect(screen.getByRole('button', { name: '折叠 H011' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '已展开 H011' })).toBeInTheDocument()
     expect(screen.getByLabelText('H011 ID')).toHaveTextContent('H011')
 
     let parsed = parseHookDocument(onContentChange.mock.calls.at(-1)?.[0] as string)
     expect(parsed.document.map((hook) => hook.id)).toEqual(['H002', 'H010', 'H011'])
 
-    fireEvent.click(screen.getByRole('button', { name: '展开 H002' }))
+    fireEvent.click(screen.getByRole('tab', { name: '展开 H002' }))
     fireEvent.click(screen.getByRole('button', { name: '删除 H002' }))
     parsed = parseHookDocument(onContentChange.mock.calls.at(-1)?.[0] as string)
     expect(parsed.document.map((hook) => hook.id)).toEqual(['H010', 'H011'])
   })
 
-  it('disables every mutation control outside edit mode', () => {
-    render(<HookWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled />)
+  it('renders compact semantic read details without disabled form controls', () => {
+    const { container } = render(
+      <HookWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled />,
+    )
 
-    expect(screen.getByLabelText('H002 描述')).toBeDisabled()
-    expect(screen.getByRole('button', { name: '删除 H002' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '添加伏笔' })).toBeDisabled()
+    expect(screen.queryByLabelText('H002 描述')).toBeNull()
+    expect(screen.queryByRole('button', { name: '删除 H002' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '添加伏笔' })).toBeNull()
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('查清红点来源')
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('0 → 0')
+
+    const semanticFields = Array.from(
+      container.querySelectorAll('[data-hook-id="H002"] [data-semantic-field]'),
+      (node) => node.getAttribute('data-semantic-field'),
+    )
+    expect(new Set(semanticFields)).toEqual(new Set([
+      'description',
+      'type',
+      'status',
+      'startChapter',
+      'lastAdvancedChapter',
+      'expectedPayoff',
+      'payoffTiming',
+      'coreHook',
+      'notes',
+    ]))
   })
 })

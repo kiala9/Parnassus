@@ -12,7 +12,6 @@ import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import {
   IconArrowDown,
   IconArrowUp,
-  IconChevronDown,
   IconChevronRight,
   IconPlus,
   IconTrash,
@@ -486,33 +485,114 @@ export function HookWorkshopEditor({
       )}
       {showSource && originalSource ? <OriginalSourcePanel source={originalSource} /> : null}
 
-      <ol className="aw-hooks-list">
+      <div className="aw-hooks-list" role="tablist" aria-label="伏笔详情">
         {hooks.map((hook, index) => {
           const expanded = hook.id === expandedId
+          const toggleId = `aw-hook-toggle-${hook.id}`
+          const detailId = `aw-hook-detail-${hook.id}`
           return (
-            <li className="aw-hook-form-card" data-hook-id={hook.id} key={hook.id}>
-              <div className="aw-hook-form-head">
-                <button
-                  type="button"
-                  className="aw-hook-form-toggle"
-                  aria-expanded={expanded}
-                  aria-label={`${expanded ? '折叠' : '展开'} ${hook.id}`}
-                  onClick={() => setExpandedId(expanded ? null : hook.id)}
-                >
-                  {expanded ? <IconChevronDown size={11} /> : <IconChevronRight size={11} />}
-                </button>
-                <span className="aw-hook-form-id">{hook.id}</span>
-                <span className="aw-hook-form-summary">
-                  {hook.description || '待补全伏笔'}
+            <article
+              className={`aw-hook-form-card${expanded ? ' is-active' : ''}`}
+              data-hook-id={hook.id}
+              key={hook.id}
+            >
+              <button
+                type="button"
+                className="aw-hook-summary"
+                id={toggleId}
+                role="tab"
+                aria-selected={expanded}
+                aria-expanded={expanded}
+                aria-controls={detailId}
+                aria-label={`${expanded ? '已展开' : '展开'} ${hook.id}`}
+                tabIndex={expanded ? 0 : -1}
+                onClick={() => setExpandedId(hook.id)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+                  event.preventDefault()
+                  const offset = event.key === 'ArrowDown' ? 1 : -1
+                  const target = Math.max(0, Math.min(hooks.length - 1, index + offset))
+                  const next = hooks[target]
+                  if (!next) return
+                  setExpandedId(next.id)
+                  document.getElementById(`aw-hook-toggle-${next.id}`)?.focus()
+                }}
+              >
+                <span className="aw-hook-id">{hook.id}</span>
+                <span className="aw-hook-copy">
+                  <span data-semantic-field={disabled ? 'description' : undefined}>
+                    {hook.description || '待补全伏笔'}
+                  </span>
+                  <span
+                    className="aw-hook-chips"
+                    data-semantic-field={disabled ? 'coreHook' : undefined}
+                  >
+                    <i
+                      className="aw-hook-chip"
+                      data-semantic-field={disabled ? 'type' : undefined}
+                    >
+                      {hook.type}
+                    </i>
+                    <i
+                      className="aw-hook-chip"
+                      data-semantic-field={disabled ? 'status' : undefined}
+                      data-tone="status"
+                    >
+                      {hook.status}
+                    </i>
+                    <i
+                      className="aw-hook-chip"
+                      data-semantic-field={disabled ? 'payoffTiming' : undefined}
+                      data-tone="timing"
+                    >
+                      {hook.payoffTiming}
+                    </i>
+                    {hook.coreHook && (
+                      <i
+                        className="aw-hook-chip"
+                        data-tone="core"
+                      >
+                        CORE
+                      </i>
+                    )}
+                  </span>
                 </span>
-                <span className={`aw-hook-status aw-hook-status-${hook.status}`}>
-                  {hook.status}
-                </span>
-              </div>
+                <IconChevronRight className="aw-hook-chevron" size={9} />
+              </button>
 
-              {expanded && (
-                <div className="aw-hook-form-body">
-                  <div className="aw-hook-form-grid">
+              <div
+                className={`aw-hook-form-body${disabled ? '' : ' is-editing'}`}
+                id={detailId}
+                role="tabpanel"
+                aria-labelledby={toggleId}
+                hidden={!expanded}
+              >
+                {disabled ? (
+                  <>
+                    <div className="aw-hook-payoff">
+                      <b>回收承诺 · expectedPayoff</b>
+                      <span data-semantic-field="expectedPayoff">
+                        {hook.expectedPayoff || '待补全回收承诺'}
+                      </span>
+                    </div>
+                    <div className="aw-hook-facts">
+                      <span>
+                        <b>推进</b>{' '}
+                        <span data-semantic-field="startChapter">{hook.startChapter}</span>
+                        {' → '}
+                        <span data-semantic-field="lastAdvancedChapter">
+                          {hook.lastAdvancedChapter}
+                        </span>
+                      </span>
+                      <span>
+                        <b>notes</b>{' '}
+                        <span data-semantic-field="notes">{hook.notes || '—'}</span>
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="aw-hook-form-grid">
                     <label className="aw-hook-field aw-hook-field-id">
                       <span>ID</span>
                       <output aria-label={`${hook.id} ID`}>{hook.id}</output>
@@ -646,9 +726,9 @@ export function HookWorkshopEditor({
                         onChange={(event) => updateHook(index, 'notes', event.target.value)}
                       />
                     </label>
-                  </div>
+                    </div>
 
-                  <div className="aw-hook-form-actions">
+                    <div className="aw-hook-form-actions">
                     <button
                       type="button"
                       aria-label={`上移 ${hook.id}`}
@@ -674,15 +754,16 @@ export function HookWorkshopEditor({
                     >
                       <IconTrash size={11} /> 删除伏笔
                     </button>
-                  </div>
-                </div>
-              )}
-            </li>
+                    </div>
+                  </>
+                )}
+              </div>
+            </article>
           )
         })}
-      </ol>
+      </div>
 
-      {newHookDraft && (
+      {!disabled && newHookDraft && (
         <div className="aw-hook-create" role="group" aria-label="新伏笔">
           <label className="aw-hook-field aw-hook-field-wide">
             <span>描述</span>
@@ -745,14 +826,16 @@ export function HookWorkshopEditor({
         </div>
       )}
 
-      <button
-        type="button"
-        className="aw-hooks-add"
-        disabled={disabled || newHookDraft !== null}
-        onClick={openNewHookDraft}
-      >
-        <IconPlus size={11} /> 添加伏笔
-      </button>
+      {!disabled && (
+        <button
+          type="button"
+          className="aw-hooks-add"
+          disabled={newHookDraft !== null}
+          onClick={openNewHookDraft}
+        >
+          <IconPlus size={11} /> 添加伏笔
+        </button>
+      )}
     </div>
   )
 }

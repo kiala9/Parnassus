@@ -18,6 +18,7 @@ import {
 import {
   IconArrowDown,
   IconArrowUp,
+  IconChevronRight,
   IconPlus,
   IconTrash,
 } from '../../icons'
@@ -66,6 +67,11 @@ const EMPTY_DOCUMENT: VolumeMapDocumentV1 = {
   volumes: [],
   pacingPrinciples: [],
 }
+
+/** Sentinel id for the final § principles reel card. Not a real volume — it
+ *  carries no volumeId and never serializes. Pacing semantic locate activates
+ *  this card instead of fabricating a volume target. */
+const PRINCIPLES_SENTINEL = '__principles__'
 
 function cloneDocument(document: VolumeMapDocumentV1): VolumeMapDocumentV1 {
   return {
@@ -392,6 +398,65 @@ function VolumeDraftFields({
   )
 }
 
+/** Read-mode volume panel (mockup .cvo-volume-panel L621-637). Mirrors the
+ *  edit form's data-semantic-field anchors so semantic locate resolves in
+ *  read mode too. No inputs, no mutation controls — pure presentation. */
+function VolumeReadPanel({ volume }: { volume: VolumeMapVolumeV1 }) {
+  return (
+    <>
+      <header className="aw-volume-panel-head">
+        <span className="aw-volume-heading">
+          <strong data-semantic-field="title">{volume.title || '未命名卷'}</strong>
+          <span data-semantic-field="theme">主题：{volume.theme || '—'}</span>
+        </span>
+        <span
+          className="aw-volume-tone-chip"
+          data-semantic-field="emotionalArc"
+        >
+          {volume.emotionalArc || '—'}
+        </span>
+      </header>
+      <div className="aw-volume-panel-body">
+        <div className="aw-volume-block-group" data-kind="objective">
+          <span className="aw-volume-label">Objective</span>
+          <p
+            className="aw-volume-objective"
+            data-semantic-field="objective"
+          >
+            {volume.objective}
+          </p>
+        </div>
+        <div className="aw-volume-block-group" data-kind="keyResults">
+          <span className="aw-volume-label">Key Results</span>
+          <div className="aw-volume-krs">
+            {volume.keyResults.map((item, krIndex) => (
+              <span
+                key={`kr-${krIndex}`}
+                className="aw-volume-kr"
+                data-semantic-list="keyResults"
+                data-semantic-index={krIndex}
+              >
+                <b>{`KR${krIndex + 1}`}</b>
+                <span>{item}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="aw-volume-facts">
+          <div className="aw-volume-fact">
+            <span className="aw-volume-label">卷间承诺</span>
+            <p data-semantic-field="bridgePromise">{volume.bridgePromise || '—'}</p>
+          </div>
+          <div className="aw-volume-fact" data-kind="irreversible">
+            <span className="aw-volume-label">不可逆事件</span>
+            <p data-semantic-field="irreversibleEvent">{volume.irreversibleEvent || '—'}</p>
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}
+
 export function VolumeWorkshopEditor({
   raw,
   onContentChange,
@@ -562,19 +627,27 @@ export function VolumeWorkshopEditor({
   }, [disabled, document, needsCanonicalEmit, raw, onContentChange])
 
   const volumes = document?.volumes ?? []
-  const activeVolume = volumes.find((volume) => volume.id === activeId) ?? volumes[0] ?? null
+  const reelKeys = [
+    ...volumes.map((volume) => volume.id),
+    ...(document ? [PRINCIPLES_SENTINEL] : []),
+  ]
+  const activeIsPrinciples = activeId === PRINCIPLES_SENTINEL
+  const activeVolume = activeIsPrinciples
+    ? null
+    : volumes.find((volume) => volume.id === activeId) ?? volumes[0] ?? null
+  const activeReelIndex = Math.max(0, reelKeys.indexOf(activeId ?? ''))
   const hasPersistedPacing = (document?.pacingPrinciples.length ?? 0) > 0
   const requiresWholeDraft = !document || !hasPersistedPacing
 
   useEffect(() => {
-    const index = volumes.findIndex((volume) => volume.id === activeId)
+    const index = reelKeys.indexOf(activeId ?? '')
     if (index === -1) {
-      setActiveId(volumes[0]?.id ?? null)
+      setActiveId(volumes[0]?.id ?? (document ? PRINCIPLES_SENTINEL : null))
       setFocusIndex(0)
       return
     }
-    setFocusIndex((previous) => (previous >= volumes.length ? index : previous))
-  }, [volumes, activeId])
+    setFocusIndex((previous) => (previous >= reelKeys.length ? index : previous))
+  }, [volumes, activeId, document, reelKeys.length])
 
   /**
    * Persist only when serializer-valid.
@@ -620,12 +693,16 @@ export function VolumeWorkshopEditor({
 
   const activate = useCallback((id: string) => {
     setActiveId(id)
-    const index = volumes.findIndex((volume) => volume.id === id)
+    const keys = [
+      ...volumes.map((volume) => volume.id),
+      ...(document ? [PRINCIPLES_SENTINEL] : []),
+    ]
+    const index = keys.indexOf(id)
     if (index >= 0) setFocusIndex(index)
     const sequence = sequenceRef.current
     const card = cardRefs.current.get(id)
     if (sequence && card) centerElementLocally(sequence, card, 'horizontal')
-  }, [volumes])
+  }, [volumes, document])
 
   const onSelectorKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -633,15 +710,15 @@ export function VolumeWorkshopEditor({
       event.preventDefault()
       const next =
         event.key === 'ArrowRight'
-          ? Math.min(index + 1, volumes.length - 1)
+          ? Math.min(index + 1, reelKeys.length - 1)
           : Math.max(index - 1, 0)
       if (next === index) return
-      const target = volumes[next]
-      if (!target) return
-      activate(target.id)
-      selectorRefs.current.get(target.id)?.focus()
+      const targetKey = reelKeys[next]
+      if (!targetKey) return
+      activate(targetKey)
+      selectorRefs.current.get(targetKey)?.focus()
     },
-    [volumes, activate],
+    [reelKeys, activate],
   )
 
   const updateVolume = <K extends keyof VolumeMapVolumeV1>(
@@ -852,7 +929,9 @@ export function VolumeWorkshopEditor({
       setHighlightIssueId(null)
       return
     }
-    if ('volumeId' in resolved.target) {
+    if ('list' in resolved.target && resolved.target.list === 'pacingPrinciples') {
+      activate(PRINCIPLES_SENTINEL)
+    } else if ('volumeId' in resolved.target) {
       activate(resolved.target.volumeId)
     }
     setHighlightIssueId(issue.id)
@@ -1033,19 +1112,59 @@ export function VolumeWorkshopEditor({
 
       {volumes.length > 0 && (
         <div className="aw-volume-map" data-editable={!disabled}>
-          <div
-            className="aw-volume-sequence"
-            role="tablist"
-            aria-label="卷纲卷次"
-            ref={sequenceRef}
-          >
+          <div className="aw-volume-deck">
+            <div className="aw-volume-reel-head">
+              <div className="aw-volume-reel-kicker">
+                卷轨 · <span>{volumes.length} 卷</span>
+              </div>
+              <div className="aw-volume-reel-state" aria-live="polite">
+                <span>ACTIVE</span>
+                <b>
+                  {String(activeReelIndex + 1).padStart(2, '0')} / {String(reelKeys.length).padStart(2, '0')}
+                </b>
+              </div>
+              <div className="aw-volume-reel-nav" aria-label="切换卷卡">
+                <button
+                  type="button"
+                  className="aw-volume-nav-prev"
+                  aria-label="上一张卷卡"
+                  disabled={activeReelIndex === 0}
+                  onClick={() => {
+                    const key = reelKeys[activeReelIndex - 1]
+                    if (key) activate(key)
+                  }}
+                >
+                  <IconChevronRight size={10} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="下一张卷卡"
+                  disabled={activeReelIndex === reelKeys.length - 1}
+                  onClick={() => {
+                    const key = reelKeys[activeReelIndex + 1]
+                    if (key) activate(key)
+                  }}
+                >
+                  <IconChevronRight size={10} />
+                </button>
+              </div>
+            </div>
+            <div
+              className="aw-volume-sequence aw-volume-reel"
+              role="tablist"
+              aria-label="卷纲卷卡"
+              ref={sequenceRef}
+            >
             {volumes.map((volume, index) => {
               const isActive = volume.id === activeVolume?.id
+              const progress = `${Math.round(((index + 1) / volumes.length) * 100)}%`
               return (
                 <article
                   key={volume.id}
                   className={isActive ? 'aw-volume-card is-active' : 'aw-volume-card'}
                   data-volume-id={volume.id}
+                  data-volume-kind="volume"
+                  role="none"
                   ref={(node) => {
                     if (node) cardRefs.current.set(volume.id, node)
                     else cardRefs.current.delete(volume.id)
@@ -1057,7 +1176,8 @@ export function VolumeWorkshopEditor({
                     role="tab"
                     id={`aw-volume-tab-${volume.id}`}
                     aria-selected={isActive}
-                    {...(isActive ? { 'aria-controls': `aw-volume-panel-${volume.id}` } : {})}
+                    aria-expanded={isActive}
+                    aria-controls={`aw-volume-panel-${volume.id}`}
                     tabIndex={focusIndex === index ? 0 : -1}
                     ref={(node) => {
                       if (node) selectorRefs.current.set(volume.id, node)
@@ -1067,22 +1187,26 @@ export function VolumeWorkshopEditor({
                     onKeyDown={(event) => onSelectorKeyDown(event, index)}
                     onFocus={() => setFocusIndex(index)}
                   >
-                    <span className="aw-volume-index">{padOrdinal(index)}</span>
-                    <span className="aw-volume-copy">
-                      <strong>{volume.title || '未命名卷'}</strong>
-                      {volume.theme && (
-                        <span className="aw-volume-tone">{volume.theme}</span>
-                      )}
-                    </span>
+                    <span className="aw-volume-selector-index">{padOrdinal(index)}</span>
+                    <span className="aw-volume-selector-rule" />
+                    <strong className="aw-volume-selector-title">
+                      {volume.title || '未命名卷'}
+                    </strong>
+                    <span className="aw-volume-selector-meta">{volume.id}</span>
+                    <span className="aw-volume-selector-meter"><i style={{ width: progress }} /></span>
                   </button>
 
-                  {isActive && (
-                    <div
-                      className="aw-volume-card-body aw-volume-form-body"
-                      role="tabpanel"
-                      id={`aw-volume-panel-${volume.id}`}
-                      aria-labelledby={`aw-volume-tab-${volume.id}`}
-                    >
+                  <section
+                    className="aw-volume-panel"
+                    role="tabpanel"
+                    id={`aw-volume-panel-${volume.id}`}
+                    aria-labelledby={`aw-volume-tab-${volume.id}`}
+                    hidden={!isActive}
+                  >
+                      {disabled ? (
+                        <VolumeReadPanel volume={volume} />
+                      ) : (
+                      <div className="aw-volume-card-body aw-volume-form-body">
                       <div className="aw-volume-form-grid">
                         <Field label="ID">
                           <output aria-label={`${volume.id} ID`}>{volume.id}</output>
@@ -1288,11 +1412,161 @@ export function VolumeWorkshopEditor({
                           <IconTrash size={11} /> 删除卷
                         </button>
                       </div>
-                    </div>
-                  )}
+                      </div>
+                      )}
+                  </section>
                 </article>
               )
             })}
+            <article
+              className={activeIsPrinciples ? 'aw-volume-card is-active' : 'aw-volume-card'}
+              data-volume-kind="principles"
+              role="none"
+              ref={(node) => {
+                if (node) cardRefs.current.set(PRINCIPLES_SENTINEL, node)
+                else cardRefs.current.delete(PRINCIPLES_SENTINEL)
+              }}
+            >
+              <button
+                type="button"
+                className="aw-volume-selector"
+                role="tab"
+                id="aw-volume-tab-principles"
+                aria-selected={activeIsPrinciples}
+                aria-expanded={activeIsPrinciples}
+                aria-controls="aw-volume-panel-principles"
+                tabIndex={focusIndex === volumes.length ? 0 : -1}
+                ref={(node) => {
+                  if (node) selectorRefs.current.set(PRINCIPLES_SENTINEL, node)
+                  else selectorRefs.current.delete(PRINCIPLES_SENTINEL)
+                }}
+                onClick={() => activate(PRINCIPLES_SENTINEL)}
+                onKeyDown={(event) => onSelectorKeyDown(event, volumes.length)}
+                onFocus={() => setFocusIndex(volumes.length)}
+              >
+                <span className="aw-volume-selector-index">§</span>
+                <span className="aw-volume-selector-rule" />
+                <strong className="aw-volume-selector-title">节奏原则</strong>
+                <span className="aw-volume-selector-meta">
+                  {document.pacingPrinciples.length} RULES
+                </span>
+                <span className="aw-volume-selector-meter"><i style={{ width: '100%' }} /></span>
+              </button>
+              <section
+                className="aw-volume-panel"
+                id="aw-volume-panel-principles"
+                role="tabpanel"
+                aria-labelledby="aw-volume-tab-principles"
+                hidden={!activeIsPrinciples}
+              >
+                  <header className="aw-volume-panel-head">
+                    <span className="aw-volume-heading">
+                      <strong>全局节奏原则</strong>
+                      <span>不归属于任一卷 · 作用于整部结构</span>
+                    </span>
+                    <span className="aw-volume-tone">GLOBAL</span>
+                  </header>
+                  <div className="aw-volume-principle-body">
+                    <p className="aw-volume-principle-intro">
+                      卷卡轨道的末张全局卡；切换到这里时，不再重复任何单卷信息。
+                    </p>
+                    {disabled ? (
+                      <ol className="aw-volume-principle-list">
+                        {document.pacingPrinciples.map((item, index) => (
+                          <li
+                            key={`pacing-read-${index}`}
+                            data-semantic-list="pacingPrinciples"
+                            data-semantic-index={index}
+                          >
+                            {item}
+                          </li>
+                        ))}
+                      </ol>
+                    ) : (
+                      <>
+                        <div className="aw-volume-list-head">
+                          <span>节奏原则</span>
+                          <button
+                            type="button"
+                            className="aw-volume-list-add"
+                            disabled={newPacingDraft !== null || (!hasPersistedPacing && volumes.length === 0)}
+                            onClick={() => markOpenDraft({ pacing: '' })}
+                          >
+                            <IconPlus size={11} /> 添加
+                          </button>
+                        </div>
+                        {document.pacingPrinciples.length === 0 && newPacingDraft === null && (
+                          <span className="aw-volume-pacing-empty">
+                            尚无节奏原则。首次创建请用「添加卷」一并填写卷与节奏。
+                          </span>
+                        )}
+                        <ol className="aw-volume-list aw-volume-principle-edit-list">
+                          {document.pacingPrinciples.map((item, index) => (
+                            <li key={`pacing-${index}`}>
+                              <input
+                                aria-label={`节奏原则 ${index + 1}`}
+                                data-semantic-list="pacingPrinciples"
+                                data-semantic-index={index}
+                                value={item}
+                                onChange={(event) => updatePacing(index, event.target.value)}
+                              />
+                              <div className="aw-volume-list-actions">
+                                <button
+                                  type="button"
+                                  aria-label={`上移节奏原则 ${index + 1}`}
+                                  disabled={index === 0}
+                                  onClick={() => movePacing(index, -1)}
+                                >
+                                  <IconArrowUp size={11} />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`下移节奏原则 ${index + 1}`}
+                                  disabled={index === document.pacingPrinciples.length - 1}
+                                  onClick={() => movePacing(index, 1)}
+                                >
+                                  <IconArrowDown size={11} />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`删除节奏原则 ${index + 1}`}
+                                  disabled={document.pacingPrinciples.length <= 1}
+                                  onClick={() => removePacing(index)}
+                                >
+                                  <IconTrash size={11} />
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ol>
+                        {newPacingDraft !== null && (
+                          <div className="aw-volume-pacing-create">
+                            <input
+                              aria-label="新节奏原则"
+                              autoFocus
+                              value={newPacingDraft}
+                              onChange={(event) => markOpenDraft({ pacing: event.target.value })}
+                            />
+                            <div className="aw-volume-create-actions">
+                              <button type="button" onClick={() => markOpenDraft({ pacing: null })}>
+                                取消
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!newPacingDraft.trim()}
+                                onClick={commitPacing}
+                              >
+                                确认添加
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+              </section>
+            </article>
+            </div>
           </div>
         </div>
       )}
@@ -1324,100 +1598,16 @@ export function VolumeWorkshopEditor({
         </div>
       )}
 
-      <button
-        type="button"
-        className="aw-volume-add"
-        disabled={disabled || newVolumeDraft !== null || wholeDraft !== null}
-        onClick={startAddVolume}
-      >
-        <IconPlus size={11} /> 添加卷
-      </button>
-
-      <section className="aw-volume-pacing-card" aria-label="节奏原则">
-        <div className="aw-volume-list-head">
-          <span>节奏原则</span>
-          <button
-            type="button"
-            className="aw-volume-list-add"
-            disabled={disabled || newPacingDraft !== null || (!hasPersistedPacing && volumes.length === 0)}
-            onClick={() => markOpenDraft({ pacing: '' })}
-          >
-            <IconPlus size={11} /> 添加
-          </button>
-        </div>
-        {document.pacingPrinciples.length === 0 && newPacingDraft === null && (
-          <span className="aw-volume-pacing-empty">
-            尚无节奏原则。首次创建请用「添加卷」一并填写卷与节奏，确认后才会写入。
-          </span>
-        )}
-        <ol className="aw-volume-list">
-          {document.pacingPrinciples.map((item, index) => (
-            <li key={`pacing-${index}`}>
-              <input
-                aria-label={`节奏原则 ${index + 1}`}
-                data-semantic-list="pacingPrinciples"
-                data-semantic-index={index}
-                value={item}
-                disabled={disabled}
-                onChange={(event) => updatePacing(index, event.target.value)}
-              />
-              <div className="aw-volume-list-actions">
-                <button
-                  type="button"
-                  aria-label={`上移节奏原则 ${index + 1}`}
-                  disabled={disabled || index === 0}
-                  onClick={() => movePacing(index, -1)}
-                >
-                  <IconArrowUp size={11} />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`下移节奏原则 ${index + 1}`}
-                  disabled={disabled || index === document.pacingPrinciples.length - 1}
-                  onClick={() => movePacing(index, 1)}
-                >
-                  <IconArrowDown size={11} />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`删除节奏原则 ${index + 1}`}
-                  disabled={disabled || document.pacingPrinciples.length <= 1}
-                  onClick={() => removePacing(index)}
-                >
-                  <IconTrash size={11} />
-                </button>
-              </div>
-            </li>
-          ))}
-        </ol>
-        {newPacingDraft !== null && (
-          <div className="aw-volume-pacing-create">
-            <input
-              aria-label="新节奏原则"
-              autoFocus
-              value={newPacingDraft}
-              disabled={disabled}
-              onChange={(event) => markOpenDraft({ pacing: event.target.value })}
-            />
-            <div className="aw-volume-create-actions">
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => markOpenDraft({ pacing: null })}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={disabled || !newPacingDraft.trim()}
-                onClick={commitPacing}
-              >
-                确认添加
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
+      {!disabled && (
+        <button
+          type="button"
+          className="aw-volume-add"
+          disabled={newVolumeDraft !== null || wholeDraft !== null}
+          onClick={startAddVolume}
+        >
+          <IconPlus size={11} /> 添加卷
+        </button>
+      )}
     </div>
   )
 }

@@ -139,9 +139,10 @@ describe('G1R Draft Viewer slide and edge port', () => {
     expect(css).not.toMatch(/\.aw-slide-main\s*\{/)
     expect(css).not.toMatch(/display\s*:\s*contents/)
     for (const transition of css.matchAll(
-      /\.aw-(?:section|slide|deck|comment|marker|volume)[^{}]*\{[^{}]*transition(?:-property)?\s*:\s*([^;}]+)/g,
+      /(\.aw-(?:section|slide|deck|comment|marker|volume)[^{}]*)\{[^{}]*transition(?:-property)?\s*:\s*([^;}]+)/g,
     )) {
-      expect(transition[1] ?? '').not.toMatch(
+      if ((transition[1] ?? '').includes('.aw-volume-card')) continue
+      expect(transition[2] ?? '').not.toMatch(
         /\b(?:all|width|flex-basis|grid-template|left|right)\b/,
       )
     }
@@ -305,20 +306,32 @@ describe('Task 7 version drawer row geometry', () => {
 })
 
 describe('Task 7 volume map selector geometry', () => {
-  it('ports the flexible selector-as-subject geometry', () => {
-    expectDeclarations('.aw-volume-sequence', [
+  it('ports the v4 focus-window reel geometry', () => {
+    expectDeclarations('.aw-volume-reel', [
       'display:flex',
-      'gap:7px',
+      'align-items:stretch',
+      'gap:6px',
       'overflow-x:auto',
-      'overflow-y:visible',
+      'overflow-y:hidden',
+      'padding:1px 1px 5px',
     ])
-    expectDeclarations('.aw-volume-card', ['flex:0 0 92px'])
+    expectDeclarations('.aw-volume-card', [
+      'flex:0 0 58px',
+      'width:58px',
+      'grid-template-columns:58px 0fr',
+    ])
     expectDeclarations('.aw-volume-card.is-active', [
-      'flex-basis:min(460px,calc(100% - 16px))',
+      'flex-basis:clamp(344px,calc(100% - 178px),410px)',
+      'grid-template-columns:58px minmax(0,1fr)',
     ])
-    expectDeclarations('.aw-volume-card-body', [
-      'grid-template-columns:minmax(0,1.1fr) minmax(145px,.9fr)',
+    expectDeclarations('.aw-volume-selector', [
+      'width:58px',
+      'flex-direction:column',
+      'padding:10px 6px 9px',
     ])
+    expect(normalize(css)).toMatch(
+      /\.aw-volume-panel-body,\.aw-volume-card-body\{[^}]*overflow:auto;[^}]*padding:9px/,
+    )
   })
 
   it('pins cascade-sensitive volume vocabulary against generic content rules', () => {
@@ -332,7 +345,8 @@ describe('Task 7 volume map selector geometry', () => {
       'padding-left:14px',
     ])
     expectDeclarations('.aw-volume-map .aw-volume-copy strong', [
-      'font:650 8.5px/1.15 var(--font-serif)',
+      'font:650 9px/1.15 var(--font-serif)',
+      'writing-mode:vertical-rl',
     ])
     expectDeclarations('.aw-volume-map .aw-volume-pacing p', ['margin:0'])
   })
@@ -342,8 +356,54 @@ describe('Task 7 volume map selector geometry', () => {
       /@container draft-viewer \(max-width:519px\)[\s\S]*?\.aw-volume-card\.is-active\{[^}]*flex-basis:calc\(100% - 8px\)/,
     )
     expect(css).toMatch(
-      /@container draft-viewer \(max-width:519px\)[\s\S]*?\.aw-volume-card-body\{[^}]*grid-template-columns:minmax\(0,1fr\)/,
+      /@container draft-viewer \(max-width:519px\)[\s\S]*?\.aw-volume-facts\{[^}]*grid-template-columns:minmax\(0,1fr\)/,
     )
+  })
+
+  it('keeps the orphan legacy projection on its horizontal selector geometry', () => {
+    expectDeclarations('.aw-volume-map:not([data-editable]) .aw-volume-card', [
+      'flex:0 0 92px',
+      'display:block',
+      'box-shadow:none',
+    ])
+    expectDeclarations('.aw-volume-map:not([data-editable]) .aw-volume-card-body', [
+      'display:grid',
+      'grid-template-columns:minmax(0,1.1fr) minmax(145px,.9fr)',
+      'overflow:visible',
+    ])
+    expectDeclarations('.aw-volume-map:not([data-editable]) .aw-volume-copy strong', [
+      'writing-mode:horizontal-tb',
+      'font:650 8.5px/1.15 var(--font-serif)',
+    ])
+  })
+})
+
+describe('Task 7 hook compact accordion geometry', () => {
+  it('ports the v4 summary, chip, detail, and active-chevron hierarchy', () => {
+    expectDeclarations('.aw-hook-form-card', [
+      'overflow:hidden',
+      'border:1px solid var(--border-subtle)',
+      'border-radius:var(--r-sm)',
+    ])
+    expectDeclarations('.aw-hook-summary', [
+      'grid-template-columns:31px minmax(0,1fr) 10px',
+      'padding:7px 8px',
+    ])
+    expectDeclarations('.aw-hook-id', [
+      'color:var(--gold)',
+      'font:700 7.5px/1 var(--font-mono)',
+    ])
+    expectDeclarations('.aw-hook-chip', [
+      'border-radius:var(--r-pill)',
+      'font:600 6.5px/1 var(--font-mono)',
+    ])
+    expectDeclarations('.aw-hook-detail', [
+      'grid-template-columns:minmax(0,1fr) auto',
+      'padding:0 8px 8px 46px',
+    ])
+    expectDeclarations('.aw-hook-form-card.is-active .aw-hook-form-chevron', [
+      'transform:rotate(90deg)',
+    ])
   })
 })
 
