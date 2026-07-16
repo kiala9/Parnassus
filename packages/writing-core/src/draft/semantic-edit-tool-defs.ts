@@ -51,13 +51,13 @@ export const SEMANTIC_BOOK_BIBLE_TOOLS: Tool[] = [
   {
     name: "write_field",
     description:
-      "写入 Hook 或卷纲的一个语义字段（非列表项）。target 必须是 issue 给定的 semanticTarget 字段型目标。禁止创建/删除整条 Hook 或整卷。",
+      "写入 Hook/卷纲字段，或原地改写已有列表项（keyResults[index] / pacingPrinciples[index]）。target 必须精确等于 issue.semanticTarget。列表项原地改写不是结构变更；增删列表项请用 insert_list_item / delete_list_item。禁止创建/删除整条 Hook 或整卷。",
     parameters: objectSchema(
       {
         baselineRevision: baselineRevisionProperty,
         contentHash: contentHashProperty,
         target: semanticTargetProperty,
-        value: { type: "string", description: "字段新值（纯文本，不要包 sentinel）" },
+        value: { type: "string", description: "字段或列表项新值（纯文本，不要包 sentinel；列表项须单行）" },
         issueIds: issueIdsProperty,
         summary: summaryProperty,
       },
@@ -67,7 +67,7 @@ export const SEMANTIC_BOOK_BIBLE_TOOLS: Tool[] = [
   {
     name: "insert_list_item",
     description:
-      "在 keyResults 或 pacingPrinciples 列表中插入一项。list 是容器定位（keyResults 必须带 volumeId；pacingPrinciples 全局）。index 为插入位置（0-based，默认 append）。禁止增删整卷/整条 Hook。",
+      "结构变更：在 keyResults 或 pacingPrinciples 列表中插入一项。list 是容器定位（keyResults 必须带 volumeId；pacingPrinciples 全局）。index 为插入位置（0-based，默认 append）。已有项改写请用 write_field。禁止增删整卷/整条 Hook。",
     parameters: objectSchema(
       {
         baselineRevision: baselineRevisionProperty,
@@ -93,7 +93,7 @@ export const SEMANTIC_BOOK_BIBLE_TOOLS: Tool[] = [
   {
     name: "delete_list_item",
     description:
-      "删除 keyResults 或 pacingPrinciples 中已有的一项。target 必须是列表项 semanticTarget（含 index）；index 以 target.index 为准。禁止删除整卷/整条 Hook。",
+      "结构变更：删除 keyResults 或 pacingPrinciples 中已有的一项。target 必须是列表项 semanticTarget（含 index）；index 以 target.index 为准。已有项改写请用 write_field。禁止删除整卷/整条 Hook。",
     parameters: objectSchema(
       {
         baselineRevision: baselineRevisionProperty,

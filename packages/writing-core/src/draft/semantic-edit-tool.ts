@@ -163,7 +163,27 @@ function targetsEqual(
   a: BookBibleSemanticTarget,
   b: BookBibleSemanticTarget,
 ): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  if (a.section !== b.section) return false;
+  if (a.section === "pending_hooks" && b.section === "pending_hooks") {
+    return a.recordId === b.recordId && a.field === b.field;
+  }
+  if (a.section !== "volume_map" || b.section !== "volume_map") return false;
+  // volume_map: field | keyResults | pacingPrinciples
+  if ("field" in a && "field" in b) {
+    return a.volumeId === b.volumeId && a.field === b.field;
+  }
+  if ("list" in a && "list" in b && a.list === "keyResults" && b.list === "keyResults") {
+    return a.volumeId === b.volumeId && a.index === b.index;
+  }
+  if (
+    "list" in a
+    && "list" in b
+    && a.list === "pacingPrinciples"
+    && b.list === "pacingPrinciples"
+  ) {
+    return a.index === b.index;
+  }
+  return false;
 }
 
 function listContainerCompatibleWith(
@@ -190,18 +210,13 @@ function assertAuthorizedMutation(
 
   if (name === "write_field") {
     const parsed = parseArgs(WriteFieldArgsSchema, args);
-    if (!("field" in authz.authorizedTarget)) {
-      throw new DraftEditValidationError(
-        "unauthorized_target",
-        "write_field requires a field-shaped authorized issue target",
-        false,
-      );
-    }
+    // Field-shaped OR existing list-item targets are both writable in place;
+    // the call target must equal the session issue semanticTarget exactly.
     if (!targetsEqual(parsed.target, authz.authorizedTarget)) {
       throw new DraftEditValidationError(
         "unauthorized_target",
         "write_field target does not match authorized issue semanticTarget",
-        false,
+        true,
       );
     }
     return issueIds;
@@ -213,14 +228,14 @@ function assertAuthorizedMutation(
       throw new DraftEditValidationError(
         "unauthorized_target",
         "delete_list_item requires a list-item authorized issue target",
-        false,
+        true,
       );
     }
     if (!targetsEqual(parsed.target, authz.authorizedTarget)) {
       throw new DraftEditValidationError(
         "unauthorized_target",
         "delete_list_item target does not match authorized issue semanticTarget",
-        false,
+        true,
       );
     }
     return issueIds;
@@ -231,7 +246,7 @@ function assertAuthorizedMutation(
       throw new DraftEditValidationError(
         "unauthorized_target",
         "Hook issues cannot use insert_list_item",
-        false,
+        true,
       );
     }
     const parsed = parseArgs(InsertListItemArgsSchema, args);
@@ -239,7 +254,7 @@ function assertAuthorizedMutation(
       throw new DraftEditValidationError(
         "unauthorized_target",
         "insert_list_item container is not compatible with authorized issue target",
-        false,
+        true,
       );
     }
     return issueIds;
@@ -320,17 +335,45 @@ function mutateVolume(
 ): VolumeMapDocumentV1 {
   if (name === "write_field") {
     const { target, value } = parseArgs(WriteFieldArgsSchema, args);
-    if (target.section !== "volume_map" || !("field" in target)) {
-      throw new DraftEditValidationError("invalid_semantic_target", "target is not a volume field", false);
+    if (target.section !== "volume_map") {
+      throw new DraftEditValidationError("invalid_semantic_target", "target is not a volume target", false);
     }
-    const volumeIndex = document.volumes.findIndex((volume) => volume.id === target.volumeId);
-    if (volumeIndex < 0) {
-      throw new DraftEditValidationError("target_deleted", `Volume ${target.volumeId} not found`, false);
+    if ("field" in target) {
+      const volumeIndex = document.volumes.findIndex((volume) => volume.id === target.volumeId);
+      if (volumeIndex < 0) {
+        throw new DraftEditValidationError("target_deleted", `Volume ${target.volumeId} not found`, false);
+      }
+      const volumes = document.volumes.map((volume, index) =>
+        index === volumeIndex ? { ...volume, [target.field]: value } : volume,
+      );
+      return { ...document, volumes };
     }
-    const volumes = document.volumes.map((volume, index) =>
-      index === volumeIndex ? { ...volume, [target.field]: value } : volume,
-    );
-    return { ...document, volumes };
+    if ("list" in target && target.list === "keyResults") {
+      const volumeIndex = document.volumes.findIndex((volume) => volume.id === target.volumeId);
+      if (volumeIndex < 0) {
+        throw new DraftEditValidationError("target_deleted", `Volume ${target.volumeId} not found`, false);
+      }
+      const volume = document.volumes[volumeIndex]!;
+      if (target.index >= volume.keyResults.length) {
+        throw new DraftEditValidationError("target_deleted", "keyResult item not found", false);
+      }
+      const volumes = document.volumes.map((candidate, index) => {
+        if (index !== volumeIndex) return candidate;
+        const keyResults = [...candidate.keyResults];
+        keyResults[target.index] = value;
+        return { ...candidate, keyResults };
+      });
+      return { ...document, volumes };
+    }
+    if ("list" in target && target.list === "pacingPrinciples") {
+      if (target.index >= document.pacingPrinciples.length) {
+        throw new DraftEditValidationError("target_deleted", "pacing item not found", false);
+      }
+      const pacingPrinciples = [...document.pacingPrinciples];
+      pacingPrinciples[target.index] = value;
+      return { ...document, pacingPrinciples };
+    }
+    throw new DraftEditValidationError("invalid_semantic_target", "target is not a volume field or list item", false);
   }
 
   if (name === "insert_list_item") {

@@ -263,12 +263,37 @@ describe("semantic-edit-tool", () => {
     );
     expect(foreign.ok).toBe(false);
     expect(foreign.error?.code).toBe("unauthorized_target");
+    expect(foreign.error?.retryable).toBe(true);
 
-    const ok = await executeSemanticBookBibleToolCall(
+    // Key-order-independent equality: authorizedTarget fields in different
+    // property order (Zod does not rewrite authz; JSON.stringify would fail).
+    const reorderedAuthorized = {
+      field: "description" as const,
+      recordId: "H001",
+      section: "pending_hooks" as const,
+    };
+    const reordered = await executeSemanticBookBibleToolCall(
       scratch,
       "pendingHooks",
       call("write_field", {
         baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: authorized,
+        value: "键序无关",
+        issueIds: ["mk-1"],
+        summary: "reordered keys",
+      }),
+      { issueId: "mk-1", authorizedTarget: reorderedAuthorized },
+    );
+    expect(reordered.ok).toBe(true);
+    expect(parseHookDocument(scratch.text).document[0]?.description).toBe("键序无关");
+
+    const okScratch = createDraftEditScratch({ attemptId: "a1b", text });
+    const ok = await executeSemanticBookBibleToolCall(
+      okScratch,
+      "pendingHooks",
+      call("write_field", {
+        baselineRevision: okScratch.revision,
         contentHash: stableContentHash(text),
         target: authorized,
         value: "授权描述",
@@ -280,7 +305,7 @@ describe("semantic-edit-tool", () => {
     expect(ok.ok).toBe(true);
     const edit = (ok.data as { edit?: { operation?: { issueIds?: string[] } } }).edit;
     expect(edit?.operation?.issueIds).toEqual(["mk-1"]);
-    expect(parseHookDocument(scratch.text).document[0]?.description).toBe("授权描述");
+    expect(parseHookDocument(okScratch.text).document[0]?.description).toBe("授权描述");
   });
 
   it("authorizes insert_list_item container from issue target volume/pacing only", async () => {
@@ -499,5 +524,124 @@ describe("semantic-edit-tool", () => {
     );
     expect(second.ok).toBe(true);
     expect(parseHookDocument(scratch.text).document[0]?.description).toBe("第二次");
+  });
+
+  it("rewrites an authorized keyResults item in place without locking list structure", async () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const krAuth = {
+      section: "volume_map" as const,
+      volumeId: "V001",
+      list: "keyResults" as const,
+      index: 1,
+    };
+    const result = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: krAuth,
+        value: "KR乙改写",
+        summary: "inplace KR",
+      }),
+      { issueId: "mk-b8a813591fcb", authorizedTarget: krAuth },
+    );
+    expect(result.ok).toBe(true);
+    expect(scratch.semanticListMutated).toBeFalsy();
+    expect(parseVolumeMapDocument(scratch.text).document.volumes[0]?.keyResults).toEqual([
+      "KR甲",
+      "KR乙改写",
+    ]);
+
+    // Structure mutation still available after in-place write.
+    const insert = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(scratch.text),
+        list: { section: "volume_map", list: "keyResults", volumeId: "V001" },
+        value: "KR新",
+        summary: "still can insert",
+      }),
+      { issueId: "mk-b8a813591fcb", authorizedTarget: krAuth },
+    );
+    expect(insert.ok).toBe(true);
+    expect(scratch.semanticListMutated).toBe(true);
+  });
+
+  it("rewrites an authorized pacingPrinciples item in place", async () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const pacingAuth = {
+      section: "volume_map" as const,
+      list: "pacingPrinciples" as const,
+      index: 0,
+    };
+    const result = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: pacingAuth,
+        value: "节奏甲改写",
+        summary: "inplace pacing",
+      }),
+      { issueId: "mk-pacing", authorizedTarget: pacingAuth },
+    );
+    expect(result.ok).toBe(true);
+    expect(scratch.semanticListMutated).toBeFalsy();
+    expect(parseVolumeMapDocument(scratch.text).document.pacingPrinciples).toEqual([
+      "节奏甲改写",
+      "节奏乙",
+    ]);
+  });
+
+  it("fail-closes write_field on list-item OOB and unauthorized sibling index", async () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const krAuth = {
+      section: "volume_map" as const,
+      volumeId: "V001",
+      list: "keyResults" as const,
+      index: 1,
+    };
+    const wrongIndex = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: { ...krAuth, index: 0 },
+        value: "sneak",
+        summary: "wrong index",
+      }),
+      { issueId: "mk-kr", authorizedTarget: krAuth },
+    );
+    expect(wrongIndex.ok).toBe(false);
+    expect(wrongIndex.error?.code).toBe("unauthorized_target");
+
+    const oobAuth = {
+      section: "volume_map" as const,
+      volumeId: "V001",
+      list: "keyResults" as const,
+      index: 9,
+    };
+    const oob = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: oobAuth,
+        value: "gone",
+        summary: "oob",
+      }),
+      { issueId: "mk-kr-oob", authorizedTarget: oobAuth },
+    );
+    expect(oob.ok).toBe(false);
+    expect(oob.error?.code).toBe("target_deleted");
   });
 });

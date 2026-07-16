@@ -948,20 +948,21 @@ describe('bookbible native reviser coordinator', () => {
     )
   })
 
-  it('conflicts when model targets unauthorized semantic field', async () => {
+  it('recovers after unauthorized semantic target then finishes reviewing', async () => {
     const hooks = validHooks()
     const hash = stableContentHash(hooks)
+    const authorized = {
+      section: 'pending_hooks' as const,
+      recordId: 'H001',
+      field: 'description' as const,
+    }
     const hookIssue = issue({
       id: 'issue-auth',
       section: 'pendingHooks',
       evidence: '父亲名字旁的红点',
       description: '改描述',
       semanticTargetAvailable: true,
-      semanticTarget: {
-        section: 'pending_hooks',
-        recordId: 'H001',
-        field: 'description',
-      },
+      semanticTarget: authorized,
       semanticSourceHash: hash,
     })
     const base = content({ pendingHooks: hooks })
@@ -990,6 +991,7 @@ describe('bookbible native reviser coordinator', () => {
       activeRevision: 1,
     })
 
+    const baselineRevision = draftRevision(hooks)
     const { runtime, requests } = runtimeWithScript([
       {
         toolCalls: [{
@@ -997,7 +999,7 @@ describe('bookbible native reviser coordinator', () => {
           id: 'call-sneak',
           name: 'write_field',
           arguments: {
-            baselineRevision: draftRevision(hooks),
+            baselineRevision,
             contentHash: hash,
             target: { section: 'pending_hooks', recordId: 'H001', field: 'notes' },
             value: 'sneak',
@@ -1005,6 +1007,24 @@ describe('bookbible native reviser coordinator', () => {
             summary: 'wrong field',
           },
         } as ToolCall],
+      },
+      {
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'call-ok',
+          name: 'write_field',
+          arguments: {
+            baselineRevision,
+            contentHash: hash,
+            target: authorized,
+            value: '改写后的伏笔',
+            issueIds: ['issue-auth'],
+            summary: 'exact target',
+          },
+        } as ToolCall],
+      },
+      {
+        toolCalls: [finishCall('call-finish-auth', ['issue-auth'], '完成')],
       },
     ])
     const deps = makeDeps(tmpRoot, runtime, requests)
@@ -1019,8 +1039,111 @@ describe('bookbible native reviser coordinator', () => {
     await started.done
 
     expect(deps.calls).toContainEqual(expect.arrayContaining([
-      'event:bookbible-revision-done',
-      expect.objectContaining({ status: 'conflict' }),
+      'event:bookbible-revision-operation',
+      expect.objectContaining({
+        issueId: 'issue-auth',
+        section: 'pendingHooks',
+      }),
     ]))
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({ status: 'reviewing', section: 'pendingHooks' }),
+    ]))
+    const done = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')
+    expect(done?.[1]).not.toMatchObject({ status: 'conflict' })
+    expect(done?.[1]).not.toMatchObject({ status: 'aborted' })
+  })
+
+  it('reviews volumeMap keyResults write_field in place (list-item target, not conflict)', async () => {
+    const volumeMap = validVolumeMap()
+    const hash = stableContentHash(volumeMap)
+    const krTarget = {
+      section: 'volume_map' as const,
+      volumeId: 'V001',
+      list: 'keyResults' as const,
+      index: 0,
+    }
+    const krIssue = issue({
+      id: 'mk-b8a813591fcb',
+      section: 'volumeMap',
+      dimension: '目标',
+      evidence: '结果一',
+      description: '改写 KR',
+      suggestion: '改',
+      semanticTargetAvailable: true,
+      semanticTarget: krTarget,
+      semanticSourceHash: hash,
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 1 },
+    })
+    const base = content({ volumeMap })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [krIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      {
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'call-kr-write',
+          name: 'write_field',
+          arguments: {
+            baselineRevision: draftRevision(volumeMap),
+            contentHash: hash,
+            target: krTarget,
+            value: '结果一改写',
+            issueIds: ['mk-b8a813591fcb'],
+            summary: '原地改 KR',
+          },
+        } as ToolCall],
+      },
+      {
+        toolCalls: [finishCall('call-finish-kr', ['mk-b8a813591fcb'], '完成')],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'volumeMap',
+      issueId: 'mk-b8a813591fcb',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-operation',
+      expect.objectContaining({
+        issueId: 'mk-b8a813591fcb',
+        section: 'volumeMap',
+      }),
+    ]))
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({ status: 'reviewing', section: 'volumeMap' }),
+    ]))
+    expect(deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')?.[1])
+      .not.toMatchObject({ status: 'conflict' })
   })
 })

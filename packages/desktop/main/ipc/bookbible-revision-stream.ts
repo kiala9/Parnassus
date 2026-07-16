@@ -354,12 +354,14 @@ async function runNativeRevision(
         if (session.status !== 'running') return result
         if (!result.ok) {
           const code = result.error?.code
+          // unauthorized_target stays non-terminal: tool returns ok:false with
+          // no mutate, session keeps running so the loop can retry the exact
+          // authorized target. Hard conflicts still terminate the session.
           if (
             code === 'stale_content'
             || code === 'target_deleted'
             || code === 'invalid_semantic_target'
             || code === 'semantic_target_unavailable'
-            || code === 'unauthorized_target'
             || code === 'list_structure_locked'
           ) {
             markConflict(
