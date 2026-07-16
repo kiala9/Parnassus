@@ -140,6 +140,33 @@ export function describeFormatGateError(error: unknown): string {
   return message
 }
 
+export function pickAcceptFormatRepairField(
+  report: BookBibleFormatReport,
+): 'volumeMap' | 'pendingHooks' | null {
+  if (isSectionFormatBlocked(report.volumeMap)) return 'volumeMap'
+  if (isSectionFormatBlocked(report.pendingHooks)) return 'pendingHooks'
+  return null
+}
+
+/**
+ * When accept fails because the *proposed* structured raw is blocked, report
+ * hashes describe that proposed text (via originalSource), not the live draft.
+ * Seed the blocked field so selectMatchingSectionReport / formatBlocked stick.
+ * No-op when the live raw already matches the report (other-section path).
+ */
+export function seedEditableFromAcceptFormatReport(
+  content: BookBibleDraftEditableContent,
+  report: BookBibleFormatReport,
+  target: 'volumeMap' | 'pendingHooks',
+): BookBibleDraftEditableContent {
+  const section = target === 'volumeMap' ? report.volumeMap : report.pendingHooks
+  if (!isSectionFormatBlocked(section)) return content
+  if (sectionFormatMatchesContent(section, content[target])) return content
+  const seed = sectionOriginalSource(section)
+  if (!seed || seed === content[target]) return content
+  return { ...content, [target]: seed }
+}
+
 /**
  * Visible accept-surface copy for typed format-gate failures.
  * Prefer the section being accepted when that section is blocked.

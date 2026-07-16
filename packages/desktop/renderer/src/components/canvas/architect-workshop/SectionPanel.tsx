@@ -9,6 +9,7 @@ import {
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
+  BookBibleFormatReport,
   BookBibleSectionFormatReport,
   HookDocumentV1,
   VolumeMapDocumentV1,
@@ -108,6 +109,11 @@ export interface SectionPanelProps {
   /** Required when marker AI-revise IPC needs to be triggered. */
   bookId?: string
   onAcceptRevision?: (field: EditableField, mergedContent: string) => void
+  /**
+   * Typed accept format-gate failure — ArchitectWorkshop latches repair UI.
+   * Pass the complete BookBibleFormatReport (do not reconstruct from copy).
+   */
+  onAcceptFormatFailure?: (report: BookBibleFormatReport) => void
   /** Content-aligned format gate section report (hooks / volume map). */
   formatSection?:
     | BookBibleSectionFormatReport<readonly HookDocumentV1[]>
@@ -122,7 +128,7 @@ export interface SectionPanelProps {
 export function SectionPanel({
   field, value, isActive, isEditing, editValue, onEditChange,
   onToggleEdit, collapsed = false, onToggleCollapse, collapsible = true, disabled, sectionStatus,
-  markerIssues, markerIssueStates, bookId, onAcceptRevision, formatSection,
+  markerIssues, markerIssueStates, bookId, onAcceptRevision, onAcceptFormatFailure, formatSection,
   onLocalEditorStateChange,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
@@ -307,6 +313,9 @@ export function SectionPanel({
       ? {
           onContentAccepted: (merged: string) => onAcceptRevision(field, merged),
         }
+      : {}),
+    ...(onAcceptFormatFailure
+      ? { onAcceptFormatFailure }
       : {}),
   })
 

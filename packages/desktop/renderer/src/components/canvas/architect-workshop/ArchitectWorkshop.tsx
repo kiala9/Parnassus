@@ -47,6 +47,8 @@ import {
   formatReportTouchesContent,
   isSectionFormatBlocked,
   isStructuredLocalBlocking,
+  pickAcceptFormatRepairField,
+  seedEditableFromAcceptFormatReport,
   selectMatchingSectionReport,
   type StructuredLocalEditorState,
 } from './format-report-ui'
@@ -665,6 +667,49 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const handleAcceptRevision = useCallback((field: EditableField, mergedContent: string) => {
     editDispatch({ type: 'APPLY_AI_REVISION', field, value: mergedContent })
   }, [editDispatch])
+
+  /**
+   * Accept format-gate failure → latch repair UI on the blocked structured
+   * section. Same entry sets workingFormatReport + START_EDIT/TOGGLE_FIELD so
+   * the working/saving-only cleanup effect does not drop the report.
+   * Self-section failures seed editDraft from section.originalSource so report
+   * hashes (proposed raw) match the visible editor body.
+   */
+  const handleAcceptFormatFailure = useCallback((report: BookBibleFormatReport) => {
+    const topBlocked = report.status === 'needs_input' || report.status === 'invalid'
+    const target = pickAcceptFormatRepairField(report)
+      ?? (topBlocked ? 'volumeMap' : null)
+
+    setRepairAuditTarget(null)
+    setWorkingFormatReport(report)
+    setFormatRepairSession(true)
+    if (!target) return
+
+    setActiveSection(target)
+
+    if (editState.mode === 'working') {
+      const seeded = seedEditableFromAcceptFormatReport(editState.editDraft, report, target)
+      if (seeded[target] !== editState.editDraft[target]) {
+        editDispatch({ type: 'UPDATE_FIELD', field: target, value: seeded[target] })
+      }
+      if (!editState.editingFields.includes(target)) {
+        editDispatch({ type: 'TOGGLE_FIELD', field: target })
+      }
+      return
+    }
+    if (editState.mode === 'viewing' && activeDraft) {
+      const base = extractEditable(activeDraft)
+      const seeded = seedEditableFromAcceptFormatReport(base, report, target)
+      editDispatch({
+        type: 'START_EDIT',
+        field: target,
+        original: base,
+      })
+      if (seeded[target] !== base[target]) {
+        editDispatch({ type: 'UPDATE_FIELD', field: target, value: seeded[target] })
+      }
+    }
+  }, [activeDraft, editDispatch, editState])
 
   const handleCancelEdit = () => {
     setWorkingFormatReport(undefined)
@@ -1348,6 +1393,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                       markerIssueStates={issueStates}
                       bookId={bookId}
                       onAcceptRevision={handleAcceptRevision}
+                      onAcceptFormatFailure={handleAcceptFormatFailure}
                       {...(field === 'pendingHooks' || field === 'volumeMap'
                         ? {
                             onLocalEditorStateChange: (state: StructuredLocalEditorState) => {

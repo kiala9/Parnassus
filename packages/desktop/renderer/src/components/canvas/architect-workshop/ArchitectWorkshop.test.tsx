@@ -1580,3 +1580,578 @@ describe('ArchitectWorkshop D3 audit preview island', () => {
     expect(host.querySelector('.aw-marker-section')).not.toBeNull()
   })
 })
+
+describe('ArchitectWorkshop accept → format repair entry', () => {
+  const unsubscribe = () => {}
+  const STORY = 'V2 story active for format repair'
+  const BROKEN_VOLUME = `无法归属的序言\n${NAV_VOLUME_RAW}`
+  const BROKEN_HOOKS = '| not a real hook table'
+
+  function makeAcceptFormatDraft(mode: 'volume' | 'hooks'): BookBibleDraftWithDiff {
+    const content: BookBibleDraftEditableContent = {
+      storyFrame: STORY,
+      volumeMap: mode === 'volume' ? BROKEN_VOLUME : NAV_VOLUME_RAW,
+      roles: 'Roles',
+      bookRules: 'Rules',
+      pendingHooks: mode === 'hooks' ? BROKEN_HOOKS : NAV_HOOKS_RAW,
+    }
+    const storyIssue: MarkerIssue = {
+      id: 'story-accept-fmt',
+      dimension: '世界一致性',
+      severity: 'warn',
+      section: 'storyFrame',
+      evidence: 'format',
+      description: 'story needs punch',
+      suggestion: 'rewrite',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: STORY.indexOf('format'),
+        charEnd: STORY.indexOf('format') + 'format'.length,
+      },
+    }
+    return {
+      index: 1,
+      status: 'audited',
+      createdAt: '2026-06-15T00:00:00.000Z',
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content,
+        createdAt: '2026-06-15T00:00:00.000Z',
+        source: 'architect',
+        auditReport: makeAudit(85),
+        markerResult: {
+          issues: [storyIssue],
+          runId: 'accept-fmt-run',
+          generatedAt: '2026-06-15T00:00:00.000Z',
+          model: 'gpt-5.5',
+          provider: 'test',
+          promptRef: 'prompt',
+          markerStatus: 'complete',
+        },
+      }],
+      architectOutput: content,
+      auditReport: makeAudit(85),
+      revisionStates: {
+        1: { markerIssueStates: { 'story-accept-fmt': 'open' } },
+      },
+    }
+  }
+
+  function matchingFormatReport(
+    content: BookBibleDraftEditableContent,
+    blocked: 'volume' | 'hooks',
+  ) {
+    const hooksHash = stableContentHash(content.pendingHooks)
+    const volumeHash = stableContentHash(content.volumeMap)
+    return {
+      status: 'needs_input' as const,
+      pendingHooks: {
+        section: 'pending_hooks' as const,
+        status: (blocked === 'hooks' ? 'needs_input' : 'valid') as 'needs_input' | 'valid',
+        ...(blocked === 'hooks'
+          ? { originalSource: content.pendingHooks }
+          : { document: [], canonical: content.pendingHooks }),
+        diagnostics: blocked === 'hooks'
+          ? [{ code: 'hooks.table', message: '表头无法识别' }]
+          : [],
+        sourceMap: { contentHash: hooksHash, entries: [] },
+        operations: [],
+        beforeHash: hooksHash,
+        afterHash: hooksHash,
+      },
+      volumeMap: {
+        section: 'volume_map' as const,
+        status: (blocked === 'volume' ? 'needs_input' : 'valid') as 'needs_input' | 'valid',
+        ...(blocked === 'volume'
+          ? { originalSource: content.volumeMap }
+          : {
+              document: { volumes: [], pacingPrinciples: [] },
+              canonical: content.volumeMap,
+            }),
+        diagnostics: blocked === 'volume'
+          ? [{ code: 'volume.preamble', message: '无法归属的序言' }]
+          : [],
+        sourceMap: { contentHash: volumeHash, entries: [] },
+        operations: [],
+        beforeHash: volumeHash,
+        afterHash: volumeHash,
+      },
+    }
+  }
+
+  async function driveStoryAcceptFormatFailure(
+    draft: BookBibleDraftWithDiff,
+    blocked: 'volume' | 'hooks',
+  ): Promise<HTMLElement> {
+    let onRevisionOp: ((payload: {
+      sessionId: string
+      opIndex: number
+      operation: unknown
+      changes: unknown
+    }) => void) | null = null
+    let onRevisionDone: ((payload: {
+      sessionId: string
+      status: string
+    }) => void) | null = null
+
+    installMusesMocks(draft)
+    const pipeline = window.muses!.pipeline
+    const events = window.muses!.events
+    vi.mocked(pipeline.stopBookBibleRevisionStream).mockResolvedValue(undefined as never)
+    vi.mocked(events.onBookBibleRevisionOperation).mockImplementation((cb) => {
+      onRevisionOp = cb as typeof onRevisionOp
+      return unsubscribe
+    })
+    vi.mocked(events.onBookBibleRevisionDone).mockImplementation((cb) => {
+      onRevisionDone = cb as typeof onRevisionDone
+      return unsubscribe
+    })
+    vi.mocked(pipeline.startBookBibleRevisionStream).mockResolvedValue({
+      sessionId: 'sess-accept-fmt',
+      baselineRevision: 'baseline-accept-fmt',
+      issueId: 'story-accept-fmt',
+    })
+    vi.mocked(pipeline.acceptBookBibleRevision).mockResolvedValue({
+      ok: false,
+      code: 'format_needs_input',
+      message: 'BookBible format needs_input',
+      formatReport: matchingFormatReport(draft.architectOutput, blocked) as never,
+    })
+
+    const { container } = renderWorkshop()
+    await screen.findByText(STORY)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'AI 改' }))
+    await waitFor(() => expect(onRevisionOp).not.toBeNull())
+
+    act(() => {
+      onRevisionOp!({
+        sessionId: 'sess-accept-fmt',
+        opIndex: 0,
+        operation: {
+          beforeRevision: 'a',
+          afterRevision: 'b',
+          operation: {
+            opId: 'op-1',
+            toolCallId: 'call-1',
+            attemptId: 'attempt-1',
+            baselineRevision: 'baseline-accept-fmt',
+            issueIds: ['story-accept-fmt'],
+            summary: 'revise',
+            tool: 'replace_range',
+            range: { charStart: 0, charEnd: 2 },
+            oldText: 'V2',
+            newText: 'V9',
+          },
+          range: {
+            baselineRevision: 'baseline-accept-fmt',
+            charStart: 0,
+            charEnd: 2,
+            lineStart: 1,
+            lineEnd: 1,
+          },
+          stats: { added: 2, removed: 2 },
+        },
+        changes: [{ id: 'change-1', from: 0, to: 2, oldText: 'V2', newText: 'V9' }],
+      })
+      onRevisionDone!({
+        sessionId: 'sess-accept-fmt',
+        status: 'reviewing',
+      })
+    })
+
+    const toolbar = await waitFor(() => {
+      const el = container.querySelector('.rx-toolbar')
+      if (!el) throw new Error('rewrite toolbar missing')
+      return el as HTMLElement
+    })
+    await act(async () => {
+      fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
+    })
+    await waitFor(() => {
+      expect(pipeline.acceptBookBibleRevision).toHaveBeenCalledTimes(1)
+    })
+    return container
+  }
+
+  it('volumeMap failure selects 卷纲, opens structured edit, exposes 补全并审核', async () => {
+    const draft = makeAcceptFormatDraft('volume')
+    const container = await driveStoryAcceptFormatFailure(draft, 'volume')
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '卷纲' })).toHaveAttribute('aria-selected', 'true')
+    })
+    expect(container.querySelector('.aw-volume-workshop')).not.toBeNull()
+    expect(
+      container.querySelector('.aw-format-banner, .aw-volume-format-error'),
+    ).not.toBeNull()
+    expect(container.textContent).toMatch(/卷纲格式待补全|无法归属的序言/)
+    expect(screen.getByRole('button', { name: '补全并审核' })).toBeInTheDocument()
+    expect(container.querySelector('.rx-toolbar .rx-error')).toHaveTextContent('卷纲格式待补全')
+  })
+
+  it('pendingHooks-only failure routes to 初始伏笔', async () => {
+    const draft = makeAcceptFormatDraft('hooks')
+    const container = await driveStoryAcceptFormatFailure(draft, 'hooks')
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '初始伏笔' })).toHaveAttribute('aria-selected', 'true')
+    })
+    expect(screen.getByRole('button', { name: '补全并审核' })).toBeInTheDocument()
+    expect(container.querySelector('.rx-toolbar .rx-error')).toHaveTextContent('伏笔格式待补全')
+  })
+
+  it('self volumeMap proposed!=live seeds originalSource into editDraft and keeps repair surface', async () => {
+    const liveVolume = NAV_VOLUME_RAW
+    const proposedVolume = BROKEN_VOLUME
+    const proposedHash = stableContentHash(proposedVolume)
+    const hooksHash = stableContentHash(NAV_HOOKS_RAW)
+    const story = 'V2 story stays put'
+    const volumeIssue: MarkerIssue = {
+      id: 'vol-self-fmt',
+      dimension: '长线承载力',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence: volumeNavigationNeedle,
+      description: 'objective soft',
+      suggestion: 'harden',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: 0,
+        charEnd: volumeNavigationNeedle.length,
+      },
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V002',
+        field: 'objective',
+      },
+      semanticSourceHash: stableContentHash(liveVolume),
+    } as MarkerIssue
+    const content: BookBibleDraftEditableContent = {
+      storyFrame: story,
+      volumeMap: liveVolume,
+      roles: 'Roles',
+      bookRules: 'Rules',
+      pendingHooks: NAV_HOOKS_RAW,
+    }
+    const draft: BookBibleDraftWithDiff = {
+      index: 1,
+      status: 'audited',
+      createdAt: '2026-06-15T00:00:00.000Z',
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content,
+        createdAt: '2026-06-15T00:00:00.000Z',
+        source: 'architect',
+        auditReport: makeAudit(85),
+        markerResult: {
+          issues: [volumeIssue],
+          runId: 'vol-self-fmt-run',
+          generatedAt: '2026-06-15T00:00:00.000Z',
+          model: 'gpt-5.5',
+          provider: 'test',
+          promptRef: 'prompt',
+          markerStatus: 'complete',
+        },
+      }],
+      architectOutput: content,
+      auditReport: makeAudit(85),
+      revisionStates: {
+        1: { markerIssueStates: { 'vol-self-fmt': 'open' } },
+      },
+    }
+
+    let onRevisionOp: ((payload: {
+      sessionId: string
+      opIndex: number
+      operation: unknown
+      changes: unknown
+    }) => void) | null = null
+    let onRevisionDone: ((payload: { sessionId: string; status: string }) => void) | null = null
+
+    installMusesMocks(draft)
+    const pipeline = window.muses!.pipeline
+    const events = window.muses!.events
+    vi.mocked(pipeline.stopBookBibleRevisionStream).mockResolvedValue(undefined as never)
+    vi.mocked(events.onBookBibleRevisionOperation).mockImplementation((cb) => {
+      onRevisionOp = cb as typeof onRevisionOp
+      return unsubscribe
+    })
+    vi.mocked(events.onBookBibleRevisionDone).mockImplementation((cb) => {
+      onRevisionDone = cb as typeof onRevisionDone
+      return unsubscribe
+    })
+    vi.mocked(pipeline.startBookBibleRevisionStream).mockResolvedValue({
+      sessionId: 'sess-vol-self',
+      baselineRevision: 'baseline-vol-self',
+      issueId: 'vol-self-fmt',
+    })
+    vi.mocked(pipeline.acceptBookBibleRevision).mockResolvedValue({
+      ok: false,
+      code: 'format_needs_input',
+      message: 'BookBible format needs_input',
+      formatReport: {
+        status: 'needs_input',
+        pendingHooks: {
+          section: 'pending_hooks',
+          status: 'valid',
+          document: [],
+          canonical: NAV_HOOKS_RAW,
+          diagnostics: [],
+          sourceMap: { contentHash: hooksHash, entries: [] },
+          operations: [],
+          beforeHash: hooksHash,
+          afterHash: hooksHash,
+        },
+        volumeMap: {
+          section: 'volume_map',
+          status: 'needs_input',
+          originalSource: proposedVolume,
+          diagnostics: [{ code: 'volume.preamble', message: '无法归属的序言' }],
+          sourceMap: { contentHash: proposedHash, entries: [] },
+          operations: [],
+          beforeHash: proposedHash,
+          afterHash: proposedHash,
+        },
+      } as never,
+    })
+
+    const { container } = renderWorkshop()
+    await screen.findByText(story)
+    await userEvent.click(screen.getByRole('tab', { name: /卷纲/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'AI 改' }))
+    await waitFor(() => expect(onRevisionOp).not.toBeNull())
+
+    act(() => {
+      onRevisionOp!({
+        sessionId: 'sess-vol-self',
+        opIndex: 0,
+        operation: {
+          beforeRevision: 'a',
+          afterRevision: 'b',
+          operation: {
+            opId: 'op-1',
+            toolCallId: 'call-1',
+            attemptId: 'attempt-1',
+            baselineRevision: 'baseline-vol-self',
+            issueIds: ['vol-self-fmt'],
+            summary: 'revise',
+            tool: 'replace_range',
+            range: { charStart: 0, charEnd: 2 },
+            oldText: '起',
+            newText: '新',
+          },
+          range: {
+            baselineRevision: 'baseline-vol-self',
+            charStart: 0,
+            charEnd: 2,
+            lineStart: 1,
+            lineEnd: 1,
+          },
+          stats: { added: 1, removed: 1 },
+        },
+        changes: [{ id: 'change-1', from: 0, to: 1, oldText: '起', newText: '新' }],
+      })
+      onRevisionDone!({ sessionId: 'sess-vol-self', status: 'reviewing' })
+    })
+
+    const toolbar = await waitFor(() => {
+      const el = container.querySelector('.rx-toolbar')
+      if (!el) throw new Error('rewrite toolbar missing')
+      return el as HTMLElement
+    })
+    await act(async () => {
+      fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
+    })
+    await waitFor(() => {
+      expect(pipeline.acceptBookBibleRevision).toHaveBeenCalledTimes(1)
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /卷纲/ })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('button', { name: '补全并审核' })).toBeInTheDocument()
+    })
+    // Proposed raw must be seeded so incomplete/source chrome survives hash match.
+    expect(container.textContent).toContain('无法归属的序言')
+    expect(
+      container.querySelector('.aw-format-banner, .aw-volume-format-error, .aw-format-source-ref'),
+    ).not.toBeNull()
+  })
+
+  it('self pendingHooks proposed!=live seeds originalSource and routes to 初始伏笔', async () => {
+    const liveHooks = NAV_HOOKS_RAW
+    const proposedHooks = BROKEN_HOOKS
+    const proposedHash = stableContentHash(proposedHooks)
+    const volumeHash = stableContentHash(NAV_VOLUME_RAW)
+    const story = 'V2 hooks self format'
+    const hookIssue: MarkerIssue = {
+      id: 'hook-self-fmt',
+      dimension: '核心冲突',
+      severity: 'warn',
+      section: 'pendingHooks',
+      evidence: 'T3 跨区伏笔定位锚点',
+      description: 'hook soft',
+      suggestion: 'harden',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'pending_hooks',
+        recordId: 'H001',
+        field: 'description',
+      },
+      semanticSourceHash: stableContentHash(liveHooks),
+    } as MarkerIssue
+    const content: BookBibleDraftEditableContent = {
+      storyFrame: story,
+      volumeMap: NAV_VOLUME_RAW,
+      roles: 'Roles',
+      bookRules: 'Rules',
+      pendingHooks: liveHooks,
+    }
+    const draft: BookBibleDraftWithDiff = {
+      index: 1,
+      status: 'audited',
+      createdAt: '2026-06-15T00:00:00.000Z',
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content,
+        createdAt: '2026-06-15T00:00:00.000Z',
+        source: 'architect',
+        auditReport: makeAudit(85),
+        markerResult: {
+          issues: [hookIssue],
+          runId: 'hook-self-fmt-run',
+          generatedAt: '2026-06-15T00:00:00.000Z',
+          model: 'gpt-5.5',
+          provider: 'test',
+          promptRef: 'prompt',
+          markerStatus: 'complete',
+        },
+      }],
+      architectOutput: content,
+      auditReport: makeAudit(85),
+      revisionStates: {
+        1: { markerIssueStates: { 'hook-self-fmt': 'open' } },
+      },
+    }
+
+    let onRevisionOp: ((payload: {
+      sessionId: string
+      opIndex: number
+      operation: unknown
+      changes: unknown
+    }) => void) | null = null
+    let onRevisionDone: ((payload: { sessionId: string; status: string }) => void) | null = null
+
+    installMusesMocks(draft)
+    const pipeline = window.muses!.pipeline
+    const events = window.muses!.events
+    vi.mocked(pipeline.stopBookBibleRevisionStream).mockResolvedValue(undefined as never)
+    vi.mocked(events.onBookBibleRevisionOperation).mockImplementation((cb) => {
+      onRevisionOp = cb as typeof onRevisionOp
+      return unsubscribe
+    })
+    vi.mocked(events.onBookBibleRevisionDone).mockImplementation((cb) => {
+      onRevisionDone = cb as typeof onRevisionDone
+      return unsubscribe
+    })
+    vi.mocked(pipeline.startBookBibleRevisionStream).mockResolvedValue({
+      sessionId: 'sess-hook-self',
+      baselineRevision: 'baseline-hook-self',
+      issueId: 'hook-self-fmt',
+    })
+    vi.mocked(pipeline.acceptBookBibleRevision).mockResolvedValue({
+      ok: false,
+      code: 'format_needs_input',
+      message: 'BookBible format needs_input',
+      formatReport: {
+        status: 'needs_input',
+        pendingHooks: {
+          section: 'pending_hooks',
+          status: 'needs_input',
+          originalSource: proposedHooks,
+          diagnostics: [{ code: 'hooks.table', message: '表头无法识别' }],
+          sourceMap: { contentHash: proposedHash, entries: [] },
+          operations: [],
+          beforeHash: proposedHash,
+          afterHash: proposedHash,
+        },
+        volumeMap: {
+          section: 'volume_map',
+          status: 'valid',
+          document: { volumes: [], pacingPrinciples: [] },
+          canonical: NAV_VOLUME_RAW,
+          diagnostics: [],
+          sourceMap: { contentHash: volumeHash, entries: [] },
+          operations: [],
+          beforeHash: volumeHash,
+          afterHash: volumeHash,
+        },
+      } as never,
+    })
+
+    const { container } = renderWorkshop()
+    await screen.findByText(story)
+    await userEvent.click(screen.getByRole('tab', { name: /初始伏笔/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'AI 改' }))
+    await waitFor(() => expect(onRevisionOp).not.toBeNull())
+
+    act(() => {
+      onRevisionOp!({
+        sessionId: 'sess-hook-self',
+        opIndex: 0,
+        operation: {
+          beforeRevision: 'a',
+          afterRevision: 'b',
+          operation: {
+            opId: 'op-1',
+            toolCallId: 'call-1',
+            attemptId: 'attempt-1',
+            baselineRevision: 'baseline-hook-self',
+            issueIds: ['hook-self-fmt'],
+            summary: 'revise',
+            tool: 'replace_range',
+            range: { charStart: 0, charEnd: 2 },
+            oldText: 'T3',
+            newText: 'T9',
+          },
+          range: {
+            baselineRevision: 'baseline-hook-self',
+            charStart: 0,
+            charEnd: 2,
+            lineStart: 1,
+            lineEnd: 1,
+          },
+          stats: { added: 2, removed: 2 },
+        },
+        changes: [{ id: 'change-1', from: 0, to: 2, oldText: 'T3', newText: 'T9' }],
+      })
+      onRevisionDone!({ sessionId: 'sess-hook-self', status: 'reviewing' })
+    })
+
+    const toolbar = await waitFor(() => {
+      const el = container.querySelector('.rx-toolbar')
+      if (!el) throw new Error('rewrite toolbar missing')
+      return el as HTMLElement
+    })
+    await act(async () => {
+      fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
+    })
+    await waitFor(() => {
+      expect(pipeline.acceptBookBibleRevision).toHaveBeenCalledTimes(1)
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /初始伏笔/ })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('button', { name: '补全并审核' })).toBeInTheDocument()
+    })
+    expect(container.textContent).toMatch(/表头无法识别|伏笔格式待补全|not a real hook/)
+  })
+})

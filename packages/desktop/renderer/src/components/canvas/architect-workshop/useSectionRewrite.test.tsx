@@ -534,6 +534,144 @@ describe('useSectionRewrite', () => {
     expect(window.muses!.pipeline.acceptBookBibleRevision).toHaveBeenCalledTimes(1)
   })
 
+  it('invokes onAcceptFormatFailure once with the complete report', async () => {
+    const onAcceptFormatFailure = vi.fn()
+    const onContentAccepted = vi.fn()
+    const harness = renderAdapter({
+      ...defaultArgs,
+      onContentAccepted,
+      onAcceptFormatFailure,
+    })
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+
+    const formatReport = {
+      status: 'needs_input' as const,
+      pendingHooks: {
+        section: 'pending_hooks' as const,
+        status: 'valid' as const,
+        document: [],
+        canonical: '',
+        diagnostics: [],
+        sourceMap: { contentHash: 'a', entries: [] },
+        operations: [],
+        beforeHash: 'a',
+        afterHash: 'a',
+      },
+      volumeMap: {
+        section: 'volume_map' as const,
+        status: 'needs_input' as const,
+        originalSource: 'legacy volume',
+        diagnostics: [{ code: 'missing', message: 'legacy volume' }],
+        sourceMap: { contentHash: 'b', entries: [] },
+        operations: [],
+        beforeHash: 'b',
+        afterHash: 'b',
+      },
+    }
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision).mockResolvedValueOnce({
+      ok: false,
+      code: 'format_needs_input',
+      message: 'BookBible format needs_input',
+      formatReport,
+    })
+
+    await act(async () => {
+      await harness.result.current.rewrite.accept()
+    })
+
+    expect(onContentAccepted).not.toHaveBeenCalled()
+    expect(onAcceptFormatFailure).toHaveBeenCalledTimes(1)
+    expect(onAcceptFormatFailure).toHaveBeenCalledWith(formatReport)
+  })
+
+  it('does not invoke onAcceptFormatFailure on unexpected rejection', async () => {
+    const onAcceptFormatFailure = vi.fn()
+    const harness = renderAdapter({
+      ...defaultArgs,
+      onAcceptFormatFailure,
+    })
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+    vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+      .mockRejectedValueOnce(new Error('disk full'))
+
+    await act(async () => {
+      await harness.result.current.rewrite.accept()
+    })
+
+    expect(onAcceptFormatFailure).not.toHaveBeenCalled()
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      phase: 'done',
+      error: 'disk full',
+      acceptDisabled: false,
+    })
+  })
+
+  it('does not invoke onAcceptFormatFailure for a stale session response', async () => {
+    const onAcceptFormatFailure = vi.fn()
+    const acceptDeferred = deferred<{
+      ok: false
+      code: 'format_needs_input'
+      message: string
+      formatReport: never
+    }>()
+    const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
+    accept.mockReturnValueOnce(acceptDeferred.promise as never)
+    const harness = renderAdapter({
+      ...defaultArgs,
+      onAcceptFormatFailure,
+    })
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+
+    let pending: Promise<void> | undefined
+    act(() => {
+      pending = harness.result.current.rewrite.accept()
+    })
+    act(() => {
+      harness.result.current.marker.dispatch({
+        type: 'AI_REVISE_REJECT',
+        issueId: 'issue-1',
+        sessionId: 'session-1',
+      })
+    })
+    await act(async () => {
+      acceptDeferred.resolve({
+        ok: false,
+        code: 'format_needs_input',
+        message: 'BookBible format needs_input',
+        formatReport: {
+          status: 'needs_input',
+          pendingHooks: {
+            section: 'pending_hooks',
+            status: 'valid',
+            document: [],
+            canonical: '',
+            diagnostics: [],
+            sourceMap: { contentHash: 'a', entries: [] },
+            operations: [],
+            beforeHash: 'a',
+            afterHash: 'a',
+          },
+          volumeMap: {
+            section: 'volume_map',
+            status: 'needs_input',
+            originalSource: 'legacy',
+            diagnostics: [],
+            sourceMap: { contentHash: 'b', entries: [] },
+            operations: [],
+            beforeHash: 'b',
+            afterHash: 'b',
+          },
+        } as never,
+      })
+      await pending
+    })
+
+    expect(onAcceptFormatFailure).not.toHaveBeenCalled()
+  })
+
   it('surfaces typed format_invalid with 格式无效 copy and keeps issue open', async () => {
     const onContentAccepted = vi.fn()
     const volumeIssue: MarkerIssue = {

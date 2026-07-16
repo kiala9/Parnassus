@@ -11,6 +11,7 @@ import type {
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import type { EditableField } from './marker-revision-reducer'
 import { describeAcceptFormatFailure } from './format-report-ui'
+import type { BookBibleFormatReport } from '@muses/writing-formats'
 
 export interface SectionRewriteSlot {
   issueId: string
@@ -62,6 +63,8 @@ export function useSectionRewrite(args: {
   issues: readonly MarkerIssue[]
   bookId?: string
   onContentAccepted?: (content: string) => void
+  /** Typed accept format-gate failure — pass the complete report upstream. */
+  onAcceptFormatFailure?: (report: BookBibleFormatReport) => void
 }): UseSectionRewriteReturn {
   const markerCtx = useOptionalMarkerRevision()
   const markerState = markerCtx?.state
@@ -177,6 +180,7 @@ export function useSectionRewrite(args: {
           message: describeAcceptFormatFailure(accepted.formatReport, section),
           acceptDisabled: true,
         })
+        args.onAcceptFormatFailure?.(accepted.formatReport)
         return
       }
       setAcceptError(null)
@@ -203,6 +207,7 @@ export function useSectionRewrite(args: {
   }, [
     acceptError,
     args.bookId,
+    args.onAcceptFormatFailure,
     args.onContentAccepted,
     current,
     markerCtx,
