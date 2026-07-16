@@ -209,9 +209,9 @@ export function CommentOverlayProvider({
       generationRef.current += 1
       return
     }
-    if (current.source === 'anchor' && hoveredRef.current.has(current.issueId)) {
-      suppressedRef.current.add(current.issueId)
-    }
+    // Anchor lifetime only arms after leaveAnchor, so expiry runs with the
+    // origin already unhovered. Do not suppress here — outside dismiss owns
+    // same-origin suppress until leave/re-enter.
     if (reducedMotion()) {
       unmountGeneration(generation)
       return
@@ -266,7 +266,11 @@ export function CommentOverlayProvider({
       expiresAt: Date.now() + PANEL_LIFETIME_MS,
       closing: false,
     }
-    armLifetime(generation, PANEL_LIFETIME_MS)
+    // Anchor: stay open while origin is hovered; leaveAnchor arms lifetime.
+    // Rail: no sustained hover, so arm immediately.
+    if (source === 'rail') {
+      armLifetime(generation, PANEL_LIFETIME_MS)
+    }
     return next
   }, [armLifetime, clearExitTimer, clearLifetimeTimer, clearRailFrames])
 
@@ -331,13 +335,44 @@ export function CommentOverlayProvider({
     if (suppressedRef.current.has(issueId)) return
     const registration = registrationsRef.current.get(issueId)
     if (!registration || registration.section !== activeSection) return
+    const current = visibleRef.current
+    if (current?.issueId === issueId && !current.closing) {
+      // Still/again on origin while the card is up: keep generation, cancel any
+      // leave-armed (or rail-armed) lifetime so the panel does not close under
+      // an active hover. If the card was opened from rail, adopt it as anchor
+      // so a later leaveAnchor can re-arm the close timer.
+      clearLifetimeTimer()
+      if (current.source === 'rail') {
+        setVisible({
+          ...current,
+          source: 'anchor',
+          pointerY,
+        })
+      }
+      return
+    }
     setVisible(beginTrigger(issueId, 'anchor', pointerY))
-  }, [activeSection, beginTrigger, setVisible])
+  }, [activeSection, beginTrigger, clearLifetimeTimer, setVisible])
 
   const leaveAnchor = useCallback((issueId: string) => {
     hoveredRef.current.delete(issueId)
     suppressedRef.current.delete(issueId)
-  }, [])
+    const current = visibleRef.current
+    if (
+      !current
+      || current.closing
+      || current.issueId !== issueId
+      || current.source !== 'anchor'
+    ) {
+      return
+    }
+    const next = {
+      ...current,
+      expiresAt: Date.now() + PANEL_LIFETIME_MS,
+    }
+    setVisible(next)
+    armLifetime(next.generation, PANEL_LIFETIME_MS)
+  }, [armLifetime, setVisible])
 
   const openFromRail = useCallback((issueId: string) => {
     const next = beginTrigger(issueId, 'rail', null)

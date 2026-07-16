@@ -207,12 +207,18 @@ describe('CommentOverlayProvider lifetime and replacement', () => {
     expect(screen.queryByRole('button', { name: '开始改写' })).toBeNull()
   })
 
-  it('expires after 3000 ms and suppresses the same hover session until leave/re-enter', () => {
+  it('keeps the panel while origin is hovered and arms lifetime only after leave', () => {
     const anchors = [anchor('A', [domRect(100, 120, 120, 20)])]
     render(<Harness anchors={anchors} />)
 
     fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
     expect(screen.getByTestId('card-A')).toBeInTheDocument()
+    advance(3000 + 160)
+    // Still hovered: must not auto-expire / suppress.
+    expect(panel()).not.toBeNull()
+    expect(panel()).toHaveAttribute('data-closing', 'false')
+
+    fireEvent.pointerLeave(screen.getByTestId('origin-A'))
     advance(2999)
     expect(panel()).toHaveAttribute('data-closing', 'false')
     advance(1)
@@ -220,9 +226,6 @@ describe('CommentOverlayProvider lifetime and replacement', () => {
     advance(160)
     expect(panel()).toBeNull()
 
-    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
-    expect(panel()).toBeNull()
-    fireEvent.pointerLeave(screen.getByTestId('origin-A'))
     fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
     expect(screen.getByTestId('card-A')).toBeInTheDocument()
   })
@@ -253,6 +256,7 @@ describe('CommentOverlayProvider lifetime and replacement', () => {
 
     fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
     const generationA = panel()?.dataset.generation
+    fireEvent.pointerLeave(screen.getByTestId('origin-A'))
     advance(3000)
     expect(panel()).toHaveAttribute('data-closing', 'true')
 
@@ -277,7 +281,8 @@ describe('CommentOverlayProvider lifetime and replacement', () => {
     ]
     render(<Harness anchors={anchors} />)
     fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
-    advance(3160)
+    expect(panel()).not.toBeNull()
+    fireEvent.pointerDown(document.body)
     expect(panel()).toBeNull()
 
     fireEvent.click(screen.getByTestId('rail-A'))
@@ -286,6 +291,38 @@ describe('CommentOverlayProvider lifetime and replacement', () => {
     expect(screen.getByTestId('card-A')).toBeInTheDocument()
     expect(panel()).toHaveAttribute('data-placement', 'above')
     expect(panel()).toHaveStyle({ top: '212px' })
+  })
+
+  it('auto-closes a rail-opened panel after 3000 ms without origin hover', () => {
+    const anchors = [anchor('A', [domRect(100, 120, 120, 20)])]
+    render(<Harness anchors={anchors} />)
+
+    fireEvent.click(screen.getByTestId('rail-A'))
+    // Lifetime arms at beginTrigger; double-rAF mount consumes ~32ms of it.
+    advance(32)
+    expect(screen.getByTestId('card-A')).toBeInTheDocument()
+    expect(panel()).toHaveAttribute('data-closing', 'false')
+    advance(3000 + 160)
+    expect(panel()).toBeNull()
+  })
+
+  it('adopts a rail panel on origin enter so leave can re-arm and expire', () => {
+    const anchors = [anchor('A', [domRect(100, 120, 120, 20)])]
+    render(<Harness anchors={anchors} />)
+
+    fireEvent.click(screen.getByTestId('rail-A'))
+    advance(32)
+    expect(screen.getByTestId('card-A')).toBeInTheDocument()
+
+    // Origin hover clears the rail timer and converts source to anchor.
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
+    advance(3000 + 160)
+    expect(panel()).not.toBeNull()
+    expect(panel()).toHaveAttribute('data-closing', 'false')
+
+    fireEvent.pointerLeave(screen.getByTestId('origin-A'))
+    advance(3000 + 160)
+    expect(panel()).toBeNull()
   })
 
   it('keeps the panel outside an open Rail and forwards wheel input to the section owner', () => {

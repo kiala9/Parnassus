@@ -428,4 +428,225 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
 
     expect(document.querySelector('.aw-floating-comment-panel')?.textContent).toContain('hover-card')
   })
+
+  it('Sequence A: stay open while hovered; leave empty then expire then re-enter', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      (callback: FrameRequestCallback) =>
+        window.setTimeout(() => callback(Date.now()), 16),
+    )
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function getTestRect(this: HTMLElement) {
+        if (this.classList.contains('aw-deck')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-deck-viewport')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-section-canvas')) return new DOMRect(20, 80, 620, 480)
+        if (this.classList.contains('aw-volume-panel-body')) return new DOMRect(40, 120, 360, 80)
+        if (this.classList.contains('aw-floating-comment-panel')) {
+          return new DOMRect(0, 0, Number.parseFloat(this.style.width) || 365, 180)
+        }
+        if (this.getAttribute('data-semantic-field') === 'objective') {
+          return new DOMRect(50, 140, 200, 24)
+        }
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+
+    const deckRef = { current: null as HTMLDivElement | null }
+    const issue = {
+      id: 'obj-hover-a',
+      dimension: '目标',
+      severity: 'info',
+      section: 'volumeMap',
+      evidence: '取得离港资格',
+      description: 'hover me',
+      suggestion: 'ok',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 1 },
+      semanticTargetAvailable: true,
+      semanticSourceHash: stableContentHash(RAW),
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        field: 'objective',
+      },
+    } as MarkerIssue
+
+    const { container } = render(
+      <div
+        ref={(node) => {
+          deckRef.current = node
+        }}
+        className="aw-deck"
+        data-testid="volume-hover-root"
+      >
+        <CommentOverlayProvider
+          activeSection="volumeMap"
+          scopeKey="volume-hover-a"
+          deckRef={deckRef}
+        >
+          <div className="aw-deck-viewport">
+            <div className="aw-section-canvas">
+              <VolumeWorkshopEditor
+                raw={RAW}
+                onContentChange={vi.fn()}
+                disabled
+                markerIssues={[issue]}
+                commentPresentation="floating"
+                floatingSection="volumeMap"
+                renderIssueCard={() => <div>hover-card-a</div>}
+                selectedIssueId={null}
+              />
+            </div>
+          </div>
+        </CommentOverlayProvider>
+      </div>,
+    )
+
+    const target = container.querySelector<HTMLElement>('[data-semantic-field="objective"]')!
+    Object.defineProperty(target, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(50, 140, 200, 24)],
+    })
+    const workshop = container.querySelector<HTMLElement>('.aw-volume-workshop')!
+
+    fireEvent.pointerMove(target, { clientX: 60, clientY: 150 })
+    act(() => {
+      vi.advanceTimersByTime(32)
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')?.textContent).toContain('hover-card-a')
+
+    act(() => {
+      vi.advanceTimersByTime(3000 + 160)
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')).not.toBeNull()
+
+    // Must hit Volume's delegated root so flushPointer can leaveAnchor.
+    fireEvent.pointerMove(workshop, { clientX: 10, clientY: 10 })
+    act(() => {
+      vi.advanceTimersByTime(32)
+    })
+    act(() => {
+      vi.advanceTimersByTime(3000 + 160)
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')).toBeNull()
+
+    fireEvent.pointerMove(target, { clientX: 60, clientY: 150 })
+    act(() => {
+      vi.advanceTimersByTime(32)
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')?.textContent).toContain('hover-card-a')
+  })
+
+  it('Sequence B: panel enter/leave then origin leave expire then re-enter', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      (callback: FrameRequestCallback) =>
+        window.setTimeout(() => callback(Date.now()), 16),
+    )
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function getTestRect(this: HTMLElement) {
+        if (this.classList.contains('aw-deck')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-deck-viewport')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-section-canvas')) return new DOMRect(20, 80, 620, 480)
+        if (this.classList.contains('aw-volume-panel-body')) return new DOMRect(40, 120, 360, 80)
+        if (this.classList.contains('aw-floating-comment-panel')) {
+          return new DOMRect(0, 0, Number.parseFloat(this.style.width) || 365, 180)
+        }
+        if (this.getAttribute('data-semantic-field') === 'objective') {
+          return new DOMRect(50, 140, 200, 24)
+        }
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+
+    const deckRef = { current: null as HTMLDivElement | null }
+    const issue = {
+      id: 'obj-hover-b',
+      dimension: '目标',
+      severity: 'info',
+      section: 'volumeMap',
+      evidence: '取得离港资格',
+      description: 'hover me',
+      suggestion: 'ok',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 1 },
+      semanticTargetAvailable: true,
+      semanticSourceHash: stableContentHash(RAW),
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        field: 'objective',
+      },
+    } as MarkerIssue
+
+    const { container } = render(
+      <div
+        ref={(node) => {
+          deckRef.current = node
+        }}
+        className="aw-deck"
+        data-testid="volume-hover-root-b"
+      >
+        <CommentOverlayProvider
+          activeSection="volumeMap"
+          scopeKey="volume-hover-b"
+          deckRef={deckRef}
+        >
+          <div className="aw-deck-viewport">
+            <div className="aw-section-canvas">
+              <VolumeWorkshopEditor
+                raw={RAW}
+                onContentChange={vi.fn()}
+                disabled
+                markerIssues={[issue]}
+                commentPresentation="floating"
+                floatingSection="volumeMap"
+                renderIssueCard={() => <div>hover-card-b</div>}
+                selectedIssueId={null}
+              />
+            </div>
+          </div>
+        </CommentOverlayProvider>
+      </div>,
+    )
+
+    const target = container.querySelector<HTMLElement>('[data-semantic-field="objective"]')!
+    Object.defineProperty(target, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(50, 140, 200, 24)],
+    })
+    const workshop = container.querySelector<HTMLElement>('.aw-volume-workshop')!
+
+    fireEvent.pointerMove(target, { clientX: 60, clientY: 150 })
+    act(() => {
+      vi.advanceTimersByTime(32)
+    })
+    const firstPanel = document.querySelector('.aw-floating-comment-panel')
+    expect(firstPanel).not.toBeNull()
+    expect(firstPanel?.textContent).toContain('hover-card-b')
+
+    fireEvent.pointerEnter(firstPanel!)
+    fireEvent.pointerLeave(firstPanel!)
+    act(() => {
+      vi.advanceTimersByTime(32)
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')).not.toBeNull()
+
+    fireEvent.pointerMove(workshop, { clientX: 10, clientY: 10 })
+    act(() => {
+      vi.advanceTimersByTime(32)
+    })
+    act(() => {
+      vi.advanceTimersByTime(3000 + 160)
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')).toBeNull()
+
+    fireEvent.pointerMove(target, { clientX: 60, clientY: 150 })
+    act(() => {
+      vi.advanceTimersByTime(32)
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')?.textContent).toContain('hover-card-b')
+  })
 })
