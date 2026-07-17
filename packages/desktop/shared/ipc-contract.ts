@@ -482,7 +482,12 @@ export interface MarkerResult {
   error?: string
 }
 
-export type MarkerIssueStates = Record<string, 'open' | 'accepted' | 'dismissed'>
+export type MarkerIssueState = 'open' | 'accepted' | 'dismissed'
+
+/** User-managed state transitions; acceptance remains main-process owned. */
+export type MarkerIssueDismissalState = Exclude<MarkerIssueState, 'accepted'>
+
+export type MarkerIssueStates = Record<string, MarkerIssueState>
 
 export interface RevisionMutableState {
   markerIssueStates: MarkerIssueStates
@@ -1003,6 +1008,14 @@ export interface IpcRequest {
   'pipeline:read-working-sidecar': { bookId: string; draftIndex: number }
   'pipeline:discard-working-sidecar': { bookId: string; draftIndex: number }
 
+  'pipeline:set-bookbible-marker-issue-state': {
+    bookId: string
+    draftIndex: number
+    revision: number
+    issueId: string
+    state: MarkerIssueDismissalState
+  }
+
   'pipeline:run-bookbible-marker': {
     bookId: string; draftIndex: number; revision: number
   }
@@ -1332,6 +1345,7 @@ export interface IpcResponse {
   'pipeline:read-bookbible-draft': BookBibleDraftWithDiff | null
   'pipeline:read-working-sidecar': WorkingSidecar | null
   'pipeline:discard-working-sidecar': void
+  'pipeline:set-bookbible-marker-issue-state': void
 
   'pipeline:run-bookbible-marker': {
     issueCount: number

@@ -1173,6 +1173,30 @@ describe('SectionPanel rewrite slot renderer', () => {
     })
   })
 
+  it('4d. volumeMap keeps a closed rewrite owner without restoring its mark or hover anchor', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'volumeMap',
+      value: VOLUME_RAW,
+      issues: [volumeIssue],
+      issueStates: { [volumeIssue.id]: 'dismissed' },
+      withCommentOverlay: true,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(volumeIssue)
+      getDriver().delta('驶离港口。')
+      getDriver().done('reviewing')
+    })
+
+    await waitForToolbar(container)
+    const host = await waitForRewriteHost(container)
+    expect(host.closest('[data-semantic-field="objective"]')).not.toBeNull()
+    expect(host.textContent ?? '').toContain('驶离港口。')
+    const objective = host.closest<HTMLElement>('[data-semantic-field="objective"]')!
+    expect(objective).not.toHaveClass('aw-volume-mark')
+    expect(objective).not.toHaveAttribute('data-comment-issue-ids')
+  })
+
   it('5. unresolved issue anchor uses validated OPERATION; legacy fallback stays removed', async () => {
     const unresolved: MarkerIssue = {
       ...storyIssue,

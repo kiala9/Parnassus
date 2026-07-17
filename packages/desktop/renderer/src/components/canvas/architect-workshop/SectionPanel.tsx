@@ -29,11 +29,15 @@ import {
   IconChevronRight,
   IconEdit,
   IconEye,
+  IconHistory,
   IconSparkle,
   IconX,
 } from '../../icons'
 import { SectionAnnotationEditor } from './SectionAnnotationEditor'
-import { CommentRail } from './CommentRail'
+import {
+  CommentRail,
+  type CommentRailHistoryView,
+} from './CommentRail'
 import { SectionIssueCard } from './SectionIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { isLockedForSection } from './marker-revision-reducer'
@@ -147,8 +151,8 @@ export function SectionPanel({
     markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
   const markerLocked = markerCtx ? isLockedForSection(markerCtx.state, field) : false
   // Effective disable: workshop running OR batch/AI-revise lock from
-  // markerRevisionReducer. Propagates to edit toggle, textarea, annotation
-  // controls, and inline issue card actions.
+  // markerRevisionReducer. Propagates to edit/mutation controls and issue-card
+  // actions; comment-rail disclosure intentionally remains available.
   const effDisabled = disabled || markerLocked
   const liveSource = isEditing && editValue !== null ? editValue : value
   // Prefer explicit base text; fall back to value (viewing / tests).
@@ -163,19 +167,28 @@ export function SectionPanel({
     () => issues.filter((issue) => (states[issue.id] ?? 'open') === 'open'),
     [issues, states],
   )
+  const closedIssues = useMemo(
+    () => issues.filter((issue) => (states[issue.id] ?? 'open') !== 'open'),
+    [issues, states],
+  )
   const openIssueCount = openIssues.length
-  const hasAnnotatable = floatingComments ? openIssueCount > 0 : issues.length > 0
+  const closedIssueCount = closedIssues.length
+  const hasAnnotatable = issues.length > 0
+  const [railView, setRailView] = useState<CommentRailHistoryView>('open')
+  const railIssues = railView === 'open' ? openIssues : closedIssues
+  const historyOnly = openIssueCount === 0 && closedIssueCount > 0
 
   useEffect(() => {
     const previous = previousIssueStatesRef.current
-    if (floatingComments) {
-      for (const issue of issues) {
-        const before = previous[issue.id] ?? 'open'
-        const after = states[issue.id] ?? 'open'
-        if (before !== after) commentOverlay?.invalidateIssue(issue.id)
-      }
+    let reopened = false
+    for (const issue of issues) {
+      const before = previous[issue.id] ?? 'open'
+      const after = states[issue.id] ?? 'open'
+      if (floatingComments && before !== after) commentOverlay?.invalidateIssue(issue.id)
+      if (before !== 'open' && after === 'open') reopened = true
     }
     previousIssueStatesRef.current = states
+    if (reopened) setRailView('open')
   }, [commentOverlay, floatingComments, issues, states])
 
   // Annotation mode: auto-on when there are open issues, off when none.
@@ -198,8 +211,9 @@ export function SectionPanel({
 
   const openRailPreview = useCallback(() => {
     cancelRailClose()
+    if (historyOnly) setRailView('closed')
     setRailPreviewOpen(true)
-  }, [cancelRailClose])
+  }, [cancelRailClose, historyOnly])
 
   const handleAnnotationFocus = useCallback(() => {
     if (suppressFocusOpenRef.current) {
@@ -233,7 +247,10 @@ export function SectionPanel({
   }, [])
 
   useEffect(() => {
-    if (!isActive) closeRail()
+    if (!isActive) {
+      closeRail()
+      setRailView('open')
+    }
   }, [isActive, closeRail])
 
   useEffect(() => {
@@ -258,6 +275,7 @@ export function SectionPanel({
       : null
   useEffect(() => {
     setAnnotationOverride(null)
+    setRailView('open')
   }, [currentMarkerRunId])
   const annotationMode =
     annotationOverride ?? (openIssueCount > 0)
@@ -281,6 +299,7 @@ export function SectionPanel({
   useEffect(() => {
     if (!railFocusRequest || !railFocusIssueId) return
     cancelRailClose()
+    setRailView('open')
     setRailPreviewOpen(true)
     const frame = window.requestAnimationFrame(() => {
       const rail = railRef.current
@@ -312,9 +331,9 @@ export function SectionPanel({
       ? markerCtx.state.scrollRequest
       : null
     if (!req) return null
-    const targets = issues.some((i) => i.id === req.issueId)
+    const targets = openIssues.some((i) => i.id === req.issueId)
     return isActive && targets ? req : null
-  }, [markerCtx, issues, isActive])
+  }, [markerCtx, openIssues, isActive])
 
   // Single rewrite adapter for this section (component scope — not inside
   // renderBody, which is a plain function and must not call hooks).
@@ -412,12 +431,38 @@ export function SectionPanel({
         {showAnnotationToggle && (
           <button
             ref={annotationButtonRef}
-            className={`aw-section-action aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
-            onClick={() => setAnnotationOverride(!annotationMode)}
-            disabled={effDisabled}
-            title={annotationToggleTitle(field, annotationMode)}
-            aria-label={annotationToggleTitle(field, annotationMode)}
-            aria-pressed={annotationMode}
+            className={`aw-section-action aw-section-annot-btn${
+              historyOnly ? (railPinned ? ' is-on' : '') : (annotationMode ? ' is-on' : '')
+            }`}
+            onClick={() => {
+              // Keep disclosure available while a revision owns the section,
+              // but do not let the click hide the rewrite host/tooling.
+              if (markerLocked && !historyOnly) return
+              if (!historyOnly) {
+                setAnnotationOverride(!annotationMode)
+                return
+              }
+              cancelRailClose()
+              if (railPinned) {
+                closeRail()
+                return
+              }
+              setRailView('closed')
+              setRailPreviewOpen(true)
+              setRailPinned(true)
+            }}
+            disabled={disabled}
+            title={
+              historyOnly
+                ? (railPinned ? '关闭评论历史' : '查看已关闭评论')
+                : annotationToggleTitle(field, annotationMode)
+            }
+            aria-label={
+              historyOnly
+                ? (railPinned ? '关闭评论历史' : '查看已关闭评论')
+                : annotationToggleTitle(field, annotationMode)
+            }
+            aria-pressed={historyOnly ? railPinned : annotationMode}
             aria-controls={`aw-comment-rail-${field}`}
             onPointerEnter={openRailPreview}
             onPointerLeave={scheduleRailClose}
@@ -444,7 +489,9 @@ export function SectionPanel({
               })
             }}
           >
-            {annotationMode ? <IconSparkle size={11} /> : <IconEye size={11} />}
+            {historyOnly
+              ? <IconHistory size={11} />
+              : (annotationMode ? <IconSparkle size={11} /> : <IconEye size={11} />)}
           </button>
         )}
         <button
@@ -480,7 +527,7 @@ export function SectionPanel({
             markerSourceText: remintSourceText,
             selectedIssueId:
               typeof markerSelectedIssueId === 'string'
-              && issues.some((issue) => issue.id === markerSelectedIssueId)
+              && openIssues.some((issue) => issue.id === markerSelectedIssueId)
                 ? markerSelectedIssueId
                 : null,
             ...(formatSection ? { formatSection } : {}),
@@ -490,9 +537,17 @@ export function SectionPanel({
         <CommentRail
           ref={railRef}
           section={field}
-          issues={openIssues}
+          issues={railIssues}
           open={railOpen}
           pinned={railPinned}
+          historyView={railView}
+          openCount={openIssueCount}
+          closedCount={closedIssueCount}
+          onHistoryViewChange={(next) => {
+            cancelRailClose()
+            setRailView(next)
+            setRailPreviewOpen(true)
+          }}
           onTogglePin={() => {
             cancelRailClose()
             setRailPinned((prev) => {
@@ -618,20 +673,13 @@ function renderBody(props: {
   // serialize back into onEditChange so a typo in a name input flows
   // through the same UPDATE_FIELD path the CM6 surface uses.
   const liveSource = liveSourceProp || (isEditing && editValue !== null ? editValue : value)
-  const surfaceIssues =
-    floatingComments && !annotationMode ? [] : issues
-  // Semantic rewrite / locate must keep authoritative issues even when the
-  // comment surface is hidden — otherwise Volume candidate paint vanishes
-  // while the Toolbar (built from rewrite.slot + full `issues`) remains.
-  const projectionIssues = rewriteTarget ? issues : surfaceIssues
-  // Hook floating annotations show open issues only. The active rewrite owner
-  // stays separate so a dismissed/accepted owner can project its in-flight
-  // candidate without reappearing as a mark, anchor, or hover card.
-  const hookOpenIssues = issues.filter(
+  const openIssues = issues.filter(
     (issue) => (states[issue.id] ?? 'open') === 'open',
   )
-  const hookSurfaceIssues = floatingComments && !annotationMode ? [] : hookOpenIssues
-  const hookRewriteIssue = rewriteTarget
+  // Closed issues remain available to history and an in-flight rewrite owner,
+  // but never participate in body marks, hover anchors, or locate requests.
+  const surfaceIssues = annotationMode ? openIssues : []
+  const rewriteIssue = rewriteTarget
     ? issues.find((issue) => issue.id === rewriteTarget.slot.issueId)
     : undefined
 
@@ -665,11 +713,11 @@ function renderBody(props: {
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled || Boolean(rewriteTarget)}
           scrollRequest={scrollRequest}
-          markerIssues={hookSurfaceIssues}
+          markerIssues={surfaceIssues}
           renderIssueCard={renderIssueCard}
           commentPresentation={floatingComments ? 'floating' : 'inline'}
           selectedIssueId={selectedIssueId}
-          {...(hookRewriteIssue ? { rewriteIssue: hookRewriteIssue } : {})}
+          {...(rewriteIssue ? { rewriteIssue } : {})}
           {...(rewriteTarget ? { rewriteTarget } : {})}
           {...(floatingComments
             ? { floatingSection: field as FloatingCommentSection }
@@ -698,10 +746,11 @@ function renderBody(props: {
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled || Boolean(rewriteTarget)}
           scrollRequest={scrollRequest}
-          markerIssues={projectionIssues}
+          markerIssues={surfaceIssues}
           renderIssueCard={renderIssueCard}
           commentPresentation={floatingComments ? 'floating' : 'inline'}
           selectedIssueId={selectedIssueId}
+          {...(rewriteIssue ? { rewriteIssue } : {})}
           {...(rewriteTarget ? { rewriteTarget } : {})}
           {...(floatingComments
             ? { floatingSection: field as FloatingCommentSection }
@@ -726,7 +775,7 @@ function renderBody(props: {
       <div className="aw-section-annotation">
         <RolesFormEditor
           raw={liveSource}
-          markerIssues={issues}
+          markerIssues={surfaceIssues}
           markerIssueStates={states}
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled}

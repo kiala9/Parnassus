@@ -124,6 +124,27 @@ describe('preload pipeline event bridge surface', () => {
   })
 })
 
+describe('preload BookBible marker state bridge surface', () => {
+  it('exposes and forwards durable marker issue state updates', async () => {
+    expect(typeof exposed.muses.pipeline.setBookBibleMarkerIssueState).toBe('function')
+    const input = {
+      bookId: 'book-1',
+      draftIndex: 2,
+      revision: 3,
+      issueId: 'issue-1',
+      state: 'dismissed',
+    }
+
+    invoke.mockClear()
+    await exposed.muses.pipeline.setBookBibleMarkerIssueState(input)
+
+    expect(invoke).toHaveBeenCalledWith(
+      'pipeline:set-bookbible-marker-issue-state',
+      input,
+    )
+  })
+})
+
 describe('preload outline proposal bridge surface', () => {
   it('exposes outline.generatePlan and invokes the outline:generate-plan channel', async () => {
     expect(typeof exposed.muses.outline.generatePlan).toBe('function')

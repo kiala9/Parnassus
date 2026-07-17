@@ -1054,6 +1054,172 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     update.mockRestore()
   })
 
+  it('persists marker issue dismiss and reopen without touching revision content or sidecar', async () => {
+    const baseContent = editedContent({ storyFrame: '带标记的世界设定' })
+    const sidecarContent = editedContent({ roles: '未提交的角色编辑' })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-07-18T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [{
+            id: 'issue-1',
+            dimension: '核心冲突',
+            severity: 'warn',
+            section: 'storyFrame',
+            evidence: '世界设定',
+            description: '需要补强',
+            suggestion: '增加代价',
+            anchor: { matchQuality: 'exact', charStart: 3, charEnd: 7 },
+          }, {
+            id: 'issue-2',
+            dimension: '世界一致性',
+            severity: 'info',
+            section: 'storyFrame',
+            evidence: '带标记',
+            description: '保留状态',
+            suggestion: '无需改动',
+            anchor: { matchQuality: 'exact', charStart: 0, charEnd: 3 },
+          }],
+          runId: 'marker-run-1',
+          generatedAt: '2026-07-18T00:00:00.000Z',
+          model: 'test-model',
+          provider: 'test-provider',
+          promptRef: 'test-prompt',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+      revisionStates: {
+        1: { markerIssueStates: { 'issue-2': 'accepted' } },
+      },
+    }))
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: sidecarContent,
+      dirtyFields: ['roles'],
+      updatedAt: '2026-07-18T00:01:00.000Z',
+      clientSessionId: 'client-1',
+      saveSeq: 1,
+    })
+
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const handler = handlers.get('pipeline:set-bookbible-marker-issue-state')!
+
+    await handler({}, {
+      bookId,
+      draftIndex: 1,
+      revision: 1,
+      issueId: 'issue-1',
+      state: 'dismissed',
+    })
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisionStates?.[1]?.markerIssueStates)
+      .toEqual({ 'issue-1': 'dismissed', 'issue-2': 'accepted' })
+
+    await handler({}, {
+      bookId,
+      draftIndex: 1,
+      revision: 1,
+      issueId: 'issue-1',
+      state: 'open',
+    })
+
+    await expect(handler({}, {
+      bookId,
+      draftIndex: 1,
+      revision: 1,
+      issueId: 'issue-2',
+      state: 'open',
+    })).rejects.toThrow('Accepted marker issue issue-2 is immutable')
+
+    const persisted = bookBibleDraftStore.read(tmpRoot, 1)!
+    expect(persisted.revisions?.[0]?.content).toEqual(baseContent)
+    expect(persisted.architectOutput).toEqual(baseContent)
+    expect(persisted.revisionStates?.[1]?.markerIssueStates)
+      .toEqual({ 'issue-1': 'open', 'issue-2': 'accepted' })
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content)
+      .toEqual(sidecarContent)
+  })
+
+  it('rejects marker state writes for missing draft, revision, issue, or invalid state', async () => {
+    const baseContent = editedContent()
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-07-18T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [{
+            id: 'issue-1',
+            dimension: '核心冲突',
+            severity: 'warn',
+            section: 'storyFrame',
+            evidence: '原稿',
+            description: '需要补强',
+            suggestion: '增加代价',
+            anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+          }],
+          runId: 'marker-run-1',
+          generatedAt: '2026-07-18T00:00:00.000Z',
+          model: 'test-model',
+          provider: 'test-provider',
+          promptRef: 'test-prompt',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    }))
+
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const handler = handlers.get('pipeline:set-bookbible-marker-issue-state')!
+    const valid = {
+      bookId,
+      draftIndex: 1,
+      revision: 1,
+      issueId: 'issue-1',
+      state: 'dismissed',
+    }
+
+    await expect(handler({}, { ...valid, draftIndex: 99 }))
+      .rejects.toThrow('Draft 99 not found')
+    await expect(handler({}, { ...valid, revision: 99 }))
+      .rejects.toThrow('Revision 99 not found')
+    await expect(handler({}, { ...valid, issueId: 'missing-issue' }))
+      .rejects.toThrow('Marker issue missing-issue not found in revision 1')
+    await expect(handler({}, { ...valid, state: 'accepted' }))
+      .rejects.toThrow('Invalid user-managed marker issue state: accepted')
+    await expect(handler({}, { ...valid, state: 'closed' }))
+      .rejects.toThrow('Invalid user-managed marker issue state: closed')
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisionStates).toBeUndefined()
+  })
+
+  it('rejects marker state writes when the requested book is not active', async () => {
+    registerPipelineHandlers(fakeIpcMain, {
+      requireActiveBook: (requestedBookId) => {
+        throw new Error(`No active book matching ${requestedBookId}`)
+      },
+      broadcast: fakeBroadcast,
+    })
+    const handler = handlers.get('pipeline:set-bookbible-marker-issue-state')!
+
+    await expect(handler({}, {
+      bookId: 'missing-book',
+      draftIndex: 1,
+      revision: 1,
+      issueId: 'issue-1',
+      state: 'dismissed',
+    })).rejects.toThrow('No active book matching missing-book')
+  })
+
   it('reaudits the requested revision content and writes audit report to that revision', async () => {
     const revisionOne = editedContent({ roles: '旧角色' })
     const revisionTwo = editedContent({ roles: '新角色'.repeat(30) })

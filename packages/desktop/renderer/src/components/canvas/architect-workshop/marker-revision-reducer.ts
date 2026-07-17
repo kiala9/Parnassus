@@ -226,6 +226,8 @@ export function markerRevisionReducer(
     case 'UPDATE_ISSUE_STATE': {
       if (state.mode !== 'loaded') return state
       const clearsSelection = action.status !== 'open' && state.selectedIssueId === action.issueId
+      const clearsScrollRequest =
+        action.status !== 'open' && state.scrollRequest?.issueId === action.issueId
       const session = revisionSessionForIssue(state, action.issueId)
       return {
         ...state,
@@ -235,6 +237,7 @@ export function markerRevisionReducer(
             ? withoutSection(state.revisions, session.section)
             : state.revisions,
         selectedIssueId: clearsSelection ? null : state.selectedIssueId,
+        scrollRequest: clearsScrollRequest ? null : state.scrollRequest,
       }
     }
     case 'TOGGLE_CHECKED': {
@@ -354,6 +357,8 @@ export function markerRevisionReducer(
         revisions: withoutSection(state.revisions, located.section),
         issueStates: { ...state.issueStates, [action.issueId]: 'accepted' },
         selectedIssueId: state.selectedIssueId === action.issueId ? null : state.selectedIssueId,
+        scrollRequest:
+          state.scrollRequest?.issueId === action.issueId ? null : state.scrollRequest,
       }
     }
     case 'AI_REVISE_REJECT':
@@ -412,6 +417,7 @@ export function markerRevisionReducer(
     case 'SCROLL_TO_ISSUE': {
       if (state.mode !== 'loaded') return state
       if (!state.markerResult.issues.some((issue) => issue.id === action.issueId)) return state
+      if ((state.issueStates[action.issueId] ?? 'open') !== 'open') return state
       return {
         ...state,
         selectedIssueId: action.issueId,

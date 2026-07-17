@@ -7,9 +7,14 @@ import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import { IconPin } from '../../icons'
 import type { EditableField } from './draft-edit-reducer'
 
+export type CommentRailHistoryView = 'open' | 'closed'
+
 export interface CommentRailProps {
   section: EditableField
-  /** Already filtered: section match + (issueStates[id] ?? 'open') === 'open'. */
+  /**
+   * Issues for the active history view (parent-filtered).
+   * Legacy callers omit history props and pass open-only issues.
+   */
   issues: readonly MarkerIssue[]
   open: boolean
   pinned: boolean
@@ -20,10 +25,29 @@ export interface CommentRailProps {
   onFocusCapture: () => void
   onBlurCapture: (event: FocusEvent<HTMLElement>) => void
   renderIssueCard: (issue: MarkerIssue) => ReactNode
+  /** Controlled history tab. When set with counts + callback, compact tabs render. */
+  historyView?: CommentRailHistoryView
+  openCount?: number
+  closedCount?: number
+  onHistoryViewChange?: (view: CommentRailHistoryView) => void
+}
+
+function hasHistoryControls(props: CommentRailProps): boolean {
+  return (
+    props.historyView !== undefined
+    && props.openCount !== undefined
+    && props.closedCount !== undefined
+    && props.onHistoryViewChange !== undefined
+  )
 }
 
 export const CommentRail = forwardRef<HTMLElement, CommentRailProps>(
   function CommentRail(props, ref) {
+    const history = hasHistoryControls(props)
+    const emptyLabel = history
+      ? (props.historyView === 'closed' ? '暂无已关闭评论' : '暂无待处理评论')
+      : '本节无评论'
+
     return (
       <aside
         id={`aw-comment-rail-${props.section}`}
@@ -32,6 +56,7 @@ export const CommentRail = forwardRef<HTMLElement, CommentRailProps>(
         data-section={props.section}
         data-open={props.open ? 'true' : 'false'}
         data-pinned={props.pinned ? 'true' : 'false'}
+        data-history-view={history ? props.historyView : undefined}
         aria-label={`${props.section} 评论`}
         onPointerEnter={props.onPointerEnter}
         onPointerLeave={props.onPointerLeave}
@@ -45,9 +70,11 @@ export const CommentRail = forwardRef<HTMLElement, CommentRailProps>(
       >
         <div className="aw-comment-rail-head">
           <b>评论</b>
-          <span className="aw-comment-rail-count" aria-label={`${props.issues.length} 条评论`}>
-            {props.issues.length}
-          </span>
+          {!history && (
+            <span className="aw-comment-rail-count" aria-label={`${props.issues.length} 条评论`}>
+              {props.issues.length}
+            </span>
+          )}
           <button
             type="button"
             className="aw-comment-rail-pin"
@@ -60,8 +87,36 @@ export const CommentRail = forwardRef<HTMLElement, CommentRailProps>(
             <IconPin size={11} />
           </button>
         </div>
+        {history && (
+          <div
+            className="aw-comment-rail-tabs"
+            role="tablist"
+            aria-label="评论筛选"
+          >
+            <button
+              type="button"
+              role="tab"
+              className="aw-comment-rail-tab"
+              aria-selected={props.historyView === 'open'}
+              data-active={props.historyView === 'open' ? 'true' : 'false'}
+              onClick={() => props.onHistoryViewChange?.('open')}
+            >
+              待处理 ({props.openCount})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="aw-comment-rail-tab"
+              aria-selected={props.historyView === 'closed'}
+              data-active={props.historyView === 'closed' ? 'true' : 'false'}
+              onClick={() => props.onHistoryViewChange?.('closed')}
+            >
+              已关闭 ({props.closedCount})
+            </button>
+          </div>
+        )}
         {props.issues.length === 0 ? (
-          <div className="aw-comment-rail-empty">本节无评论</div>
+          <div className="aw-comment-rail-empty">{emptyLabel}</div>
         ) : (
           <ul className="aw-comment-rail-list">
             {props.issues.map((issue) => (

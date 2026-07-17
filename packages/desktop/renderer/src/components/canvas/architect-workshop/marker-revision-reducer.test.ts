@@ -409,6 +409,20 @@ describe('markerRevisionReducer issue selection', () => {
       expect(next.mode).toBe('loaded')
       if (next.mode !== 'loaded') return
       expect(next.selectedIssueId).toBeNull()
+      expect(next.scrollRequest).toBeNull()
+    },
+  )
+
+  it.each(['accepted', 'dismissed'] as const)(
+    'does not locate an issue whose state is %s',
+    (status) => {
+      const closed = reduce(loadedState(), {
+        type: 'UPDATE_ISSUE_STATE', issueId: 'issue-1', status,
+      })
+      const next = reduce(closed, {
+        type: 'SCROLL_TO_ISSUE', issueId: 'issue-1',
+      })
+      expect(next).toEqual(closed)
     },
   )
 
@@ -425,5 +439,6 @@ describe('markerRevisionReducer issue selection', () => {
     expect(accepted.mode).toBe('loaded')
     if (accepted.mode !== 'loaded') return
     expect(accepted.selectedIssueId).toBeNull()
+    expect(accepted.scrollRequest).toBeNull()
   })
 })

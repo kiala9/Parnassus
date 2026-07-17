@@ -234,6 +234,10 @@ const api = {
         bookId,
         draftIndex,
       } satisfies IpcRequest['pipeline:discard-working-sidecar']),
+    setBookBibleMarkerIssueState: (
+      input: IpcRequest['pipeline:set-bookbible-marker-issue-state'],
+    ): Promise<IpcResponse['pipeline:set-bookbible-marker-issue-state']> =>
+      ipcRenderer.invoke('pipeline:set-bookbible-marker-issue-state', input),
     runBookBibleMarker: (
       input: IpcRequest['pipeline:run-bookbible-marker'],
     ): Promise<IpcResponse['pipeline:run-bookbible-marker']> =>

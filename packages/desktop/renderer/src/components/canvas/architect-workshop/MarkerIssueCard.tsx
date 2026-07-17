@@ -74,6 +74,7 @@ function RailCard({
   onAIRevise,
   onAIRetry,
   onDismiss,
+  onReopen,
   aiActive = false,
   aiUnavailableReason,
   locationUnavailableReason,
@@ -81,6 +82,7 @@ function RailCard({
 }: MarkerIssueCardProps) {
   const sevCls = severityClass(issue.severity)
   const isInert = status === 'accepted' || status === 'dismissed'
+  const canLocate = !isInert && Boolean(onSelect)
   const suggestion = issue.suggestion.trim()
   // Any non-null streaming slot (streaming/complete/error/aborted) locks
   // Rail mutation actions; selection stays open. Target slot owns accept/reject/retry.
@@ -99,14 +101,15 @@ function RailCard({
       data-issue-id={issue.id}
       data-selected={selected ? 'true' : 'false'}
       data-ai-active={aiActive ? 'true' : 'false'}
+      data-status={status}
       aria-current={selected ? 'true' : undefined}
     >
       <button
         type="button"
         className="aw-marker-rail-select"
         data-rail-entry
-        onClick={onSelect}
-        disabled={!onSelect}
+        onClick={canLocate ? onSelect : undefined}
+        disabled={!canLocate}
         aria-label={`${SEVERITY_LABELS[issue.severity]} · ${issue.dimension} · ${issue.description}`}
       >
         <span className="aw-marker-rail-meta">
@@ -114,6 +117,19 @@ function RailCard({
             {SEVERITY_LABELS[issue.severity]}
           </span>
           <span className="aw-marker-dim">{issue.dimension}</span>
+          {isInert && (
+            <span className={`aw-marker-status aw-marker-status-${status}`}>
+              {status === 'accepted' ? (
+                <>
+                  <IconCheck size={10} /> 已采纳
+                </>
+              ) : (
+                <>
+                  <IconX size={10} /> 已忽略
+                </>
+              )}
+            </span>
+          )}
         </span>
         <p className="aw-marker-desc">{issue.description}</p>
         {suggestion.length > 0 && (
@@ -181,6 +197,19 @@ function RailCard({
           >
             <IconX size={11} />
             <span>忽略</span>
+          </button>
+        </div>
+      )}
+      {status === 'dismissed' && onReopen && (
+        <div className="aw-marker-rail-actions">
+          <button
+            type="button"
+            className="aw-marker-btn"
+            onClick={onReopen}
+            disabled={disabled}
+            title="重新打开此条建议"
+          >
+            <span>重新打开</span>
           </button>
         </div>
       )}
@@ -447,7 +476,7 @@ function InlineCard({
         </div>
       )}
 
-      {isInert && onReopen && (
+      {status === 'dismissed' && onReopen && (
         <div className="aw-marker-actions">
           <button
             ref={reopenRef}

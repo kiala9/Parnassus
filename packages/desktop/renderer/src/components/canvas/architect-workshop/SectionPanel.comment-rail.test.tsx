@@ -17,7 +17,11 @@ import {
   type ReactNode,
 } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MarkerIssue, MarkerResult } from '../../../../../shared/ipc-contract'
+import type {
+  MarkerIssue,
+  MarkerIssueStates,
+  MarkerResult,
+} from '../../../../../shared/ipc-contract'
 import {
   MarkerRevisionProvider,
   useMarkerRevision,
@@ -48,9 +52,13 @@ const markerResult: MarkerResult = {
 function MarkersLoader({
   children,
   startStream = false,
+  issues = [issue],
+  issueStates = { 'issue-1': 'open' },
 }: {
   children: ReactNode
   startStream?: boolean
+  issues?: readonly MarkerIssue[]
+  issueStates?: MarkerIssueStates
 }) {
   const { dispatch } = useMarkerRevision()
   const loadedRef = useRef(false)
@@ -61,8 +69,8 @@ function MarkersLoader({
       type: 'MARKERS_LOADED',
       draftIndex: 0,
       revision: 1,
-      markerResult,
-      issueStates: { 'issue-1': 'open' },
+      markerResult: { ...markerResult, issues: [...issues] },
+      issueStates,
     })
     if (startStream) {
       dispatch({
@@ -73,7 +81,7 @@ function MarkersLoader({
         baselineRevision: 'baseline-1',
       })
     }
-  }, [dispatch, startStream])
+  }, [dispatch, issueStates, issues, startStream])
   return <>{children}</>
 }
 
@@ -82,12 +90,18 @@ function harness(opts?: {
   markerIssues?: readonly MarkerIssue[]
   startStream?: boolean
   controlledActive?: boolean
+  issueStates?: MarkerIssueStates
 }) {
   const issues = opts?.markerIssues ?? [issue]
   const isActive = opts?.isActive ?? true
+  const initialIssueStates = opts?.issueStates ?? Object.fromEntries(
+    issues.map((item) => [item.id, 'open' as const]),
+  )
 
   function Controlled() {
     const [active, setActive] = useState(isActive)
+    const { state } = useMarkerRevision()
+    const issueStates = state.mode === 'loaded' ? state.issueStates : initialIssueStates
     return (
       <>
         <button type="button" data-testid="deactivate" onClick={() => setActive(false)}>
@@ -107,7 +121,7 @@ function harness(opts?: {
           collapsible={false}
           disabled={false}
           markerIssues={issues}
-          markerIssueStates={Object.fromEntries(issues.map((i) => [i.id, 'open' as const]))}
+          markerIssueStates={issueStates}
           bookId="book-1"
         />
       </>
@@ -116,7 +130,11 @@ function harness(opts?: {
 
   return (
     <MarkerRevisionProvider>
-      <MarkersLoader startStream={opts?.startStream ?? false}>
+      <MarkersLoader
+        startStream={opts?.startStream ?? false}
+        issues={issues}
+        issueStates={initialIssueStates}
+      >
         <Controlled />
       </MarkersLoader>
     </MarkerRevisionProvider>
@@ -286,6 +304,8 @@ describe('SectionPanel comment rail disclosure', () => {
     expect(btn).not.toBeDisabled()
     fireEvent.pointerEnter(btn)
     expect(getRail()).toHaveAttribute('data-open', 'true')
+    fireEvent.click(btn)
+    expect(btn).toHaveAttribute('aria-pressed', 'true')
     const rail = getRail()
     // Range-section rail: AI-active swaps the action row for progress (not disabled buttons).
     expect(within(rail).queryByRole('button', { name: '忽略' })).toBeNull()
@@ -312,6 +332,52 @@ describe('SectionPanel comment rail disclosure', () => {
     expect(rail).toHaveAttribute('data-open', 'true')
     expect(entry).not.toBeNull()
     expect(entry).toHaveFocus()
+  })
+
+  it('switches between pending and closed cards without locating closed history', () => {
+    const closedIssue: MarkerIssue = {
+      ...issue,
+      id: 'issue-closed',
+      description: 'closed history body',
+    }
+    render(harness({
+      markerIssues: [issue, closedIssue],
+      issueStates: { 'issue-1': 'open', 'issue-closed': 'dismissed' },
+    }))
+    fireEvent.pointerEnter(getAnnotBtn())
+
+    const rail = getRail()
+    expect(within(rail).getByRole('tab', { name: '待处理 (1)' }))
+      .toHaveAttribute('aria-selected', 'true')
+    expect(within(rail).getByText('needs stronger contrast')).toBeInTheDocument()
+    fireEvent.click(within(rail).getByRole('tab', { name: '已关闭 (1)' }))
+
+    expect(rail).toHaveAttribute('data-history-view', 'closed')
+    expect(within(rail).getByText('closed history body')).toBeInTheDocument()
+    expect(
+      within(rail).getByRole('button', { name: /closed history body/i }),
+    ).toBeDisabled()
+  })
+
+  it('opens an all-closed section directly in history and returns a reopened item to pending', async () => {
+    render(harness({ issueStates: { 'issue-1': 'dismissed' } }))
+
+    const historyButton = screen.getByRole('button', { name: '查看已关闭评论' })
+    fireEvent.click(historyButton)
+    const rail = getRail()
+    expect(rail).toHaveAttribute('data-open', 'true')
+    expect(rail).toHaveAttribute('data-pinned', 'true')
+    expect(rail).toHaveAttribute('data-history-view', 'closed')
+    expect(within(rail).getByText('已忽略')).toBeInTheDocument()
+
+    await act(async () => {
+      fireEvent.click(within(rail).getByRole('button', { name: '重新打开' }))
+      await Promise.resolve()
+    })
+    expect(rail).toHaveAttribute('data-history-view', 'open')
+    expect(within(rail).getByRole('tab', { name: '待处理 (1)' }))
+      .toHaveAttribute('aria-selected', 'true')
+    expect(within(rail).getByText('needs stronger contrast')).toBeInTheDocument()
   })
 
   it('zero issues: no annotation trigger, empty rail still mounted', () => {

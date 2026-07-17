@@ -244,6 +244,7 @@ beforeEach(() => {
         rebased: false,
         saveSeq: 10,
       })),
+      setBookBibleMarkerIssueState: vi.fn(async () => undefined),
       stopBookBibleRevisionStream: vi.fn(async () => undefined),
     },
   })
@@ -295,7 +296,6 @@ describe('SectionIssueCard shared controller', () => {
           status="open"
           variant="rail"
           field="roles"
-          bookId="book-1"
           onManualEdit={vi.fn()}
         />,
       ),
@@ -480,6 +480,7 @@ describe('SectionIssueCard shared controller', () => {
           status="open"
           variant="rail"
           field="roles"
+          bookId="book-1"
           onManualEdit={vi.fn()}
         />,
       ),
@@ -901,6 +902,7 @@ describe('SectionIssueCard shared controller', () => {
           status="open"
           variant="rail"
           field="roles"
+          bookId="book-1"
           onManualEdit={vi.fn()}
           onEnsureInline={vi.fn()}
         />,
@@ -913,6 +915,13 @@ describe('SectionIssueCard shared controller', () => {
     await waitFor(() => {
       expect(readState().issueState).toBe('dismissed')
       expect(readState().selectedIssueId).toBeNull()
+    })
+    expect(window.muses!.pipeline.setBookBibleMarkerIssueState).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      draftIndex: 0,
+      revision: 1,
+      issueId: 'issue-1',
+      state: 'dismissed',
     })
   })
 
@@ -1500,5 +1509,69 @@ describe('D2 Task5 card film / dual-root integration lock', () => {
     expect(rail.getAttribute('data-selected')).toBeTruthy()
     expect(document.body.textContent).not.toContain('card-candidate-leak')
     expect(document.querySelector('.aw-marker-stream')).toBeNull()
+  })
+
+  it('closed accepted rail cards stay read-only and do not locate', async () => {
+    const onLocatePresentation = vi.fn()
+    render(
+      withMarkers(
+        <SectionIssueCard
+          issue={issue}
+          status="accepted"
+          variant="rail"
+          field="roles"
+          bookId="book-1"
+          onManualEdit={vi.fn()}
+          onEnsureInline={vi.fn()}
+          onLocatePresentation={onLocatePresentation}
+        />,
+        { issueStates: { 'issue-1': 'accepted' } },
+      ),
+    )
+
+    expect(screen.getByText('已采纳')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重新打开' })).toBeNull()
+    const select = screen.getByRole('button', { name: /needs stronger contrast/i })
+    expect(select).toBeDisabled()
+    await userEvent.click(select)
+    expect(onLocatePresentation).not.toHaveBeenCalled()
+    expect(readState().selectedIssueId).toBeNull()
+  })
+
+  it('closed dismissed rail cards may reopen without locating', async () => {
+    const onLocatePresentation = vi.fn()
+    render(
+      withMarkers(
+        <SectionIssueCard
+          issue={issue}
+          status="dismissed"
+          variant="rail"
+          field="roles"
+          bookId="book-1"
+          onManualEdit={vi.fn()}
+          onEnsureInline={vi.fn()}
+          onLocatePresentation={onLocatePresentation}
+        />,
+        { issueStates: { 'issue-1': 'dismissed' } },
+      ),
+    )
+
+    expect(screen.getByText('已忽略')).toBeInTheDocument()
+    const select = screen.getByRole('button', { name: /needs stronger contrast/i })
+    expect(select).toBeDisabled()
+    await userEvent.click(select)
+    expect(onLocatePresentation).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole('button', { name: '重新打开' }))
+    await waitFor(() => {
+      expect(readState().issueState).toBe('open')
+    })
+    expect(window.muses!.pipeline.setBookBibleMarkerIssueState).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      draftIndex: 0,
+      revision: 1,
+      issueId: 'issue-1',
+      state: 'open',
+    })
   })
 })

@@ -4,6 +4,7 @@ import type {
   RendererEvents,
   IpcRequest,
   IpcResponse,
+  MarkerIssueDismissalState,
 } from './ipc-contract.js'
 import type {
   ContinuityIntervalSuggestion,
@@ -118,6 +119,21 @@ describe('P6-3a IPC contract', () => {
       reason: string
       productRef: string
     }>()
+  })
+})
+
+describe('BookBible marker issue state IPC contract', () => {
+  it('keeps the request and response typed at the shared boundary', () => {
+    expectTypeOf<IpcRequest['pipeline:set-bookbible-marker-issue-state']>()
+      .toEqualTypeOf<{
+        bookId: string
+        draftIndex: number
+        revision: number
+        issueId: string
+        state: MarkerIssueDismissalState
+      }>()
+    expectTypeOf<IpcResponse['pipeline:set-bookbible-marker-issue-state']>()
+      .toEqualTypeOf<void>()
   })
 })
 

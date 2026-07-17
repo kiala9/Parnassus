@@ -240,6 +240,27 @@ export function SectionIssueCard({
     onManualEdit()
   }
 
+  const persistIssueState = async (next: 'open' | 'dismissed'): Promise<boolean> => {
+    if (!bookId || draftIndex === null || baseRevision === null) return true
+    const persist = window.muses?.pipeline.setBookBibleMarkerIssueState
+    // Keep compatibility with an already-running preload during desktop HMR;
+    // the next full restart exposes the durable bridge.
+    if (!persist) return true
+    try {
+      await persist({
+        bookId,
+        draftIndex,
+        revision: baseRevision,
+        issueId: issue.id,
+        state: next,
+      })
+      return true
+    } catch (error: unknown) {
+      console.warn(`persist marker issue state ${next} failed:`, error)
+      return false
+    }
+  }
+
   const optionalProps: Partial<{
     disabled: boolean
     selected: boolean
@@ -275,27 +296,43 @@ export function SectionIssueCard({
   }
 
   if (dispatch) {
-    if (!locationUnavailableReason) {
+    // Closed history cards must not locate into the editor surface.
+    if (status === 'open' && !locationUnavailableReason) {
       optionalProps.onSelect = () => {
         selectAndLocate()
         if (variant === 'rail') onLocatePresentation?.()
       }
     }
-    optionalProps.onDismiss = () => {
-      void discardTerminalSession().then((discarded) => {
-        if (discarded) {
-          dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'dismissed' })
-        }
-      })
+    if (status === 'open') {
+      optionalProps.onDismiss = () => {
+        void discardTerminalSession().then(async (discarded) => {
+          if (discarded && await persistIssueState('dismissed')) {
+            dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'dismissed' })
+          }
+        })
+      }
+      optionalProps.onManualEdit = handleManualEdit
     }
-    optionalProps.onReopen = () =>
-      dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'open' })
-    optionalProps.onManualEdit = handleManualEdit
+    // Accepted stays read-only; dismissed may reopen into the open queue.
+    if (status === 'dismissed') {
+      optionalProps.onReopen = () => {
+        void persistIssueState('open').then((persisted) => {
+          if (persisted) {
+            dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'open' })
+          }
+        })
+      }
+    }
   } else {
     optionalProps.disabled = true
   }
 
-  if (canDriveSession && markerState?.mode === 'loaded' && markerState.batch === null) {
+  if (
+    status === 'open'
+    && canDriveSession
+    && markerState?.mode === 'loaded'
+    && markerState.batch === null
+  ) {
     optionalProps.onAIRevise = (prompt) => { void startSession(prompt) }
     if (session && !aiActive) {
       optionalProps.onAIRetry = () => {

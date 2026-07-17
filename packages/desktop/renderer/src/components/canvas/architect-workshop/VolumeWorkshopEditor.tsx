@@ -68,6 +68,8 @@ interface VolumeWorkshopEditorProps {
   floatingSection?: FloatingCommentSection
   renderIssueCard?: (issue: MarkerIssue) => ReactNode
   selectedIssueId?: string | null
+  /** Rewrite owner is independent from visible/open marker annotations. */
+  rewriteIssue?: MarkerIssue
   /** Active semantic rewrite — projects revised document into the body. */
   rewriteTarget?: SectionRewriteTarget
 }
@@ -930,6 +932,7 @@ export function VolumeWorkshopEditor({
   floatingSection,
   renderIssueCard,
   selectedIssueId,
+  rewriteIssue,
   rewriteTarget,
 }: VolumeWorkshopEditorProps) {
   const initial = parseEditorVolumeMap(raw, formatSection)
@@ -1125,7 +1128,9 @@ export function VolumeWorkshopEditor({
     } catch {
       return { displayDocument: document, paint: null }
     }
-    const issue = markerIssues.find((entry) => entry.id === rewriteTarget.slot.issueId)
+    const issue = rewriteIssue?.id === rewriteTarget.slot.issueId
+      ? rewriteIssue
+      : markerIssues.find((entry) => entry.id === rewriteTarget.slot.issueId)
     if (!issue || issue.section !== 'volumeMap') {
       return { displayDocument: document, paint: null }
     }
@@ -1148,7 +1153,7 @@ export function VolumeWorkshopEditor({
         rewriteTarget,
       },
     }
-  }, [rewriteTarget, document, raw, markerIssues])
+  }, [rewriteTarget, document, raw, markerIssues, rewriteIssue])
 
   const displayDocument = rewriteProjection.displayDocument
   const rewritePaint = rewriteProjection.paint

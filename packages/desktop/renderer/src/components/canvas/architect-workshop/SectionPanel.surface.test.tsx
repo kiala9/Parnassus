@@ -292,6 +292,62 @@ describe('SectionPanel Phase-1 floating comment scope', () => {
     expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
   })
 
+  it('removes closed StoryFrame issues from marks while open siblings remain visible', () => {
+    const value = '## 世界设定\n\n潮汐法则维持城市运转，海眼记录每次偏航。'
+    const makeIssue = (id: string, evidence: string): MarkerIssue => ({
+      ...openIssue,
+      id,
+      evidence,
+      anchor: {
+        matchQuality: 'exact',
+        charStart: value.indexOf(evidence),
+        charEnd: value.indexOf(evidence) + evidence.length,
+      },
+    })
+    const open = makeIssue('story-open', '潮汐法则')
+    const dismissed = makeIssue('story-dismissed', '海眼记录')
+    const { container } = render(productionDeck(
+      'storyFrame',
+      value,
+      [open, dismissed],
+      { 'story-open': 'open', 'story-dismissed': 'dismissed' },
+    ))
+
+    expect(container.querySelector('[data-comment-issue-id="story-open"]')).not.toBeNull()
+    expect(container.querySelector('[data-comment-issue-id="story-dismissed"]')).toBeNull()
+  })
+
+  it('removes closed role issues from inline marks while open siblings remain visible', () => {
+    const value = [
+      '---ROLE---',
+      'name: 米可',
+      '---CONTENT---',
+      '潮汐法则约束航路，海眼记录每次偏航。',
+    ].join('\n')
+    const makeIssue = (id: string, evidence: string): MarkerIssue => ({
+      ...openIssue,
+      id,
+      section: 'roles',
+      evidence,
+      anchor: {
+        matchQuality: 'exact',
+        charStart: value.indexOf(evidence),
+        charEnd: value.indexOf(evidence) + evidence.length,
+      },
+    })
+    const open = makeIssue('role-open', '潮汐法则')
+    const dismissed = makeIssue('role-dismissed', '海眼记录')
+    const { container } = render(productionDeck(
+      'roles',
+      value,
+      [open, dismissed],
+      { 'role-open': 'open', 'role-dismissed': 'dismissed' },
+    ))
+
+    expect(container.querySelector('[data-comment-issue-id="role-open"]')).not.toBeNull()
+    expect(container.querySelector('[data-comment-issue-id="role-dismissed"]')).toBeNull()
+  })
+
   it('routes only open pendingHooks issues to floating semantic marks', () => {
     const value = serializeHookDocument([{
       id: 'H001',
@@ -546,6 +602,37 @@ title: 潮起
     expect(container.querySelector('.aw-cm-host')).toBeNull()
     expect(container.querySelector('.aw-cm-issue-card-slot')).toBeNull()
     expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
+  })
+
+  it('removes closed volume issues from semantic marks while open siblings remain visible', () => {
+    const sourceHash = stableContentHash(validVolume)
+    const makeIssue = (
+      id: string,
+      field: 'theme' | 'objective',
+      evidence: string,
+    ): MarkerIssue => ({
+      ...volumeIssue,
+      id,
+      evidence,
+      semanticTargetAvailable: true,
+      semanticSourceHash: sourceHash,
+      semanticTarget: { section: 'volume_map', volumeId: 'V001', field },
+    })
+    const open = makeIssue('volume-open', 'objective', '取得离港资格')
+    const accepted = makeIssue('volume-accepted', 'theme', '名与遗忘')
+    const { container } = render(productionDeck(
+      'volumeMap',
+      validVolume,
+      [open, accepted],
+      { 'volume-open': 'open', 'volume-accepted': 'accepted' },
+    ))
+
+    const objective = container.querySelector('[data-semantic-field="objective"]')
+    const theme = container.querySelector('[data-semantic-field="theme"]')
+    expect(objective).toHaveClass('aw-volume-mark')
+    expect(objective).toHaveAttribute('data-comment-issue-ids', 'volume-open')
+    expect(theme).not.toHaveClass('aw-volume-mark')
+    expect(theme).not.toHaveAttribute('data-comment-issue-ids')
   })
 
   it('format-blocked volume map shows diagnostics + read-only source reference, never CM6', () => {

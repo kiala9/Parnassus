@@ -3506,6 +3506,45 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:set-bookbible-marker-issue-state',
+    async (
+      _event,
+      input: IpcRequest['pipeline:set-bookbible-marker-issue-state'],
+    ): Promise<IpcResponse['pipeline:set-bookbible-marker-issue-state']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const draft = bookBibleDraftStore.read(current.summary.path, input.draftIndex)
+      if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+
+      const revision = findDraftRevision(draft, input.revision)
+      if (!revision.markerResult?.issues.some((issue) => issue.id === input.issueId)) {
+        throw new Error(
+          `Marker issue ${input.issueId} not found in revision ${input.revision}`,
+        )
+      }
+      if (input.state !== 'open' && input.state !== 'dismissed') {
+        throw new Error(`Invalid user-managed marker issue state: ${String(input.state)}`)
+      }
+
+      const revisionStates = draft.revisionStates ?? {}
+      const markerIssueStates = revisionStates[input.revision]?.markerIssueStates ?? {}
+      if (markerIssueStates[input.issueId] === 'accepted') {
+        throw new Error(`Accepted marker issue ${input.issueId} is immutable`)
+      }
+      bookBibleDraftStore.update(current.summary.path, input.draftIndex, {
+        revisionStates: {
+          ...revisionStates,
+          [input.revision]: {
+            markerIssueStates: {
+              ...markerIssueStates,
+              [input.issueId]: input.state,
+            },
+          },
+        },
+      })
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:run-bookbible-marker',
     async (
       _event,
