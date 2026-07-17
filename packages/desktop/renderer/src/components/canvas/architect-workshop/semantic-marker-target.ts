@@ -29,6 +29,13 @@ export type MarkerIssueSemanticFields = {
 export type MarkerIssueWithSemantic = MarkerIssue & MarkerIssueSemanticFields
 
 export const SEMANTIC_LOCATION_UNAVAILABLE = '位置不可用'
+/** Live section text drifted from Marker-time provenance hash. */
+export const SEMANTIC_LOCATION_CONTENT_CHANGED =
+  '内容已变更，请保存并重审后重新定位'
+
+export type SemanticLocationUnavailableReason =
+  | typeof SEMANTIC_LOCATION_UNAVAILABLE
+  | typeof SEMANTIC_LOCATION_CONTENT_CHANGED
 
 const HOOK_FIELDS = [
   'description',
@@ -143,7 +150,10 @@ export function readSemanticSourceHash(issue: MarkerIssue): string | null {
 
 export type SemanticLocationResolution =
   | { readonly status: 'available'; readonly target: BookBibleSemanticTarget }
-  | { readonly status: 'unavailable'; readonly reason: typeof SEMANTIC_LOCATION_UNAVAILABLE }
+  | {
+      readonly status: 'unavailable'
+      readonly reason: SemanticLocationUnavailableReason
+    }
 
 function projectHooks(raw: string): readonly HookDocumentV1[] {
   try {
@@ -210,7 +220,7 @@ export function resolveSemanticIssueLocation(
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
   }
   if (sourceHash !== stableContentHash(sectionRaw)) {
-    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
+    return { status: 'unavailable', reason: SEMANTIC_LOCATION_CONTENT_CHANGED }
   }
 
   const target = readSemanticTarget(issue)

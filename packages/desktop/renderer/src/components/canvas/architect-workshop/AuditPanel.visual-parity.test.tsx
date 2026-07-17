@@ -251,8 +251,10 @@ describe('AuditPanel integrated mockup parity', () => {
 
     const marker = within(container).getByRole('region', { name: '标注工房 — 已完成' })
     expect(within(marker).getByText('标注工房')).toBeInTheDocument()
-    expect(within(marker).getByText('1 项')).toBeInTheDocument()
+    expect(within(marker).getByText('待保存')).toBeInTheDocument()
     expect(within(marker).getByText('阻塞 1')).toBeInTheDocument()
+    expect(within(marker).getByText('当前正文有未保存改动')).toBeInTheDocument()
+    expect(within(marker).queryByRole('button', { name: '刷新' })).toBeNull()
 
     const relevance = within(container).getByRole('region', { name: '修订针对性' })
     expect(within(relevance).getByText('修订针对性')).toBeInTheDocument()

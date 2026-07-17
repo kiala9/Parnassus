@@ -9,7 +9,6 @@ import { revisionSessionForIssue } from './marker-revision-reducer'
 import {
   isStructuredSemanticSection,
   resolveSemanticIssueLocation,
-  SEMANTIC_LOCATION_UNAVAILABLE,
 } from './semantic-marker-target'
 
 type EditableField = keyof BookBibleDraftEditableContent
@@ -58,9 +57,10 @@ export function SectionIssueCard({
     ? resolveSemanticIssueLocation(issue, sectionRaw)
     : null
   const semanticLocationAvailable = semanticResolution?.status === 'available'
-  const locationUnavailableReason = structuredSemantic && !semanticLocationAvailable
-    ? SEMANTIC_LOCATION_UNAVAILABLE
-    : undefined
+  const locationUnavailableReason =
+    structuredSemantic && semanticResolution?.status === 'unavailable'
+      ? semanticResolution.reason
+      : undefined
 
   // storyFrame keeps range tools; Hook/volume only when semantic target resolves.
   // roles/bookRules stay on the existing "适配中" gate.
@@ -219,8 +219,8 @@ export function SectionIssueCard({
   if (selected) optionalProps.selected = true
   if (aiActive) optionalProps.aiActive = true
   if (locationUnavailableReason) {
+    // Body shows location reason once; AI button title falls back to it in MarkerIssueCard.
     optionalProps.locationUnavailableReason = locationUnavailableReason
-    optionalProps.aiUnavailableReason = locationUnavailableReason
   } else if (adaptationPending) {
     optionalProps.aiUnavailableReason = '该板块改写适配中'
   }

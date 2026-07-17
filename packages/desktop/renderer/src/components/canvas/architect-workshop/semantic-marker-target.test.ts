@@ -4,6 +4,7 @@ import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import {
   parseSemanticTarget,
   resolveSemanticIssueLocation,
+  SEMANTIC_LOCATION_CONTENT_CHANGED,
   SEMANTIC_LOCATION_UNAVAILABLE,
   type MarkerIssueWithSemantic,
 } from './semantic-marker-target'
@@ -111,12 +112,15 @@ describe('resolveSemanticIssueLocation provenance', () => {
       status: 'unavailable',
       reason: SEMANTIC_LOCATION_UNAVAILABLE,
     })
+  })
+
+  it('uses a distinct reason when semanticSourceHash mismatches live raw', () => {
     expect(resolveSemanticIssueLocation(
       hookIssue(),
       `${HOOK_RAW}\n`,
     )).toEqual({
       status: 'unavailable',
-      reason: SEMANTIC_LOCATION_UNAVAILABLE,
+      reason: SEMANTIC_LOCATION_CONTENT_CHANGED,
     })
   })
 

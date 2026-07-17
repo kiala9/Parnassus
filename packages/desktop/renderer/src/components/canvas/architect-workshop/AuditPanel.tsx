@@ -30,13 +30,18 @@ import { isLocked as computeIsLocked } from './marker-revision-reducer'
 import {
   isStructuredSemanticSection,
   resolveSemanticIssueLocation,
-  SEMANTIC_LOCATION_UNAVAILABLE,
 } from './semantic-marker-target'
 
 function scoreBucket(score: number): 'red' | 'yellow' | 'green' {
   if (score < 60) return 'red'
   if (score < 80) return 'yellow'
   return 'green'
+}
+
+function isWorkingDraftDirty(
+  stats: ReadonlyArray<FieldDiffStats> | undefined,
+): boolean {
+  return Boolean(stats?.some((entry) => entry.added + entry.removed > 0))
 }
 
 function splitDimensionName(name: string): { label: string; description?: string } {
@@ -148,8 +153,9 @@ export function AuditPanel({
   // between click and the marker-updated event landing.
   const activeRevisionMarker = viewedRevision?.markerResult
   const [markerRunning, setMarkerRunning] = useState(false)
+  const markerBlockedByDirty = isWorkingDraftDirty(workingDiffStats)
   const handleRunMarker = async () => {
-    if (!bookId || markerRunning) return
+    if (!bookId || markerRunning || markerBlockedByDirty) return
     setMarkerRunning(true)
     try {
       await window.muses?.pipeline.runBookBibleMarker({
@@ -308,7 +314,7 @@ export function AuditPanel({
                                         liveSectionRaw(issue.section),
                                       )
                                       return resolved.status === 'unavailable'
-                                        ? SEMANTIC_LOCATION_UNAVAILABLE
+                                        ? resolved.reason
                                         : undefined
                                     })()
                                     : undefined
@@ -386,6 +392,7 @@ export function AuditPanel({
               bookId={bookId}
               markerResult={activeRevisionMarker}
               running={markerRunning}
+              dirtyBlocked={markerBlockedByDirty}
               onRun={handleRunMarker}
             />
           )}
@@ -592,6 +599,7 @@ function MarkerControl({
   bookId,
   markerResult,
   running,
+  dirtyBlocked,
   onRun,
 }: {
   bookId: string | undefined
@@ -603,9 +611,17 @@ function MarkerControl({
       }
     | undefined
   running: boolean
+  dirtyBlocked: boolean
   onRun: () => void
 }) {
   if (!bookId) return null
+
+  const dirtyNotice = (
+    <div className="aw-marker-status-msg aw-marker-status-dirty" role="status">
+      <span>当前正文有未保存改动</span>
+      <span>先保存并重审后重新生成标注</span>
+    </div>
+  )
 
   // State B — marker running (takes precedence)
   if (running) {
@@ -638,19 +654,23 @@ function MarkerControl({
             <IconFileText size={11} />
             标注工房
           </span>
-          <span className="aw-audit-surface-status">尚未生成</span>
+          <span className="aw-audit-surface-status">
+            {dirtyBlocked ? '待保存' : '尚未生成'}
+          </span>
         </header>
         <div className="aw-audit-surface-body">
           <span className="aw-marker-section-subtitle">从审核意见中提取可定位的问题标注</span>
-          <button
-            type="button"
-            className="aw-btn aw-btn-primary aw-marker-btn-action"
-            onClick={onRun}
-            title="从审核意见中提取可定位的问题标注"
-          >
-            <IconSparkle size={11} />
-            生成标注
-          </button>
+          {dirtyBlocked ? dirtyNotice : (
+            <button
+              type="button"
+              className="aw-btn aw-btn-primary aw-marker-btn-action"
+              onClick={onRun}
+              title="从审核意见中提取可定位的问题标注"
+            >
+              <IconSparkle size={11} />
+              生成标注
+            </button>
+          )}
         </div>
       </section>
     )
@@ -668,7 +688,9 @@ function MarkerControl({
             <IconFileText size={11} />
             标注工房
           </span>
-          <span className="aw-audit-surface-status">失败</span>
+          <span className="aw-audit-surface-status">
+            {dirtyBlocked ? '待保存' : '失败'}
+          </span>
         </header>
         <div className="aw-audit-surface-body aw-marker-surface-failed">
           <div className="aw-marker-status-msg aw-marker-status-failed">
@@ -678,15 +700,17 @@ function MarkerControl({
               {markerResult.error ? ` — ${markerResult.error}` : ''}
             </span>
           </div>
-          <button
-            type="button"
-            className="aw-btn aw-marker-btn-action aw-marker-btn-danger"
-            onClick={onRun}
-            title="重新尝试生成行内标注"
-          >
-            <IconRetry size={11} />
-            重试标注
-          </button>
+          {dirtyBlocked ? dirtyNotice : (
+            <button
+              type="button"
+              className="aw-btn aw-marker-btn-action aw-marker-btn-danger"
+              onClick={onRun}
+              title="重新尝试生成行内标注"
+            >
+              <IconRetry size={11} />
+              重试标注
+            </button>
+          )}
         </div>
         <div className="aw-marker-section-footnote">
           审核结果不受影响，可继续使用
@@ -712,7 +736,9 @@ function MarkerControl({
           <IconFileText size={11} />
           标注工房
         </span>
-        <span className="aw-audit-surface-status">{totalIssues} 项</span>
+        <span className="aw-audit-surface-status">
+          {dirtyBlocked ? '待保存' : `${totalIssues} 项`}
+        </span>
       </header>
       <div className="aw-audit-surface-body">
         <div className="aw-marker-issue-counts">
@@ -735,15 +761,17 @@ function MarkerControl({
             </span>
           )}
         </div>
-        <button
-          type="button"
-          className="aw-btn aw-marker-btn-action aw-marker-btn-subtle"
-          onClick={onRun}
-          title="如内容已变动，重新生成标注以匹配最新文本"
-        >
-          <IconRetry size={11} />
-          刷新
-        </button>
+        {dirtyBlocked ? dirtyNotice : (
+          <button
+            type="button"
+            className="aw-btn aw-marker-btn-action aw-marker-btn-subtle"
+            onClick={onRun}
+            title="如内容已变动，重新生成标注以匹配最新文本"
+          >
+            <IconRetry size={11} />
+            刷新
+          </button>
+        )}
       </div>
     </section>
   )

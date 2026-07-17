@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 
 import type { DraftAppliedEdit } from '@muses/writing-core'
+import { serializeHookDocument, stableContentHash } from '@muses/writing-formats'
 import {
   act,
   cleanup,
@@ -29,6 +30,7 @@ import {
 import { MarkerIssueCard } from './MarkerIssueCard'
 import { SectionIssueCard } from './SectionIssueCard'
 import type { MarkerRevisionState } from './marker-revision-reducer'
+import { SEMANTIC_LOCATION_CONTENT_CHANGED } from './semantic-marker-target'
 
 const issue: MarkerIssue = {
   id: 'issue-1',
@@ -50,6 +52,39 @@ const storyIssue: MarkerIssue = {
   description: 'needs firmer world rule',
   suggestion: 'rewrite world rule',
   anchor: { matchQuality: 'exact', charStart: 0, charEnd: 10 },
+}
+
+const hookRaw = serializeHookDocument([
+  {
+    id: 'H001',
+    description: '谁动了玉佩',
+    type: 'mystery',
+    status: 'planted',
+    startChapter: 1,
+    lastAdvancedChapter: 1,
+    expectedPayoff: '卷末揭晓',
+    payoffTiming: 'mid-arc',
+    coreHook: true,
+    notes: '',
+  },
+])
+
+const staleHookIssue: MarkerIssue = {
+  id: 'hook-1',
+  dimension: '伏笔',
+  severity: 'warn',
+  section: 'pendingHooks',
+  evidence: '谁动了玉佩',
+  description: '伏笔孤立',
+  suggestion: '补回收',
+  anchor: { matchQuality: 'exact', charStart: 0, charEnd: 1 },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'pending_hooks',
+    recordId: 'H001',
+    field: 'description',
+  },
+  semanticSourceHash: stableContentHash(hookRaw),
 }
 
 const markerResult: MarkerResult = {
@@ -448,6 +483,32 @@ describe('SectionIssueCard shared controller', () => {
     expect(within(card).getByRole('button', { name: '手动改' })).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: 'AI 改' })).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '忽略' })).toBeInTheDocument()
+  })
+
+  it('shows a stale semantic location reason once and keeps AI revise disabled', () => {
+    render(
+      withMarkers(
+        <SectionIssueCard
+          issue={staleHookIssue}
+          status="open"
+          variant="rail"
+          field="pendingHooks"
+          sectionRaw={`${hookRaw}\n`}
+          bookId="book-1"
+          onManualEdit={vi.fn()}
+        />,
+        { issues: [staleHookIssue] },
+      ),
+    )
+
+    const card = screen.getByRole('article')
+    expect(within(card).getAllByText(SEMANTIC_LOCATION_CONTENT_CHANGED)).toHaveLength(1)
+    expect(card.querySelectorAll('.aw-marker-location-unavailable')).toHaveLength(1)
+    expect(card.querySelector('.aw-marker-revision-note')).toBeNull()
+    expect(within(card).getByRole('button', { name: 'AI 改' }))
+      .toBeDisabled()
+    expect(within(card).getByRole('button', { name: 'AI 改' }))
+      .toHaveAttribute('title', SEMANTIC_LOCATION_CONTENT_CHANGED)
   })
 
   it('selects the issue and ensures inline when the rail body is clicked', async () => {

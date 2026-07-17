@@ -158,9 +158,14 @@ function RailCard({
             }}
             disabled={
               mutationsLocked ||
+              Boolean(locationUnavailableReason) ||
               (revisionStatus ? !onAIRetry : !onAIRevise)
             }
-            title={aiUnavailableReason ?? (revisionStatus ? '基于当前正文重新定位并修改' : 'AI 辅助修改')}
+            title={
+              aiUnavailableReason
+              ?? locationUnavailableReason
+              ?? (revisionStatus ? '基于当前正文重新定位并修改' : 'AI 辅助修改')
+            }
           >
             <IconWand size={11} />
             <span>{revisionStatus ? '重试' : 'AI 改'}</span>
@@ -367,11 +372,16 @@ function InlineCard({
             }}
             disabled={
               disabled ||
+              Boolean(locationUnavailableReason) ||
               (revisionStatus
                 ? !onAIRetry
                 : !onAIRevise)
             }
-            title={aiUnavailableReason ?? (revisionStatus ? '基于当前正文重新定位并修改' : 'AI 辅助修改')}
+            title={
+              aiUnavailableReason
+              ?? locationUnavailableReason
+              ?? (revisionStatus ? '基于当前正文重新定位并修改' : 'AI 辅助修改')
+            }
           >
             <IconWand size={11} />
             <span>{revisionStatus ? '重试' : 'AI 改'}</span>
