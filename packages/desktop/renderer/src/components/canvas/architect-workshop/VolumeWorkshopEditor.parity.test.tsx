@@ -5,7 +5,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { stableContentHash } from '@muses/writing-formats'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import type { SectionRevisionChange } from '../../../../../shared/ipc-contract'
 import { CommentOverlayProvider } from './CommentOverlayContext'
+import type { SectionRewriteTarget } from './useSectionRewrite'
 import { VolumeWorkshopEditor } from './VolumeWorkshopEditor'
 
 const RAW = `---VOLUME---
@@ -648,5 +650,233 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
       vi.advanceTimersByTime(32)
     })
     expect(document.querySelector('.aw-floating-comment-panel')?.textContent).toContain('hover-card-b')
+  })
+})
+
+describe('VolumeWorkshopEditor rewrite body projection', () => {
+  function makeRewriteTarget(overrides: {
+    changes: SectionRevisionChange[]
+    view?: 'old' | 'new'
+    issueId?: string
+  }): SectionRewriteTarget {
+    return {
+      slot: {
+        issueId: overrides.issueId ?? 'vol-rewrite-1',
+        sessionId: 'session-1',
+        streamId: 'session-1',
+        section: 'volumeMap',
+        phase: 'done',
+        terminalStatus: 'complete',
+        changes: overrides.changes,
+        view: overrides.view ?? 'new',
+        charCount: overrides.changes.reduce((sum, change) => sum + change.newText.length, 0),
+        candidate: overrides.changes.map((change) => change.newText).join(''),
+        originalText: overrides.changes.map((change) => change.oldText).join(''),
+        anchor: { matchQuality: 'exact', charStart: 0, charEnd: 1 },
+        anchorResolved: true,
+      },
+      onToggleView: vi.fn(),
+      onAccept: vi.fn(),
+      onRestore: vi.fn(),
+      onStop: vi.fn(),
+      onRetry: vi.fn(),
+    }
+  }
+
+  function makeIssue(
+    id: string,
+    evidence: string,
+    semanticTarget: NonNullable<MarkerIssue['semanticTarget']>,
+  ): MarkerIssue {
+    const from = RAW.indexOf(evidence)
+    return {
+      id,
+      dimension: '长线承载力',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence,
+      description: 'rewrite target',
+      suggestion: 'rewrite',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: Math.max(0, from),
+        charEnd: Math.max(evidence.length, from + evidence.length),
+      },
+      semanticTargetAvailable: true,
+      semanticTarget,
+      semanticSourceHash: stableContentHash(RAW),
+    }
+  }
+
+  function changeFor(evidence: string, newText: string): SectionRevisionChange {
+    const from = RAW.indexOf(evidence)
+    expect(from).toBeGreaterThanOrEqual(0)
+    return {
+      id: 'change-1',
+      from,
+      to: from + evidence.length,
+      oldText: evidence,
+      newText,
+    }
+  }
+
+  it.each([
+    {
+      name: 'objective field',
+      evidence: '取得离港资格。',
+      candidate: '拿到离港令。',
+      semanticTarget: {
+        section: 'volume_map' as const,
+        volumeId: 'V001',
+        field: 'objective' as const,
+      },
+      selector: '[data-semantic-field="objective"]',
+    },
+    {
+      name: 'keyResults[0]',
+      evidence: '获得剑名',
+      candidate: '拿到真正的剑名',
+      semanticTarget: {
+        section: 'volume_map' as const,
+        volumeId: 'V001',
+        list: 'keyResults' as const,
+        index: 0,
+      },
+      selector: '[data-semantic-list="keyResults"][data-semantic-index="0"]',
+    },
+    {
+      name: 'pacingPrinciples[0]',
+      evidence: '前三章一个小高潮。',
+      candidate: '开卷即抛悬念钩。',
+      semanticTarget: {
+        section: 'volume_map' as const,
+        list: 'pacingPrinciples' as const,
+        index: 0,
+      },
+      selector: '[data-semantic-list="pacingPrinciples"][data-semantic-index="0"]',
+    },
+  ])('projects $name candidate into semantic DOM with .rx-host', ({
+    evidence,
+    candidate,
+    semanticTarget,
+    selector,
+  }) => {
+    const issue = makeIssue('vol-rewrite-1', evidence, semanticTarget)
+    const rewriteTarget = makeRewriteTarget({
+      changes: [changeFor(evidence, candidate)],
+    })
+
+    const { container } = render(
+      <VolumeWorkshopEditor
+        raw={RAW}
+        onContentChange={vi.fn()}
+        disabled
+        markerIssues={[issue]}
+        rewriteTarget={rewriteTarget}
+      />,
+    )
+
+    const node = container.querySelector(selector)
+    expect(node).not.toBeNull()
+    expect(node!.querySelector('.rx-host')).not.toBeNull()
+    expect(node!.textContent ?? '').toContain(candidate)
+    expect(node!.textContent ?? '').not.toContain(evidence)
+  })
+
+  it('view=old keeps baseline target text with .showing-old and hides candidate', () => {
+    const evidence = '取得离港资格。'
+    const candidate = '拿到离港令。'
+    const issue = makeIssue('vol-rewrite-1', evidence, {
+      section: 'volume_map',
+      volumeId: 'V001',
+      field: 'objective',
+    })
+    const rewriteTarget = makeRewriteTarget({
+      changes: [changeFor(evidence, candidate)],
+      view: 'old',
+    })
+
+    const { container } = render(
+      <VolumeWorkshopEditor
+        raw={RAW}
+        onContentChange={vi.fn()}
+        disabled
+        markerIssues={[issue]}
+        rewriteTarget={rewriteTarget}
+      />,
+    )
+
+    const objective = container.querySelector('[data-semantic-field="objective"]')
+    expect(objective).not.toBeNull()
+    expect(objective!.querySelector('.rx-host')).not.toBeNull()
+    expect(objective!.querySelector('.showing-old')).not.toBeNull()
+    expect(objective!.textContent ?? '').toContain(evidence)
+    expect(objective!.textContent ?? '').not.toContain(candidate)
+  })
+
+  it('fail-closes to baseline body when changes do not match raw', () => {
+    const issue = makeIssue('vol-rewrite-1', '取得离港资格。', {
+      section: 'volume_map',
+      volumeId: 'V001',
+      field: 'objective',
+    })
+    const rewriteTarget = makeRewriteTarget({
+      changes: [{
+        id: 'change-1',
+        from: 0,
+        to: 1,
+        oldText: '错',
+        newText: '拿到离港令。',
+      }],
+    })
+
+    const { container } = render(
+      <VolumeWorkshopEditor
+        raw={RAW}
+        onContentChange={vi.fn()}
+        disabled
+        markerIssues={[issue]}
+        rewriteTarget={rewriteTarget}
+      />,
+    )
+
+    const objective = container.querySelector('[data-semantic-field="objective"]')
+    expect(objective!.querySelector('.rx-host')).toBeNull()
+    expect(objective!.textContent ?? '').toContain('取得离港资格')
+    expect(objective!.textContent ?? '').not.toContain('拿到离港令')
+  })
+
+  it('fail-closes to baseline + no rx-host when revised source is non-canonical', () => {
+    const marker = '---END_VOLUME_MAP---'
+    const from = RAW.lastIndexOf(marker)
+    expect(from).toBeGreaterThanOrEqual(0)
+    const issue = makeIssue('vol-rewrite-1', '取得离港资格。', {
+      section: 'volume_map',
+      volumeId: 'V001',
+      field: 'objective',
+    })
+    const rewriteTarget = makeRewriteTarget({
+      changes: [{
+        id: 'change-1',
+        from,
+        to: from + marker.length,
+        oldText: marker,
+        newText: `${marker}\n\n`,
+      }],
+    })
+
+    const { container } = render(
+      <VolumeWorkshopEditor
+        raw={RAW}
+        onContentChange={vi.fn()}
+        disabled
+        markerIssues={[issue]}
+        rewriteTarget={rewriteTarget}
+      />,
+    )
+
+    const objective = container.querySelector('[data-semantic-field="objective"]')
+    expect(objective!.querySelector('.rx-host')).toBeNull()
+    expect(objective!.textContent ?? '').toContain('取得离港资格')
   })
 })

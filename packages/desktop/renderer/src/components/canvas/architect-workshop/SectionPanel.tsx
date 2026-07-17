@@ -47,6 +47,7 @@ import {
   type SectionRewriteTarget,
 } from './useSectionRewrite'
 import { SemanticRewriteReview } from './SemanticRewriteReview'
+import { WorkshopRewriteSurface } from './SectionAnnotationEditor'
 import { reanchorSectionIssues } from './section-issue-anchors'
 import {
   useOptionalCommentOverlay,
@@ -360,8 +361,8 @@ export function SectionPanel({
     runRewriteLifecycle,
   ])
 
-  // storyFrame → CM6 rewrite covers; Hook/volume → SemanticRewriteReview toolbar
-  // (no CM6/raw). roles/bookRules stay without rewrite surface.
+  // storyFrame → CM6 rewrite covers; Hook → SemanticRewriteReview;
+  // volumeMap → toolbar-only + body projection inside VolumeWorkshopEditor.
   const surfaceRewriteTarget =
     field === 'storyFrame'
     || field === 'pendingHooks'
@@ -655,7 +656,7 @@ function renderBody(props: {
   if (isVolumeMap) {
     return (
       <div className="aw-section-annotation">
-        {rewriteTarget ? <SemanticRewriteReview target={rewriteTarget} /> : null}
+        {rewriteTarget ? <WorkshopRewriteSurface target={rewriteTarget} /> : null}
         <VolumeWorkshopEditor
           raw={liveSource}
           onContentChange={(next) => onEditChange(field, next)}
@@ -665,6 +666,7 @@ function renderBody(props: {
           renderIssueCard={renderIssueCard}
           commentPresentation={floatingComments ? 'floating' : 'inline'}
           selectedIssueId={selectedIssueId}
+          {...(rewriteTarget ? { rewriteTarget } : {})}
           {...(floatingComments
             ? { floatingSection: field as FloatingCommentSection }
             : {})}

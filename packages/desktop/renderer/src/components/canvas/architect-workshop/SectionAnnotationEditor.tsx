@@ -52,6 +52,7 @@ import {
   syncSectionRewriteTrace,
   type SectionRewriteTarget,
 } from './useSectionRewrite'
+import { changesMatchBaseline } from './section-revision-projection'
 import {
   useOptionalCommentOverlay,
   type FloatingCommentSection,
@@ -825,30 +826,6 @@ function rewriteChangeKind(change: SectionRevisionChange): RxKind {
   if (change.from === change.to) return 'insert'
   if (change.newText.length === 0) return 'delete'
   return 'replace'
-}
-
-function changesMatchBaseline(
-  value: string,
-  changes: readonly SectionRevisionChange[],
-): boolean {
-  let previousTo = 0
-  return changes.every((change, index) => {
-    const { from, to, oldText } = change
-    if (
-      !Number.isInteger(from) ||
-      !Number.isInteger(to) ||
-      from < 0 ||
-      to < from ||
-      to > value.length ||
-      (index > 0 && from < previousTo)
-    ) {
-      return false
-    }
-    previousTo = to
-    return from === to
-      ? oldText.length === 0
-      : value.slice(from, to) === oldText
-  })
 }
 
 function RewriteChangePortal({

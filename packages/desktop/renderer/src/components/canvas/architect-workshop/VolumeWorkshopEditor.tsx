@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -8,6 +9,7 @@ import {
 } from 'react'
 import {
   adaptLegacyVolumeMap,
+  parseVolumeMapDocument,
   repairVolumeMapDocument,
   serializeVolumeMapDocument,
   stableContentHash,
@@ -16,6 +18,7 @@ import {
   type VolumeMapDocumentV1,
   type VolumeMapVolumeV1,
 } from '@muses/writing-formats'
+import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import {
   IconArrowDown,
   IconArrowUp,
@@ -23,7 +26,6 @@ import {
   IconPlus,
   IconTrash,
 } from '../../icons'
-import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import {
   diagnosticMessages,
   hydratePartialVolumeMap,
@@ -41,6 +43,12 @@ import {
   useOptionalCommentOverlay,
   type FloatingCommentSection,
 } from './CommentOverlayContext'
+import {
+  RewriteCoverView,
+  useWorkshopRewriteTrace,
+} from './SectionAnnotationEditor'
+import type { SectionRewriteTarget } from './useSectionRewrite'
+import { applySectionRevisionChanges } from './section-revision-projection'
 
 interface VolumeWorkshopEditorProps {
   raw: string
@@ -60,6 +68,8 @@ interface VolumeWorkshopEditorProps {
   floatingSection?: FloatingCommentSection
   renderIssueCard?: (issue: MarkerIssue) => ReactNode
   selectedIssueId?: string | null
+  /** Active semantic rewrite — projects revised document into the body. */
+  rewriteTarget?: SectionRewriteTarget
 }
 
 interface ParsedEditorVolumeMap {
@@ -146,6 +156,118 @@ function trySerialize(document: VolumeMapDocumentV1): string | null {
   } catch {
     return null
   }
+}
+
+type VolumeSemanticTarget = NonNullable<MarkerIssue['semanticTarget']>
+
+function volumeSemanticValue(
+  document: VolumeMapDocumentV1,
+  target: VolumeSemanticTarget,
+): string | null {
+  if (target.section !== 'volume_map') return null
+  if ('list' in target && target.list === 'pacingPrinciples') {
+    return document.pacingPrinciples[target.index] ?? null
+  }
+  if (!('volumeId' in target)) return null
+  const volume = document.volumes.find((row) => row.id === target.volumeId)
+  if (!volume) return null
+  if ('list' in target && target.list === 'keyResults') {
+    return volume.keyResults[target.index] ?? null
+  }
+  if ('field' in target) {
+    const value = volume[target.field]
+    return typeof value === 'string' ? value : null
+  }
+  return null
+}
+
+function semanticTargetMatchesField(
+  target: VolumeSemanticTarget,
+  volumeId: string,
+  field: string,
+): boolean {
+  return (
+    target.section === 'volume_map'
+    && 'field' in target
+    && target.volumeId === volumeId
+    && target.field === field
+  )
+}
+
+function semanticTargetMatchesKeyResult(
+  target: VolumeSemanticTarget,
+  volumeId: string,
+  index: number,
+): boolean {
+  return (
+    target.section === 'volume_map'
+    && 'list' in target
+    && target.list === 'keyResults'
+    && target.volumeId === volumeId
+    && target.index === index
+  )
+}
+
+function semanticTargetMatchesPacing(
+  target: VolumeSemanticTarget,
+  index: number,
+): boolean {
+  return (
+    target.section === 'volume_map'
+    && 'list' in target
+    && target.list === 'pacingPrinciples'
+    && target.index === index
+  )
+}
+
+function VolumeFieldRewriteHost({
+  rewriteTarget,
+  originalText,
+  candidateText,
+}: {
+  rewriteTarget: SectionRewriteTarget
+  originalText: string
+  candidateText: string
+}): JSX.Element {
+  const localized = useMemo<SectionRewriteTarget>(() => ({
+    ...rewriteTarget,
+    slot: {
+      ...rewriteTarget.slot,
+      originalText,
+      candidate: candidateText,
+    },
+  }), [rewriteTarget, originalText, candidateText])
+  const trace = useWorkshopRewriteTrace(localized)
+  if (!trace) {
+    return (
+      <>
+        {localized.slot.view === 'old' ? originalText : candidateText}
+      </>
+    )
+  }
+  return <RewriteCoverView target={localized} trace={trace} />
+}
+
+type VolumeRewritePaint = {
+  semanticTarget: VolumeSemanticTarget
+  originalText: string
+  candidateText: string
+  rewriteTarget: SectionRewriteTarget
+}
+
+function paintVolumeValue(
+  paint: VolumeRewritePaint | null | undefined,
+  matches: boolean,
+  text: string,
+): ReactNode {
+  if (!paint || !matches) return text
+  return (
+    <VolumeFieldRewriteHost
+      rewriteTarget={paint.rewriteTarget}
+      originalText={paint.originalText}
+      candidateText={paint.candidateText}
+    />
+  )
 }
 
 function parseEditorVolumeMap(
@@ -452,6 +574,7 @@ function VolumeInlinePanel({
   volumeCount,
   disabled,
   newKeyResultDraft,
+  rewritePaint,
   onUpdateField,
   onUpdateKeyResult,
   onMoveKeyResult,
@@ -468,6 +591,7 @@ function VolumeInlinePanel({
   volumeCount: number
   disabled: boolean
   newKeyResultDraft: { volumeId: string; text: string } | null
+  rewritePaint?: VolumeRewritePaint | null
   onUpdateField: <K extends keyof VolumeMapVolumeV1>(
     field: K,
     value: VolumeMapVolumeV1[K],
@@ -484,6 +608,7 @@ function VolumeInlinePanel({
 }) {
   const editing = !disabled
   const draftOpen = newKeyResultDraft?.volumeId === volume.id
+  const paint = editing ? null : (rewritePaint ?? null)
 
   return (
     <>
@@ -499,7 +624,13 @@ function VolumeInlinePanel({
               onChange={(event) => onUpdateField('title', event.target.value)}
             />
           ) : (
-            <strong data-semantic-field="title">{volume.title || '未命名卷'}</strong>
+            <strong data-semantic-field="title">
+              {paintVolumeValue(
+                paint,
+                Boolean(paint && semanticTargetMatchesField(paint.semanticTarget, volume.id, 'title')),
+                volume.title || '未命名卷',
+              )}
+            </strong>
           )}
           <span className="aw-volume-subtitle">
             {editing ? (
@@ -526,9 +657,24 @@ function VolumeInlinePanel({
             ) : (
               <>
                 <span className="aw-volume-subtitle-prefix" aria-hidden>主题：</span>
-                <span data-semantic-field="theme">{volume.theme || '—'}</span>
+                <span data-semantic-field="theme">
+                  {paintVolumeValue(
+                    paint,
+                    Boolean(paint && semanticTargetMatchesField(paint.semanticTarget, volume.id, 'theme')),
+                    volume.theme || '—',
+                  )}
+                </span>
                 <span className="aw-volume-subtitle-sep" aria-hidden>·</span>
-                <span data-semantic-field="emotionalArc">{volume.emotionalArc || '—'}</span>
+                <span data-semantic-field="emotionalArc">
+                  {paintVolumeValue(
+                    paint,
+                    Boolean(
+                      paint
+                      && semanticTargetMatchesField(paint.semanticTarget, volume.id, 'emotionalArc'),
+                    ),
+                    volume.emotionalArc || '—',
+                  )}
+                </span>
               </>
             )}
           </span>
@@ -550,7 +696,13 @@ function VolumeInlinePanel({
             />
           ) : (
             <p className="aw-volume-objective" data-semantic-field="objective">
-              {volume.objective}
+              {paintVolumeValue(
+                paint,
+                Boolean(
+                  paint && semanticTargetMatchesField(paint.semanticTarget, volume.id, 'objective'),
+                ),
+                volume.objective,
+              )}
             </p>
           )}
         </div>
@@ -620,7 +772,20 @@ function VolumeInlinePanel({
                   data-semantic-index={krIndex}
                 >
                   <b>{`KR${krIndex + 1}`}</b>
-                  <span>{item}</span>
+                  <span>
+                    {paintVolumeValue(
+                      paint,
+                      Boolean(
+                        paint
+                        && semanticTargetMatchesKeyResult(
+                          paint.semanticTarget,
+                          volume.id,
+                          krIndex,
+                        ),
+                      ),
+                      item,
+                    )}
+                  </span>
                 </span>
               ))}
             </div>
@@ -660,7 +825,16 @@ function VolumeInlinePanel({
                 onChange={(event) => onUpdateField('bridgePromise', event.target.value)}
               />
             ) : (
-              <p data-semantic-field="bridgePromise">{volume.bridgePromise || '—'}</p>
+              <p data-semantic-field="bridgePromise">
+                {paintVolumeValue(
+                  paint,
+                  Boolean(
+                    paint
+                    && semanticTargetMatchesField(paint.semanticTarget, volume.id, 'bridgePromise'),
+                  ),
+                  volume.bridgePromise || '—',
+                )}
+              </p>
             )}
           </div>
           <div className="aw-volume-fact" data-kind="irreversible">
@@ -676,7 +850,20 @@ function VolumeInlinePanel({
                 onChange={(event) => onUpdateField('irreversibleEvent', event.target.value)}
               />
             ) : (
-              <p data-semantic-field="irreversibleEvent">{volume.irreversibleEvent || '—'}</p>
+              <p data-semantic-field="irreversibleEvent">
+                {paintVolumeValue(
+                  paint,
+                  Boolean(
+                    paint
+                    && semanticTargetMatchesField(
+                      paint.semanticTarget,
+                      volume.id,
+                      'irreversibleEvent',
+                    ),
+                  ),
+                  volume.irreversibleEvent || '—',
+                )}
+              </p>
             )}
           </div>
         </div>
@@ -725,6 +912,7 @@ export function VolumeWorkshopEditor({
   floatingSection,
   renderIssueCard,
   selectedIssueId,
+  rewriteTarget,
 }: VolumeWorkshopEditorProps) {
   const initial = parseEditorVolumeMap(raw, formatSection)
   const [document, setDocument] = useState<VolumeMapDocumentV1 | null>(initial.document)
@@ -901,10 +1089,55 @@ export function VolumeWorkshopEditor({
     onContentChange(serialized)
   }, [disabled, document, needsCanonicalEmit, raw, onContentChange])
 
-  const volumes = document?.volumes ?? []
+  const rewriteProjection = useMemo(() => {
+    if (!rewriteTarget || !document) {
+      return {
+        displayDocument: document,
+        paint: null as VolumeRewritePaint | null,
+      }
+    }
+    const revisedSource = applySectionRevisionChanges(raw, rewriteTarget.slot.changes)
+    if (revisedSource === null) {
+      return { displayDocument: document, paint: null }
+    }
+    let revisedDocument: VolumeMapDocumentV1
+    try {
+      // Strict canonical parse only — tolerant repair must not show a fake candidate.
+      revisedDocument = cloneDocument(parseVolumeMapDocument(revisedSource).document)
+    } catch {
+      return { displayDocument: document, paint: null }
+    }
+    const issue = markerIssues.find((entry) => entry.id === rewriteTarget.slot.issueId)
+    if (!issue || issue.section !== 'volumeMap') {
+      return { displayDocument: document, paint: null }
+    }
+    const resolved = resolveSemanticIssueLocation(issue, raw)
+    if (resolved.status !== 'available' || resolved.target.section !== 'volume_map') {
+      return { displayDocument: document, paint: null }
+    }
+    const originalText = volumeSemanticValue(document, resolved.target)
+    const candidateText = volumeSemanticValue(revisedDocument, resolved.target)
+    if (originalText === null || candidateText === null) {
+      return { displayDocument: document, paint: null }
+    }
+    return {
+      displayDocument:
+        rewriteTarget.slot.view === 'old' ? document : revisedDocument,
+      paint: {
+        semanticTarget: resolved.target,
+        originalText,
+        candidateText,
+        rewriteTarget,
+      },
+    }
+  }, [rewriteTarget, document, raw, markerIssues])
+
+  const displayDocument = rewriteProjection.displayDocument
+  const rewritePaint = rewriteProjection.paint
+  const volumes = displayDocument?.volumes ?? []
   const reelKeys = [
     ...volumes.map((volume) => volume.id),
-    ...(document ? [PRINCIPLES_SENTINEL] : []),
+    ...(displayDocument ? [PRINCIPLES_SENTINEL] : []),
   ]
   const reelOrderKey = reelKeys.join('|')
   const activeIsPrinciples = activeId === PRINCIPLES_SENTINEL
@@ -914,16 +1147,17 @@ export function VolumeWorkshopEditor({
   const activeReelIndex = Math.max(0, reelKeys.indexOf(activeId ?? ''))
   const hasPersistedPacing = (document?.pacingPrinciples.length ?? 0) > 0
   const requiresWholeDraft = !document || !hasPersistedPacing
+  const displayPacingPrinciples = displayDocument?.pacingPrinciples ?? []
 
   useEffect(() => {
     const index = reelKeys.indexOf(activeId ?? '')
     if (index === -1) {
-      setActiveId(volumes[0]?.id ?? (document ? PRINCIPLES_SENTINEL : null))
+      setActiveId(volumes[0]?.id ?? (displayDocument ? PRINCIPLES_SENTINEL : null))
       setFocusIndex(0)
       return
     }
     setFocusIndex((previous) => (previous >= reelKeys.length ? index : previous))
-  }, [volumes, activeId, document, reelKeys.length])
+  }, [volumes, activeId, displayDocument, reelKeys.length])
 
   /**
    * Persist only when serializer-valid.
@@ -973,11 +1207,23 @@ export function VolumeWorkshopEditor({
     setActiveId(id)
     const keys = [
       ...volumes.map((volume) => volume.id),
-      ...(document ? [PRINCIPLES_SENTINEL] : []),
+      ...(displayDocument ? [PRINCIPLES_SENTINEL] : []),
     ]
     const index = keys.indexOf(id)
     if (index >= 0) setFocusIndex(index)
-  }, [volumes, document])
+  }, [volumes, displayDocument])
+
+  useEffect(() => {
+    if (!rewritePaint) return
+    const target = rewritePaint.semanticTarget
+    if ('list' in target && target.list === 'pacingPrinciples') {
+      activate(PRINCIPLES_SENTINEL)
+      return
+    }
+    if ('volumeId' in target) {
+      activate(target.volumeId)
+    }
+  }, [rewritePaint, activate])
 
   useEffect(() => {
     if (!activeId) return
@@ -1793,6 +2039,7 @@ export function VolumeWorkshopEditor({
                       volumeCount={volumes.length}
                       disabled={disabled}
                       newKeyResultDraft={newKeyResultDraft}
+                      rewritePaint={rewritePaint}
                       onUpdateField={(field, value) => updateVolume(volume.id, field, value)}
                       onUpdateKeyResult={(krIndex, value) => updateKeyResult(volume.id, krIndex, value)}
                       onMoveKeyResult={(krIndex, offset) => moveKeyResult(volume.id, krIndex, offset)}
@@ -1842,7 +2089,7 @@ export function VolumeWorkshopEditor({
                 <span className="aw-volume-selector-rule" />
                 <strong className="aw-volume-selector-title">节奏原则</strong>
                 <span className="aw-volume-selector-meta">
-                  {document.pacingPrinciples.length} RULES
+                  {displayPacingPrinciples.length} RULES
                 </span>
                 <span className="aw-volume-selector-meter"><i style={{ width: '100%' }} /></span>
               </button>
@@ -1866,13 +2113,23 @@ export function VolumeWorkshopEditor({
                     </p>
                     {disabled ? (
                       <ol className="aw-volume-principle-list">
-                        {document.pacingPrinciples.map((item, index) => (
+                        {displayPacingPrinciples.map((item, index) => (
                           <li
                             key={`pacing-read-${index}`}
                             data-semantic-list="pacingPrinciples"
                             data-semantic-index={index}
                           >
-                            {item}
+                            {paintVolumeValue(
+                              rewritePaint,
+                              Boolean(
+                                rewritePaint
+                                && semanticTargetMatchesPacing(
+                                  rewritePaint.semanticTarget,
+                                  index,
+                                ),
+                              ),
+                              item,
+                            )}
                           </li>
                         ))}
                       </ol>

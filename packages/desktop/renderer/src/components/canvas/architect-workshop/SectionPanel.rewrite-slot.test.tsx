@@ -330,12 +330,18 @@ function makeSemanticFieldChange(
   issue: MarkerIssue,
   newText: string,
   id: string,
+  baseline: string,
 ): SectionRevisionChange {
+  const oldText = issue.evidence
+  const from = baseline.indexOf(oldText)
+  if (from < 0) {
+    throw new Error(`semantic evidence not found in baseline: ${oldText}`)
+  }
   return {
     id,
-    from: 0,
-    to: issue.evidence.length,
-    oldText: issue.evidence,
+    from,
+    to: from + oldText.length,
+    oldText,
     newText,
   }
 }
@@ -406,8 +412,10 @@ function mapDoneStatus(status: LegacyDoneStatus): TerminalStatus {
 }
 
 function StreamDriver({
+  baseline,
   children,
 }: {
+  baseline: string
   children: (api: {
     start: (issue: MarkerIssue, sessionId?: string) => void
     delta: (text: string, sessionId?: string, projectionIssue?: MarkerIssue) => void
@@ -450,7 +458,7 @@ function StreamDriver({
           sessionId,
           opIndex,
           operation: makeProjectedSemanticOperation(semantic, text),
-          changes: [makeSemanticFieldChange(semantic, text, `change-${opIndex + 1}`)],
+          changes: [makeSemanticFieldChange(semantic, text, `change-${opIndex + 1}`, baseline)],
         })
         return
       }
@@ -598,7 +606,7 @@ function harnessWithDriver(opts: {
   const ui = (
     <MarkerRevisionProvider>
       <MarkersLoader issues={opts.issues} startStream={false}>
-        <StreamDriver>
+        <StreamDriver baseline={opts.value}>
           {(api) => {
             driver = api
             return <PanelShell />
@@ -1083,7 +1091,7 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
-  it('4b. volumeMap mounts semantic rewrite review — no CM6/raw editor', async () => {
+  it('4b. volumeMap projects revised body + shared rx — toolbar only, no CM6/raw', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'volumeMap',
       value: VOLUME_RAW,
@@ -1095,16 +1103,16 @@ describe('SectionPanel rewrite slot renderer', () => {
       getDriver().delta('驶离港口。')
       getDriver().done('reviewing')
     })
-    const review = await waitFor(() => {
-      const node = container.querySelector('.aw-semantic-rewrite-review')
-      expect(node).not.toBeNull()
-      return node as HTMLElement
-    })
-    expect(review).toHaveAttribute('aria-label', '语义改写审阅')
-    expect(review.textContent ?? '').toContain('驶离港口。')
-    expect(within(review).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
-    expect(within(review).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
-    expect(container.querySelector('.rx-host, .aw-cm-host .rx-toolbar, .aw-rewrite-fallback')).toBeNull()
+    const toolbar = await waitForToolbar(container)
+    expect(within(toolbar).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
+    expect(container.querySelector('.aw-semantic-rewrite-review')).toBeNull()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+    expect(container.querySelector('.aw-rewrite-fallback')).toBeNull()
+    const host = await waitForRewriteHost(container)
+    expect(host.closest('[data-semantic-field="objective"]')).not.toBeNull()
+    expect(host.textContent ?? '').toContain('驶离港口。')
+    expect(host.textContent ?? '').not.toContain('离开港口。')
     expect(container.textContent ?? '').not.toContain('该板块改写适配中')
   })
 
@@ -1375,7 +1383,7 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(container.textContent ?? '').not.toContain('mystery')
   })
 
-  it('12b. aborted volume terminal clears semantic review; original volume content remains', async () => {
+  it('12b. aborted volume terminal clears rewrite surface; original volume content remains', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'volumeMap',
       value: VOLUME_RAW,
@@ -1580,7 +1588,7 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     const { container } = render(
       <MarkerRevisionProvider>
         <MarkersLoader issues={[storyIssue]} startStream={false}>
-          <StreamDriver>
+          <StreamDriver baseline={STORY_TEXT}>
             {(api) => {
               driver = api
               return <DeckHarness />
@@ -1840,7 +1848,7 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     expect(container.textContent ?? '').not.toContain('该板块改写适配中')
   })
 
-  it('T5-8c. volumeMap semantic review mounts — no CM6/raw editor', async () => {
+  it('T5-8c. volumeMap body projection + toolbar — no CM6/raw editor', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'volumeMap',
       value: VOLUME_RAW,
@@ -1852,11 +1860,12 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
       getDriver().delta('驶离港口。')
       getDriver().done('reviewing')
     })
-    await waitFor(() => {
-      expect(container.querySelector('.aw-semantic-rewrite-review')).not.toBeNull()
-    })
-    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .aw-cm-host .rx-toolbar')).toBeNull()
-    expect(container.textContent ?? '').toContain('语义改写审阅')
+    await waitForToolbar(container)
+    const host = await waitForRewriteHost(container)
+    expect(container.querySelector('.aw-semantic-rewrite-review')).toBeNull()
+    expect(container.querySelector('.aw-cm-host, .aw-rewrite-fallback')).toBeNull()
+    expect(host.closest('[data-semantic-field="objective"]')).not.toBeNull()
+    expect(host.textContent ?? '').toContain('驶离港口。')
     expect(container.textContent ?? '').not.toContain('该板块改写适配中')
   })
 
