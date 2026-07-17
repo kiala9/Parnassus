@@ -97,7 +97,7 @@ describe('parseSemanticTarget', () => {
 })
 
 describe('resolveSemanticIssueLocation provenance', () => {
-  it('requires semanticSourceHash matching live raw', () => {
+  it('requires modern provenance; legacy without hash stays unavailable', () => {
     expect(resolveSemanticIssueLocation(hookIssue(), HOOK_RAW)).toEqual({
       status: 'available',
       target: {
@@ -114,11 +114,43 @@ describe('resolveSemanticIssueLocation provenance', () => {
     })
   })
 
-  it('uses a distinct reason when semanticSourceHash mismatches live raw', () => {
-    expect(resolveSemanticIssueLocation(
-      hookIssue(),
-      `${HOOK_RAW}\n`,
-    )).toEqual({
+  it('live-reanchors when semanticSourceHash drifts but owner evidence stays unique', () => {
+    const drifted = serializeHookDocument([{
+      id: 'H001',
+      description: '谁动了玉佩',
+      type: 'mystery',
+      status: 'planted',
+      startChapter: 1,
+      lastAdvancedChapter: 1,
+      expectedPayoff: '卷末揭晓-改',
+      payoffTiming: 'mid-arc',
+      coreHook: true,
+      notes: '',
+    }])
+    expect(resolveSemanticIssueLocation(hookIssue(), drifted)).toEqual({
+      status: 'available',
+      target: {
+        section: 'pending_hooks',
+        recordId: 'H001',
+        field: 'description',
+      },
+    })
+  })
+
+  it('uses content-changed when owner evidence cannot uniquely re-anchor', () => {
+    const gone = serializeHookDocument([{
+      id: 'H001',
+      description: '完全不同',
+      type: 'mystery',
+      status: 'planted',
+      startChapter: 1,
+      lastAdvancedChapter: 1,
+      expectedPayoff: '卷末揭晓',
+      payoffTiming: 'mid-arc',
+      coreHook: true,
+      notes: '',
+    }])
+    expect(resolveSemanticIssueLocation(hookIssue(), gone)).toEqual({
       status: 'unavailable',
       reason: SEMANTIC_LOCATION_CONTENT_CHANGED,
     })

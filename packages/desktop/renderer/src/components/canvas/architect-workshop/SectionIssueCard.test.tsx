@@ -487,6 +487,18 @@ describe('SectionIssueCard shared controller', () => {
   })
 
   it('shows a stale semantic location reason once and keeps AI revise disabled', () => {
+    const goneHooks = serializeHookDocument([{
+      id: 'H001',
+      description: '完全不同',
+      type: 'mystery',
+      status: 'planted',
+      startChapter: 1,
+      lastAdvancedChapter: 1,
+      expectedPayoff: '卷末揭晓',
+      payoffTiming: 'mid-arc',
+      coreHook: true,
+      notes: '',
+    }])
     render(
       withMarkers(
         <SectionIssueCard
@@ -494,7 +506,7 @@ describe('SectionIssueCard shared controller', () => {
           status="open"
           variant="rail"
           field="pendingHooks"
-          sectionRaw={`${hookRaw}\n`}
+          sectionRaw={goneHooks}
           bookId="book-1"
           onManualEdit={vi.fn()}
         />,

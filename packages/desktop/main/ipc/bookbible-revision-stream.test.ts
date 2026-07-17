@@ -797,13 +797,13 @@ describe('bookbible native reviser coordinator', () => {
     expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(/位置不可用|无唯一/)
   })
 
-  it('uses semantic tools for Hook with valid target+sourceHash and conflicts on stale hash', async () => {
+  it('uses semantic tools for Hook with valid target+sourceHash; remints on stale hash when evidence stays unique', async () => {
     const hooks = validHooks()
     const hash = stableContentHash(hooks)
     const hookIssue = issue({
       id: 'issue-hook',
       section: 'pendingHooks',
-      evidence: '父亲名字旁的红点',
+      evidence: '伏笔描述',
       description: '改描述',
       suggestion: '改',
       semanticTargetAvailable: true,
@@ -894,7 +894,7 @@ describe('bookbible native reviser coordinator', () => {
       expect.objectContaining({ status: 'reviewing', section: 'pendingHooks' }),
     ]))
 
-    // stale sourceHash → conflict before tools
+    // Stale hash + same live text → live re-anchor remints and still authorizes.
     const staleIssue = {
       ...hookIssue,
       id: 'issue-stale',
@@ -911,7 +911,7 @@ describe('bookbible native reviser coordinator', () => {
       }],
     })
     const { runtime: runtime2, requests: req2 } = runtimeWithScript([
-      { toolCalls: [finishCall('x')] },
+      { toolCalls: [finishCall('x', [], '此处无需修改：证据已成立')] },
     ])
     const deps2 = makeDeps(tmpRoot, runtime2, req2)
     const started2 = startBookBibleRevisionStream({
@@ -926,10 +926,10 @@ describe('bookbible native reviser coordinator', () => {
       genId: vi.fn().mockReturnValue('session-stale'),
     })
     await started2.done
-    expect(req2).toHaveLength(0)
+    expect(req2.length).toBeGreaterThan(0)
     expect(deps2.calls).toContainEqual(expect.arrayContaining([
       'event:bookbible-revision-done',
-      expect.objectContaining({ status: 'conflict' }),
+      expect.objectContaining({ status: 'no_change', section: 'pendingHooks' }),
     ]))
   })
 
@@ -1028,6 +1028,245 @@ describe('bookbible native reviser coordinator', () => {
     expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(
       /semanticSourceHash|溯源|位置不可用/,
     )
+  })
+
+  it('reanchors persisted KR target against changed working sidecar before authorizing tools', async () => {
+    const original = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['独有证据句', '另一条'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const shifted = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['插入在前', '独有证据句', '另一条'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const volIssue = issue({
+      id: 'issue-kr',
+      section: 'volumeMap',
+      evidence: '独有证据句',
+      description: '改 KR',
+      suggestion: '改',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        list: 'keyResults',
+        index: 0,
+      },
+      semanticSourceHash: stableContentHash(original),
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+    })
+    const base = content({ volumeMap: original })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [volIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: content({ volumeMap: shifted }),
+      dirtyFields: ['volumeMap'],
+      updatedAt: '2026-07-17T00:00:00.000Z',
+      clientSessionId: 'after-accept-a',
+      saveSeq: 3,
+    })
+
+    const shiftedTarget = {
+      section: 'volume_map' as const,
+      volumeId: 'V001',
+      list: 'keyResults' as const,
+      index: 1,
+    }
+    const { runtime, requests } = runtimeWithScript([
+      (req) => {
+        const names = (req.tools ?? []).map((tool) => tool.name)
+        expect(names).toContain('write_field')
+        expect(names).not.toContain('replace_range')
+        return {
+          toolCalls: [{
+            type: 'toolCall',
+            id: 'call-write-kr',
+            name: 'write_field',
+            arguments: {
+              // Must use live shifted text — old index:0 would be unauthorized.
+              baselineRevision: draftRevision(shifted),
+              contentHash: stableContentHash(shifted),
+              target: shiftedTarget,
+              value: '独有证据句-改写',
+              issueIds: ['issue-kr'],
+              summary: '重锚后改 KR',
+            },
+          } as ToolCall],
+        }
+      },
+      {
+        toolCalls: [finishCall('call-finish-kr', ['issue-kr'], '完成')],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'volumeMap',
+      issueId: 'issue-kr',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(requests.length).toBeGreaterThan(0)
+    const userPrompt = String(
+      requests[0]?.messages.find((message) => message.role === 'user')?.content ?? '',
+    )
+    // Live re-anchor must authorize index:1 (persisted marker still says index:0).
+    expect(userPrompt).toContain(
+      'issue.semanticTarget={"section":"volume_map","volumeId":"V001","list":"keyResults","index":1}',
+    )
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-operation',
+      expect.objectContaining({
+        issueId: 'issue-kr',
+        section: 'volumeMap',
+      }),
+    ]))
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({ status: 'reviewing', section: 'volumeMap' }),
+    ]))
+  })
+
+  it('conflicts when working sidecar removes owner evidence (no tool loop)', async () => {
+    const original = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['独有证据句', '另一条'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const gone = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['完全不同', '另一条'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const volIssue = issue({
+      id: 'issue-kr-gone',
+      section: 'volumeMap',
+      evidence: '独有证据句',
+      description: '改 KR',
+      suggestion: '改',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        list: 'keyResults',
+        index: 0,
+      },
+      semanticSourceHash: stableContentHash(original),
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+    })
+    const base = content({ volumeMap: original })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [volIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: content({ volumeMap: gone }),
+      dirtyFields: ['volumeMap'],
+      updatedAt: '2026-07-17T00:00:00.000Z',
+      clientSessionId: 'after-accept-a',
+      saveSeq: 4,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      { toolCalls: [finishCall('x')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'volumeMap',
+      issueId: 'issue-kr-gone',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(requests).toHaveLength(0)
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({ status: 'conflict' }),
+    ]))
   })
 
   it('recovers after unauthorized semantic target then finishes reviewing', async () => {

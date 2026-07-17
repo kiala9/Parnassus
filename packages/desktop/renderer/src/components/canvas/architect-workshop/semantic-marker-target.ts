@@ -3,7 +3,6 @@
  * Optional contract fields may lag shared typings — read them here fail-closed.
  */
 import {
-  stableContentHash,
   parseHookDocument,
   repairHookDocument,
   repairVolumeMapDocument,
@@ -14,6 +13,11 @@ import {
   type VolumeMapField,
 } from '@muses/writing-formats'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import {
+  LIVE_REANCHOR_CONTENT_CHANGED,
+  LIVE_REANCHOR_UNAVAILABLE,
+  reanchorSemanticMarkerIssue,
+} from '../../../../../shared/semantic-marker-live-reanchor'
 
 /** Optional contract fields (Grok / shared may land incrementally). */
 export type MarkerIssueSemanticFields = {
@@ -28,10 +32,9 @@ export type MarkerIssueSemanticFields = {
 
 export type MarkerIssueWithSemantic = MarkerIssue & MarkerIssueSemanticFields
 
-export const SEMANTIC_LOCATION_UNAVAILABLE = '位置不可用'
-/** Live section text drifted from Marker-time provenance hash. */
-export const SEMANTIC_LOCATION_CONTENT_CHANGED =
-  '内容已变更，请保存并重审后重新定位'
+export const SEMANTIC_LOCATION_UNAVAILABLE = LIVE_REANCHOR_UNAVAILABLE
+/** Live section text drifted and could not be uniquely re-anchored. */
+export const SEMANTIC_LOCATION_CONTENT_CHANGED = LIVE_REANCHOR_CONTENT_CHANGED
 
 export type SemanticLocationUnavailableReason =
   | typeof SEMANTIC_LOCATION_UNAVAILABLE
@@ -204,8 +207,8 @@ function targetResolvesInDocument(
 }
 
 /**
- * Hook/volume: fail-closed without unique resolvable semantic target +
- * matching Marker-time source hash (provenance).
+ * Hook/volume: fail-closed without unique resolvable semantic target.
+ * Live hash drift uses shared owner-compatible re-anchor (StoryFrame-style).
  */
 export function resolveSemanticIssueLocation(
   issue: MarkerIssue,
@@ -215,31 +218,23 @@ export function resolveSemanticIssueLocation(
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
   }
 
-  const sourceHash = readSemanticSourceHash(issue)
-  if (!sourceHash) {
-    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
-  }
-  if (sourceHash !== stableContentHash(sectionRaw)) {
-    return { status: 'unavailable', reason: SEMANTIC_LOCATION_CONTENT_CHANGED }
+  const live = reanchorSemanticMarkerIssue(issue, sectionRaw)
+  if (live.status === 'unavailable') {
+    return { status: 'unavailable', reason: live.reason }
   }
 
-  const target = readSemanticTarget(issue)
-  if (!target) {
+  if (issue.section === 'pendingHooks' && live.target.section !== 'pending_hooks') {
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
   }
-
-  if (issue.section === 'pendingHooks' && target.section !== 'pending_hooks') {
-    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
-  }
-  if (issue.section === 'volumeMap' && target.section !== 'volume_map') {
+  if (issue.section === 'volumeMap' && live.target.section !== 'volume_map') {
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
   }
 
-  if (!targetResolvesInDocument(target, sectionRaw)) {
+  if (!targetResolvesInDocument(live.target, sectionRaw)) {
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
   }
 
-  return { status: 'available', target }
+  return { status: 'available', target: live.target }
 }
 
 /** CSS / DOM selectors for structured semantic highlight. */

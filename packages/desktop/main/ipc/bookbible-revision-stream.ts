@@ -34,6 +34,7 @@ import type {
   WorkingSidecar,
 } from '../../shared/ipc-contract'
 import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
+import { reanchorSemanticMarkerIssue } from '../../shared/semantic-marker-live-reanchor'
 import { requireWorkshopBookBible, serializeAcceptBookBibleFormatFailure } from './bookbible-format-gate.js'
 
 type SessionStatus = BookBibleRevisionPhase | 'applied'
@@ -131,6 +132,17 @@ export function startBookBibleRevisionStream(
     throw new Error(`Marker issue ${issue.id} belongs to ${issue.section}, not ${input.section}`)
   }
   const sectionText = readCurrentContent(input.draftIndex, revision.content, deps)[issue.section]
+  // Live re-anchor modern Hook/volume issues against current sidecar text before
+  // authorizing tools. Exact-hash gate in resolveLiveSemanticSession stays fail-closed
+  // on the reanchored issue.
+  const liveIssueResult = (
+    issue.section === 'pendingHooks' || issue.section === 'volumeMap'
+  )
+    ? reanchorSemanticMarkerIssue(issue, sectionText)
+    : null
+  const authorizedIssue = liveIssueResult?.status === 'unavailable'
+    ? issue
+    : (liveIssueResult?.issue ?? issue)
   const sessionId = deps.genId()
   const controller = new AbortController()
   linkParentAbort(controller, deps.parentSignal)
@@ -140,8 +152,8 @@ export function startBookBibleRevisionStream(
     bookRoot: deps.bookRoot,
     draftIndex: input.draftIndex,
     baseRevision: input.baseRevision,
-    issueId: issue.id,
-    section: issue.section,
+    issueId: authorizedIssue.id,
+    section: authorizedIssue.section,
     baselineRevision: scratch.revision,
     originalText: sectionText,
     scratch,
@@ -156,7 +168,12 @@ export function startBookBibleRevisionStream(
   // returned session can remain stuck in running with no replay source.
   const done = new Promise<void>((resolve) => {
     setImmediate(() => {
-      void runNativeRevision(input, issue, session, deps).then(resolve)
+      if (liveIssueResult?.status === 'unavailable') {
+        finishSession(session, deps, 'conflict', liveIssueResult.reason)
+        resolve()
+        return
+      }
+      void runNativeRevision(input, authorizedIssue, session, deps).then(resolve)
     })
   })
   return {
