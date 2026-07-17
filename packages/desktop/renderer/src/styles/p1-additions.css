@@ -1138,6 +1138,10 @@
   background:transparent;color:inherit;font:inherit;outline:none;
   resize:none;
 }
+.aw-volume-autosize{
+  overflow:hidden;resize:none;field-sizing:content;
+  overflow-wrap:anywhere;white-space:pre-wrap;
+}
 .aw-volume-inline-title:focus,
 .aw-volume-inline-block:focus{
   box-shadow:inset 0 -1px 0 var(--brand);
@@ -1155,6 +1159,7 @@
   overflow:auto;padding:9px;
   scrollbar-width:thin;scrollbar-color:var(--surface-hover-strong) transparent;
 }
+.aw-volume-panel-body>*{flex-shrink:0}
 .aw-volume-card-body.aw-volume-form-body{
   display:flex;flex-direction:column;gap:10px;
 }
@@ -1167,11 +1172,13 @@
   padding-bottom:8px;border-bottom:1px solid var(--border-subtle);
 }
 .aw-volume-context-value{
-  margin:0;color:var(--text-2);
+  min-height:2.9em;margin:0;color:var(--text-2);
   font:500 8.6px/1.45 var(--font-sans);
   overflow-wrap:anywhere;white-space:pre-wrap;
 }
-textarea.aw-volume-context-value{min-height:25px}
+.aw-volume-panel-body .aw-volume-context-value{
+  font:500 8.6px/1.45 var(--font-sans);
+}
 .aw-volume-panel-body .aw-volume-objective.aw-volume-inline-block{
   font:550 9px/1.48 var(--font-sans);
 }
@@ -1181,19 +1188,22 @@ textarea.aw-volume-context-value{min-height:25px}
 .aw-volume-panel-body .aw-volume-list-head .aw-volume-label{margin-bottom:0}
 .aw-volume-panel-body .aw-volume-list>li{
   grid-template-columns:18px minmax(0,1fr) auto;
-  gap:5px;
+  align-items:start;gap:5px;
 }
 .aw-volume-panel-body .aw-volume-kr-index{
-  align-self:center;color:var(--gold);font:650 7.4px/1.4 var(--font-mono);
+  align-self:start;padding-top:2px;
+  color:var(--gold);font:650 7.4px/1.4 var(--font-mono);
 }
 .aw-volume-panel-body .aw-volume-inline-kr{
-  padding:2px 0;border-color:transparent;border-radius:0;
+  box-sizing:border-box;width:100%;min-width:0;min-height:1.38em;
+  display:block;margin:0;padding:2px 0;border:0;border-radius:0;outline:none;
   background:transparent;color:var(--text-2);font:400 8.2px/1.38 var(--font-sans);
 }
 .aw-volume-panel-body .aw-volume-inline-kr:focus{
   border-color:transparent;background:transparent;
   box-shadow:inset 0 -1px 0 var(--brand);
 }
+.aw-volume-panel-body .aw-volume-list-actions{align-self:start}
 .aw-volume-main{min-width:0}
 .aw-volume-facts{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
@@ -1203,9 +1213,15 @@ textarea.aw-volume-context-value{min-height:25px}
   padding:6px 7px;border:1px solid var(--border-subtle);border-radius:var(--r-xs);
   background:var(--surface-hover-subtle);
 }
-.aw-volume-fact p{margin:0;color:var(--text-2);font:400 8.2px/1.42 var(--font-sans)}
+.aw-volume-fact p,
+.aw-volume-fact .aw-volume-inline-block{
+  min-height:2.84em;margin:0;color:var(--text-2);font:400 8.2px/1.42 var(--font-sans);
+}
 .aw-volume-fact[data-kind="irreversible"]{border-color:color-mix(in srgb,var(--brand) 28%,var(--border-subtle))}
-.aw-volume-objective{margin:0 0 8px;color:var(--text-2);font:550 9px/1.48 var(--font-sans)}
+.aw-volume-objective{
+  min-height:2.96em;margin:0 0 8px;
+  color:var(--text-2);font:550 9px/1.48 var(--font-sans);
+}
 .aw-volume-krs{display:grid;align-content:start;gap:4px}
 .aw-volume-kr{display:grid;grid-template-columns:18px minmax(0,1fr);gap:5px;color:var(--text-2);font:400 8.2px/1.38 var(--font-sans)}
 .aw-volume-kr b{color:var(--gold);font:650 7.4px/1.4 var(--font-mono)}
@@ -1281,8 +1297,7 @@ textarea.aw-volume-context-value{min-height:25px}
   box-sizing:border-box;width:100%;min-width:0;min-height:2.8em;
   margin:0;padding:0;border:0;border-radius:0;
   background:transparent;color:inherit;
-  overflow:hidden;font:400 8px/1.4 var(--font-sans);outline:none;resize:none;
-  field-sizing:content;
+  font:400 8px/1.4 var(--font-sans);outline:none;
 }
 .aw-volume-principle-text:focus{
   box-shadow:inset 0 -1px 0 var(--brand);
@@ -4458,11 +4473,11 @@ textarea.aw-volume-context-value{min-height:25px}
 .aw-volume-create-actions{display:flex;justify-content:flex-end;gap:6px}
 .aw-volume-pacing-empty{font:400 11.5px var(--font-sans);color:var(--text-4)}
 .aw-volume-pacing-create{display:flex;flex-direction:column;gap:8px}
-.aw-volume-pacing-create>input{
+.aw-volume-pacing-create>:is(input,textarea){
   box-sizing:border-box;width:100%;
   padding:6px 8px;background:var(--surface-hover);
   border:1px solid var(--border-subtle);border-radius:var(--r-sm);
-  font:400 12px var(--font-sans);color:var(--text-1);outline:none;
+  font:400 12px/1.45 var(--font-sans);color:var(--text-1);outline:none;
 }
 .aw-volume-empty,
 .aw-volume-format-error{

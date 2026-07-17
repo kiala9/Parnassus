@@ -138,6 +138,63 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(container.querySelector('.aw-volume-workshop > .aw-volume-add')).toBeNull()
   })
 
+  it('uses content-sized multiline controls and preserves their text across view modes', () => {
+    const onContentChange = vi.fn()
+    const { container, rerender } = render(
+      <VolumeWorkshopEditor raw={RAW} onContentChange={onContentChange} disabled={false} />,
+    )
+
+    const narrativeFields = [
+      screen.getByLabelText('V001 主题'),
+      screen.getByLabelText('V001 情绪弧'),
+      screen.getByLabelText('V001 目标'),
+      screen.getByLabelText('V001 关键结果 1'),
+      screen.getByLabelText('V001 桥接承诺'),
+      screen.getByLabelText('V001 不可逆事件'),
+    ]
+    for (const field of narrativeFields) {
+      expect(field).toBeInstanceOf(HTMLTextAreaElement)
+      expect(field).toHaveClass('aw-volume-autosize')
+    }
+
+    const keyResult = screen.getByLabelText('V001 关键结果 1')
+    fireEvent.change(keyResult, { target: { value: '第一行\r\n第二行' } })
+    expect(keyResult).toHaveValue('第一行 第二行')
+    expect(onContentChange).toHaveBeenLastCalledWith(expect.stringContaining('1. 第一行 第二行'))
+
+    const addKeyResult = container.querySelector<HTMLButtonElement>(
+      '[data-volume-id="V001"] .aw-volume-list-add',
+    )!
+    fireEvent.click(addKeyResult)
+    const newKeyResult = screen.getByLabelText('V001 新关键结果')
+    fireEvent.change(newKeyResult, { target: { value: '新增第一行\n新增第二行' } })
+    expect(newKeyResult).toHaveValue('新增第一行 新增第二行')
+    fireEvent.click(screen.getByRole('button', { name: '确认添加' }))
+    expect(onContentChange).toHaveBeenLastCalledWith(
+      expect.stringContaining('3. 新增第一行 新增第二行'),
+    )
+
+    const emotionalArc = screen.getByLabelText('V001 情绪弧')
+    const expandedArc = '这段内容跨越多行，并由文字自动撑起输入区域。\n切换模式后也保持完整。'
+    fireEvent.change(emotionalArc, {
+      target: { value: expandedArc },
+    })
+
+    expect(keyResult).toHaveAttribute('rows', '1')
+    expect(onContentChange).toHaveBeenLastCalledWith(expect.stringContaining(expandedArc))
+    const updatedRaw = onContentChange.mock.lastCall?.[0] as string
+
+    rerender(<VolumeWorkshopEditor raw={updatedRaw} onContentChange={onContentChange} disabled />)
+    const readOnlyArc = container.querySelector('[data-semantic-field="emotionalArc"]')
+    expect(readOnlyArc).toHaveTextContent('这段内容跨越多行，并由文字自动撑起输入区域。')
+    expect(readOnlyArc).toHaveTextContent('切换模式后也保持完整。')
+
+    rerender(
+      <VolumeWorkshopEditor raw={updatedRaw} onContentChange={onContentChange} disabled={false} />,
+    )
+    expect(screen.getByLabelText('V001 情绪弧')).toHaveValue(expandedArc)
+  })
+
   it('recenters against the expanded card geometry instead of the collapsed spine', () => {
     let nextFrameId = 0
     const frames = new Map<number, FrameRequestCallback>()

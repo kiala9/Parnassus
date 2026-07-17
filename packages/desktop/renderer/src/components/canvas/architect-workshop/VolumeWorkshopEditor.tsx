@@ -128,6 +128,10 @@ function cancelCommentFrame(id: number | null): void {
   }
 }
 
+function normalizeInlineListItem(value: string): string {
+  return value.replace(/\r\n?|\n/gu, ' ')
+}
+
 function cloneDocument(document: VolumeMapDocumentV1): VolumeMapDocumentV1 {
   return {
     volumes: document.volumes.map((volume) => ({
@@ -642,7 +646,7 @@ function VolumeInlinePanel({
             <span className="aw-volume-label">Theme</span>
             {editing ? (
               <textarea
-                className="aw-volume-inline-block aw-volume-context-value"
+                className="aw-volume-inline-block aw-volume-context-value aw-volume-autosize"
                 aria-label={`${volume.id} 主题`}
                 data-semantic-field="theme"
                 rows={2}
@@ -666,7 +670,7 @@ function VolumeInlinePanel({
             <span className="aw-volume-label">Emotional Arc</span>
             {editing ? (
               <textarea
-                className="aw-volume-inline-block aw-volume-context-value"
+                className="aw-volume-inline-block aw-volume-context-value aw-volume-autosize"
                 aria-label={`${volume.id} 情绪弧`}
                 data-semantic-field="emotionalArc"
                 rows={2}
@@ -692,7 +696,7 @@ function VolumeInlinePanel({
           <span className="aw-volume-label">Objective</span>
           {editing ? (
             <textarea
-              className="aw-volume-inline-block aw-volume-objective"
+              className="aw-volume-inline-block aw-volume-objective aw-volume-autosize"
               aria-label={`${volume.id} 目标`}
               data-semantic-field="objective"
               rows={2}
@@ -731,13 +735,17 @@ function VolumeInlinePanel({
               {volume.keyResults.map((item, krIndex) => (
                 <li key={`${volume.id}-kr-${krIndex}`}>
                   <b className="aw-volume-kr-index">{`KR${krIndex + 1}`}</b>
-                  <input
-                    className="aw-volume-inline-kr"
+                  <textarea
+                    className="aw-volume-inline-kr aw-volume-autosize"
                     aria-label={`${volume.id} 关键结果 ${krIndex + 1}`}
                     data-semantic-list="keyResults"
                     data-semantic-index={krIndex}
+                    rows={1}
                     value={item}
-                    onChange={(event) => onUpdateKeyResult(krIndex, event.target.value)}
+                    onChange={(event) => onUpdateKeyResult(
+                      krIndex,
+                      normalizeInlineListItem(event.target.value),
+                    )}
                   />
                   <div className="aw-volume-list-actions">
                     <button
@@ -798,11 +806,15 @@ function VolumeInlinePanel({
           )}
           {editing && draftOpen && newKeyResultDraft ? (
             <div className="aw-volume-pacing-create" role="group" aria-label="新关键结果">
-              <input
+              <textarea
+                className="aw-volume-autosize"
                 aria-label={`${volume.id} 新关键结果`}
                 autoFocus
+                rows={1}
                 value={newKeyResultDraft.text}
-                onChange={(event) => onChangeKeyResultDraft(event.target.value)}
+                onChange={(event) => onChangeKeyResultDraft(
+                  normalizeInlineListItem(event.target.value),
+                )}
               />
               <div className="aw-volume-create-actions">
                 <button type="button" onClick={onCancelKeyResultDraft}>取消</button>
@@ -822,7 +834,7 @@ function VolumeInlinePanel({
             <span className="aw-volume-label">卷间承诺</span>
             {editing ? (
               <textarea
-                className="aw-volume-inline-block"
+                className="aw-volume-inline-block aw-volume-autosize"
                 aria-label={`${volume.id} 桥接承诺`}
                 data-semantic-field="bridgePromise"
                 rows={2}
@@ -847,7 +859,7 @@ function VolumeInlinePanel({
             <span className="aw-volume-label">不可逆事件</span>
             {editing ? (
               <textarea
-                className="aw-volume-inline-block"
+                className="aw-volume-inline-block aw-volume-autosize"
                 aria-label={`${volume.id} 不可逆事件`}
                 data-semantic-field="irreversibleEvent"
                 rows={2}
@@ -2165,7 +2177,7 @@ export function VolumeWorkshopEditor({
                             <li key={`pacing-${index}`}>
                               <div className="aw-volume-principle-card">
                                 <textarea
-                                  className="aw-volume-principle-text"
+                                  className="aw-volume-principle-text aw-volume-autosize"
                                   aria-label={`节奏原则 ${index + 1}`}
                                   data-semantic-list="pacingPrinciples"
                                   data-semantic-index={index}
@@ -2206,7 +2218,7 @@ export function VolumeWorkshopEditor({
                             <li className="is-draft">
                               <div className="aw-volume-principle-card">
                                 <textarea
-                                  className="aw-volume-principle-text"
+                                  className="aw-volume-principle-text aw-volume-autosize"
                                   aria-label="新节奏原则"
                                   autoFocus
                                   rows={3}
