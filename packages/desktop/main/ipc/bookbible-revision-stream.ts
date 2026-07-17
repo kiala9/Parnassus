@@ -24,6 +24,7 @@ import {
   type BookBibleDraft,
   type EditableField,
 } from '../sessions/bookbible-draft-store'
+import { allocateServerOwnedSaveSeq } from '../sessions/live-bible-edit'
 import type {
   BookBibleRevisionPhase,
   IpcRequest,
@@ -198,7 +199,7 @@ export async function acceptBookBibleRevision(
     BookBibleRevisionStreamDeps,
     'bookRoot' | 'nextSaveSeq' | 'revisionSessions' | 'broadcast'
   >,
-): Promise<{ content: string; rebased: boolean }> {
+): Promise<{ content: string; rebased: boolean; saveSeq: number }> {
   const session = deps.revisionSessions.get(input.sessionId)
   if (!session) throw new Error(`Revision session ${input.sessionId} not found`)
   if (session.bookRoot !== deps.bookRoot) {
@@ -248,6 +249,11 @@ export async function acceptBookBibleRevision(
   // Failure: BookBibleFormatGateError carries formatReport; no base/sidecar write.
   const gate = requireWorkshopBookBible(proposedContent)
 
+  const saveSeq = allocateServerOwnedSaveSeq({
+    committedSeq: draft.committedSeq,
+    existingSaveSeq: previousSidecar?.saveSeq,
+    candidate: deps.nextSaveSeq(),
+  })
   const nextSidecar: WorkingSidecar = {
     baseRevision: session.baseRevision,
     content: gate.content,
@@ -257,7 +263,7 @@ export async function acceptBookBibleRevision(
     ])),
     updatedAt: new Date().toISOString(),
     clientSessionId: 'bookbible-native-reviser',
-    saveSeq: deps.nextSaveSeq(),
+    saveSeq,
     formatReport: gate.formatReport,
   }
 
@@ -271,7 +277,7 @@ export async function acceptBookBibleRevision(
 
   session.status = 'applied'
   deps.revisionSessions.delete(session.sessionId)
-  return { content: gate.content[session.section], rebased }
+  return { content: gate.content[session.section], rebased, saveSeq }
 }
 
 /**
@@ -287,7 +293,12 @@ export async function acceptBookBibleRevisionForIpc(
 ): Promise<IpcResponse['pipeline:accept-bookbible-revision']> {
   try {
     const accepted = await acceptBookBibleRevision(input, deps)
-    return { ok: true, content: accepted.content, rebased: accepted.rebased }
+    return {
+      ok: true,
+      content: accepted.content,
+      rebased: accepted.rebased,
+      saveSeq: accepted.saveSeq,
+    }
   } catch (error) {
     const typed = serializeAcceptBookBibleFormatFailure(error)
     if (typed) return typed

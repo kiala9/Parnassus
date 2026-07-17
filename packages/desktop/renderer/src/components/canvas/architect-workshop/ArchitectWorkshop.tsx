@@ -664,8 +664,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     }
   }, [editState.mode, activeDraft, editDispatch])
 
-  const handleAcceptRevision = useCallback((field: EditableField, mergedContent: string) => {
-    editDispatch({ type: 'APPLY_AI_REVISION', field, value: mergedContent })
+  const handleAcceptRevision = useCallback((field: EditableField, mergedContent: string, saveSeq: number) => {
+    editDispatch({ type: 'APPLY_AI_REVISION', field, value: mergedContent, saveSeq })
   }, [editDispatch])
 
   /**

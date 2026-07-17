@@ -77,6 +77,7 @@ beforeEach(() => {
         ok: true as const,
         content: 'Hello cosmos of legends and maps.',
         rebased: false,
+        saveSeq: 10,
       })),
       stopBookBibleRevisionStream: vi.fn(async () => undefined),
       readWorkingSidecar: vi.fn(async () => null),
@@ -493,7 +494,7 @@ function harness(opts: {
   issues: readonly MarkerIssue[]
   startStream?: boolean
   isEditing?: boolean
-  onAcceptRevision?: (field: EditableField, merged: string) => void
+  onAcceptRevision?: (field: EditableField, merged: string, saveSeq: number) => void
   annotationOff?: boolean
 }) {
   const issues = opts.issues
@@ -558,7 +559,7 @@ function harnessWithDriver(opts: {
   field: EditableField
   value: string
   issues: readonly MarkerIssue[]
-  onAcceptRevision?: (field: EditableField, merged: string) => void
+  onAcceptRevision?: (field: EditableField, merged: string, saveSeq: number) => void
   annotationOff?: boolean
 }) {
   let driver: {
@@ -1879,6 +1880,7 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
       ok: true,
       content: sidecarField,
       rebased: false,
+      saveSeq: 42,
     })
     const onAcceptRevision = vi.fn()
     const { ui, getDriver } = harnessWithDriver({
@@ -1900,7 +1902,7 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
       fireEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
     })
     await waitFor(() => {
-      expect(onAcceptRevision).toHaveBeenCalledWith('storyFrame', sidecarField)
+      expect(onAcceptRevision).toHaveBeenCalledWith('storyFrame', sidecarField, 42)
       expect(container.querySelector('.rx-host, .rx-toolbar')).toBeNull()
     })
   })

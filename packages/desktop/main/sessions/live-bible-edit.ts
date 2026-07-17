@@ -30,8 +30,29 @@ export interface CommitLiveBibleEditInput {
   nextSaveSeq: () => number
 }
 
+/**
+ * Server-owned monotonic saveSeq: strictly greater than the persisted floor.
+ * Candidate may come from a process counter / Date.now(); never use this to
+ * silently raise a renderer-supplied autosave seq (pass that through as-is).
+ */
+export function allocateServerOwnedSaveSeq(input: {
+  readonly committedSeq?: number | undefined
+  readonly existingSaveSeq?: number | undefined
+  readonly candidate: number
+}): number {
+  const floor = Math.max(input.committedSeq ?? 0, input.existingSaveSeq ?? 0)
+  return Math.max(input.candidate, floor + 1)
+}
+
 export function commitLiveBibleEdit(input: CommitLiveBibleEditInput): { revision: number } {
   const { draftIndex, draft } = requireFinalBibleDraft(input.bookRoot)
+  // Floor must include the current working sidecar before we delete it.
+  const existing = bookBibleDraftStore.readWorkingSidecar(input.bookRoot, draftIndex)
+  const saveSeq = allocateServerOwnedSaveSeq({
+    committedSeq: draft.committedSeq,
+    existingSaveSeq: existing?.saveSeq,
+    candidate: input.nextSaveSeq(),
+  })
   bookBibleDraftStore.deleteWorkingSidecar(input.bookRoot, draftIndex)
   const baseRevision = input.baseRevision ?? draft.activeRevision ?? 1
   const sidecar = buildWorkingSidecar(
@@ -39,7 +60,7 @@ export function commitLiveBibleEdit(input: CommitLiveBibleEditInput): { revision
     baseRevision,
     input.edited,
     input.clientSessionId,
-    input.nextSaveSeq(),
+    saveSeq,
   )
   bookBibleDraftStore.writeWorkingSidecar(input.bookRoot, draftIndex, sidecar)
   const revision = bookBibleDraftStore.commitSidecar(
@@ -69,7 +90,7 @@ export function buildWorkingSidecar(
   baseRevision: number,
   edited: BookBibleDraftContent,
   clientSessionId: string | undefined,
-  saveSeq: number | undefined,
+  saveSeq: number,
   formatReport?: WorkingSidecar['formatReport'],
 ): WorkingSidecar {
   const baseContent = findDraftRevision(draft, baseRevision).content
@@ -80,7 +101,7 @@ export function buildWorkingSidecar(
     dirtyFields,
     updatedAt: new Date().toISOString(),
     clientSessionId: clientSessionId ?? 'manual-edit',
-    saveSeq: saveSeq ?? Date.now(),
+    saveSeq,
     // Only attach when provided and content-aligned by the caller.
     // Ungated autosave omits this so a prior report cannot outlive content edits.
     ...(formatReport ? { formatReport } : {}),

@@ -348,12 +348,94 @@ describe('bookbible native reviser coordinator', () => {
     expect(accepted).toEqual({
       content: '开头文本。角色新文本。结尾文本。',
       rebased: false,
+      saveSeq: 10,
     })
     expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.roles).toBe(
       '开头文本。角色新文本。结尾文本。',
     )
     expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisionStates?.[1]?.markerIssueStates?.['issue-1'])
       .toBe('accepted')
+  })
+
+  it('accepts when committedSeq exceeds nextSaveSeq candidate by allocating above floor', async () => {
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    seedDraft(tmpRoot, [issue()], roles)
+    bookBibleDraftStore.update(tmpRoot, 1, { committedSeq: 100 })
+    const baselineRevision = draftRevision(roles)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', baselineRevision, '角色旧文本', '角色新文本')] },
+      { toolCalls: [finishCall('call-2')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    // Candidate 10 would be stale vs committedSeq 100 without server-owned allocation.
+    vi.mocked(deps.nextSaveSeq).mockReset().mockReturnValue(10)
+
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    const accepted = await acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: 'session-1',
+    }, deps)
+    expect(accepted).toMatchObject({
+      content: '开头文本。角色新文本。结尾文本。',
+      rebased: false,
+    })
+    const sidecar = bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)
+    expect(sidecar).not.toBeNull()
+    expect(accepted.saveSeq).toBe(sidecar!.saveSeq)
+    expect(accepted.saveSeq).toBeGreaterThan(100)
+    expect(sidecar?.content.roles).toBe('开头文本。角色新文本。结尾文本。')
+  })
+
+  it('accepts when existing sidecar saveSeq exceeds candidate by allocating above floor', async () => {
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    seedDraft(tmpRoot, [issue()], roles)
+    const baselineRevision = draftRevision(roles)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', baselineRevision, '角色旧文本', '角色新文本')] },
+      { toolCalls: [finishCall('call-2')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    vi.mocked(deps.nextSaveSeq).mockReset().mockReturnValue(10)
+
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: content({ roles }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-07-13T00:00:00.000Z',
+      clientSessionId: 'manual',
+      saveSeq: 50,
+    })
+
+    await expect(acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: 'session-1',
+    }, deps)).resolves.toMatchObject({
+      content: '开头文本。角色新文本。结尾文本。',
+      rebased: false,
+    })
+    const sidecar = bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)
+    expect(sidecar?.saveSeq).toBeGreaterThan(50)
   })
 
   it('projects insert operations and accepts via exact-anchor rebase when baseline moved', async () => {

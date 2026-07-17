@@ -229,6 +229,7 @@ beforeEach(() => {
         ok: true as const,
         content: 'ACCEPTED',
         rebased: false,
+        saveSeq: 10,
       })),
       stopBookBibleRevisionStream: vi.fn(async () => undefined),
       readWorkingSidecar: vi.fn(async () => null),
@@ -333,7 +334,7 @@ describe('useSectionRewrite', () => {
     startReviewingSlot(harness)
 
     const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
-    const acceptDeferred = deferred<{ ok: true; content: string; rebased: boolean }>()
+    const acceptDeferred = deferred<{ ok: true; content: string; rebased: boolean; saveSeq: number }>()
     accept.mockReturnValueOnce(acceptDeferred.promise)
 
     let operation: Promise<void> | undefined
@@ -350,11 +351,11 @@ describe('useSectionRewrite', () => {
     expect(harness.result.current.rewrite.slot?.phase).toBe('done')
 
     await act(async () => {
-      acceptDeferred.resolve({ ok: true, content: 'ACCEPTED', rebased: false })
+      acceptDeferred.resolve({ ok: true, content: 'ACCEPTED', rebased: false, saveSeq: 10 })
       await operation
     })
 
-    expect(onContentAccepted).toHaveBeenCalledWith('ACCEPTED')
+    expect(onContentAccepted).toHaveBeenCalledWith('ACCEPTED', 10)
     expect(harness.result.current.rewrite.slot).toBeNull()
     expect(harness.result.current.marker.state).toMatchObject({
       issueStates: { 'issue-1': 'accepted' },
@@ -378,7 +379,7 @@ describe('useSectionRewrite', () => {
       await operation
     })
 
-    expect(onContentAccepted).toHaveBeenCalledWith('ACCEPTED')
+    expect(onContentAccepted).toHaveBeenCalledWith('ACCEPTED', 10)
     expect(console.warn).toHaveBeenCalledWith('acceptBookBibleRevision failed:', sentinel)
     expect(harness.result.current.rewrite.slot).toMatchObject({
       sessionId: 'session-1',
@@ -780,7 +781,7 @@ describe('useSectionRewrite', () => {
   })
 
   it('serializes accept against competing accept, restore, retry, and stop actions', async () => {
-    const acceptDeferred = deferred<{ ok: true; content: string; rebased: boolean }>()
+    const acceptDeferred = deferred<{ ok: true; content: string; rebased: boolean; saveSeq: number }>()
     const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
     accept.mockReturnValue(acceptDeferred.promise)
     const onContentAccepted = vi.fn()
@@ -812,7 +813,7 @@ describe('useSectionRewrite', () => {
       startCalls: vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream).mock.calls.length,
       phase: harness.result.current.rewrite.slot?.phase,
     }
-    acceptDeferred.resolve({ ok: true, content: 'ACCEPTED', rebased: false })
+    acceptDeferred.resolve({ ok: true, content: 'ACCEPTED', rebased: false, saveSeq: 10 })
     await act(async () => {
       await Promise.all([owner, duplicate, restore, retry])
     })
@@ -828,7 +829,7 @@ describe('useSectionRewrite', () => {
   })
 
   it('does not let a stale accept project or clear an externally replaced session', async () => {
-    const acceptDeferred = deferred<{ ok: true; content: string; rebased: boolean }>()
+    const acceptDeferred = deferred<{ ok: true; content: string; rebased: boolean; saveSeq: number }>()
     const accept = vi.mocked(window.muses!.pipeline.acceptBookBibleRevision)
     accept.mockReturnValueOnce(acceptDeferred.promise)
     const onContentAccepted = vi.fn()
@@ -866,7 +867,7 @@ describe('useSectionRewrite', () => {
     })
     expect(harness.result.current.rewrite.slot?.sessionId).toBe('session-replacement')
 
-    acceptDeferred.resolve({ ok: true, content: 'ACCEPTED', rebased: false })
+    acceptDeferred.resolve({ ok: true, content: 'ACCEPTED', rebased: false, saveSeq: 10 })
     await act(async () => {
       await owner
     })

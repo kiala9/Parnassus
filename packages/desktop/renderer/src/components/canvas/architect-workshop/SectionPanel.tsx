@@ -109,7 +109,7 @@ export interface SectionPanelProps {
   markerIssueStates?: MarkerIssueStates
   /** Required when marker AI-revise IPC needs to be triggered. */
   bookId?: string
-  onAcceptRevision?: (field: EditableField, mergedContent: string) => void
+  onAcceptRevision?: (field: EditableField, mergedContent: string, saveSeq: number) => void
   /**
    * Typed accept format-gate failure — ArchitectWorkshop latches repair UI.
    * Pass the complete BookBibleFormatReport (do not reconstruct from copy).
@@ -315,7 +315,7 @@ export function SectionPanel({
     ...(bookId !== undefined ? { bookId } : {}),
     ...(onAcceptRevision
       ? {
-          onContentAccepted: (merged: string) => onAcceptRevision(field, merged),
+          onContentAccepted: (merged: string, saveSeq: number) => onAcceptRevision(field, merged, saveSeq),
         }
       : {}),
     ...(onAcceptFormatFailure

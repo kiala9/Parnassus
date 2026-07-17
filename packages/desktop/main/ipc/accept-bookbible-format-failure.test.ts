@@ -346,7 +346,7 @@ describe('acceptBookBibleRevisionForIpc', () => {
       sessionId: session.sessionId,
     }, deps)
 
-    expect(result).toEqual({ ok: true, content: next, rebased: false })
+    expect(result).toEqual({ ok: true, content: next, rebased: false, saveSeq: 10 })
     expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.volumeMap).toBe(next)
     expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisionStates?.[1]?.markerIssueStates?.['vol-issue'])
       .toBe('accepted')

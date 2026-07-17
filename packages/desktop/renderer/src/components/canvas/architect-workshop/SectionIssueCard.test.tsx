@@ -233,6 +233,7 @@ beforeEach(() => {
         ok: true as const,
         content: 'accepted body',
         rebased: false,
+        saveSeq: 10,
       })),
       stopBookBibleRevisionStream: vi.fn(async () => undefined),
     },

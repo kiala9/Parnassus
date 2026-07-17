@@ -1340,7 +1340,7 @@ export interface IpcResponse {
   'pipeline:start-bookbible-batch-revision': { batchId: string }
   'pipeline:stop-bookbible-revision-stream': void
   'pipeline:accept-bookbible-revision':
-    | { ok: true; content: string; rebased: boolean }
+    | { ok: true; content: string; rebased: boolean; saveSeq: number }
     | {
         ok: false
         code: 'format_needs_input' | 'format_invalid'

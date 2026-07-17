@@ -55,7 +55,7 @@ export type DraftEditAction =
     }
   | { type: 'TOGGLE_FIELD'; field: EditableField }
   | { type: 'UPDATE_FIELD'; field: EditableField; value: string }
-  | { type: 'APPLY_AI_REVISION'; field: EditableField; value: string }
+  | { type: 'APPLY_AI_REVISION'; field: EditableField; value: string; saveSeq: number }
   | { type: 'CANCEL_EDIT' }
   | { type: 'START_COMMIT'; label?: string }
   | { type: 'START_FORK'; label: string }
@@ -173,7 +173,7 @@ export function draftEditReducer(
           editDraft: { ...state.original, [action.field]: action.value },
           original: state.original,
           editingFields: [action.field],
-          saveSeq: 0,
+          saveSeq: action.saveSeq,
           restoredFromSidecar: false,
           error: null,
         }
@@ -183,6 +183,7 @@ export function draftEditReducer(
           ...state,
           editDraft: { ...state.editDraft, [action.field]: action.value },
           editingFields: addEditingField(state.editingFields, action.field),
+          saveSeq: action.saveSeq,
         }
       }
       return state

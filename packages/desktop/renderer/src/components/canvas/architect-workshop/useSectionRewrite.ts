@@ -62,7 +62,7 @@ export function useSectionRewrite(args: {
   field: EditableField
   issues: readonly MarkerIssue[]
   bookId?: string
-  onContentAccepted?: (content: string) => void
+  onContentAccepted?: (content: string, saveSeq: number) => void
   /** Typed accept format-gate failure — pass the complete report upstream. */
   onAcceptFormatFailure?: (report: BookBibleFormatReport) => void
 }): UseSectionRewriteReturn {
@@ -184,7 +184,7 @@ export function useSectionRewrite(args: {
         return
       }
       setAcceptError(null)
-      args.onContentAccepted?.(accepted.content)
+      args.onContentAccepted?.(accepted.content, accepted.saveSeq)
       markerCtx.dispatch({
         type: 'AI_REVISE_ACCEPT',
         issueId,

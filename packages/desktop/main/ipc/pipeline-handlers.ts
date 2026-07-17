@@ -161,6 +161,7 @@ import {
 } from './bookbible-format-gate.js'
 import { toBibleSnapshotRef } from '../sessions/bible-snapshot-projection.js'
 import {
+  allocateServerOwnedSaveSeq,
   buildWorkingSidecar,
   findDraftRevision,
   requireFinalBibleDraft as requireFinalBibleDraftByRoot,
@@ -2947,13 +2948,21 @@ export function registerPipelineHandlers(
 
       // Autosave: ungated incomplete form OK; never carry a stale formatReport
       // (buildWorkingSidecar omits report unless the caller passes one).
+      // Explicit renderer saveSeq passes through (stale → fail-closed). Missing
+      // seq is server-owned: allocate > max(committedSeq, existing.saveSeq).
       if (input.isAutoSave) {
+        const saveSeq = resolveManualBookBibleSaveSeq(
+          current.summary.path,
+          draftIndex,
+          draft,
+          input.saveSeq,
+        )
         const sidecar = buildWorkingSidecar(
           draft,
           baseRevision,
           input.edited,
           input.clientSessionId,
-          input.saveSeq,
+          saveSeq,
         )
         bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, sidecar)
         return { draftIndex, revision: baseRevision }
@@ -2964,24 +2973,36 @@ export function registerPipelineHandlers(
       if (gate.status === 'needs_input' || gate.status === 'invalid') {
         // Keep original edited content + report in sidecar; do not commit;
         // do not stamp baseRevision.
+        const saveSeq = resolveManualBookBibleSaveSeq(
+          current.summary.path,
+          draftIndex,
+          draft,
+          input.saveSeq,
+        )
         const failSidecar = buildWorkingSidecar(
           draft,
           baseRevision,
           input.edited,
           input.clientSessionId,
-          input.saveSeq,
+          saveSeq,
           gate.formatReport,
         )
         bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, failSidecar)
         throw new BookBibleFormatGateError(gate.status, gate.formatReport)
       }
 
+      const saveSeq = resolveManualBookBibleSaveSeq(
+        current.summary.path,
+        draftIndex,
+        draft,
+        input.saveSeq,
+      )
       const sidecar = buildWorkingSidecar(
         draft,
         baseRevision,
         gate.content,
         input.clientSessionId,
-        input.saveSeq,
+        saveSeq,
         gate.formatReport,
       )
       bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, sidecar)
@@ -3027,12 +3048,18 @@ export function registerPipelineHandlers(
       const activeRevision = draft.activeRevision ?? 1
       const active = findDraftRevision(draft, activeRevision)
 
+      const safetyPrevious = bookBibleDraftStore.readWorkingSidecar(current.summary.path, draftIndex)
+      const safetySaveSeq = allocateServerOwnedSaveSeq({
+        committedSeq: draft.committedSeq,
+        existingSaveSeq: safetyPrevious?.saveSeq,
+        candidate: nextBookBibleRevisionSaveSeq(),
+      })
       const safetySidecar = buildWorkingSidecar(
         draft,
         activeRevision,
         active.content,
         undefined,
-        nextBookBibleRevisionSaveSeq(),
+        safetySaveSeq,
       )
       bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, safetySidecar)
       const safetyRevision = bookBibleDraftStore.commitSidecar(
@@ -3044,12 +3071,18 @@ export function registerPipelineHandlers(
 
       const safetyDraft = bookBibleDraftStore.read(current.summary.path, draftIndex)
       if (!safetyDraft) throw new Error(`Draft ${draftIndex} not found`)
+      const restorePrevious = bookBibleDraftStore.readWorkingSidecar(current.summary.path, draftIndex)
+      const restoreSaveSeq = allocateServerOwnedSaveSeq({
+        committedSeq: safetyDraft.committedSeq,
+        existingSaveSeq: restorePrevious?.saveSeq,
+        candidate: nextBookBibleRevisionSaveSeq(),
+      })
       const restoreSidecar = buildWorkingSidecar(
         safetyDraft,
         safetyRevision,
         target.content,
         undefined,
-        nextBookBibleRevisionSaveSeq(),
+        restoreSaveSeq,
       )
       bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, restoreSidecar)
       const revision = bookBibleDraftStore.commitSidecar(
@@ -3561,6 +3594,22 @@ function buildBookBibleRevisionStreamDeps(
 function nextBookBibleRevisionSaveSeq(): number {
   bookBibleRevisionSaveSeq += 1
   return bookBibleRevisionSaveSeq
+}
+
+/** Explicit renderer seq passes through; missing → server-owned > floor. */
+function resolveManualBookBibleSaveSeq(
+  bookRoot: string,
+  draftIndex: number,
+  draft: Pick<BookBibleDraft, 'committedSeq'>,
+  explicit: number | undefined,
+): number {
+  if (typeof explicit === 'number') return explicit
+  const previous = bookBibleDraftStore.readWorkingSidecar(bookRoot, draftIndex)
+  return allocateServerOwnedSaveSeq({
+    committedSeq: draft.committedSeq,
+    existingSaveSeq: previous?.saveSeq,
+    candidate: nextBookBibleRevisionSaveSeq(),
+  })
 }
 
 function requireFinalBibleDraft(current: CurrentBook): { draftIndex: number; draft: BookBibleDraft } {

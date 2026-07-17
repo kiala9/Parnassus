@@ -36,6 +36,7 @@ describe('draftEditReducer AI revision application', () => {
       type: 'APPLY_AI_REVISION',
       field: 'roles',
       value: 'roles merged',
+      saveSeq: 42,
     })
 
     expect(next.mode).toBe('working')
@@ -47,6 +48,7 @@ describe('draftEditReducer AI revision application', () => {
       expect(next.editDraft.roles).toBe('roles merged')
       expect(next.editDraft.storyFrame).toBe('story original')
       expect(next.editingFields).toEqual(['roles'])
+      expect(next.saveSeq).toBe(42)
       expect(next.restoredFromSidecar).toBe(false)
       expect(hasDirtyFields(next)).toBe(true)
     }
@@ -74,6 +76,7 @@ describe('draftEditReducer AI revision application', () => {
       type: 'APPLY_AI_REVISION',
       field: 'roles',
       value: 'roles merged',
+      saveSeq: 77,
     })
 
     expect(next.mode).toBe('working')
@@ -83,6 +86,7 @@ describe('draftEditReducer AI revision application', () => {
       expect(next.editDraft.roles).toBe('roles merged')
       expect(next.editDraft.storyFrame).toBe('story edited')
       expect(next.editingFields).toEqual(['storyFrame', 'roles'])
+      expect(next.saveSeq).toBe(77)
       expect(hasDirtyFields(next)).toBe(true)
     }
   })
@@ -98,6 +102,7 @@ describe('draftEditReducer AI revision application', () => {
       type: 'APPLY_AI_REVISION',
       field: 'storyFrame',
       value: 'story accepted from AI',
+      saveSeq: 11,
     })
 
     const closed = reduce(accepted, {
@@ -110,6 +115,7 @@ describe('draftEditReducer AI revision application', () => {
       expect(closed.editingFields).toEqual([])
       expect(closed.editDraft.storyFrame).toBe('story accepted from AI')
       expect(closed.original.storyFrame).toBe('story original')
+      expect(closed.saveSeq).toBe(11)
       expect(hasDirtyFields(closed)).toBe(true)
     }
   })
@@ -157,6 +163,7 @@ describe('draftEditReducer AI revision application', () => {
         type: 'APPLY_AI_REVISION',
         field: 'roles',
         value: 'roles merged',
+        saveSeq: 9,
       }),
     ).toBe(saving)
     expect(
@@ -164,7 +171,36 @@ describe('draftEditReducer AI revision application', () => {
         type: 'APPLY_AI_REVISION',
         field: 'roles',
         value: 'roles merged',
+        saveSeq: 9,
       }),
     ).toBe(initialDraftEditState)
+  })
+
+  it('syncs accepted saveSeq onto working state so autosave does not reuse a stale counter', () => {
+    const viewing = reduce(initialDraftEditState, {
+      type: 'INIT',
+      draftIndex: 1,
+      activeRevision: 2,
+      original: content(),
+    })
+    const working = reduce(viewing, {
+      type: 'START_EDIT',
+      field: 'roles',
+      original: content(),
+    })
+    expect(working.mode).toBe('working')
+    if (working.mode !== 'working') return
+    expect(working.saveSeq).toBe(0)
+
+    const next = reduce(working, {
+      type: 'APPLY_AI_REVISION',
+      field: 'roles',
+      value: 'roles merged',
+      saveSeq: 101,
+    })
+    expect(next.mode).toBe('working')
+    if (next.mode === 'working') {
+      expect(next.saveSeq).toBe(101)
+    }
   })
 })

@@ -850,6 +850,50 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     })
   })
 
+  it('allocates server-owned saveSeq when manual save omits it, and rejects stale autosave seq', async () => {
+    const baseContent = editedContent({ roles: '初始角色' })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+      }],
+      activeRevision: 1,
+      committedSeq: 50,
+    }))
+
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const handler = handlers.get('pipeline:save-manual-bookbible-edit')!
+    const edited = editedContent({ roles: '人工修订角色'.repeat(10) })
+
+    await expect(handler({}, {
+      bookId,
+      draftIndex: 1,
+      baseRevision: 1,
+      edited,
+      isAutoSave: true,
+      clientSessionId: 'client-1',
+      saveSeq: 40,
+    })).rejects.toThrow(/saveSeq must exceed committedSeq/)
+
+    const saved = await handler({}, {
+      bookId,
+      draftIndex: 1,
+      baseRevision: 1,
+      edited,
+      isAutoSave: true,
+      clientSessionId: 'client-1',
+      // omit saveSeq → server allocates above committedSeq
+    })
+    expect(saved).toEqual({ draftIndex: 1, revision: 1 })
+    const sidecar = bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)
+    expect(sidecar?.saveSeq).toBeGreaterThan(50)
+  })
+
   it('reaudits the requested revision content and writes audit report to that revision', async () => {
     const revisionOne = editedContent({ roles: '旧角色' })
     const revisionTwo = editedContent({ roles: '新角色'.repeat(30) })
