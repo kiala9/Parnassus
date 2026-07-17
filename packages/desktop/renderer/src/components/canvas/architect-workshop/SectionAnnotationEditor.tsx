@@ -695,9 +695,12 @@ function RewriteCoverContent({
 export function RewriteCoverView({
   target,
   trace,
+  interactive = true,
 }: {
   target: SectionRewriteTarget
   trace: RxTrace
+  /** Disable the settled view toggle when hosted inside another interactive control. */
+  interactive?: boolean
 }): JSX.Element {
   return (
     <RewriteCoverContent
@@ -706,7 +709,7 @@ export function RewriteCoverView({
       originalText={target.slot.originalText}
       candidate={target.slot.candidate}
       trace={trace}
-      onToggleView={target.onToggleView}
+      {...(interactive ? { onToggleView: target.onToggleView } : {})}
     />
   )
 }

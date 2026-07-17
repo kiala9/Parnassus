@@ -886,25 +886,31 @@
   outline-offset:2px;
   box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent);
 }
-.aw-volume-mark{
+.aw-volume-mark,
+.aw-hook-mark{
   border-radius:2px;
   transition:background-color 120ms ease, box-shadow 120ms ease;
 }
-.aw-volume-mark-block{
+.aw-volume-mark-block,
+.aw-hook-mark-block{
   background-color:color-mix(in srgb,var(--accent-red) 16%,transparent);
   box-shadow:0 0 0 1px color-mix(in srgb,var(--accent-red) 30%,transparent) inset;
 }
-.aw-volume-mark-warn{
+.aw-volume-mark-warn,
+.aw-hook-mark-warn{
   background-color:color-mix(in srgb,var(--accent-amber) 16%,transparent);
   box-shadow:0 0 0 1px color-mix(in srgb,var(--accent-amber) 30%,transparent) inset;
 }
-.aw-volume-mark-info{
+.aw-volume-mark-info,
+.aw-hook-mark-info{
   background-color:color-mix(in srgb,var(--accent-blue) 16%,transparent);
   box-shadow:0 0 0 1px color-mix(in srgb,var(--accent-blue) 30%,transparent) inset;
 }
 .aw-volume-mark.is-issue-selected,
 .aw-volume-workshop [data-semantic-field].is-issue-selected,
-.aw-volume-workshop [data-semantic-list].is-issue-selected{
+.aw-volume-workshop [data-semantic-list].is-issue-selected,
+.aw-hook-mark.is-issue-selected,
+.aw-hooks-form [data-semantic-field].is-issue-selected{
   box-shadow:
     0 0 0 1px color-mix(in srgb,var(--brand) 45%,transparent) inset,
     0 0 0 2px color-mix(in srgb,var(--brand) 18%,transparent);

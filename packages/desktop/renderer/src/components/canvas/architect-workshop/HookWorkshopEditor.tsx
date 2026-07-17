@@ -1,9 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
 import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import {
+  parseHookDocument,
   repairHookDocument,
   serializeHookDocument,
+  stableContentHash,
   type BookBibleSectionFormatReport,
   type FormatDiagnostic,
+  type HookDocumentField,
   type HookDocumentStatus,
   type HookDocumentV1,
   type HookPayoffTiming,
@@ -24,10 +34,21 @@ import {
   sectionPartialDocument,
   type StructuredLocalEditorState,
 } from './format-report-ui'
+import { centerElementLocally } from './local-scroll'
 import {
   resolveSemanticIssueLocation,
   semanticTargetSelector,
 } from './semantic-marker-target'
+import {
+  useOptionalCommentOverlay,
+  type FloatingCommentSection,
+} from './CommentOverlayContext'
+import {
+  RewriteCoverView,
+  useWorkshopRewriteTrace,
+} from './SectionAnnotationEditor'
+import type { SectionRewriteTarget } from './useSectionRewrite'
+import { applySectionRevisionChanges } from './section-revision-projection'
 
 const HOOK_STATUSES: readonly HookDocumentStatus[] = [
   'planted',
@@ -46,6 +67,42 @@ const PAYOFF_TIMINGS: readonly HookPayoffTiming[] = [
   'endgame',
 ]
 
+const HOOK_MARK_CLASSES = [
+  'aw-hook-mark',
+  'aw-hook-mark-block',
+  'aw-hook-mark-warn',
+  'aw-hook-mark-info',
+  'is-issue-selected',
+  'is-semantic-target',
+] as const
+
+const SEVERITY_RANK: Record<MarkerIssue['severity'], number> = {
+  block: 3,
+  warn: 2,
+  info: 1,
+}
+
+function clearHookMarkClasses(element: HTMLElement): void {
+  element.classList.remove(...HOOK_MARK_CLASSES)
+  delete element.dataset.commentIssueIds
+}
+
+function requestCommentFrame(callback: FrameRequestCallback): number {
+  if (typeof window.requestAnimationFrame === 'function') {
+    return window.requestAnimationFrame(callback)
+  }
+  return window.setTimeout(() => callback(performance.now()), 0)
+}
+
+function cancelCommentFrame(id: number | null): void {
+  if (id === null) return
+  if (typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(id)
+  } else {
+    window.clearTimeout(id)
+  }
+}
+
 interface HookWorkshopEditorProps {
   raw: string
   onContentChange: (next: string) => void
@@ -60,6 +117,100 @@ interface HookWorkshopEditorProps {
   /** Marker scroll/locate requests — resolved via semanticTarget only. */
   scrollRequest?: { issueId: string; nonce: number } | null
   markerIssues?: readonly MarkerIssue[]
+  commentPresentation?: 'inline' | 'floating'
+  floatingSection?: FloatingCommentSection
+  renderIssueCard?: (issue: MarkerIssue) => ReactNode
+  selectedIssueId?: string | null
+  /** Authoritative owner for an active rewrite; never participates in marks/hover anchors. */
+  rewriteIssue?: MarkerIssue
+  /** Active semantic rewrite — projects a strictly parsed candidate into the field host. */
+  rewriteTarget?: SectionRewriteTarget
+}
+
+type HookSemanticTarget = Extract<
+  NonNullable<MarkerIssue['semanticTarget']>,
+  { section: 'pending_hooks' }
+>
+
+function hookSemanticValue(
+  hooks: readonly HookDocumentV1[],
+  target: HookSemanticTarget,
+): string | null {
+  const hook = hooks.find((candidate) => candidate.id === target.recordId)
+  if (!hook) return null
+  const value = hook[target.field]
+  if (target.field === 'coreHook' && typeof value === 'boolean') {
+    return value ? 'CORE' : 'NON-CORE'
+  }
+  return (
+    typeof value === 'string'
+    || typeof value === 'number'
+    || typeof value === 'boolean'
+  ) ? String(value) : null
+}
+
+function semanticTargetMatchesHookField(
+  target: HookSemanticTarget,
+  hookId: string,
+  field: HookDocumentField,
+): boolean {
+  return target.recordId === hookId && target.field === field
+}
+
+function HookFieldRewriteHost({
+  rewriteTarget,
+  originalText,
+  candidateText,
+  interactive,
+}: {
+  rewriteTarget: SectionRewriteTarget
+  originalText: string
+  candidateText: string
+  interactive: boolean
+}): JSX.Element {
+  const localized = useMemo<SectionRewriteTarget>(() => ({
+    ...rewriteTarget,
+    slot: {
+      ...rewriteTarget.slot,
+      originalText,
+      candidate: candidateText,
+    },
+  }), [rewriteTarget, originalText, candidateText])
+  const trace = useWorkshopRewriteTrace(localized)
+  if (!trace) {
+    return <>{localized.slot.view === 'old' ? originalText : candidateText}</>
+  }
+  return (
+    <RewriteCoverView
+      target={localized}
+      trace={trace}
+      interactive={interactive}
+    />
+  )
+}
+
+type HookRewritePaint = {
+  semanticTarget: HookSemanticTarget
+  originalText: string
+  candidateText: string
+  rewriteTarget: SectionRewriteTarget
+}
+
+function paintHookValue(
+  paint: HookRewritePaint | null | undefined,
+  matches: boolean,
+  text: string,
+  interactive = true,
+): ReactNode {
+  if (!paint || !matches) return text
+  return (
+    <HookFieldRewriteHost
+      rewriteTarget={paint.rewriteTarget}
+      originalText={paint.originalText}
+      candidateText={paint.candidateText}
+      interactive={interactive}
+    />
+  )
 }
 
 interface ParsedEditorHooks {
@@ -220,6 +371,12 @@ export function HookWorkshopEditor({
   onLocalEditorStateChange,
   scrollRequest = null,
   markerIssues = [],
+  commentPresentation = 'inline',
+  floatingSection,
+  renderIssueCard,
+  selectedIssueId,
+  rewriteIssue,
+  rewriteTarget,
 }: HookWorkshopEditorProps) {
   const initial = parseEditorHooks(raw, formatSection)
   const [hooks, setHooks] = useState<HookDocumentV1[]>(initial.hooks)
@@ -230,11 +387,25 @@ export function HookWorkshopEditor({
   const [rebuildMode, setRebuildMode] = useState(!initial.canProject && initial.incomplete)
   const [expandedId, setExpandedId] = useState<string | null>(initial.hooks[0]?.id ?? null)
   const [newHookDraft, setNewHookDraft] = useState<NewHookDraft | null>(null)
-  const [highlightIssueId, setHighlightIssueId] = useState<string | null>(null)
   const observedRawRef = useRef(raw)
   const observedReportRef = useRef(formatSection)
   const rootRef = useRef<HTMLDivElement>(null)
   const handledScrollNonce = useRef<number | null>(null)
+  const commentOverlay = useOptionalCommentOverlay()
+  const floatingEnabled =
+    commentPresentation === 'floating'
+    && floatingSection !== undefined
+    && commentOverlay !== null
+    && typeof renderIssueCard === 'function'
+  const issuesRef = useRef(markerIssues)
+  const renderIssueCardRef = useRef(renderIssueCard)
+  const rawRef = useRef(raw)
+  const hoveredIssueIdsRef = useRef<string[]>([])
+  const pointerPointRef = useRef<{ x: number; y: number } | null>(null)
+  const pointerFrameRef = useRef<number | null>(null)
+  issuesRef.current = markerIssues
+  renderIssueCardRef.current = renderIssueCard
+  rawRef.current = raw
   const localStateRef = useRef<StructuredLocalEditorState>({
     unpersisted: false,
     serializable: trySerializeHooks(initial.hooks) !== null,
@@ -418,45 +589,318 @@ export function HookWorkshopEditor({
     emitLocalState(localStateFor(hooks, next))
   }
 
+  const activateRecord = useCallback((recordId: string): void => {
+    setExpandedId(recordId)
+  }, [])
+
+  const rewriteProjection = useMemo(() => {
+    if (!rewriteTarget) {
+      return {
+        displayHooks: hooks,
+        paint: null as HookRewritePaint | null,
+      }
+    }
+    const revisedSource = applySectionRevisionChanges(raw, rewriteTarget.slot.changes)
+    if (revisedSource === null) {
+      return { displayHooks: hooks, paint: null }
+    }
+    let revisedHooks: HookDocumentV1[]
+    try {
+      // Candidate projection is strict: tolerant repair would manufacture a false preview.
+      revisedHooks = parseHookDocument(revisedSource).document.map((hook) => ({ ...hook }))
+    } catch {
+      return { displayHooks: hooks, paint: null }
+    }
+    const issue = rewriteIssue?.id === rewriteTarget.slot.issueId
+      ? rewriteIssue
+      : markerIssues.find((entry) => entry.id === rewriteTarget.slot.issueId)
+    if (!issue || issue.section !== 'pendingHooks') {
+      return { displayHooks: hooks, paint: null }
+    }
+    const resolved = resolveSemanticIssueLocation(issue, raw)
+    if (resolved.status !== 'available' || resolved.target.section !== 'pending_hooks') {
+      return { displayHooks: hooks, paint: null }
+    }
+    const originalText = hookSemanticValue(hooks, resolved.target)
+    const candidateText = hookSemanticValue(revisedHooks, resolved.target)
+    if (originalText === null || candidateText === null) {
+      return { displayHooks: hooks, paint: null }
+    }
+    return {
+      displayHooks: rewriteTarget.slot.view === 'old' ? hooks : revisedHooks,
+      paint: {
+        semanticTarget: resolved.target,
+        originalText,
+        candidateText,
+        rewriteTarget,
+      },
+    }
+  }, [hooks, markerIssues, raw, rewriteIssue, rewriteTarget])
+
+  const displayHooks = rewriteProjection.displayHooks
+  const rewritePaint = rewriteProjection.paint
+  const renderedHooks = disabled ? displayHooks : hooks
+  const visibleRewritePaint = disabled ? rewritePaint : null
+  const rewriteRecordId = rewritePaint?.semanticTarget.recordId ?? null
+
+  useEffect(() => {
+    if (rewriteRecordId) activateRecord(rewriteRecordId)
+  }, [activateRecord, rewriteRecordId])
+
   const messages = diagnosticMessages(diagnostics)
   const showSource = Boolean(originalSource && (incomplete || isSectionFormatBlocked(formatSection)))
 
-  // Semantic locate only — never fall back to raw source ranges.
+  // Semantic locate only — activate the owning record, then center inside the
+  // Workshop-owned canvas. Never fall back to source ranges or scrollIntoView.
   useEffect(() => {
     if (!scrollRequest || scrollRequest.nonce === handledScrollNonce.current) return
     handledScrollNonce.current = scrollRequest.nonce
-    const issue = markerIssues.find((entry) => entry.id === scrollRequest.issueId)
+    const issue = issuesRef.current.find((entry) => entry.id === scrollRequest.issueId)
     if (!issue || issue.section !== 'pendingHooks') {
-      setHighlightIssueId(null)
       return
     }
     const resolved = resolveSemanticIssueLocation(issue, raw)
     if (resolved.status !== 'available' || resolved.target.section !== 'pending_hooks') {
-      setHighlightIssueId(null)
       return
     }
-    setExpandedId(resolved.target.recordId)
-    setHighlightIssueId(issue.id)
-  }, [scrollRequest, markerIssues, raw])
+    const selector = semanticTargetSelector(resolved.target)
+    if (!selector) {
+      return
+    }
+    activateRecord(resolved.target.recordId)
 
+    let attempts = 12
+    let frame: number | null = null
+    const locate = () => {
+      frame = null
+      const root = rootRef.current
+      const el = root?.querySelector<HTMLElement>(selector) ?? null
+      const owner = root?.closest<HTMLElement>('.aw-section-canvas') ?? null
+      if (el && owner && el.getClientRects().length > 0) {
+        if (selectedIssueId === undefined) el.classList.add('is-semantic-target')
+        centerElementLocally(owner, el, 'vertical')
+        return
+      }
+      if (attempts > 0) {
+        attempts -= 1
+        frame = requestCommentFrame(locate)
+      }
+    }
+    frame = requestCommentFrame(locate)
+    return () => {
+      cancelCommentFrame(frame)
+      rootRef.current
+        ?.querySelector<HTMLElement>(selector)
+        ?.classList.remove('is-semantic-target')
+    }
+  }, [activateRecord, raw, scrollRequest?.issueId, scrollRequest?.nonce, selectedIssueId])
+
+  // Floating severity marks + controlled selection, bucketed by exact field host.
   useEffect(() => {
-    if (!highlightIssueId) return
-    const issue = markerIssues.find((entry) => entry.id === highlightIssueId)
-    if (!issue) return
-    const resolved = resolveSemanticIssueLocation(issue, raw)
-    if (resolved.status !== 'available') return
+    if (!floatingEnabled) return
     const root = rootRef.current
     if (!root) return
-    const selector = semanticTargetSelector(resolved.target)
-    if (!selector) return
-    const el = root.querySelector<HTMLElement>(selector)
-    if (!el) return
-    el.classList.add('is-semantic-target')
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    return () => {
-      el.classList.remove('is-semantic-target')
+    const marked = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        '.aw-hook-mark, .is-issue-selected, .is-semantic-target',
+      ),
+    )
+    for (const element of marked) clearHookMarkClasses(element)
+
+    type MarkBucket = {
+      severity: MarkerIssue['severity']
+      issueIds: string[]
     }
-  }, [highlightIssueId, expandedId, markerIssues, raw, hooks])
+    const buckets = new Map<string, MarkBucket>()
+    for (const issue of markerIssues) {
+      if (issue.section !== 'pendingHooks') continue
+      const resolved = resolveSemanticIssueLocation(issue, raw)
+      if (resolved.status !== 'available' || resolved.target.section !== 'pending_hooks') {
+        continue
+      }
+      const selector = semanticTargetSelector(resolved.target)
+      if (!selector) continue
+      const existing = buckets.get(selector)
+      if (!existing) {
+        buckets.set(selector, { severity: issue.severity, issueIds: [issue.id] })
+        continue
+      }
+      existing.issueIds.push(issue.id)
+      if (SEVERITY_RANK[issue.severity] > SEVERITY_RANK[existing.severity]) {
+        existing.severity = issue.severity
+      }
+    }
+
+    for (const [selector, bucket] of buckets) {
+      const el = root.querySelector<HTMLElement>(selector)
+      if (!el) continue
+      el.classList.add('aw-hook-mark', `aw-hook-mark-${bucket.severity}`)
+      el.dataset.commentIssueIds = bucket.issueIds.join(' ')
+    }
+
+    if (typeof selectedIssueId === 'string') {
+      const selected = markerIssues.find((entry) => entry.id === selectedIssueId)
+      if (selected) {
+        const resolved = resolveSemanticIssueLocation(selected, raw)
+        if (resolved.status === 'available' && resolved.target.section === 'pending_hooks') {
+          const selector = semanticTargetSelector(resolved.target)
+          root.querySelector<HTMLElement>(selector)?.classList.add('is-issue-selected')
+        }
+      }
+    }
+
+    return () => {
+      const stale = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          '.aw-hook-mark, .is-issue-selected, .is-semantic-target',
+        ),
+      )
+      for (const element of stale) clearHookMarkClasses(element)
+    }
+  }, [expandedId, floatingEnabled, markerIssues, raw, selectedIssueId])
+
+  // Register semantic anchors only; unavailable or stale targets stay invisible.
+  useEffect(() => {
+    if (!floatingEnabled || !floatingSection || !commentOverlay) return
+    const cleanups = markerIssues.flatMap((issue) => {
+      if (issue.section !== 'pendingHooks') return []
+      const resolved = resolveSemanticIssueLocation(issue, raw)
+      if (resolved.status !== 'available' || resolved.target.section !== 'pending_hooks') {
+        return []
+      }
+      const target = resolved.target
+      const selector = semanticTargetSelector(target)
+      if (!selector) return []
+
+      const findTargetElement = (): HTMLElement | null => (
+        rootRef.current?.querySelector<HTMLElement>(selector) ?? null
+      )
+      const findScrollOwner = (): HTMLElement | null => (
+        rootRef.current?.closest<HTMLElement>('.aw-section-canvas') ?? null
+      )
+
+      return [
+        commentOverlay.registerAnchor({
+          issueId: issue.id,
+          section: floatingSection,
+          validityToken: [
+            issue.id,
+            selector,
+            issue.severity,
+            stableContentHash(raw),
+          ].join(':'),
+          renderCard: () => {
+            const current = issuesRef.current.find((candidate) => candidate.id === issue.id)
+            const render = renderIssueCardRef.current
+            return current && render ? render(current) : null
+          },
+          getFragments: () => {
+            const el = findTargetElement()
+            if (!el || el.getClientRects().length === 0) return []
+            return Array.from(el.getClientRects())
+          },
+          getScrollOwner: findScrollOwner,
+          scrollLocallyIntoView: () => {
+            activateRecord(target.recordId)
+            let attempts = 12
+            const run = () => {
+              const el = findTargetElement()
+              const owner = findScrollOwner()
+              if (el && owner && el.getClientRects().length > 0) {
+                centerElementLocally(owner, el, 'vertical')
+                return
+              }
+              if (attempts > 0) {
+                attempts -= 1
+                requestCommentFrame(run)
+              }
+            }
+            requestCommentFrame(run)
+          },
+        }),
+      ]
+    })
+
+    return () => {
+      for (const issueId of hoveredIssueIdsRef.current) {
+        commentOverlay.leaveAnchor(issueId)
+      }
+      hoveredIssueIdsRef.current = []
+      for (const cleanup of cleanups) cleanup()
+    }
+  }, [
+    activateRecord,
+    commentOverlay,
+    floatingEnabled,
+    floatingSection,
+    markerIssues,
+    raw,
+  ])
+
+  // Delegated hover re-samples live geometry and retries enter for continuing hits.
+  useEffect(() => {
+    if (!floatingEnabled || !commentOverlay) return
+    const root = rootRef.current
+    if (!root) return
+
+    const flushPointer = () => {
+      pointerFrameRef.current = null
+      const point = pointerPointRef.current
+      if (!point) return
+      const next: string[] = []
+      for (const issue of issuesRef.current) {
+        if (issue.section !== 'pendingHooks') continue
+        const resolved = resolveSemanticIssueLocation(issue, rawRef.current)
+        if (resolved.status !== 'available' || resolved.target.section !== 'pending_hooks') {
+          continue
+        }
+        const selector = semanticTargetSelector(resolved.target)
+        if (!selector) continue
+        const el = root.querySelector<HTMLElement>(selector)
+        if (!el) continue
+        const hit = Array.from(el.getClientRects()).some(
+          (rect) =>
+            point.x >= rect.left
+            && point.x <= rect.right
+            && point.y >= rect.top
+            && point.y <= rect.bottom,
+        )
+        if (hit) next.push(issue.id)
+      }
+      const previous = hoveredIssueIdsRef.current
+      for (const issueId of previous) {
+        if (!next.includes(issueId)) commentOverlay.leaveAnchor(issueId)
+      }
+      for (const issueId of next) {
+        // Re-enter is intentional: a failed placement can recover after layout settles.
+        commentOverlay.enterAnchor(issueId, point.y)
+      }
+      hoveredIssueIdsRef.current = next
+    }
+
+    const onPointerMove = (event: PointerEvent) => {
+      pointerPointRef.current = { x: event.clientX, y: event.clientY }
+      cancelCommentFrame(pointerFrameRef.current)
+      pointerFrameRef.current = requestCommentFrame(flushPointer)
+    }
+    const onPointerLeave = () => {
+      cancelCommentFrame(pointerFrameRef.current)
+      pointerFrameRef.current = null
+      pointerPointRef.current = null
+      for (const issueId of hoveredIssueIdsRef.current) {
+        commentOverlay.leaveAnchor(issueId)
+      }
+      hoveredIssueIdsRef.current = []
+    }
+
+    root.addEventListener('pointermove', onPointerMove)
+    root.addEventListener('pointerleave', onPointerLeave)
+    return () => {
+      root.removeEventListener('pointermove', onPointerMove)
+      root.removeEventListener('pointerleave', onPointerLeave)
+      onPointerLeave()
+    }
+  }, [commentOverlay, floatingEnabled])
 
   if (!canProject && !rebuildMode) {
     return (
@@ -486,7 +930,7 @@ export function HookWorkshopEditor({
       {showSource && originalSource ? <OriginalSourcePanel source={originalSource} /> : null}
 
       <div className="aw-hooks-list" role="tablist" aria-label="伏笔详情">
-        {hooks.map((hook, index) => {
+        {renderedHooks.map((hook, index) => {
           const expanded = hook.id === expandedId
           const toggleId = `aw-hook-toggle-${hook.id}`
           const detailId = `aw-hook-detail-${hook.id}`
@@ -511,8 +955,8 @@ export function HookWorkshopEditor({
                   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
                   event.preventDefault()
                   const offset = event.key === 'ArrowDown' ? 1 : -1
-                  const target = Math.max(0, Math.min(hooks.length - 1, index + offset))
-                  const next = hooks[target]
+                  const target = Math.max(0, Math.min(renderedHooks.length - 1, index + offset))
+                  const next = renderedHooks[target]
                   if (!next) return
                   setExpandedId(next.id)
                   document.getElementById(`aw-hook-toggle-${next.id}`)?.focus()
@@ -521,40 +965,91 @@ export function HookWorkshopEditor({
                 <span className="aw-hook-id">{hook.id}</span>
                 <span className="aw-hook-copy">
                   <span data-semantic-field={disabled ? 'description' : undefined}>
-                    {hook.description || '待补全伏笔'}
+                    {paintHookValue(
+                      visibleRewritePaint,
+                      visibleRewritePaint
+                        ? semanticTargetMatchesHookField(
+                            visibleRewritePaint.semanticTarget,
+                            hook.id,
+                            'description',
+                          )
+                        : false,
+                      hook.description || '待补全伏笔',
+                      false,
+                    )}
                   </span>
-                  <span
-                    className="aw-hook-chips"
-                    data-semantic-field={disabled ? 'coreHook' : undefined}
-                  >
+                  <span className="aw-hook-chips">
                     <i
                       className="aw-hook-chip"
                       data-semantic-field={disabled ? 'type' : undefined}
                     >
-                      {hook.type}
+                      {paintHookValue(
+                        visibleRewritePaint,
+                        visibleRewritePaint
+                          ? semanticTargetMatchesHookField(
+                              visibleRewritePaint.semanticTarget,
+                              hook.id,
+                              'type',
+                            )
+                          : false,
+                        hook.type,
+                        false,
+                      )}
                     </i>
                     <i
                       className="aw-hook-chip"
                       data-semantic-field={disabled ? 'status' : undefined}
                       data-tone="status"
                     >
-                      {hook.status}
+                      {paintHookValue(
+                        visibleRewritePaint,
+                        visibleRewritePaint
+                          ? semanticTargetMatchesHookField(
+                              visibleRewritePaint.semanticTarget,
+                              hook.id,
+                              'status',
+                            )
+                          : false,
+                        hook.status,
+                        false,
+                      )}
                     </i>
                     <i
                       className="aw-hook-chip"
                       data-semantic-field={disabled ? 'payoffTiming' : undefined}
                       data-tone="timing"
                     >
-                      {hook.payoffTiming}
+                      {paintHookValue(
+                        visibleRewritePaint,
+                        visibleRewritePaint
+                          ? semanticTargetMatchesHookField(
+                              visibleRewritePaint.semanticTarget,
+                              hook.id,
+                              'payoffTiming',
+                            )
+                          : false,
+                        hook.payoffTiming,
+                        false,
+                      )}
                     </i>
-                    {hook.coreHook && (
-                      <i
-                        className="aw-hook-chip"
-                        data-tone="core"
-                      >
-                        CORE
-                      </i>
-                    )}
+                    <i
+                      className="aw-hook-chip"
+                      data-semantic-field={disabled ? 'coreHook' : undefined}
+                      data-tone={hook.coreHook ? 'core' : undefined}
+                    >
+                      {paintHookValue(
+                        visibleRewritePaint,
+                        visibleRewritePaint
+                          ? semanticTargetMatchesHookField(
+                              visibleRewritePaint.semanticTarget,
+                              hook.id,
+                              'coreHook',
+                            )
+                          : false,
+                        hook.coreHook ? 'CORE' : 'NON-CORE',
+                        false,
+                      )}
+                    </i>
                   </span>
                 </span>
                 <IconChevronRight className="aw-hook-chevron" size={9} />
@@ -572,21 +1067,65 @@ export function HookWorkshopEditor({
                     <div className="aw-hook-payoff">
                       <b>回收承诺 · expectedPayoff</b>
                       <span data-semantic-field="expectedPayoff">
-                        {hook.expectedPayoff || '待补全回收承诺'}
+                        {paintHookValue(
+                          visibleRewritePaint,
+                          visibleRewritePaint
+                            ? semanticTargetMatchesHookField(
+                                visibleRewritePaint.semanticTarget,
+                                hook.id,
+                                'expectedPayoff',
+                              )
+                            : false,
+                          hook.expectedPayoff || '待补全回收承诺',
+                        )}
                       </span>
                     </div>
                     <div className="aw-hook-facts">
                       <span>
                         <b>推进</b>{' '}
-                        <span data-semantic-field="startChapter">{hook.startChapter}</span>
+                        <span data-semantic-field="startChapter">
+                          {paintHookValue(
+                            visibleRewritePaint,
+                            visibleRewritePaint
+                              ? semanticTargetMatchesHookField(
+                                  visibleRewritePaint.semanticTarget,
+                                  hook.id,
+                                  'startChapter',
+                                )
+                              : false,
+                            String(hook.startChapter),
+                          )}
+                        </span>
                         {' → '}
                         <span data-semantic-field="lastAdvancedChapter">
-                          {hook.lastAdvancedChapter}
+                          {paintHookValue(
+                            visibleRewritePaint,
+                            visibleRewritePaint
+                              ? semanticTargetMatchesHookField(
+                                  visibleRewritePaint.semanticTarget,
+                                  hook.id,
+                                  'lastAdvancedChapter',
+                                )
+                              : false,
+                            String(hook.lastAdvancedChapter),
+                          )}
                         </span>
                       </span>
                       <span>
                         <b>notes</b>{' '}
-                        <span data-semantic-field="notes">{hook.notes || '—'}</span>
+                        <span data-semantic-field="notes">
+                          {paintHookValue(
+                            visibleRewritePaint,
+                            visibleRewritePaint
+                              ? semanticTargetMatchesHookField(
+                                  visibleRewritePaint.semanticTarget,
+                                  hook.id,
+                                  'notes',
+                                )
+                              : false,
+                            hook.notes || '—',
+                          )}
+                        </span>
                       </span>
                     </div>
                   </>

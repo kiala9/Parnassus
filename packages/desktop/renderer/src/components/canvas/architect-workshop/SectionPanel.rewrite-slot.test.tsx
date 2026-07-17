@@ -35,6 +35,7 @@ import {
   MarkerRevisionProvider,
   useMarkerRevision,
 } from './MarkerRevisionContext'
+import { CommentOverlayProvider } from './CommentOverlayContext'
 import { SectionPanel } from './SectionPanel'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { useWorkshopRewriteTrace } from './SectionAnnotationEditor'
@@ -563,8 +564,10 @@ function harnessWithDriver(opts: {
   field: EditableField
   value: string
   issues: readonly MarkerIssue[]
+  issueStates?: MarkerIssueStates
   onAcceptRevision?: (field: EditableField, merged: string, saveSeq: number) => void
   annotationOff?: boolean
+  withCommentOverlay?: boolean
 }) {
   let driver: {
     start: (issue: MarkerIssue, sessionId?: string) => void
@@ -579,7 +582,8 @@ function harnessWithDriver(opts: {
   function PanelShell() {
     const [editing, setEditing] = useState(false)
     const [editValue, setEditValue] = useState<string | null>(null)
-    return (
+    const deckRef = useRef<HTMLDivElement | null>(null)
+    const panel = (
       <SectionPanel
         field={opts.field}
         value={opts.value}
@@ -597,7 +601,7 @@ function harnessWithDriver(opts: {
         collapsible={false}
         disabled={false}
         markerIssues={opts.issues}
-        markerIssueStates={Object.fromEntries(
+        markerIssueStates={opts.issueStates ?? Object.fromEntries(
           opts.issues.map((issue) => [issue.id, 'open' as const]),
         )}
         bookId="book-1"
@@ -605,6 +609,20 @@ function harnessWithDriver(opts: {
           ? { onAcceptRevision: opts.onAcceptRevision }
           : {})}
       />
+    )
+    if (!opts.withCommentOverlay) return panel
+    return (
+      <div ref={deckRef} className="aw-deck">
+        <CommentOverlayProvider
+          activeSection={opts.field}
+          scopeKey={`rewrite-slot-${opts.field}`}
+          deckRef={deckRef}
+        >
+          <div className="aw-deck-viewport">
+            <div className="aw-section-canvas">{panel}</div>
+          </div>
+        </CommentOverlayProvider>
+      </div>
     )
   }
 
@@ -1266,7 +1284,7 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(document.querySelector('.aw-cm-host .rx-toolbar')).not.toBeNull()
   })
 
-  it('8. pendingHooks mounts semantic rewrite review — no CM6/raw editor', async () => {
+  it('8. pendingHooks projects revised body + shared rx toolbar — no CM6/raw editor', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'pendingHooks',
       value: HOOK_RAW,
@@ -1278,17 +1296,64 @@ describe('SectionPanel rewrite slot renderer', () => {
       getDriver().delta('银钥')
       getDriver().done('reviewing')
     })
-    const review = await waitFor(() => {
-      const node = container.querySelector('.aw-semantic-rewrite-review')
-      expect(node).not.toBeNull()
-      return node as HTMLElement
-    })
-    expect(review).toHaveAttribute('aria-label', '语义改写审阅')
-    expect(review.textContent ?? '').toContain('银钥')
-    expect(within(review).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
-    expect(within(review).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
-    expect(container.querySelector('.rx-host, .aw-cm-host .rx-toolbar, .aw-rewrite-fallback')).toBeNull()
+    const toolbar = await waitForToolbar(container)
+    expect(container.querySelectorAll('.rx-toolbar')).toHaveLength(1)
+    expect(within(toolbar).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
+    expect(container.querySelector('.aw-semantic-rewrite-review')).toBeNull()
+    expect(container.querySelector('.aw-cm-host, .aw-rewrite-fallback')).toBeNull()
+    const host = await waitForRewriteHost(container)
+    expect(host.closest('[data-semantic-field="description"]')).not.toBeNull()
+    expect(host.textContent ?? '').toContain('银钥')
+    expect(host.textContent ?? '').not.toContain(HOOK_EVIDENCE)
     expect(container.textContent ?? '').not.toContain('该板块改写适配中')
+  })
+
+  it('8b. pendingHooks keeps the active rewrite owner when persisted state is not open', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function rewriteOwnerRect(this: HTMLElement) {
+        if (this.classList.contains('aw-deck')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-deck-viewport')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-section-canvas')) return new DOMRect(20, 80, 620, 480)
+        if (this.classList.contains('aw-floating-comment-panel')) {
+          return new DOMRect(0, 0, 365, 180)
+        }
+        if (this.getAttribute('data-semantic-field') === 'description') {
+          return new DOMRect(50, 140, 200, 24)
+        }
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'pendingHooks',
+      value: HOOK_RAW,
+      issues: [hookIssue],
+      issueStates: { [hookIssue.id]: 'dismissed' },
+      withCommentOverlay: true,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(hookIssue)
+      getDriver().delta('银钥')
+      getDriver().done('reviewing')
+    })
+
+    await waitForToolbar(container)
+    const host = await waitForRewriteHost(container)
+    expect(host.closest('[data-semantic-field="description"]')).not.toBeNull()
+    expect(host.textContent ?? '').toContain('银钥')
+    const field = host.closest<HTMLElement>('[data-semantic-field="description"]')!
+    expect(field).not.toHaveClass('aw-hook-mark')
+    expect(field).not.toHaveAttribute('data-comment-issue-ids')
+    Object.defineProperty(field, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(50, 140, 200, 24)],
+    })
+    fireEvent.pointerMove(field, { clientX: 60, clientY: 150 })
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 32))
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')).toBeNull()
   })
 
   it('9. aria-live announces phase transitions only; reduced motion settles without ticking reveal', async () => {
@@ -1871,7 +1936,7 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .rx-toolbar')).toBeNull()
   })
 
-  it('T5-8b. pendingHooks semantic review mounts — no CM6/raw editor', async () => {
+  it('T5-8b. pendingHooks body projection + toolbar mounts — no CM6/raw editor', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'pendingHooks',
       value: HOOK_RAW,
@@ -1883,11 +1948,13 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
       getDriver().delta('银钥')
       getDriver().done('reviewing')
     })
-    await waitFor(() => {
-      expect(container.querySelector('.aw-semantic-rewrite-review')).not.toBeNull()
-    })
-    expect(container.querySelector('.rx-host, .aw-rewrite-fallback, .aw-cm-host .rx-toolbar')).toBeNull()
-    expect(container.textContent ?? '').toContain('语义改写审阅')
+    await waitForToolbar(container)
+    const host = await waitForRewriteHost(container)
+    expect(container.querySelectorAll('.rx-toolbar')).toHaveLength(1)
+    expect(container.querySelector('.aw-semantic-rewrite-review')).toBeNull()
+    expect(container.querySelector('.aw-rewrite-fallback, .aw-cm-host')).toBeNull()
+    expect(host.closest('[data-semantic-field="description"]')).not.toBeNull()
+    expect(host.textContent ?? '').toContain('银钥')
     expect(container.textContent ?? '').not.toContain('该板块改写适配中')
   })
 

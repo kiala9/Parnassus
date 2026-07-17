@@ -17,7 +17,7 @@ import type { EditableField } from './draft-edit-reducer'
 
 export type FloatingCommentSection = Extract<
   EditableField,
-  'storyFrame' | 'bookRules' | 'volumeMap'
+  'storyFrame' | 'bookRules' | 'pendingHooks' | 'volumeMap'
 >
 
 export interface CommentOverlayAnchor {

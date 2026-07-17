@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import { serializeHookDocument, stableContentHash } from '@muses/writing-formats'
+import type {
+  MarkerIssue,
+  MarkerIssueStates,
+} from '../../../../../shared/ipc-contract'
 import type { EditableField } from './draft-edit-reducer'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
@@ -48,6 +52,9 @@ function productionDeck(
   field: EditableField,
   value: string,
   markerIssues: readonly MarkerIssue[],
+  markerIssueStates: MarkerIssueStates = Object.fromEntries(
+    markerIssues.map((item) => [item.id, 'open' as const]),
+  ),
 ) {
   return (
     <SectionDeck
@@ -68,9 +75,7 @@ function productionDeck(
               field,
               value,
               markerIssues,
-              markerIssueStates: Object.fromEntries(
-                markerIssues.map((item) => [item.id, 'open' as const]),
-              ),
+              markerIssueStates,
             })}
           />
         ) : null
@@ -262,7 +267,7 @@ describe('SectionPanel Phase-1 floating comment scope', () => {
     expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
   })
 
-  it('keeps pendingHooks issues in the rail without restoring a source editor', () => {
+  it('keeps unresolved pendingHooks issues in the rail without restoring a source editor', () => {
     const value = [
       '| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |',
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
@@ -285,6 +290,68 @@ describe('SectionPanel Phase-1 floating comment scope', () => {
     expect(container.querySelector('.aw-cm-host')).toBeNull()
     expect(container.querySelector('.aw-cm-issue-card-slot')).toBeNull()
     expect(container.querySelector('.aw-marker-card-rail')).not.toBeNull()
+  })
+
+  it('routes only open pendingHooks issues to floating semantic marks', () => {
+    const value = serializeHookDocument([{
+      id: 'H001',
+      description: '伏笔钥匙',
+      type: 'mystery',
+      status: 'planted',
+      startChapter: 0,
+      lastAdvancedChapter: 0,
+      expectedPayoff: '第三章回收',
+      payoffTiming: 'near-term',
+      coreHook: true,
+      notes: '',
+    }])
+    const sourceHash = stableContentHash(value)
+    const open: MarkerIssue = {
+      ...openIssue,
+      id: 'pending-open',
+      section: 'pendingHooks',
+      severity: 'warn',
+      evidence: '伏笔钥匙',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'pending_hooks',
+        recordId: 'H001',
+        field: 'description',
+      },
+      semanticSourceHash: sourceHash,
+    }
+    const dismissed: MarkerIssue = {
+      ...open,
+      id: 'pending-dismissed',
+      evidence: '第三章回收',
+      semanticTarget: {
+        section: 'pending_hooks',
+        recordId: 'H001',
+        field: 'expectedPayoff',
+      },
+    }
+    const { container } = render(productionDeck(
+      'pendingHooks',
+      value,
+      [open, dismissed],
+      { 'pending-open': 'open', 'pending-dismissed': 'dismissed' },
+    ))
+
+    const openTarget = container.querySelector<HTMLElement>(
+      '[data-hook-id="H001"] [data-semantic-field="description"]',
+    )
+    const dismissedTarget = container.querySelector<HTMLElement>(
+      '[data-hook-id="H001"] [data-semantic-field="expectedPayoff"]',
+    )
+    expect(openTarget).toHaveClass('aw-hook-mark', 'aw-hook-mark-warn')
+    expect(openTarget).toHaveAttribute('data-comment-issue-ids', 'pending-open')
+    expect(dismissedTarget).not.toHaveClass('aw-hook-mark')
+
+    const toggle = screen.getByRole('button', { name: '关闭批注模式' })
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: '打开批注模式' })).toBeInTheDocument()
+    expect(container.querySelector('.aw-hooks-form')).not.toBeNull()
+    expect(openTarget).not.toHaveClass('aw-hook-mark')
   })
 
   it('exposes table source geometry without inserting comment DOM into the table', () => {

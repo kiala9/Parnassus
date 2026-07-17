@@ -46,7 +46,6 @@ import {
   useSectionRewrite,
   type SectionRewriteTarget,
 } from './useSectionRewrite'
-import { SemanticRewriteReview } from './SemanticRewriteReview'
 import { WorkshopRewriteSurface } from './SectionAnnotationEditor'
 import { reanchorSectionIssues } from './section-issue-anchors'
 import {
@@ -58,9 +57,9 @@ type EditableField = keyof BookBibleDraftEditableContent
 
 /**
  * Annotation toggle wears two semantics now:
- *   - storyFrame / volumeMap: '批注模式'. VolumeMap stays on the structured
+ *   - storyFrame / pendingHooks / volumeMap: '批注模式'. Structured
  *     surface either way — the toggle only shows/hides floating annotations.
- *   - roles / bookRules / pendingHooks: '结构化视图' = form editor vs. compact read view
+ *   - roles / bookRules: '结构化视图' = form editor vs. compact read view
  * Branching the label avoids confusing the user when the same icon flips
  * fundamentally different surfaces.
  */
@@ -71,7 +70,6 @@ function annotationToggleTitle(
   if (
     field === 'roles'
     || field === 'bookRules'
-    || field === 'pendingHooks'
   ) {
     return annotationMode ? '切换为只读视图' : '切换为结构化编辑'
   }
@@ -141,7 +139,10 @@ export function SectionPanel({
   const markerCtx = useOptionalMarkerRevision()
   const commentOverlay = useOptionalCommentOverlay()
   const floatingComments =
-    field === 'storyFrame' || field === 'bookRules' || field === 'volumeMap'
+    field === 'storyFrame'
+    || field === 'bookRules'
+    || field === 'pendingHooks'
+    || field === 'volumeMap'
   const markerSelectedIssueId =
     markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
   const markerLocked = markerCtx ? isLockedForSection(markerCtx.state, field) : false
@@ -163,7 +164,7 @@ export function SectionPanel({
     [issues, states],
   )
   const openIssueCount = openIssues.length
-  const hasAnnotatable = issues.length > 0
+  const hasAnnotatable = floatingComments ? openIssueCount > 0 : issues.length > 0
 
   useEffect(() => {
     const previous = previousIssueStatesRef.current
@@ -369,8 +370,8 @@ export function SectionPanel({
     runRewriteLifecycle,
   ])
 
-  // storyFrame → CM6 rewrite covers; Hook → SemanticRewriteReview;
-  // volumeMap → toolbar-only + body projection inside VolumeWorkshopEditor.
+  // storyFrame → CM6 rewrite covers; Hook/volumeMap → toolbar-only + body
+  // projection inside their structured workshop editors.
   const surfaceRewriteTarget =
     field === 'storyFrame'
     || field === 'pendingHooks'
@@ -623,6 +624,16 @@ function renderBody(props: {
   // comment surface is hidden — otherwise Volume candidate paint vanishes
   // while the Toolbar (built from rewrite.slot + full `issues`) remains.
   const projectionIssues = rewriteTarget ? issues : surfaceIssues
+  // Hook floating annotations show open issues only. The active rewrite owner
+  // stays separate so a dismissed/accepted owner can project its in-flight
+  // candidate without reappearing as a mark, anchor, or hover card.
+  const hookOpenIssues = issues.filter(
+    (issue) => (states[issue.id] ?? 'open') === 'open',
+  )
+  const hookSurfaceIssues = floatingComments && !annotationMode ? [] : hookOpenIssues
+  const hookRewriteIssue = rewriteTarget
+    ? issues.find((issue) => issue.id === rewriteTarget.slot.issueId)
+    : undefined
 
   const renderIssueCard = (issue: MarkerIssue): ReactNode => (
     <SectionIssueCard
@@ -648,13 +659,21 @@ function renderBody(props: {
   if (isPendingHooks) {
     return (
       <div className="aw-section-annotation">
-        {rewriteTarget ? <SemanticRewriteReview target={rewriteTarget} /> : null}
+        {rewriteTarget ? <WorkshopRewriteSurface target={rewriteTarget} /> : null}
         <HookWorkshopEditor
           raw={liveSource}
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled || Boolean(rewriteTarget)}
           scrollRequest={scrollRequest}
-          markerIssues={issues}
+          markerIssues={hookSurfaceIssues}
+          renderIssueCard={renderIssueCard}
+          commentPresentation={floatingComments ? 'floating' : 'inline'}
+          selectedIssueId={selectedIssueId}
+          {...(hookRewriteIssue ? { rewriteIssue: hookRewriteIssue } : {})}
+          {...(rewriteTarget ? { rewriteTarget } : {})}
+          {...(floatingComments
+            ? { floatingSection: field as FloatingCommentSection }
+            : {})}
           {...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {})}
           {...(formatSection && formatSection.section === 'pending_hooks'
             ? {
