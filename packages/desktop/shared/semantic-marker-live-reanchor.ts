@@ -12,7 +12,9 @@ import type {
   AuditAnchor,
   BookBibleFormatSourceMap,
   BookBibleSemanticTarget,
+  HookDocumentV1,
   VolumeMapDocumentV1,
+  VolumeMapVolumeV1,
 } from '@muses/writing-contracts'
 import type { MarkerIssue } from './ipc-contract'
 
@@ -142,6 +144,85 @@ function parseVolumeDocument(sectionText: string): VolumeMapDocumentV1 | null {
   }
 }
 
+function parseHookRecords(sectionText: string): readonly HookDocumentV1[] | null {
+  try {
+    return parseHookDocument(sectionText).document
+  } catch {
+    return null
+  }
+}
+
+const HOOK_RECORD_FIELDS = [
+  'description',
+  'type',
+  'status',
+  'startChapter',
+  'lastAdvancedChapter',
+  'expectedPayoff',
+  'payoffTiming',
+  'coreHook',
+  'notes',
+] as const satisfies readonly Exclude<keyof HookDocumentV1, 'id'>[]
+
+function canTrustedHookFieldRemint(
+  previousTarget: BookBibleSemanticTarget,
+  markerSourceText: string,
+  sectionText: string,
+): boolean {
+  if (previousTarget.section !== 'pending_hooks') return false
+  const markerRecords = parseHookRecords(markerSourceText)
+  const liveRecords = parseHookRecords(sectionText)
+  if (!markerRecords || !liveRecords) return false
+  const markerRecord = markerRecords.find((row) => row.id === previousTarget.recordId)
+  const liveRecord = liveRecords.find((row) => row.id === previousTarget.recordId)
+  if (!markerRecord || !liveRecord) return false
+
+  const field = previousTarget.field
+  return HOOK_RECORD_FIELDS.every((candidate) => (
+    candidate === field || markerRecord[candidate] === liveRecord[candidate]
+  ))
+}
+
+const VOLUME_RECORD_FIELDS = [
+  'title',
+  'theme',
+  'emotionalArc',
+  'objective',
+  'keyResults',
+  'bridgePromise',
+  'irreversibleEvent',
+] as const satisfies readonly Exclude<keyof VolumeMapVolumeV1, 'id'>[]
+
+function volumeRecordValuesEqual(
+  left: VolumeMapVolumeV1[Exclude<keyof VolumeMapVolumeV1, 'id'>],
+  right: VolumeMapVolumeV1[Exclude<keyof VolumeMapVolumeV1, 'id'>],
+): boolean {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((item, index) => item === right[index])
+  }
+  return left === right
+}
+
+function canTrustedVolumeFieldRemint(
+  previousTarget: BookBibleSemanticTarget,
+  markerSourceText: string,
+  sectionText: string,
+): boolean {
+  if (previousTarget.section !== 'volume_map' || !('field' in previousTarget)) return false
+  const markerDoc = parseVolumeDocument(markerSourceText)
+  const liveDoc = parseVolumeDocument(sectionText)
+  if (!markerDoc || !liveDoc) return false
+  const markerRecord = markerDoc.volumes.find((row) => row.id === previousTarget.volumeId)
+  const liveRecord = liveDoc.volumes.find((row) => row.id === previousTarget.volumeId)
+  if (!markerRecord || !liveRecord) return false
+
+  const field = previousTarget.field
+  return VOLUME_RECORD_FIELDS.every((candidate) => (
+    candidate === field
+    || volumeRecordValuesEqual(markerRecord[candidate], liveRecord[candidate])
+  ))
+}
+
 function findSourceMapEntry(
   sourceMap: BookBibleFormatSourceMap,
   target: BookBibleSemanticTarget,
@@ -195,7 +276,8 @@ function readListItems(
  *
  * A) same length + target item text unchanged + that text unique in both lists
  *    at the same index → unchanged sibling safe
- * B) same length + every non-target index identical → in-place write_field safe
+ * Replacing the target at the same index is not safe without operation
+ * provenance: an in-place write and delete+insert are observationally equal.
  * Duplicate target text never uses A (fail closed toward evidence migration).
  */
 export function canSameIndexRemintListTarget(input: {
@@ -217,11 +299,6 @@ export function canSameIndexRemintListTarget(input: {
   const index = previousTarget.index
   const markerItem = markerItems[index]!
   const liveItem = liveItems[index]!
-
-  // B) In-place write_field at target index (siblings byte-identical).
-  if (markerItems.every((item, i) => (i === index ? true : item === liveItems[i]))) {
-    return true
-  }
 
   // A) Unchanged unique sibling text still at the same index.
   if (markerItem === liveItem) {
@@ -274,9 +351,31 @@ function tryExactEvidenceMigration(
   liveHash: string,
   previousTarget: BookBibleSemanticTarget,
   sourceMap: BookBibleFormatSourceMap,
+  markerSourceText?: string,
 ): LiveReanchorResult | null {
   const evidence = issue.evidence.trim()
   if (evidence.length === 0) return null
+
+  if (
+    typeof markerSourceText === 'string'
+    && stableContentHash(markerSourceText) === issue.semanticSourceHash
+  ) {
+    const markerSourceMap = parseLiveSourceMap(
+      issue.section as 'pendingHooks' | 'volumeMap',
+      markerSourceText,
+    )
+    if (!markerSourceMap) return null
+    const markerHitEntries = markerSourceMap.entries.filter((entry) => (
+      isSemanticOwnerCompatible(previousTarget, entry.target)
+      && exactEvidenceHitsInEntry(markerSourceText, entry, evidence).length > 0
+    ))
+    if (
+      markerHitEntries.length !== 1
+      || !semanticTargetsEqual(markerHitEntries[0]!.target, previousTarget)
+    ) {
+      return null
+    }
+  }
 
   type Hit = {
     readonly entry: BookBibleFormatSourceMap['entries'][number]
@@ -348,6 +447,10 @@ function tryTrustedMarkerSourceRemint(
   // Field: exact same target still in live map → remint without evidence.
   if (isFieldTarget(previousTarget)) {
     if (!targetStillPresent(liveSourceMap, previousTarget)) return null
+    const identitySupported = previousTarget.section === 'pending_hooks'
+      ? canTrustedHookFieldRemint(previousTarget, markerSourceText, sectionText)
+      : canTrustedVolumeFieldRemint(previousTarget, markerSourceText, sectionText)
+    if (!identitySupported) return null
     return remintIssue(issue, sectionText, liveHash, previousTarget, liveSourceMap)
   }
 
@@ -422,16 +525,11 @@ export function reanchorSemanticMarkerIssue(
     liveHash,
     previousTarget,
     liveSourceMap,
+    markerSourceText,
   )
   if (evidenceMigrated) return evidenceMigrated
 
-  // 2) Field: exact target still present → remint (no evidence required).
-  if (isFieldTarget(previousTarget) && targetStillPresent(liveSourceMap, previousTarget)) {
-    const reminted = remintIssue(issue, sectionText, liveHash, previousTarget, liveSourceMap)
-    if (reminted) return reminted
-  }
-
-  // 3) Trusted marker source → list same-index remint / field already handled above.
+  // 2) Trusted marker source → record continuity / list same-index remint.
   if (typeof markerSourceText === 'string' && markerSourceText.length > 0) {
     const trusted = tryTrustedMarkerSourceRemint(
       issue,

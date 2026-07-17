@@ -139,7 +139,7 @@ describe('canSameIndexRemintListTarget', () => {
     })).toBe(true)
   })
 
-  it('allows in-place rewrite of the target KR', () => {
+  it('rejects same-index target replacement without operation provenance', () => {
     const marker = parseVolumeMapDocument(volumeRaw(['甲', '乙'])).document
     const live = parseVolumeMapDocument(volumeRaw(['甲-改', '乙'])).document
     expect(canSameIndexRemintListTarget({
@@ -151,7 +151,7 @@ describe('canSameIndexRemintListTarget', () => {
       },
       markerDoc: marker,
       liveDoc: live,
-    })).toBe(true)
+    })).toBe(false)
   })
 
   it('rejects duplicate unchanged text for sibling path A', () => {
@@ -197,7 +197,7 @@ describe('reanchorSemanticMarkerIssue', () => {
     })
   })
 
-  it('remints field target on sibling drift without requiring exact evidence', () => {
+  it('remints an unchanged field on sibling drift when exact evidence proves identity', () => {
     const drifted = serializeHookDocument([{
       id: 'H001',
       description: '谁动了玉佩',
@@ -212,11 +212,11 @@ describe('reanchorSemanticMarkerIssue', () => {
     }])
     expect(stableContentHash(drifted)).not.toBe(stableContentHash(HOOK_RAW))
 
-    // Fuzzy / non-exact evidence still remints when the field target exists.
-    const result = reanchorSemanticMarkerIssue(
-      hookIssue({ evidence: '玉佩相关' }),
-      drifted,
-    )
+    const result = reanchorSemanticMarkerIssue({
+      issue: hookIssue(),
+      sectionText: drifted,
+      markerSourceText: HOOK_RAW,
+    })
     expect(result.status).toBe('reanchored')
     if (result.status === 'unavailable') return
     expect(result.issue.semanticSourceHash).toBe(stableContentHash(drifted))
@@ -226,6 +226,107 @@ describe('reanchorSemanticMarkerIssue', () => {
       field: 'description',
     })
     expect(result.issue.anchor.matchQuality).toBe('exact')
+  })
+
+  it('fails closed when a deleted Hook id is reused by a different record', () => {
+    const replacement = serializeHookDocument([{
+      id: 'H001',
+      description: '全新伏笔',
+      type: 'threat',
+      status: 'progressing',
+      startChapter: 8,
+      lastAdvancedChapter: 9,
+      expectedPayoff: '新回收',
+      payoffTiming: 'near-term',
+      coreHook: false,
+      notes: '新记录',
+    }])
+
+    expect(reanchorSemanticMarkerIssue({
+      issue: hookIssue(),
+      sectionText: replacement,
+      markerSourceText: HOOK_RAW,
+    })).toMatchObject({
+      status: 'unavailable',
+      reason: LIVE_REANCHOR_CONTENT_CHANGED,
+    })
+  })
+
+  it('does not treat an unchanged Hook target value as reused-id identity proof', () => {
+    const replacement = serializeHookDocument([{
+      id: 'H001',
+      description: '谁动了玉佩',
+      type: 'threat',
+      status: 'progressing',
+      startChapter: 8,
+      lastAdvancedChapter: 9,
+      expectedPayoff: '新回收',
+      payoffTiming: 'near-term',
+      coreHook: false,
+      notes: '新记录',
+    }])
+
+    expect(reanchorSemanticMarkerIssue({
+      issue: hookIssue({ evidence: '模糊非 exact' }),
+      sectionText: replacement,
+      markerSourceText: HOOK_RAW,
+    })).toMatchObject({
+      status: 'unavailable',
+      reason: LIVE_REANCHOR_CONTENT_CHANGED,
+    })
+  })
+
+  it('fails closed when a deleted Volume id is reused by a different record', () => {
+    const original = volumeRaw(['甲'])
+    const titleEntry = parseVolumeMapDocument(original).sourceMap.entries.find((row) => (
+      'field' in row.target
+      && row.target.section === 'volume_map'
+      && row.target.volumeId === 'V001'
+      && row.target.field === 'title'
+    ))!
+    const issue: MarkerIssue = {
+      id: 'i-volume-title',
+      dimension: '卷纲',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence: '第一卷',
+      description: 'volume title',
+      suggestion: 'fix',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: titleEntry.range.from,
+        charEnd: titleEntry.range.to,
+      },
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        field: 'title',
+      },
+      semanticSourceHash: stableContentHash(original),
+    }
+    const replacement = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '新卷',
+        theme: '新主题',
+        emotionalArc: '新情绪弧',
+        objective: '新目标',
+        keyResults: ['新 KR'],
+        bridgePromise: '新桥',
+        irreversibleEvent: '新不可逆',
+      }],
+      pacingPrinciples: ['新节奏'],
+    })
+
+    expect(reanchorSemanticMarkerIssue({
+      issue,
+      sectionText: replacement,
+      markerSourceText: original,
+    })).toMatchObject({
+      status: 'unavailable',
+      reason: LIVE_REANCHOR_CONTENT_CHANGED,
+    })
   })
 
   it('remints unchanged list sibling with non-exact evidence when marker source is trusted', () => {
@@ -252,23 +353,19 @@ describe('reanchorSemanticMarkerIssue', () => {
     expect(result.issue.semanticSourceHash).toBe(stableContentHash(rewritten))
   })
 
-  it('remints same-index after in-place KR rewrite when marker source is trusted', () => {
-    const original = volumeRaw(['独有证据句', '另一条'])
-    const rewritten = volumeRaw(['独有证据句-改写', '另一条'])
-    const issue = krIssue(0, '模糊非 exact', original)
+  it('fails closed on same-index KR replacement without operation provenance', () => {
+    const original = volumeRaw(['甲', '乙'])
+    const rewritten = volumeRaw(['甲', '丙'])
+    const issue = krIssue(1, '模糊非 exact', original)
 
     const result = reanchorSemanticMarkerIssue({
       issue,
       sectionText: rewritten,
       markerSourceText: original,
     })
-    expect(result.status).toBe('reanchored')
-    if (result.status === 'unavailable') return
-    expect(result.target).toEqual({
-      section: 'volume_map',
-      volumeId: 'V001',
-      list: 'keyResults',
-      index: 0,
+    expect(result).toMatchObject({
+      status: 'unavailable',
+      reason: LIVE_REANCHOR_CONTENT_CHANGED,
     })
   })
 
@@ -296,6 +393,21 @@ describe('reanchorSemanticMarkerIssue', () => {
 
     const result = reanchorSemanticMarkerIssue(issue, duped)
     expect(result).toMatchObject({
+      status: 'unavailable',
+      reason: LIVE_REANCHOR_CONTENT_CHANGED,
+    })
+  })
+
+  it('fails closed when duplicate marker evidence becomes unique after one duplicate is deleted', () => {
+    const original = volumeRaw(['同文', '同文'])
+    const issue = krIssue(0, '同文', original)
+    const oneSurvivor = volumeRaw(['同文'])
+
+    expect(reanchorSemanticMarkerIssue({
+      issue,
+      sectionText: oneSurvivor,
+      markerSourceText: original,
+    })).toMatchObject({
       status: 'unavailable',
       reason: LIVE_REANCHOR_CONTENT_CHANGED,
     })
@@ -342,7 +454,7 @@ describe('reanchorSemanticMarkerIssue', () => {
     })
   })
 
-  it('remints same field when evidence text appears in a different field', () => {
+  it('remints a legitimate in-place Hook field rewrite when marker source is trusted', () => {
     const drifted = serializeHookDocument([{
       id: 'H001',
       description: '别的描述',
@@ -350,12 +462,16 @@ describe('reanchorSemanticMarkerIssue', () => {
       status: 'planted',
       startChapter: 1,
       lastAdvancedChapter: 1,
-      expectedPayoff: '谁动了玉佩',
+      expectedPayoff: '卷末揭晓',
       payoffTiming: 'mid-arc',
       coreHook: true,
       notes: '',
     }])
-    const result = reanchorSemanticMarkerIssue(hookIssue(), drifted)
+    const result = reanchorSemanticMarkerIssue({
+      issue: hookIssue({ evidence: '模糊非 exact' }),
+      sectionText: drifted,
+      markerSourceText: HOOK_RAW,
+    })
     expect(result.status).toBe('reanchored')
     if (result.status === 'unavailable') return
     expect(result.target).toEqual({
