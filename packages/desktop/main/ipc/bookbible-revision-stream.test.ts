@@ -1171,7 +1171,142 @@ describe('bookbible native reviser coordinator', () => {
     ]))
   })
 
-  it('conflicts when working sidecar removes owner evidence (no tool loop)', async () => {
+  it('starts tool loop for unchanged KR sibling with non-exact evidence after sidecar rewrite', async () => {
+    const original = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['甲关键结果', '乙关键结果'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    // Sibling KR unchanged; another KR was write_field'd in the working sidecar.
+    const drifted = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['甲关键结果-改写', '乙关键结果'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const siblingTarget = {
+      section: 'volume_map' as const,
+      volumeId: 'V001',
+      list: 'keyResults' as const,
+      index: 1,
+    }
+    const volIssue = issue({
+      id: 'issue-kr-sibling',
+      section: 'volumeMap',
+      evidence: '乙的模糊非exact证据',
+      description: '改 sibling KR',
+      suggestion: '改',
+      semanticTargetAvailable: true,
+      semanticTarget: siblingTarget,
+      semanticSourceHash: stableContentHash(original),
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+    })
+    const base = content({ volumeMap: original })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [volIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: content({ volumeMap: drifted }),
+      dirtyFields: ['volumeMap'],
+      updatedAt: '2026-07-17T00:00:00.000Z',
+      clientSessionId: 'after-accept-b',
+      saveSeq: 5,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      (req) => {
+        const names = (req.tools ?? []).map((tool) => tool.name)
+        expect(names).toContain('write_field')
+        expect(names).not.toContain('replace_range')
+        return {
+          toolCalls: [{
+            type: 'toolCall',
+            id: 'call-write-sibling',
+            name: 'write_field',
+            arguments: {
+              baselineRevision: draftRevision(drifted),
+              contentHash: stableContentHash(drifted),
+              target: siblingTarget,
+              value: '乙关键结果-再改',
+              issueIds: ['issue-kr-sibling'],
+              summary: 'sibling remint 后改写',
+            },
+          } as ToolCall],
+        }
+      },
+      {
+        toolCalls: [finishCall('call-finish-sibling', ['issue-kr-sibling'], '完成')],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'volumeMap',
+      issueId: 'issue-kr-sibling',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(requests.length).toBeGreaterThan(0)
+    const userPrompt = String(
+      requests[0]?.messages.find((message) => message.role === 'user')?.content ?? '',
+    )
+    expect(userPrompt).toContain(
+      'issue.semanticTarget={"section":"volume_map","volumeId":"V001","list":"keyResults","index":1}',
+    )
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-operation',
+      expect.objectContaining({
+        issueId: 'issue-kr-sibling',
+        section: 'volumeMap',
+      }),
+    ]))
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({ status: 'reviewing', section: 'volumeMap' }),
+    ]))
+  })
+
+  it('conflicts when working sidecar deletes the target KR (no tool loop)', async () => {
     const original = serializeVolumeMapDocument({
       volumes: [{
         id: 'V001',
@@ -1185,6 +1320,7 @@ describe('bookbible native reviser coordinator', () => {
       }],
       pacingPrinciples: ['节奏一'],
     })
+    // Length change / delete target — must fail closed (not an in-place rewrite).
     const gone = serializeVolumeMapDocument({
       volumes: [{
         id: 'V001',
@@ -1192,7 +1328,7 @@ describe('bookbible native reviser coordinator', () => {
         theme: '主题',
         emotionalArc: '弧',
         objective: '目标',
-        keyResults: ['完全不同', '另一条'],
+        keyResults: ['另一条'],
         bridgePromise: '桥',
         irreversibleEvent: '不可逆',
       }],

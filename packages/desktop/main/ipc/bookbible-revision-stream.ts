@@ -132,13 +132,18 @@ export function startBookBibleRevisionStream(
     throw new Error(`Marker issue ${issue.id} belongs to ${issue.section}, not ${input.section}`)
   }
   const sectionText = readCurrentContent(input.draftIndex, revision.content, deps)[issue.section]
+  const markerSourceText = revision.content[issue.section]
   // Live re-anchor modern Hook/volume issues against current sidecar text before
   // authorizing tools. Exact-hash gate in resolveLiveSemanticSession stays fail-closed
   // on the reanchored issue.
   const liveIssueResult = (
     issue.section === 'pendingHooks' || issue.section === 'volumeMap'
   )
-    ? reanchorSemanticMarkerIssue(issue, sectionText)
+    ? reanchorSemanticMarkerIssue({
+      issue,
+      sectionText,
+      markerSourceText,
+    })
     : null
   const authorizedIssue = liveIssueResult?.status === 'unavailable'
     ? issue

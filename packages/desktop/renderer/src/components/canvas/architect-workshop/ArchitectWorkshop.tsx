@@ -1135,6 +1135,10 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
 
   // Single source-owned AuditPanel expression: either the transient preview
   // island or the Transcript host — never both.
+  const markerSourceEditable =
+    editState.mode === 'working' || editState.mode === 'saving'
+      ? editState.original
+      : viewedEditable
   const auditPanel = activeDraft ? (
     <AuditPanel
       draft={activeDraft}
@@ -1143,6 +1147,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       runningLabel={runningLabel}
       bookId={bookId}
       liveEditable={viewedEditable}
+      markerSourceEditable={markerSourceEditable}
       presentation={previewAnchor ? 'preview' : 'full'}
       {...(workingDiffStats ? { workingDiffStats } : {})}
       {...(workingHarnessResult ? { workingHarnessResult } : {})}
@@ -1371,11 +1376,16 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                     ? markerState.issueStates
                     : {}
                   const viewedValue = viewedEditable?.[field] ?? activeDraft.architectOutput[field]
+                  const baseMarkerSource =
+                    editState.mode === 'working' || editState.mode === 'saving'
+                      ? editState.original[field]
+                      : viewedValue
                   return (
                     <SectionPanel
                       key={field}
                       field={field}
                       value={viewedValue}
+                      markerSourceText={baseMarkerSource}
                       isActive={field === activeSection}
                       sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
                       isEditing={editState.mode === 'working' && editState.editingFields.includes(field)}

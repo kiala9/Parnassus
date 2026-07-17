@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 
 import type { DraftAppliedEdit } from '@muses/writing-core'
-import { serializeHookDocument, stableContentHash } from '@muses/writing-formats'
+import { serializeHookDocument, serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
 import {
   act,
   cleanup,
@@ -366,7 +366,7 @@ describe('SectionIssueCard shared controller', () => {
         issue={issue}
         status="open"
         variant="floating"
-        revisionStatus={{ phase: 'conflict', reason: '基于当前正文重新定位并修改' }}
+        revisionStatus={{ phase: 'conflict', reason: '内容已变更，请保存并重审后重新定位' }}
         onManualEdit={vi.fn()}
         onAIRetry={vi.fn()}
         onDismiss={vi.fn()}
@@ -488,8 +488,8 @@ describe('SectionIssueCard shared controller', () => {
 
   it('shows a stale semantic location reason once and keeps AI revise disabled', () => {
     const goneHooks = serializeHookDocument([{
-      id: 'H001',
-      description: '完全不同',
+      id: 'H002',
+      description: '另一条伏笔',
       type: 'mystery',
       status: 'planted',
       startChapter: 1,
@@ -522,6 +522,143 @@ describe('SectionIssueCard shared controller', () => {
       .toBeDisabled()
     expect(within(card).getByRole('button', { name: 'AI 改' }))
       .toHaveAttribute('title', SEMANTIC_LOCATION_CONTENT_CHANGED)
+  })
+
+  it('terminal retry discards the old session before starting a new one', async () => {
+    const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+    const stop = vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream)
+    start
+      .mockResolvedValueOnce({
+        sessionId: 'session-1',
+        baselineRevision: 'baseline-1',
+        issueId: 'story-1',
+      })
+      .mockResolvedValueOnce({
+        sessionId: 'session-2',
+        baselineRevision: 'baseline-2',
+        issueId: 'story-1',
+      })
+
+    function ConflictDriver({ children }: { children: ReactNode }) {
+      const { dispatch, state } = useMarkerRevision()
+      const doneRef = useRef(false)
+      useEffect(() => {
+        if (doneRef.current) return
+        const session = revisionSessionFromState(state)
+        if (!session || session.status !== 'running') return
+        doneRef.current = true
+        dispatch({
+          type: 'AI_REVISE_DONE',
+          sessionId: session.sessionId,
+          status: 'conflict',
+          reason: '内容已变更，请保存并重审后重新定位',
+        })
+      }, [dispatch, state])
+      return <>{children}</>
+    }
+
+    render(
+      <MarkerRevisionProvider>
+        <MarkersLoader issues={[storyIssue]}>
+          <ConflictDriver>
+            <SectionIssueCard
+              issue={storyIssue}
+              status="open"
+              variant="rail"
+              field="storyFrame"
+              bookId="book-1"
+              onManualEdit={vi.fn()}
+            />
+          </ConflictDriver>
+          <StateProbe />
+        </MarkersLoader>
+      </MarkerRevisionProvider>,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'AI 改' }))
+    await waitFor(() => {
+      expect(readState().sessionStatus).toBe('conflict')
+      expect(screen.getByText('内容已变更，请保存并重审后重新定位')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('基于当前正文重新定位并修改')).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => {
+      expect(stop).toHaveBeenCalledWith({
+        bookId: 'book-1',
+        sessionId: 'session-1',
+      })
+      expect(start).toHaveBeenCalledTimes(2)
+      expect(readState().sessionId).toBe('session-2')
+      expect(readState().sessionStatus).toBe('running')
+    })
+  })
+
+  it('keeps unchanged KR sibling AI-enabled after accept-like rewrite with markerSourceText', () => {
+    const original = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['甲关键结果', '乙关键结果'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const rewritten = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['甲关键结果-改写', '乙关键结果'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const sibling: MarkerIssue = {
+      id: 'kr-sibling',
+      dimension: '卷纲',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence: '乙的模糊非exact证据',
+      description: 'sibling kr',
+      suggestion: 'fix',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 1 },
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        list: 'keyResults',
+        index: 1,
+      },
+      semanticSourceHash: stableContentHash(original),
+    }
+
+    render(
+      withMarkers(
+        <SectionIssueCard
+          issue={sibling}
+          status="open"
+          variant="rail"
+          field="volumeMap"
+          sectionRaw={rewritten}
+          markerSourceText={original}
+          bookId="book-1"
+          onManualEdit={vi.fn()}
+        />,
+        { issues: [sibling] },
+      ),
+    )
+
+    const card = screen.getByRole('article')
+    expect(within(card).queryByText(SEMANTIC_LOCATION_CONTENT_CHANGED)).toBeNull()
+    expect(within(card).getByRole('button', { name: 'AI 改' })).not.toBeDisabled()
   })
 
   it('selects the issue and ensures inline when the rail body is clicked', async () => {

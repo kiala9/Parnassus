@@ -107,6 +107,12 @@ export interface SectionPanelProps {
   /** Optional marker issues scoped to this field. */
   markerIssues?: readonly MarkerIssue[]
   markerIssueStates?: MarkerIssueStates
+  /**
+   * Marker-time / base-revision section text for semantic remint.
+   * Defaults to `value`. ArchitectWorkshop should pass editState.original[field]
+   * while working so hash still matches issue.semanticSourceHash after accept.
+   */
+  markerSourceText?: string
   /** Required when marker AI-revise IPC needs to be triggered. */
   bookId?: string
   onAcceptRevision?: (field: EditableField, mergedContent: string, saveSeq: number) => void
@@ -129,7 +135,7 @@ export interface SectionPanelProps {
 export function SectionPanel({
   field, value, isActive, isEditing, editValue, onEditChange,
   onToggleEdit, collapsed = false, onToggleCollapse, collapsible = true, disabled, sectionStatus,
-  markerIssues, markerIssueStates, bookId, onAcceptRevision, onAcceptFormatFailure, formatSection,
+  markerIssues, markerIssueStates, markerSourceText, bookId, onAcceptRevision, onAcceptFormatFailure, formatSection,
   onLocalEditorStateChange,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
@@ -144,9 +150,11 @@ export function SectionPanel({
   // controls, and inline issue card actions.
   const effDisabled = disabled || markerLocked
   const liveSource = isEditing && editValue !== null ? editValue : value
+  // Prefer explicit base text; fall back to value (viewing / tests).
+  const remintSourceText = markerSourceText ?? value
   const issues = useMemo(
-    () => reanchorSectionIssues(markerIssues ?? [], liveSource, field),
-    [field, liveSource, markerIssues],
+    () => reanchorSectionIssues(markerIssues ?? [], liveSource, field, remintSourceText),
+    [field, liveSource, markerIssues, remintSourceText],
   )
   const states = markerIssueStates ?? {}
   const previousIssueStatesRef = useRef<MarkerIssueStates>(states)
@@ -468,6 +476,7 @@ export function SectionPanel({
             floatingComments,
             rewriteTarget: surfaceRewriteTarget,
             liveSource,
+            markerSourceText: remintSourceText,
             selectedIssueId:
               typeof markerSelectedIssueId === 'string'
               && issues.some((issue) => issue.id === markerSelectedIssueId)
@@ -514,6 +523,7 @@ export function SectionPanel({
               variant="rail"
               field={field}
               sectionRaw={liveSource}
+              markerSourceText={remintSourceText}
               disabled={effDisabled}
               onManualEdit={() => onToggleEdit(field)}
               onEnsureInline={ensureInline}
@@ -556,6 +566,7 @@ function renderBody(props: {
     | BookBibleSectionFormatReport<VolumeMapDocumentV1>
   onLocalEditorStateChange?: (state: StructuredLocalEditorState) => void
   liveSource: string
+  markerSourceText: string
   selectedIssueId: string | null
 }) {
   const {
@@ -576,6 +587,7 @@ function renderBody(props: {
     formatSection,
     onLocalEditorStateChange,
     liveSource: liveSourceProp,
+    markerSourceText,
     selectedIssueId,
   } = props
   // Coerce nullable inputs to strings up-front. The type signature
@@ -615,6 +627,7 @@ function renderBody(props: {
       variant={floatingComments ? 'floating' : 'inline'}
       field={field}
       sectionRaw={liveSource}
+      markerSourceText={markerSourceText}
       onManualEdit={() => onToggleEdit(field)}
       onEnsureInline={ensureInline}
       disabled={effDisabled}

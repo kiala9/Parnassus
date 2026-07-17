@@ -137,10 +137,36 @@ describe('resolveSemanticIssueLocation provenance', () => {
     })
   })
 
-  it('uses content-changed when owner evidence cannot uniquely re-anchor', () => {
-    const gone = serializeHookDocument([{
+  it('remints field target without exact evidence when the field still exists', () => {
+    const rewritten = serializeHookDocument([{
       id: 'H001',
-      description: '完全不同',
+      description: '全新描述文案',
+      type: 'mystery',
+      status: 'planted',
+      startChapter: 1,
+      lastAdvancedChapter: 1,
+      expectedPayoff: '卷末揭晓',
+      payoffTiming: 'mid-arc',
+      coreHook: true,
+      notes: '',
+    }])
+    expect(resolveSemanticIssueLocation(
+      hookIssue({ evidence: '模糊非exact' }),
+      rewritten,
+    )).toEqual({
+      status: 'available',
+      target: {
+        section: 'pending_hooks',
+        recordId: 'H001',
+        field: 'description',
+      },
+    })
+  })
+
+  it('uses content-changed when the owner record disappears', () => {
+    const gone = serializeHookDocument([{
+      id: 'H002',
+      description: '另一条伏笔',
       type: 'mystery',
       status: 'planted',
       startChapter: 1,

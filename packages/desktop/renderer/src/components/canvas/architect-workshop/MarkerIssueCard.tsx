@@ -164,7 +164,9 @@ function RailCard({
             title={
               aiUnavailableReason
               ?? locationUnavailableReason
-              ?? (revisionStatus ? '基于当前正文重新定位并修改' : 'AI 辅助修改')
+              ?? (revisionStatus?.reason?.trim()
+                ? revisionStatus.reason
+                : (revisionStatus ? '重试改写' : 'AI 辅助修改'))
             }
           >
             <IconWand size={11} />
@@ -380,7 +382,9 @@ function InlineCard({
             title={
               aiUnavailableReason
               ?? locationUnavailableReason
-              ?? (revisionStatus ? '基于当前正文重新定位并修改' : 'AI 辅助修改')
+              ?? (revisionStatus?.reason?.trim()
+                ? revisionStatus.reason
+                : (revisionStatus ? '重试改写' : 'AI 辅助修改'))
             }
           >
             <IconWand size={11} />
@@ -493,9 +497,9 @@ function RevisionStatusLine({
     aborted: '改写已取消',
     conflict: '正文已变化',
   } satisfies Record<RevisionTerminalPhase, string>)[status.phase]
-  const reason = status.phase === 'conflict'
-    ? '基于当前正文重新定位并修改'
-    : status.reason
+  // Prefer the real session.reason (e.g. LIVE_REANCHOR_*) — never hardcode
+  // a fake conflict blurb that hides the actual failure.
+  const reason = status.reason?.trim() ? status.reason : undefined
   return (
     <p className={`aw-marker-revision-status is-${status.phase}`}>
       <strong>{label}</strong>

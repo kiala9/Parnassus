@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import { reanchorSectionIssues } from './section-issue-anchors'
 
@@ -79,5 +80,67 @@ describe('reanchorSectionIssues', () => {
     const [anchored] = reanchorSectionIssues([volumeIssue], '开场。改写后仍含第一处问题。收束。', 'volumeMap')
 
     expect(anchored?.anchor).toEqual(volumeIssue.anchor)
+  })
+
+  it('projects reminted KR sibling after accept-like rewrite when marker source is trusted', () => {
+    const original = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['甲关键结果', '乙关键结果'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const rewritten = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['甲关键结果-改写', '乙关键结果'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const sibling: MarkerIssue = {
+      id: 'kr-sibling',
+      section: 'volumeMap',
+      dimension: '卷纲',
+      severity: 'warn',
+      evidence: '乙的模糊非exact证据',
+      description: 'sibling',
+      suggestion: 'fix',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 1 },
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        list: 'keyResults',
+        index: 1,
+      },
+      semanticSourceHash: stableContentHash(original),
+    }
+
+    const [projected] = reanchorSectionIssues(
+      [sibling],
+      rewritten,
+      'volumeMap',
+      original,
+    )
+
+    expect(projected?.semanticSourceHash).toBe(stableContentHash(rewritten))
+    expect(projected?.semanticTarget).toEqual({
+      section: 'volume_map',
+      volumeId: 'V001',
+      list: 'keyResults',
+      index: 1,
+    })
   })
 })

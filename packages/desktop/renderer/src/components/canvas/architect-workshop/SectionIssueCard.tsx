@@ -22,6 +22,11 @@ export interface SectionIssueCardProps {
   bookId?: string
   /** Live section raw used to resolve Hook/volume semantic targets. */
   sectionRaw?: string
+  /**
+   * Marker-time / base-revision section text (SectionPanel `value`).
+   * Trusted for list same-index remint when hash matches issue.semanticSourceHash.
+   */
+  markerSourceText?: string
   onManualEdit: () => void
   onEnsureInline?: () => void
   /** Explicit floating-panel trigger for the Rail entry only. */
@@ -36,6 +41,7 @@ export function SectionIssueCard({
   disabled,
   bookId,
   sectionRaw = '',
+  markerSourceText,
   onManualEdit,
   onEnsureInline,
   onLocatePresentation,
@@ -54,7 +60,7 @@ export function SectionIssueCard({
 
   const structuredSemantic = isStructuredSemanticSection(field)
   const semanticResolution = structuredSemantic
-    ? resolveSemanticIssueLocation(issue, sectionRaw)
+    ? resolveSemanticIssueLocation(issue, sectionRaw, markerSourceText)
     : null
   const semanticLocationAvailable = semanticResolution?.status === 'available'
   const locationUnavailableReason =
@@ -252,7 +258,10 @@ export function SectionIssueCard({
   if (canDriveSession && markerState?.mode === 'loaded' && markerState.batch === null) {
     optionalProps.onAIRevise = (prompt) => { void startSession(prompt) }
     if (session && !aiActive) {
-      optionalProps.onAIRetry = () => { void startSession() }
+      optionalProps.onAIRetry = () => {
+        discardTerminalSession()
+        void startSession()
+      }
     }
   }
 

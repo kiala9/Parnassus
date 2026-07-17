@@ -1,16 +1,30 @@
 import { computeStructuredSectionAnchor } from '@muses/writing-contracts'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
+import { reanchorSemanticMarkerIssue } from '../../../../../shared/semantic-marker-live-reanchor'
 import type { EditableField } from './draft-edit-reducer'
 
+/**
+ * Live-align section issues for rendering.
+ * - storyFrame / roles / bookRules: range evidence reanchor
+ * - pendingHooks / volumeMap: shared semantic remint (project reminted issue
+ *   so rail / hover / VolumeWorkshopEditor all see the same provenance)
+ */
 export function reanchorSectionIssues(
   issues: readonly MarkerIssue[],
   sectionText: string,
   field: EditableField,
+  markerSourceText: string = sectionText,
 ): readonly MarkerIssue[] {
   return issues.map((issue) => {
-    // Hook/volume navigate via semanticTarget only — never promote a raw
-    // range guess that would silently revive range-tool jump/revise paths.
-    if (field === 'pendingHooks' || field === 'volumeMap') return issue
+    if (field === 'pendingHooks' || field === 'volumeMap') {
+      const live = reanchorSemanticMarkerIssue({
+        issue,
+        sectionText,
+        markerSourceText,
+      })
+      if (live.status === 'unavailable') return issue
+      return live.issue
+    }
 
     // `none` is an explicit auditor verdict, not merely a stale coordinate.
     // Preserve it so live rendering never promotes an intentionally unplaced

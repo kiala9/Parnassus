@@ -1,3 +1,7 @@
+/**
+ * Live re-anchor for modern Hook/volume MarkerIssues when section text drifts.
+ * Main + renderer must share this — no first-match computeAnchor authorization.
+ */
 import {
   parseHookDocument,
   parseVolumeMapDocument,
@@ -8,6 +12,7 @@ import type {
   AuditAnchor,
   BookBibleFormatSourceMap,
   BookBibleSemanticTarget,
+  VolumeMapDocumentV1,
 } from '@muses/writing-contracts'
 import type { MarkerIssue } from './ipc-contract'
 
@@ -30,6 +35,16 @@ export type LiveReanchorResult =
       readonly reason: LiveReanchorReason
       readonly issue: MarkerIssue
     }
+
+export type ReanchorSemanticMarkerIssueInput = {
+  readonly issue: MarkerIssue
+  readonly sectionText: string
+  /**
+   * Marker-time section text. Trusted only when
+   * stableContentHash(markerSourceText) === issue.semanticSourceHash.
+   */
+  readonly markerSourceText?: string
+}
 
 function lineOfOffset(text: string, idx: number): number {
   let line = 1
@@ -98,6 +113,14 @@ export function semanticTargetsEqual(
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
+function isListTarget(target: BookBibleSemanticTarget): boolean {
+  return 'list' in target && (target.list === 'keyResults' || target.list === 'pacingPrinciples')
+}
+
+function isFieldTarget(target: BookBibleSemanticTarget): boolean {
+  return !isListTarget(target)
+}
+
 function parseLiveSourceMap(
   section: 'pendingHooks' | 'volumeMap',
   sectionText: string,
@@ -109,6 +132,21 @@ function parseLiveSourceMap(
   } catch {
     return null
   }
+}
+
+function parseVolumeDocument(sectionText: string): VolumeMapDocumentV1 | null {
+  try {
+    return parseVolumeMapDocument(sectionText).document
+  } catch {
+    return null
+  }
+}
+
+function findSourceMapEntry(
+  sourceMap: BookBibleFormatSourceMap,
+  target: BookBibleSemanticTarget,
+): BookBibleFormatSourceMap['entries'][number] | null {
+  return sourceMap.entries.find((entry) => semanticTargetsEqual(entry.target, target)) ?? null
 }
 
 function exactEvidenceHitsInEntry(
@@ -132,56 +170,113 @@ function exactEvidenceHitsInEntry(
 }
 
 function targetStillPresent(
-  section: 'pendingHooks' | 'volumeMap',
-  sectionText: string,
+  sourceMap: BookBibleFormatSourceMap,
   target: BookBibleSemanticTarget,
 ): boolean {
-  const sourceMap = parseLiveSourceMap(section, sectionText)
-  if (!sourceMap) return false
   return sourceMap.entries.some((entry) => semanticTargetsEqual(entry.target, target))
 }
 
+function readListItems(
+  doc: VolumeMapDocumentV1,
+  target: BookBibleSemanticTarget,
+): readonly string[] | null {
+  if (target.section !== 'volume_map' || !('list' in target)) return null
+  if (target.list === 'pacingPrinciples') return doc.pacingPrinciples
+  if (target.list === 'keyResults' && 'volumeId' in target) {
+    const volume = doc.volumes.find((row) => row.id === target.volumeId)
+    return volume?.keyResults ?? null
+  }
+  return null
+}
+
 /**
- * Align a modern Hook/volume issue to live section text.
- * Hash match → keep when target still present.
- * Hash drift → owner-compatible exact evidence unique hit + sourceMap containment check.
- * Legacy / incomplete provenance never revives.
+ * Compare marker-time vs live list topology via parsed documents (not raw ranges).
+ * Returns true when same-index remint is safe for the previous list target.
+ *
+ * A) same length + target item text unchanged + that text unique in both lists
+ *    at the same index → unchanged sibling safe
+ * B) same length + every non-target index identical → in-place write_field safe
+ * Duplicate target text never uses A (fail closed toward evidence migration).
  */
-export function reanchorSemanticMarkerIssue(
+export function canSameIndexRemintListTarget(input: {
+  readonly previousTarget: BookBibleSemanticTarget
+  readonly markerDoc: VolumeMapDocumentV1
+  readonly liveDoc: VolumeMapDocumentV1
+}): boolean {
+  const { previousTarget, markerDoc, liveDoc } = input
+  if (!isListTarget(previousTarget) || previousTarget.section !== 'volume_map') return false
+  if (!('index' in previousTarget)) return false
+
+  const markerItems = readListItems(markerDoc, previousTarget)
+  const liveItems = readListItems(liveDoc, previousTarget)
+  if (!markerItems || !liveItems) return false
+  if (previousTarget.index < 0 || previousTarget.index >= markerItems.length) return false
+  if (previousTarget.index >= liveItems.length) return false
+  if (markerItems.length !== liveItems.length) return false
+
+  const index = previousTarget.index
+  const markerItem = markerItems[index]!
+  const liveItem = liveItems[index]!
+
+  // B) In-place write_field at target index (siblings byte-identical).
+  if (markerItems.every((item, i) => (i === index ? true : item === liveItems[i]))) {
+    return true
+  }
+
+  // A) Unchanged unique sibling text still at the same index.
+  if (markerItem === liveItem) {
+    const markerUnique = markerItems.filter((item) => item === markerItem).length === 1
+    const liveUnique = liveItems.filter((item) => item === liveItem).length === 1
+    if (markerUnique && liveUnique) return true
+  }
+
+  return false
+}
+
+function remintIssue(
   issue: MarkerIssue,
   sectionText: string,
-): LiveReanchorResult {
-  if (issue.section !== 'pendingHooks' && issue.section !== 'volumeMap') {
-    return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
+  liveHash: string,
+  target: BookBibleSemanticTarget,
+  sourceMap: BookBibleFormatSourceMap,
+): LiveReanchorResult | null {
+  const entry = findSourceMapEntry(sourceMap, target)
+  if (!entry) return null
+  const anchor: AuditAnchor = {
+    matchQuality: 'exact',
+    line: lineOfOffset(sectionText, entry.range.from),
+    charStart: entry.range.from,
+    charEnd: entry.range.to,
   }
+  const resolved = resolveBookBibleSemanticTarget({
+    section: issue.section as 'pendingHooks' | 'volumeMap',
+    sectionText,
+    anchor,
+    knownMap: sourceMap,
+  })
+  if (!resolved.available || !resolved.target) return null
+  if (!semanticTargetsEqual(resolved.target, target)) return null
+  if (!isSemanticOwnerCompatible(issue.semanticTarget!, resolved.target)) return null
 
-  if (issue.semanticTargetAvailable === false) {
-    return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
+  const nextIssue: MarkerIssue = {
+    ...issue,
+    anchor,
+    semanticTarget: resolved.target,
+    semanticTargetAvailable: true,
+    semanticSourceHash: liveHash,
   }
+  return { status: 'reanchored', issue: nextIssue, target: resolved.target }
+}
 
-  if (!isModernSemanticIssue(issue)) {
-    return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
-  }
-
-  const previousTarget = issue.semanticTarget!
-  const liveHash = stableContentHash(sectionText)
-
-  if (issue.semanticSourceHash === liveHash) {
-    if (!targetStillPresent(issue.section, sectionText, previousTarget)) {
-      return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
-    }
-    return { status: 'aligned', issue, target: previousTarget }
-  }
-
+function tryExactEvidenceMigration(
+  issue: MarkerIssue,
+  sectionText: string,
+  liveHash: string,
+  previousTarget: BookBibleSemanticTarget,
+  sourceMap: BookBibleFormatSourceMap,
+): LiveReanchorResult | null {
   const evidence = issue.evidence.trim()
-  if (evidence.length === 0) {
-    return { status: 'unavailable', reason: LIVE_REANCHOR_CONTENT_CHANGED, issue }
-  }
-
-  const sourceMap = parseLiveSourceMap(issue.section, sectionText)
-  if (!sourceMap) {
-    return { status: 'unavailable', reason: LIVE_REANCHOR_CONTENT_CHANGED, issue }
-  }
+  if (evidence.length === 0) return null
 
   type Hit = {
     readonly entry: BookBibleFormatSourceMap['entries'][number]
@@ -196,52 +291,39 @@ export function reanchorSemanticMarkerIssue(
     }
   }
 
-  // Exactly one owner-compatible *entry* may contain the evidence.
   const hitEntries: BookBibleFormatSourceMap['entries'][number][] = []
   for (const hit of hits) {
-    if (!hitEntries.some((entry) => entry === hit.entry
-      || (
-        entry.range.from === hit.entry.range.from
-        && entry.range.to === hit.entry.range.to
-        && semanticTargetsEqual(entry.target, hit.entry.target)
-      ))) {
+    if (!hitEntries.some((entry) => (
+      entry.range.from === hit.entry.range.from
+      && entry.range.to === hit.entry.range.to
+      && semanticTargetsEqual(entry.target, hit.entry.target)
+    ))) {
       hitEntries.push(hit.entry)
     }
   }
-
-  if (hitEntries.length !== 1) {
-    return { status: 'unavailable', reason: LIVE_REANCHOR_CONTENT_CHANGED, issue }
-  }
+  if (hitEntries.length !== 1) return null
 
   const chosenEntry = hitEntries[0]!
-  const chosenHit = hits.find((hit) => hit.entry === chosenEntry
-    || (
-      hit.entry.range.from === chosenEntry.range.from
-      && hit.entry.range.to === chosenEntry.range.to
-      && semanticTargetsEqual(hit.entry.target, chosenEntry.target)
-    ))!
+  const chosenHit = hits.find((hit) => (
+    hit.entry.range.from === chosenEntry.range.from
+    && hit.entry.range.to === chosenEntry.range.to
+    && semanticTargetsEqual(hit.entry.target, chosenEntry.target)
+  ))!
   const anchor: AuditAnchor = {
     matchQuality: 'exact',
     line: lineOfOffset(sectionText, chosenHit.from),
     charStart: chosenHit.from,
     charEnd: chosenHit.to,
   }
-
   const resolved = resolveBookBibleSemanticTarget({
-    section: issue.section,
+    section: issue.section as 'pendingHooks' | 'volumeMap',
     sectionText,
     anchor,
     knownMap: sourceMap,
   })
-  if (!resolved.available || !resolved.target) {
-    return { status: 'unavailable', reason: LIVE_REANCHOR_CONTENT_CHANGED, issue }
-  }
-  if (!semanticTargetsEqual(resolved.target, chosenEntry.target)) {
-    return { status: 'unavailable', reason: LIVE_REANCHOR_CONTENT_CHANGED, issue }
-  }
-  if (!isSemanticOwnerCompatible(previousTarget, resolved.target)) {
-    return { status: 'unavailable', reason: LIVE_REANCHOR_CONTENT_CHANGED, issue }
-  }
+  if (!resolved.available || !resolved.target) return null
+  if (!semanticTargetsEqual(resolved.target, chosenEntry.target)) return null
+  if (!isSemanticOwnerCompatible(previousTarget, resolved.target)) return null
 
   const nextIssue: MarkerIssue = {
     ...issue,
@@ -251,4 +333,116 @@ export function reanchorSemanticMarkerIssue(
     semanticSourceHash: liveHash,
   }
   return { status: 'reanchored', issue: nextIssue, target: resolved.target }
+}
+
+function tryTrustedMarkerSourceRemint(
+  issue: MarkerIssue,
+  sectionText: string,
+  liveHash: string,
+  previousTarget: BookBibleSemanticTarget,
+  liveSourceMap: BookBibleFormatSourceMap,
+  markerSourceText: string,
+): LiveReanchorResult | null {
+  if (stableContentHash(markerSourceText) !== issue.semanticSourceHash) return null
+
+  // Field: exact same target still in live map → remint without evidence.
+  if (isFieldTarget(previousTarget)) {
+    if (!targetStillPresent(liveSourceMap, previousTarget)) return null
+    return remintIssue(issue, sectionText, liveHash, previousTarget, liveSourceMap)
+  }
+
+  // List: document-level same-index safety (topology / in-place rewrite).
+  if (issue.section !== 'volumeMap') return null
+  const markerDoc = parseVolumeDocument(markerSourceText)
+  const liveDoc = parseVolumeDocument(sectionText)
+  if (!markerDoc || !liveDoc) return null
+  if (!canSameIndexRemintListTarget({
+    previousTarget,
+    markerDoc,
+    liveDoc,
+  })) {
+    return null
+  }
+  if (!targetStillPresent(liveSourceMap, previousTarget)) return null
+  return remintIssue(issue, sectionText, liveHash, previousTarget, liveSourceMap)
+}
+
+/**
+ * Align a modern Hook/volume issue to live section text.
+ * Hash match → keep when target still present.
+ * Hash drift → exact-evidence owner migration, then field/list remint helpers.
+ * Legacy / incomplete provenance never revives.
+ */
+export function reanchorSemanticMarkerIssue(
+  issueOrInput: MarkerIssue | ReanchorSemanticMarkerIssueInput,
+  sectionTextArg?: string,
+): LiveReanchorResult {
+  // Back-compat: (issue, sectionText) or ({ issue, sectionText, markerSourceText? })
+  const input: ReanchorSemanticMarkerIssueInput = typeof sectionTextArg === 'string'
+    ? { issue: issueOrInput as MarkerIssue, sectionText: sectionTextArg }
+    : issueOrInput as ReanchorSemanticMarkerIssueInput
+  const { issue, sectionText, markerSourceText } = input
+
+  if (issue.section !== 'pendingHooks' && issue.section !== 'volumeMap') {
+    return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
+  }
+
+  if (issue.semanticTargetAvailable === false) {
+    return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
+  }
+
+  if (!isModernSemanticIssue(issue)) {
+    return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
+  }
+
+  const previousTarget = issue.semanticTarget!
+  const liveHash = stableContentHash(sectionText)
+  const liveSourceMap = parseLiveSourceMap(issue.section, sectionText)
+  if (!liveSourceMap) {
+    return {
+      status: 'unavailable',
+      reason: issue.semanticSourceHash === liveHash
+        ? LIVE_REANCHOR_UNAVAILABLE
+        : LIVE_REANCHOR_CONTENT_CHANGED,
+      issue,
+    }
+  }
+
+  if (issue.semanticSourceHash === liveHash) {
+    if (!targetStillPresent(liveSourceMap, previousTarget)) {
+      return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
+    }
+    return { status: 'aligned', issue, target: previousTarget }
+  }
+
+  // 1) Owner-compatible unique exact-evidence migration (covers KR prepend).
+  const evidenceMigrated = tryExactEvidenceMigration(
+    issue,
+    sectionText,
+    liveHash,
+    previousTarget,
+    liveSourceMap,
+  )
+  if (evidenceMigrated) return evidenceMigrated
+
+  // 2) Field: exact target still present → remint (no evidence required).
+  if (isFieldTarget(previousTarget) && targetStillPresent(liveSourceMap, previousTarget)) {
+    const reminted = remintIssue(issue, sectionText, liveHash, previousTarget, liveSourceMap)
+    if (reminted) return reminted
+  }
+
+  // 3) Trusted marker source → list same-index remint / field already handled above.
+  if (typeof markerSourceText === 'string' && markerSourceText.length > 0) {
+    const trusted = tryTrustedMarkerSourceRemint(
+      issue,
+      sectionText,
+      liveHash,
+      previousTarget,
+      liveSourceMap,
+      markerSourceText,
+    )
+    if (trusted) return trusted
+  }
+
+  return { status: 'unavailable', reason: LIVE_REANCHOR_CONTENT_CHANGED, issue }
 }

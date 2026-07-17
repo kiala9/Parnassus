@@ -71,6 +71,13 @@ export interface AuditPanelProps {
    * revision snapshots.
    */
   liveEditable?: BookBibleDraftEditableContent | null
+  /**
+   * Marker-time / base-revision editable content for semantic remint.
+   * ArchitectWorkshop passes editState.original while working/saving;
+   * otherwise the viewed revision content. Trusted only when
+   * stableContentHash(section) === issue.semanticSourceHash.
+   */
+  markerSourceEditable?: BookBibleDraftEditableContent | null
   /** Per-field char-level diffs between current working content and the
    *  baseRevision content. When provided AND any field has changes, the
    *  panel renders a "working progress" card showing the harness gate
@@ -94,6 +101,7 @@ export function AuditPanel({
   onReauditDraft,
   bookId,
   liveEditable = null,
+  markerSourceEditable = null,
   workingDiffStats,
   workingHarnessResult,
   presentation = 'full',
@@ -180,12 +188,22 @@ export function AuditPanel({
     ?? draft.architectOutput[section]
     ?? ''
   )
+  const markerSourceSectionRaw = (section: MarkerIssue['section']): string => (
+    markerSourceEditable?.[section]
+    ?? viewedRevision?.content?.[section]
+    ?? draft.architectOutput[section]
+    ?? ''
+  )
 
   const handleSelect = (issueId: string) => {
     if (!markerDispatch || markerState?.mode !== 'loaded') return
     const issue = markerState.markerResult.issues.find((entry) => entry.id === issueId)
     if (issue && isStructuredSemanticSection(issue.section)) {
-      const resolved = resolveSemanticIssueLocation(issue, liveSectionRaw(issue.section))
+      const resolved = resolveSemanticIssueLocation(
+        issue,
+        liveSectionRaw(issue.section),
+        markerSourceSectionRaw(issue.section),
+      )
       if (resolved.status === 'unavailable') {
         // Fail-closed: keep the issue visible (card shows 位置不可用) but
         // never fire a range-based jump for Hook/volume.
@@ -312,6 +330,7 @@ export function AuditPanel({
                                       const resolved = resolveSemanticIssueLocation(
                                         issue,
                                         liveSectionRaw(issue.section),
+                                        markerSourceSectionRaw(issue.section),
                                       )
                                       return resolved.status === 'unavailable'
                                         ? resolved.reason

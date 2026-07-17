@@ -213,12 +213,17 @@ function targetResolvesInDocument(
 export function resolveSemanticIssueLocation(
   issue: MarkerIssue,
   sectionRaw: string,
+  markerSourceText?: string,
 ): SemanticLocationResolution {
   if (!isStructuredSemanticSection(issue.section)) {
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
   }
 
-  const live = reanchorSemanticMarkerIssue(issue, sectionRaw)
+  const live = reanchorSemanticMarkerIssue({
+    issue,
+    sectionText: sectionRaw,
+    ...(markerSourceText !== undefined ? { markerSourceText } : {}),
+  })
   if (live.status === 'unavailable') {
     return { status: 'unavailable', reason: live.reason }
   }
