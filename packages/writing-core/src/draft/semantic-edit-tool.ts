@@ -568,10 +568,13 @@ export function applySemanticBookBibleTool(
   }
   assertBaselineRevision(scratch, baselineRevision);
 
-  // One list-structure mutation per semantic session (index drift fail-closed).
+  // A structure mutation invalidates every numeric list-item identity in the session.
+  // Allow stable field targets to continue, but fail closed on further index-sensitive work.
   const isListStructure =
     call.name === "insert_list_item" || call.name === "delete_list_item";
-  if (isListStructure && scratch.semanticListMutated) {
+  const isListItemWrite = call.name === "write_field"
+    && "list" in parseArgs(WriteFieldArgsSchema, args).target;
+  if ((isListStructure || isListItemWrite) && scratch.semanticListMutated) {
     throw new DraftEditValidationError(
       "list_structure_locked",
       "session already applied a list-structure mutation; further index-sensitive list mutations are rejected",

@@ -454,6 +454,124 @@ describe("semantic-edit-tool", () => {
     expect(second.error?.code).toBe("list_structure_locked");
   });
 
+  it("locks list-item write_field after a list-structure mutation shifts numeric identity", async () => {
+    const text = volumeText();
+    const krScratch = createDraftEditScratch({ attemptId: "a1", text });
+    const krAuth = {
+      section: "volume_map" as const,
+      volumeId: "V001",
+      list: "keyResults" as const,
+      index: 1,
+    };
+    const krInsert = await executeSemanticBookBibleToolCall(
+      krScratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: krScratch.revision,
+        contentHash: stableContentHash(krScratch.text),
+        list: { section: "volume_map", list: "keyResults", volumeId: "V001" },
+        value: "KR新",
+        index: 0,
+        summary: "shift KR indexes",
+      }),
+      { issueId: "mk-kr", authorizedTarget: krAuth },
+    );
+    expect(krInsert.ok).toBe(true);
+
+    const krWrite = await executeSemanticBookBibleToolCall(
+      krScratch,
+      "volumeMap",
+      call("write_field", {
+        baselineRevision: krScratch.revision,
+        contentHash: stableContentHash(krScratch.text),
+        target: krAuth,
+        value: "must not overwrite KR甲",
+        summary: "stale KR index",
+      }),
+      { issueId: "mk-kr", authorizedTarget: krAuth },
+    );
+
+    const pacingScratch = createDraftEditScratch({ attemptId: "a2", text });
+    const pacingAuth = {
+      section: "volume_map" as const,
+      list: "pacingPrinciples" as const,
+      index: 1,
+    };
+    const pacingInsert = await executeSemanticBookBibleToolCall(
+      pacingScratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: pacingScratch.revision,
+        contentHash: stableContentHash(pacingScratch.text),
+        list: { section: "volume_map", list: "pacingPrinciples" },
+        value: "节奏新",
+        index: 0,
+        summary: "shift pacing indexes",
+      }),
+      { issueId: "mk-pacing", authorizedTarget: pacingAuth },
+    );
+    expect(pacingInsert.ok).toBe(true);
+
+    const pacingWrite = await executeSemanticBookBibleToolCall(
+      pacingScratch,
+      "volumeMap",
+      call("write_field", {
+        baselineRevision: pacingScratch.revision,
+        contentHash: stableContentHash(pacingScratch.text),
+        target: pacingAuth,
+        value: "must not overwrite 节奏甲",
+        summary: "stale pacing index",
+      }),
+      { issueId: "mk-pacing", authorizedTarget: pacingAuth },
+    );
+
+    expect(krWrite.ok).toBe(false);
+    expect(krWrite.error?.code).toBe("list_structure_locked");
+    expect(parseVolumeMapDocument(krScratch.text).document.volumes[0]?.keyResults).toEqual([
+      "KR新",
+      "KR甲",
+      "KR乙",
+    ]);
+    expect(pacingWrite.ok).toBe(false);
+    expect(pacingWrite.error?.code).toBe("list_structure_locked");
+    expect(parseVolumeMapDocument(pacingScratch.text).document.pacingPrinciples).toEqual([
+      "节奏新",
+      "节奏甲",
+      "节奏乙",
+    ]);
+  });
+
+  it("keeps non-list field writes available after a list-structure mutation", async () => {
+    const text = volumeText();
+    const scratch = createDraftEditScratch({ attemptId: "a1", text });
+    const insert = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(scratch.text),
+        list: { section: "volume_map", list: "pacingPrinciples" },
+        value: "节奏新",
+        summary: "change list structure",
+      }),
+    );
+    expect(insert.ok).toBe(true);
+
+    const fieldWrite = await executeSemanticBookBibleToolCall(
+      scratch,
+      "volumeMap",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(scratch.text),
+        target: { section: "volume_map", volumeId: "V001", field: "theme" },
+        value: "安全的新主题",
+        summary: "non-list field stays stable",
+      }),
+    );
+    expect(fieldWrite.ok).toBe(true);
+    expect(parseVolumeMapDocument(scratch.text).document.volumes[0]?.theme).toBe("安全的新主题");
+  });
+
   it("allows successive field mutations when both baselineRevision and contentHash are refreshed", async () => {
     const text = hookText();
     const scratch = createDraftEditScratch({ attemptId: "a1", text });
