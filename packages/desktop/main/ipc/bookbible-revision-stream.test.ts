@@ -11,6 +11,7 @@ import {
   type AgentRuntimeResult,
 } from '@muses/writing-core'
 import {
+  parseHookDocument,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
@@ -1717,6 +1718,89 @@ describe('bookbible native reviser coordinator', () => {
     const done = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')
     expect(done?.[1]).not.toMatchObject({ status: 'conflict' })
     expect(done?.[1]).not.toMatchObject({ status: 'aborted' })
+  })
+
+  it('recovers after invalid Hook value with the unchanged CAS baseline', async () => {
+    const hooks = validHooks()
+    const hash = stableContentHash(hooks)
+    const target = {
+      section: 'pending_hooks' as const,
+      recordId: 'H001',
+      field: 'status' as const,
+    }
+    const hookIssue = issue({
+      id: 'issue-hook-status',
+      section: 'pendingHooks',
+      evidence: 'planted',
+      description: '更新状态',
+      semanticTargetAvailable: true,
+      semanticTarget: target,
+      semanticSourceHash: hash,
+    })
+    seedDraft(tmpRoot, [hookIssue])
+
+    const baselineRevision = draftRevision(hooks)
+    const { runtime, requests } = runtimeWithScript([
+      {
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'call-invalid-status',
+          name: 'write_field',
+          arguments: {
+            baselineRevision,
+            contentHash: hash,
+            target,
+            value: 'invalid-status',
+            issueIds: ['issue-hook-status'],
+            summary: 'invalid status',
+          },
+        } as ToolCall],
+      },
+      {
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'call-corrected-status',
+          name: 'write_field',
+          arguments: {
+            baselineRevision,
+            contentHash: hash,
+            target,
+            value: 'progressing',
+            issueIds: ['issue-hook-status'],
+            summary: 'corrected status',
+          },
+        } as ToolCall],
+      },
+      {
+        toolCalls: [finishCall('call-finish-status', ['issue-hook-status'], '完成')],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'pendingHooks',
+      issueId: 'issue-hook-status',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({
+        status: 'reviewing',
+        section: 'pendingHooks',
+        issueId: 'issue-hook-status',
+      }),
+    ]))
+    expect(requests).toHaveLength(3)
+    expect(deps.calls.filter(([channel]) => (
+      channel === 'event:bookbible-revision-operation'
+    ))).toHaveLength(1)
+    const session = deps.revisionSessions.get(started.sessionId)
+    expect(session?.scratch.applied).toHaveLength(1)
+    expect(parseHookDocument(session?.scratch.text ?? '').document[0]?.status).toBe('progressing')
   })
 
   it('reviews volumeMap keyResults write_field in place (list-item target, not conflict)', async () => {

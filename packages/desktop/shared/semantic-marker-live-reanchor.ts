@@ -48,6 +48,94 @@ export type ReanchorSemanticMarkerIssueInput = {
   readonly markerSourceText?: string
 }
 
+const HOOK_TARGET_FIELDS = new Set([
+  'description',
+  'type',
+  'status',
+  'startChapter',
+  'lastAdvancedChapter',
+  'expectedPayoff',
+  'payoffTiming',
+  'coreHook',
+  'notes',
+])
+
+const VOLUME_TARGET_FIELDS = new Set([
+  'title',
+  'theme',
+  'emotionalArc',
+  'objective',
+  'bridgePromise',
+  'irreversibleEvent',
+])
+
+type NormalizedSemanticTarget =
+  | { readonly kind: 'hook_field'; readonly recordId: string; readonly field: string }
+  | { readonly kind: 'volume_field'; readonly volumeId: string; readonly field: string }
+  | { readonly kind: 'key_results'; readonly volumeId: string; readonly index: number }
+  | { readonly kind: 'pacing_principles'; readonly index: number }
+
+/**
+ * Persisted Marker issues are loaded from JSON, so the TypeScript union is not
+ * a runtime boundary. Normalize only mutually-exclusive, complete variants;
+ * mixed field/list shapes must fail closed before authorization comparisons.
+ */
+function normalizeSemanticTarget(
+  target: BookBibleSemanticTarget,
+): NormalizedSemanticTarget | null {
+  const raw = target as unknown as Record<string, unknown>
+  const has = (key: string): boolean => Object.prototype.hasOwnProperty.call(raw, key)
+
+  if (raw.section === 'pending_hooks') {
+    if (has('list') || has('index') || has('volumeId')) return null
+    if (
+      typeof raw.recordId !== 'string'
+      || raw.recordId.length === 0
+      || typeof raw.field !== 'string'
+      || !HOOK_TARGET_FIELDS.has(raw.field)
+    ) return null
+    return { kind: 'hook_field', recordId: raw.recordId, field: raw.field }
+  }
+
+  if (raw.section !== 'volume_map' || has('recordId')) return null
+
+  if (has('field')) {
+    if (has('list') || has('index')) return null
+    if (
+      typeof raw.volumeId !== 'string'
+      || raw.volumeId.length === 0
+      || typeof raw.field !== 'string'
+      || !VOLUME_TARGET_FIELDS.has(raw.field)
+    ) return null
+    return { kind: 'volume_field', volumeId: raw.volumeId, field: raw.field }
+  }
+
+  if (raw.list === 'keyResults') {
+    if (
+      typeof raw.volumeId !== 'string'
+      || raw.volumeId.length === 0
+      || typeof raw.index !== 'number'
+      || !Number.isSafeInteger(raw.index)
+      || raw.index < 0
+    ) return null
+    return { kind: 'key_results', volumeId: raw.volumeId, index: raw.index }
+  }
+
+  if (raw.list === 'pacingPrinciples') {
+    if (
+      has('volumeId')
+      || typeof raw.index !== 'number'
+      || !Number.isSafeInteger(raw.index)
+      || raw.index < 0
+    ) {
+      return null
+    }
+    return { kind: 'pacing_principles', index: raw.index }
+  }
+
+  return null
+}
+
 function lineOfOffset(text: string, idx: number): number {
   let line = 1
   for (let i = 0; i < idx && i < text.length; i++) {
@@ -71,48 +159,54 @@ export function isSemanticOwnerCompatible(
   previous: BookBibleSemanticTarget,
   candidate: BookBibleSemanticTarget,
 ): boolean {
-  if (previous.section === 'pending_hooks') {
-    return (
-      candidate.section === 'pending_hooks'
-      && candidate.recordId === previous.recordId
-      && candidate.field === previous.field
-    )
-  }
-  if (previous.section !== 'volume_map' || candidate.section !== 'volume_map') {
-    return false
-  }
+  const left = normalizeSemanticTarget(previous)
+  const right = normalizeSemanticTarget(candidate)
+  if (!left || !right || left.kind !== right.kind) return false
 
-  if ('list' in previous && previous.list === 'pacingPrinciples') {
-    return 'list' in candidate && candidate.list === 'pacingPrinciples'
+  if (left.kind === 'hook_field' && right.kind === 'hook_field') {
+    return left.recordId === right.recordId && left.field === right.field
   }
-
-  if ('list' in previous && previous.list === 'keyResults') {
-    return (
-      'list' in candidate
-      && candidate.list === 'keyResults'
-      && 'volumeId' in candidate
-      && candidate.volumeId === previous.volumeId
-    )
+  if (left.kind === 'volume_field' && right.kind === 'volume_field') {
+    return left.volumeId === right.volumeId && left.field === right.field
   }
-
-  if ('field' in previous && 'volumeId' in previous) {
-    return (
-      'field' in candidate
-      && 'volumeId' in candidate
-      && !('list' in candidate && candidate.list !== undefined)
-      && candidate.volumeId === previous.volumeId
-      && candidate.field === previous.field
-    )
+  if (left.kind === 'key_results' && right.kind === 'key_results') {
+    return left.volumeId === right.volumeId
   }
-
-  return false
+  return left.kind === 'pacing_principles' && right.kind === 'pacing_principles'
 }
 
 export function semanticTargetsEqual(
   left: BookBibleSemanticTarget,
   right: BookBibleSemanticTarget,
 ): boolean {
-  return JSON.stringify(left) === JSON.stringify(right)
+  const normalizedLeft = normalizeSemanticTarget(left)
+  const normalizedRight = normalizeSemanticTarget(right)
+  if (!normalizedLeft || !normalizedRight || normalizedLeft.kind !== normalizedRight.kind) {
+    return false
+  }
+  if (normalizedLeft.kind === 'hook_field' && normalizedRight.kind === 'hook_field') {
+    return (
+      normalizedLeft.recordId === normalizedRight.recordId
+      && normalizedLeft.field === normalizedRight.field
+    )
+  }
+  if (normalizedLeft.kind === 'volume_field' && normalizedRight.kind === 'volume_field') {
+    return (
+      normalizedLeft.volumeId === normalizedRight.volumeId
+      && normalizedLeft.field === normalizedRight.field
+    )
+  }
+  if (normalizedLeft.kind === 'key_results' && normalizedRight.kind === 'key_results') {
+    return (
+      normalizedLeft.volumeId === normalizedRight.volumeId
+      && normalizedLeft.index === normalizedRight.index
+    )
+  }
+  return (
+    normalizedLeft.kind === 'pacing_principles'
+    && normalizedRight.kind === 'pacing_principles'
+    && normalizedLeft.index === normalizedRight.index
+  )
 }
 
 function isListTarget(target: BookBibleSemanticTarget): boolean {

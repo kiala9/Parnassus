@@ -6,7 +6,10 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 import { z } from "zod";
 import type {
   BookBibleSemanticTarget,
+  HookDocumentField,
+  HookDocumentStatus,
   HookDocumentV1,
+  HookPayoffTiming,
   VolumeMapDocumentV1,
 } from "@muses/writing-contracts";
 import {
@@ -40,7 +43,7 @@ const SemanticTargetSchema: z.ZodType<BookBibleSemanticTarget> = z.union([
       "coreHook",
       "notes",
     ]),
-  }),
+  }).strict(),
   z.object({
     section: z.literal("volume_map"),
     volumeId: z.string().min(1),
@@ -52,18 +55,18 @@ const SemanticTargetSchema: z.ZodType<BookBibleSemanticTarget> = z.union([
       "bridgePromise",
       "irreversibleEvent",
     ]),
-  }),
+  }).strict(),
   z.object({
     section: z.literal("volume_map"),
     volumeId: z.string().min(1),
     list: z.literal("keyResults"),
     index: z.number().int().nonnegative(),
-  }),
+  }).strict(),
   z.object({
     section: z.literal("volume_map"),
     list: z.literal("pacingPrinciples"),
     index: z.number().int().nonnegative(),
-  }),
+  }).strict(),
 ]);
 
 const WriteFieldArgsSchema = z.object({
@@ -163,25 +166,35 @@ function targetsEqual(
   a: BookBibleSemanticTarget,
   b: BookBibleSemanticTarget,
 ): boolean {
-  if (a.section !== b.section) return false;
-  if (a.section === "pending_hooks" && b.section === "pending_hooks") {
-    return a.recordId === b.recordId && a.field === b.field;
+  const parsedA = SemanticTargetSchema.safeParse(a);
+  const parsedB = SemanticTargetSchema.safeParse(b);
+  if (!parsedA.success || !parsedB.success) return false;
+  const left = parsedA.data;
+  const right = parsedB.data;
+  if (left.section !== right.section) return false;
+  if (left.section === "pending_hooks" && right.section === "pending_hooks") {
+    return left.recordId === right.recordId && left.field === right.field;
   }
-  if (a.section !== "volume_map" || b.section !== "volume_map") return false;
+  if (left.section !== "volume_map" || right.section !== "volume_map") return false;
   // volume_map: field | keyResults | pacingPrinciples
-  if ("field" in a && "field" in b) {
-    return a.volumeId === b.volumeId && a.field === b.field;
-  }
-  if ("list" in a && "list" in b && a.list === "keyResults" && b.list === "keyResults") {
-    return a.volumeId === b.volumeId && a.index === b.index;
+  if ("field" in left && "field" in right) {
+    return left.volumeId === right.volumeId && left.field === right.field;
   }
   if (
-    "list" in a
-    && "list" in b
-    && a.list === "pacingPrinciples"
-    && b.list === "pacingPrinciples"
+    "list" in left
+    && "list" in right
+    && left.list === "keyResults"
+    && right.list === "keyResults"
   ) {
-    return a.index === b.index;
+    return left.volumeId === right.volumeId && left.index === right.index;
+  }
+  if (
+    "list" in left
+    && "list" in right
+    && left.list === "pacingPrinciples"
+    && right.list === "pacingPrinciples"
+  ) {
+    return left.index === right.index;
   }
   return false;
 }
@@ -190,15 +203,18 @@ function listContainerCompatibleWith(
   container: z.infer<typeof ListContainerSchema>,
   authorized: BookBibleSemanticTarget,
 ): boolean {
+  const parsedAuthorized = SemanticTargetSchema.safeParse(authorized);
+  if (!parsedAuthorized.success) return false;
+  const target = parsedAuthorized.data;
   // Field targets (theme/objective/…) have no list authority — only an
   // authorized list-item target may insert into that same list/container.
-  if (authorized.section !== "volume_map" || !("list" in authorized)) return false;
+  if (target.section !== "volume_map" || !("list" in target)) return false;
   if (container.list === "pacingPrinciples") {
-    return authorized.list === "pacingPrinciples";
+    return target.list === "pacingPrinciples";
   }
-  if (authorized.list !== "keyResults") return false;
-  if (!("volumeId" in authorized) || !authorized.volumeId) return false;
-  return container.volumeId === authorized.volumeId;
+  if (target.list !== "keyResults") return false;
+  if (!("volumeId" in target) || !target.volumeId) return false;
+  return container.volumeId === target.volumeId;
 }
 
 function assertAuthorizedMutation(
@@ -289,6 +305,95 @@ function roundTripVolume(document: VolumeMapDocumentV1): string {
   return canonical;
 }
 
+const HOOK_DOCUMENT_STATUSES: ReadonlySet<string> = new Set<HookDocumentStatus>([
+  "planted",
+  "progressing",
+  "pressured",
+  "near_payoff",
+  "resolved",
+  "deferred",
+]);
+
+const HOOK_PAYOFF_TIMINGS: ReadonlySet<string> = new Set<HookPayoffTiming>([
+  "immediate",
+  "near-term",
+  "mid-arc",
+  "slow-burn",
+  "endgame",
+]);
+
+function parseHookFieldValue(
+  field: HookDocumentField,
+  value: string,
+): string | number | boolean {
+  if (field === "description" || field === "type" || field === "expectedPayoff") {
+    if (value.trim().length === 0) {
+      throw new DraftEditValidationError(
+        "invalid_arguments",
+        `${field} must not be blank`,
+        true,
+      );
+    }
+    return value;
+  }
+
+  if (field === "status") {
+    if (!HOOK_DOCUMENT_STATUSES.has(value)) {
+      throw new DraftEditValidationError(
+        "invalid_arguments",
+        "status is not a valid Hook status",
+        true,
+      );
+    }
+    return value;
+  }
+
+  if (field === "payoffTiming") {
+    if (!HOOK_PAYOFF_TIMINGS.has(value)) {
+      throw new DraftEditValidationError(
+        "invalid_arguments",
+        "payoffTiming is not a valid Hook timing",
+        true,
+      );
+    }
+    return value;
+  }
+
+  if (field === "startChapter" || field === "lastAdvancedChapter") {
+    const normalized = value.trim();
+    if (!/^\d+$/.test(normalized)) {
+      throw new DraftEditValidationError(
+        "invalid_arguments",
+        `${field} must be a non-negative integer`,
+        true,
+      );
+    }
+    const parsed = Number(normalized);
+    if (!Number.isSafeInteger(parsed)) {
+      throw new DraftEditValidationError(
+        "invalid_arguments",
+        `${field} must be a safe non-negative integer`,
+        true,
+      );
+    }
+    return parsed;
+  }
+
+  if (field === "coreHook") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized !== "true" && normalized !== "false") {
+      throw new DraftEditValidationError(
+        "invalid_arguments",
+        "coreHook must be true or false",
+        true,
+      );
+    }
+    return normalized === "true";
+  }
+
+  return value;
+}
+
 function mutateHooks(
   document: readonly HookDocumentV1[],
   name: string,
@@ -305,19 +410,7 @@ function mutateHooks(
     }
     const next = [...document];
     const current = next[index]!;
-    let fieldValue: string | number | boolean = value;
-    if (target.field === "startChapter" || target.field === "lastAdvancedChapter") {
-      if (!/^\d+$/.test(value.trim())) {
-        throw new DraftEditValidationError("invalid_arguments", `${target.field} must be a non-negative integer`, true);
-      }
-      fieldValue = Number(value.trim());
-    } else if (target.field === "coreHook") {
-      const normalized = value.trim().toLowerCase();
-      if (normalized !== "true" && normalized !== "false") {
-        throw new DraftEditValidationError("invalid_arguments", "coreHook must be true or false", true);
-      }
-      fieldValue = normalized === "true";
-    }
+    const fieldValue = parseHookFieldValue(target.field, value);
     next[index] = { ...current, [target.field]: fieldValue };
     return next;
   }

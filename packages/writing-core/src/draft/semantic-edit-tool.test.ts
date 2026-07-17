@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ToolCall } from "@earendil-works/pi-ai";
+import type { BookBibleSemanticTarget } from "@muses/writing-contracts";
 import {
   parseHookDocument,
   parseVolumeMapDocument,
@@ -77,6 +78,45 @@ describe("semantic-edit-tool", () => {
     expect(parseHookDocument(scratch.text).document[0]?.description).toBe("新的伏笔描述");
     expect(serializeHookDocument(parseHookDocument(scratch.text).document)).toBe(scratch.text);
   });
+
+  it.each([
+    { field: "status", value: "unknown" },
+    { field: "payoffTiming", value: "someday" },
+    { field: "description", value: "   " },
+    { field: "type", value: "\t" },
+    { field: "expectedPayoff", value: "\n" },
+    { field: "startChapter", value: "9007199254740992" },
+    { field: "lastAdvancedChapter", value: "9007199254740992" },
+  ] as const)(
+    "rejects invalid Hook $field without mutating scratch",
+    async ({ field, value }) => {
+      const text = hookText();
+      const scratch = createDraftEditScratch({ attemptId: `invalid-${field}`, text });
+      const beforeRevision = scratch.revision;
+
+      const result = await executeSemanticBookBibleToolCall(
+        scratch,
+        "pendingHooks",
+        call("write_field", {
+          baselineRevision: beforeRevision,
+          contentHash: stableContentHash(text),
+          target: { section: "pending_hooks", recordId: "H001", field },
+          value,
+          issueIds: ["mk-invalid"],
+          summary: "invalid Hook value",
+        }),
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatchObject({
+        code: "invalid_arguments",
+        retryable: true,
+      });
+      expect(scratch.text).toBe(text);
+      expect(scratch.revision).toBe(beforeRevision);
+      expect(scratch.applied).toEqual([]);
+    },
+  );
 
   it("writes a volume field", () => {
     const text = volumeText();
@@ -361,6 +401,58 @@ describe("semantic-edit-tool", () => {
     );
     expect(ok.ok).toBe(true);
     expect(parseVolumeMapDocument(scratch.text).document.volumes[0]?.keyResults).toContain("KR授权");
+  });
+
+  it("rejects mixed field/list authorization targets without mutating scratch", async () => {
+    const text = volumeText();
+    const mixed = {
+      section: "volume_map",
+      volumeId: "V001",
+      field: "theme",
+      list: "keyResults",
+      index: 0,
+    } as unknown as BookBibleSemanticTarget;
+
+    const fieldScratch = createDraftEditScratch({ attemptId: "mixed-field", text });
+    const fieldResult = await executeSemanticBookBibleToolCall(
+      fieldScratch,
+      "volumeMap",
+      call("write_field", {
+        baselineRevision: fieldScratch.revision,
+        contentHash: stableContentHash(text),
+        target: { section: "volume_map", volumeId: "V001", field: "theme" },
+        value: "不得写入",
+        summary: "mixed target must not own field",
+      }),
+      { issueId: "mk-mixed", authorizedTarget: mixed },
+    );
+
+    const listScratch = createDraftEditScratch({ attemptId: "mixed-list", text });
+    const listResult = await executeSemanticBookBibleToolCall(
+      listScratch,
+      "volumeMap",
+      call("insert_list_item", {
+        baselineRevision: listScratch.revision,
+        contentHash: stableContentHash(text),
+        list: { section: "volume_map", list: "keyResults", volumeId: "V001" },
+        value: "不得插入",
+        summary: "mixed target must not own list",
+      }),
+      { issueId: "mk-mixed", authorizedTarget: mixed },
+    );
+
+    expect(fieldResult).toMatchObject({
+      ok: false,
+      error: { code: "unauthorized_target" },
+    });
+    expect(listResult).toMatchObject({
+      ok: false,
+      error: { code: "unauthorized_target" },
+    });
+    expect(fieldScratch.text).toBe(text);
+    expect(fieldScratch.applied).toEqual([]);
+    expect(listScratch.text).toBe(text);
+    expect(listScratch.applied).toEqual([]);
   });
 
   it("rejects list tools when authorized target is a Hook field", async () => {

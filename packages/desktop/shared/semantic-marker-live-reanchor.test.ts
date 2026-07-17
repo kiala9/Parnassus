@@ -5,6 +5,7 @@ import {
   serializeVolumeMapDocument,
   stableContentHash,
 } from '@muses/writing-formats'
+import type { BookBibleSemanticTarget } from '@muses/writing-contracts'
 import type { MarkerIssue } from './ipc-contract'
 import {
   LIVE_REANCHOR_CONTENT_CHANGED,
@@ -12,6 +13,7 @@ import {
   canSameIndexRemintListTarget,
   isSemanticOwnerCompatible,
   reanchorSemanticMarkerIssue,
+  semanticTargetsEqual,
 } from './semantic-marker-live-reanchor'
 
 const HOOK_RAW = serializeHookDocument([{
@@ -120,6 +122,53 @@ describe('isSemanticOwnerCompatible', () => {
       { section: 'volume_map', volumeId: 'V001', list: 'keyResults', index: 0 },
       { section: 'volume_map', volumeId: 'V002', list: 'keyResults', index: 0 },
     )).toBe(false)
+  })
+})
+
+describe('semanticTargetsEqual', () => {
+  it('compares Hook, KR, and pacing targets structurally regardless of key order', () => {
+    expect(semanticTargetsEqual(
+      { section: 'pending_hooks', recordId: 'H001', field: 'status' },
+      { field: 'status', recordId: 'H001', section: 'pending_hooks' },
+    )).toBe(true)
+    expect(semanticTargetsEqual(
+      { section: 'volume_map', volumeId: 'V001', list: 'keyResults', index: 2 },
+      { index: 2, list: 'keyResults', volumeId: 'V001', section: 'volume_map' },
+    )).toBe(true)
+    expect(semanticTargetsEqual(
+      { section: 'volume_map', list: 'pacingPrinciples', index: 1 },
+      { index: 1, list: 'pacingPrinciples', section: 'volume_map' },
+    )).toBe(true)
+    expect(semanticTargetsEqual(
+      { section: 'volume_map', list: 'pacingPrinciples', index: 1 },
+      { index: 0, list: 'pacingPrinciples', section: 'volume_map' },
+    )).toBe(false)
+  })
+
+  it('rejects persisted targets that mix field and list variants', () => {
+    const mixed = {
+      section: 'volume_map',
+      volumeId: 'V001',
+      field: 'theme',
+      list: 'keyResults',
+      index: 0,
+    } as unknown as BookBibleSemanticTarget
+    const field = {
+      section: 'volume_map',
+      volumeId: 'V001',
+      field: 'theme',
+    } as const
+    const item = {
+      section: 'volume_map',
+      volumeId: 'V001',
+      list: 'keyResults',
+      index: 0,
+    } as const
+
+    expect(semanticTargetsEqual(mixed, field)).toBe(false)
+    expect(semanticTargetsEqual(mixed, item)).toBe(false)
+    expect(isSemanticOwnerCompatible(mixed, field)).toBe(false)
+    expect(isSemanticOwnerCompatible(mixed, item)).toBe(false)
   })
 })
 
