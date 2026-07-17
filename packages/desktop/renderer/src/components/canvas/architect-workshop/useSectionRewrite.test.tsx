@@ -14,6 +14,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DraftAppliedEdit } from '@muses/writing-core'
 import type {
+  IpcResponse,
   MarkerIssue,
   MarkerResult,
   SectionRevisionChange,
@@ -224,6 +225,10 @@ beforeEach(() => {
         sessionId: 'session-2',
         baselineRevision: 'baseline-2',
         issueId: 'issue-1',
+        status: 'running' as const,
+        candidate: '',
+        changes: [],
+        lastOpIndex: -1,
       })),
       acceptBookBibleRevision: vi.fn(async () => ({
         ok: true as const,
@@ -1067,11 +1072,7 @@ describe('useSectionRewrite', () => {
     startReviewingSlot(harness)
 
     const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
-    const startDeferred = deferred<{
-      sessionId: string
-      baselineRevision: string
-      issueId: string
-    }>()
+    const startDeferred = deferred<IpcResponse['pipeline:start-bookbible-revision-stream']>()
     start.mockReturnValueOnce(startDeferred.promise)
 
     let operation: Promise<void> | undefined
@@ -1095,6 +1096,10 @@ describe('useSectionRewrite', () => {
         sessionId: 'session-2-retry',
         baselineRevision: 'baseline-2',
         issueId: issue.id,
+        status: 'running',
+        candidate: '',
+        changes: [],
+        lastOpIndex: -1,
       })
       await operation
     })
@@ -1109,12 +1114,55 @@ describe('useSectionRewrite', () => {
     }
   })
 
+  it('keeps a failed retry slot when starting the replacement session rejects', async () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+    vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+      .mockRejectedValueOnce(new Error('replacement start failed'))
+
+    await act(async () => {
+      await harness.result.current.rewrite.retry('try again')
+    })
+
+    expect(harness.result.current.marker.state).toMatchObject({
+      revisions: {
+        roles: {
+          issueId: issue.id,
+          sessionId: 'session-1',
+          status: 'failed',
+          reason: 'replacement start failed',
+        },
+      },
+    })
+  })
+
+  it('surfaces a failed retry state when stopping the previous session rejects', async () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+    vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream)
+      .mockRejectedValueOnce(new Error('stop failed'))
+
+    await act(async () => {
+      await harness.result.current.rewrite.retry('try again')
+    })
+
+    expect(window.muses!.pipeline.startBookBibleRevisionStream).not.toHaveBeenCalled()
+    expect(harness.result.current.marker.state).toMatchObject({
+      revisions: {
+        roles: {
+          issueId: issue.id,
+          sessionId: 'session-1',
+          status: 'failed',
+          reason: 'stop failed',
+        },
+      },
+    })
+  })
+
   it('keeps retry ownership while start is pending and blocks stale lifecycle closures', async () => {
-    const startDeferred = deferred<{
-      sessionId: string
-      baselineRevision: string
-      issueId: string
-    }>()
+    const startDeferred = deferred<IpcResponse['pipeline:start-bookbible-revision-stream']>()
     const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
     start.mockReturnValue(startDeferred.promise)
     const harness = renderAdapter()
@@ -1148,6 +1196,10 @@ describe('useSectionRewrite', () => {
       sessionId: 'session-2',
       baselineRevision: 'baseline-2',
       issueId: issue.id,
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
     })
     await act(async () => {
       await Promise.all([owner, duplicate, accept, restore])
@@ -1162,11 +1214,7 @@ describe('useSectionRewrite', () => {
   })
 
   it('stops a stale retry result after markers identity supersedes its ownership', async () => {
-    const startDeferred = deferred<{
-      sessionId: string
-      baselineRevision: string
-      issueId: string
-    }>()
+    const startDeferred = deferred<IpcResponse['pipeline:start-bookbible-revision-stream']>()
     const orphanStop = deferred<void>()
     const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
     const stop = vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream)
@@ -1200,6 +1248,10 @@ describe('useSectionRewrite', () => {
       sessionId: 'session-orphan',
       baselineRevision: 'baseline-2',
       issueId: issue.id,
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
     })
     await waitFor(() => {
       expect(stop).toHaveBeenCalledWith({

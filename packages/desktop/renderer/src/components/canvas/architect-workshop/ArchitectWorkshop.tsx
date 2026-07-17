@@ -35,7 +35,7 @@ import {
   type EditableField,
 } from './draft-edit-reducer'
 import { isLocked as computeMarkerLocked } from './marker-revision-reducer'
-import { useDraftAutoSave } from '../../../hooks/use-draft-autosave'
+import { useDraftAutoSave, getBookBibleClientSessionId } from '../../../hooks/use-draft-autosave'
 import {
   checkHarness,
   computeDiffStats,
@@ -274,6 +274,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const [state, dispatch] = useReducer(workshopReducer, initialState)
   const { state: editState, dispatch: editDispatch } = useDraftEdit()
   const { state: markerState, dispatch: markerDispatch } = useMarkerRevision()
+  const clientSaveSeqRef = useRef(0)
+  const [autoSaveError, setAutoSaveError] = useState<string | null>(null)
+  const reserveClientSaveSeq = useCallback((floor: number): number => {
+    const next = Math.max(clientSaveSeqRef.current, floor) + 1
+    clientSaveSeqRef.current = next
+    return next
+  }, [])
   const revisionSessionIdsRef = useRef<Set<string>>(new Set())
 
   // Renderer session state is intentionally ephemeral. When a draft/revision
@@ -289,20 +296,22 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     }
     for (const sessionId of revisionSessionIdsRef.current) {
       if (currentIds.has(sessionId)) continue
-      void window.muses?.pipeline.stopBookBibleRevisionStream({ bookId, sessionId })
-        .catch((error: unknown) => {
-          console.warn('discard detached BookBible revision session failed:', error)
-        })
+      void Promise.resolve(
+        window.muses?.pipeline.stopBookBibleRevisionStream({ bookId, sessionId }),
+      ).catch((error: unknown) => {
+        console.warn('discard detached BookBible revision session failed:', error)
+      })
     }
     revisionSessionIdsRef.current = currentIds
   }, [bookId, markerState])
 
   useEffect(() => () => {
     for (const sessionId of revisionSessionIdsRef.current) {
-      void window.muses?.pipeline.stopBookBibleRevisionStream({ bookId, sessionId })
-        .catch((error: unknown) => {
-          console.warn('discard unmounted BookBible revision session failed:', error)
-        })
+      void Promise.resolve(
+        window.muses?.pipeline.stopBookBibleRevisionStream({ bookId, sessionId }),
+      ).catch((error: unknown) => {
+        console.warn('discard unmounted BookBible revision session failed:', error)
+      })
     }
     revisionSessionIdsRef.current.clear()
   }, [bookId])
@@ -529,23 +538,25 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     void refresh()
   }, [sidecarPending, activeDraft, bookId, editDispatch, invalidateDraft, refresh, clearFormatRepairLifecycle])
 
-  // Sync marker context to active draft / revision. Pulls markerResult from
-  // the active revision and merges with persisted issue states; clears when
-  // no markers available.
+  // Sync marker context to the *viewed* revision (drawer selection / working
+  // baseRevision), not only activeDraft.activeRevision. AI start uses
+  // markerState.revision as baseRevision — must match what the user sees.
+  // Historical revisions keep their markers visible but SectionPanel disables
+  // mutation; fresh marker runIds also replace stale local revision sessions.
   useEffect(() => {
     if (!activeDraft) {
       if (markerState.mode !== 'idle') markerDispatch({ type: 'CLEAR' })
       return
     }
-    const activeRev = activeDraft.activeRevision ?? 1
-    const revision = activeDraft.revisions?.find((r) => r.version === activeRev)
+    const viewedRev = resolveUiActiveRevision(editState, activeDraft)
+    const revision = activeDraft.revisions?.find((r) => r.version === viewedRev)
     const markerResult = revision?.markerResult
     if (!markerResult || markerResult.markerStatus === 'failed') {
       if (markerState.mode !== 'idle') markerDispatch({ type: 'CLEAR' })
       return
     }
     const persistedStates =
-      activeDraft.revisionStates?.[activeRev]?.markerIssueStates ?? {}
+      activeDraft.revisionStates?.[viewedRev]?.markerIssueStates ?? {}
     const merged: Record<string, 'open' | 'accepted' | 'dismissed'> = {}
     for (const issue of markerResult.issues) {
       merged[issue.id] = persistedStates[issue.id] ?? 'open'
@@ -555,7 +566,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     if (
       markerState.mode === 'loaded' &&
       markerState.draftIndex === activeDraft.index &&
-      markerState.revision === activeRev &&
+      markerState.revision === viewedRev &&
       markerState.markerResult.runId === markerResult.runId
     ) {
       return
@@ -563,11 +574,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     markerDispatch({
       type: 'MARKERS_LOADED',
       draftIndex: activeDraft.index,
-      revision: activeRev,
+      revision: viewedRev,
       markerResult,
       issueStates: merged,
     })
-  }, [activeDraft, markerState, markerDispatch])
+  }, [activeDraft, editState, markerState, markerDispatch])
 
   const markerScrollRequestNonce = markerState.mode === 'loaded'
     ? markerState.scrollRequest?.nonce ?? null
@@ -723,24 +734,34 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     label: string,
     kind: 'commit' | 'fork',
   ): Promise<ManualSaveResult | null> => {
-    if (editState.mode !== 'working' || !activeDraft) return null
+    if (editState.mode !== 'working' || !activeDraft || markerLocked) return null
     const payload: BookBibleDraftEditableContent = { ...editState.editDraft }
     const draftIndex = activeDraft.index
+    const saveSeq = reserveClientSaveSeq(Math.max(
+      editState.saveSeq,
+      activeDraft.committedSeq ?? 0,
+    ))
     editDispatch(
       kind === 'fork'
         ? { type: 'START_FORK', label }
         : { type: 'START_COMMIT', label },
     )
     try {
-      const r = await window.muses?.pipeline.saveManualBookBibleEdit({
+      const pipeline = window.muses?.pipeline
+      if (!pipeline) throw new Error('保存通道不可用：preload bridge missing')
+      const r = await pipeline.saveManualBookBibleEdit({
         bookId,
         fromDraftIndex: draftIndex,
+        draftIndex,
+        baseRevision: editState.baseRevision,
         edited: payload,
         label,
+        clientSessionId: getBookBibleClientSessionId(),
+        saveSeq,
       })
       const saved: ManualSaveResult = {
-        draftIndex: r?.draftIndex ?? draftIndex,
-        revision: r?.revision ?? 1,
+        draftIndex: r.draftIndex,
+        revision: r.revision,
       }
       setWorkingFormatReport(undefined)
       // Ordinary Save during repair → audit-only retry target (no duplicate save).
@@ -756,9 +777,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     } catch (e) {
       const msg = describeFormatGateError(e)
       editDispatch({ type: 'SAVE_FAIL', error: msg })
-      dispatch({ type: 'RUN_FAIL', error: msg })
       await refreshWorkingFormatReport(draftIndex)
-      await refreshActiveDraft()
       return null
     }
   }
@@ -837,7 +856,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   }
 
   const handleCompleteAndAudit = async () => {
-    if (activeIndex === null || !activeDraft) return
+    if (activeIndex === null || !activeDraft || markerLocked) return
 
     const localBlocking =
       isStructuredLocalBlocking(structuredLocalState.pendingHooks)
@@ -880,15 +899,29 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           ? editState.original
           : extractEditable(activeDraft)
       try {
-        const r = await window.muses?.pipeline.saveManualBookBibleEdit({
+        const pipeline = window.muses?.pipeline
+        if (!pipeline) throw new Error('保存通道不可用：preload bridge missing')
+        const baseRevision = editState.mode === 'viewing'
+          ? editState.activeRevision
+          : activeDraft.activeRevision ?? 1
+        const sidecar = await pipeline.readWorkingSidecar(bookId, draftIndex)
+        const saveSeq = reserveClientSaveSeq(Math.max(
+          activeDraft.committedSeq ?? 0,
+          sidecar?.saveSeq ?? 0,
+        ))
+        const r = await pipeline.saveManualBookBibleEdit({
           bookId,
           fromDraftIndex: draftIndex,
+          draftIndex,
+          baseRevision,
           edited: payload,
           label: '补全版',
+          clientSessionId: getBookBibleClientSessionId(),
+          saveSeq,
         })
         saved = {
-          draftIndex: r?.draftIndex ?? draftIndex,
-          revision: r?.revision ?? 1,
+          draftIndex: r.draftIndex,
+          revision: r.revision,
         }
         setWorkingFormatReport(undefined)
         setRepairAuditTarget(saved)
@@ -903,6 +936,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     }
 
     // commitManualEdit already stamped repairAuditTarget when in repair session.
+    if (!saved) return
     setRepairAuditTarget(saved)
     const audited = await runReauditDraft(saved.draftIndex, saved.revision, 'foundation')
     if (audited) clearFormatRepairLifecycle()
@@ -973,6 +1007,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const isEditing = editState.mode === 'working'
   const errorMsg = (state.mode === 'viewing' ? state.error : null)
     ?? (state.mode === 'idle-error' ? state.error : null)
+    ?? (editState.mode === 'working' ? editState.error : null)
+    ?? autoSaveError
   const runningLabel = state.mode === 'running'
     ? state.label
     : isSaving
@@ -1024,6 +1060,14 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
 
   useDraftAutoSave(bookId, editState, {
     paused: markerLocked || isSaving || isRunning,
+    saveSeqFloor: activeDraft?.committedSeq ?? 0,
+    reserveSaveSeq: reserveClientSaveSeq,
+    onSaveSeqReserved: (saveSeq) => {
+      editDispatch({ type: 'RESERVE_SAVE_SEQ', saveSeq })
+    },
+    onWriteOk: () => setAutoSaveError(null),
+    onStale: (reason) => setAutoSaveError(`自动保存已停止：${reason}`),
+    onError: (reason) => setAutoSaveError(`自动保存失败：${reason}`),
   })
 
   const stalledDraft = activeDraft?.status === 'generating' && activeDraft.stalled && state.mode === 'viewing'
@@ -1332,7 +1376,15 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       {errorMsg && state.mode !== 'idle-error' && (
         <div className="aw-error" role="alert">
           {errorMsg}
-          <button className="aw-error-dismiss" onClick={() => dispatch({ type: 'CLEAR_ERROR' })} aria-label="关闭错误提示">
+          <button
+            className="aw-error-dismiss"
+            onClick={() => {
+              dispatch({ type: 'CLEAR_ERROR' })
+              editDispatch({ type: 'CLEAR_ERROR' })
+              setAutoSaveError(null)
+            }}
+            aria-label="关闭错误提示"
+          >
             <IconX size={12} />
           </button>
         </div>
@@ -1398,7 +1450,9 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                       }}
                       onToggleEdit={handleToggleEdit}
                       collapsible={false}
-                      disabled={isRunning}
+                      disabled={
+                        isRunning || viewerRevision !== (activeDraft.activeRevision ?? 1)
+                      }
                       markerIssues={fieldIssues}
                       markerIssueStates={issueStates}
                       bookId={bookId}
@@ -1447,6 +1501,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           onSetFinal={handleSetFinal}
           hasDirtyFields={hasDirtyFields}
           isSaving={isSaving}
+          revisionLocked={markerLocked}
           hasWorkingSidecar={hasWorkingSidecar}
           formatBlocked={formatBlocked}
           formatRepairSession={formatRepairSession}

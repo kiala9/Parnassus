@@ -24,6 +24,7 @@ import {
   useWorkshopAuditTab,
 } from '../../../hooks/useWorkshopAuditTab'
 import { RightSidebarProvider } from '../../../hooks/use-right-sidebar'
+import { getBookBibleClientSessionId } from '../../../hooks/use-draft-autosave'
 import { ArchitectWorkshop } from './ArchitectWorkshop'
 import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
 
@@ -166,6 +167,64 @@ function makeDraft(): BookBibleDraftWithDiff {
     ],
     architectOutput: revisionTwo,
     auditReport: makeAudit(85),
+  }
+}
+
+function makeDraftWithPerRevisionMarkers(): BookBibleDraftWithDiff {
+  const draft = makeDraft()
+  const v1Issue: MarkerIssue = {
+    id: 'story-v1-only',
+    dimension: '世界一致性',
+    severity: 'warn',
+    section: 'storyFrame',
+    evidence: 'V1 story selected',
+    description: 'v1-only marker',
+    suggestion: 'fix v1',
+    anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+  }
+  const v2Issue: MarkerIssue = {
+    id: 'story-v2-only',
+    dimension: '世界一致性',
+    severity: 'warn',
+    section: 'storyFrame',
+    evidence: 'V2 story active',
+    description: 'v2-only marker',
+    suggestion: 'fix v2',
+    anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+  }
+  return {
+    ...draft,
+    revisions: draft.revisions!.map((revision) => {
+      if (revision.version === 1) {
+        return {
+          ...revision,
+          markerResult: {
+            issues: [v1Issue],
+            runId: 'marker-v1',
+            generatedAt: '2026-06-15T00:00:30.000Z',
+            model: 'test',
+            provider: 'test',
+            promptRef: 'test',
+            markerStatus: 'complete' as const,
+          },
+        }
+      }
+      if (revision.version === 2) {
+        return {
+          ...revision,
+          markerResult: {
+            issues: [v2Issue],
+            runId: 'marker-v2',
+            generatedAt: '2026-06-15T00:01:30.000Z',
+            model: 'test',
+            provider: 'test',
+            promptRef: 'test',
+            markerStatus: 'complete' as const,
+          },
+        }
+      }
+      return revision
+    }),
   }
 }
 
@@ -622,6 +681,52 @@ describe('ArchitectWorkshop revision switching', () => {
     })
   })
 
+  it('loads historical marker issues but disables mutation against an inactive revision', async () => {
+    const draft = makeDraftWithPerRevisionMarkers()
+    installMusesMocks(draft)
+    const pipeline = window.muses?.pipeline
+    if (!pipeline) throw new Error('Missing pipeline mock')
+    vi.mocked(pipeline.startBookBibleRevisionStream).mockResolvedValue({
+      sessionId: 'session-viewed-v1',
+      baselineRevision: 'baseline-v1',
+      issueId: 'story-v1-only',
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
+    })
+
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+
+    await screen.findByText('V2 story active')
+    // Active revision (v2) should surface the v2-only marker.
+    await waitFor(() => {
+      expect(within(container).getByText('v2-only marker')).toBeInTheDocument()
+    })
+    expect(within(container).queryByText('v1-only marker')).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: /草稿 1/ }))
+    const drawer = await screen.findByLabelText('当前稿子版本')
+    await userEvent.click(within(drawer).getByRole('option', { name: /v1/ }))
+
+    await waitFor(() => {
+      expect(screen.getByText('V1 story selected')).toBeInTheDocument()
+      expect(within(container).getByText('v1-only marker')).toBeInTheDocument()
+    })
+    expect(within(container).queryByText('v2-only marker')).toBeNull()
+
+    const progress = within(container).getByRole('tablist', { name: /正文五节|节导航|section/i })
+    await userEvent.click(within(progress).getByRole('tab', { name: /世界设定/ }))
+    const storySlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="storyFrame"]',
+    )
+    if (!storySlide) throw new Error('Missing storyFrame slide')
+    expect(within(storySlide).getByRole('button', { name: 'AI 改' })).toBeDisabled()
+    expect(pipeline.startBookBibleRevisionStream).not.toHaveBeenCalled()
+  })
+
   it('does not leak the previous draft revision while a cold selection resolves', async () => {
     const draftOne = makeDraft()
     const draftTwo = makeSecondDraft()
@@ -735,7 +840,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
   })
 
   it('keeps a dirty section visible and saves it after the section editor closes', async () => {
-    installMusesMocks(makeDraft())
+    installMusesMocks({ ...makeDraft(), committedSeq: 7 })
     const pipeline = window.muses?.pipeline
     if (!pipeline) throw new Error('Missing pipeline mock')
     vi.mocked(pipeline.saveManualBookBibleEdit).mockResolvedValue({
@@ -780,10 +885,47 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
         expect.objectContaining({
           bookId: 'book-1',
           fromDraftIndex: 1,
+          draftIndex: 1,
+          baseRevision: 2,
+          saveSeq: 8,
+          clientSessionId: getBookBibleClientSessionId(),
           edited: expect.objectContaining({ storyFrame: acceptedText }),
+          label: '修改版',
         }),
       )
     })
+  })
+
+  it('keeps the edit unsaved and reports an error when the preload bridge disappears', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+    await within(container).findByText('V2 story active')
+
+    await userEvent.click(within(container).getByRole('button', { name: '编辑 storyFrame' }))
+    const cmContent = await waitFor(() => {
+      const node = container.querySelector<HTMLElement>(
+        '.aw-cm-host[data-editable="true"] .cm-content',
+      )
+      expect(node).not.toBeNull()
+      return node!
+    })
+    const view = EditorView.findFromDOM(cmContent)
+    if (!view) throw new Error('Expected CodeMirror EditorView for storyFrame edit')
+    act(() => {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: 'unsaved bridge-loss edit' },
+      })
+    })
+
+    vi.stubGlobal('muses', undefined)
+    const footer = container.querySelector<HTMLElement>('footer.aw-actions')
+    if (!footer) throw new Error('Missing workshop footer')
+    await userEvent.click(within(footer).getByRole('button', { name: '保存' }))
+
+    expect(await within(container).findByRole('alert')).toHaveTextContent('保存通道不可用')
+    expect(within(footer).getByRole('button', { name: '保存' })).toBeEnabled()
   })
 })
 
@@ -1713,6 +1855,10 @@ describe('ArchitectWorkshop accept → format repair entry', () => {
       sessionId: 'sess-accept-fmt',
       baselineRevision: 'baseline-accept-fmt',
       issueId: 'story-accept-fmt',
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
     })
     vi.mocked(pipeline.acceptBookBibleRevision).mockResolvedValue({
       ok: false,
@@ -1804,6 +1950,44 @@ describe('ArchitectWorkshop accept → format repair entry', () => {
     expect(container.querySelector('.rx-toolbar .rx-error')).toHaveTextContent('伏笔格式待补全')
   })
 
+  it('floors complete-and-audit saveSeq on the latest working sidecar', async () => {
+    const draft = makeAcceptFormatDraft('volume')
+    draft.committedSeq = 7
+    draft.status = 'pending'
+    draft.revisions![0] = {
+      ...draft.revisions![0]!,
+      formatReport: matchingFormatReport(draft.architectOutput, 'volume') as never,
+    }
+    installMusesMocks(draft)
+    const pipeline = window.muses!.pipeline
+    vi.mocked(pipeline.readWorkingSidecar).mockResolvedValue({
+      baseRevision: 1,
+      content: draft.architectOutput,
+      dirtyFields: [],
+      updatedAt: '2026-06-15T00:02:00.000Z',
+      clientSessionId: 'server-accept-session',
+      saveSeq: 900,
+    })
+    vi.mocked(pipeline.saveManualBookBibleEdit).mockResolvedValue({
+      draftIndex: 1,
+      revision: 2,
+    })
+
+    renderWorkshop()
+    await screen.findByText(STORY)
+    await userEvent.click(await screen.findByRole('button', { name: '补全并审核' }))
+
+    await waitFor(() => {
+      expect(pipeline.saveManualBookBibleEdit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          draftIndex: 1,
+          baseRevision: 1,
+          saveSeq: 901,
+        }),
+      )
+    })
+  })
+
   it('self volumeMap proposed!=live seeds originalSource into editDraft and keeps repair surface', async () => {
     const liveVolume = NAV_VOLUME_RAW
     const proposedVolume = BROKEN_VOLUME
@@ -1891,6 +2075,10 @@ describe('ArchitectWorkshop accept → format repair entry', () => {
       sessionId: 'sess-vol-self',
       baselineRevision: 'baseline-vol-self',
       issueId: 'vol-self-fmt',
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
     })
     vi.mocked(pipeline.acceptBookBibleRevision).mockResolvedValue({
       ok: false,
@@ -2067,6 +2255,10 @@ describe('ArchitectWorkshop accept → format repair entry', () => {
       sessionId: 'sess-hook-self',
       baselineRevision: 'baseline-hook-self',
       issueId: 'hook-self-fmt',
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
     })
     vi.mocked(pipeline.acceptBookBibleRevision).mockResolvedValue({
       ok: false,

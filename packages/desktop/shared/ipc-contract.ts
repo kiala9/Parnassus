@@ -523,6 +523,12 @@ export interface WorkingSidecar {
    * Must not describe a different text than `content`.
    */
   formatReport?: BookBibleFormatReport
+  /**
+   * Issue ids accepted via AI revision into this working sidecar only.
+   * Discard rolls these back to `open` when the sidecar is dropped before commit.
+   * Not a blanket reopen list — only provenance-tied accepts.
+   */
+  acceptedIssueIds?: string[]
 }
 
 export type DraftStatus =
@@ -1316,7 +1322,7 @@ export interface IpcResponse {
   'pipeline:resume-architect': { draftIndex: number }
   'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }
-  'pipeline:save-manual-bookbible-edit': { draftIndex: number; revision?: number }
+  'pipeline:save-manual-bookbible-edit': { draftIndex: number; revision: number }
   'pipeline:list-bible-revisions': BibleSnapshotRef[]
   'pipeline:restore-bible-revision': { revision: number }
   'pipeline:request-revision-reaudit': void
@@ -1336,6 +1342,18 @@ export interface IpcResponse {
     baselineRevision: string
     /** Canonical owner, including when an existing section session is reused. */
     issueId: string
+    /**
+     * Session phase snapshot so a fresh renderer can reconstruct UI without
+     * relying on event rebroadcast timing (zombie-session recovery).
+     */
+    status: BookBibleRevisionPhase
+    /** Current scratch/candidate text for the section. */
+    candidate: string
+    /** Diff projection of originalText → candidate for overlay reconstruction. */
+    changes: SectionRevisionChange[]
+    /** Last emitted operation index; the next event must be exactly +1. */
+    lastOpIndex: number
+    reason?: string
   }
   'pipeline:start-bookbible-batch-revision': { batchId: string }
   'pipeline:stop-bookbible-revision-stream': void

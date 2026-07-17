@@ -89,21 +89,46 @@ export function SectionIssueCard({
     dispatch?.({ type: 'SCROLL_TO_ISSUE', issueId })
   }
 
-  const discardTerminalSession = () => {
-    if (!session || aiActive) return
+  const discardTerminalSession = async (): Promise<boolean> => {
+    if (!session) return true
+    if (aiActive) return false
     if (bookId) {
-      void window.muses?.pipeline.stopBookBibleRevisionStream({
-        bookId,
-        sessionId: session.sessionId,
-      }).catch((error: unknown) => {
+      const pipeline = window.muses?.pipeline
+      if (!pipeline) {
+        dispatch?.({
+          type: 'AI_REVISE_FAILED',
+          issueId: issue.id,
+          section: issue.section,
+          sessionId: session.sessionId,
+          baselineRevision: session.baselineRevision,
+          reason: '停止改写失败：preload bridge missing',
+        })
+        return false
+      }
+      try {
+        await pipeline.stopBookBibleRevisionStream({
+          bookId,
+          sessionId: session.sessionId,
+        })
+      } catch (error: unknown) {
         console.warn('discard BookBible revision session failed:', error)
-      })
+        dispatch?.({
+          type: 'AI_REVISE_FAILED',
+          issueId: issue.id,
+          section: issue.section,
+          sessionId: session.sessionId,
+          baselineRevision: session.baselineRevision,
+          reason: error instanceof Error ? error.message : String(error),
+        })
+        return false
+      }
     }
     dispatch?.({
       type: 'AI_REVISE_REJECT',
       issueId: issue.id,
       sessionId: session.sessionId,
     })
+    return true
   }
 
   const startSession = async (prompt?: string) => {
@@ -136,6 +161,16 @@ export function SectionIssueCard({
         latestSectionSession &&
         (latestSectionSession.status === 'running' || latestSectionSession.status === 'reviewing')
       ) {
+        if (latestSectionSession.sessionId !== started.sessionId) {
+          try {
+            await window.muses?.pipeline.stopBookBibleRevisionStream({
+              bookId,
+              sessionId: started.sessionId,
+            })
+          } catch (error) {
+            console.warn('stop superseded BookBible revision session failed:', error)
+          }
+        }
         if (latest?.mode !== 'loaded' || latest.selectedIssueId !== latestSectionSession.issueId) {
           selectAndLocate(latestSectionSession.issueId)
         }
@@ -150,15 +185,13 @@ export function SectionIssueCard({
         latest.revision === baseRevision &&
         ownerIssue?.section === issue.section
       if (!stillOwnsStart) {
-        if (started.issueId === issue.id) {
-          try {
-            await window.muses?.pipeline.stopBookBibleRevisionStream({
-              bookId,
-              sessionId: started.sessionId,
-            })
-          } catch (error) {
-            console.warn('stop stale BookBible revision session failed:', error)
-          }
+        try {
+          await window.muses?.pipeline.stopBookBibleRevisionStream({
+            bookId,
+            sessionId: started.sessionId,
+          })
+        } catch (error) {
+          console.warn('stop stale BookBible revision session failed:', error)
         }
         return
       }
@@ -174,6 +207,10 @@ export function SectionIssueCard({
         section: issue.section,
         sessionId: started.sessionId,
         baselineRevision: started.baselineRevision,
+        status: started.status,
+        changes: started.changes,
+        lastOpIndex: started.lastOpIndex,
+        ...(started.reason ? { reason: started.reason } : {}),
       })
     } catch (error) {
       const sessionId = `start-fail:${issue.id}:${Date.now()}`
@@ -193,8 +230,8 @@ export function SectionIssueCard({
     }
   }
 
-  const handleManualEdit = () => {
-    discardTerminalSession()
+  const handleManualEdit = async () => {
+    if (!await discardTerminalSession()) return
     if (!locationUnavailableReason) {
       selectAndLocate()
     } else {
@@ -245,8 +282,11 @@ export function SectionIssueCard({
       }
     }
     optionalProps.onDismiss = () => {
-      discardTerminalSession()
-      dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'dismissed' })
+      void discardTerminalSession().then((discarded) => {
+        if (discarded) {
+          dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'dismissed' })
+        }
+      })
     }
     optionalProps.onReopen = () =>
       dispatch({ type: 'UPDATE_ISSUE_STATE', issueId: issue.id, status: 'open' })
@@ -259,8 +299,9 @@ export function SectionIssueCard({
     optionalProps.onAIRevise = (prompt) => { void startSession(prompt) }
     if (session && !aiActive) {
       optionalProps.onAIRetry = () => {
-        discardTerminalSession()
-        void startSession()
+        void discardTerminalSession().then((discarded) => {
+          if (discarded) void startSession()
+        })
       }
     }
   }

@@ -431,6 +431,104 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(document.querySelector('.aw-floating-comment-panel')?.textContent).toContain('hover-card')
   })
 
+  it('retries the same hovered target after placement space becomes available', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      (callback: FrameRequestCallback) =>
+        window.setTimeout(() => callback(Date.now()), 16),
+    )
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
+    let hasVerticalSpace = false
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function getTestRect(this: HTMLElement) {
+        if (this.classList.contains('aw-deck')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-deck-viewport')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-section-canvas')) {
+          return new DOMRect(20, 80, 620, hasVerticalSpace ? 480 : 100)
+        }
+        if (this.classList.contains('aw-volume-panel-body')) return new DOMRect(40, 120, 360, 80)
+        if (this.classList.contains('aw-floating-comment-panel')) {
+          return new DOMRect(0, 0, Number.parseFloat(this.style.width) || 365, 180)
+        }
+        if (this.getAttribute('data-semantic-field') === 'objective') {
+          return new DOMRect(50, 140, 200, 24)
+        }
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+
+    const deckRef = { current: null as HTMLDivElement | null }
+    const issue = {
+      id: 'obj-hover-recover',
+      dimension: '目标',
+      severity: 'info',
+      section: 'volumeMap',
+      evidence: '取得离港资格',
+      description: 'hover me',
+      suggestion: 'ok',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 1 },
+      semanticTargetAvailable: true,
+      semanticSourceHash: stableContentHash(RAW),
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        field: 'objective',
+      },
+    } as MarkerIssue
+
+    const { container } = render(
+      <div
+        ref={(node) => {
+          deckRef.current = node
+        }}
+        className="aw-deck"
+      >
+        <CommentOverlayProvider
+          activeSection="volumeMap"
+          scopeKey="volume-hover-recover"
+          deckRef={deckRef}
+        >
+          <div className="aw-deck-viewport">
+            <div className="aw-section-canvas">
+              <VolumeWorkshopEditor
+                raw={RAW}
+                onContentChange={vi.fn()}
+                disabled
+                markerIssues={[issue]}
+                commentPresentation="floating"
+                floatingSection="volumeMap"
+                renderIssueCard={() => <div>recovered-hover-card</div>}
+                selectedIssueId={null}
+              />
+            </div>
+          </div>
+        </CommentOverlayProvider>
+      </div>,
+    )
+
+    const target = container.querySelector<HTMLElement>('[data-semantic-field="objective"]')!
+    Object.defineProperty(target, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(50, 140, 200, 24)],
+    })
+
+    fireEvent.pointerMove(target, { clientX: 60, clientY: 150 })
+    act(() => {
+      vi.advanceTimersByTime(32)
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')).toBeNull()
+
+    hasVerticalSpace = true
+    fireEvent.pointerMove(target, { clientX: 61, clientY: 151 })
+    act(() => {
+      vi.advanceTimersByTime(32)
+    })
+    const recoveredPanel = document.querySelector('.aw-floating-comment-panel')
+    expect(recoveredPanel).not.toBeNull()
+    expect(recoveredPanel).toHaveTextContent('recovered-hover-card')
+  })
+
   it('Sequence A: stay open while hovered; leave empty then expire then re-enter', () => {
     vi.useFakeTimers()
     vi.stubGlobal(

@@ -137,7 +137,7 @@ describe('resolveSemanticIssueLocation provenance', () => {
     })
   })
 
-  it('remints field target without exact evidence when the field still exists', () => {
+  it('fail-closes field target without exact evidence or trusted marker source', () => {
     const rewritten = serializeHookDocument([{
       id: 'H001',
       description: '全新描述文案',
@@ -153,6 +153,29 @@ describe('resolveSemanticIssueLocation provenance', () => {
     expect(resolveSemanticIssueLocation(
       hookIssue({ evidence: '模糊非exact' }),
       rewritten,
+    )).toEqual({
+      status: 'unavailable',
+      reason: SEMANTIC_LOCATION_CONTENT_CHANGED,
+    })
+  })
+
+  it('remints a changed field when the marker source proves sibling continuity', () => {
+    const rewritten = serializeHookDocument([{
+      id: 'H001',
+      description: '全新描述文案',
+      type: 'mystery',
+      status: 'planted',
+      startChapter: 1,
+      lastAdvancedChapter: 1,
+      expectedPayoff: '卷末揭晓',
+      payoffTiming: 'mid-arc',
+      coreHook: true,
+      notes: '',
+    }])
+    expect(resolveSemanticIssueLocation(
+      hookIssue({ evidence: '模糊非exact' }),
+      rewritten,
+      HOOK_RAW,
     )).toEqual({
       status: 'available',
       target: {

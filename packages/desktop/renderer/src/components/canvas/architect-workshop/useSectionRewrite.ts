@@ -295,9 +295,40 @@ export function useSectionRewrite(args: {
         section: issue.section,
         sessionId: started.sessionId,
         baselineRevision: started.baselineRevision,
+        status: started.status,
+        changes: started.changes,
+        lastOpIndex: started.lastOpIndex,
+        ...(started.reason ? { reason: started.reason } : {}),
       })
     } catch (error) {
       console.warn('retry BookBible revision failed:', error)
+      const latest = markerStateRef.current
+      const ownerIssue = latest?.mode === 'loaded'
+        ? latest.markerResult.issues.find((candidate) => candidate.id === issue.id)
+        : undefined
+      const stillOwnsFailure =
+        latest?.mode === 'loaded' &&
+        latest.draftIndex === markerCtx.state.draftIndex &&
+        latest.revision === markerCtx.state.revision &&
+        latest.markerResult.runId === markerCtx.state.markerResult.runId &&
+        ownerIssue?.section === issue.section &&
+        (
+          latest.revisions[issue.section] === undefined ||
+          latest.revisions[issue.section]?.sessionId === previousSessionId
+        )
+      if (stillOwnsFailure) {
+        const reason = error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : '重新改写启动失败'
+        markerCtx.dispatch({
+          type: 'AI_REVISE_FAILED',
+          issueId: issue.id,
+          section: issue.section,
+          sessionId: previousSessionId,
+          baselineRevision: current.baselineRevision,
+          reason,
+        })
+      }
     } finally {
       if (busyRef.current === previousSessionId) busyRef.current = null
     }

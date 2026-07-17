@@ -43,6 +43,21 @@ export interface CheckedIssues {
 
 export type RevisionSessionsBySection = Partial<Record<EditableField, RevisionSessionState>>
 
+type PendingRevisionEvent =
+  | {
+      type: 'AI_REVISE_OPERATION'
+      sessionId: string
+      opIndex: number
+      operation: BookBibleRevisionOperation
+      changes: readonly SectionRevisionChange[]
+    }
+  | {
+      type: 'AI_REVISE_DONE'
+      sessionId: string
+      status: Exclude<BookBibleRevisionPhase, 'running'>
+      reason?: string
+    }
+
 export type MarkerRevisionState =
   | { mode: 'idle' }
   | {
@@ -56,6 +71,8 @@ export type MarkerRevisionState =
       batch: BatchState | null
       selectedIssueId: string | null
       scrollRequest: { issueId: string; nonce: number } | null
+      /** Events that beat the start IPC response; replayed once its snapshot arrives. */
+      pendingRevisionEvents?: Partial<Record<string, readonly PendingRevisionEvent[]>>
     }
   | {
       mode: 'failed'
@@ -88,19 +105,19 @@ export type MarkerRevisionAction =
       section: EditableField
       sessionId: string
       baselineRevision: string
-    }
-  | {
-      type: 'AI_REVISE_OPERATION'
-      sessionId: string
-      opIndex: number
-      operation: BookBibleRevisionOperation
-      changes: readonly SectionRevisionChange[]
-    }
-  | {
-      type: 'AI_REVISE_DONE'
-      sessionId: string
-      status: Exclude<BookBibleRevisionPhase, 'running'>
+      status?: BookBibleRevisionPhase
+      changes?: readonly SectionRevisionChange[]
+      lastOpIndex?: number
       reason?: string
+    }
+  | PendingRevisionEvent
+  | {
+      type: 'AI_REVISE_FAILED'
+      issueId: string
+      section: EditableField
+      sessionId: string
+      baselineRevision: string
+      reason: string
     }
   | { type: 'AI_REVISE_ACCEPT'; issueId: string; sessionId: string }
   | { type: 'AI_REVISE_REJECT'; issueId: string; sessionId: string }
@@ -181,7 +198,8 @@ export function markerRevisionReducer(
       const preserveSessions =
         state.mode === 'loaded' &&
         state.draftIndex === action.draftIndex &&
-        state.revision === action.revision
+        state.revision === action.revision &&
+        state.markerResult.runId === action.markerResult.runId
       return {
         mode: 'loaded',
         draftIndex: action.draftIndex,
@@ -193,6 +211,7 @@ export function markerRevisionReducer(
         batch: preserveSessions ? state.batch : null,
         selectedIssueId: preserveSessions ? state.selectedIssueId : null,
         scrollRequest: preserveSessions ? state.scrollRequest : null,
+        pendingRevisionEvents: preserveSessions ? (state.pendingRevisionEvents ?? {}) : {},
       }
     }
     case 'MARKER_FAILED':
@@ -233,8 +252,13 @@ export function markerRevisionReducer(
       if (state.mode !== 'loaded' || state.batch !== null) return state
       const current = state.revisions[action.section]
       if (current && (current.status === 'running' || current.status === 'reviewing')) return state
-      return {
+      const queued = state.pendingRevisionEvents?.[action.sessionId] ?? []
+      let next: MarkerRevisionState = {
         ...state,
+        pendingRevisionEvents: withoutPendingRevisionEvents(
+          state.pendingRevisionEvents,
+          action.sessionId,
+        ),
         revisions: {
           ...state.revisions,
           [action.section]: {
@@ -243,18 +267,24 @@ export function markerRevisionReducer(
             sessionId: action.sessionId,
             baselineRevision: action.baselineRevision,
             startedAt: Date.now(),
-            status: 'running',
+            status: action.status ?? 'running',
             edits: [],
-            changes: [],
-            lastOpIndex: -1,
+            changes: action.changes ? [...action.changes] : [],
+            lastOpIndex: action.lastOpIndex ?? -1,
+            ...(action.reason ? { reason: action.reason } : {}),
           },
         },
       }
+      for (const event of queued) {
+        next = markerRevisionReducer(next, event)
+      }
+      return next
     }
     case 'AI_REVISE_OPERATION': {
       if (state.mode !== 'loaded') return state
       const located = locateSession(state.revisions, action.sessionId)
-      if (!located || located.session.status !== 'running') return state
+      if (!located) return queuePendingRevisionEvent(state, action)
+      if (located.session.status !== 'running') return state
       if (action.opIndex !== located.session.lastOpIndex + 1) return state
       return {
         ...state,
@@ -272,7 +302,7 @@ export function markerRevisionReducer(
     case 'AI_REVISE_DONE': {
       if (state.mode !== 'loaded') return state
       const located = locateSession(state.revisions, action.sessionId)
-      if (!located) return state
+      if (!located) return queuePendingRevisionEvent(state, action)
       const canAcceptDone =
         located.session.status === 'running'
         || (located.session.status === 'reviewing' && action.status === 'conflict')
@@ -288,6 +318,29 @@ export function markerRevisionReducer(
             edits: retainPreview ? located.session.edits : [],
             changes: retainPreview ? located.session.changes : [],
             ...(action.reason ? { reason: action.reason } : {}),
+          },
+        },
+      }
+    }
+    case 'AI_REVISE_FAILED': {
+      if (state.mode !== 'loaded') return state
+      const current = state.revisions[action.section]
+      if (current && current.sessionId !== action.sessionId) return state
+      return {
+        ...state,
+        revisions: {
+          ...state.revisions,
+          [action.section]: {
+            issueId: action.issueId,
+            section: action.section,
+            sessionId: action.sessionId,
+            baselineRevision: action.baselineRevision,
+            startedAt: current?.startedAt ?? Date.now(),
+            status: 'failed',
+            edits: [],
+            changes: [],
+            lastOpIndex: current?.lastOpIndex ?? -1,
+            reason: action.reason,
           },
         },
       }
@@ -396,5 +449,30 @@ function withoutSection(
 ): RevisionSessionsBySection {
   const next = { ...sessions }
   delete next[section]
+  return next
+}
+
+function queuePendingRevisionEvent(
+  state: Extract<MarkerRevisionState, { mode: 'loaded' }>,
+  event: PendingRevisionEvent,
+): MarkerRevisionState {
+  const pending = { ...(state.pendingRevisionEvents ?? {}) }
+  pending[event.sessionId] = [
+    ...(pending[event.sessionId] ?? []),
+    event,
+  ].slice(-16)
+  const sessionIds = Object.keys(pending)
+  for (const staleSessionId of sessionIds.slice(0, Math.max(0, sessionIds.length - 16))) {
+    delete pending[staleSessionId]
+  }
+  return { ...state, pendingRevisionEvents: pending }
+}
+
+function withoutPendingRevisionEvents(
+  pending: Partial<Record<string, readonly PendingRevisionEvent[]>> | undefined,
+  sessionId: string,
+): Partial<Record<string, readonly PendingRevisionEvent[]>> {
+  const next = { ...(pending ?? {}) }
+  delete next[sessionId]
   return next
 }

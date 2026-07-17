@@ -1745,9 +1745,10 @@ export function VolumeWorkshopEditor({
         if (!next.includes(issueId)) commentOverlay.leaveAnchor(issueId)
       }
       for (const issueId of next) {
-        if (!previous.includes(issueId)) {
-          commentOverlay.enterAnchor(issueId, point.y)
-        }
+        // enterAnchor is idempotent while a card is visible. Calling it for a
+        // continuing hit also lets a placement failure recover on the next
+        // pointer move after the local geometry gains enough space.
+        commentOverlay.enterAnchor(issueId, point.y)
       }
       hoveredIssueIdsRef.current = next
     }

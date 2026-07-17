@@ -72,6 +72,10 @@ beforeEach(() => {
         sessionId: 'session-1',
         baselineRevision: 'baseline-1',
         issueId: 'story-1',
+        status: 'running' as const,
+        candidate: '',
+        changes: [],
+        lastOpIndex: -1,
       })),
       acceptBookBibleRevision: vi.fn(async () => ({
         ok: true as const,
@@ -1117,6 +1121,40 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(container.textContent ?? '').not.toContain('该板块改写适配中')
   })
 
+  it('4c. volumeMap reviewing keeps WYSIWYG candidate when annotation is toggled off', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'volumeMap',
+      value: VOLUME_RAW,
+      issues: [volumeIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(volumeIssue)
+      getDriver().delta('驶离港口。')
+      getDriver().done('reviewing')
+    })
+    const host = await waitForRewriteHost(container)
+    expect(host.textContent ?? '').toContain('驶离港口。')
+    await waitForToolbar(container)
+
+    const annotationToggle = container.querySelector<HTMLButtonElement>(
+      '.aw-section-annot-btn',
+    )
+    expect(annotationToggle).not.toBeNull()
+    // During reviewing the toggle must be locked OR candidate must survive a click.
+    if (annotationToggle && !annotationToggle.disabled) {
+      await userEvent.click(annotationToggle)
+    } else {
+      expect(annotationToggle).toBeDisabled()
+    }
+
+    await waitFor(() => {
+      expect(container.querySelector('.rx-toolbar')).not.toBeNull()
+      const still = container.querySelector('.rx-host')
+      expect(still?.textContent ?? '').toContain('驶离港口。')
+    })
+  })
+
   it('5. unresolved issue anchor uses validated OPERATION; legacy fallback stays removed', async () => {
     const unresolved: MarkerIssue = {
       ...storyIssue,
@@ -1714,6 +1752,10 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
       sessionId: 'session-retry',
       baselineRevision: 'baseline-1',
       issueId: storyIssue.id,
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
     })
 
     const { ui, getDriver } = harnessWithDriver({

@@ -55,6 +55,7 @@ export type DraftEditAction =
     }
   | { type: 'TOGGLE_FIELD'; field: EditableField }
   | { type: 'UPDATE_FIELD'; field: EditableField; value: string }
+  | { type: 'RESERVE_SAVE_SEQ'; saveSeq: number }
   | { type: 'APPLY_AI_REVISION'; field: EditableField; value: string; saveSeq: number }
   | { type: 'CANCEL_EDIT' }
   | { type: 'START_COMMIT'; label?: string }
@@ -161,6 +162,14 @@ export function draftEditReducer(
       return {
         ...state,
         editDraft: { ...state.editDraft, [action.field]: action.value },
+      }
+    }
+
+    case 'RESERVE_SAVE_SEQ': {
+      if (state.mode !== 'working') return state
+      return {
+        ...state,
+        saveSeq: Math.max(state.saveSeq, action.saveSeq),
       }
     }
 

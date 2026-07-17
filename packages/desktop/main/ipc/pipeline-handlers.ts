@@ -121,6 +121,7 @@ import type {
   RendererEvents,
   CoexistingGateSurface,
   ReviseIssueDigest,
+  WorkingSidecar,
 } from '../../shared/ipc-contract'
 import { RunRecorder } from './run-recorder.js'
 import { bridgeDraftEventsToRecorder } from './draft-event-bridge.js'
@@ -149,6 +150,8 @@ import {
 } from './bookbible-marker-handler.js'
 import {
   findActiveBookBibleRevisionSession,
+  isBookBibleRevisionSessionCurrent,
+  snapshotBookBibleRevisionSession,
   startBookBibleRevisionStream,
   stopBookBibleRevisionStream,
   acceptBookBibleRevisionForIpc,
@@ -214,6 +217,7 @@ type ChapterResumePlan = ResumePlan | ContinuityGateResumePlan
 const EMPTY_RISK_BRIEF: RiskBrief = { riskLevel: 'low', reasons: [] }
 const activeBookBibleRevisionBatches: BookBibleRevisionStreamDeps['activeBatches'] = new Map()
 const bookBibleRevisionSessions: BookBibleRevisionStreamDeps['revisionSessions'] = new Map()
+const bookBibleRevisionRuns = new Map<string, Promise<unknown>>()
 let bookBibleRevisionSaveSeq = Date.now()
 
 interface PipelineHandlerDependencies {
@@ -2944,29 +2948,60 @@ export function registerPipelineHandlers(
       }
       const draft = bookBibleDraftStore.read(current.summary.path, draftIndex)
       if (!draft) throw new Error(`Draft ${draftIndex} not found`)
-      const baseRevision = input.baseRevision ?? draft.activeRevision ?? 1
+      const activeRevision = draft.activeRevision ?? 1
+      const previousSidecar = bookBibleDraftStore.readWorkingSidecar(
+        current.summary.path,
+        draftIndex,
+      )
+      if (
+        !input.isAutoSave &&
+        Array.from(bookBibleRevisionSessions.values()).some((session) =>
+          session.bookRoot === current.summary.path &&
+          session.draftIndex === draftIndex &&
+          (session.status === 'running' || session.status === 'reviewing'))
+      ) {
+        throw new Error('BookBible revision in progress: explicit save is locked')
+      }
 
       // Autosave: ungated incomplete form OK; never carry a stale formatReport
       // (buildWorkingSidecar omits report unless the caller passes one).
       // Explicit renderer saveSeq passes through (stale → fail-closed). Missing
       // seq is server-owned: allocate > max(committedSeq, existing.saveSeq).
       if (input.isAutoSave) {
+        const baseRevision = input.baseRevision ?? activeRevision
         const saveSeq = resolveManualBookBibleSaveSeq(
           current.summary.path,
           draftIndex,
           draft,
           input.saveSeq,
         )
-        const sidecar = buildWorkingSidecar(
-          draft,
-          baseRevision,
-          input.edited,
-          input.clientSessionId,
-          saveSeq,
+        const sidecar = preserveSidecarAcceptanceProvenance(
+          previousSidecar,
+          buildWorkingSidecar(
+            draft,
+            baseRevision,
+            input.edited,
+            input.clientSessionId,
+            saveSeq,
+          ),
         )
         bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, sidecar)
         return { draftIndex, revision: baseRevision }
       }
+
+      // Explicit commit: when client proves a base (baseRevision/saveSeq),
+      // reject stale proofs — never silently substitute activeRevision or
+      // allocate a fresh seq over a provided stale floor. Legacy callers that
+      // omit both still resolve against current active (renderer will send
+      // known values separately).
+      assertExplicitManualSaveNotStale({
+        draft,
+        previousSidecar,
+        baseRevision: input.baseRevision,
+        saveSeq: input.saveSeq,
+        activeRevision,
+      })
+      const baseRevision = input.baseRevision ?? activeRevision
 
       // Explicit commit: gate first, then content-aligned sidecar report.
       const gate = gateWorkshopBookBible(input.edited)
@@ -2979,13 +3014,16 @@ export function registerPipelineHandlers(
           draft,
           input.saveSeq,
         )
-        const failSidecar = buildWorkingSidecar(
-          draft,
-          baseRevision,
-          input.edited,
-          input.clientSessionId,
-          saveSeq,
-          gate.formatReport,
+        const failSidecar = preserveSidecarAcceptanceProvenance(
+          previousSidecar,
+          buildWorkingSidecar(
+            draft,
+            baseRevision,
+            input.edited,
+            input.clientSessionId,
+            saveSeq,
+            gate.formatReport,
+          ),
         )
         bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, failSidecar)
         throw new BookBibleFormatGateError(gate.status, gate.formatReport)
@@ -2997,13 +3035,16 @@ export function registerPipelineHandlers(
         draft,
         input.saveSeq,
       )
-      const sidecar = buildWorkingSidecar(
-        draft,
-        baseRevision,
-        gate.content,
-        input.clientSessionId,
-        saveSeq,
-        gate.formatReport,
+      const sidecar = preserveSidecarAcceptanceProvenance(
+        previousSidecar,
+        buildWorkingSidecar(
+          draft,
+          baseRevision,
+          gate.content,
+          input.clientSessionId,
+          saveSeq,
+          gate.formatReport,
+        ),
       )
       bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, sidecar)
 
@@ -3457,7 +3498,7 @@ export function registerPipelineHandlers(
       input: IpcRequest['pipeline:discard-working-sidecar'],
     ): Promise<IpcResponse['pipeline:discard-working-sidecar']> => {
       const current = requireActiveBookForHandler(input.bookId)
-      bookBibleDraftStore.deleteWorkingSidecar(
+      discardWorkingSidecarRollingBackAcceptances(
         current.summary.path,
         input.draftIndex,
       )
@@ -3484,28 +3525,65 @@ export function registerPipelineHandlers(
       input: IpcRequest['pipeline:start-bookbible-revision-stream'],
     ): Promise<IpcResponse['pipeline:start-bookbible-revision-stream']> => {
       const current = requireActiveBookForHandler(input.bookId)
+      const draft = bookBibleDraftStore.read(current.summary.path, input.draftIndex)
+      if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+      const activeRevision = draft.activeRevision ?? 1
+      if (input.baseRevision !== activeRevision) {
+        throw new Error(
+          `Revision conflict: inactive revision is read-only (requested ${input.baseRevision}, active ${activeRevision})`,
+        )
+      }
       const idleDeps = buildBookBibleRevisionStreamDeps(current, broadcastForHandler)
+      const activeRevisionRecord = draft.revisions?.find(
+        (revision) => revision.version === input.baseRevision,
+      )
+      if (!activeRevisionRecord) {
+        throw new Error(`Revision ${input.baseRevision} not found`)
+      }
+      const sectionSession = findActiveBookBibleRevisionSession(
+        { draftIndex: input.draftIndex, section: input.section },
+        idleDeps,
+      )
+      if (
+        sectionSession &&
+        (
+          sectionSession.baseRevision !== input.baseRevision ||
+          !isBookBibleRevisionSessionCurrent(sectionSession, activeRevisionRecord)
+        )
+      ) {
+        const staleRun = bookBibleRevisionRuns.get(sectionSession.sessionId)
+        stopBookBibleRevisionStream(
+          { bookId: input.bookId, sessionId: sectionSession.sessionId },
+          idleDeps,
+        )
+        if (staleRun) await staleRun.catch(() => undefined)
+      }
       const existing = findActiveBookBibleRevisionSession(input, idleDeps)
-      if (existing) {
-        return {
-          sessionId: existing.sessionId,
-          baselineRevision: existing.baselineRevision,
-          issueId: existing.issueId,
-        }
+      if (existing && isBookBibleRevisionSessionCurrent(existing, activeRevisionRecord)) {
+        // Reuse path: return full snapshot so a fresh renderer reconstructs
+        // phase/candidate without depending on event rebroadcast.
+        return snapshotBookBibleRevisionSession(existing)
       }
       if (bookManager.isRunInFlight()) {
         throw new Error('pipeline: run in flight')
       }
-      let response: IpcResponse['pipeline:start-bookbible-revision-stream'] | null = null
+      const responseHolder: {
+        current: IpcResponse['pipeline:start-bookbible-revision-stream'] | null
+      } = { current: null }
       const run = runWithActiveRun(input.bookId, 'bookbible-revise', input.draftIndex, async (_runId, signal) => {
         const started = startBookBibleRevisionStream(
           input,
           buildBookBibleRevisionStreamDeps(current, broadcastForHandler, signal),
         )
-        response = {
+        responseHolder.current = {
           sessionId: started.sessionId,
           baselineRevision: started.baselineRevision,
           issueId: started.issueId,
+          status: started.status,
+          candidate: started.candidate,
+          changes: started.changes,
+          lastOpIndex: started.lastOpIndex,
+          ...(started.reason ? { reason: started.reason } : {}),
         }
         await started.done
       }, {
@@ -3515,7 +3593,15 @@ export function registerPipelineHandlers(
       run.catch((error) => {
         console.warn('[bookbible-revision] stream failed:', error)
       })
+      const response = responseHolder.current
       if (!response) throw new Error('bookbible revision session failed to start')
+      const sessionId = response.sessionId
+      bookBibleRevisionRuns.set(sessionId, run)
+      void run.finally(() => {
+        if (bookBibleRevisionRuns.get(sessionId) === run) {
+          bookBibleRevisionRuns.delete(sessionId)
+        }
+      }).catch(() => undefined)
       return response
     },
   )
@@ -3537,11 +3623,15 @@ export function registerPipelineHandlers(
       input: IpcRequest['pipeline:stop-bookbible-revision-stream'],
     ): Promise<IpcResponse['pipeline:stop-bookbible-revision-stream']> => {
       const current = requireActiveBookForHandler(input.bookId)
+      const run = input.sessionId
+        ? bookBibleRevisionRuns.get(input.sessionId)
+        : undefined
       stopBookBibleRevisionStream(input, {
         bookRoot: current.summary.path,
         revisionSessions: bookBibleRevisionSessions,
         activeBatches: activeBookBibleRevisionBatches,
       })
+      if (run) await run.catch(() => undefined)
     },
   )
 
@@ -3610,6 +3700,97 @@ function resolveManualBookBibleSaveSeq(
     existingSaveSeq: previous?.saveSeq,
     candidate: nextBookBibleRevisionSaveSeq(),
   })
+}
+
+/**
+ * Explicit commit only: when the client supplies baseRevision/saveSeq that prove
+ * an older base, reject. Do not rewrite base to activeRevision or replace a
+ * provided stale saveSeq with a fresh allocation. Omitted fields stay legacy-safe.
+ */
+function assertExplicitManualSaveNotStale(input: {
+  readonly draft: Pick<BookBibleDraft, 'committedSeq'>
+  readonly previousSidecar: WorkingSidecar | null
+  readonly baseRevision: number | undefined
+  readonly saveSeq: number | undefined
+  readonly activeRevision: number
+}): void {
+  if (
+    typeof input.baseRevision === 'number'
+    && input.baseRevision !== input.activeRevision
+  ) {
+    throw new Error(
+      `Stale explicit save: baseRevision ${input.baseRevision} is not activeRevision ${input.activeRevision}`,
+    )
+  }
+  if (typeof input.saveSeq !== 'number') return
+  const floor = Math.max(
+    input.draft.committedSeq ?? 0,
+    input.previousSidecar?.saveSeq ?? 0,
+  )
+  if (input.saveSeq <= floor) {
+    throw new Error(
+      `Stale explicit save: saveSeq ${input.saveSeq} must exceed ${floor}`,
+    )
+  }
+}
+
+/** Carry AI-accept provenance across manual/autosave sidecar rewrites. */
+function preserveSidecarAcceptanceProvenance(
+  previous: WorkingSidecar | null,
+  next: WorkingSidecar,
+): WorkingSidecar {
+  const prior = previous?.acceptedIssueIds ?? []
+  const own = next.acceptedIssueIds ?? []
+  if (prior.length === 0 && own.length === 0) return next
+  return {
+    ...next,
+    acceptedIssueIds: Array.from(new Set([...prior, ...own])),
+  }
+}
+
+/**
+ * Drop working sidecar and reopen only issues accepted into that sidecar's
+ * provenance (acceptedIssueIds). Unrelated accepted states stay put.
+ */
+function discardWorkingSidecarRollingBackAcceptances(
+  bookRoot: string,
+  draftIndex: number,
+): void {
+  const sidecar = bookBibleDraftStore.readWorkingSidecar(bookRoot, draftIndex)
+  if (!sidecar) return
+  const acceptedIds = sidecar.acceptedIssueIds ?? []
+  if (acceptedIds.length === 0) {
+    bookBibleDraftStore.deleteWorkingSidecar(bookRoot, draftIndex)
+    return
+  }
+
+  const draft = bookBibleDraftStore.read(bookRoot, draftIndex)
+  if (!draft) {
+    throw new Error(`Draft ${draftIndex} not found while rolling back accepted issues`)
+  }
+  const base = sidecar.baseRevision
+  const revisionState = draft.revisionStates?.[base]
+  const states = { ...(revisionState?.markerIssueStates ?? {}) }
+  let changed = false
+  for (const issueId of acceptedIds) {
+    if (states[issueId] === 'accepted') {
+      states[issueId] = 'open'
+      changed = true
+    }
+  }
+  if (changed) {
+    bookBibleDraftStore.update(bookRoot, draftIndex, {
+      revisionStates: {
+        ...(draft.revisionStates ?? {}),
+        [base]: {
+          markerIssueStates: states,
+        },
+      },
+    })
+  }
+  // Keep the sidecar (including acceptedIssueIds provenance) until the draft
+  // rollback has durably succeeded. A failed update can then be retried.
+  bookBibleDraftStore.deleteWorkingSidecar(bookRoot, draftIndex)
 }
 
 function requireFinalBibleDraft(current: CurrentBook): { draftIndex: number; draft: BookBibleDraft } {

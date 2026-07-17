@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+
+import { act, renderHook } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { BookBibleDraftEditableContent } from '../../../shared/ipc-contract'
+import type { DraftEditState } from '../components/canvas/architect-workshop/draft-edit-reducer'
+import {
+  useDraftAutoSave,
+  type UseDraftAutoSaveOptions,
+} from './use-draft-autosave'
+
+const content: BookBibleDraftEditableContent = {
+  storyFrame: 'story',
+  volumeMap: 'volume',
+  roles: 'roles',
+  bookRules: 'rules',
+  pendingHooks: 'hooks',
+}
+
+const working: DraftEditState = {
+  mode: 'working',
+  draftIndex: 1,
+  baseRevision: 2,
+  editDraft: content,
+  original: { ...content, roles: 'old roles' },
+  editingFields: ['roles'],
+  saveSeq: 0,
+  restoredFromSidecar: false,
+  error: null,
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('useDraftAutoSave save sequence', () => {
+  function renderAutosave(options: UseDraftAutoSaveOptions) {
+    return renderHook(() => {
+      const [state, setState] = useState(working)
+      useDraftAutoSave('book-1', state, {
+        ...options,
+        onSaveSeqReserved: (saveSeq) => {
+          setState((current) => current.mode === 'working'
+            ? { ...current, saveSeq }
+            : current)
+          options.onSaveSeqReserved?.(saveSeq)
+        },
+      })
+    })
+  }
+
+  it('reserves its sequence before awaiting the sidecar write', async () => {
+    vi.useFakeTimers()
+    const write = vi.fn().mockResolvedValue({ draftIndex: 1, revision: 2 })
+    vi.stubGlobal('muses', {
+      pipeline: { saveManualBookBibleEdit: write },
+    })
+    const onSaveSeqReserved = vi.fn()
+
+    renderAutosave({
+      paused: false,
+      debounceMs: 10,
+      onSaveSeqReserved,
+    })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(onSaveSeqReserved).toHaveBeenCalledWith(1)
+  })
+
+  it('does not schedule a duplicate write when sequence reservation rerenders the hook', async () => {
+    vi.useFakeTimers()
+    const write = vi.fn().mockResolvedValue({ draftIndex: 1, revision: 2 })
+    vi.stubGlobal('muses', { pipeline: { saveManualBookBibleEdit: write } })
+
+    renderAutosave({ paused: false, debounceMs: 10 })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(40)
+    })
+
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries one transport failure with the next sequence and then settles', async () => {
+    vi.useFakeTimers()
+    const write = vi.fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ draftIndex: 1, revision: 2 })
+    vi.stubGlobal('muses', { pipeline: { saveManualBookBibleEdit: write } })
+    const onError = vi.fn()
+    const onWriteOk = vi.fn()
+
+    renderAutosave({ paused: false, debounceMs: 10, onError, onWriteOk })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+    })
+
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(write.mock.calls.map(([input]) => input.saveSeq)).toEqual([1, 2])
+    expect(onError).not.toHaveBeenCalled()
+    expect(onWriteOk).toHaveBeenCalledWith(2)
+  })
+
+  it('fails closed on stale writes without retrying', async () => {
+    vi.useFakeTimers()
+    const write = vi.fn().mockRejectedValue(new Error('Stale write: saveSeq'))
+    vi.stubGlobal('muses', { pipeline: { saveManualBookBibleEdit: write } })
+    const onStale = vi.fn()
+
+    renderAutosave({ paused: false, debounceMs: 10, onStale })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+    })
+
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(onStale).toHaveBeenCalledTimes(1)
+  })
+
+  it('never reports success when the preload bridge is missing', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('muses', undefined)
+    const onWriteOk = vi.fn()
+    const onError = vi.fn()
+
+    renderAutosave({ paused: false, debounceMs: 10, onWriteOk, onError })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+    })
+
+    expect(onWriteOk).not.toHaveBeenCalled()
+    expect(onError).toHaveBeenCalledTimes(1)
+  })
+})

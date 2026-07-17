@@ -894,6 +894,166 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     expect(sidecar?.saveSeq).toBeGreaterThan(50)
   })
 
+  it('rejects explicit save when baseRevision proves an older revision (no silent substitute)', async () => {
+    const rev1 = editedContent({ roles: '初版角色'.repeat(10) })
+    const rev2 = editedContent({ roles: '二版角色'.repeat(10) })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: rev2,
+      revisions: [
+        {
+          version: 1,
+          label: '初稿',
+          content: rev1,
+          createdAt: '2026-06-14T00:00:00.000Z',
+          source: 'architect',
+        },
+        {
+          version: 2,
+          label: '已提交',
+          content: rev2,
+          createdAt: '2026-06-14T00:01:00.000Z',
+          source: 'manual',
+          baseRevision: 1,
+        },
+      ],
+      activeRevision: 2,
+      committedSeq: 10,
+    }))
+
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const handler = handlers.get('pipeline:save-manual-bookbible-edit')!
+    const staleEdit = editedContent({ roles: '过期编辑'.repeat(10) })
+
+    await expect(handler({}, {
+      bookId,
+      draftIndex: 1,
+      baseRevision: 1,
+      edited: staleEdit,
+      isAutoSave: false,
+      clientSessionId: 'client-stale',
+      saveSeq: 20,
+    })).rejects.toThrow(/Stale explicit save: baseRevision/)
+
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.activeRevision).toBe(2)
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+  })
+
+  it('rejects explicit save when saveSeq is at or below floor (no fresh allocation substitute)', async () => {
+    const baseContent = editedContent({ roles: '初始角色'.repeat(10) })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+      }],
+      activeRevision: 1,
+      committedSeq: 50,
+    }))
+
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const handler = handlers.get('pipeline:save-manual-bookbible-edit')!
+    const edited = editedContent({ roles: '人工修订角色'.repeat(10) })
+
+    await expect(handler({}, {
+      bookId,
+      draftIndex: 1,
+      baseRevision: 1,
+      edited,
+      isAutoSave: false,
+      clientSessionId: 'client-1',
+      saveSeq: 50,
+    })).rejects.toThrow(/Stale explicit save: saveSeq/)
+
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.activeRevision).toBe(1)
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+  })
+
+  it('discard working sidecar reopens only AI-accepted issues tied to that sidecar provenance', async () => {
+    const baseContent = editedContent({ roles: '初始角色'.repeat(10) })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+      }],
+      activeRevision: 1,
+      revisionStates: {
+        1: {
+          markerIssueStates: {
+            'ai-issue': 'accepted',
+            'manual-keep': 'accepted',
+            'still-open': 'open',
+          },
+        },
+      },
+    }))
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: editedContent({ roles: 'AI 接受后的角色'.repeat(10) }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-07-17T00:00:00.000Z',
+      clientSessionId: 'bookbible-native-reviser',
+      saveSeq: 3,
+      acceptedIssueIds: ['ai-issue'],
+    })
+
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const discard = handlers.get('pipeline:discard-working-sidecar')!
+    await discard({}, { bookId, draftIndex: 1 })
+
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+    const states = bookBibleDraftStore.read(tmpRoot, 1)?.revisionStates?.[1]?.markerIssueStates
+    expect(states?.['ai-issue']).toBe('open')
+    expect(states?.['manual-keep']).toBe('accepted')
+    expect(states?.['still-open']).toBe('open')
+  })
+
+  it('keeps acceptance provenance when rollback persistence fails', async () => {
+    const baseContent = editedContent({ roles: '初始角色'.repeat(10) })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+      }],
+      activeRevision: 1,
+      revisionStates: {
+        1: { markerIssueStates: { 'ai-issue': 'accepted' } },
+      },
+    }))
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: editedContent({ roles: 'AI 接受后的角色'.repeat(10) }),
+      dirtyFields: ['roles'],
+      updatedAt: '2026-07-17T00:00:00.000Z',
+      clientSessionId: 'bookbible-native-reviser',
+      saveSeq: 3,
+      acceptedIssueIds: ['ai-issue'],
+    })
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const discard = handlers.get('pipeline:discard-working-sidecar')!
+    const update = vi.spyOn(bookBibleDraftStore, 'update')
+      .mockImplementationOnce(() => { throw new Error('disk unavailable') })
+
+    await expect(discard({}, { bookId, draftIndex: 1 })).rejects.toThrow('disk unavailable')
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.acceptedIssueIds)
+      .toEqual(['ai-issue'])
+    update.mockRestore()
+  })
+
   it('reaudits the requested revision content and writes audit report to that revision', async () => {
     const revisionOne = editedContent({ roles: '旧角色' })
     const revisionTwo = editedContent({ roles: '新角色'.repeat(30) })

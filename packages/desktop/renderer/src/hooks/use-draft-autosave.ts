@@ -2,9 +2,11 @@ import { useEffect, useRef } from 'react'
 import type { DraftEditState } from '../components/canvas/architect-workshop/draft-edit-reducer'
 
 const DEFAULT_DEBOUNCE_MS = 2500
+const MAX_TRANSPORT_RETRIES = 1
 
 let _clientSessionId: string | null = null
-function clientSessionId(): string {
+
+export function getBookBibleClientSessionId(): string {
   if (_clientSessionId !== null) return _clientSessionId
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     _clientSessionId = crypto.randomUUID()
@@ -14,6 +16,10 @@ function clientSessionId(): string {
   return _clientSessionId
 }
 
+function clientSessionId(): string {
+  return getBookBibleClientSessionId()
+}
+
 export interface UseDraftAutoSaveOptions {
   /** True when AI revision or other lock is in effect; pauses writes. */
   paused: boolean
@@ -21,6 +27,12 @@ export interface UseDraftAutoSaveOptions {
   debounceMs?: number
   /** Called on successful write — wired to bump local saveSeq. */
   onWriteOk?: (saveSeq: number) => void
+  /** Called synchronously before a write so explicit saves cannot reuse its sequence. */
+  onSaveSeqReserved?: (saveSeq: number) => void
+  /** Server-known sequence floor (for example draft.committedSeq). */
+  saveSeqFloor?: number
+  /** Optional allocator shared with explicit saves in the same renderer session. */
+  reserveSaveSeq?: (floor: number) => number
   /** Called on rejected write (stale baseRevision / saveSeq). */
   onStale?: (reason: string) => void
   /** Called on transport-level error. */
@@ -45,8 +57,12 @@ export function useDraftAutoSave(
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastFlushedRef = useRef<string | null>(null)
   const localSaveSeqRef = useRef<number>(0)
+  const reducerSaveSeqRef = useRef<number>(0)
   const optionsRef = useRef(options)
   optionsRef.current = options
+  if (editState.mode === 'working') {
+    reducerSaveSeqRef.current = Math.max(reducerSaveSeqRef.current, editState.saveSeq)
+  }
 
   useEffect(() => {
     return () => {
@@ -57,6 +73,11 @@ export function useDraftAutoSave(
     }
   }, [])
 
+  const mode = editState.mode
+  const draftIndex = mode === 'working' ? editState.draftIndex : null
+  const baseRevision = mode === 'working' ? editState.baseRevision : null
+  const content = mode === 'working' ? editState.editDraft : null
+
   useEffect(() => {
     if (options.paused) {
       if (timeoutRef.current !== null) {
@@ -65,23 +86,34 @@ export function useDraftAutoSave(
       }
       return
     }
-    if (editState.mode !== 'working') return
-    // Capture the content snapshot so a later edit doesn't shift what we send.
-    const content = editState.editDraft
-    const baseRevision = editState.baseRevision
-    const draftIndex = editState.draftIndex
-    const reducerSeq = editState.saveSeq
-    const startingFromSeq = Math.max(localSaveSeqRef.current, reducerSeq)
+    if (mode !== 'working' || draftIndex === null || baseRevision === null || content === null) return
     // Dedupe: skip when nothing changed since last flushed content.
     const snapshotKey = JSON.stringify({ draftIndex, baseRevision, content })
     if (lastFlushedRef.current === snapshotKey) return
 
-    if (timeoutRef.current !== null) clearTimeout(timeoutRef.current)
-    timeoutRef.current = setTimeout(async () => {
+    let cancelled = false
+    let retryCount = 0
+
+    const flush = async (): Promise<void> => {
+      if (cancelled) return
       timeoutRef.current = null
-      const nextSeq = startingFromSeq + 1
+      const currentOptions = optionsRef.current
+      const floor = Math.max(
+        localSaveSeqRef.current,
+        reducerSaveSeqRef.current,
+        currentOptions.saveSeqFloor ?? 0,
+      )
+      const nextSeq = currentOptions.reserveSaveSeq?.(floor) ?? floor + 1
+      if (!Number.isInteger(nextSeq) || nextSeq <= floor) {
+        currentOptions.onError?.('保存序列分配失败')
+        return
+      }
+      localSaveSeqRef.current = nextSeq
+      currentOptions.onSaveSeqReserved?.(nextSeq)
       try {
-        await window.muses?.pipeline.saveManualBookBibleEdit({
+        const pipeline = window.muses?.pipeline
+        if (!pipeline) throw new Error('保存通道不可用：preload bridge missing')
+        await pipeline.saveManualBookBibleEdit({
           bookId,
           draftIndex,
           baseRevision,
@@ -90,22 +122,34 @@ export function useDraftAutoSave(
           clientSessionId: clientSessionId(),
           saveSeq: nextSeq,
         })
+        if (cancelled) return
         lastFlushedRef.current = snapshotKey
-        localSaveSeqRef.current = nextSeq
-        optionsRef.current.onWriteOk?.(nextSeq)
+        currentOptions.onWriteOk?.(nextSeq)
       } catch (e) {
+        if (cancelled) return
         const msg = e instanceof Error ? e.message : String(e)
-        // Backend rejects stale writes with messages containing 'stale' or
-        // 'baseRevision' / 'saveSeq' — surface those as non-fatal.
         if (/stale|baseRevision|saveSeq/i.test(msg)) {
-          optionsRef.current.onStale?.(msg)
-        } else {
-          optionsRef.current.onError?.(msg)
+          currentOptions.onStale?.(msg)
+          return
         }
+        if (retryCount < MAX_TRANSPORT_RETRIES) {
+          retryCount += 1
+          timeoutRef.current = setTimeout(() => {
+            void flush()
+          }, debounceMs)
+          return
+        }
+        currentOptions.onError?.(msg)
       }
+    }
+
+    if (timeoutRef.current !== null) clearTimeout(timeoutRef.current)
+    timeoutRef.current = setTimeout(() => {
+      void flush()
     }, debounceMs)
 
     return () => {
+      cancelled = true
       if (timeoutRef.current !== null) {
         clearTimeout(timeoutRef.current)
         timeoutRef.current = null
@@ -113,8 +157,12 @@ export function useDraftAutoSave(
     }
   }, [
     bookId,
-    editState,
+    mode,
+    draftIndex,
+    baseRevision,
+    content,
     options.paused,
+    options.saveSeqFloor,
     debounceMs,
   ])
 }

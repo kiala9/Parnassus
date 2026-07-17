@@ -31,6 +31,8 @@ export interface WorkshopFooterProps {
   hasDirtyFields: boolean
   /** True while a manual save/fork commit is in flight. */
   isSaving?: boolean
+  /** True while an AI revision session owns the draft persistence boundary. */
+  revisionLocked?: boolean
   /** True when an autosaved sidecar exists for the active draft. */
   hasWorkingSidecar?: boolean
   /** Harness result computed from working content vs baseRevision
@@ -63,6 +65,7 @@ export function WorkshopFooter({
   onSetFinal,
   hasDirtyFields,
   isSaving,
+  revisionLocked,
   hasWorkingSidecar,
   workingHarnessResult,
   formatBlocked,
@@ -149,7 +152,7 @@ export function WorkshopFooter({
         <button
           className="aw-btn aw-btn-primary"
           onClick={onSaveEdit}
-          disabled={running || isSaving || !hasDirtyFields}
+          disabled={running || revisionLocked || isSaving || !hasDirtyFields}
           title="把当前编辑作为新版本保存"
         >
           {isSaving ? (
@@ -162,7 +165,7 @@ export function WorkshopFooter({
         <button
           className="aw-btn"
           onClick={onForkEdit ?? onSaveEdit}
-          disabled={running || isSaving || !hasDirtyFields}
+          disabled={running || revisionLocked || isSaving || !hasDirtyFields}
           title="保存当前编辑为新版本，并指定版本名称"
         >
           <IconSparkle size={13} />
@@ -172,7 +175,7 @@ export function WorkshopFooter({
           <button
             className="aw-btn"
             onClick={onCompleteAndAudit}
-            disabled={running || isSaving || isGenerating}
+            disabled={running || revisionLocked || isSaving || isGenerating}
             title="先结构化保存当前补全，再提交审核；格式门禁失败会留在待补全状态"
           >
             <IconEdit size={13} />
@@ -183,7 +186,7 @@ export function WorkshopFooter({
         <button
           className="aw-btn"
           onClick={onCancelEdit}
-          disabled={running}
+          disabled={running || revisionLocked}
         >
           取消
         </button>
@@ -207,7 +210,7 @@ export function WorkshopFooter({
       <button
         className="aw-btn"
         onClick={onRetry}
-        disabled={running || isGenerating}
+        disabled={running || revisionLocked || isGenerating}
         title={showCompleteAndAudit ? '重新起草整份设定稿（非本地重置）' : '重新起草一份新的设定稿'}
       >
         <IconRetry size={13} />
@@ -217,7 +220,7 @@ export function WorkshopFooter({
         <button
           className="aw-btn aw-btn-primary"
           onClick={onCompleteAndAudit}
-          disabled={running || isSaving || isGenerating}
+          disabled={running || revisionLocked || isSaving || isGenerating}
           title="先结构化保存当前补全，再提交审核；格式门禁失败会留在待补全状态"
         >
           <IconEdit size={13} />
@@ -238,7 +241,7 @@ export function WorkshopFooter({
           <button
             className="aw-btn"
             onClick={handleRequestReaudit}
-            disabled={running || isGenerating || !harnessPassed}
+            disabled={running || revisionLocked || isGenerating || !harnessPassed}
             title={
               harnessPassed
                 ? hasWorkingSidecar
@@ -256,10 +259,10 @@ export function WorkshopFooter({
       <button
         className={`aw-btn${showCompleteAndAudit ? '' : ' aw-btn-primary'}${requiresHold ? ' aw-btn-final-hold' : ''}${formatBlocked ? ' aw-btn-format-blocked' : ''}`}
         onClick={requiresHold ? undefined : handleSetFinal}
-        onMouseDown={requiresHold && !running && !setFinalBlockedBySidecar ? startHold : undefined}
+        onMouseDown={requiresHold && !running && !revisionLocked && !setFinalBlockedBySidecar ? startHold : undefined}
         onMouseUp={requiresHold ? cancelHold : undefined}
         onMouseLeave={requiresHold ? cancelHold : undefined}
-        onTouchStart={requiresHold && !running && !setFinalBlockedBySidecar ? startHold : undefined}
+        onTouchStart={requiresHold && !running && !revisionLocked && !setFinalBlockedBySidecar ? startHold : undefined}
         onTouchEnd={requiresHold ? cancelHold : undefined}
         onTouchCancel={requiresHold ? cancelHold : undefined}
         style={
@@ -270,6 +273,7 @@ export function WorkshopFooter({
         disabled={
           !activeDraft ||
           (running && !requiresHold) ||
+          revisionLocked ||
           isFinal ||
           isGenerating ||
           setFinalBlockedBySidecar

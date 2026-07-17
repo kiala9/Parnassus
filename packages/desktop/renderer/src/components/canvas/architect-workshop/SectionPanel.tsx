@@ -413,7 +413,7 @@ export function SectionPanel({
             ref={annotationButtonRef}
             className={`aw-section-action aw-section-annot-btn${annotationMode ? ' is-on' : ''}`}
             onClick={() => setAnnotationOverride(!annotationMode)}
-            disabled={disabled}
+            disabled={effDisabled}
             title={annotationToggleTitle(field, annotationMode)}
             aria-label={annotationToggleTitle(field, annotationMode)}
             aria-pressed={annotationMode}
@@ -619,6 +619,10 @@ function renderBody(props: {
   const liveSource = liveSourceProp || (isEditing && editValue !== null ? editValue : value)
   const surfaceIssues =
     floatingComments && !annotationMode ? [] : issues
+  // Semantic rewrite / locate must keep authoritative issues even when the
+  // comment surface is hidden — otherwise Volume candidate paint vanishes
+  // while the Toolbar (built from rewrite.slot + full `issues`) remains.
+  const projectionIssues = rewriteTarget ? issues : surfaceIssues
 
   const renderIssueCard = (issue: MarkerIssue): ReactNode => (
     <SectionIssueCard
@@ -675,7 +679,7 @@ function renderBody(props: {
           onContentChange={(next) => onEditChange(field, next)}
           disabled={formDisabled || Boolean(rewriteTarget)}
           scrollRequest={scrollRequest}
-          markerIssues={surfaceIssues}
+          markerIssues={projectionIssues}
           renderIssueCard={renderIssueCard}
           commentPresentation={floatingComments ? 'floating' : 'inline'}
           selectedIssueId={selectedIssueId}

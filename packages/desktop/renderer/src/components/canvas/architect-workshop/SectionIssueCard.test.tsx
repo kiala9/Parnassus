@@ -19,6 +19,7 @@ import {
 } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  IpcResponse,
   MarkerIssue,
   MarkerResult,
   SectionRevisionChange,
@@ -147,6 +148,8 @@ function StateProbe() {
         sessionId: session?.sessionId ?? null,
         sessionStatus: session?.status ?? null,
         baselineRevision: session?.baselineRevision ?? null,
+        sessionChangeCount: session?.changes.length ?? 0,
+        sessionLastOpIndex: session?.lastOpIndex ?? null,
         batchId: ctx.state.batch?.batchId ?? null,
         issueState:
           ctx.state.issueStates['story-1']
@@ -210,6 +213,8 @@ function readState(): {
   sessionId: string | null
   sessionStatus: string | null
   baselineRevision: string | null
+  sessionChangeCount: number
+  sessionLastOpIndex: number | null
   batchId: string | null
   issueState: string
 } {
@@ -228,6 +233,10 @@ beforeEach(() => {
         sessionId: 'session-1',
         baselineRevision: 'baseline-1',
         issueId: 'story-1',
+        status: 'running' as const,
+        candidate: '',
+        changes: [],
+        lastOpIndex: -1,
       })),
       acceptBookBibleRevision: vi.fn(async () => ({
         ok: true as const,
@@ -527,16 +536,28 @@ describe('SectionIssueCard shared controller', () => {
   it('terminal retry discards the old session before starting a new one', async () => {
     const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
     const stop = vi.mocked(window.muses!.pipeline.stopBookBibleRevisionStream)
+    let resolveStop: (() => void) | undefined
+    stop.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      resolveStop = resolve
+    }))
     start
       .mockResolvedValueOnce({
         sessionId: 'session-1',
         baselineRevision: 'baseline-1',
         issueId: 'story-1',
+        status: 'running',
+        candidate: '',
+        changes: [],
+        lastOpIndex: -1,
       })
       .mockResolvedValueOnce({
         sessionId: 'session-2',
         baselineRevision: 'baseline-2',
         issueId: 'story-1',
+        status: 'running',
+        candidate: '',
+        changes: [],
+        lastOpIndex: -1,
       })
 
     function ConflictDriver({ children }: { children: ReactNode }) {
@@ -588,6 +609,14 @@ describe('SectionIssueCard shared controller', () => {
         bookId: 'book-1',
         sessionId: 'session-1',
       })
+    })
+    expect(start).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveStop?.()
+      await Promise.resolve()
+    })
+    await waitFor(() => {
       expect(start).toHaveBeenCalledTimes(2)
       expect(readState().sessionId).toBe('session-2')
       expect(readState().sessionStatus).toBe('running')
@@ -1113,6 +1142,10 @@ describe('SectionIssueCard shared controller', () => {
       sessionId: 'session-existing',
       baselineRevision: 'baseline-existing',
       issueId: storyIssue.id,
+      status: 'reviewing',
+      candidate: 'new world text',
+      changes: [previewChange],
+      lastOpIndex: 0,
     })
 
     render(
@@ -1145,6 +1178,9 @@ describe('SectionIssueCard shared controller', () => {
     })
     expect(readState().sessionIssueId).toBe(storyIssue.id)
     expect(readState().selectedIssueId).toBe(storyIssue.id)
+    expect(readState().sessionStatus).toBe('reviewing')
+    expect(readState().sessionChangeCount).toBe(1)
+    expect(readState().sessionLastOpIndex).toBe(0)
     const rails = document.querySelectorAll('.aw-marker-card-rail')
     expect(rails[0]?.getAttribute('data-ai-active')).toBe('true')
     expect(rails[1]?.getAttribute('data-ai-active')).toBe('false')
@@ -1157,11 +1193,7 @@ describe('SectionIssueCard shared controller', () => {
       description: 'second story issue',
       suggestion: 'other story suggestion',
     }
-    let resolveStart: ((value: {
-      sessionId: string
-      baselineRevision: string
-      issueId: string
-    }) => void) | undefined
+    let resolveStart: ((value: IpcResponse['pipeline:start-bookbible-revision-stream']) => void) | undefined
     const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
     start.mockImplementationOnce(() => new Promise((resolve) => {
       resolveStart = resolve
@@ -1221,26 +1253,29 @@ describe('SectionIssueCard shared controller', () => {
         sessionId: 'session-stale',
         baselineRevision: 'baseline-stale',
         issueId: storyIssueB.id,
+        status: 'running',
+        candidate: '',
+        changes: [],
+        lastOpIndex: -1,
       })
       await Promise.resolve()
     })
     expect(readState().selectedIssueId).toBe(storyIssue.id)
     expect(readState().sessionId).toBe('session-current')
-    expect(window.muses!.pipeline.stopBookBibleRevisionStream).not.toHaveBeenCalled()
+    expect(window.muses!.pipeline.stopBookBibleRevisionStream).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      sessionId: 'session-stale',
+    })
   })
 
-  it('does not stop a reused owner session when the clicked marker revision becomes stale', async () => {
+  it('stops a reused owner session when its marker owner vanished during start', async () => {
     const storyIssueB: MarkerIssue = {
       ...storyIssue,
       id: 'story-2',
       description: 'second story issue',
       suggestion: 'other story suggestion',
     }
-    let resolveStart: ((value: {
-      sessionId: string
-      baselineRevision: string
-      issueId: string
-    }) => void) | undefined
+    let resolveStart: ((value: IpcResponse['pipeline:start-bookbible-revision-stream']) => void) | undefined
     const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
     start.mockImplementationOnce(() => new Promise((resolve) => {
       resolveStart = resolve
@@ -1286,11 +1321,18 @@ describe('SectionIssueCard shared controller', () => {
         sessionId: 'session-existing',
         baselineRevision: 'baseline-existing',
         issueId: storyIssue.id,
+        status: 'running',
+        candidate: '',
+        changes: [],
+        lastOpIndex: -1,
       })
       await Promise.resolve()
     })
 
-    expect(window.muses!.pipeline.stopBookBibleRevisionStream).not.toHaveBeenCalled()
+    expect(window.muses!.pipeline.stopBookBibleRevisionStream).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      sessionId: 'session-existing',
+    })
     expect(readState().sessionId).toBeNull()
   })
 

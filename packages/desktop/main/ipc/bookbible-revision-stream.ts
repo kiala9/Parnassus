@@ -49,6 +49,7 @@ export interface BookBibleRevisionSession {
   readonly bookRoot: string
   readonly draftIndex: number
   readonly baseRevision: number
+  readonly markerRunId: string
   readonly issueId: string
   readonly section: EditableField
   readonly baselineRevision: string
@@ -80,7 +81,41 @@ export interface StartedBookBibleRevisionStream {
   readonly sessionId: string
   readonly baselineRevision: string
   readonly issueId: string
+  /** Snapshot phase for IPC (running for new; may be reviewing on reuse). */
+  readonly status: BookBibleRevisionPhase
+  readonly candidate: string
+  readonly changes: ReturnType<typeof projectSectionRevisionChanges>
+  readonly lastOpIndex: number
+  readonly reason?: string
   readonly done: Promise<void>
+}
+
+/** Build a renderer-recoverable snapshot of an in-memory revision session. */
+export function snapshotBookBibleRevisionSession(
+  session: BookBibleRevisionSession,
+): Pick<
+  StartedBookBibleRevisionStream,
+  | 'sessionId'
+  | 'baselineRevision'
+  | 'issueId'
+  | 'status'
+  | 'candidate'
+  | 'changes'
+  | 'lastOpIndex'
+  | 'reason'
+> {
+  const status: BookBibleRevisionPhase =
+    session.status === 'applied' ? 'reviewing' : session.status
+  return {
+    sessionId: session.sessionId,
+    baselineRevision: session.baselineRevision,
+    issueId: session.issueId,
+    status,
+    candidate: session.scratch.text,
+    changes: projectSectionRevisionChanges(session.originalText, session.scratch.text),
+    lastOpIndex: session.descriptors.length - 1,
+    ...(session.reason ? { reason: session.reason } : {}),
+  }
 }
 
 export interface StartedBookBibleBatchRevision {
@@ -89,7 +124,8 @@ export interface StartedBookBibleBatchRevision {
 }
 
 export function findActiveBookBibleRevisionSession(
-  input: Pick<IpcRequest['pipeline:start-bookbible-revision-stream'], 'draftIndex' | 'section'>,
+  input: Pick<IpcRequest['pipeline:start-bookbible-revision-stream'], 'draftIndex' | 'section'>
+    & Partial<Pick<IpcRequest['pipeline:start-bookbible-revision-stream'], 'baseRevision'>>,
   deps: Pick<BookBibleRevisionStreamDeps, 'bookRoot' | 'revisionSessions'>,
 ): BookBibleRevisionSession | null {
   for (const session of deps.revisionSessions.values()) {
@@ -97,6 +133,7 @@ export function findActiveBookBibleRevisionSession(
       session.bookRoot === deps.bookRoot &&
       session.draftIndex === input.draftIndex &&
       session.section === input.section &&
+      (input.baseRevision === undefined || session.baseRevision === input.baseRevision) &&
       (session.status === 'running' || session.status === 'reviewing')
     ) {
       return session
@@ -109,14 +146,25 @@ export function startBookBibleRevisionStream(
   input: IpcRequest['pipeline:start-bookbible-revision-stream'],
   deps: BookBibleRevisionStreamDeps,
 ): StartedBookBibleRevisionStream {
+  const draft = readDraft(input.draftIndex, deps)
+  const activeRevision = draft.activeRevision ?? 1
+  if (input.baseRevision !== activeRevision) {
+    throw new Error(
+      `Revision conflict: inactive revision is read-only (requested ${input.baseRevision}, active ${activeRevision})`,
+    )
+  }
+  const revision = findRevision(draft, input.baseRevision)
+  discardIncompatibleActiveSessions(input, deps)
   const existing = findActiveBookBibleRevisionSession(input, deps)
   if (existing) {
-    return {
-      sessionId: existing.sessionId,
-      baselineRevision: existing.baselineRevision,
-      issueId: existing.issueId,
-      done: Promise.resolve(),
+    if (isBookBibleRevisionSessionCurrent(existing, revision)) {
+      return {
+        ...snapshotBookBibleRevisionSession(existing),
+        done: Promise.resolve(),
+      }
     }
+    deps.revisionSessions.delete(existing.sessionId)
+    if (existing.status === 'running') existing.controller.abort()
   }
 
   discardTerminalSessionsForSection(
@@ -125,8 +173,6 @@ export function startBookBibleRevisionStream(
     input.section,
     deps.revisionSessions,
   )
-  const draft = readDraft(input.draftIndex, deps)
-  const revision = findRevision(draft, input.baseRevision)
   const issue = resolveIssueFromRevision(revision, input.issueId)
   if (issue.section !== input.section) {
     throw new Error(`Marker issue ${issue.id} belongs to ${issue.section}, not ${input.section}`)
@@ -157,6 +203,7 @@ export function startBookBibleRevisionStream(
     bookRoot: deps.bookRoot,
     draftIndex: input.draftIndex,
     baseRevision: input.baseRevision,
+    markerRunId: revision.markerResult?.runId ?? '',
     issueId: authorizedIssue.id,
     section: authorizedIssue.section,
     baselineRevision: scratch.revision,
@@ -182,9 +229,7 @@ export function startBookBibleRevisionStream(
     })
   })
   return {
-    sessionId,
-    baselineRevision: session.baselineRevision,
-    issueId: session.issueId,
+    ...snapshotBookBibleRevisionSession(session),
     done,
   }
 }
@@ -206,10 +251,9 @@ export function stopBookBibleRevisionStream(
     if (session && session.bookRoot !== deps.bookRoot) {
       throw new Error('Revision session book mismatch')
     }
-    if (session?.status === 'running') {
-      session.controller.abort()
-    } else if (session) {
+    if (session) {
       deps.revisionSessions.delete(input.sessionId)
+      if (!session.controller.signal.aborted) session.controller.abort()
     }
   }
   if (input.batchId) deps.activeBatches.get(input.batchId)?.abort()
@@ -236,6 +280,12 @@ export async function acceptBookBibleRevision(
 
   const draft = bookBibleDraftStore.read(deps.bookRoot, input.draftIndex)
   if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+  const activeRevision = draft.activeRevision ?? 1
+  if (session.baseRevision !== activeRevision) {
+    markConflict(session, deps, '正文版本已前进；当前改写基线已失效')
+    deps.revisionSessions.delete(session.sessionId)
+    throw new Error('Revision conflict: active revision changed')
+  }
   const revision = findRevision(draft, session.baseRevision)
   const previousSidecar = bookBibleDraftStore.readWorkingSidecar(deps.bookRoot, input.draftIndex)
   const currentContent = previousSidecar?.content ?? revision.content
@@ -245,18 +295,12 @@ export async function acceptBookBibleRevision(
   let rebased = false
 
   if (currentRevision !== session.baselineRevision) {
-    const rebasedScratch = createDraftEditScratch({
-      attemptId: `${session.sessionId}:rebase`,
-      text: currentText,
-    })
-    for (const descriptor of session.descriptors) {
-      const result = await executeDraftToolCall(rebasedScratch, descriptor.call)
-      if (!result.ok) {
-        markConflict(session, deps, '正文已变化；无法唯一重新定位原修改')
-        throw new Error('Revision conflict: current section could not be safely rebased')
-      }
-    }
-    acceptedText = rebasedScratch.text
+    acceptedText = await rebaseDescriptorsOntoCurrent(
+      session,
+      revision,
+      currentText,
+      deps,
+    )
     rebased = true
   }
 
@@ -276,6 +320,10 @@ export async function acceptBookBibleRevision(
     existingSaveSeq: previousSidecar?.saveSeq,
     candidate: deps.nextSaveSeq(),
   })
+  const acceptedIssueIds = Array.from(new Set([
+    ...(previousSidecar?.acceptedIssueIds ?? []),
+    session.issueId,
+  ]))
   const nextSidecar: WorkingSidecar = {
     baseRevision: session.baseRevision,
     content: gate.content,
@@ -287,6 +335,7 @@ export async function acceptBookBibleRevision(
     clientSessionId: 'bookbible-native-reviser',
     saveSeq,
     formatReport: gate.formatReport,
+    acceptedIssueIds,
   }
 
   bookBibleDraftStore.writeWorkingSidecar(deps.bookRoot, input.draftIndex, nextSidecar)
@@ -530,6 +579,9 @@ function finishSession(
     status,
     ...(reason ? { reason } : {}),
   })
+  if (status === 'conflict' && !session.controller.signal.aborted) {
+    session.controller.abort()
+  }
 }
 
 function markConflict(
@@ -545,6 +597,107 @@ function sanitizeRebaseCall(call: ToolCall): ToolCall {
   const args = asRecord(call.arguments)
   const { charStart: _charStart, charEnd: _charEnd, ...stableArgs } = args
   return { ...call, arguments: stableArgs }
+}
+
+/**
+ * Replay validated descriptors onto drifted section text.
+ * Semantic sections use the semantic executor (not range tools) with live
+ * re-anchored authorization + current CAS hashes. Range sections keep
+ * executeDraftToolCall. Fail closed on any non-unique / unauthorized step.
+ */
+async function rebaseDescriptorsOntoCurrent(
+  session: BookBibleRevisionSession,
+  revision: NonNullable<BookBibleDraft['revisions']>[number],
+  currentText: string,
+  deps: Pick<BookBibleRevisionStreamDeps, 'broadcast' | 'revisionSessions'>,
+): Promise<string> {
+  const rebasedScratch = createDraftEditScratch({
+    attemptId: `${session.sessionId}:rebase`,
+    text: currentText,
+  })
+  const semanticSection = session.section === 'pendingHooks' || session.section === 'volumeMap'
+
+  if (semanticSection) {
+    const issue = resolveIssueFromRevision(revision, session.issueId)
+    const liveIssueResult = reanchorSemanticMarkerIssue({
+      issue,
+      sectionText: currentText,
+      markerSourceText: revision.content[session.section],
+    })
+    if (liveIssueResult.status === 'unavailable') {
+      markConflict(session, deps, liveIssueResult.reason)
+      throw new Error('Revision conflict: current section could not be safely rebased')
+    }
+    const authorizedIssue = liveIssueResult.issue
+    const live = resolveLiveSemanticSession(authorizedIssue, currentText)
+    if (!live.ok || !authorizedIssue.semanticTarget) {
+      markConflict(session, deps, live.ok ? '位置不可用：缺少语义目标' : live.reason)
+      throw new Error('Revision conflict: current section could not be safely rebased')
+    }
+
+    for (const descriptor of session.descriptors) {
+      const call = prepareSemanticRebaseCall(
+        descriptor.call,
+        rebasedScratch,
+        authorizedIssue,
+      )
+      if (!call) {
+        markConflict(session, deps, '正文列表结构已变化；无法唯一重新定位插入位置')
+        throw new Error('Revision conflict: current section could not be safely rebased')
+      }
+      const result = await executeSemanticBookBibleToolCall(
+        rebasedScratch,
+        session.section as 'pendingHooks' | 'volumeMap',
+        call,
+        {
+          issueId: authorizedIssue.id,
+          authorizedTarget: authorizedIssue.semanticTarget,
+        },
+      )
+      if (!result.ok) {
+        markConflict(session, deps, '正文已变化；无法唯一重新定位原修改')
+        throw new Error('Revision conflict: current section could not be safely rebased')
+      }
+    }
+  } else {
+    for (const descriptor of session.descriptors) {
+      const result = await executeDraftToolCall(rebasedScratch, descriptor.call)
+      if (!result.ok) {
+        markConflict(session, deps, '正文已变化；无法唯一重新定位原修改')
+        throw new Error('Revision conflict: current section could not be safely rebased')
+      }
+    }
+  }
+
+  return rebasedScratch.text
+}
+
+/** Refresh CAS fields and remint targets that remain uniquely identifiable. */
+function prepareSemanticRebaseCall(
+  call: ToolCall,
+  scratch: DraftEditScratch,
+  authorizedIssue: MarkerIssue,
+): ToolCall | null {
+  // An insertion descriptor only records an absolute index. Once the baseline
+  // has drifted there is no stable item identity on either side of that gap, so
+  // replaying it could silently insert beside the wrong KR/principle.
+  if (call.name === 'insert_list_item') return null
+
+  const args = asRecord(call.arguments)
+  const nextArgs: Record<string, unknown> = {
+    ...args,
+    baselineRevision: scratch.revision,
+    contentHash: stableContentHash(scratch.text),
+  }
+  // Field/list-item owners may have index drift — prefer the live semantic
+  // target resolved from the marker's evidence instead of the stale payload.
+  if (
+    (call.name === 'write_field' || call.name === 'delete_list_item') &&
+    authorizedIssue.semanticTarget
+  ) {
+    nextArgs.target = authorizedIssue.semanticTarget
+  }
+  return { ...call, arguments: nextArgs }
 }
 
 function markIssueAccepted(
@@ -705,6 +858,38 @@ function sectionLabel(section: EditableField): string {
     bookRules: '规则',
     pendingHooks: '伏笔',
   } satisfies Record<EditableField, string>)[section]
+}
+
+export function isBookBibleRevisionSessionCurrent(
+  session: BookBibleRevisionSession,
+  revision: NonNullable<BookBibleDraft['revisions']>[number],
+): boolean {
+  const markerResult = revision.markerResult
+  return markerResult !== undefined
+    && session.markerRunId === markerResult.runId
+    && markerResult.issues.some((issue) =>
+      issue.id === session.issueId && issue.section === session.section)
+}
+
+function discardIncompatibleActiveSessions(
+  input: Pick<
+    IpcRequest['pipeline:start-bookbible-revision-stream'],
+    'draftIndex' | 'section' | 'baseRevision'
+  >,
+  deps: Pick<BookBibleRevisionStreamDeps, 'bookRoot' | 'revisionSessions'>,
+): void {
+  for (const [sessionId, session] of deps.revisionSessions) {
+    if (
+      session.bookRoot !== deps.bookRoot ||
+      session.draftIndex !== input.draftIndex ||
+      session.section !== input.section ||
+      session.baseRevision === input.baseRevision
+    ) {
+      continue
+    }
+    deps.revisionSessions.delete(sessionId)
+    if (session.status === 'running') session.controller.abort()
+  }
 }
 
 function discardTerminalSessionsForSection(

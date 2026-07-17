@@ -118,6 +118,62 @@ function startSession(
 }
 
 describe('markerRevisionReducer locks', () => {
+  it('drops a stale local revision session when a fresh marker run replaces it', () => {
+    const started = startSession()
+    const refreshed = reduce(started, {
+      type: 'MARKERS_LOADED',
+      draftIndex: 0,
+      revision: 1,
+      markerResult: {
+        ...markerResult,
+        runId: 'run-2',
+        generatedAt: '2026-06-15T00:01:00.000Z',
+      },
+      issueStates,
+    })
+
+    expect(refreshed.mode).toBe('loaded')
+    if (refreshed.mode === 'loaded') {
+      expect(refreshed.revisions).toEqual({})
+      expect(refreshed.pendingRevisionEvents).toEqual({})
+    }
+  })
+
+  it('replays operation and done events that arrive before the start snapshot', () => {
+    let state = loadedState()
+    state = reduce(state, {
+      type: 'AI_REVISE_OPERATION',
+      sessionId: 'session-race',
+      opIndex: 0,
+      operation,
+      changes: [change],
+    })
+    state = reduce(state, {
+      type: 'AI_REVISE_DONE',
+      sessionId: 'session-race',
+      status: 'reviewing',
+    })
+    state = reduce(state, {
+      type: 'START_AI_REVISE',
+      issueId: issue.id,
+      section: 'roles',
+      sessionId: 'session-race',
+      baselineRevision: 'baseline-1',
+      status: 'running',
+      changes: [],
+      lastOpIndex: -1,
+    })
+
+    expect(state.mode).toBe('loaded')
+    if (state.mode === 'loaded') {
+      expect(state.revisions.roles).toMatchObject({
+        status: 'reviewing',
+        lastOpIndex: 0,
+        changes: [change],
+      })
+    }
+  })
+
   it('keeps the global lock while reviewing and releases after accept', () => {
     const started = startSession()
     expect(isLocked(started)).toBe(true)

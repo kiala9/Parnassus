@@ -273,6 +273,37 @@ describe('bookbible native reviser coordinator', () => {
     rmSync(tmpRoot, { recursive: true, force: true })
   })
 
+  it('rejects starting a revision stream against an inactive historical revision', () => {
+    seedDraft(tmpRoot)
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)
+    if (!draft) throw new Error('missing seeded draft')
+    const currentContent = content({ roles: '当前版本角色文本。' })
+    bookBibleDraftStore.update(tmpRoot, 1, {
+      architectOutput: currentContent,
+      activeRevision: 2,
+      revisions: [
+        ...(draft.revisions ?? []),
+        {
+          version: 2,
+          label: '修改版',
+          content: currentContent,
+          createdAt: '2026-06-15T00:00:00.000Z',
+          source: 'manual',
+        },
+      ],
+    })
+    const { runtime } = runtimeWithScript([{ toolCalls: [finishCall('call-1')] }])
+
+    expect(() => startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, makeDeps(tmpRoot, runtime))).toThrow('inactive revision is read-only')
+  })
+
   it('starts a session with sessionId + baselineRevision and projects validated operations', async () => {
     const roles = '开头文本。角色旧文本。结尾文本。'
     seedDraft(tmpRoot, [issue()], roles)
@@ -674,6 +705,182 @@ describe('bookbible native reviser coordinator', () => {
     await second.done
   })
 
+  it('does not reuse a section session whose owner vanished from the refreshed marker run', async () => {
+    seedDraft(tmpRoot, [issue(), issue({ id: 'issue-2', description: 'second issue' })])
+    const roles = content().roles
+    const baselineRevision = draftRevision(roles)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', baselineRevision, '角色旧文本', '角色新文本')] },
+      { toolCalls: [finishCall('call-2')] },
+      { toolCalls: [finishCall('call-3', [], '无需修改')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const first = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await first.done
+
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)
+    if (!draft?.revisions) throw new Error('missing seeded revisions')
+    bookBibleDraftStore.update(tmpRoot, 1, {
+      revisions: draft.revisions.map((revision) => revision.version === 1
+        ? revision.markerResult
+          ? {
+            ...revision,
+            markerResult: {
+              ...revision.markerResult,
+              runId: 'marker-2',
+              issues: [issue({ id: 'issue-2' })],
+            },
+          }
+          : revision
+        : revision),
+    })
+
+    const second = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-2',
+      prompt: '',
+    }, deps)
+    expect(second.sessionId).toBe('session-2')
+    expect(second.issueId).toBe('issue-2')
+    await second.done
+  })
+
+  it('removes an aborted running session from active lookup before retry starts', async () => {
+    seedDraft(tmpRoot)
+    const { runtime } = runtimeWithScript([
+      async (req) => {
+        await new Promise<void>((_resolve, reject) => {
+          const abort = () => {
+            const error = new Error('Aborted')
+            error.name = 'AbortError'
+            reject(error)
+          }
+          if (req.signal?.aborted) abort()
+          else req.signal?.addEventListener('abort', abort, { once: true })
+        })
+        return { toolCalls: [finishCall('call-1')] }
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+
+    stopBookBibleRevisionStream({ bookId: 'book-1', sessionId: started.sessionId }, deps)
+
+    expect(findActiveBookBibleRevisionSession(
+      { draftIndex: 1, section: 'roles' },
+      deps,
+    )).toBeNull()
+    await started.done
+  })
+
+  it('aborts a terminal session controller before removing it', async () => {
+    seedDraft(tmpRoot)
+    const { runtime } = runtimeWithScript([
+      async (req) => {
+        await new Promise<void>((_resolve, reject) => {
+          const abort = () => {
+            const error = new Error('Aborted')
+            error.name = 'AbortError'
+            reject(error)
+          }
+          if (req.signal?.aborted) abort()
+          else req.signal?.addEventListener('abort', abort, { once: true })
+        })
+        return { toolCalls: [finishCall('call-1')] }
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    const session = deps.revisionSessions.get(started.sessionId)
+    if (!session) throw new Error('missing revision session')
+    session.status = 'conflict'
+
+    stopBookBibleRevisionStream({
+      bookId: 'book-1',
+      sessionId: started.sessionId,
+    }, deps)
+
+    expect(session.controller.signal.aborted).toBe(true)
+    expect(deps.revisionSessions.has(started.sessionId)).toBe(false)
+    await started.done
+  })
+
+  it('conflicts and removes a reviewing session when the active revision advances', async () => {
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    seedDraft(tmpRoot, [issue()], roles)
+    const baselineRevision = draftRevision(roles)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', baselineRevision, '角色旧文本', '角色新文本')] },
+      { toolCalls: [finishCall('call-2')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    const draft = bookBibleDraftStore.read(tmpRoot, 1)
+    if (!draft) throw new Error('missing seeded draft')
+    const currentContent = content({ roles: '第二版角色文本。' })
+    bookBibleDraftStore.update(tmpRoot, 1, {
+      architectOutput: currentContent,
+      activeRevision: 2,
+      revisions: [
+        ...(draft.revisions ?? []),
+        {
+          version: 2,
+          label: '外部修改',
+          content: currentContent,
+          createdAt: '2026-06-15T00:00:00.000Z',
+          source: 'manual',
+        },
+      ],
+    })
+
+    await expect(acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: started.sessionId,
+    }, deps)).rejects.toThrow('active revision changed')
+    expect(deps.revisionSessions.has(started.sessionId)).toBe(false)
+    expect(deps.calls).toContainEqual([
+      'event:bookbible-revision-done',
+      expect.objectContaining({
+        sessionId: started.sessionId,
+        status: 'conflict',
+      }),
+    ])
+  })
+
   it('aborts a running session and broadcasts aborted', async () => {
     seedDraft(tmpRoot)
     let sawAbort = false
@@ -795,6 +1002,7 @@ describe('bookbible native reviser coordinator', () => {
       status: 'conflict',
     })
     expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(/位置不可用|无唯一/)
+    expect(deps.revisionSessions.get(started.sessionId)?.controller.signal.aborted).toBe(true)
   })
 
   it('uses semantic tools for Hook with valid target+sourceHash; remints on stale hash when evidence stays unique', async () => {
@@ -1602,5 +1810,310 @@ describe('bookbible native reviser coordinator', () => {
     ]))
     expect(deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')?.[1])
       .not.toMatchObject({ status: 'conflict' })
+  })
+
+  it('accept rebases semantic write_field via semantic executor when baseline drifted safely', async () => {
+    const original = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['独有证据句'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const volIssue = issue({
+      id: 'issue-kr-rebase',
+      section: 'volumeMap',
+      evidence: '独有证据句',
+      description: '改 KR',
+      suggestion: '改',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        list: 'keyResults',
+        index: 0,
+      },
+      semanticSourceHash: stableContentHash(original),
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+    })
+    const base = content({ volumeMap: original })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [volIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime } = runtimeWithScript([
+      {
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'call-write-kr-rebase',
+          name: 'write_field',
+          arguments: {
+            baselineRevision: draftRevision(original),
+            contentHash: stableContentHash(original),
+            target: volIssue.semanticTarget,
+            value: '独有证据句-改写',
+            issueIds: ['issue-kr-rebase'],
+            summary: '改 KR',
+          },
+        } as ToolCall],
+      },
+      {
+        toolCalls: [finishCall('call-finish-kr-rebase', ['issue-kr-rebase'], '完成')],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'volumeMap',
+      issueId: 'issue-kr-rebase',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    // Safe drift: unrelated volume field changed in working sidecar after session.
+    const drifted = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题-侧车漂移',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['独有证据句'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: content({ volumeMap: drifted }),
+      dirtyFields: ['volumeMap'],
+      updatedAt: '2026-07-17T00:00:00.000Z',
+      clientSessionId: 'manual-drift',
+      saveSeq: 2,
+    })
+
+    const accepted = await acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: 'session-1',
+    }, deps)
+
+    expect(accepted.rebased).toBe(true)
+    const expected = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题-侧车漂移',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['独有证据句-改写'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    expect(accepted.content).toBe(expected)
+    const sidecar = bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)
+    expect(sidecar?.content.volumeMap).toBe(expected)
+    expect(sidecar?.acceptedIssueIds).toEqual(['issue-kr-rebase'])
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisionStates?.[1]?.markerIssueStates?.['issue-kr-rebase'])
+      .toBe('accepted')
+  })
+
+  it('fails closed instead of replaying an absolute insert index after list topology drifts', async () => {
+    const original = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['目标 KR'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    const volIssue = issue({
+      id: 'issue-insert-rebase',
+      section: 'volumeMap',
+      evidence: '目标 KR',
+      description: '补充相邻 KR',
+      suggestion: '补充',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        list: 'keyResults',
+        index: 0,
+      },
+      semanticSourceHash: stableContentHash(original),
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 5 },
+    })
+    const base = content({ volumeMap: original })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [volIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+    const { runtime } = runtimeWithScript([
+      {
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'call-insert-rebase',
+          name: 'insert_list_item',
+          arguments: {
+            baselineRevision: draftRevision(original),
+            contentHash: stableContentHash(original),
+            list: { section: 'volume_map', volumeId: 'V001', list: 'keyResults' },
+            index: 1,
+            value: 'AI 新增 KR',
+            issueIds: ['issue-insert-rebase'],
+            summary: '补充 KR',
+          },
+        } as ToolCall],
+      },
+      { toolCalls: [finishCall('call-finish-insert-rebase', ['issue-insert-rebase'], '完成')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'volumeMap',
+      issueId: 'issue-insert-rebase',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    const drifted = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V001',
+        title: '第一卷',
+        theme: '主题',
+        emotionalArc: '弧',
+        objective: '目标',
+        keyResults: ['外部新增 KR', '目标 KR'],
+        bridgePromise: '桥',
+        irreversibleEvent: '不可逆',
+      }],
+      pacingPrinciples: ['节奏一'],
+    })
+    bookBibleDraftStore.writeWorkingSidecar(tmpRoot, 1, {
+      baseRevision: 1,
+      content: content({ volumeMap: drifted }),
+      dirtyFields: ['volumeMap'],
+      updatedAt: '2026-07-17T00:00:00.000Z',
+      clientSessionId: 'manual-drift',
+      saveSeq: 2,
+    })
+
+    await expect(acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: 'session-1',
+    }, deps)).rejects.toThrow('Revision conflict')
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)?.content.volumeMap).toBe(drifted)
+  })
+
+  it('returns full session snapshot on start (running) and reuse (reviewing)', async () => {
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    seedDraft(tmpRoot, [issue()], roles)
+    const baselineRevision = draftRevision(roles)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', baselineRevision, '角色旧文本', '角色新文本')] },
+      { toolCalls: [finishCall('call-2')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+
+    expect(started).toMatchObject({
+      sessionId: 'session-1',
+      baselineRevision,
+      issueId: 'issue-1',
+      status: 'running',
+      candidate: roles,
+      changes: [],
+      lastOpIndex: -1,
+    })
+
+    await started.done
+
+    const reused = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-other',
+      prompt: '应复用 reviewing 快照',
+    }, deps)
+
+    expect(reused.sessionId).toBe('session-1')
+    expect(reused.issueId).toBe('issue-1')
+    expect(reused.status).toBe('reviewing')
+    expect(reused.candidate).toBe('开头文本。角色新文本。结尾文本。')
+    expect(reused.changes).toEqual(
+      projectSectionRevisionChanges(roles, '开头文本。角色新文本。结尾文本。'),
+    )
+    expect(reused.lastOpIndex).toBe(0)
+    expect(reused.done).toBeInstanceOf(Promise)
+    await reused.done
   })
 })

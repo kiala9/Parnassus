@@ -204,3 +204,29 @@ describe('draftEditReducer AI revision application', () => {
     }
   })
 })
+
+describe('draftEditReducer autosave sequence reservation', () => {
+  it('advances the working saveSeq before an autosave write can race an explicit commit', () => {
+    const viewing = reduce(initialDraftEditState, {
+      type: 'INIT',
+      draftIndex: 1,
+      activeRevision: 2,
+      original: content(),
+    })
+    const working = reduce(viewing, {
+      type: 'START_EDIT',
+      field: 'roles',
+      original: content(),
+    })
+
+    const reserved = draftEditReducer(working, {
+      type: 'RESERVE_SAVE_SEQ',
+      saveSeq: 1,
+    })
+
+    expect(reserved.mode).toBe('working')
+    if (reserved.mode === 'working') {
+      expect(reserved.saveSeq).toBe(1)
+    }
+  })
+})
