@@ -55,7 +55,7 @@ afterEach(() => {
 })
 
 describe('VolumeWorkshopEditor v4 reel parity', () => {
-  it('renders inline panel with title primary, truncatable subtitle, and Vxxx pill', () => {
+  it('keeps the title bar identity-only and moves narrative metadata into the body', () => {
     const { container } = render(
       <VolumeWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled />,
     )
@@ -71,11 +71,19 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(volumeCard.querySelector('.aw-volume-selector-meter')).not.toBeNull()
     expect(volumeCard.querySelector('.aw-volume-panel-body')).not.toBeNull()
     expect(volumeCard.querySelector('.aw-volume-panel-head .aw-volume-tone')).toHaveTextContent('V001')
-    expect(volumeCard.querySelector('.aw-volume-subtitle')).not.toBeNull()
+    expect(volumeCard.querySelector('.aw-volume-subtitle')).toBeNull()
+    expect(volumeCard.querySelector('.aw-volume-panel-head [data-semantic-field="theme"]')).toBeNull()
+    expect(volumeCard.querySelector('.aw-volume-panel-head [data-semantic-field="emotionalArc"]')).toBeNull()
     expect(volumeCard.querySelector('[data-semantic-field="title"]')).toHaveTextContent('潮起')
-    expect(volumeCard.querySelector('[data-semantic-field="theme"]')).toHaveTextContent('名与遗忘。')
-    expect(volumeCard.querySelector('[data-semantic-field="emotionalArc"]')).toHaveTextContent('窒息 → 反抗。')
+    expect(volumeCard.querySelector('.aw-volume-panel-body [data-semantic-field="theme"]'))
+      .toHaveTextContent('名与遗忘。')
+    expect(volumeCard.querySelector('.aw-volume-panel-body [data-semantic-field="emotionalArc"]'))
+      .toHaveTextContent('窒息 → 反抗。')
     expect(volumeCard.querySelectorAll('[data-semantic-field="emotionalArc"]')).toHaveLength(1)
+    expect(
+      Array.from(volumeCard.querySelectorAll('.aw-volume-block-group')).slice(0, 3)
+        .map((block) => block.getAttribute('data-kind')),
+    ).toEqual(['theme', 'emotionalArc', 'objective'])
     expect(volumeCard.querySelector('[data-semantic-field="objective"]')).toHaveTextContent('取得离港资格')
     expect(volumeCard.querySelectorAll('[data-semantic-list="keyResults"]')).toHaveLength(2)
     expect(volumeCard.querySelector('input, textarea')).toBeNull()
@@ -106,8 +114,9 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
 
     const volumeCard = container.querySelector<HTMLElement>('[data-volume-id="V001"]')!
     expect(volumeCard.querySelector('.aw-volume-panel-head')).not.toBeNull()
-    expect(volumeCard.querySelector('.aw-volume-subtitle')).not.toBeNull()
+    expect(volumeCard.querySelector('.aw-volume-subtitle')).toBeNull()
     expect(volumeCard.querySelector('.aw-volume-panel-head .aw-volume-tone')).toHaveTextContent('V001')
+    expect(volumeCard.querySelector('.aw-volume-panel-head [data-semantic-field="theme"]')).toBeNull()
     expect(volumeCard.querySelectorAll('[data-semantic-field="emotionalArc"]')).toHaveLength(1)
     expect(screen.getByLabelText('V001 标题')).toHaveValue('潮起')
     expect(screen.getByLabelText('V001 主题')).toHaveValue('名与遗忘。')

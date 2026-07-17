@@ -566,8 +566,9 @@ function VolumeDraftFields({
 }
 
 /** Shared read/edit volume panel — same visual hierarchy (inline WYSIWYG).
- *  Title stays primary; theme + emotionalArc live in a truncatable subtitle;
- *  right pill is volume id only. Each semantic field has exactly one anchor. */
+ *  Header is identity-only (title + stable id). Narrative metadata lives in
+ *  the scrollable body so long theme / emotional-arc values can wrap instead
+ *  of competing with the title. Each semantic field has exactly one anchor. */
 function VolumeInlinePanel({
   volume,
   index,
@@ -632,56 +633,61 @@ function VolumeInlinePanel({
               )}
             </strong>
           )}
-          <span className="aw-volume-subtitle">
-            {editing ? (
-              <>
-                <span className="aw-volume-subtitle-prefix" aria-hidden>主题：</span>
-                <input
-                  className="aw-volume-inline-sub"
-                  aria-label={`${volume.id} 主题`}
-                  data-semantic-field="theme"
-                  value={volume.theme}
-                  required
-                  onChange={(event) => onUpdateField('theme', event.target.value)}
-                />
-                <span className="aw-volume-subtitle-sep" aria-hidden>·</span>
-                <input
-                  className="aw-volume-inline-sub"
-                  aria-label={`${volume.id} 情绪弧`}
-                  data-semantic-field="emotionalArc"
-                  value={volume.emotionalArc}
-                  required
-                  onChange={(event) => onUpdateField('emotionalArc', event.target.value)}
-                />
-              </>
-            ) : (
-              <>
-                <span className="aw-volume-subtitle-prefix" aria-hidden>主题：</span>
-                <span data-semantic-field="theme">
-                  {paintVolumeValue(
-                    paint,
-                    Boolean(paint && semanticTargetMatchesField(paint.semanticTarget, volume.id, 'theme')),
-                    volume.theme || '—',
-                  )}
-                </span>
-                <span className="aw-volume-subtitle-sep" aria-hidden>·</span>
-                <span data-semantic-field="emotionalArc">
-                  {paintVolumeValue(
-                    paint,
-                    Boolean(
-                      paint
-                      && semanticTargetMatchesField(paint.semanticTarget, volume.id, 'emotionalArc'),
-                    ),
-                    volume.emotionalArc || '—',
-                  )}
-                </span>
-              </>
-            )}
-          </span>
         </span>
         <span className="aw-volume-tone">{volume.id}</span>
       </header>
       <div className="aw-volume-panel-body">
+        <div className="aw-volume-context">
+          <div className="aw-volume-block-group" data-kind="theme">
+            <span className="aw-volume-label">Theme</span>
+            {editing ? (
+              <textarea
+                className="aw-volume-inline-block aw-volume-context-value"
+                aria-label={`${volume.id} 主题`}
+                data-semantic-field="theme"
+                rows={2}
+                value={volume.theme}
+                required
+                onChange={(event) => onUpdateField('theme', event.target.value)}
+              />
+            ) : (
+              <p className="aw-volume-context-value" data-semantic-field="theme">
+                {paintVolumeValue(
+                  paint,
+                  Boolean(
+                    paint && semanticTargetMatchesField(paint.semanticTarget, volume.id, 'theme'),
+                  ),
+                  volume.theme || '—',
+                )}
+              </p>
+            )}
+          </div>
+          <div className="aw-volume-block-group" data-kind="emotionalArc">
+            <span className="aw-volume-label">Emotional Arc</span>
+            {editing ? (
+              <textarea
+                className="aw-volume-inline-block aw-volume-context-value"
+                aria-label={`${volume.id} 情绪弧`}
+                data-semantic-field="emotionalArc"
+                rows={2}
+                value={volume.emotionalArc}
+                required
+                onChange={(event) => onUpdateField('emotionalArc', event.target.value)}
+              />
+            ) : (
+              <p className="aw-volume-context-value" data-semantic-field="emotionalArc">
+                {paintVolumeValue(
+                  paint,
+                  Boolean(
+                    paint
+                    && semanticTargetMatchesField(paint.semanticTarget, volume.id, 'emotionalArc')
+                  ),
+                  volume.emotionalArc || '—',
+                )}
+              </p>
+            )}
+          </div>
+        </div>
         <div className="aw-volume-block-group" data-kind="objective">
           <span className="aw-volume-label">Objective</span>
           {editing ? (
