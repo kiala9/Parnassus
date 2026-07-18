@@ -1,0 +1,276 @@
+/**
+ * Versioned model metadata manifest (Task 1B).
+ * Explicit checked-in rows — bump MODEL_MANIFEST_VERSION when contents change.
+ * Metadata enrichment / fallback only — never a second runtime registry.
+ *
+ * OAuth/Antigravity catalog merges:
+ *   pinned pi-ai registry IDs (getModels) ∪ manifest metadata ∪ profile models
+ */
+import { getModels } from '@earendil-works/pi-ai'
+import type { ModelDescriptor } from '../../shared/catalog-types'
+import type { ProviderTransportId } from '../../shared/provider-ids'
+
+/** Bump when MODEL_MANIFEST rows change. */
+export const MODEL_MANIFEST_VERSION = 2 as const
+
+interface ManifestRow {
+  readonly provider: string
+  readonly slug: string
+  readonly displayName: string
+  readonly transport: ProviderTransportId
+  readonly contextWindow?: number
+  readonly maxOutput?: number
+  readonly reasoning?: boolean
+  readonly modalities?: ModelDescriptor['modalities']
+  readonly capabilities?: readonly string[]
+}
+
+/**
+ * Explicit checked-in metadata (not derived live from PRESET_CATALOG at runtime).
+ * Seed values match current preset defaults; edit rows + version together.
+ */
+export const MODEL_MANIFEST: readonly ManifestRow[] = [
+  {
+    provider: 'openai',
+    slug: 'gpt-5',
+    displayName: 'GPT-5',
+    transport: 'openai-responses',
+    contextWindow: 400000,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:400K', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'openai',
+    slug: 'gpt-5-mini',
+    displayName: 'GPT-5 mini',
+    transport: 'openai-responses',
+    contextWindow: 400000,
+    reasoning: true,
+    modalities: { input: ['text'], output: ['text'] },
+    capabilities: ['CTX:400K', '工具'],
+  },
+  {
+    provider: 'anthropic',
+    slug: 'claude-opus-4-7',
+    displayName: 'Claude Opus 4.7',
+    transport: 'anthropic-messages',
+    contextWindow: 200000,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:200K', '推理', '视觉'],
+  },
+  {
+    provider: 'anthropic',
+    slug: 'claude-sonnet-4-6',
+    displayName: 'Claude Sonnet 4.6',
+    transport: 'anthropic-messages',
+    contextWindow: 200000,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:200K', '推理', '视觉'],
+  },
+  {
+    provider: 'anthropic',
+    slug: 'claude-haiku-4-5',
+    displayName: 'Claude Haiku 4.5',
+    transport: 'anthropic-messages',
+    contextWindow: 200000,
+    modalities: { input: ['text'], output: ['text'] },
+    capabilities: ['CTX:200K', '工具'],
+  },
+  {
+    provider: 'xai',
+    slug: 'grok-3',
+    displayName: 'Grok 3',
+    transport: 'openai-responses',
+    contextWindow: 131072,
+    modalities: { input: ['text'], output: ['text'] },
+    capabilities: ['CTX:131K'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'gemini-2.5-pro',
+    displayName: 'Gemini 2.5 Pro',
+    transport: 'google-gemini-cli',
+    contextWindow: 1048576,
+    modalities: { input: ['text'], output: ['text'] },
+    capabilities: ['CTX:1M'],
+  },
+  // Locally evidenced in google-gemini-cli compat fixtures (Claude-family via Antigravity).
+  {
+    provider: 'antigravity',
+    slug: 'claude-sonnet-4',
+    displayName: 'Claude Sonnet 4',
+    transport: 'google-gemini-cli',
+    contextWindow: 200000,
+    reasoning: true,
+    modalities: { input: ['text'], output: ['text'] },
+    capabilities: ['CTX:200K', '推理'],
+  },
+] as const
+
+/**
+ * Map Muses preset id → pi-ai KnownProvider registry key (pinned 0.74.2).
+ * OAuth/Antigravity catalog only — no second registry install.
+ * - openai OAuth → openai-codex
+ * - antigravity → google (pi has no google-antigravity provider key)
+ */
+export function piRegistryKeyForPreset(presetId: string): string | undefined {
+  switch (presetId) {
+    case 'openai':
+      return 'openai-codex'
+    case 'anthropic':
+      return 'anthropic'
+    case 'xai':
+      return 'xai'
+    case 'antigravity':
+      return 'google'
+    default:
+      return undefined
+  }
+}
+
+function rowToDescriptor(row: ManifestRow, source: ModelDescriptor['source']): ModelDescriptor {
+  return {
+    provider: row.provider,
+    slug: row.slug,
+    displayName: row.displayName,
+    transport: row.transport,
+    ...(row.contextWindow !== undefined ? { contextWindow: row.contextWindow } : {}),
+    ...(row.maxOutput !== undefined ? { maxOutput: row.maxOutput } : {}),
+    ...(row.reasoning !== undefined ? { reasoning: row.reasoning } : {}),
+    ...(row.modalities ? { modalities: row.modalities } : {}),
+    ...(row.capabilities ? { capabilities: [...row.capabilities] } : {}),
+    metadataStatus: 'complete',
+    source,
+  }
+}
+
+export function listManifestDescriptors(providerId: string): ModelDescriptor[] {
+  return MODEL_MANIFEST.filter((row) => row.provider === providerId).map((row) =>
+    rowToDescriptor(row, 'manifest'),
+  )
+}
+
+export function manifestFallbackDescriptors(providerId: string): ModelDescriptor[] {
+  return listManifestDescriptors(providerId)
+}
+
+/**
+ * Live IDs are the exact available set. Enrich matching IDs from the manifest;
+ * never append a manifest-only model that live did not return.
+ */
+export function enrichLiveModels(
+  providerId: string,
+  liveSlugs: readonly string[],
+  transport: ProviderTransportId,
+): ModelDescriptor[] {
+  const bySlug = new Map(
+    MODEL_MANIFEST.filter((row) => row.provider === providerId).map((row) => [row.slug, row]),
+  )
+  return liveSlugs.map((slug) => {
+    const row = bySlug.get(slug)
+    if (row) {
+      return {
+        ...rowToDescriptor(row, 'live'),
+        transport,
+        source: 'live' as const,
+        metadataStatus: 'complete' as const,
+      }
+    }
+    return {
+      provider: providerId,
+      slug,
+      displayName: slug,
+      transport,
+      metadataStatus: 'partial' as const,
+      source: 'live' as const,
+    }
+  })
+}
+
+/** Read pinned pi-ai registry model IDs without installing a second registry. */
+export function listPinnedRegistrySlugs(registryKey: string): string[] {
+  try {
+    const models = getModels(registryKey as Parameters<typeof getModels>[0])
+    return models
+      .map((m) => m.id)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * OAuth / Antigravity: pinned registry ∪ versioned manifest ∪ profile models.
+ * No live endpoint. Overlay manifest/profile metadata on registry IDs.
+ */
+export function registryManifestCatalog(
+  providerId: string,
+  transport: ProviderTransportId,
+  profileModels?: ReadonlyArray<{
+    slug: string
+    name: string
+    enabled: boolean
+    capabilities?: readonly string[]
+  }>,
+  options?: {
+    /** Override pi registry key; default from piRegistryKeyForPreset(providerId). */
+    readonly registryKey?: string
+  },
+): ModelDescriptor[] {
+  const manifestBySlug = new Map(
+    MODEL_MANIFEST.filter((r) => r.provider === providerId).map((r) => [r.slug, r]),
+  )
+  const profileBySlug = new Map(
+    (profileModels ?? []).filter((m) => m.enabled).map((m) => [m.slug, m]),
+  )
+
+  const registryKey = options?.registryKey ?? piRegistryKeyForPreset(providerId)
+  const registrySlugs = registryKey ? listPinnedRegistrySlugs(registryKey) : []
+
+  const orderedSlugs: string[] = []
+  const seen = new Set<string>()
+  const push = (slug: string) => {
+    if (seen.has(slug)) return
+    seen.add(slug)
+    orderedSlugs.push(slug)
+  }
+
+  // 1) Enabled profile models first (user selection)
+  for (const m of profileModels ?? []) {
+    if (m.enabled) push(m.slug)
+  }
+  // 2) Pinned registry IDs (may include registry-only models)
+  for (const slug of registrySlugs) push(slug)
+  // 3) Manifest fill
+  for (const row of MODEL_MANIFEST) {
+    if (row.provider === providerId) push(row.slug)
+  }
+
+  return orderedSlugs.map((slug) => {
+    const row = manifestBySlug.get(slug)
+    const profile = profileBySlug.get(slug)
+    if (row) {
+      return {
+        ...rowToDescriptor(row, 'registry'),
+        transport,
+        source: 'registry' as const,
+        displayName: profile?.name || row.displayName,
+        ...(profile?.capabilities ? { capabilities: profile.capabilities } : {}),
+        metadataStatus: 'complete' as const,
+      }
+    }
+    // Registry-only or profile-only: partial, no invented reasoning.
+    return {
+      provider: providerId,
+      slug,
+      displayName: profile?.name ?? slug,
+      transport,
+      metadataStatus: 'partial' as const,
+      source: 'registry' as const,
+      ...(profile?.capabilities ? { capabilities: profile.capabilities } : {}),
+    }
+  })
+}

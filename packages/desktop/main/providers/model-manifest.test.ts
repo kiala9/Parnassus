@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest'
+import {
+  MODEL_MANIFEST_VERSION,
+  enrichLiveModels,
+  listManifestDescriptors,
+  listPinnedRegistrySlugs,
+  manifestFallbackDescriptors,
+  piRegistryKeyForPreset,
+  registryManifestCatalog,
+} from './model-manifest'
+import type { ModelDescriptor } from '../../shared/catalog-types'
+
+describe('versioned model manifest', () => {
+  it('exports a positive integer version', () => {
+    expect(MODEL_MANIFEST_VERSION).toBeGreaterThanOrEqual(1)
+  })
+
+  it('lists manifest descriptors for core presets without installing a registry', () => {
+    const openai = listManifestDescriptors('openai')
+    expect(openai.some((m) => m.slug === 'gpt-5')).toBe(true)
+    expect(openai.every((m) => m.source === 'manifest')).toBe(true)
+    expect(openai.every((m) => m.transport === 'openai-responses')).toBe(true)
+
+    const xai = listManifestDescriptors('xai')
+    expect(xai.some((m) => m.slug === 'grok-3')).toBe(true)
+    expect(xai.every((m) => m.transport === 'openai-responses')).toBe(true)
+
+    const anthropic = listManifestDescriptors('anthropic')
+    expect(anthropic.some((m) => m.slug === 'claude-sonnet-4-6')).toBe(true)
+    expect(anthropic.every((m) => m.transport === 'anthropic-messages')).toBe(true)
+
+    const anti = listManifestDescriptors('antigravity')
+    expect(anti.some((m) => m.slug === 'gemini-2.5-pro')).toBe(true)
+    expect(anti.every((m) => m.transport === 'google-gemini-cli')).toBe(true)
+  })
+
+  it('enrichLiveModels keeps live IDs only (no manifest-only leakage)', () => {
+    const liveSlugs = ['gpt-5', 'brand-new-live-model']
+    const enriched = enrichLiveModels('openai', liveSlugs, 'openai-responses')
+    expect(enriched.map((m) => m.slug).sort()).toEqual(
+      ['brand-new-live-model', 'gpt-5'].sort(),
+    )
+    // manifest-only gpt-5-mini must not appear
+    expect(enriched.some((m) => m.slug === 'gpt-5-mini')).toBe(false)
+
+    const gpt5 = enriched.find((m) => m.slug === 'gpt-5')!
+    expect(gpt5.source).toBe('live')
+    expect(gpt5.metadataStatus).toBe('complete')
+    expect(gpt5.displayName).toBe('GPT-5')
+    expect(gpt5.contextWindow).toBe(400000)
+
+    const unknown = enriched.find((m) => m.slug === 'brand-new-live-model')!
+    expect(unknown.metadataStatus).toBe('partial')
+    expect(unknown.source).toBe('live')
+    expect(unknown.transport).toBe('openai-responses')
+    expect(unknown.displayName).toBe('brand-new-live-model')
+    expect(unknown.reasoning).toBeUndefined()
+  })
+
+  it('manifestFallbackDescriptors returns source manifest rows', () => {
+    const fallback = manifestFallbackDescriptors('xai')
+    expect(fallback.length).toBeGreaterThan(0)
+    expect(fallback.every((m: ModelDescriptor) => m.source === 'manifest')).toBe(true)
+    expect(fallback.every((m) => m.provider === 'xai')).toBe(true)
+  })
+
+  it('registryManifestCatalog merges pinned registry-only models with manifest overlay', () => {
+    // openai-codex registry contains models not in our versioned manifest (e.g. gpt-5.1-codex-*).
+    const registryOnly = listPinnedRegistrySlugs('openai-codex').filter(
+      (id) => !listManifestDescriptors('openai').some((m) => m.slug === id),
+    )
+    expect(registryOnly.length).toBeGreaterThan(0)
+
+    const catalog = registryManifestCatalog('openai', 'openai-responses', [
+      { slug: 'gpt-5', name: 'GPT-5', enabled: true },
+    ])
+    expect(catalog.some((m) => m.slug === 'gpt-5')).toBe(true)
+    const orphan = catalog.find((m) => m.slug === registryOnly[0])
+    expect(orphan).toBeDefined()
+    expect(orphan!.source).toBe('registry')
+    expect(orphan!.metadataStatus).toBe('partial')
+    // Manifest-enriched gpt-5 keeps modalities
+    const gpt5 = catalog.find((m) => m.slug === 'gpt-5')!
+    expect(gpt5.modalities?.input).toContain('text')
+    expect(gpt5.metadataStatus).toBe('complete')
+  })
+
+  it('Antigravity maps to pi google registry + Claude-family manifest rows', () => {
+    expect(MODEL_MANIFEST_VERSION).toBe(2)
+    expect(piRegistryKeyForPreset('antigravity')).toBe('google')
+
+    const googleOnly = listPinnedRegistrySlugs('google').filter(
+      (id) => !listManifestDescriptors('antigravity').some((m) => m.slug === id),
+    )
+    expect(googleOnly.length).toBeGreaterThan(0)
+
+    const catalog = registryManifestCatalog('antigravity', 'google-gemini-cli')
+    expect(catalog.every((m) => m.transport === 'google-gemini-cli')).toBe(true)
+    expect(catalog.some((m) => m.slug === 'claude-sonnet-4')).toBe(true)
+    const claude = catalog.find((m) => m.slug === 'claude-sonnet-4')!
+    expect(claude.metadataStatus).toBe('complete')
+    expect(claude.source).toBe('registry')
+    const reg = catalog.find((m) => m.slug === googleOnly[0])
+    expect(reg).toBeDefined()
+    expect(reg!.metadataStatus).toBe('partial')
+    expect(reg!.transport).toBe('google-gemini-cli')
+  })
+})

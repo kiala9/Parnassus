@@ -1,13 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from '../../../shared/ipc-contract'
 
-vi.mock('../model-fetcher', () => ({
-  fetchUpstreamModels: vi.fn(async () => ({
-    ok: true,
-    slugs: ['m1'],
-    latencyMs: 1,
-  })),
-}))
+vi.mock('../native-catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../native-catalog')>()
+  return {
+    ...actual,
+    fetchOpenaiLikeModels: vi.fn(async () => ({
+      ok: true,
+      slugs: ['m1'],
+      latencyMs: 1,
+    })),
+  }
+})
 
 import { adapterForProfile } from './registry'
 
@@ -36,7 +40,8 @@ describe('custom/generic adapter respects profile.transport', () => {
     const adapter = adapterForProfile(profile)
     expect(adapter.resolveModel(profile, 'm1').transport).toBe('openai-chat')
     const catalog = await adapter.fetchCatalog(profile, { apiKey: 'sk' })
-    expect(catalog[0]?.transport).toBe('openai-chat')
+    expect(catalog.status === 'live' || catalog.status === 'fallback').toBe(true)
+    expect(catalog.models[0]?.transport).toBe('openai-chat')
 
     const chat = baseCustom('openai-chat')
     expect(adapterForProfile(chat).resolveModel(chat, 'm1').transport).toBe('openai-chat')
@@ -47,7 +52,7 @@ describe('custom/generic adapter respects profile.transport', () => {
     const adapter = adapterForProfile(profile)
     expect(adapter.resolveModel(profile, 'm1').transport).toBe('openai-responses')
     const catalog = await adapter.fetchCatalog(profile, { apiKey: 'sk' })
-    expect(catalog.every((m) => m.transport === 'openai-responses')).toBe(true)
+    expect(catalog.models.every((m) => m.transport === 'openai-responses')).toBe(true)
   })
 
   it('anthropic → anthropic-messages', async () => {
@@ -55,6 +60,6 @@ describe('custom/generic adapter respects profile.transport', () => {
     const adapter = adapterForProfile(profile)
     expect(adapter.resolveModel(profile, 'm1').transport).toBe('anthropic-messages')
     const catalog = await adapter.fetchCatalog(profile, { apiKey: 'sk' })
-    expect(catalog.every((m) => m.transport === 'anthropic-messages')).toBe(true)
+    expect(catalog.models.every((m) => m.transport === 'anthropic-messages')).toBe(true)
   })
 })

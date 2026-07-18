@@ -1,36 +1,73 @@
 import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
 import type { ProviderProfile } from '../../../shared/ipc-contract'
-import { fetchUpstreamModels } from '../model-fetcher'
 import { getOAuthProvider } from '../../oauth/oauth-providers'
+import {
+  buildLiveCatalogResult,
+  fetchAnthropicModels,
+  fetchOpenaiLikeModels,
+} from '../native-catalog'
+import { registryManifestCatalog } from '../model-manifest'
 import type {
   AdapterLoginCallbacks,
+  CatalogResult,
   ModelDescriptor,
   ProviderAdapter,
   RequestAuth,
 } from './types'
 
-async function catalogFromFetcher(
+function isOauthProfile(profile: ProviderProfile): boolean {
+  if (profile.authMode === 'oauth') return true
+  if (profile.authMode === 'api_key') return false
+  return Boolean(profile.useOauth)
+}
+
+function providerKey(profile: ProviderProfile): string {
+  return profile.presetId ?? profile.id
+}
+
+async function liveOpenaiLikeCatalog(
   profile: ProviderProfile,
   auth: RequestAuth,
   transport: ModelDescriptor['transport'],
-): Promise<ModelDescriptor[]> {
-  const result = await fetchUpstreamModels({
-    ...profile,
-    apiKeySource: 'manual',
+  urlMode: 'official' | 'generic' = 'official',
+): Promise<CatalogResult> {
+  const live = await fetchOpenaiLikeModels({
+    baseURL: auth.baseUrl ?? profile.baseURL,
     apiKey: auth.apiKey,
-    ...(auth.baseUrl ? { baseURL: auth.baseUrl } : {}),
+    urlMode,
   })
-  if (!result.ok) {
-    throw new Error(result.error)
-  }
-  return result.slugs.map((slug) => ({
-    provider: profile.presetId ?? profile.id,
-    slug,
-    displayName: slug,
+  return buildLiveCatalogResult({
+    providerId: providerKey(profile),
     transport,
-    metadataStatus: 'partial' as const,
-    source: 'live' as const,
-  }))
+    live,
+  })
+}
+
+async function liveAnthropicCatalog(
+  profile: ProviderProfile,
+  auth: RequestAuth,
+  transport: ModelDescriptor['transport'],
+): Promise<CatalogResult> {
+  const live = await fetchAnthropicModels({
+    baseURL: auth.baseUrl ?? profile.baseURL,
+    apiKey: auth.apiKey,
+  })
+  return buildLiveCatalogResult({
+    providerId: providerKey(profile),
+    transport,
+    live,
+  })
+}
+
+function registryCatalog(
+  profile: ProviderProfile,
+  transport: ModelDescriptor['transport'],
+): CatalogResult {
+  const id = providerKey(profile)
+  return {
+    status: 'registry',
+    models: registryManifestCatalog(id, transport, profile.models),
+  }
 }
 
 function resolveFromProfileModels(
@@ -41,7 +78,7 @@ function resolveFromProfileModels(
 ): ModelDescriptor {
   const entry = profile.models.find((m) => m.slug === slug)
   return {
-    provider: profile.presetId ?? profile.id,
+    provider: providerKey(profile),
     slug,
     displayName: entry?.name ?? slug,
     transport,
@@ -51,6 +88,25 @@ function resolveFromProfileModels(
     ...(entry?.capabilities ? { capabilities: entry.capabilities } : {}),
     metadataStatus: partial || !entry ? 'partial' : 'complete',
     source: entry ? 'manifest' : 'live',
+  }
+}
+
+/**
+ * Unknown live model: immediately resolvable partial descriptor with fixed transport.
+ * No invented reasoning/sampling support.
+ */
+export function resolveUnknownLiveModel(
+  providerId: string,
+  slug: string,
+  transport: ModelDescriptor['transport'],
+): ModelDescriptor {
+  return {
+    provider: providerId,
+    slug,
+    displayName: slug,
+    transport,
+    metadataStatus: 'partial',
+    source: 'live',
   }
 }
 
@@ -72,8 +128,6 @@ function piOauthLogin(
     onProgress: callbacks.onProgress,
     onManualCodeInput: callbacks.onManualCodeInput,
     signal: callbacks.signal,
-    // xAI device-code uses AdapterLoginCallbacks.notify; OauthFlow without
-    // notify still falls back to onAuth inside loginXai.
     ...(callbacks.notify ? { notify: callbacks.notify } : {}),
   } as Parameters<ReturnType<typeof getOAuthProvider>['login']>[0])
 }
@@ -98,8 +152,16 @@ export function createOpenaiAdapter(): ProviderAdapter {
       if (input.mode === 'api_key') return { apiKey: input.apiKey }
       return { apiKey: input.credentials.access }
     },
-    fetchCatalog: (profile, auth) => catalogFromFetcher(profile, auth, transport),
-    resolveModel: (profile, slug) => resolveFromProfileModels(profile, slug, transport, false),
+    async fetchCatalog(profile, auth) {
+      // OAuth: registry + versioned manifest (no live assumption).
+      if (isOauthProfile(profile)) return registryCatalog(profile, transport)
+      return liveOpenaiLikeCatalog(profile, auth, transport)
+    },
+    resolveModel: (profile, slug) => {
+      const entry = profile.models.find((m) => m.slug === slug)
+      if (!entry) return resolveUnknownLiveModel(providerKey(profile), slug, transport)
+      return resolveFromProfileModels(profile, slug, transport, false)
+    },
   }
 }
 
@@ -116,8 +178,15 @@ export function createAnthropicAdapter(): ProviderAdapter {
       if (input.mode === 'api_key') return { apiKey: input.apiKey }
       return { apiKey: input.credentials.access }
     },
-    fetchCatalog: (profile, auth) => catalogFromFetcher(profile, auth, transport),
-    resolveModel: (profile, slug) => resolveFromProfileModels(profile, slug, transport, false),
+    async fetchCatalog(profile, auth) {
+      if (isOauthProfile(profile)) return registryCatalog(profile, transport)
+      return liveAnthropicCatalog(profile, auth, transport)
+    },
+    resolveModel: (profile, slug) => {
+      const entry = profile.models.find((m) => m.slug === slug)
+      if (!entry) return resolveUnknownLiveModel(providerKey(profile), slug, transport)
+      return resolveFromProfileModels(profile, slug, transport, false)
+    },
   }
 }
 
@@ -134,8 +203,15 @@ export function createXaiAdapter(): ProviderAdapter {
       if (input.mode === 'api_key') return { apiKey: input.apiKey }
       return { apiKey: input.credentials.access }
     },
-    fetchCatalog: (profile, auth) => catalogFromFetcher(profile, auth, transport),
-    resolveModel: (profile, slug) => resolveFromProfileModels(profile, slug, transport, true),
+    async fetchCatalog(profile, auth) {
+      if (isOauthProfile(profile)) return registryCatalog(profile, transport)
+      return liveOpenaiLikeCatalog(profile, auth, transport)
+    },
+    resolveModel: (profile, slug) => {
+      const entry = profile.models.find((m) => m.slug === slug)
+      if (!entry) return resolveUnknownLiveModel(providerKey(profile), slug, transport)
+      return resolveFromProfileModels(profile, slug, transport, true)
+    },
   }
 }
 
@@ -161,28 +237,23 @@ export function createAntigravityAdapter(): ProviderAdapter {
       }
     },
     async fetchCatalog(profile) {
-      return profile.models
-        .filter((m) => m.enabled)
-        .map((m) => ({
-          provider: 'antigravity',
-          slug: m.slug,
-          displayName: m.name,
-          transport,
-          metadataStatus: 'partial' as const,
-          source: 'manifest' as const,
-          ...(m.capabilities ? { capabilities: m.capabilities } : {}),
-        }))
+      // OAuth-only: pinned registry + versioned manifest; no live endpoint.
+      return registryCatalog(profile, transport)
     },
-    resolveModel: (profile, slug) => resolveFromProfileModels(profile, slug, transport, true),
+    resolveModel: (profile, slug) => {
+      const entry = profile.models.find((m) => m.slug === slug)
+      if (!entry) return resolveUnknownLiveModel(providerKey(profile), slug, transport)
+      return resolveFromProfileModels(profile, slug, transport, true)
+    },
   }
 }
 
 export function createGenericOpenaiChatAdapter(presetId: string): ProviderAdapter {
-  const transport = 'openai-chat' as const
+  const defaultTransport = 'openai-chat' as const
   return {
     presetId,
     authModes: ['api_key'],
-    transport,
+    transport: defaultTransport,
     async login() {
       throw new Error(`AdapterOAuthUnsupported: preset '${presetId}' has no OAuth`)
     },
@@ -195,10 +266,17 @@ export function createGenericOpenaiChatAdapter(presetId: string): ProviderAdapte
       }
       return { apiKey: input.apiKey }
     },
-    fetchCatalog: (profile, auth) =>
-      catalogFromFetcher(profile, auth, transportForCustomProfile(profile)),
-    resolveModel: (profile, slug) =>
-      resolveFromProfileModels(profile, slug, transportForCustomProfile(profile), true),
+    async fetchCatalog(profile, auth) {
+      const transport = transportForCustomProfile(profile)
+      // Custom/proxy: OpenAI-like live fetch without forced /v1; preserve transport.
+      return liveOpenaiLikeCatalog(profile, auth, transport, 'generic')
+    },
+    resolveModel: (profile, slug) => {
+      const transport = transportForCustomProfile(profile)
+      const entry = profile.models.find((m) => m.slug === slug)
+      if (!entry) return resolveUnknownLiveModel(providerKey(profile), slug, transport)
+      return resolveFromProfileModels(profile, slug, transport, true)
+    },
   }
 }
 

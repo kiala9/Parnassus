@@ -1,8 +1,13 @@
 /**
- * P9 Provider Core — ModelDescriptor + ProviderAdapter boundary.
+ * P9 Provider Core — ProviderAdapter boundary.
+ * Catalog/ModelDescriptor types live in shared/catalog-types.ts (SSOT).
  */
 import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
 import type { ProviderProfile } from '../../../shared/ipc-contract'
+import type {
+  CatalogResult,
+  ModelDescriptor,
+} from '../../../shared/catalog-types'
 import type {
   CoreProviderPresetId,
   ProviderAuthMode,
@@ -17,22 +22,14 @@ export type {
   ProviderTransportId,
 } from '../../../shared/provider-ids'
 
-export interface ModelDescriptor {
-  readonly provider: string
-  readonly slug: string
-  readonly displayName: string
-  readonly transport: ProviderTransportId
-  readonly contextWindow?: number
-  readonly maxOutput?: number
-  readonly reasoning?: boolean
-  readonly modalities?: {
-    readonly input: ReadonlyArray<'text' | 'image' | 'audio' | 'video' | 'pdf'>
-    readonly output: ReadonlyArray<'text' | 'image' | 'audio' | 'video' | 'pdf'>
-  }
-  readonly capabilities?: readonly string[]
-  readonly metadataStatus: 'complete' | 'partial'
-  readonly source: 'live' | 'manifest' | 'registry'
-}
+export type {
+  CatalogErrorCategory,
+  CatalogFetchStatus,
+  CatalogResult,
+  ModelDescriptor,
+  ModelModality,
+  ProviderFetchModelsResponse,
+} from '../../../shared/catalog-types'
 
 export interface RequestAuth {
   /** Bearer token, API key, or Antigravity JSON `{token,projectId}`. */
@@ -73,7 +70,7 @@ export interface ProviderAdapter {
       | { readonly mode: 'api_key'; readonly apiKey: string }
       | { readonly mode: 'oauth'; readonly credentials: OAuthCredentials },
   ): RequestAuth
-  fetchCatalog(profile: ProviderProfile, auth: RequestAuth): Promise<ModelDescriptor[]>
+  fetchCatalog(profile: ProviderProfile, auth: RequestAuth): Promise<CatalogResult>
   resolveModel(
     profile: ProviderProfile,
     slug: string,

@@ -67,13 +67,22 @@ vi.mock('../providers/openai-like-provider-factory', () => ({
   createClientFromProfile: vi.fn(() => ({ chat: vi.fn(async () => ({ content: 'ok' })) })),
 }))
 
-vi.mock('../providers/model-fetcher', () => ({
-  fetchUpstreamModels: vi.fn(async () => ({
-    ok: true,
-    slugs: ['gpt-5', 'gpt-5-mini'],
-    latencyMs: 100,
-  })),
-}))
+vi.mock('../providers/native-catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../providers/native-catalog')>()
+  return {
+    ...actual,
+    fetchOpenaiLikeModels: vi.fn(async () => ({
+      ok: true,
+      slugs: ['gpt-5', 'gpt-5-mini'],
+      latencyMs: 100,
+    })),
+    fetchAnthropicModels: vi.fn(async () => ({
+      ok: true,
+      slugs: ['claude-sonnet-4-6'],
+      latencyMs: 100,
+    })),
+  }
+})
 
 beforeAll(async () => {
   try { await import('./provider-handlers') } catch {}
@@ -255,10 +264,47 @@ describe('provider IPC handlers', () => {
     const handler = handlers.get('provider:fetch-models')!
     const result = await handler({}, { kind: 'persisted', providerId: 'p-fm-1' })
     expect(result.ok).toBe(true)
+    expect(result.status).toBe('live')
     expect(result.models).toEqual([
       { slug: 'gpt-5', alreadyAdded: true },
       { slug: 'gpt-5-mini', alreadyAdded: false },
     ])
+    expect(result.descriptors?.map((d: { slug: string }) => d.slug)).toEqual([
+      'gpt-5',
+      'gpt-5-mini',
+    ])
+  })
+
+  it('provider:fetch-models preserves modalities on descriptors (SSOT, no lossy projection)', async () => {
+    const handlers = await wireFreshHandlers()
+    await handlers.get('provider:add')!({}, {
+      id: 'oa-mod',
+      label: 'OpenAI',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk',
+      models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true }],
+      temperature: 0.7,
+      isEnabled: true,
+      authMode: 'api_key',
+    })
+    const { fetchOpenaiLikeModels } = await import('../providers/native-catalog')
+    const spy = fetchOpenaiLikeModels as ReturnType<typeof vi.fn>
+    spy.mockResolvedValueOnce({
+      ok: true,
+      slugs: ['gpt-5'],
+      latencyMs: 1,
+    })
+    const result = await handlers.get('provider:fetch-models')!({}, {
+      kind: 'persisted',
+      providerId: 'oa-mod',
+    })
+    expect(result.ok).toBe(true)
+    const gpt5 = result.descriptors?.find((d: { slug: string }) => d.slug === 'gpt-5')
+    expect(gpt5?.modalities?.input).toEqual(expect.arrayContaining(['text', 'image']))
+    expect(gpt5?.modalities?.output).toEqual(expect.arrayContaining(['text']))
   })
 
   it('provider:fetch-models draft resolves *** apiKey from persisted', async () => {
@@ -268,8 +314,8 @@ describe('provider IPC handlers', () => {
       id: 'p-fm-2', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
       apiKey: 'real-fm-key', models: [], temperature: 0.7, isEnabled: true,
     })
-    const { fetchUpstreamModels } = await import('../providers/model-fetcher')
-    const fetcherSpy = fetchUpstreamModels as ReturnType<typeof vi.fn>
+    const { fetchOpenaiLikeModels } = await import('../providers/native-catalog')
+    const fetcherSpy = fetchOpenaiLikeModels as ReturnType<typeof vi.fn>
     fetcherSpy.mockClear?.()
     const handler = handlers.get('provider:fetch-models')!
     await handler({}, {
@@ -291,20 +337,28 @@ describe('provider IPC handlers', () => {
     expect(result.error).toContain('not found')
   })
 
-  it('provider:fetch-models propagates fetcher error', async () => {
+  it('provider:fetch-models propagates live failure as failure/fallback with category', async () => {
     const handlers = await wireFreshHandlers()
     const addHandler = handlers.get('provider:add')!
     await addHandler({}, {
       id: 'p-fm-err', label: 'P', kind: 'custom', baseURL: 'u', apiKeySource: 'manual',
       apiKey: 'k', models: [], temperature: 0.7, isEnabled: true,
     })
-    const { fetchUpstreamModels } = await import('../providers/model-fetcher')
-    const fetcherSpy = fetchUpstreamModels as ReturnType<typeof vi.fn>
-    fetcherSpy.mockResolvedValueOnce({ ok: false, error: 'HTTP 401', latencyMs: 50 })
+    const { fetchOpenaiLikeModels } = await import('../providers/native-catalog')
+    const fetcherSpy = fetchOpenaiLikeModels as ReturnType<typeof vi.fn>
+    fetcherSpy.mockResolvedValueOnce({
+      ok: false,
+      error: 'HTTP 401: no',
+      errorCategory: 'auth',
+      latencyMs: 50,
+    })
     const handler = handlers.get('provider:fetch-models')!
     const result = await handler({}, { kind: 'persisted', providerId: 'p-fm-err' })
+    // Custom id has no manifest rows → failure (not silent live success).
     expect(result.ok).toBe(false)
-    expect(result.error).toBe('HTTP 401')
+    expect(result.status).toBe('failure')
+    expect(result.errorCategory).toBe('auth')
+    expect(result.error).toContain('401')
   })
 
   it('provider:test-draft resolves apiKey *** from persisted store (Bug 2)', async () => {
@@ -414,30 +468,22 @@ describe('provider IPC handlers', () => {
       oauthTokenRef: 'ref-oauth-3',
       activeOauthAccountRef: 'ref-oauth-3',
     })
-    const { fetchUpstreamModels } = await import('../providers/model-fetcher')
-    const fetcherSpy = fetchUpstreamModels as ReturnType<typeof vi.fn>
+    const { fetchOpenaiLikeModels } = await import('../providers/native-catalog')
+    const fetcherSpy = fetchOpenaiLikeModels as ReturnType<typeof vi.fn>
     fetcherSpy.mockClear?.()
-    fetcherSpy.mockResolvedValueOnce({
-      ok: true,
-      slugs: ['gpt-5', 'gpt-5-mini', 'o3'],
-      latencyMs: 12,
-    })
 
     const result = await handlers.get('provider:fetch-models')!({}, {
       kind: 'persisted',
       providerId: 'oa-oauth-3',
     })
     expect(oauthStore.get).toHaveBeenCalledWith('ref-oauth-3')
-    expect(fetcherSpy).toHaveBeenCalled()
-    const fetchProfile = fetcherSpy.mock.calls.at(-1)?.[0] as { apiKey: string }
-    expect(fetchProfile.apiKey).toBe('catalog-token')
+    // OAuth catalog: registry+manifest only — no live /models assumption.
+    expect(fetcherSpy).not.toHaveBeenCalled()
     expect(result.ok).toBe(true)
-    if (result.ok) {
-      expect(result.models.map((m: { slug: string }) => m.slug)).toEqual([
-        'gpt-5',
-        'gpt-5-mini',
-        'o3',
-      ])
-    }
+    expect(result.status).toBe('registry')
+    expect(result.models?.map((m: { slug: string }) => m.slug)).toContain('gpt-5')
+    expect(result.descriptors?.every((d: { source: string }) => d.source === 'registry')).toBe(
+      true,
+    )
   })
 })

@@ -7,6 +7,15 @@
  * unchanged.
  */
 
+import type { ProviderFetchModelsResponse } from './catalog-types'
+export type {
+  CatalogErrorCategory,
+  CatalogFetchStatus,
+  CatalogResult,
+  ModelDescriptor,
+  ProviderFetchModelsResponse,
+} from './catalog-types'
+
 import type {
   AuditIssue,
   AuditReport,
@@ -1272,12 +1281,7 @@ export interface IpcResponse {
   'provider:test-draft':    ProviderTestResult
   'provider:test-all':      Record<string, ProviderTestResult>
   'provider:test-model':    ProviderTestResult
-  'provider:fetch-models': {
-    ok: boolean
-    models?: Array<{ slug: string; alreadyAdded: boolean }>
-    error?: string
-    latencyMs: number
-  }
+  'provider:fetch-models': ProviderFetchModelsResponse
 
   // P4-3: prompts
   'prompts:list':                  { prompts: Prompt[]; roleBindings: RoleBindings }

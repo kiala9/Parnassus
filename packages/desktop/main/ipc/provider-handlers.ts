@@ -293,26 +293,57 @@ export function wireProviderHandlers(deps: { oauthStore?: OauthStore } = {}): vo
           profile = { ...profile, apiKey: process.env[profile.apiKeyEnv] ?? '' }
         }
       }
-      // P9: route catalog fetch through adapter + OAuth injection (same auth path
-      // as connection/model tests). fetchCatalog may still wrap the existing
-      // OpenAI-shaped fetcher until Task 1B.
+      // P9 Task 1B: catalog via adapter + OAuth injection → typed CatalogResult.
       const startedAt = Date.now()
       try {
         const auth = resolveConnectionAuth(profile, oauthStore)
-        const descriptors = await adapterForProfile(profile).fetchCatalog(profile, auth)
+        const catalog = await adapterForProfile(profile).fetchCatalog(profile, auth)
         const existing = new Set(profile.models.map((m) => m.slug))
+        const latencyMs = catalog.latencyMs ?? Date.now() - startedAt
+        const models = catalog.models.map((d) => ({
+          slug: d.slug,
+          alreadyAdded: existing.has(d.slug),
+        }))
+        // Pass ModelDescriptor through unchanged (shared SSOT; keep modalities).
+        const descriptors = [...catalog.models]
+        if (catalog.status === 'failure') {
+          return {
+            ok: false,
+            models,
+            descriptors,
+            status: catalog.status,
+            ...(catalog.warnings ? { warnings: [...catalog.warnings] } : {}),
+            errorCategory: catalog.errorCategory,
+            error: catalog.error,
+            latencyMs,
+          }
+        }
+        if (catalog.status === 'fallback') {
+          return {
+            ok: true,
+            models,
+            descriptors,
+            status: catalog.status,
+            warnings: [...catalog.warnings],
+            errorCategory: catalog.errorCategory,
+            error: catalog.error,
+            latencyMs,
+          }
+        }
         return {
           ok: true,
-          models: descriptors.map((d) => ({
-            slug: d.slug,
-            alreadyAdded: existing.has(d.slug),
-          })),
-          latencyMs: Date.now() - startedAt,
+          models,
+          descriptors,
+          status: catalog.status,
+          ...(catalog.warnings ? { warnings: [...catalog.warnings] } : {}),
+          latencyMs,
         }
       } catch (e) {
         return {
           ok: false,
+          status: 'failure',
           error: e instanceof Error ? e.message : String(e),
+          errorCategory: 'protocol',
           latencyMs: Date.now() - startedAt,
         }
       }
