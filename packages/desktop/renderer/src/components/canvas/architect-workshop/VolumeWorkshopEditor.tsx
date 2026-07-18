@@ -2127,11 +2127,17 @@ export function VolumeWorkshopEditor({
                   <header className="aw-volume-panel-head">
                     <span className="aw-volume-heading">
                       <strong>全局节奏原则</strong>
-                      <span>不归属于任一卷 · 作用于整部结构</span>
                     </span>
                     <span className="aw-volume-tone">GLOBAL</span>
                   </header>
                   <div className="aw-volume-principle-body">
+                    {/* Same label + value block vocabulary as ordinary volume Theme/Arc fields. */}
+                    <div className="aw-volume-block-group" data-kind="scope">
+                      <span className="aw-volume-label">Scope</span>
+                      <p className="aw-volume-context-value">
+                        不归属于任一卷 · 作用于整部结构
+                      </p>
+                    </div>
                     <p className="aw-volume-principle-intro">
                       卷卡轨道的末张全局卡；切换到这里时，不再重复任何单卷信息。
                     </p>

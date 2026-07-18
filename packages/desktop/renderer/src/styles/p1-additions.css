@@ -1291,13 +1291,18 @@
 .aw-volume-map .aw-volume-block ol{margin:0;padding-left:14px}
 .aw-volume-issue-slot{margin-top:5px}
 .aw-volume-principle-body{
-  min-height:0;flex:1;overflow:auto;padding:9px;
+  min-height:0;flex:1;display:flex;flex-direction:column;gap:8px;
+  overflow:auto;padding:9px;
   scrollbar-width:thin;scrollbar-color:var(--surface-hover-strong) transparent;
 }
-.aw-volume-principle-intro{margin:0 0 8px;color:var(--text-3);font:500 8px/1.4 var(--font-sans)}
+/* Scope line is a one-liner tagline — drop the multi-line theme min-height. */
+.aw-volume-principle-body .aw-volume-block-group[data-kind="scope"] .aw-volume-context-value{
+  min-height:0;
+}
+.aw-volume-principle-intro{margin:0;color:var(--text-3);font:500 8px/1.4 var(--font-sans)}
 .aw-volume-principle-toolbar{
   display:flex;align-items:center;justify-content:space-between;gap:8px;
-  margin-bottom:6px;
+  margin:0;
 }
 .aw-volume-principle-count{
   color:var(--text-4);font:600 7.2px/1 var(--font-mono);letter-spacing:.04em;
