@@ -41,6 +41,8 @@ export const AgentNameSchema = z.enum([
   "marker",
   "revision-relevance-reviewer",
   "outliner",
+  // P9 2B: independent market/ranking intelligence agent (not a pipeline stage).
+  "oracle",
 ]);
 
 export const AgentRefSchema = z.object({

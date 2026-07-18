@@ -26,6 +26,7 @@
     "@muses/writing-contracts": "workspace:*",
     "@muses/writing-core": "workspace:*",
     "@muses/writing-formats": "workspace:*",
+    "@muses/writing-prompts": "workspace:*",
     "chokidar": "^4.0.1",
     "diff": "^9.0.0",
     "electron-store": "^10.0.0",

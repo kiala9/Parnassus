@@ -55,4 +55,10 @@ describe('provider adapter registry', () => {
       antigravity.toRequestAuth({ mode: 'api_key', apiKey: 'should-not-accept' }),
     ).toThrow(/api[_ ]?key|oauth.?only|Antigravity/i)
   })
+
+  it('xAI toRequestAuth returns official validated baseUrl (Oracle adapter seam)', () => {
+    const xai = getProviderAdapter('xai')
+    const auth = xai.toRequestAuth({ mode: 'api_key', apiKey: 'sk-test' })
+    expect(auth.baseUrl).toBe('https://api.x.ai/v1')
+  })
 })

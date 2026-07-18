@@ -32,13 +32,46 @@ describe('createSkillStore', () => {
     dirs.cleanup()
   })
 
-  it('init second run respects user delete (does not re-create deleted builtin)', async () => {
+  it('init fill-missing: new packaged builtin is added without touching existing', async () => {
     const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
     await store.init()
-    rmSync(path.join(dirs.userData, 'skills', 'builtin', 'demo.md'))
+    const demoPath = path.join(dirs.userData, 'skills', 'builtin', 'demo.md')
+    const original = await import('node:fs').then((fs) => fs.readFileSync(demoPath, 'utf-8'))
+    // User edits existing builtin
+    writeFileSync(demoPath, '---\nname: demo\ndescription: edited\nenabled: true\n---\n# USER EDIT\n', 'utf-8')
+    // Package gains a new builtin (oracle)
+    writeFileSync(
+      path.join(dirs.builtinSrc, 'oracle.md'),
+      `---\nname: oracle\ndescription: Market oracle.\nenabled: true\n---\n# Oracle\n`,
+      'utf-8',
+    )
     const store2 = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
     await store2.init()
-    expect(existsSync(path.join(dirs.userData, 'skills', 'builtin', 'demo.md'))).toBe(false)
+    expect(existsSync(path.join(dirs.userData, 'skills', 'builtin', 'oracle.md'))).toBe(true)
+    // Edited demo preserved byte-for-byte
+    const { readFileSync } = await import('node:fs')
+    expect(readFileSync(demoPath, 'utf-8')).toBe(
+      '---\nname: demo\ndescription: edited\nenabled: true\n---\n# USER EDIT\n',
+    )
+    expect(readFileSync(demoPath, 'utf-8')).not.toBe(original)
+    dirs.cleanup()
+  })
+
+  it('init never overwrites an existing edited builtin', async () => {
+    const store = createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc })
+    await store.init()
+    const demoPath = path.join(dirs.userData, 'skills', 'builtin', 'demo.md')
+    const edited = '---\nname: demo\ndescription: keep-me\nenabled: true\n---\n# KEEP\n'
+    writeFileSync(demoPath, edited, 'utf-8')
+    // Packaged source changes
+    writeFileSync(
+      path.join(dirs.builtinSrc, 'demo.md'),
+      `---\nname: demo\ndescription: NEW PACKAGE\nenabled: true\n---\n# NEW\n`,
+      'utf-8',
+    )
+    await createSkillStore({ userDataDir: dirs.userData, builtinDir: dirs.builtinSrc }).init()
+    const { readFileSync } = await import('node:fs')
+    expect(readFileSync(demoPath, 'utf-8')).toBe(edited)
     dirs.cleanup()
   })
 

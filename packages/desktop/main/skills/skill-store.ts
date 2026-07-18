@@ -50,23 +50,21 @@ export function createSkillStore(options: SkillStoreOptions) {
   }
 
   async function init(): Promise<void> {
-    const exists = existsSync(skillsRoot)
-    if (!exists) {
-      mkdirSync(path.join(skillsRoot, BUILTIN_DIR), { recursive: true })
-      mkdirSync(path.join(skillsRoot, CUSTOM_DIR), { recursive: true })
-      copyDir(options.builtinDir, path.join(skillsRoot, BUILTIN_DIR))
-    } else {
-      mkdirSync(path.join(skillsRoot, CUSTOM_DIR), { recursive: true })
-      mkdirSync(path.join(skillsRoot, BUILTIN_DIR), { recursive: true })
-    }
+    mkdirSync(path.join(skillsRoot, BUILTIN_DIR), { recursive: true })
+    mkdirSync(path.join(skillsRoot, CUSTOM_DIR), { recursive: true })
+    // Fill-missing only: copy each packaged builtin when destination is absent.
+    // Never overwrite user-edited existing builtins.
+    copyMissingBuiltins(options.builtinDir, path.join(skillsRoot, BUILTIN_DIR))
   }
 
-  function copyDir(src: string, dest: string): void {
+  function copyMissingBuiltins(src: string, dest: string): void {
     if (!existsSync(src)) return
     mkdirSync(dest, { recursive: true })
     for (const name of readdirSync(src)) {
       if (!name.endsWith('.md')) continue
-      writeFileSync(path.join(dest, name), readFileSync(path.join(src, name), 'utf-8'), 'utf-8')
+      const destFile = path.join(dest, name)
+      if (existsSync(destFile)) continue
+      writeFileSync(destFile, readFileSync(path.join(src, name), 'utf-8'), 'utf-8')
     }
   }
 

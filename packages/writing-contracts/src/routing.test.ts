@@ -138,6 +138,7 @@ describe("routing agent metadata", () => {
       "marker",
       "foundation-reviewer",
       "outliner",
+      "oracle",
     ]);
   });
 
@@ -147,6 +148,11 @@ describe("routing agent metadata", () => {
     expect(AGENT_META.outliner).toMatchObject({
       role: "Outliner",
       desc: "Proposes outline changes for human review",
+    });
+    expect(AGENT_META.oracle).toMatchObject({
+      muse: "皮媞亚",
+      role: "Oracle",
+      defaultTier: "high",
     });
     expect(CHAPTER_TAG_LABELS).toMatchObject({
       opening: "开场",

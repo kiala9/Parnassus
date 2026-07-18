@@ -190,6 +190,9 @@ export function createAnthropicAdapter(): ProviderAdapter {
   }
 }
 
+/** Official xAI Responses endpoint — adapter seam pins this (not profile.baseURL). */
+export const XAI_OFFICIAL_BASE_URL = 'https://api.x.ai/v1'
+
 export function createXaiAdapter(): ProviderAdapter {
   const transport = 'openai-responses' as const
   return {
@@ -200,8 +203,11 @@ export function createXaiAdapter(): ProviderAdapter {
     login: (callbacks) => piOauthLogin('xai', callbacks),
     refresh: (credentials) => piOauthRefresh('xai', credentials),
     toRequestAuth(input): RequestAuth {
-      if (input.mode === 'api_key') return { apiKey: input.apiKey }
-      return { apiKey: input.credentials.access }
+      // Oracle / research rail must receive validated official baseUrl (bozo #97942).
+      if (input.mode === 'api_key') {
+        return { apiKey: input.apiKey, baseUrl: XAI_OFFICIAL_BASE_URL }
+      }
+      return { apiKey: input.credentials.access, baseUrl: XAI_OFFICIAL_BASE_URL }
     },
     async fetchCatalog(profile, auth) {
       if (isOauthProfile(profile)) return registryCatalog(profile, transport)

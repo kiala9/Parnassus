@@ -53,6 +53,9 @@ importers:
       '@muses/writing-formats':
         specifier: workspace:*
         version: link:../writing-formats
+      '@muses/writing-prompts':
+        specifier: workspace:*
+        version: link:../writing-prompts
       chokidar:
         specifier: ^4.0.1
         version: 4.0.3
