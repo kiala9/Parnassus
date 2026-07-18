@@ -246,8 +246,8 @@ describe('G1 adaptive comment rail bands', () => {
     // overlay base (the .aw-comment-rail base rule) gains blur + mixed backing:
     expectDeclarations('.aw-comment-rail', [
       'background:color-mix(in srgb, var(--color-panel) 88%, transparent)',
-      '-webkit-backdrop-filter:blur(14px) saturate(1.35)',
-      'backdrop-filter:blur(14px) saturate(1.35)',
+      '-webkit-backdrop-filter:var(--glass-filter-panel)',
+      'backdrop-filter:var(--glass-filter-panel)',
     ])
     // immersive band kills blur and restores the mockup solid:
     // Match the full min-width:760px container (single-level nested braces).

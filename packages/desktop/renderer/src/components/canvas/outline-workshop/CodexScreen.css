@@ -189,7 +189,7 @@
 }
 
 .codex-entry .stt.active {
-  background: var(--ow-status-success, #3cb464);
+  background: var(--status-success);
 }
 
 .codex-entry .stt.draft {
@@ -197,7 +197,7 @@
 }
 
 .codex-entry .reveal-lock {
-  color: var(--ow-status-warning, #e89a3c);
+  color: var(--status-warn);
   display: flex;
   flex-shrink: 0;
 }

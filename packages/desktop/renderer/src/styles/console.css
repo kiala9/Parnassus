@@ -38,7 +38,6 @@
   --gold: #e3b341;
   --gold-soft: rgba(227, 179, 65, .14);
   --gold-border: rgba(227, 179, 65, .34);
-  --accent-green-soft: rgba(16, 185, 129, .15);
   --glass-bg-hover: rgba(255, 255, 255, .07);
   --glass-border-hi: rgba(255, 255, 255, .20);
   --t-bloom: 440ms;
@@ -235,7 +234,7 @@
 
 .cc-ncard.cc-tone-alert .cc-nico { color: var(--accent-red); }
 .cc-ncard.cc-tone-warn .cc-nico { color: var(--accent-amber); }
-.cc-ncard.cc-tone-good .cc-nico { color: var(--accent-green); }
+.cc-ncard.cc-tone-good .cc-nico { color: var(--status-success); }
 .cc-ncard.cc-tone-gold .cc-nico { color: var(--gold); }
 .cc-ncard.cc-tone-info .cc-nico { color: var(--accent-blue); }
 
@@ -513,9 +512,9 @@
   color: var(--text-4);
 }
 .cc-prow.is-done .cc-num {
-  background: var(--accent-green-soft);
-  border-color: color-mix(in srgb, var(--accent-green) 45%, transparent);
-  color: var(--accent-green);
+  background: color-mix(in srgb, var(--status-success) 15%, transparent);
+  border-color: color-mix(in srgb, var(--status-success) 45%, transparent);
+  color: var(--status-success);
 }
 .cc-prow.is-current .cc-num {
   background: var(--brand);

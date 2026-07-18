@@ -404,7 +404,7 @@
 .dif-candidate-row:hover { background: var(--surface-hover); }
 .dif-candidate-indexed { opacity: 0.5; }
 .dif-candidate-error { opacity: 0.5; color: var(--accent-red); }
-.dif-indexed-icon { color: var(--accent-green); margin-top: 2px; }
+.dif-indexed-icon { color: var(--status-success); margin-top: 2px; }
 
 .dif-candidate-check {
   margin-top: 1px;
@@ -499,10 +499,10 @@
   align-items: center;
   gap: 12px;
   padding: 10px;
-  background: rgba(16, 185, 129, 0.08);
-  border: 1px solid rgba(16, 185, 129, 0.20);
+  background: color-mix(in srgb, var(--status-success) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-success) 20%, transparent);
   border-radius: var(--r-md);
-  color: var(--accent-green);
+  color: var(--status-success);
 }
 .dif-done-title {
   font: 500 13px var(--font-sans);

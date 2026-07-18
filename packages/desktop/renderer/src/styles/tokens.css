@@ -32,7 +32,7 @@
   --audit-warn:  #f59e0b;
   --audit-info:  var(--text-3);
 
-  /* SP-A:card-tokens BEGIN — canonical card-system shell tokens. SP-J removed
+  /* SP-J:card-tokens BEGIN — canonical card-system shell tokens. SP-J removed
      the .agk-board copies and began the shared consumer migration. The remaining
      forward-looking tokens are --card-bg, --card-bg-inset, --card-border and
      --card-shadow. Alias RHS resolve per-theme at the
@@ -45,9 +45,9 @@
   --card-shadow: var(--shadow-sm);
   --card-pad: 14px;
   --card-rail-w: 3px;
-  /* SP-A:card-tokens END */
+  /* SP-J:card-tokens END */
 
-  /* SP-A:status-tokens BEGIN — status/lifecycle semantic axis (theme-aware aliases).
+  /* SP-J:status-tokens BEGIN — status/lifecycle semantic axis (theme-aware aliases).
      Lives in :root (shared): the var(--accent-*) RHS resolve per-theme at the using
      element, so ONE definition covers both themes; a [data-theme] block would lose the
      other theme. Distinct from audit-severity (--audit-*); never mix the two axes.
@@ -62,12 +62,12 @@
   --status-warn-soft: color-mix(in srgb, var(--status-warn) 14%, transparent);
   --status-info-soft: color-mix(in srgb, var(--status-info) 14%, transparent);
   --status-neutral-soft: color-mix(in srgb, var(--status-neutral) 14%, transparent);
-  /* SP-A:status-tokens END */
+  /* SP-J:status-tokens END */
 
-  /* SP-A:glass-notify BEGIN — bg variant for dynamic-island notifications (SP-C).
+  /* SP-J:glass-notify BEGIN — bg variant for dynamic-island notifications (SP-C).
      Aliases --glass-bg (per-theme) for now; bg-only, NO blur. */
   --glass-bg-notify: var(--glass-bg);
-  /* SP-A:glass-notify END */
+  /* SP-J:glass-notify END */
 
   /* SP-J:glass-filters BEGIN — role-based glass material filters. */
   --glass-filter-control: blur(4px);

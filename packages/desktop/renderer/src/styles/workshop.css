@@ -1000,7 +1000,7 @@
 /* ── CertificationBar ──
    toto「cert-stamp-strip」skin: solid-tint banner, green=APPROVED /
    amber=PENDING — matches the 9-kind beat token family (--accent-*),
-   not the workshop --ow-status-* axis (spec §5 Token 映射). */
+   and remains a content-certification treatment rather than a badge. */
 .ow-cert-bar {
   display: flex;
   align-items: center;
@@ -1074,10 +1074,10 @@
 }
 .ow-cert-conflict {
   font: 500 11px/1.4 var(--font-sans);
-  color: var(--ow-status-warning);
+  color: var(--status-warn);
   padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--ow-status-warning) 30%, transparent);
-  background: color-mix(in srgb, var(--ow-status-warning) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-warn) 30%, transparent);
+  background: color-mix(in srgb, var(--status-warn) 8%, transparent);
   border-radius: var(--r-sm);
   margin-bottom: 8px;
   display: flex;
@@ -1089,9 +1089,9 @@
   font: 500 11px/1 var(--font-sans);
   padding: 4px 10px;
   border-radius: var(--r-sm);
-  border: 1px solid var(--ow-status-warning);
+  border: 1px solid var(--status-warn);
   background: transparent;
-  color: var(--ow-status-warning);
+  color: var(--status-warn);
   cursor: pointer;
 }
 
@@ -1303,7 +1303,7 @@
   padding: 4px 11px;
   cursor: pointer;
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(8px);
+  backdrop-filter: var(--glass-filter-control);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
@@ -1338,7 +1338,7 @@
 .ow-add-pill {
   position: absolute; left: 50%; white-space: nowrap; padding: 6px 12px; border-radius: var(--r-sm);
   background: var(--color-overlay); border: 1px solid var(--border-default); color: var(--text-2);
-  font: 500 11.5px/1 var(--font-sans); box-shadow: var(--shadow-md); backdrop-filter: blur(8px);
+  font: 500 11.5px/1 var(--font-sans); box-shadow: var(--shadow-md); backdrop-filter: var(--glass-filter-control);
   opacity: 0; pointer-events: none;
   transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
@@ -1356,9 +1356,9 @@
    no hover scale / brand glow. The lock icon (currentColor) reads as solid amber. */
 .ow-add-node.blocked .ow-add-core,
 .ow-add-node.blocked:hover .ow-add-core {
-  background: color-mix(in srgb, var(--ow-status-warning) 15%, var(--color-panel));
-  border-color: color-mix(in srgb, var(--ow-status-warning) 50%, var(--border-default));
-  color: var(--ow-status-warning);
+  background: color-mix(in srgb, var(--status-warn) 15%, var(--color-panel));
+  border-color: color-mix(in srgb, var(--status-warn) 50%, var(--border-default));
+  color: var(--status-warn);
   box-shadow: 0 0 0 5px var(--color-app);
   transform: none;
   cursor: not-allowed;
@@ -1459,13 +1459,13 @@
   cursor: not-allowed;
 }
 .ow-ghost-btn.accept {
-  background: var(--ow-status-success);
-  border-color: var(--ow-status-success);
+  background: var(--status-success);
+  border-color: var(--status-success);
   color: var(--text-on-accent);
 }
-.ow-ghost-btn.accept:hover { background: var(--ow-status-success-hover); }
+.ow-ghost-btn.accept:hover { background: color-mix(in srgb, var(--status-success) 82%, black); }
 .ow-ghost-btn.accept:disabled:hover {
-  background: var(--ow-status-success);
+  background: var(--status-success);
 }
 .ow-ghost-btn.reject { color: var(--text-4); }
 
@@ -2384,8 +2384,8 @@ button.ow-ai-spinner:hover {
 }
 
 .ow-revert-done {
-  color: var(--ow-status-success);
-  background: color-mix(in srgb, var(--ow-status-success) 12%, transparent);
+  color: var(--status-success);
+  background: color-mix(in srgb, var(--status-success) 12%, transparent);
 }
 
 .ow-staged-item-content {
@@ -2476,7 +2476,7 @@ button.ow-ai-spinner:hover {
   justify-content: center;
   width: 20px;
   height: 20px;
-  background: var(--ow-status-warning);
+  background: var(--status-warn);
   color: var(--text-on-accent);
   border-radius: 50%;
   font: 600 11px/1 var(--font-sans);
@@ -2590,10 +2590,10 @@ button.ow-ai-spinner:hover {
   align-items: center;
   gap: 9px;
   padding: 11px 13px;
-  border: 1px solid color-mix(in srgb, var(--ow-status-warning) 30%, transparent);
-  background: color-mix(in srgb, var(--ow-status-warning) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-warn) 30%, transparent);
+  background: color-mix(in srgb, var(--status-warn) 8%, transparent);
   border-radius: var(--r-md);
-  color: var(--ow-status-warning);
+  color: var(--status-warn);
   font-size: 12px;
 }
 .ow-plan-card {
@@ -2626,14 +2626,14 @@ button.ow-ai-spinner:hover {
   letter-spacing: 0.04em;
   padding: 2px 8px;
   border-radius: var(--r-pill);
-  color: var(--ow-status-success);
-  background: color-mix(in srgb, var(--ow-status-success) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ow-status-success) 30%, transparent);
+  color: var(--status-success);
+  background: color-mix(in srgb, var(--status-success) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-success) 30%, transparent);
 }
 .ow-plan-status.stale {
-  color: var(--ow-status-warning);
-  background: color-mix(in srgb, var(--ow-status-warning) 12%, transparent);
-  border-color: color-mix(in srgb, var(--ow-status-warning) 30%, transparent);
+  color: var(--status-warn);
+  background: color-mix(in srgb, var(--status-warn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--status-warn) 30%, transparent);
 }
 .ow-plan-row {
   display: flex;
@@ -2677,8 +2677,8 @@ button.ow-ai-spinner:hover {
   cursor: default;
 }
 .ow-plan-conflict {
-  border: 1px solid color-mix(in srgb, var(--ow-status-warning) 30%, transparent);
-  background: color-mix(in srgb, var(--ow-status-warning) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-warn) 30%, transparent);
+  background: color-mix(in srgb, var(--status-warn) 6%, transparent);
   border-radius: var(--r-md);
   padding: 12px;
 }

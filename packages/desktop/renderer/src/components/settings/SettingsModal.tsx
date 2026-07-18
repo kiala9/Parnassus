@@ -101,8 +101,8 @@ export function SettingsModal({ onClose, initialPage = 'providers', initialSelec
                     width: '7px',
                     height: '7px',
                     borderRadius: '50%',
-                    background: 'var(--ow-status-success)',
-                    boxShadow: '0 0 0 4px color-mix(in srgb, var(--ow-status-success) 18%, transparent)',
+                    background: 'var(--status-success)',
+                    boxShadow: '0 0 0 4px color-mix(in srgb, var(--status-success) 18%, transparent)',
                     marginRight: '9px',
                     verticalAlign: 'middle'
                   }}></span>

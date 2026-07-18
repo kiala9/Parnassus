@@ -91,7 +91,7 @@
 /* from p1-additions.css:111-111 */
 .prd-phase-icon{width:14px;height:14px;display:flex;align-items:center;justify-content:center;color:inherit;flex-shrink:0}
 /* from p1-additions.css:112-112 */
-.prd-phase-done .prd-phase-icon{color:#65a30d}
+.prd-phase-done .prd-phase-icon{color:var(--status-success)}
 /* from p1-additions.css:113-113 */
 .prd-phase-dot{width:7px;height:7px;border-radius:50%;background:var(--brand);box-shadow:0 0 0 3px var(--brand-soft);animation:pulse 1.4s ease infinite}
 /* from p1-additions.css:114-114 */
@@ -113,7 +113,7 @@
 /* from p1-additions.css:122-122 */
 .prd-revise-modules li{display:flex;justify-content:space-between;align-items:center;font:400 11px var(--font-mono)}
 /* from p1-additions.css:123-123 */
-.prd-mod-ok{color:#65a30d}
+.prd-mod-ok{color:var(--status-success)}
 /* from p1-additions.css:124-124 */
 .prd-mod-fail{color:#fca5a5}
 /* from p1-additions.css:125-125 */
@@ -260,7 +260,7 @@
 /* from globals.css:3411-3411 */
 .rev-mod-name{font-family:var(--font-mono)}
 /* from globals.css:3412-3412 */
-.rev-mod-ok .rev-mod-count{color:#3aa66f}
+.rev-mod-ok .rev-mod-count{color:var(--status-success)}
 /* from globals.css:3413-3413 */
 .rev-mod-fail .rev-mod-count{color:var(--brand)}
 /* from globals.css:3414-3418 */
@@ -353,7 +353,7 @@
 /* from globals.css:3524-3524 */
 .rev-verdict{font:700 12px var(--font-sans)}
 /* from globals.css:3525-3525 */
-.rev-verdict-pass{color:#3aa66f}
+.rev-verdict-pass{color:var(--status-success)}
 /* from globals.css:3526-3526 */
 .rev-verdict-fail{color:var(--brand)}
 /* from globals.css:3527-3527 */
@@ -378,9 +378,9 @@
 /* from globals.css:3540-3540 */
 .rev-revert-strong{border-color:var(--brand);color:var(--text-1)}
 /* from globals.css:3542-3542 */
-.rev-revert-best{border-color:#3aa66f;color:#3aa66f}
+.rev-revert-best{border-color:var(--status-success);color:var(--status-success)}
 /* from globals.css:3543-3543 */
-.rev-revert-best:hover{background:rgba(58,166,111,.10);border-color:#3aa66f}
+.rev-revert-best:hover{background:color-mix(in srgb,var(--status-success) 10%,transparent);border-color:var(--status-success)}
 /* from globals.css:3544-3544 */
 .rev-actions{flex-wrap:wrap}
 /* from globals.css:3545-3547 */
@@ -501,7 +501,7 @@
   display:flex;align-items:center;justify-content:space-between;gap:8px;
 }
 /* from p1-additions.css:539-539 */
-.aw-audit-pass{background:rgba(16,185,129,0.16);color:#86efac;border:1px solid rgba(16,185,129,0.32)}
+.aw-audit-pass{background:color-mix(in srgb,var(--status-success) 16%,transparent);color:var(--status-success);border:1px solid color-mix(in srgb,var(--status-success) 32%,transparent)}
 /* from p1-additions.css:540-540 */
 .aw-audit-fail{background:rgba(249,115,22,0.16);color:#fdba74;border:1px solid rgba(249,115,22,0.32)}
 /* from p1-additions.css:541-541 */
@@ -753,11 +753,11 @@
 }
 /* from p1-additions.css:3023-3025 */
 .aw-marker-btn-accept{
-  background:rgba(16,185,129,.16);color:#10b981;border-color:rgba(16,185,129,.3);
+  background:color-mix(in srgb,var(--status-success) 16%,transparent);color:var(--status-success);border-color:color-mix(in srgb,var(--status-success) 30%,transparent);
 }
 /* from p1-additions.css:3026-3028 */
 .aw-marker-btn-accept:hover:not(:disabled){
-  background:rgba(16,185,129,.24);color:#10b981;
+  background:color-mix(in srgb,var(--status-success) 24%,transparent);color:var(--status-success);
 }
 /* from p1-additions.css:3030-3034 */
 .aw-marker-prompt{
@@ -786,7 +786,7 @@
   font:500 11px var(--font-sans);
 }
 /* from p1-additions.css:3084-3084 */
-.aw-marker-status-accepted{color:#10b981}
+.aw-marker-status-accepted{color:var(--status-success)}
 /* from p1-additions.css:3085-3085 */
 .aw-marker-status-dismissed{color:var(--text-4)}
 /* from p1-additions.css:3088-3098 */
@@ -902,7 +902,7 @@
 }
 /* from p1-additions.css:3387-3389 */
 .aw-audit-overall.aw-audit-pass{
-  background:var(--glass-bg-head);color:#86efac;
+  background:var(--glass-bg-head);color:var(--status-success);
 }
 /* from p1-additions.css:3390-3392 */
 .aw-audit-overall.aw-audit-fail{
@@ -998,7 +998,7 @@
 /* from p1-additions.css:3474-3474 */
 .aw-marker-status-running{ color:var(--brand,#e17068); }
 /* from p1-additions.css:3475-3475 */
-.aw-marker-status-done{ color:#10b981; }
+.aw-marker-status-done{ color:var(--status-success); }
 /* from p1-additions.css:3476-3476 */
 .aw-marker-status-failed{ color:#fda4a4; }
 /* from p1-additions.css:3478-3483 */
@@ -1056,8 +1056,8 @@
 }
 /* from p1-additions.css:3529-3532 */
 .aw-working-diff-pass{
-  border-color:rgba(16,185,129,.25);
-  background:rgba(16,185,129,.06);
+  border-color:color-mix(in srgb,var(--status-success) 25%,transparent);
+  background:color-mix(in srgb,var(--status-success) 6%,transparent);
 }
 /* from p1-additions.css:3533-3537 */
 .aw-working-diff-head{
@@ -1083,7 +1083,7 @@
 }
 /* from p1-additions.css:3551-3553 */
 .aw-working-diff-added{
-  color:#10b981;font:600 11px var(--font-mono);
+  color:var(--status-success);font:600 11px var(--font-mono);
 }
 /* from p1-additions.css:3554-3556 */
 .aw-working-diff-removed{
@@ -1097,7 +1097,7 @@
 }
 /* from p1-additions.css:3562-3564 */
 .aw-working-diff-pass .aw-working-diff-verdict{
-  color:#10b981;
+  color:var(--status-success);
 }
 /* from p1-additions.css:3565-3571 */
 .aw-working-diff-bar{
@@ -1227,7 +1227,7 @@
 .tx-audit-empty {
   margin-top: 8px;
   font: 400 12px var(--font-sans);
-  color: #3aa66f;
+  color: var(--status-success);
 }
 /* from globals.css:5740-5748 */
 .tx-audit-card,
@@ -1413,9 +1413,9 @@
 }
 /* from globals.css:5091-5095 */
 .ncp-badge-warn {
-  color: var(--ow-status-warning);
-  border-color: color-mix(in srgb, var(--ow-status-warning) 32%, transparent);
-  background: color-mix(in srgb, var(--ow-status-warning) 12%, transparent);
+  color: var(--status-warn);
+  border-color: color-mix(in srgb, var(--status-warn) 32%, transparent);
+  background: color-mix(in srgb, var(--status-warn) 12%, transparent);
 }
 /* from globals.css:5096-5100 */
 .ncp-badge-danger {
