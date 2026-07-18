@@ -1,54 +1,40 @@
 /**
- * P5-5 T3 — OAuth login flow wrapper
+ * P5-5 / P9 2A — OAuth login flow wrapper
  *
- * Wraps pi-ai's `openaiCodexOAuthProvider.login()` with:
+ * Wraps ProviderAdapter.login with:
  *   - per-app concurrency lock (only one active flow at a time)
  *   - AbortController for `oauth:cancel` IPC
  *   - 5-minute timeout
- *   - progress event emission through an injected emit function
- *
- * Reference: spec docs/superpowers/specs/2026-05-28-p5-5-oauth-codex-
- * design.md §4.
+ *   - discriminated progress events (browser / manual-code / device-code)
  */
 import { shell } from 'electron'
 import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
 import type { OauthStore } from './oauth-store'
 import { adapterForOauthProvider } from '../providers/adapter/adapters'
-import type { OAuthProviderKey } from '../../shared/ipc-contract'
+import type { OAuthProviderKey, OauthProgressEvent } from '../../shared/ipc-contract'
 
-export type OauthProgressEmit = (payload: {
-  providerId: string
-  message: string
-  kind?: 'info' | 'warn' | 'error' | 'done' | 'awaiting-code'
-}) => void
+export type OauthProgressEmit = (payload: OauthProgressEvent) => void
 
 export interface OauthFlowDeps {
   store: OauthStore
   emit: OauthProgressEmit
-  /**
-   * Called after successful login + storage. Implementations wire this
-   * to providerStore.update() to set `oauthTokenRef` and `useOauth:
-   * true` on the matching ProviderProfile, then broadcast session-
-   * updated.
-   */
   onLoginSuccess: (input: { providerId: string; oauthTokenRef: string }) => void
-  /** Resolve the pi-ai OAuth provider key for a given providerId
-   *  (ProviderProfile.presetId → PRESET_CATALOG.oauthProviderKey, or a
-   *  bare preset id for preset-drafts). Injected so the flow stays
-   *  provider-agnostic. */
   resolveOauthProviderKey: (providerId: string) => OAuthProviderKey
-  /** Default 5 * 60_000 ms. Tests override to keep wall-clock cheap. */
   timeoutMs?: number
-  /** For tests: override the actual login function. */
   loginOverride?: (callbacks: {
     onAuth: (info: { url: string; instructions?: string }) => void
     onPrompt: (prompt: { message: string }) => Promise<string>
     onProgress?: (message: string) => void
     onManualCodeInput?: () => Promise<string>
+    notify?: (event: {
+      type: 'device_code'
+      userCode: string
+      verificationUri: string
+      expiresIn?: number
+    }) => void
     originator?: string
     signal?: AbortSignal
   }) => Promise<OAuthCredentials>
-  /** For tests: override shell.openExternal. Default uses Electron's. */
   openExternalOverride?: (url: string) => Promise<void>
 }
 
@@ -57,13 +43,6 @@ interface ActiveFlow {
   abortController: AbortController
   startedAt: string
   currentMessage: string
-  /**
-   * P5-5 follow-up: when pi-ai's flow can't auto-redirect (firewall /
-   * port collision / network), it calls onPrompt/onManualCodeInput
-   * expecting the user to paste the authorization code from the URL.
-   * We expose this via `submitCode(code)` IPC and stash the resolver
-   * here while waiting.
-   */
   pendingCodeResolver: ((code: string) => void) | null
 }
 
@@ -99,11 +78,6 @@ export class OauthFlow {
     return { ok: true }
   }
 
-  /**
-   * P5-5 follow-up: deliver a user-pasted authorization code into the
-   * waiting login flow. Returns no-pending if no flow is currently
-   * blocked on manual code input.
-   */
   submitCode(input: { code: string }):
     | { ok: true }
     | { ok: false; error: 'no-pending' | 'no-active-flow' } {
@@ -115,9 +89,6 @@ export class OauthFlow {
     return { ok: true }
   }
 
-  /** Begin OAuth login for the given providerId. Returns immediately
-   *  with start status; actual completion fires through emit + the
-   *  provider store update on success. */
   async startLogin(input: { providerId: string }): Promise<StartLoginResult> {
     if (this.active) {
       return { ok: false, error: 'oauth-in-progress' }
@@ -134,17 +105,19 @@ export class OauthFlow {
     }
     this.active = flow
 
-    const emit = (
+    const emitStatus = (
       message: string,
       kind: 'info' | 'warn' | 'error' | 'done' | 'awaiting-code' = 'info',
     ) => {
       flow.currentMessage = message
-      this.deps.emit({ providerId: input.providerId, message, kind })
+      this.deps.emit({
+        providerId: input.providerId,
+        phase: 'status',
+        message,
+        kind,
+      })
     }
 
-    // P5-5 follow-up: manual code paste fallback. pi-ai's onPrompt /
-    // onManualCodeInput callbacks return a Promise that the UI
-    // resolves via the `oauth:submit-code` IPC.
     const awaitManualCode = () =>
       new Promise<string>((resolve, reject) => {
         if (abortController.signal.aborted) {
@@ -152,7 +125,14 @@ export class OauthFlow {
           return
         }
         flow.pendingCodeResolver = resolve
-        emit('请从浏览器复制授权码后粘贴到此处', 'awaiting-code')
+        const message = '请从浏览器复制授权码后粘贴到此处'
+        flow.currentMessage = message
+        this.deps.emit({
+          providerId: input.providerId,
+          phase: 'manual-code',
+          message,
+          kind: 'awaiting-code',
+        })
         abortController.signal.addEventListener('abort', () => {
           if (flow.pendingCodeResolver === resolve) {
             flow.pendingCodeResolver = null
@@ -165,32 +145,57 @@ export class OauthFlow {
     const timeoutId = setTimeout(() => {
       if (this.active === flow) {
         abortController.abort()
-        emit('授权超时 (5 分钟未完成)', 'error')
+        emitStatus('授权超时 (5 分钟未完成)', 'error')
       }
     }, timeoutMs)
 
     try {
-      emit('开启本地回调监听…')
+      emitStatus('开启本地回调监听…')
 
       const openExternal =
         this.deps.openExternalOverride ?? ((url: string) => shell.openExternal(url))
 
       const callbacks = {
         onAuth: (info: { url: string; instructions?: string }) => {
-          emit('正在打开浏览器登录页…')
+          flow.currentMessage = '正在打开浏览器登录页…'
+          this.deps.emit({
+            providerId: input.providerId,
+            phase: 'browser',
+            message: flow.currentMessage,
+            uri: info.url,
+            kind: 'info',
+          })
           void openExternal(info.url)
         },
-        // pi-ai falls back to onPrompt when its local callback server
-        // can't be reached (firewall / port / browser security). We
-        // hand off to the manual-paste path so users can copy the
-        // code from the post-auth URL and paste it in the UI.
         onPrompt: async (_prompt: { message: string }) => awaitManualCode(),
-        // onManualCodeInput races with browser callback; either path
-        // completes the flow. Expose immediately so the user sees the
-        // paste field as soon as the browser opens.
         onManualCodeInput: () => awaitManualCode(),
+        notify: (event: {
+          type: 'device_code'
+          userCode: string
+          verificationUri: string
+          intervalSeconds?: number
+          expiresInSeconds?: number
+        }) => {
+          const message = `设备码授权：在浏览器打开 ${event.verificationUri} 并输入 ${event.userCode}`
+          flow.currentMessage = message
+          this.deps.emit({
+            providerId: input.providerId,
+            phase: 'device-code',
+            message,
+            userCode: event.userCode,
+            verificationUri: event.verificationUri,
+            ...(typeof event.expiresInSeconds === 'number'
+              ? {
+                  expiresAt: new Date(
+                    Date.now() + event.expiresInSeconds * 1000,
+                  ).toISOString(),
+                }
+              : {}),
+            kind: 'awaiting-code',
+          })
+        },
         onProgress: (message: string) => {
-          emit(message)
+          emitStatus(message)
         },
         signal: abortController.signal,
       }
@@ -200,11 +205,22 @@ export class OauthFlow {
         ? await this.deps.loginOverride(callbacks)
         : await adapterForOauthProvider(oauthProviderKey).login(callbacks)
 
-      emit('授权码已收到，正在交换 token…')
-      const ref = this.deps.store.save(input.providerId, credentials, oauthProviderKey)
-      emit('授权完成，绑定中…')
+      emitStatus('授权码已收到，正在交换 token…')
+      const credExtras = credentials as unknown as { email?: unknown }
+      const email = typeof credExtras.email === 'string' ? credExtras.email : undefined
+      const ref = this.deps.store.save(
+        input.providerId,
+        credentials,
+        oauthProviderKey,
+        undefined,
+        {
+          label: email ?? oauthProviderKey,
+          ...(email ? { email } : {}),
+        },
+      )
+      emitStatus('授权完成，绑定中…')
       this.deps.onLoginSuccess({ providerId: input.providerId, oauthTokenRef: ref })
-      emit('授权成功', 'done')
+      emitStatus('授权成功', 'done')
 
       return { ok: true }
     } catch (err) {
@@ -212,18 +228,15 @@ export class OauthFlow {
         (err as Error)?.name === 'AbortError' ||
         abortController.signal.aborted
       ) {
-        // Distinguish timeout (which sets aborted via the setTimeout
-        // above) from user-cancel by checking whether the timeout
-        // handler had already fired its emit.
         const wasTimedOut = flow.currentMessage.includes('超时')
         if (wasTimedOut) {
           return { ok: false, error: 'timeout', message: flow.currentMessage }
         }
-        emit('用户取消了授权', 'warn')
+        emitStatus('用户取消了授权', 'warn')
         return { ok: false, error: 'cancelled' }
       }
       const message = err instanceof Error ? err.message : String(err)
-      emit(`授权失败: ${message}`, 'error')
+      emitStatus(`授权失败: ${message}`, 'error')
       return { ok: false, error: 'pi-ai-error', message }
     } finally {
       clearTimeout(timeoutId)

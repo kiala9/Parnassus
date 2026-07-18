@@ -212,6 +212,12 @@ export interface ProviderProfile {
    * Canonical auth mode. Persist truth for dispatch; `useOauth` /
    * `oauthTokenRef` remain compatibility projections for unchanged UI.
    */
+  /**
+   * Canonical auth mode. Persist truth for dispatch; `useOauth` /
+   * `oauthTokenRef` remain compatibility projections for unchanged UI.
+   * Fail-closed OAuth delete retains `oauth` with cleared refs and
+   * `isEnabled: false` — never invent a third authMode value.
+   */
   authMode?: 'api_key' | 'oauth'
   /**
    * Active OAuth credential ref in OauthStore. Canonical sibling of
@@ -252,6 +258,53 @@ export type OAuthProviderKey =
   | 'google-antigravity'
   | 'github-copilot'
   | 'vertex-ai'
+
+/** P9 2A — non-secret OAuth account row for settings UI. */
+export interface OauthAccountSummary {
+  ref: string
+  label: string
+  email?: string
+  providerId: string
+  oauthProviderKey?: OAuthProviderKey
+  /** `invalid` = corrupt / undecryptable; still listed, never silently dropped. */
+  status: 'valid' | 'invalid'
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * P9 2A — discriminated OAuth progress (browser / manual code / device code).
+ * `message` retained for legacy progress strips.
+ */
+export type OauthProgressEvent =
+  | {
+      providerId: string
+      phase: 'browser'
+      message: string
+      uri: string
+      kind?: 'info' | 'warn'
+    }
+  | {
+      providerId: string
+      phase: 'manual-code'
+      message: string
+      kind?: 'info' | 'warn' | 'awaiting-code'
+    }
+  | {
+      providerId: string
+      phase: 'device-code'
+      message: string
+      userCode: string
+      verificationUri?: string
+      expiresAt?: string
+      kind?: 'info' | 'warn' | 'awaiting-code'
+    }
+  | {
+      providerId: string
+      phase: 'status'
+      message: string
+      kind?: 'info' | 'warn' | 'error' | 'done' | 'awaiting-code'
+    }
 
 export interface PresetProvider {
   id: string
@@ -1104,11 +1157,15 @@ export interface IpcRequest {
   'session:toggle-pin':       { id: string }
   'session:clear-messages':   { sessionId: string }
 
-  // === P5-5 — OAuth ===
+  // === P5-5 / P9 2A — OAuth ===
   'oauth:start':              { providerId: string }
   'oauth:status':             Record<string, never>
   'oauth:cancel':             Record<string, never>
   'oauth:submit-code':        { code: string }
+  'oauth:list-accounts':      { providerId?: string }
+  'oauth:rename-account':     { ref: string; label: string }
+  'oauth:select-account':     { providerId: string; ref: string }
+  'oauth:delete-account':     { providerId: string; ref: string }
 
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            { scope: ScopeRef }
@@ -1458,11 +1515,15 @@ export interface IpcResponse {
   'session:toggle-pin':       SessionRef
   'session:clear-messages':   SessionRef
 
-  // === P5-5 — OAuth ===
+  // === P5-5 / P9 2A — OAuth ===
   'oauth:start':              { ok: true } | { ok: false; error: 'oauth-in-progress' | 'cancelled' | 'timeout' | 'pi-ai-error'; message?: string }
   'oauth:status':             { active: false } | { active: true; providerId: string; startedAt: string; currentMessage: string }
   'oauth:cancel':             { ok: true }
   'oauth:submit-code':        { ok: true } | { ok: false; error: 'no-pending' | 'no-active-flow' }
+  'oauth:list-accounts':      { accounts: OauthAccountSummary[] }
+  'oauth:rename-account':     { account: OauthAccountSummary }
+  'oauth:select-account':     { ok: true } | { ok: false; error: 'not-found' | 'invalid' | 'provider-mismatch'; message?: string }
+  'oauth:delete-account':     { ok: true; disconnected: boolean } | { ok: false; error: 'not-found'; message?: string }
 
   // === NEW in P2-1 — UI state ===
   'ui-state:read':            UiState
@@ -1852,8 +1913,8 @@ export interface RendererEvents {
     seq?: number
   }
 
-  // P5-5 — OAuth progress strip in ProviderForm
-  'event:oauth-progress':     { providerId: string; message: string; kind?: 'info' | 'warn' | 'error' | 'done' | 'awaiting-code' }
+  // P5-5 / P9 2A — OAuth progress (discriminated phases)
+  'event:oauth-progress':     OauthProgressEvent
 
   // === NEW in P6-1 — Routing ===
   'event:routing-updated':    RouterConfig

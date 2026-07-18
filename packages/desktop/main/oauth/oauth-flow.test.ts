@@ -5,13 +5,73 @@ import type { OauthStore } from './oauth-store'
 import { OAUTH_PROVIDERS } from './oauth-providers'
 
 const mockedOAuthProviders = vi.hoisted(() => {
-  const anthropicLogin = vi.fn(async () => ({ refresh: 'an-r', access: 'an-a', expires: Date.now() + 3600_000 }))
+  const anthropicLogin = vi.fn(async () => ({
+    refresh: 'an-r',
+    access: 'an-a',
+    expires: Date.now() + 3600_000,
+  }))
   return {
     'openai-codex': {
-      login: vi.fn(async () => ({ refresh: 'cx-r', access: 'cx-a', expires: Date.now() + 3600_000 })),
-      refresh: vi.fn(),
+      login: vi.fn(async () => ({
+        refresh: 'cx-r',
+        access: 'cx-a',
+        expires: Date.now() + 3600_000,
+      })),
+      refresh: vi.fn(async () => ({
+        refresh: 'cx-r2',
+        access: 'cx-a2',
+        expires: Date.now() + 3600_000,
+      })),
     },
-    anthropic: { login: anthropicLogin, refresh: vi.fn() },
+    anthropic: {
+      login: anthropicLogin,
+      refresh: vi.fn(async () => ({
+        refresh: 'an-r2',
+        access: 'an-a2',
+        expires: Date.now() + 3600_000,
+      })),
+    },
+    xai: {
+      login: vi.fn(async (cb: {
+        notify?: (e: {
+          type: 'device_code'
+          userCode: string
+          verificationUri: string
+          expiresInSeconds?: number
+        }) => void
+      }) => {
+        cb.notify?.({
+          type: 'device_code',
+          userCode: 'WXYZ-9999',
+          verificationUri: 'https://x.ai/device',
+          expiresInSeconds: 120,
+        })
+        return {
+          refresh: 'x-r',
+          access: 'x-a',
+          expires: Date.now() + 3600_000,
+        }
+      }),
+      refresh: vi.fn(async () => ({
+        refresh: 'x-r2',
+        access: 'x-a2',
+        expires: Date.now() + 3600_000,
+      })),
+    },
+    'google-antigravity': {
+      login: vi.fn(async () => ({
+        refresh: 'ag-r',
+        access: 'ag-a',
+        expires: Date.now() + 3600_000,
+        projectId: 'proj-1',
+      })),
+      refresh: vi.fn(async (c: { refresh: string; projectId?: string }) => ({
+        refresh: 'ag-r2',
+        access: 'ag-a2',
+        expires: Date.now() + 3600_000,
+        projectId: c.projectId ?? 'proj-1',
+      })),
+    },
   }
 })
 
@@ -83,7 +143,13 @@ describe('OauthFlow (P5-5 T3)', () => {
     const flow = new OauthFlow(deps)
     const result = await flow.startLogin({ providerId: 'profile-1' })
     expect(result).toEqual({ ok: true })
-    expect(store.save).toHaveBeenCalledWith('profile-1', expect.objectContaining({ refresh: 'r' }), 'openai-codex')
+    expect(store.save).toHaveBeenCalledWith(
+      'profile-1',
+      expect.objectContaining({ refresh: 'r' }),
+      'openai-codex',
+      undefined,
+      expect.objectContaining({ label: 'openai-codex' }),
+    )
     expect(successSpy).toHaveBeenCalledWith({ providerId: 'profile-1', oauthTokenRef: 'ref-test' })
     const messages = emitSpy.mock.calls.map((c) => c[0].message)
     expect(messages).toContain('授权成功')
@@ -192,6 +258,168 @@ describe('OauthFlow (P5-5 T3)', () => {
     const res = await flow.startLogin({ providerId: 'anthropic' })
     expect(res.ok).toBe(true)
     expect(OAUTH_PROVIDERS['anthropic']!.login).toHaveBeenCalled()
-    expect(save).toHaveBeenCalledWith('anthropic', expect.objectContaining({ access: 'an-a' }), 'anthropic')
+    expect(save).toHaveBeenCalledWith(
+      'anthropic',
+      expect.objectContaining({ access: 'an-a' }),
+      'anthropic',
+      undefined,
+      expect.objectContaining({ label: 'anthropic' }),
+    )
+  })
+
+  it('emits discriminated browser / manual-code / device-code progress with URI and userCode', async () => {
+    const { deps, emitSpy } = makeDeps({
+      loginOverride: vi.fn(async (cb) => {
+        cb.onAuth({ url: 'https://auth.example/browser' })
+        const manual = cb.onManualCodeInput?.()
+        void manual
+        cb.notify?.({
+          type: 'device_code',
+          userCode: 'WXYZ-9999',
+          verificationUri: 'https://x.ai/device',
+          expiresInSeconds: 120,
+        })
+        // resolve manual promptly so flow can finish if awaited — but we don't await it
+        return makeCreds()
+      }),
+      resolveOauthProviderKey: () => 'xai',
+    })
+    const flow = new OauthFlow(deps)
+    await flow.startLogin({ providerId: 'xai-profile' })
+    const phases = emitSpy.mock.calls.map((c) => c[0].phase)
+    expect(phases).toContain('browser')
+    expect(phases).toContain('device-code')
+    const browser = emitSpy.mock.calls.map((c) => c[0]).find((e) => e.phase === 'browser')
+    expect(browser).toMatchObject({ uri: 'https://auth.example/browser' })
+    const device = emitSpy.mock.calls.map((c) => c[0]).find((e) => e.phase === 'device-code')
+    expect(device).toMatchObject({
+      userCode: 'WXYZ-9999',
+      verificationUri: 'https://x.ai/device',
+    })
+    expect(typeof device.expiresAt).toBe('string')
+  })
+
+  it('four-provider loginOverride paths save with matching oauthProviderKey', async () => {
+    for (const key of ['openai-codex', 'anthropic', 'xai', 'google-antigravity'] as const) {
+      const save = vi.fn(() => `ref-${key}`)
+      const flow = new OauthFlow({
+        store: { save } as unknown as OauthStore,
+        emit: vi.fn(),
+        onLoginSuccess: vi.fn(),
+        resolveOauthProviderKey: () => key,
+        loginOverride: async () =>
+          key === 'google-antigravity'
+            ? { ...makeCreds(), projectId: 'proj-1' }
+            : makeCreds(),
+      })
+      const res = await flow.startLogin({ providerId: `profile-${key}` })
+      expect(res.ok).toBe(true)
+      expect(save).toHaveBeenCalledWith(
+        `profile-${key}`,
+        expect.objectContaining({ access: 'a' }),
+        key,
+        undefined,
+        expect.objectContaining({ label: key }),
+      )
+    }
+  })
+
+  it('production path: adapterForOauthProvider login for all four providers', async () => {
+    for (const key of ['openai-codex', 'anthropic', 'xai', 'google-antigravity'] as const) {
+      const save = vi.fn(() => `ref-prod-${key}`)
+      const emit = vi.fn()
+      const flow = new OauthFlow({
+        store: { save } as unknown as OauthStore,
+        emit,
+        onLoginSuccess: vi.fn(),
+        resolveOauthProviderKey: () => key,
+        // no loginOverride — must go through adapterForOauthProvider → getOAuthProvider
+      })
+      const res = await flow.startLogin({ providerId: `prod-${key}` })
+      expect(res.ok).toBe(true)
+      expect(OAUTH_PROVIDERS[key]!.login).toHaveBeenCalled()
+      expect(save).toHaveBeenCalledWith(
+        `prod-${key}`,
+        expect.objectContaining({
+          access: expect.any(String),
+          refresh: expect.any(String),
+        }),
+        key,
+        undefined,
+        expect.objectContaining({ label: key }),
+      )
+      if (key === 'xai') {
+        const device = emit.mock.calls.map((c) => c[0]).find((e) => e.phase === 'device-code')
+        expect(device).toMatchObject({
+          userCode: 'WXYZ-9999',
+          verificationUri: 'https://x.ai/device',
+        })
+      }
+      if (key === 'google-antigravity') {
+        expect(save).toHaveBeenCalledWith(
+          `prod-${key}`,
+          expect.objectContaining({ projectId: 'proj-1' }),
+          key,
+          undefined,
+          expect.objectContaining({ label: key }),
+        )
+      }
+    }
+  })
+
+  it('production path: adapter refresh for all four providers via store', async () => {
+    // Covered at store/adapter boundary: OauthStore.refresh → adapterForOauthProvider.
+    // Import real store path with mocked providers (same mock as this file).
+    const { OauthStore } = await import('./oauth-store')
+    const { mkdtempSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const tmp = mkdtempSync(join(tmpdir(), 'oauth-flow-refresh-'))
+    try {
+      const cases = [
+        {
+          key: 'openai-codex' as const,
+          providerId: 'openai',
+          creds: { refresh: 'cx-r1', access: 'cx-a1', expires: 1 },
+          expectAccess: 'cx-a2',
+        },
+        {
+          key: 'anthropic' as const,
+          providerId: 'anthropic',
+          creds: { refresh: 'an-r1', access: 'an-a1', expires: 1 },
+          expectAccess: 'an-a2',
+        },
+        {
+          key: 'xai' as const,
+          providerId: 'xai',
+          creds: { refresh: 'x-r1', access: 'x-a1', expires: 1 },
+          expectAccess: 'x-a2',
+        },
+        {
+          key: 'google-antigravity' as const,
+          providerId: 'ag',
+          creds: {
+            refresh: 'ag-r1',
+            access: 'ag-a1',
+            expires: 1,
+            projectId: 'proj-1',
+          },
+          expectAccess: 'ag-a2',
+        },
+      ]
+      for (const c of cases) {
+        const file = join(tmp, `${c.key}.json`)
+        const store = new OauthStore({ file, encryptionAvailable: false })
+        const ref = store.save(c.providerId, c.creds, c.key)
+        const fresh = await store.refresh(ref)
+        expect(fresh.access).toBe(c.expectAccess)
+        expect(OAUTH_PROVIDERS[c.key]!.refresh).toHaveBeenCalled()
+        if (c.key === 'google-antigravity') {
+          expect(fresh).toMatchObject({ projectId: 'proj-1' })
+        }
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })

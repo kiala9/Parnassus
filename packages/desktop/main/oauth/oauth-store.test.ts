@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
@@ -134,12 +134,109 @@ describe('OauthStore', () => {
     expect(store.get('nope')).toBeUndefined()
   })
 
-  it('corrupt JSON on disk falls back to empty store rather than throw', () => {
+  it('corrupt JSON on disk surfaces recovery/invalid health, not a silent empty success', () => {
     const file = join(tmp, 'oauth.json')
     require('node:fs').writeFileSync(file, '{not valid json', 'utf-8')
     const store = new OauthStore({ file, encryptionAvailable: true })
-    // Should not throw; treats as empty.
-    expect(store.get('any-ref')).toBeUndefined()
+    expect(store.getHealth()).toMatchObject({ status: 'corrupt' })
+    const listed = store.listAccounts()
+    expect(listed).toHaveLength(1)
+    expect(listed[0]?.status).toBe('invalid')
+    expect(listed[0]?.label).toMatch(/损坏/)
+    expect(JSON.stringify(listed[0])).not.toMatch(/access|refresh|secret/i)
+  })
+
+  it('durably migrates v1 plaintext store to v2 with meta and retains credentials', () => {
+    const file = join(tmp, 'oauth-v1.json')
+    const v1 = {
+      _meta: { version: 1, encrypted: false },
+      credentials: {
+        'oauth-legacy': {
+          providerId: 'openai',
+          oauthProviderKey: 'openai-codex',
+          plaintext: makeCreds({ access: 'legacy-a', refresh: 'legacy-r' }),
+        },
+      },
+    }
+    writeFileSync(file, JSON.stringify(v1), 'utf-8')
+    const store = new OauthStore({ file, encryptionAvailable: false })
+    expect(store.get('oauth-legacy')).toMatchObject({ access: 'legacy-a', refresh: 'legacy-r' })
+    const listed = store.listAccounts('openai')
+    expect(listed).toHaveLength(1)
+    expect(listed[0]?.status).toBe('valid')
+    expect(listed[0]?.label).toBe('openai')
+    const reloaded = JSON.parse(readFileSync(file, 'utf-8')) as {
+      _meta: { version: number }
+      credentials: Record<string, { meta?: { label: string } }>
+    }
+    expect(reloaded._meta.version).toBe(2)
+    expect(reloaded.credentials['oauth-legacy']?.meta?.label).toBe('openai')
+  })
+
+  it('malformed plaintext / structural / decrypted corruption stay invalid; valid siblings survive', () => {
+    const file = join(tmp, 'oauth-mixed.json')
+    writeFileSync(
+      file,
+      JSON.stringify({
+        _meta: { version: 2, encrypted: false },
+        credentials: {
+          good: {
+            providerId: 'openai',
+            oauthProviderKey: 'openai-codex',
+            plaintext: makeCreds({ access: 'good-a' }),
+            meta: {
+              label: 'Good',
+              createdAt: '2026-01-01T00:00:00.000Z',
+              updatedAt: '2026-01-01T00:00:00.000Z',
+            },
+          },
+          badPlain: {
+            providerId: 'openai',
+            plaintext: { access: 1, refresh: null },
+            meta: {
+              label: 'BadPlain',
+              createdAt: '2026-01-02T00:00:00.000Z',
+              updatedAt: '2026-01-02T00:00:00.000Z',
+            },
+          },
+          structural: {
+            providerId: 'openai',
+            // neither plaintext nor encrypted
+            meta: {
+              label: 'Structural',
+              createdAt: '2026-01-03T00:00:00.000Z',
+              updatedAt: '2026-01-03T00:00:00.000Z',
+            },
+          },
+        },
+      }),
+      'utf-8',
+    )
+    const store = new OauthStore({ file, encryptionAvailable: false })
+    const listed = store.listAccounts('openai')
+    expect(listed.map((a) => a.ref).sort()).toEqual(['badPlain', 'good', 'structural'])
+    expect(listed.find((a) => a.ref === 'good')?.status).toBe('valid')
+    expect(listed.find((a) => a.ref === 'badPlain')?.status).toBe('invalid')
+    expect(listed.find((a) => a.ref === 'structural')?.status).toBe('invalid')
+    expect(store.get('good')?.access).toBe('good-a')
+    expect(store.get('badPlain')).toBeUndefined()
+    expect(JSON.stringify(listed)).not.toContain('good-a')
+  })
+
+  it('encrypted ciphertext that decrypts to invalid JSON/shape is invalid, not truthy-valid', () => {
+    const file = join(tmp, 'oauth-enc-bad.json')
+    const store = new OauthStore({ file, encryptionAvailable: true })
+    const ref = store.save('openai', makeCreds(), 'openai-codex')
+    const raw = JSON.parse(readFileSync(file, 'utf-8')) as {
+      credentials: Record<string, { encrypted?: string }>
+    }
+    raw.credentials[ref]!.encrypted = Buffer.from(JSON.stringify({ access: 'only' }), 'utf-8').toString(
+      'base64',
+    )
+    writeFileSync(file, JSON.stringify(raw))
+    const reopened = new OauthStore({ file, encryptionAvailable: true })
+    expect(reopened.get(ref)).toBeUndefined()
+    expect(reopened.listAccounts('openai')[0]?.status).toBe('invalid')
   })
 
   it('refresh dispatches to the provider stored on the entry and returns full credentials', async () => {
@@ -282,5 +379,51 @@ describe('OauthStore', () => {
       projectId: 'rising-fact-p41fc',
     })
     expect(store.get(ref)?.projectId).toBe('rising-fact-p41fc')
+  })
+
+  it('listAccounts exposes summaries without tokens; rename updates label', () => {
+    const file = join(tmp, 'oauth.json')
+    const store = new OauthStore({ file, encryptionAvailable: false })
+    const ref = store.save(
+      'openai',
+      makeCreds({ access: 'secret-token' }),
+      'openai-codex',
+      undefined,
+      { label: 'Work', email: 'a@example.com' },
+    )
+    const listed = store.listAccounts('openai')
+    expect(listed).toHaveLength(1)
+    expect(listed[0]).toMatchObject({
+      ref,
+      label: 'Work',
+      email: 'a@example.com',
+      providerId: 'openai',
+      oauthProviderKey: 'openai-codex',
+      status: 'valid',
+    })
+    expect(JSON.stringify(listed[0])).not.toContain('secret-token')
+    expect(JSON.stringify(listed[0])).not.toContain('rt-abc')
+
+    const renamed = store.rename(ref, 'Personal')
+    expect(renamed.label).toBe('Personal')
+    expect(store.listAccounts('openai')[0]?.label).toBe('Personal')
+  })
+
+  it('corrupt / undecryptable account remains visible as invalid', () => {
+    const file = join(tmp, 'oauth.json')
+    const store = new OauthStore({ file, encryptionAvailable: true })
+    const ref = store.save('openai', makeCreds(), 'openai-codex')
+    // Corrupt ciphertext on disk then re-open store.
+    const raw = JSON.parse(readFileSync(file, 'utf-8')) as {
+      credentials: Record<string, { encrypted?: string; providerId: string }>
+    }
+    raw.credentials[ref]!.encrypted = Buffer.from('not-valid-cipher').toString('base64')
+    writeFileSync(file, JSON.stringify(raw))
+    const reopened = new OauthStore({ file, encryptionAvailable: true })
+    expect(reopened.get(ref)).toBeUndefined()
+    const listed = reopened.listAccounts('openai')
+    expect(listed).toHaveLength(1)
+    expect(listed[0]?.status).toBe('invalid')
+    expect(listed[0]?.ref).toBe(ref)
   })
 })

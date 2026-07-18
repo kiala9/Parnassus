@@ -21,11 +21,18 @@ export function resolveConnectionAuth(
   profile: ProviderProfile,
   oauthStore: OauthStore | undefined,
 ): RequestAuth {
+  if (!profile.isEnabled) {
+    throw new Error(
+      'ProviderDisabled: provider is disabled until auth is explicitly re-enabled',
+    )
+  }
   const adapter = adapterForProfile(profile)
   const ref = oauthRefOf(profile)
   if (isOauthEnabled(profile)) {
     if (!ref) {
-      throw new Error('OAuthMissingAccountRef: authMode oauth requires activeOauthAccountRef')
+      throw new Error(
+        'AuthDisconnected: OAuth mode has no active account; API key is not used until explicitly selected',
+      )
     }
     if (!oauthStore) {
       throw new Error('OAuthMissingStore: connection test requires OauthStore for OAuth profile')

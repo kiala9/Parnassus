@@ -193,10 +193,8 @@ export function canonicalizeAuthFields<T extends {
   if (authMode !== 'api_key' && authMode !== 'oauth') {
     authMode = profile.useOauth === true && ref ? 'oauth' : 'api_key'
   }
-  // Never persist oauth mode without a resolved active ref (deleted account → disconnect).
-  if (authMode === 'oauth' && !ref) {
-    authMode = 'api_key'
-  }
+  // Fail-closed OAuth delete may retain authMode=oauth with cleared refs
+  // (paired with isEnabled=false). Do not auto-fallback to api_key.
 
   const useOauth = authMode === 'oauth'
   const next: T = {
@@ -494,6 +492,32 @@ export const providerStore = {
 
   writeLastTest(id: string, lastTest: NonNullable<ProviderProfile['lastTest']>): void {
     this.update(id, { lastTest })
+  },
+
+  /**
+   * Fail-closed OAuth disconnect (plan union stays api_key | oauth):
+   * retain `authMode: 'oauth'`, clear active refs, set `isEnabled: false`.
+   * Retained API keys must NOT become usable until the author explicitly
+   * switches to api_key or completes a new OAuth login. Does not auto-select
+   * sibling OAuth accounts.
+   */
+  disconnectOauth(id: string): ProviderProfile {
+    const profiles = loadProfiles()
+    const idx = profiles.findIndex((p) => p.id === id)
+    if (idx === -1) throw new Error(`ProviderStore.disconnectOauth: not found: ${id}`)
+    const current = toDecrypted(profiles[idx]!)
+    const next = canonicalizeAuthFields({
+      ...current,
+      authMode: 'oauth' as const,
+      useOauth: true,
+      isEnabled: false,
+    })
+    delete (next as { activeOauthAccountRef?: string }).activeOauthAccountRef
+    delete (next as { oauthTokenRef?: string }).oauthTokenRef
+    const stored = toStored(next)
+    profiles[idx] = stored
+    saveProfiles(profiles)
+    return toRedacted(stored)
   },
 
   /**

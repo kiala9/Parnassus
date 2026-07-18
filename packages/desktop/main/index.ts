@@ -499,6 +499,7 @@ void app.whenReady().then(async () => {
           activeOauthAccountRef: oauthTokenRef,
           useOauth: true,
           oauthTokenRef,
+          isEnabled: true,
           ...(additions.length > 0
             ? { models: [...existing.models, ...additions] }
             : {}),
@@ -544,6 +545,30 @@ void app.whenReady().then(async () => {
       // from the patched profile + flipped state.
       const broadcast = makeBroadcast()
       broadcast('event:provider-changed', undefined as never)
+    },
+    onSelectAccount: ({ providerId, oauthTokenRef }) => {
+      const existing = providerStore.listWithKeys().find((p) => p.id === providerId)
+      if (!existing) {
+        throw new Error(`onSelectAccount: provider '${providerId}' not found`)
+      }
+      providerStore.update(providerId, {
+        authMode: 'oauth',
+        activeOauthAccountRef: oauthTokenRef,
+        useOauth: true,
+        oauthTokenRef,
+        isEnabled: true,
+      })
+      makeBroadcast()('event:provider-changed', undefined as never)
+    },
+    onDisconnectOauth: ({ providerId }) => {
+      const existing = providerStore.listWithKeys().find((p) => p.id === providerId)
+      if (!existing) return
+      providerStore.disconnectOauth(providerId)
+      makeBroadcast()('event:provider-changed', undefined as never)
+    },
+    getActiveOauthAccountRef: (providerId) => {
+      const profile = providerStore.listWithKeys().find((p) => p.id === providerId)
+      return profile?.activeOauthAccountRef ?? profile?.oauthTokenRef
     },
   })
   wireLogsTail()

@@ -365,6 +365,16 @@ declare global {
         status: () => Promise<IpcResponse['oauth:status']>
         cancel: () => Promise<IpcResponse['oauth:cancel']>
         submitCode: (code: string) => Promise<IpcResponse['oauth:submit-code']>
+        listAccounts: (providerId?: string) => Promise<IpcResponse['oauth:list-accounts']>
+        renameAccount: (ref: string, label: string) => Promise<IpcResponse['oauth:rename-account']>
+        selectAccount: (
+          providerId: string,
+          ref: string,
+        ) => Promise<IpcResponse['oauth:select-account']>
+        deleteAccount: (
+          providerId: string,
+          ref: string,
+        ) => Promise<IpcResponse['oauth:delete-account']>
       }
       uiState: {
         read: (scope: IpcRequest['ui-state:read']['scope']) => Promise<UiState>

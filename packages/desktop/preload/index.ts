@@ -682,6 +682,32 @@ const api = {
       ipcRenderer.invoke('oauth:cancel', {} satisfies IpcRequest['oauth:cancel']),
     submitCode: (code: string): Promise<IpcResponse['oauth:submit-code']> =>
       ipcRenderer.invoke('oauth:submit-code', { code } satisfies IpcRequest['oauth:submit-code']),
+    listAccounts: (providerId?: string): Promise<IpcResponse['oauth:list-accounts']> =>
+      ipcRenderer.invoke(
+        'oauth:list-accounts',
+        { ...(providerId !== undefined ? { providerId } : {}) } satisfies IpcRequest['oauth:list-accounts'],
+      ),
+    renameAccount: (ref: string, label: string): Promise<IpcResponse['oauth:rename-account']> =>
+      ipcRenderer.invoke(
+        'oauth:rename-account',
+        { ref, label } satisfies IpcRequest['oauth:rename-account'],
+      ),
+    selectAccount: (
+      providerId: string,
+      ref: string,
+    ): Promise<IpcResponse['oauth:select-account']> =>
+      ipcRenderer.invoke(
+        'oauth:select-account',
+        { providerId, ref } satisfies IpcRequest['oauth:select-account'],
+      ),
+    deleteAccount: (
+      providerId: string,
+      ref: string,
+    ): Promise<IpcResponse['oauth:delete-account']> =>
+      ipcRenderer.invoke(
+        'oauth:delete-account',
+        { providerId, ref } satisfies IpcRequest['oauth:delete-account'],
+      ),
   },
   uiState: {
     read: (scope: IpcRequest['ui-state:read']['scope']): Promise<UiState> =>

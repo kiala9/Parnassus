@@ -70,15 +70,41 @@ export function ProviderConnectionForm({
     setTestMsg('')
   }, [profile.id])
 
-  // Sync models + lastTest when parent updates them (e.g. after addModel IPC),
-  // without clobbering dirty user-edited fields like apiKey or baseURL.
+  // Sync server-owned fields when parent updates the same profile id
+  // (OAuth login / account select / active delete / addModel), without
+  // clobbering dirty user-edited fields like apiKey, baseURL, label, etc.
   useEffect(() => {
-    setDraft((d) => ({
-      ...d,
-      models: profile.models,
-      ...(profile.lastTest !== undefined ? { lastTest: profile.lastTest } : {}),
-    }))
-  }, [profile.models, profile.lastTest])
+    setDraft((d) => {
+      const next: ProviderProfile = {
+        ...d,
+        models: profile.models,
+        isEnabled: profile.isEnabled,
+      }
+      if (profile.authMode !== undefined) next.authMode = profile.authMode
+      if (profile.useOauth !== undefined) next.useOauth = profile.useOauth
+      else delete next.useOauth
+      if (profile.lastTest !== undefined) next.lastTest = profile.lastTest
+      if (profile.activeOauthAccountRef !== undefined) {
+        next.activeOauthAccountRef = profile.activeOauthAccountRef
+      } else {
+        delete next.activeOauthAccountRef
+      }
+      if (profile.oauthTokenRef !== undefined) {
+        next.oauthTokenRef = profile.oauthTokenRef
+      } else {
+        delete next.oauthTokenRef
+      }
+      return next
+    })
+  }, [
+    profile.models,
+    profile.lastTest,
+    profile.authMode,
+    profile.useOauth,
+    profile.activeOauthAccountRef,
+    profile.oauthTokenRef,
+    profile.isEnabled,
+  ])
 
   const setField = <K extends keyof ProviderProfile>(k: K, v: ProviderProfile[K]) =>
     setDraft((d) => ({ ...d, [k]: v }))
@@ -163,7 +189,9 @@ export function ProviderConnectionForm({
         profile={profile}
         {...(oauthProviderKey ? { oauthProviderKey } : {})}
         onUseOauthChange={async (useOauth) => {
-          await onSave({ useOauth })
+          // Explicit reconnect (OAuth enable or API-key switch) must re-enable
+          // the provider after fail-closed active-delete (isEnabled=false).
+          await onSave({ useOauth, isEnabled: true })
         }}
       />
 

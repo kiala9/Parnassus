@@ -755,5 +755,41 @@ describe('providerStore', () => {
       expect(stored?.activeOauthAccountRef).toBe('ref-new')
       expect(stored?.oauthTokenRef).toBe('ref-new')
     })
+
+    it('disconnectOauth fail-closed: clears refs, disables provider, keeps authMode oauth; no API-key fallback', async () => {
+      const providerStore = await loadProviderStore()
+      providerStore.add({
+        id: 'disc-1',
+        label: 'OpenAI',
+        kind: 'preset',
+        presetId: 'openai',
+        baseURL: 'https://api.openai.com/v1',
+        apiKeySource: 'manual',
+        apiKey: 'sk-still-there',
+        models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true, capabilities: [] }],
+        temperature: 0.7,
+        isEnabled: true,
+        authMode: 'oauth',
+        useOauth: true,
+        activeOauthAccountRef: 'ref-active',
+        oauthTokenRef: 'ref-active',
+      })
+      const out = providerStore.disconnectOauth('disc-1')
+      expect(out.authMode).toBe('oauth')
+      expect(out.useOauth).toBe(true)
+      expect(out.isEnabled).toBe(false)
+      expect(out.activeOauthAccountRef).toBeUndefined()
+      expect(out.oauthTokenRef).toBeUndefined()
+      expect(out.apiKey).toBe('***')
+      const { resolveConnectionAuth } = await import('./adapter/connection-auth')
+      expect(() =>
+        resolveConnectionAuth(
+          { ...out, apiKey: 'sk-still-there' },
+          {
+            get: () => ({ refresh: 'r', access: 'a', expires: 1 }),
+          } as never,
+        ),
+      ).toThrow(/ProviderDisabled|AuthDisconnected/)
+    })
   })
 })
