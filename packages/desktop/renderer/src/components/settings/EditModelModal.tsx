@@ -5,6 +5,7 @@ import type { ComposerModelOption } from "../../utils/model-selection";
 import { modelKey, reasoningEffortsForModel, reasoningLabel } from "../../utils/model-selection";
 import { IconStar, IconX, IconChevronDown } from "../icons";
 import { ChipSelect, type ChipSelectOption } from "../composer-menus/ChipSelect";
+import { ModelPicker } from "../model-picker/ModelPicker";
 
 interface EditModelModalProps {
   meta: { agent: AgentName; muse: string; role: string };
@@ -29,20 +30,22 @@ export function EditModelModal({
 }: EditModelModalProps) {
   const [draft, setDraft] = useState<ModelRoute>(model);
   const [advOpen, setAdvOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
 
   useEffect(() => {
     // Capture phase + stopPropagation so Escape closes only this modal, not the
     // parent SettingsModal (which has its own bubble-phase document handler).
-    // Matches AddModelModal / AddCustomProviderModal nested-modal isolation.
+    // ModelPicker registers its own capture Escape first; outer modal must
+    // decline while the picker is open so innermost wins.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
+      if (e.key !== "Escape") return;
+      if (modelPickerOpen) return;
+      e.stopPropagation();
+      onClose();
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, [onClose, modelPickerOpen]);
 
   const currentKey = modelKey(draft.provider, draft.model);
   const knownKeys = new Set(modelOptions.map((o) => o.key));
@@ -68,13 +71,6 @@ export function EditModelModal({
       ...d,
       tags: d.tags.includes(tag) ? d.tags.filter((t) => t !== tag) : [...d.tags, tag],
     }));
-
-  const modelChoices: ChipSelectOption<string>[] = [
-    ...(knownKeys.has(currentKey)
-      ? []
-      : [{ value: currentKey, label: `${draft.provider}/${draft.model}（unavailable）` }]),
-    ...modelOptions.map((o) => ({ value: o.key, label: o.model.name, sub: o.provider.label })),
-  ];
 
   const currentOption = modelOptions.find((o) => o.key === currentKey) ?? null;
   const supportedEfforts = reasoningEffortsForModel(currentOption);
@@ -118,12 +114,19 @@ export function EditModelModal({
         <div className="rt-modal-body">
           <div className="rt-modal-field">
             <label className="rt-modal-label">模型</label>
-            <ChipSelect
-              value={currentKey}
-              options={modelChoices}
-              onChange={onModelChange}
+            <ModelPicker
+              models={modelOptions}
+              selectedKey={currentKey}
+              open={modelPickerOpen}
+              onOpenChange={setModelPickerOpen}
+              onSelect={(key) => onModelChange(key)}
               ariaLabel="模型"
-              variant="form"
+              trigger={
+                <span className="model-picker-trigger-label">
+                  {currentOption?.model.name ?? `${draft.provider}/${draft.model}`}
+                  {!knownKeys.has(currentKey) ? "（unavailable）" : ""}
+                </span>
+              }
             />
           </div>
 

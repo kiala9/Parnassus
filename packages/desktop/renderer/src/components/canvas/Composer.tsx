@@ -114,6 +114,7 @@ export function Composer({
   const [selectedReasoning, setSelectedReasoning] = useState<ReasoningEffort | undefined>(undefined)
   const [attached, setAttached] = useState<ComposerAttachment[]>(initialAttachments)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const modelChipRef = useRef<HTMLButtonElement | null>(null)
   const { profiles } = useProviders()
   const { config: routingConfig, save: saveRouting } = useRoutingConfig()
 
@@ -412,6 +413,7 @@ export function Composer({
       <div className="composer-meta">
         <div className="composer-chip-wrap">
           <button
+            ref={modelChipRef}
             className={`composer-chip${openMenu === 'model' ? ' composer-chip-open' : ''}`}
             onClick={() => toggle('model')}
           >
@@ -426,6 +428,8 @@ export function Composer({
               models={modelOptions}
               selectedKey={activeModelKey}
               defaultKey={defaultModel?.key}
+              onDismiss={() => setOpenMenu(null)}
+              returnFocusRef={modelChipRef}
               onSelect={(key) => {
                 setSelectedModelKey(key)
                 setOpenMenu(null)

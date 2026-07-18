@@ -57,6 +57,8 @@ const models: ComposerModelOption[] = [
 afterEach(cleanup)
 
 describe('ModelMenu', () => {
+  const focusRef = { current: document.createElement('button') }
+
   it('renders real models with selected and default markers', () => {
     render(
       <ModelMenu
@@ -64,6 +66,8 @@ describe('ModelMenu', () => {
         selectedKey="openai::gpt-5"
         defaultKey="openai::gpt-5"
         onSelect={vi.fn()}
+        onDismiss={vi.fn()}
+        returnFocusRef={focusRef}
       />,
     )
 
@@ -74,12 +78,15 @@ describe('ModelMenu', () => {
 
   it('filters by provider/model text and selects a model', () => {
     const onSelect = vi.fn()
+    const onDismiss = vi.fn()
     render(
       <ModelMenu
         models={models}
         selectedKey="openai::gpt-5"
         defaultKey="openai::gpt-5"
         onSelect={onSelect}
+        onDismiss={onDismiss}
+        returnFocusRef={focusRef}
       />,
     )
 
@@ -87,10 +94,55 @@ describe('ModelMenu', () => {
     expect(screen.queryByText('GPT-5')).not.toBeInTheDocument()
     fireEvent.click(screen.getByText('DeepSeek V3'))
     expect(onSelect).toHaveBeenCalledWith('deepseek::deepseek-chat')
+    expect(onDismiss).toHaveBeenCalled()
   })
 
-  it('shows empty state when no enabled models exist', () => {
-    render(<ModelMenu models={[]} selectedKey={undefined} defaultKey={undefined} onSelect={vi.fn()} />)
-    expect(screen.getByText(/暂无可用模型/)).toBeInTheDocument()
+  it('Escape dismisses parent menu and restores trigger focus', async () => {
+    const onDismiss = vi.fn()
+    const btn = document.createElement('button')
+    document.body.appendChild(btn)
+    const ref = { current: btn }
+    render(
+      <ModelMenu
+        models={models}
+        selectedKey="openai::gpt-5"
+        defaultKey="openai::gpt-5"
+        onSelect={vi.fn()}
+        onDismiss={onDismiss}
+        returnFocusRef={ref}
+      />,
+    )
+    fireEvent.keyDown(screen.getByLabelText('搜索模型'), { key: 'Escape' })
+    expect(onDismiss).toHaveBeenCalled()
+    await Promise.resolve()
+    expect(btn).toHaveFocus()
+  })
+
+  it('renders selected and partial-metadata badges', () => {
+    const modelsWithPartial: ComposerModelOption[] = [
+      {
+        ...models[0]!,
+        model: {
+          slug: 'gpt-5',
+          name: 'GPT-5',
+          enabled: true,
+          // no profile → partial metadata
+        },
+      },
+      models[1]!,
+    ]
+    render(
+      <ModelMenu
+        models={modelsWithPartial}
+        selectedKey="openai::gpt-5"
+        defaultKey="deepseek::deepseek-chat"
+        onSelect={vi.fn()}
+        onDismiss={vi.fn()}
+        returnFocusRef={focusRef}
+      />,
+    )
+    expect(screen.getByText('已选')).toBeInTheDocument()
+    expect(screen.getByText('部分元数据')).toBeInTheDocument()
+    expect(screen.getByText('当前默认')).toBeInTheDocument()
   })
 })

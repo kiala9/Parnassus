@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { EditModelModal } from "./EditModelModal";
 import type { ModelRoute } from "@muses/writing-contracts";
 import type { ComposerModelOption } from "../../utils/model-selection";
@@ -33,11 +33,11 @@ describe("EditModelModal", () => {
     expect(saved.tags).toEqual(["filler"]);
   });
 
-  it("changing the model via the ChipSelect dropdown updates provider+model", () => {
+  it("changing the model via the ModelPicker updates provider+model", () => {
     const onSave = vi.fn();
     render(<EditModelModal meta={meta} model={base} isNew={false} modelOptions={options} onClose={() => {}} onSave={onSave} onDelete={() => {}} />);
-    fireEvent.click(screen.getByLabelText("模型"));            // open the dark dropdown
-    fireEvent.click(screen.getByText("Claude Sonnet 4.6"));   // pick the option
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
+    fireEvent.click(screen.getByText("Claude Sonnet 4.6"));
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     const saved = onSave.mock.calls[0]![0] as ModelRoute;
     expect(saved.model).toBe("claude-sonnet-4-6");
@@ -111,5 +111,31 @@ describe("EditModelModal", () => {
     const saved = onSave.mock.calls[0]![0] as ModelRoute;
     expect(saved.contextWindow).toBeUndefined();
     expect(saved.maxTokens).toBeUndefined();
+  });
+
+  it("Escape closes ModelPicker first and restores 模型 trigger focus; second Escape closes the modal", async () => {
+    const onClose = vi.fn();
+    render(
+      <EditModelModal
+        meta={meta}
+        model={base}
+        isNew={false}
+        modelOptions={options}
+        onClose={onClose}
+        onSave={() => {}}
+        onDelete={() => {}}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "模型" });
+    fireEvent.click(trigger);
+    expect(screen.getByLabelText("搜索模型")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape", bubbles: true });
+    expect(screen.queryByLabelText("搜索模型")).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(trigger).toHaveFocus();
+    });
+    fireEvent.keyDown(document, { key: "Escape", bubbles: true });
+    expect(onClose).toHaveBeenCalled();
   });
 });

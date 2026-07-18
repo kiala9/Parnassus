@@ -14,7 +14,9 @@ import { useEditorPresets } from '../../contexts/PromptsContext'
 import { useSettings } from '../../contexts/SettingsContext'
 import { useProviders } from '../../hooks/use-providers'
 import { flattenEnabledModels, getDefaultModelOption } from '../../utils/model-selection'
+import { ModelPicker } from '../model-picker/ModelPicker'
 import type { Prompt } from '../../../../shared/ipc-contract'
+import type { ModelOverrideKey } from '../../../../shared/session'
 
 interface PresetsMenuProps {
   presets: Prompt[]
@@ -78,7 +80,7 @@ export interface EditorPromptPanelProps {
     promptId: string
     instruction: string
     attach: string[]
-    modelOverride?: string
+    modelOverride?: ModelOverrideKey
     /** Display name of the effective model (override or default) for the bar. */
     modelLabel?: string
   }) => void
@@ -105,6 +107,7 @@ export function EditorPromptPanel({
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null)
 
   const [attachOpen, setAttachOpen] = useState(false)
+  const attachTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [attachToggles, setAttachToggles] = useState<Record<string, boolean>>({
     storySoFar: true,
     characters: true,
@@ -114,7 +117,7 @@ export function EditorPromptPanel({
   const { profiles } = useProviders()
   const modelOptions = useMemo(() => flattenEnabledModels(profiles), [profiles])
   const defaultModel = useMemo(() => getDefaultModelOption(profiles), [profiles])
-  const [modelOverride, setModelOverride] = useState<string | undefined>(undefined)
+  const [modelOverride, setModelOverride] = useState<ModelOverrideKey | undefined>(undefined)
 
   useEffect(() => {
     const onClick = (e: MouseEvent): void => {
@@ -134,11 +137,21 @@ export function EditorPromptPanel({
       }
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        setPresetsOpen(false)
+      if (e.key !== 'Escape') return
+      // Innermost ModelPicker stops capture Escape itself. Bubble path:
+      // close only attach/presets first; panel closes last.
+      if (attachOpen) {
+        e.stopPropagation()
         setAttachOpen(false)
-        onClose()
+        queueMicrotask(() => attachTriggerRef.current?.focus())
+        return
       }
+      if (presetsOpen) {
+        e.stopPropagation()
+        setPresetsOpen(false)
+        return
+      }
+      onClose()
     }
     document.addEventListener('mousedown', onClick)
     document.addEventListener('keydown', onKey)
@@ -146,7 +159,7 @@ export function EditorPromptPanel({
       document.removeEventListener('mousedown', onClick)
       document.removeEventListener('keydown', onKey)
     }
-  }, [onClose])
+  }, [onClose, attachOpen, presetsOpen])
 
   useLayoutEffect(() => {
     if (!anchorRect || !paneRect || !panelRef.current) return
@@ -257,6 +270,7 @@ export function EditorPromptPanel({
             {/* Attach dropdown menu trigger */}
             <div className="presets-host attach-host" style={{ marginLeft: '8px', position: 'relative' }}>
               <button
+                ref={attachTriggerRef}
                 type="button"
                 className={`presets-trigger attach-trigger${attachOpen ? ' presets-trigger-has' : ''}`}
                 style={{ padding: '0 6px', background: 'transparent', border: 'none', color: 'var(--text-3)' }}
@@ -291,26 +305,22 @@ export function EditorPromptPanel({
                   
                   <div className="cm-section" style={{ padding: '4px 6px', borderTop: '1px solid var(--border-subtle)', marginTop: '4px' }}>
                     <div className="cm-section-title" style={{ fontSize: '10.5px', fontWeight: 600, color: 'var(--text-4)', textTransform: 'uppercase', marginBottom: '4px' }}>选择模型</div>
-                    <div style={{ maxHeight: '120px', overflowY: 'auto' }}>
-                      {modelOptions.map((opt) => {
-                        const isSelected = modelOverride === opt.key || (modelOverride === undefined && opt.key === defaultModel?.key)
-                        return (
-                          <button
-                            key={opt.key}
-                            type="button"
-                            className="cm-item"
-                            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 6px', background: 'transparent', border: 'none', borderRadius: '4px', cursor: 'pointer', textAlign: 'left', color: isSelected ? 'var(--text-1)' : 'var(--text-3)' }}
-                            onClick={() => setModelOverride(opt.key)}
-                          >
-                            <div style={{ display: 'flex', flexDirection: 'column' }}>
-                              <span style={{ fontSize: '11.5px', fontWeight: isSelected ? 500 : 400 }}>{opt.model.name}</span>
-                              <span style={{ fontSize: '9.5px', color: 'var(--text-4)' }}>{opt.provider.label}</span>
-                            </div>
-                            {isSelected && <IconCheck size={11} style={{ color: 'var(--brand)' }} />}
-                          </button>
-                        )
-                      })}
-                    </div>
+                    <ModelPicker
+                      embedded
+                      models={modelOptions}
+                      selectedKey={modelOverride ?? defaultModel?.key}
+                      defaultKey={defaultModel?.key}
+                      open
+                      onOpenChange={() => {
+                        /* attach host owns open */
+                      }}
+                      onDismiss={() => {
+                        setAttachOpen(false)
+                      }}
+                      returnFocusRef={attachTriggerRef}
+                      onSelect={(key) => setModelOverride(key)}
+                      ariaLabel="选择模型"
+                    />
                   </div>
                 </div>
               )}

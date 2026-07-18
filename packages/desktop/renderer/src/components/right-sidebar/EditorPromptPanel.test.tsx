@@ -119,4 +119,27 @@ describe('EditorPromptPanel', () => {
       }),
     )
   })
+
+  it('Escape closes only the attach/model menu and restores paperclip focus', async () => {
+    const onClose = vi.fn()
+    render(
+      <EditorPromptPanel
+        selectedText="测试选段"
+        anchorRect={{ top: 100, left: 100, width: 50, height: 20 }}
+        paneRect={null}
+        onClose={onClose}
+      />,
+    )
+    const paperclip = screen.getByLabelText('添加上下文及选择模型')
+    fireEvent.click(paperclip)
+    expect(screen.getByLabelText('搜索模型')).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByLabelText('搜索模型'), { key: 'Escape' })
+    await waitFor(() => {
+      expect(screen.queryByLabelText('搜索模型')).not.toBeInTheDocument()
+    })
+    expect(onClose).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(paperclip).toHaveFocus()
+    })
+  })
 })
