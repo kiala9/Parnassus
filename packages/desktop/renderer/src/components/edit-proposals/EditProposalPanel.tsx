@@ -18,6 +18,19 @@ const STATUS_LABEL: Record<EditProposal['segments'][number]['status'], string> =
   rejected: '已拒绝',
 }
 
+const STATUS_BADGE: Record<
+  EditProposal['segments'][number]['status'],
+  'info' | 'success' | 'warn' | 'fail' | 'neutral'
+> = {
+  pending: 'info',
+  applied: 'success',
+  conflict: 'warn',
+  failed: 'fail',
+  reverted: 'neutral',
+  skipped: 'neutral',
+  rejected: 'neutral',
+}
+
 export function EditProposalPanel({
   bookId,
   target,
@@ -150,7 +163,7 @@ export function EditProposalPanel({
                       disabled={segment.status !== 'pending'}
                       onChange={() => toggle(segment.id)}
                     />
-                    <span className={`edit-proposal-badge edit-proposal-badge-${segment.status}`}>
+                    <span className={`card-badge card-badge--${STATUS_BADGE[segment.status]}`}>
                       {STATUS_LABEL[segment.status]}
                     </span>
                     <span className="edit-proposal-segment-id">{segment.id}</span>

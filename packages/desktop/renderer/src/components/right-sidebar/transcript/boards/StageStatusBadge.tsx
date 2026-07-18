@@ -34,10 +34,10 @@ export function StageStatusBadge({
   }, [running, live])
 
   if (!running) {
-    return <span className="tx-stage-status is-done">已完成</span>
+    return <span className="card-badge card-badge--success">已完成</span>
   }
   if (live && Date.now() - lastChangeRef.current > IDLE_MS) {
-    return <span className="tx-stage-status is-waiting">等待输出…</span>
+    return <span className="card-badge card-badge--warn">等待输出…</span>
   }
-  return <span className="tx-stage-status is-thinking">思考中</span>
+  return <span className="card-badge card-badge--info">思考中</span>
 }

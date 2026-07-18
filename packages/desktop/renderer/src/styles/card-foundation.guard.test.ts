@@ -183,8 +183,20 @@ describe('SP-A: no shipped consumer of the new atoms/tokens', () => {
   const SANCTIONED: Record<string, ReadonlySet<string>> = {
     'canvas/ReviseGate.tsx': new Set(['c-selectable']),
     'canvas/ReviseGate.test.tsx': new Set(['c-selectable']),
+    'canvas/ToolCallCard.tsx': new Set(['card-badge']),
+    'canvas/ToolCallCard.test.tsx': new Set(['card-badge']),
+    'canvas/outline-workshop/StagedReviewPanel.tsx': new Set(['card-badge']),
+    'canvas/outline-workshop/StagedReviewPanel.test.tsx': new Set(['card-badge']),
+    'edit-proposals/EditProposalPanel.tsx': new Set(['card-badge']),
+    'edit-proposals/EditProposalPanel.test.tsx': new Set(['card-badge']),
+    'bookshelf/BookshelfCard.tsx': new Set(['card-badge']),
+    'bookshelf/BookshelfCard.test.tsx': new Set(['card-badge']),
     'transcript/boards/ReviseGatePicker.tsx': new Set(['c-selectable']),
     'transcript/boards/ReviewBoardGates.revise.test.tsx': new Set(['c-selectable']),
+    'transcript/boards/EditOpCard.tsx': new Set(['card-badge']),
+    'transcript/boards/EditOpCard.test.tsx': new Set(['card-badge']),
+    'transcript/boards/StageStatusBadge.tsx': new Set(['card-badge']),
+    'transcript/boards/StageStatusBadge.test.tsx': new Set(['card-badge']),
     'styles/console.css': new Set(['--glass-bg-notify']),
     // Run fault surfaces (vune v4.1 incident reel, boss-ratified 2026-07-03 —
     // streaming/2026-07-02-staged-error-presentation.md E8): the ticker/chip/

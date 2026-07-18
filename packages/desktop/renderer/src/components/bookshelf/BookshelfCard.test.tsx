@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { BookshelfCard } from './BookshelfCard'
@@ -110,7 +111,7 @@ describe('BookshelfCard', () => {
         onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
-    expect(screen.getByText('设定')).toBeTruthy()
+    expect(screen.getByTitle('设定稿已完成')).toHaveClass('card-badge', 'card-badge--success')
   })
 
   it('shows hasCodex badge', () => {
@@ -122,7 +123,7 @@ describe('BookshelfCard', () => {
         onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
-    expect(screen.getByText('秘典')).toBeTruthy()
+    expect(screen.getByTitle('Codex 已建立')).toHaveClass('card-badge', 'card-badge--success')
   })
 
   it('shows progress label', () => {

@@ -70,19 +70,34 @@ describe('EditOpRow', () => {
 
   it('applied renders a dot with no state-text chip; other states render one', () => {
     const { container, rerender } = renderRow(baseCard({ state: 'applied' }))
-    expect(container.querySelector('.tx-op-chip.is-state-prop')).toBeNull()
-    expect(container.querySelector('.tx-op-chip.is-state-run')).toBeNull()
+    expect(container.querySelector('.card-badge')).toBeNull()
 
     const skipped = baseCard({ state: 'skipped' })
     rerender(<EditOpRow occ={occOf(skipped)} summary={summarizeOp(skipped)} selfIssueId="issue-ps-001" />)
-    expect(screen.getByText('已跳过')).toHaveClass('is-state-skip')
+    expect(screen.getByText('已跳过')).toHaveClass('card-badge', 'card-badge--neutral')
+  })
+
+  it('maps every non-applied state to the shared lifecycle badge axis', () => {
+    const states = [
+      ['proposed', '待执行', 'info'],
+      ['running', '执行中', 'info'],
+      ['failed', '失败', 'fail'],
+      ['skipped', '已跳过', 'neutral'],
+    ] as const
+
+    for (const [state, label, modifier] of states) {
+      const card = baseCard({ state })
+      const { unmount } = renderRow(card)
+      expect(screen.getByText(label)).toHaveClass('card-badge', `card-badge--${modifier}`)
+      unmount()
+    }
   })
 
   it('failed state shows the human error text as the state chip, not the raw code', () => {
     const card = baseCard({ state: 'failed', error: { code: 'old_text_mismatch', message: 'oldText not found' } })
     const { container } = renderRow(card)
     const chip = screen.getByText('原文没对上')
-    expect(chip).toHaveClass('is-state-fail')
+    expect(chip).toHaveClass('card-badge', 'card-badge--fail')
     expect(chip).toHaveAttribute('title', 'old_text_mismatch: oldText not found')
     expect(container).not.toHaveTextContent('oldText not found')
   })

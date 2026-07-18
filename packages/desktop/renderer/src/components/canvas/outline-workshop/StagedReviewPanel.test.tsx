@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, fireEvent, screen, cleanup, act, waitFor } from '@testing-library/react'
 import { StagedReviewPanel } from './StagedReviewPanel.js'
@@ -265,6 +266,33 @@ describe('StagedReviewPanel', () => {
     expect(screen.getByTestId('ow-staged-result-i2')).toBeTruthy()
     expect(screen.getByText('已应用')).toBeTruthy()
     expect(screen.getByText('已跳过')).toBeTruthy()
+  })
+
+  it('maps every apply result to the shared lifecycle badge axis', async () => {
+    mockApplyItems.mockResolvedValueOnce({
+      newVersion: 6,
+      applyId: 'apply-1',
+      results: [
+        { itemId: 'i1', status: 'applied' },
+        { itemId: 'i2', status: 'skipped' },
+        { itemId: 'i3', status: 'conflict' },
+        { itemId: 'i4', status: 'failed' },
+      ],
+      impactSet: [],
+    })
+    const proposal = makeProposal({
+      items: [makeItem('i1'), makeItem('i2'), makeItem('i3'), makeItem('i4')],
+    })
+    render(<StagedReviewPanel proposal={proposal} {...baseProps} />)
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('应用所选 (4)'))
+    })
+
+    expect(screen.getByTestId('ow-staged-result-i1')).toHaveClass('card-badge--success')
+    expect(screen.getByTestId('ow-staged-result-i2')).toHaveClass('card-badge--neutral')
+    expect(screen.getByTestId('ow-staged-result-i3')).toHaveClass('card-badge--warn')
+    expect(screen.getByTestId('ow-staged-result-i4')).toHaveClass('card-badge--fail')
   })
 
   it('revert countdown appears after successful apply', async () => {

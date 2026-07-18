@@ -47,6 +47,7 @@ describe('ToolCallCard', () => {
     expect(screen.getByText(/第 55 章/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /同意并执行/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /不用/ })).toBeInTheDocument()
+    expect(screen.getByText('需你同意')).toHaveClass('card-badge', 'card-badge--info')
   })
 
   it('pending: clicking 同意并执行 fires onApprove', () => {
@@ -107,6 +108,7 @@ describe('ToolCallCard', () => {
     expect(getCard(container)).toHaveAttribute('data-state', 'running')
     expect(container.querySelector('.spin')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /同意并执行/ })).not.toBeInTheDocument()
+    expect(screen.getByText('执行中')).toHaveClass('card-badge', 'card-badge--info')
   })
 
   it('done: renders checked checklist items and no consent actions', () => {
@@ -121,6 +123,7 @@ describe('ToolCallCard', () => {
     expect(getCard(container)).toHaveAttribute('data-state', 'done')
     expect(container.querySelectorAll('.tc-todo li.done')).toHaveLength(5)
     expect(screen.queryByRole('button', { name: /同意并执行/ })).not.toBeInTheDocument()
+    expect(screen.getByText('已存档')).toHaveClass('card-badge', 'card-badge--neutral')
   })
 
   it('done: a chapter item with a runId exposes a 查看 link that fires parnassus:open-run', () => {
@@ -189,6 +192,7 @@ describe('ToolCallCard', () => {
     // class drives the muted styling, and the consent actions are gone.
     expect(card.classList.contains('declined')).toBe(true)
     expect(screen.queryByRole('button', { name: /同意并执行/ })).not.toBeInTheDocument()
+    expect(screen.getByText('已跳过')).toHaveClass('card-badge', 'card-badge--neutral')
   })
 
   it('audit segment: renders summary without a per-chapter checklist', () => {

@@ -123,6 +123,33 @@ describe('EditProposalPanel', () => {
     })
   })
 
+  it('maps every segment lifecycle state to the shared badge axis', async () => {
+    const states = [
+      ['pending', '待处理', 'info'],
+      ['applied', '已应用', 'success'],
+      ['conflict', '冲突', 'warn'],
+      ['failed', '失败', 'fail'],
+      ['reverted', '已撤销', 'neutral'],
+      ['skipped', '已跳过', 'neutral'],
+      ['rejected', '已拒绝', 'neutral'],
+    ] as const
+    const baseSegment = proposal().segments[0]!
+    list.mockResolvedValueOnce([proposal({
+      segments: states.map(([status]) => ({
+        ...baseSegment,
+        id: `seg-${status}`,
+        status,
+      })),
+    })])
+
+    render(<EditProposalPanel bookId="book-1" target={target} />)
+
+    await screen.findByText('已应用')
+    for (const [, label, modifier] of states) {
+      expect(screen.getByText(label)).toHaveClass('card-badge', `card-badge--${modifier}`)
+    }
+  })
+
   it('surfaces IPC errors inline', async () => {
     applyItems.mockRejectedValueOnce(new Error('stale base'))
 

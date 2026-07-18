@@ -23,11 +23,11 @@ const STATE_LABEL: Record<NonAppliedState, string> = {
   skipped: '已跳过',
 }
 
-const STATE_CHIP_CLASS: Record<NonAppliedState, string> = {
-  proposed: 'is-state-prop',
-  running: 'is-state-run',
-  failed: 'is-state-fail',
-  skipped: 'is-state-skip',
+const STATE_BADGE: Record<NonAppliedState, 'info' | 'fail' | 'neutral'> = {
+  proposed: 'info',
+  running: 'info',
+  failed: 'fail',
+  skipped: 'neutral',
 }
 
 export function issueChip(id: string): string {
@@ -110,7 +110,7 @@ export function EditOpRow({
         <span className="tx-op-chip">{TOOL_LABEL[card.tool]}</span>
         {lineLabel !== null && <span className="tx-op-chip">{lineLabel}</span>}
         {card.state !== 'applied' && (
-          <span className={`tx-op-chip ${STATE_CHIP_CLASS[card.state]}`} title={errorTitle}>
+          <span className={`card-badge card-badge--${STATE_BADGE[card.state]}`} title={errorTitle}>
             {stateLabel}
           </span>
         )}

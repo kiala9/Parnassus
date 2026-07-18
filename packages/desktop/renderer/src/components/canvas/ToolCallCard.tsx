@@ -110,6 +110,13 @@ const TAG_BY_STATE: Record<ToolCallSegment['state'], string> = {
   declined: '已跳过',
 }
 
+const BADGE_BY_STATE: Record<ToolCallSegment['state'], 'info' | 'neutral'> = {
+  pending: 'info',
+  running: 'info',
+  done: 'neutral',
+  declined: 'neutral',
+}
+
 export function ToolCallCard({
   segment,
   disabled = false,
@@ -164,7 +171,11 @@ export function ToolCallCard({
           )}
         </span>
         <span className="tc-title">{title}</span>
-        <span className="tc-tag">{TAG_BY_STATE[state]}</span>
+        <span className="tc-tag-slot">
+          <span className={`card-badge card-badge--${BADGE_BY_STATE[state]}`}>
+            {TAG_BY_STATE[state]}
+          </span>
+        </span>
       </div>
 
       {state === 'pending' && (

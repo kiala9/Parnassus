@@ -44,6 +44,13 @@ type OutlineNodeMap = OutlineDocument['nodes']
 
 type ItemBubbleStatus = 'applied' | 'skipped' | 'conflict' | 'failed'
 
+const RESULT_BADGE: Record<ItemBubbleStatus, 'success' | 'neutral' | 'warn' | 'fail'> = {
+  applied: 'success',
+  skipped: 'neutral',
+  conflict: 'warn',
+  failed: 'fail',
+}
+
 export interface ApplyState {
   readonly results: ReadonlyArray<{ itemId: string; status: ItemBubbleStatus; reason?: string }>
   readonly newVersion: number
@@ -373,9 +380,7 @@ export function StagedReviewPanel({
           return (
             <li
               key={item.id}
-              className={`ow-staged-item${isDisabled ? ' disabled' : ''}${isDestructive ? ' destructive' : ''}${
-                resultStatus ? ` ow-staged-result-${resultStatus}` : ''
-              }`}
+              className={`ow-staged-item${isDisabled ? ' disabled' : ''}${isDestructive ? ' destructive' : ''}`}
             >
               <label className="ow-staged-item-row" title={disabledReason ?? undefined}>
                 <input
@@ -407,12 +412,14 @@ export function StagedReviewPanel({
               )}
 
               {resultStatus && (
-                <span
-                  className={`ow-staged-result ow-staged-result-${resultStatus}`}
-                  data-testid={`ow-staged-result-${item.id}`}
-                >
-                  {resultStatus === 'applied' ? '已应用' : resultStatus === 'skipped' ? '已跳过' : resultStatus === 'conflict' ? '冲突' : '失败'}
-                </span>
+                <div className="ow-staged-result-slot">
+                  <span
+                    className={`card-badge card-badge--${RESULT_BADGE[resultStatus]}`}
+                    data-testid={`ow-staged-result-${item.id}`}
+                  >
+                    {resultStatus === 'applied' ? '已应用' : resultStatus === 'skipped' ? '已跳过' : resultStatus === 'conflict' ? '冲突' : '失败'}
+                  </span>
+                </div>
               )}
             </li>
           )

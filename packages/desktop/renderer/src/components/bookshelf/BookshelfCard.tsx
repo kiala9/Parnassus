@@ -72,12 +72,12 @@ export function BookshelfCard({ entry, onOpen, onToggleFavorite, onRemove, onUpd
         {/* Stat badges */}
         <div className="bsc-badges">
           {entry.hasBookBible && (
-            <span className="bsc-badge" title="设定稿已完成">
+            <span className="card-badge card-badge--success" title="设定稿已完成">
               <IconBook size={10} /> 设定
             </span>
           )}
           {entry.hasCodex && (
-            <span className="bsc-badge" title="Codex 已建立">
+            <span className="card-badge card-badge--success" title="Codex 已建立">
               <IconBook size={10} /> 秘典
             </span>
           )}
