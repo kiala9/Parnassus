@@ -7,12 +7,13 @@ import {
   type ProviderStoreReadable,
   type PresetConfig,
   type RuntimeModelDescriptor,
+  type RuntimeModelResolution,
 } from '@muses/writing-core'
 import type { ResolvedRoute } from '@muses/writing-contracts'
 import type { ProviderProfile } from '../../shared/ipc-contract'
 import { PRESET_CATALOG } from './preset-catalog'
 import { broadcastApiCallLog } from './api-call-logger'
-import { adapterForProfile } from './adapter/registry'
+import { buildRuntimeModelResolution } from './adapter/runtime-resolution'
 
 export interface ProviderTestClient {
   chat(
@@ -26,7 +27,7 @@ export function createClientFromProfile(
   oauthStore?: OauthStore,
 ): ProviderTestClient {
   const runtime = new PiAiAgentRuntime(
-    new SingleProfileStore(profile),
+    new SingleProfileStore(profile, oauthStore),
     new EventBus(),
     {
       apiCallLogHandler: broadcastApiCallLog,
@@ -50,8 +51,11 @@ export function createClientFromProfile(
   }
 }
 
-class SingleProfileStore implements ProviderStoreReadable {
-  constructor(private readonly profile: ProviderProfile) {}
+export class SingleProfileStore implements ProviderStoreReadable {
+  constructor(
+    private readonly profile: ProviderProfile,
+    private readonly oauthStore?: OauthStore,
+  ) {}
 
   get(id: string): ProviderConfig | undefined {
     return id === this.profile.id ? toProviderConfig(this.profile) : undefined
@@ -71,18 +75,31 @@ class SingleProfileStore implements ProviderStoreReadable {
   }
 
   resolveModelDescriptor(
-    _providerId: string,
+    providerId: string,
     modelSlug: string,
   ): RuntimeModelDescriptor | undefined {
-    const descriptor = adapterForProfile(this.profile).resolveModel(this.profile, modelSlug)
+    const full = this.resolveRuntimeModel(providerId, modelSlug)
+    if (!full) return undefined
     return {
-      transport: descriptor.transport,
-      metadataStatus: descriptor.metadataStatus,
-      ...(descriptor.displayName !== undefined ? { displayName: descriptor.displayName } : {}),
-      ...(descriptor.contextWindow !== undefined ? { contextWindow: descriptor.contextWindow } : {}),
-      ...(descriptor.maxOutput !== undefined ? { maxOutput: descriptor.maxOutput } : {}),
-      ...(descriptor.reasoning !== undefined ? { reasoning: descriptor.reasoning } : {}),
+      transport: full.transport,
+      metadataStatus: full.metadataStatus,
+      ...(full.displayName !== undefined ? { displayName: full.displayName } : {}),
+      ...(full.contextWindow !== undefined ? { contextWindow: full.contextWindow } : {}),
+      ...(full.maxOutput !== undefined ? { maxOutput: full.maxOutput } : {}),
+      ...(full.reasoning !== undefined ? { reasoning: full.reasoning } : {}),
     }
+  }
+
+  resolveRuntimeModel(
+    _providerId: string,
+    modelSlug: string,
+    opts?: { readonly oauthStore?: OauthStore },
+  ): RuntimeModelResolution | undefined {
+    return buildRuntimeModelResolution(
+      this.profile,
+      modelSlug,
+      opts?.oauthStore ?? this.oauthStore,
+    )
   }
 }
 

@@ -205,6 +205,53 @@ describe('OauthStore', () => {
     }
   })
 
+  it('sequential refresh with failedApiKey matching prior access skips upstream (401 generation)', async () => {
+    // F3 RED: production will grow refresh(ref, opts?: { failedApiKey?: string }).
+    // After a successful rotation, a late 401 still carrying the stale access
+    // must reuse persisted fresh credentials — no second upstream refresh.
+    type RefreshWithGeneration = (
+      ref: string,
+      opts?: { failedApiKey?: string },
+    ) => Promise<OAuthCredentials>
+    const refreshWithGen = (store: OauthStore): RefreshWithGeneration =>
+      store.refresh.bind(store) as RefreshWithGeneration
+
+    let settleRefresh!: (value: OAuthCredentials) => void
+    const pending = new Promise<OAuthCredentials>((resolve) => {
+      settleRefresh = resolve
+    })
+    mockedOAuthProviders['openai-codex']!.refresh.mockImplementation(() => pending)
+
+    const file = join(tmp, 'oauth.json')
+    const store = new OauthStore({ file, encryptionAvailable: false })
+    const ref = store.save(
+      'openai',
+      { refresh: 'cx-r1', access: 'stale-access', expires: 1 },
+      'openai-codex',
+    )
+
+    const rotated: OAuthCredentials = {
+      refresh: 'cx-r2',
+      access: 'fresh-access',
+      expires: Date.now() + 3600_000,
+    }
+
+    const first = refreshWithGen(store)(ref)
+    await vi.waitFor(() => {
+      expect(mockedOAuthProviders['openai-codex']!.refresh).toHaveBeenCalledTimes(1)
+    })
+    settleRefresh(rotated)
+    const firstResult = await first
+    expect(firstResult.access).toBe('fresh-access')
+    expect(store.get(ref)?.access).toBe('fresh-access')
+
+    // Called AFTER first completed — not overlapping the lock.
+    const second = await refreshWithGen(store)(ref, { failedApiKey: 'stale-access' })
+    expect(second).toEqual(rotated)
+    expect(second.access).toBe('fresh-access')
+    expect(mockedOAuthProviders['openai-codex']!.refresh).toHaveBeenCalledTimes(1)
+  })
+
   it('Antigravity refresh preserves projectId when upstream omits it', async () => {
     mockedOAuthProviders['google-antigravity'] = {
       login: vi.fn(),

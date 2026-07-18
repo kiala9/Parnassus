@@ -448,4 +448,166 @@ describe('getModelHandle', () => {
     expect(result.api).toBe('openai-responses')
     expect(result.oauth).toBeUndefined()
   })
+
+  /**
+   * F2 RED (writing-core): RuntimeModelResolution 5th arg must supply
+   * auth.apiKey / api so getModelHandle never touches OauthStore.get /
+   * formatOauthRequestApiKey. Cast `as never` until the type lands.
+   */
+  it('17. RuntimeModelResolution 5th arg uses resolution.auth.apiKey and resolution.api (skips OauthStore.get / formatOauthRequestApiKey)', () => {
+    const profile: ProviderConfig = {
+      id: 'ag-1',
+      kind: 'preset',
+      presetId: 'antigravity',
+      baseURL: 'https://cloudcode-pa.googleapis.com',
+      apiKeySource: 'manual',
+      apiKey: '',
+      authMode: 'oauth',
+      activeOauthAccountRef: 'ref-ag',
+    }
+    const presetsWithAg: readonly PresetConfig[] = [
+      ...presets,
+      { id: 'antigravity', oauthProviderKey: 'google-antigravity' },
+    ]
+    const lookup = (id: string) => presetsWithAg.find((p) => p.id === id)
+    const store = {
+      get: vi.fn(() => {
+        throw new Error('legacy credential path must not run')
+      }),
+      refresh: vi.fn(),
+    }
+    const resolution = {
+      api: 'google-gemini-cli' as const,
+      provider: 'google-antigravity',
+      transport: 'google-gemini-cli' as const,
+      metadataStatus: 'partial' as const,
+      source: 'live' as const,
+      auth: {
+        apiKey: JSON.stringify({
+          token: 'preformatted-token',
+          projectId: 'proj-from-desktop',
+        }),
+        headers: { 'X-From-Adapter': '1' },
+        baseUrl: 'https://injected-from-adapter.example',
+      },
+      oauth: {
+        providerKey: 'google-antigravity' as const,
+        tokenRef: 'ref-ag',
+      },
+    }
+
+    const result = getModelHandle(
+      {
+        ...profile,
+        baseURL: 'https://legacy-wrong.example',
+      },
+      'gemini-cli-model',
+      lookup,
+      store,
+      resolution,
+    )
+    expect(store.get).not.toHaveBeenCalled()
+    expect(result.api).toBe('google-gemini-cli')
+    expect(result.apiKey).toBe(resolution.auth.apiKey)
+    expect(result.metadataStatus).toBe('partial')
+    expect(result.omitUnknownOptions).toBe(true)
+    expect(result.headers).toEqual({ 'X-From-Adapter': '1' })
+    expect(result.requestBaseUrl).toBe('https://injected-from-adapter.example')
+    expect((result.model as { baseUrl?: string }).baseUrl).toBe(
+      'https://injected-from-adapter.example',
+    )
+  })
+
+  it('17b. API-key OpenAI preset+partial sets omitUnknownOptions; custom does not', () => {
+    const presetPartial = {
+      api: 'openai-responses' as const,
+      provider: 'openai',
+      transport: 'openai-responses' as const,
+      metadataStatus: 'partial' as const,
+      source: 'live' as const,
+      auth: { apiKey: 'sk-preset' },
+    }
+    const presetHandle = getModelHandle(
+      {
+        id: 'oa',
+        kind: 'preset',
+        presetId: 'openai',
+        baseURL: 'https://api.openai.com/v1',
+        apiKeySource: 'manual',
+        apiKey: 'sk-preset',
+        authMode: 'api_key',
+      },
+      'not-a-real-openai-model',
+      presetLookup,
+      undefined,
+      presetPartial,
+    )
+    expect(presetHandle.omitUnknownOptions).toBe(true)
+    expect(presetHandle.api).toBe('openai-responses')
+
+    const customPartial = {
+      ...presetPartial,
+      provider: 'custom',
+      auth: { apiKey: 'sk-custom', headers: { 'X-Proxy': '1' } },
+    }
+    const customHandle = getModelHandle(
+      {
+        id: 'custom-1',
+        kind: 'custom',
+        baseURL: 'https://proxy.example/v1',
+        apiKeySource: 'manual',
+        apiKey: 'sk-custom',
+        authMode: 'api_key',
+      },
+      'proxy-model',
+      presetLookup,
+      undefined,
+      customPartial,
+    )
+    expect(customHandle.omitUnknownOptions).toBeUndefined()
+    expect(customHandle.headers).toEqual({ 'X-Proxy': '1' })
+  })
+
+  it('17c. formatRequestAuth from resolution survives on ModelHandle (regression lock)', () => {
+    const formatRequestAuth = vi.fn((credentials: { access: string }) => ({
+      apiKey: `fmt:${credentials.access}`,
+      headers: { Authorization: 'Bearer fmt' },
+    }))
+    const resolution = {
+      api: 'openai-codex-responses' as const,
+      provider: 'openai-codex',
+      transport: 'openai-responses' as const,
+      metadataStatus: 'partial' as const,
+      source: 'live' as const,
+      auth: { apiKey: 'tok-old' },
+      oauth: { providerKey: 'openai-codex' as const, tokenRef: 'ref-fmt' },
+      formatRequestAuth,
+    }
+    const handle = getModelHandle(
+      {
+        id: 'oa',
+        kind: 'preset',
+        presetId: 'openai',
+        baseURL: 'https://api.openai.com/v1',
+        apiKeySource: 'manual',
+        apiKey: '',
+        authMode: 'oauth',
+        activeOauthAccountRef: 'ref-fmt',
+      },
+      'not-a-real-codex-model',
+      presetLookup,
+      { get: vi.fn(), refresh: vi.fn() },
+      resolution,
+    )
+    expect(typeof handle.formatRequestAuth).toBe('function')
+    expect(handle.formatRequestAuth!({
+      refresh: 'r',
+      access: 'fresh',
+      expires: Date.now() + 1000,
+    })).toEqual({
+      apiKey: 'fmt:fresh',
+      headers: { Authorization: 'Bearer fmt' },
+    })
+    expect(formatRequestAuth).toHaveBeenCalledOnce()
+  })
 })

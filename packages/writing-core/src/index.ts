@@ -196,8 +196,10 @@ export {
   type PresetConfig,
   type ProviderStoreReadable,
   type OauthStore,
+  type OauthCredentials,
   type ModelHandle,
   type RuntimeModelDescriptor,
+  type RuntimeModelResolution,
   getModelHandle,
   apiFromRuntimeDescriptor,
 } from "./llm/model-handle.js";

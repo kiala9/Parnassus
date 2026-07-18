@@ -230,6 +230,33 @@ export function canonicalizeAuthFields<T extends {
   return next
 }
 
+/**
+ * Translate ProviderConnectionForm legacy patch keys to canonical auth
+ * fields BEFORE merge, when canonical counterparts are absent from the patch.
+ * - useOauth → authMode (when authMode not in patch)
+ * - oauthTokenRef → activeOauthAccountRef (when activeOauthAccountRef not in patch)
+ */
+export function translateLegacyAuthPatch(
+  patch: Partial<ProviderProfile>,
+): Partial<ProviderProfile> {
+  const next: Partial<ProviderProfile> = { ...patch }
+  const hasCanonicalAuthMode = patch.authMode === 'api_key' || patch.authMode === 'oauth'
+  const hasCanonicalRef = Object.prototype.hasOwnProperty.call(patch, 'activeOauthAccountRef')
+
+  if (!hasCanonicalAuthMode && Object.prototype.hasOwnProperty.call(patch, 'useOauth')) {
+    if (patch.useOauth === true) next.authMode = 'oauth'
+    else if (patch.useOauth === false) next.authMode = 'api_key'
+  }
+
+  if (!hasCanonicalRef && Object.prototype.hasOwnProperty.call(patch, 'oauthTokenRef')) {
+    // Allow explicit clear (undefined) under exactOptionalPropertyTypes.
+    ;(next as { activeOauthAccountRef?: string | undefined }).activeOauthAccountRef =
+      patch.oauthTokenRef
+  }
+
+  return next
+}
+
 function applyAuthFieldMigrations(
   profiles: StoredProfileV2[],
 ): { profiles: StoredProfileV2[]; changed: boolean } {
@@ -407,7 +434,8 @@ export const providerStore = {
     if (idx === -1) throw new Error(`ProviderStore.update: not found: ${id}`)
     const currentStored = profiles[idx]!
     const current = toDecrypted(currentStored)
-    const merged: ProviderProfile = { ...current, ...patch, id: current.id }
+    const translated = translateLegacyAuthPatch(patch)
+    const merged: ProviderProfile = { ...current, ...translated, id: current.id }
     const stored = toStored(merged)
     profiles[idx] = stored
     saveProfiles(profiles)

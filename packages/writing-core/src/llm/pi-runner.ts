@@ -245,9 +245,16 @@ async function prepareWatchRetry(
   }
   let apiKey = currentApiKey
   if (decision.class === 'auth') {
-    // P9: refresh returns full credentials; format request apiKey per provider.
-    const fresh = await oauthStore!.refresh(modelHandle.oauth!.tokenRef)
-    apiKey = formatOauthRequestApiKey(modelHandle.oauth!.providerKey, fresh)
+    // Late-401: prefer adapter formatRequestAuth; never re-derive provider
+    // switches in core when the handle carries a desktop formatter.
+    const fresh = await oauthStore!.refresh(modelHandle.oauth!.tokenRef, {
+      failedApiKey: currentApiKey,
+    })
+    if (modelHandle.formatRequestAuth) {
+      apiKey = modelHandle.formatRequestAuth(fresh).apiKey
+    } else {
+      apiKey = formatOauthRequestApiKey(modelHandle.oauth!.providerKey, fresh)
+    }
   }
   emitLlmHealth(bus, req, watch, 'retrying', {
     classification: decision.class,
@@ -293,13 +300,17 @@ export function buildLlmCallOptions(
   req: AgentRuntimeRequest,
   apiKey: string,
 ): Record<string, unknown> {
-  // P9: unknown live OAuth models (partial + oauth) omit unknown
-  // reasoning/sampling options. Custom/proxy synthetic partial models keep
-  // temperature + maxTokens (historical Volcano Ark 4096 trap).
-  if (modelHandle.metadataStatus === 'partial' && modelHandle.oauth) {
+  // P9: preset+partial sets omitUnknownOptions (API-key or OAuth). Legacy
+  // partial+oauth remains as compat. Custom/proxy must leave the flag unset
+  // so temperature + maxTokens stay (historical Volcano Ark 4096 trap).
+  if (
+    modelHandle.omitUnknownOptions
+    || (modelHandle.metadataStatus === 'partial' && modelHandle.oauth)
+  ) {
     return {
       apiKey,
       ...(req.signal ? { signal: req.signal } : {}),
+      ...(modelHandle.headers ? { headers: modelHandle.headers } : {}),
     }
   }
   // Codex Responses (openai-codex-responses) rejects temperature + maxTokens.
@@ -332,6 +343,7 @@ export function buildLlmCallOptions(
       : {}),
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
+    ...(modelHandle.headers ? { headers: modelHandle.headers } : {}),
     // Audit Token Economy v1 (spec §4.2): pi-ai's Anthropic auto-breakpoints
     // cover the system block and the LAST user message; the shared-bundle /
     // module-tail boundary in the middle needs its own explicit breakpoint
@@ -455,7 +467,8 @@ export async function executeWithInstrumentation(
     req.route.model,
     (id) => providerStore.getPreset(id),
     oauthStore,
-    providerStore.resolveModelDescriptor?.(profile.id, req.route.model),
+    providerStore.resolveRuntimeModel?.(profile.id, req.route.model)
+      ?? providerStore.resolveModelDescriptor?.(profile.id, req.route.model),
   )
   const effectiveReasoning = resolveEffectiveReasoning(
     req.reasoningEffort,
@@ -694,7 +707,8 @@ export async function executeStreamWithInstrumentation(
     req.route.model,
     (id) => providerStore.getPreset(id),
     oauthStore,
-    providerStore.resolveModelDescriptor?.(profile.id, req.route.model),
+    providerStore.resolveRuntimeModel?.(profile.id, req.route.model)
+      ?? providerStore.resolveModelDescriptor?.(profile.id, req.route.model),
   )
   const effectiveReasoning = resolveEffectiveReasoning(
     req.reasoningEffort,

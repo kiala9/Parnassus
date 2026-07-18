@@ -7,6 +7,7 @@ import {
   type ProviderConfig,
   type ProviderStoreReadable,
   type RuntimeModelDescriptor,
+  type RuntimeModelResolution,
 } from '@muses/writing-core'
 import type { MusesEvent } from '@muses/writing-contracts'
 import type { ProviderProfile, PresetProvider } from '../shared/ipc-contract'
@@ -14,6 +15,7 @@ import { providerStore } from './providers/provider-store'
 import { PRESET_CATALOG } from './providers/preset-catalog'
 import { broadcastApiCallLog } from './providers/api-call-logger'
 import { adapterForProfile } from './providers/adapter/registry'
+import { buildRuntimeModelResolution } from './providers/adapter/runtime-resolution'
 
 let _instance: PipelineHost | null = null
 
@@ -23,7 +25,10 @@ interface ProviderStoreAdapterSource {
 }
 
 export class ProviderStoreAdapter implements ProviderStoreReadable {
-  constructor(private readonly inner: ProviderStoreAdapterSource) {}
+  constructor(
+    private readonly inner: ProviderStoreAdapterSource,
+    private readonly oauthStore?: OauthStore,
+  ) {}
 
   get(id: string): ProviderConfig | undefined {
     const profile = this.findProfile(id)
@@ -45,17 +50,30 @@ export class ProviderStoreAdapter implements ProviderStoreReadable {
     providerId: string,
     modelSlug: string,
   ): RuntimeModelDescriptor | undefined {
+    const full = this.resolveRuntimeModel(providerId, modelSlug)
+    if (!full) return undefined
+    return {
+      transport: full.transport,
+      metadataStatus: full.metadataStatus,
+      ...(full.displayName !== undefined ? { displayName: full.displayName } : {}),
+      ...(full.contextWindow !== undefined ? { contextWindow: full.contextWindow } : {}),
+      ...(full.maxOutput !== undefined ? { maxOutput: full.maxOutput } : {}),
+      ...(full.reasoning !== undefined ? { reasoning: full.reasoning } : {}),
+    }
+  }
+
+  resolveRuntimeModel(
+    providerId: string,
+    modelSlug: string,
+    opts?: { readonly oauthStore?: OauthStore },
+  ): RuntimeModelResolution | undefined {
     const profile = this.findProfile(providerId)
     if (!profile) return undefined
-    const descriptor = adapterForProfile(profile).resolveModel(profile, modelSlug)
-    return {
-      transport: descriptor.transport,
-      metadataStatus: descriptor.metadataStatus,
-      ...(descriptor.displayName !== undefined ? { displayName: descriptor.displayName } : {}),
-      ...(descriptor.contextWindow !== undefined ? { contextWindow: descriptor.contextWindow } : {}),
-      ...(descriptor.maxOutput !== undefined ? { maxOutput: descriptor.maxOutput } : {}),
-      ...(descriptor.reasoning !== undefined ? { reasoning: descriptor.reasoning } : {}),
-    }
+    return buildRuntimeModelResolution(
+      profile,
+      modelSlug,
+      opts?.oauthStore ?? this.oauthStore,
+    )
   }
 
   private findProfile(id: string): ProviderProfile | undefined {
@@ -84,7 +102,7 @@ export class PipelineHost {
 
   buildAgentRuntime(bus: EventBus = this.bus): AgentRuntime {
     return new PiAiAgentRuntime(
-      new ProviderStoreAdapter(providerStore),
+      new ProviderStoreAdapter(providerStore, this.oauthStore),
       bus,
       {
         apiCallLogHandler: broadcastApiCallLog,

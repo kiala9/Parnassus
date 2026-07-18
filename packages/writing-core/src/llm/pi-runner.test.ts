@@ -248,6 +248,34 @@ describe('buildLlmCallOptions', () => {
     expect(opts.reasoningEffort).toBeUndefined()
   })
 
+  it('API-key unknown preset with omitUnknownOptions omits sampling (#94463)', () => {
+    const ctrl = new AbortController()
+    const h = {
+      api: 'openai-responses',
+      metadataStatus: 'partial',
+      omitUnknownOptions: true,
+      headers: { 'X-From-Adapter': '1' },
+      model: { id: 'not-a-real-openai-model', maxTokens: 16384 },
+    } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({
+        signal: ctrl.signal,
+        route: { ...baseReq().route, maxTokens: 4096 },
+        reasoningEffort: 'high',
+      }),
+      'tok',
+    )
+    expect(opts).toEqual({
+      apiKey: 'tok',
+      signal: ctrl.signal,
+      headers: { 'X-From-Adapter': '1' },
+    })
+    expect(opts.temperature).toBeUndefined()
+    expect(opts.maxTokens).toBeUndefined()
+    expect(opts.reasoningEffort).toBeUndefined()
+  })
+
   it('partial custom/proxy model keeps temperature + maxTokens (no silent regression)', () => {
     const h = {
       api: 'openai-completions',
@@ -261,6 +289,22 @@ describe('buildLlmCallOptions', () => {
     )
     expect(opts.temperature).toBe(0.7)
     expect(opts.maxTokens).toBe(8192)
+  })
+
+  it('partial custom openai-responses keeps sampling when omitUnknownOptions unset (#94498)', () => {
+    const h = {
+      api: 'openai-responses',
+      metadataStatus: 'partial',
+      model: { id: 'custom-responses-proxy', maxTokens: 16384 },
+    } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({ route: { ...baseReq().route, maxTokens: 8192 }, reasoningEffort: 'high' }),
+      'tok',
+    )
+    expect(opts.temperature).toBe(0.7)
+    expect(opts.maxTokens).toBe(8192)
+    expect(opts.reasoningEffort).toBe('high')
   })
 })
 
@@ -630,6 +674,85 @@ describe('executeWithInstrumentation', () => {
     expect('temperature' in opts).toBe(false)
     expect('maxTokens' in opts).toBe(false)
     expect(opts.apiKey).toBe('at-bearer')
+  })
+
+  it('11b. late-401 refresh uses failedApiKey + formatRequestAuth for retry apiKey (#94578)', async () => {
+    piAiMocks.getModel.mockReturnValue({
+      id: 'gpt-5.5',
+      name: 'gpt-5.5',
+      api: 'openai-codex-responses',
+      provider: 'openai-codex',
+      baseUrl: 'https://chatgpt.com/backend-api',
+      reasoning: false,
+      input: ['text'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 400000,
+      maxTokens: 16384,
+    })
+    const oauthProfile: ProviderConfig = {
+      ...profile,
+      authMode: 'oauth',
+      activeOauthAccountRef: 'ref-fmt',
+      useOauth: true,
+      oauthTokenRef: 'ref-fmt',
+      apiKey: '',
+    }
+    const formatRequestAuth = vi.fn((credentials: { access: string }) => ({
+      apiKey: `fmt:${credentials.access}`,
+    }))
+    const oauthProviderStore: ProviderStoreReadable = {
+      get: (id) => (id === 'p1' ? oauthProfile : undefined),
+      getActive: () => oauthProfile,
+      getPreset: (id) => presets.find((p) => p.id === id),
+      resolveRuntimeModel: () => ({
+        api: 'openai-codex-responses',
+        provider: 'openai-codex',
+        transport: 'openai-responses',
+        metadataStatus: 'complete',
+        source: 'registry',
+        auth: { apiKey: 'stale-access' },
+        oauth: { providerKey: 'openai-codex', tokenRef: 'ref-fmt' },
+        formatRequestAuth,
+      }),
+    }
+    const refresh = vi.fn(async () => ({
+      refresh: 'r',
+      access: 'fresh-after-401',
+      expires: Date.now() + 3600_000,
+    }))
+    const oauthStore = {
+      get: () => ({ refresh: 'r', access: 'stale-access', expires: Date.now() + 3600_000 }),
+      refresh,
+    }
+    let call = 0
+    const keysSeen: string[] = []
+    piAiMocks.complete.mockImplementation((_m: unknown, _c: unknown, opts: { apiKey: string }) => {
+      keysSeen.push(opts.apiKey)
+      call += 1
+      if (call === 1) {
+        return Promise.reject(new Error('HTTP 401 Unauthorized'))
+      }
+      return Promise.resolve(responseWithText('authed-after-refresh'))
+    })
+    const { bus } = makeBus()
+
+    const result = await executeWithInstrumentation(
+      oauthProviderStore,
+      bus,
+      undefined,
+      baseReq({ route: { ...baseReq().route, model: 'gpt-5.5' } }),
+      undefined,
+      oauthStore,
+    )
+
+    expect(result.content).toBe('authed-after-refresh')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledWith('ref-fmt', { failedApiKey: 'stale-access' })
+    expect(formatRequestAuth).toHaveBeenCalledWith(
+      expect.objectContaining({ access: 'fresh-after-401' }),
+    )
+    expect(keysSeen[0]).toBe('stale-access')
+    expect(keysSeen[1]).toBe('fmt:fresh-after-401')
   })
 
   it('12. non-OAuth dispatch keeps temperature + maxTokens', async () => {

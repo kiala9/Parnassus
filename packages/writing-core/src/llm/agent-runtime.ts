@@ -217,7 +217,8 @@ export class PiAiAgentRuntime implements AgentRuntime {
         route.model,
         (id) => this.providerStore.getPreset(id),
         this.options.oauthStore,
-        this.providerStore.resolveModelDescriptor?.(profile.id, route.model),
+        this.providerStore.resolveRuntimeModel?.(profile.id, route.model)
+          ?? this.providerStore.resolveModelDescriptor?.(profile.id, route.model),
       )
       const cost = (handle.model as {
         cost?: { input?: number; cacheRead?: number }

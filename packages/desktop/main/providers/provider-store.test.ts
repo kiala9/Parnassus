@@ -101,7 +101,7 @@ describe('providerStore', () => {
   beforeAll(async () => {
     // Warm up the Vite transform cache for heavy dependencies like writing-core
     try { await import('./provider-store') } catch {}
-  }, 30000)
+  }, 120000)
 
   beforeEach(() => {
     vi.resetModules()
@@ -676,6 +676,84 @@ describe('providerStore', () => {
       expect(profile?.useOauth).toBe(false)
       expect(profile?.activeOauthAccountRef).toBeUndefined()
       expect(profile?.oauthTokenRef).toBeUndefined()
+    })
+
+    it('update: legacy UI oauth→api_key patch is exactly {useOauth:false}', async () => {
+      const providerStore = await loadProviderStore()
+      providerStore.add({
+        id: 'ui-oauth-1',
+        label: 'OpenAI',
+        kind: 'preset',
+        presetId: 'openai',
+        baseURL: 'https://api.openai.com/v1',
+        apiKeySource: 'manual',
+        apiKey: '',
+        models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true, capabilities: [] }],
+        temperature: 0.7,
+        isEnabled: true,
+        authMode: 'oauth',
+        activeOauthAccountRef: 'ref-ui-1',
+        useOauth: true,
+        oauthTokenRef: 'ref-ui-1',
+      })
+      // ProviderConnectionForm line 166: sends ONLY {useOauth}.
+      providerStore.update('ui-oauth-1', { useOauth: false })
+      const stored = providerStore.listWithKeys().find((p) => p.id === 'ui-oauth-1')
+      expect(stored?.authMode).toBe('api_key')
+      expect(stored?.useOauth).toBe(false)
+      // Account ref may remain selected/inactive after disconnect toggle.
+      expect(stored?.activeOauthAccountRef).toBe('ref-ui-1')
+      expect(stored?.oauthTokenRef).toBe('ref-ui-1')
+    })
+
+    it('update: legacy UI api_key→oauth patch is exactly {useOauth:true} re-enabling existing ref', async () => {
+      const providerStore = await loadProviderStore()
+      providerStore.add({
+        id: 'ui-apikey-1',
+        label: 'OpenAI',
+        kind: 'preset',
+        presetId: 'openai',
+        baseURL: 'https://api.openai.com/v1',
+        apiKeySource: 'manual',
+        apiKey: 'sk-test',
+        models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true, capabilities: [] }],
+        temperature: 0.7,
+        isEnabled: true,
+        authMode: 'api_key',
+        useOauth: false,
+        activeOauthAccountRef: 'ref-ui-2',
+        oauthTokenRef: 'ref-ui-2',
+      })
+      providerStore.update('ui-apikey-1', { useOauth: true })
+      const stored = providerStore.listWithKeys().find((p) => p.id === 'ui-apikey-1')
+      expect(stored?.authMode).toBe('oauth')
+      expect(stored?.useOauth).toBe(true)
+      expect(stored?.activeOauthAccountRef).toBe('ref-ui-2')
+      expect(stored?.oauthTokenRef).toBe('ref-ui-2')
+    })
+
+    it('update: explicit legacy oauthTokenRef set translates to activeOauthAccountRef when canonical absent', async () => {
+      const providerStore = await loadProviderStore()
+      providerStore.add({
+        id: 'ui-ref-set',
+        label: 'OpenAI',
+        kind: 'preset',
+        presetId: 'openai',
+        baseURL: 'https://api.openai.com/v1',
+        apiKeySource: 'manual',
+        apiKey: '',
+        models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true, capabilities: [] }],
+        temperature: 0.7,
+        isEnabled: true,
+        authMode: 'oauth',
+        useOauth: true,
+        activeOauthAccountRef: 'ref-old',
+        oauthTokenRef: 'ref-old',
+      })
+      providerStore.update('ui-ref-set', { oauthTokenRef: 'ref-new' } as Partial<ProviderProfile>)
+      const stored = providerStore.listWithKeys().find((p) => p.id === 'ui-ref-set')
+      expect(stored?.activeOauthAccountRef).toBe('ref-new')
+      expect(stored?.oauthTokenRef).toBe('ref-new')
     })
   })
 })

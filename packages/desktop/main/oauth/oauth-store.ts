@@ -166,24 +166,41 @@ export class OauthStore {
    * Refresh via the ProviderAdapter that owns this credential's
    * oauthProviderKey. Returns the full persisted credentials object.
    * Concurrent calls for the same ref share one upstream refresh.
+   *
+   * Optional `failedApiKey`: when the stored credential has already rotated
+   * past the failing request's auth, return current without upstream refresh.
    */
-  async refresh(ref: string): Promise<OAuthCredentials> {
+  async refresh(
+    ref: string,
+    opts?: { readonly failedApiKey?: string },
+  ): Promise<OAuthCredentials> {
     const inFlight = this.refreshLocks.get(ref)
     if (inFlight) return inFlight
 
-    const run = this.refreshUnlocked(ref).finally(() => {
+    const run = this.refreshUnlocked(ref, opts).finally(() => {
       this.refreshLocks.delete(ref)
     })
     this.refreshLocks.set(ref, run)
     return run
   }
 
-  private async refreshUnlocked(ref: string): Promise<OAuthCredentials> {
+  private async refreshUnlocked(
+    ref: string,
+    opts?: { readonly failedApiKey?: string },
+  ): Promise<OAuthCredentials> {
     const store = this.readOrInit()
     const entry = store.credentials[ref]
     if (!entry) throw new Error(`OauthStore.refresh: ref not found: ${ref}`)
     const current = this.get(ref)
     if (!current) throw new Error(`OauthStore.refresh: cannot decrypt ref: ${ref}`)
+
+    if (opts?.failedApiKey !== undefined) {
+      const formatted = await this.formatRequestApiKey(ref, current)
+      if (formatted !== opts.failedApiKey && current.access !== opts.failedApiKey) {
+        return current
+      }
+    }
+
     const key: OAuthProviderKey = entry.oauthProviderKey ?? 'openai-codex'
     const { adapterForOauthProvider } = await import('../providers/adapter/adapters.js')
     const adapter = adapterForOauthProvider(key)
@@ -191,6 +208,18 @@ export class OauthStore {
     const merged = mergePreservedFields(current, fresh)
     this.update(ref, merged)
     return merged
+  }
+
+  /** Adapter-formatted request apiKey for a credential (Bearer or Antigravity JSON). */
+  async formatRequestApiKey(ref: string, credentials?: OAuthCredentials): Promise<string> {
+    const store = this.readOrInit()
+    const entry = store.credentials[ref]
+    if (!entry) throw new Error(`OauthStore.formatRequestApiKey: ref not found: ${ref}`)
+    const creds = credentials ?? this.get(ref)
+    if (!creds) throw new Error(`OauthStore.formatRequestApiKey: cannot decrypt ref: ${ref}`)
+    const key: OAuthProviderKey = entry.oauthProviderKey ?? 'openai-codex'
+    const { adapterForOauthProvider } = await import('../providers/adapter/adapters.js')
+    return adapterForOauthProvider(key).toRequestAuth({ mode: 'oauth', credentials: creds }).apiKey
   }
 
   delete(ref: string): void {

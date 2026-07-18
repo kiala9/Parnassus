@@ -89,16 +89,26 @@ export interface ProviderStoreReadable {
    * Optional P9 bridge: desktop adapters supply fixed transport /
    * metadataStatus so runtime resolution matches connection tests
    * without writing-core importing desktop.
+   * @deprecated Prefer resolveRuntimeModel.
    */
   resolveModelDescriptor?(
     providerId: string,
     modelSlug: string,
   ): RuntimeModelDescriptor | undefined;
+  /**
+   * Desktop-owned full runtime resolution (descriptor + adapter auth +
+   * exact pi api/provider). When present, getModelHandle consumes it and
+   * does not re-derive Antigravity/Codex/xAI formatting locally.
+   */
+  resolveRuntimeModel?(
+    providerId: string,
+    modelSlug: string,
+  ): RuntimeModelResolution | undefined;
 }
 
 /**
- * Narrow runtime descriptor passed into getModelHandle (5th arg).
- * Transport ids match desktop ProviderAdapter / ModelDescriptor.
+ * Narrow runtime descriptor (transport/metadata only).
+ * @deprecated Prefer RuntimeModelResolution.
  */
 export interface RuntimeModelDescriptor {
   readonly transport:
@@ -113,6 +123,43 @@ export interface RuntimeModelDescriptor {
   readonly reasoning?: boolean;
 }
 
+/** Full desktop→core runtime resolution (auth + exact api/provider). */
+export interface RuntimeModelResolution {
+  readonly api:
+    | 'openai-completions'
+    | 'openai-responses'
+    | 'openai-codex-responses'
+    | 'anthropic-messages'
+    | 'google-gemini-cli';
+  readonly provider: string
+  readonly transport:
+    | 'openai-chat'
+    | 'openai-responses'
+    | 'anthropic-messages'
+    | 'google-gemini-cli'
+  readonly metadataStatus: 'complete' | 'partial'
+  readonly source: 'live' | 'manifest' | 'registry'
+  readonly displayName?: string
+  readonly contextWindow?: number
+  readonly maxOutput?: number
+  readonly reasoning?: boolean
+  readonly auth: {
+    readonly apiKey: string
+    readonly headers?: Readonly<Record<string, string>>
+    readonly baseUrl?: string
+    readonly projectId?: string
+  }
+  readonly oauth?: {
+    readonly providerKey: OAuthProviderKey
+    readonly tokenRef: string
+  }
+  formatRequestAuth?(credentials: OauthCredentials): {
+    apiKey: string
+    headers?: Readonly<Record<string, string>>
+    baseUrl?: string
+  }
+}
+
 /**
  * P5-5 / P9: minimal OauthStore contract that getModelHandle + pi-runner
  * call. Real implementation lives in packages/desktop/main/oauth/
@@ -124,10 +171,13 @@ export interface OauthStore {
   get(tokenRef: string): OauthCredentials | undefined;
   /**
    * Refresh the access token (delegates to ProviderAdapter), persist
-   * updated credentials, return the full credential object. Callers that
-   * need a Bearer / JSON apiKey read `.access` or formatOauthRequestApiKey.
+   * updated credentials, return the full credential object. Optional
+   * `failedApiKey` skips upstream refresh when credentials already rotated.
    */
-  refresh(tokenRef: string): Promise<OauthCredentials>;
+  refresh(
+    tokenRef: string,
+    opts?: { readonly failedApiKey?: string },
+  ): Promise<OauthCredentials>;
 }
 
 export interface ModelHandle {
@@ -146,11 +196,30 @@ export interface ModelHandle {
    * reasoning/sampling options at call time.
    */
   readonly metadataStatus: 'complete' | 'partial';
+  /**
+   * Preset + partial unknown models: omit reasoning/sampling at call time.
+   * Custom/proxy partial must leave this unset (Volcano Ark maxTokens trap).
+   */
+  readonly omitUnknownOptions?: boolean;
+  /** Optional request headers / baseUrl from adapter.toRequestAuth. */
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly requestBaseUrl?: string;
   /** P5-5: OAuth metadata when dispatched through the OAuth branch (else undefined). */
   readonly oauth?: {
     readonly providerKey: OAuthProviderKey;
     readonly tokenRef: string;
   };
+  /** Re-format credentials after OauthStore.refresh via desktop adapter. */
+  readonly formatRequestAuth?: RuntimeModelResolution['formatRequestAuth'];
+}
+
+function omitUnknownOptionsFlag(
+  profile: ProviderConfig,
+  metadataStatus: 'complete' | 'partial',
+): { omitUnknownOptions: true } | Record<string, never> {
+  return profile.kind === 'preset' && metadataStatus === 'partial'
+    ? { omitUnknownOptions: true }
+    : {}
 }
 
 /** Fixed OAuth transport when the pinned pi registry does not know the slug. */
@@ -212,16 +281,78 @@ export function getModelHandle(
   modelSlug: string,
   presetLookup: (id: string) => PresetConfig | undefined,
   oauthStore?: OauthStore,
-  runtimeDescriptor?: RuntimeModelDescriptor,
+  runtimeResolution?: RuntimeModelResolution | RuntimeModelDescriptor,
 ): ModelHandle {
   const preset = profile.kind === 'preset' && profile.presetId
     ? presetLookup(profile.presetId)
     : undefined;
 
+  // Full desktop RuntimeModelResolution — consume auth/api/provider verbatim.
+  if (runtimeResolution && 'auth' in runtimeResolution && runtimeResolution.auth) {
+    const resolution = runtimeResolution as RuntimeModelResolution
+    if (
+      !isOauthEnabled(profile)
+      && resolution.transport === 'google-gemini-cli'
+    ) {
+      throw new Error(
+        'OAuthRequired: google-gemini-cli transport requires Antigravity OAuth (api_key unsupported)',
+      )
+    }
+    if (isOauthEnabled(profile) && !oauthTokenRefOf(profile) && !resolution.oauth) {
+      throw new Error(
+        'OAuthMissingAccountRef: authMode oauth requires activeOauthAccountRef',
+      )
+    }
+    const api = resolution.api
+    const piHit =
+      profile.kind === 'preset' && profile.presetId
+        ? looseGetModel(
+            resolution.oauth?.providerKey ?? profile.presetId,
+            modelSlug,
+          )
+        : undefined
+    const model: AnyModelHandleModel = piHit
+      ? ({
+          ...piHit,
+          api,
+          baseUrl: resolution.auth.baseUrl ?? profile.baseURL ?? (piHit as { baseUrl?: string }).baseUrl,
+        } as AnyModelHandleModel)
+      : ({
+          id: modelSlug,
+          name: resolution.displayName ?? modelSlug,
+          api,
+          provider: resolution.provider,
+          baseUrl: resolution.auth.baseUrl ?? profile.baseURL ?? '',
+          reasoning: resolution.reasoning ?? false,
+          input: ['text'],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: resolution.contextWindow ?? 128000,
+          maxTokens: resolution.maxOutput ?? 16384,
+        } as AnyModelHandleModel)
+    return {
+      modelSlug,
+      api,
+      model,
+      apiKey: resolution.auth.apiKey,
+      metadataStatus: resolution.metadataStatus,
+      ...omitUnknownOptionsFlag(profile, resolution.metadataStatus),
+      ...(resolution.auth.headers ? { headers: resolution.auth.headers } : {}),
+      ...(resolution.auth.baseUrl ? { requestBaseUrl: resolution.auth.baseUrl } : {}),
+      ...(resolution.oauth ? { oauth: resolution.oauth } : {}),
+      ...(resolution.formatRequestAuth
+        ? { formatRequestAuth: resolution.formatRequestAuth }
+        : {}),
+    }
+  }
+
   // P9: OAuth branch — authMode (canonical) or legacy useOauth projection.
   // Unknown live slugs resolve as partial models with the provider's fixed
   // transport (no OAuthUnknownModel hard reject).
   const tokenRef = oauthTokenRefOf(profile)
+  const runtimeDescriptor =
+    runtimeResolution && !('auth' in runtimeResolution)
+      ? (runtimeResolution as RuntimeModelDescriptor)
+      : undefined
   if (isOauthEnabled(profile)) {
     if (!tokenRef) {
       throw new Error(
@@ -282,13 +413,15 @@ export function getModelHandle(
           contextWindow: runtimeDescriptor?.contextWindow ?? 128000,
           maxTokens: runtimeDescriptor?.maxOutput ?? 16384,
         } as AnyModelHandleModel)
+    const oauthMeta =
+      runtimeDescriptor?.metadataStatus ?? (piHit ? 'complete' : 'partial')
     return {
       modelSlug,
       api,
       model,
       apiKey: formatOauthRequestApiKey(providerKey, credentials),
-      metadataStatus: runtimeDescriptor?.metadataStatus
-        ?? (piHit ? 'complete' : 'partial'),
+      metadataStatus: oauthMeta,
+      ...omitUnknownOptionsFlag(profile, oauthMeta),
       oauth: {
         providerKey,
         tokenRef,
@@ -342,6 +475,7 @@ export function getModelHandle(
         model,
         apiKey,
         metadataStatus: runtimeDescriptor.metadataStatus,
+        ...omitUnknownOptionsFlag(profile, runtimeDescriptor.metadataStatus),
       }
     }
     const model: OpenAiCompatModel = piHit
@@ -368,6 +502,7 @@ export function getModelHandle(
       model,
       apiKey,
       metadataStatus: runtimeDescriptor.metadataStatus,
+      ...omitUnknownOptionsFlag(profile, runtimeDescriptor.metadataStatus),
     }
   }
 
