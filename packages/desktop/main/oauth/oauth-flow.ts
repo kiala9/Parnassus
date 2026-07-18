@@ -13,7 +13,7 @@
 import { shell } from 'electron'
 import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
 import type { OauthStore } from './oauth-store'
-import { getOAuthProvider } from './oauth-providers'
+import { adapterForOauthProvider } from '../providers/adapter/adapters'
 import type { OAuthProviderKey } from '../../shared/ipc-contract'
 
 export type OauthProgressEmit = (payload: {
@@ -198,7 +198,7 @@ export class OauthFlow {
       const oauthProviderKey = this.deps.resolveOauthProviderKey(input.providerId)
       const credentials = this.deps.loginOverride
         ? await this.deps.loginOverride(callbacks)
-        : await getOAuthProvider(oauthProviderKey).login(callbacks)
+        : await adapterForOauthProvider(oauthProviderKey).login(callbacks)
 
       emit('授权码已收到，正在交换 token…')
       const ref = this.deps.store.save(input.providerId, credentials, oauthProviderKey)

@@ -28,7 +28,7 @@ import type {
   ApiCallLogHandler,
   VerboseCallHandler,
 } from './agent-runtime.js'
-import { getModelHandle } from './model-handle.js'
+import { getModelHandle, formatOauthRequestApiKey } from './model-handle.js'
 import type { ModelHandle, OauthStore, ProviderStoreReadable } from './model-handle.js'
 import { resolveEffectiveReasoning } from './reasoning-resolve.js'
 import {
@@ -245,8 +245,9 @@ async function prepareWatchRetry(
   }
   let apiKey = currentApiKey
   if (decision.class === 'auth') {
-    // P5-5 T7 semantics, now on both paths: one refresh, one reissue.
-    apiKey = await oauthStore!.refresh(modelHandle.oauth!.tokenRef)
+    // P9: refresh returns full credentials; format request apiKey per provider.
+    const fresh = await oauthStore!.refresh(modelHandle.oauth!.tokenRef)
+    apiKey = formatOauthRequestApiKey(modelHandle.oauth!.providerKey, fresh)
   }
   emitLlmHealth(bus, req, watch, 'retrying', {
     classification: decision.class,
@@ -292,6 +293,15 @@ export function buildLlmCallOptions(
   req: AgentRuntimeRequest,
   apiKey: string,
 ): Record<string, unknown> {
+  // P9: unknown live OAuth models (partial + oauth) omit unknown
+  // reasoning/sampling options. Custom/proxy synthetic partial models keep
+  // temperature + maxTokens (historical Volcano Ark 4096 trap).
+  if (modelHandle.metadataStatus === 'partial' && modelHandle.oauth) {
+    return {
+      apiKey,
+      ...(req.signal ? { signal: req.signal } : {}),
+    }
+  }
   // Codex Responses (openai-codex-responses) rejects temperature + maxTokens.
   // Anthropic (anthropic-messages) accepts maxTokens and drops temperature
   // internally when thinking is on — so only gate on the Codex transport.
@@ -445,6 +455,7 @@ export async function executeWithInstrumentation(
     req.route.model,
     (id) => providerStore.getPreset(id),
     oauthStore,
+    providerStore.resolveModelDescriptor?.(profile.id, req.route.model),
   )
   const effectiveReasoning = resolveEffectiveReasoning(
     req.reasoningEffort,
@@ -683,6 +694,7 @@ export async function executeStreamWithInstrumentation(
     req.route.model,
     (id) => providerStore.getPreset(id),
     oauthStore,
+    providerStore.resolveModelDescriptor?.(profile.id, req.route.model),
   )
   const effectiveReasoning = resolveEffectiveReasoning(
     req.reasoningEffort,

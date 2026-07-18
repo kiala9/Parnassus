@@ -31,6 +31,7 @@ import { registerAuditCommentHandlers } from './ipc/audit-comments'
 import { registerLiveRunsHandlers } from './ipc/live-runs-handlers'
 import { LiveRunRegistry } from './runs/live-run-registry'
 import { OauthStore } from './oauth/oauth-store'
+import { registerGoogleGeminiCliTransport } from './providers/adapter/compat/google-gemini-cli/register'
 import { stopLogsTail, wireLogsTail } from './ipc/logs-tail'
 import { settingsStore } from './stores/settings-store'
 import { SessionStore } from './sessions/session-store'
@@ -348,7 +349,12 @@ void app.whenReady().then(async () => {
   wireOrchestratorHandlers()
   wireSettingsHandlers()
   wireFsHandlers()
-  wireProviderHandlers()
+  // P9: register google-gemini-cli into the pinned pi-ai api registry once,
+  // then construct the single OauthStore before provider/oauth wiring so
+  // connection tests and PipelineHost share the exact same instance.
+  registerGoogleGeminiCliTransport()
+  const oauthStore = new OauthStore({})
+  wireProviderHandlers({ oauthStore })
   registerRoutingHandlers()
   wireDialogHandlers()
   wireShellHandlers()
@@ -435,14 +441,7 @@ void app.whenReady().then(async () => {
     resolveBookRoot,
   })
   registerAuditCommentHandlers(ipcMain, { resolveBookRoot })
-  // P5-5: OAuth flow + IPC. Singleton OauthStore writes to ~/.parnassus/
-  // oauth-credentials.json. Successful login updates the matching
-  // ProviderProfile via providerStore.update + broadcasts session-
-  // updated so ProviderForm re-renders.
-  const oauthStore = new OauthStore({})
-  // P5-5 T8: register OauthStore singleton with PipelineHost so every
-  // AgentRuntime built afterwards can dispatch OAuth profiles through
-  // pi-ai's openai-codex-responses transport + refresh on 401.
+  // P5-5 / P9: reuse the single OauthStore constructed before provider wiring.
   pipelineHost.setOauthStore(oauthStore)
   wireOauthHandlers({
     store: oauthStore,
@@ -496,6 +495,8 @@ void app.whenReady().then(async () => {
         const existingSlugs = new Set(existing.models.map((m) => m.slug))
         const additions = codexModels.filter((m) => !existingSlugs.has(m.slug))
         providerStore.update(providerId, {
+          authMode: 'oauth',
+          activeOauthAccountRef: oauthTokenRef,
           useOauth: true,
           oauthTokenRef,
           ...(additions.length > 0
@@ -533,6 +534,8 @@ void app.whenReady().then(async () => {
           models,
           temperature: 0.7,
           isEnabled: true,
+          authMode: 'oauth',
+          activeOauthAccountRef: oauthTokenRef,
           useOauth: true,
           oauthTokenRef,
         })

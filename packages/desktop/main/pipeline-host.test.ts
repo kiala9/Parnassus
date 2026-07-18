@@ -339,6 +339,60 @@ describe('ProviderStoreAdapter', () => {
     // P5-5: openai preset now carries oauthProviderKey for OAuth-via-ChatGPT path.
     expect(adapter.getPreset('openai')).toEqual({ id: 'openai', oauthProviderKey: 'openai-codex' })
   })
+
+  it('projects canonical authMode + activeOauthAccountRef (P9)', () => {
+    const oauthProfile: ProviderProfile = {
+      id: 'profile-oauth',
+      label: 'OAuth Profile',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true, capabilities: [] }],
+      temperature: 0.7,
+      maxTokens: 4096,
+      isEnabled: true,
+      authMode: 'oauth',
+      activeOauthAccountRef: 'ref-canonical-1',
+      useOauth: true,
+      oauthTokenRef: 'ref-canonical-1',
+    }
+    const adapter = new ProviderStoreAdapter({
+      listWithKeys: () => [oauthProfile],
+      getActive: () => oauthProfile,
+    })
+    expect(adapter.get('profile-oauth')).toMatchObject({
+      authMode: 'oauth',
+      activeOauthAccountRef: 'ref-canonical-1',
+      useOauth: true,
+      oauthTokenRef: 'ref-canonical-1',
+    })
+  })
+
+  it('ProviderStoreAdapter.resolveModelDescriptor delegates to adapter (xai → openai-responses)', () => {
+    const xaiProfile: ProviderProfile = {
+      id: 'xai-p',
+      label: 'xAI',
+      kind: 'preset',
+      presetId: 'xai',
+      baseURL: 'https://api.x.ai/v1',
+      apiKeySource: 'manual',
+      apiKey: 'k',
+      models: [{ slug: 'grok-3', name: 'Grok 3', enabled: true, capabilities: [] }],
+      temperature: 0.7,
+      maxTokens: 4096,
+      isEnabled: true,
+    }
+    const adapter = new ProviderStoreAdapter({
+      listWithKeys: () => [xaiProfile],
+      getActive: () => xaiProfile,
+    })
+    expect(adapter.resolveModelDescriptor('xai-p', 'grok-3')).toMatchObject({
+      transport: 'openai-responses',
+      metadataStatus: expect.stringMatching(/complete|partial/),
+    })
+  })
 })
 
 describe('PipelineHost.buildAgentRuntime', () => {

@@ -198,15 +198,26 @@ export interface ProviderProfile {
     error?: string
   }
 
-  // === P5-5 additions (lifts P5-2 schema) ===
+  // === P9 Provider Core — canonical auth fields ===
+  /**
+   * Canonical auth mode. Persist truth for dispatch; `useOauth` /
+   * `oauthTokenRef` remain compatibility projections for unchanged UI.
+   */
+  authMode?: 'api_key' | 'oauth'
+  /**
+   * Active OAuth credential ref in OauthStore. Canonical sibling of
+   * `authMode: 'oauth'`; projected to `oauthTokenRef` for UI.
+   */
+  activeOauthAccountRef?: string
+
+  // === P5-5 additions (lifts P5-2 schema) — projection fields ===
   /**
    * Opaque key into the OAuth credentials store (`oauth-store.ts`).
-   * Set by oauth-flow on successful login; cleared on un-bind.
+   * Projection of `activeOauthAccountRef` for unchanged UI.
    */
   oauthTokenRef?: string
   /**
-   * User toggle: true && oauthTokenRef set ⇒ OAuth dispatch.
-   * false || undefined ⇒ API key dispatch (current behavior).
+   * Projection of `authMode === 'oauth'`. Prefer reading `authMode`.
    */
   useOauth?: boolean
 
@@ -220,12 +231,18 @@ export interface ProviderProfile {
 }
 
 /**
- * OAuth provider identifiers exposed by `@earendil-works/pi-ai/oauth`.
- * P5-5 ships `openai-codex`; Anthropic adds Claude Pro/Max OAuth.
- * `github-copilot` and `vertex-ai` are
- * deferred to P6+ when their respective preset entries are added.
+ * OAuth provider identifiers.
+ * Path A (pi-ai 0.74.2): `openai-codex` | `anthropic`.
+ * Compat bridge: `xai` | `google-antigravity`.
+ * `github-copilot` / `vertex-ai` remain deferred — never map vertex → Antigravity.
  */
-export type OAuthProviderKey = 'openai-codex' | 'anthropic' | 'github-copilot' | 'vertex-ai'
+export type OAuthProviderKey =
+  | 'openai-codex'
+  | 'anthropic'
+  | 'xai'
+  | 'google-antigravity'
+  | 'github-copilot'
+  | 'vertex-ai'
 
 export interface PresetProvider {
   id: string

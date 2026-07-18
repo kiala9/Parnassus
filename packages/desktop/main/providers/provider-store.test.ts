@@ -86,6 +86,8 @@ function makeProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile 
     models: [makeModel()],
     temperature: 0.7,
     isEnabled: false,
+    authMode: 'api_key',
+    useOauth: false,
     ...overrides,
   }
 }
@@ -590,6 +592,90 @@ describe('providerStore', () => {
 
       const cfg = providerStore.getRoutingConfig()
       expect(cfg.agents.writer?.models?.[0]?.model).toBe('claude-opus-4')
+    })
+  })
+
+  describe('P9 authMode / activeOauthAccountRef migration', () => {
+    it('migrates legacy useOauth+oauthTokenRef to canonical auth fields', async () => {
+      ;(global as any).__setStoreRaw?.({
+        schemaVersion: 1,
+        profiles: [
+          {
+            id: 'oauth-legacy',
+            label: 'OpenAI',
+            kind: 'preset',
+            presetId: 'openai',
+            baseURL: 'https://api.openai.com/v1',
+            apiKeySource: 'manual',
+            encryptedApiKey: '',
+            models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true, capabilities: [] }],
+            temperature: 0.7,
+            isEnabled: true,
+            useOauth: true,
+            oauthTokenRef: 'oauth-ref-1',
+          },
+        ],
+      })
+      const providerStore = await loadProviderStore()
+      const [profile] = providerStore.list()
+      expect(profile?.authMode).toBe('oauth')
+      expect(profile?.activeOauthAccountRef).toBe('oauth-ref-1')
+      expect(profile?.useOauth).toBe(true)
+      expect(profile?.oauthTokenRef).toBe('oauth-ref-1')
+    })
+
+    it('auth migration is idempotent across reloads', async () => {
+      ;(global as any).__setStoreRaw?.({
+        schemaVersion: 1,
+        profiles: [
+          {
+            id: 'oauth-legacy-2',
+            label: 'OpenAI',
+            kind: 'preset',
+            presetId: 'openai',
+            baseURL: 'https://api.openai.com/v1',
+            apiKeySource: 'manual',
+            encryptedApiKey: '',
+            models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true, capabilities: [] }],
+            temperature: 0.7,
+            isEnabled: true,
+            useOauth: true,
+            oauthTokenRef: 'oauth-ref-2',
+          },
+        ],
+      })
+      const providerStore = await loadProviderStore()
+      const first = providerStore.list()[0]
+      const second = providerStore.list()[0]
+      expect(second).toEqual(first)
+      expect(second?.authMode).toBe('oauth')
+      expect(second?.activeOauthAccountRef).toBe('oauth-ref-2')
+    })
+
+    it('api-key profiles get authMode api_key without inventing an oauth ref', async () => {
+      ;(global as any).__setStoreRaw?.({
+        schemaVersion: 1,
+        profiles: [
+          {
+            id: 'api-key-only',
+            label: 'DeepSeek',
+            kind: 'preset',
+            presetId: 'deepseek',
+            baseURL: 'https://api.deepseek.com/v1',
+            apiKeySource: 'manual',
+            encryptedApiKey: Buffer.from('enc:sk').toString('base64'),
+            models: [{ slug: 'deepseek-chat', name: 'DeepSeek', enabled: true, capabilities: [] }],
+            temperature: 0.7,
+            isEnabled: true,
+          },
+        ],
+      })
+      const providerStore = await loadProviderStore()
+      const [profile] = providerStore.list()
+      expect(profile?.authMode).toBe('api_key')
+      expect(profile?.useOauth).toBe(false)
+      expect(profile?.activeOauthAccountRef).toBeUndefined()
+      expect(profile?.oauthTokenRef).toBeUndefined()
     })
   })
 })

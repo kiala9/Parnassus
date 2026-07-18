@@ -224,6 +224,44 @@ describe('buildLlmCallOptions', () => {
     )
     expect(opts.reasoningEffort).toBeUndefined()
   })
+
+  it('partial unknown OAuth model omits sampling but preserves req.signal', () => {
+    const ctrl = new AbortController()
+    const h = {
+      api: 'openai-codex-responses',
+      metadataStatus: 'partial',
+      oauth: { providerKey: 'openai-codex', tokenRef: 'r' },
+      model: { id: 'unknown-live', maxTokens: 16384 },
+    } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({
+        signal: ctrl.signal,
+        route: { ...baseReq().route, maxTokens: 4096 },
+        reasoningEffort: 'high',
+      }),
+      'tok',
+    )
+    expect(opts).toEqual({ apiKey: 'tok', signal: ctrl.signal })
+    expect(opts.temperature).toBeUndefined()
+    expect(opts.maxTokens).toBeUndefined()
+    expect(opts.reasoningEffort).toBeUndefined()
+  })
+
+  it('partial custom/proxy model keeps temperature + maxTokens (no silent regression)', () => {
+    const h = {
+      api: 'openai-completions',
+      metadataStatus: 'partial',
+      model: { id: 'proxy-model', maxTokens: 16384 },
+    } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({ route: { ...baseReq().route, maxTokens: 8192 }, reasoningEffort: 'high' }),
+      'tok',
+    )
+    expect(opts.temperature).toBe(0.7)
+    expect(opts.maxTokens).toBe(8192)
+  })
 })
 
 describe('executeWithInstrumentation', () => {
@@ -574,7 +612,7 @@ describe('executeWithInstrumentation', () => {
     }
     const oauthStore = {
       get: () => ({ refresh: 'r', access: 'at-bearer', expires: Date.now() + 3600_000 }),
-      refresh: async () => 'at-bearer',
+      refresh: async () => ({ refresh: 'r', access: 'at-bearer', expires: Date.now() + 3600_000 }),
     }
     const { bus } = makeBus()
 

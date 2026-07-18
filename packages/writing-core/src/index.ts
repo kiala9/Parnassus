@@ -197,7 +197,9 @@ export {
   type ProviderStoreReadable,
   type OauthStore,
   type ModelHandle,
+  type RuntimeModelDescriptor,
   getModelHandle,
+  apiFromRuntimeDescriptor,
 } from "./llm/model-handle.js";
 export { MockAgentRuntime, type AgentResponder } from "./llm/pi-mock.js";
 export { installLlmKeepAliveDispatcher } from "./llm/llm-keepalive.js";

@@ -8,9 +8,10 @@ import type {
 import { providerStore } from '../providers/provider-store'
 import { PRESET_CATALOG } from '../providers/preset-catalog'
 import { createClientFromProfile } from '../providers/openai-like-provider-factory'
-import { fetchUpstreamModels } from '../providers/model-fetcher'
 import { withReasoningEfforts } from '../providers/reasoning-efforts'
-import { getModels } from '@earendil-works/pi-ai'
+import type { OauthStore } from '../oauth/oauth-store'
+import { resolveConnectionAuth } from '../providers/adapter/connection-auth'
+import { adapterForProfile } from '../providers/adapter/registry'
 
 function broadcastProviderChanged(): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -18,28 +19,18 @@ function broadcastProviderChanged(): void {
   }
 }
 
-function resolveApiKey(profile: ProviderProfile): string {
-  if (profile.apiKeySource === 'env') {
-    if (!profile.apiKeyEnv) return ''
-    return process.env[profile.apiKeyEnv] ?? ''
-  }
-  return profile.apiKey
-}
-
 async function runConnectionTest(
   profile: ProviderProfile,
+  oauthStore: OauthStore | undefined,
   forcedModelSlug?: string,
 ): Promise<ProviderTestResult> {
   // P5-7 Bug 2 fix: '***' is the redacted sentinel; never send it upstream.
-  // Drafts re-built from list() carry '***' when the user hasn't retyped
-  // the key. Resolve from the persisted store before testing.
   let resolved = profile
   if (profile.apiKeySource === 'manual' && profile.apiKey === '***') {
     const persisted = providerStore.listWithKeys().find((p) => p.id === profile.id)
     if (persisted) resolved = { ...profile, apiKey: persisted.apiKey }
   }
-  const apiKey = resolveApiKey(resolved)
-  // P5-7 Bug 3: prefer explicit slug; else first-enabled
+
   const targetModel = forcedModelSlug
     ? resolved.models.find((m) => m.slug === forcedModelSlug)
     : resolved.models.find((m) => m.enabled)
@@ -52,7 +43,19 @@ async function runConnectionTest(
         : '该 provider 无 enabled model',
     }
   }
-  if (apiKey === '' && resolved.apiKeySource === 'env') {
+
+  let auth
+  try {
+    auth = resolveConnectionAuth(resolved, oauthStore)
+  } catch (e) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      error: e instanceof Error ? e.message : String(e),
+    }
+  }
+
+  if (auth.apiKey === '' && resolved.apiKeySource === 'env' && resolved.authMode !== 'oauth') {
     return {
       ok: false,
       latencyMs: 0,
@@ -60,12 +63,23 @@ async function runConnectionTest(
     }
   }
 
+  // Ensure adapter.resolveModel is on the connection-test path (catalog metadata).
+  try {
+    adapterForProfile(resolved).resolveModel(resolved, targetModel.slug, auth)
+  } catch (e) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      error: e instanceof Error ? e.message : String(e),
+    }
+  }
+
   const profileWithKey: ProviderProfile = {
     ...resolved,
     apiKeySource: 'manual',
-    apiKey,
+    apiKey: auth.apiKey,
   }
-  const client = createClientFromProfile(profileWithKey)
+  const client = createClientFromProfile(profileWithKey, oauthStore)
   const startedAt = Date.now()
   try {
     const reply = await client.chat(
@@ -107,7 +121,8 @@ function lastTestFromResult(
   }
 }
 
-export function wireProviderHandlers(): void {
+export function wireProviderHandlers(deps: { oauthStore?: OauthStore } = {}): void {
+  const oauthStore = deps.oauthStore
   ipcMain.handle('provider:list', async (): Promise<IpcResponse['provider:list']> => {
     // Enrich each model's reasoningEfforts from pi-ai's authoritative registry
     // (display-time; self-heals stored + imported models without a migration).
@@ -198,7 +213,7 @@ export function wireProviderHandlers(): void {
         return { ok: false, latencyMs: 0, error: `provider not found: ${input.providerId}` }
       }
       const modelTested = profile.models.find((m) => m.enabled)?.slug
-      const result = await runConnectionTest(profile)
+      const result = await runConnectionTest(profile, oauthStore)
       providerStore.writeLastTest(profile.id, lastTestFromResult(result, modelTested))
       broadcastProviderChanged()
       return result
@@ -208,7 +223,7 @@ export function wireProviderHandlers(): void {
   ipcMain.handle(
     'provider:test-draft',
     async (_e, input: IpcRequest['provider:test-draft']): Promise<IpcResponse['provider:test-draft']> => {
-      return runConnectionTest(input)
+      return runConnectionTest(input, oauthStore)
     },
   )
 
@@ -228,7 +243,7 @@ export function wireProviderHandlers(): void {
           error: `provider not found: ${input.providerId}`,
         }
       }
-      return runConnectionTest(profile, input.modelSlug)
+      return runConnectionTest(profile, oauthStore, input.modelSlug)
     },
   )
 
@@ -237,7 +252,7 @@ export function wireProviderHandlers(): void {
     const out: Record<string, ProviderTestResult> = {}
     for (const p of profiles) {
       const modelTested = p.models.find((m) => m.enabled)?.slug
-      const result = await runConnectionTest(p)
+      const result = await runConnectionTest(p, oauthStore)
       providerStore.writeLastTest(p.id, lastTestFromResult(result, modelTested))
       out[p.id] = result
     }
@@ -278,47 +293,28 @@ export function wireProviderHandlers(): void {
           profile = { ...profile, apiKey: process.env[profile.apiKeyEnv] ?? '' }
         }
       }
-      // P5-5 follow-up: OAuth profiles can't HTTP-fetch /models with
-      // an empty apiKey. Short-circuit to pi-ai's bundled catalog for
-      // the preset's oauthProviderKey instead. No network call needed
-      // — the catalog is what model-handle dispatches through anyway,
-      // so it's authoritative for what actually works at runtime.
-      const preset =
-        profile.kind === 'preset' && profile.presetId
-          ? PRESET_CATALOG.find((p) => p.id === profile.presetId)
-          : undefined
-      if (
-        profile.useOauth &&
-        profile.oauthTokenRef &&
-        preset?.oauthProviderKey
-      ) {
-        const startedAt = Date.now()
-        const codexSlugs = getModels(
-          preset.oauthProviderKey as Parameters<typeof getModels>[0],
-        ).map((m) => m.id)
+      // P9: route catalog fetch through adapter + OAuth injection (same auth path
+      // as connection/model tests). fetchCatalog may still wrap the existing
+      // OpenAI-shaped fetcher until Task 1B.
+      const startedAt = Date.now()
+      try {
+        const auth = resolveConnectionAuth(profile, oauthStore)
+        const descriptors = await adapterForProfile(profile).fetchCatalog(profile, auth)
         const existing = new Set(profile.models.map((m) => m.slug))
         return {
           ok: true,
-          models: codexSlugs.map((slug) => ({
-            slug,
-            alreadyAdded: existing.has(slug),
+          models: descriptors.map((d) => ({
+            slug: d.slug,
+            alreadyAdded: existing.has(d.slug),
           })),
           latencyMs: Date.now() - startedAt,
         }
-      }
-
-      const result = await fetchUpstreamModels(profile)
-      if (!result.ok) {
-        return { ok: false, error: result.error, latencyMs: result.latencyMs }
-      }
-      const existing = new Set(profile.models.map((m) => m.slug))
-      return {
-        ok: true,
-        models: result.slugs.map((slug) => ({
-          slug,
-          alreadyAdded: existing.has(slug),
-        })),
-        latencyMs: result.latencyMs,
+      } catch (e) {
+        return {
+          ok: false,
+          error: e instanceof Error ? e.message : String(e),
+          latencyMs: Date.now() - startedAt,
+        }
       }
     },
   )

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi, beforeEach, beforeAll } from 'vitest'
+import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
+import type { OauthStore } from '../oauth/oauth-store'
 
 // Mock electron + providerStore at module load time
 const mockHandlers = new Map<string, (...args: any[]) => any>()
@@ -84,10 +86,22 @@ beforeEach(() => {
   vi.resetModules()
 })
 
-async function wireFreshHandlers() {
+async function wireFreshHandlers(oauthStore?: Pick<OauthStore, 'get' | 'refresh'>) {
   const mod = await import('./provider-handlers')
-  mod.wireProviderHandlers()
+  mod.wireProviderHandlers(oauthStore ? { oauthStore: oauthStore as OauthStore } : {})
   return mockHandlers
+}
+
+function stubOauthStore(access = 'oauth-access-token'): Pick<OauthStore, 'get' | 'refresh'> {
+  const creds: OAuthCredentials = {
+    refresh: 'rt',
+    access,
+    expires: Date.now() + 60_000,
+  }
+  return {
+    get: vi.fn(() => creds),
+    refresh: vi.fn(async () => creds),
+  }
 }
 
 describe('provider IPC handlers', () => {
@@ -313,5 +327,117 @@ describe('provider IPC handlers', () => {
     })
     const passedProfile = (factorySpy.mock.calls.at(-1) as unknown as [{ apiKey: string }])[0]
     expect(passedProfile.apiKey).toBe('real-key-bug2')
+  })
+
+  it('provider:test injects OAuth auth through adapter + injected OauthStore', async () => {
+    const oauthStore = stubOauthStore('oauth-access-token')
+    const handlers = await wireFreshHandlers(oauthStore)
+    const addHandler = handlers.get('provider:add')!
+    await addHandler({}, {
+      id: 'oa-oauth',
+      label: 'OpenAI',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true }],
+      temperature: 0.7,
+      isEnabled: true,
+      authMode: 'oauth',
+      useOauth: true,
+      oauthTokenRef: 'ref-oauth-1',
+      activeOauthAccountRef: 'ref-oauth-1',
+    })
+    const { createClientFromProfile } = await import('../providers/openai-like-provider-factory')
+    const factorySpy = createClientFromProfile as ReturnType<typeof vi.fn>
+    factorySpy.mockClear?.()
+
+    await handlers.get('provider:test')!({}, { providerId: 'oa-oauth' })
+    expect(oauthStore.get).toHaveBeenCalledWith('ref-oauth-1')
+    const passed = factorySpy.mock.calls.at(-1)?.[0] as { apiKey: string }
+    expect(passed.apiKey).toBe('oauth-access-token')
+    expect(factorySpy.mock.calls.at(-1)?.[1]).toBeTruthy()
+  })
+
+  it('provider:test-model uses the same adapter/OauthStore auth path', async () => {
+    const oauthStore = stubOauthStore('model-test-token')
+    const handlers = await wireFreshHandlers(oauthStore)
+    await handlers.get('provider:add')!({}, {
+      id: 'oa-oauth-2',
+      label: 'OpenAI',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      models: [
+        { slug: 'gpt-5', name: 'GPT-5', enabled: true },
+        { slug: 'gpt-5-mini', name: 'GPT-5 mini', enabled: true },
+      ],
+      temperature: 0.7,
+      isEnabled: true,
+      authMode: 'oauth',
+      useOauth: true,
+      oauthTokenRef: 'ref-oauth-2',
+      activeOauthAccountRef: 'ref-oauth-2',
+    })
+    const { createClientFromProfile } = await import('../providers/openai-like-provider-factory')
+    const factorySpy = createClientFromProfile as ReturnType<typeof vi.fn>
+    factorySpy.mockClear?.()
+
+    await handlers.get('provider:test-model')!({}, {
+      providerId: 'oa-oauth-2',
+      modelSlug: 'gpt-5-mini',
+    })
+    expect(oauthStore.get).toHaveBeenCalledWith('ref-oauth-2')
+    const passed = factorySpy.mock.calls.at(-1)?.[0] as { apiKey: string }
+    expect(passed.apiKey).toBe('model-test-token')
+  })
+
+  it('provider:fetch-models OAuth path uses injected store → adapter.toRequestAuth → fetchCatalog', async () => {
+    const oauthStore = stubOauthStore('catalog-token')
+    const handlers = await wireFreshHandlers(oauthStore)
+    await handlers.get('provider:add')!({}, {
+      id: 'oa-oauth-3',
+      label: 'OpenAI',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true }],
+      temperature: 0.7,
+      isEnabled: true,
+      authMode: 'oauth',
+      useOauth: true,
+      oauthTokenRef: 'ref-oauth-3',
+      activeOauthAccountRef: 'ref-oauth-3',
+    })
+    const { fetchUpstreamModels } = await import('../providers/model-fetcher')
+    const fetcherSpy = fetchUpstreamModels as ReturnType<typeof vi.fn>
+    fetcherSpy.mockClear?.()
+    fetcherSpy.mockResolvedValueOnce({
+      ok: true,
+      slugs: ['gpt-5', 'gpt-5-mini', 'o3'],
+      latencyMs: 12,
+    })
+
+    const result = await handlers.get('provider:fetch-models')!({}, {
+      kind: 'persisted',
+      providerId: 'oa-oauth-3',
+    })
+    expect(oauthStore.get).toHaveBeenCalledWith('ref-oauth-3')
+    expect(fetcherSpy).toHaveBeenCalled()
+    const fetchProfile = fetcherSpy.mock.calls.at(-1)?.[0] as { apiKey: string }
+    expect(fetchProfile.apiKey).toBe('catalog-token')
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.models.map((m: { slug: string }) => m.slug)).toEqual([
+        'gpt-5',
+        'gpt-5-mini',
+        'o3',
+      ])
+    }
   })
 })

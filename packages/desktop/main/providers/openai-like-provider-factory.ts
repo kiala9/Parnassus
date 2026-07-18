@@ -2,14 +2,17 @@ import {
   EventBus,
   PiAiAgentRuntime,
   type AgentMessage,
+  type OauthStore,
   type ProviderConfig,
   type ProviderStoreReadable,
   type PresetConfig,
+  type RuntimeModelDescriptor,
 } from '@muses/writing-core'
 import type { ResolvedRoute } from '@muses/writing-contracts'
 import type { ProviderProfile } from '../../shared/ipc-contract'
 import { PRESET_CATALOG } from './preset-catalog'
 import { broadcastApiCallLog } from './api-call-logger'
+import { adapterForProfile } from './adapter/registry'
 
 export interface ProviderTestClient {
   chat(
@@ -18,11 +21,17 @@ export interface ProviderTestClient {
   ): Promise<{ readonly content: string }>
 }
 
-export function createClientFromProfile(profile: ProviderProfile): ProviderTestClient {
+export function createClientFromProfile(
+  profile: ProviderProfile,
+  oauthStore?: OauthStore,
+): ProviderTestClient {
   const runtime = new PiAiAgentRuntime(
     new SingleProfileStore(profile),
     new EventBus(),
-    { apiCallLogHandler: broadcastApiCallLog },
+    {
+      apiCallLogHandler: broadcastApiCallLog,
+      ...(oauthStore ? { oauthStore } : {}),
+    },
   )
   return {
     async chat(messages, route) {
@@ -54,7 +63,26 @@ class SingleProfileStore implements ProviderStoreReadable {
 
   getPreset(id: string): PresetConfig | undefined {
     const preset = PRESET_CATALOG.find((candidate) => candidate.id === id)
-    return preset ? { id: preset.id } : undefined
+    if (!preset) return undefined
+    return {
+      id: preset.id,
+      ...(preset.oauthProviderKey ? { oauthProviderKey: preset.oauthProviderKey } : {}),
+    }
+  }
+
+  resolveModelDescriptor(
+    _providerId: string,
+    modelSlug: string,
+  ): RuntimeModelDescriptor | undefined {
+    const descriptor = adapterForProfile(this.profile).resolveModel(this.profile, modelSlug)
+    return {
+      transport: descriptor.transport,
+      metadataStatus: descriptor.metadataStatus,
+      ...(descriptor.displayName !== undefined ? { displayName: descriptor.displayName } : {}),
+      ...(descriptor.contextWindow !== undefined ? { contextWindow: descriptor.contextWindow } : {}),
+      ...(descriptor.maxOutput !== undefined ? { maxOutput: descriptor.maxOutput } : {}),
+      ...(descriptor.reasoning !== undefined ? { reasoning: descriptor.reasoning } : {}),
+    }
   }
 }
 
@@ -67,5 +95,12 @@ function toProviderConfig(profile: ProviderProfile): ProviderConfig {
     apiKeySource: profile.apiKeySource,
     ...(profile.apiKeyEnv !== undefined ? { apiKeyEnv: profile.apiKeyEnv } : {}),
     apiKey: profile.apiKey,
+    ...(profile.authMode !== undefined ? { authMode: profile.authMode } : {}),
+    ...(profile.activeOauthAccountRef !== undefined
+      ? { activeOauthAccountRef: profile.activeOauthAccountRef }
+      : {}),
+    ...(profile.useOauth !== undefined ? { useOauth: profile.useOauth } : {}),
+    ...(profile.oauthTokenRef !== undefined ? { oauthTokenRef: profile.oauthTokenRef } : {}),
+    ...(profile.transport !== undefined ? { transport: profile.transport } : {}),
   }
 }

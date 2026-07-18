@@ -444,7 +444,11 @@ describe('stream path with watch', () => {
       getActive: () => oauthProfile,
       getPreset: (id) => presets.find((p) => p.id === id),
     }
-    const refresh = vi.fn(async () => 'at-fresh')
+    const refresh = vi.fn(async () => ({
+      refresh: 'r',
+      access: 'at-fresh',
+      expires: Date.now() + 3600_000,
+    }))
     const oauthStore = {
       get: () => ({ refresh: 'r', access: 'at-stale', expires: Date.now() + 3600_000 }),
       refresh,

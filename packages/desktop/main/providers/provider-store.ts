@@ -7,7 +7,7 @@ import { RouterConfigSchema, type RouterConfig } from '@muses/writing-contracts'
 import { migrateRouterConfig } from '@muses/writing-core'
 
 const REDACTED_API_KEY = '***'
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 const OPENCODE_GO_PRESET_ID = 'opencode-go'
 const OPENCODE_GO_LEGACY_BASE_URL = 'https://api.opencode.go/v1'
 const OPENCODE_GO_BASE_URL = 'https://opencode.ai/zen/go/v1'
@@ -20,9 +20,17 @@ interface StoredProfileV1 extends Omit<ProviderProfile, 'apiKey'> {
   encryptedApiKey: string
 }
 
+/** Persisted profile shape after P9 auth-field migration (schemaVersion ≥ 2). */
+type StoredProfileV2 = StoredProfileV1
+
 interface ProviderStoreShapeV1 {
   schemaVersion: 1
   profiles: StoredProfileV1[]
+}
+
+interface ProviderStoreShapeV2 {
+  schemaVersion: 2
+  profiles: StoredProfileV2[]
 }
 
 interface ProviderStoreShapeAny {
@@ -63,25 +71,27 @@ function decryptApiKey(encryptedApiKey: string): string {
 // ── migration ──────────────────────────────────────────────────────────────
 
 /**
- * Read profiles from disk and upgrade any v0 shape on the fly. Idempotent.
+ * Read profiles from disk and upgrade any older shape on the fly. Idempotent.
  * Corrupted entries are dropped with a console.warn rather than thrown — a
  * single bad profile must not break the entire settings load.
  */
-function loadProfiles(): StoredProfileV1[] {
+function loadProfiles(): StoredProfileV2[] {
   const raw = store.store as ProviderStoreShapeAny
   const profilesRaw = Array.isArray(raw.profiles) ? raw.profiles : []
-  // BC2 fix: only take the fast path if schemaVersion=1 AND every profile
-  // already has the v1 shape. Some users ended up with schemaVersion=1 but
-  // v0 profile entries (electron-store defaults injection + earlier fast-
-  // path-too-eager bug) — detect that mixed state and re-migrate.
+  // Fast path: schemaVersion=2 AND every profile already has v1+ shape.
+  // Still run auth-field canonicalize (idempotent) so mixed half-migrated
+  // auth fields converge.
   if (raw.schemaVersion === SCHEMA_VERSION && profilesRaw.every(isV1Shape)) {
-    const validProfiles = profilesRaw.filter(isValidV1Profile) as StoredProfileV1[]
+    const validProfiles = profilesRaw.filter(isValidV1Profile) as StoredProfileV2[]
     const migrated = applyKnownPresetMigrations(validProfiles)
-    if (migrated.changed) saveProfiles(migrated.profiles)
-    return migrated.profiles
+    const authMigrated = applyAuthFieldMigrations(migrated.profiles)
+    if (migrated.changed || authMigrated.changed) {
+      saveProfiles(authMigrated.profiles)
+    }
+    return authMigrated.profiles
   }
-  // v0 → v1 (covers fresh v0 files AND half-migrated files with stale v0 entries)
-  const upgraded: StoredProfileV1[] = []
+  // v0/v1 → v2 (covers fresh v0 files AND half-migrated files with stale v0 entries)
+  const upgraded: StoredProfileV2[] = []
   for (const entry of profilesRaw) {
     const p = entry as Record<string, unknown>
     if (typeof p.id !== 'string' || typeof p.label !== 'string' || typeof p.baseURL !== 'string') {
@@ -90,7 +100,7 @@ function loadProfiles(): StoredProfileV1[] {
     }
     // If already v1 shape (mixed state, only some entries are v0), pass through.
     if (isV1Shape(p)) {
-      upgraded.push(p as unknown as StoredProfileV1)
+      upgraded.push(p as unknown as StoredProfileV2)
       continue
     }
     const defaultModel = typeof p.defaultModel === 'string' ? p.defaultModel : 'unknown'
@@ -112,8 +122,9 @@ function loadProfiles(): StoredProfileV1[] {
   }
   // Persist upgraded shape so next read is fast-path
   const migrated = applyKnownPresetMigrations(upgraded)
-  saveProfiles(migrated.profiles)
-  return migrated.profiles
+  const authMigrated = applyAuthFieldMigrations(migrated.profiles)
+  saveProfiles(authMigrated.profiles)
+  return authMigrated.profiles
 }
 
 /** Cheap v1-shape detector: every v1 profile has `kind` and `models[]`. */
@@ -143,14 +154,14 @@ function isValidV1Profile(p: unknown): boolean {
 // setter replaces the ENTIRE persisted document, which silently deletes the
 // sibling `routing-config` key (router config lives in the same electron-store
 // file under a different key). Setting each key individually preserves it.
-function saveProfiles(profiles: StoredProfileV1[]): void {
+function saveProfiles(profiles: StoredProfileV2[]): void {
   store.set('schemaVersion', SCHEMA_VERSION)
   store.set('profiles', profiles)
 }
 
 function applyKnownPresetMigrations(
-  profiles: StoredProfileV1[],
-): { profiles: StoredProfileV1[]; changed: boolean } {
+  profiles: StoredProfileV2[],
+): { profiles: StoredProfileV2[]; changed: boolean } {
   let changed = false
   const migratedProfiles = profiles.map((profile) => {
     const migrated = migrateKnownPresetProfile(profile)
@@ -160,7 +171,85 @@ function applyKnownPresetMigrations(
   return { profiles: migratedProfiles, changed }
 }
 
-function migrateKnownPresetProfile(profile: StoredProfileV1): StoredProfileV1 {
+/**
+ * Canonicalize authMode / activeOauthAccountRef and keep useOauth /
+ * oauthTokenRef as projections that never diverge. Idempotent.
+ */
+export function canonicalizeAuthFields<T extends {
+  authMode?: 'api_key' | 'oauth'
+  activeOauthAccountRef?: string
+  useOauth?: boolean
+  oauthTokenRef?: string
+}>(profile: T): T {
+  const ref =
+    (typeof profile.activeOauthAccountRef === 'string' && profile.activeOauthAccountRef.length > 0
+      ? profile.activeOauthAccountRef
+      : undefined)
+    ?? (typeof profile.oauthTokenRef === 'string' && profile.oauthTokenRef.length > 0
+      ? profile.oauthTokenRef
+      : undefined)
+
+  let authMode = profile.authMode
+  if (authMode !== 'api_key' && authMode !== 'oauth') {
+    authMode = profile.useOauth === true && ref ? 'oauth' : 'api_key'
+  }
+  // Never persist oauth mode without a resolved active ref (deleted account → disconnect).
+  if (authMode === 'oauth' && !ref) {
+    authMode = 'api_key'
+  }
+
+  const useOauth = authMode === 'oauth'
+  const next: T = {
+    ...profile,
+    authMode,
+    useOauth,
+    ...(ref
+      ? { activeOauthAccountRef: ref, oauthTokenRef: ref }
+      : {
+          ...(profile.activeOauthAccountRef !== undefined
+            ? { activeOauthAccountRef: undefined }
+            : {}),
+          ...(profile.oauthTokenRef !== undefined ? { oauthTokenRef: undefined } : {}),
+        }),
+  }
+
+  // Drop undefined optional keys that we explicitly cleared only when absent.
+  if (!ref) {
+    const copy = { ...next } as T & {
+      activeOauthAccountRef?: string
+      oauthTokenRef?: string
+    }
+    delete copy.activeOauthAccountRef
+    delete copy.oauthTokenRef
+    return {
+      ...copy,
+      authMode,
+      useOauth,
+    }
+  }
+  return next
+}
+
+function applyAuthFieldMigrations(
+  profiles: StoredProfileV2[],
+): { profiles: StoredProfileV2[]; changed: boolean } {
+  let changed = false
+  const next = profiles.map((profile) => {
+    const migrated = canonicalizeAuthFields(profile)
+    if (
+      migrated.authMode !== profile.authMode
+      || migrated.useOauth !== profile.useOauth
+      || migrated.activeOauthAccountRef !== profile.activeOauthAccountRef
+      || migrated.oauthTokenRef !== profile.oauthTokenRef
+    ) {
+      changed = true
+    }
+    return migrated
+  })
+  return { profiles: next, changed }
+}
+
+function migrateKnownPresetProfile(profile: StoredProfileV2): StoredProfileV2 {
   if (profile.kind !== 'preset' || (profile.presetId ?? profile.id) !== OPENCODE_GO_PRESET_ID) {
     return profile
   }
@@ -182,8 +271,9 @@ function migrateKnownPresetProfile(profile: StoredProfileV1): StoredProfileV1 {
 
 // ── projection ────────────────────────────────────────────────────────────
 
-function toStored(profile: ProviderProfile): StoredProfileV1 {
-  const { apiKey, ...rest } = profile
+function toStored(profile: ProviderProfile): StoredProfileV2 {
+  const canonical = canonicalizeAuthFields(profile)
+  const { apiKey, ...rest } = canonical
   return {
     ...rest,
     encryptedApiKey: apiKey === '' ? '' : encryptApiKey(apiKey),

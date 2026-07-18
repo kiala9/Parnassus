@@ -15,7 +15,7 @@ const mockedOAuthProviders = vi.hoisted(() => ({
     login: vi.fn(),
     refresh: vi.fn(async () => ({ refresh: 'an-r2', access: 'an-a2', expires: Date.now() + 3600_000 })),
   },
-}))
+})) as Record<string, { login: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn> }>
 
 vi.mock('@earendil-works/pi-ai/oauth', () => ({
   refreshOpenAICodexToken: vi.fn(async () => ({ refresh: 'legacy-r2', access: 'legacy-a2', expires: Date.now() + 3600_000 })),
@@ -142,22 +142,98 @@ describe('OauthStore', () => {
     expect(store.get('any-ref')).toBeUndefined()
   })
 
-  it('refresh dispatches to the provider stored on the entry', async () => {
+  it('refresh dispatches to the provider stored on the entry and returns full credentials', async () => {
     const file = join(tmp, 'oauth.json')
     const store = new OauthStore({ file, encryptionAvailable: false })
     const ref = store.save('anthropic', { refresh: 'an-r1', access: 'an-a1', expires: 1 }, 'anthropic')
-    const access = await store.refresh(ref)
-    expect(access).toBe('an-a2')
-    expect(OAUTH_PROVIDERS['anthropic']!.refresh).toHaveBeenCalledWith('an-r1')
+    const fresh = await store.refresh(ref)
+    expect(fresh).toMatchObject({ refresh: 'an-r2', access: 'an-a2' })
+    expect(store.get(ref)).toMatchObject({ refresh: 'an-r2', access: 'an-a2' })
+    expect(OAUTH_PROVIDERS['anthropic']!.refresh).toHaveBeenCalledWith(
+      expect.objectContaining({ refresh: 'an-r1', access: 'an-a1' }),
+    )
     expect(OAUTH_PROVIDERS['openai-codex']!.refresh).not.toHaveBeenCalled()
   })
 
-  it('refresh defaults legacy entries (no key) to openai-codex', async () => {
+  it('refresh defaults legacy entries (no key) to openai-codex and returns full credentials', async () => {
     const file = join(tmp, 'oauth.json')
     const store = new OauthStore({ file, encryptionAvailable: false })
     const ref = store.save('openai', { refresh: 'cx-r1', access: 'cx-a1', expires: 1 }) // no key arg
-    const access = await store.refresh(ref)
-    expect(access).toBe('cx-a2')
-    expect(OAUTH_PROVIDERS['openai-codex']!.refresh).toHaveBeenCalledWith('cx-r1')
+    const fresh = await store.refresh(ref)
+    expect(fresh).toMatchObject({ refresh: 'cx-r2', access: 'cx-a2' })
+    expect(OAUTH_PROVIDERS['openai-codex']!.refresh).toHaveBeenCalledWith(
+      expect.objectContaining({ refresh: 'cx-r1', access: 'cx-a1' }),
+    )
+  })
+
+  it('concurrent refresh for the same ref serializes to one upstream call and returns full credentials', async () => {
+    let settleRefresh!: (value: OAuthCredentials) => void
+    const pending = new Promise<OAuthCredentials>((resolve) => {
+      settleRefresh = resolve
+    })
+    mockedOAuthProviders['openai-codex']!.refresh.mockImplementation(() => pending)
+
+    const file = join(tmp, 'oauth.json')
+    const store = new OauthStore({ file, encryptionAvailable: false })
+    const ref = store.save(
+      'openai',
+      { refresh: 'cx-r1', access: 'cx-a1', expires: 1 },
+      'openai-codex',
+    )
+
+    const rotated: OAuthCredentials = {
+      refresh: 'cx-r2-rotated',
+      access: 'cx-a-shared',
+      expires: Date.now() + 3600_000,
+    }
+
+    const first = store.refresh(ref)
+    const second = store.refresh(ref)
+    try {
+      // Dynamic import of adapter runs before upstream refresh — wait for it.
+      await vi.waitFor(() => {
+        expect(mockedOAuthProviders['openai-codex']!.refresh).toHaveBeenCalled()
+      })
+      expect(mockedOAuthProviders['openai-codex']!.refresh).toHaveBeenCalledTimes(1)
+      settleRefresh(rotated)
+      const results = await Promise.all([first, second])
+      expect(results).toEqual([rotated, rotated])
+      expect(mockedOAuthProviders['openai-codex']!.refresh).toHaveBeenCalledTimes(1)
+      expect(store.get(ref)).toEqual(rotated)
+    } finally {
+      settleRefresh(rotated)
+    }
+  })
+
+  it('Antigravity refresh preserves projectId when upstream omits it', async () => {
+    mockedOAuthProviders['google-antigravity'] = {
+      login: vi.fn(),
+      refresh: vi.fn(async () => ({
+        refresh: 'ag-r2',
+        access: 'ag-a2',
+        expires: Date.now() + 3600_000,
+        // projectId intentionally omitted — store/adapter must keep prior
+      })),
+    }
+
+    const file = join(tmp, 'oauth.json')
+    const store = new OauthStore({ file, encryptionAvailable: false })
+    const ref = store.save(
+      'antigravity',
+      {
+        refresh: 'ag-r1',
+        access: 'ag-a1',
+        expires: 1,
+        projectId: 'rising-fact-p41fc',
+      },
+      'google-antigravity',
+    )
+    const fresh = await store.refresh(ref)
+    expect(fresh).toMatchObject({
+      refresh: 'ag-r2',
+      access: 'ag-a2',
+      projectId: 'rising-fact-p41fc',
+    })
+    expect(store.get(ref)?.projectId).toBe('rising-fact-p41fc')
   })
 })

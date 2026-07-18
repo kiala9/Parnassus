@@ -6,12 +6,14 @@ import {
   type PresetConfig,
   type ProviderConfig,
   type ProviderStoreReadable,
+  type RuntimeModelDescriptor,
 } from '@muses/writing-core'
 import type { MusesEvent } from '@muses/writing-contracts'
 import type { ProviderProfile, PresetProvider } from '../shared/ipc-contract'
 import { providerStore } from './providers/provider-store'
 import { PRESET_CATALOG } from './providers/preset-catalog'
 import { broadcastApiCallLog } from './providers/api-call-logger'
+import { adapterForProfile } from './providers/adapter/registry'
 
 let _instance: PipelineHost | null = null
 
@@ -37,6 +39,23 @@ export class ProviderStoreAdapter implements ProviderStoreReadable {
   getPreset(id: string): PresetConfig | undefined {
     const preset = PRESET_CATALOG.find((candidate) => candidate.id === id)
     return preset ? toPresetConfig(preset) : undefined
+  }
+
+  resolveModelDescriptor(
+    providerId: string,
+    modelSlug: string,
+  ): RuntimeModelDescriptor | undefined {
+    const profile = this.findProfile(providerId)
+    if (!profile) return undefined
+    const descriptor = adapterForProfile(profile).resolveModel(profile, modelSlug)
+    return {
+      transport: descriptor.transport,
+      metadataStatus: descriptor.metadataStatus,
+      ...(descriptor.displayName !== undefined ? { displayName: descriptor.displayName } : {}),
+      ...(descriptor.contextWindow !== undefined ? { contextWindow: descriptor.contextWindow } : {}),
+      ...(descriptor.maxOutput !== undefined ? { maxOutput: descriptor.maxOutput } : {}),
+      ...(descriptor.reasoning !== undefined ? { reasoning: descriptor.reasoning } : {}),
+    }
   }
 
   private findProfile(id: string): ProviderProfile | undefined {
@@ -92,6 +111,10 @@ function toProviderConfig(profile: ProviderProfile): ProviderConfig {
     apiKeySource: profile.apiKeySource,
     ...(profile.apiKeyEnv !== undefined ? { apiKeyEnv: profile.apiKeyEnv } : {}),
     apiKey: profile.apiKey,
+    ...(profile.authMode !== undefined ? { authMode: profile.authMode } : {}),
+    ...(profile.activeOauthAccountRef !== undefined
+      ? { activeOauthAccountRef: profile.activeOauthAccountRef }
+      : {}),
     ...(profile.useOauth !== undefined ? { useOauth: profile.useOauth } : {}),
     ...(profile.oauthTokenRef !== undefined ? { oauthTokenRef: profile.oauthTokenRef } : {}),
     // Ship4 B4: dialect selector — this adapter is a known drop-the-new-field

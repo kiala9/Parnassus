@@ -64,7 +64,12 @@ export interface AgentRuntime {
 export interface AgentCachePricing {
   readonly input: number
   readonly cacheRead: number
-  readonly api: 'openai-completions' | 'openai-responses' | 'openai-codex-responses' | 'anthropic-messages'
+  readonly api:
+    | 'openai-completions'
+    | 'openai-responses'
+    | 'openai-codex-responses'
+    | 'anthropic-messages'
+    | 'google-gemini-cli'
 }
 
 /** pi-ai supported thinking levels. Mirror of pi-ai's `ThinkingLevel`.
@@ -212,6 +217,7 @@ export class PiAiAgentRuntime implements AgentRuntime {
         route.model,
         (id) => this.providerStore.getPreset(id),
         this.options.oauthStore,
+        this.providerStore.resolveModelDescriptor?.(profile.id, route.model),
       )
       const cost = (handle.model as {
         cost?: { input?: number; cacheRead?: number }

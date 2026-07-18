@@ -16,14 +16,24 @@ import { applyReasoningOverride } from './reasoning-overrides.js';
  *   - 'openai-responses': OpenAI Responses API
  *   - 'openai-codex-responses': ChatGPT backend Codex Responses API (OAuth path)
  *   - 'anthropic-messages': Anthropic native Messages API
+ *   - 'google-gemini-cli': Antigravity / Cloud Code Assist (compat bridge)
  */
 type OpenAiCompatModel =
   | Model<'openai-completions'>
   | Model<'openai-responses'>
   | Model<'openai-codex-responses'>;
-type AnyModelHandleModel = OpenAiCompatModel | Model<'anthropic-messages'>;
+type AnyModelHandleModel =
+  | OpenAiCompatModel
+  | Model<'anthropic-messages'>
+  | Model<'google-gemini-cli'>;
 
-type OAuthProviderKey = 'openai-codex' | 'anthropic' | 'github-copilot' | 'vertex-ai';
+type OAuthProviderKey =
+  | 'openai-codex'
+  | 'anthropic'
+  | 'xai'
+  | 'google-antigravity'
+  | 'github-copilot'
+  | 'vertex-ai'
 
 /** P5-5: OAuth credentials shape (matches pi-ai's @./oauth OAuthCredentials). */
 export interface OauthCredentials {
@@ -53,6 +63,8 @@ export interface ProviderConfig {
   readonly apiKeySource: 'env' | 'manual';
   readonly apiKeyEnv?: string;
   readonly apiKey: string;
+  readonly authMode?: 'api_key' | 'oauth';
+  readonly activeOauthAccountRef?: string;
   readonly useOauth?: boolean;
   readonly oauthTokenRef?: string;
   /**
@@ -73,10 +85,36 @@ export interface ProviderStoreReadable {
   get(id: string): ProviderConfig | undefined;
   getActive(): ProviderConfig | undefined;
   getPreset(id: string): PresetConfig | undefined;
+  /**
+   * Optional P9 bridge: desktop adapters supply fixed transport /
+   * metadataStatus so runtime resolution matches connection tests
+   * without writing-core importing desktop.
+   */
+  resolveModelDescriptor?(
+    providerId: string,
+    modelSlug: string,
+  ): RuntimeModelDescriptor | undefined;
 }
 
 /**
- * P5-5: minimal OauthStore contract that getModelHandle + pi-runner
+ * Narrow runtime descriptor passed into getModelHandle (5th arg).
+ * Transport ids match desktop ProviderAdapter / ModelDescriptor.
+ */
+export interface RuntimeModelDescriptor {
+  readonly transport:
+    | 'openai-chat'
+    | 'openai-responses'
+    | 'anthropic-messages'
+    | 'google-gemini-cli';
+  readonly metadataStatus: 'complete' | 'partial';
+  readonly displayName?: string;
+  readonly contextWindow?: number;
+  readonly maxOutput?: number;
+  readonly reasoning?: boolean;
+}
+
+/**
+ * P5-5 / P9: minimal OauthStore contract that getModelHandle + pi-runner
  * call. Real implementation lives in packages/desktop/main/oauth/
  * oauth-store.ts; keeping the contract narrow here avoids dragging
  * Electron's safeStorage into writing-core's runtime.
@@ -85,19 +123,29 @@ export interface OauthStore {
   /** Return decrypted credentials for the ref, or undefined if missing. */
   get(tokenRef: string): OauthCredentials | undefined;
   /**
-   * P5-5 T7: refresh the access token (delegates to pi-ai's refresh
-   * for the provider, persists updated credentials, returns new
-   * access token). Called by pi-runner on 401 responses to retry once.
+   * Refresh the access token (delegates to ProviderAdapter), persist
+   * updated credentials, return the full credential object. Callers that
+   * need a Bearer / JSON apiKey read `.access` or formatOauthRequestApiKey.
    */
-  refresh(tokenRef: string): Promise<string>;
+  refresh(tokenRef: string): Promise<OauthCredentials>;
 }
 
 export interface ModelHandle {
   readonly modelSlug: string;
   /** API transport used by pi-runner to dispatch via `pi.complete({api, ...})`. */
-  readonly api: 'openai-completions' | 'openai-responses' | 'openai-codex-responses' | 'anthropic-messages';
+  readonly api:
+    | 'openai-completions'
+    | 'openai-responses'
+    | 'openai-codex-responses'
+    | 'anthropic-messages'
+    | 'google-gemini-cli';
   readonly model: AnyModelHandleModel;
   readonly apiKey: string;          // resolved from profile (env / manual / OAuth access token)
+  /**
+   * P9: unknown live OAuth models are `partial` and must omit unknown
+   * reasoning/sampling options at call time.
+   */
+  readonly metadataStatus: 'complete' | 'partial';
   /** P5-5: OAuth metadata when dispatched through the OAuth branch (else undefined). */
   readonly oauth?: {
     readonly providerKey: OAuthProviderKey;
@@ -105,68 +153,223 @@ export interface ModelHandle {
   };
 }
 
+/** Fixed OAuth transport when the pinned pi registry does not know the slug. */
+function fixedOauthTransport(providerKey: OAuthProviderKey): ModelHandle['api'] {
+  switch (providerKey) {
+    case 'anthropic':
+      return 'anthropic-messages'
+    case 'google-antigravity':
+      return 'google-gemini-cli'
+    case 'xai':
+      return 'openai-responses'
+    case 'openai-codex':
+      return 'openai-codex-responses'
+    default:
+      throw new Error(
+        `OAuthUnsupportedProvider: '${providerKey as string}' is deferred and must not be routed`,
+      )
+  }
+}
+
+export function formatOauthRequestApiKey(
+  providerKey: OAuthProviderKey,
+  credentials: OauthCredentials,
+): string {
+  if (providerKey === 'google-antigravity') {
+    const projectId = typeof credentials.projectId === 'string' ? credentials.projectId : ''
+    if (!projectId) {
+      throw new Error('OAuthMissingProjectId: google-antigravity credentials lack projectId')
+    }
+    return JSON.stringify({ token: credentials.access, projectId })
+  }
+  return credentials.access
+}
+
+function isOauthEnabled(profile: ProviderConfig): boolean {
+  if (profile.authMode === 'oauth') return true
+  if (profile.authMode === 'api_key') return false
+  return Boolean(profile.useOauth)
+}
+
+function oauthTokenRefOf(profile: ProviderConfig): string | undefined {
+  return profile.activeOauthAccountRef ?? profile.oauthTokenRef
+}
+
+/** Map adapter transport → pi-ai ModelHandle.api (Codex OAuth remaps responses). */
+export function apiFromRuntimeDescriptor(
+  descriptor: RuntimeModelDescriptor,
+  oauthProviderKey?: OAuthProviderKey,
+): ModelHandle['api'] {
+  if (oauthProviderKey === 'openai-codex' && descriptor.transport === 'openai-responses') {
+    return 'openai-codex-responses'
+  }
+  if (descriptor.transport === 'openai-chat') return 'openai-completions'
+  return descriptor.transport
+}
+
 export function getModelHandle(
   profile: ProviderConfig,
   modelSlug: string,
   presetLookup: (id: string) => PresetConfig | undefined,
   oauthStore?: OauthStore,
+  runtimeDescriptor?: RuntimeModelDescriptor,
 ): ModelHandle {
   const preset = profile.kind === 'preset' && profile.presetId
     ? presetLookup(profile.presetId)
     : undefined;
 
-  // P5-5: OAuth Codex branch — when profile says useOauth, has a token
-  // ref, and the preset declares an oauthProviderKey, dispatch via
-  // pi-ai's openai-codex-responses transport using the OAuth access
-  // token as Bearer. pi-runner's 401 hook (P5-5 T7) handles refresh.
-  if (profile.useOauth && profile.oauthTokenRef && preset?.oauthProviderKey) {
+  // P9: OAuth branch — authMode (canonical) or legacy useOauth projection.
+  // Unknown live slugs resolve as partial models with the provider's fixed
+  // transport (no OAuthUnknownModel hard reject).
+  const tokenRef = oauthTokenRefOf(profile)
+  if (isOauthEnabled(profile)) {
+    if (!tokenRef) {
+      throw new Error(
+        'OAuthMissingAccountRef: authMode oauth requires activeOauthAccountRef',
+      )
+    }
+    if (!preset?.oauthProviderKey) {
+      // Legacy: useOauth on a non-OAuth preset still falls through to API-key.
+      if (profile.authMode === 'oauth') {
+        throw new Error(
+          `OAuthUnsupportedPreset: preset '${profile.presetId ?? profile.id}' has no oauthProviderKey`,
+        )
+      }
+    } else {
     if (!oauthStore) {
       throw new Error(
         'OAuthMissingStore: getModelHandle called for OAuth profile without an OauthStore',
       );
     }
-    const credentials = oauthStore.get(profile.oauthTokenRef);
+    const credentials = oauthStore.get(tokenRef);
     if (!credentials) {
       throw new Error(
-        `OAuthMissingToken: no credentials persisted for oauthTokenRef ${profile.oauthTokenRef}`,
+        `OAuthMissingToken: no credentials persisted for oauthTokenRef ${tokenRef}`,
       );
     }
-    // Defensive: custom providers cannot reach this branch (no preset),
-    // but assert for clarity in case caller mis-narrows.
     if (profile.kind !== 'preset') {
       throw new Error('OAuthUnsupportedPreset: OAuth dispatch requires preset profile');
     }
-    // pi-ai's MODELS catalog is keyed by `provider` (e.g. 'openai-codex'),
-    // NOT by `api` (e.g. 'openai-codex-responses'). preset.oauthProviderKey
-    // IS the provider key. Use it directly.
-    const piHit = looseGetModel(preset.oauthProviderKey, modelSlug);
-    if (!piHit) {
+    const providerKey = preset.oauthProviderKey
+    const piHit = looseGetModel(providerKey, modelSlug);
+    const api = runtimeDescriptor
+      ? apiFromRuntimeDescriptor(runtimeDescriptor, providerKey)
+      : piHit
+        ? (piHit.api as ModelHandle['api'])
+        : fixedOauthTransport(providerKey)
+    const allowed = new Set<ModelHandle['api']>([
+      'openai-codex-responses',
+      'anthropic-messages',
+      'openai-responses',
+      'google-gemini-cli',
+    ])
+    if (!allowed.has(api)) {
       throw new Error(
-        `OAuthUnknownModel: ${preset.oauthProviderKey} has no model ${modelSlug}`,
+        `OAuthUnsupportedApi: ${providerKey}/${modelSlug} resolved to ${api}`,
       );
     }
-    const OAUTH_APIS = ['openai-codex-responses', 'anthropic-messages'] as const;
-    if (!OAUTH_APIS.includes(piHit.api as (typeof OAUTH_APIS)[number])) {
-      throw new Error(
-        `OAuthUnsupportedApi: ${preset.oauthProviderKey}/${modelSlug} resolved to ${piHit.api}`,
-      );
-    }
+    const model: AnyModelHandleModel = piHit
+      ? ({ ...piHit, api } as AnyModelHandleModel)
+      : ({
+          id: modelSlug,
+          name: runtimeDescriptor?.displayName ?? modelSlug,
+          api,
+          provider: providerKey === 'google-antigravity' ? 'google-antigravity' : providerKey,
+          baseUrl: profile.baseURL || '',
+          reasoning: runtimeDescriptor?.reasoning ?? false,
+          input: ['text'],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: runtimeDescriptor?.contextWindow ?? 128000,
+          maxTokens: runtimeDescriptor?.maxOutput ?? 16384,
+        } as AnyModelHandleModel)
     return {
       modelSlug,
-      api: piHit.api as ModelHandle['api'],
-      model: piHit as AnyModelHandleModel,
-      apiKey: credentials.access,  // sk-ant-oat... for anthropic; refreshed by pi-runner on 401
+      api,
+      model,
+      apiKey: formatOauthRequestApiKey(providerKey, credentials),
+      metadataStatus: runtimeDescriptor?.metadataStatus
+        ?? (piHit ? 'complete' : 'partial'),
       oauth: {
-        providerKey: preset.oauthProviderKey,
-        tokenRef: profile.oauthTokenRef,
+        providerKey,
+        tokenRef,
       },
     };
+    }
   }
 
   // API-key path
   const apiKey = profile.apiKeySource === 'env'
     ? (profile.apiKeyEnv ? process.env[profile.apiKeyEnv] : '') ?? ''
     : profile.apiKey;
+
+  // P9: when desktop supplies a RuntimeModelDescriptor, honor its fixed
+  // transport (e.g. xAI → openai-responses) instead of pi-registry fallthrough
+  // to openai-completions. Never pass oauthProviderKey here — Codex remap is
+  // OAuth-branch only (API-key openai must stay openai-responses).
+  if (runtimeDescriptor) {
+    if (runtimeDescriptor.transport === 'google-gemini-cli') {
+      throw new Error(
+        'OAuthRequired: google-gemini-cli transport requires Antigravity OAuth (api_key unsupported)',
+      )
+    }
+    const api = apiFromRuntimeDescriptor(runtimeDescriptor)
+    const piHitRaw =
+      profile.kind === 'preset' && profile.presetId
+        ? looseGetModel(profile.presetId, modelSlug)
+        : undefined
+    const piHit =
+      piHitRaw && profile.presetId
+        ? applyReasoningOverride(profile.presetId, modelSlug, piHitRaw)
+        : piHitRaw
+    if (api === 'anthropic-messages') {
+      const model = (piHit?.api === 'anthropic-messages'
+        ? { ...piHit, baseUrl: profile.baseURL || piHit.baseUrl }
+        : {
+            id: modelSlug,
+            name: runtimeDescriptor.displayName ?? modelSlug,
+            api: 'anthropic-messages',
+            provider: profile.presetId ?? 'custom',
+            baseUrl: profile.baseURL,
+            reasoning: runtimeDescriptor.reasoning ?? false,
+            input: ['text'],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: runtimeDescriptor.contextWindow ?? 128000,
+            maxTokens: runtimeDescriptor.maxOutput ?? 16384,
+          }) as Model<'anthropic-messages'>
+      return {
+        modelSlug,
+        api: 'anthropic-messages',
+        model,
+        apiKey,
+        metadataStatus: runtimeDescriptor.metadataStatus,
+      }
+    }
+    const model: OpenAiCompatModel = piHit
+      ? {
+          ...piHit,
+          api: api as OpenAiCompatModel['api'],
+          baseUrl: profile.baseURL || piHit.baseUrl,
+        }
+      : {
+          id: modelSlug,
+          name: runtimeDescriptor.displayName ?? modelSlug,
+          api: api as OpenAiCompatModel['api'],
+          provider: profile.presetId ?? 'custom',
+          baseUrl: profile.baseURL,
+          reasoning: runtimeDescriptor.reasoning ?? false,
+          input: ['text'],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: runtimeDescriptor.contextWindow ?? 128000,
+          maxTokens: runtimeDescriptor.maxOutput ?? 16384,
+        }
+    return {
+      modelSlug,
+      api: api as OpenAiCompatModel['api'],
+      model,
+      apiKey,
+      metadataStatus: runtimeDescriptor.metadataStatus,
+    }
+  }
 
   // pi-ai's KnownProvider type is a closed literal union of pi-ai's 32 builtin
   // provider names. Our PRESET_CATALOG ids ('alibaba', 'aihubmix', 'gemini', etc)
@@ -191,6 +394,7 @@ export function getModelHandle(
       api: 'anthropic-messages',
       model: { ...piHit, baseUrl: profile.baseURL || piHit.baseUrl } as Model<'anthropic-messages'>,
       apiKey,
+      metadataStatus: 'complete',
     };
   }
 
@@ -210,7 +414,13 @@ export function getModelHandle(
       contextWindow: 128000,
       maxTokens: 16384,
     } as Model<'anthropic-messages'>;
-    return { modelSlug, api: 'anthropic-messages', model, apiKey };
+    return {
+      modelSlug,
+      api: 'anthropic-messages',
+      model,
+      apiKey,
+      metadataStatus: 'partial',
+    };
   }
   const customApi: 'openai-completions' | 'openai-responses' =
     profile.kind === 'custom' && profile.transport === 'openai-responses'
@@ -256,5 +466,6 @@ export function getModelHandle(
     api: customApi,
     model,
     apiKey,
+    metadataStatus: piHit ? 'complete' : 'partial',
   };
 }

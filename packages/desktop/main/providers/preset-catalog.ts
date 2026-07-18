@@ -68,6 +68,39 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
     ],
   },
   {
+    id: 'xai',
+    label: 'xAI',
+    baseURL: 'https://api.x.ai/v1',
+    envVar: 'XAI_API_KEY',
+    letter: 'X',
+    tone: 'oklch(0.45 0.02 0)',
+    oauthProviderKey: 'xai',
+    defaultModels: [
+      { slug: 'grok-3', name: 'Grok 3', capabilities: ['CTX:131K'], profile: {
+        contextTokens: 131072,
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+      } },
+    ],
+  },
+  {
+    id: 'antigravity',
+    label: 'Antigravity',
+    baseURL: 'https://daily-cloudcode-pa.sandbox.googleapis.com',
+    envVar: '',
+    letter: 'G',
+    tone: 'oklch(0.55 0.14 145)',
+    requiresApiKey: false,
+    oauthProviderKey: 'google-antigravity',
+    defaultModels: [
+      { slug: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', capabilities: ['CTX:1M'], profile: {
+        contextTokens: 1048576,
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+      } },
+    ],
+  },
+  {
     id: 'deepseek',
     label: 'DeepSeek',
     baseURL: 'https://api.deepseek.com/v1',

@@ -272,6 +272,29 @@ describe('getModelHandle', () => {
     expect(() => getModelHandle(profile, 'gpt-5', presetLookup)).toThrow(/OAuthMissingStore/)
   })
 
+  it('7b. authMode=oauth without activeOauthAccountRef/oauthTokenRef hard-fails (no API-key fallthrough)', () => {
+    const profile: ProviderConfig = {
+      id: 'p1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-should-not-use',
+      authMode: 'oauth',
+    }
+    const store = {
+      get: vi.fn(() => ({
+        refresh: 'rt',
+        access: 'at',
+        expires: Date.now() + 3600_000,
+      })),
+    }
+    expect(() => getModelHandle(profile, 'gpt-5', presetLookup, store)).toThrow(
+      /OAuthMissingAccountRef/,
+    )
+    expect(store.get).not.toHaveBeenCalled()
+  })
+
   it('8. useOauth + token + preset OAuth + store has no entry -> throws OAuthMissingToken', () => {
     const profile: ProviderConfig = {
       id: 'p1',
@@ -287,7 +310,7 @@ describe('getModelHandle', () => {
     expect(() => getModelHandle(profile, 'gpt-5', presetLookup, store)).toThrow(/OAuthMissingToken/)
   })
 
-  it('9. useOauth + token + preset OAuth + unknown slug -> throws OAuthUnknownModel', () => {
+  it('9. useOauth + token + preset OAuth + unknown slug -> partial fixed-transport model (no OAuthUnknownModel)', () => {
     const profile: ProviderConfig = {
       id: 'p1',
       kind: 'preset',
@@ -301,7 +324,17 @@ describe('getModelHandle', () => {
     const store = {
       get: vi.fn(() => ({ refresh: 'r', access: 'a', expires: Date.now() + 3600_000 })),
     }
-    expect(() => getModelHandle(profile, 'not-a-real-codex-model', presetLookup, store)).toThrow(/OAuthUnknownModel/)
+    const result = getModelHandle(profile, 'not-a-real-codex-model', presetLookup, store)
+    expect(result.api).toBe('openai-codex-responses')
+    expect(result.apiKey).toBe('a')
+    expect(result.oauth).toEqual({ providerKey: 'openai-codex', tokenRef: 'ref-1' })
+    expect(result.model).toMatchObject({
+      id: 'not-a-real-codex-model',
+      api: 'openai-codex-responses',
+      provider: 'openai-codex',
+      reasoning: false,
+    })
+    expect(result.metadataStatus).toBe('partial')
   })
 
   it('10. anthropic OAuth profile -> anthropic-messages api + access token + oauth meta', () => {
@@ -338,5 +371,81 @@ describe('getModelHandle', () => {
     expect((handle.model as { thinkingLevelMap?: Record<string, unknown> }).thinkingLevelMap).toEqual({
       minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'max',
     })
+  })
+
+  it('13. API-key xAI uses 5th-arg RuntimeModelDescriptor transport openai-responses (not completions fallthrough)', () => {
+    const profile: ProviderConfig = {
+      id: 'xai-1',
+      kind: 'preset',
+      presetId: 'xai',
+      baseURL: 'https://api.x.ai/v1',
+      apiKeySource: 'manual',
+      apiKey: 'xai-key',
+    }
+    const result = getModelHandle(profile, 'grok-unknown-live', presetLookup, undefined, {
+      transport: 'openai-responses',
+      metadataStatus: 'partial',
+    })
+    expect(result.api).toBe('openai-responses')
+    expect(result.metadataStatus).toBe('partial')
+    expect(result.model).toMatchObject({ api: 'openai-responses', id: 'grok-unknown-live' })
+  })
+
+  it('14. OAuth openai-codex remaps descriptor transport openai-responses → openai-codex-responses', () => {
+    const profile: ProviderConfig = {
+      id: 'p1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      authMode: 'oauth',
+      activeOauthAccountRef: 'ref-1',
+    }
+    const store = {
+      get: vi.fn(() => ({ refresh: 'r', access: 'a', expires: Date.now() + 3600_000 })),
+    }
+    const result = getModelHandle(profile, 'not-a-real-codex-model', presetLookup, store, {
+      transport: 'openai-responses',
+      metadataStatus: 'partial',
+    })
+    expect(result.api).toBe('openai-codex-responses')
+    expect(result.oauth?.providerKey).toBe('openai-codex')
+  })
+
+  it('15. API-key path rejects runtimeDescriptor transport google-gemini-cli (OAuth-only)', () => {
+    const profile: ProviderConfig = {
+      id: 'ag-1',
+      kind: 'preset',
+      presetId: 'antigravity',
+      baseURL: 'https://cloudcode-pa.googleapis.com',
+      apiKeySource: 'manual',
+      apiKey: '',
+      authMode: 'api_key',
+    }
+    expect(() =>
+      getModelHandle(profile, 'gemini-cli-model', presetLookup, undefined, {
+        transport: 'google-gemini-cli',
+        metadataStatus: 'partial',
+      }),
+    ).toThrow(/OAuthRequired|unsupported/i)
+  })
+
+  it('16. API-key openai + descriptor openai-responses must NOT remap to openai-codex-responses', () => {
+    const profile: ProviderConfig = {
+      id: 'p1',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-test',
+      authMode: 'api_key',
+    }
+    const result = getModelHandle(profile, 'gpt-unknown-live', presetLookup, undefined, {
+      transport: 'openai-responses',
+      metadataStatus: 'partial',
+    })
+    expect(result.api).toBe('openai-responses')
+    expect(result.oauth).toBeUndefined()
   })
 })

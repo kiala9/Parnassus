@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { PRESET_CATALOG } from './preset-catalog'
 
 describe('PRESET_CATALOG', () => {
-  it('ships exactly 14 entries', () => {
-    expect(PRESET_CATALOG).toHaveLength(14)
+  it('ships exactly 16 entries (incl. xai + antigravity)', () => {
+    expect(PRESET_CATALOG).toHaveLength(16)
   })
 
   it('every entry has unique id', () => {
@@ -89,8 +89,9 @@ describe('PRESET_CATALOG', () => {
   })
 
   it('non-OAuth presets do NOT have oauthProviderKey set', () => {
+    const oauthPresetIds = new Set(['openai', 'anthropic', 'xai', 'antigravity'])
     for (const p of PRESET_CATALOG) {
-      if (p.id === 'openai' || p.id === 'anthropic') continue
+      if (oauthPresetIds.has(p.id)) continue
       expect(p.oauthProviderKey).toBeUndefined()
     }
   })
@@ -103,5 +104,19 @@ describe('PRESET_CATALOG', () => {
     expect(anthropic!.envVar).toBe('ANTHROPIC_API_KEY')
     // Seeded with at least one Claude model (full list arrives via getModels).
     expect(anthropic!.defaultModels.length).toBeGreaterThan(0)
+  })
+
+  it('xai preset is OAuth-wired to oauthProviderKey "xai"', () => {
+    const xai = PRESET_CATALOG.find((p) => p.id === 'xai')
+    expect(xai).toBeDefined()
+    expect(xai!.oauthProviderKey).toBe('xai')
+    expect(xai!.baseURL).toMatch(/^https?:\/\//)
+  })
+
+  it('antigravity preset is OAuth-wired to oauthProviderKey "google-antigravity"', () => {
+    const antigravity = PRESET_CATALOG.find((p) => p.id === 'antigravity')
+    expect(antigravity).toBeDefined()
+    expect(antigravity!.oauthProviderKey).toBe('google-antigravity')
+    expect(antigravity!.baseURL).toMatch(/^https?:\/\//)
   })
 })

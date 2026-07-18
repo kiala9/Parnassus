@@ -12,12 +12,15 @@
  *
  * Reference: spec docs/superpowers/specs/2026-05-28-p5-5-oauth-codex-
  * design.md §7 + §4.1.
+ *
+ * P9: refresh returns full OAuthCredentials; concurrent refreshes for
+ * the same ref serialize to one upstream call; projectId is preserved
+ * when upstream omits it (Antigravity).
  */
 import { app, safeStorage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
-import { getOAuthProvider } from './oauth-providers'
 import type { OAuthProviderKey } from '../../shared/ipc-contract'
 
 interface EncryptedEntry {
@@ -40,54 +43,61 @@ interface StoreShape {
 const STORE_VERSION = 1
 
 function defaultPath(): string {
-  // Default location: ~/.parnassus/oauth-credentials.json. The .parnassus
-  // dir is the project's per-user app data root, paralleling
-  // ~/.parnassus/scratch-sessions/. We use Electron's homedir lookup
-  // to dodge env-var differences across Win/macOS/Linux.
   const home = app?.getPath('home') ?? process.env['HOME'] ?? process.env['USERPROFILE']
   if (!home) throw new Error('OauthStore: no home directory available')
   return join(home, '.parnassus', 'oauth-credentials.json')
 }
 
 function genRefId(): string {
-  // Light-weight uuid-ish — base36 of timestamp + 4 random base36 chars.
-  // Sufficient uniqueness for per-user credential refs (collisions
-  // require concurrent saves within the same ms; OK for v1).
   const ts = Date.now().toString(36)
   const rand = Math.random().toString(36).slice(2, 6)
   return `oauth-${ts}-${rand}`
+}
+
+function mergePreservedFields(
+  previous: OAuthCredentials,
+  fresh: OAuthCredentials,
+): OAuthCredentials {
+  const merged: OAuthCredentials = { ...fresh }
+  // Antigravity: keep projectId when upstream refresh omits it.
+  if (
+    typeof previous.projectId === 'string'
+    && previous.projectId.length > 0
+    && (typeof fresh.projectId !== 'string' || fresh.projectId.length === 0)
+  ) {
+    merged.projectId = previous.projectId
+  }
+  // xAI may omit refresh_token on refresh when not rotated.
+  if (
+    (typeof fresh.refresh !== 'string' || fresh.refresh.length === 0)
+    && typeof previous.refresh === 'string'
+  ) {
+    merged.refresh = previous.refresh
+  }
+  return merged
 }
 
 export class OauthStore {
   private readonly file: string
   private cache: StoreShape | null = null
   private readonly encryptionAvailable: boolean
+  /** Per-ref in-flight refresh — concurrent 401s share one upstream call. */
+  private readonly refreshLocks = new Map<string, Promise<OAuthCredentials>>()
 
   constructor(input: { file?: string; encryptionAvailable?: boolean } = {}) {
     this.file = input.file ?? defaultPath()
-    // Allow encryptionAvailable override for tests; default queries
-    // Electron's safeStorage.
     this.encryptionAvailable =
       input.encryptionAvailable ?? safeStorage.isEncryptionAvailable()
   }
 
-  /** Path on disk. Useful for tests + first-time toast. */
   filePath(): string {
     return this.file
   }
 
-  /** True if this store encrypts credentials. */
   isEncrypted(): boolean {
     return this.encryptionAvailable
   }
 
-  /**
-   * Save credentials under `providerId`. Returns the new opaque
-   * `oauthTokenRef` to write back to ProviderProfile.oauthTokenRef.
-   *
-   * If `existingRef` provided, reuses that ref (overwrite on
-   * re-authorize). Otherwise generates a fresh ref.
-   */
   save(
     providerId: string,
     credentials: OAuthCredentials,
@@ -116,7 +126,6 @@ export class OauthStore {
     return ref
   }
 
-  /** Look up by ref. Returns undefined if not found or decrypt fails. */
   get(ref: string): OAuthCredentials | undefined {
     const store = this.readOrInit()
     const entry = store.credentials[ref]
@@ -126,13 +135,10 @@ export class OauthStore {
       const json = safeStorage.decryptString(Buffer.from(entry.encrypted, 'base64'))
       return JSON.parse(json) as OAuthCredentials
     } catch {
-      // Decryption can fail across reboots / new user / safeStorage
-      // backend change — treat as missing rather than crash.
       return undefined
     }
   }
 
-  /** Overwrite an existing ref's credentials in place (used by refresh). */
   update(ref: string, credentials: OAuthCredentials): void {
     const store = this.readOrInit()
     const entry = store.credentials[ref]
@@ -157,27 +163,36 @@ export class OauthStore {
   }
 
   /**
-   * Refresh the OAuth access token via the provider registry, persist the
-   * updated credentials, and
-   * return the new access token. Called by pi-runner on 401.
-   *
-   * Throws if no entry exists for the ref. Throws if pi-ai's refresh
-   * itself fails (treat as `OAuthExpired` upstream).
+   * Refresh via the ProviderAdapter that owns this credential's
+   * oauthProviderKey. Returns the full persisted credentials object.
+   * Concurrent calls for the same ref share one upstream refresh.
    */
-  async refresh(ref: string): Promise<string> {
+  async refresh(ref: string): Promise<OAuthCredentials> {
+    const inFlight = this.refreshLocks.get(ref)
+    if (inFlight) return inFlight
+
+    const run = this.refreshUnlocked(ref).finally(() => {
+      this.refreshLocks.delete(ref)
+    })
+    this.refreshLocks.set(ref, run)
+    return run
+  }
+
+  private async refreshUnlocked(ref: string): Promise<OAuthCredentials> {
     const store = this.readOrInit()
     const entry = store.credentials[ref]
     if (!entry) throw new Error(`OauthStore.refresh: ref not found: ${ref}`)
     const current = this.get(ref)
     if (!current) throw new Error(`OauthStore.refresh: cannot decrypt ref: ${ref}`)
-    // Legacy entries (P5-5, codex-only) lack oauthProviderKey → default codex.
     const key: OAuthProviderKey = entry.oauthProviderKey ?? 'openai-codex'
-    const fresh = await getOAuthProvider(key).refresh(current.refresh)
-    this.update(ref, fresh)
-    return fresh.access
+    const { adapterForOauthProvider } = await import('../providers/adapter/adapters.js')
+    const adapter = adapterForOauthProvider(key)
+    const fresh = await adapter.refresh(current)
+    const merged = mergePreservedFields(current, fresh)
+    this.update(ref, merged)
+    return merged
   }
 
-  /** Delete a ref entry. No-op if not present. */
   delete(ref: string): void {
     const store = this.readOrInit()
     if (ref in store.credentials) {
@@ -186,7 +201,6 @@ export class OauthStore {
     }
   }
 
-  /** Read or init the on-disk shape; mutates only via writeBack. */
   private readOrInit(): StoreShape {
     if (this.cache) return this.cache
     if (!existsSync(this.file)) {
@@ -202,8 +216,6 @@ export class OauthStore {
       this.cache = parsed
       return parsed
     } catch {
-      // Corrupt JSON — treat as empty rather than throw. Caller can
-      // re-authorize; old file remains on disk for forensics.
       this.cache = {
         _meta: { version: STORE_VERSION, encrypted: this.encryptionAvailable },
         credentials: {},
@@ -215,8 +227,6 @@ export class OauthStore {
   private writeBack(store: StoreShape): void {
     const dir = dirname(this.file)
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
-    // Re-flag encryption per current platform availability (in case
-    // safeStorage flipped between sessions).
     store._meta = { version: STORE_VERSION, encrypted: this.encryptionAvailable }
     writeFileSync(this.file, JSON.stringify(store, null, 2), 'utf-8')
     this.cache = store
