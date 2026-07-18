@@ -139,10 +139,10 @@ export function ReviseGate({
         <ul className="rev-picker">
           {pickable.map((iss) => (
             <li key={iss.id} className={`rev-pick rev-pick-${iss.severity}`}>
-              <label className="rev-pick-row">
+              <label className={`c-selectable-item c-selectable-item--issue${selected.has(iss.id) ? ' is-selected' : ''}`}>
                 <input
                   type="checkbox"
-                  className="rev-pick-box"
+                  className="c-selectable-checkbox"
                   checked={selected.has(iss.id)}
                   onChange={() => toggle(iss.id)}
                   disabled={!hydrated}

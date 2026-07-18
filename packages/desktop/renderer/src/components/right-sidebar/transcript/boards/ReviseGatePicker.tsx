@@ -139,7 +139,7 @@ export function ReviseGatePicker({
               >
                 <input
                   type="checkbox"
-                  className="c-selectable-checkbox rev-pick-box"
+                  className="c-selectable-checkbox"
                   checked={selected.has(iss.id)}
                   onChange={() => toggle(iss.id)}
                   onClick={(e) => e.stopPropagation()}

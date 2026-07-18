@@ -3382,47 +3382,6 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   max-height: 220px;
   overflow-y: auto;
 }
-.rev-pick-row {
-  /* two-row grid: [checkbox | chip | dimension | replan] then the
-     description spanning the full width — long issue text wraps at card
-     width instead of a skinny column squeezed beside the chips */
-  display: grid;
-  grid-template-columns: auto auto 1fr auto;
-  align-items: baseline;
-  column-gap: 8px;
-  row-gap: 2px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 12px;
-  line-height: 1.4;
-}
-.rev-pick-row:hover { background: var(--surface-hover); }
-/* Custom multi-select checkbox (romi②): recessed groove when unchecked,
-   brand fill + inset highlight + soft 3px ring when checked. Replaces the
-   native OS checkbox (was just accent-color) for cross-platform consistency. */
-.rev-pick-box {
-  appearance: none; -webkit-appearance: none;
-  flex-shrink: 0; margin-top: 2px;
-  width: 16px; height: 16px;
-  border-radius: var(--r-sm);
-  background: var(--color-panel-muted);
-  border: 1px solid var(--border-subtle);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
-  cursor: pointer;
-  transition: background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
-}
-.rev-pick-box:hover { border-color: var(--border-default); }
-.rev-pick-box:checked {
-  background-color: var(--brand);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: center; background-size: 11px 11px;
-  border-color: var(--brand);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 0 3px var(--brand-soft);
-}
-.rev-pick-box:focus-visible { outline: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 0 3px var(--brand-border); }
-.rev-pick-box:disabled { opacity: 0.5; cursor: default; }
 .rev-pick-dim { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rev-pick-desc {
   color: var(--text-1);
@@ -5641,10 +5600,8 @@ button.tx-op-head { cursor: pointer; }
   overflow: hidden;
 }
 
-/* SP-A:c-selectable BEGIN — unified selectable list-item atom (unconsumed; adopted in SP-J).
-   Reuses the .rev-pick-box checkbox atom (style) + gem-dot for severity. Own layout
-   (does NOT depend on .rev-pick-row). .c-selectable-checkbox is a semantic hook only —
-   checkbox painting lives on .rev-pick-box, never duplicated here. */
+/* SP-A:c-selectable BEGIN — unified selectable list-item + checkbox atoms.
+   SP-J promoted these from hooks and migrated both Revise surfaces. */
 .c-selectable-item {
   display: flex;
   align-items: flex-start;
@@ -5666,6 +5623,30 @@ button.tx-op-head { cursor: pointer; }
   border-color: var(--brand);
   background: var(--brand-soft);
 }
+.c-selectable-item--issue {
+  /* two-row grid: [checkbox | chip | dimension | replan] then the
+     description spanning the full width. Keep the canvas gate's quiet
+     row chrome while sharing the selectable structure and checkbox atom. */
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 2px;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  border-color: var(--border);
+  background: transparent;
+}
+.c-selectable-item--issue:hover,
+.c-selectable-item--issue.is-selected:hover {
+  border-color: var(--border);
+  background: var(--surface-hover);
+}
+.c-selectable-item--issue.is-selected {
+  border-color: var(--border);
+  background: transparent;
+}
 .c-selectable-item--cinema.is-selected {
   border-color: var(--brand);
   box-shadow: 0 0 0 1px var(--brand-border), 0 0 18px -6px var(--brand);
@@ -5684,6 +5665,32 @@ button.tx-op-head { cursor: pointer; }
 .c-selectable-item.is-selected .c-selectable-title { color: var(--text-1); }
 .c-selectable-meta { margin-left: auto; font: 500 9.5px var(--font-mono); color: var(--text-4); }
 .c-selectable-desc { font: 400 11px var(--font-sans); color: var(--text-4); }
+.c-selectable-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  flex-shrink: 0;
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-sm);
+  background: var(--color-panel-muted);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.c-selectable-checkbox:hover { border-color: var(--border-default); }
+.c-selectable-checkbox:checked {
+  background-color: var(--brand);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 11px 11px;
+  border-color: var(--brand);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 0 3px var(--brand-soft);
+}
+.c-selectable-checkbox:focus-visible { outline: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 0 3px var(--brand-border); }
+.c-selectable-checkbox:disabled { opacity: 0.5; cursor: default; }
 /* SP-A:c-selectable END */
 
 /* SP-A:card-badge BEGIN — unified status badge atom (unconsumed; absorbs scattered
@@ -5706,12 +5713,28 @@ button.tx-op-head { cursor: pointer; }
 .card-badge--neutral { color: var(--status-neutral); border-color: var(--status-neutral); background: var(--status-neutral-soft); }
 /* SP-A:card-badge END */
 
-/* SP-A:dot-convention BEGIN — two-axis dot convention (DOC ONLY, no class added).
+/* SP-A:dot-convention BEGIN — two-axis dot convention, implemented by SP-J.
    gem-dot (.rs-editor-eye-severity-dot-*) = audit-severity axis (--audit-*).
-   status-dot (future) = status axis (--status-*); generalizes .agk-col-dot.
-   The status-dot atom + the .agk-col-dot migration are SP-J, named .c-status-dot
-   (NOT a bare .status-dot — repo already has ow-ch-status-dot / prov-status-dot).
-   .agk-col-dot is untouched in SP-A (reads --ow-status-*, a separate axis). */
+   status-dot = status axis (--status-*). Never use the bare .status-dot name. */
+.c-status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--status-neutral);
+}
+.c-status-dot--success { background: var(--status-success); }
+.c-status-dot--fail { background: var(--status-fail); }
+.c-status-dot--warn {
+  background: var(--status-warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-warn) 18%, transparent);
+}
+.c-status-dot--info {
+  background: var(--status-info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-info) 18%, transparent);
+}
+.c-status-dot--neutral { background: var(--status-neutral); }
 /* SP-A:dot-convention END */
 
 /* ReviseGatePicker layout styles */

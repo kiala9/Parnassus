@@ -105,10 +105,23 @@ describe('SP-A: .c-selectable-item atom', () => {
     expect(m, '.c-selectable-item.is-selected not defined').not.toBeNull()
     expect(/var\(--brand\b/.test(m![0]) && /var\(--brand-soft\)/.test(m![0])).toBe(true)
   })
-  it('does NOT add a checkbox-painting rule for .c-selectable-checkbox (hook only; paint = .rev-pick-box)', () => {
-    // selector-aware: also catches pseudo (:checked) and compound (.x.c-selectable-checkbox) selectors
-    const re = /[^{}]*\.c-selectable-checkbox(?![-\w])[^{}]*\{[^}]*(appearance|background-image)\s*:/
-    expect(re.test(g()), '.c-selectable-checkbox must not declare appearance/background-image').toBe(false)
+  it('owns the checkbox paint on .c-selectable-checkbox', () => {
+    const base = g().match(/\.c-selectable-checkbox\s*\{([^}]*)\}/)
+    expect(base, '.c-selectable-checkbox base rule missing').not.toBeNull()
+    expect(/appearance\s*:\s*none/.test(base![1] ?? '')).toBe(true)
+    const checked = g().match(/\.c-selectable-checkbox:checked\s*\{([^}]*)\}/)
+    expect(checked, '.c-selectable-checkbox:checked rule missing').not.toBeNull()
+    expect(/background-image\s*:/.test(checked![1] ?? '')).toBe(true)
+  })
+  it('keeps the ReviseGate issue row chrome quiet', () => {
+    const issue = g().match(/\.c-selectable-item--issue\s*\{([^}]*)\}/)
+    expect(issue, '.c-selectable-item--issue rule missing').not.toBeNull()
+    expect(/background\s*:\s*transparent/.test(issue![1] ?? '')).toBe(true)
+    expect(/border-color\s*:\s*var\(--border\)/.test(issue![1] ?? '')).toBe(true)
+
+    const selected = g().match(/\.c-selectable-item--issue\.is-selected\s*\{([^}]*)\}/)
+    expect(selected, '.c-selectable-item--issue.is-selected rule missing').not.toBeNull()
+    expect(/background\s*:\s*transparent/.test(selected![1] ?? '')).toBe(true)
   })
 })
 
@@ -168,7 +181,10 @@ describe('SP-A: no shipped consumer of the new atoms/tokens', () => {
   // scanned for every OTHER needle (card-badge / --status- / --glass-bg-notify), and
   // every OTHER file is still forbidden from consuming any new atom/token (= SP-J work).
   const SANCTIONED: Record<string, ReadonlySet<string>> = {
+    'canvas/ReviseGate.tsx': new Set(['c-selectable']),
+    'canvas/ReviseGate.test.tsx': new Set(['c-selectable']),
     'transcript/boards/ReviseGatePicker.tsx': new Set(['c-selectable']),
+    'transcript/boards/ReviewBoardGates.revise.test.tsx': new Set(['c-selectable']),
     'styles/console.css': new Set(['--glass-bg-notify']),
     // Run fault surfaces (vune v4.1 incident reel, boss-ratified 2026-07-03 —
     // streaming/2026-07-02-staged-error-presentation.md E8): the ticker/chip/
@@ -232,10 +248,13 @@ describe('SP-A: no shipped consumer of the new atoms/tokens', () => {
   })
 })
 
-describe('SP-A: dot convention is documentation-only (no dot class added)', () => {
+describe('SP-J: c-status-dot atom', () => {
   const g = read('globals.css')
-  it('does not define a status-dot / card-dot class', () => {
-    expect(/\.c-status-dot\s*\{/.test(g), 'no status-dot class in SP-A (→ SP-J)').toBe(false)
+  it('defines the shared status dot and the Runs Kanban modifiers', () => {
+    expect(/\.c-status-dot\s*\{/.test(g), 'c-status-dot base missing').toBe(true)
+    for (const mod of ['info', 'warn', 'success']) {
+      expect(new RegExp(`\\.c-status-dot--${mod}\\s*\\{`).test(g), `c-status-dot--${mod} missing`).toBe(true)
+    }
     expect(/\.status-dot\s*\{/.test(g), 'no bare .status-dot class').toBe(false)
   })
 })

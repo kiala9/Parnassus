@@ -97,6 +97,7 @@ describe('ReviewBoardGates revise features', () => {
     // Old round (seq 1) should be read-only text, no checkbox
     const checkboxes = screen.getAllByRole('checkbox')
     expect(checkboxes).toHaveLength(1) // Only one checkbox for the picker item
+    expect(checkboxes[0]).toHaveClass('c-selectable-checkbox')
     expect(screen.getByText('old issue')).toBeInTheDocument()
   })
 

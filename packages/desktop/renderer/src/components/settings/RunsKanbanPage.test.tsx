@@ -47,7 +47,7 @@ describe('RunsKanbanPage', () => {
       recent: [],
     })
 
-    render(<RunsKanbanPage onClose={vi.fn()} />)
+    const { container } = render(<RunsKanbanPage onClose={vi.fn()} />)
 
     // Verify lanes exist
     expect(screen.getByText('Running')).toBeInTheDocument()
@@ -58,6 +58,9 @@ describe('RunsKanbanPage', () => {
     expect(screen.getByText('#run1')).toBeInTheDocument()
     expect(screen.getByText('#run2')).toBeInTheDocument()
     expect(screen.getByText('#run3')).toBeInTheDocument()
+    expect(container.querySelector('.c-status-dot--info')).toBeInTheDocument()
+    expect(container.querySelector('.c-status-dot--warn')).toBeInTheDocument()
+    expect(container.querySelector('.c-status-dot--success')).toBeInTheDocument()
   })
 
   it('filters out completed cards older than 5 minutes', () => {

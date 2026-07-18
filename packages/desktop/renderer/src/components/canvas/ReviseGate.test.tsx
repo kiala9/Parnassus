@@ -235,7 +235,7 @@ describe('ReviseGate', () => {
     })
 
     it('renders checkboxes with block and warn pre-checked, info unchecked by default', async () => {
-      render(
+      const { container } = render(
         <ReviseGate
           runId="run-test"
           auditReport={SAMPLE_REPORT as any}
@@ -250,6 +250,8 @@ describe('ReviseGate', () => {
       await waitForReviseGateHydrated()
       const boxes = screen.getAllByRole('checkbox')
       expect(boxes).toHaveLength(3)
+      expect(container.querySelectorAll('.c-selectable-item.c-selectable-item--issue')).toHaveLength(3)
+      expect(boxes.every((box) => box.classList.contains('c-selectable-checkbox'))).toBe(true)
       expect(boxes[0]).toBeChecked()
       expect(boxes[1]).toBeChecked()
       expect(boxes[2]).not.toBeChecked()

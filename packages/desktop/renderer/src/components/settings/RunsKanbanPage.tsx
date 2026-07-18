@@ -303,7 +303,7 @@ export function RunsKanbanPage({ onClose }: RunsKanbanPageProps) {
       {/* ── Lane: 运行中 ── */}
       <div className="agk-col" data-lane="running">
         <div className="agk-col-head">
-          <span className="agk-col-dot"></span>
+          <span className="c-status-dot c-status-dot--info"></span>
           <div>
             <div className="agk-col-title">运行中</div>
             <div className="agk-col-sub">Running</div>
@@ -326,7 +326,7 @@ export function RunsKanbanPage({ onClose }: RunsKanbanPageProps) {
       {/* ── Lane: 阻塞 (安全阀落点) ── */}
       <div className="agk-col" data-lane="blocked">
         <div className="agk-col-head">
-          <span className="agk-col-dot"></span>
+          <span className="c-status-dot c-status-dot--warn"></span>
           <div>
             <div className="agk-col-title">阻塞</div>
             <div className="agk-col-sub">Blocked · 安全阀</div>
@@ -349,7 +349,7 @@ export function RunsKanbanPage({ onClose }: RunsKanbanPageProps) {
       {/* ── Lane: 完成 / 失败 ── */}
       <div className="agk-col" data-lane="done">
         <div className="agk-col-head">
-          <span className="agk-col-dot"></span>
+          <span className="c-status-dot c-status-dot--success"></span>
           <div>
             <div className="agk-col-title">完成 / 失败</div>
             <div className="agk-col-sub">Done · Failed</div>
