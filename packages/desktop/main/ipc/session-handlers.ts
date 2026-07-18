@@ -77,6 +77,10 @@ import { executeReadTool } from '../sessions/orchestrator-read-tools'
 import { PRESET_CATALOG } from '../providers/preset-catalog'
 import { isAbortError, runStreamingTurn } from './streaming-turn'
 import { runOrchestratorTurn, type ConsentDecision } from './orchestrator-chat-loop'
+import {
+  registerToolCallGate,
+  resolveToolCallGate,
+} from '../sessions/tool-call-gates'
 import { RunRecorder } from './run-recorder'
 import { PLANNING_RUN_PREFIX } from './runs-handlers'
 import { foldEditorAttachments } from '../sessions/fold-attachments'
@@ -89,7 +93,6 @@ type LooseGetModelForApi = (
 const looseGetModelForApi = piGetModel as unknown as LooseGetModelForApi
 
 const activeStreams = new Map<string, AbortController>()
-const pendingToolGates = new Map<string, (d: ConsentDecision) => void>()
 const readUsageBuffer = new Map<string, FactUsageEvent[]>()
 
 type DispatchableToolAgent = 'planner' | 'auditor'
@@ -136,10 +139,15 @@ interface PlannerFailure {
 // Type-only interfaces matching the shapes we need from existing stores.
 interface BookManagerLike {
   getCurrent(): {
-    summary: { path: string; bookId: string; chapterWordCount?: number };
-    pipeline?: StandalonePipelineLike;
-    codexStore?: { list(): readonly CodexEntry[] };
-  } | null;
+    summary: {
+      path: string
+      bookId: string
+      chapterWordCount?: number
+      genre?: string
+    }
+    pipeline?: StandalonePipelineLike
+    codexStore?: { list(): readonly CodexEntry[] }
+  } | null
 }
 interface ProviderLike {
   id: string
@@ -316,6 +324,28 @@ async function runStreamingChatTurn(
 
   emitSessionUpdated(store, broadcast, sessionId, args.scope, args.bookRoot)
 
+  // Freeze Oracle active-book context at turn start (#101101 / #101371):
+  // - book session → authoritative args.bookId (genre only if current summary matches)
+  // - scratch → turn-start active book summary (may be null)
+  // Never re-read getCurrent() at proposal/approve time.
+  const turnOracleBook: import('../oracle/oracle-input-from-tool').ActiveBookOracleContext | null =
+    (() => {
+      const cur = args.bookManager.getCurrent()?.summary
+      if (args.bookId && args.bookId !== 'scratch') {
+        return {
+          id: args.bookId,
+          ...(cur?.bookId === args.bookId && typeof cur.genre === 'string' && cur.genre
+            ? { genre: cur.genre }
+            : {}),
+        }
+      }
+      if (!cur?.bookId) return null
+      return {
+        id: cur.bookId,
+        ...(typeof cur.genre === 'string' && cur.genre ? { genre: cur.genre } : {}),
+      }
+    })()
+
   const segments: ChatSegment[] = []
   let lastKind: 'text' | 'thinking' | null = null
   const append = (kind: 'text' | 'thinking', delta: string): void => {
@@ -395,17 +425,54 @@ async function runStreamingChatTurn(
               arguments: proposal.args as Record<string, unknown>,
             } as const
             const summary = summarizeToolCall(call)
-            segments.push({
+            // Enrich Oracle args with consentPreview for ToolCallCard rendering.
+            // Fail closed on schema parse — never present consent without a
+            // canonical OracleInput (#101427 / #101430).
+            let enrichedArgs: unknown = proposal.args
+            if (summary.agent === 'oracle') {
+              const { buildOracleConsentPreview } = await import('../oracle/oracle-runner')
+              const { buildOracleInputFromToolArgs } = await import('../oracle/oracle-input-from-tool')
+              const raw = (proposal.args ?? {}) as Record<string, unknown>
+              const oracleInput = buildOracleInputFromToolArgs(raw, turnOracleBook)
+              enrichedArgs = {
+                ...raw,
+                input: oracleInput,
+                consentPreview: buildOracleConsentPreview(oracleInput),
+              }
+            }
+            const pendingSeg: Extract<ChatSegment, { kind: 'toolCall' }> = {
               kind: 'toolCall',
               toolCallId: proposal.toolCallId,
               agent: summary.agent,
               summary: summary.summary,
-              args: proposal.args,
+              args: enrichedArgs,
               state: 'pending',
-            })
+            }
+            segments.push(pendingSeg)
             lastKind = null
+            // Durable pending on disk (not only memory/broadcast).
+            store.patchPendingAssistantSegments({
+              id: sessionId,
+              scope: args.scope,
+              ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+              assistantMsgId,
+              segments: [...segments],
+            })
+            // Gate BEFORE broadcast so sync approve cannot miss (#98379 C).
+            // Normal approve must pin enriched Oracle args as editedArgs so
+            // dispatch does not re-inject a later current book (#101101).
             const decision = new Promise<ConsentDecision>((resolve) => {
-              pendingToolGates.set(proposal.toolCallId, resolve)
+              registerToolCallGate(proposal.toolCallId, (d) => {
+                if (d.decision === 'approve') {
+                  resolve({
+                    decision: 'approve',
+                    editedArgs:
+                      d.editedArgs !== undefined ? d.editedArgs : enrichedArgs,
+                  })
+                } else {
+                  resolve({ decision: 'decline' })
+                }
+              })
             })
             broadcast('event:tool-call-proposal', {
               sessionId,
@@ -413,7 +480,7 @@ async function runStreamingChatTurn(
               toolCallId: proposal.toolCallId,
               agent: summary.agent,
               summary: summary.summary,
-              args: proposal.args,
+              args: enrichedArgs,
             })
             return decision
           },
@@ -426,8 +493,27 @@ async function runStreamingChatTurn(
               segment.state = update.state
               segment.args = update.args
               if (update.resultText !== undefined) segment.resultText = update.resultText
-              if (update.items !== undefined) segment.items = update.items
+              if (update.items !== undefined) {
+                segment.items = update.items
+                // Lift cancel identity from checklist item when not top-level.
+                const itemRun = update.items.find((it) => it.runId)?.runId
+                if (itemRun) segment.runId = itemRun
+              }
+              if (update.artifact !== undefined) segment.artifact = update.artifact
+              if (update.runId !== undefined) segment.runId = update.runId
             }
+            // Durable running/done (incl. artifact + runId) on SessionStore.
+            store.patchPendingAssistantSegments({
+              id: sessionId,
+              scope: args.scope,
+              ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+              assistantMsgId,
+              segments: [...segments],
+            })
+            const broadcastRunId =
+              update.runId
+              ?? (update.items?.find((it) => it.runId)?.runId)
+              ?? (segment?.runId)
             broadcast('event:tool-call-state', {
               sessionId,
               messageId: assistantMsgId,
@@ -435,6 +521,8 @@ async function runStreamingChatTurn(
               state: update.state,
               ...(update.resultText !== undefined ? { resultText: update.resultText } : {}),
               ...(update.items !== undefined ? { items: update.items } : {}),
+              ...(update.artifact !== undefined ? { artifact: update.artifact } : {}),
+              ...(broadcastRunId !== undefined ? { runId: broadcastRunId } : {}),
             })
           },
           onTextDelta: (delta) => append('text', delta),
@@ -1190,6 +1278,67 @@ export async function dispatchStandalone(
   if (agent === 'recordClue') {
     return executeClue(bookManager, input, sessionId)
   }
+  // Oracle: shared runner (not a second ad-hoc instance; not pipeline stage).
+  // consent already obtained via ToolCallCard; runId published via onProgress items optional.
+  if (agent === 'oracle') {
+    try {
+      const { getSharedOracleRunner, registerOracleRun, unregisterOracleRun } =
+        await import('../oracle/oracle-service')
+      const {
+        buildOracleInputFromToolArgs,
+        activeBookOracleContextFromSummary,
+      } = await import('../oracle/oracle-input-from-tool')
+      const raw = (input ?? {}) as Record<string, unknown>
+      const active = activeBookOracleContextFromSummary(
+        bookManager.getCurrent()?.summary,
+      )
+      const oracleInput = buildOracleInputFromToolArgs(raw, active)
+      const runId = `oracle-chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      const controller = new AbortController()
+      if (chatSignal?.aborted) {
+        return { ok: false, error: 'aborted' }
+      }
+      const onAbort = () => controller.abort()
+      chatSignal?.addEventListener('abort', onAbort, { once: true })
+      registerOracleRun(runId, controller)
+      // Cleanup must cover onProgress throws before runner.await (#102312).
+      try {
+        // Surface runId for cancel identity before await
+        onProgress?.([
+          { label: '检索', state: 'doing', detail: '榜单与资讯', runId },
+          { label: '对标', state: 'pending', detail: '标题命中' },
+          { label: '综合', state: 'pending', detail: '趋势与建议' },
+        ])
+        const result = await getSharedOracleRunner().run({
+          input: oracleInput,
+          consentAccepted: true,
+          signal: controller.signal,
+        })
+        if (!result.ok) return { ok: false, error: result.error }
+        // Final all-done progress before return so chat-loop's done segment
+        // (which omits items) preserves completed checklist (#100059).
+        onProgress?.([
+          { label: '检索', state: 'done', detail: '榜单与资讯', runId },
+          { label: '对标', state: 'done', detail: '标题命中' },
+          { label: '综合', state: 'done', detail: '趋势与建议' },
+        ])
+        return {
+          ok: true,
+          result: {
+            runId,
+            artifact: result.artifact,
+            report: result.report,
+            usedServerTools: result.usedServerTools,
+          },
+        }
+      } finally {
+        chatSignal?.removeEventListener('abort', onAbort)
+        unregisterOracleRun(runId)
+      }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
   if (agent !== 'planner' && agent !== 'auditor') {
     return { ok: false, error: `agent not dispatchable: ${agent}` }
   }
@@ -1495,13 +1644,18 @@ export function wireSessionHandlers(deps: SessionHandlersDeps): void {
   const h = new SessionHandlers(deps)
   ipcMain.handle(
     'chat:resolve-tool-call',
-    async (_e, input: IpcRequest['chat:resolve-tool-call']): Promise<{ ok: true }> => {
-      const resolver = pendingToolGates.get(input.toolCallId)
-      if (resolver) {
-        pendingToolGates.delete(input.toolCallId)
-        resolver(input.decision === 'approve'
-          ? { decision: 'approve', editedArgs: input.editedArgs }
-          : { decision: 'decline' })
+    async (
+      _e,
+      input: IpcRequest['chat:resolve-tool-call'],
+    ): Promise<IpcResponse['chat:resolve-tool-call']> => {
+      const hit = resolveToolCallGate(
+        input.toolCallId,
+        input.decision === 'approve'
+          ? { decision: 'approve', ...(input.editedArgs !== undefined ? { editedArgs: input.editedArgs } : {}) }
+          : { decision: 'decline' },
+      )
+      if (!hit) {
+        return { ok: false, error: 'unknown_or_stale_toolCallId' }
       }
       return { ok: true }
     },

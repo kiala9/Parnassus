@@ -66,6 +66,33 @@ describe('SkillsMenu', () => {
     expect(setEnabled).toHaveBeenCalledWith('a', false)
   })
 
+  it('enabled oracle skill exposes run control that fires onRunOracle (#98946 B)', () => {
+    const onRunOracle = vi.fn()
+    const ctx = makeCtx({
+      list: [
+        {
+          name: 'oracle',
+          label: 'Oracle',
+          short: 'OR',
+          description: '扫榜',
+          triggers: ['/oracle', '/扫榜'],
+          tools: [],
+          enabled: true,
+          filePath: 'builtin/oracle.md',
+          builtin: true,
+          lastUpdated: '2026-05-26T00:00:00Z',
+        },
+      ],
+    })
+    render(
+      <SkillsContext.Provider value={ctx}>
+        <SkillsMenu onRunOracle={onRunOracle} />
+      </SkillsContext.Provider>,
+    )
+    fireEvent.click(screen.getByTestId('skill-run-oracle'))
+    expect(onRunOracle).toHaveBeenCalledWith('/oracle')
+  })
+
   it('footer button calls openSettings({ page: "skills" })', () => {
     const ctx = makeCtx()
     render(

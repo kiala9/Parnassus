@@ -254,6 +254,8 @@ export function useSession(sessionId: string | null): UseSessionResult {
           state: p.state,
           ...(p.resultText !== undefined ? { resultText: p.resultText } : {}),
           ...(p.items !== undefined ? { items: p.items } : {}),
+          ...(p.artifact !== undefined ? { artifact: p.artifact } : {}),
+          ...(p.runId !== undefined ? { runId: p.runId } : {}),
         }
         const copy = segs.slice()
         copy[idx] = updated

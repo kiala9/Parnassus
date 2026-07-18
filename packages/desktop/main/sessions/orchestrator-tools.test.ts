@@ -2,9 +2,10 @@ import { describe, it, expect } from 'vitest'
 import { ORCHESTRATOR_TOOLS, READ_TOOLS, isReadTool, modelSupportsTools, summarizeToolCall } from './orchestrator-tools'
 
 describe('orchestrator-tools', () => {
-  it('exposes plan, audit, and recordDecision tools', () => {
+  it('exposes plan, audit, oracle, and record* tools', () => {
     expect(ORCHESTRATOR_TOOLS.map((t) => t.name).sort()).toEqual([
       'audit',
+      'oracle',
       'plan',
       'recordClue',
       'recordDecision',

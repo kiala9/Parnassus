@@ -83,12 +83,19 @@ export type ChatSegment =
   | {
       kind: 'toolCall'
       toolCallId: string
-      agent: 'planner' | 'auditor' | 'orchestrator'
+      agent: 'planner' | 'auditor' | 'orchestrator' | 'oracle'
       summary: string
       args: unknown
       state: ToolCallSegmentState
       items?: ToolCallChecklistItem[]
       resultText?: string
+      /**
+       * Structured Oracle artifact — never reverse-parse from resultText.
+       * Typed as OracleReportArtifact shape (kind + report).
+       */
+      artifact?: import('@muses/writing-contracts').OracleReportArtifact
+      /** Oracle (or other long-running) cancel identity — published while running. */
+      runId?: string
     }
 
 export interface ChatMessage {

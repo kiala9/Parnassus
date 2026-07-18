@@ -358,7 +358,7 @@ export interface ProviderTestResult {
 }
 
 export interface OrchestratorDispatchInput {
-  readonly agent: 'planner' | 'auditor' | 'orchestrator'
+  readonly agent: 'planner' | 'auditor' | 'orchestrator' | 'oracle'
   readonly input: unknown
   readonly chapter?: number
 }
@@ -1039,6 +1039,18 @@ export interface IpcRequest {
   'orchestrator:dispatch-agent': OrchestratorDispatchInput
   'chat:resolve-tool-call': { toolCallId: string; decision: 'approve' | 'decline'; editedArgs?: unknown }
 
+  // P9 2B Oracle
+  'oracle:parse-slash': { line: string }
+  'oracle:consent-preview': import('@muses/writing-contracts').OracleInput
+  'oracle:resolve-route': void
+  // no oracle:run — session-backed pending consent only (#99269)
+  'oracle:run-in-session': {
+    sessionId: string
+    input: import('@muses/writing-contracts').OracleInput
+    userText: string
+  }
+  'oracle:cancel': { runId?: string }
+
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { bookId: string }
   'pipeline:stream-architect-cycle': { bookId: string; reviewFeedback?: string }
@@ -1405,7 +1417,48 @@ export interface IpcResponse {
   }
   'pipeline:release-staged-stage': { runId: string; stage: string; productRef: string }
   'orchestrator:dispatch-agent': OrchestratorDispatchResult
-  'chat:resolve-tool-call': { ok: true }
+  'chat:resolve-tool-call':
+    | { ok: true }
+    | { ok: false; error: 'unknown_or_stale_toolCallId' | string }
+
+  // P9 2B Oracle
+  'oracle:parse-slash':
+    | { ok: true; input: import('@muses/writing-contracts').OracleInput }
+    | { ok: false; error: string }
+  'oracle:consent-preview': {
+    track: string
+    agentCount: number
+    quotaWarning: string
+    summary: string
+  }
+  'oracle:resolve-route':
+    | {
+        ok: true
+        kind: string
+        providerId: string
+        modelSlug: string
+        rail: string
+        oauthAccountRef?: string
+      }
+    | { ok: false; error: string }
+  'oracle:run-in-session':
+    | {
+        ok: true
+        artifact: import('@muses/writing-contracts').OracleReportArtifact
+        reportHeadline: string
+        toolCallId: string
+        messageId: string
+        runId: string
+      }
+    | {
+        ok: false
+        error: string
+        code: string
+        consent?: 'decline' | 'pending'
+      }
+  'oracle:cancel':
+    | { ok: true; aborted: number; runId?: string }
+    | { ok: false; error: string }
 
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
@@ -1824,7 +1877,7 @@ export interface RendererEvents {
     sessionId: string
     messageId: string
     toolCallId: string
-    agent: 'planner' | 'auditor' | 'orchestrator'
+    agent: 'planner' | 'auditor' | 'orchestrator' | 'oracle'
     summary: string
     args: unknown
   }
@@ -1835,6 +1888,10 @@ export interface RendererEvents {
     state: 'pending' | 'running' | 'done' | 'declined'
     resultText?: string
     items?: ToolCallChecklistItem[]
+    /** Durable Oracle report artifact (never reverse-parse resultText). */
+    artifact?: import('@muses/writing-contracts').OracleReportArtifact
+    /** Identity-addressed cancel for concurrent Oracle runs (#98946 A). */
+    runId?: string
   }
   'event:editor-stream': {
     streamId: string

@@ -188,6 +188,63 @@ describe('runOrchestratorTurn', () => {
     expect(result.finalText).toBe('done')
   })
 
+  it('Oracle terminal progress leaves checklist all-done before done segment (#100059)', async () => {
+    let call = 0
+    const runtime = new MockAgentRuntime().setDefault(() => {
+      call += 1
+      if (call === 1) {
+        return {
+          content: '',
+          sessionId: 's',
+          toolCalls: [{ type: 'toolCall', id: 'c-oracle', name: 'oracle', arguments: { query: '扫榜' } }],
+        }
+      }
+      return { content: 'oracle done', sessionId: 's' }
+    })
+    // Simulate session-handlers merge: items persist when done omits them.
+    let persistedItems: Array<{ label: string; state: string }> | undefined
+    const result = await runOrchestratorTurn({
+      runtime,
+      baseRequest: {
+        agent: 'chat',
+        stage: 'chat',
+        bookId: 'b1',
+        messages: [{ role: 'user', content: '扫榜' }],
+        route: { matched: false, provider: 'p', model: 'm', temperature: 0.7 },
+      },
+      tools: [{ name: 'oracle', description: 'd', parameters: {} as never }],
+      dispatch: async (_agent, _args, onProgress) => {
+        onProgress?.([
+          { label: '检索', state: 'doing', runId: 'r1' },
+          { label: '对标', state: 'pending' },
+          { label: '综合', state: 'pending' },
+        ])
+        onProgress?.([
+          { label: '检索', state: 'done', runId: 'r1' },
+          { label: '对标', state: 'done' },
+          { label: '综合', state: 'done' },
+        ])
+        return {
+          ok: true,
+          result: {
+            runId: 'r1',
+            artifact: { kind: 'oracle-report', report: { headline: '本周观察' } },
+          },
+        }
+      },
+      requestConsent: async () => ({ decision: 'approve' }),
+      onSegment: (s) => {
+        if (s.items !== undefined) persistedItems = s.items as Array<{ label: string; state: string }>
+        // done without items must keep last progress
+        if (s.state === 'done' && s.items === undefined) {
+          expect(persistedItems?.every((it) => it.state === 'done')).toBe(true)
+        }
+      },
+    })
+    expect(persistedItems?.map((it) => it.state)).toEqual(['done', 'done', 'done'])
+    expect(result.finalText).toBe('oracle done')
+  })
+
   it('stall guard: a hung orchestrator stream rejects with StreamStallError (no infinite weld)', async () => {
     vi.useFakeTimers()
     try {

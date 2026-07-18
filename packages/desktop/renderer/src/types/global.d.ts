@@ -188,6 +188,21 @@ declare global {
         testModel: (providerId: string, modelSlug: string) => Promise<ProviderTestResult>
         fetchModels: (input: IpcRequest['provider:fetch-models']) => Promise<IpcResponse['provider:fetch-models']>
       }
+      oracle: {
+        parseSlash: (
+          input: IpcRequest['oracle:parse-slash'],
+        ) => Promise<IpcResponse['oracle:parse-slash']>
+        consentPreview: (
+          input: IpcRequest['oracle:consent-preview'],
+        ) => Promise<IpcResponse['oracle:consent-preview']>
+        resolveRoute: () => Promise<IpcResponse['oracle:resolve-route']>
+        runInSession: (
+          input: IpcRequest['oracle:run-in-session'],
+        ) => Promise<IpcResponse['oracle:run-in-session']>
+        cancel: (
+          input?: IpcRequest['oracle:cancel'],
+        ) => Promise<IpcResponse['oracle:cancel']>
+      }
       routing: {
         get: () => Promise<RouterConfig>
         set: (cfg: RouterConfig) => Promise<{ ok: true }>

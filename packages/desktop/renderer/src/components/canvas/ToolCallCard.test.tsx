@@ -30,6 +30,36 @@ function getCard(container: HTMLElement): HTMLElement {
 const noop = () => {}
 
 describe('ToolCallCard', () => {
+  it('pending oracle: renders consentPreview track, default 4 agents, quota warning (not 审稿)', () => {
+    render(
+      <ToolCallCard
+        segment={{
+          kind: 'toolCall',
+          toolCallId: 'o1',
+          agent: 'oracle',
+          summary: 'Oracle：番茄 玄幻',
+          args: {
+            consentPreview: {
+              track: 'xAI research rail (hosted web_search · multi-agent capable)',
+              agentCount: 4,
+              quotaWarning: '扫榜会调用联网检索与多 agent，可能快速消耗 xAI 额度；请确认后再运行。',
+              summary: 'tomato/bestseller · week',
+            },
+          },
+          state: 'pending',
+        }}
+        onApprove={noop}
+        onEditApprove={noop}
+        onDecline={noop}
+      />,
+    )
+    expect(screen.getByTestId('oracle-consent-preview')).toBeInTheDocument()
+    expect(screen.getByText(/xAI research rail/)).toBeInTheDocument()
+    expect(screen.getByText('4')).toBeInTheDocument()
+    expect(screen.getByText(/快速消耗 xAI 额度/)).toBeInTheDocument()
+    expect(screen.queryByText(/审稿/)).not.toBeInTheDocument()
+  })
+
   it('pending: renders summary, derived per-chapter checklist, and consent buttons', () => {
     const { container } = render(
       <ToolCallCard

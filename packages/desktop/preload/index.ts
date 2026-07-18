@@ -265,6 +265,27 @@ const api = {
     ): Promise<IpcResponse['orchestrator:dispatch-agent']> =>
       ipcRenderer.invoke('orchestrator:dispatch-agent', input),
   },
+  oracle: {
+    parseSlash: (
+      input: IpcRequest['oracle:parse-slash'],
+    ): Promise<IpcResponse['oracle:parse-slash']> =>
+      ipcRenderer.invoke('oracle:parse-slash', input),
+    consentPreview: (
+      input: IpcRequest['oracle:consent-preview'],
+    ): Promise<IpcResponse['oracle:consent-preview']> =>
+      ipcRenderer.invoke('oracle:consent-preview', input),
+    resolveRoute: (): Promise<IpcResponse['oracle:resolve-route']> =>
+      ipcRenderer.invoke('oracle:resolve-route'),
+    // #99269: no standalone oracle.run — only session-backed pending consent.
+    runInSession: (
+      input: IpcRequest['oracle:run-in-session'],
+    ): Promise<IpcResponse['oracle:run-in-session']> =>
+      ipcRenderer.invoke('oracle:run-in-session', input),
+    cancel: (
+      input?: IpcRequest['oracle:cancel'],
+    ): Promise<IpcResponse['oracle:cancel']> =>
+      ipcRenderer.invoke('oracle:cancel', input ?? {}),
+  },
   chat: {
     resolveToolCall: (
       input: IpcRequest['chat:resolve-tool-call'],

@@ -94,7 +94,43 @@ export function SidebarInner({
           <SidebarSection title="工具">
             <NavItem icon={<IconWand size={15} />} label="文风" />
             <NavItem icon={<IconImport size={15} />} label="导入" />
-            <NavItem icon={<IconTrending size={15} />} label="市场雷达" />
+            <NavItem
+              icon={<IconTrending size={15} />}
+              label="Oracle"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    // No active tab → create scratch + open + session toolCall flow (never confirm).
+                    const { runOracleFromSlash, ensureOracleSessionId } = await import(
+                      '../../oracle/run-oracle-flow'
+                    )
+                    const api = {
+                      parseSlash: (line: string) => window.muses!.oracle.parseSlash({ line }),
+                      consentPreview: (input: import('@muses/writing-contracts').OracleInput) =>
+                        window.muses!.oracle.consentPreview(input),
+                      runInSession: (
+                        payload: {
+                          sessionId: string
+                          input: import('@muses/writing-contracts').OracleInput
+                          userText: string
+                        },
+                      ) => window.muses!.oracle.runInSession(payload),
+                      createScratch: (title?: string) => window.muses!.session.createScratch(title),
+                      openSession: (ref: import('../../../../shared/session').SessionRef) => {
+                        onOpenSession(ref)
+                      },
+                    }
+                    const { sessionId } = await ensureOracleSessionId(activeTabId, api)
+                    const result = await runOracleFromSlash('/oracle', api, sessionId)
+                    if (!result.ok && result.consent !== 'decline') {
+                      window.alert(result.error ?? 'Oracle 运行失败')
+                    }
+                  } catch (e) {
+                    window.alert(e instanceof Error ? e.message : String(e))
+                  }
+                })()
+              }}
+            />
             <NavItem icon={<IconActivity size={15} />} label="环境诊断" />
           </SidebarSection>
         </div>

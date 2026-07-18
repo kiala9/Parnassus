@@ -72,6 +72,8 @@ function toEditorAttach(a: QuoteAttachment & EditorAttach): EditorAttach {
 // slash equivalents would duplicate the UI.
 const SLASH_COMMANDS: SlashCommand[] = [
   { cat: 'chat', cmd: 'clear', desc: '清空当前会话' },
+  { cat: 'tools', cmd: 'oracle', desc: 'Oracle 市场扫榜 / 对标' },
+  { cat: 'tools', cmd: '扫榜', desc: 'Oracle 扫榜（/oracle 别名）' },
 ]
 
 export interface ComposerProps {
@@ -149,7 +151,8 @@ export function Composer({
     }
   }, [])
 
-  const slashLiteral = /^\/[a-zA-Z_-]*$/.test(text)
+  // Allow Chinese slash cmds (e.g. /扫榜) and Latin.
+  const slashLiteral = /^\/[\w\u4e00-\u9fff-]*$/u.test(text)
   const query = slashLiteral ? text.slice(1).toLowerCase() : ''
   const matched = useMemo<SlashCommand[]>(
     () => SLASH_COMMANDS.filter((c) => c.cmd.startsWith(query)),
@@ -250,6 +253,24 @@ export function Composer({
     textareaRef.current?.focus()
   }
 
+  /** Session-backed Oracle entry shared by slash + SkillsMenu (#98946 B). */
+  const runOracleEntry = async (trigger: string) => {
+    const { runOracleFromSkill, ensureOracleSessionId } = await import('../../oracle/run-oracle-flow')
+    const api = {
+      parseSlash: (line: string) => window.muses!.oracle.parseSlash({ line }),
+      consentPreview: (input: import('@muses/writing-contracts').OracleInput) =>
+        window.muses!.oracle.consentPreview(input),
+      runInSession: (payload: {
+        sessionId: string
+        input: import('@muses/writing-contracts').OracleInput
+        userText: string
+      }) => window.muses!.oracle.runInSession(payload),
+      createScratch: (title?: string) => window.muses!.session.createScratch(title),
+    }
+    const { sessionId: sid } = await ensureOracleSessionId(sessionId, api)
+    return runOracleFromSkill(trigger, api, sid)
+  }
+
   const handleSend = async () => {
     const trimmed = text.trim()
     if (!trimmed || sending || !hasActiveProvider) return
@@ -262,6 +283,19 @@ export function Composer({
         await onClearMessages()
       } catch {
         setText(saved)
+      }
+      return
+    }
+
+    // P9 2B: /oracle · /扫榜 → session-backed consent (creates scratch if needed).
+    if (/^\/(oracle|扫榜)(\s|$)/u.test(trimmed)) {
+      setText('')
+      setSlashOpen(false)
+      try {
+        await runOracleEntry(trimmed)
+      } catch (e) {
+        setText(saved)
+        console.error('[composer] oracle flow failed', e)
       }
       return
     }
@@ -504,7 +538,17 @@ export function Composer({
           >
             <IconSparkle size={13} />
           </button>
-          {openMenu === 'skills' && <SkillsMenu align="right" />}
+          {openMenu === 'skills' && (
+            <SkillsMenu
+              align="right"
+              onRunOracle={(trigger) => {
+                setOpenMenu(null)
+                void runOracleEntry(trigger).catch((e) => {
+                  console.error('[composer] oracle skill failed', e)
+                })
+              }}
+            />
+          )}
         </div>
       </div>
     </div>

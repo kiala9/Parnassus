@@ -19,6 +19,9 @@ export interface OrchestratorSegmentUpdate {
   readonly state: 'pending' | 'running' | 'done' | 'declined'
   readonly resultText?: string
   readonly items?: ToolCallChecklistItem[]
+  /** Structured Oracle (or future) transcript artifact — durable, not reverse-parsed. */
+  readonly artifact?: import('@muses/writing-contracts').OracleReportArtifact
+  readonly runId?: string
 }
 
 export interface RunOrchestratorTurnArgs {
@@ -46,7 +49,12 @@ export interface OrchestratorTurnResult {
   readonly rounds: number
 }
 
-const AGENT_FOR_TOOL: Record<string, 'planner' | 'auditor'> = { plan: 'planner', audit: 'auditor' }
+const AGENT_FOR_TOOL: Record<string, 'planner' | 'auditor' | 'oracle'> = {
+  plan: 'planner',
+  audit: 'auditor',
+  oracle: 'oracle',
+  scanMarket: 'oracle',
+}
 
 /** Chapters a `plan` call targets (empty for non-plan tools or unparseable ranges). */
 function planChaptersOf(name: string, callArgs: unknown): number[] {
@@ -176,7 +184,24 @@ export async function runOrchestratorTurn(
         }
       } // failed dispatch stays fully re-tryable
       const resultText = out.ok ? safeJson(out.result) : `ERROR: ${out.error ?? 'dispatch failed'}`
-      args.onSegment({ toolCallId: call.id, name: call.name, args: dispatchArgs, state: 'done', resultText })
+      // Propagate durable Oracle artifact when present (never reverse-parse resultText).
+      const artifact =
+        out.ok
+        && out.result
+        && typeof out.result === 'object'
+        && out.result !== null
+        && 'artifact' in out.result
+        && (out.result as { artifact?: { kind?: string } }).artifact?.kind === 'oracle-report'
+          ? (out.result as { artifact: import('@muses/writing-contracts').OracleReportArtifact }).artifact
+          : undefined
+      args.onSegment({
+        toolCallId: call.id,
+        name: call.name,
+        args: dispatchArgs,
+        state: 'done',
+        resultText,
+        ...(artifact ? { artifact } : {}),
+      })
       messages.push({ role: 'user', content: `[tool ${call.name} result]\n${resultText}` })
     }
   }

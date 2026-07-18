@@ -5,6 +5,7 @@ import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
 import { ThinkingBlock } from './ThinkingBlock'
 import { PlannerFilmCard } from './PlannerFilmCard'
+import { OracleCard } from './OracleCard'
 import { ToolCallCard } from './ToolCallCard'
 import type { ChatMessage, ChatMessageMetadata, ChatSegment } from '../../../../shared/session'
 
@@ -279,6 +280,10 @@ export function Message({
               // ToolCallCard — declined never ran, so there is no film to show.
               if (seg.agent === 'planner' && (seg.state === 'running' || seg.state === 'done')) {
                 return <PlannerFilmCard key={i} segment={seg} />
+              }
+              // P9 2B: Oracle film card for running/done; pending/declined stay ToolCallCard.
+              if (seg.agent === 'oracle' && (seg.state === 'running' || seg.state === 'done')) {
+                return <OracleCard key={i} segment={seg} />
               }
               return (
                 <ToolCallCard

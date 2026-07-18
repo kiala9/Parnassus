@@ -295,6 +295,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
       'getRecentDecisions',
       'getSecrets',
       'getTasteRules',
+      'oracle',
       'plan',
       'readBible',
       'readHooksNear',

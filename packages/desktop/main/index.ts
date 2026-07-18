@@ -27,6 +27,7 @@ import { createPromptBindingStore } from './prompts/prompt-binding-store'
 import { wireEditorPromptHandlers } from './ipc/editor-prompt-handlers'
 import { wireSkillsHandlers } from './ipc/skills-handlers'
 import { wireOauthHandlers } from './ipc/oauth-handlers'
+import { wireOracleHandlers } from './ipc/oracle-handlers'
 import { registerAuditCommentHandlers } from './ipc/audit-comments'
 import { registerLiveRunsHandlers } from './ipc/live-runs-handlers'
 import { LiveRunRegistry } from './runs/live-run-registry'
@@ -355,6 +356,21 @@ void app.whenReady().then(async () => {
   registerGoogleGeminiCliTransport()
   const oauthStore = new OauthStore({})
   wireProviderHandlers({ oauthStore })
+  wireOracleHandlers({
+    oauthStore,
+    sessionStore,
+    bookManager,
+    getActiveBook: () => {
+      const cur = bookManager.getCurrent()
+      if (!cur) return null
+      const s = cur.summary
+      return {
+        id: s.bookId,
+        ...(s.bookTitle ? { title: s.bookTitle } : {}),
+        ...(s.genre ? { genre: s.genre } : {}),
+      }
+    },
+  })
   registerRoutingHandlers()
   wireDialogHandlers()
   wireShellHandlers()

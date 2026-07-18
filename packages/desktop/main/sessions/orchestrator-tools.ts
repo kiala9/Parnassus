@@ -36,6 +36,45 @@ export const ORCHESTRATOR_TOOLS: Tool[] = [
     } as unknown as Tool['parameters'],
   },
   {
+    name: 'oracle',
+    description:
+      'Run Oracle market/ranking research (扫榜 / 对标 / 题材扫描). Independent of the chapter pipeline. Call when the user asks for 扫榜, 市场, 对标书, or genre trends. Requires consent; returns structured OracleReport artifact.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '扫榜/对标查询，如「番茄 玄幻 畅销」' },
+        platform: {
+          type: 'string',
+          description: 'qidian | tomato | jjwxc | other | unspecified',
+          enum: ['qidian', 'tomato', 'jjwxc', 'other', 'unspecified'],
+        },
+        board: {
+          type: 'string',
+          description: 'bestseller | new_book | rising | completed | genre_hot | unspecified',
+          enum: ['bestseller', 'new_book', 'rising', 'completed', 'genre_hot', 'unspecified'],
+        },
+        timeWindow: {
+          type: 'string',
+          description: 'today | week | month | quarter | unspecified',
+          enum: ['today', 'week', 'month', 'quarter', 'unspecified'],
+        },
+        genre: { type: 'string', description: '题材标签，如「玄幻」「都市」' },
+        intent: {
+          type: 'string',
+          description: 'new_book | benchmark | reposition | topic_scan | unspecified',
+          enum: ['new_book', 'benchmark', 'reposition', 'topic_scan', 'unspecified'],
+        },
+        language: {
+          type: 'string',
+          description: 'zh | en',
+          enum: ['zh', 'en'],
+        },
+        bookId: { type: 'string', description: 'Optional bound book id; injected from active book when omitted' },
+      },
+      required: ['query'],
+    } as unknown as Tool['parameters'],
+  },
+  {
     name: 'audit',
     description:
       'Run the auditor on a passage or a chapter to get a structured critique. Call this when the user asks you to review/critique text.',
@@ -137,7 +176,7 @@ const READ_TOOL_NAMES: ReadonlySet<string> = new Set(READ_TOOLS.map((t) => t.nam
 export function isReadTool(name: string): boolean { return READ_TOOL_NAMES.has(name) }
 
 export interface ToolCallSummary {
-  readonly agent: 'planner' | 'auditor' | 'orchestrator'
+  readonly agent: 'planner' | 'auditor' | 'orchestrator' | 'oracle'
   readonly summary: string
 }
 
@@ -145,6 +184,10 @@ export function summarizeToolCall(call: ToolCall): ToolCallSummary {
   if (call.name === 'plan') {
     const range = String((call.arguments as { chapterRange?: unknown }).chapterRange ?? '?')
     return { agent: 'planner', summary: `出第 ${range} 章细纲` }
+  }
+  if (call.name === 'oracle' || call.name === 'scanMarket') {
+    const q = String((call.arguments as { query?: unknown }).query ?? '扫榜')
+    return { agent: 'oracle', summary: `Oracle：${q.slice(0, 48)}` }
   }
   if (call.name === 'recordDecision') {
     const text = String((call.arguments as { text?: unknown }).text ?? '决策')

@@ -11,6 +11,39 @@ export interface ToolCallCardProps {
   onDecline: () => void
 }
 
+/** Oracle pending consent: show research track, default agents, quota warning. */
+function OracleConsentSummary({ args }: { args: unknown }) {
+  const preview =
+    args && typeof args === 'object' && args !== null && 'consentPreview' in args
+      ? (args as {
+          consentPreview?: {
+            track?: string
+            agentCount?: number
+            quotaWarning?: string
+            summary?: string
+          }
+        }).consentPreview
+      : undefined
+  const track = preview?.track ?? 'xAI research rail (hosted web_search · multi-agent capable)'
+  const agentCount = preview?.agentCount ?? 4
+  const quota =
+    preview?.quotaWarning
+    ?? '扫榜会调用联网检索与多 agent，可能快速消耗 xAI 额度；请确认后再运行。'
+  const summary = preview?.summary
+  return (
+    <div className="tc-oracle-consent" data-testid="oracle-consent-preview">
+      <div>
+        研究轨：<b>{track}</b>
+      </div>
+      <div>
+        默认 agents：<b>{agentCount}</b>
+      </div>
+      <div className="tc-oracle-quota">{quota}</div>
+      {summary ? <div className="tc-oracle-sum">{summary}</div> : null}
+    </div>
+  )
+}
+
 /** Sparkle glyph for a proposed agent dispatch (pending state). */
 function GlyphSparkle() {
   return (
@@ -179,12 +212,14 @@ export function ToolCallCard({
       </div>
 
       {state === 'pending' && (
-        <div className="tc-summary">
+        <div className="tc-summary" data-testid="tc-consent-summary">
           {agent === 'planner' ? (
             <>
               把这场 brainstorm 落成正式 outline，<b>将逐章生成</b>
               （存档后跑到这几章自动跳过 planner、直进 composer）：
             </>
+          ) : agent === 'oracle' ? (
+            <OracleConsentSummary args={segment.args} />
           ) : (
             <>对目标跑一遍审稿，产出结构化批注。</>
           )}

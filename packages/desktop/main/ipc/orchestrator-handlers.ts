@@ -9,14 +9,14 @@ type DispatchInput = IpcRequest['orchestrator:dispatch-agent']
 type DispatchResult = IpcResponse['orchestrator:dispatch-agent']
 
 /** Only these agents may be dispatched from the orchestrator (P7-1 ship1). */
-const ALLOWED_AGENTS = ['planner', 'auditor'] as const
+const ALLOWED_AGENTS = ['planner', 'auditor', 'oracle'] as const
 type AllowedAgent = (typeof ALLOWED_AGENTS)[number]
 
 function isAllowedAgent(agent: string): agent is AllowedAgent {
   return (ALLOWED_AGENTS as readonly string[]).includes(agent)
 }
 
-const STAGE_FOR_AGENT: Record<AllowedAgent, 'planning' | 'auditing'> = {
+const STAGE_FOR_AGENT: Record<'planner' | 'auditor', 'planning' | 'auditing'> = {
   planner: 'planning',
   auditor: 'auditing',
 }
@@ -40,6 +40,15 @@ export function registerOrchestratorHandlers(
       if (!isAllowedAgent(input.agent)) {
         return { ok: false, error: `agent not dispatchable: ${input.agent}` }
       }
+      // Oracle must not bypass chat consent via public IPC (#98375).
+      // Chat path uses internal dispatchStandalone after ToolCallCard approve.
+      if (input.agent === 'oracle') {
+        return {
+          ok: false,
+          error:
+            'oracle cannot be dispatched via public orchestrator:dispatch-agent; use chat tool consent or oracle:run-in-session',
+        }
+      }
       const current = getCurrentBook()
       if (!current) {
         return { ok: false, error: 'no active book' }
@@ -47,7 +56,7 @@ export function registerOrchestratorHandlers(
       try {
         const result = await current.pipeline.dispatchStandalone({
           agent: input.agent,
-          stage: STAGE_FOR_AGENT[input.agent],
+          stage: STAGE_FOR_AGENT[input.agent as 'planner' | 'auditor'],
           input: input.input,
           ...(input.chapter !== undefined ? { chapter: input.chapter } : {}),
         })

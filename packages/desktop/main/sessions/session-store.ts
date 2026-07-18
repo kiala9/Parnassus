@@ -285,6 +285,30 @@ export class SessionStore {
     return { assistantMsgId: assistantMsg.id }
   }
 
+  /**
+   * Durable mid-flight segments on a still-pending assistant (Oracle consent
+   * pending toolCall survives session JSON reopen without reverse-parse).
+   */
+  patchPendingAssistantSegments(input: {
+    id: string
+    scope: SessionScope
+    bookRoot?: string
+    assistantMsgId: string
+    segments: ChatSegment[]
+  }): void {
+    this.mutateSession(input.id, input.scope, input.bookRoot, (session) => {
+      const idx = session.messages.findIndex((m) => m.id === input.assistantMsgId)
+      if (idx < 0) throw new Error(`patchPendingAssistantSegments: msg ${input.assistantMsgId} not found`)
+      const existing = session.messages[idx]!
+      session.messages[idx] = {
+        ...existing,
+        segments: input.segments,
+        pending: true,
+      }
+      session.updatedAt = new Date().toISOString()
+    })
+  }
+
   finalizePendingAssistant(input: {
     id: string
     scope: SessionScope

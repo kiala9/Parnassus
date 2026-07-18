@@ -104,4 +104,22 @@ describe('orchestrator:dispatch-agent handler', () => {
     const res = await call({ agent: 'planner', input: {} })
     expect(res).toEqual({ ok: false, error: 'boom' })
   })
+
+  it('rejects public IPC oracle dispatch (no consent bypass)', async () => {
+    const { fake, call } = captureHandler()
+    registerOrchestratorHandlers(fake as never, {
+      getCurrentBook: () => ({
+        pipeline: {
+          dispatchStandalone: async () => {
+            throw new Error('should not run')
+          },
+        },
+      }),
+    })
+    const res = await call({ agent: 'oracle', input: { query: '扫榜' } })
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.error).toMatch(/consent|run-in-session|cannot be dispatched/i)
+    }
+  })
 })
