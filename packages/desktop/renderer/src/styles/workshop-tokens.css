@@ -1,19 +1,11 @@
 /* packages/desktop/renderer/src/styles/workshop-tokens.css */
-/* Kanban glass + ambient tokens — theme-aware. Cascade order:
+/* Kanban ambient + workshop status tokens — theme-aware. Cascade order:
  *   1. :root sets the dark defaults
  *   2. [data-theme="light"] overrides them when the body switches theme
- * This mirrors the existing convention in tokens.css. */
+ * Glass material comes exclusively from tokens.css --glass-* tokens. */
 
 :root,
 [data-theme="dark"] {
-  --kb-glass: rgba(42, 34, 32, 0.62);
-  --kb-glass-head: rgba(36, 28, 26, 0.62);
-  --kb-glass-hi: rgba(255, 255, 255, 0.12);
-  --kb-glass-lo: rgba(0, 0, 0, 0.18);
-  --kb-shadow:
-    0 4px 24px rgba(0, 0, 0, 0.32),
-    inset 0 1px 0 var(--kb-glass-hi),
-    inset 0 -1px 0 var(--kb-glass-lo);
   --kb-blob-1: #e17068;
   --kb-blob-2: #6c7fd5;
   --kb-blob-3: #3fb9b0;
@@ -30,13 +22,6 @@
 }
 
 [data-theme="light"] {
-  --kb-glass: rgba(255, 255, 255, 0.55);
-  --kb-glass-head: rgba(247, 241, 238, 0.7);
-  --kb-glass-hi: rgba(255, 255, 255, 0.5);
-  --kb-glass-lo: rgba(0, 0, 0, 0.06);
-  --kb-shadow:
-    0 4px 20px rgba(41, 37, 36, 0.08),
-    inset 0 1px 0 var(--kb-glass-hi);
   --kb-blob-1: #d46b63;
   --kb-blob-2: #5a6bc0;
   --kb-blob-3: #2d9e96;

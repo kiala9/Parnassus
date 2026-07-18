@@ -39,7 +39,6 @@
   --gold-soft: rgba(227, 179, 65, .14);
   --gold-border: rgba(227, 179, 65, .34);
   --accent-green-soft: rgba(16, 185, 129, .15);
-  --frost: blur(28px) saturate(1.55);
   --glass-bg-hover: rgba(255, 255, 255, .07);
   --glass-border-hi: rgba(255, 255, 255, .20);
   --t-bloom: 440ms;
@@ -66,10 +65,10 @@
 
 .cc-ncard {
   position: relative;
-  border-radius: var(--r-lg);
+  border-radius: var(--card-radius);
   background: var(--glass-bg-notify);
-  -webkit-backdrop-filter: var(--frost);
-  backdrop-filter: var(--frost);
+  -webkit-backdrop-filter: var(--glass-filter-notify);
+  backdrop-filter: var(--glass-filter-notify);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-hi);
   overflow: hidden;
@@ -98,7 +97,7 @@
 }
 
 .cc-nstack.exp .cc-ncard.is-primary {
-  border-radius: var(--r-lg);
+  border-radius: var(--card-radius);
 }
 
 .cc-pill {
@@ -311,8 +310,8 @@
   transform: none;
   border-width: 1px;
   background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--frost);
-  backdrop-filter: var(--frost);
+  -webkit-backdrop-filter: var(--glass-filter-notify);
+  backdrop-filter: var(--glass-filter-notify);
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-hi);
   transition-delay: 0s, 0s, 0s, 0s, 0s, 0s, 0s, 0s;
 }

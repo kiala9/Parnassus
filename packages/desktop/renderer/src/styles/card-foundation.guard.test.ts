@@ -42,7 +42,7 @@ const CARD_TOKENS: Record<string, string> = {
   '--card-rail-w': '3px',
 }
 
-describe('SP-A: --card-* duplicated into :root (additive)', () => {
+describe('SP-J: --card-* canonical in :root', () => {
   it('defines all 8 --card-* in tokens.css with unchanged values', () => {
     for (const [name, value] of Object.entries(CARD_TOKENS)) {
       const re = new RegExp(`${name}\\s*:\\s*${value.replace(/[()]/g, '\\$&')}\\s*;`)
@@ -50,12 +50,12 @@ describe('SP-A: --card-* duplicated into :root (additive)', () => {
     }
   })
 
-  it('leaves .agk-board definitions untouched (additive, not a move)', () => {
+  it('removes the obsolete .agk-board token copies', () => {
     const p1 = readFileSync(join(here, 'p1-additions.css'), 'utf8')
     const block = p1.match(/^\.agk-board\s*\{([\s\S]*?)\}/m)
     expect(block, '.agk-board rule not found').not.toBeNull()
     for (const name of Object.keys(CARD_TOKENS)) {
-      expect((block![1] ?? '').includes(`${name}:`), `.agk-board must STILL define ${name} (SP-A removes nothing)`).toBe(true)
+      expect((block![1] ?? '').includes(`${name}:`), `.agk-board must not redefine ${name}`).toBe(false)
     }
   })
 })

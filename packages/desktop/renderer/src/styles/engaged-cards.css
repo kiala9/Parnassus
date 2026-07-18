@@ -488,7 +488,7 @@
 .aw-audit-panel{
   position:relative;
   background:transparent;
-  border:1px solid var(--glass-border);border-radius:var(--r-lg);
+  border:1px solid var(--glass-border);border-radius:var(--card-radius);
   overflow:hidden;
   display:flex;flex-direction:column;
   margin:0 20px 16px;
@@ -499,7 +499,7 @@
 .aw-audit-panel::before{
   content:'';position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;
   background:var(--glass-bg);
-  -webkit-backdrop-filter:blur(28px) saturate(1.8);backdrop-filter:blur(28px) saturate(1.8);
+  -webkit-backdrop-filter:var(--glass-filter-card);backdrop-filter:var(--glass-filter-card);
 }
 /* from p1-additions.css:526-531 */
 .aw-audit-pending{
@@ -915,7 +915,7 @@
   font:600 14px var(--font-sans);
   border:none;border-radius:0;
   background:var(--glass-bg-head);
-  -webkit-backdrop-filter:blur(22px) saturate(1.6);backdrop-filter:blur(22px) saturate(1.6);
+  -webkit-backdrop-filter:var(--glass-filter-panel);backdrop-filter:var(--glass-filter-panel);
   border-bottom:1px solid var(--glass-border);
 }
 /* from p1-additions.css:3387-3389 */
@@ -1142,10 +1142,10 @@
 .rs-audit-card{
   width:100%;
   border:1px solid var(--border-default);
-  border-radius:10px;
+  border-radius:var(--card-radius);
   background:color-mix(in srgb, var(--color-panel) 86%, transparent);
-  backdrop-filter:blur(22px) saturate(1.5);
-  -webkit-backdrop-filter:blur(22px) saturate(1.5);
+  backdrop-filter:var(--glass-filter-overlay);
+  -webkit-backdrop-filter:var(--glass-filter-overlay);
   box-shadow:var(--shadow-lg), inset 0 1px 0 rgba(255,255,255,.07);
   padding:10px 12px;
 }
@@ -1621,8 +1621,8 @@
   padding: 9px 11px;
   background: rgba(255, 255, 255, 0.015);
   border: 1px solid var(--border-subtle);
-  border-left: 2.5px solid var(--accent-green);
-  border-radius: var(--r-md);
+  border-left: var(--card-rail-w) solid var(--accent-green);
+  border-radius: var(--card-radius-inline);
   transition: border-color var(--t-fast), background var(--t-fast);
 }
 .ow-beat-feed.uncertified .ow-beat-card { border-left-color: var(--accent-amber); }
@@ -1695,8 +1695,8 @@
 .aw-audit-panel.aw-audit-glass::before{
   z-index:0;
   background:linear-gradient(145deg,rgba(255,255,255,.018),rgba(21,17,15,.16));
-  -webkit-backdrop-filter:blur(22px) saturate(1.45);
-  backdrop-filter:blur(22px) saturate(1.45);
+  -webkit-backdrop-filter:var(--glass-filter-card);
+  backdrop-filter:var(--glass-filter-card);
 }
 .aw-audit-glass-head{
   position:relative;
@@ -2197,8 +2197,8 @@
   padding:6px 7px;
   border-color:var(--brand-border);
   background:color-mix(in srgb,var(--color-panel-muted) 94%,transparent);
-  -webkit-backdrop-filter:blur(10px) saturate(1.1);
-  backdrop-filter:blur(10px) saturate(1.1);
+  -webkit-backdrop-filter:var(--glass-filter-control);
+  backdrop-filter:var(--glass-filter-control);
 }
 .aw-audit-panel.aw-audit-glass .aw-marker-batch-status{font-size:10.5px}
 .aw-audit-panel.aw-audit-glass .aw-audit-pending{margin:auto 0;padding:18px 12px}

@@ -32,10 +32,10 @@
   --audit-warn:  #f59e0b;
   --audit-info:  var(--text-3);
 
-  /* SP-A:card-tokens BEGIN — card-system shell tokens, duplicated from .agk-board
-     (value-identical; .agk-board left untouched). 5 of 8 are forward-looking
-     (no consumer today): --card-bg, --card-bg-inset, --card-border,
-     --card-radius-inline, --card-shadow. Alias RHS resolve per-theme at the
+  /* SP-A:card-tokens BEGIN — canonical card-system shell tokens. SP-J removed
+     the .agk-board copies and began the shared consumer migration. The remaining
+     forward-looking tokens are --card-bg, --card-bg-inset, --card-border and
+     --card-shadow. Alias RHS resolve per-theme at the
      using element; raw px values are theme-invariant. */
   --card-bg: var(--color-panel);
   --card-bg-inset: var(--color-panel-muted);
@@ -68,6 +68,14 @@
      Aliases --glass-bg (per-theme) for now; bg-only, NO blur. */
   --glass-bg-notify: var(--glass-bg);
   /* SP-A:glass-notify END */
+
+  /* SP-J:glass-filters BEGIN — role-based glass material filters. */
+  --glass-filter-control: blur(4px);
+  --glass-filter-panel: blur(18px) saturate(1.2);
+  --glass-filter-overlay: blur(22px) saturate(1.5);
+  --glass-filter-card: blur(28px) saturate(1.8);
+  --glass-filter-notify: blur(28px) saturate(1.55);
+  /* SP-J:glass-filters END */
 
   /* TBO-S3:film-tokens BEGIN — cinema film material (planner film card B7 +
      prose film head B8), lifted from designs/picker-codesign cinema mocks.

@@ -469,11 +469,11 @@
   box-sizing:border-box;
   max-width:calc(100% - 24px);
   pointer-events:auto;
-  border-radius:var(--r-md);
+  border-radius:var(--card-radius);
   border:1px solid var(--brand-border);
   background:var(--peek-bg);
-  -webkit-backdrop-filter:blur(18px) saturate(1.2);
-  backdrop-filter:blur(18px) saturate(1.2);
+  -webkit-backdrop-filter:var(--glass-filter-panel);
+  backdrop-filter:var(--glass-filter-panel);
   /* Far lift + near contact from --shadow-modal; inset edge from token. */
   box-shadow:var(--shadow-modal),var(--inset-highlight);
   container-name:floating-comment;
@@ -4633,20 +4633,8 @@
 /* engaged-card rules moved to engaged-cards.css */
 
 /* ─── Kanban board (agk- prefix) ─── */
-/* Card-system shell tokens the kanban cards rely on. The v2 mock defined these
-   in its own :root; they are NOT (yet) in the project token layer, so without
-   them --card-radius/-pad/-rail-w fall back to `initial` and the glass cards
-   collapse into flat bordered boxes (the "样式还原差" report). --glass-* already
-   exist project-wide (workshop.css); only the --card-* shell was missing. */
+/* Card-system shell tokens live in tokens.css; the board only owns layout. */
 .agk-board {
-  --card-bg: var(--color-panel);
-  --card-bg-inset: var(--color-panel-muted);
-  --card-border: var(--border-default);
-  --card-radius: var(--r-lg);
-  --card-radius-inline: var(--r-md);
-  --card-shadow: var(--shadow-sm);
-  --card-pad: 14px;
-  --card-rail-w: 3px;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 13px;
@@ -4731,8 +4719,8 @@
   border: 1px solid var(--glass-border);
   border-radius: var(--card-radius);
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 var(--glass-lo);
-  backdrop-filter: blur(28px) saturate(1.8);
-  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  backdrop-filter: var(--glass-filter-card);
+  -webkit-backdrop-filter: var(--glass-filter-card);
   position: relative;
   overflow: hidden;
   padding: var(--card-pad);
@@ -5089,8 +5077,8 @@
 .aw-audit-panel.aw-audit-glass::before{
   z-index:0;
   background:linear-gradient(145deg,rgba(255,255,255,.018),rgba(21,17,15,.16));
-  -webkit-backdrop-filter:blur(22px) saturate(1.45);
-  backdrop-filter:blur(22px) saturate(1.45);
+  -webkit-backdrop-filter:var(--glass-filter-card);
+  backdrop-filter:var(--glass-filter-card);
 }
 .aw-audit-glass-head{
   position:relative;
@@ -5591,8 +5579,8 @@
   padding:6px 7px;
   border-color:var(--brand-border);
   background:color-mix(in srgb,var(--color-panel-muted) 94%,transparent);
-  -webkit-backdrop-filter:blur(10px) saturate(1.1);
-  backdrop-filter:blur(10px) saturate(1.1);
+  -webkit-backdrop-filter:var(--glass-filter-control);
+  backdrop-filter:var(--glass-filter-control);
 }
 .aw-audit-panel.aw-audit-glass .aw-marker-batch-status{font-size:10.5px}
 .aw-audit-panel.aw-audit-glass .aw-audit-pending{margin:auto 0;padding:18px 12px}
