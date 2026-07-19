@@ -43,7 +43,47 @@ function seedRun(store: InMemoryRunArchiveStore, runId: string): void {
   write("composer-context", "composing", 1, { sources: [], assembledContext: "ctx" });
   write("chapter-draft", "writing", 1, { chapterTitle: "T", chapterText: "正文草稿" });
   write("extractor-output", "extracting", 1, { candidates: [] });
-  write("reconciler-proposal", "reconciling", 1, { proposalId: "p1", jsonDelta: {} });
+  write("reconciler-proposal", "reconciling", 1, {
+    proposalId: "p1",
+    generatedAt: "2026-07-19T00:00:00.000Z",
+    generatedBy: {
+      agent: "reconciler",
+      agentVersion: "0.0.1",
+      promptVersion: "0.0.3",
+      model: "m",
+      provider: "p",
+    },
+    chapter: 12,
+    jsonDelta: { chapter: 12, notes: ["continuity"] },
+    diffView: { line: "", table: "", yamlPatch: "" },
+    rationale: "typed emission fixture",
+    decision: "pending",
+    codexEmission: {
+      intents: [
+        {
+          action: "update",
+          id: "codex:character:lin",
+          kind: "character",
+          expectedVersion: 2,
+          baseVersion: 2,
+          patch: {
+            kind: "character",
+            ops: [{ op: "set", field: "data.currentState", value: "受伤" }],
+          },
+          evidence: {
+            note: "“林秋左肩旧伤裂开”",
+            refs: ["physicalState/0"],
+            field: "data.currentState",
+            base: "正常",
+            proposed: "受伤",
+          },
+          sourceChapter: 12,
+        },
+      ],
+      draftProposals: [],
+      diagnostics: [],
+    },
+  });
 }
 
 function auditReport(issues: AuditIssue[] = []): AuditReport {
@@ -293,6 +333,34 @@ describe("buildResumeFromCheckpoints", () => {
 
     expect(resume.rehydrate.auditReport?.reportId).toBe("audit-1");
     expect(resume.rehydrate.auditReport?.issues.map((issue) => issue.id)).toEqual(["i1"]);
+  });
+
+  it("ignores an unused malformed reconciler checkpoint when retry will rederive it", () => {
+    const store = new InMemoryRunArchiveStore();
+    seedRun(store, "bad-reconciler");
+    store.writeCheckpoint("bad-reconciler", {
+      checkpoint: {
+        runId: "bad-reconciler",
+        chapter: 12,
+        stage: "reconciling",
+        agent: "reconciler",
+        attempt: 2,
+        status: "completed",
+        productKind: "reconciler-proposal",
+        productRef: "checkpoints/reconciling-attempt-2.json",
+        startedAt: 0,
+      },
+      productJson: {
+        proposalId: "malformed",
+        // Deliberately missing generatedBy/diffView/rationale and carrying an
+        // invalid emission. The retry path must not treat this as typed state.
+        jsonDelta: {},
+        codexEmission: { intents: [{ action: "update" }] },
+      },
+    });
+
+    expect(() => buildResumeFromCheckpoints(store, "bad-reconciler", "auditing"))
+      .not.toThrow();
   });
 
   it("recovers revising retry audit report from staged recovery revise input", () => {

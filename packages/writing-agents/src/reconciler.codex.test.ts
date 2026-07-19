@@ -3,8 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  buildNarrativeReadModel,
   CodexStore,
   EventBus,
+  hashReconcilerEvidenceArtifact,
+  hashReconcilerEvidenceSource,
   MockAgentRuntime,
   type AgentContext,
   type AgentRuntimeResult,
@@ -18,6 +21,8 @@ import { ReconcilerAgent } from "./reconciler.js";
 import type { ExtractorOutput } from "./extractor.js";
 
 const dirs: string[] = [];
+const CHAPTER_TEXT = "林惊蛰抵达北境。新客推门而入。";
+const EVIDENCE_SOURCE_HASH = hashReconcilerEvidenceSource(CHAPTER_TEXT);
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -54,8 +59,22 @@ function buildCtx(runtime: MockAgentRuntime): AgentContext {
   };
 }
 
-function emptyCandidates(): ExtractorOutput {
+function bindCandidates(candidates: ExtractorOutput): ExtractorOutput {
+  const pool: Record<string, unknown> = { ...candidates };
+  delete pool.rawResponse;
+  delete pool.evidenceCatalog;
+  delete pool.evidenceArtifactHash;
   return {
+    ...candidates,
+    evidenceArtifactHash: hashReconcilerEvidenceArtifact(
+      pool,
+      candidates.evidenceCatalog ?? [],
+    ),
+  };
+}
+
+function emptyCandidates(): ExtractorOutput {
+  return bindCandidates({
     chapter: 3,
     characterActions: [],
     locationChanges: [],
@@ -68,10 +87,11 @@ function emptyCandidates(): ExtractorOutput {
     physicalState: [],
     temporalFacts: [],
     rawResponse: "{}",
-  };
+    evidenceSourceHash: EVIDENCE_SOURCE_HASH,
+  });
 }
 
-function runtimeResponse(): string {
+function runtimeResponse(codexMutations?: unknown[]): string {
   return JSON.stringify({
     chapter: 3,
     delta: {
@@ -92,22 +112,142 @@ function runtimeResponse(): string {
       },
       summaryAppends: [],
       summaryConsolidations: [],
-      notes: [],
+      notes: ["runtime continuity stays"],
     },
+    ...(codexMutations ? { codexMutations } : {}),
     rationale: "codex route",
   });
 }
 
-describe("ReconcilerAgent codex routing", () => {
-  it("routes codex-owned character identity into codexOps when a store is present", async () => {
+function seededInput(store: CodexStore, candidates: ExtractorOutput) {
+  const currentTruth = emptyRuntimeState();
+  currentTruth.codexSeeded = true;
+  return {
+    chapterNumber: 3,
+    candidates,
+    currentTruth,
+    codexStore: store,
+    readModel: buildNarrativeReadModel({
+      state: currentTruth,
+      codexEntries: store.list(),
+    }),
+    trustedEvidenceSourceHash: EVIDENCE_SOURCE_HASH,
+  };
+}
+
+function locationCandidates(): ExtractorOutput {
+  return bindCandidates({
+    ...emptyCandidates(),
+    locationChanges: [
+      {
+        character: "林惊蛰",
+        from: "山门",
+        to: "北境",
+        evidenceQuote: "林惊蛰抵达北境",
+      },
+    ],
+    evidenceCatalog: [
+      {
+        ref: "locationChanges/0",
+        category: "locationChanges",
+        index: 0,
+        quote: "林惊蛰抵达北境",
+      },
+    ],
+  });
+}
+
+describe("ReconcilerAgent typed codex emission", () => {
+  it("emits resolved evidence-bearing intents and strips Codex-owned runtime buckets", async () => {
+    const store = tmpStore();
+    const existing = store.upsert({
+      kind: "character",
+      id: "codex:character:lin",
+      name: "林惊蛰",
+      legacyKeys: ["characters/lin"],
+      data: { role: "protagonist", currentLocation: "山门" },
+    });
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(runtimeResponse([
+        {
+          action: "update",
+          kind: "character",
+          target: "林惊蛰",
+          patch: {
+            kind: "character",
+            ops: [{ op: "set", field: "data.currentLocation", value: "北境" }],
+          },
+          evidence: { refs: ["locationChanges/0"] },
+        },
+      ])),
+    );
+
+    const proposal = await new ReconcilerAgent().invoke(
+      seededInput(store, locationCandidates()),
+      buildCtx(runtime),
+    );
+
+    expect(proposal.codexOps).toBeUndefined();
+    expect(proposal.codexEmission?.intents).toHaveLength(1);
+    expect(proposal.codexEmission?.intents[0]).toMatchObject({
+      action: "update",
+      id: "codex:character:lin",
+      expectedVersion: existing.version,
+      baseVersion: existing.version,
+      sourceChapter: 3,
+      patch: {
+        kind: "character",
+        ops: [{ op: "set", field: "data.currentLocation", value: "北境" }],
+      },
+      evidence: {
+        refs: ["locationChanges/0"],
+        field: "data.currentLocation",
+        base: "山门",
+        proposed: "北境",
+      },
+    });
+    expect(proposal.jsonDelta.characterOps).toBeUndefined();
+    expect(proposal.jsonDelta.hookOps).toBeUndefined();
+    expect(proposal.jsonDelta.secretOps).toBeUndefined();
+    expect(proposal.jsonDelta.notes).toEqual(["runtime continuity stays"]);
+    // Invoke is read-only: policy/approval owns all future canonical writes.
+    expect(store.get(existing.id)).toEqual(existing);
+  });
+
+  it("emits an explicit empty envelope for a seeded legacy response with no codexMutations", async () => {
     const store = tmpStore();
     store.upsert({
       kind: "character",
       id: "codex:character:lin",
-      name: "林",
-      legacyKeys: ["characters/lin"],
+      name: "林惊蛰",
       data: { role: "protagonist" },
     });
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(runtimeResponse()),
+    );
+
+    const proposal = await new ReconcilerAgent().invoke(
+      seededInput(store, emptyCandidates()),
+      buildCtx(runtime),
+    );
+
+    expect(proposal.codexOps).toBeUndefined();
+    expect(proposal.codexEmission).toEqual({
+      intents: [],
+      draftProposals: [],
+      diagnostics: [
+        expect.objectContaining({
+          code: "unsupported_change",
+          message: expect.stringMatching(/legacy Codex-owned runtime changes/),
+        }),
+      ],
+    });
+    expect(proposal.jsonDelta.characterOps).toBeUndefined();
+    expect(proposal.jsonDelta.notes).toEqual(["runtime continuity stays"]);
+  });
+
+  it("keeps the V1 compatibility runtime delta when the book is not seeded", async () => {
+    const store = tmpStore();
     const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
       okResult(runtimeResponse()),
     );
@@ -119,23 +259,8 @@ describe("ReconcilerAgent codex routing", () => {
       codexStore: store,
     }, buildCtx(runtime));
 
-    expect(proposal.codexOps).toHaveLength(1);
-    expect(proposal.codexOps![0]).toMatchObject({
-      type: "patch",
-      id: "codex:character:lin",
-      expectedVersion: expect.any(Number),
-      patch: { kind: "character" },
-    });
-    const ops = (
-      proposal.codexOps![0] as { patch: { ops: Array<{ op: string; field: string; value?: unknown }> } }
-    ).patch.ops;
-    expect(ops).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ op: "set", field: "name", value: "林惊蛰" }),
-        expect.objectContaining({ op: "set", field: "data.currentLocation", value: "北境" }),
-        expect.objectContaining({ op: "set", field: "data.currentState", value: "受伤" }),
-      ]),
-    );
+    expect(proposal.codexOps).toBeUndefined();
+    expect(proposal.codexEmission).toBeUndefined();
     expect(proposal.jsonDelta.characterOps?.upsert[0]).toMatchObject({
       id: "lin",
       name: "林惊蛰",
@@ -144,24 +269,67 @@ describe("ReconcilerAgent codex routing", () => {
     });
   });
 
-  it("omits codexOps entirely without a store", async () => {
+  it("keeps new characters in pending draft proposals and never writes the store", async () => {
+    const store = tmpStore();
+    const currentTruth = emptyRuntimeState();
+    currentTruth.codexSeeded = true;
+    const candidates = bindCandidates({
+      ...emptyCandidates(),
+      characterActions: [
+        {
+          character: "新客",
+          role: "minor",
+          action: "登场",
+          evidenceQuote: "新客推门而入",
+        },
+      ],
+      evidenceCatalog: [
+        {
+          ref: "characterActions/0",
+          category: "characterActions",
+          index: 0,
+          quote: "新客推门而入",
+        },
+      ],
+    });
     const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
-      okResult(runtimeResponse()),
+      okResult(runtimeResponse([
+        {
+          action: "create",
+          entry: {
+            kind: "character",
+            name: "新客",
+            data: { role: "minor" },
+          },
+          evidence: { refs: ["characterActions/0"] },
+        },
+      ])),
     );
 
-    const proposal = await new ReconcilerAgent().invoke({
-      chapterNumber: 3,
-      candidates: emptyCandidates(),
-      currentTruth: emptyRuntimeState(),
-    }, buildCtx(runtime));
+    const proposal = await new ReconcilerAgent().invoke(
+      seededInput(store, candidates),
+      buildCtx(runtime),
+    );
 
-    expect(proposal.codexOps).toBeUndefined();
-    expect(proposal.codexOps ?? []).toEqual([]);
-    expect(proposal.jsonDelta.characterOps?.upsert[0]).toMatchObject({
-      id: "lin",
-      name: "林惊蛰",
-      currentLocation: "北境",
-      currentState: "受伤",
+    expect(proposal.codexEmission?.intents).toEqual([]);
+    expect(proposal.codexEmission?.draftProposals).toHaveLength(1);
+    expect(proposal.codexEmission?.draftProposals[0]).toMatchObject({
+      bookId: "book-reconciler-codex-test",
+      status: "pending",
+      intents: [
+        {
+          action: "create",
+          entry: {
+            kind: "character",
+            name: "新客",
+            status: "draft",
+            source: "reconciler",
+            sourceChapter: 3,
+          },
+        },
+      ],
     });
+    expect(store.list()).toEqual([]);
+    expect(proposal.jsonDelta.characterOps).toBeUndefined();
   });
 });

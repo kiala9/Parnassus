@@ -6,13 +6,46 @@
  */
 
 import type { AgentName } from "@muses/writing-contracts";
-import type { AgentContext } from "@muses/writing-core";
+import {
+  hashReconcilerEvidenceArtifact,
+  hashReconcilerEvidenceSource,
+  isReconcilerEvidenceQuoteSpan,
+  type AgentContext,
+} from "@muses/writing-core";
 import { BaseAgent, extractJsonObject } from "./base.js";
 
 export interface ExtractorInput {
   readonly chapterNumber: number;
   readonly chapterTitle: string;
   readonly chapterText: string;
+}
+
+/** Host-owned evidence index categories (must match ExtractorOutput array fields). */
+export const EXTRACTOR_EVIDENCE_CATEGORIES = [
+  "characterActions",
+  "locationChanges",
+  "resourceChanges",
+  "relationshipChanges",
+  "emotionChanges",
+  "informationFlow",
+  "plotThreadActivity",
+  "timeMarkers",
+  "physicalState",
+  "temporalFacts",
+] as const;
+
+export type ExtractorEvidenceCategory =
+  (typeof EXTRACTOR_EVIDENCE_CATEGORIES)[number];
+
+/**
+ * Host-owned evidence catalog entry. `ref` is always `${category}/${index}`
+ * into the corresponding ExtractorOutput array (post-coercion).
+ */
+export interface ExtractorEvidenceCatalogEntry {
+  readonly ref: string;
+  readonly category: ExtractorEvidenceCategory;
+  readonly index: number;
+  readonly quote: string;
 }
 
 export interface ExtractorOutput {
@@ -28,6 +61,15 @@ export interface ExtractorOutput {
   readonly physicalState: ReadonlyArray<unknown>;
   readonly temporalFacts: ReadonlyArray<TemporalFactCandidate>;
   readonly rawResponse: string;
+  /** Host-owned digest binding this candidate pool to the exact prose. */
+  readonly evidenceSourceHash?: string;
+  /** Host-owned digest binding the coerced candidate buckets to their catalog. */
+  readonly evidenceArtifactHash?: string;
+  /**
+   * Optional host-owned catalog of verbatim evidence quotes that appear in
+   * chapterText. Built at parse-time; never trusted from model rawResponse.
+   */
+  readonly evidenceCatalog?: ReadonlyArray<ExtractorEvidenceCatalogEntry>;
 }
 
 type TemporalFactCandidate = {
@@ -63,23 +105,93 @@ export class ExtractorAgent extends BaseAgent<ExtractorInput, ExtractorOutput> {
     if (typeof parsed !== "object" || parsed === null) {
       throw new Error("ExtractorAgent: response is not a JSON object");
     }
+    const characterActions = asArray(parsed.characterActions);
+    const locationChanges = asArray(parsed.locationChanges);
+    const resourceChanges = asArray(parsed.resourceChanges);
+    const relationshipChanges = asArray(parsed.relationshipChanges);
+    const emotionChanges = asArray(parsed.emotionChanges);
+    const informationFlow = asArray(parsed.informationFlow);
+    const plotThreadActivity = asArray(parsed.plotThreadActivity);
+    const timeMarkers = asArray(parsed.timeMarkers);
+    const physicalState = asArray(parsed.physicalState);
+    const temporalFacts = asTemporalFactCandidates(
+      (parsed as { temporalFacts?: unknown }).temporalFacts,
+    );
+
+    const buckets: Record<ExtractorEvidenceCategory, ReadonlyArray<unknown>> = {
+      characterActions,
+      locationChanges,
+      resourceChanges,
+      relationshipChanges,
+      emotionChanges,
+      informationFlow,
+      plotThreadActivity,
+      timeMarkers,
+      physicalState,
+      temporalFacts,
+    };
+    const evidenceCatalog = buildEvidenceCatalog(input.chapterText, buckets);
+    const evidenceSourceHash = hashReconcilerEvidenceSource(input.chapterText);
+    const artifactPool: Readonly<Record<string, unknown>> = {
+      chapter: input.chapterNumber,
+      ...buckets,
+      evidenceSourceHash,
+    };
+    const evidenceArtifactHash = hashReconcilerEvidenceArtifact(
+      artifactPool,
+      evidenceCatalog,
+    );
+
     return {
-      chapter: typeof parsed.chapter === "number" ? parsed.chapter : input.chapterNumber,
-      characterActions: asArray(parsed.characterActions),
-      locationChanges: asArray(parsed.locationChanges),
-      resourceChanges: asArray(parsed.resourceChanges),
-      relationshipChanges: asArray(parsed.relationshipChanges),
-      emotionChanges: asArray(parsed.emotionChanges),
-      informationFlow: asArray(parsed.informationFlow),
-      plotThreadActivity: asArray(parsed.plotThreadActivity),
-      timeMarkers: asArray(parsed.timeMarkers),
-      physicalState: asArray(parsed.physicalState),
-      temporalFacts: asTemporalFactCandidates(
-        (parsed as { temporalFacts?: unknown }).temporalFacts,
-      ),
+      // source chapter is host-owned; never let model JSON relabel evidence
+      // so it can be replayed against a different chapter.
+      chapter: input.chapterNumber,
+      characterActions,
+      locationChanges,
+      resourceChanges,
+      relationshipChanges,
+      emotionChanges,
+      informationFlow,
+      plotThreadActivity,
+      timeMarkers,
+      physicalState,
+      temporalFacts,
       rawResponse: raw,
+      evidenceSourceHash,
+      evidenceArtifactHash,
+      ...(evidenceCatalog.length > 0 ? { evidenceCatalog } : {}),
     };
   }
+}
+
+/**
+ * Scan coerced candidate arrays; keep only object rows whose evidenceQuote
+ * trims non-empty and appears verbatim in chapterText. Never reads rawResponse.
+ */
+export function buildEvidenceCatalog(
+  chapterText: string,
+  buckets: Record<ExtractorEvidenceCategory, ReadonlyArray<unknown>>,
+): ExtractorEvidenceCatalogEntry[] {
+  const catalog: ExtractorEvidenceCatalogEntry[] = [];
+  for (const category of EXTRACTOR_EVIDENCE_CATEGORIES) {
+    const rows = buckets[category];
+    for (let index = 0; index < rows.length; index += 1) {
+      const candidate = rows[index];
+      if (typeof candidate !== "object" || candidate === null) continue;
+      const quoteRaw = (candidate as Record<string, unknown>).evidenceQuote;
+      if (typeof quoteRaw !== "string") continue;
+      const quote = quoteRaw.trim();
+      if (!isReconcilerEvidenceQuoteSpan(quote)) continue;
+      if (!chapterText.includes(quote)) continue;
+      catalog.push({
+        ref: `${category}/${index}`,
+        category,
+        index,
+        quote,
+      });
+    }
+  }
+  return catalog;
 }
 
 function asArray(value: unknown): ReadonlyArray<unknown> {

@@ -1,6 +1,6 @@
 ---
 agent: extractor
-version: 0.0.3
+version: 0.0.6
 language: zh
 domain: webnovel
 summary: 事实抓取 — 只看正文，over-extract，不读旧 truth
@@ -36,33 +36,33 @@ lineage: InkOS observer-prompts.ts buildObserverSystemPrompt (renamed + scope ti
 {
   "chapter": 12,
   "characterActions": [
-    { "character": "林秋", "action": "撕了胖虎借条又被自己拦下", "scene": "杂役院" }
+    { "character": "林秋", "action": "捏住借条一角又慢慢松开", "scene": "杂役院", "evidenceQuote": "林秋捏住借条一角又慢慢松开" }
   ],
   "locationChanges": [
-    { "character": "林秋", "from": "杂役院", "to": "藏经楼" }
+    { "character": "林秋", "from": "杂役院", "to": "藏经楼", "evidenceQuote": "林秋踏进藏经楼" }
   ],
   "resourceChanges": [
-    { "character": "林秋", "delta": "+1 灵气丹", "source": "师兄塞的" }
+    { "character": "林秋", "delta": "一枚灵气丹", "source": "师兄", "evidenceQuote": "师兄把一枚灵气丹塞进林秋掌心" }
   ],
   "relationshipChanges": [
-    { "from": "林秋", "to": "师兄", "change": "从互不信任到欠人情" }
+    { "from": "林秋", "to": "师兄", "change": "欠下这份人情", "evidenceQuote": "林秋对师兄说我欠下这份人情" }
   ],
   "emotionChanges": [
-    { "character": "林秋", "before": "压抑", "after": "复杂", "trigger": "看见借条被烧" }
+    { "character": "林秋", "before": "压抑", "after": "闷意散了一半", "trigger": "看见借条被烧", "evidenceQuote": "林秋盯着火光胸口那股闷意忽然散了一半" }
   ],
   "informationFlow": [
-    { "character": "林秋", "learned": "门派内有人在暗中调查父亲案卷", "source": "师兄无意提及" }
+    { "character": "林秋", "learned": "昨夜有人翻过父亲的案卷", "source": "师兄", "evidenceQuote": "师兄对林秋说昨夜有人翻过父亲的案卷" }
   ],
   "plotThreadActivity": [
-    { "kind": "new",      "description": "藏经楼三楼禁地异响" },
-    { "kind": "advanced", "hookId": "H007", "progress": "借条被烧但灰烬仍在" },
-    { "kind": "resolved", "hookId": "H003", "resolution": "腰牌主动摘下" }
+    { "kind": "new",      "description": "三楼封门后传来一声轻响", "evidenceQuote": "三楼封门后传来一声轻响" },
+    { "kind": "advanced", "hookId": "H007", "hook": "借条余烬", "progress": "灰烬里还压着半枚朱印", "evidenceQuote": "借条余烬的灰烬里还压着半枚朱印" },
+    { "kind": "resolved", "hookId": "H003", "hook": "腰牌谜团", "resolution": "解下腰牌扔回案上", "evidenceQuote": "腰牌谜团以解下腰牌扔回案上告终" }
   ],
   "timeMarkers": [
-    { "marker": "三日后", "spans": "约 72 小时" }
+    { "marker": "三日后", "spans": "约 72 小时", "evidenceQuote": "三日后" }
   ],
   "physicalState": [
-    { "character": "林秋", "change": "左肩旧伤复发" }
+    { "character": "林秋", "change": "左肩旧伤猛地裂开", "evidenceQuote": "林秋的左肩旧伤猛地裂开" }
   ],
   "temporalFacts": [
     { "subject": "林秋", "predicate": "位于", "object": "藏经楼", "evidenceQuote": "林秋踏进藏经楼" }
@@ -73,6 +73,8 @@ lineage: InkOS observer-prompts.ts buildObserverSystemPrompt (renamed + scope ti
 ## 规则
 
 - `plotThreadActivity.kind` 取值：`new` / `advanced` / `resolved` / `mentioned`
+- **每一条候选都必须带 `evidenceQuote`**：逐字摘录能直接支持该候选的本章单句/单分句短 span（单行、最多 240 字）；没有可定位原文就不要输出该候选。角色/资源类摘录必须直接包含该角色的完整姓名/唯一别名或资源名，不能只摘“他/她/它”；会进入 proposed value 的字段（如 `to`、`after`、`learned`、`change`、`progress`、`resolution`）必须原样取自同一 span，不能改写、概括或同义替换；该 span 必须肯定地把动作/状态归属于 target，否定句（如“林秋并未进入皇城”）或仅由 target 观察他人动作的句子不得生成该候选；Hook 摘录还必须同时包含正式名称/唯一别名。主机会验证 target、关系词与 proposed value 位于同一分句，并用数组位置（如 `physicalState/0`）建立证据引用
+- `informationFlow` 若来自他人直接告知，必须填写 `source`（当前 Codex 中可唯一解析的正式名称/别名），且 `evidenceQuote` 必须从该 source 开头，完整摘录一次直接的「source → 告知 → character → learned」断言；梦境、转述、否认、阻止或未实际说出的嵌套句不得生成候选
 - `mentioned` 表示旧 hook 在正文出现但**没有真实状态变化**——不要把这个当成 `advanced`
 - 如果某类别本章没有事，输出空数组 `[]`，不要省略键
 - `hookId` 只在你能确定原 ID 时填；新候选不要编造 ID（下游 reconciler 会分配）

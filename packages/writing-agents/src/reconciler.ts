@@ -13,17 +13,17 @@ import {
   type StatePatchProposal,
   computeRiskBrief,
   RuntimeStateDeltaSchema,
-  CodexOpSchema,
+  StatePatchProposalSchema,
 } from "@muses/writing-contracts";
 import {
   attendNarrative,
+  buildReconcilerCodexEmission,
   consistencyPreflight,
   generateDiffView,
   genId,
   nowIso,
-  routeDelta,
+  stripCodexOwnedRuntimeDelta,
   type CodexStore,
-  type RoutedDelta,
   resolveChars,
   resolveHooks,
   resolveSecrets,
@@ -40,6 +40,8 @@ export interface ReconcilerInput {
   readonly currentTruth: RuntimeState;
   readonly codexStore?: CodexStore;
   readonly readModel?: NarrativeReadModel;
+  /** Host-owned SHA-256 of the exact prose currently under reconciliation. */
+  readonly trustedEvidenceSourceHash?: string;
 }
 
 /**
@@ -76,6 +78,16 @@ export class ReconcilerAgent extends BaseAgent<
       ``,
     ];
 
+    if (input.currentTruth.codexSeeded && input.codexStore) {
+      lines.push(
+        `## Canonical Codex 目标（只按 name / aliases 引用，不要抄写 id/version）`,
+        "```json",
+        JSON.stringify(buildReconcilerCodexTargetSnapshot(input.codexStore), null, 2),
+        "```",
+        ``,
+      );
+    }
+
     // P7-2 Ship 3b: for SMALL ledgers the full-JSON dump stays byte-for-byte
     // (existing reconciler behaviour/tests unchanged). For LARGE ledgers it
     // balloons the prompt, so we swap it for a bounded attention packet —
@@ -104,6 +116,7 @@ export class ReconcilerAgent extends BaseAgent<
     const parsed = extractJsonObject(raw) as {
       chapter?: unknown;
       delta?: unknown;
+      codexMutations?: unknown;
       rationale?: unknown;
     };
     if (typeof parsed !== "object" || parsed === null) {
@@ -140,9 +153,28 @@ export class ReconcilerAgent extends BaseAgent<
       liftedDelta,
       preflight.conflictingNewFactIds,
     );
-    const routed: RoutedDelta = input.codexStore
-      ? routeDelta(enrichedDelta, input.codexStore)
-      : { codexOps: [], runtimeDelta: enrichedDelta };
+    const generatedAt = nowIso();
+    const codexEmission = input.codexStore && input.currentTruth.codexSeeded
+      ? buildReconcilerCodexEmission({
+          rawDrafts: parsed.codexMutations,
+          entries: input.codexStore.list(),
+          candidatePool: input.candidates as unknown as Readonly<Record<string, unknown>>,
+          ...(input.candidates.evidenceCatalog
+            ? { evidenceCatalog: input.candidates.evidenceCatalog }
+            : {}),
+          ...(input.trustedEvidenceSourceHash !== undefined
+            ? { expectedEvidenceSourceHash: input.trustedEvidenceSourceHash }
+            : {}),
+          legacyRuntimeDelta: enrichedDelta,
+          sourceChapter: input.chapterNumber,
+          bookId: ctx.bookId,
+          createdAt: generatedAt,
+          generatedBy: { agent: this.name, model: ctx.route.model },
+        })
+      : undefined;
+    const runtimeDelta = codexEmission
+      ? stripCodexOwnedRuntimeDelta(enrichedDelta)
+      : enrichedDelta;
     const baseRationale = typeof parsed.rationale === "string"
       ? parsed.rationale
       : "(no rationale supplied)";
@@ -150,14 +182,11 @@ export class ReconcilerAgent extends BaseAgent<
       ? `[reconciler coerced ${coerceWarnings.length} invalid enum value(s) before applying]\n${coerceWarnings.map((w) => `- ${w}`).join("\n")}\n\n${baseRationale}`
       : baseRationale;
 
-    const diffView = generateDiffView(input.currentTruth, routed.runtimeDelta);
-    const codexOps = routed.codexOps.length > 0
-      ? routed.codexOps.map((op) => CodexOpSchema.parse(op)) as StatePatchProposal["codexOps"]
-      : undefined;
+    const diffView = generateDiffView(input.currentTruth, runtimeDelta);
 
-    return {
+    return StatePatchProposalSchema.parse({
       proposalId: genId("prop"),
-      generatedAt: nowIso(),
+      generatedAt,
       generatedBy: {
         agent: this.name,
         agentVersion: "0.0.1",
@@ -166,7 +195,7 @@ export class ReconcilerAgent extends BaseAgent<
         provider: ctx.route.provider,
       },
       chapter: input.chapterNumber,
-      jsonDelta: routed.runtimeDelta,
+      jsonDelta: runtimeDelta,
       diffView,
       rationale,
       // Empty by default; Pipeline.reconcile() rewrites this after computing
@@ -175,10 +204,51 @@ export class ReconcilerAgent extends BaseAgent<
       storyConflictWarnings: preflight.warnings,
       // P7-2 Ship 3a: one-glance risk rollup derived from the same warnings.
       riskBrief: computeRiskBrief(preflight.warnings),
-      ...(input.codexStore && codexOps ? { codexOps } : {}),
+      ...(codexEmission ? { codexEmission } : {}),
       decision: "pending",
-    };
+    });
   }
+}
+
+function buildReconcilerCodexTargetSnapshot(store: CodexStore): unknown[] {
+  return store
+    .list()
+    .filter((entry) => entry.status !== "archived")
+    .map((entry) => {
+      if (entry.kind === "character") {
+        return {
+          kind: entry.kind,
+          name: entry.name,
+          aliases: entry.aliases,
+          currentLocation: entry.data.currentLocation,
+          currentState: entry.data.currentState,
+          knownInfo: entry.data.knownInfo,
+          growthArc: entry.data.growthArc,
+        };
+      }
+      if (entry.kind === "hook") {
+        return {
+          kind: entry.kind,
+          name: entry.name,
+          aliases: entry.aliases,
+          description: entry.data.description,
+          hookStatus: entry.data.hookStatus,
+          lastAdvancedChapter: entry.data.lastAdvancedChapter,
+          notes: entry.data.notes,
+        };
+      }
+      if (entry.kind === "cheat") {
+        return {
+          kind: entry.kind,
+          name: entry.name,
+          aliases: entry.aliases,
+          maxLevel: entry.data.maxLevel,
+          currentLevel: entry.data.currentLevel,
+          progress: entry.data.progress,
+        };
+      }
+      return { kind: entry.kind, name: entry.name, aliases: entry.aliases };
+    });
 }
 
 /**

@@ -27,6 +27,9 @@ export * from "./codex/project.js";
 export * from "./codex/seed.js";
 export * from "./codex/book-transaction.js";
 export * from "./codex/route-delta.js";
+export * from "./codex/reconciler-target-resolver.js";
+export * from "./codex/reconciler-mutation-emitter.js";
+export * from "./codex/checkpoint-codex-op.js";
 export * from "./codex/roles-source.js";
 export {
   buildNarrativeReadModel,

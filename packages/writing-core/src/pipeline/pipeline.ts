@@ -52,6 +52,7 @@ import {
   isContinuitySettled,
   isBlankBook,
   emptyRuntimeState,
+  StatePatchProposalSchema,
   validateContinuityInterval,
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
@@ -74,6 +75,11 @@ import {
   runtimeIdForEntry,
 } from "../codex/project.js";
 import { routeDelta } from "../codex/route-delta.js";
+import { hashReconcilerEvidenceSource } from "../codex/reconciler-mutation-emitter.js";
+import {
+  assertCheckpointCodexOpsCurrent,
+  requireOccCodexOpsForApproval,
+} from "../codex/checkpoint-codex-op.js";
 import { createCodexReadTools } from "../codex/codex-read-tools.js";
 import { resolveCodexEntryIds } from "../codex/codex-select.js";
 import { findByPipelineChapter } from "../outline/outline-manager.js";
@@ -2242,10 +2248,24 @@ export class Pipeline {
     return result;
   }
 
-  private enrichReconcilerInputWithCodex(input: unknown): unknown {
+  private enrichReconcilerInputWithCodex(
+    input: unknown,
+    trustedChapterText = this.latestChapterText,
+  ): unknown {
     if (!this.codexStore) return input;
     if (typeof input !== "object" || input === null) return input;
-    return { ...(input as object), codexStore: this.codexStore };
+    const record = input as Record<string, unknown>;
+    const sanitized = { ...record };
+    delete sanitized.trustedEvidenceSourceHash;
+    const trustedEvidenceSourceHash = typeof trustedChapterText === "string"
+      ? hashReconcilerEvidenceSource(trustedChapterText)
+      : undefined;
+    return {
+      ...sanitized,
+      codexStore: this.codexStore,
+      readModel: this.narrativeReadModelFor(this.state),
+      ...(trustedEvidenceSourceHash !== undefined ? { trustedEvidenceSourceHash } : {}),
+    };
   }
 
   /**
@@ -2256,15 +2276,22 @@ export class Pipeline {
    * apply?" — then install as pendingProposal and announce.
    */
   private adoptProposal(raw: StatePatchProposal): StatePatchProposal {
+    const parsedRaw = StatePatchProposalSchema.parse(raw);
+    const activeChapter = this.chapter();
+    if (parsedRaw.chapter !== activeChapter) {
+      throw new Error(
+        `Pipeline.adoptProposal: proposal chapter ${parsedRaw.chapter} does not match active chapter ${activeChapter}`,
+      );
+    }
     const newProv: SliceProvenance = {
-      agent: raw.generatedBy.agent,
-      promptVersion: raw.generatedBy.promptVersion,
-      model: raw.generatedBy.model,
+      agent: parsedRaw.generatedBy.agent,
+      promptVersion: parsedRaw.generatedBy.promptVersion,
+      model: parsedRaw.generatedBy.model,
       chapter: this.chapter(),
     };
     const conflicts = detectCrossVersionDrift(
       this.state,
-      raw.jsonDelta,
+      parsedRaw.jsonDelta,
       newProv,
     );
     const warnings: CrossVersionWarning[] = conflicts.map((c) => ({
@@ -2274,7 +2301,10 @@ export class Pipeline {
       newPromptVersion: newProv.promptVersion,
       newAgent: newProv.agent,
     }));
-    const result: StatePatchProposal = { ...raw, crossVersionWarnings: warnings };
+    const result: StatePatchProposal = {
+      ...parsedRaw,
+      crossVersionWarnings: warnings,
+    };
     this.pendingProposal = result;
     this.bus.emit({
       type: "proposal.lifecycle",
@@ -2345,15 +2375,18 @@ export class Pipeline {
         },
         signal,
       );
-      const raw = (await this.invokeAgent(
-        "reconciler",
-        "reconciling",
+      const reconcilerInput = this.enrichReconcilerInputWithCodex(
         {
           chapterNumber: input.chapterNumber,
           candidates,
           currentTruth: this.state,
-          ...(this.codexStore ? { codexStore: this.codexStore } : {}),
         },
+        input.chapterText,
+      );
+      const raw = (await this.invokeAgent(
+        "reconciler",
+        "reconciling",
+        reconcilerInput,
         signal,
       )) as StatePatchProposal;
       this.latestExtractorCandidates = candidates;
@@ -3031,6 +3064,20 @@ export class Pipeline {
     ) {
       throw new Error("Pipeline.approve: continuity gate unresolved");
     }
+    const proposal = this.pendingProposal;
+    const checkpointCodexOps = proposal.codexOps ?? [];
+    // Compatibility checkpoints may be parsed for inspection, but an old
+    // versionless op has no OCC baseline. Reject it while the gate is still
+    // retryable; `applying` is a durable post-approval signal to desktop.
+    const approvedCheckpointCodexOps = checkpointCodexOps.length > 0
+      ? requireOccCodexOpsForApproval(checkpointCodexOps)
+      : [];
+    if (this.codexStore && approvedCheckpointCodexOps.length > 0) {
+      assertCheckpointCodexOpsCurrent(
+        approvedCheckpointCodexOps,
+        this.codexStore.list(),
+      );
+    }
     this.sm.transitionTo("applying", "user-approve");
     const provenance: SliceProvenance = {
       agent: this.pendingProposal.generatedBy.agent,
@@ -3038,12 +3085,10 @@ export class Pipeline {
       model: this.pendingProposal.generatedBy.model,
       chapter: this.chapter(),
     };
-    const proposal = this.pendingProposal;
-    const codexOps = proposal.codexOps ?? [];
     let newState: RuntimeState;
     const batchChangedIds: string[] = [];
-    if (this.codexStore && codexOps.length > 0) {
-      const first = this.codexStore.applyOps(codexOps, "extracted");
+    if (this.codexStore && checkpointCodexOps.length > 0) {
+      const first = this.codexStore.applyOps(approvedCheckpointCodexOps, "extracted");
       batchChangedIds.push(...first.changedIds);
       const recomputed = routeDelta(proposal.jsonDelta, this.codexStore);
       if (recomputed.codexOps.length > 0) {
@@ -3060,7 +3105,11 @@ export class Pipeline {
     }
     // Return path for desktop host (not a stale side-channel read of prior mutations).
     this.lastApproveCodexChangedIds = [...new Set(batchChangedIds)];
-    if (this.codexStore && this.codexStore.list().length > 0) {
+    if (
+      this.codexStore
+      && this.codexStore.list().length > 0
+      && (newState.codexSeeded || checkpointCodexOps.length > 0)
+    ) {
       const projected = projectCodexToRuntimeState(this.codexStore.list(), newState);
       newState = {
         ...newState,
@@ -3443,6 +3492,18 @@ export class Pipeline {
     reconcilerProposal?: StatePatchProposal;
     auditReport?: AuditReport;
   }): void {
+    const reconcilerProposal = input.reconcilerProposal === undefined
+      ? undefined
+      : StatePatchProposalSchema.parse(input.reconcilerProposal);
+    if (
+      reconcilerProposal !== undefined
+      && reconcilerProposal.chapter !== input.chapter
+    ) {
+      throw new Error(
+        `Pipeline.rehydrateForRetry: proposal chapter ${reconcilerProposal.chapter} does not match retry chapter ${input.chapter}`,
+      );
+    }
+
     this.sm.setChapter(input.chapter);
     this.currentChapterTag = input.tag;
     this.latestChapterTitle =
@@ -3451,7 +3512,7 @@ export class Pipeline {
         : undefined;
     this.latestChapterText = input.chapterText;
     this.latestExtractorCandidates = input.extractorCandidates;
-    this.pendingProposal = input.reconcilerProposal;
+    this.pendingProposal = reconcilerProposal;
     this.pendingAudit = input.auditReport;
     this.pendingPlanMemo = undefined;
     this.clearPendingContinuityGate();
@@ -3521,7 +3582,9 @@ export class Pipeline {
   }): void {
     this.latestChapterText = snapshot.chapterText;
     this.latestExtractorCandidates = snapshot.extractorCandidates;
-    this.pendingProposal = snapshot.proposal as StatePatchProposal | undefined;
+    this.pendingProposal = snapshot.proposal === undefined
+      ? undefined
+      : StatePatchProposalSchema.parse(snapshot.proposal);
     this.pendingAudit = snapshot.audit;
     // Component 5 v3: the 大CA verdict is range-scoped (candidate-blind) —
     // it survives round restores untouched. Pre-v3 snapshots carried a

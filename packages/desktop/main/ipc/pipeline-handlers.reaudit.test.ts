@@ -29,6 +29,7 @@ import type {
   RunMeta,
   OutlineDocument,
   RuntimeStateDelta,
+  StatePatchProposal,
   RuleWritebackPatch,
   StagedAction,
   StoryConflictWarning,
@@ -336,6 +337,36 @@ const sidecarToken: CandidateToken = {
   chapterIndex: 12,
   proposalId: 'p1',
   candidateHash: 'hash-1',
+}
+
+function fullReconcilerProposal(
+  proposalId = 'p1',
+  jsonDelta: RuntimeStateDelta = {
+    chapter: 12,
+    summaryAppends: [],
+    summaryConsolidations: [],
+    notes: [],
+  },
+): StatePatchProposal {
+  return {
+    proposalId,
+    generatedAt: '2026-07-19T00:00:00.000Z',
+    generatedBy: {
+      agent: 'reconciler',
+      agentVersion: '0.0.1',
+      promptVersion: '0.0.5',
+      model: 'mock-model',
+      provider: 'mock',
+    },
+    chapter: jsonDelta.chapter,
+    jsonDelta,
+    diffView: { line: '', table: '', yamlPatch: '' },
+    rationale: 'test proposal',
+    crossVersionWarnings: [],
+    storyConflictWarnings: [],
+    riskBrief: { riskLevel: 'low', reasons: [] },
+    decision: 'pending',
+  }
 }
 
 function makeCpfMask(overrides: Partial<CpfSuppressionMask> = {}): CpfSuppressionMask {
@@ -2467,7 +2498,7 @@ function makeFullChapterPipeline(options: {
       transitionTo('reconciling')
       const result = options.reconcile
         ? await options.reconcile(input, signal)
-        : { proposalId: 'p1', jsonDelta: { chapter: 12, summaryAppends: [], notes: [] } }
+        : fullReconcilerProposal()
       transitionTo('awaiting_audit')
       return result
     }),
@@ -2614,10 +2645,15 @@ function writeCompletedChapterCheckpoints(
     chapterText: '正文'.repeat(50),
   })
   writeCompletedCheckpoint(store, runId, 'extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
-  writeCompletedCheckpoint(store, runId, 'reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
-    proposalId: 'p1',
-    jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
-  })
+  writeCompletedCheckpoint(
+    store,
+    runId,
+    'reconciling',
+    'reconciler',
+    'reconciler-proposal',
+    'checkpoints/reconciling-attempt-1.json',
+    fullReconcilerProposal(),
+  )
   writeCompletedCheckpoint(store, runId, 'auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false))
 }
 
@@ -2958,17 +2994,17 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const pipeline = makeFullChapterPipeline({
       store,
       runtimeState: () => ({ ...nonBlankRuntimeState(), summaries: runtimeSummaries }),
-      reconcile: async () => ({
-        proposalId: 'p-summary',
-        jsonDelta: { chapter: 12, summaryAppends: [chapter], notes: [] },
+      reconcile: async () => fullReconcilerProposal('p-summary', {
+        chapter: 12,
+        summaryAppends: [chapter],
+        summaryConsolidations: [],
+        notes: [],
       }),
-      consolidate: async () => ({
-        proposalId: 'p-consolidate',
-        jsonDelta: {
+      consolidate: async () => fullReconcilerProposal('p-consolidate', {
           chapter: 10,
+          summaryAppends: [],
           summaryConsolidations: [{ removeChapters: [1, 2, 3], appendSummary: rollup }],
           notes: [],
-        },
       }),
     })
     const bridge = outlineBridge(testOutlineDoc([12]))
@@ -2993,9 +3029,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const orphan = chapterSummary(12, { title: 'Orphan chapter summary' })
     const pipeline = makeFullChapterPipeline({
       store,
-      reconcile: async () => ({
-        proposalId: 'p-orphan-summary',
-        jsonDelta: { chapter: 12, summaryAppends: [orphan], notes: [] },
+      reconcile: async () => fullReconcilerProposal('p-orphan-summary', {
+        chapter: 12,
+        summaryAppends: [orphan],
+        summaryConsolidations: [],
+        notes: [],
       }),
     })
     const bridge = outlineBridge(testOutlineDoc([]))
@@ -5882,10 +5920,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       chapterText: '正文'.repeat(50),
     })
     writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
-    writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
-      proposalId: 'p1',
-      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
-    })
+    writeCheckpoint(
+      'reconciling',
+      'reconciler',
+      'reconciler-proposal',
+      'checkpoints/reconciling-attempt-1.json',
+      fullReconcilerProposal(),
+    )
     writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false))
 
     const takeover = handlers.get('pipeline:takeover-staged-run')!
@@ -5920,10 +5961,15 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       chapterText: '初稿正文'.repeat(50),
     })
     writeCompletedCheckpoint(store, runId, 'extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
-    writeCompletedCheckpoint(store, runId, 'reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
-      proposalId: 'p1',
-      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
-    })
+    writeCompletedCheckpoint(
+      store,
+      runId,
+      'reconciling',
+      'reconciler',
+      'reconciler-proposal',
+      'checkpoints/reconciling-attempt-1.json',
+      fullReconcilerProposal('p1'),
+    )
     writeCompletedCheckpoint(store, runId, 'auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false), 1)
     writeCompletedCheckpoint(store, runId, 'revising', 'reviser', 'revision-draft', 'checkpoints/revising-attempt-1.json', {
       revisedText: '连续性改稿'.repeat(50),
@@ -5942,19 +5988,31 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       ],
     }, 1)
     writeCompletedCheckpoint(store, runId, 'extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-2.json', {}, 2)
-    writeCompletedCheckpoint(store, runId, 'reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-2.json', {
-      proposalId: 'p2',
-      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
-    }, 2)
+    writeCompletedCheckpoint(
+      store,
+      runId,
+      'reconciling',
+      'reconciler',
+      'reconciler-proposal',
+      'checkpoints/reconciling-attempt-2.json',
+      fullReconcilerProposal('p2'),
+      2,
+    )
     writeCompletedCheckpoint(store, runId, 'auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-2.json', auditWithIssues(false), 2)
     writeCompletedCheckpoint(store, runId, 'revising', 'reviser', 'revision-draft', 'checkpoints/revising-attempt-2.json', {
       revisedText: '普通改稿'.repeat(50),
     }, 2)
     writeCompletedCheckpoint(store, runId, 'extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-3.json', {}, 3)
-    writeCompletedCheckpoint(store, runId, 'reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-3.json', {
-      proposalId: 'p3',
-      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
-    }, 3)
+    writeCompletedCheckpoint(
+      store,
+      runId,
+      'reconciling',
+      'reconciler',
+      'reconciler-proposal',
+      'checkpoints/reconciling-attempt-3.json',
+      fullReconcilerProposal('p3'),
+      3,
+    )
     writeCompletedCheckpoint(store, runId, 'auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-3.json', auditWithIssues(false), 3)
 
     const takeover = handlers.get('pipeline:takeover-staged-run')!
@@ -6024,10 +6082,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       chapterText: writerText,
     })
     writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
-    writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
-      proposalId: 'p1',
-      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
-    })
+    writeCheckpoint(
+      'reconciling',
+      'reconciler',
+      'reconciler-proposal',
+      'checkpoints/reconciling-attempt-1.json',
+      fullReconcilerProposal(),
+    )
     writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false))
     writeCheckpoint('revising', 'reviser', 'revision-draft', 'checkpoints/revising-attempt-1.json', {
       revisedText: '第一轮修订稿'.repeat(50),
@@ -6109,10 +6170,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       chapterText: '正文'.repeat(50),
     })
     writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
-    writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
-      proposalId: 'p1',
-      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
-    })
+    writeCheckpoint(
+      'reconciling',
+      'reconciler',
+      'reconciler-proposal',
+      'checkpoints/reconciling-attempt-1.json',
+      fullReconcilerProposal(),
+    )
     writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false))
 
     const takeover = handlers.get('pipeline:takeover-staged-run')!
@@ -6202,10 +6266,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       chapterText: '正文'.repeat(50),
     })
     writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
-    writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
-      proposalId: 'p1',
-      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
-    })
+    writeCheckpoint(
+      'reconciling',
+      'reconciler',
+      'reconciler-proposal',
+      'checkpoints/reconciling-attempt-1.json',
+      fullReconcilerProposal(),
+    )
     writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', auditWithIssues(false))
 
     const takeover = handlers.get('pipeline:takeover-staged-run')!
@@ -7419,10 +7486,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       chapterText: '正文草稿足够长'.repeat(50),
     }))
     const extractSpy = vi.fn(async () => ({ candidates: [] }))
-    const reconcileSpy = vi.fn(async () => ({
-      proposalId: 'p1',
-      jsonDelta: { chapter: 12, summaryAppends: [], notes: [] },
-    }))
+    const reconcileSpy = vi.fn(async () => fullReconcilerProposal())
     const pipeline = makeFullChapterPipeline({
       store,
       write: writeSpy,

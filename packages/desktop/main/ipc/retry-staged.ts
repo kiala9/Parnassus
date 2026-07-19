@@ -137,7 +137,6 @@ export function buildResumeFromCheckpoints(
     | { chapterTitle?: string; chapterText?: string }
     | undefined;
   const extractorProduct = product("extractor-output");
-  const reconcilerProduct = product("reconciler-proposal") as StatePatchProposal | undefined;
   const recoveryReviseInput = fromStage === "revising"
     ? revisingRecoveryInputFromGateSurface(meta.staged?.gateSurface)
     : undefined;

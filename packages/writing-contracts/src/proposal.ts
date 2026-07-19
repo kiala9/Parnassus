@@ -14,7 +14,10 @@
  */
 
 import { z } from "zod";
-import { CodexOpSchema } from "./codex-mutation.js";
+import {
+  CheckpointCodexOpSchema,
+  ReconcilerCodexEmissionSchema,
+} from "./codex-mutation.js";
 import { RuntimeStateDeltaSchema } from "./state.js";
 
 export const ProposalGeneratedBySchema = z.object({
@@ -164,7 +167,53 @@ export const StatePatchProposalSchema = z.object({
   decidedAt: z.string().optional(),
   decidedBy: z.string().optional(),
   editedDelta: RuntimeStateDeltaSchema.optional(),
-  codexOps: z.array(CodexOpSchema).optional(),
+  /** P9 RECON-EMIT: typed, evidence-bearing output for policy review. */
+  codexEmission: ReconcilerCodexEmissionSchema.optional(),
+  /** @deprecated Pre-P9 checkpoint compatibility only. New Reconciler runs
+   * emit `codexEmission` and never populate this loose op array. */
+  codexOps: z.array(CheckpointCodexOpSchema).optional(),
+}).superRefine((proposal, ctx) => {
+  if (proposal.jsonDelta.chapter !== proposal.chapter) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "jsonDelta chapter must match proposal chapter",
+      path: ["jsonDelta", "chapter"],
+    });
+  }
+  if (proposal.codexEmission !== undefined && proposal.codexOps !== undefined) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "codexEmission and legacy codexOps are mutually exclusive",
+      path: ["codexEmission"],
+    });
+  }
+  proposal.codexEmission?.intents.forEach((intent, index) => {
+    if (intent.sourceChapter !== proposal.chapter) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "codex intent sourceChapter must match proposal chapter",
+        path: ["codexEmission", "intents", index, "sourceChapter"],
+      });
+    }
+  });
+  proposal.codexEmission?.draftProposals.forEach((draft, draftIndex) => {
+    draft.intents.forEach((intent, intentIndex) => {
+      if (intent.sourceChapter !== proposal.chapter) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "codex draft intent sourceChapter must match proposal chapter",
+          path: [
+            "codexEmission",
+            "draftProposals",
+            draftIndex,
+            "intents",
+            intentIndex,
+            "sourceChapter",
+          ],
+        });
+      }
+    });
+  });
 });
 
 export type StatePatchProposal = z.infer<typeof StatePatchProposalSchema>;

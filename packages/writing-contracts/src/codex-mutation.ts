@@ -3,7 +3,9 @@
  */
 import { z } from "zod";
 import {
+  CodexCharacterRoleSchema,
   CodexEntryInputSchema,
+  CodexEntryNameSchema,
   CodexEntrySchema,
   CodexEntrySourceSchema,
   CodexKindSchema,
@@ -74,6 +76,134 @@ export const CodexMutationIntentSchema = z.discriminatedUnion("action", [
 ]);
 export type CodexMutationIntent = z.input<typeof CodexMutationIntentSchema>;
 
+/**
+ * Reconciler LLM-side draft. The host resolves `target` to one canonical
+ * entry and supplies OCC/source metadata; the model never gets to invent an
+ * id or version. Evidence refs point back into the structured Extractor pool.
+ */
+export const ReconcilerCodexTargetKindSchema = CodexKindSchema;
+export type ReconcilerCodexTargetKind = z.infer<
+  typeof ReconcilerCodexTargetKindSchema
+>;
+
+const ReconcilerEvidenceRefsSchema = z
+  .object({ refs: z.array(z.string().min(1)).min(1) })
+  .strict();
+
+/**
+ * New entities deliberately expose only a shallow, chapter-observable shape.
+ * Canonical ids, source, status, versions and future hook payoff fields are
+ * host-owned and therefore cannot be supplied by the model.
+ */
+export const ReconcilerNewCodexEntryDraftSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("character"),
+      name: CodexEntryNameSchema,
+      aliases: z.array(z.string()).optional(),
+      tags: z.array(z.string()).optional(),
+      data: z
+        .object({
+          role: CodexCharacterRoleSchema.optional(),
+          contrastDetail: z.string().optional(),
+          currentLocation: z.string().optional(),
+          currentState: z.string().optional(),
+          knownInfo: z.array(z.string()).optional(),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("hook"),
+      name: CodexEntryNameSchema,
+      aliases: z.array(z.string()).optional(),
+      tags: z.array(z.string()).optional(),
+      data: z
+        .object({
+          description: z.string().min(1),
+          type: z.string().optional(),
+          startChapter: z.number().int().nonnegative().optional(),
+        })
+        .strict(),
+    })
+    .strict(),
+]);
+export type ReconcilerNewCodexEntryDraft = z.infer<
+  typeof ReconcilerNewCodexEntryDraftSchema
+>;
+
+const ReconcilerUpdateDraftSchema = z
+  .object({
+    action: z.literal("update"),
+    kind: ReconcilerCodexTargetKindSchema,
+    target: z.string().min(1),
+    patch: CodexEntryPatchSchema,
+    evidence: ReconcilerEvidenceRefsSchema,
+  })
+  .strict()
+  .superRefine((draft, ctx) => {
+    if (draft.patch.kind !== draft.kind) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "patch.kind must match reconciler target kind",
+        path: ["patch", "kind"],
+      });
+    }
+    if (draft.patch.ops.length !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "reconciler mutation draft must contain exactly one field op",
+        path: ["patch", "ops"],
+      });
+    }
+  });
+
+export const ReconcilerCodexMutationDraftSchema = z.discriminatedUnion("action", [
+  ReconcilerUpdateDraftSchema,
+  z
+    .object({
+      action: z.literal("archive"),
+      kind: ReconcilerCodexTargetKindSchema,
+      target: z.string().min(1),
+      evidence: ReconcilerEvidenceRefsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("create"),
+      entry: ReconcilerNewCodexEntryDraftSchema,
+      evidence: ReconcilerEvidenceRefsSchema,
+    })
+    .strict(),
+]);
+export type ReconcilerCodexMutationDraft = z.infer<
+  typeof ReconcilerCodexMutationDraftSchema
+>;
+
+export const ReconcilerCodexDiagnosticSchema = z
+  .object({
+    code: z.enum([
+      "invalid_candidate",
+      "missing_evidence",
+      "unresolved_target",
+      "ambiguous_target",
+      "unsupported_change",
+      "conflicting_candidate",
+    ]),
+    kind: CodexKindSchema.optional(),
+    target: z.string().optional(),
+    candidateIndex: z.number().int().nonnegative().optional(),
+    field: z.string().optional(),
+    message: z.string().min(1),
+    candidateIds: z.array(z.string()).default([]),
+    refs: z.array(z.string()).default([]),
+  })
+  .strict();
+export type ReconcilerCodexDiagnostic = z.infer<
+  typeof ReconcilerCodexDiagnosticSchema
+>;
+
 /** upsert is CREATE-ONLY (expectedVersion null). */
 export const CodexOpSchema = z.discriminatedUnion("type", [
   z
@@ -100,6 +230,47 @@ export const CodexOpSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 export type CodexOp = z.input<typeof CodexOpSchema>;
+
+/**
+ * Read-only compatibility envelope for checkpoints written before P9 OCC.
+ * Core may inspect/reopen these shapes, but versionless ops are rejected at
+ * approval and must be regenerated; production stores accept only
+ * `CodexOpSchema`.
+ */
+export const LegacyCodexEntryPatchSchema = z
+  .object({
+    kind: z.enum(["character", "hook"]),
+    base: z.record(z.string(), z.unknown()).optional(),
+    data: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict()
+  .superRefine((patch, ctx) => {
+    if (patch.base === undefined && patch.data === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "legacy patch requires base or data",
+      });
+    }
+  });
+
+export const LegacyCodexOpSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("upsert"), entry: CodexEntryInputSchema }).strict(),
+  z
+    .object({
+      type: z.literal("patch"),
+      id: z.string().min(1),
+      patch: z.union([CodexEntryPatchSchema, LegacyCodexEntryPatchSchema]),
+    })
+    .strict(),
+  z.object({ type: z.literal("archive"), id: z.string().min(1) }).strict(),
+]);
+export type LegacyCodexOp = z.infer<typeof LegacyCodexOpSchema>;
+
+export const CheckpointCodexOpSchema = z.union([
+  CodexOpSchema,
+  LegacyCodexOpSchema,
+]);
+export type CheckpointCodexOp = z.infer<typeof CheckpointCodexOpSchema>;
 
 /** Field-level proposal delta — evidence is required (strict nested record). */
 export const CodexProposalFieldDeltaSchema = z
@@ -132,6 +303,100 @@ export const CodexChangeProposalSchema = z
   })
   .strict();
 export type CodexChangeProposal = z.input<typeof CodexChangeProposalSchema>;
+
+/**
+ * Typed RECON-EMIT payload. Existing-entry intents are emitted for the next
+ * deterministic policy stage. New character/hook creates remain inside
+ * pending draft proposals and therefore never enter canonical Codex merely
+ * because the chapter proposal was approved.
+ */
+export const ReconcilerCodexEmissionSchema = z
+  .object({
+    intents: z.array(CodexMutationIntentSchema).default([]),
+    draftProposals: z.array(CodexChangeProposalSchema).default([]),
+    diagnostics: z.array(ReconcilerCodexDiagnosticSchema).default([]),
+  })
+  .strict()
+  .superRefine((emission, ctx) => {
+    emission.intents.forEach((intent, index) => {
+      if (intent.action === "create") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "reconciler top-level intents cannot create canonical entries",
+          path: ["intents", index, "action"],
+        });
+      }
+      if (intent.evidence.refs.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "reconciler intents require evidence refs",
+          path: ["intents", index, "evidence", "refs"],
+        });
+      }
+    });
+
+    emission.draftProposals.forEach((proposal, proposalIndex) => {
+      if (proposal.status !== "pending") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "reconciler draft proposals must be pending",
+          path: ["draftProposals", proposalIndex, "status"],
+        });
+      }
+      if (proposal.intents.length !== 1) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "reconciler draft proposals require exactly one create intent",
+          path: ["draftProposals", proposalIndex, "intents"],
+        });
+      }
+      proposal.intents.forEach((intent, intentIndex) => {
+        if (
+          intent.action !== "create"
+          || (intent.entry.kind !== "character" && intent.entry.kind !== "hook")
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "reconciler draft proposals may only create character or hook entries",
+            path: ["draftProposals", proposalIndex, "intents", intentIndex],
+          });
+        }
+        if (intent.evidence.refs.length === 0) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "reconciler draft proposal intents require evidence refs",
+            path: ["draftProposals", proposalIndex, "intents", intentIndex, "evidence", "refs"],
+          });
+        }
+        if (intent.action === "create") {
+          if (intent.entry.status !== "draft") {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "reconciler create entries must remain draft until author acceptance",
+              path: ["draftProposals", proposalIndex, "intents", intentIndex, "entry", "status"],
+            });
+          }
+          if (intent.entry.source !== "reconciler") {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "reconciler create entries require reconciler provenance",
+              path: ["draftProposals", proposalIndex, "intents", intentIndex, "entry", "source"],
+            });
+          }
+          if (intent.entry.sourceChapter !== intent.sourceChapter) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "reconciler create entry chapter must match its mutation intent",
+              path: ["draftProposals", proposalIndex, "intents", intentIndex, "entry", "sourceChapter"],
+            });
+          }
+        }
+      });
+    });
+  });
+export type ReconcilerCodexEmission = z.infer<
+  typeof ReconcilerCodexEmissionSchema
+>;
 
 /** AUTO journal — before/after non-empty when applied; nested records strict. */
 export const CodexAutoJournalEntrySchema = z

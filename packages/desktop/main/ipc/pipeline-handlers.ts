@@ -52,6 +52,7 @@ import {
   FoundationDraftV1Schema,
   FoundationDraftV2Schema,
   StoryFrameDocumentV2Schema,
+  StatePatchProposalSchema,
   ContinuityAuditReviewSchema,
   ContinuityPatchContextSchema,
   ContinuityPatchGuardResultSchema,
@@ -1823,7 +1824,10 @@ function buildDecisionGateResumeFromCheckpoints(
     | undefined
   const baseText = latestBaseTextFromCheckpoints(product)
   const extractorProduct = product('extractor-output')
-  const reconcilerProduct = product('reconciler-proposal') as StatePatchProposal | undefined
+  const rawReconcilerProduct = product('reconciler-proposal')
+  const reconcilerProduct = rawReconcilerProduct === undefined
+    ? undefined
+    : StatePatchProposalSchema.parse(rawReconcilerProduct)
   const auditProduct = product('audit-report') as AuditReport | undefined
 
   if (baseText === undefined) {
@@ -7543,7 +7547,10 @@ function buildContinuityGateResumeFromCheckpoints(
     | { chapterTitle?: string; chapterText?: string }
     | undefined
   const extractorProduct = product('extractor-output')
-  const reconcilerProduct = product('reconciler-proposal') as StatePatchProposal | undefined
+  const rawReconcilerProduct = product('reconciler-proposal')
+  const reconcilerProduct = rawReconcilerProduct === undefined
+    ? undefined
+    : StatePatchProposalSchema.parse(rawReconcilerProduct)
   const auditProduct = product('audit-report') as AuditReport | undefined
 
   if (planProduct?.body === undefined) {
@@ -7825,13 +7832,32 @@ function makeCancelledStagedInfo(phase: PipelinePhase): RunStagedInfo {
 }
 
 function makeStageErrorInfo(phase: PipelinePhase, message: string): RunStagedInfo {
+  const recoveryPhase = stageErrorRecoveryPhase(phase, message)
   return {
     reason: isContractViolationMessage(message) ? 'contract-violation' : 'stage-error',
-    phase,
+    phase: recoveryPhase,
     message,
     recoverable: true,
-    availableActions: stagedActionsFor(phase),
+    availableActions: stagedActionsFor(recoveryPhase),
   }
+}
+
+function stageErrorRecoveryPhase(
+  phase: PipelinePhase,
+  message: string,
+): PipelinePhase {
+  if (
+    (phase === 'awaiting_decisions' || phase === 'applying')
+    && (
+      message.includes(
+        'pre-P9 versionless Codex checkpoint requires proposal regeneration before approval',
+      )
+      || message.includes('version_mismatch:')
+    )
+  ) {
+    return 'reconciling'
+  }
+  return phase
 }
 
 function stagedActionsFor(phase: PipelinePhase): StagedAction[] {

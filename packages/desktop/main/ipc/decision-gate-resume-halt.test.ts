@@ -48,7 +48,11 @@ function writeStagedDecisionGateRun(
   runId: string,
   chapter: number,
   bookId: string,
-  opts: { includeExtractReconcile?: boolean } = {},
+  opts: {
+    includeExtractReconcile?: boolean
+    versionlessCodexOps?: boolean
+    versionedCodexOps?: boolean
+  } = {},
 ) {
   const runsDir = path.join(rootDir, '.swarm', 'runs', runId)
   const checkpointsDir = path.join(runsDir, 'checkpoints')
@@ -124,7 +128,32 @@ function writeStagedDecisionGateRun(
     writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', {})
     writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
       proposalId: 'rp1',
-      jsonDelta: { chapter, summaryAppends: [], notes: [] },
+      generatedAt: '2026-07-19T00:00:00.000Z',
+      generatedBy: {
+        agent: 'reconciler',
+        agentVersion: '0.0.1',
+        promptVersion: '0.0.4',
+        model: 'mock-model',
+        provider: 'mock',
+      },
+      chapter,
+      jsonDelta: { chapter, summaryAppends: [], summaryConsolidations: [], notes: [] },
+      diffView: { line: '', table: '', yamlPatch: '' },
+      rationale: 'decision-gate fixture',
+      decision: 'pending',
+      ...(opts.versionlessCodexOps || opts.versionedCodexOps
+        ? {
+            codexOps: [{
+              type: 'patch',
+              id: 'codex:character:legacy',
+              ...(opts.versionedCodexOps ? { expectedVersion: 1 } : {}),
+              patch: {
+                kind: 'character',
+                ops: [{ op: 'set', field: 'data.currentLocation', value: '北境' }],
+              },
+            }],
+          }
+        : {}),
     })
   }
   writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json',
@@ -192,6 +221,140 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
 
     // The gate must be (re)published and still pending for the user.
     expect(eventPayloads('event:revise-gate-pending').some((p) => p.runId === runId)).toBe(true)
+  })
+
+  it('retries reconciliation after desktop approval rejects a versionless Codex checkpoint', async () => {
+    const book = await createCurrentPipelineBook({
+      bookId: 'book-versionless-occ',
+      continuityAuditIntervalChapters: 999,
+      initialState: makeRuntimeStateWithSummaries([]),
+    })
+    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
+      new (opts: { rootDir: string }): RunArchiveStore
+    }
+    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runId = 'versionless-occ-resume'
+    writeStagedDecisionGateRun(
+      book.rootDir,
+      runId,
+      1,
+      'book-versionless-occ',
+      { includeExtractReconcile: true, versionlessCodexOps: true },
+    )
+
+    const takeover = await invokeIpc('pipeline:takeover-staged-run', { chapter: 1 }) as {
+      phase: string
+    }
+    expect(takeover.phase).toBe('awaiting_decisions')
+    await waitForEvent('event:revise-gate-pending', (payload) => payload.runId === runId)
+    const stateBeforeApproval = structuredClone(book.pipeline.runtimeState())
+    const reconcilerCallsBeforeRetry = llmRequests().filter(
+      (request) => request.agent === 'reconciler',
+    ).length
+    await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' } as never)
+
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline && runArchiveStore.readMeta(runId).status !== 'staged') {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    const stagedMeta = runArchiveStore.readMeta(runId)
+    expect(stagedMeta.status).toBe('staged')
+    expect(stagedMeta.staged).toMatchObject({
+      phase: 'reconciling',
+      recoverable: true,
+    })
+    expect(stagedMeta.staged?.availableActions).toContain('retry')
+    expect(book.pipeline.runtimeState()).toEqual(stateBeforeApproval)
+    expect(phaseEvents()).not.toContain('applying')
+    expect(eventPayloads('event:run-completed').filter((p) => p.runId === runId)).toHaveLength(0)
+
+    // Finalization releases the in-flight lock immediately after persisting
+    // the staged meta. Yield once so this exercises the same IPC a reopened
+    // run card invokes instead of racing the failed launch's cleanup.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const retry = await invokeIpc('pipeline:retry-staged-stage', { runId }) as {
+      runId: string
+      stage: string
+    }
+    expect(retry).toMatchObject({ runId, stage: 'reconciling' })
+    await waitForEvent('event:run-completed', (payload) => payload.runId === runId)
+
+    const reconcilerCallsAfterRetry = llmRequests().filter(
+      (request) => request.agent === 'reconciler',
+    ).length
+    expect(reconcilerCallsAfterRetry).toBeGreaterThan(reconcilerCallsBeforeRetry)
+    expect(runArchiveStore.readMeta(runId).status).toBe('completed')
+    expect(book.pipeline.runtimeState().worldClock.currentChapter).toBe(1)
+  })
+
+  it('retries reconciliation after a versioned Codex checkpoint becomes stale at the gate', async () => {
+    const book = await createCurrentPipelineBook({
+      bookId: 'book-stale-occ',
+      continuityAuditIntervalChapters: 999,
+      initialState: makeRuntimeStateWithSummaries([]),
+    })
+    const writingCore = await import('@muses/writing-core')
+    const runArchiveStore = new writingCore.FsRunArchiveStore({ rootDir: book.rootDir })
+    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const codexStore = writingCore.CodexStore.load(book.rootDir)
+    codexStore.upsert({
+      kind: 'character',
+      id: 'codex:character:legacy',
+      name: '林秋',
+      data: { role: 'protagonist' },
+    })
+    ;(book.pipeline as unknown as { codexStore: typeof codexStore }).codexStore = codexStore
+    const runId = 'stale-versioned-occ-resume'
+    writeStagedDecisionGateRun(
+      book.rootDir,
+      runId,
+      1,
+      'book-stale-occ',
+      { includeExtractReconcile: true, versionedCodexOps: true },
+    )
+
+    const takeover = await invokeIpc('pipeline:takeover-staged-run', { chapter: 1 }) as {
+      phase: string
+    }
+    expect(takeover.phase).toBe('awaiting_decisions')
+    await waitForEvent('event:revise-gate-pending', (payload) => payload.runId === runId)
+    const stateBeforeApproval = structuredClone(book.pipeline.runtimeState())
+    codexStore.applyOps([{
+      type: 'patch',
+      id: 'codex:character:legacy',
+      expectedVersion: 1,
+      patch: {
+        kind: 'character',
+        ops: [{ op: 'set', field: 'name', value: '作者手改' }],
+      },
+    }], 'manual')
+
+    await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' } as never)
+
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline && runArchiveStore.readMeta(runId).status !== 'staged') {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    const stagedMeta = runArchiveStore.readMeta(runId)
+    expect(stagedMeta.staged).toMatchObject({
+      phase: 'reconciling',
+      recoverable: true,
+    })
+    expect(stagedMeta.staged?.availableActions).toContain('retry')
+    expect(book.pipeline.runtimeState()).toEqual(stateBeforeApproval)
+    expect(phaseEvents()).not.toContain('applying')
+    expect(codexStore.get('codex:character:legacy')?.name).toBe('作者手改')
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const retry = await invokeIpc('pipeline:retry-staged-stage', { runId }) as {
+      runId: string
+      stage: string
+    }
+    expect(retry).toMatchObject({ runId, stage: 'reconciling' })
+    await waitForEvent('event:run-completed', (payload) => payload.runId === runId)
+    expect(runArchiveStore.readMeta(runId).status).toBe('completed')
+    expect(codexStore.get('codex:character:legacy')?.name).toBe('作者手改')
   })
 
   it('FAITHFUL: drive a real run to the gate, user-abort to stage it (real in-memory + on-disk state), then takeover — must halt at the gate, not forward-run', async () => {

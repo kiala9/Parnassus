@@ -592,7 +592,29 @@ function writeStagedContinuityGateRun(
   writeCheckpoint('composing', 'composer', 'composer-context', 'checkpoints/composing-attempt-1.json', { sources: [], assembledContext: 'ctx' })
   writeCheckpoint('writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', { chapterTitle: 'T', chapterText: '正文'.repeat(50) })
   writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', { candidates: [], entities: [] })
-  writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', { summaryAppends: [], summaryConsolidations: [], ruleWritebackPatchOps: { upsert: [], setStatus: [] }, cpfSuppressionMaskOps: { upsert: [], setStatus: [] } })
+  writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
+    proposalId: `${runId}-proposal`,
+    generatedAt: '2026-07-19T00:00:00.000Z',
+    generatedBy: {
+      agent: 'reconciler',
+      agentVersion: '0.0.1',
+      promptVersion: '0.0.4',
+      model: 'mock-model',
+      provider: 'mock',
+    },
+    chapter,
+    jsonDelta: {
+      chapter,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      ruleWritebackPatchOps: { upsert: [], setStatus: [] },
+      cpfSuppressionMaskOps: { upsert: [], setStatus: [] },
+      notes: [],
+    },
+    diffView: { line: '', table: '', yamlPatch: '' },
+    rationale: 'continuity-gate fixture',
+    decision: 'pending',
+  })
   writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json', makeAuditReport(runId, chapter))
   const runStagedEvent: RunArchiveEvent = { type: 'run-staged', t: 2000, runId, ...meta.staged! } as RunArchiveEvent
   writeFileSync(path.join(runsDir, 'events.jsonl'), JSON.stringify(runStagedEvent) + '\n', { flag: 'a' })
