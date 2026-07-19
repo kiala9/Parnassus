@@ -257,14 +257,18 @@ function AppContent() {
     await window.muses.uiState.write(bookScope, { openTabs, activeTabId: sessionId })
   }
 
-  async function openSessionFromSidebar(ref: SessionRef) {
+  /**
+   * Open a session from sidebar / Oracle no-tab. Returns true on success,
+   * false when dirty-guard declines (fail-closed for awaiters like Oracle).
+   */
+  async function openSessionFromSidebar(ref: SessionRef): Promise<boolean> {
     const current = useBookHook.current
 
     if (ref.scope === 'scratch') {
       if (current === null) {
         openSession(ref.id)
         setActiveView('workshop')
-        return
+        return true
       }
       // useBook.close() returns false when the dirty guard is declined —
       // in that case don't switch the view; the user refused to leave the
@@ -272,9 +276,9 @@ function AppContent() {
       // beforeClose callback BEFORE setCurrent(null)/scope-flips so useTabs
       // reads the correct scratch uiState on the scope change. (bela r3)
       const closed = await useBookHook.close(() => preWriteScratchUiState(ref.id))
-      if (!closed) return
+      if (!closed) return false
       setActiveView('workshop')
-      return
+      return true
     }
 
     if (ref.bookId === null) {
@@ -283,7 +287,7 @@ function AppContent() {
     if (current?.bookId === ref.bookId) {
       openSession(ref.id)
       setActiveView('workshop')
-      return
+      return true
     }
 
     const targetBook = useBookHook.recent.find((book) => book.bookId === ref.bookId)
@@ -295,7 +299,11 @@ function AppContent() {
     // declined — in that case don't switch the view (the user refused
     // to leave the current book). (bela review #2)
     const summary = await useBookHook.open(targetBook.path)
-    if (summary) setActiveView('workshop')
+    if (summary) {
+      setActiveView('workshop')
+      return true
+    }
+    return false
   }
 
   async function createScratchFromSidebar() {

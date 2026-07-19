@@ -255,7 +255,8 @@ export function Composer({
 
   /** Session-backed Oracle entry shared by slash + SkillsMenu (#98946 B). */
   const runOracleEntry = async (trigger: string) => {
-    const { runOracleFromSkill, ensureOracleSessionId } = await import('../../oracle/run-oracle-flow')
+    // Canonical order via shared flow: parse → ensure → run (no pre-ensure, #102986).
+    const { runOracleFromSkill } = await import('../../oracle/run-oracle-flow')
     const api = {
       parseSlash: (line: string) => window.muses!.oracle.parseSlash({ line }),
       consentPreview: (input: import('@muses/writing-contracts').OracleInput) =>
@@ -267,8 +268,7 @@ export function Composer({
       }) => window.muses!.oracle.runInSession(payload),
       createScratch: (title?: string) => window.muses!.session.createScratch(title),
     }
-    const { sessionId: sid } = await ensureOracleSessionId(sessionId, api)
-    return runOracleFromSkill(trigger, api, sid)
+    return runOracleFromSkill(trigger, api, sessionId)
   }
 
   const handleSend = async () => {

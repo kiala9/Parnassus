@@ -1289,9 +1289,18 @@ export async function dispatchStandalone(
         activeBookOracleContextFromSummary,
       } = await import('../oracle/oracle-input-from-tool')
       const raw = (input ?? {}) as Record<string, unknown>
-      const active = activeBookOracleContextFromSummary(
-        bookManager.getCurrent()?.summary,
-      )
+      // Consent path pins canonical OracleInput under `input` (may omit bookId
+      // for scratch/no-book). Never re-read getCurrent() for that shape — only
+      // inject active book for direct tool args (#102615 null→B re-inject).
+      const hasConsentPinnedInput =
+        raw.input !== undefined
+        && raw.input !== null
+        && typeof raw.input === 'object'
+      const active = hasConsentPinnedInput
+        ? null
+        : activeBookOracleContextFromSummary(
+          bookManager.getCurrent()?.summary,
+        )
       const oracleInput = buildOracleInputFromToolArgs(raw, active)
       const runId = `oracle-chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
       const controller = new AbortController()

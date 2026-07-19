@@ -243,6 +243,133 @@ describe('Oracle consent book pin (#101101 / #101371)', () => {
     expect(activeOracleRunCount()).toBe(0)
   })
 
+  it('scratch null-book consent stays no-book after current→B before approve (#102615)', async () => {
+    const bookB = join(tmp, 'book-b')
+    mkdirSync(bookB, { recursive: true })
+
+    let current: { summary: { path: string; bookId: string; genre: string } } | null = null
+
+    const store = new SessionStore({ scratchRoot: join(tmp, 'scratch') })
+    const ref = store.createScratch({ title: 'Oracle scratch' })
+
+    const seenOracleInputs: OracleInput[] = []
+    configureSharedOracleRunner({
+      listProfiles: () => [xaiProfile()],
+      researchFn: async (): Promise<XaiResearchOutcome> => ({
+        ok: true,
+        text: JSON.stringify({
+          headline: '无书上下文扫榜观察足够长',
+          trends: ['趋势一足够长', '趋势二足够长', '趋势三足够长'],
+          recommendations: ['先对标'],
+          sources: [],
+          titles: [],
+        }),
+        usedServerTools: [],
+        sources: [],
+        annotations: [],
+        searchLifecycle: [],
+        researchMode: 'partial',
+        raw: {},
+        requestModel: 'grok-4.20-multi-agent',
+      }),
+      loadSystemPrompt: () => 'sys',
+    })
+    const { getSharedOracleRunner } = await import('../oracle/oracle-service')
+    const runner = getSharedOracleRunner()
+    const origRun = runner.run.bind(runner)
+    runner.run = async (req) => {
+      seenOracleInputs.push(req.input)
+      return origRun(req)
+    }
+
+    const provider = {
+      id: 'provider-1',
+      defaultModel: 'gpt-mock',
+      temperature: 0.7,
+      kind: 'custom' as const,
+      baseURL: 'https://example.test/v1',
+      apiKeySource: 'manual' as const,
+      apiKey: 'sk-test',
+      models: [{ slug: 'gpt-mock', name: 'GPT Mock', enabled: true, capabilities: [] }],
+    }
+    const providerStore = {
+      getActive: () => provider,
+      list: () => [provider],
+    }
+
+    const proposalPayloads: Array<{ args?: { input?: { bookId?: string } } }> = []
+    const runtime = new MockAgentRuntime().setDefault((req: AgentRuntimeRequest) => {
+      if (!req.messages.some((m) => m.role === 'user' && String(m.content).includes('[tool'))) {
+        // Before proposal: open book B (must not re-inject on approve)
+        current = {
+          summary: { path: bookB, bookId: 'book-b', genre: '都市' },
+        }
+        return {
+          content: '',
+          sessionId: 's',
+          toolCalls: [
+            {
+              type: 'toolCall',
+              id: 'call-oracle-null',
+              name: 'oracle',
+              arguments: { query: '扫榜' },
+            },
+          ],
+        }
+      }
+      return { content: 'done', sessionId: 's' }
+    })
+
+    const broadcast = vi.fn((channel: string, payload: unknown) => {
+      if (channel === 'event:tool-call-proposal') {
+        proposalPayloads.push(payload as (typeof proposalPayloads)[number])
+        queueMicrotask(() => {
+          void ipcMainMock.invoke('chat:resolve-tool-call', {
+            toolCallId: (payload as { toolCallId: string }).toolCallId,
+            decision: 'approve',
+          })
+        })
+      }
+    })
+
+    wireSessionHandlers({
+      store,
+      bookManager: { getCurrent: () => current } as never,
+      providerStore: providerStore as never,
+      pipelineHost: { buildAgentRuntime: () => runtime },
+      bus: new EventBus(),
+      broadcast: broadcast as never,
+      resolveBookRoot: (bookId: string) => (bookId === 'book-b' ? bookB : null),
+    })
+
+    // Turn starts with no active book; mock opens B before proposal.
+    expect(current).toBe(null)
+    await ipcMainMock.invoke('session:append-message', {
+      sessionId: ref.id,
+      text: '请扫榜',
+    })
+
+    expect(proposalPayloads).toHaveLength(1)
+    expect(proposalPayloads[0]!.args?.input?.bookId).toBeUndefined()
+    // Re-read mutable book pointer after turn (CFA may pin null; use snapshot).
+    const afterCurrent = current as { summary: { bookId: string } } | null
+    expect(afterCurrent?.summary.bookId).toBe('book-b')
+
+    expect(seenOracleInputs.length).toBeGreaterThanOrEqual(1)
+    expect(seenOracleInputs[0]!.bookId).toBeUndefined()
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })
+    const toolSeg = session?.messages
+      .flatMap((m) => m.segments ?? [])
+      .find((s): s is Extract<typeof s, { kind: 'toolCall' }> => s.kind === 'toolCall')
+    expect(toolSeg).toBeDefined()
+    if (!toolSeg) throw new Error('expected toolCall segment')
+    expect((toolSeg.args as { input?: { bookId?: string } }).input?.bookId).toBeUndefined()
+    expect(toolSeg.state).toBe('done')
+    expect(toolSeg.artifact?.kind).toBe('oracle-report')
+    expect(activeOracleRunCount()).toBe(0)
+  })
+
   it('invalid Oracle tool args fail closed — no proposal / no dispatch (#101427)', async () => {
     const store = new SessionStore({ scratchRoot: join(tmp, 'scratch') })
     const provider = {
@@ -356,5 +483,110 @@ describe('dispatchStandalone Oracle registry cleanup (#102312)', () => {
     expect(out.ok).toBe(false)
     expect(out.error).toMatch(/progress boom/)
     expect(activeOracleRunCount()).toBe(0)
+  })
+
+  it('consent-pinned input without bookId ignores later current book B (#102615)', async () => {
+    const seen: OracleInput[] = []
+    configureSharedOracleRunner({
+      listProfiles: () => [xaiProfile()],
+      researchFn: async (): Promise<XaiResearchOutcome> => ({
+        ok: true,
+        text: JSON.stringify({
+          headline: '无书上下文扫榜观察足够长',
+          trends: ['趋势一足够长', '趋势二足够长', '趋势三足够长'],
+          recommendations: ['先对标'],
+          sources: [],
+          titles: [],
+        }),
+        usedServerTools: [],
+        sources: [],
+        annotations: [],
+        searchLifecycle: [],
+        researchMode: 'partial',
+        raw: {},
+        requestModel: 'grok-3',
+      }),
+      loadSystemPrompt: () => 'sys',
+    })
+    const { getSharedOracleRunner } = await import('../oracle/oracle-service')
+    const runner = getSharedOracleRunner()
+    const origRun = runner.run.bind(runner)
+    runner.run = async (req) => {
+      seen.push(req.input)
+      return origRun(req)
+    }
+
+    const pinnedNoBook: OracleInput = {
+      query: '扫榜',
+      platform: 'tomato',
+      board: 'bestseller',
+      timeWindow: 'week',
+      intent: 'topic_scan',
+      language: 'zh',
+    }
+    const out = await dispatchStandalone(
+      {
+        getCurrent: () => ({
+          summary: { path: '/b', bookId: 'book-b', genre: '都市' },
+        }),
+      } as never,
+      'oracle',
+      {
+        query: '扫榜',
+        input: pinnedNoBook,
+        consentPreview: { track: 'xAI', agentCount: 4, quotaWarning: '', summary: '' },
+      },
+      'sess-pinned-null',
+    )
+    expect(out.ok).toBe(true)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]!.bookId).toBeUndefined()
+  })
+
+  it('direct flat args still inject current book (#102615)', async () => {
+    const seen: OracleInput[] = []
+    configureSharedOracleRunner({
+      listProfiles: () => [xaiProfile()],
+      researchFn: async (): Promise<XaiResearchOutcome> => ({
+        ok: true,
+        text: JSON.stringify({
+          headline: '有书上下文扫榜观察足够长',
+          trends: ['趋势一足够长', '趋势二足够长', '趋势三足够长'],
+          recommendations: ['先对标'],
+          sources: [],
+          titles: [],
+        }),
+        usedServerTools: [],
+        sources: [],
+        annotations: [],
+        searchLifecycle: [],
+        researchMode: 'partial',
+        raw: {},
+        requestModel: 'grok-3',
+      }),
+      loadSystemPrompt: () => 'sys',
+    })
+    const { getSharedOracleRunner } = await import('../oracle/oracle-service')
+    const runner = getSharedOracleRunner()
+    const origRun = runner.run.bind(runner)
+    runner.run = async (req) => {
+      seen.push(req.input)
+      return origRun(req)
+    }
+
+    const out = await dispatchStandalone(
+      {
+        getCurrent: () => ({
+          summary: { path: '/b', bookId: 'book-b', genre: '都市' },
+        }),
+      } as never,
+      'oracle',
+      { query: '扫榜' },
+      'sess-direct-inject',
+    )
+    expect(out.ok).toBe(true)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]!.bookId).toBe('book-b')
+    expect(seen[0]!.genre).toBe('都市')
   })
 })

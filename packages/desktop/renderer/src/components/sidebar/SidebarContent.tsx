@@ -16,10 +16,23 @@ import { usePinnedSessions } from '../../hooks/use-pinned-sessions'
 import { useBook } from '../../hooks/use-book'
 import { useMemo } from 'react'
 import type { SessionRef } from '../../../../shared/session'
+import type { OpenSessionHandler } from '../../oracle/run-oracle-flow'
+
+export type { OpenSessionHandler }
+
+/**
+ * Sidebar Oracle adapter: must return/await parent openSession so
+ * ensureOracleSessionId does not drop a Promise (#102615 / #102850 C).
+ */
+export function adaptOpenSessionForOracle(
+  onOpenSession: OpenSessionHandler,
+): OpenSessionHandler {
+  return async (ref) => onOpenSession(ref)
+}
 
 export interface SidebarContentProps {
   activeTabId: string | null
-  onOpenSession: (ref: SessionRef) => void
+  onOpenSession: OpenSessionHandler
   onNewBook: () => void
   onNewScratch: () => void
   onRename: (id: string, newTitle: string) => Promise<void>
@@ -100,10 +113,10 @@ export function SidebarInner({
               onClick={() => {
                 void (async () => {
                   try {
-                    // No active tab → create scratch + open + session toolCall flow (never confirm).
-                    const { runOracleFromSlash, ensureOracleSessionId } = await import(
-                      '../../oracle/run-oracle-flow'
-                    )
+                    // Canonical order: parse (active-book context) → ensure/open → run.
+                    // Never pre-ensure before parse — openSession would close the book
+                    // and bare /oracle would lose book pin (#102986).
+                    const { runOracleFromSlash } = await import('../../oracle/run-oracle-flow')
                     const api = {
                       parseSlash: (line: string) => window.muses!.oracle.parseSlash({ line }),
                       consentPreview: (input: import('@muses/writing-contracts').OracleInput) =>
@@ -116,12 +129,10 @@ export function SidebarInner({
                         },
                       ) => window.muses!.oracle.runInSession(payload),
                       createScratch: (title?: string) => window.muses!.session.createScratch(title),
-                      openSession: (ref: import('../../../../shared/session').SessionRef) => {
-                        onOpenSession(ref)
-                      },
+                      // Await openSession success before runInSession; false/reject fail-closed (#102615).
+                      openSession: adaptOpenSessionForOracle(onOpenSession),
                     }
-                    const { sessionId } = await ensureOracleSessionId(activeTabId, api)
-                    const result = await runOracleFromSlash('/oracle', api, sessionId)
+                    const result = await runOracleFromSlash('/oracle', api, activeTabId)
                     if (!result.ok && result.consent !== 'decline') {
                       window.alert(result.error ?? 'Oracle 运行失败')
                     }

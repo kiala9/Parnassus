@@ -7,6 +7,14 @@ import type { SessionRef } from '../../../shared/session'
 
 export type OracleConsentDecision = 'pending' | 'accept' | 'decline'
 
+/**
+ * Shared open-session contract for sidebar / Oracle no-tab (#102615 / #102850).
+ * Awaitable; `false` or reject → fail closed; `true` / `void` → success.
+ */
+export type OpenSessionHandler = (
+  ref: SessionRef,
+) => boolean | void | Promise<boolean | void>
+
 export interface OracleFlowResult {
   readonly ok: boolean
   readonly consent: OracleConsentDecision
@@ -48,8 +56,13 @@ export interface OracleFlowApi {
   >
   /** Create scratch when no active session (sidebar/skill no-tab). */
   createScratch?: (title?: string) => Promise<SessionRef>
-  /** Optional: open the created session tab in UI. */
-  openSession?: (ref: SessionRef) => void
+  /**
+   * Required when creating a session (sessionId null): open tab in UI before
+   * runInSession. Missing → fail closed before create (#102850 A).
+   * Return `false` or reject → fail closed (no run).
+   * `true` / `void` / resolve void → success.
+   */
+  openSession?: OpenSessionHandler
 }
 
 function defaultApi(): OracleFlowApi {
@@ -67,17 +80,27 @@ function defaultApi(): OracleFlowApi {
 
 /**
  * Ensure a session id for Oracle: reuse active or create scratch.
+ * No-tab create requires openSession — fail closed *before* create when
+ * missing, so defaultApi cannot leave a hidden scratch (#102850 A).
+ * When creating, awaits openSession and fail-closes on false/reject
+ * before callers proceed to runInSession (#102615).
  */
 export async function ensureOracleSessionId(
   sessionId: string | null | undefined,
   api: Pick<OracleFlowApi, 'createScratch' | 'openSession'>,
 ): Promise<{ sessionId: string; created: boolean }> {
   if (sessionId) return { sessionId, created: false }
+  if (!api.openSession) {
+    throw new Error('openSession unavailable')
+  }
   if (!api.createScratch) {
     throw new Error('no session and createScratch unavailable')
   }
   const ref = await api.createScratch('Oracle')
-  api.openSession?.(ref)
+  const opened = await api.openSession(ref)
+  if (opened === false) {
+    throw new Error('openSession declined')
+  }
   return { sessionId: ref.id, created: true }
 }
 

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { SidebarInner } from './SidebarContent'
-import type { SessionRef } from '../../../../shared/session'
+import { SidebarInner, type OpenSessionHandler } from './SidebarContent'
 
 export interface SidebarPeekPortalProps {
   activeTabId: string | null
-  onOpenSession: (ref: SessionRef) => void
+  /** Same awaitable boolean contract as rail sidebar (#102850 B). */
+  onOpenSession: OpenSessionHandler
   onNewBook: () => void
   onNewScratch: () => void
   onMouseEnter: () => void

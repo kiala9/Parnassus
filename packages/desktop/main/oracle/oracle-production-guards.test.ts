@@ -161,4 +161,15 @@ describe('Oracle production guards (#98027)', () => {
     expect(flow).toMatch(/runOracleFromSkill/)
     expect(flow).toMatch(/createScratch/)
   })
+
+  it('Sidebar/Composer do not pre-ensure before parse (#102986)', () => {
+    const sidebar = read('renderer/src/components/sidebar/SidebarContent.tsx')
+    expect(sidebar).toMatch(/runOracleFromSlash\(\s*['"]\/oracle['"]\s*,\s*api\s*,\s*activeTabId\s*\)/)
+    expect(sidebar).not.toMatch(/ensureOracleSessionId\s*\(/)
+
+    const composer = read('renderer/src/components/canvas/Composer.tsx')
+    expect(composer).toMatch(/runOracleFromSkill\(\s*trigger\s*,\s*api\s*,\s*sessionId\s*\)/)
+    // runOracleEntry must not pre-call ensure before shared parse→ensure→run order
+    expect(composer).not.toMatch(/ensureOracleSessionId\s*\(/)
+  })
 })

@@ -292,12 +292,13 @@ export function resolveOracleRoute(deps: OracleRunnerDeps): OracleRoute | null {
   }
 
   // Selected OAuth ref may live on an api_key-mode profile when env key is empty (#98961).
-  const xaiOauth = profiles.find(
-    (p) =>
-      isXai(p)
-      && Boolean(oauthRef(p))
-      && (isOauth(p) || !hasConfiguredApiKeyAuth(p)),
-  )
+  // Prefer activeOauthAccountRef (currently selected) over bare oauthTokenRef / first profile
+  // so multi-account stores never silently pick another account (join gate).
+  const xaiOauthEligible = (p: ProviderProfile) =>
+    isXai(p) && Boolean(oauthRef(p)) && (isOauth(p) || !hasConfiguredApiKeyAuth(p))
+  const xaiOauth =
+    profiles.find((p) => xaiOauthEligible(p) && Boolean(p.activeOauthAccountRef))
+    ?? profiles.find((p) => xaiOauthEligible(p))
   if (xaiOauth) {
     const ref = oauthRef(xaiOauth)!
     // OAuth is not assumed multi-agent (#99422): empty model list → single-agent default.
