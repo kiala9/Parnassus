@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildArchitectV1DesiredEntries,
   buildNarrativeReadModel,
   EventBus,
   type AgentContext,
@@ -10,6 +11,7 @@ import { emptyRuntimeState } from "@muses/writing-contracts";
 import { ComposerAgent, type ComposerInput } from "./composer.js";
 import type { PlannerOutput } from "./planner.js";
 import { ScriptedRuntime } from "./test-runtime.js";
+import { WriterAgent, type WriterInput } from "./writer.js";
 
 function buildCtx(): AgentContext {
   const bus = new EventBus();
@@ -80,6 +82,30 @@ function worldRule(id: string, constraints: string[]): CodexEntry {
   } as CodexEntry;
 }
 
+function hook(id: string, description: string): CodexEntry {
+  return {
+    id,
+    kind: "hook",
+    name: "断剑",
+    version: 1,
+    aliases: [],
+    tags: [],
+    status: "active",
+    links: [],
+    source: "architect",
+    legacyKeys: [],
+    createdAt: "t",
+    updatedAt: "t",
+    data: {
+      description,
+      type: "mystery",
+      startChapter: 1,
+      hookStatus: "planted",
+      lastAdvancedChapter: 1,
+    },
+  } as CodexEntry;
+}
+
 function buildState(overrides: Partial<RuntimeState> = {}): RuntimeState {
   const state = emptyRuntimeState();
   state.characters = [
@@ -97,7 +123,7 @@ function buildState(overrides: Partial<RuntimeState> = {}): RuntimeState {
 }
 
 describe("ComposerAgent codex consumption", () => {
-  it("injects revealed codex writer lines and exposes world rules", async () => {
+  it("compiles revealed Codex once into WriterCodexContext", async () => {
     const codex: CodexEntry[] = [
       worldRule("codex:world_rule:r1", ["不得越化境"]),
       character("codex:character:spoiler", "SPOILER", {
@@ -106,22 +132,27 @@ describe("ComposerAgent codex consumption", () => {
       }, 99),
     ];
 
+    const state = buildState({ codexSeeded: true });
     const out = await new ComposerAgent().invoke(
       {
         plan: buildPlan(),
-        runtimeState: buildState(),
+        runtimeState: state,
         codex,
         codexSelectIds: ["codex:character:spoiler"],
+        readModel: buildNarrativeReadModel({ state, codexEntries: codex }),
       } as ComposerInput,
       buildCtx(),
     );
 
-    expect(out.ruleStack.hard.join("\n")).toContain("不得越化境");
-    expect(out.contextPackage.relevantWorldRules.map((e) => e.id)).toContain("codex:world_rule:r1");
-    expect(out.ruleStack.hard.join("\n")).not.toContain("SPOILER");
+    expect(out.writerCodexContext?.hardRules.join("\n")).toContain("不得越化境");
+    expect(out.ruleStack.hard.join("\n")).not.toContain("不得越化境");
+    expect(out.contextPackage.relevantWorldRules).toEqual([]);
+    expect(out.contextPackage.relevantCheats).toEqual([]);
+    expect(out.compiled.longTerm.some((item) => item.sourceKind === "codex")).toBe(false);
+    expect(JSON.stringify(out.writerCodexContext)).not.toContain("SPOILER");
   });
 
-  it("uses codex roles after seeding while preserving runtime characters", async () => {
+  it("uses the canonical character package without legacy/runtime duplicates", async () => {
     const codex: CodexEntry[] = [
       character("codex:character:lin", "林烬", {
         role: "protagonist",
@@ -158,8 +189,237 @@ describe("ComposerAgent codex consumption", () => {
       buildCtx(),
     );
 
-    expect(out.contextPackage.relevantRoles.some((r) => r.name === "LEGACY")).toBe(false);
-    expect(out.contextPackage.relevantRoles.some((r) => r.name === "林烬")).toBe(true);
-    expect(out.contextPackage.relevantCharacters.some((c) => c.id === "reconciler-only")).toBe(true);
+    expect(out.contextPackage.relevantRoles).toEqual([]);
+    expect(out.contextPackage.relevantCharacters).toEqual([]);
+    expect(out.writerCodexContext?.selectedCharacters.map((entry) => entry.name)).toEqual([
+      "林烬",
+    ]);
+    expect(JSON.stringify(out)).not.toContain("旧角色内容");
+    expect(JSON.stringify(out.writerCodexContext)).not.toContain("临时同伴");
+  });
+
+  it("keeps the V1 compatibility context when an unseeded book has an empty CodexStore", async () => {
+    const state = buildState({
+      codexSeeded: false,
+      secrets: [
+        {
+          id: "legacy-secret",
+          text: "只有旧链路保存的真相",
+          revealChapter: 9,
+          status: "hidden",
+          clues: [],
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      bookBible: {
+        storyFrame: "",
+        volumeMap: "",
+        roles: [
+          "---ROLE---",
+          "tier: major",
+          "name: LEGACY",
+          "---CONTENT---",
+          "旧角色内容",
+        ].join("\n"),
+        bookRules: "主角: LEGACY",
+        rawPendingHooks: "",
+      },
+    });
+
+    const out = await new ComposerAgent().invoke(
+      {
+        // Legacy checkpoints can carry a stale plan chapter. The strict
+        // mismatch guard is a Codex reveal-boundary guard and must not break
+        // this one compatibility path before migration completes.
+        plan: {
+          ...buildPlan(),
+          frontmatter: { ...buildPlan().frontmatter, chapter: 99 },
+        },
+        runtimeState: state,
+        // BookManager always installs a CodexStore, even before migration.
+        codex: [],
+      } as ComposerInput,
+      buildCtx(),
+    );
+
+    expect(out.writerCodexContext).toBeUndefined();
+    expect(out.contextPackage.relevantRoles).toEqual([
+      expect.objectContaining({ name: "LEGACY", content: "旧角色内容" }),
+    ]);
+    expect(out.contextPackage.relevantCharacters).toEqual([
+      expect.objectContaining({ name: "临时同伴" }),
+    ]);
+    expect(out.ruleStack.hard.join("\n")).toContain("只有旧链路保存的真相");
+  });
+
+  it("materializes Codex-native hooks from the read model", async () => {
+    const codex = [hook("codex:hook:blade", "断剑会在雨夜发出回响")];
+    const state = buildState({ codexSeeded: true, hooks: [] });
+
+    const out = await new ComposerAgent().invoke(
+      {
+        plan: buildPlan(),
+        runtimeState: state,
+        codex,
+        readModel: buildNarrativeReadModel({ state, codexEntries: codex }),
+      } as ComposerInput,
+      buildCtx(),
+    );
+
+    expect(out.contextPackage.relevantHooks).toEqual([
+      expect.objectContaining({
+        id: "codex:hook:blade",
+        description: "断剑会在雨夜发出回响",
+      }),
+    ]);
+  });
+
+  it("does not bypass the Codex budget through canonical runtime projections", async () => {
+    const codex = [
+      character(
+        "codex:character:oversized",
+        `超长主角${"名".repeat(80)}`,
+        {
+          role: "protagonist",
+          currentState: "CANONICAL_STATE_MUST_STAY_BUDGETED",
+          knownInfo: [],
+          unknownInfo: [],
+          behavioralConstraints: [],
+        },
+      ),
+    ];
+    const state = buildState({ codexSeeded: true });
+
+    const out = await new ComposerAgent().invoke(
+      {
+        plan: buildPlan(),
+        runtimeState: state,
+        codex,
+        readModel: buildNarrativeReadModel({ state, codexEntries: codex }),
+        totalContextBudgetTokens: 30,
+      } as ComposerInput,
+      buildCtx(),
+    );
+
+    expect(out.writerCodexContext?.selectedCharacters).toEqual([]);
+    expect(out.contextPackage.relevantCharacters).toEqual([]);
+    expect(JSON.stringify(out.contextPackage.relevantCharacters)).not.toContain(
+      "CANONICAL_STATE_MUST_STAY_BUDGETED",
+    );
+  });
+
+  it("filters future canonical hooks before they reach compiled context or Writer", async () => {
+    const futureHook = {
+      ...hook("codex:hook:future", "FUTURE_HOOK_MUST_NOT_LEAK"),
+      revealChapter: 99,
+    } as CodexEntry;
+    const state = buildState({ codexSeeded: true, hooks: [] });
+
+    const out = await new ComposerAgent().invoke(
+      {
+        plan: buildPlan(),
+        runtimeState: state,
+        codex: [futureHook],
+        readModel: buildNarrativeReadModel({
+          state,
+          codexEntries: [futureHook],
+        }),
+      } as ComposerInput,
+      buildCtx(),
+    );
+
+    expect(out.contextPackage.relevantHooks).toEqual([]);
+    expect(JSON.stringify(out.compiled)).not.toContain("FUTURE_HOOK_MUST_NOT_LEAK");
+  });
+
+  it("rejects a plan chapter that could widen the trusted reveal boundary", async () => {
+    const future = character(
+      "codex:character:future-mismatch",
+      "FUTURE_CHARACTER_MUST_NOT_LEAK",
+      {
+        role: "protagonist",
+        currentState: "future state",
+        knownInfo: [],
+        unknownInfo: [],
+        behavioralConstraints: [],
+      },
+      99,
+    );
+    const state = buildState({ codexSeeded: true });
+    const mismatchedPlan = {
+      ...buildPlan(),
+      frontmatter: { ...buildPlan().frontmatter, chapter: 99 },
+    };
+
+    await expect(new ComposerAgent().invoke(
+      {
+        plan: mismatchedPlan,
+        runtimeState: state,
+        codex: [future],
+        readModel: buildNarrativeReadModel({ state, codexEntries: [future] }),
+      } as ComposerInput,
+      buildCtx(),
+    )).rejects.toThrow(/plan chapter 99.*runtime chapter 4/);
+  });
+
+  it("carries lossless Architect V1 roles and book rules into the real Writer request", async () => {
+    const desired = buildArchitectV1DesiredEntries({
+      storyFrame: "旧 Story Frame",
+      volumeMap: "旧卷纲",
+      roles: [
+        "---ROLE---",
+        "name: 沈砚",
+        "tier: major",
+        "---CONTENT---",
+        "V1_ROLE_REQUEST_MARKER：冷面书生，绝不背弃同伴。",
+      ].join("\n"),
+      bookRules: [
+        "protagonist:",
+        "  name: 沈砚",
+        "  personalityLock: [冷, 执]",
+        "genreLock:",
+        "  primary: 仙侠",
+        "V1_RAW_RULE_REQUEST_MARKER: 必须遵循",
+      ].join("\n"),
+      pendingHooks: [
+        "| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| H001 | 断剑回响 | mystery | planted | 1 | 1 | 揭开来历 | slow-burn | false |  |",
+      ].join("\n"),
+    });
+    const codex = desired.map((entry) => ({
+      version: 1,
+      aliases: entry.aliases ?? [],
+      tags: entry.tags ?? [],
+      status: entry.status ?? "active",
+      links: entry.links ?? [],
+      createdAt: "t",
+      updatedAt: "t",
+      ...entry,
+      legacyKeys: entry.legacyKeys ?? [],
+    })) as CodexEntry[];
+    const state = buildState({ codexSeeded: true });
+    const composed = await new ComposerAgent().invoke(
+      {
+        plan: buildPlan(),
+        runtimeState: state,
+        codex,
+        readModel: buildNarrativeReadModel({ state, codexEntries: codex }),
+      } as ComposerInput,
+      buildCtx(),
+    );
+    const request = (
+      new WriterAgent() as unknown as {
+        buildUserMessage(input: WriterInput): string;
+      }
+    ).buildUserMessage({
+      context: composed,
+      memo: "沈砚入城",
+      targetWords: 3000,
+    });
+
+    expect(request).toContain("V1_ROLE_REQUEST_MARKER");
+    expect(request).toContain("V1_RAW_RULE_REQUEST_MARKER");
+    expect(request).not.toContain("旧角色内容");
   });
 });

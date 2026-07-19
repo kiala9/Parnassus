@@ -7,7 +7,13 @@ import type {
   RuntimeState,
   Secret,
 } from "@muses/writing-contracts";
-import { projectCodexToRuntimeState } from "../codex/project.js";
+import {
+  CHARACTER_LEGACY_PREFIX,
+  HOOK_LEGACY_PREFIX,
+  projectCodexToRuntimeState,
+  runtimeIdForEntry,
+} from "../codex/project.js";
+import { isCodexRevealed } from "../codex/codex-select.js";
 import { readOutlineSummaries } from "../outline/summary-backfill.js";
 
 export interface NarrativeReadModel {
@@ -21,6 +27,37 @@ export interface BuildReadModelInput {
   state: RuntimeState;
   codexEntries?: readonly CodexEntry[];
   outlineDocument?: OutlineDocument;
+}
+
+/**
+ * `projectCodexToRuntimeState` is deliberately chapter-agnostic because some
+ * author/auditor consumers need the complete canonical projection. Generation
+ * consumers must call this boundary before using projected characters/hooks,
+ * otherwise future reveal/visibility envelopes leak through the legacy-shaped
+ * read model.
+ */
+export function filterNarrativeReadModelForCodexChapter(
+  readModel: NarrativeReadModel,
+  entries: readonly CodexEntry[],
+  atChapter: number,
+): NarrativeReadModel {
+  const visibleCharacterIds = new Set<string>();
+  const visibleHookIds = new Set<string>();
+  for (const entry of entries) {
+    if (entry.status === "archived" || !isCodexRevealed(entry, atChapter)) continue;
+    if (entry.kind === "character") {
+      visibleCharacterIds.add(entry.id);
+      visibleCharacterIds.add(runtimeIdForEntry(entry, CHARACTER_LEGACY_PREFIX));
+    } else if (entry.kind === "hook") {
+      visibleHookIds.add(entry.id);
+      visibleHookIds.add(runtimeIdForEntry(entry, HOOK_LEGACY_PREFIX));
+    }
+  }
+  return {
+    ...readModel,
+    characters: readModel.characters.filter((entry) => visibleCharacterIds.has(entry.id)),
+    hooks: readModel.hooks.filter((entry) => visibleHookIds.has(entry.id)),
+  };
 }
 
 

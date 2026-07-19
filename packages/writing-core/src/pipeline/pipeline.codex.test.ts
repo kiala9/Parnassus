@@ -6,6 +6,7 @@ import type {
   AgentName,
   AuditReport,
   CodexEntry,
+  OutlineNode,
   RouterConfig,
   RuntimeState,
 } from "@muses/writing-contracts";
@@ -17,6 +18,13 @@ import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
 import { AgentRegistry, type AgentContext, type AgentHandler } from "./agent-registry.js";
 import { Pipeline, selectCodexForChapter } from "./pipeline.js";
 import { CodexStore } from "../codex/fs-codex-store.js";
+import {
+  addPlan,
+  createEmptyOutlineDocument,
+  createNode,
+  getChildren,
+  setActivePlan,
+} from "../outline/index.js";
 
 function buildHarness() {
   const bus = new EventBus();
@@ -33,14 +41,21 @@ function buildHarness() {
 function makeCapturingHandler<T>(
   name: AgentName,
   result: T,
-): { handler: AgentHandler<unknown, T>; calls: unknown[] } {
+): {
+  handler: AgentHandler<unknown, T>;
+  calls: unknown[];
+  contexts: AgentContext[];
+} {
   const calls: unknown[] = [];
+  const contexts: AgentContext[] = [];
   return {
     calls,
+    contexts,
     handler: {
       name,
-      invoke: async (input: unknown, _ctx: AgentContext): Promise<T> => {
+      invoke: async (input: unknown, ctx: AgentContext): Promise<T> => {
         calls.push(input);
+        contexts.push(ctx);
         return result;
       },
     },
@@ -120,6 +135,61 @@ function stateWithCharacter(): RuntimeState {
         unknownInfo: [],
       },
     ],
+  };
+}
+
+function hookEntry(id: string, description: string): CodexEntry {
+  return {
+    id,
+    kind: "hook",
+    name: "未来暗线",
+    version: 1,
+    aliases: [],
+    tags: [],
+    status: "active",
+    links: [],
+    source: "architect",
+    legacyKeys: [],
+    createdAt: "t",
+    updatedAt: "t",
+    data: {
+      description,
+      type: "mystery",
+      startChapter: 1,
+      hookStatus: "planted",
+      lastAdvancedChapter: 1,
+    },
+  } as CodexEntry;
+}
+
+function chapterNode(
+  title: string,
+  pipelineChapter: number,
+): Omit<OutlineNode, "id" | "createdAt" | "updatedAt"> {
+  return {
+    type: "chapter",
+    version: 0,
+    title,
+    synopsis: {
+      synopsisTemplate: "chapter-default",
+      summary: "",
+      beats: [
+        {
+          id: "beat-1",
+          kind: "premise",
+          text: "linked beat",
+          codexLinkIds: [],
+          provenance: { source: "human" },
+        },
+      ],
+      constraints: { mustInclude: [], mustAvoid: [] },
+      reviewState: "human_draft",
+    },
+    contentStatus: "planned",
+    provenance: { source: "human" },
+    children: [],
+    pipelineChapter,
+    wordCount: 0,
   };
 }
 
@@ -213,6 +283,10 @@ describe("Pipeline codex read-path wiring", () => {
         expect.objectContaining({ id: "codex:world_rule:r1" }),
       ]),
     });
+    expect(writer.contexts[0]?.toolHost?.tools.map((tool) => tool.name).sort()).toEqual([
+      "read_codex_entry",
+      "search_codex",
+    ]);
 
     const legacy = buildHarness();
     const legacyPlanner = makeCapturingHandler("planner", { memo: "ok" });
@@ -244,5 +318,191 @@ describe("Pipeline codex read-path wiring", () => {
     expect(legacyComposer.calls[0]).not.toHaveProperty("codex");
     expect(legacyComposer.calls[0]).not.toHaveProperty("codexSelectIds");
     expect(legacyAuditor.calls[0]).not.toHaveProperty("codex");
+    expect(legacyWriter.contexts[0]?.toolHost).toBeUndefined();
+  });
+
+  it("does not expose a partial Codex tool host before the V1 book is seeded", async () => {
+    const withStore = storeWithEntries([
+      charEntry("codex:character:lin", "lin"),
+    ]);
+    disposers.push(withStore.dispose);
+    const h = buildHarness();
+    const planner = makeCapturingHandler("planner", { memo: "ok" });
+    const composer = makeCapturingHandler("composer", { draftPlan: "ok" });
+    const writer = makeCapturingHandler("writer", {
+      chapterTitle: "章一",
+      chapterText: "正文",
+    });
+    h.registry.register(planner.handler);
+    h.registry.register(composer.handler);
+    h.registry.register(writer.handler);
+    const legacyState = { ...stateWithCharacter(), codexSeeded: false };
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "legacy-with-store",
+      initialState: legacyState,
+      codexStore: withStore.store,
+    });
+
+    pipe.beginChapter(5);
+    await pipe.plan({ chapterNumber: 5 });
+    pipe.approvePlanMemo();
+    await pipe.compose({ plan: { frontmatter: { chapter: 5 }, body: "林烬入场" } });
+    await pipe.write({});
+
+    expect(writer.contexts[0]?.toolHost).toBeUndefined();
+  });
+
+  it("replaces prefilled Planner slots with chapter-filtered canonical slots", async () => {
+    const futureCharacter = {
+      ...charEntry("codex:character:future", "future"),
+      name: "FUTURE_PLANNER_CHARACTER_MUST_NOT_LEAK",
+      revealChapter: 99,
+      data: {
+        role: "protagonist",
+        currentState: "FUTURE_PLANNER_STATE_MUST_NOT_LEAK",
+        knownInfo: [],
+        unknownInfo: [],
+        behavioralConstraints: [],
+      },
+    } as CodexEntry;
+    const futureHook = {
+      ...hookEntry("codex:hook:future", "FUTURE_PLANNER_HOOK_MUST_NOT_LEAK"),
+      revealChapter: 99,
+    } as CodexEntry;
+    const withStore = storeWithEntries([futureCharacter, futureHook]);
+    disposers.push(withStore.dispose);
+    const h = buildHarness();
+    const planner = makeCapturingHandler("planner", { memo: "ok" });
+    h.registry.register(planner.handler);
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "future-filter",
+      initialState: { ...emptyRuntimeState(), codexSeeded: true },
+      codexStore: withStore.store,
+    });
+
+    pipe.beginChapter(5);
+    await pipe.plan({
+      chapterNumber: 5,
+      protagonistState: "PREFILLED_FUTURE_STATE_MUST_NOT_SURVIVE",
+      relevantThreads: "PREFILLED_FUTURE_HOOK_MUST_NOT_SURVIVE",
+      recyclableHooks: "PREFILLED_FUTURE_HOOK_MUST_NOT_SURVIVE",
+    });
+
+    expect(planner.calls[0]).not.toHaveProperty("protagonistState");
+    expect(planner.calls[0]).not.toHaveProperty("relevantThreads");
+    expect(planner.calls[0]).not.toHaveProperty("recyclableHooks");
+    expect(JSON.stringify(planner.calls[0])).not.toContain("FUTURE_");
+
+    await pipe.dispatchStandalone({
+      agent: "planner",
+      stage: "planning",
+      chapter: 5,
+      input: {
+        chapterNumber: 99,
+        protagonistState: "STANDALONE_FUTURE_STATE_MUST_NOT_SURVIVE",
+        relevantThreads: "STANDALONE_FUTURE_HOOK_MUST_NOT_SURVIVE",
+      },
+    });
+    expect(planner.calls[1]).toMatchObject({ chapterNumber: 5 });
+    expect(planner.calls[1]).not.toHaveProperty("protagonistState");
+    expect(planner.calls[1]).not.toHaveProperty("relevantThreads");
+    expect(JSON.stringify(planner.calls[1])).not.toContain("FUTURE_");
+  });
+
+  it("resolves active-plan, beat, and node-level Outline Codex links for Composer", async () => {
+    const withStore = storeWithEntries([
+      charEntry("codex:character:lin", "lin"),
+    ]);
+    disposers.push(withStore.dispose);
+    const h = buildHarness();
+    const planner = makeCapturingHandler("planner", { memo: "ok" });
+    const composer = makeCapturingHandler("composer", { draftPlan: "ok" });
+    h.registry.register(planner.handler);
+    h.registry.register(composer.handler);
+
+    let document = createEmptyOutlineDocument("book", "Book");
+    document = createNode(document, document.rootId, chapterNode("第五章", 5));
+    const chapter = getChildren(document, document.rootId)[0]!;
+    document = addPlan(document, chapter.id, {
+      nodeId: chapter.id,
+      memo: "memo",
+      goal: "goal",
+      threadRefs: [],
+      status: "approved",
+      derivedFromNodeVersion: chapter.version,
+      resolvedCodexSnapshot: {},
+      usedContext: {
+        bibleSections: [],
+        codexEntryIds: ["codex:character:plan-linked"],
+        neighborNodes: [],
+        chapterSummaries: [],
+      },
+      source: "planner",
+    });
+    const planId = Object.keys(document.plans)[0]!;
+    document = setActivePlan(document, chapter.id, planId);
+    const timestamp = document.updatedAt;
+    document = {
+      ...document,
+      nodes: {
+        ...document.nodes,
+        [chapter.id]: {
+          ...document.nodes[chapter.id]!,
+          synopsis: {
+            ...document.nodes[chapter.id]!.synopsis,
+            beats: document.nodes[chapter.id]!.synopsis.beats.map((beat) =>
+              beat.id === "beat-1"
+                ? { ...beat, codexLinkIds: ["link-beat"] }
+                : beat,
+            ),
+          },
+        },
+      },
+      codexLinks: {
+        "link-beat": {
+          id: "link-beat",
+          nodeId: chapter.id,
+          beatId: "beat-1",
+          entryId: "codex:character:beat-linked",
+          role: "participant",
+          resolvedName: "Beat linked",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+        "link-node": {
+          id: "link-node",
+          nodeId: chapter.id,
+          entryId: "codex:character:node-linked",
+          role: "participant",
+          resolvedName: "Node linked",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+      },
+    };
+
+    const pipeline = new Pipeline({
+      ...h,
+      bookId: "book",
+      initialState: stateWithCharacter(),
+      codexStore: withStore.store,
+    });
+    pipeline.setOutlineDocument(document);
+    pipeline.beginChapter(5);
+    await pipeline.plan({ chapterNumber: 5 });
+    pipeline.approvePlanMemo();
+    await pipeline.compose({
+      plan: { frontmatter: { chapter: 5 }, body: "林烬入场" },
+    });
+
+    expect(composer.calls[0]).toMatchObject({
+      outlineCodexEntryIds: [
+        "codex:character:beat-linked",
+        "codex:character:node-linked",
+        "codex:character:plan-linked",
+      ],
+    });
   });
 });

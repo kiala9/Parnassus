@@ -74,6 +74,9 @@ import {
   runtimeIdForEntry,
 } from "../codex/project.js";
 import { routeDelta } from "../codex/route-delta.js";
+import { createCodexReadTools } from "../codex/codex-read-tools.js";
+import { resolveCodexEntryIds } from "../codex/codex-select.js";
+import { findByPipelineChapter } from "../outline/outline-manager.js";
 import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
 import { effectiveTasteRules, renderTasteSpec } from "../memory/taste.js";
@@ -1131,6 +1134,19 @@ export class Pipeline {
     if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
     }
+    const requestedChapter = req.chapter ?? (
+      typeof req.input === "object"
+      && req.input !== null
+      && typeof (req.input as { readonly chapterNumber?: unknown }).chapterNumber === "number"
+        ? (req.input as { readonly chapterNumber: number }).chapterNumber
+        : undefined
+    );
+    const dispatchRequest = req.agent === "planner"
+      ? {
+          ...req,
+          input: this.enrichPlannerInputWithCodex(req.input, requestedChapter),
+        }
+      : req;
     return dispatchAgent(
       {
         registry: this.registry,
@@ -1139,7 +1155,7 @@ export class Pipeline {
         bus: this.bus,
         bookId: this.bookId,
       },
-      req,
+      dispatchRequest,
     );
   }
 
@@ -1787,18 +1803,47 @@ export class Pipeline {
     return result;
   }
 
-  private enrichPlannerInputWithCodex(input: unknown): unknown {
+  private enrichPlannerInputWithCodex(
+    input: unknown,
+    trustedChapter?: number,
+  ): unknown {
     if (!this.codexStore) return input;
     if (typeof input !== "object" || input === null) return input;
     const chapterNumber = (input as { readonly chapterNumber?: unknown }).chapterNumber;
-    const planAtChapter = typeof chapterNumber === "number" ? chapterNumber : this.chapter();
+    const pipelineChapter = this.chapter();
+    const planAtChapter = trustedChapter !== undefined && trustedChapter > 0
+      ? trustedChapter
+      : pipelineChapter > 0
+        ? pipelineChapter
+        : typeof chapterNumber === "number"
+          ? chapterNumber
+          : 0;
     const codexSlots = buildPlannerContext(
       this.state,
       planAtChapter,
-      this.codexEntries(),
+      // Before the one-time seed/migration completes, Planner still needs
+      // legacy summaries/characters/hooks but must not consume partial Codex
+      // entries as canonical constraints.
+      this.state.codexSeeded ? this.codexEntries() : undefined,
       this.narrativeReadModelFor(this.state),
     );
-    return { ...(input as object), ...codexSlots };
+    const base = { ...(input as Record<string, unknown>) };
+    if (planAtChapter > 0) base["chapterNumber"] = planAtChapter;
+    // Desktop may have prefilled these slots from an unfiltered projected
+    // read model. Replace the complete derived slot set, including keys that
+    // disappear after reveal filtering, so omitted future data cannot survive
+    // the object spread into the actual Planner request.
+    for (const key of [
+      "arcFocus",
+      "protagonistState",
+      "recentSummaries",
+      "relevantThreads",
+      "recyclableHooks",
+      "codexConstraints",
+    ]) {
+      delete base[key];
+    }
+    return { ...base, ...codexSlots };
   }
 
   /**
@@ -1998,11 +2043,43 @@ export class Pipeline {
       readModel.characters,
       atChapter,
     );
+    const outlineCodexEntryIds = this.outlineCodexEntryIdsForChapter(atChapter);
     // P8-5 D1: the compiler's resolvers fail loud on codexSeeded books
     // without a read model — hand the composer the one we already built
     // (caller-provided value wins, same as the other enriched slots).
     const readModelSlot = "readModel" in (input as object) ? {} : { readModel };
-    return { ...(input as object), ...codexSelection, ...readModelSlot };
+    const outlineSlot = "outlineCodexEntryIds" in (input as object)
+      ? {}
+      : { outlineCodexEntryIds };
+    return {
+      ...(input as object),
+      ...codexSelection,
+      ...outlineSlot,
+      ...readModelSlot,
+    };
+  }
+
+  private outlineCodexEntryIdsForChapter(atChapter: number): string[] {
+    const document = this.outlineDocument;
+    if (!document) return [];
+    const node = findByPipelineChapter(document, atChapter);
+    if (!node) return [];
+
+    const activePlan = node.activePlanId
+      ? document.plans[node.activePlanId]
+      : undefined;
+    const resolved = new Set(
+      resolveCodexEntryIds({
+        ...(activePlan !== undefined ? { usedContext: activePlan.usedContext } : {}),
+        beats: node.synopsis.beats,
+        codexLinks: document.codexLinks,
+      }),
+    );
+    // Node-level links without a beat are still explicit Outline references.
+    for (const link of Object.values(document.codexLinks)) {
+      if (link.nodeId === node.id) resolved.add(link.entryId);
+    }
+    return [...resolved].sort((a, b) => a.localeCompare(b));
   }
 
   /**
@@ -2038,7 +2115,13 @@ export class Pipeline {
     this.sm.transitionTo("writing", "user-invoke");
     let result: unknown;
     try {
-      result = await this.invokeAgent("writer", "writing", input, signal);
+      result = await this.invokeAgent(
+        "writer",
+        "writing",
+        input,
+        signal,
+        this.writerCodexReadToolHost(),
+      );
     } catch (error) {
       // TBO Ship1 B4: a cancelled/failed WRITING attempt used to leave no
       // trace (throw preceded the only emit) — the timeline then showed
@@ -2098,6 +2181,34 @@ export class Pipeline {
       });
     }
     return result;
+  }
+
+  private writerCodexReadToolHost(): AgentToolHost | undefined {
+    // Every opened book has a store, including V1 books whose migration has
+    // not committed. Never let a partial/non-canonical Codex compete with the
+    // legacy compatibility context.
+    if (!this.codexStore || !this.state.codexSeeded) return undefined;
+    const atChapter = this.chapter();
+    const readTools = createCodexReadTools({
+      entries: this.codexEntries(),
+      atChapter,
+    });
+    const attemptId = `writer-codex-read-${randomUUID()}`;
+    return {
+      attemptId,
+      // AgentToolHost predates read-only tools and still carries a pinned
+      // draft. This sentinel is never exposed as a mutation surface; Writer
+      // filters the host to the two Codex read tools below.
+      draft: {
+        chapter: atChapter,
+        attemptId,
+        revision: "readonly",
+        text: "",
+        path: `codex://readonly/${this.bookId}/${atChapter}`,
+      },
+      tools: readTools.tools,
+      executeTool: async (call) => readTools.execute(call.name, call.arguments),
+    };
   }
 
   async extract(input: unknown, signal?: AbortSignal): Promise<unknown> {
@@ -4875,6 +4986,22 @@ function buildComposerSources(output: unknown): ComposerSource[] {
     for (const role of recordsFrom(contextPackage["relevantRoles"])) {
       const name = stringFrom(role["name"]);
       if (name !== undefined) add("note", `角色设定 · ${name}`);
+    }
+  }
+
+  const writerCodexContext = output["writerCodexContext"];
+  if (isRecord(writerCodexContext)) {
+    for (const character of recordsFrom(writerCodexContext["selectedCharacters"])) {
+      const name = stringFrom(character["name"]);
+      if (name !== undefined) add("note", `Codex 角色 · ${name}`);
+    }
+    for (const cheat of recordsFrom(writerCodexContext["cheats"])) {
+      const name = stringFrom(cheat["name"]);
+      if (name !== undefined) add("note", `Codex 金手指 · ${name}`);
+    }
+    for (const glossary of recordsFrom(writerCodexContext["glossary"])) {
+      const name = stringFrom(glossary["name"]);
+      if (name !== undefined) add("note", `Codex 术语 · ${name}`);
     }
   }
 

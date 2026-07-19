@@ -6,8 +6,12 @@
  * Reconciler / Auditor).
  */
 
-import type { AgentName } from "@muses/writing-contracts";
-import type { AgentContext } from "@muses/writing-core";
+import type {
+  AgentName,
+  WriterCodexCharacterSlot,
+  WriterCodexContext,
+} from "@muses/writing-contracts";
+import type { AgentContext, Tool } from "@muses/writing-core";
 import { ContractViolationError, countChineseLikeWords } from "@muses/writing-core";
 import {
   BaseAgent,
@@ -44,6 +48,28 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     return 3;
   }
 
+  protected override buildTools(
+    _input: WriterInput,
+    ctx: AgentContext,
+  ): readonly Tool[] | undefined {
+    const tools = ctx.toolHost?.tools.filter(
+      (tool) => tool.name === "search_codex" || tool.name === "read_codex_entry",
+    );
+    return tools && tools.length > 0 ? tools : undefined;
+  }
+
+  protected override maxToolRounds(
+    input: WriterInput,
+    ctx: AgentContext,
+  ): number {
+    const tools = this.buildTools(input, ctx) ?? [];
+    return tools.some(
+      (tool) => tool.name === "search_codex" || tool.name === "read_codex_entry",
+    )
+      ? 8
+      : 0;
+  }
+
   protected override buildUserMessage(input: WriterInput): string {
     const softMin = input.softMin ?? Math.floor(input.targetWords * 0.85);
     const softMax = input.softMax ?? Math.ceil(input.targetWords * 1.15);
@@ -66,9 +92,17 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     // prominent), before styleSpec + the loose context. The `xs &&` guard
     // mirrors the styleSpec line below: base-stream.test.ts passes
     // `ruleStack: {}` via `as never`, so fields can be undefined at runtime.
+    const codexContext = input.context.writerCodexContext;
     const { hard, soft, diagnostic } = input.context.ruleStack;
-    if (Array.isArray(hard) && hard.length > 0) {
-      lines.push(`## 硬约束（不可违反）`, ...hard.map((rule) => `- ${rule}`), ``);
+    const legacySafeHard = Array.isArray(hard)
+      ? hard.filter((rule) => codexContext === undefined || !isLegacyCodexRule(rule))
+      : [];
+    const hardRules = [
+      ...legacySafeHard,
+      ...(codexContext?.hardRules ?? []),
+    ];
+    if (hardRules.length > 0) {
+      lines.push(`## 硬约束（不可违反）`, ...hardRules.map((rule) => `- ${rule}`), ``);
     }
     if (Array.isArray(soft) && soft.length > 0) {
       lines.push(`## 软性约束（尽量遵循）`, ...soft.map((rule) => `- ${rule}`), ``);
@@ -102,11 +136,15 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     }
 
     const relevantRoles = input.context.contextPackage.relevantRoles ?? [];
-    if (relevantRoles.length > 0) {
+    if (codexContext === undefined && relevantRoles.length > 0) {
       lines.push(`## 设定圣经·角色（严格遵循其人设、声音、当前处境）`);
       for (const role of relevantRoles) {
         lines.push(`### ${role.name}`, role.content.slice(0, 700), ``);
       }
+    }
+
+    if (codexContext !== undefined) {
+      renderWriterCodexContext(lines, codexContext);
     }
 
     lines.push(`## 已选上下文`);
@@ -130,7 +168,7 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     }
 
     const characters = input.context.contextPackage.relevantCharacters;
-    if (characters.length > 0) {
+    if (codexContext === undefined && characters.length > 0) {
       lines.push(``, `### 相关角色`);
       for (const c of characters) {
         lines.push(`- ${c.name} (${c.role}): ${c.currentState ?? "—"}`);
@@ -206,4 +244,98 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     }
     return { chapterTitle, chapterText, rawResponse: raw };
   }
+}
+
+function isLegacyCodexRule(rule: string): boolean {
+  return rule.startsWith("[设定·") || rule.startsWith("[本格·");
+}
+
+function renderWriterCodexContext(
+  lines: string[],
+  context: WriterCodexContext,
+): void {
+  if (context.selectedCharacters.length > 0) {
+    lines.push("## Codex·本章角色（唯一设定源）");
+    for (const character of context.selectedCharacters) {
+      lines.push(`### ${character.name}${character.role ? `（${character.role}）` : ""}`);
+      lines.push(...renderCharacterDepth(character), "");
+    }
+  }
+
+  if (context.cheats.length > 0) {
+    lines.push("## Codex·金手指");
+    for (const cheat of context.cheats) {
+      const definition = cheat.definition;
+      lines.push(
+        `### ${cheat.name}`,
+        `- 类型：${definition.cheatType}；等级上限：${definition.maxLevel}`,
+        ...(definition.currentLevel !== undefined || definition.progress
+          ? [
+              `- 当前进度：${definition.currentLevel !== undefined
+                ? `等级 ${definition.currentLevel}/${definition.maxLevel}`
+                : "等级未记录"}${definition.progress ? `；${definition.progress}` : ""}`,
+            ]
+          : []),
+        `- 能力：${definition.abilities.join("、") || "—"}`,
+        `- 使用约束：${cheat.constraints.join("；") || "—"}`,
+        `- 代价/副作用：${cheat.sideEffects.join("；") || "—"}`,
+        "",
+      );
+    }
+  }
+
+  if (context.glossary.length > 0) {
+    lines.push("## Codex·术语");
+    for (const glossary of context.glossary) {
+      lines.push(`### ${glossary.name}`);
+      for (const [term, definition] of Object.entries(glossary.fields)) {
+        lines.push(`- ${term}：${definition}`);
+      }
+      lines.push("");
+    }
+  }
+}
+
+function renderCharacterDepth(character: WriterCodexCharacterSlot): string[] {
+  const lines: string[] = [];
+  if (character.motivation) {
+    lines.push(
+      `- 动机：表层「${character.motivation.surface}」；深层「${character.motivation.hidden}」`,
+    );
+  }
+  if (character.voice) {
+    const voice = character.voice;
+    lines.push(
+      `- 声音：口头禅 ${voice.catchphrases?.join("、") || "—"}；方言提示 ${voice.dialectHints?.join("、") || "—"}；禁用词 ${voice.forbiddenWords?.join("、") || "—"}；句长 ${voice.sentenceLength ?? "—"}；正式度 ${voice.formalityLevel ?? "—"}`,
+    );
+  }
+  if (character.weaknesses.length > 0) {
+    lines.push(`- 弱点：${character.weaknesses.join("、")}`);
+  }
+  if (character.blindSpots.length > 0) {
+    lines.push(`- 盲点：${character.blindSpots.join("、")}`);
+  }
+  if (character.quirkAllowlist.length > 0) {
+    lines.push(`- 允许习癖：${character.quirkAllowlist.join("、")}`);
+  }
+  if (character.signatureTics.length > 0) {
+    lines.push(`- 标志性动作：${character.signatureTics.join("、")}`);
+  }
+  if (character.growthArc) {
+    lines.push(
+      `- 成长弧：初始缺陷「${character.growthArc.initialFlaw}」；当前阶段「${character.growthCurrentStage ?? character.growthArc.currentStage}」；里程碑章 ${character.growthArc.milestoneChapters.join("、") || "—"}`,
+    );
+  } else if (character.growthCurrentStage) {
+    lines.push(`- 成长当前阶段：${character.growthCurrentStage}`);
+  }
+  if (character.behavioralConstraints.length > 0) {
+    lines.push(`- 行为硬约束：${character.behavioralConstraints.join("；")}`);
+  }
+  if (character.legacyRoleContent) {
+    lines.push(`- V1 角色档案（完整遵循）：${character.legacyRoleContent}`);
+  }
+  if (character.excerpt) {
+    lines.push(`- 摘要：${character.excerpt}`);
+  }
+  return lines;
 }

@@ -21,9 +21,11 @@ import type {
   AgentContext,
   AgentHandler,
   AgentMessage,
+  AgentToolResult,
   AgentRuntimeResult,
   AgentStreamEvent,
   Tool,
+  ToolCall,
 } from "@muses/writing-core";
 
 export interface BaseAgentOptions {
@@ -113,6 +115,11 @@ export abstract class BaseAgent<TIn, TOut>
     return undefined;
   }
 
+  /** Native read-tool rounds, counted separately from prose continuations. */
+  protected maxToolRounds(_input: TIn, _ctx: AgentContext): number {
+    return 0;
+  }
+
   /** Build the corrective user instruction for a failed parse. Override per agent. */
   protected buildCorrectiveMessage(error: unknown, _raw: string, _input: TIn): string {
     const reason = error instanceof Error ? error.message : String(error);
@@ -185,36 +192,131 @@ export abstract class BaseAgent<TIn, TOut>
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     };
 
+    const maxToolRounds = this.maxToolRounds(input, ctx);
+    const toolHost = ctx.toolHost;
+    const hasNativeToolLoop = maxToolRounds > 0 && toolHost !== undefined;
     const sink = (ctx as AgentContext & { readonly onAgentDelta?: AgentDeltaSink })
       .onAgentDelta;
-    const dispatch = (dispatchMessages: AgentMessage[]): Promise<AgentRuntimeResult> => {
-      const dispatchReq = { ...req, messages: dispatchMessages };
-      return sink
-        ? ctx.runtime.stream(dispatchReq, {
-            onThinkingDelta: (delta) =>
-              sink({ agent: this.name, stage: ctx.stage, kind: "thinking", delta }),
-            onToolCall: (call) => {
-              if (eventSink && attemptId) {
-                eventSink({
-                  type: "tool-call",
-                  agent: this.name,
-                  stage: ctx.stage,
-                  attemptId,
-                  call,
-                });
-              }
-            },
-            ...(this.streamsText
-              ? {
-                  onTextDelta: (delta) =>
-                    sink({ agent: this.name, stage: ctx.stage, kind: "text", delta }),
-                }
-              : {}),
-          })
-        : ctx.runtime.execute(dispatchReq);
+    const emittedToolCallIds = new Set<string>();
+    const { tools: removedTools, ...textOnlyReq } = req;
+    void removedTools;
+    const dispatch = async (
+      dispatchMessages: AgentMessage[],
+      options: {
+        readonly includeTools?: boolean;
+        readonly suppressText?: boolean;
+      } = {},
+    ): Promise<AgentRuntimeResult> => {
+      const dispatchReq = {
+        ...(options.includeTools === false ? textOnlyReq : req),
+        messages: dispatchMessages,
+      };
+      if (!sink) return ctx.runtime.execute(dispatchReq);
+
+      const emitText = (delta: string): void => {
+        sink({ agent: this.name, stage: ctx.stage, kind: "text", delta });
+      };
+      return ctx.runtime.stream(dispatchReq, {
+        onThinkingDelta: (delta) =>
+          sink({ agent: this.name, stage: ctx.stage, kind: "thinking", delta }),
+        onToolCall: (call) => {
+          emittedToolCallIds.add(call.id);
+          if (eventSink && attemptId) {
+            eventSink({
+              type: "tool-call",
+              agent: this.name,
+              stage: ctx.stage,
+              attemptId,
+              call,
+            });
+          }
+        },
+        ...(this.streamsText
+          ? {
+              onTextDelta: (delta: string) => {
+                if (!options.suppressText) emitText(delta);
+              },
+            }
+          : {}),
+      });
     };
 
-    let result = await dispatch(messages);
+    // Native read tools run in a distinct discovery phase. This is the only
+    // way to guarantee both properties at once: exploratory text can never
+    // pollute the chapter stream, while the subsequent tool-free prose call
+    // remains truly incremental and abort-safe.
+    let activeMessages = hasNativeToolLoop
+      ? withToolDiscoveryInstruction(messages)
+      : messages;
+    let result = await dispatch(activeMessages, {
+      suppressText: hasNativeToolLoop,
+    });
+
+    if (maxToolRounds > 0 && toolHost) {
+      let toolRounds = 0;
+      while ((result.toolCalls?.length ?? 0) > 0) {
+        if (toolRounds >= maxToolRounds) {
+          throw new Error(
+            `${this.name}: max Codex tool rounds exceeded (${maxToolRounds})`,
+          );
+        }
+        toolRounds += 1;
+        const calls = result.toolCalls ?? [];
+        activeMessages = [
+          ...activeMessages,
+          {
+            role: "assistant",
+            content: renderAssistantToolTurn(result.content, calls),
+          },
+        ];
+
+        for (const call of calls) {
+          if (!emittedToolCallIds.has(call.id) && eventSink && attemptId) {
+            eventSink({
+              type: "tool-call",
+              agent: this.name,
+              stage: ctx.stage,
+              attemptId,
+              call,
+            });
+          }
+          const toolResult = await executeAgentToolSafely(toolHost, call);
+          if (eventSink && attemptId) {
+            eventSink({
+              type: "tool-result",
+              agent: this.name,
+              stage: ctx.stage,
+              attemptId,
+              toolCallId: call.id,
+              result: toolResult,
+            });
+          }
+          activeMessages = [
+            ...activeMessages,
+            {
+              role: "user",
+              content: `[tool ${call.name} result]\n${toolResult.content}`,
+            },
+          ];
+        }
+        result = await dispatch(activeMessages, {
+          suppressText: true,
+        });
+      }
+    }
+
+    if (hasNativeToolLoop) {
+      activeMessages = [
+        ...activeMessages,
+        { role: "assistant", content: "READY_TO_WRITE" },
+        {
+          role: "user",
+          content:
+            "Codex 查询阶段已经结束。现在禁止再调用工具，立即按最初要求输出完整章节正文。",
+        },
+      ];
+      result = await dispatch(activeMessages, { includeTools: false });
+    }
 
     // Length-continuation stitching (spec 2026-07-04, writer only via the
     // maxLengthContinuations knob): providers with a hard output cap (e.g.
@@ -239,11 +341,14 @@ export abstract class BaseAgent<TIn, TOut>
       ) {
         rounds += 1;
         const continuationMessages: AgentMessage[] = [
-          ...messages,
+          ...activeMessages,
           { role: "assistant", content: accumulated },
           { role: "user", content: this.buildLengthContinuationMessage(input) },
         ];
-        result = await dispatch(continuationMessages);
+        // Once the model has begun final prose, continuation calls are
+        // text-only. Leaving tools attached here would permit an ignored tool
+        // call outside the bounded Codex loop.
+        result = await dispatch(continuationMessages, { includeTools: false });
         if (result.content.length === 0) {
           // Empty round: the model emitted no text at all (e.g. a
           // reasoning-mode route burning its whole output budget on hidden
@@ -283,9 +388,9 @@ export abstract class BaseAgent<TIn, TOut>
         if (attempt >= this.maxSelfRepairs) throw parseError;
         const corrective = this.buildCorrectiveMessage(parseError, raw, input);
         const repairReq = {
-          ...req,
+          ...textOnlyReq,
           messages: [
-            ...messages,
+            ...activeMessages,
             { role: "assistant" as const, content: raw },
             { role: "user" as const, content: corrective },
           ],
@@ -339,6 +444,38 @@ export abstract class BaseAgent<TIn, TOut>
       language: this.language,
       domain: this.domain,
     });
+  }
+}
+
+function renderAssistantToolTurn(
+  content: string,
+  calls: readonly ToolCall[],
+): string {
+  const renderedCalls = calls
+    .map((call) => `[tool ${call.name} call] ${JSON.stringify(call.arguments)}`)
+    .join("\n");
+  return content.trim().length > 0
+    ? `${content}\n\n${renderedCalls}`
+    : renderedCalls;
+}
+
+async function executeAgentToolSafely(
+  toolHost: NonNullable<AgentContext["toolHost"]>,
+  call: ToolCall,
+): Promise<AgentToolResult> {
+  try {
+    return await toolHost.executeTool(call);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      content: `ERROR: ${message}`,
+      error: {
+        code: "tool_execution_error",
+        message,
+        retryable: false,
+      },
+    };
   }
 }
 
@@ -484,6 +621,23 @@ function hasStandaloneSectionTag(raw: string, tag: string): boolean {
 
 function proseEndTagForAgent(agent: AgentName): string | undefined {
   return agentOutputContract(agent).sentinel;
+}
+
+function withToolDiscoveryInstruction(messages: AgentMessage[]): AgentMessage[] {
+  const instruction =
+    "写正文前先判断是否需要查询 Codex：需要时只调用 search_codex/read_codex_entry；"
+    + "无需查询或查询完成时只回复 READY_TO_WRITE。此阶段严禁输出章节标题或正文。";
+  const out = [...messages];
+  const last = out.at(-1);
+  if (last?.role === "user") {
+    out[out.length - 1] = {
+      ...last,
+      content: `${last.content}\n\n${instruction}`,
+    };
+  } else {
+    out.push({ role: "user", content: instruction });
+  }
+  return out;
 }
 
 /** Stops worth an append-mode continuation: the provider cut the output

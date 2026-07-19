@@ -63,6 +63,31 @@ function worldRule(revealChapter: number): CodexEntry {
   } as CodexEntry;
 }
 
+function futureHook(): CodexEntry {
+  return {
+    id: "codex:hook:future",
+    kind: "hook",
+    name: "未来暗线",
+    version: 1,
+    aliases: [],
+    tags: [],
+    status: "active",
+    revealChapter: 99,
+    links: [],
+    source: "architect",
+    legacyKeys: [],
+    createdAt: "t",
+    updatedAt: "t",
+    data: {
+      description: "FUTURE_PLANNER_HOOK_MUST_NOT_LEAK",
+      type: "mystery",
+      startChapter: 1,
+      hookStatus: "planted",
+      lastAdvancedChapter: 1,
+    },
+  } as CodexEntry;
+}
+
 describe("buildPlannerContext codex integration", () => {
   it("uses legacy roles before codex is seeded", () => {
     const slots = buildPlannerContext(
@@ -100,5 +125,33 @@ describe("buildPlannerContext codex integration", () => {
     );
 
     expect(slots.codexConstraints).toContain("不得越化境");
+  });
+
+  it("reveal-gates projected characters and hooks before Planner memo assembly", () => {
+    const futureCharacter = {
+      ...character("未来主角", "FUTURE_PLANNER_CHARACTER_MUST_NOT_LEAK"),
+      revealChapter: 99,
+      data: {
+        role: "protagonist",
+        contrastDetail: "FUTURE_PLANNER_CHARACTER_MUST_NOT_LEAK",
+        currentState: "FUTURE_STATE_MUST_NOT_LEAK",
+        knownInfo: [],
+        unknownInfo: [],
+        behavioralConstraints: [],
+      },
+    } as CodexEntry;
+    const state = stateWith({ codexSeeded: true });
+    const codex = [futureCharacter, futureHook()];
+    const slots = buildPlannerContext(
+      state,
+      5,
+      codex,
+      buildNarrativeReadModel({ state, codexEntries: codex }),
+    );
+
+    expect(slots.protagonistState).toBeUndefined();
+    expect(slots.relevantThreads).toBeUndefined();
+    expect(slots.recyclableHooks).toBeUndefined();
+    expect(JSON.stringify(slots)).not.toContain("FUTURE_");
   });
 });

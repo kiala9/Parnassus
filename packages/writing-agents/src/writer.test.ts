@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentContext, AgentRuntimeRequest } from "@muses/writing-core";
 import { ContractViolationError, EventBus } from "@muses/writing-core";
-import type { RouteSpec } from "@muses/writing-contracts";
+import type { RouteSpec, WriterCodexContext } from "@muses/writing-contracts";
 import type { ComposerOutput } from "./composer.js";
 import type { PlannerOutput } from "./planner.js";
 import { ScriptedRuntime } from "./test-runtime.js";
@@ -406,5 +406,183 @@ describe("writer renders rule-stack hard/soft/diagnostic (P7-2 P0a)", () => {
         } as never,
       });
     }).not.toThrow();
+  });
+});
+
+describe("writer renders the unique P9 Codex package", () => {
+  it("puts every selected character depth field into the actual Writer request", () => {
+    const writer = new WriterAgent();
+    const writerCodexContext = {
+      hardRules: ["CANONICAL_HARD_RULE"],
+      selectedCharacters: [
+        {
+          id: "codex:character:shen",
+          name: "CANON_NAME",
+          role: "protagonist",
+          motivation: {
+            surface: "MOTIVATION_SURFACE",
+            hidden: "MOTIVATION_HIDDEN",
+          },
+          voice: {
+            catchphrases: ["VOICE_CATCHPHRASE"],
+            dialectHints: ["VOICE_DIALECT"],
+            forbiddenWords: ["VOICE_FORBIDDEN"],
+            sentenceLength: "short",
+            formalityLevel: 3,
+          },
+          weaknesses: ["CHAR_WEAKNESS"],
+          blindSpots: ["CHAR_BLIND_SPOT"],
+          quirkAllowlist: ["CHAR_QUIRK"],
+          signatureTics: ["CHAR_TIC"],
+          growthCurrentStage: "GROWTH_CURRENT",
+          growthArc: {
+            initialFlaw: "GROWTH_FLAW",
+            currentStage: "GROWTH_ARC_STAGE",
+            milestoneChapters: [3, 9],
+          },
+          behavioralConstraints: ["BEHAVIOR_CONSTRAINT"],
+          excerpt: "SAFE_STATE_EXCERPT",
+        },
+      ],
+      cheats: [
+        {
+          id: "codex:cheat:eye",
+          name: "CHEAT_NAME",
+          definition: {
+            cheatType: "innate",
+            maxLevel: 3,
+            currentLevel: 2,
+            progress: "CHEAT_PROGRESS",
+            abilities: ["CHEAT_ABILITY"],
+            usageConstraints: ["CHEAT_USAGE"],
+            sideEffects: ["CHEAT_DEFINITION_SIDE_EFFECT"],
+          },
+          constraints: ["CHEAT_CONSTRAINT"],
+          sideEffects: ["CHEAT_SIDE_EFFECT"],
+        },
+      ],
+      glossary: [
+        {
+          id: "codex:glossary:qi",
+          name: "GLOSSARY_NAME",
+          fields: { GLOSSARY_TERM: "GLOSSARY_DEFINITION" },
+        },
+      ],
+      trace: {
+        budgetTokens: 2000,
+        usedTokens: 100,
+        included: [],
+        dropped: [],
+      },
+    } satisfies WriterCodexContext;
+    const legacy = buildComposerOutput();
+    const msg = (
+      writer as unknown as { buildUserMessage(input: WriterInput): string }
+    ).buildUserMessage({
+      targetWords: 3000,
+      memo: "本章备忘",
+      context: {
+        ...legacy,
+        writerCodexContext,
+        contextPackage: {
+          ...legacy.contextPackage,
+          relevantRoles: [{ name: "LEGACY_ROLE_SHOULD_BE_HIDDEN", content: "旧档案" }],
+          relevantCharacters: [
+            {
+              id: "legacy-character",
+              name: "UNACCEPTED_CHARACTER_SHOULD_BE_HIDDEN",
+              role: "ally",
+              tags: [],
+              aliases: [],
+              knownInfo: [],
+              unknownInfo: [],
+            },
+          ],
+        },
+        ruleStack: {
+          ...legacy.ruleStack,
+          hard: ["GENERIC_NON_CODEX_RULE", "[设定·旧链] LEGACY_RULE_SHOULD_BE_HIDDEN"],
+        },
+      },
+    });
+
+    for (const marker of [
+      "CANONICAL_HARD_RULE",
+      "CANON_NAME",
+      "MOTIVATION_SURFACE",
+      "MOTIVATION_HIDDEN",
+      "VOICE_CATCHPHRASE",
+      "VOICE_DIALECT",
+      "VOICE_FORBIDDEN",
+      "short",
+      "3",
+      "CHAR_WEAKNESS",
+      "CHAR_BLIND_SPOT",
+      "CHAR_QUIRK",
+      "CHAR_TIC",
+      "GROWTH_CURRENT",
+      "GROWTH_FLAW",
+      "BEHAVIOR_CONSTRAINT",
+      "SAFE_STATE_EXCERPT",
+      "CHEAT_NAME",
+      "CHEAT_ABILITY",
+      "CHEAT_PROGRESS",
+      "等级 2/3",
+      "CHEAT_CONSTRAINT",
+      "CHEAT_SIDE_EFFECT",
+      "GLOSSARY_NAME",
+      "GLOSSARY_TERM",
+      "GLOSSARY_DEFINITION",
+      "GENERIC_NON_CODEX_RULE",
+    ]) {
+      expect(msg).toContain(marker);
+    }
+    expect(msg).not.toContain("LEGACY_ROLE_SHOULD_BE_HIDDEN");
+    expect(msg).not.toContain("UNACCEPTED_CHARACTER_SHOULD_BE_HIDDEN");
+    expect(msg).not.toContain("LEGACY_RULE_SHOULD_BE_HIDDEN");
+  });
+
+  it("uses the pre-P9 checkpoint fields once when writerCodexContext is absent", () => {
+    const writer = new WriterAgent();
+    const legacy = buildComposerOutput();
+    const msg = (
+      writer as unknown as { buildUserMessage(input: WriterInput): string }
+    ).buildUserMessage({
+      targetWords: 3000,
+      memo: "旧 checkpoint",
+      context: {
+        ...legacy,
+        contextPackage: {
+          ...legacy.contextPackage,
+          relevantRoles: [{ name: "LEGACY_ROLE_ONCE", content: "LEGACY_PROFILE_ONCE" }],
+          relevantCharacters: [
+            {
+              id: "legacy-character",
+              name: "LEGACY_CHARACTER_ONCE",
+              role: "ally",
+              tags: [],
+              aliases: [],
+              knownInfo: [],
+              unknownInfo: [],
+              currentState: "LEGACY_STATE_ONCE",
+            },
+          ],
+        },
+        ruleStack: {
+          ...legacy.ruleStack,
+          hard: ["[设定·旧链] LEGACY_RULE_ONCE"],
+        },
+      },
+    });
+
+    for (const marker of [
+      "LEGACY_ROLE_ONCE",
+      "LEGACY_PROFILE_ONCE",
+      "LEGACY_CHARACTER_ONCE",
+      "LEGACY_STATE_ONCE",
+      "LEGACY_RULE_ONCE",
+    ]) {
+      expect(msg.match(new RegExp(marker, "g"))).toHaveLength(1);
+    }
   });
 });

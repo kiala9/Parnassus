@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compileContext, type CompileContextInput } from "./compile.js";
+import { buildNarrativeReadModel } from "./read-model.js";
 import { emptyRuntimeState, type RuntimeState, type TemporalFact } from "@muses/writing-contracts";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
@@ -29,6 +30,26 @@ describe("compileContext L1 long-term", () => {
     expect(ids).toContain("bible/storyFrame");
     expect(ids).toContain("bible/bookRules");
     expect(out.longTerm.every((i) => i.layer === "long_term" && i.reason.length > 0)).toBe(true);
+  });
+
+  it("does not expose legacy bookRules after Codex becomes canonical", () => {
+    const state = stateWith({
+      codexSeeded: true,
+      bookBible: {
+        storyFrame: "少年逆袭",
+        volumeMap: "",
+        roles: "",
+        bookRules: "LEGACY_RULE_MUST_NOT_REACH_WRITER",
+        rawPendingHooks: "",
+      },
+    });
+    const out = compileContext(input({
+      state,
+      readModel: buildNarrativeReadModel({ state, codexEntries: [] }),
+    }));
+    expect(out.longTerm.map((item) => item.sourceId)).toContain("bible/storyFrame");
+    expect(out.longTerm.map((item) => item.sourceId)).not.toContain("bible/bookRules");
+    expect(JSON.stringify(out)).not.toContain("LEGACY_RULE_MUST_NOT_REACH_WRITER");
   });
 
   it("includes world_rule / character_core facts via retrieve, reason = explanation", () => {

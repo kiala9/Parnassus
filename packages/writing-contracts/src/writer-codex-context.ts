@@ -102,6 +102,8 @@ export const WriterCodexCharacterSlotSchema = z
     growthCurrentStage: z.string().optional(),
     growthArc: CharacterGrowthArcSchema.optional(),
     behavioralConstraints: z.array(z.string()).default([]),
+    /** Lossless V1 role profile after migration; absent for native V2 roles. */
+    legacyRoleContent: z.string().optional(),
     excerpt: z.string().optional(),
   })
   .strict();

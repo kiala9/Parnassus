@@ -2492,6 +2492,29 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
     expect(labels).toContain("角色设定 · 叶一");
     expect(labels).toContain("角色设定 · 赵伯");
   });
+
+  it("includes the unique Writer Codex package as composer sources", () => {
+    const sources = buildComposerSourcesForTest({
+      contextPackage: {
+        recentSummaries: [],
+        relevantHooks: [],
+        relevantCharacters: [],
+        relevantRoles: [],
+      },
+      writerCodexContext: {
+        selectedCharacters: [{ name: "沈砚" }],
+        cheats: [{ name: "鉴物系统" }],
+        glossary: [{ name: "灵气" }],
+      },
+      ruleStack: { styleSpec: [] },
+      styleAnchors: [],
+    });
+    expect(sources.map((source) => source.label)).toEqual([
+      "Codex 角色 · 沈砚",
+      "Codex 金手指 · 鉴物系统",
+      "Codex 术语 · 灵气",
+    ]);
+  });
 });
 
 // ---------------------------------------------------------------------------

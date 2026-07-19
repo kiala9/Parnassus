@@ -6,7 +6,13 @@ import {
 import { shouldUseLegacyRoles } from "../codex/roles-source.js";
 import { isCodexRevealed } from "../codex/codex-select.js";
 import { extractSection, parseRoles, protagonistName } from "./bible.js";
-import { resolveChars, resolveHooks, resolveSummaries, type NarrativeReadModel } from "./read-model.js";
+import {
+  filterNarrativeReadModelForCodexChapter,
+  resolveChars,
+  resolveHooks,
+  resolveSummaries,
+  type NarrativeReadModel,
+} from "./read-model.js";
 
 export interface PlannerContextSlots {
   arcFocus?: string;
@@ -32,6 +38,10 @@ export function buildPlannerContext(
   const revealedCodex = (codex ?? []).filter(
     (e) => e.status !== "archived" && isCodexRevealed(e, chapter),
   );
+  const effectiveReadModel =
+    state.codexSeeded && codex !== undefined && readModel !== undefined
+      ? filterNarrativeReadModelForCodexChapter(readModel, codex, chapter)
+      : readModel;
 
   if (volumeMap.trim()) slots.arcFocus = volumeMap.trim();
 
@@ -40,9 +50,9 @@ export function buildPlannerContext(
     : renderCodexRolesForPlanner(revealedCodex);
   const proto = protagonistName(bb.bookRules ?? "");
   const protoRole = roles.find((role) => role.name === proto) ?? roles.find((role) => role.tier === "major");
-  const characters = resolveChars(readModel, state);
-  const summaries = resolveSummaries(readModel, state);
-  const hooks = resolveHooks(readModel, state);
+  const characters = resolveChars(effectiveReadModel, state);
+  const summaries = resolveSummaries(effectiveReadModel, state);
+  const hooks = resolveHooks(effectiveReadModel, state);
 
   const protoChar = characters.find((character) =>
     character.role === "protagonist"
