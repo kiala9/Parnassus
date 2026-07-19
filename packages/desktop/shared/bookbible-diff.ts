@@ -3,15 +3,15 @@ import type {
   BookBibleDraftContent,
   BookBibleDraftEditableContent,
 } from './ipc-contract'
+import {
+  assertSameFoundationVersion,
+  parseFoundationContent,
+  readWorkshopSection,
+  workshopSectionsFor,
+  type WorkshopSectionId,
+} from './bookbible-draft-content'
 
-const FIELDS = [
-  'storyFrame',
-  'volumeMap',
-  'roles',
-  'bookRules',
-  'pendingHooks',
-] as const
-type Field = (typeof FIELDS)[number]
+type Field = WorkshopSectionId
 
 export interface FieldDiffStats {
   field: Field
@@ -40,11 +40,29 @@ export function computeDiffStats(
   parent: BookBibleDraftContent | BookBibleDraftEditableContent,
   child: BookBibleDraftContent | BookBibleDraftEditableContent,
 ): FieldDiffStats[] {
-  return FIELDS.map((field) => {
-    const p = (parent[field] ?? '').toString()
-    const c = (child[field] ?? '').toString()
+  const parsedParent = parseEditableContent(parent)
+  const parsedChild = parseEditableContent(child)
+  assertSameFoundationVersion(parsedParent, parsedChild)
+  return workshopSectionsFor(parsedParent).map((field) => {
+    const p = readWorkshopSection(parsedParent, field)
+    const c = readWorkshopSection(parsedChild, field)
     if (p === c) return { field, added: 0, removed: 0 }
     return diffOneField(p, c, field)
+  })
+}
+
+function parseEditableContent(
+  content: BookBibleDraftContent | BookBibleDraftEditableContent,
+) {
+  if ('schemaVersion' in content && content.schemaVersion === 2) {
+    return parseFoundationContent(content)
+  }
+  return parseFoundationContent({
+    storyFrame: content.storyFrame,
+    volumeMap: content.volumeMap,
+    roles: content.roles,
+    bookRules: content.bookRules,
+    pendingHooks: content.pendingHooks,
   })
 }
 

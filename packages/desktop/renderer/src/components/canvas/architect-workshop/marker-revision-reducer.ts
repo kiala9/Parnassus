@@ -1,14 +1,14 @@
 import type {
-  BookBibleDraftEditableContent,
   BookBibleRevisionOperation,
   BookBibleRevisionPhase,
   MarkerIssue,
   MarkerIssueStates,
   MarkerResult,
   SectionRevisionChange,
+  EditableField,
 } from '../../../../../shared/ipc-contract'
 
-export type EditableField = keyof BookBibleDraftEditableContent
+export type { EditableField } from '../../../../../shared/ipc-contract'
 
 export interface RevisionSessionState {
   issueId: string

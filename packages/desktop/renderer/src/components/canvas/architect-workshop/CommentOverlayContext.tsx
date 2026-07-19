@@ -13,10 +13,10 @@ import {
   type WheelEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
-import type { EditableField } from './draft-edit-reducer'
+import type { WorkshopSectionField } from './workshop-section'
 
 export type FloatingCommentSection = Extract<
-  EditableField,
+  WorkshopSectionField,
   'storyFrame' | 'bookRules' | 'pendingHooks' | 'volumeMap'
 >
 
@@ -144,7 +144,7 @@ export function CommentOverlayProvider({
   deckRef,
   children,
 }: {
-  activeSection: EditableField
+  activeSection: WorkshopSectionField
   scopeKey: string
   deckRef: RefObject<HTMLDivElement | null>
   children: ReactNode

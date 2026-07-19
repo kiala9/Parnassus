@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useReducer } from 'react'
 import { createPortal } from 'react-dom'
-import type { BookBibleFormatReport } from '@muses/writing-formats'
+import {
+  encodeStoryFrameDocumentV2,
+  parseStoryFrameDocumentV2,
+  type BookBibleFormatReport,
+} from '@muses/writing-formats'
+import type {
+  ArchitectCodexEntries,
+  StoryFrameSemanticTarget,
+  StoryFrameDocumentV2,
+  StoryFramePartialDocument,
+} from '@muses/writing-contracts'
 import type {
   BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
@@ -21,7 +31,21 @@ import {
 import { DraftStrip } from './DraftStrip'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 
-import { SectionPanel } from './SectionPanel'
+import {
+  SectionPanel,
+  type SectionPanelCustomBodyContext,
+  type SectionPanelProps,
+} from './SectionPanel'
+import {
+  isStoryFramePartialDocument,
+  StoryFrameV2Board,
+  type StoryFrameFocusRequest,
+} from './StoryFrameV2Board'
+import {
+  ArchitectCodexDraftPanel,
+  parseArchitectCodexEntries,
+  type ArchitectCodexEntriesParseResult,
+} from './ArchitectCodexDraftPanel'
 import { AuditPanel } from './AuditPanel'
 import { AuditPreviewIsland } from './AuditPreviewIsland'
 import { WorkshopFooter } from './WorkshopFooter'
@@ -32,8 +56,17 @@ import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionConte
 import {
   hasDirtyFields as computeHasDirtyFields,
   type DraftEditState,
+  type DraftEditableField,
   type EditableField,
 } from './draft-edit-reducer'
+import {
+  isFoundationV2Content,
+  parseEditableFoundationContent,
+  readWorkshopSection,
+  sectionFingerprint,
+  workshopSectionsFor,
+  type WorkshopSectionId,
+} from '../../../../../shared/bookbible-draft-content'
 import { isLocked as computeMarkerLocked } from './marker-revision-reducer'
 import { useDraftAutoSave, getBookBibleClientSessionId } from '../../../hooks/use-draft-autosave'
 import {
@@ -50,8 +83,10 @@ import {
   pickAcceptFormatRepairField,
   seedEditableFromAcceptFormatReport,
   selectMatchingSectionReport,
+  sectionOriginalSource,
   type StructuredLocalEditorState,
 } from './format-report-ui'
+import { readSemanticTarget } from './semantic-marker-target'
 
 export interface ArchitectWorkshopProps {
   onClose?: () => void
@@ -59,25 +94,17 @@ export interface ArchitectWorkshopProps {
   bookTitle: string
 }
 
-const EDITABLE_FIELDS: readonly EditableField[] = [
-  'storyFrame',
-  'volumeMap',
-  'roles',
-  'bookRules',
-  'pendingHooks',
-]
-
-const SECTION_LABELS: Readonly<Record<EditableField, string>> = {
-  storyFrame: '世界设定',
+const SECTION_LABELS: Readonly<Record<WorkshopSectionId, string>> = {
+  storyFrame: 'Story Frame',
   volumeMap: '卷纲',
   roles: '角色',
   bookRules: '规则',
+  codexEntries: 'Codex 草稿',
   pendingHooks: '初始伏笔',
 }
 
 function extractEditable(draft: BookBibleDraftWithDiff): BookBibleDraftEditableContent {
-  const { storyFrame, volumeMap, roles, bookRules, pendingHooks } = draft.architectOutput
-  return { storyFrame, volumeMap, roles, bookRules, pendingHooks }
+  return parseEditableFoundationContent(draft.architectOutput)
 }
 
 interface DraftSyncSnapshot {
@@ -88,7 +115,64 @@ interface DraftSyncSnapshot {
 }
 
 function editableFingerprint(content: BookBibleDraftEditableContent): string {
-  return EDITABLE_FIELDS.map((field) => `${field}:${content[field]}`).join('\u001f')
+  return workshopSectionsFor(content)
+    .map((field) => `${field}:${sectionFingerprint(content, field)}`)
+    .join('\u001f')
+}
+
+type StoryFrameBoardDocument = StoryFrameDocumentV2 | StoryFramePartialDocument
+
+function parseStoryFrameBoardDocument(raw: string): StoryFrameBoardDocument | null {
+  try {
+    return parseStoryFrameDocumentV2(raw).document
+  } catch {
+    return null
+  }
+}
+
+function parseCodexPanelEntries(
+  rawBuffer: string | undefined,
+  canonical: ArchitectCodexEntries,
+): unknown {
+  if (rawBuffer === undefined || rawBuffer.trim().length === 0) return canonical
+  try {
+    return JSON.parse(rawBuffer) as unknown
+  } catch {
+    return rawBuffer
+  }
+}
+
+function parseCodexRepairRaw(raw: string): ArchitectCodexEntriesParseResult {
+  let decoded: unknown
+  try {
+    decoded = JSON.parse(raw) as unknown
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : 'JSON 解析失败',
+    }
+  }
+  return parseArchitectCodexEntries(decoded)
+}
+
+function blockedCodexOriginalSource(
+  report: BookBibleFormatReport | null | undefined,
+): string | null {
+  if (!isSectionFormatBlocked(report?.codexEntries)) return null
+  return sectionOriginalSource(report?.codexEntries)
+}
+
+function storyFrameFocusRequest(
+  context: SectionPanelCustomBodyContext,
+): StoryFrameFocusRequest | null {
+  if (!context.scrollRequest || !context.scrollIssue) return null
+  const target = readSemanticTarget(context.scrollIssue)
+  if (!target || target.section !== 'story_frame') return null
+  const storyTarget: StoryFrameSemanticTarget = target
+  return {
+    target: storyTarget,
+    nonce: context.scrollRequest.nonce,
+  }
 }
 
 function sameDraftSyncSnapshot(
@@ -316,7 +400,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     revisionSessionIdsRef.current.clear()
   }, [bookId])
 
-  const [activeSection, setActiveSection] = useState<EditableField>('storyFrame')
+  const [activeSection, setActiveSection] = useState<DraftEditableField>('storyFrame')
+  const [selectedCodexEntryId, setSelectedCodexEntryId] = useState<string | null>(null)
 
   const [sectionProgress, setSectionProgress] = useState<
     Record<string, 'empty' | 'partial' | 'complete'> | null
@@ -344,8 +429,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
    * parent editDraft is unchanged (serializer refused onContentChange).
    */
   const [structuredLocalState, setStructuredLocalState] = useState<
-    Partial<Record<'pendingHooks' | 'volumeMap', StructuredLocalEditorState>>
+    Partial<Record<'pendingHooks' | 'volumeMap' | 'codexEntries', StructuredLocalEditorState>>
   >({})
+  /** Invalid codex report source stays renderer-local until strict JSON succeeds. */
+  const [codexRepairRaw, setCodexRepairRaw] = useState<string | null>(null)
+  const [codexRepairResolved, setCodexRepairResolved] = useState(false)
   const draftSyncSnapshotRef = useRef<DraftSyncSnapshot | null>(null)
 
   const clearFormatRepairLifecycle = useCallback(() => {
@@ -354,7 +442,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   }, [])
 
   const handleStructuredLocalStateChange = useCallback((
-    field: 'pendingHooks' | 'volumeMap',
+    field: 'pendingHooks' | 'volumeMap' | 'codexEntries',
     state: StructuredLocalEditorState,
   ): void => {
     setStructuredLocalState((prev) => {
@@ -373,6 +461,54 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       setRepairAuditTarget(null)
     }
   }, [])
+
+  const startCodexRepair = useCallback((raw: string): void => {
+    setCodexRepairResolved(false)
+    setCodexRepairRaw(raw)
+    handleStructuredLocalStateChange('codexEntries', {
+      unpersisted: true,
+      serializable: parseCodexRepairRaw(raw).ok,
+    })
+  }, [handleStructuredLocalStateChange])
+
+  const clearCodexRepair = useCallback((): void => {
+    setCodexRepairRaw(null)
+    setCodexRepairResolved(false)
+    setStructuredLocalState((prev) => {
+      if (!prev.codexEntries) return prev
+      const next = { ...prev }
+      delete next.codexEntries
+      return next
+    })
+  }, [])
+
+  const finishCodexRepair = useCallback((): void => {
+    setCodexRepairRaw(null)
+    setCodexRepairResolved(true)
+    setStructuredLocalState((prev) => {
+      if (!prev.codexEntries) return prev
+      const next = { ...prev }
+      delete next.codexEntries
+      return next
+    })
+  }, [])
+
+  const handleCodexRepairRawChange = useCallback((raw: string): void => {
+    setCodexRepairRaw(raw)
+    const parsed = parseCodexRepairRaw(raw)
+    if (!parsed.ok || editState.mode !== 'working') {
+      handleStructuredLocalStateChange('codexEntries', {
+        unpersisted: true,
+        serializable: parsed.ok,
+      })
+      return
+    }
+
+    editDispatch({ type: 'UPDATE_CODEX_ENTRIES', entries: parsed.entries })
+    finishCodexRepair()
+    setRepairAuditTarget(null)
+    setAutoSaveError(null)
+  }, [editDispatch, editState.mode, finishCodexRepair, handleStructuredLocalStateChange])
 
   const refreshWorkingFormatReport = useCallback(async (draftIndex: number): Promise<void> => {
     const sidecar = await window.muses?.pipeline.readWorkingSidecar(bookId, draftIndex)
@@ -433,9 +569,10 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     let cancelled = false
     setWorkingFormatReport(undefined)
     clearFormatRepairLifecycle()
+    clearCodexRepair()
     void openDraft(activeIndex).then((d) => { if (!cancelled) setActiveDraft(d) })
     return () => { cancelled = true }
-  }, [activeIndex, activeStatus, activeScore, openDraft, clearFormatRepairLifecycle])
+  }, [activeIndex, activeStatus, activeScore, openDraft, clearCodexRepair, clearFormatRepairLifecycle])
 
   // Sync editState scope to externally changed draft data. Revision
   // navigation inside an already-synced draft is handled by SWITCH_REVISION;
@@ -506,12 +643,16 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     if (
       report
       && (
-        isSectionFormatBlocked(report.pendingHooks)
+        isSectionFormatBlocked(report.storyFrame)
+        || isSectionFormatBlocked(report.codexEntries)
+        || isSectionFormatBlocked(report.pendingHooks)
         || isSectionFormatBlocked(report.volumeMap)
       )
     ) {
       setFormatRepairSession(true)
     }
+    const codexSource = blockedCodexOriginalSource(report)
+    if (codexSource !== null) startCodexRepair(codexSource)
     editDispatch({
       type: 'SIDECAR_RESTORED',
       sidecar: sidecarPending.sidecar,
@@ -519,7 +660,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       draftIndex: sidecarPending.draftIndex,
     })
     setSidecarPending(null)
-  }, [sidecarPending, editDispatch])
+  }, [sidecarPending, editDispatch, startCodexRepair])
 
   const handleDiscardSidecar = useCallback(async () => {
     if (!sidecarPending || !activeDraft) return
@@ -528,6 +669,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     setSidecarPending(null)
     setWorkingFormatReport(undefined)
     clearFormatRepairLifecycle()
+    clearCodexRepair()
     editDispatch({
       type: 'INIT',
       draftIndex,
@@ -536,7 +678,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     })
     invalidateDraft(draftIndex)
     void refresh()
-  }, [sidecarPending, activeDraft, bookId, editDispatch, invalidateDraft, refresh, clearFormatRepairLifecycle])
+  }, [sidecarPending, activeDraft, bookId, editDispatch, invalidateDraft, refresh, clearCodexRepair, clearFormatRepairLifecycle])
 
   // Sync marker context to the *viewed* revision (drawer selection / working
   // baseRevision), not only activeDraft.activeRevision. AI start uses
@@ -621,6 +763,12 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         ...(prev ?? {}),
         [p.field]: 'complete',
       }))
+      invalidateDraft(p.index)
+      if (p.index === activeIndex) {
+        void openDraft(p.index).then((draft) => {
+          if (draft) setActiveDraft(draft)
+        })
+      }
     })
     const offOperation = window.muses?.events.onBookBibleRevisionOperation((p) => {
       markerDispatch({
@@ -640,7 +788,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       })
     })
     return () => { offEnded?.(); offCreated?.(); offSection?.(); offOperation?.(); offDone?.() }
-  }, [bookId, state.mode, markerDispatch])
+  }, [activeIndex, bookId, invalidateDraft, markerDispatch, openDraft, state.mode])
 
   const handleRetry = async () => {
     setSectionProgress(null)
@@ -663,7 +811,23 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     }
   }
 
-  const handleToggleEdit = useCallback((field: EditableField) => {
+  const handleToggleEdit = useCallback((field: DraftEditableField) => {
+    if (
+      field === 'codexEntries'
+      && codexRepairRaw === null
+      && !codexRepairResolved
+      && !(editState.mode === 'working' && editState.editingFields.includes(field))
+    ) {
+      const revision = activeDraft?.revisions?.find(
+        (item) => item.version === resolveUiActiveRevision(editState, activeDraft),
+      )
+      const source = blockedCodexOriginalSource(workingFormatReport)
+        ?? blockedCodexOriginalSource(revision?.formatReport)
+      if (source !== null) {
+        setFormatRepairSession(true)
+        startCodexRepair(source)
+      }
+    }
     if (editState.mode === 'working') {
       editDispatch({ type: 'TOGGLE_FIELD', field })
     } else if (editState.mode === 'viewing' && activeDraft) {
@@ -673,7 +837,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         original: extractEditable(activeDraft),
       })
     }
-  }, [editState.mode, activeDraft, editDispatch])
+  }, [activeDraft, codexRepairRaw, codexRepairResolved, editDispatch, editState, startCodexRepair, workingFormatReport])
 
   const handleAcceptRevision = useCallback((field: EditableField, mergedContent: string, saveSeq: number) => {
     editDispatch({ type: 'APPLY_AI_REVISION', field, value: mergedContent, saveSeq })
@@ -696,12 +860,25 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     setFormatRepairSession(true)
     if (!target) return
 
+    if (target === 'codexEntries') {
+      const source = sectionOriginalSource(report.codexEntries)
+      if (source !== null) startCodexRepair(source)
+    }
+
     setActiveSection(target)
 
     if (editState.mode === 'working') {
       const seeded = seedEditableFromAcceptFormatReport(editState.editDraft, report, target)
-      if (seeded[target] !== editState.editDraft[target]) {
-        editDispatch({ type: 'UPDATE_FIELD', field: target, value: seeded[target] })
+      if (
+        target !== 'codexEntries'
+        && readWorkshopSection(seeded, target)
+          !== readWorkshopSection(editState.editDraft, target)
+      ) {
+        editDispatch({
+          type: 'UPDATE_FIELD',
+          field: target,
+          value: readWorkshopSection(seeded, target),
+        })
       }
       if (!editState.editingFields.includes(target)) {
         editDispatch({ type: 'TOGGLE_FIELD', field: target })
@@ -716,15 +893,23 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         field: target,
         original: base,
       })
-      if (seeded[target] !== base[target]) {
-        editDispatch({ type: 'UPDATE_FIELD', field: target, value: seeded[target] })
+      if (
+        target !== 'codexEntries'
+        && readWorkshopSection(seeded, target) !== readWorkshopSection(base, target)
+      ) {
+        editDispatch({
+          type: 'UPDATE_FIELD',
+          field: target,
+          value: readWorkshopSection(seeded, target),
+        })
       }
     }
-  }, [activeDraft, editDispatch, editState])
+  }, [activeDraft, editDispatch, editState, startCodexRepair])
 
   const handleCancelEdit = () => {
     setWorkingFormatReport(undefined)
     clearFormatRepairLifecycle()
+    clearCodexRepair()
     editDispatch({ type: 'CANCEL_EDIT' })
   }
 
@@ -735,6 +920,16 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     kind: 'commit' | 'fork',
   ): Promise<ManualSaveResult | null> => {
     if (editState.mode !== 'working' || !activeDraft || markerLocked) return null
+    const localBlocking =
+      isStructuredLocalBlocking(structuredLocalState.pendingHooks)
+      || isStructuredLocalBlocking(structuredLocalState.volumeMap)
+      || isStructuredLocalBlocking(structuredLocalState.codexEntries)
+      || unresolvedCodexRepairSource !== null
+    if (localBlocking) {
+      setAutoSaveError('结构化编辑尚未可序列化写入，请先修复当前原始内容。')
+      setRepairAuditTarget(null)
+      return null
+    }
     const payload: BookBibleDraftEditableContent = { ...editState.editDraft }
     const draftIndex = activeDraft.index
     const saveSeq = reserveClientSaveSeq(Math.max(
@@ -764,6 +959,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         revision: r.revision,
       }
       setWorkingFormatReport(undefined)
+      if (codexRepairResolved) finishCodexRepair()
+      else clearCodexRepair()
       // Ordinary Save during repair → audit-only retry target (no duplicate save).
       if (formatRepairSession) setRepairAuditTarget(saved)
       editDispatch({
@@ -812,6 +1009,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       await window.muses?.pipeline.reauditDraft(bookId, draftIndex, revision, mode)
       if (!mountedRef.current) return false
       setWorkingFormatReport(undefined)
+      clearCodexRepair()
       dispatch({ type: 'RUN_OK' })
       openTab('架构评审')
       await refreshActiveDraft()
@@ -858,9 +1056,36 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const handleCompleteAndAudit = async () => {
     if (activeIndex === null || !activeDraft || markerLocked) return
 
+    if (!codexRepairResolved && codexRepairRaw === null) {
+      const revision = activeDraft.revisions?.find(
+        (item) => item.version === resolveUiActiveRevision(editState, activeDraft),
+      )
+      const source = blockedCodexOriginalSource(workingFormatReport)
+        ?? blockedCodexOriginalSource(revision?.formatReport)
+      if (source !== null) {
+        setFormatRepairSession(true)
+        setActiveSection('codexEntries')
+        startCodexRepair(source)
+        if (editState.mode === 'viewing') {
+          editDispatch({
+            type: 'START_EDIT',
+            field: 'codexEntries',
+            original: editState.original,
+          })
+        } else if (
+          editState.mode === 'working'
+          && !editState.editingFields.includes('codexEntries')
+        ) {
+          editDispatch({ type: 'TOGGLE_FIELD', field: 'codexEntries' })
+        }
+        return
+      }
+    }
+
     const localBlocking =
       isStructuredLocalBlocking(structuredLocalState.pendingHooks)
       || isStructuredLocalBlocking(structuredLocalState.volumeMap)
+      || isStructuredLocalBlocking(structuredLocalState.codexEntries)
 
     // Visible local form is dirty or serializer-invalid: never audit/save the
     // stale parent revision while ignoring what the user sees.
@@ -1017,15 +1242,62 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
 
   const hasDirtyFields = computeHasDirtyFields(editState)
   const markerLocked = computeMarkerLocked(markerState)
+  const uiActiveRevision = resolveUiActiveRevision(editState, activeDraft)
+  const revisionFormatReport = activeDraft?.revisions?.find(
+    (revision) => revision.version === uiActiveRevision,
+  )?.formatReport
+  const unresolvedCodexRepairSource = codexRepairResolved
+    ? null
+    : codexRepairRaw
+      ?? blockedCodexOriginalSource(workingFormatReport)
+      ?? blockedCodexOriginalSource(revisionFormatReport)
+  const structuredLocalBlocking =
+    isStructuredLocalBlocking(structuredLocalState.pendingHooks)
+    || isStructuredLocalBlocking(structuredLocalState.volumeMap)
+    || isStructuredLocalBlocking(structuredLocalState.codexEntries)
+    || unresolvedCodexRepairSource !== null
   const hasWorkingSidecar = activeSummary?.hasWorkingDraft ?? false
-  const sectionMeta = useMemo<Readonly<Record<EditableField, SectionDeckMeta>>>(() => {
+  const editStateMatchesViewer =
+    activeDraft !== null &&
+    (editState.mode === 'idle' || editState.draftIndex === activeDraft.index)
+  const viewerRevision = activeDraft === null
+    ? 1
+    : editStateMatchesViewer
+      ? uiActiveRevision
+      : activeDraft.activeRevision ?? 1
+  const viewedEditable = activeDraft === null
+    ? null
+    : editStateMatchesViewer &&
+        (editState.mode === 'working' || editState.mode === 'saving')
+      ? editState.editDraft
+      : editState.mode === 'viewing' && editStateMatchesViewer
+        ? editState.original
+        : extractEditable(activeDraft)
+  const workshopFields = useMemo<readonly WorkshopSectionId[]>(
+    () => viewedEditable ? workshopSectionsFor(viewedEditable) : [],
+    [viewedEditable],
+  )
+  const displayedActiveSection = workshopFields.includes(activeSection)
+    ? activeSection
+    : 'storyFrame'
+
+  useEffect(() => {
+    if (workshopFields.length === 0 || workshopFields.includes(activeSection)) return
+    setActiveSection('storyFrame')
+  }, [activeSection, workshopFields])
+
+  useEffect(() => {
+    setSelectedCodexEntryId(null)
+  }, [activeDraft?.index, viewerRevision])
+
+  const sectionMeta = useMemo<Readonly<Record<WorkshopSectionId, SectionDeckMeta>>>(() => {
     const issues = markerState.mode === 'loaded'
       ? markerState.markerResult.issues
       : []
     const issueStates = markerState.mode === 'loaded'
       ? markerState.issueStates
       : {}
-    const makeMeta = (field: EditableField): SectionDeckMeta => {
+    const makeMeta = (field: WorkshopSectionId): SectionDeckMeta => {
       const sectionStatus = sectionProgress?.[field]
       return {
         label: SECTION_LABELS[field],
@@ -1041,6 +1313,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       volumeMap: makeMeta('volumeMap'),
       roles: makeMeta('roles'),
       bookRules: makeMeta('bookRules'),
+      codexEntries: makeMeta('codexEntries'),
       pendingHooks: makeMeta('pendingHooks'),
     }
   }, [markerState, sectionProgress])
@@ -1059,7 +1332,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   }, [workingDiffStats])
 
   useDraftAutoSave(bookId, editState, {
-    paused: markerLocked || isSaving || isRunning,
+    paused: markerLocked || isSaving || isRunning || structuredLocalBlocking,
     saveSeqFloor: activeDraft?.committedSeq ?? 0,
     reserveSaveSeq: reserveClientSaveSeq,
     onSaveSeqReserved: (saveSeq) => {
@@ -1082,26 +1355,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const footerMode: 'editing' | 'viewing' | 'running' =
     isEditing ? 'editing' : isRunning ? 'running' : 'viewing'
 
-  const uiActiveRevision = resolveUiActiveRevision(editState, activeDraft)
-  const editStateMatchesViewer =
-    activeDraft !== null &&
-    (editState.mode === 'idle' || editState.draftIndex === activeDraft.index)
-  const viewerRevision = activeDraft === null
-    ? 1
-    : editStateMatchesViewer
-      ? uiActiveRevision
-      : activeDraft.activeRevision ?? 1
-  const viewedEditable = activeDraft === null
-    ? null
-    : editStateMatchesViewer &&
-        (editState.mode === 'working' || editState.mode === 'saving')
-      ? editState.editDraft
-      : editState.mode === 'viewing' && editStateMatchesViewer
-        ? editState.original
-      : extractEditable(activeDraft)
-  const revisionFormatReport = activeDraft?.revisions?.find(
-    (revision) => revision.version === uiActiveRevision,
-  )?.formatReport
   // Section-local ownership: Hook and volume reports match independently
   // against their own raw. Editing one section must not drop the other.
   // Never annotate from an unrestored sidecarPending report.
@@ -1109,18 +1362,36 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     ? selectMatchingSectionReport(
       workingFormatReport?.pendingHooks,
       revisionFormatReport?.pendingHooks,
-      viewedEditable.pendingHooks,
+      readWorkshopSection(viewedEditable, 'pendingHooks'),
     )
     : undefined
   const volumeFormatSection = viewedEditable
     ? selectMatchingSectionReport(
       workingFormatReport?.volumeMap,
       revisionFormatReport?.volumeMap,
-      viewedEditable.volumeMap,
+      readWorkshopSection(viewedEditable, 'volumeMap'),
     )
     : undefined
+  const storyFormatSection = viewedEditable
+    ? selectMatchingSectionReport(
+      workingFormatReport?.storyFrame,
+      revisionFormatReport?.storyFrame,
+      readWorkshopSection(viewedEditable, 'storyFrame'),
+    )
+    : undefined
+  const codexFormatSection = viewedEditable && isFoundationV2Content(viewedEditable)
+    ? selectMatchingSectionReport(
+      workingFormatReport?.codexEntries,
+      revisionFormatReport?.codexEntries,
+      readWorkshopSection(viewedEditable, 'codexEntries'),
+    )
+    : undefined
+  const visibleCodexRepairRaw = unresolvedCodexRepairSource
   const formatBlocked =
-    isSectionFormatBlocked(hooksFormatSection)
+    isSectionFormatBlocked(storyFormatSection)
+    || isSectionFormatBlocked(codexFormatSection)
+    || visibleCodexRepairRaw !== null
+    || isSectionFormatBlocked(hooksFormatSection)
     || isSectionFormatBlocked(volumeFormatSection)
 
   // Latch repair-session origin when a blocked report is present; do not clear
@@ -1139,6 +1410,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     if (
       isStructuredLocalBlocking(structuredLocalState.pendingHooks)
       || isStructuredLocalBlocking(structuredLocalState.volumeMap)
+      || isStructuredLocalBlocking(structuredLocalState.codexEntries)
     ) {
       setRepairAuditTarget(null)
     }
@@ -1148,6 +1420,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   useEffect(() => {
     if (editState.mode === 'working' || editState.mode === 'saving') return
     setStructuredLocalState({})
+    setCodexRepairRaw(null)
+    setCodexRepairResolved(false)
   }, [editState.mode])
 
   // Drop a working report only when neither gated section still matches.
@@ -1163,7 +1437,10 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   }, [workingFormatReport, editState])
   const viewerCharacterCount = viewedEditable === null
     ? 0
-    : EDITABLE_FIELDS.reduce((total, field) => total + viewedEditable[field].length, 0)
+    : workshopFields.reduce(
+        (total, field) => total + readWorkshopSection(viewedEditable, field).length,
+        0,
+      )
   const viewerAuditReport =
     activeDraft?.revisions?.find((revision) => revision.version === viewerRevision)?.auditReport
       ?? activeDraft?.auditReport
@@ -1273,7 +1550,10 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           activeIndex={activeIndex}
           finalIndex={finalIndex}
           onSelect={(index) => {
-            if (isEditing) editDispatch({ type: 'CANCEL_EDIT' })
+            if (isEditing) {
+              clearCodexRepair()
+              editDispatch({ type: 'CANCEL_EDIT' })
+            }
             dispatch({ type: 'SELECT_DRAFT', index })
           }}
           activeDraft={activeDraft}
@@ -1288,6 +1568,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             if (!target) return
             setWorkingFormatReport(undefined)
             clearFormatRepairLifecycle()
+            clearCodexRepair()
             editDispatch({
               type: 'SWITCH_REVISION',
               activeRevision: version,
@@ -1392,7 +1673,10 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
 
       {stalledDraft && (
         <div className="aw-stalled-card">
-          <p>草稿 {stalledDraft.index} 生成中断（{countCompleteSections(stalledDraft)}/5 section）</p>
+          <p>
+            草稿 {stalledDraft.index} 生成中断（{countCompleteSections(stalledDraft)}/
+            {workshopSectionsFor(extractEditable(stalledDraft)).length} section）
+          </p>
           <div className="aw-stalled-actions">
             <button className="aw-btn aw-btn-primary" onClick={handleResume}>
               继续生成
@@ -1417,9 +1701,10 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                   score: viewerAuditReport?.totalScore ?? null,
                   reviewRunning: isReauditing,
                 }}
-                activeSection={activeSection}
+                activeSection={displayedActiveSection}
                 onSectionChange={setActiveSection}
                 sectionMeta={sectionMeta}
+                fields={workshopFields}
                 renderSection={(field) => {
                   const fieldIssues = markerState.mode === 'loaded'
                     ? markerState.markerResult.issues.filter((i) => i.section === field)
@@ -1427,21 +1712,146 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                   const issueStates = markerState.mode === 'loaded'
                     ? markerState.issueStates
                     : {}
-                  const viewedValue = viewedEditable?.[field] ?? activeDraft.architectOutput[field]
+                  if (!viewedEditable) return null
+                  const isV2 = isFoundationV2Content(viewedEditable)
+                  const fieldEditing =
+                    editState.mode === 'working' && editState.editingFields.includes(field)
+                  const sectionDisabled =
+                    isRunning
+                    || activeDraft.status === 'final'
+                    || viewerRevision !== (activeDraft.activeRevision ?? 1)
+                  const canonicalValue = readWorkshopSection(viewedEditable, field)
+                  const partialBuffer = activeDraft.status === 'generating'
+                    ? activeDraft.sectionBuffers?.[field]
+                    : undefined
+                  const viewedValue = partialBuffer ?? canonicalValue
                   const baseMarkerSource =
                     editState.mode === 'working' || editState.mode === 'saving'
-                      ? editState.original[field]
-                      : viewedValue
+                      ? readWorkshopSection(editState.original, field)
+                      : canonicalValue
+                  let customBody: SectionPanelProps['customBody']
+                  if (isV2 && field === 'storyFrame') {
+                    const storyDocument = parseStoryFrameBoardDocument(viewedValue)
+                    const storyDocumentIsPartial = storyDocument !== null
+                      && isStoryFramePartialDocument(storyDocument)
+                    customBody = storyDocument && (!storyDocumentIsPartial || !fieldEditing || sectionDisabled)
+                      ? (context) => (
+                          <StoryFrameV2Board
+                            document={storyDocument}
+                            readOnly={!fieldEditing || sectionDisabled}
+                            focusRequest={storyFrameFocusRequest(context)}
+                            onChange={(next) => {
+                              if (editState.mode !== 'working' || sectionDisabled) return
+                              if (repairAuditTarget) setRepairAuditTarget(null)
+                              editDispatch({
+                                type: 'UPDATE_FIELD',
+                                field: 'storyFrame',
+                                value: encodeStoryFrameDocumentV2(next),
+                              })
+                            }}
+                          />
+                        )
+                      : fieldEditing && !sectionDisabled
+                        ? (
+                            <div
+                              className="aw-structured-invalid aw-structured-repair"
+                              role="group"
+                              data-testid="story-frame-v2-invalid"
+                            >
+                              <strong>
+                                {storyDocumentIsPartial
+                                  ? 'Story Frame 原始片段尚未完成'
+                                  : 'Story Frame 原始片段尚不可解析'}
+                              </strong>
+                              <textarea
+                                className="aw-structured-raw-editor"
+                                aria-label="修复 Story Frame 原始文本"
+                                value={viewedValue}
+                                onChange={(event) => {
+                                  if (editState.mode !== 'working' || sectionDisabled) return
+                                  if (repairAuditTarget) setRepairAuditTarget(null)
+                                  editDispatch({
+                                    type: 'UPDATE_FIELD',
+                                    field: 'storyFrame',
+                                    value: event.currentTarget.value,
+                                  })
+                                }}
+                              />
+                            </div>
+                          )
+                        : (
+                            <div className="aw-structured-invalid" role="alert" data-testid="story-frame-v2-invalid">
+                              <strong>Story Frame 原始片段尚不可解析</strong>
+                              <pre>{viewedValue}</pre>
+                            </div>
+                          )
+                  } else if (isV2 && field === 'codexEntries') {
+                    if (visibleCodexRepairRaw !== null) {
+                      const repairResult = parseCodexRepairRaw(visibleCodexRepairRaw)
+                      customBody = fieldEditing && !sectionDisabled
+                        ? (
+                            <div
+                              className="aw-structured-invalid aw-structured-repair"
+                              role="group"
+                              data-testid="codex-raw-repair"
+                              data-save-blocked={repairResult.ok ? 'false' : 'true'}
+                            >
+                              <strong>修复 Codex 原始 JSON</strong>
+                              <textarea
+                                className="aw-structured-raw-editor"
+                                aria-label="修复 Codex 原始 JSON"
+                                value={visibleCodexRepairRaw}
+                                onChange={(event) => handleCodexRepairRawChange(event.currentTarget.value)}
+                              />
+                              {!repairResult.ok ? (
+                                <pre className="aw-structured-repair-error" role="alert">
+                                  {repairResult.error}
+                                </pre>
+                              ) : null}
+                            </div>
+                          )
+                        : (
+                            <div className="aw-structured-invalid" role="alert" data-testid="codex-raw-invalid-preview">
+                              <strong>Codex 原始 JSON 尚未通过严格校验</strong>
+                              <pre>{visibleCodexRepairRaw}</pre>
+                            </div>
+                          )
+                    } else {
+                      const codexEntries = parseCodexPanelEntries(
+                        partialBuffer,
+                        viewedEditable.codex_entries,
+                      )
+                      customBody = (
+                        <ArchitectCodexDraftPanel
+                          entries={codexEntries}
+                          selectedId={selectedCodexEntryId}
+                          readOnly={!fieldEditing || sectionDisabled}
+                          onSelect={setSelectedCodexEntryId}
+                          onLocalEditorStateChange={(localState) => {
+                            handleStructuredLocalStateChange('codexEntries', localState)
+                          }}
+                          onChange={(entries) => {
+                            if (editState.mode !== 'working' || sectionDisabled) return
+                            if (repairAuditTarget) setRepairAuditTarget(null)
+                            editDispatch({ type: 'UPDATE_CODEX_ENTRIES', entries })
+                          }}
+                        />
+                      )
+                    }
+                  }
                   return (
                     <SectionPanel
                       key={field}
                       field={field}
                       value={viewedValue}
+                      {...(customBody ? { customBody } : {})}
                       markerSourceText={baseMarkerSource}
-                      isActive={field === activeSection}
+                      isActive={field === displayedActiveSection}
                       sectionStatus={activeDraft.status === 'generating' ? activeDraft.sectionProgress?.[field] : undefined}
-                      isEditing={editState.mode === 'working' && editState.editingFields.includes(field)}
-                      editValue={editState.mode === 'working' ? editState.editDraft[field] : null}
+                      isEditing={fieldEditing}
+                      editValue={editState.mode === 'working'
+                        ? readWorkshopSection(editState.editDraft, field)
+                        : null}
                       onEditChange={(f, v) => {
                         if (editState.mode === 'working') {
                           if (repairAuditTarget) setRepairAuditTarget(null)
@@ -1450,9 +1860,9 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                       }}
                       onToggleEdit={handleToggleEdit}
                       collapsible={false}
-                      disabled={
-                        isRunning || viewerRevision !== (activeDraft.activeRevision ?? 1)
-                      }
+                      disabled={sectionDisabled}
+                      sectionIndex={workshopFields.indexOf(field) + 1}
+                      sectionCount={workshopFields.length}
                       markerIssues={fieldIssues}
                       markerIssueStates={issueStates}
                       bookId={bookId}

@@ -15,9 +15,10 @@ import type {
   VolumeMapDocumentV1,
 } from '@muses/writing-formats'
 import type {
-  BookBibleDraftEditableContent,
+  EditableField,
   MarkerIssue,
   MarkerIssueStates,
+  WorkshopSectionId,
 } from '../../../../../shared/ipc-contract'
 import {
   cleanSectionContent,
@@ -57,8 +58,6 @@ import {
   type FloatingCommentSection,
 } from './CommentOverlayContext'
 
-type EditableField = keyof BookBibleDraftEditableContent
-
 /**
  * Annotation toggle wears two semantics now:
  *   - storyFrame / pendingHooks / volumeMap: '批注模式'. Structured
@@ -68,7 +67,7 @@ type EditableField = keyof BookBibleDraftEditableContent
  * fundamentally different surfaces.
  */
 function annotationToggleTitle(
-  field: EditableField,
+  field: WorkshopSectionId,
   annotationMode: boolean,
 ): string {
   if (
@@ -80,7 +79,7 @@ function annotationToggleTitle(
   return annotationMode ? '关闭批注模式' : '打开批注模式'
 }
 
-const SECTION_PRESENTATION: Record<EditableField, {
+const SECTION_PRESENTATION: Record<WorkshopSectionId, {
   index: string
   label: string
   surface: string
@@ -89,20 +88,21 @@ const SECTION_PRESENTATION: Record<EditableField, {
   volumeMap: { index: '02', label: '卷纲', surface: 'volumeMap · 结构化卷卡' },
   roles: { index: '03', label: '角色', surface: 'roles · 秘典派生预览' },
   bookRules: { index: '04', label: '规则', surface: 'bookRules · 结构化编辑' },
+  codexEntries: { index: '03', label: 'Codex 草稿', surface: 'codexEntries · Canonical SSOT' },
   pendingHooks: { index: '05', label: '初始伏笔', surface: 'pendingHooks · 结构化卡片' },
 }
 
 export interface SectionPanelProps {
-  field: EditableField
+  field: WorkshopSectionId
   value: string
   isActive: boolean
   isEditing: boolean
   editValue: string | null
   onEditChange: (field: EditableField, value: string) => void
-  onToggleEdit: (field: EditableField) => void
+  onToggleEdit: (field: WorkshopSectionId) => void
   /** Deck mode leaves these unset — body always shown (G1 T5). */
   collapsed?: boolean
-  onToggleCollapse?: (field: EditableField) => void
+  onToggleCollapse?: (field: WorkshopSectionId) => void
   collapsible?: boolean
   disabled: boolean
   sectionStatus?: 'empty' | 'partial' | 'complete' | undefined
@@ -129,16 +129,34 @@ export interface SectionPanelProps {
     | BookBibleSectionFormatReport<VolumeMapDocumentV1>
   /**
    * Structured editor local dirty/validity (even when serialization fails).
-   * Only fired for pendingHooks / volumeMap form editors.
+   * Fired by pendingHooks / volumeMap editors and V2 Codex repair surfaces.
    */
   onLocalEditorStateChange?: (state: StructuredLocalEditorState) => void
+  /**
+   * Structured V2 body rendered inside the canonical section canvas shell.
+   * A render function receives the section-scoped semantic locate request;
+   * passing an existing JSX node remains supported for non-locatable bodies.
+   */
+  customBody?: ReactNode | SectionPanelCustomBodyRenderer
+  /** Override static V1 header numbering for the four-section V2 deck. */
+  sectionIndex?: number
+  sectionCount?: number
 }
+
+export interface SectionPanelCustomBodyContext {
+  readonly scrollRequest: { readonly issueId: string; readonly nonce: number } | null
+  readonly scrollIssue: MarkerIssue | null
+}
+
+export type SectionPanelCustomBodyRenderer = (
+  context: SectionPanelCustomBodyContext,
+) => ReactNode
 
 export function SectionPanel({
   field, value, isActive, isEditing, editValue, onEditChange,
   onToggleEdit, collapsed = false, onToggleCollapse, collapsible = true, disabled, sectionStatus,
   markerIssues, markerIssueStates, markerSourceText, bookId, onAcceptRevision, onAcceptFormatFailure, formatSection,
-  onLocalEditorStateChange,
+  onLocalEditorStateChange, customBody, sectionIndex, sectionCount,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
   const commentOverlay = useOptionalCommentOverlay()
@@ -149,7 +167,10 @@ export function SectionPanel({
     || field === 'volumeMap'
   const markerSelectedIssueId =
     markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
-  const markerLocked = markerCtx ? isLockedForSection(markerCtx.state, field) : false
+  const textField: EditableField | null = field === 'codexEntries' ? null : field
+  const markerLocked = markerCtx && textField
+    ? isLockedForSection(markerCtx.state, textField)
+    : false
   // Effective disable: workshop running OR batch/AI-revise lock from
   // markerRevisionReducer. Propagates to edit/mutation controls and issue-card
   // actions; comment-rail disclosure intentionally remains available.
@@ -158,8 +179,10 @@ export function SectionPanel({
   // Prefer explicit base text; fall back to value (viewing / tests).
   const remintSourceText = markerSourceText ?? value
   const issues = useMemo(
-    () => reanchorSectionIssues(markerIssues ?? [], liveSource, field, remintSourceText),
-    [field, liveSource, markerIssues, remintSourceText],
+    () => textField
+      ? reanchorSectionIssues(markerIssues ?? [], liveSource, textField, remintSourceText)
+      : (markerIssues ?? []),
+    [liveSource, markerIssues, remintSourceText, textField],
   )
   const states = markerIssueStates ?? {}
   const previousIssueStatesRef = useRef<MarkerIssueStates>(states)
@@ -281,10 +304,19 @@ export function SectionPanel({
     annotationOverride ?? (openIssueCount > 0)
 
   const showAnnotationToggle = hasAnnotatable && !isEditing
-  const presentation = SECTION_PRESENTATION[field]
+  const hasCustomBody = customBody !== undefined
+  const presentation = field === 'storyFrame' && hasCustomBody
+    ? {
+        index: '01',
+        label: 'Story Frame',
+        surface: 'storyFrame · 四卡结构化看板',
+      }
+    : SECTION_PRESENTATION[field]
 
   const activeRevision =
-    markerCtx?.state.mode === 'loaded' ? markerCtx.state.revisions[field] ?? null : null
+    markerCtx?.state.mode === 'loaded' && textField
+      ? markerCtx.state.revisions[textField] ?? null
+      : null
   const railFocusIssueId =
     isActive &&
     activeRevision &&
@@ -334,16 +366,22 @@ export function SectionPanel({
     const targets = openIssues.some((i) => i.id === req.issueId)
     return isActive && targets ? req : null
   }, [markerCtx, openIssues, isActive])
+  const scrollIssue = useMemo(
+    () => scrollRequest
+      ? openIssues.find((issue) => issue.id === scrollRequest.issueId) ?? null
+      : null,
+    [openIssues, scrollRequest],
+  )
 
   // Single rewrite adapter for this section (component scope — not inside
   // renderBody, which is a plain function and must not call hooks).
   const rewrite = useSectionRewrite({
-    field,
-    issues,
+    field: textField ?? 'storyFrame',
+    issues: textField ? issues : [],
     ...(bookId !== undefined ? { bookId } : {}),
-    ...(onAcceptRevision
+    ...(onAcceptRevision && textField
       ? {
-          onContentAccepted: (merged: string, saveSeq: number) => onAcceptRevision(field, merged, saveSeq),
+          onContentAccepted: (merged: string, saveSeq: number) => onAcceptRevision(textField, merged, saveSeq),
         }
       : {}),
     ...(onAcceptFormatFailure
@@ -391,17 +429,59 @@ export function SectionPanel({
 
   // storyFrame → CM6 rewrite covers; Hook/volumeMap → toolbar-only + body
   // projection inside their structured workshop editors.
-  const surfaceRewriteTarget =
+  const surfaceRewriteTarget = textField !== null && (
     field === 'storyFrame'
     || field === 'pendingHooks'
-    || field === 'volumeMap'
+    || field === 'volumeMap')
       ? rewriteTarget ?? undefined
       : undefined
+  const customBodyContent = typeof customBody === 'function'
+    ? customBody({ scrollRequest, scrollIssue })
+    : customBody
+  const renderedBody = hasCustomBody ? (
+    <div className="aw-section-annotation aw-section-custom-body">
+      {surfaceRewriteTarget
+        ? <WorkshopRewriteSurface target={surfaceRewriteTarget} />
+        : null}
+      {customBodyContent}
+      {sectionStatus === 'partial' && (
+        <span className="aw-section-partial-label">(未完成)</span>
+      )}
+    </div>
+  ) : textField ? renderBody({
+    field: textField,
+    value,
+    isEditing,
+    editValue,
+    onEditChange,
+    onToggleEdit,
+    effDisabled,
+    annotationMode,
+    issues,
+    states,
+    bookId,
+    scrollRequest,
+    sectionStatus,
+    ensureInline,
+    floatingComments,
+    rewriteTarget: surfaceRewriteTarget,
+    liveSource,
+    markerSourceText: remintSourceText,
+    selectedIssueId:
+      typeof markerSelectedIssueId === 'string'
+      && openIssues.some((issue) => issue.id === markerSelectedIssueId)
+        ? markerSelectedIssueId
+        : null,
+    ...(formatSection ? { formatSection } : {}),
+    ...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {}),
+  }) : null
 
   return (
     <>
       <header className="aw-section-header" role="group">
-        <span className="aw-section-index">{presentation.index} / 05</span>
+        <span className="aw-section-index">
+          {String(sectionIndex ?? Number(presentation.index)).padStart(2, '0')} / {String(sectionCount ?? 5).padStart(2, '0')}
+        </span>
         {collapsible && onToggleCollapse ? (
           <button
             className="aw-section-collapse-btn"
@@ -506,33 +586,7 @@ export function SectionPanel({
       </header>
       <div className="aw-slide-grid">
         <div className="aw-section-canvas">
-          {!collapsed && renderBody({
-            field,
-            value,
-            isEditing,
-            editValue,
-            onEditChange,
-            onToggleEdit,
-            effDisabled,
-            annotationMode,
-            issues,
-            states,
-            bookId,
-            scrollRequest,
-            sectionStatus,
-            ensureInline,
-            floatingComments,
-            rewriteTarget: surfaceRewriteTarget,
-            liveSource,
-            markerSourceText: remintSourceText,
-            selectedIssueId:
-              typeof markerSelectedIssueId === 'string'
-              && openIssues.some((issue) => issue.id === markerSelectedIssueId)
-                ? markerSelectedIssueId
-                : null,
-            ...(formatSection ? { formatSection } : {}),
-            ...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {}),
-          })}
+          {!collapsed && renderedBody}
         </div>
         <CommentRail
           ref={railRef}

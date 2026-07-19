@@ -221,7 +221,7 @@ describe('G1 adaptive comment rail bands', () => {
     expect(css).toContain('@container draft-viewer (min-width:760px)')
   })
 
-  it('keeps overlay base and immersive permanent-rail declarations', () => {
+  it('keeps overlay base and docks the wide rail only while explicitly pinned', () => {
     const overlay = ruleBody(css, '.aw-comment-rail')
     expect(overlay).toContain(normalize('position:absolute'))
     expect(overlay).toContain(normalize('inset:0 0 0 auto'))
@@ -229,16 +229,28 @@ describe('G1 adaptive comment rail bands', () => {
     expect(overlay).toMatch(/opacity|transform/)
 
     expect(css).toMatch(
-      /@container draft-viewer \(min-width:760px\)[\s\S]*?grid-template-columns:minmax\(0,1fr\) 205px/,
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-slide-grid:has\(> \.aw-comment-rail\[data-pinned="true"\]\)\{[^}]*grid-template-columns:minmax\(0,1fr\) 205px/,
     )
     expect(css).toMatch(
-      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\{[^}]*position:relative/,
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\[data-pinned="true"\]\{[^}]*position:relative/,
     )
     expect(css).toMatch(
-      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\{[^}]*visibility:visible/,
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\[data-pinned="true"\]\{[^}]*visibility:visible/,
     )
     expect(css).toMatch(
-      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\{[^}]*transform:none/,
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail\[data-pinned="true"\]\{[^}]*transform:none/,
+    )
+    expect(css).not.toMatch(
+      /@container draft-viewer \(min-width:760px\)[\s\S]*?\.aw-comment-rail-pin\{[^}]*display:none/,
+    )
+  })
+
+  it('hides section edges and reclaims their 49px gutters below 760cqi', () => {
+    expect(css).toMatch(
+      /@container draft-viewer \(max-width:759px\)[\s\S]*?\.aw-section-slide\{[^}]*padding-inline:0/,
+    )
+    expect(css).toMatch(
+      /@container draft-viewer \(max-width:759px\)[\s\S]*?\.aw-section-edge\{[^}]*display:none/,
     )
   })
 

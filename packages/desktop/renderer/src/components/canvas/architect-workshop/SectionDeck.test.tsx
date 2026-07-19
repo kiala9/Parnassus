@@ -13,6 +13,10 @@ import {
 } from './MarkerRevisionContext'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
+import {
+  V2_WORKSHOP_SECTIONS,
+  type WorkshopSectionField,
+} from './workshop-section'
 
 const EDITABLE_FIELDS: readonly EditableField[] = [
   'storyFrame',
@@ -183,6 +187,42 @@ describe('SectionDeck', () => {
     })
   })
 
+  it('accepts the V2 four-section order without changing the V1 default', () => {
+    const sectionMeta: Readonly<Record<WorkshopSectionField, SectionDeckMeta>> = {
+      storyFrame: { label: '故事框架', issueCount: 0 },
+      volumeMap: { label: '卷纲', issueCount: 0 },
+      codexEntries: { label: 'Codex 草稿', issueCount: 0 },
+      pendingHooks: { label: '待定伏笔', issueCount: 0 },
+      roles: { label: '角色', issueCount: 0 },
+      bookRules: { label: '规则', issueCount: 0 },
+    }
+    const onSectionChange = vi.fn<(field: WorkshopSectionField) => void>()
+    const { container } = render(
+      <SectionDeck<WorkshopSectionField>
+        viewerMeta={VIEWER_META}
+        fields={V2_WORKSHOP_SECTIONS}
+        activeSection="codexEntries"
+        onSectionChange={onSectionChange}
+        sectionMeta={sectionMeta}
+        renderSection={(field) => <div>{field}</div>}
+      />,
+    )
+
+    const v2Progress = screen.getByRole('tablist', { name: '正文四节' })
+    expect(v2Progress).toHaveAttribute('data-section-count', '4')
+    expect(v2Progress).toHaveStyle({
+      gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+    })
+    expect(
+      Array.from(
+        container.querySelectorAll<HTMLElement>('.aw-section-slide[data-section]'),
+      ).map((slide) => slide.dataset.section),
+    ).toEqual(V2_WORKSHOP_SECTIONS)
+    expect(container.querySelector('.aw-section-track')).toHaveStyle({
+      transform: 'translateX(-200%)',
+    })
+  })
+
   it('moves focus out of an outgoing slide without stealing outside focus', () => {
     const { container, rerender } = render(deck('storyFrame'))
     const outgoingSlide = getSlide(container, 'storyFrame')
@@ -240,6 +280,10 @@ describe('SectionDeck progress + edges (T2)', () => {
 
     const progress = within(header).getByRole('tablist', { name: '正文五节' })
     expect(within(progress).getAllByRole('tab')).toHaveLength(5)
+    expect(progress).toHaveAttribute('data-section-count', '5')
+    expect(progress).toHaveStyle({
+      gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+    })
     expect(progress.querySelector('.aw-progress-index')).toBeNull()
     expect(progress.querySelectorAll('.aw-progress-badge')).toHaveLength(2)
   })
@@ -427,9 +471,10 @@ describe('SectionDeck comment rail (T4)', () => {
   it('shows the empty state on sections without open issues', () => {
     const { container } = render(deck('roles'))
     const rail = getRail(container, 'roles')
-    expect(rail.querySelector('.aw-comment-rail-empty')).toHaveTextContent('本节无评论')
+    expect(rail.querySelector('.aw-comment-rail-empty')).toHaveTextContent('暂无待处理评论')
     expect(rail.querySelectorAll('.aw-comment-rail-item')).toHaveLength(0)
-    expect(rail.querySelector('.aw-comment-rail-count')).toHaveTextContent('0')
+    expect(rail.querySelector('.aw-comment-rail-count')).toBeNull()
+    expect(within(rail).getByRole('tab', { name: '待处理 (0)' })).toBeInTheDocument()
   })
 
   it('shows one real rail card per open issue, keyed by issue id, plus the count', () => {
@@ -437,7 +482,8 @@ describe('SectionDeck comment rail (T4)', () => {
     const rail = getRail(container, 'volumeMap')
     const cards = Array.from(rail.querySelectorAll<HTMLElement>('.aw-marker-card-rail'))
     expect(cards.map((card) => card.dataset.issueId)).toEqual(['vm-1', 'vm-2'])
-    expect(rail.querySelector('.aw-comment-rail-count')).toHaveTextContent('2')
+    expect(rail.querySelector('.aw-comment-rail-count')).toBeNull()
+    expect(within(rail).getByRole('tab', { name: '待处理 (2)' })).toBeInTheDocument()
     expect(rail.querySelector('.aw-comment-rail-empty')).toBeNull()
     expect(rail.textContent).toContain('占位行不应渲染的描述')
     expect(rail.textContent).toContain('占位行不应渲染的建议')

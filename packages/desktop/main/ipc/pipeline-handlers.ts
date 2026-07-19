@@ -49,6 +49,9 @@ import {
   type FactUsageEvent,
 } from '@muses/writing-core'
 import {
+  FoundationDraftV1Schema,
+  FoundationDraftV2Schema,
+  StoryFrameDocumentV2Schema,
   ContinuityAuditReviewSchema,
   ContinuityPatchContextSchema,
   ContinuityPatchGuardResultSchema,
@@ -81,9 +84,12 @@ import type {
   StagedAction,
   StagedOutline,
   StoryConflictWarning,
+  FoundationDraft,
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
+  ArchitectOutput,
+  ArchitectOutputV2,
   AuditorInput,
   ComposerInput,
   ComposerOutput,
@@ -98,7 +104,15 @@ import type {
   WriterInput,
   WriterOutput,
 } from '@muses/writing-agents'
-import { buildResumePrefill, isReviseMode, trimToCleanBoundary } from '@muses/writing-agents'
+import {
+  architectBookRulesText,
+  architectRolesText,
+  buildResumePrefill,
+  deriveV2ResumeState,
+  isReviseMode,
+  trimSectionForResume,
+} from '@muses/writing-agents'
+import { parseStoryFrameDocumentV2 } from '@muses/writing-formats'
 import { bookManager } from '../book/book-manager'
 import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 import { PipelineHost } from '../pipeline-host'
@@ -108,6 +122,8 @@ import {
   bookBibleDraftStore,
   type BookBibleDraft,
   type BookBibleDraftContent,
+  type DraftProgress,
+  type DraftProgressV2,
 } from '../sessions/bookbible-draft-store'
 import type {
   ActiveRunKind,
@@ -122,7 +138,12 @@ import type {
   CoexistingGateSurface,
   ReviseIssueDigest,
   WorkingSidecar,
+  WorkshopSectionId,
 } from '../../shared/ipc-contract'
+import {
+  isFoundationV2Content,
+  parseFoundationContent,
+} from '../../shared/bookbible-draft-content.js'
 import { RunRecorder } from './run-recorder.js'
 import { bridgeDraftEventsToRecorder } from './draft-event-bridge.js'
 import {
@@ -2854,6 +2875,13 @@ export function registerPipelineHandlers(
       _event,
       input: IpcRequest['pipeline:bootstrap-architect-cycle'],
     ): Promise<IpcResponse['pipeline:bootstrap-architect-cycle']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      if ((current.summary.foundationVersion ?? 1) === 2) {
+        return runStreamingArchitectCycle(input.bookId, undefined, {
+          requireActiveBook: requireActiveBookForHandler,
+          broadcast: broadcastForHandler,
+        })
+      }
       return runBookBibleCycleWithAbort(
         input.bookId,
         'bookbible-bootstrap',
@@ -2922,6 +2950,16 @@ export function registerPipelineHandlers(
       input: IpcRequest['pipeline:retry-architect'],
     ): Promise<IpcResponse['pipeline:retry-architect']> => {
       const current = requireActiveBookForHandler(input.bookId)
+      if ((current.summary.foundationVersion ?? 1) === 2) {
+        return runStreamingArchitectCycle(
+          input.bookId,
+          getMostRecentAuditFeedback(current.summary.path),
+          {
+            requireActiveBook: requireActiveBookForHandler,
+            broadcast: broadcastForHandler,
+          },
+        )
+      }
       return runBookBibleCycleWithAbort(
         input.bookId,
         'bookbible-retry',
@@ -3132,7 +3170,7 @@ export function registerPipelineHandlers(
         `回退到 v${input.revision}`,
         'user-live-edit',
       )
-      current.pipeline.applyLiveBibleEdit(target.content)
+      current.pipeline.applyLiveBibleEdit(toRuntimeBookBibleProjection(target.content))
       broadcastForHandler(null, 'event:bookbible-live-edited', {
         bookId: input.bookId,
         revision,
@@ -3190,7 +3228,7 @@ export function registerPipelineHandlers(
 
           const auditReport = await invokeFoundationReviewer(
             current.pipeline,
-            gated,
+            toReviewerArchitectOutput(gated, draft.rawResponse),
             signal,
           )
           bookBibleDraftStore.updateRevisionAuditReport(
@@ -3292,7 +3330,7 @@ export function registerPipelineHandlers(
           const reviewerSettled = Promise.allSettled([
             invokeFoundationReviewer(
               current.pipeline,
-              gatedChild,
+              toReviewerArchitectOutput(gatedChild, child.rawResponse),
               signal,
             ),
             invokeRevisionRelevanceReviewer(
@@ -3427,7 +3465,7 @@ export function registerPipelineHandlers(
 
       // Runtime apply BEFORE markRevisionFinal so a runtime failure cannot
       // leave persisted final state ahead of the live BookBible.
-      current.pipeline.applyBookBibleDraft(gate.content, 'user')
+      current.pipeline.applyBookBibleDraft(toRuntimeBookBibleProjection(gate.content), 'user')
       bookBibleDraftStore.markRevisionFinal(current.summary.path, input.draftIndex, revision)
       current.summary.hasBookBible = true
       broadcastForHandler(null, 'event:bookbible-final-set', {
@@ -3876,7 +3914,11 @@ async function reAuditBookBibleRevision(input: {
   }
 
   const reviewerSettled = Promise.allSettled([
-    invokeFoundationReviewer(input.pipeline, gatedChild, input.signal),
+    invokeFoundationReviewer(
+      input.pipeline,
+      toReviewerArchitectOutput(gatedChild, draft.rawResponse),
+      input.signal,
+    ),
     invokeRevisionRelevanceReviewer(
       input.pipeline,
       {
@@ -4081,6 +4123,7 @@ async function runBookBibleCycleWithAbort(
         ? { brief: summary.brief }
         : {}),
       ...(reviewFeedback ? { reviewFeedback } : {}),
+      foundationVersion: 1,
     }
 
     const proposal = await pipeline.createBook(architectInput, signal)
@@ -4123,7 +4166,7 @@ async function runBookBibleCycleWithAbort(
 
     const auditReport = await invokeFoundationReviewer(
       pipeline,
-      reviewInput,
+      toReviewerArchitectOutput(reviewInput, draft.rawResponse),
       signal,
     )
 
@@ -4147,15 +4190,22 @@ async function runBookBibleCycleWithAbort(
   }, options)
 }
 
-type ArchitectField = 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+type ArchitectField = WorkshopSectionId
 
-const ARCHITECT_FIELDS: readonly ArchitectField[] = [
+const ARCHITECT_FIELDS_V1 = [
   'storyFrame',
   'volumeMap',
   'roles',
   'bookRules',
   'pendingHooks',
-]
+] as const satisfies readonly ArchitectField[]
+
+const ARCHITECT_FIELDS_V2 = [
+  'storyFrame',
+  'volumeMap',
+  'codexEntries',
+  'pendingHooks',
+] as const satisfies readonly ArchitectField[]
 
 interface ArchitectSectionCheckpoint {
   readonly field: ArchitectField
@@ -4169,6 +4219,12 @@ interface ArchitectSectionCallbacks {
     buffer: string,
     options?: { force?: boolean },
   ) => void
+  readonly onSemanticCheckpoint?: (checkpoint: {
+    field: 'storyFrame'
+    target: import('@muses/writing-contracts').StoryFrameSemanticTarget
+    value: string
+    sectionBuffer: string
+  }) => void
 }
 
 async function runStreamingArchitectCycle(
@@ -4188,21 +4244,35 @@ async function runStreamingArchitectCycle(
     }
 
     const draftIndex = bookBibleDraftStore.list(summary.path).nextIndex
+    const foundationVersion = summary.foundationVersion ?? 1
     const draft: BookBibleDraft = {
       index: draftIndex,
-      architectOutput: {
-        storyFrame: '',
-        volumeMap: '',
-        roles: '',
-        bookRules: '',
-        pendingHooks: '',
-      },
+      architectOutput: foundationVersion === 2
+        ? {
+            schemaVersion: 2,
+            story_frame: '',
+            volume_map: '',
+            codex_entries: [],
+            pending_hooks: '',
+          }
+        : {
+            storyFrame: '',
+            volumeMap: '',
+            roles: '',
+            bookRules: '',
+            pendingHooks: '',
+          },
       auditReport: null,
       status: 'generating',
       createdAt: nowIso(),
     }
     bookBibleDraftStore.write(summary.path, draft)
-    bookBibleDraftStore.createProgress(summary.path, draftIndex, runId)
+    bookBibleDraftStore.createProgress(
+      summary.path,
+      draftIndex,
+      runId,
+      foundationVersion,
+    )
     broadcaster(null, 'event:bookbible-draft-created', {
       bookId,
       index: draftIndex,
@@ -4222,9 +4292,10 @@ async function runStreamingArchitectCycle(
       chapterWordCount: summary.chapterWordCount,
       ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
       ...(reviewFeedback ? { reviewFeedback } : {}),
+      foundationVersion,
     }
 
-    let architectOutput: BookBibleDraftContent
+    let architectOutput: RequiredArchitectOutput
     try {
       architectOutput = requireArchitectOutput(
         await pipeline.streamArchitect(
@@ -4233,11 +4304,10 @@ async function runStreamingArchitectCycle(
           undefined,
           signal,
         ),
+        foundationVersion,
       )
     } catch (error) {
-      if (isPipelineAbortError(error) || abortedRunIds.has(runId)) {
-        markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
-      }
+      markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
       throw error
     }
 
@@ -4246,19 +4316,42 @@ async function runStreamingArchitectCycle(
       return { draftIndex }
     }
 
+    try {
+      const durableProgress = bookBibleDraftStore.readProgress(summary.path, draftIndex)
+      if (!durableProgress) {
+        throw new Error(`Draft ${draftIndex} progress disappeared before folding`)
+      }
+      assertArchitectCheckpointCandidateMatches(
+        requireCompleteArchitectCheckpointCandidate(durableProgress),
+        architectOutput.content,
+      )
+    } catch (error) {
+      markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
+      throw error
+    }
+
     bookBibleDraftStore.foldProgress(summary.path, draftIndex)
     const foldedDraft = bookBibleDraftStore.read(summary.path, draftIndex)
     if (!foldedDraft) throw new Error(`Draft ${draftIndex} not found after folding progress`)
-    const reviewInput = applyArchitectFormatGate(summary.path, draftIndex, {
-      ...foldedDraft.architectOutput,
-      ...(architectOutput.rawResponse !== undefined ? { rawResponse: architectOutput.rawResponse } : {}),
+    const completedContent = attachArchitectRawResponse(
+      foldedDraft.architectOutput,
+      architectOutput.rawResponse,
+    )
+    bookBibleDraftStore.update(summary.path, draftIndex, {
+      rawResponse: architectOutput.rawResponse,
+      architectOutput: completedContent,
     })
+    const reviewInput = applyArchitectFormatGate(
+      summary.path,
+      draftIndex,
+      completedContent,
+    )
     if (!reviewInput) {
       return { draftIndex }
     }
     const auditReport = await invokeFoundationReviewer(
       pipeline,
-      reviewInput,
+      toReviewerArchitectOutput(reviewInput, architectOutput.rawResponse),
       signal,
     )
 
@@ -4302,6 +4395,11 @@ async function runResumingArchitectCycle(
     if (!progress) {
       throw new Error(`pipeline:resume-architect: progress for draft ${draftIndex} not found`)
     }
+    const foundationVersion = 'schemaVersion' in progress ? 2 : 1
+    if ((summary.foundationVersion ?? 1) !== foundationVersion) {
+      markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
+      throw new Error('pipeline:resume-architect: book and progress foundation versions differ')
+    }
 
     const callbacks = buildArchitectProgressCallbacks(
       summary.path,
@@ -4316,61 +4414,104 @@ async function runResumingArchitectCycle(
       targetChapters: summary.targetChapters,
       chapterWordCount: summary.chapterWordCount,
       ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
+      foundationVersion,
     }
-    const alreadyComplete = ARCHITECT_FIELDS.filter(
-      (field) => progress.sections[field].status === 'complete',
-    )
-    const partialField = ARCHITECT_FIELDS.find(
-      (field) => progress.sections[field].status === 'partial',
-    ) ?? null
-    const activeField = progress.activeField ?? partialField
-    const activeBuffer = activeField
-      ? (progress.trimmedPartial || trimToCleanBoundary(progress.sections[activeField].content))
-      : ''
-
-    const architectOutput = requireArchitectOutput(
-      await (async () => {
-        try {
-          return await pipeline.streamArchitect(
-            architectInput,
-            callbacks,
-            {
-              prefill: buildResumePrefill(progress.sections),
-              resumeState: {
-                alreadyComplete,
-                activeField,
-                activeBuffer,
-              },
-            },
-            signal,
+    let architectOutput: RequiredArchitectOutput
+    try {
+      const architectFields = foundationVersion === 2
+        ? ARCHITECT_FIELDS_V2
+        : ARCHITECT_FIELDS_V1
+      const progressSections = progress.sections as Record<
+        ArchitectField,
+        { status: 'empty' | 'partial' | 'complete'; content: string }
+      >
+      const alreadyComplete = architectFields.filter(
+        (field) => progressSections[field].status === 'complete',
+      )
+      const partialField = architectFields.find(
+        (field) => progressSections[field].status === 'partial',
+      ) ?? null
+      const snapshotActiveField = progress.activeField ?? partialField
+      const snapshotActiveBuffer = snapshotActiveField
+        ? (
+            progress.trimmedPartial
+            || trimSectionForResume(
+              snapshotActiveField,
+              progressSections[snapshotActiveField].content,
+              foundationVersion === 2 ? 'v2' : 'v1',
+            )
           )
-        } catch (error) {
-          if (isPipelineAbortError(error) || abortedRunIds.has(runId)) {
-            markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
+        : ''
+
+      const prefill = buildResumePrefill(progress.sections, {
+        mode: foundationVersion === 2 ? 'v2' : 'v1',
+      })
+      const resume = 'schemaVersion' in progress
+        ? buildV2ArchitectResumeInput(progress, prefill)
+        : {
+            prefill,
+            resumeState: {
+              alreadyComplete,
+              activeField: snapshotActiveField,
+              activeBuffer: snapshotActiveBuffer,
+            },
           }
-          throw error
-        }
-      })(),
-    )
+
+      architectOutput = requireArchitectOutput(
+        await pipeline.streamArchitect(
+          architectInput,
+          callbacks,
+          resume,
+          signal,
+        ),
+        foundationVersion,
+      )
+    } catch (error) {
+      markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
+      throw error
+    }
 
     if (abortedRunIds.has(runId)) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
       return { draftIndex }
     }
 
+    try {
+      const durableProgress = bookBibleDraftStore.readProgress(summary.path, draftIndex)
+      if (!durableProgress) {
+        throw new Error(`Draft ${draftIndex} progress disappeared before folding`)
+      }
+      assertArchitectCheckpointCandidateMatches(
+        requireCompleteArchitectCheckpointCandidate(durableProgress),
+        architectOutput.content,
+      )
+    } catch (error) {
+      markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
+      throw error
+    }
+
     bookBibleDraftStore.foldProgress(summary.path, draftIndex)
     const foldedDraft = bookBibleDraftStore.read(summary.path, draftIndex)
     if (!foldedDraft) throw new Error(`Draft ${draftIndex} not found after folding progress`)
-    const reviewInput = applyArchitectFormatGate(summary.path, draftIndex, {
-      ...foldedDraft.architectOutput,
-      ...(architectOutput.rawResponse !== undefined ? { rawResponse: architectOutput.rawResponse } : {}),
+    const completedContent = attachArchitectRawResponse(
+      foldedDraft.architectOutput,
+      architectOutput.rawResponse,
+    )
+    bookBibleDraftStore.update(summary.path, draftIndex, {
+      rawResponse: architectOutput.rawResponse,
+      architectOutput: completedContent,
     })
+    const reviewInput = applyArchitectFormatGate(
+      summary.path,
+      draftIndex,
+      completedContent,
+    )
     if (!reviewInput) {
       return { draftIndex }
     }
     const auditReport = await invokeFoundationReviewer(
       pipeline,
-      reviewInput,
+      toReviewerArchitectOutput(reviewInput, architectOutput.rawResponse),
       signal,
     )
 
@@ -4494,6 +4635,12 @@ function buildArchitectProgressCallbacks(
     onSectionComplete: (checkpoint) => {
       const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
       if (!progress) return
+      const allowedFields = 'schemaVersion' in progress
+        ? ARCHITECT_FIELDS_V2
+        : ARCHITECT_FIELDS_V1
+      if (!(allowedFields as readonly ArchitectField[]).includes(checkpoint.field)) {
+        throw new Error(`Architect checkpoint ${checkpoint.field} is invalid for this draft`)
+      }
       bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
         activeField: null,
         rawPartial: '',
@@ -4519,7 +4666,12 @@ function buildArchitectProgressCallbacks(
       lastPartialWriteMs = now
       const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
       if (!progress) return
-      const trimmedPartial = trimToCleanBoundary(buffer)
+      const mode = 'schemaVersion' in progress ? 'v2' : 'v1'
+      const allowedFields = mode === 'v2' ? ARCHITECT_FIELDS_V2 : ARCHITECT_FIELDS_V1
+      if (!(allowedFields as readonly ArchitectField[]).includes(field)) {
+        throw new Error(`Architect partial ${field} is invalid for this draft`)
+      }
+      const trimmedPartial = trimSectionForResume(field, buffer, mode)
       bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
         activeField: field,
         rawPartial: buffer,
@@ -4533,20 +4685,249 @@ function buildArchitectProgressCallbacks(
         },
       })
     },
+    onSemanticCheckpoint: (checkpoint) => {
+      const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
+      if (!progress || !('schemaVersion' in progress)) return
+      const completedAt = nowIso()
+      const semanticCheckpoints = [
+        ...(progress.semanticCheckpoints ?? []).filter(
+          (existing) => !(
+            existing.target.cardId === checkpoint.target.cardId
+            && existing.target.field === checkpoint.target.field
+          ),
+        ),
+        {
+          target: checkpoint.target,
+          value: checkpoint.value,
+          sectionBuffer: checkpoint.sectionBuffer,
+          completedAt,
+        },
+      ]
+      bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
+        activeField: 'storyFrame',
+        rawPartial: checkpoint.sectionBuffer,
+        trimmedPartial: trimSectionForResume(
+          'storyFrame',
+          checkpoint.sectionBuffer,
+          'v2',
+        ),
+        semanticCheckpoints,
+        sections: {
+          ...progress.sections,
+          storyFrame: {
+            status: progress.sections.storyFrame.status === 'complete'
+              ? 'complete'
+              : 'partial',
+            content: checkpoint.sectionBuffer,
+          },
+        },
+      })
+    },
   }
 }
 
-function requireArchitectOutput(value: unknown): BookBibleDraftContent {
+interface RequiredArchitectOutput {
+  readonly content: BookBibleDraftContent
+  readonly rawResponse: string
+}
+
+function attachArchitectRawResponse(
+  content: BookBibleDraftContent,
+  rawResponse: string,
+): BookBibleDraftContent {
+  return isFoundationV2Content(content)
+    ? content
+    : { ...content, rawResponse }
+}
+
+function buildV2ArchitectResumeInput(
+  progress: DraftProgressV2,
+  prefill: string,
+): {
+  readonly prefill: string
+  readonly resumeState: ReturnType<typeof deriveV2ResumeState>
+} | undefined {
+  if (!prefill) {
+    const hasDurablePrefix = ARCHITECT_FIELDS_V2.some(
+      (field) => progress.sections[field].status === 'complete',
+    )
+    if (hasDurablePrefix) {
+      throw new Error(
+        'pipeline:resume-architect: V2 progress has complete sections outside a canonical prefix',
+      )
+    }
+    // Nothing canonical can be replayed (for example half JSON in the first
+    // active section). Start a fresh strict V2 stream instead of claiming an
+    // active byte prefix that is absent from the provider prefill.
+    return undefined
+  }
+
+  const derived = deriveV2ResumeState(prefill)
+  if (
+    derived.activeField === 'pendingHooks'
+    && progress.sections.pendingHooks.status === 'complete'
+  ) {
+    return {
+      prefill,
+      resumeState: {
+        alreadyComplete: [...derived.alreadyComplete, 'pendingHooks'],
+        activeField: null,
+        activeBuffer: '',
+      },
+    }
+  }
+  return { prefill, resumeState: derived }
+}
+
+function requireArchitectOutput(
+  value: unknown,
+  expectedVersion: 1 | 2,
+): RequiredArchitectOutput {
   if (!isRecord(value)) {
     throw new Error('ArchitectAgent returned invalid output')
   }
-  return {
+  const rawResponse = requireOutputString(value.rawResponse, 'rawResponse')
+  if (expectedVersion === 2) {
+    if (value.foundationVersion !== 2) {
+      throw new Error('ArchitectAgent returned V1 output for a V2 book')
+    }
+    const draft = FoundationDraftV2Schema.parse(value.draft)
+    const storyFrameDocument = StoryFrameDocumentV2Schema.parse(value.storyFrameDocument)
+    const parsedStoryFrame = parseStoryFrameDocumentV2(draft.story_frame)
+    if ('incomplete' in parsedStoryFrame.document) {
+      throw new Error('ArchitectAgent V2 output contains an incomplete Story Frame')
+    }
+    if (
+      requireOutputString(value.storyFrame, 'storyFrame') !== draft.story_frame
+      || requireOutputString(value.volumeMap, 'volumeMap') !== draft.volume_map
+      || requireOutputString(value.pendingHooks, 'pendingHooks') !== draft.pending_hooks
+      || JSON.stringify(value.codexEntries) !== JSON.stringify(draft.codex_entries)
+      || JSON.stringify(storyFrameDocument) !== JSON.stringify(parsedStoryFrame.document)
+    ) {
+      throw new Error('ArchitectAgent V2 output and canonical draft disagree')
+    }
+    return {
+      content: draft,
+      rawResponse,
+    }
+  }
+  if (value.foundationVersion !== undefined && value.foundationVersion !== 1) {
+    throw new Error('ArchitectAgent returned non-V1 output for a V1 book')
+  }
+  const draft = FoundationDraftV1Schema.parse({
     storyFrame: requireOutputString(value.storyFrame, 'storyFrame'),
     volumeMap: requireOutputString(value.volumeMap, 'volumeMap'),
     roles: requireOutputString(value.roles, 'roles'),
     bookRules: requireOutputString(value.bookRules, 'bookRules'),
     pendingHooks: requireOutputString(value.pendingHooks, 'pendingHooks'),
-    ...(typeof value.rawResponse === 'string' ? { rawResponse: value.rawResponse } : {}),
+  })
+  return {
+    content: { ...draft, rawResponse },
+    rawResponse,
+  }
+}
+
+function persistedFoundationContent(content: BookBibleDraftContent): FoundationDraft {
+  if (isFoundationV2Content(content)) return parseFoundationContent(content)
+  const { rawResponse: _rawResponse, ...v1 } = content
+  return parseFoundationContent(v1)
+}
+
+function requireCompleteArchitectCheckpointCandidate(
+  progress: DraftProgress,
+): BookBibleDraftContent {
+  if ('schemaVersion' in progress) {
+    const incomplete = ARCHITECT_FIELDS_V2.filter(
+      (field) => progress.sections[field].status !== 'complete',
+    )
+    if (incomplete.length > 0) {
+      throw new Error(
+        `Architect checkpoints incomplete before folding: ${incomplete.join(', ')}`,
+      )
+    }
+    let codexEntries: unknown
+    try {
+      codexEntries = JSON.parse(progress.sections.codexEntries.content)
+    } catch {
+      throw new Error('Architect codexEntries checkpoint is not valid JSON')
+    }
+    return FoundationDraftV2Schema.parse({
+      schemaVersion: 2,
+      story_frame: progress.sections.storyFrame.content,
+      volume_map: progress.sections.volumeMap.content,
+      codex_entries: codexEntries,
+      pending_hooks: progress.sections.pendingHooks.content,
+    })
+  }
+
+  const incomplete = ARCHITECT_FIELDS_V1.filter(
+    (field) => progress.sections[field].status !== 'complete',
+  )
+  if (incomplete.length > 0) {
+    throw new Error(
+      `Architect checkpoints incomplete before folding: ${incomplete.join(', ')}`,
+    )
+  }
+  return FoundationDraftV1Schema.parse({
+    storyFrame: progress.sections.storyFrame.content,
+    volumeMap: progress.sections.volumeMap.content,
+    roles: progress.sections.roles.content,
+    bookRules: progress.sections.bookRules.content,
+    pendingHooks: progress.sections.pendingHooks.content,
+  })
+}
+
+function assertArchitectCheckpointCandidateMatches(
+  checkpointCandidate: BookBibleDraftContent,
+  returned: BookBibleDraftContent,
+): void {
+  const checkpointContent = persistedFoundationContent(checkpointCandidate)
+  const returnedContent = persistedFoundationContent(returned)
+  if (JSON.stringify(checkpointContent) !== JSON.stringify(returnedContent)) {
+    throw new Error('Architect checkpoints disagree with the final returned draft')
+  }
+}
+
+function toReviewerArchitectOutput(
+  content: BookBibleDraftContent,
+  rawResponse: string | undefined,
+): ArchitectOutput {
+  if (isFoundationV2Content(content)) {
+    const parsedStoryFrame = parseStoryFrameDocumentV2(content.story_frame)
+    if ('incomplete' in parsedStoryFrame.document) {
+      throw new Error('Cannot review an incomplete V2 Story Frame')
+    }
+    return {
+      foundationVersion: 2,
+      storyFrame: content.story_frame,
+      volumeMap: content.volume_map,
+      pendingHooks: content.pending_hooks,
+      codexEntries: content.codex_entries,
+      storyFrameDocument: parsedStoryFrame.document,
+      draft: FoundationDraftV2Schema.parse(content),
+      rawResponse: rawResponse ?? '',
+    } satisfies ArchitectOutputV2
+  }
+  return {
+    storyFrame: content.storyFrame,
+    volumeMap: content.volumeMap,
+    roles: content.roles,
+    bookRules: content.bookRules,
+    pendingHooks: content.pendingHooks,
+    rawResponse: rawResponse ?? content.rawResponse ?? '',
+  }
+}
+
+function toRuntimeBookBibleProjection(
+  content: BookBibleDraftEditableContent,
+): Parameters<Pipeline['applyBookBibleDraft']>[0] {
+  const architectOutput = toReviewerArchitectOutput(content, undefined)
+  return {
+    storyFrame: architectOutput.storyFrame,
+    volumeMap: architectOutput.volumeMap,
+    roles: architectRolesText(architectOutput),
+    bookRules: architectBookRulesText(architectOutput),
+    pendingHooks: architectOutput.pendingHooks,
   }
 }
 
@@ -4592,7 +4973,7 @@ function requirePatchString(value: string | undefined, field: string): string {
 
 async function invokeFoundationReviewer(
   pipeline: Pipeline,
-  architectOutput: BookBibleDraftContent,
+  architectOutput: ArchitectOutput,
   signal?: AbortSignal,
 ): Promise<BookBibleReviewResult> {
   const result = await pipeline.invokeFoundationReviewer(
@@ -4618,7 +4999,7 @@ async function invokeRevisionRelevanceReviewer(
       overallFeedback: string
     }
     diffStats: ReadonlyArray<{
-      field: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+      field: WorkshopSectionId
       added: number
       removed: number
     }>
@@ -4626,7 +5007,17 @@ async function invokeRevisionRelevanceReviewer(
   },
   signal?: AbortSignal,
 ): Promise<{ passed: boolean; rationale: string }> {
-  const result = await pipeline.invokeRevisionRelevanceReviewer(input, signal)
+  const reviewerOutput = toReviewerArchitectOutput(input.child, undefined)
+  const result = await pipeline.invokeRevisionRelevanceReviewer({
+    ...input,
+    child: {
+      storyFrame: reviewerOutput.storyFrame,
+      volumeMap: reviewerOutput.volumeMap,
+      roles: architectRolesText(reviewerOutput),
+      bookRules: architectBookRulesText(reviewerOutput),
+      pendingHooks: reviewerOutput.pendingHooks,
+    },
+  }, signal)
   return result as { passed: boolean; rationale: string }
 }
 

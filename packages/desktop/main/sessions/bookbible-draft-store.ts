@@ -2,6 +2,12 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSyn
 import { join, dirname } from 'node:path'
 import type {
   BookBibleFormatReport,
+  FoundationDraft,
+  StoryFrameSemanticTarget,
+} from '@muses/writing-contracts'
+import {
+  FoundationDraftV2Schema,
+  StoryFrameSemanticTargetSchema,
 } from '@muses/writing-contracts'
 import type {
   BookBibleDraft,
@@ -16,7 +22,17 @@ import type {
   MarkerResult,
   SectionStatus,
   WorkingSidecar,
+  WorkshopSectionId,
 } from '../../shared/ipc-contract.js'
+import {
+  V1_WORKSHOP_SECTION_ORDER,
+  V2_WORKSHOP_SECTION_ORDER,
+  assertSameFoundationVersion,
+  canonicalSectionCharLength,
+  isFoundationV2Content,
+  parseFoundationContent,
+  workshopSectionsFor,
+} from '../../shared/bookbible-draft-content.js'
 
 export type {
   BookBibleDraft,
@@ -38,19 +54,45 @@ export interface DraftProgressSection {
   completedAt?: string
 }
 
-export interface DraftProgress {
+interface DraftProgressBase {
   runId: string
   draftIndex: number
   startedAt: string
   updatedAt: string
-  sections: Record<EditableField, DraftProgressSection>
-  activeField: EditableField | null
   rawPartial: string
   trimmedPartial: string
   stalled?: boolean
 }
 
-function emptyProgressSections(): Record<EditableField, DraftProgressSection> {
+export interface DraftProgressV1 extends DraftProgressBase {
+  sections: Record<EditableField, DraftProgressSection>
+  activeField: EditableField | null
+}
+
+export interface DraftProgressV2 extends DraftProgressBase {
+  schemaVersion: 2
+  sections: Record<
+    'storyFrame' | 'volumeMap' | 'codexEntries' | 'pendingHooks',
+    DraftProgressSection
+  >
+  activeField: 'storyFrame' | 'volumeMap' | 'codexEntries' | 'pendingHooks' | null
+  semanticCheckpoints?: Array<{
+    target: StoryFrameSemanticTarget
+    value: string
+    sectionBuffer: string
+    completedAt: string
+  }>
+}
+
+export type DraftProgress = DraftProgressV1 | DraftProgressV2
+
+type DraftProgressPatch = Partial<Omit<DraftProgressBase, 'runId' | 'draftIndex'>> & {
+  sections?: DraftProgressV1['sections'] | DraftProgressV2['sections']
+  activeField?: WorkshopSectionId | null
+  semanticCheckpoints?: DraftProgressV2['semanticCheckpoints']
+}
+
+function emptyProgressSectionsV1(): Record<EditableField, DraftProgressSection> {
   return {
     storyFrame: { status: 'empty', content: '' },
     volumeMap: { status: 'empty', content: '' },
@@ -60,20 +102,65 @@ function emptyProgressSections(): Record<EditableField, DraftProgressSection> {
   }
 }
 
-const FIELDS: readonly EditableField[] = [
-  'storyFrame',
-  'volumeMap',
-  'roles',
-  'bookRules',
-  'pendingHooks',
-]
+function emptyProgressSectionsV2(): DraftProgressV2['sections'] {
+  return {
+    storyFrame: { status: 'empty', content: '' },
+    volumeMap: { status: 'empty', content: '' },
+    codexEntries: { status: 'empty', content: '' },
+    pendingHooks: { status: 'empty', content: '' },
+  }
+}
+
+function editableContent(content: BookBibleDraftContent): FoundationDraft {
+  if (isFoundationV2Content(content)) return parseFoundationContent(content)
+  const { rawResponse: _rawResponse, ...v1 } = content
+  return parseFoundationContent(v1)
+}
+
+function attachRawResponse(
+  content: FoundationDraft,
+  rawResponse: string | undefined,
+): BookBibleDraftContent {
+  if (isFoundationV2Content(content) || rawResponse === undefined) return content
+  return { ...content, rawResponse }
+}
+
+function parseDraftContent(raw: unknown): BookBibleDraftContent {
+  if (
+    typeof raw === 'object'
+    && raw !== null
+    && !('schemaVersion' in raw)
+    && 'rawResponse' in raw
+  ) {
+    const { rawResponse, ...content } = raw as Record<string, unknown>
+    const parsed = parseFoundationContent(content)
+    if (isFoundationV2Content(parsed)) return parsed
+    if (rawResponse !== undefined && typeof rawResponse !== 'string') {
+      throw new Error('BookBible V1 rawResponse must be a string')
+    }
+    return rawResponse === undefined ? parsed : { ...parsed, rawResponse }
+  }
+  return parseFoundationContent(raw)
+}
 
 function computeCharDiffStats(
   base: BookBibleDraftContent,
   next: BookBibleDraftContent,
 ): { added: number; removed: number } {
-  const baseLength = FIELDS.reduce((sum, field) => sum + base[field].length, 0)
-  const nextLength = FIELDS.reduce((sum, field) => sum + next[field].length, 0)
+  const baseEditable = editableContent(base)
+  const nextEditable = editableContent(next)
+  assertSameFoundationVersion(baseEditable, nextEditable)
+  const fields = isFoundationV2Content(baseEditable)
+    ? V2_WORKSHOP_SECTION_ORDER
+    : V1_WORKSHOP_SECTION_ORDER
+  const baseLength = fields.reduce(
+    (sum, field) => sum + canonicalSectionCharLength(baseEditable, field),
+    0,
+  )
+  const nextLength = fields.reduce(
+    (sum, field) => sum + canonicalSectionCharLength(nextEditable, field),
+    0,
+  )
   return {
     added: Math.max(0, nextLength - baseLength),
     removed: Math.max(0, baseLength - nextLength),
@@ -93,41 +180,58 @@ interface StatusSource {
   status: DraftStatus
 }
 
-export function normalizeBookBibleDraft(raw: BookBibleDraft): BookBibleDraft {
-  if (Array.isArray(raw.revisions) && raw.revisions.length > 0) {
-    const requestedVersion = raw.activeRevision ?? raw.revisions[0]!.version
-    const activeRev = raw.revisions.find((revision) => revision.version === requestedVersion)
-      ?? raw.revisions[raw.revisions.length - 1]!
+export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new Error('BookBible draft must be an object')
+  }
+  const candidate = raw as BookBibleDraft
+  const architectOutput = parseDraftContent(candidate.architectOutput)
+  const baseContent = editableContent(architectOutput)
+  const rawResponse = candidate.rawResponse
+    ?? (!isFoundationV2Content(architectOutput) ? architectOutput.rawResponse : undefined)
+  const revisions = Array.isArray(candidate.revisions)
+    ? candidate.revisions.map((revision) => {
+        const content = parseFoundationContent(revision.content)
+        assertSameFoundationVersion(baseContent, content)
+        return { ...revision, content }
+      })
+    : undefined
+
+  if (revisions && revisions.length > 0) {
+    const requestedVersion = candidate.activeRevision ?? revisions[0]!.version
+    const activeRev = revisions.find((revision) => revision.version === requestedVersion)
+      ?? revisions[revisions.length - 1]!
 
     return {
-      ...raw,
+      ...candidate,
+      revisions,
       activeRevision: activeRev.version,
-      architectOutput: {
-        ...raw.architectOutput,
-        ...activeRev.content,
-      },
+      architectOutput: attachRawResponse(activeRev.content, rawResponse),
+      ...(rawResponse !== undefined ? { rawResponse } : {}),
       auditReport: activeRev.auditReport ?? null,
       status: deriveStatus({
-        revisions: raw.revisions,
+        revisions,
         activeRevision: activeRev.version,
-        finalRevision: raw.finalRevision,
-        status: raw.status,
+        finalRevision: candidate.finalRevision,
+        status: candidate.status,
       }),
     }
   }
 
-  const source = raw.status === 'manual-edit' ? 'manual' : 'architect'
+  const source = candidate.status === 'manual-edit' ? 'manual' : 'architect'
   const revision: DraftRevision = {
     version: 1,
     label: '初稿',
-    content: raw.architectOutput,
-    createdAt: raw.createdAt,
+    content: baseContent,
+    createdAt: candidate.createdAt,
     source,
-    ...(raw.auditReport ? { auditReport: raw.auditReport } : {}),
+    ...(candidate.auditReport ? { auditReport: candidate.auditReport } : {}),
   }
 
   return {
-    ...raw,
+    ...candidate,
+    architectOutput,
+    ...(rawResponse !== undefined ? { rawResponse } : {}),
     revisions: [revision],
     activeRevision: 1,
   }
@@ -145,6 +249,166 @@ function deriveStatus(draft: StatusSource): DraftStatus {
   // (e.g. fail-closed format gate before re-review).
   if (draft.status === 'manual-edit') return 'manual-edit'
   return 'pending'
+}
+
+function parseProgressSection(raw: unknown): DraftProgressSection {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new Error('Draft progress section must be an object')
+  }
+  const section = raw as Record<string, unknown>
+  if (
+    section.status !== 'empty'
+    && section.status !== 'partial'
+    && section.status !== 'complete'
+  ) {
+    throw new Error('Draft progress section has invalid status')
+  }
+  if (typeof section.content !== 'string') {
+    throw new Error('Draft progress section content must be a string')
+  }
+  if (section.completedAt !== undefined && typeof section.completedAt !== 'string') {
+    throw new Error('Draft progress completedAt must be a string')
+  }
+  return {
+    status: section.status,
+    content: section.content,
+    ...(typeof section.completedAt === 'string'
+      ? { completedAt: section.completedAt }
+      : {}),
+  }
+}
+
+function parseProgressSections<TField extends WorkshopSectionId>(
+  raw: unknown,
+  fields: readonly TField[],
+): Record<TField, DraftProgressSection> {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new Error('Draft progress sections must be an object')
+  }
+  const record = raw as Record<string, unknown>
+  const expected = new Set<string>(fields)
+  if (Object.keys(record).some((field) => !expected.has(field))) {
+    throw new Error('Draft progress contains a section from another foundation version')
+  }
+  return Object.fromEntries(
+    fields.map((field) => [field, parseProgressSection(record[field])]),
+  ) as Record<TField, DraftProgressSection>
+}
+
+function parseSemanticCheckpoints(
+  raw: unknown,
+): NonNullable<DraftProgressV2['semanticCheckpoints']> {
+  if (!Array.isArray(raw)) {
+    throw new Error('V2 semantic checkpoints must be an array')
+  }
+  return raw.map((checkpoint) => {
+    if (typeof checkpoint !== 'object' || checkpoint === null) {
+      throw new Error('V2 semantic checkpoint must be an object')
+    }
+    const record = checkpoint as Record<string, unknown>
+    if (
+      typeof record.value !== 'string'
+      || typeof record.sectionBuffer !== 'string'
+      || typeof record.completedAt !== 'string'
+    ) {
+      throw new Error('V2 semantic checkpoint envelope is invalid')
+    }
+    return {
+      target: StoryFrameSemanticTargetSchema.parse(record.target),
+      value: record.value,
+      sectionBuffer: record.sectionBuffer,
+      completedAt: record.completedAt,
+    }
+  })
+}
+
+function parseDirtyFields(
+  raw: unknown,
+  content: FoundationDraft,
+): WorkshopSectionId[] {
+  if (!Array.isArray(raw)) {
+    throw new Error('Working sidecar dirtyFields must be an array')
+  }
+  const allowed = new Set<WorkshopSectionId>(workshopSectionsFor(content))
+  const fields = raw.map((field) => {
+    if (typeof field !== 'string' || !allowed.has(field as WorkshopSectionId)) {
+      throw new Error('Working sidecar contains a field from another foundation version')
+    }
+    return field as WorkshopSectionId
+  })
+  if (new Set(fields).size !== fields.length) {
+    throw new Error('Working sidecar dirtyFields must be unique')
+  }
+  return fields
+}
+
+function parseDraftProgress(raw: unknown): DraftProgress {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new Error('Draft progress must be an object')
+  }
+  const progress = raw as Record<string, unknown>
+  if (
+    typeof progress.runId !== 'string'
+    || typeof progress.draftIndex !== 'number'
+    || typeof progress.startedAt !== 'string'
+    || typeof progress.updatedAt !== 'string'
+    || typeof progress.rawPartial !== 'string'
+    || typeof progress.trimmedPartial !== 'string'
+  ) {
+    throw new Error('Draft progress envelope is invalid')
+  }
+  const base = {
+    runId: progress.runId,
+    draftIndex: progress.draftIndex,
+    startedAt: progress.startedAt,
+    updatedAt: progress.updatedAt,
+    rawPartial: progress.rawPartial,
+    trimmedPartial: progress.trimmedPartial,
+    ...(progress.stalled === true ? { stalled: true } : {}),
+  }
+  if (progress.schemaVersion === 2) {
+    const sections = parseProgressSections(
+      progress.sections,
+      V2_WORKSHOP_SECTION_ORDER,
+    )
+    if (
+      progress.activeField !== null
+      && !V2_WORKSHOP_SECTION_ORDER.includes(
+        progress.activeField as (typeof V2_WORKSHOP_SECTION_ORDER)[number],
+      )
+    ) {
+      throw new Error('V2 progress activeField is invalid')
+    }
+    const semanticCheckpoints = progress.semanticCheckpoints === undefined
+      ? undefined
+      : parseSemanticCheckpoints(progress.semanticCheckpoints)
+    return {
+      ...base,
+      schemaVersion: 2,
+      sections,
+      activeField: progress.activeField as DraftProgressV2['activeField'],
+      ...(semanticCheckpoints !== undefined
+        ? { semanticCheckpoints }
+        : {}),
+    }
+  }
+  if (progress.schemaVersion !== undefined) {
+    throw new Error('Unsupported draft progress schemaVersion')
+  }
+  const sections = parseProgressSections(progress.sections, V1_WORKSHOP_SECTION_ORDER)
+  if (
+    progress.activeField !== null
+    && !V1_WORKSHOP_SECTION_ORDER.includes(
+      progress.activeField as (typeof V1_WORKSHOP_SECTION_ORDER)[number],
+    )
+  ) {
+    throw new Error('V1 progress activeField is invalid')
+  }
+  return {
+    ...base,
+    sections,
+    activeField: progress.activeField as DraftProgressV1['activeField'],
+  }
 }
 
 export class BookBibleDraftStore {
@@ -184,23 +448,37 @@ export class BookBibleDraftStore {
   }
 
   read(bookRoot: string, index: number): BookBibleDraft | null {
-    const path = this.draftPathFor(bookRoot, index)
-    if (!existsSync(path)) return null
+    const draft = this.readStoredDraft(bookRoot, index)
+    if (!draft) return null
     try {
-      const raw = readFileSync(path, 'utf-8')
-      const draft = normalizeBookBibleDraft(JSON.parse(raw) as BookBibleDraft)
       const progress = this.readProgress(bookRoot, index)
       if (progress && draft.status === 'generating') {
-        const sectionProgress = {} as Record<EditableField, SectionStatus>
-        for (const field of FIELDS) {
-          sectionProgress[field] = progress.sections[field].status
-        }
-        const output = { ...draft.architectOutput }
-        for (const field of FIELDS) {
-          const sec = progress.sections[field]
-          if (sec.content) {
-            output[field] = sec.content
+        const sectionProgress: Partial<Record<WorkshopSectionId, SectionStatus>> = {}
+        const sectionBuffers: Partial<Record<WorkshopSectionId, string>> = {}
+        if ('schemaVersion' in progress) {
+          if (!isFoundationV2Content(draft.architectOutput)) {
+            throw new Error('V2 progress cannot hydrate a V1 draft')
           }
+          for (const field of V2_WORKSHOP_SECTION_ORDER) {
+            const section = progress.sections[field]
+            sectionProgress[field] = section.status
+            if (section.content) sectionBuffers[field] = section.content
+          }
+          return {
+            ...draft,
+            sectionProgress,
+            sectionBuffers,
+            ...(progress.stalled === true ? { stalled: true } : {}),
+          }
+        }
+        if (isFoundationV2Content(draft.architectOutput)) {
+          throw new Error('V1 progress cannot hydrate a V2 draft')
+        }
+        const output: BookBibleDraftContent = { ...draft.architectOutput }
+        for (const field of V1_WORKSHOP_SECTION_ORDER) {
+          const section = progress.sections[field]
+          sectionProgress[field] = section.status
+          if (section.content) output[field] = section.content
         }
         return {
           ...draft,
@@ -220,6 +498,10 @@ export class BookBibleDraftStore {
    * this method writes the draft + updates index atomically (rename).
    */
   write(bookRoot: string, draft: BookBibleDraft): BookBibleDraft {
+    const baseContent = editableContent(parseDraftContent(draft.architectOutput))
+    for (const revision of draft.revisions ?? []) {
+      assertSameFoundationVersion(baseContent, parseFoundationContent(revision.content))
+    }
     const draftPath = this.draftPathFor(bookRoot, draft.index)
     this.atomicWriteJson(draftPath, draft)
 
@@ -260,18 +542,18 @@ export class BookBibleDraftStore {
   appendRevision(bookRoot: string, index: number, revision: DraftRevision): void {
     const draft = this.read(bookRoot, index)
     if (!draft) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
+    const content = parseFoundationContent(revision.content)
+    assertSameFoundationVersion(editableContent(draft.architectOutput), content)
+    const nextRevision = { ...revision, content }
     const updated: BookBibleDraft = {
       ...draft,
-      revisions: [...(draft.revisions ?? []), revision],
-      activeRevision: revision.version,
-      architectOutput: {
-        ...draft.architectOutput,
-        ...revision.content,
-      },
-      auditReport: revision.auditReport ?? null,
+      revisions: [...(draft.revisions ?? []), nextRevision],
+      activeRevision: nextRevision.version,
+      architectOutput: attachRawResponse(content, draft.rawResponse),
+      auditReport: nextRevision.auditReport ?? null,
       status: deriveStatus({
-        revisions: [...(draft.revisions ?? []), revision],
-        activeRevision: revision.version,
+        revisions: [...(draft.revisions ?? []), nextRevision],
+        activeRevision: nextRevision.version,
         finalRevision: draft.finalRevision,
         status: draft.status,
       }),
@@ -283,7 +565,30 @@ export class BookBibleDraftStore {
     const path = this.workingSidecarPathFor(bookRoot, index)
     if (!existsSync(path)) return null
     try {
-      return JSON.parse(readFileSync(path, 'utf-8')) as WorkingSidecar
+      const raw = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+      const content = parseFoundationContent(raw.content)
+      if (
+        typeof raw.baseRevision !== 'number'
+        || typeof raw.updatedAt !== 'string'
+        || typeof raw.clientSessionId !== 'string'
+        || typeof raw.saveSeq !== 'number'
+        || !Array.isArray(raw.dirtyFields)
+      ) {
+        return null
+      }
+      const draft = this.readStoredDraft(bookRoot, index)
+      if (!draft) return null
+      const baseRevision = draft.revisions?.find(
+        (revision) => revision.version === raw.baseRevision,
+      )
+      if (!baseRevision) return null
+      assertSameFoundationVersion(baseRevision.content, content)
+      const dirtyFields = parseDirtyFields(raw.dirtyFields, content)
+      return {
+        ...(raw as unknown as WorkingSidecar),
+        content,
+        dirtyFields,
+      }
     } catch {
       return null
     }
@@ -295,6 +600,13 @@ export class BookBibleDraftStore {
     if (sidecar.baseRevision !== draft.activeRevision) {
       throw new Error('Stale write: baseRevision mismatch')
     }
+    const activeRevision = draft.revisions?.find(
+      (revision) => revision.version === sidecar.baseRevision,
+    )
+    const baseContent = activeRevision?.content ?? editableContent(draft.architectOutput)
+    const content = parseFoundationContent(sidecar.content)
+    assertSameFoundationVersion(baseContent, content)
+    const dirtyFields = parseDirtyFields(sidecar.dirtyFields, content)
     if (draft.committedSeq !== undefined && sidecar.saveSeq <= draft.committedSeq) {
       throw new Error('Stale write: saveSeq must exceed committedSeq')
     }
@@ -306,7 +618,11 @@ export class BookBibleDraftStore {
     const path = this.workingSidecarPathFor(bookRoot, index)
     const tmp = `${path}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(tmp, `${JSON.stringify(sidecar, null, 2)}\n`, 'utf-8')
+    writeFileSync(
+      tmp,
+      `${JSON.stringify({ ...sidecar, content, dirtyFields }, null, 2)}\n`,
+      'utf-8',
+    )
     renameSync(tmp, path)
   }
 
@@ -462,18 +778,35 @@ export class BookBibleDraftStore {
 
   // ─── Sidecar (streaming progress) ────────────────────────────────────
 
-  createProgress(bookRoot: string, draftIndex: number, runId: string): DraftProgress {
+  createProgress(
+    bookRoot: string,
+    draftIndex: number,
+    runId: string,
+    foundationVersion: 1 | 2 = 1,
+  ): DraftProgress {
     const now = new Date().toISOString()
-    const progress: DraftProgress = {
-      runId,
-      draftIndex,
-      startedAt: now,
-      updatedAt: now,
-      sections: emptyProgressSections(),
-      activeField: null,
-      rawPartial: '',
-      trimmedPartial: '',
-    }
+    const progress: DraftProgress = foundationVersion === 2
+      ? {
+          schemaVersion: 2,
+          runId,
+          draftIndex,
+          startedAt: now,
+          updatedAt: now,
+          sections: emptyProgressSectionsV2(),
+          activeField: null,
+          rawPartial: '',
+          trimmedPartial: '',
+        }
+      : {
+          runId,
+          draftIndex,
+          startedAt: now,
+          updatedAt: now,
+          sections: emptyProgressSectionsV1(),
+          activeField: null,
+          rawPartial: '',
+          trimmedPartial: '',
+        }
     this.atomicWriteJson(this.progressPathFor(bookRoot, draftIndex), progress)
     return progress
   }
@@ -482,16 +815,20 @@ export class BookBibleDraftStore {
     const path = this.progressPathFor(bookRoot, draftIndex)
     if (!existsSync(path)) return null
     try {
-      return JSON.parse(readFileSync(path, 'utf-8')) as DraftProgress
+      return parseDraftProgress(JSON.parse(readFileSync(path, 'utf-8')))
     } catch {
       return null
     }
   }
 
-  updateProgress(bookRoot: string, draftIndex: number, patch: Partial<DraftProgress>): void {
+  updateProgress(bookRoot: string, draftIndex: number, patch: DraftProgressPatch): void {
     const existing = this.readProgress(bookRoot, draftIndex)
     if (!existing) return
-    const updated = { ...existing, ...patch, updatedAt: new Date().toISOString() }
+    const updated = parseDraftProgress({
+      ...existing,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    })
     const path = this.progressPathFor(bookRoot, draftIndex)
     const tmp = `${path}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`
     mkdirSync(dirname(path), { recursive: true })
@@ -505,24 +842,59 @@ export class BookBibleDraftStore {
     const draft = this.read(bookRoot, draftIndex)
     if (!draft) return
 
-    const incomplete = FIELDS.filter((field) => progress.sections[field].status !== 'complete')
+    const incomplete: WorkshopSectionId[] = 'schemaVersion' in progress
+      ? V2_WORKSHOP_SECTION_ORDER.filter(
+          (field) => progress.sections[field].status !== 'complete',
+        )
+      : V1_WORKSHOP_SECTION_ORDER.filter(
+          (field) => progress.sections[field].status !== 'complete',
+        )
     if (incomplete.length > 0) {
       throw new Error(
         `foldProgress: refusing to fold - sections not complete: ${incomplete.join(', ')}`,
       )
     }
 
-    this.update(bookRoot, draftIndex, {
-      architectOutput: {
-        ...draft.architectOutput,
-        storyFrame: progress.sections.storyFrame.content,
-        volumeMap: progress.sections.volumeMap.content,
-        roles: progress.sections.roles.content,
-        bookRules: progress.sections.bookRules.content,
-        pendingHooks: progress.sections.pendingHooks.content,
-      },
-      status: 'pending',
-    })
+    if ('schemaVersion' in progress) {
+      const codexRaw = progress.sections.codexEntries.content
+      let codexEntries: unknown
+      try {
+        codexEntries = JSON.parse(codexRaw)
+      } catch {
+        throw new Error('foldProgress: codexEntries is not valid JSON')
+      }
+      const architectOutput = FoundationDraftV2Schema.parse({
+        schemaVersion: 2,
+        story_frame: progress.sections.storyFrame.content,
+        volume_map: progress.sections.volumeMap.content,
+        codex_entries: codexEntries,
+        pending_hooks: progress.sections.pendingHooks.content,
+      })
+      if (!isFoundationV2Content(draft.architectOutput)) {
+        throw new Error('foldProgress: V2 progress cannot replace a V1 draft')
+      }
+      this.update(bookRoot, draftIndex, {
+        architectOutput,
+        status: 'pending',
+      })
+    } else {
+      if (isFoundationV2Content(draft.architectOutput)) {
+        throw new Error('foldProgress: V1 progress cannot replace a V2 draft')
+      }
+      this.update(bookRoot, draftIndex, {
+        architectOutput: {
+          storyFrame: progress.sections.storyFrame.content,
+          volumeMap: progress.sections.volumeMap.content,
+          roles: progress.sections.roles.content,
+          bookRules: progress.sections.bookRules.content,
+          pendingHooks: progress.sections.pendingHooks.content,
+          ...(draft.architectOutput.rawResponse !== undefined
+            ? { rawResponse: draft.architectOutput.rawResponse }
+            : {}),
+        },
+        status: 'pending',
+      })
+    }
 
     this.deleteProgress(bookRoot, draftIndex)
   }
@@ -626,6 +998,17 @@ export class BookBibleDraftStore {
     return join(bookRoot, '.swarm', 'bookbible-drafts', `draft-${index}.json`)
   }
 
+  /** Read canonical persisted draft state without progress or sidecar hydration. */
+  private readStoredDraft(bookRoot: string, index: number): BookBibleDraft | null {
+    const path = this.draftPathFor(bookRoot, index)
+    if (!existsSync(path)) return null
+    try {
+      return normalizeBookBibleDraft(JSON.parse(readFileSync(path, 'utf-8')))
+    } catch {
+      return null
+    }
+  }
+
   private indexPathFor(bookRoot: string): string {
     return join(bookRoot, '.swarm', 'bookbible-drafts', 'index.json')
   }
@@ -649,7 +1032,10 @@ export class BookBibleDraftStore {
     const revisions = (draft.revisions ?? []).map((current) => {
       if (current.version !== revision) return current
       found = true
-      return updateRevision(current)
+      const next = updateRevision(current)
+      const content = parseFoundationContent(next.content)
+      assertSameFoundationVersion(editableContent(draft.architectOutput), content)
+      return { ...next, content }
     })
     if (!found) throw new Error(`Revision ${revision} not found`)
     const activeRevision = draft.activeRevision ?? revision
@@ -658,10 +1044,7 @@ export class BookBibleDraftStore {
       ...draft,
       revisions,
       ...(activeRev ? {
-        architectOutput: {
-          ...draft.architectOutput,
-          ...activeRev.content,
-        },
+        architectOutput: attachRawResponse(activeRev.content, draft.rawResponse),
         auditReport: activeRev.auditReport ?? null,
         status: deriveStatus({
           revisions,
@@ -684,9 +1067,13 @@ export class BookBibleDraftStore {
 
     const updatedRevisions = revisions.map((revision) => {
       if (revision.version !== activeRevision) return revision
+      const patchedContent = patch.architectOutput
+        ? editableContent(parseDraftContent(patch.architectOutput))
+        : revision.content
+      assertSameFoundationVersion(revision.content, patchedContent)
       const nextRevision: DraftRevision = {
         ...revision,
-        ...(patch.architectOutput ? { content: patch.architectOutput } : {}),
+        content: patchedContent,
       }
       if (patch.auditReport !== undefined) {
         if (patch.auditReport) {

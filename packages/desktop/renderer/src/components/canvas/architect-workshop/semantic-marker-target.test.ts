@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { serializeHookDocument, stableContentHash } from '@muses/writing-formats'
+import {
+  encodeStoryFrameDocumentV2,
+  serializeHookDocument,
+  stableContentHash,
+} from '@muses/writing-formats'
+import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import {
   parseSemanticTarget,
   resolveSemanticIssueLocation,
   SEMANTIC_LOCATION_CONTENT_CHANGED,
   SEMANTIC_LOCATION_UNAVAILABLE,
+  semanticTargetSelector,
+  isStructuredSemanticIssue,
   type MarkerIssueWithSemantic,
 } from './semantic-marker-target'
 
@@ -23,6 +30,33 @@ const HOOK_RAW = serializeHookDocument([
     notes: '',
   },
 ])
+
+const STORY_DOCUMENT: StoryFrameDocumentV2 = {
+  schemaVersion: 2,
+  cards: [
+    {
+      id: 'theme_tone',
+      theme: '成长',
+      tone: '冷峻',
+      emotionalPromise: '破局',
+      protagonistDirection: '从逃避到直面',
+    },
+    {
+      id: 'conflict_stakes',
+      coreConflict: '灭门案',
+      stakes: '身家性命',
+      protagonistEntryId: 'codex:character:shen',
+      opponentEntryIds: ['codex:character:wang', 'codex:character:li'],
+    },
+    { id: 'stage_layers', frontstage: '江湖', backstage: '朝堂' },
+    {
+      id: 'ending_objective',
+      finalImage: '雪落空庭',
+      objective: '真相公开且主角活着',
+    },
+  ],
+}
+const STORY_RAW = encodeStoryFrameDocumentV2(STORY_DOCUMENT)
 
 function hookIssue(over: Partial<MarkerIssueWithSemantic> = {}): MarkerIssue {
   const issue: MarkerIssueWithSemantic = {
@@ -93,6 +127,23 @@ describe('parseSemanticTarget', () => {
       volumeId: 'V001',
       field: 'theme',
     })
+  })
+
+  it('accepts only valid Story Frame card/field pairs', () => {
+    expect(parseSemanticTarget({
+      section: 'story_frame',
+      cardId: 'theme_tone',
+      field: 'theme',
+    })).toEqual({
+      section: 'story_frame',
+      cardId: 'theme_tone',
+      field: 'theme',
+    })
+    expect(parseSemanticTarget({
+      section: 'story_frame',
+      cardId: 'theme_tone',
+      field: 'objective',
+    })).toBeNull()
   })
 })
 
@@ -218,5 +269,43 @@ describe('resolveSemanticIssueLocation provenance', () => {
       status: 'unavailable',
       reason: SEMANTIC_LOCATION_UNAVAILABLE,
     })
+  })
+
+  it('resolves V2 Story Frame fields while leaving V1 story issues range-owned', () => {
+    const v2Issue: MarkerIssue = {
+      id: 'story-v2',
+      dimension: '冲突',
+      severity: 'warn',
+      section: 'storyFrame',
+      evidence: '成长',
+      description: '主题需强化',
+      suggestion: '收束主题',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'story_frame',
+        cardId: 'theme_tone',
+        field: 'theme',
+      },
+      semanticSourceHash: stableContentHash(STORY_RAW),
+    }
+    expect(isStructuredSemanticIssue(v2Issue)).toBe(true)
+    expect(resolveSemanticIssueLocation(v2Issue, STORY_RAW)).toEqual({
+      status: 'available',
+      target: {
+        section: 'story_frame',
+        cardId: 'theme_tone',
+        field: 'theme',
+      },
+    })
+    expect(semanticTargetSelector(v2Issue.semanticTarget!)).toBe(
+      '[data-sf-card="theme_tone"][data-sf-field="theme"]',
+    )
+
+    const v1Issue = { ...v2Issue }
+    delete v1Issue.semanticTarget
+    delete v1Issue.semanticTargetAvailable
+    delete v1Issue.semanticSourceHash
+    expect(isStructuredSemanticIssue(v1Issue)).toBe(false)
   })
 })

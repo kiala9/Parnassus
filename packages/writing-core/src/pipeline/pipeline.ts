@@ -3755,14 +3755,7 @@ export class Pipeline {
    * to draft files persisted by BookBibleDraftStore.
    */
   async invokeFoundationReviewer(
-    architectOutput: {
-      storyFrame: string;
-      volumeMap: string;
-      roles: string;
-      bookRules: string;
-      pendingHooks: string;
-      rawResponse?: string;
-    },
+    architectOutput: unknown,
     mode: "original" | "fanfic" | "series" = "original",
     signal?: AbortSignal,
   ): Promise<unknown> {
@@ -3778,10 +3771,7 @@ export class Pipeline {
       "foundation-reviewer",
       phase,
       {
-        foundation: {
-          ...architectOutput,
-          rawResponse: architectOutput.rawResponse ?? "",
-        },
+        foundation: architectOutput,
         mode,
       },
       signal,
@@ -3802,7 +3792,13 @@ export class Pipeline {
         overallFeedback: string;
       };
       diffStats: ReadonlyArray<{
-        field: "storyFrame" | "volumeMap" | "roles" | "bookRules" | "pendingHooks";
+        field:
+          | "storyFrame"
+          | "volumeMap"
+          | "roles"
+          | "bookRules"
+          | "codexEntries"
+          | "pendingHooks";
         added: number;
         removed: number;
       }>;

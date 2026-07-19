@@ -1,16 +1,40 @@
 import { describe, it, expect } from 'vitest'
 import { computeDiffStats, checkHarness } from './bookbible-diff'
-import type { BookBibleDraftContent } from './ipc-contract'
+import type {
+  BookBibleDraftContent,
+  BookBibleDraftContentV1,
+  BookBibleDraftContentV2,
+} from './ipc-contract'
 
 function makeContent(
-  overrides: Partial<BookBibleDraftContent> = {},
-): BookBibleDraftContent {
+  overrides: Partial<BookBibleDraftContentV1> = {},
+): BookBibleDraftContentV1 {
   return {
     storyFrame: '',
     volumeMap: '',
     roles: '',
     bookRules: '',
     pendingHooks: '',
+    ...overrides,
+  }
+}
+
+function makeV2Content(
+  overrides: Partial<BookBibleDraftContentV2> = {},
+): BookBibleDraftContentV2 {
+  return {
+    schemaVersion: 2,
+    story_frame: '故事框架 V2',
+    volume_map: '卷纲 V2',
+    codex_entries: [
+      {
+        id: 'codex:glossary:lingmai',
+        kind: 'glossary',
+        name: '灵脉',
+        data: { fields: { definition: '旧定义' } },
+      },
+    ],
+    pending_hooks: '伏笔 V2',
     ...overrides,
   }
 }
@@ -88,6 +112,43 @@ describe('computeDiffStats', () => {
     const r = stats.find((s) => s.field === 'roles')!
     expect(r.added).toBe(2)
     expect(r.removed).toBe(2)
+  })
+
+  it('diffs the exact four V2 sections including canonical Codex JSON', () => {
+    const parent = makeV2Content()
+    const child = makeV2Content({
+      codex_entries: [
+        {
+          id: 'codex:glossary:lingmai',
+          kind: 'glossary',
+          name: '灵脉',
+          data: { fields: { definition: '更新后的定义' } },
+        },
+      ],
+    })
+    const stats = computeDiffStats(parent, child)
+
+    expect(stats.map((entry) => entry.field)).toEqual([
+      'storyFrame',
+      'volumeMap',
+      'codexEntries',
+      'pendingHooks',
+    ])
+    expect(stats.find((entry) => entry.field === 'codexEntries')).toEqual({
+      field: 'codexEntries',
+      added: expect.any(Number),
+      removed: expect.any(Number),
+    })
+    expect(
+      stats.find((entry) => entry.field === 'codexEntries')!.added
+      + stats.find((entry) => entry.field === 'codexEntries')!.removed,
+    ).toBeGreaterThan(0)
+  })
+
+  it('rejects cross-version diffing instead of projecting legacy ghosts', () => {
+    expect(() => computeDiffStats(makeContent(), makeV2Content())).toThrow(
+      /Foundation version mismatch/,
+    )
   })
 })
 

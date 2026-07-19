@@ -22,7 +22,13 @@ import { BaseAgent, type BaseAgentOptions } from './base.js'
 // and stay in sync via spec review.
 
 export interface FieldDiffStats {
-  field: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+  field:
+    | 'storyFrame'
+    | 'volumeMap'
+    | 'roles'
+    | 'bookRules'
+    | 'codexEntries'
+    | 'pendingHooks'
   added: number
   removed: number
 }

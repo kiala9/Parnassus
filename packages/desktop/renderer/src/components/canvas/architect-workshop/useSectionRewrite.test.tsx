@@ -154,11 +154,15 @@ function startSession(
   markerIssue: MarkerIssue = issue,
   sessionId = 'session-1',
 ): void {
+  if (markerIssue.section === 'codexEntries') {
+    throw new Error('Codex entries do not support AI revision sessions')
+  }
+  const section = markerIssue.section
   act(() => {
     harness.result.current.marker.dispatch({
       type: 'START_AI_REVISE',
       issueId: markerIssue.id,
-      section: markerIssue.section,
+      section,
       sessionId,
       baselineRevision: 'baseline-1',
     })

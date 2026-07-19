@@ -1,6 +1,6 @@
-import type { BookBibleDraftEditableContent } from '../../../../../shared/ipc-contract'
+import type { WorkshopSectionId } from '../../../../../shared/bookbible-draft-content'
 
-export type EditableField = keyof BookBibleDraftEditableContent
+export type EditableField = WorkshopSectionId
 
 export type WorkshopState =
   | { mode: 'idle'; error: null }

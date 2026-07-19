@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BookBibleDraftStore, type BookBibleDraft } from './bookbible-draft-store'
@@ -18,6 +18,54 @@ const makeDraft = (i: number, overrides: Partial<BookBibleDraft> = {}): BookBibl
   createdAt: '2026-05-25T00:00:00.000Z',
   ...overrides,
 })
+
+const makeV2Draft = (
+  i: number,
+  overrides: Partial<BookBibleDraft> = {},
+): BookBibleDraft => ({
+  index: i,
+  architectOutput: {
+    schemaVersion: 2,
+    story_frame: `frame-v2-${i}`,
+    volume_map: `map-v2-${i}`,
+    codex_entries: [
+      {
+        id: `codex:glossary:term-${i}`,
+        kind: 'glossary',
+        name: `术语 ${i}`,
+        data: { fields: { definition: `定义 ${i}` } },
+      },
+    ],
+    pending_hooks: `hooks-v2-${i}`,
+  },
+  auditReport: null,
+  status: 'pending',
+  createdAt: '2026-05-25T00:00:00.000Z',
+  ...overrides,
+})
+
+function writeRawWorkingSidecar(
+  bookRoot: string,
+  index: number,
+  input: {
+    baseRevision: number
+    content: unknown
+    dirtyFields: string[]
+  },
+): void {
+  const dir = join(bookRoot, '.swarm', 'bookbible-drafts')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, `draft-${index}.working.json`),
+    `${JSON.stringify({
+      ...input,
+      updatedAt: '2026-07-19T00:00:00.000Z',
+      clientSessionId: 'persisted-fixture',
+      saveSeq: 1,
+    }, null, 2)}\n`,
+    'utf8',
+  )
+}
 
 describe('BookBibleDraftStore', () => {
   let tmp: string
@@ -256,6 +304,147 @@ describe('BookBibleDraftStore', () => {
       expect(draft!.architectOutput.pendingHooks).toBe('Full hooks')
       expect(draft!.status).toBe('pending')
       expect(store.readProgress(tmp, 1)).toBeNull()
+    })
+
+    it('hydrates and folds the exact four V2 sections with strict Codex JSON', () => {
+      store.write(tmp, makeV2Draft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-v2', 2)
+      store.updateProgress(tmp, 1, {
+        sections: {
+          storyFrame: { status: 'complete', content: 'Full frame V2' },
+          volumeMap: { status: 'complete', content: 'Full map V2' },
+          codexEntries: {
+            status: 'complete',
+            content: JSON.stringify([
+              {
+                id: 'codex:glossary:new-term',
+                kind: 'glossary',
+                name: '新术语',
+                data: { fields: { definition: '新定义' } },
+              },
+            ]),
+          },
+          pendingHooks: { status: 'complete', content: 'Full hooks V2' },
+        },
+      })
+
+      const generating = store.read(tmp, 1)
+      expect(generating?.sectionProgress).toEqual({
+        storyFrame: 'complete',
+        volumeMap: 'complete',
+        codexEntries: 'complete',
+        pendingHooks: 'complete',
+      })
+      expect(generating?.sectionBuffers?.codexEntries).toContain('new-term')
+
+      store.foldProgress(tmp, 1)
+      const folded = store.read(tmp, 1)
+      expect(folded?.architectOutput).toEqual({
+        schemaVersion: 2,
+        story_frame: 'Full frame V2',
+        volume_map: 'Full map V2',
+        codex_entries: [
+          {
+            id: 'codex:glossary:new-term',
+            kind: 'glossary',
+            name: '新术语',
+            data: { fields: { definition: '新定义' } },
+          },
+        ],
+        pending_hooks: 'Full hooks V2',
+      })
+      expect('roles' in folded!.architectOutput).toBe(false)
+      expect(store.readProgress(tmp, 1)).toBeNull()
+    })
+
+    it('validates V2 semantic checkpoints instead of trusting persisted casts', () => {
+      store.write(tmp, makeV2Draft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-v2', 2)
+      store.updateProgress(tmp, 1, {
+        semanticCheckpoints: [{
+          target: {
+            section: 'story_frame',
+            cardId: 'theme_tone',
+            field: 'theme',
+          },
+          value: '成长',
+          sectionBuffer: 'buffer',
+          completedAt: '2026-07-19T00:00:00.000Z',
+        }],
+      })
+      expect(store.readProgress(tmp, 1)).toMatchObject({
+        schemaVersion: 2,
+        semanticCheckpoints: [{ value: '成长' }],
+      })
+
+      expect(() => store.updateProgress(tmp, 1, {
+        semanticCheckpoints: [{
+          target: {
+            section: 'story_frame',
+            cardId: 'theme_tone',
+            field: 'objective',
+          },
+          value: 'invalid pair',
+          sectionBuffer: 'buffer',
+          completedAt: '2026-07-19T00:00:00.000Z',
+        } as never],
+      })).toThrow()
+    })
+
+    it('rejects cross-version dirty fields in working sidecars', () => {
+      store.write(tmp, makeV2Draft(1))
+      expect(() => store.writeWorkingSidecar(tmp, 1, {
+        baseRevision: 1,
+        content: makeV2Draft(1).architectOutput,
+        dirtyFields: ['roles'],
+        updatedAt: '2026-07-19T00:00:00.000Z',
+        clientSessionId: 'session-v2',
+        saveSeq: 1,
+      })).toThrow(/another foundation version/)
+
+      store.writeWorkingSidecar(tmp, 1, {
+        baseRevision: 1,
+        content: makeV2Draft(1).architectOutput,
+        dirtyFields: ['codexEntries'],
+        updatedAt: '2026-07-19T00:00:00.000Z',
+        clientSessionId: 'session-v2',
+        saveSeq: 1,
+      })
+      expect(store.readWorkingSidecar(tmp, 1)?.dirtyFields).toEqual(['codexEntries'])
+    })
+
+    it('rejects persisted working sidecars whose content version differs from the base revision', () => {
+      store.write(tmp, makeDraft(1))
+      writeRawWorkingSidecar(tmp, 1, {
+        baseRevision: 1,
+        content: makeV2Draft(1).architectOutput,
+        dirtyFields: ['codexEntries'],
+      })
+
+      expect(store.readWorkingSidecar(tmp, 1)).toBeNull()
+      expect(store.list(tmp).drafts[0]?.hasWorkingDraft).toBe(false)
+
+      store.write(tmp, makeV2Draft(2))
+      writeRawWorkingSidecar(tmp, 2, {
+        baseRevision: 1,
+        content: makeDraft(2).architectOutput,
+        dirtyFields: ['roles'],
+      })
+
+      expect(store.readWorkingSidecar(tmp, 2)).toBeNull()
+      expect(store.list(tmp).drafts[1]?.hasWorkingDraft).toBe(false)
+    })
+
+    it('rejects a persisted working sidecar without its exact base revision', () => {
+      store.write(tmp, makeDraft(1))
+      writeRawWorkingSidecar(tmp, 1, {
+        baseRevision: 99,
+        content: makeDraft(1).architectOutput,
+        dirtyFields: ['roles'],
+      })
+
+      expect(store.readWorkingSidecar(tmp, 1)).toBeNull()
+      expect(store.list(tmp).drafts[0]?.hasWorkingDraft).toBe(false)
     })
 
     it('reconcileOnStartup finds orphaned progress files and marks drafts stalled', () => {

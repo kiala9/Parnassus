@@ -1,0 +1,556 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { StoryFrameDocumentV2, StoryFrameSemanticTarget } from '@muses/writing-contracts'
+import { STORY_FRAME_CARD_FIELDS, STORY_FRAME_CARD_ORDER } from '@muses/writing-contracts'
+import {
+  StoryFrameV2Board,
+  findNearestSectionCanvas,
+  scrollStoryFrameTargetIntoCanvas,
+} from './StoryFrameV2Board.js'
+import * as localScroll from './local-scroll.js'
+
+afterEach(() => cleanup())
+
+const sampleDoc: StoryFrameDocumentV2 = {
+  schemaVersion: 2,
+  cards: [
+    {
+      id: 'theme_tone',
+      theme: '成长',
+      tone: '冷峻',
+      emotionalPromise: '破局',
+      protagonistDirection: '直面',
+    },
+    {
+      id: 'conflict_stakes',
+      coreConflict: '灭门',
+      stakes: '身家',
+      protagonistEntryId: 'codex:character:shen',
+      opponentEntryIds: ['codex:character:wang', 'codex:character:li'],
+    },
+    {
+      id: 'stage_layers',
+      frontstage: '江湖',
+      backstage: '朝堂',
+    },
+    {
+      id: 'ending_objective',
+      finalImage: '雪',
+      objective: '真相公开',
+    },
+  ],
+}
+
+describe('StoryFrameV2Board', () => {
+  it('renders exactly four fixed cards in canonical order', () => {
+    render(<StoryFrameV2Board document={sampleDoc} onChange={() => {}} />)
+
+    const board = screen.getByTestId('story-frame-v2-board')
+    const cards = within(board).getAllByTestId(/^sf-card-/)
+    expect(cards).toHaveLength(4)
+    expect(cards.map((el) => el.getAttribute('data-card-id'))).toEqual([
+      ...STORY_FRAME_CARD_ORDER,
+    ])
+
+    // Narrow top progress: four clickable steps
+    const progress = screen.getByTestId('sf-v2-progress')
+    const steps = within(progress).getAllByRole('button')
+    expect(steps).toHaveLength(4)
+    expect(steps.map((el) => el.getAttribute('data-card'))).toEqual([
+      ...STORY_FRAME_CARD_ORDER,
+    ])
+
+    // Wide locator rail present in DOM (visibility is CSS breakpoint)
+    const rail = screen.getByTestId('sf-v2-locator-rail')
+    expect(within(rail).getAllByTestId(/^sf-rail-group-/)).toHaveLength(4)
+    // All fields listed under rail groups
+    for (const cardId of STORY_FRAME_CARD_ORDER) {
+      for (const field of STORY_FRAME_CARD_FIELDS[cardId]) {
+        expect(
+          screen.getByTestId(`sf-rail-field-${cardId}-${field}`),
+        ).toBeInTheDocument()
+      }
+    }
+  })
+
+  it('edits fields and emits updated document + semantic focus target', () => {
+    const onChange = vi.fn()
+    const onFieldFocus = vi.fn()
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        onChange={onChange}
+        onFieldFocus={onFieldFocus}
+      />,
+    )
+
+    const themeInput = screen.getByTestId('sf-input-theme_tone-theme')
+    fireEvent.focus(themeInput)
+    expect(onFieldFocus).toHaveBeenCalled()
+    const target = onFieldFocus.mock.calls[0]![0] as StoryFrameSemanticTarget
+    expect(target).toEqual({
+      section: 'story_frame',
+      cardId: 'theme_tone',
+      field: 'theme',
+    })
+
+    fireEvent.change(themeInput, { target: { value: '新主题' } })
+    expect(onChange).toHaveBeenCalled()
+    const next = onChange.mock.calls[0]![0] as StoryFrameDocumentV2
+    expect(next.schemaVersion).toBe(2)
+    expect(next.cards[0]).toMatchObject({ id: 'theme_tone', theme: '新主题' })
+    // other cards preserved
+    expect(next.cards[1]!.id).toBe('conflict_stakes')
+    expect(next.cards[2]!.id).toBe('stage_layers')
+    expect(next.cards[3]!.id).toBe('ending_objective')
+  })
+
+  it('supports opponentEntryIds list editing', () => {
+    const onChange = vi.fn()
+    render(<StoryFrameV2Board document={sampleDoc} onChange={onChange} />)
+
+    fireEvent.change(screen.getByTestId('sf-opponent-0'), {
+      target: { value: 'codex:character:new-opp' },
+    })
+    expect(onChange).toHaveBeenCalled()
+    const next = onChange.mock.calls.at(-1)![0] as StoryFrameDocumentV2
+    const conflict = next.cards.find((c) => c.id === 'conflict_stakes')
+    expect(conflict && 'opponentEntryIds' in conflict && conflict.opponentEntryIds[0]).toBe(
+      'codex:character:new-opp',
+    )
+
+    fireEvent.click(screen.getByTestId('sf-opponent-add'))
+    const afterAdd = onChange.mock.calls.at(-1)![0] as StoryFrameDocumentV2
+    const conflict2 = afterAdd.cards.find((c) => c.id === 'conflict_stakes')
+    expect(
+      conflict2 && 'opponentEntryIds' in conflict2 && conflict2.opponentEntryIds,
+    ).toHaveLength(3)
+  })
+
+  it('enforces no nested scrolling contract (overflow visible, no snap, natural height)', () => {
+    const { container } = render(
+      <StoryFrameV2Board document={sampleDoc} onChange={() => {}} />,
+    )
+    const board = screen.getByTestId('story-frame-v2-board')
+    expect(board).toHaveAttribute('data-scroll-contract', 'none')
+    expect(board.className).toContain('sf-v2-board')
+
+    // Contract markers in CSS module source: classes must not set scrollport
+    const styleEl = container.ownerDocument.querySelector('style, link')
+    void styleEl
+    // Structural: no overflow:auto/scroll classes on board or cards
+    const cards = container.querySelectorAll('.sf-v2-card, .sf-v2-cards, .sf-v2-board')
+    for (const el of cards) {
+      const style = (el as HTMLElement).style
+      expect(style.overflow).not.toBe('auto')
+      expect(style.overflow).not.toBe('scroll')
+      expect(style.overflowY).not.toBe('auto')
+      expect(style.overflowY).not.toBe('scroll')
+      expect(style.scrollSnapType).not.toBe('y mandatory')
+    }
+  })
+
+  it('supports partial document with empty missing cards/fields and never fires onChange', () => {
+    const onChange = vi.fn()
+    const partial = {
+      schemaVersion: 2 as const,
+      incomplete: true as const,
+      cards: [
+        {
+          id: 'theme_tone' as const,
+          theme: '半成主题',
+        },
+      ],
+    }
+    render(<StoryFrameV2Board document={partial} onChange={onChange} />)
+
+    const board = screen.getByTestId('story-frame-v2-board')
+    expect(board).toHaveAttribute('data-partial', 'true')
+    expect(board).toHaveAttribute('data-readonly', 'true')
+
+    // All four cards still present
+    expect(screen.getAllByTestId(/^sf-card-/)).toHaveLength(4)
+    // Present partial field shows value; missing field is empty string
+    expect(screen.getByTestId('sf-input-theme_tone-theme')).toHaveValue('半成主题')
+    expect(screen.getByTestId('sf-input-theme_tone-tone')).toHaveValue('')
+    expect(screen.getByTestId('sf-input-stage_layers-frontstage')).toHaveValue('')
+
+    fireEvent.change(screen.getByTestId('sf-input-theme_tone-theme'), {
+      target: { value: '不应写入' },
+    })
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('readOnly / disabled never fire onChange on complete documents', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <StoryFrameV2Board document={sampleDoc} onChange={onChange} readOnly />,
+    )
+    expect(screen.getByTestId('story-frame-v2-board')).toHaveAttribute(
+      'data-readonly',
+      'true',
+    )
+    fireEvent.change(screen.getByTestId('sf-input-theme_tone-theme'), {
+      target: { value: '只读改动' },
+    })
+    fireEvent.click(screen.getByTestId('sf-opponent-add'))
+    expect(onChange).not.toHaveBeenCalled()
+
+    rerender(
+      <StoryFrameV2Board document={sampleDoc} onChange={onChange} disabled />,
+    )
+    fireEvent.change(screen.getByTestId('sf-input-theme_tone-theme'), {
+      target: { value: 'disabled 改动' },
+    })
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('locator rail / progress scroll nearest .aw-section-canvas (no nested board scroll)', () => {
+    const centerSpy = vi
+      .spyOn(localScroll, 'centerElementLocally')
+      .mockImplementation(() => {})
+
+    const { container } = render(
+      <div className="aw-section-canvas" data-testid="mock-section-canvas">
+        <StoryFrameV2Board document={sampleDoc} onChange={() => {}} />
+      </div>,
+    )
+
+    const canvas = screen.getByTestId('mock-section-canvas')
+    const field = screen.getByTestId('sf-field-ending_objective-objective')
+    expect(findNearestSectionCanvas(field)).toBe(canvas)
+
+    fireEvent.click(screen.getByTestId('sf-rail-field-ending_objective-objective'))
+    expect(centerSpy).toHaveBeenCalled()
+    const [owner, target, axis] = centerSpy.mock.calls.at(-1)!
+    expect(owner).toBe(canvas)
+    expect(target).toBe(field)
+    expect(axis).toBe('vertical')
+
+    centerSpy.mockClear()
+    fireEvent.click(screen.getByTestId('sf-progress-stage_layers'))
+    expect(centerSpy).toHaveBeenCalled()
+    expect(centerSpy.mock.calls.at(-1)![0]).toBe(canvas)
+    expect(centerSpy.mock.calls.at(-1)![2]).toBe('vertical')
+
+    // Board itself has no overflow scrollport
+    const board = screen.getByTestId('story-frame-v2-board')
+    expect(board).toHaveAttribute('data-scroll-contract', 'none')
+    const rail = screen.getByTestId('sf-v2-locator-rail')
+    expect((rail as HTMLElement).style.overflow).not.toBe('auto')
+    expect((rail as HTMLElement).style.overflowY).not.toBe('scroll')
+
+    // direct helper uses same owner
+    centerSpy.mockClear()
+    scrollStoryFrameTargetIntoCanvas(field)
+    expect(centerSpy).toHaveBeenCalledWith(canvas, field, 'vertical')
+
+    void container
+    centerSpy.mockRestore()
+  })
+
+  it('rail field locate also emits onFieldFocus semantic target', () => {
+    const onFieldFocus = vi.fn()
+    render(
+      <div className="aw-section-canvas">
+        <StoryFrameV2Board
+          document={sampleDoc}
+          onChange={() => {}}
+          onFieldFocus={onFieldFocus}
+        />
+      </div>,
+    )
+    fireEvent.click(screen.getByTestId('sf-rail-field-theme_tone-tone'))
+    expect(onFieldFocus).toHaveBeenCalledWith({
+      section: 'story_frame',
+      cardId: 'theme_tone',
+      field: 'tone',
+    })
+  })
+
+  it('dual boards: label htmlFor and aria-labelledby resolve only inside own board', () => {
+    render(
+      <>
+        <div className="aw-section-canvas" data-testid="idref-canvas-a">
+          <StoryFrameV2Board document={sampleDoc} onChange={() => {}} />
+        </div>
+        <div className="aw-section-canvas" data-testid="idref-canvas-b">
+          <StoryFrameV2Board document={sampleDoc} onChange={() => {}} />
+        </div>
+      </>,
+    )
+
+    const boards = screen.getAllByTestId('story-frame-v2-board')
+    expect(boards).toHaveLength(2)
+    const [boardA, boardB] = boards as [HTMLElement, HTMLElement]
+
+    // Every label[for] (including opponentEntryIds) resolves to exactly one
+    // labelable control inside the same board, never the sibling.
+    const assertAllLabelIdrefs = (board: HTMLElement, other: HTMLElement) => {
+      const labels = board.querySelectorAll('label[for]')
+      expect(labels.length).toBeGreaterThan(0)
+      for (const label of labels) {
+        const htmlFor = label.getAttribute('for')
+        expect(htmlFor).toBeTruthy()
+        const matchesInBoard = board.querySelectorAll(`#${CSS.escape(htmlFor!)}`)
+        expect(matchesInBoard.length).toBe(1)
+        expect(other.querySelector(`#${CSS.escape(htmlFor!)}`)).toBeNull()
+        // document-level uniqueness for this id
+        expect(document.querySelectorAll(`#${CSS.escape(htmlFor!)}`).length).toBe(1)
+      }
+    }
+    assertAllLabelIdrefs(boardA, boardB)
+    assertAllLabelIdrefs(boardB, boardA)
+
+    // Explicit opponentEntryIds coverage (was missing previously)
+    const oppLabelA = within(boardA).getByText('对手 entry ids', { selector: 'label' })
+    const oppForA = oppLabelA.getAttribute('for')!
+    expect(within(boardA).getByTestId('sf-opponent-0')).toHaveAttribute('id', oppForA)
+    expect(document.getElementById(oppForA)).toBe(
+      within(boardA).getByTestId('sf-opponent-0'),
+    )
+
+    // Card titles / aria-labelledby also instance-scoped
+    for (const cardId of STORY_FRAME_CARD_ORDER) {
+      const sectionA = within(boardA).getByTestId(`sf-card-${cardId}`)
+      const sectionB = within(boardB).getByTestId(`sf-card-${cardId}`)
+      const labelledByA = sectionA.getAttribute('aria-labelledby')
+      const labelledByB = sectionB.getAttribute('aria-labelledby')
+      expect(labelledByA).toBeTruthy()
+      expect(labelledByB).toBeTruthy()
+      expect(labelledByA).not.toBe(labelledByB)
+      expect(boardA.querySelector(`#${CSS.escape(labelledByA!)}`)).not.toBeNull()
+      expect(boardB.querySelector(`#${CSS.escape(labelledByA!)}`)).toBeNull()
+      expect(boardB.querySelector(`#${CSS.escape(labelledByB!)}`)).not.toBeNull()
+      expect(boardA.querySelector(`#${CSS.escape(labelledByB!)}`)).toBeNull()
+    }
+
+    // data-testid remains stable (same across boards)
+    expect(within(boardA).getByTestId('sf-input-theme_tone-theme')).toBeInTheDocument()
+    expect(within(boardB).getByTestId('sf-input-theme_tone-theme')).toBeInTheDocument()
+  })
+
+  it('single board: every field label IDREF including empty opponentEntryIds resolves', () => {
+    const emptyOpps: StoryFrameDocumentV2 = {
+      ...sampleDoc,
+      cards: [
+        sampleDoc.cards[0]!,
+        {
+          id: 'conflict_stakes',
+          coreConflict: 'x',
+          stakes: 'y',
+          protagonistEntryId: 'codex:character:shen',
+          opponentEntryIds: [],
+        },
+        sampleDoc.cards[2]!,
+        sampleDoc.cards[3]!,
+      ],
+    }
+    render(<StoryFrameV2Board document={emptyOpps} onChange={() => {}} />)
+    const board = screen.getByTestId('story-frame-v2-board')
+    for (const label of board.querySelectorAll('label[for]')) {
+      const htmlFor = label.getAttribute('for')!
+      expect(board.querySelectorAll(`#${CSS.escape(htmlFor)}`).length).toBe(1)
+      expect(document.getElementById(htmlFor)).not.toBeNull()
+    }
+    // empty opponents: label targets add button
+    const oppLabel = within(board).getByText('对手 entry ids', { selector: 'label' })
+    expect(within(board).getByTestId('sf-opponent-add')).toHaveAttribute(
+      'id',
+      oppLabel.getAttribute('for')!,
+    )
+  })
+
+  it('dual boards: click on second only scrolls its nearest .aw-section-canvas', () => {
+    const centerSpy = vi
+      .spyOn(localScroll, 'centerElementLocally')
+      .mockImplementation(() => {})
+
+    render(
+      <>
+        <div className="aw-section-canvas" data-testid="canvas-a">
+          <StoryFrameV2Board document={sampleDoc} onChange={() => {}} />
+        </div>
+        <div className="aw-section-canvas" data-testid="canvas-b">
+          <StoryFrameV2Board document={sampleDoc} onChange={() => {}} />
+        </div>
+      </>,
+    )
+
+    const canvasA = screen.getByTestId('canvas-a')
+    const canvasB = screen.getByTestId('canvas-b')
+    const boards = screen.getAllByTestId('story-frame-v2-board')
+    expect(boards).toHaveLength(2)
+
+    // Click field rail on board B only
+    const railB = within(boards[1]!).getByTestId(
+      'sf-rail-field-ending_objective-objective',
+    )
+    const fieldB = within(boards[1]!).getByTestId(
+      'sf-field-ending_objective-objective',
+    )
+    fireEvent.click(railB)
+
+    expect(centerSpy).toHaveBeenCalledTimes(1)
+    const [owner, target, axis] = centerSpy.mock.calls[0]!
+    expect(owner).toBe(canvasB)
+    expect(owner).not.toBe(canvasA)
+    expect(target).toBe(fieldB)
+    expect(axis).toBe('vertical')
+
+    // Progress on board A only hits canvas A
+    centerSpy.mockClear()
+    fireEvent.click(within(boards[0]!).getByTestId('sf-progress-stage_layers'))
+    expect(centerSpy).toHaveBeenCalledTimes(1)
+    expect(centerSpy.mock.calls[0]![0]).toBe(canvasA)
+    expect(centerSpy.mock.calls[0]![0]).not.toBe(canvasB)
+
+    centerSpy.mockRestore()
+  })
+
+  it('focusRequest scrolls root-scoped and marks active field; repeated nonce re-fires', async () => {
+    const centerSpy = vi
+      .spyOn(localScroll, 'centerElementLocally')
+      .mockImplementation(() => {})
+    const onFieldFocus = vi.fn()
+    const target: StoryFrameSemanticTarget = {
+      section: 'story_frame',
+      cardId: 'ending_objective',
+      field: 'objective',
+    }
+
+    const { rerender } = render(
+      <div className="aw-section-canvas" data-testid="focus-canvas">
+        <StoryFrameV2Board
+          document={sampleDoc}
+          onChange={() => {}}
+          onFieldFocus={onFieldFocus}
+          focusRequest={{ target, nonce: 1 }}
+        />
+      </div>,
+    )
+
+    // allow rAF in useEffect
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+
+    const field = screen.getByTestId('sf-field-ending_objective-objective')
+    expect(field).toHaveAttribute('data-active', 'true')
+    expect(screen.getByTestId('story-frame-v2-board')).toHaveAttribute(
+      'data-active-field',
+      'ending_objective:objective',
+    )
+    expect(centerSpy).toHaveBeenCalled()
+    expect(centerSpy.mock.calls.at(-1)![0]).toBe(screen.getByTestId('focus-canvas'))
+    expect(centerSpy.mock.calls.at(-1)![1]).toBe(field)
+    expect(onFieldFocus).toHaveBeenCalledWith(target)
+
+    // same nonce — no re-fire
+    const callsAfterFirst = centerSpy.mock.calls.length
+    rerender(
+      <div className="aw-section-canvas" data-testid="focus-canvas">
+        <StoryFrameV2Board
+          document={sampleDoc}
+          onChange={() => {}}
+          onFieldFocus={onFieldFocus}
+          focusRequest={{ target, nonce: 1 }}
+        />
+      </div>,
+    )
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+    expect(centerSpy.mock.calls.length).toBe(callsAfterFirst)
+
+    // new nonce — re-scroll even same target
+    rerender(
+      <div className="aw-section-canvas" data-testid="focus-canvas">
+        <StoryFrameV2Board
+          document={sampleDoc}
+          onChange={() => {}}
+          onFieldFocus={onFieldFocus}
+          focusRequest={{ target, nonce: 2 }}
+        />
+      </div>,
+    )
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+    expect(centerSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst)
+
+    centerSpy.mockRestore()
+  })
+
+  it('focusRequest on board B only activates/scrolls board B (two-board isolation)', async () => {
+    const centerSpy = vi
+      .spyOn(localScroll, 'centerElementLocally')
+      .mockImplementation(() => {})
+    const target: StoryFrameSemanticTarget = {
+      section: 'story_frame',
+      cardId: 'theme_tone',
+      field: 'tone',
+    }
+
+    render(
+      <>
+        <div className="aw-section-canvas" data-testid="fr-canvas-a">
+          <StoryFrameV2Board document={sampleDoc} onChange={() => {}} />
+        </div>
+        <div className="aw-section-canvas" data-testid="fr-canvas-b">
+          <StoryFrameV2Board
+            document={sampleDoc}
+            onChange={() => {}}
+            focusRequest={{ target, nonce: 7 }}
+          />
+        </div>
+      </>,
+    )
+
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+
+    const boards = screen.getAllByTestId('story-frame-v2-board')
+    expect(within(boards[0]!).getByTestId('sf-field-theme_tone-tone')).toHaveAttribute(
+      'data-active',
+      'false',
+    )
+    expect(within(boards[1]!).getByTestId('sf-field-theme_tone-tone')).toHaveAttribute(
+      'data-active',
+      'true',
+    )
+    expect(centerSpy).toHaveBeenCalled()
+    for (const call of centerSpy.mock.calls) {
+      expect(call[0]).toBe(screen.getByTestId('fr-canvas-b'))
+      expect(call[0]).not.toBe(screen.getByTestId('fr-canvas-a'))
+    }
+
+    centerSpy.mockRestore()
+  })
+
+  it('CSS layout breakpoint follows draft-viewer container, not viewport', async () => {
+    // Contract: story-frame-v2.css must use @container draft-viewer (min-width: 760px)
+    // and must NOT use viewport @media (min-width: …) for rail/progress layout.
+    const { readFileSync } = await import('node:fs')
+    const { dirname, join } = await import('node:path')
+    const { fileURLToPath } = await import('node:url')
+    const cssPath = join(dirname(fileURLToPath(import.meta.url)), 'story-frame-v2.css')
+    const cssText = readFileSync(cssPath, 'utf8')
+
+    expect(cssText).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)/,
+    )
+    // Layout switch must not use viewport media for the rail/progress contract
+    expect(cssText).not.toMatch(
+      /@media\s*\(\s*min-width:\s*900px\s*\)/,
+    )
+    expect(cssText).not.toMatch(
+      /@media\s*\(\s*min-width:\s*760px\s*\)/,
+    )
+    // Both chrome modes remain in the stylesheet
+    expect(cssText).toContain('.sf-v2-progress')
+    expect(cssText).toContain('.sf-v2-locator-rail')
+    // Nested scroll still forbidden on board/rail
+    expect(cssText).not.toMatch(
+      /\.sf-v2-(board|locator-rail|cards|layout)\s*\{[^}]*overflow\s*:\s*(auto|scroll)/s,
+    )
+  })
+})

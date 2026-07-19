@@ -1,18 +1,13 @@
 import type { BibleSnapshotRecord } from '@muses/writing-contracts'
 import type { BibleSnapshotRef, BookBibleDraftEditableContent, DraftRevision } from '../../shared/ipc-contract.js'
-
-const BIBLE_FIELDS = ['storyFrame', 'volumeMap', 'roles', 'bookRules', 'pendingHooks'] as const
+import { parseFoundationContent } from '../../shared/bookbible-draft-content.js'
 
 export function serializeBibleContent(content: BookBibleDraftEditableContent): string {
   return JSON.stringify(content)
 }
 
 export function parseBibleContent(serialized: string): BookBibleDraftEditableContent {
-  const parsed: unknown = JSON.parse(serialized)
-  if (!isBibleContent(parsed)) {
-    throw new Error('Invalid serialized bible content')
-  }
-  return parsed
+  return parseFoundationContent(JSON.parse(serialized))
 }
 
 export function toBibleSnapshotRecord(revision: DraftRevision, ownerId: string): BibleSnapshotRecord {
@@ -48,10 +43,4 @@ export function toBibleSnapshotRef(revision: DraftRevision): BibleSnapshotRef {
 
 function revisionTrigger(source: DraftRevision['source']): 'auto' | 'manual' {
   return source === 'manual' || source === 'user-live-edit' ? 'manual' : 'auto'
-}
-
-function isBibleContent(value: unknown): value is BookBibleDraftEditableContent {
-  if (!value || typeof value !== 'object') return false
-  const record = value as Record<string, unknown>
-  return BIBLE_FIELDS.every((field) => typeof record[field] === 'string')
 }

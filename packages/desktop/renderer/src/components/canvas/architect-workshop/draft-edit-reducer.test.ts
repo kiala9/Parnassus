@@ -6,13 +6,15 @@ import {
   type DraftEditAction,
   type DraftEditState,
 } from './draft-edit-reducer'
-import type { BookBibleDraftEditableContent } from '../../../../../shared/ipc-contract'
+import type { BookBibleDraftEditableContentV1 } from '../../../../../shared/ipc-contract'
 
 function reduce(state: DraftEditState, action: DraftEditAction): DraftEditState {
   return draftEditReducer(state, action)
 }
 
-function content(overrides: Partial<BookBibleDraftEditableContent> = {}): BookBibleDraftEditableContent {
+function content(
+  overrides: Partial<BookBibleDraftEditableContentV1> = {},
+): BookBibleDraftEditableContentV1 {
   return {
     storyFrame: 'story original',
     volumeMap: 'volume original',

@@ -10,6 +10,14 @@ import {
   stableContentHash,
 } from '@muses/writing-formats'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
+import {
+  projectArchitectBookRulesFromCodex,
+  projectArchitectRolesFromCodex,
+} from '@muses/writing-agents'
+import {
+  isFoundationV2Content,
+  readWorkshopSection,
+} from '../../shared/bookbible-draft-content.js'
 import type {
   BookSummary,
   DraftRevision,
@@ -73,11 +81,20 @@ export async function handleRunBookBibleMarker(
           score: dimension.score,
           feedback: dimension.feedback,
         })),
-        sections: revision.content,
+        sections: projectMarkerSections(revision.content),
       },
     })
     const issues = enrichMarkerIssuesWithSemanticTargets(
-      parseMarkerIssues(output),
+      parseMarkerIssues(output).map((issue) => (
+        isFoundationV2Content(revision.content)
+        && (issue.section === 'roles' || issue.section === 'bookRules')
+          ? {
+              ...issue,
+              section: 'codexEntries' as const,
+              semanticTargetAvailable: false,
+            }
+          : issue
+      )),
       revision,
     )
     const markerResult: MarkerResult = {
@@ -153,16 +170,21 @@ export function enrichMarkerIssuesWithSemanticTargets(
   revision: DraftRevision,
 ): MarkerIssue[] {
   return issues.map((issue) => {
-    if (issue.section !== 'pendingHooks' && issue.section !== 'volumeMap') {
-      return issue
-    }
-    const sectionText = revision.content[issue.section]
-    const sectionReport = issue.section === 'pendingHooks'
+    const semanticSection = issue.section === 'pendingHooks' || issue.section === 'volumeMap'
+      ? issue.section
+      : issue.section === 'storyFrame' && isFoundationV2Content(revision.content)
+        ? 'storyFrame'
+        : null
+    if (semanticSection === null) return issue
+    const sectionText = readWorkshopSection(revision.content, semanticSection)
+    const sectionReport = semanticSection === 'pendingHooks'
       ? revision.formatReport?.pendingHooks
-      : revision.formatReport?.volumeMap
+      : semanticSection === 'volumeMap'
+        ? revision.formatReport?.volumeMap
+        : revision.formatReport?.storyFrame
     const knownMap = sectionReport?.sourceMap as BookBibleFormatSourceMap | undefined
     const resolved = resolveBookBibleSemanticTarget({
-      section: issue.section,
+      section: semanticSection,
       sectionText,
       anchor: issue.anchor,
       ...(knownMap ? { knownMap } : {}),
@@ -182,4 +204,23 @@ export function enrichMarkerIssuesWithSemanticTargets(
       semanticTargetAvailable: false,
     }
   })
+}
+
+function projectMarkerSections(content: DraftRevision['content']): Record<string, string> {
+  if (isFoundationV2Content(content)) {
+    return {
+      storyFrame: content.story_frame,
+      volumeMap: content.volume_map,
+      roles: projectArchitectRolesFromCodex(content.codex_entries),
+      bookRules: projectArchitectBookRulesFromCodex(content.codex_entries),
+      pendingHooks: content.pending_hooks,
+    }
+  }
+  return {
+    storyFrame: content.storyFrame,
+    volumeMap: content.volumeMap,
+    roles: content.roles,
+    bookRules: content.bookRules,
+    pendingHooks: content.pendingHooks,
+  }
 }

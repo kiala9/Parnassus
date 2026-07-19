@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { serializeHookDocument } from '@muses/writing-formats'
-import type { BookBibleDraftContent } from '../../shared/ipc-contract.js'
+import {
+  encodeStoryFrameDocumentV2,
+  serializeHookDocument,
+} from '@muses/writing-formats'
+import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
+import type {
+  BookBibleDraftContent,
+  BookBibleDraftContentV1,
+  BookBibleDraftContentV2,
+  BookBibleDraftEditableContent,
+} from '../../shared/ipc-contract.js'
 import {
   BookBibleFormatGateError,
   gateArchitectBookBible,
@@ -55,7 +64,9 @@ function volumeMap(volumeCount = 5, keyResultCount = 3, pacingCount = 6): string
   ].join('\n')
 }
 
-function content(overrides: Partial<BookBibleDraftContent> = {}): BookBibleDraftContent {
+function content(
+  overrides: Partial<BookBibleDraftContentV1> = {},
+): BookBibleDraftContentV1 {
   return {
     storyFrame: '故事框架',
     volumeMap: volumeMap(),
@@ -64,6 +75,64 @@ function content(overrides: Partial<BookBibleDraftContent> = {}): BookBibleDraft
     pendingHooks: hooks(),
     ...overrides,
   }
+}
+
+const STORY_FRAME_V2: StoryFrameDocumentV2 = {
+  schemaVersion: 2,
+  cards: [
+    {
+      id: 'theme_tone',
+      theme: '成长',
+      tone: '冷峻',
+      emotionalPromise: '破局',
+      protagonistDirection: '从逃避到直面',
+    },
+    {
+      id: 'conflict_stakes',
+      coreConflict: '灭门案',
+      stakes: '身家性命',
+      protagonistEntryId: 'codex:character:shen',
+      opponentEntryIds: ['codex:character:wang', 'codex:character:li'],
+    },
+    {
+      id: 'stage_layers',
+      frontstage: '江湖追凶',
+      backstage: '朝堂夺权',
+    },
+    {
+      id: 'ending_objective',
+      finalImage: '雪落空庭',
+      objective: '真相公开且主角存活',
+    },
+  ],
+}
+
+function v2Content(
+  overrides: Partial<BookBibleDraftContentV2> = {},
+): BookBibleDraftContentV2 {
+  return {
+    schemaVersion: 2,
+    story_frame: encodeStoryFrameDocumentV2(STORY_FRAME_V2),
+    volume_map: volumeMap(),
+    codex_entries: [
+      {
+        id: 'codex:glossary:lingmai',
+        kind: 'glossary',
+        name: '灵脉',
+        data: { fields: { definition: '天地灵气运行的通道' } },
+      },
+    ],
+    pending_hooks: hooks(),
+    ...overrides,
+  }
+}
+
+function asArchitectPayload(input: unknown): BookBibleDraftContent {
+  return input as BookBibleDraftContent
+}
+
+function asWorkshopPayload(input: unknown): BookBibleDraftEditableContent {
+  return input as BookBibleDraftEditableContent
 }
 
 describe('gateArchitectBookBible', () => {
@@ -125,6 +194,55 @@ describe('gateArchitectBookBible', () => {
     expect(result.content).toEqual(original)
     expect(result.formatReport.pendingHooks).toEqual(expect.objectContaining({ originalSource: duplicateHooks }))
   })
+
+  it('gates all four V2 sections and preserves strict snake_case output', () => {
+    const result = gateArchitectBookBible(v2Content())
+
+    expect(result.status).toBe('valid')
+    expect(result.content).toEqual(v2Content())
+    expect(result.formatReport.storyFrame?.status).toBe('valid')
+    expect(result.formatReport.codexEntries?.status).toBe('valid')
+    expect('roles' in result.content).toBe(false)
+    expect('bookRules' in result.content).toBe(false)
+  })
+
+  it('fails closed when V2 codex_entries contains a hook', () => {
+    const invalid = {
+      ...v2Content(),
+      codex_entries: [{
+        id: 'codex:hook:hidden-door',
+        kind: 'hook',
+        name: '暗门',
+        data: { description: '尚未开启', startChapter: 0 },
+      }],
+    } as unknown as BookBibleDraftContent
+    const result = gateArchitectBookBible(invalid)
+
+    expect(result.status).toBe('invalid')
+    expect(result.content).toBe(invalid)
+    expect(result.formatReport.codexEntries).toEqual(expect.objectContaining({
+      status: 'invalid',
+      originalSource: expect.stringContaining('hidden-door'),
+    }))
+  })
+
+  it('preserves the V1-only rawResponse compatibility envelope', () => {
+    const input = content({ rawResponse: 'architect transcript' })
+
+    const result = gateArchitectBookBible(input)
+
+    expect(result.status).toBe('valid')
+    expect(result.content).toEqual(input)
+  })
+
+  it.each([
+    ['V2 roles', { ...v2Content(), roles: 'must not be discarded' }],
+    ['V2 rawResponse', { ...v2Content(), rawResponse: 'must not be discarded' }],
+    ['V1 snake_case', { ...content(), story_frame: 'must not be discarded' }],
+    ['V1 unknown field', { ...content(), unexpected: 'must not be discarded' }],
+  ])('fails closed on a non-canonical outer payload: %s', (_label, input) => {
+    expect(() => gateArchitectBookBible(asArchitectPayload(input))).toThrow()
+  })
 })
 
 describe('gateWorkshopBookBible', () => {
@@ -157,5 +275,26 @@ describe('gateWorkshopBookBible', () => {
 
     expect(() => requireWorkshopBookBible(content({ pendingHooks: 'not a table', volumeMap: 'nope' })))
       .toThrow(BookBibleFormatGateError)
+  })
+
+  it('keeps V2 workshop validation format-only while validating Story Frame and Codex', () => {
+    const result = gateWorkshopBookBible(v2Content({
+      pending_hooks: hooks(1),
+      volume_map: volumeMap(1, 1, 1),
+    }))
+
+    expect(result.status).toBe('valid')
+    expect(result.formatReport.storyFrame?.status).toBe('valid')
+    expect(result.formatReport.codexEntries?.status).toBe('valid')
+  })
+
+  it.each([
+    ['V2 roles', { ...v2Content(), roles: 'must not be discarded' }],
+    ['V2 rawResponse', { ...v2Content(), rawResponse: 'must not be discarded' }],
+    ['V1 snake_case', { ...content(), story_frame: 'must not be discarded' }],
+    ['V1 rawResponse', { ...content(), rawResponse: 'architect-only envelope' }],
+    ['V1 unknown field', { ...content(), unexpected: 'must not be discarded' }],
+  ])('fails closed on a non-canonical outer payload: %s', (_label, input) => {
+    expect(() => gateWorkshopBookBible(asWorkshopPayload(input))).toThrow()
   })
 })

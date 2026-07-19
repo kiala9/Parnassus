@@ -13,9 +13,11 @@ import {
   type DraftAppliedEdit,
   type DraftEditScratch,
   type EventBus,
+  type SemanticBookBibleSection,
 } from '@muses/writing-core'
 import {
   parseHookDocument,
+  parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
   stableContentHash,
 } from '@muses/writing-formats'
@@ -32,7 +34,14 @@ import type {
   MarkerIssue,
   RendererEvents,
   WorkingSidecar,
+  WorkshopSectionId,
 } from '../../shared/ipc-contract'
+import {
+  isFoundationV2Content,
+  parseEditableFoundationContent,
+  readWorkshopSection,
+  replaceWorkshopTextSection,
+} from '../../shared/bookbible-draft-content.js'
 import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
 import { reanchorSemanticMarkerIssue } from '../../shared/semantic-marker-live-reanchor'
 import { requireWorkshopBookBible, serializeAcceptBookBibleFormatFailure } from './bookbible-format-gate.js'
@@ -146,6 +155,9 @@ export function startBookBibleRevisionStream(
   input: IpcRequest['pipeline:start-bookbible-revision-stream'],
   deps: BookBibleRevisionStreamDeps,
 ): StartedBookBibleRevisionStream {
+  if (!isRevisableSection(input.section)) {
+    throw new Error('Codex draft AI revise is not supported; edit this section manually')
+  }
   const draft = readDraft(input.draftIndex, deps)
   const activeRevision = draft.activeRevision ?? 1
   if (input.baseRevision !== activeRevision) {
@@ -177,14 +189,19 @@ export function startBookBibleRevisionStream(
   if (issue.section !== input.section) {
     throw new Error(`Marker issue ${issue.id} belongs to ${issue.section}, not ${input.section}`)
   }
-  const sectionText = readCurrentContent(input.draftIndex, revision.content, deps)[issue.section]
-  const markerSourceText = revision.content[issue.section]
-  // Live re-anchor modern Hook/volume issues against current sidecar text before
+  if (!isRevisableSection(issue.section)) {
+    throw new Error('Codex draft AI revise is not supported; edit this section manually')
+  }
+  const sectionText = readWorkshopSection(
+    readCurrentContent(input.draftIndex, revision.content, deps),
+    issue.section,
+  )
+  const markerSourceText = readWorkshopSection(revision.content, issue.section)
+  const semanticSection = resolveSemanticRevisionSection(issue, revision.content)
+  // Live re-anchor modern structured issues against current sidecar text before
   // authorizing tools. Exact-hash gate in resolveLiveSemanticSession stays fail-closed
   // on the reanchored issue.
-  const liveIssueResult = (
-    issue.section === 'pendingHooks' || issue.section === 'volumeMap'
-  )
+  const liveIssueResult = semanticSection !== null
     ? reanchorSemanticMarkerIssue({
       issue,
       sectionText,
@@ -205,7 +222,7 @@ export function startBookBibleRevisionStream(
     baseRevision: input.baseRevision,
     markerRunId: revision.markerResult?.runId ?? '',
     issueId: authorizedIssue.id,
-    section: authorizedIssue.section,
+    section: input.section,
     baselineRevision: scratch.revision,
     originalText: sectionText,
     scratch,
@@ -225,7 +242,13 @@ export function startBookBibleRevisionStream(
         resolve()
         return
       }
-      void runNativeRevision(input, authorizedIssue, session, deps).then(resolve)
+      void runNativeRevision(
+        input,
+        authorizedIssue,
+        session,
+        deps,
+        semanticSection,
+      ).then(resolve)
     })
   })
   return {
@@ -289,7 +312,7 @@ export async function acceptBookBibleRevision(
   const revision = findRevision(draft, session.baseRevision)
   const previousSidecar = bookBibleDraftStore.readWorkingSidecar(deps.bookRoot, input.draftIndex)
   const currentContent = previousSidecar?.content ?? revision.content
-  const currentText = currentContent[session.section]
+  const currentText = readWorkshopSection(currentContent, session.section)
   const currentRevision = draftRevision(currentText)
   let acceptedText = session.scratch.text
   let rebased = false
@@ -304,10 +327,11 @@ export async function acceptBookBibleRevision(
     rebased = true
   }
 
-  const proposedContent = {
-    ...currentContent,
-    [session.section]: acceptedText,
-  }
+  const proposedContent = replaceWorkshopTextSection(
+    currentContent,
+    session.section,
+    acceptedText,
+  )
   // Persistence boundary: format-gate fail-closed before sidecar mutation.
   // Content-aligned carrier: successful gate formatReport rides on the sidecar
   // next to canonical content; commitSidecar copies it onto the new revision.
@@ -348,7 +372,11 @@ export async function acceptBookBibleRevision(
 
   session.status = 'applied'
   deps.revisionSessions.delete(session.sessionId)
-  return { content: gate.content[session.section], rebased, saveSeq }
+  return {
+    content: readWorkshopSection(gate.content, session.section),
+    rebased,
+    saveSeq,
+  }
 }
 
 /**
@@ -382,11 +410,11 @@ async function runNativeRevision(
   issue: MarkerIssue,
   session: BookBibleRevisionSession,
   deps: BookBibleRevisionStreamDeps,
+  semanticSection: SemanticBookBibleSection | null,
 ): Promise<void> {
-  const semanticSection = issue.section === 'pendingHooks' || issue.section === 'volumeMap'
-  // Task 6: Hook/volume fail-closed without live-validated semantic target — never range tools.
-  if (semanticSection) {
-    const live = resolveLiveSemanticSession(issue, session.originalText)
+  // Structured sections fail closed without a live-validated semantic target.
+  if (semanticSection !== null) {
+    const live = resolveLiveSemanticSession(issue, semanticSection, session.originalText)
     if (!live.ok) {
       finishSession(session, deps, 'conflict', live.reason)
       return
@@ -402,12 +430,12 @@ async function runNativeRevision(
       text: session.originalText,
       path: `bookbible://${session.draftIndex}/${session.section}`,
     },
-    tools: semanticSection ? SEMANTIC_BOOK_BIBLE_TOOLS : DRAFT_EDIT_TOOLS,
+    tools: semanticSection !== null ? SEMANTIC_BOOK_BIBLE_TOOLS : DRAFT_EDIT_TOOLS,
     executeTool: async (call) => {
       if (session.controller.signal.aborted || session.status !== 'running') {
         return abortedToolResult()
       }
-      if (semanticSection) {
+      if (semanticSection !== null) {
         if (!issue.semanticTarget) {
           markConflict(session, deps, '位置不可用：缺少语义目标')
           return {
@@ -426,7 +454,7 @@ async function runNativeRevision(
         }
         const result = await executeSemanticBookBibleToolCall(
           session.scratch,
-          issue.section as 'pendingHooks' | 'volumeMap',
+          semanticSection,
           injectSemanticDefaults(call, issue, session.scratch),
           {
             issueId: issue.id,
@@ -489,7 +517,7 @@ async function runNativeRevision(
   }
 
   try {
-    const userInstruction = semanticSection
+    const userInstruction = semanticSection !== null
       ? [
           input.prompt?.trim() ?? '',
           '本 section 仅允许语义工具 write_field / insert_list_item / delete_list_item / finish_revision。',
@@ -513,7 +541,7 @@ async function runNativeRevision(
         issues: [toAuditIssue(issue)],
         chapterNumber: 0,
         chapterTitle: '',
-        documentLabel: `设定稿 · ${sectionLabel(issue.section)}`,
+        documentLabel: `设定稿 · ${sectionLabel(session.section)}`,
         ...(userInstruction ? { userInstruction } : {}),
       },
       {
@@ -615,21 +643,25 @@ async function rebaseDescriptorsOntoCurrent(
     attemptId: `${session.sessionId}:rebase`,
     text: currentText,
   })
-  const semanticSection = session.section === 'pendingHooks' || session.section === 'volumeMap'
+  const issue = resolveIssueFromRevision(revision, session.issueId)
+  const semanticSection = resolveSemanticRevisionSection(issue, revision.content)
 
-  if (semanticSection) {
-    const issue = resolveIssueFromRevision(revision, session.issueId)
+  if (semanticSection !== null) {
     const liveIssueResult = reanchorSemanticMarkerIssue({
       issue,
       sectionText: currentText,
-      markerSourceText: revision.content[session.section],
+      markerSourceText: readWorkshopSection(revision.content, session.section),
     })
     if (liveIssueResult.status === 'unavailable') {
       markConflict(session, deps, liveIssueResult.reason)
       throw new Error('Revision conflict: current section could not be safely rebased')
     }
     const authorizedIssue = liveIssueResult.issue
-    const live = resolveLiveSemanticSession(authorizedIssue, currentText)
+    const live = resolveLiveSemanticSession(
+      authorizedIssue,
+      semanticSection,
+      currentText,
+    )
     if (!live.ok || !authorizedIssue.semanticTarget) {
       markConflict(session, deps, live.ok ? '位置不可用：缺少语义目标' : live.reason)
       throw new Error('Revision conflict: current section could not be safely rebased')
@@ -647,7 +679,7 @@ async function rebaseDescriptorsOntoCurrent(
       }
       const result = await executeSemanticBookBibleToolCall(
         rebasedScratch,
-        session.section as 'pendingHooks' | 'volumeMap',
+        semanticSection,
         call,
         {
           issueId: authorizedIssue.id,
@@ -754,17 +786,15 @@ function toAuditIssue(issue: MarkerIssue): AuditIssue {
 }
 
 /**
- * Live-validate Hook/volume semantic session before exposing tools.
+ * Live-validate a structured semantic session before exposing tools.
  * Fail closed for provenance-free / unavailable issues — never re-map
  * legacy anchors against a shifted sidecar (matches renderer behavior).
  */
 function resolveLiveSemanticSession(
   issue: MarkerIssue,
+  section: SemanticBookBibleSection,
   sectionText: string,
 ): { ok: true } | { ok: false; reason: string } {
-  if (issue.section !== 'pendingHooks' && issue.section !== 'volumeMap') {
-    return { ok: true }
-  }
   const liveHash = stableContentHash(sectionText)
 
   if (issue.semanticTargetAvailable === false) {
@@ -784,18 +814,26 @@ function resolveLiveSemanticSession(
       reason: 'conflict: semanticSourceHash 与当前 section 不一致（内容已变/列表重排）',
     }
   }
-  if (!semanticTargetExistsInSection(issue.section, sectionText, issue.semanticTarget)) {
+  if (!semanticTargetExistsInSection(section, sectionText, issue.semanticTarget)) {
     return { ok: false, reason: 'conflict: 语义目标已删除或不存在' }
   }
   return { ok: true }
 }
 
 function semanticTargetExistsInSection(
-  section: 'pendingHooks' | 'volumeMap',
+  section: SemanticBookBibleSection,
   sectionText: string,
   target: NonNullable<MarkerIssue['semanticTarget']>,
 ): boolean {
   try {
+    if (section === 'storyFrame') {
+      if (target.section !== 'story_frame') return false
+      return parseStoryFrameDocumentV2(sectionText).sourceMap.entries.some((entry) => (
+        entry.target.section === 'story_frame'
+        && entry.target.cardId === target.cardId
+        && entry.target.field === target.field
+      ))
+    }
     if (section === 'pendingHooks') {
       if (target.section !== 'pending_hooks') return false
       const doc = parseHookDocument(sectionText).document
@@ -848,6 +886,25 @@ function injectSemanticDefaults(
         : {}),
     },
   }
+}
+
+function isRevisableSection(
+  section: WorkshopSectionId,
+): section is EditableField {
+  return section !== 'codexEntries'
+}
+
+function resolveSemanticRevisionSection(
+  issue: MarkerIssue,
+  content: NonNullable<BookBibleDraft['revisions']>[number]['content'],
+): SemanticBookBibleSection | null {
+  if (issue.section === 'pendingHooks' || issue.section === 'volumeMap') {
+    return issue.section
+  }
+  if (issue.section !== 'storyFrame') return null
+  return isFoundationV2Content(parseEditableFoundationContent(content))
+    ? 'storyFrame'
+    : null
 }
 
 function sectionLabel(section: EditableField): string {

@@ -8,6 +8,8 @@
  */
 
 import type { ProviderFetchModelsResponse } from './catalog-types'
+import type { WorkshopSectionId } from './bookbible-draft-content'
+export type { WorkshopSectionId } from './bookbible-draft-content'
 export type {
   CatalogErrorCategory,
   CatalogFetchStatus,
@@ -51,6 +53,9 @@ import type {
   BookshelfEntry,
   BookshelfImportResponse,
   BookshelfStoreEntry,
+  FoundationDraft,
+  FoundationDraftV1,
+  FoundationDraftV2,
 } from '@muses/writing-contracts'
 import type { DraftAppliedEdit } from '@muses/writing-core'
 import type {
@@ -334,6 +339,8 @@ export interface BookSummary {
   path: string
   bookId: string
   bookTitle: string
+  /** Missing only on legacy renderer fixtures; main-process hydration always normalizes it. */
+  foundationVersion?: 1 | 2
   genre: string
   platform: string
   targetChapters: number
@@ -481,28 +488,52 @@ export interface BookBibleReviewResult {
     passed: boolean
     rationale: string  // 简洁中文短句；renderer 负责完整显示
     diffStats: ReadonlyArray<{
-      field: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+      field: WorkshopSectionId
       added: number
       removed: number
     }>
   }
 }
 
-export interface BookBibleDraftContent {
-  storyFrame: string
-  volumeMap: string
-  roles: string
-  bookRules: string
-  pendingHooks: string
+type V1FoundationExclusive = {
+  schemaVersion?: never
+  story_frame?: never
+  volume_map?: never
+  codex_entries?: never
+  pending_hooks?: never
+}
+
+type V2FoundationExclusive = {
+  storyFrame?: never
+  volumeMap?: never
+  roles?: never
+  bookRules?: never
+  pendingHooks?: never
+  rawResponse?: never
+}
+
+export type BookBibleDraftEditableContentV1 = FoundationDraftV1 & V1FoundationExclusive
+export type BookBibleDraftEditableContentV2 = FoundationDraftV2 & V2FoundationExclusive
+
+export type BookBibleDraftContentV1 = BookBibleDraftEditableContentV1 & {
   rawResponse?: string
 }
 
-export type BookBibleDraftEditableContent = Pick<
-  BookBibleDraftContent,
-  'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
->
+export type BookBibleDraftContentV2 = BookBibleDraftEditableContentV2
 
-export type EditableField = keyof BookBibleDraftEditableContent
+export type BookBibleDraftContent = BookBibleDraftContentV1 | BookBibleDraftContentV2
+
+export type BookBibleDraftEditableContent =
+  | BookBibleDraftEditableContentV1
+  | BookBibleDraftEditableContentV2
+
+/** Permanent V1 five-string UI axis. */
+export type EditableField =
+  | 'storyFrame'
+  | 'volumeMap'
+  | 'roles'
+  | 'bookRules'
+  | 'pendingHooks'
 
 export type BookBibleRevisionPhase =
   | 'running'
@@ -528,7 +559,7 @@ export interface MarkerIssue {
   id: string
   dimension: string
   severity: 'block' | 'warn' | 'info'
-  section: EditableField
+  section: WorkshopSectionId
   evidence: string
   description: string
   suggestion: string
@@ -597,7 +628,7 @@ export interface BibleSnapshotRef {
 export interface WorkingSidecar {
   baseRevision: number
   content: BookBibleDraftEditableContent
-  dirtyFields: EditableField[]
+  dirtyFields: WorkshopSectionId[]
   updatedAt: string
   clientSessionId: string
   saveSeq: number
@@ -635,14 +666,15 @@ export interface BookBibleDraft {
 
   // Legacy projection — READ PROJECTIONS of active revision
   architectOutput: BookBibleDraftContent
+  /** Final raw model output lives on the envelope for V2; V1 inline remains readable. */
+  rawResponse?: string
   auditReport: BookBibleReviewResult | null
   status: DraftStatus
   createdAt: string
   parentIndex?: number
-  sectionProgress?: Record<
-    'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks',
-    SectionStatus
-  >
+  sectionProgress?: Partial<Record<WorkshopSectionId, SectionStatus>>
+  /** Raw durable checkpoint buffers for generating/stalled V2 drafts. */
+  sectionBuffers?: Partial<Record<WorkshopSectionId, string>>
   /** True when a generating draft has a sidecar but no active run. */
   stalled?: boolean
 }
@@ -652,9 +684,9 @@ export interface BookBibleDraftWithDiff extends BookBibleDraft {
   /**
    * P2-8: present only when this draft is a manual-edit child
    * (parentIndex !== undefined). Computed by main on-demand each read.
-   */
+  */
   diffAgainstParent?: ReadonlyArray<{
-    field: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+    field: WorkshopSectionId
     added: number
     removed: number
   }>
@@ -1844,7 +1876,7 @@ export interface RendererEvents {
   'event:bookbible-section-completed': {
     bookId: string
     index: number
-    field: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
+    field: WorkshopSectionId
   }
   'event:bookbible-marker-updated': {
     bookId: string

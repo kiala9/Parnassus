@@ -990,8 +990,10 @@
   .aw-comment-rail{width:clamp(260px,42cqi,300px)}
 }
 @container draft-viewer (min-width:760px){
-  .aw-slide-grid{grid-template-columns:minmax(0,1fr) 205px}
-  .aw-comment-rail{
+  .aw-slide-grid:has(> .aw-comment-rail[data-pinned="true"]){
+    grid-template-columns:minmax(0,1fr) 205px;
+  }
+  .aw-comment-rail[data-pinned="true"]{
     position:relative;
     z-index:auto;
     inset:auto;
@@ -1005,7 +1007,6 @@
     backdrop-filter:none;
     background:rgba(28,25,23,.72);
   }
-  .aw-comment-rail-pin{display:none}
 }
 @media (prefers-reduced-motion:reduce){
   .aw-comment-rail{transition:none}
@@ -1471,6 +1472,10 @@
 .aw-section-edge svg{width:12px;height:12px}
 .aw-section-edge[data-side="left"]{left:4px;border-radius:var(--r-md) 3px 3px var(--r-md)}
 .aw-section-edge[data-side="right"]{right:4px;border-radius:3px var(--r-md) var(--r-md) 3px}
+@container draft-viewer (max-width:759px){
+  .aw-section-slide{padding-inline:0}
+  .aw-section-edge{display:none}
+}
 .aw-edge-label{
   writing-mode:vertical-rl;
   color:var(--text-3);
@@ -5756,3 +5761,41 @@
   position:relative;
   margin-top:6px;
 }
+
+/* Architect V2 fail-closed repair surfaces. Raw text stays local until the
+   owning structured schema accepts it; no nested fixed-height scroll shell. */
+.aw-structured-invalid{
+  display:grid;
+  gap:8px;
+  min-width:0;
+  padding:12px;
+  border:1px solid color-mix(in srgb,var(--accent-amber) 42%,var(--border));
+  border-radius:var(--r-sm);
+  background:color-mix(in srgb,var(--accent-amber) 7%,transparent);
+  color:var(--text-2);
+}
+.aw-structured-invalid strong{font:650 12px/1.35 var(--font-sans)}
+.aw-structured-invalid pre{
+  margin:0;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  color:var(--text-3);
+  font:400 10.5px/1.5 var(--font-mono);
+}
+.aw-structured-raw-editor{
+  box-sizing:border-box;
+  width:100%;
+  min-height:220px;
+  resize:vertical;
+  padding:10px;
+  border:1px solid var(--border);
+  border-radius:var(--r-xs);
+  background:var(--color-app,rgba(0,0,0,.2));
+  color:var(--text-1);
+  font:400 11px/1.55 var(--font-mono);
+}
+.aw-structured-raw-editor:focus-visible{
+  outline:2px solid var(--brand);
+  outline-offset:1px;
+}
+.aw-structured-repair-error{color:var(--accent-amber)!important}

@@ -1,10 +1,8 @@
 import { computeStructuredSectionAnchor } from '@muses/writing-contracts'
 import type {
-  BookBibleDraftEditableContent,
+  EditableField,
   MarkerIssue,
 } from '../../../../../shared/ipc-contract'
-
-type EditableField = keyof BookBibleDraftEditableContent
 
 export function mergeAcceptedStreamCandidate(args: {
   readonly field: EditableField

@@ -1,9 +1,21 @@
 import type {
   BookBibleDraftEditableContent,
+  EditableField as LegacyEditableField,
   WorkingSidecar,
 } from '../../../../../shared/ipc-contract'
+import {
+  assertSameFoundationVersion,
+  readWorkshopSection,
+  replaceArchitectCodexEntries,
+  replaceWorkshopTextSection,
+  workshopSectionsFor,
+  type WorkshopSectionId,
+  type WorkshopTextSectionId,
+} from '../../../../../shared/bookbible-draft-content'
 
-export type EditableField = keyof BookBibleDraftEditableContent
+/** Legacy text-section alias retained for existing V1 form/rewrite consumers. */
+export type EditableField = LegacyEditableField
+export type DraftEditableField = WorkshopSectionId
 
 export type SaveKind = 'commit' | 'fork'
 
@@ -23,7 +35,7 @@ export type DraftEditState =
       baseRevision: number
       editDraft: BookBibleDraftEditableContent
       original: BookBibleDraftEditableContent
-      editingFields: readonly EditableField[]
+      editingFields: readonly DraftEditableField[]
       saveSeq: number
       restoredFromSidecar: boolean
       error: string | null
@@ -36,7 +48,7 @@ export type DraftEditState =
       label: string
       editDraft: BookBibleDraftEditableContent
       original: BookBibleDraftEditableContent
-      editingFields: readonly EditableField[]
+      editingFields: readonly DraftEditableField[]
       saveSeq: number
     }
 
@@ -50,13 +62,14 @@ export type DraftEditAction =
   | { type: 'CLEAR' }
   | {
       type: 'START_EDIT'
-      field: EditableField
+      field: DraftEditableField
       original: BookBibleDraftEditableContent
     }
-  | { type: 'TOGGLE_FIELD'; field: EditableField }
-  | { type: 'UPDATE_FIELD'; field: EditableField; value: string }
+  | { type: 'TOGGLE_FIELD'; field: DraftEditableField }
+  | { type: 'UPDATE_FIELD'; field: WorkshopTextSectionId; value: string }
+  | { type: 'UPDATE_CODEX_ENTRIES'; entries: unknown }
   | { type: 'RESERVE_SAVE_SEQ'; saveSeq: number }
-  | { type: 'APPLY_AI_REVISION'; field: EditableField; value: string; saveSeq: number }
+  | { type: 'APPLY_AI_REVISION'; field: WorkshopTextSectionId; value: string; saveSeq: number }
   | { type: 'CANCEL_EDIT' }
   | { type: 'START_COMMIT'; label?: string }
   | { type: 'START_FORK'; label: string }
@@ -80,15 +93,11 @@ export const initialDraftEditState: DraftEditState = { mode: 'idle' }
 function computeDirtyFields(
   editDraft: BookBibleDraftEditableContent,
   original: BookBibleDraftEditableContent,
-): EditableField[] {
-  const fields: EditableField[] = [
-    'storyFrame',
-    'volumeMap',
-    'roles',
-    'bookRules',
-    'pendingHooks',
-  ]
-  return fields.filter((f) => editDraft[f] !== original[f])
+): DraftEditableField[] {
+  assertSameFoundationVersion(editDraft, original)
+  return workshopSectionsFor(editDraft).filter(
+    (field) => readWorkshopSection(editDraft, field) !== readWorkshopSection(original, field),
+  )
 }
 
 export function hasDirtyFields(state: DraftEditState): boolean {
@@ -97,9 +106,9 @@ export function hasDirtyFields(state: DraftEditState): boolean {
 }
 
 function addEditingField(
-  fields: readonly EditableField[],
-  field: EditableField,
-): readonly EditableField[] {
+  fields: readonly DraftEditableField[],
+  field: DraftEditableField,
+): readonly DraftEditableField[] {
   return fields.includes(field) ? fields : [...fields, field]
 }
 
@@ -161,7 +170,23 @@ export function draftEditReducer(
       if (state.mode !== 'working') return state
       return {
         ...state,
-        editDraft: { ...state.editDraft, [action.field]: action.value },
+        editDraft: replaceWorkshopTextSection(
+          state.editDraft,
+          action.field,
+          action.value,
+        ),
+      }
+    }
+
+    case 'UPDATE_CODEX_ENTRIES': {
+      if (state.mode !== 'working') return state
+      return {
+        ...state,
+        editDraft: replaceArchitectCodexEntries(
+          state.editDraft,
+          action.entries,
+        ),
+        editingFields: addEditingField(state.editingFields, 'codexEntries'),
       }
     }
 
@@ -179,7 +204,11 @@ export function draftEditReducer(
           mode: 'working',
           draftIndex: state.draftIndex,
           baseRevision: state.activeRevision,
-          editDraft: { ...state.original, [action.field]: action.value },
+          editDraft: replaceWorkshopTextSection(
+            state.original,
+            action.field,
+            action.value,
+          ),
           original: state.original,
           editingFields: [action.field],
           saveSeq: action.saveSeq,
@@ -190,7 +219,11 @@ export function draftEditReducer(
       if (state.mode === 'working') {
         return {
           ...state,
-          editDraft: { ...state.editDraft, [action.field]: action.value },
+          editDraft: replaceWorkshopTextSection(
+            state.editDraft,
+            action.field,
+            action.value,
+          ),
           editingFields: addEditingField(state.editingFields, action.field),
           saveSeq: action.saveSeq,
         }

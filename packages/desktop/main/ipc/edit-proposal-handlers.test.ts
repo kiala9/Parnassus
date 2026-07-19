@@ -13,7 +13,8 @@ import type {
   EditProposalTarget,
   OutlineDocument,
 } from '@muses/writing-contracts'
-import { bookBibleDraftStore, type BookBibleDraft, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
+import { bookBibleDraftStore, type BookBibleDraft } from '../sessions/bookbible-draft-store'
+import type { BookBibleDraftContentV1 } from '../../shared/ipc-contract'
 import { wireEditProposalHandlers } from './edit-proposal-handlers'
 
 type Handler = (_event: unknown, input: unknown) => unknown
@@ -32,7 +33,9 @@ class IpcMainMock {
   }
 }
 
-const bibleContent = (overrides: Partial<BookBibleDraftContent> = {}): BookBibleDraftContent => ({
+const bibleContent = (
+  overrides: Partial<BookBibleDraftContentV1> = {},
+): BookBibleDraftContentV1 => ({
   storyFrame: '故事',
   volumeMap: '卷纲',
   roles: '旧角色',
@@ -524,7 +527,8 @@ describe('EditProposalHandlers', () => {
     }) as EditProposal
 
     const draft = bookBibleDraftStore.read(tmp, 1)!
-    expect(draft.revisions?.find((revision) => revision.version === 3)?.content.roles).toBe('甲旧乙甲旧乙丙新二丁')
+    expect(draft.revisions?.find((revision) => revision.version === 3)?.content)
+      .toEqual(expect.objectContaining({ roles: '甲旧乙甲旧乙丙新二丁' }))
     expect(applied.segments).toEqual([
       expect.objectContaining({ id: 'ambiguous', status: 'conflict', reason: 'ambiguous-anchor' }),
       expect.objectContaining({ id: 'unique', status: 'applied', undo: expect.any(Object) }),
@@ -555,7 +559,8 @@ describe('EditProposalHandlers', () => {
     }) as EditProposal
 
     const draft = bookBibleDraftStore.read(tmp, 1)!
-    expect(draft.revisions?.find((revision) => revision.version === 4)?.content.roles).toBe('甲旧句乙新句二丙')
+    expect(draft.revisions?.find((revision) => revision.version === 4)?.content)
+      .toEqual(expect.objectContaining({ roles: '甲旧句乙新句二丙' }))
     expect(reverted.segments).toEqual([
       expect.objectContaining({ id: 'role-a', status: 'reverted' }),
       expect.objectContaining({ id: 'role-b', status: 'applied' }),

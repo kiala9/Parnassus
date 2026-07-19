@@ -95,6 +95,7 @@ interface BookCreateInput {
 interface BookJson {
   bookId: string
   bookTitle: string
+  foundationVersion?: 1 | 2 | number | string
   genre: string
   platform: string
   targetChapters: number
@@ -139,10 +140,14 @@ const testState = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@muses/writing-contracts', () => ({
-  isBlankBook: (state: MockRuntimeState): boolean =>
-    state.bookBible.storyFrame === '' && state.bookBible.roles === '',
-}))
+vi.mock('@muses/writing-contracts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@muses/writing-contracts')>()
+  return {
+    ...actual,
+    isBlankBook: (state: MockRuntimeState): boolean =>
+      state.bookBible.storyFrame === '' && state.bookBible.roles === '',
+  }
+})
 
 vi.mock('@muses/writing-core', () => {
   class EventBus {
@@ -538,6 +543,7 @@ describe('bookManager', () => {
     expect(created).toMatchObject({
       path: expectedRoot,
       bookTitle: 'Test Book',
+      foundationVersion: 2,
       genre: '玄幻',
       platform: '起点',
       targetChapters: 300,
@@ -564,6 +570,7 @@ describe('bookManager', () => {
     expect(stored.path).toBe(expectedRoot)
     expect(stored.bookId).toBe(created.bookId)
     expect(stored.bookTitle).toBe('Test Book')
+    expect(stored.foundationVersion).toBe(2)
 
     bookManager.close()
     const reopened = await bookManager.open(expectedRoot)
@@ -605,6 +612,25 @@ describe('bookManager', () => {
     })
     expect('brief' in opened).toBe(false)
     expect(bookManager.getCurrent()?.summary.synopsis).toBe('Canonical synopsis.')
+  })
+
+  it('normalizes an unversioned legacy book to foundationVersion 1', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir, makeBookJson())
+
+    const opened = await bookManager.open(rootDir)
+
+    expect(opened.foundationVersion).toBe(1)
+    expect(bookManager.getCurrent()?.summary.foundationVersion).toBe(1)
+  })
+
+  it('rejects an explicit unsupported foundationVersion', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir, makeBookJson({ foundationVersion: 3 }))
+
+    await expect(bookManager.open(rootDir)).rejects.toThrow(/invalid book\.json/)
   })
 
   it('keeps legacy brief separate and does not auto-copy it into synopsis', async () => {

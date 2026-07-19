@@ -1,5 +1,8 @@
 /** Stable data contracts for deterministic BookBible section formats. */
 
+import type { ArchitectCodexEntries } from './foundation-draft.js'
+import type { StoryFrameDocumentV2, StoryFramePartialDocument } from './story-frame.js'
+
 export type HookDocumentStatus =
   | "planted"
   | "progressing"
@@ -186,11 +189,17 @@ export type SectionRepairResult<T> =
     });
 
 export type BookBibleSectionFormatReport<T = unknown> = SectionRepairResult<T> & {
-  readonly section: "pending_hooks" | "volume_map";
+  readonly section: "pending_hooks" | "volume_map" | "story_frame" | "codex_entries";
 };
 
 export interface BookBibleFormatReport {
   readonly status: "valid" | "repaired" | "needs_input" | "invalid";
   readonly pendingHooks: BookBibleSectionFormatReport<readonly HookDocumentV1[]>;
   readonly volumeMap: BookBibleSectionFormatReport<VolumeMapDocumentV1>;
+  /** V2-only; absent from V1 reports for wire compatibility. */
+  readonly storyFrame?: BookBibleSectionFormatReport<
+    StoryFrameDocumentV2 | StoryFramePartialDocument
+  >;
+  /** V2-only strict JSON validation report. */
+  readonly codexEntries?: BookBibleSectionFormatReport<ArchitectCodexEntries>;
 }

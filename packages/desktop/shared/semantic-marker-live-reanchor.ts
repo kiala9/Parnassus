@@ -4,6 +4,7 @@
  */
 import {
   parseHookDocument,
+  parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
   resolveBookBibleSemanticTarget,
   stableContentHash,
@@ -13,6 +14,7 @@ import type {
   BookBibleFormatSourceMap,
   BookBibleSemanticTarget,
   HookDocumentV1,
+  StoryFrameDocumentV2,
   VolumeMapDocumentV1,
   VolumeMapVolumeV1,
 } from '@muses/writing-contracts'
@@ -74,6 +76,7 @@ type NormalizedSemanticTarget =
   | { readonly kind: 'volume_field'; readonly volumeId: string; readonly field: string }
   | { readonly kind: 'key_results'; readonly volumeId: string; readonly index: number }
   | { readonly kind: 'pacing_principles'; readonly index: number }
+  | { readonly kind: 'story_field'; readonly cardId: string; readonly field: string }
 
 /**
  * Persisted Marker issues are loaded from JSON, so the TypeScript union is not
@@ -95,6 +98,17 @@ function normalizeSemanticTarget(
       || !HOOK_TARGET_FIELDS.has(raw.field)
     ) return null
     return { kind: 'hook_field', recordId: raw.recordId, field: raw.field }
+  }
+
+  if (raw.section === 'story_frame') {
+    if (has('list') || has('index') || has('volumeId') || has('recordId')) return null
+    if (
+      typeof raw.cardId !== 'string'
+      || raw.cardId.length === 0
+      || typeof raw.field !== 'string'
+      || raw.field.length === 0
+    ) return null
+    return { kind: 'story_field', cardId: raw.cardId, field: raw.field }
   }
 
   if (raw.section !== 'volume_map' || has('recordId')) return null
@@ -146,7 +160,11 @@ function lineOfOffset(text: string, idx: number): number {
 
 function isModernSemanticIssue(issue: MarkerIssue): boolean {
   return (
-    (issue.section === 'pendingHooks' || issue.section === 'volumeMap')
+    (
+      issue.section === 'pendingHooks'
+      || issue.section === 'volumeMap'
+      || issue.section === 'storyFrame'
+    )
     && issue.semanticTargetAvailable === true
     && issue.semanticTarget != null
     && typeof issue.semanticSourceHash === 'string'
@@ -171,6 +189,9 @@ export function isSemanticOwnerCompatible(
   }
   if (left.kind === 'key_results' && right.kind === 'key_results') {
     return left.volumeId === right.volumeId
+  }
+  if (left.kind === 'story_field' && right.kind === 'story_field') {
+    return left.cardId === right.cardId && left.field === right.field
   }
   return left.kind === 'pacing_principles' && right.kind === 'pacing_principles'
 }
@@ -202,6 +223,15 @@ export function semanticTargetsEqual(
       && normalizedLeft.index === normalizedRight.index
     )
   }
+  if (
+    normalizedLeft.kind === 'story_field'
+    && normalizedRight.kind === 'story_field'
+  ) {
+    return (
+      normalizedLeft.cardId === normalizedRight.cardId
+      && normalizedLeft.field === normalizedRight.field
+    )
+  }
   return (
     normalizedLeft.kind === 'pacing_principles'
     && normalizedRight.kind === 'pacing_principles'
@@ -218,13 +248,23 @@ function isFieldTarget(target: BookBibleSemanticTarget): boolean {
 }
 
 function parseLiveSourceMap(
-  section: 'pendingHooks' | 'volumeMap',
+  section: 'pendingHooks' | 'volumeMap' | 'storyFrame',
   sectionText: string,
 ): BookBibleFormatSourceMap | null {
   try {
-    return section === 'pendingHooks'
-      ? parseHookDocument(sectionText).sourceMap
-      : parseVolumeMapDocument(sectionText).sourceMap
+    if (section === 'pendingHooks') return parseHookDocument(sectionText).sourceMap
+    if (section === 'volumeMap') return parseVolumeMapDocument(sectionText).sourceMap
+    return parseStoryFrameDocumentV2(sectionText).sourceMap
+  } catch {
+    return null
+  }
+}
+
+function parseStoryFrameDocument(sectionText: string): StoryFrameDocumentV2 | null {
+  try {
+    const parsed = parseStoryFrameDocumentV2(sectionText).document
+    if ('incomplete' in parsed && parsed.incomplete) return null
+    return parsed as StoryFrameDocumentV2
   } catch {
     return null
   }
@@ -315,6 +355,27 @@ function canTrustedVolumeFieldRemint(
     candidate === field
     || volumeRecordValuesEqual(markerRecord[candidate], liveRecord[candidate])
   ))
+}
+
+function canTrustedStoryFrameFieldRemint(
+  previousTarget: BookBibleSemanticTarget,
+  markerSourceText: string,
+  sectionText: string,
+): boolean {
+  if (previousTarget.section !== 'story_frame') return false
+  const markerDoc = parseStoryFrameDocument(markerSourceText)
+  const liveDoc = parseStoryFrameDocument(sectionText)
+  if (!markerDoc || !liveDoc) return false
+  const markerCard = markerDoc.cards.find((card) => card.id === previousTarget.cardId)
+  const liveCard = liveDoc.cards.find((card) => card.id === previousTarget.cardId)
+  if (!markerCard || !liveCard) return false
+
+  const omitTargetField = (card: object): Record<string, unknown> => {
+    const record = { ...card } as Record<string, unknown>
+    delete record[previousTarget.field]
+    return record
+  }
+  return JSON.stringify(omitTargetField(markerCard)) === JSON.stringify(omitTargetField(liveCard))
 }
 
 function findSourceMapEntry(
@@ -420,7 +481,7 @@ function remintIssue(
     charEnd: entry.range.to,
   }
   const resolved = resolveBookBibleSemanticTarget({
-    section: issue.section as 'pendingHooks' | 'volumeMap',
+    section: issue.section as 'pendingHooks' | 'volumeMap' | 'storyFrame',
     sectionText,
     anchor,
     knownMap: sourceMap,
@@ -455,7 +516,7 @@ function tryExactEvidenceMigration(
     && stableContentHash(markerSourceText) === issue.semanticSourceHash
   ) {
     const markerSourceMap = parseLiveSourceMap(
-      issue.section as 'pendingHooks' | 'volumeMap',
+      issue.section as 'pendingHooks' | 'volumeMap' | 'storyFrame',
       markerSourceText,
     )
     if (!markerSourceMap) return null
@@ -509,7 +570,7 @@ function tryExactEvidenceMigration(
     charEnd: chosenHit.to,
   }
   const resolved = resolveBookBibleSemanticTarget({
-    section: issue.section as 'pendingHooks' | 'volumeMap',
+    section: issue.section as 'pendingHooks' | 'volumeMap' | 'storyFrame',
     sectionText,
     anchor,
     knownMap: sourceMap,
@@ -543,7 +604,9 @@ function tryTrustedMarkerSourceRemint(
     if (!targetStillPresent(liveSourceMap, previousTarget)) return null
     const identitySupported = previousTarget.section === 'pending_hooks'
       ? canTrustedHookFieldRemint(previousTarget, markerSourceText, sectionText)
-      : canTrustedVolumeFieldRemint(previousTarget, markerSourceText, sectionText)
+      : previousTarget.section === 'story_frame'
+        ? canTrustedStoryFrameFieldRemint(previousTarget, markerSourceText, sectionText)
+        : canTrustedVolumeFieldRemint(previousTarget, markerSourceText, sectionText)
     if (!identitySupported) return null
     return remintIssue(issue, sectionText, liveHash, previousTarget, liveSourceMap)
   }
@@ -565,7 +628,7 @@ function tryTrustedMarkerSourceRemint(
 }
 
 /**
- * Align a modern Hook/volume issue to live section text.
+ * Align a modern structured issue to live section text.
  * Hash match → keep when target still present.
  * Hash drift → exact-evidence owner migration, then field/list remint helpers.
  * Legacy / incomplete provenance never revives.
@@ -580,7 +643,11 @@ export function reanchorSemanticMarkerIssue(
     : issueOrInput as ReanchorSemanticMarkerIssueInput
   const { issue, sectionText, markerSourceText } = input
 
-  if (issue.section !== 'pendingHooks' && issue.section !== 'volumeMap') {
+  if (
+    issue.section !== 'pendingHooks'
+    && issue.section !== 'volumeMap'
+    && issue.section !== 'storyFrame'
+  ) {
     return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
   }
 

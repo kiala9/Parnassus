@@ -7,13 +7,19 @@ import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditorView } from '@codemirror/view'
 import {
+  encodeStoryFrameDocumentV2,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
 } from '@muses/writing-formats'
+import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
 import type {
   BookBibleDraftIndex,
+  BookBibleDraftContent,
+  BookBibleDraftContentV1,
   BookBibleDraftEditableContent,
+  BookBibleDraftEditableContentV1,
+  BookBibleDraftEditableContentV2,
   BookBibleDraftWithDiff,
   EditableField,
   MarkerIssue,
@@ -117,13 +123,203 @@ class MockIntersectionObserver implements IntersectionObserver {
   unobserve(): void {}
 }
 
-function editableContent(storyFrame: string): BookBibleDraftEditableContent {
+function editableContent(storyFrame: string): BookBibleDraftEditableContentV1 {
   return {
     storyFrame,
     volumeMap: 'Volume map',
     roles: 'Roles',
     bookRules: 'Rules',
     pendingHooks: 'Hooks',
+  }
+}
+
+function requireV1EditableContent(
+  content: BookBibleDraftContent,
+): BookBibleDraftEditableContentV1 {
+  if ('schemaVersion' in content && content.schemaVersion === 2) {
+    throw new Error('Expected a V1 foundation fixture')
+  }
+  const { rawResponse: _rawResponse, ...editable } = content as BookBibleDraftContentV1
+  return editable
+}
+
+const V2_STORY_DOCUMENT: StoryFrameDocumentV2 = {
+  schemaVersion: 2,
+  cards: [
+    {
+      id: 'theme_tone',
+      theme: '成长',
+      tone: '冷峻',
+      emotionalPromise: '破局',
+      protagonistDirection: '从逃避到直面',
+    },
+    {
+      id: 'conflict_stakes',
+      coreConflict: '灭门案',
+      stakes: '身家性命',
+      protagonistEntryId: 'codex:character:shen',
+      opponentEntryIds: ['codex:character:wang', 'codex:character:li'],
+    },
+    { id: 'stage_layers', frontstage: '江湖', backstage: '朝堂' },
+    {
+      id: 'ending_objective',
+      finalImage: '雪落空庭',
+      objective: '真相公开且主角活着',
+    },
+  ],
+}
+
+function v2EditableContent(): BookBibleDraftEditableContentV2 {
+  return {
+    schemaVersion: 2,
+    story_frame: encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT),
+    volume_map: NAV_VOLUME_RAW,
+    codex_entries: [],
+    pending_hooks: NAV_HOOKS_RAW,
+  }
+}
+
+function makeV2Draft(): BookBibleDraftWithDiff {
+  const content = v2EditableContent()
+  return {
+    index: 1,
+    status: 'audited',
+    createdAt: '2026-06-15T00:00:00.000Z',
+    activeRevision: 2,
+    revisions: [{
+      version: 2,
+      label: 'V2 初稿',
+      content,
+      createdAt: '2026-06-15T00:00:00.000Z',
+      source: 'architect',
+      auditReport: makeAudit(85),
+    }],
+    architectOutput: content,
+    auditReport: makeAudit(85),
+  }
+}
+
+const INVALID_CODEX_ORIGINAL_SOURCE = JSON.stringify([
+  {
+    id: 'codex:hook:hidden-door',
+    kind: 'hook',
+    name: '暗门',
+    data: { description: '尚未开启', startChapter: 0 },
+  },
+], null, 2)
+
+const VALID_REPAIRED_CODEX_SOURCE = JSON.stringify([
+  {
+    id: 'codex:glossary:term-a',
+    kind: 'glossary',
+    name: '术语甲',
+    data: { fields: { definition: '严格修复后的解释' } },
+  },
+], null, 2)
+
+function makeFormatSection(
+  section: 'story_frame' | 'volume_map' | 'codex_entries' | 'pending_hooks',
+  source: string,
+  status: 'valid' | 'invalid' = 'valid',
+) {
+  const hash = stableContentHash(source)
+  return {
+    section,
+    status,
+    ...(status === 'invalid'
+      ? { originalSource: source }
+      : {
+          document: section === 'codex_entries' || section === 'pending_hooks' ? [] : {},
+          canonical: source,
+        }),
+    diagnostics: status === 'invalid'
+      ? [{ code: 'codex.kind', message: 'hook 不允许出现在 codex_entries' }]
+      : [],
+    sourceMap: { contentHash: hash, entries: [] },
+    operations: [],
+    beforeHash: hash,
+    afterHash: hash,
+  }
+}
+
+function makeCodexRepairDraft(): BookBibleDraftWithDiff {
+  const draft = makeV2Draft()
+  const content = v2EditableContent()
+  const formatReport = {
+    status: 'invalid',
+    storyFrame: makeFormatSection('story_frame', content.story_frame),
+    volumeMap: makeFormatSection('volume_map', content.volume_map),
+    codexEntries: makeFormatSection(
+      'codex_entries',
+      INVALID_CODEX_ORIGINAL_SOURCE,
+      'invalid',
+    ),
+    pendingHooks: makeFormatSection('pending_hooks', content.pending_hooks),
+  } as never
+  const activeRevision = draft.revisions?.[0]
+  if (!activeRevision) throw new Error('Expected V2 revision fixture')
+  return {
+    ...draft,
+    revisions: [
+      {
+        ...activeRevision,
+        version: 1,
+        label: 'V2 历史稿',
+      },
+      {
+        ...activeRevision,
+        version: 2,
+        label: 'V2 待修复稿',
+        formatReport,
+      },
+    ],
+    architectOutput: {
+      ...content,
+      codex_entries: [],
+    },
+  }
+}
+
+const storyFrameNavigationIssue: MarkerIssue = {
+  id: 'story-frame-navigation-target',
+  dimension: '核心冲突',
+  severity: 'warn',
+  section: 'storyFrame',
+  evidence: '成长',
+  description: 'Story Frame 主题字段定位',
+  suggestion: '聚焦主题字段',
+  anchor: { matchQuality: 'none' },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'story_frame',
+    cardId: 'theme_tone',
+    field: 'theme',
+  },
+  semanticSourceHash: stableContentHash(encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT)),
+}
+
+function makeV2DraftWithStoryMarker(): BookBibleDraftWithDiff {
+  const draft = makeV2Draft()
+  const revisions = draft.revisions
+  if (!revisions) throw new Error('Expected V2 revision fixture')
+  const markerResult: MarkerResult = {
+    issues: [storyFrameNavigationIssue],
+    runId: 'story-frame-navigation-run',
+    generatedAt: '2026-06-15T00:02:00.000Z',
+    model: 'gpt-5.5',
+    provider: 'test',
+    promptRef: 'test-prompt',
+    markerStatus: 'complete',
+  }
+  return {
+    ...draft,
+    revisions: revisions.map((revision) => ({
+      ...revision,
+      markerResult,
+    })),
+    revisionStates: {
+      2: { markerIssueStates: { [storyFrameNavigationIssue.id]: 'open' } },
+    },
   }
 }
 
@@ -340,8 +536,8 @@ function makeDraftWithVolumeMarker(): BookBibleDraftWithDiff {
     promptRef: 'test-prompt',
     markerStatus: 'complete',
   }
-  const activeContent = {
-    ...draft.architectOutput,
+  const activeContent: BookBibleDraftEditableContentV1 = {
+    ...editableContent('V2 story active'),
     volumeMap: NAV_VOLUME_RAW,
   }
   return {
@@ -365,8 +561,8 @@ function makeDraftWithPendingHookMarker(): BookBibleDraftWithDiff {
   const draft = makeDraft()
   const revisions = draft.revisions
   if (!revisions) throw new Error('Expected revision fixture')
-  const activeContent = {
-    ...draft.architectOutput,
+  const activeContent: BookBibleDraftEditableContentV1 = {
+    ...editableContent('V2 story active'),
     pendingHooks: NAV_HOOKS_RAW,
   }
   return {
@@ -376,7 +572,7 @@ function makeDraftWithPendingHookMarker(): BookBibleDraftWithDiff {
       revision.version === 2
         ? {
             ...revision,
-            content: { ...revision.content, pendingHooks: NAV_HOOKS_RAW },
+            content: activeContent,
             markerResult: pendingHookMarkerResult,
           }
         : revision
@@ -411,7 +607,7 @@ function makeSecondDraft(): BookBibleDraftWithDiff {
   }
 }
 
-const sameNonceContent: BookBibleDraftEditableContent = {
+const sameNonceContent: BookBibleDraftEditableContentV1 = {
   ...editableContent('Harness story frame'),
   pendingHooks: NAV_HOOKS_RAW,
 }
@@ -464,7 +660,7 @@ function SameNonceNavigationHarness() {
         onSectionChange={setActiveSection}
         sectionMeta={sameNonceSectionMeta}
         renderSection={(field) => (
-          <SectionPanel
+            <SectionPanel
             field={field}
             value={sameNonceContent[field]}
             isActive={field === activeSection}
@@ -478,7 +674,7 @@ function SameNonceNavigationHarness() {
             disabled={false}
             markerIssues={field === 'pendingHooks' ? pendingHookIssues : noMarkerIssues}
             markerIssueStates={pendingHookIssueStates}
-          />
+            />
         )}
       />
     </>
@@ -718,7 +914,7 @@ describe('ArchitectWorkshop revision switching', () => {
     expect(within(container).queryByText('v2-only marker')).toBeNull()
 
     const progress = within(container).getByRole('tablist', { name: /正文五节|节导航|section/i })
-    await userEvent.click(within(progress).getByRole('tab', { name: /世界设定/ }))
+    await userEvent.click(within(progress).getByRole('tab', { name: /Story Frame/ }))
     const storySlide = container.querySelector<HTMLElement>(
       '.aw-section-slide[data-section="storyFrame"]',
     )
@@ -781,6 +977,269 @@ describe('ArchitectWorkshop revision switching', () => {
 })
 
 describe('ArchitectWorkshop section deck (T2 soul)', () => {
+  it('keeps the permanent V1 five-tab order without converting to V2 surfaces', async () => {
+    installMusesMocks(makeDraft())
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+    await within(container).findByText('V2 story active')
+
+    const tablist = within(container).getByRole('tablist', { name: '正文五节' })
+    expect(within(tablist).getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'))).toEqual([
+      'Story Frame',
+      '卷纲',
+      '角色',
+      '规则',
+      '初始伏笔',
+    ])
+    expect(container.querySelectorAll('.aw-section-slide')).toHaveLength(5)
+    expect(container.querySelector('[data-section="codexEntries"]')).toBeNull()
+    expect(within(container).queryByTestId('story-frame-v2-board')).toBeNull()
+    expect(within(container).queryByTestId('architect-codex-draft-panel')).toBeNull()
+
+    const storySlide = container.querySelector<HTMLElement>('[data-section="storyFrame"]')!
+    expect(within(storySlide).getByText('世界设定', { selector: 'strong' })).toBeInTheDocument()
+    expect(
+      within(storySlide).getByText('storyFrame · Markdown / CM6', { selector: 'span' }),
+    ).toBeInTheDocument()
+  })
+
+  it('renders V2 as exactly four ordered tabs with read-only Story/Codex structured surfaces', async () => {
+    installMusesMocks(makeV2Draft())
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+    const storyBoard = await within(container).findByTestId('story-frame-v2-board')
+
+    const tablist = within(container).getByRole('tablist', { name: '正文四节' })
+    expect(within(tablist).getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'))).toEqual([
+      'Story Frame',
+      '卷纲',
+      'Codex 草稿',
+      '初始伏笔',
+    ])
+    expect(
+      Array.from(container.querySelectorAll<HTMLElement>('.aw-section-slide'))
+        .map((slide) => slide.dataset.section),
+    ).toEqual(['storyFrame', 'volumeMap', 'codexEntries', 'pendingHooks'])
+    expect(container.querySelector('[data-section="roles"]')).toBeNull()
+    expect(container.querySelector('[data-section="bookRules"]')).toBeNull()
+
+    const storySlide = container.querySelector<HTMLElement>('[data-section="storyFrame"]')!
+    expect(within(storySlide).getByText('Story Frame', { selector: 'strong' })).toBeInTheDocument()
+    expect(
+      within(storySlide).getByText('storyFrame · 四卡结构化看板', { selector: 'span' }),
+    ).toBeInTheDocument()
+
+    expect(storyBoard).toHaveAttribute('data-readonly', 'true')
+    expect(within(storyBoard).getByTestId('sf-input-theme_tone-theme')).toBeDisabled()
+    const codexPanel = within(container).getByTestId('architect-codex-draft-panel')
+    expect(codexPanel).toHaveAttribute('data-readonly', 'true')
+    expect(codexPanel).toHaveAttribute('data-scroll-contract', 'none')
+    expect(
+      container.querySelector('[data-section="storyFrame"] .aw-cm-host'),
+    ).toBeNull()
+    expect(
+      container.querySelector('[data-section="codexEntries"] .aw-cm-host'),
+    ).toBeNull()
+  })
+
+  it('keeps invalid V2 Story raw fail-closed in view mode and exposes UPDATE_FIELD repair in edit mode', async () => {
+    const draft = makeV2Draft()
+    const invalidContent: BookBibleDraftEditableContentV2 = {
+      ...v2EditableContent(),
+      story_frame: '{"schemaVersion":2,"cards":',
+    }
+    draft.architectOutput = invalidContent
+    const revisions = draft.revisions
+    if (!revisions) throw new Error('Expected V2 revision fixture')
+    draft.revisions = revisions.map((revision) => ({
+      ...revision,
+      content: invalidContent,
+    }))
+    installMusesMocks(draft)
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+
+    const invalidPreview = await within(container).findByTestId('story-frame-v2-invalid')
+    expect(invalidPreview).toHaveAttribute('role', 'alert')
+    expect(invalidPreview).toHaveTextContent(invalidContent.story_frame)
+    expect(within(container).queryByRole('textbox', {
+      name: '修复 Story Frame 原始文本',
+    })).toBeNull()
+
+    await userEvent.click(within(container).getByRole('button', { name: '编辑 storyFrame' }))
+    const rawEditor = await within(container).findByRole('textbox', {
+      name: '修复 Story Frame 原始文本',
+    })
+    expect(rawEditor).toHaveValue(invalidContent.story_frame)
+
+    fireEvent.change(rawEditor, {
+      target: { value: encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT) },
+    })
+    const board = await within(container).findByTestId('story-frame-v2-board')
+    expect(board).toHaveAttribute('data-readonly', 'false')
+    expect(within(container).queryByRole('textbox', {
+      name: '修复 Story Frame 原始文本',
+    })).toBeNull()
+  })
+
+  it('keeps partial V2 Story visible in view mode and exposes its raw source for completion in edit mode', async () => {
+    const draft = makeV2Draft()
+    const partialStory = encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT).replace(
+      '---END_STORY_FRAME---\n',
+      '',
+    )
+    const partialContent: BookBibleDraftEditableContentV2 = {
+      ...v2EditableContent(),
+      story_frame: partialStory,
+    }
+    draft.architectOutput = partialContent
+    const revisions = draft.revisions
+    if (!revisions) throw new Error('Expected V2 revision fixture')
+    draft.revisions = revisions.map((revision) => ({
+      ...revision,
+      content: partialContent,
+    }))
+    installMusesMocks(draft)
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+
+    const partialBoard = await within(container).findByTestId('story-frame-v2-board')
+    expect(partialBoard).toHaveAttribute('data-partial', 'true')
+    expect(partialBoard).toHaveAttribute('data-readonly', 'true')
+    expect(within(container).queryByRole('textbox', {
+      name: '修复 Story Frame 原始文本',
+    })).toBeNull()
+
+    await userEvent.click(within(container).getByRole('button', { name: '编辑 storyFrame' }))
+    const rawEditor = await within(container).findByRole('textbox', {
+      name: '修复 Story Frame 原始文本',
+    })
+    expect(rawEditor).toHaveValue(partialStory)
+    expect(within(container).getByText('Story Frame 原始片段尚未完成')).toBeInTheDocument()
+
+    fireEvent.change(rawEditor, {
+      target: { value: encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT) },
+    })
+    const completeBoard = await within(container).findByTestId('story-frame-v2-board')
+    expect(completeBoard).toHaveAttribute('data-partial', 'false')
+    expect(completeBoard).toHaveAttribute('data-readonly', 'false')
+    expect(within(container).queryByRole('textbox', {
+      name: '修复 Story Frame 原始文本',
+    })).toBeNull()
+  })
+
+  it('keeps invalid Codex originalSource local, blocks stale save/audit, then commits only strict JSON', async () => {
+    installMusesMocks(makeCodexRepairDraft())
+    const pipeline = window.muses!.pipeline
+    vi.mocked(pipeline.saveManualBookBibleEdit).mockResolvedValue({
+      draftIndex: 1,
+      revision: 3,
+    })
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+
+    const invalidPreview = await within(container).findByTestId('codex-raw-invalid-preview')
+    expect(invalidPreview).toHaveTextContent('hidden-door')
+    expect(within(container).queryByRole('textbox', {
+      name: '修复 Codex 原始 JSON',
+    })).toBeNull()
+
+    await userEvent.click(within(container).getByRole('tab', { name: 'Codex 草稿' }))
+    await userEvent.click(within(container).getByRole('button', { name: '编辑 codexEntries' }))
+    const rawEditor = await within(container).findByRole('textbox', {
+      name: '修复 Codex 原始 JSON',
+    })
+    expect(rawEditor).toHaveValue(INVALID_CODEX_ORIGINAL_SOURCE)
+    expect(within(container).getByRole('button', { name: '保存' })).toBeDisabled()
+
+    // A separate canonical edit must not let Save persist stale parent Codex
+    // while the invalid raw repair buffer is still unresolved.
+    await userEvent.click(within(container).getByRole('tab', { name: 'Story Frame' }))
+    await userEvent.click(within(container).getByRole('button', { name: '编辑 storyFrame' }))
+    fireEvent.change(within(container).getByTestId('sf-input-theme_tone-theme'), {
+      target: { value: '成长（已编辑）' },
+    })
+    const blockedSave = within(container).getByRole('button', { name: '保存' })
+    expect(blockedSave).toBeEnabled()
+    await userEvent.click(blockedSave)
+    expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
+    expect(await within(container).findByText(
+      /结构化编辑尚未可序列化写入，请先修复当前原始内容/,
+    )).toBeInTheDocument()
+
+    await userEvent.click(within(container).getByRole('tab', { name: 'Codex 草稿' }))
+
+    await userEvent.click(within(container).getByRole('button', { name: '补全并审核' }))
+    expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
+    expect(await within(container).findByText(
+      /结构化编辑尚未可序列化写入/,
+    )).toBeInTheDocument()
+
+    fireEvent.change(rawEditor, { target: { value: VALID_REPAIRED_CODEX_SOURCE } })
+    await waitFor(() => {
+      expect(within(container).queryByTestId('codex-raw-repair')).toBeNull()
+      expect(within(container).getByText('术语甲')).toBeInTheDocument()
+    })
+
+    const save = within(container).getByRole('button', { name: '保存' })
+    expect(save).toBeEnabled()
+    await userEvent.click(save)
+    await waitFor(() => {
+      expect(pipeline.saveManualBookBibleEdit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          edited: expect.objectContaining({
+            schemaVersion: 2,
+            codex_entries: [expect.objectContaining({
+              id: 'codex:glossary:term-a',
+              kind: 'glossary',
+              name: '术语甲',
+            })],
+          }),
+        }),
+      )
+    })
+  })
+
+  it('resets local Codex repair raw on cancel and revision switches', async () => {
+    installMusesMocks(makeCodexRepairDraft())
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop bookId="book-1" bookTitle="Test Book" />,
+    ))
+
+    await within(container).findByTestId('codex-raw-invalid-preview')
+    await userEvent.click(within(container).getByRole('tab', { name: 'Codex 草稿' }))
+    await userEvent.click(within(container).getByRole('button', { name: '编辑 codexEntries' }))
+    const rawEditor = await within(container).findByRole('textbox', {
+      name: '修复 Codex 原始 JSON',
+    })
+    fireEvent.change(rawEditor, { target: { value: '{"locallyChanged":' } })
+
+    await userEvent.click(within(container).getByRole('button', { name: '取消' }))
+    const restoredPreview = await within(container).findByTestId('codex-raw-invalid-preview')
+    expect(restoredPreview).toHaveTextContent('hidden-door')
+    expect(restoredPreview).not.toHaveTextContent('locallyChanged')
+
+    fireEvent.click(within(container).getByRole('tab', { name: /草稿 1/ }))
+    const drawer = await within(container).findByLabelText('当前稿子版本')
+    await userEvent.click(within(drawer).getByRole('option', { name: /v1/ }))
+    await waitFor(() => {
+      expect(within(container).queryByTestId('codex-raw-invalid-preview')).toBeNull()
+      expect(within(container).getByTestId('architect-codex-draft-panel')).toBeInTheDocument()
+    })
+
+    await userEvent.click(within(drawer).getByRole('option', { name: /v2/ }))
+    await within(container).findByTestId('codex-raw-invalid-preview')
+    await userEvent.click(within(container).getByRole('button', { name: '编辑 codexEntries' }))
+    expect(await within(container).findByRole('textbox', {
+      name: '修复 Codex 原始 JSON',
+    })).toHaveValue(INVALID_CODEX_ORIGINAL_SOURCE)
+  })
+
   it('keeps five comment rails mounted after rail construction moves into SectionPanel', async () => {
     installMusesMocks(makeDraft())
     const { container } = render(withAuditProviders(
@@ -805,7 +1264,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 
     const progress = within(container).getByRole('tablist', { name: /正文五节|节导航|section/i })
     await userEvent.click(within(progress).getByRole('tab', { name: /角色/ }))
-    await userEvent.click(within(progress).getByRole('tab', { name: /世界设定/ }))
+    await userEvent.click(within(progress).getByRole('tab', { name: /Story Frame/ }))
 
     expect(container.querySelectorAll('.aw-section')).toHaveLength(5)
     expect(
@@ -930,6 +1389,29 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 })
 
 describe('ArchitectWorkshop audit navigation', () => {
+  it('passes the scoped V2 Story semantic request into StoryFrameV2Board focusRequest', async () => {
+    installMusesMocks(makeV2DraftWithStoryMarker())
+    const { container } = renderWorkshop()
+
+    await within(container).findByTestId('story-frame-v2-board')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    await userEvent.click(
+      await within(host).findByRole('button', { name: /Story Frame 主题字段定位/ }),
+    )
+
+    await waitFor(() => {
+      const target = container.querySelector<HTMLElement>(
+        '[data-section="storyFrame"] [data-sf-field="theme"]',
+      )
+      expect(target).toHaveAttribute('data-active', 'true')
+      expect(
+        within(container).getByTestId('story-frame-v2-board'),
+      ).toHaveAttribute('data-active-field', 'theme_tone:theme')
+    })
+  })
+
   it('opens the owning volume and target block from an Audit issue without ancestor scrolling', async () => {
     installMusesMocks(makeDraftWithVolumeMarker())
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView')
@@ -987,13 +1469,13 @@ describe('ArchitectWorkshop audit navigation', () => {
       expect(pendingHooksSlide).not.toHaveAttribute('inert')
       expect(
         pendingHooksSlide.querySelector(
-          '[data-hook-id="H001"] [data-semantic-field="description"].is-semantic-target',
+          '[data-hook-id="H001"] [data-semantic-field="description"].is-issue-selected',
         ),
       ).not.toBeNull()
     })
   })
 
-  it('does not scroll the same request again when its section becomes active again', async () => {
+  it('keeps the same request stable across section reactivation without ancestor scrolling', async () => {
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
     const { container } = render(
       <MarkerRevisionProvider>
@@ -1013,12 +1495,14 @@ describe('ArchitectWorkshop audit navigation', () => {
       expect(pendingHooksSlide).not.toHaveAttribute('inert')
       expect(
         pendingHooksSlide.querySelector(
-          '[data-hook-id="H001"] [data-semantic-field="description"].is-semantic-target',
+          '[data-hook-id="H001"] [data-semantic-field="description"].is-issue-selected',
         ),
       ).not.toBeNull()
     })
     const scrollCallsAfterFirst = scrollSpy.mock.calls.length
-    expect(scrollCallsAfterFirst).toBeGreaterThan(0)
+    // Structured editors center inside .aw-section-canvas and intentionally
+    // never call ancestor Element.scrollIntoView.
+    expect(scrollCallsAfterFirst).toBe(0)
 
     await userEvent.click(within(container).getByRole('button', { name: 'Show storyFrame' }))
     await waitFor(() => expect(storyFrameSlide).not.toHaveAttribute('inert'))
@@ -1731,7 +2215,7 @@ describe('ArchitectWorkshop accept → format repair entry', () => {
   const BROKEN_HOOKS = '| not a real hook table'
 
   function makeAcceptFormatDraft(mode: 'volume' | 'hooks'): BookBibleDraftWithDiff {
-    const content: BookBibleDraftEditableContent = {
+    const content: BookBibleDraftEditableContentV1 = {
       storyFrame: STORY,
       volumeMap: mode === 'volume' ? BROKEN_VOLUME : NAV_VOLUME_RAW,
       roles: 'Roles',
@@ -1783,7 +2267,7 @@ describe('ArchitectWorkshop accept → format repair entry', () => {
   }
 
   function matchingFormatReport(
-    content: BookBibleDraftEditableContent,
+    content: BookBibleDraftEditableContentV1,
     blocked: 'volume' | 'hooks',
   ) {
     const hooksHash = stableContentHash(content.pendingHooks)
@@ -1864,7 +2348,10 @@ describe('ArchitectWorkshop accept → format repair entry', () => {
       ok: false,
       code: 'format_needs_input',
       message: 'BookBible format needs_input',
-      formatReport: matchingFormatReport(draft.architectOutput, blocked) as never,
+      formatReport: matchingFormatReport(
+        requireV1EditableContent(draft.architectOutput),
+        blocked,
+      ) as never,
     })
 
     const { container } = renderWorkshop()
@@ -1956,7 +2443,10 @@ describe('ArchitectWorkshop accept → format repair entry', () => {
     draft.status = 'pending'
     draft.revisions![0] = {
       ...draft.revisions![0]!,
-      formatReport: matchingFormatReport(draft.architectOutput, 'volume') as never,
+      formatReport: matchingFormatReport(
+        requireV1EditableContent(draft.architectOutput),
+        'volume',
+      ) as never,
     }
     installMusesMocks(draft)
     const pipeline = window.muses!.pipeline

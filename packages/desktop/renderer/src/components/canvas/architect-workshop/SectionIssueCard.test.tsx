@@ -55,6 +55,17 @@ const storyIssue: MarkerIssue = {
   anchor: { matchQuality: 'exact', charStart: 0, charEnd: 10 },
 }
 
+const codexIssue: MarkerIssue = {
+  id: 'codex-1',
+  dimension: '角色深度',
+  severity: 'warn',
+  section: 'codexEntries',
+  evidence: '角色动机过浅',
+  description: '补充角色深层字段',
+  suggestion: '手工补全动机与弱点',
+  anchor: { matchQuality: 'none' },
+}
+
 const hookRaw = serializeHookDocument([
   {
     id: 'H001',
@@ -307,6 +318,32 @@ describe('SectionIssueCard shared controller', () => {
     const callsBefore = start.mock.calls.length
     await userEvent.click(aiButton)
     expect(start.mock.calls.length).toBe(callsBefore)
+  })
+
+  it('keeps V2 Codex issues visible and manual-only', async () => {
+    const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+    const onManualEdit = vi.fn()
+    render(
+      withMarkers(
+        <SectionIssueCard
+          issue={codexIssue}
+          status="open"
+          variant="rail"
+          field="codexEntries"
+          bookId="book-1"
+          onManualEdit={onManualEdit}
+        />,
+        { issues: [codexIssue] },
+      ),
+    )
+
+    expect(screen.getByText('Codex 草稿仅支持手动编辑')).toBeInTheDocument()
+    const aiButton = screen.getByRole('button', { name: 'AI 改' })
+    expect(aiButton).toBeDisabled()
+    await userEvent.click(aiButton)
+    expect(start).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: '手动改' }))
+    expect(onManualEdit).toHaveBeenCalledTimes(1)
   })
 
   it('keeps floating pointer actions live without adding controls to Tab order', async () => {

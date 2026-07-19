@@ -1,0 +1,330 @@
+/* Architect Codex draft panel — list + detail; reuses CodexDetail form tokens.
+ *
+ * Layout contract (Workshop `.aw-draft-viewer` container — NOT viewport):
+ *   <=519cqi / 520–759cqi → single column (list above, detail below)
+ *   >=760cqi               → list | detail two columns
+ * Always natural height; no nested overflow scroll.
+ */
+
+.architect-codex-draft-panel {
+  display: grid;
+  /* Narrow default: single column — list on top, detail below */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  gap: 0;
+  /* Natural height — Workshop section-canvas is the only scroll owner */
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  background: var(--color-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  overflow: visible;
+  color: var(--text-1);
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+}
+
+.acd-list {
+  border-right: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--color-panel-muted);
+  /* No local scroll — Workshop section-canvas owns the scroll chain. */
+  overflow: visible;
+}
+
+.acd-list-ul {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.acd-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.acd-row:hover {
+  background: var(--brand-soft);
+  color: var(--text-1);
+}
+
+.acd-row.on {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+  color: var(--text-1);
+}
+
+.acd-row-ic {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+
+.acd-row.on .acd-row-ic {
+  color: var(--brand);
+}
+
+.acd-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.acd-row-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acd-row-kind {
+  font-size: 11px;
+  color: var(--text-4);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.acd-detail {
+  overflow: visible;
+  padding: 14px 16px 20px;
+  background: var(--color-panel);
+}
+
+.acd-detail-fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.secret-draft-fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+/* ---- draft-viewer container bands (NOT viewport @media) ---- */
+
+@container draft-viewer (max-width: 519px) {
+  .architect-codex-draft-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container draft-viewer (min-width: 520px) and (max-width: 759px) {
+  .architect-codex-draft-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container draft-viewer (min-width: 760px) {
+  .architect-codex-draft-panel {
+    grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  }
+
+  .acd-list {
+    border-right: 1px solid var(--border-subtle);
+    border-bottom: none;
+  }
+}
+
+.acd-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.acd-name-validation {
+  margin: -6px 0 12px;
+  font-size: 12px;
+  color: var(--brand-hover);
+}
+
+.acd-name-input {
+  flex: 1 1 160px;
+  min-width: 120px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-1);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  padding: 4px 0;
+  outline: none;
+}
+
+.acd-name-input:focus {
+  border-bottom-color: var(--brand);
+}
+
+.acd-kind-badge {
+  font-size: 11px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+  border: 1px solid var(--brand-border);
+}
+
+.acd-id {
+  font-size: 11px;
+  color: var(--text-4);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acd-empty {
+  padding: 24px 16px;
+  color: var(--text-4);
+  font-size: 13px;
+}
+
+.architect-codex-draft-panel.acd-invalid {
+  display: block;
+  padding: 16px;
+}
+
+.acd-invalid-banner {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--brand-border);
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.acd-invalid-banner strong {
+  display: block;
+  color: var(--text-1);
+  margin-bottom: 4px;
+}
+
+.acd-invalid-banner p {
+  margin: 0 0 8px;
+  color: var(--text-3);
+}
+
+.acd-invalid-detail {
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--color-panel-muted);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-3);
+  font-size: 11px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Secret draft form */
+.secret-draft-form .secret-draft-validation {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  border: 1px solid var(--brand-border);
+  color: var(--text-2);
+}
+
+.secret-draft-form .secret-draft-validation.ok,
+.secret-draft-form .secret-draft-validation[data-severity="ok"] {
+  background: color-mix(in srgb, #4ade80 10%, transparent);
+  border-color: color-mix(in srgb, #4ade80 35%, transparent);
+  color: var(--text-2);
+}
+
+.secret-draft-form .secret-draft-validation[data-severity="error"] {
+  background: color-mix(in srgb, var(--brand) 16%, transparent);
+}
+
+.secret-draft-approve {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.secret-draft-approve-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.secret-draft-approve-hint {
+  font-size: 11px;
+  color: var(--text-4);
+  margin-left: 22px;
+}
+
+.secret-draft-clues {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.secret-draft-clue {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.secret-draft-add-clue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.secret-draft-add-clue:hover {
+  border-color: var(--brand-border);
+  color: var(--brand-hover);
+}
+
+.secret-draft-form textarea.inp {
+  min-height: 72px;
+  width: 100%;
+  resize: vertical;
+}

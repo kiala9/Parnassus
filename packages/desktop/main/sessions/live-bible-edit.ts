@@ -1,24 +1,22 @@
 import type { Pipeline } from '@muses/writing-core'
 import {
+  projectArchitectBookRulesFromCodex,
+  projectArchitectRolesFromCodex,
+} from '@muses/writing-agents'
+import {
   bookBibleDraftStore,
   type BookBibleDraft,
   type BookBibleDraftContent,
   type DraftRevision,
   type WorkingSidecar,
 } from './bookbible-draft-store'
-
-type EditableField = keyof Pick<
-  BookBibleDraftContent,
-  'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks'
->
-
-const EDITABLE_FIELDS: readonly EditableField[] = [
-  'storyFrame',
-  'volumeMap',
-  'roles',
-  'bookRules',
-  'pendingHooks',
-]
+import {
+  assertSameFoundationVersion,
+  isFoundationV2Content,
+  parseFoundationContent,
+  readWorkshopSection,
+  workshopSectionsFor,
+} from '../../shared/bookbible-draft-content.js'
 
 export interface CommitLiveBibleEditInput {
   bookRoot: string
@@ -69,7 +67,7 @@ export function commitLiveBibleEdit(input: CommitLiveBibleEditInput): { revision
     input.label.trim() || '实时编辑',
     'user-live-edit',
   )
-  input.pipeline.applyLiveBibleEdit(input.edited)
+  input.pipeline.applyLiveBibleEdit(projectToRuntimeBible(input.edited))
   return { revision }
 }
 
@@ -94,10 +92,16 @@ export function buildWorkingSidecar(
   formatReport?: WorkingSidecar['formatReport'],
 ): WorkingSidecar {
   const baseContent = findDraftRevision(draft, baseRevision).content
-  const dirtyFields = EDITABLE_FIELDS.filter((field) => baseContent[field] !== edited[field])
+  const editedContent = isFoundationV2Content(edited)
+    ? parseFoundationContent(edited)
+    : parseFoundationContent((({ rawResponse: _rawResponse, ...rest }) => rest)(edited))
+  assertSameFoundationVersion(baseContent, editedContent)
+  const dirtyFields = workshopSectionsFor(baseContent).filter(
+    (field) => readWorkshopSection(baseContent, field) !== readWorkshopSection(editedContent, field),
+  )
   return {
     baseRevision,
-    content: edited,
+    content: editedContent,
     dirtyFields,
     updatedAt: new Date().toISOString(),
     clientSessionId: clientSessionId ?? 'manual-edit',
@@ -105,6 +109,31 @@ export function buildWorkingSidecar(
     // Only attach when provided and content-aligned by the caller.
     // Ungated autosave omits this so a prior report cannot outlive content edits.
     ...(formatReport ? { formatReport } : {}),
+  }
+}
+
+function projectToRuntimeBible(content: BookBibleDraftContent): {
+  storyFrame: string
+  volumeMap: string
+  roles: string
+  bookRules: string
+  pendingHooks: string
+} {
+  if (isFoundationV2Content(content)) {
+    return {
+      storyFrame: content.story_frame,
+      volumeMap: content.volume_map,
+      roles: projectArchitectRolesFromCodex(content.codex_entries),
+      bookRules: projectArchitectBookRulesFromCodex(content.codex_entries),
+      pendingHooks: content.pending_hooks,
+    }
+  }
+  return {
+    storyFrame: content.storyFrame,
+    volumeMap: content.volumeMap,
+    roles: content.roles,
+    bookRules: content.bookRules,
+    pendingHooks: content.pendingHooks,
   }
 }
 

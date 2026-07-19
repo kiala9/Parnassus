@@ -4,6 +4,7 @@
  */
 import {
   parseHookDocument,
+  parseStoryFrameDocumentV2,
   repairHookDocument,
   repairVolumeMapDocument,
   type BookBibleSemanticTarget,
@@ -12,6 +13,9 @@ import {
   type VolumeMapDocumentV1,
   type VolumeMapField,
 } from '@muses/writing-formats'
+import {
+  StoryFrameSemanticTargetSchema,
+} from '@muses/writing-contracts'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import {
   LIVE_REANCHOR_CONTENT_CHANGED,
@@ -70,6 +74,21 @@ export function isStructuredSemanticSection(
   return section === 'pendingHooks' || section === 'volumeMap'
 }
 
+/**
+ * V1 Story Frame remains range-anchored. A Story Frame issue is semantic only
+ * when the V2 enrichment fields are present (including an explicit
+ * semanticTargetAvailable=false fail-closed result).
+ */
+export function isStructuredSemanticIssue(issue: MarkerIssue): boolean {
+  if (isStructuredSemanticSection(issue.section)) return true
+  if (issue.section !== 'storyFrame') return false
+  return (
+    issue.semanticTargetAvailable !== undefined
+    || issue.semanticTarget?.section === 'story_frame'
+    || typeof issue.semanticSourceHash === 'string'
+  )
+}
+
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
@@ -100,6 +119,11 @@ export function parseSemanticTarget(
       recordId: raw.recordId,
       field: raw.field,
     }
+  }
+
+  if (raw.section === 'story_frame') {
+    const parsed = StoryFrameSemanticTargetSchema.safeParse(raw)
+    return parsed.success ? parsed.data : null
   }
 
   if (raw.section !== 'volume_map') return null
@@ -182,6 +206,19 @@ function targetResolvesInDocument(
     return hooks.some((hook) => hook.id === target.recordId)
   }
 
+  if (target.section === 'story_frame') {
+    try {
+      const parsed = parseStoryFrameDocumentV2(raw)
+      return parsed.sourceMap.entries.some((entry) => (
+        entry.target.section === 'story_frame'
+        && entry.target.cardId === target.cardId
+        && entry.target.field === target.field
+      ))
+    } catch {
+      return false
+    }
+  }
+
   const document = projectVolumeMap(raw)
   if (!document) return false
 
@@ -215,7 +252,7 @@ export function resolveSemanticIssueLocation(
   sectionRaw: string,
   markerSourceText?: string,
 ): SemanticLocationResolution {
-  if (!isStructuredSemanticSection(issue.section)) {
+  if (!isStructuredSemanticIssue(issue)) {
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
   }
 
@@ -234,6 +271,9 @@ export function resolveSemanticIssueLocation(
   if (issue.section === 'volumeMap' && live.target.section !== 'volume_map') {
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
   }
+  if (issue.section === 'storyFrame' && live.target.section !== 'story_frame') {
+    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
+  }
 
   if (!targetResolvesInDocument(live.target, sectionRaw)) {
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
@@ -250,6 +290,11 @@ export function semanticTargetSelector(
     const id = cssEscape(target.recordId)
     const field = cssEscape(target.field)
     return `[data-hook-id="${id}"] [data-semantic-field="${field}"]`
+  }
+  if (target.section === 'story_frame') {
+    const cardId = cssEscape(target.cardId)
+    const field = cssEscape(target.field)
+    return `[data-sf-card="${cardId}"][data-sf-field="${field}"]`
   }
   if ('list' in target && target.list === 'pacingPrinciples') {
     return `[data-semantic-list="pacingPrinciples"][data-semantic-index="${target.index}"]`

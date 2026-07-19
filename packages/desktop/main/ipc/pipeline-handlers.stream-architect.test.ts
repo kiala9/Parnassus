@@ -10,11 +10,20 @@ import {
   PipelineAbortError,
 } from '@muses/writing-core'
 import {
+  encodeStoryFrameDocumentV2,
   serializeHookDocument,
   serializeVolumeMapDocument,
 } from '@muses/writing-formats'
-import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
-import type { BookBibleReviewResult, BookSummary } from '../../shared/ipc-contract'
+import type { ArchitectOutputV2 } from '@muses/writing-agents'
+import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
+import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
+import type {
+  BookBibleDraftContentV1,
+  BookBibleDraftContentV2,
+  BookBibleReviewResult,
+  BookSummary,
+  WorkshopSectionId,
+} from '../../shared/ipc-contract'
 import { registerPipelineHandlers } from './pipeline-handlers'
 
 type RegisteredHandler = (
@@ -23,8 +32,18 @@ type RegisteredHandler = (
 ) => Promise<unknown> | unknown
 
 type StreamCallbacks = {
-  onSectionComplete: (checkpoint: { field: keyof BookBibleDraftContent; content: string }) => void
-  onPartialUpdate: (field: keyof BookBibleDraftContent, buffer: string, _options?: { force?: boolean }) => void
+  onSectionComplete: (checkpoint: { field: WorkshopSectionId; content: string }) => void
+  onPartialUpdate: (field: WorkshopSectionId, buffer: string, _options?: { force?: boolean }) => void
+  onSemanticCheckpoint?: (checkpoint: {
+    field: 'storyFrame'
+    target: {
+      section: 'story_frame'
+      cardId: 'theme_tone'
+      field: 'theme'
+    }
+    value: string
+    sectionBuffer: string
+  }) => void
 }
 
 const electronState = vi.hoisted(() => ({
@@ -83,7 +102,11 @@ function mockReview(): BookBibleReviewResult {
   }
 }
 
-function makeBookSummary(bookId: string, root: string): BookSummary {
+function makeBookSummary(
+  bookId: string,
+  root: string,
+  foundationVersion?: 1 | 2,
+): BookSummary {
   return {
     path: root,
     bookId,
@@ -97,10 +120,11 @@ function makeBookSummary(bookId: string, root: string): BookSummary {
     currentPhase: 'idle',
     totalChapters: 0,
     hasBookBible: false,
+    ...(foundationVersion !== undefined ? { foundationVersion } : {}),
   }
 }
 
-function completeOutput(): BookBibleDraftContent {
+function completeOutput(): BookBibleDraftContentV1 {
   return {
     storyFrame: 'Frame',
     volumeMap: serializeVolumeMapDocument({
@@ -134,7 +158,58 @@ function completeOutput(): BookBibleDraftContent {
   }
 }
 
-function emitCompleteOutput(callbacks: StreamCallbacks, output: BookBibleDraftContent): void {
+function completeV2Output(): ArchitectOutputV2 {
+  const storyFrameDocument: StoryFrameDocumentV2 = {
+    schemaVersion: 2 as const,
+    cards: [
+      {
+        id: 'theme_tone' as const,
+        theme: '选择与代价',
+        tone: '克制而紧张',
+        emotionalPromise: '从孤立走向共同承担',
+        protagonistDirection: '主角逐步学会信任盟友',
+      },
+      {
+        id: 'conflict_stakes' as const,
+        coreConflict: '主角必须在真相与安全之间做出选择',
+        stakes: '失败将使城市永久失去自由',
+        protagonistEntryId: 'char-protagonist',
+        opponentEntryIds: ['char-opponent-a', 'char-opponent-b'],
+      },
+      {
+        id: 'stage_layers' as const,
+        frontstage: '主角公开调查连续失踪案',
+        backstage: '旧盟约正在暗中重组权力',
+      },
+      {
+        id: 'ending_objective' as const,
+        finalImage: '黎明中众人共同打开封闭城门',
+        objective: '主角公开证据并让两名对手失去控制权',
+      },
+    ],
+  }
+  const storyFrame = encodeStoryFrameDocumentV2(storyFrameDocument)
+  const legacy = completeOutput()
+  const draft: BookBibleDraftContentV2 = {
+    schemaVersion: 2,
+    story_frame: storyFrame,
+    volume_map: legacy.volumeMap,
+    codex_entries: [],
+    pending_hooks: legacy.pendingHooks,
+  }
+  return {
+    foundationVersion: 2,
+    storyFrame,
+    volumeMap: legacy.volumeMap,
+    pendingHooks: legacy.pendingHooks,
+    codexEntries: [],
+    storyFrameDocument,
+    draft,
+    rawResponse: 'raw-v2',
+  }
+}
+
+function emitCompleteOutput(callbacks: StreamCallbacks, output: BookBibleDraftContentV1): void {
   callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
   callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
   callbacks.onSectionComplete({ field: 'roles', content: output.roles })
@@ -142,13 +217,31 @@ function emitCompleteOutput(callbacks: StreamCallbacks, output: BookBibleDraftCo
   callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
 }
 
+function emitCompleteV2Output(callbacks: StreamCallbacks, output: ArchitectOutputV2): void {
+  callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
+  callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
+  callbacks.onSectionComplete({
+    field: 'codexEntries',
+    content: JSON.stringify(output.codexEntries, null, 2),
+  })
+  callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+}
+
 function makePipeline(
-  streamImpl?: (input: unknown, callbacks: StreamCallbacks) => Promise<BookBibleDraftContent>,
+  streamImpl?: (
+    input: unknown,
+    callbacks: StreamCallbacks,
+    resume?: unknown,
+  ) => Promise<unknown>,
 ) {
   const output = completeOutput()
   return {
-    streamArchitect: vi.fn(async (input: unknown, callbacks: StreamCallbacks) => {
-      if (streamImpl) return streamImpl(input, callbacks)
+    streamArchitect: vi.fn(async (
+      input: unknown,
+      callbacks: StreamCallbacks,
+      resume?: unknown,
+    ) => {
+      if (streamImpl) return streamImpl(input, callbacks, resume)
       emitCompleteOutput(callbacks, output)
       return output
     }),
@@ -166,13 +259,18 @@ function makePipeline(
   }
 }
 
-function registerWithBook(bookId: string, root: string, pipeline: ReturnType<typeof makePipeline>): void {
+function registerWithBook(
+  bookId: string,
+  root: string,
+  pipeline: ReturnType<typeof makePipeline>,
+  foundationVersion?: 1 | 2,
+): void {
   handlers.clear()
   fakeBroadcast.mockReset()
   registerPipelineHandlers(fakeIpcMain, {
     requireActiveBook: () => ({
       pipeline: pipeline as never,
-      summary: makeBookSummary(bookId, root),
+      summary: makeBookSummary(bookId, root, foundationVersion),
       codexStore: fakeCodexStore,
       outlineSnapshotStore: fakeOutlineSnapshotStore,
       chapterContentVersionStore: fakeChapterContentVersionStore,
@@ -271,7 +369,7 @@ describe('pipeline:stream-architect-cycle', () => {
     malformed.pendingHooks = malformed.pendingHooks.replace('H002', 'H001')
     const pipeline = makePipeline(async (_input, callbacks) => {
       emitCompleteOutput(callbacks, malformed)
-      return completeOutput()
+      return malformed
     })
     registerWithBook('book-1', tmp, pipeline)
 
@@ -284,6 +382,29 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(draft?.revisions?.[0]?.formatReport?.pendingHooks).toEqual(expect.objectContaining({
       originalSource: malformed.pendingHooks,
       partialDocument: expect.any(Array),
+    }))
+    expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
+    expect(pipeline.dispatchStandalone).not.toHaveBeenCalled()
+  })
+
+  it('fails closed when durable checkpoints disagree with the returned output', async () => {
+    const checkpointed = completeOutput()
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      emitCompleteOutput(callbacks, checkpointed)
+      return { ...checkpointed, roles: 'Different final roles' }
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
+    await expect(
+      handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' }),
+    ).rejects.toThrow(/checkpoints disagree/)
+
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toEqual(expect.objectContaining({
+      stalled: true,
+    }))
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      status: 'generating',
+      stalled: true,
     }))
     expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
     expect(pipeline.dispatchStandalone).not.toHaveBeenCalled()
@@ -353,6 +474,112 @@ describe('pipeline:stream-architect-cycle', () => {
     )
   })
 
+  it('persists and reviews a strict V2 four-section stream with semantic checkpoints', async () => {
+    const output = completeV2Output()
+    const pipeline = makePipeline(async (input, callbacks) => {
+      expect(input).toEqual(expect.objectContaining({ foundationVersion: 2 }))
+      callbacks.onSemanticCheckpoint?.({
+        field: 'storyFrame',
+        target: { section: 'story_frame', cardId: 'theme_tone', field: 'theme' },
+        value: '选择与代价',
+        sectionBuffer: output.storyFrame,
+      })
+      const progress = bookBibleDraftStore.readProgress(tmp, 1)
+      expect(progress).toEqual(expect.objectContaining({
+        schemaVersion: 2,
+        semanticCheckpoints: [expect.objectContaining({ value: '选择与代价' })],
+      }))
+      emitCompleteV2Output(callbacks, output)
+      return output
+    })
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+    const draft = bookBibleDraftStore.read(tmp, 1)
+    expect(draft?.architectOutput).toEqual(output.draft)
+    expect(draft?.rawResponse).toBe('raw-v2')
+    expect(draft?.status).toBe('audited')
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        foundationVersion: 2,
+        draft: output.draft,
+        storyFrameDocument: output.storyFrameDocument,
+      }),
+      'original',
+      expect.any(AbortSignal),
+    )
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+  })
+
+  it('stalls a malformed V2 returned output while keeping complete checkpoints resumable', async () => {
+    const output = completeV2Output()
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      emitCompleteV2Output(callbacks, output)
+      return { foundationVersion: 2, draft: output.draft }
+    })
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await expect(
+      handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' }),
+    ).rejects.toThrow(/rawResponse/)
+
+    const progress = bookBibleDraftStore.readProgress(tmp, 1)
+    expect(progress).toEqual(expect.objectContaining({
+      schemaVersion: 2,
+      stalled: true,
+      sections: expect.objectContaining({
+        storyFrame: expect.objectContaining({ status: 'complete' }),
+        volumeMap: expect.objectContaining({ status: 'complete' }),
+        codexEntries: expect.objectContaining({ status: 'complete' }),
+        pendingHooks: expect.objectContaining({ status: 'complete' }),
+      }),
+    }))
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      status: 'generating',
+      stalled: true,
+    }))
+    expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
+  })
+
+  it('validates V2 checkpoint candidate before fold and preserves semantic progress on mismatch', async () => {
+    const checkpointed = completeV2Output()
+    const returnedVolumeMap = `${checkpointed.volumeMap}\nreturned-only`
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      callbacks.onSemanticCheckpoint?.({
+        field: 'storyFrame',
+        target: { section: 'story_frame', cardId: 'theme_tone', field: 'theme' },
+        value: '选择与代价',
+        sectionBuffer: checkpointed.storyFrame,
+      })
+      emitCompleteV2Output(callbacks, checkpointed)
+      return {
+        ...checkpointed,
+        volumeMap: returnedVolumeMap,
+        draft: { ...checkpointed.draft, volume_map: returnedVolumeMap },
+      }
+    })
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await expect(
+      handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' }),
+    ).rejects.toThrow(/checkpoints disagree/)
+
+    const progress = bookBibleDraftStore.readProgress(tmp, 1)
+    expect(progress).toEqual(expect.objectContaining({
+      schemaVersion: 2,
+      stalled: true,
+      semanticCheckpoints: [expect.objectContaining({
+        value: '选择与代价',
+      })],
+    }))
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      status: 'generating',
+      stalled: true,
+    }))
+    expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
+  })
+
   it('resume-architect builds explicit resume input and completes the draft', async () => {
     bookBibleDraftStore.write(tmp, {
       index: 1,
@@ -412,6 +639,117 @@ describe('pipeline:stream-architect-cycle', () => {
       expect.any(AbortSignal),
     )
     expect(bookBibleDraftStore.read(tmp, 1)?.status).toBe('audited')
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+  })
+
+  it('marks a resumed draft stalled on an ordinary non-abort streaming error', async () => {
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: completeOutput(),
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.createProgress(tmp, 1, 'run-old')
+    bookBibleDraftStore.updateProgress(tmp, 1, {
+      activeField: 'volumeMap',
+      rawPartial: 'Map paragraph unfinished',
+      trimmedPartial: '',
+      sections: {
+        storyFrame: {
+          status: 'complete',
+          content: 'Frame',
+          completedAt: '2026-06-14T00:00:00Z',
+        },
+        volumeMap: { status: 'partial', content: 'Map paragraph unfinished' },
+        roles: { status: 'empty', content: '' },
+        bookRules: { status: 'empty', content: '' },
+        pendingHooks: { status: 'empty', content: '' },
+      },
+    })
+    const pipeline = makePipeline(async () => {
+      throw new Error('provider protocol failure')
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
+    await expect(handlers.get('pipeline:resume-architect')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+    })).rejects.toThrow(/provider protocol failure/)
+
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toEqual(expect.objectContaining({
+      stalled: true,
+      rawPartial: 'Map paragraph unfinished',
+    }))
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      status: 'generating',
+      stalled: true,
+    }))
+  })
+
+  it('V2 resume drops half JSON and derives state from the canonical prefill', async () => {
+    const output = completeV2Output()
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: {
+        schemaVersion: 2,
+        story_frame: '',
+        volume_map: '',
+        codex_entries: [],
+        pending_hooks: '',
+      },
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.createProgress(tmp, 1, 'run-old', 2)
+    bookBibleDraftStore.updateProgress(tmp, 1, {
+      activeField: 'codexEntries',
+      rawPartial: '[{"id":"half"',
+      trimmedPartial: '',
+      sections: {
+        storyFrame: {
+          status: 'complete',
+          content: output.storyFrame,
+          completedAt: '2026-06-14T00:00:00Z',
+        },
+        volumeMap: {
+          status: 'complete',
+          content: output.volumeMap,
+          completedAt: '2026-06-14T00:00:01Z',
+        },
+        codexEntries: { status: 'partial', content: '[{"id":"half"' },
+        pendingHooks: { status: 'empty', content: '' },
+      },
+      stalled: true,
+    })
+    const pipeline = makePipeline(async (_input, callbacks, resume) => {
+      expect(resume).toEqual({
+        prefill: expect.stringMatching(
+          /=== SECTION: story_frame ===[\s\S]*=== SECTION: volume_map ===/,
+        ),
+        resumeState: {
+          alreadyComplete: ['storyFrame', 'volumeMap'],
+          activeField: null,
+          activeBuffer: '',
+        },
+      })
+      expect(JSON.stringify(resume)).not.toContain('half')
+      callbacks.onSectionComplete({
+        field: 'codexEntries',
+        content: JSON.stringify(output.codexEntries, null, 2),
+      })
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+      return output
+    })
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await handlers.get('pipeline:resume-architect')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+    })
+
+    expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(output.draft)
     expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
   })
 

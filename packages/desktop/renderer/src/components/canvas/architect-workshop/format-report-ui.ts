@@ -13,6 +13,17 @@ import type {
   BookBibleDraftEditableContent,
   WorkingSidecar,
 } from '../../../../../shared/ipc-contract'
+import {
+  parseFoundationContent,
+  readWorkshopSection,
+  replaceWorkshopTextSection,
+  type WorkshopSectionId,
+} from '../../../../../shared/bookbible-draft-content'
+
+export type FormatRepairField = Extract<
+  WorkshopSectionId,
+  'storyFrame' | 'volumeMap' | 'codexEntries' | 'pendingHooks'
+>
 
 /** Local structured-editor state that may not yet reach parent draft content. */
 export interface StructuredLocalEditorState {
@@ -72,13 +83,72 @@ export function sectionPartialDocument<T>(
 export function sectionFormatMatchesContent(
   section: BookBibleSectionFormatReport | undefined | null,
   content: string,
+  alternateContent: readonly string[] = [],
 ): boolean {
   if (!section) return false
-  const hash = stableContentHash(content)
-  return (
-    hash === section.beforeHash
-    || hash === section.afterHash
-    || hash === section.sourceMap.contentHash
+  return [content, ...alternateContent].some((candidate) => {
+    const hash = stableContentHash(candidate)
+    return (
+      hash === section.beforeHash
+      || hash === section.afterHash
+      || hash === section.sourceMap.contentHash
+    )
+  })
+}
+
+function contentCandidates(
+  content: BookBibleDraftEditableContent,
+  section: FormatRepairField,
+): readonly string[] {
+  const parsed = parseFoundationContent(content)
+  const primary = readWorkshopSection(parsed, section)
+  return [primary]
+}
+
+function tryContentCandidates(
+  content: BookBibleDraftEditableContent,
+  section: FormatRepairField,
+): readonly string[] | null {
+  try {
+    return contentCandidates(content, section)
+  } catch {
+    return null
+  }
+}
+
+function reportForField(
+  report: BookBibleFormatReport,
+  field: FormatRepairField,
+): BookBibleSectionFormatReport | undefined {
+  switch (field) {
+    case 'storyFrame': return report.storyFrame
+    case 'volumeMap': return report.volumeMap
+    case 'codexEntries': return report.codexEntries
+    case 'pendingHooks': return report.pendingHooks
+  }
+}
+
+function reportedFields(report: BookBibleFormatReport): readonly FormatRepairField[] {
+  return [
+    ...(report.storyFrame ? ['storyFrame' as const] : []),
+    'volumeMap' as const,
+    ...(report.codexEntries ? ['codexEntries' as const] : []),
+    'pendingHooks' as const,
+  ]
+}
+
+function reportFieldMatchesContent(
+  report: BookBibleFormatReport,
+  content: BookBibleDraftEditableContent,
+  field: FormatRepairField,
+): boolean {
+  const candidates = tryContentCandidates(content, field)
+  if (!candidates) return false
+  const [primary = '', ...alternate] = candidates
+  return sectionFormatMatchesContent(
+    reportForField(report, field),
+    primary,
+    alternate,
   )
 }
 
@@ -103,10 +173,9 @@ export function formatReportTouchesContent(
   content: BookBibleDraftEditableContent,
 ): boolean {
   if (!report) return false
-  return (
-    sectionFormatMatchesContent(report.pendingHooks, content.pendingHooks)
-    || sectionFormatMatchesContent(report.volumeMap, content.volumeMap)
-  )
+  return reportedFields(report).some((field) => (
+    reportFieldMatchesContent(report, content, field)
+  ))
 }
 
 /**
@@ -118,10 +187,9 @@ export function formatReportMatchesContent(
   content: BookBibleDraftEditableContent,
 ): boolean {
   if (!report) return false
-  return (
-    sectionFormatMatchesContent(report.pendingHooks, content.pendingHooks)
-    && sectionFormatMatchesContent(report.volumeMap, content.volumeMap)
-  )
+  return reportedFields(report).every((field) => (
+    reportFieldMatchesContent(report, content, field)
+  ))
 }
 
 export function describeFormatGateError(error: unknown): string {
@@ -142,8 +210,10 @@ export function describeFormatGateError(error: unknown): string {
 
 export function pickAcceptFormatRepairField(
   report: BookBibleFormatReport,
-): 'volumeMap' | 'pendingHooks' | null {
+): FormatRepairField | null {
+  if (isSectionFormatBlocked(report.storyFrame)) return 'storyFrame'
   if (isSectionFormatBlocked(report.volumeMap)) return 'volumeMap'
+  if (isSectionFormatBlocked(report.codexEntries)) return 'codexEntries'
   if (isSectionFormatBlocked(report.pendingHooks)) return 'pendingHooks'
   return null
 }
@@ -157,14 +227,20 @@ export function pickAcceptFormatRepairField(
 export function seedEditableFromAcceptFormatReport(
   content: BookBibleDraftEditableContent,
   report: BookBibleFormatReport,
-  target: 'volumeMap' | 'pendingHooks',
+  target: FormatRepairField,
 ): BookBibleDraftEditableContent {
-  const section = target === 'volumeMap' ? report.volumeMap : report.pendingHooks
+  const section = reportForField(report, target)
   if (!isSectionFormatBlocked(section)) return content
-  if (sectionFormatMatchesContent(section, content[target])) return content
+  const candidates = tryContentCandidates(content, target)
+  if (!candidates) return content
+  const [current = '', ...alternate] = candidates
+  if (sectionFormatMatchesContent(section, current, alternate)) return content
+  // Codex entries are structured strict JSON. Never coerce an invalid report
+  // source into canonical content; the Codex draft panel owns manual repair.
+  if (target === 'codexEntries') return content
   const seed = sectionOriginalSource(section)
-  if (!seed || seed === content[target]) return content
-  return { ...content, [target]: seed }
+  if (!seed || seed === current) return content
+  return replaceWorkshopTextSection(content, target, seed) as BookBibleDraftEditableContent
 }
 
 /**
@@ -174,23 +250,38 @@ export function seedEditableFromAcceptFormatReport(
  */
 function sectionAcceptFailureCopy(
   status: BookBibleSectionFormatReport['status'] | undefined,
-  kind: 'volume' | 'hooks',
+  kind: 'story' | 'volume' | 'codex' | 'hooks',
 ): string | null {
   if (status !== 'needs_input' && status !== 'invalid') return null
+  if (kind === 'story') {
+    return status === 'invalid' ? '故事框架格式无效' : '故事框架格式待补全'
+  }
   if (kind === 'volume') {
     return status === 'invalid' ? '卷纲格式无效' : '卷纲格式待补全'
+  }
+  if (kind === 'codex') {
+    return status === 'invalid' ? 'Codex 草稿格式无效' : 'Codex 草稿格式待补全'
   }
   return status === 'invalid' ? '伏笔格式无效' : '伏笔格式待补全'
 }
 
 export function describeAcceptFormatFailure(
   report: BookBibleFormatReport,
-  section?: 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks',
+  section?: WorkshopSectionId,
 ): string {
+  const storyStatus = report.storyFrame?.status
   const hooksStatus = report.pendingHooks?.status
   const volumeStatus = report.volumeMap?.status
+  const codexStatus = report.codexEntries?.status
+  const storyBlocked = isSectionFormatBlocked(report.storyFrame)
   const hooksBlocked = isSectionFormatBlocked(report.pendingHooks)
   const volumeBlocked = isSectionFormatBlocked(report.volumeMap)
+  const codexBlocked = isSectionFormatBlocked(report.codexEntries)
+
+  if (section === 'storyFrame') {
+    const copy = sectionAcceptFailureCopy(storyStatus, 'story')
+    if (copy) return copy
+  }
 
   if (section === 'volumeMap') {
     const copy = sectionAcceptFailureCopy(volumeStatus, 'volume')
@@ -199,6 +290,13 @@ export function describeAcceptFormatFailure(
   if (section === 'pendingHooks') {
     const copy = sectionAcceptFailureCopy(hooksStatus, 'hooks')
     if (copy) return copy
+  }
+  if (section === 'codexEntries') {
+    const copy = sectionAcceptFailureCopy(codexStatus, 'codex')
+    if (copy) return copy
+  }
+  if (storyBlocked) {
+    return sectionAcceptFailureCopy(storyStatus, 'story') ?? '故事框架格式待补全'
   }
   if (volumeBlocked && !hooksBlocked) {
     return sectionAcceptFailureCopy(volumeStatus, 'volume') ?? '卷纲格式待补全'
@@ -211,6 +309,9 @@ export function describeAcceptFormatFailure(
       return sectionAcceptFailureCopy(hooksStatus, 'hooks') ?? '伏笔格式待补全'
     }
     return sectionAcceptFailureCopy(volumeStatus, 'volume') ?? '卷纲格式待补全'
+  }
+  if (codexBlocked) {
+    return sectionAcceptFailureCopy(codexStatus, 'codex') ?? 'Codex 草稿格式待补全'
   }
   return report.status === 'invalid' ? '格式无效，无法接受改写' : '格式待补全，无法接受改写'
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  encodeStoryFrameDocumentV2,
+  parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
   serializeHookDocument,
   serializeVolumeMapDocument,
@@ -43,6 +45,55 @@ function volumeRaw(keyResults: readonly string[]): string {
     }],
     pacingPrinciples: ['节奏一'],
   })
+}
+
+function storyFrameRaw(theme = '身份与代价'): string {
+  return encodeStoryFrameDocumentV2({
+    schemaVersion: 2,
+    cards: [
+      {
+        id: 'theme_tone',
+        theme,
+        tone: '克制',
+        emotionalPromise: '每次胜利都有损失',
+        protagonistDirection: '从逃避走向承担',
+      },
+      {
+        id: 'conflict_stakes',
+        coreConflict: '主角必须对抗旧秩序',
+        stakes: '失败会失去故乡',
+        protagonistEntryId: 'CHAR-P',
+        opponentEntryIds: ['CHAR-A', 'CHAR-B'],
+      },
+      { id: 'stage_layers', frontstage: '争夺资格', backstage: '身份被篡改' },
+      { id: 'ending_objective', finalImage: '黎明后的空城', objective: '主角公开真相' },
+    ],
+  })
+}
+
+function storyIssue(raw: string): MarkerIssue {
+  const entry = parseStoryFrameDocumentV2(raw).sourceMap.entries.find((row) => (
+    row.target.section === 'story_frame'
+    && row.target.cardId === 'theme_tone'
+    && row.target.field === 'theme'
+  ))!
+  return {
+    id: 'i-story-theme',
+    dimension: '主题',
+    severity: 'warn',
+    section: 'storyFrame',
+    evidence: '身份与代价',
+    description: '主题需更明确',
+    suggestion: '收紧主题',
+    anchor: {
+      matchQuality: 'exact',
+      charStart: entry.range.from,
+      charEnd: entry.range.to,
+    },
+    semanticTargetAvailable: true,
+    semanticTarget: entry.target,
+    semanticSourceHash: stableContentHash(raw),
+  }
 }
 
 function hookIssue(over: Partial<MarkerIssue> = {}): MarkerIssue {
@@ -121,6 +172,17 @@ describe('isSemanticOwnerCompatible', () => {
     expect(isSemanticOwnerCompatible(
       { section: 'volume_map', volumeId: 'V001', list: 'keyResults', index: 0 },
       { section: 'volume_map', volumeId: 'V002', list: 'keyResults', index: 0 },
+    )).toBe(false)
+  })
+
+  it('keeps Story Frame card and field identity immutable', () => {
+    expect(isSemanticOwnerCompatible(
+      { section: 'story_frame', cardId: 'theme_tone', field: 'theme' },
+      { section: 'story_frame', cardId: 'theme_tone', field: 'theme' },
+    )).toBe(true)
+    expect(isSemanticOwnerCompatible(
+      { section: 'story_frame', cardId: 'theme_tone', field: 'theme' },
+      { section: 'story_frame', cardId: 'theme_tone', field: 'tone' },
     )).toBe(false)
   })
 })
@@ -235,6 +297,24 @@ describe('canSameIndexRemintListTarget', () => {
 })
 
 describe('reanchorSemanticMarkerIssue', () => {
+  it('aligns and safely remints V2 Story Frame card/field targets', () => {
+    const original = storyFrameRaw()
+    const issue = storyIssue(original)
+    expect(reanchorSemanticMarkerIssue(issue, original)).toMatchObject({
+      status: 'aligned',
+      target: { section: 'story_frame', cardId: 'theme_tone', field: 'theme' },
+    })
+
+    const rewritten = storyFrameRaw('责任与代价')
+    expect(reanchorSemanticMarkerIssue({
+      issue: { ...issue, evidence: '不依赖 evidence' },
+      sectionText: rewritten,
+      markerSourceText: original,
+    })).toMatchObject({
+      status: 'reanchored',
+      target: { section: 'story_frame', cardId: 'theme_tone', field: 'theme' },
+    })
+  })
   it('keeps aligned modern issues when live hash matches', () => {
     const result = reanchorSemanticMarkerIssue(hookIssue(), HOOK_RAW)
     expect(result.status).toBe('aligned')

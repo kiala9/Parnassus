@@ -22,6 +22,10 @@ import type {
 import type { ChapterContentVersionStore, OutlineSnapshotStore } from '@muses/writing-core'
 import type { Pipeline } from '@muses/writing-core'
 import { commitLiveBibleEdit, findDraftRevision, requireFinalBibleDraft } from '../sessions/live-bible-edit.js'
+import {
+  readWorkshopSection,
+  replaceWorkshopTextSection,
+} from '../../shared/bookbible-draft-content.js'
 
 type Broadcast = <K extends keyof RendererEvents>(
   channel: K,
@@ -396,8 +400,8 @@ export class EditProposalHandlers {
     }
     const frozen = findDraftRevision(draft, existing.baseRef.revision)
     const active = findDraftRevision(draft, draft.activeRevision ?? existing.baseRef.revision)
-    const baseText = frozen.content[existing.target.section]
-    const currentText = active.content[existing.target.section]
+    const baseText = readWorkshopSection(frozen.content, existing.target.section)
+    const currentText = readWorkshopSection(active.content, existing.target.section)
     const currentHash = hashString(currentText)
     const allowedHash = existing.lastAppliedHash ?? existing.baseOwnerHash ?? hashString(baseText)
     if (currentHash !== allowedHash) {
@@ -423,7 +427,11 @@ export class EditProposalHandlers {
     const finalHash = hashString(composed.finalText)
     let latestRevision = existing.latestBibleRevision
     if (finalHash !== currentHash) {
-      const edited = { ...active.content, [existing.target.section]: composed.finalText }
+      const edited = replaceWorkshopTextSection(
+        active.content,
+        existing.target.section,
+        composed.finalText,
+      )
       const committed = commitLiveBibleEdit({
         bookRoot: current.summary.path,
         pipeline: current.pipeline,
@@ -496,13 +504,13 @@ export class EditProposalHandlers {
       throw new Error(`edit-proposal: segment ${input.itemId} is not applied`)
     }
     const active = findDraftRevision(draft, draft.activeRevision)
-    const currentText = active.content[existing.target.section]
+    const currentText = readWorkshopSection(active.content, existing.target.section)
     const currentHash = hashString(currentText)
     if (!existing.lastAppliedHash || currentHash !== existing.lastAppliedHash) {
       throw new Error('edit-proposal: bible section text changed since proposal was applied')
     }
     const frozen = findDraftRevision(draft, existing.baseRef.revision)
-    const baseText = frozen.content[existing.target.section]
+    const baseText = readWorkshopSection(frozen.content, existing.target.section)
     const activeIds = existing.segments
       .filter((segment) => segment.status === 'applied' && segment.id !== input.itemId)
       .map((segment) => segment.id)
@@ -520,7 +528,11 @@ export class EditProposalHandlers {
     const finalHash = hashString(composed.finalText)
     let latestRevision = existing.latestBibleRevision
     if (finalHash !== currentHash) {
-      const edited = { ...active.content, [existing.target.section]: composed.finalText }
+      const edited = replaceWorkshopTextSection(
+        active.content,
+        existing.target.section,
+        composed.finalText,
+      )
       const committed = commitLiveBibleEdit({
         bookRoot: current.summary.path,
         pipeline: current.pipeline,
@@ -592,7 +604,7 @@ export class EditProposalHandlers {
     if (target.kind === 'bible' && baseRef.kind === 'bible') {
       const { draft } = requireFinalBibleDraft(current.summary.path)
       const revision = findDraftRevision(draft, baseRef.revision)
-      return hashString(revision.content[target.section])
+      return hashString(readWorkshopSection(revision.content, target.section))
     }
     return undefined
   }

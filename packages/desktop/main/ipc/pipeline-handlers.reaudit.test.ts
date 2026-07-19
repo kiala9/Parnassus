@@ -13,7 +13,11 @@ import {
   type OutlineSnapshotStore,
   Pipeline,
 } from '@muses/writing-core'
-import { serializeHookDocument, serializeVolumeMapDocument } from '@muses/writing-formats'
+import {
+  encodeStoryFrameDocumentV2,
+  serializeHookDocument,
+  serializeVolumeMapDocument,
+} from '@muses/writing-formats'
 import type {
   CandidateToken,
   ChapterSummary,
@@ -31,6 +35,8 @@ import type {
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
   BookBibleDraft,
+  BookBibleDraftContentV1,
+  BookBibleDraftContentV2,
   BookBibleReviewResult,
   BookSummary,
   PipelineStatus,
@@ -152,7 +158,76 @@ function validVolumeMapFixture(): string {
   })
 }
 
-function makeDraft(overrides: Partial<BookBibleDraft>): BookBibleDraft {
+function v2ContentFixture(): BookBibleDraftContentV2 {
+  const storyFrame = encodeStoryFrameDocumentV2({
+    schemaVersion: 2,
+    cards: [
+      {
+        id: 'theme_tone',
+        theme: '选择与代价',
+        tone: '克制',
+        emotionalPromise: '从孤立走向共同承担',
+        protagonistDirection: '逐步学会信任',
+      },
+      {
+        id: 'conflict_stakes',
+        coreConflict: '公开真相或维持安全',
+        stakes: '城市将永久失去自由',
+        protagonistEntryId: 'char-minor',
+        opponentEntryIds: ['opponent-a', 'opponent-b'],
+      },
+      {
+        id: 'stage_layers',
+        frontstage: '调查失踪案',
+        backstage: '旧盟约重组权力',
+      },
+      {
+        id: 'ending_objective',
+        finalImage: '众人打开城门',
+        objective: '公开证据并解除封锁',
+      },
+    ],
+  })
+  return {
+    schemaVersion: 2,
+    story_frame: storyFrame,
+    volume_map: validVolumeMapFixture(),
+    codex_entries: [
+      {
+        id: 'char-minor',
+        name: '林岚',
+        kind: 'character',
+        data: {
+          role: 'minor',
+          behavioralConstraints: ['不主动背叛同伴'],
+          knownInfo: [],
+          unknownInfo: [],
+        },
+      },
+      {
+        id: 'rule-contract',
+        name: '题材契约',
+        kind: 'world_rule',
+        data: {
+          ruleType: 'genre_contract',
+          scope: 'universal',
+          constraints: ['胜利必须付出可见代价'],
+        },
+      },
+    ],
+    pending_hooks: validHooksFixture(),
+  }
+}
+
+type V1BookBibleDraft = Omit<BookBibleDraft, 'architectOutput'> & {
+  architectOutput: BookBibleDraftContentV1
+}
+
+type V1BookBibleDraftOverrides = Partial<Omit<BookBibleDraft, 'architectOutput'>> & {
+  architectOutput?: BookBibleDraftContentV1
+}
+
+function makeDraft(overrides: V1BookBibleDraftOverrides): V1BookBibleDraft {
   return {
     index: 1,
     architectOutput: {
@@ -169,7 +244,9 @@ function makeDraft(overrides: Partial<BookBibleDraft>): BookBibleDraft {
   }
 }
 
-function editedContent(overrides: Partial<BookBibleDraft['architectOutput']> = {}): BookBibleDraft['architectOutput'] {
+function editedContent(
+  overrides: Partial<BookBibleDraftContentV1> = {},
+): BookBibleDraftContentV1 {
   return {
     storyFrame: '原稿',
     volumeMap: validVolumeMapFixture(),
@@ -1254,7 +1331,7 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     await handler({}, { bookId, draftIndex: 1, revision: 2 })
 
     expect(pipeline.invokeFoundationReviewer).toHaveBeenCalledWith(
-      revisionTwo,
+      { ...revisionTwo, rawResponse: '' },
       'original',
       expect.any(AbortSignal),
     )
@@ -1313,7 +1390,7 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     await handler({}, { bookId, draftIndex: 1, revision: 2, mode: 'foundation' })
 
     expect(pipeline.invokeFoundationReviewer).toHaveBeenCalledWith(
-      revisionTwo,
+      { ...revisionTwo, rawResponse: '' },
       'original',
       expect.any(AbortSignal),
     )
@@ -1358,7 +1435,7 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     await handler({}, { bookId, draftIndex: 1, revision: 2 })
 
     expect(pipeline.invokeFoundationReviewer).toHaveBeenCalledWith(
-      revisionTwo,
+      { ...revisionTwo, rawResponse: '' },
       'original',
       expect.any(AbortSignal),
     )
@@ -1429,6 +1506,45 @@ describe('revision-aware BookBible draft IPC handlers', () => {
 
     expect(pipeline.applyBookBibleDraft).toHaveBeenCalledWith(revisionTwo, 'user')
     expect(bookBibleDraftStore.read(tmpRoot, 1)?.finalRevision).toBe(2)
+  })
+
+  it('projects V2 Codex content only at the runtime apply boundary', async () => {
+    const content = v2ContentFixture()
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: content,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: 'V2 初稿',
+        content,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+      }],
+      activeRevision: 1,
+    })
+    const pipeline = {
+      ...makeFakePipeline({}),
+      applyBookBibleDraft: vi.fn(),
+    }
+    registerWithBook(bookId, tmpRoot, pipeline)
+
+    await handlers.get('pipeline:set-bookbible-final')!({}, {
+      bookId,
+      draftIndex: 1,
+      revision: 1,
+    })
+
+    expect(pipeline.applyBookBibleDraft).toHaveBeenCalledWith({
+      storyFrame: content.story_frame,
+      volumeMap: content.volume_map,
+      roles: expect.stringContaining('### 林岚 (char-minor)'),
+      bookRules: expect.stringContaining('题材契约 (rule-contract)'),
+      pendingHooks: content.pending_hooks,
+    }, 'user')
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.architectOutput).toEqual(content)
   })
 
   it('live bible handlers require a finalized draft index', async () => {
@@ -1650,6 +1766,46 @@ describe('pipeline:read-bookbible-draft response augmentation', () => {
     if (!isDiffResponse(result)) throw new Error('missing diff response')
     expect(Array.isArray(result.diffAgainstParent)).toBe(true)
     expect(result.diffAgainstParent.length).toBe(5)
+  })
+
+  it('V2 child diff keeps the codexEntries section in the IPC response', async () => {
+    const parentContent = v2ContentFixture()
+    const childContent: BookBibleDraftContentV2 = {
+      ...parentContent,
+      codex_entries: parentContent.codex_entries.map((entry) => (
+        entry.id === 'char-minor'
+          ? { ...entry, name: '林岚（修订）' }
+          : entry
+      )),
+    }
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: parentContent,
+      auditReport: mockMainResult(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 2,
+      architectOutput: childContent,
+      auditReport: null,
+      status: 'manual-edit',
+      createdAt: '2026-06-14T00:01:00.000Z',
+      parentIndex: 1,
+    })
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+
+    const result = await handlers.get('pipeline:read-bookbible-draft')!({}, {
+      bookId,
+      draftIndex: 2,
+    })
+
+    expect(isDiffResponse(result)).toBe(true)
+    if (!isDiffResponse(result)) throw new Error('missing V2 diff response')
+    expect(result.diffAgainstParent).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: 'codexEntries' }),
+    ]))
+    expect(result.diffAgainstParent).toHaveLength(4)
   })
 
   it('original (non-child) draft response has no diffAgainstParent', async () => {

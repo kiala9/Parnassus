@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import type {
+  BookBibleDraftContent,
+  BookBibleDraftContentV1,
   BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
   MarkerIssue,
 } from '../../../../../shared/ipc-contract'
+import {
+  parseFoundationContent,
+  readWorkshopSection,
+  type WorkshopSectionId,
+} from '../../../../../shared/bookbible-draft-content'
 import {
   checkHarness,
   FIELD_MIN_DIFF_CHARS,
@@ -28,7 +35,7 @@ import { MarkerIssueCard } from './MarkerIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { isLocked as computeIsLocked } from './marker-revision-reducer'
 import {
-  isStructuredSemanticSection,
+  isStructuredSemanticIssue,
   resolveSemanticIssueLocation,
 } from './semantic-marker-target'
 
@@ -42,6 +49,24 @@ function isWorkingDraftDirty(
   stats: ReadonlyArray<FieldDiffStats> | undefined,
 ): boolean {
   return Boolean(stats?.some((entry) => entry.added + entry.removed > 0))
+}
+
+function readDraftSection(
+  content: BookBibleDraftContent | BookBibleDraftEditableContent | null | undefined,
+  section: WorkshopSectionId,
+): string | undefined {
+  if (!content) return undefined
+  try {
+    if ('schemaVersion' in content && content.schemaVersion === 2) {
+      return readWorkshopSection(parseFoundationContent(content), section)
+    }
+    const { rawResponse: _rawResponse, ...legacy } = content as BookBibleDraftContentV1
+    return readWorkshopSection(parseFoundationContent(legacy), section)
+  } catch {
+    // A marker for a section absent from this foundation version must remain
+    // visible but cannot borrow text from another compatibility projection.
+    return undefined
+  }
 }
 
 function splitDimensionName(name: string): { label: string; description?: string } {
@@ -67,7 +92,7 @@ export interface AuditPanelProps {
   bookId?: string
   /**
    * Live viewed/working editable content (ArchitectWorkshop viewedEditable).
-   * Semantic Hook/volume location must resolve against this, not stale
+   * Semantic V2 Story Frame/Hook/volume location resolves against this, not stale
    * revision snapshots.
    */
   liveEditable?: BookBibleDraftEditableContent | null
@@ -183,22 +208,22 @@ export function AuditPanel({
     markerDispatch({ type: 'TOGGLE_CHECKED', issueId })
   }
   const liveSectionRaw = (section: MarkerIssue['section']): string => (
-    liveEditable?.[section]
-    ?? viewedRevision?.content?.[section]
-    ?? draft.architectOutput[section]
+    readDraftSection(liveEditable, section)
+    ?? readDraftSection(viewedRevision?.content, section)
+    ?? readDraftSection(draft.architectOutput, section)
     ?? ''
   )
   const markerSourceSectionRaw = (section: MarkerIssue['section']): string => (
-    markerSourceEditable?.[section]
-    ?? viewedRevision?.content?.[section]
-    ?? draft.architectOutput[section]
+    readDraftSection(markerSourceEditable, section)
+    ?? readDraftSection(viewedRevision?.content, section)
+    ?? readDraftSection(draft.architectOutput, section)
     ?? ''
   )
 
   const handleSelect = (issueId: string) => {
     if (!markerDispatch || markerState?.mode !== 'loaded') return
     const issue = markerState.markerResult.issues.find((entry) => entry.id === issueId)
-    if (issue && isStructuredSemanticSection(issue.section)) {
+    if (issue && isStructuredSemanticIssue(issue)) {
       const resolved = resolveSemanticIssueLocation(
         issue,
         liveSectionRaw(issue.section),
@@ -206,7 +231,7 @@ export function AuditPanel({
       )
       if (resolved.status === 'unavailable') {
         // Fail-closed: keep the issue visible (card shows 位置不可用) but
-        // never fire a range-based jump for Hook/volume.
+        // never fire a range-based jump for structured V2 sections.
         return
       }
     }
@@ -325,7 +350,7 @@ export function AuditPanel({
                                 const status = issueStates[issue.id] ?? 'open'
                                 const checked = checkedSet.has(issue.id)
                                 const locationUnavailableReason =
-                                  isStructuredSemanticSection(issue.section)
+                                  isStructuredSemanticIssue(issue)
                                     ? (() => {
                                       const resolved = resolveSemanticIssueLocation(
                                         issue,
@@ -549,6 +574,7 @@ const SECTION_LABELS: Record<FieldDiffStats['field'], string> = {
   volumeMap: '卷纲',
   roles: '角色',
   bookRules: '规则',
+  codexEntries: 'Codex 草稿',
   pendingHooks: '初始伏笔',
 }
 

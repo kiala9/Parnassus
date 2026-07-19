@@ -45,6 +45,7 @@ const SECTION_LABELS: Record<MarkerIssue['section'], string> = {
   volumeMap: '卷纲',
   roles: '角色',
   bookRules: '规则',
+  codexEntries: 'Codex',
   pendingHooks: '伏笔',
 }
 

@@ -11,14 +11,10 @@ import { IconCheck, IconEdit, IconX } from '../../icons'
 import type { EditableField } from './draft-edit-reducer'
 import { CommentOverlayProvider } from './CommentOverlayContext'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
-
-const EDITABLE_FIELDS: readonly EditableField[] = [
-  'storyFrame',
-  'volumeMap',
-  'roles',
-  'bookRules',
-  'pendingHooks',
-]
+import {
+  V1_WORKSHOP_SECTIONS,
+  type WorkshopSectionField,
+} from './workshop-section'
 
 export type SectionDeckMeta = {
   label: string
@@ -35,12 +31,16 @@ export interface DraftViewerMeta {
   reviewRunning?: boolean
 }
 
-export interface SectionDeckProps {
+export interface SectionDeckProps<
+  TField extends WorkshopSectionField = EditableField,
+> {
   viewerMeta: DraftViewerMeta
-  activeSection: EditableField
-  onSectionChange: (field: EditableField) => void
-  sectionMeta: Readonly<Record<EditableField, SectionDeckMeta>>
-  renderSection: (field: EditableField) => ReactNode
+  activeSection: TField
+  onSectionChange: (field: TField) => void
+  sectionMeta: Readonly<Record<TField, SectionDeckMeta>>
+  renderSection: (field: TField) => ReactNode
+  /** Defaults to the byte-for-byte V1 five-section order. */
+  fields?: readonly TField[]
 }
 
 function padIndex(i: number): string {
@@ -78,12 +78,12 @@ function viewerStatus(
   }
 }
 
-function EdgeButton(props: {
+function EdgeButton<TField extends WorkshopSectionField>(props: {
   side: 'left' | 'right'
-  field: EditableField | null
+  field: TField | null
   index: number | null
   meta: SectionDeckMeta | null
-  onGo: (field: EditableField) => void
+  onGo: (field: TField) => void
 }): JSX.Element {
   const disabled = props.field === null || props.meta === null || props.index === null
   const status = props.meta?.sectionStatus
@@ -126,19 +126,16 @@ function EdgeButton(props: {
   )
 }
 
-export function SectionDeck(props: SectionDeckProps): JSX.Element {
+export function SectionDeck<TField extends WorkshopSectionField = EditableField>(
+  props: SectionDeckProps<TField>,
+): JSX.Element {
+  const fields = props.fields ?? (V1_WORKSHOP_SECTIONS as readonly TField[])
   const deckRef = useRef<HTMLDivElement | null>(null)
   const markerCtx = useOptionalMarkerRevision()
-  const slideRefs = useRef<Record<EditableField, HTMLElement | null>>({
-    storyFrame: null,
-    volumeMap: null,
-    roles: null,
-    bookRules: null,
-    pendingHooks: null,
-  })
+  const slideRefs = useRef(new Map<TField, HTMLElement>())
   const chipRefs = useRef<Array<HTMLButtonElement | null>>([])
   const previousActiveSection = useRef(props.activeSection)
-  const activeIndex = EDITABLE_FIELDS.indexOf(props.activeSection)
+  const activeIndex = fields.indexOf(props.activeSection)
   // Roving tabindex focus index — independent of activeSection until Arrow moves it.
   const [focusIndex, setFocusIndex] = useState(activeIndex)
 
@@ -150,10 +147,10 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
     const outgoingField = previousActiveSection.current
     if (outgoingField === props.activeSection) return
 
-    const outgoingSlide = slideRefs.current[outgoingField]
+    const outgoingSlide = slideRefs.current.get(outgoingField)
     const activeElement = document.activeElement
     if (activeElement && outgoingSlide?.contains(activeElement)) {
-      slideRefs.current[props.activeSection]?.focus()
+      slideRefs.current.get(props.activeSection)?.focus()
     }
     const navigationRequest =
       markerCtx?.state.mode === 'loaded' ? markerCtx.state.scrollRequest : null
@@ -173,7 +170,7 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
   }, [markerCtx, props.activeSection])
 
   const goTo = useCallback(
-    (field: EditableField) => {
+    (field: TField) => {
       props.onSectionChange(field)
     },
     [props],
@@ -186,22 +183,27 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
       // No wrap — first Left / last Right are no-ops (unlike DraftStrip modulo).
       const next =
         e.key === 'ArrowRight'
-          ? Math.min(index + 1, EDITABLE_FIELDS.length - 1)
+          ? Math.min(index + 1, fields.length - 1)
           : Math.max(index - 1, 0)
       if (next === index) return
       setFocusIndex(next)
       chipRefs.current[next]?.focus()
     },
-    [],
+    [fields.length],
   )
 
-  const prevField = activeIndex > 0 ? EDITABLE_FIELDS[activeIndex - 1] ?? null : null
+  const prevField = activeIndex > 0 ? fields[activeIndex - 1] ?? null : null
   const nextField =
-    activeIndex < EDITABLE_FIELDS.length - 1 ? EDITABLE_FIELDS[activeIndex + 1] ?? null : null
+    activeIndex < fields.length - 1 ? fields[activeIndex + 1] ?? null : null
   const status = viewerStatus(
     props.viewerMeta.status,
     props.viewerMeta.reviewRunning,
   )
+  const sectionNavigationLabel = fields.length === 5
+    ? '正文五节'
+    : fields.length === 4
+      ? '正文四节'
+      : `正文${fields.length}节`
   const viewerStatusKey = props.viewerMeta.reviewRunning
     ? 'pending'
     : props.viewerMeta.status
@@ -224,8 +226,16 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
             </p>
           </div>
         </div>
-        <nav className="aw-section-progress" role="tablist" aria-label="正文五节">
-          {EDITABLE_FIELDS.map((field, index) => {
+        <nav
+          className="aw-section-progress"
+          role="tablist"
+          aria-label={sectionNavigationLabel}
+          data-section-count={fields.length}
+          style={{
+            gridTemplateColumns: `repeat(${fields.length}, minmax(0, 1fr))`,
+          }}
+        >
+          {fields.map((field, index) => {
             const meta = props.sectionMeta[field]
             const isActive = field === props.activeSection
             const sectionStatus = meta.sectionStatus
@@ -299,13 +309,14 @@ export function SectionDeck(props: SectionDeckProps): JSX.Element {
           className="aw-section-track"
           style={{ transform: `translateX(-${activeIndex * 100}%)` }}
         >
-          {EDITABLE_FIELDS.map((field) => {
+          {fields.map((field) => {
             const isActive = field === props.activeSection
             return (
               <article
                 key={field}
                 ref={(node) => {
-                  slideRefs.current[field] = node
+                  if (node) slideRefs.current.set(field, node)
+                  else slideRefs.current.delete(field)
                 }}
                 className="aw-section-slide aw-section"
                 data-section={field}

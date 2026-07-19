@@ -11,13 +11,21 @@ import {
   type AgentRuntimeResult,
 } from '@muses/writing-core'
 import {
+  encodeStoryFrameDocumentV2,
   parseHookDocument,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
 } from '@muses/writing-formats'
+import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
-import type { BookBibleDraft, MarkerIssue, RendererEvents } from '../../shared/ipc-contract'
+import type {
+  BookBibleDraft,
+  BookBibleDraftContentV1,
+  BookBibleDraftContentV2,
+  MarkerIssue,
+  RendererEvents,
+} from '../../shared/ipc-contract'
 import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
 import {
   acceptBookBibleRevision,
@@ -74,7 +82,55 @@ function validVolumeMap(): string {
   })
 }
 
-function content(overrides: Partial<BookBibleDraft['architectOutput']> = {}): BookBibleDraft['architectOutput'] {
+function validStoryFrameV2(): string {
+  const document: StoryFrameDocumentV2 = {
+    schemaVersion: 2,
+    cards: [
+      {
+        id: 'theme_tone',
+        theme: '成长',
+        tone: '冷峻',
+        emotionalPromise: '破局',
+        protagonistDirection: '从逃避到直面',
+      },
+      {
+        id: 'conflict_stakes',
+        coreConflict: '灭门案',
+        stakes: '身家性命',
+        protagonistEntryId: 'codex:character:shen',
+        opponentEntryIds: ['codex:character:wang', 'codex:character:li'],
+      },
+      {
+        id: 'stage_layers',
+        frontstage: '江湖追凶',
+        backstage: '朝堂夺权',
+      },
+      {
+        id: 'ending_objective',
+        finalImage: '雪落空庭',
+        objective: '真相公开且主角存活',
+      },
+    ],
+  }
+  return encodeStoryFrameDocumentV2(document)
+}
+
+function v2Content(
+  overrides: Partial<BookBibleDraftContentV2> = {},
+): BookBibleDraftContentV2 {
+  return {
+    schemaVersion: 2,
+    story_frame: validStoryFrameV2(),
+    volume_map: validVolumeMap(),
+    codex_entries: [],
+    pending_hooks: validHooks(),
+    ...overrides,
+  }
+}
+
+function content(
+  overrides: Partial<BookBibleDraftContentV1> = {},
+): BookBibleDraftContentV1 {
   return {
     storyFrame: '故事线第一行\n故事线第二行',
     volumeMap: validVolumeMap(),
@@ -1004,6 +1060,73 @@ describe('bookbible native reviser coordinator', () => {
     })
     expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(/位置不可用|无唯一/)
     expect(deps.revisionSessions.get(started.sessionId)?.controller.signal.aborted).toBe(true)
+  })
+
+  it('fails closed for V2 Story Frame without semantic provenance (no range fallback)', async () => {
+    const base = v2Content()
+    const storyIssue = issue({
+      id: 'issue-story-v2-legacy',
+      section: 'storyFrame',
+      evidence: '成长',
+      description: 'legacy V2 Story issue 缺少语义溯源',
+      // Deliberately omit semanticTargetAvailable, semanticTarget and source hash.
+    })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [storyIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      // A range-capable path could apply this; V2 Story must reject before runtime.
+      {
+        toolCalls: [replaceCall(
+          'call-1',
+          draftRevision(base.story_frame),
+          '成长',
+          '复仇',
+          storyIssue.id,
+        )],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'storyFrame',
+      issueId: storyIssue.id,
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(requests).toHaveLength(0)
+    const done = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')
+    expect(done?.[1]).toMatchObject({
+      issueId: storyIssue.id,
+      section: 'storyFrame',
+      status: 'conflict',
+    })
+    expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(/位置不可用/)
   })
 
   it('uses semantic tools for Hook with valid target+sourceHash; remints on stale hash when evidence stays unique', async () => {

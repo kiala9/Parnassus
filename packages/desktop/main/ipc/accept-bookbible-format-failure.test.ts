@@ -13,7 +13,11 @@ import {
   serializeVolumeMapDocument,
 } from '@muses/writing-formats'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
-import type { BookBibleDraft, MarkerIssue } from '../../shared/ipc-contract'
+import type {
+  BookBibleDraft,
+  BookBibleDraftContentV1,
+  MarkerIssue,
+} from '../../shared/ipc-contract'
 import {
   BookBibleFormatGateError,
   serializeAcceptBookBibleFormatFailure,
@@ -81,8 +85,8 @@ function needsInputVolumeMap(): string {
 }
 
 function content(
-  overrides: Partial<BookBibleDraft['architectOutput']> = {},
-): BookBibleDraft['architectOutput'] {
+  overrides: Partial<BookBibleDraftContentV1> = {},
+): BookBibleDraftContentV1 {
   return {
     storyFrame: '故事线',
     volumeMap: validVolumeMap(),

@@ -36,7 +36,11 @@ import {
   useMarkerRevision,
 } from './MarkerRevisionContext'
 import { CommentOverlayProvider } from './CommentOverlayContext'
-import { SectionPanel } from './SectionPanel'
+import {
+  SectionPanel,
+  type SectionPanelCustomBodyRenderer,
+  type SectionPanelProps,
+} from './SectionPanel'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
 import { useWorkshopRewriteTrace } from './SectionAnnotationEditor'
 import type { SectionRewriteTarget } from './useSectionRewrite'
@@ -237,6 +241,25 @@ function markerResultFor(issues: readonly MarkerIssue[]): MarkerResult {
   }
 }
 
+const storySemanticIssue: MarkerIssue = {
+  ...storyIssue,
+  id: 'story-semantic-1',
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'story_frame',
+    cardId: 'theme_tone',
+    field: 'theme',
+  },
+  semanticSourceHash: stableContentHash(STORY_TEXT),
+}
+
+function revisionFieldFor(issue: MarkerIssue): EditableField {
+  if (issue.section === 'codexEntries') {
+    throw new Error('Codex entries are manual-only and have no AI rewrite session')
+  }
+  return issue.section
+}
+
 // ── Harness (comment-rail MarkersLoader + MarkerRevisionProvider) ───────
 
 function makeChange(
@@ -395,10 +418,11 @@ function MarkersLoader({
     if (startStream) {
       const first = issues[0]
       if (first) {
+        const section = revisionFieldFor(first)
         dispatch({
           type: 'START_AI_REVISE',
           issueId: first.id,
-          section: first.section,
+          section,
           sessionId,
           baselineRevision: 'baseline-1',
         })
@@ -442,10 +466,11 @@ function StreamDriver({
       }
       lastIssueRef.current = issue
       lastOpIndexRef.current = -1
+      const section = revisionFieldFor(issue)
       dispatch({
         type: 'START_AI_REVISE',
         issueId: issue.id,
-        section: issue.section,
+        section,
         sessionId,
         baselineRevision: 'baseline-1',
       })
@@ -568,6 +593,8 @@ function harnessWithDriver(opts: {
   onAcceptRevision?: (field: EditableField, merged: string, saveSeq: number) => void
   annotationOff?: boolean
   withCommentOverlay?: boolean
+  customBody?: SectionPanelProps['customBody']
+  requestIssueId?: string
 }) {
   let driver: {
     start: (issue: MarkerIssue, sessionId?: string) => void
@@ -583,6 +610,15 @@ function harnessWithDriver(opts: {
     const [editing, setEditing] = useState(false)
     const [editValue, setEditValue] = useState<string | null>(null)
     const deckRef = useRef<HTMLDivElement | null>(null)
+    const marker = useMarkerRevision()
+    useEffect(() => {
+      if (
+        !opts.requestIssueId
+        || marker.state.mode !== 'loaded'
+        || marker.state.scrollRequest?.issueId === opts.requestIssueId
+      ) return
+      marker.dispatch({ type: 'SCROLL_TO_ISSUE', issueId: opts.requestIssueId })
+    }, [marker, opts.requestIssueId])
     const panel = (
       <SectionPanel
         field={opts.field}
@@ -605,6 +641,7 @@ function harnessWithDriver(opts: {
           opts.issues.map((issue) => [issue.id, 'open' as const]),
         )}
         bookId="book-1"
+        {...(opts.customBody !== undefined ? { customBody: opts.customBody } : {})}
         {...(opts.onAcceptRevision
           ? { onAcceptRevision: opts.onAcceptRevision }
           : {})}
@@ -969,6 +1006,51 @@ describe('useWorkshopRewriteTrace lifecycle', () => {
 })
 
 describe('SectionPanel rewrite slot renderer', () => {
+  it('keeps custom structured bodies inside the rewrite surface and exposes scoped locate context', async () => {
+    const customBody: SectionPanelCustomBodyRenderer = (context) => (
+      <output data-testid="custom-story-context">
+        {context.scrollRequest?.issueId ?? 'none'}:{context.scrollIssue?.id ?? 'none'}
+      </output>
+    )
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [storySemanticIssue],
+      customBody,
+      requestIssueId: storySemanticIssue.id,
+    })
+    const { container } = render(ui)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('custom-story-context')).toHaveTextContent(
+        `${storySemanticIssue.id}:${storySemanticIssue.id}`,
+      )
+    })
+
+    act(() => {
+      getDriver().start(storySemanticIssue)
+      getDriver().delta('firmer theme')
+      getDriver().done('complete')
+    })
+
+    const toolbar = await waitForToolbar(container)
+    expect(within(toolbar).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
+    expect(container.querySelector('.aw-section-custom-body')).not.toBeNull()
+  })
+
+  it('keeps the existing JSX-node customBody API backward compatible', () => {
+    const { ui } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STORY_TEXT,
+      issues: [],
+      customBody: <div data-testid="legacy-custom-body">legacy body</div>,
+    })
+    render(ui)
+
+    expect(screen.getByTestId('legacy-custom-body')).toHaveTextContent('legacy body')
+  })
+
   it('1. markdown streaming slot renders one rx-host cover/reveal; streamRegion highlight is gone', async () => {
     const { ui, getDriver } = harnessWithDriver({
       field: 'storyFrame',

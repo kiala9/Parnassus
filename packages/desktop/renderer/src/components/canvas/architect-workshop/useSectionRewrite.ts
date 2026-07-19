@@ -12,6 +12,7 @@ import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import type { EditableField } from './marker-revision-reducer'
 import { describeAcceptFormatFailure } from './format-report-ui'
 import type { BookBibleFormatReport } from '@muses/writing-formats'
+import { isStructuredSemanticIssue } from './semantic-marker-target'
 
 export interface SectionRewriteSlot {
   issueId: string
@@ -89,11 +90,10 @@ export function useSectionRewrite(args: {
   const slot = useMemo<SectionRewriteSlot | null>(() => {
     if (!current || !issue) return null
     if (current.status !== 'running' && current.status !== 'reviewing') return null
-    // Range storyFrame keeps requiring projected changes for inline covers.
-    // Hook/volume semantic sessions must still expose accept/restore while
-    // reviewing even if the change list is empty (finish-only).
-    const structuredSemantic =
-      current.section === 'pendingHooks' || current.section === 'volumeMap'
+    // Range-anchored V1 Story Frame keeps requiring projected changes for
+    // inline covers. Hook/volume and V2 Story Frame semantic sessions must
+    // still expose accept/restore while reviewing even when finish-only.
+    const structuredSemantic = isStructuredSemanticIssue(issue)
     if (current.changes.length === 0 && !structuredSemantic) return null
     if (current.changes.length === 0 && current.status === 'running') return null
     const first = current.changes[0]
@@ -268,7 +268,7 @@ export function useSectionRewrite(args: {
         bookId: args.bookId,
         draftIndex: markerCtx.state.draftIndex,
         baseRevision: markerCtx.state.revision,
-        section: issue.section,
+        section: current.section,
         issueId: issue.id,
         ...(prompt ? { prompt } : {}),
       })
@@ -280,7 +280,7 @@ export function useSectionRewrite(args: {
         latest?.mode === 'loaded' &&
         latest.draftIndex === markerCtx.state.draftIndex &&
         latest.revision === markerCtx.state.revision &&
-        ownerIssue?.section === issue.section
+        ownerIssue?.section === current.section
       if (!stillOwnsRetry) {
         await pipeline.stopBookBibleRevisionStream({
           bookId: args.bookId,
@@ -292,7 +292,7 @@ export function useSectionRewrite(args: {
       markerCtx.dispatch({
         type: 'START_AI_REVISE',
         issueId: started.issueId,
-        section: issue.section,
+        section: current.section,
         sessionId: started.sessionId,
         baselineRevision: started.baselineRevision,
         status: started.status,
@@ -311,10 +311,10 @@ export function useSectionRewrite(args: {
         latest.draftIndex === markerCtx.state.draftIndex &&
         latest.revision === markerCtx.state.revision &&
         latest.markerResult.runId === markerCtx.state.markerResult.runId &&
-        ownerIssue?.section === issue.section &&
+        ownerIssue?.section === current.section &&
         (
-          latest.revisions[issue.section] === undefined ||
-          latest.revisions[issue.section]?.sessionId === previousSessionId
+          latest.revisions[current.section] === undefined ||
+          latest.revisions[current.section]?.sessionId === previousSessionId
         )
       if (stillOwnsFailure) {
         const reason = error instanceof Error && error.message.trim().length > 0
@@ -323,7 +323,7 @@ export function useSectionRewrite(args: {
         markerCtx.dispatch({
           type: 'AI_REVISE_FAILED',
           issueId: issue.id,
-          section: issue.section,
+          section: current.section,
           sessionId: previousSessionId,
           baselineRevision: current.baselineRevision,
           reason,

@@ -2,10 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { bookBibleDraftStore, type BookBibleDraft, type BookBibleDraftContent } from './bookbible-draft-store'
+import { bookBibleDraftStore, type BookBibleDraft } from './bookbible-draft-store'
+import type { BookBibleDraftContentV1 } from '../../shared/ipc-contract'
 import { allocateServerOwnedSaveSeq, commitLiveBibleEdit } from './live-bible-edit'
 
-const content = (overrides: Partial<BookBibleDraftContent> = {}): BookBibleDraftContent => ({
+const content = (
+  overrides: Partial<BookBibleDraftContentV1> = {},
+): BookBibleDraftContentV1 => ({
   storyFrame: '故事',
   volumeMap: '卷纲',
   roles: '角色',

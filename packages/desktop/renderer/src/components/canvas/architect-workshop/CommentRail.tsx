@@ -5,12 +5,12 @@ import {
 } from 'react'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import { IconPin } from '../../icons'
-import type { EditableField } from './draft-edit-reducer'
+import type { WorkshopSectionId } from '../../../../../shared/bookbible-draft-content'
 
 export type CommentRailHistoryView = 'open' | 'closed'
 
 export interface CommentRailProps {
-  section: EditableField
+  section: WorkshopSectionId
   /**
    * Issues for the active history view (parent-filtered).
    * Legacy callers omit history props and pass open-only issues.

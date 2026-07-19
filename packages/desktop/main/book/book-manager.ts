@@ -41,6 +41,7 @@ import type {
 import { providerStore } from '../providers/provider-store'
 import { setLogsTailRoot } from '../ipc/logs-tail'
 import { PipelineHost } from '../pipeline-host'
+import { isFoundationV2Content } from '../../shared/bookbible-draft-content.js'
 
 export type BookCreateInput = IpcRequest['book:create']
 
@@ -113,6 +114,7 @@ export class RunInFlightError extends Error {
 interface BookMetadata {
   bookId: string
   bookTitle: string
+  foundationVersion: 1 | 2
   genre: string
   platform: string
   targetChapters: number
@@ -394,7 +396,7 @@ class DefaultBookManager implements BookManager {
         )
         if (finalDraft && isBlankBook(pipeline.runtimeState())) {
           pipeline.applyBookBibleDraft(
-            finalDraft.architectOutput,
+            projectBookBibleContent(finalDraft.architectOutput),
             'system-hydrate',
           )
         } else if (
@@ -402,7 +404,7 @@ class DefaultBookManager implements BookManager {
           !bookBibleContentMatchesRuntime(finalDraft.architectOutput, pipeline.runtimeState())
         ) {
           pipeline.applyLiveBibleEdit(
-            finalDraft.architectOutput,
+            projectBookBibleContent(finalDraft.architectOutput),
             'system-hydrate',
           )
         }
@@ -477,6 +479,7 @@ class DefaultBookManager implements BookManager {
       path: rootDir,
       bookId: randomUUID(),
       bookTitle: input.bookTitle,
+      foundationVersion: 2 as const,
       genre: input.genre,
       platform: input.platform,
       targetChapters: input.targetChapters,
@@ -608,6 +611,15 @@ function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {
   const parsed = parseJsonRecord(raw, bookJsonPath)
   const bookId = requireString(parsed, 'bookId', bookJsonPath)
   const bookTitle = requireString(parsed, 'bookTitle', bookJsonPath)
+  const rawFoundationVersion = parsed['foundationVersion']
+  const foundationVersion = rawFoundationVersion === undefined
+    ? 1
+    : rawFoundationVersion === 1 || rawFoundationVersion === 2
+      ? rawFoundationVersion
+      : null
+  if (foundationVersion === null) {
+    throw invalidBookJson(bookJsonPath)
+  }
   const genre = requireString(parsed, 'genre', bookJsonPath)
   const platform = requireString(parsed, 'platform', bookJsonPath)
   const targetChapters = requireNumber(parsed, 'targetChapters', bookJsonPath)
@@ -619,6 +631,7 @@ function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {
   const metadata: BookMetadata = {
     bookId,
     bookTitle,
+    foundationVersion,
     genre,
     platform,
     targetChapters,
@@ -724,6 +737,7 @@ function buildSummary(input: {
     path: input.rootDir,
     bookId: input.metadata.bookId,
     bookTitle: input.metadata.bookTitle,
+    foundationVersion: input.metadata.foundationVersion,
     genre: input.metadata.genre,
     platform: input.metadata.platform,
     targetChapters: input.metadata.targetChapters,
@@ -747,13 +761,39 @@ function bookBibleContentMatchesRuntime(
   runtimeState: ReturnType<Pipeline['runtimeState']>,
 ): boolean {
   const bible = runtimeState.bookBible
+  const projected = projectBookBibleContent(content)
   return (
-    bible.storyFrame === content.storyFrame &&
-    bible.volumeMap === content.volumeMap &&
-    bible.roles === content.roles &&
-    bible.bookRules === content.bookRules &&
-    bible.rawPendingHooks === content.pendingHooks
+    bible.storyFrame === projected.storyFrame &&
+    bible.volumeMap === projected.volumeMap &&
+    bible.roles === projected.roles &&
+    bible.bookRules === projected.bookRules &&
+    bible.rawPendingHooks === projected.pendingHooks
   )
+}
+
+function projectBookBibleContent(content: BookBibleDraftContent): {
+  storyFrame: string
+  volumeMap: string
+  roles: string
+  bookRules: string
+  pendingHooks: string
+} {
+  if (isFoundationV2Content(content)) {
+    return {
+      storyFrame: content.story_frame,
+      volumeMap: content.volume_map,
+      roles: writingAgents.projectArchitectRolesFromCodex(content.codex_entries),
+      bookRules: writingAgents.projectArchitectBookRulesFromCodex(content.codex_entries),
+      pendingHooks: content.pending_hooks,
+    }
+  }
+  return {
+    storyFrame: content.storyFrame,
+    volumeMap: content.volumeMap,
+    roles: content.roles,
+    bookRules: content.bookRules,
+    pendingHooks: content.pendingHooks,
+  }
 }
 
 export const bookManager: BookManager = new DefaultBookManager()
