@@ -130,7 +130,7 @@ declare global {
           bookId: string,
           draftIndex: number,
           revision?: number,
-        ) => Promise<void>
+        ) => Promise<IpcResponse['pipeline:set-bookbible-final']>
         listBookBibleDrafts: (
           bookId: string,
         ) => Promise<IpcResponse['pipeline:list-bookbible-drafts']>

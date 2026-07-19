@@ -667,6 +667,63 @@ export class BookBibleDraftStore {
     this.promoteFinalRevision(bookRoot, index, revision)
   }
 
+  /**
+   * Reversible final-marker write for the Architect Chapter 0 transaction.
+   * Captures the tracker, target, and prior-final bytes before the first
+   * mutation; partial promote failures restore every captured file.
+   */
+  markRevisionFinalTransaction(
+    bookRoot: string,
+    index: number,
+    revision: number,
+    patch?: {
+      readonly content?: BookBibleDraftEditableContent
+      readonly formatReport?: BookBibleFormatReport
+    },
+  ): { undo: () => void } {
+    const tracker = this.list(bookRoot)
+    const paths = [
+      this.indexPathFor(bookRoot),
+      this.draftPathFor(bookRoot, index),
+      ...(tracker.finalIndex !== null && tracker.finalIndex !== index
+        ? [this.draftPathFor(bookRoot, tracker.finalIndex)]
+        : []),
+    ]
+    const snapshots = [...new Set(paths)].map((path) => ({
+      path,
+      bytes: existsSync(path) ? readFileSync(path) : null,
+    }))
+    const restore = (): void => {
+      for (const snapshot of [...snapshots].reverse()) {
+        if (snapshot.bytes === null) {
+          if (existsSync(snapshot.path)) unlinkSync(snapshot.path)
+        } else {
+          mkdirSync(dirname(snapshot.path), { recursive: true })
+          writeFileSync(snapshot.path, snapshot.bytes)
+        }
+      }
+    }
+
+    try {
+      if (patch) {
+        this.patchRevision(bookRoot, index, revision, patch)
+      }
+      this.markRevisionFinal(bookRoot, index, revision)
+    } catch (error) {
+      restore()
+      throw error
+    }
+
+    let undone = false
+    return {
+      undo: () => {
+        if (undone) return
+        restore()
+        undone = true
+      },
+    }
+  }
+
   updateRevisionMarkerResult(
     bookRoot: string,
     index: number,

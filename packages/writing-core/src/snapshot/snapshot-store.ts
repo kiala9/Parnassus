@@ -49,6 +49,8 @@ export interface SnapshotStore {
     base?: ChapterSnapshot;
   }): void;
   get(chapter: number): ChapterSnapshot | undefined;
+  /** Remove one snapshot exactly; used only by reversible book transactions. */
+  delete?(chapter: number): void;
   list(): readonly ChapterSnapshot[];
   /**
    * Drop all snapshots with chapter > targetChapter. Returns the truth at
@@ -92,6 +94,10 @@ export class InMemorySnapshotStore implements SnapshotStore {
 
   get(chapter: number): ChapterSnapshot | undefined {
     return this.snapshots.get(chapter);
+  }
+
+  delete(chapter: number): void {
+    this.snapshots.delete(chapter);
   }
 
   list(): readonly ChapterSnapshot[] {

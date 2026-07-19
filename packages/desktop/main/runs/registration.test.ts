@@ -74,6 +74,7 @@ function makeBookSummary(bookId: string, root: string): BookSummary {
 }
 
 const fakeCodexStore = {} as never
+const fakeCodexProposalStore = {} as never
 const fakeOutlineSnapshotStore = {} as never
 const fakeChapterContentVersionStore = {} as never
 const fakeEditProposalStore = {} as never
@@ -243,6 +244,7 @@ describe('T2 — LiveRunRegistry projection shims', () => {
       summary: makeBookSummary(bookId, tmpRoot),
       pipeline: pipeline as unknown as Pipeline,
       codexStore: fakeCodexStore,
+      codexProposalStore: fakeCodexProposalStore,
       outlineSnapshotStore: fakeOutlineSnapshotStore,
       chapterContentVersionStore: fakeChapterContentVersionStore,
       editProposalStore: fakeEditProposalStore,
@@ -564,6 +566,7 @@ describe('T2 — LiveRunRegistry projection shims', () => {
         summary: makeBookSummary(bookId, tmpRoot),
         pipeline,
         codexStore: fakeCodexStore,
+        codexProposalStore: fakeCodexProposalStore,
         outlineSnapshotStore: fakeOutlineSnapshotStore,
         chapterContentVersionStore: fakeChapterContentVersionStore,
         editProposalStore: fakeEditProposalStore,

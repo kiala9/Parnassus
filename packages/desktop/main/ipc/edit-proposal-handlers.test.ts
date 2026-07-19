@@ -480,6 +480,38 @@ describe('EditProposalHandlers', () => {
     })
   })
 
+  it('rebases pending sibling section proposals after the first section creates a revision', () => {
+    bookBibleDraftStore.write(tmp, finalBibleDraft(bibleContent({
+      storyFrame: '旧故事',
+      volumeMap: '旧卷纲',
+    })))
+    bookBibleDraftStore.markRevisionFinal(tmp, 1, 2)
+    const story = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'bible', section: 'storyFrame' },
+      segments: [{ id: 'story-full', anchor: { before: '', oldText: '旧故事', after: '' }, newText: '新故事' }],
+    }) as EditProposal
+    const volume = ipcMain.invoke('edit-proposal:create', {
+      bookId: 'book-1',
+      target: { kind: 'bible', section: 'volumeMap' },
+      segments: [{ id: 'volume-full', anchor: { before: '', oldText: '旧卷纲', after: '' }, newText: '新卷纲' }],
+    }) as EditProposal
+
+    ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: story.id,
+      itemIds: ['story-full'],
+    })
+    expect(store.read(volume.id)?.latestBibleRevision).toBe(3)
+
+    expect(() => ipcMain.invoke('edit-proposal:apply-items', {
+      bookId: 'book-1',
+      proposalId: volume.id,
+      itemIds: ['volume-full'],
+    })).not.toThrow()
+    expect(bookBibleDraftStore.read(tmp, 1)?.activeRevision).toBe(4)
+  })
+
   it('rejects bible apply after an external live bible revision', () => {
     bookBibleDraftStore.write(tmp, finalBibleDraft(bibleContent({ roles: '旧角色' })))
     bookBibleDraftStore.markRevisionFinal(tmp, 1, 2)

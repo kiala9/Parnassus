@@ -184,6 +184,7 @@ import {
   gateWorkshopBookBible,
 } from './bookbible-format-gate.js'
 import { toBibleSnapshotRef } from '../sessions/bible-snapshot-projection.js'
+import { finalizeArchitectDraft } from '../sessions/architect-finalization.js'
 import {
   allocateServerOwnedSaveSeq,
   buildWorkingSidecar,
@@ -248,6 +249,7 @@ interface PipelineHandlerDependencies {
   readonly liveRuns?: LiveRunRegistry
   /** SP-D: resolves a bookId to its on-disk root (for cross-book gate resolve). */
   readonly resolveBookRoot?: (bookId: string) => string | null
+  readonly finalizeArchitectDraft?: typeof finalizeArchitectDraft
 }
 
 interface GeneratePlanDeps {
@@ -1880,6 +1882,8 @@ export function registerPipelineHandlers(
   const requireActiveBookForHandler =
     dependencies.requireActiveBook ?? requireActiveBook
   const broadcastForHandler = dependencies.broadcast ?? broadcast
+  const finalizeArchitectDraftForHandler =
+    dependencies.finalizeArchitectDraft ?? finalizeArchitectDraft
   if (dependencies.liveRuns) liveRuns = dependencies.liveRuns
 
   handlerIpcMain.handle('pipeline:status', async (): Promise<PipelineStatus> => {
@@ -3419,7 +3423,7 @@ export function registerPipelineHandlers(
     async (
       _event,
       input: IpcRequest['pipeline:set-bookbible-final'],
-    ): Promise<void> => {
+    ): Promise<IpcResponse['pipeline:set-bookbible-final']> => {
       const current = requireActiveBookForHandler(input.bookId)
       const draft = bookBibleDraftStore.read(
         current.summary.path,
@@ -3433,7 +3437,8 @@ export function registerPipelineHandlers(
       if (bookBibleDraftStore.readWorkingSidecar(current.summary.path, input.draftIndex)) {
         throw new Error('Cannot finalize while working sidecar exists')
       }
-      const revisionContent = findDraftRevision(draft, revision).content
+      const targetRevision = findDraftRevision(draft, revision)
+      const revisionContent = targetRevision.content
 
       // Format gate before any final/runtime mutation. Force/long-press may
       // skip audit upstream, but cannot bypass this validation.
@@ -3447,31 +3452,95 @@ export function registerPipelineHandlers(
         )
         throw new BookBibleFormatGateError(gate.status, gate.formatReport)
       }
-      if (gate.status === 'repaired') {
-        bookBibleDraftStore.patchRevision(
-          current.summary.path,
-          input.draftIndex,
-          revision,
-          { content: gate.content, formatReport: gate.formatReport },
-        )
-      } else {
-        bookBibleDraftStore.updateRevisionFormatReport(
-          current.summary.path,
-          input.draftIndex,
-          revision,
-          gate.formatReport,
-        )
+      const chapter = current.pipeline.chapter()
+      let baseBibleRevision: number | undefined
+      if (chapter >= 1) {
+        const { draft: finalDraft } = requireFinalBibleDraftByRoot(current.summary.path)
+        baseBibleRevision = finalDraft.activeRevision ?? finalDraft.finalRevision ?? 1
+        if (gate.status === 'repaired') {
+          bookBibleDraftStore.patchRevision(
+            current.summary.path,
+            input.draftIndex,
+            revision,
+            { content: gate.content, formatReport: gate.formatReport },
+          )
+        } else {
+          bookBibleDraftStore.updateRevisionFormatReport(
+            current.summary.path,
+            input.draftIndex,
+            revision,
+            gate.formatReport,
+          )
+        }
       }
 
-      // Runtime apply BEFORE markRevisionFinal so a runtime failure cannot
-      // leave persisted final state ahead of the live BookBible.
-      current.pipeline.applyBookBibleDraft(toRuntimeBookBibleProjection(gate.content), 'user')
-      bookBibleDraftStore.markRevisionFinal(current.summary.path, input.draftIndex, revision)
-      current.summary.hasBookBible = true
-      broadcastForHandler(null, 'event:bookbible-final-set', {
-        bookId: input.bookId,
-        index: input.draftIndex,
-      })
+      const result = finalizeArchitectDraftForHandler(
+        {
+          bookId: input.bookId,
+          bookRoot: current.summary.path,
+          draftIndex: input.draftIndex,
+          revision,
+          revisionCreatedAt: targetRevision.createdAt,
+          chapter,
+          ...(current.summary.foundationVersion !== undefined
+            ? { expectedFoundationVersion: current.summary.foundationVersion }
+            : {}),
+          content: gate.content,
+          formatReport: gate.formatReport,
+          runtimeProjection: toRuntimeBookBibleProjection(gate.content),
+          ...(baseBibleRevision !== undefined ? { baseBibleRevision } : {}),
+        },
+        {
+          pipeline: current.pipeline,
+          codexStore: current.codexStore,
+          codexProposalStore: current.codexProposalStore,
+          editProposalStore: current.editProposalStore,
+          draftStore: bookBibleDraftStore,
+        },
+      )
+
+      if (result.mode === 'applied') {
+        current.summary.hasBookBible = true
+        if (result.changedIds.length > 0) {
+          broadcastForHandler(null, 'event:codex-changed', {
+            bookId: input.bookId,
+            changedIds: result.changedIds,
+            reason: 'batch',
+          })
+        }
+        broadcastForHandler(null, 'event:bookbible-final-set', {
+          bookId: input.bookId,
+          index: input.draftIndex,
+        })
+      } else {
+        for (const proposalId of result.bibleProposalIds) {
+          const proposal = current.editProposalStore.read(proposalId)
+          if (!proposal) continue
+          broadcastForHandler(null, 'event:edit-proposal-updated', {
+            bookId: input.bookId,
+            proposalId,
+            proposal,
+            reason: 'create',
+          })
+        }
+        if (result.codexProposalId) {
+          const proposal = current.codexProposalStore.read(result.codexProposalId)
+          if (proposal) {
+            const changedIds = proposal.intents.flatMap((intent) => {
+              if (intent.action === 'create') {
+                return intent.entry.id ? [intent.entry.id] : []
+              }
+              return [intent.id]
+            })
+            broadcastForHandler(null, 'event:codex-changed', {
+              bookId: input.bookId,
+              changedIds: [...new Set(changedIds)],
+              reason: 'proposal-pending',
+            })
+          }
+        }
+      }
+      return result
     },
   )
 

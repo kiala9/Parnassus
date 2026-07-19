@@ -6,6 +6,7 @@ import {
   AgentRegistry,
   ChapterContentVersionStore,
   CodexStore,
+  CodexProposalStore,
   DecisionsLog,
   EventBus,
   EditProposalStore,
@@ -56,6 +57,7 @@ export interface BookInstance {
   readonly metadata: { readonly bookId: string }
   readonly pipeline: Pipeline
   readonly codexStore: CodexStore
+  readonly codexProposalStore: CodexProposalStore
   readonly outlineSnapshotStore: OutlineSnapshotStore
   readonly chapterContentVersionStore: ChapterContentVersionStore
   readonly editProposalStore: EditProposalStore
@@ -68,6 +70,7 @@ export interface BookView {
   summary: BookSummary
   pipeline: Pipeline
   codexStore: CodexStore
+  codexProposalStore: CodexProposalStore
   outlineSnapshotStore: OutlineSnapshotStore
   chapterContentVersionStore: ChapterContentVersionStore
   editProposalStore: EditProposalStore
@@ -133,6 +136,7 @@ interface ManagedBookInstance {
   metadata: BookMetadata
   pipeline: Pipeline
   codexStore: CodexStore
+  codexProposalStore: CodexProposalStore
   outlineSnapshotStore: OutlineSnapshotStore
   chapterContentVersionStore: ChapterContentVersionStore
   editProposalStore: EditProposalStore
@@ -241,6 +245,7 @@ class DefaultBookManager implements BookManager {
       summary,
       pipeline: instance.pipeline,
       codexStore: instance.codexStore,
+      codexProposalStore: instance.codexProposalStore,
       outlineSnapshotStore: instance.outlineSnapshotStore,
       chapterContentVersionStore: instance.chapterContentVersionStore,
       editProposalStore: instance.editProposalStore,
@@ -335,6 +340,7 @@ class DefaultBookManager implements BookManager {
     const runArchiveStore = new FsRunArchiveStore({ rootDir })
     const draftStore = new FsDraftStore({ rootDir })
     const codexStore = CodexStore.load(rootDir)
+    const codexProposalStore = CodexProposalStore.load(rootDir)
     const outlineSnapshotStore = OutlineSnapshotStore.load(rootDir)
     const editProposalStore = EditProposalStore.load(rootDir)
     // Seed the Router from the persisted routing config so per-agent muse-card
@@ -438,6 +444,7 @@ class DefaultBookManager implements BookManager {
       metadata,
       pipeline,
       codexStore,
+      codexProposalStore,
       outlineSnapshotStore,
       chapterContentVersionStore,
       editProposalStore,

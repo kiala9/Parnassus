@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   existsSync,
   mkdtempSync,
@@ -1237,6 +1237,74 @@ describe("Pipeline.applyBookBibleDraft", () => {
     });
 
     expect(newState.bookBible.storyFrame).toBe("v2");
+  });
+
+  it("transactionally persists the Chapter 0 foundation and restores prior truth on undo", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+
+    const committed = pipe.applyBookBibleDraftTransaction({
+      storyFrame: "final frame",
+      volumeMap: "final map",
+      roles: "final roles",
+      bookRules: "final rules",
+      pendingHooks: EMPTY_HOOK_TABLE,
+    });
+
+    expect(committed.state.codexSeeded).toBe(true);
+    expect(h.snapshotStore.get(0)?.truth.bookBible.storyFrame).toBe("final frame");
+    expect(h.snapshotStore.get(0)?.truth.codexSeeded).toBe(true);
+    expect(h.bus.historyOf("proposal.lifecycle")).toHaveLength(0);
+
+    committed.undo();
+    committed.undo();
+    expect(isBlankBook(pipe.runtimeState())).toBe(true);
+    expect(pipe.runtimeState().codexSeeded).toBe(false);
+    expect(h.snapshotStore.get(0)).toBeUndefined();
+  });
+
+  it("defers the Chapter 0 lifecycle event until the outer transaction commits", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const transaction = pipe.applyBookBibleDraftTransaction({
+      storyFrame: "final frame",
+      volumeMap: "final map",
+      roles: "final roles",
+      bookRules: "final rules",
+      pendingHooks: EMPTY_HOOK_TABLE,
+    });
+
+    expect(h.bus.historyOf("proposal.lifecycle")).toHaveLength(0);
+    transaction.commit();
+    transaction.commit();
+
+    expect(h.bus.historyOf("proposal.lifecycle")).toHaveLength(1);
+    expect(h.bus.historyOf("proposal.lifecycle")[0]?.action).toBe("applied");
+  });
+
+  it("does not report durable Chapter 0 failure when a post-commit listener throws", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    h.bus.on("proposal.lifecycle", () => {
+      throw new Error("injected audit listener failure");
+    });
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const transaction = pipe.applyBookBibleDraftTransaction({
+      storyFrame: "final frame",
+      volumeMap: "final map",
+      roles: "final roles",
+      bookRules: "final rules",
+      pendingHooks: EMPTY_HOOK_TABLE,
+    });
+
+    expect(() => transaction.commit()).not.toThrow();
+    expect(h.snapshotStore.get(0)?.truth.bookBible.storyFrame).toBe("final frame");
+    expect(h.bus.historyOf("proposal.lifecycle")).toHaveLength(1);
+    expect(consoleError).toHaveBeenCalledWith(
+      "[pipeline] post-commit bookBible lifecycle listener failed:",
+      expect.any(Error),
+    );
+    consoleError.mockRestore();
   });
 
   it("throws when chapter > 0 (locked after Chapter 1)", () => {

@@ -503,6 +503,18 @@ type V1FoundationExclusive = {
   pending_hooks?: never
 }
 
+export type BookBibleFinalizationResult =
+  | {
+      mode: 'applied'
+      changedIds: string[]
+      conflicts: Array<{ code: string; message: string; entryId?: string }>
+    }
+  | {
+      mode: 'proposed'
+      codexProposalId?: string
+      bibleProposalIds: string[]
+    }
+
 type V2FoundationExclusive = {
   storyFrame?: never
   volumeMap?: never
@@ -1517,7 +1529,7 @@ export interface IpcResponse {
   'pipeline:restore-bible-revision': { revision: number }
   'pipeline:request-revision-reaudit': void
   'pipeline:reaudit-draft': void
-  'pipeline:set-bookbible-final': void
+  'pipeline:set-bookbible-final': BookBibleFinalizationResult
   'pipeline:list-bookbible-drafts': BookBibleDraftIndex
   'pipeline:read-bookbible-draft': BookBibleDraftWithDiff | null
   'pipeline:read-working-sidecar': WorkingSidecar | null
@@ -1867,7 +1879,7 @@ export interface RendererEvents {
     bookId: string
     proposalId: string
     proposal: EditProposal
-    reason: 'create' | 'resolve' | 'apply' | 'revert'
+    reason: 'create' | 'resolve' | 'apply' | 'revert' | 'rebase'
   }
   'event:bookbible-draft-deleted': {
     bookId: string

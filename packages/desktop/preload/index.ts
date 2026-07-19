@@ -198,7 +198,7 @@ const api = {
       bookId: string,
       draftIndex: number,
       revision?: number,
-    ): Promise<void> =>
+    ): Promise<IpcResponse['pipeline:set-bookbible-final']> =>
       ipcRenderer.invoke('pipeline:set-bookbible-final', {
         bookId,
         draftIndex,

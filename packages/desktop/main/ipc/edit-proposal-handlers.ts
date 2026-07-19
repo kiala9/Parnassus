@@ -245,6 +245,34 @@ export class EditProposalHandlers {
     return updated
   }
 
+  private rebaseSiblingBibleProposals(
+    current: CurrentBook,
+    bookId: string,
+    appliedProposalId: string,
+    changedSection: Extract<EditProposalTarget, { kind: 'bible' }>['section'],
+    previousRevision: number,
+    nextRevision: number,
+  ): void {
+    for (const proposal of current.editProposalStore.list()) {
+      if (
+        proposal.id === appliedProposalId
+        || proposal.target.kind !== 'bible'
+        || proposal.baseRef.kind !== 'bible'
+        || proposal.target.section === changedSection
+        || !proposal.segments.some((segment) => segment.status === 'pending')
+        || (proposal.latestBibleRevision ?? proposal.baseRef.revision) !== previousRevision
+      ) {
+        continue
+      }
+      const rebased = current.editProposalStore.update({
+        ...proposal,
+        latestBibleRevision: nextRevision,
+        updatedAt: this.deps.now(),
+      })
+      this.emit(bookId, rebased.id, rebased, 'rebase')
+    }
+  }
+
   revertItem(input: IpcRequest['edit-proposal:revert-item']): IpcResponse['edit-proposal:revert-item'] {
     const current = this.currentBook(input.bookId)
     const existing = this.requireProposal(current, input.proposalId)
@@ -484,6 +512,16 @@ export class EditProposalHandlers {
       lastAppliedAt: this.deps.now(),
     })
     this.emit(input.bookId, updated.id, updated, 'apply')
+    if (latestRevision !== undefined && latestRevision !== expectedRevision) {
+      this.rebaseSiblingBibleProposals(
+        current,
+        input.bookId,
+        updated.id,
+        existing.target.section,
+        expectedRevision,
+        latestRevision,
+      )
+    }
     return updated
   }
 

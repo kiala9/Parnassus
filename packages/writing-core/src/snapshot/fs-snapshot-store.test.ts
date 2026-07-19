@@ -149,6 +149,19 @@ describe("FileSystemSnapshotStore", () => {
     ).toBe(true);
   });
 
+  it("delete removes exactly one snapshot from memory and disk", () => {
+    const store = new FileSystemSnapshotStore({ rootDir: tmp });
+    store.commit(makeSnapshot(0));
+    store.commit(makeSnapshot(1));
+
+    store.delete(0);
+
+    expect(store.get(0)).toBeUndefined();
+    expect(existsSync(path.join(tmp, ".swarm", "chapters", "0000"))).toBe(false);
+    expect(store.get(1)?.chapter).toBe(1);
+    expect(existsSync(path.join(tmp, ".swarm", "chapters", "0001"))).toBe(true);
+  });
+
   it("clear wipes both memory and disk", () => {
     const store = new FileSystemSnapshotStore({ rootDir: tmp });
     store.commit(makeSnapshot(1));

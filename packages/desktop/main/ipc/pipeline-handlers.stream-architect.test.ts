@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type ChapterContentVersionStore,
   type CodexStore,
+  type CodexProposalStore,
   type EditProposalStore,
   type OutlineSnapshotStore,
   PipelineAbortError,
@@ -57,6 +58,7 @@ const electronState = vi.hoisted(() => ({
 }))
 
 const fakeCodexStore = {} as CodexStore
+const fakeCodexProposalStore = {} as CodexProposalStore
 const fakeOutlineSnapshotStore = {} as OutlineSnapshotStore
 const fakeChapterContentVersionStore = {} as ChapterContentVersionStore
 const fakeEditProposalStore = {} as EditProposalStore
@@ -272,6 +274,7 @@ function registerWithBook(
       pipeline: pipeline as never,
       summary: makeBookSummary(bookId, root, foundationVersion),
       codexStore: fakeCodexStore,
+      codexProposalStore: fakeCodexProposalStore,
       outlineSnapshotStore: fakeOutlineSnapshotStore,
       chapterContentVersionStore: fakeChapterContentVersionStore,
       editProposalStore: fakeEditProposalStore,

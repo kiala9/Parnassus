@@ -227,6 +227,14 @@ export class FileSystemSnapshotStore implements SnapshotStore {
     return this.snapshots.get(chapter);
   }
 
+  delete(chapter: number): void {
+    this.snapshots.delete(chapter);
+    const dir = this.chapterDir(chapter);
+    if (existsSync(dir)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   list(): readonly ChapterSnapshot[] {
     return [...this.snapshots.values()].sort(
       (a, b) => a.chapter - b.chapter,

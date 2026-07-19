@@ -116,6 +116,7 @@ const testState = vi.hoisted(() => ({
   }>,
   snapshotsByRoot: new Map<string, readonly MockSnapshot[]>(),
   codexStoresByRoot: new Map<string, unknown>(),
+  codexProposalStoresByRoot: new Map<string, unknown>(),
   outlineSnapshotStoresByRoot: new Map<string, unknown>(),
   chapterContentVersionStoresByRoot: new Map<string, unknown>(),
   editProposalStoresByRoot: new Map<string, unknown>(),
@@ -268,6 +269,22 @@ vi.mock('@muses/writing-core', () => {
     }
   }
 
+  class CodexProposalStore {
+    readonly rootDir: string
+
+    private constructor(rootDir: string) {
+      this.rootDir = rootDir
+    }
+
+    static load(rootDir: string): CodexProposalStore {
+      const existing = testState.codexProposalStoresByRoot.get(rootDir)
+      if (existing) return existing as CodexProposalStore
+      const store = new CodexProposalStore(rootDir)
+      testState.codexProposalStoresByRoot.set(rootDir, store)
+      return store
+    }
+  }
+
   class Router {
     readonly config: unknown
 
@@ -345,6 +362,7 @@ vi.mock('@muses/writing-core', () => {
     AgentRegistry,
     ChapterContentVersionStore,
     CodexStore,
+    CodexProposalStore,
     DecisionsLog,
     EditProposalStore,
     EventBus,
@@ -512,6 +530,7 @@ describe('bookManager', () => {
     testState.agentConstructions.length = 0
     testState.snapshotsByRoot.clear()
     testState.codexStoresByRoot.clear()
+    testState.codexProposalStoresByRoot.clear()
     testState.decisionsLogInstances.length = 0
     testState.setLogsTailRoot.mockClear()
     testState.buildAgentRuntime.mockClear()
@@ -842,6 +861,21 @@ describe('bookManager', () => {
     expect(editProposalStore).toBeDefined()
     expect(current?.editProposalStore).toBe(editProposalStore)
     expect(bookManager.getCurrent()?.editProposalStore).toBe(editProposalStore)
+  })
+
+  it('open owns one CodexProposalStore and returns the same instance via getCurrent()', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir)
+
+    await bookManager.open(rootDir)
+
+    const resolvedRoot = path.resolve(rootDir)
+    const current = bookManager.getCurrent()
+    const proposalStore = testState.codexProposalStoresByRoot.get(resolvedRoot)
+    expect(proposalStore).toBeDefined()
+    expect(current?.codexProposalStore).toBe(proposalStore)
+    expect(bookManager.getCurrent()?.codexProposalStore).toBe(proposalStore)
   })
 
   it('attaches DecisionsLog after open and detaches it after replacement and close (P4-2 BC1)', async () => {

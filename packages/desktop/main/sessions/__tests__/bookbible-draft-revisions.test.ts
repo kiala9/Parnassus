@@ -181,6 +181,39 @@ describe('BookBibleDraftStore revision operations', () => {
     expect(store.read(tmp, 2)?.status).toBe('superseded')
   })
 
+  it('markRevisionFinalTransaction restores the prior final and tracker on undo', () => {
+    store.write(tmp, makeDraft(2, { status: 'final', finalRevision: 1 }))
+    store.markRevisionFinal(tmp, 2, 1)
+    const beforeIndex = store.list(tmp)
+    const beforeOne = store.read(tmp, 1)
+    const beforeTwo = store.read(tmp, 2)
+
+    const transaction = store.markRevisionFinalTransaction(tmp, 1, 1)
+    expect(store.list(tmp).finalIndex).toBe(1)
+    expect(store.read(tmp, 2)?.status).toBe('superseded')
+
+    transaction.undo()
+    transaction.undo()
+    expect(store.list(tmp)).toEqual(beforeIndex)
+    expect(store.read(tmp, 1)).toEqual(beforeOne)
+    expect(store.read(tmp, 2)).toEqual(beforeTwo)
+  })
+
+  it('markRevisionFinalTransaction includes repaired revision content in its undo boundary', () => {
+    store.write(tmp, makeDraft(2, { status: 'final', finalRevision: 1 }))
+    store.markRevisionFinal(tmp, 2, 1)
+    const before = store.read(tmp, 1)
+    const repaired = { ...sampleContent, storyFrame: '格式修复后的故事框架' }
+
+    const transaction = store.markRevisionFinalTransaction(tmp, 1, 1, {
+      content: repaired,
+    })
+    expect(store.read(tmp, 1)?.architectOutput).toEqual(repaired)
+
+    transaction.undo()
+    expect(store.read(tmp, 1)).toEqual(before)
+  })
+
   it('updateRevisionMarkerResult writes markerResult to the target revision', () => {
     const markerResult: MarkerResult = {
       issues: [{

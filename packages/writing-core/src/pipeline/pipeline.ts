@@ -3899,6 +3899,83 @@ export class Pipeline {
     return this.applyBookBibleContent(architectOutput, decidedBy);
   }
 
+  /**
+   * Chapter 0 finalization seam: persist runtime truth and expose an exact
+   * semantic undo for the surrounding book transaction. The finalization
+   * coordinator owns cross-store ordering; this method owns only Pipeline
+   * memory + SnapshotStore truth.
+   */
+  applyBookBibleDraftTransaction(
+    architectOutput: {
+      storyFrame: string;
+      volumeMap: string;
+      roles: string;
+      bookRules: string;
+      pendingHooks: string;
+    },
+    decidedBy = "user",
+  ): { state: RuntimeState; commit: () => void; undo: () => void } {
+    if (this.chapter() > 0) {
+      throw new Error(
+        `Pipeline.applyBookBibleDraftTransaction: bookBible is locked after chapter 1 starts (current chapter: ${this.chapter()})`,
+      );
+    }
+
+    const previous = structuredClone(this.state);
+    const snapshotChapter = this.chapter();
+    const previousSnapshot = this.snapshotStore.get(snapshotChapter);
+    const state = this.applyBookBibleContent(architectOutput, decidedBy, {
+      persist: true,
+      codexSeeded: true,
+      emitLifecycle: false,
+    });
+    let committed = false;
+    let undone = false;
+    return {
+      state,
+      commit: () => {
+        if (committed || undone) return;
+        committed = true;
+        try {
+          this.emitBookBibleAppliedLifecycle(decidedBy);
+        } catch (error) {
+          // The enclosing book transaction is already durably committed.
+          // A post-commit observer failure must not make callers retry the
+          // canonical writes or report a false transaction failure.
+          console.error(
+            "[pipeline] post-commit bookBible lifecycle listener failed:",
+            error,
+          );
+        }
+      },
+      undo: () => {
+        if (undone || committed) return;
+        if (previousSnapshot) {
+          this.persistRuntimeState(previous);
+        } else if (this.snapshotStore.delete) {
+          this.snapshotStore.delete(snapshotChapter);
+          this.state = previous;
+        } else {
+          this.persistRuntimeState(previous);
+        }
+        undone = true;
+      },
+    };
+  }
+
+  private emitBookBibleAppliedLifecycle(decidedBy: string): void {
+    this.bus.emit({
+      type: "proposal.lifecycle",
+      eventId: genId("plf"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: 0,
+      proposalId: genId("bb-apply"),
+      action: "applied",
+      actor: decidedBy,
+    });
+  }
+
   applyLiveBibleEdit(
     architectOutput: {
       storyFrame: string;
@@ -3921,6 +3998,11 @@ export class Pipeline {
       pendingHooks: string;
     },
     decidedBy: string,
+    options: {
+      readonly persist?: boolean;
+      readonly codexSeeded?: boolean;
+      readonly emitLifecycle?: boolean;
+    } = {},
   ): RuntimeState {
     const seedHooks = parsePendingHooksTable(architectOutput.pendingHooks);
     const delta: RuntimeStateDelta = {
@@ -3953,19 +4035,19 @@ export class Pipeline {
       chapter: 0,
     };
 
-    const newState = applyDelta(this.state, delta, { generatedBy: provenance });
-    this.state = newState;
+    const appliedState = applyDelta(this.state, delta, { generatedBy: provenance });
+    const newState = options.codexSeeded
+      ? { ...appliedState, codexSeeded: true }
+      : appliedState;
+    if (options.persist) {
+      this.persistRuntimeState(newState);
+    } else {
+      this.state = newState;
+    }
 
-    this.bus.emit({
-      type: "proposal.lifecycle",
-      eventId: genId("plf"),
-      timestamp: nowIso(),
-      bookId: this.bookId,
-      chapter: 0,
-      proposalId: genId("bb-apply"),
-      action: "applied",
-      actor: decidedBy,
-    });
+    if (options.emitLifecycle !== false) {
+      this.emitBookBibleAppliedLifecycle(decidedBy);
+    }
 
     return newState;
   }

@@ -6,6 +6,7 @@ import {
   ContractViolationError,
   type ChapterContentVersionStore,
   type CodexStore,
+  type CodexProposalStore,
   type EditProposalStore,
   EventBus,
   InMemoryDraftStore,
@@ -50,6 +51,7 @@ type RegisteredHandler = (
 ) => Promise<unknown> | unknown
 
 const fakeCodexStore = {} as CodexStore
+const fakeCodexProposalStore = {} as CodexProposalStore
 const fakeOutlineSnapshotStore = {} as OutlineSnapshotStore
 const fakeChapterContentVersionStore = {} as ChapterContentVersionStore
 const fakeEditProposalStore = {} as EditProposalStore
@@ -99,8 +101,9 @@ const fakeBroadcast = vi.fn()
 function makeFakePipeline(opts: {
   mainResult?: BookBibleReviewResult | Error
   relevanceResult?: { passed: boolean; rationale: string } | Error
-}): Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'> {
+}): Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer' | 'chapter'> {
   return {
+    chapter: vi.fn(() => 0),
     invokeFoundationReviewer: vi.fn(async () => {
       if (opts.mainResult instanceof Error) throw opts.mainResult
       return opts.mainResult ?? mockMainResult()
@@ -283,11 +286,25 @@ function registerWithBook(
       pipeline: pipeline as unknown as Pipeline,
       summary: makeBookSummary(bookId, root),
       codexStore: fakeCodexStore,
+      codexProposalStore: fakeCodexProposalStore,
       outlineSnapshotStore: fakeOutlineSnapshotStore,
       chapterContentVersionStore: fakeChapterContentVersionStore,
       editProposalStore: fakeEditProposalStore,
     }),
     broadcast: fakeBroadcast,
+    finalizeArchitectDraft: (input) => {
+      const target = pipeline as unknown as {
+        applyBookBibleDraft?: (projection: unknown, decidedBy: string) => void
+      }
+      target.applyBookBibleDraft?.(input.runtimeProjection, 'user')
+      bookBibleDraftStore.markRevisionFinalTransaction(
+        input.bookRoot,
+        input.draftIndex,
+        input.revision,
+        { content: input.content, formatReport: input.formatReport },
+      )
+      return { mode: 'applied', changedIds: [], conflicts: [] }
+    },
   })
 }
 
@@ -7815,6 +7832,7 @@ describe('bookbible cycle abort + rollback (B5-B9, B12, B13)', () => {
       summary: makeBookSummary(bookId, tmpRoot),
       pipeline: pipeline as unknown as Pipeline,
       codexStore: fakeCodexStore,
+      codexProposalStore: fakeCodexProposalStore,
       outlineSnapshotStore: fakeOutlineSnapshotStore,
       chapterContentVersionStore: fakeChapterContentVersionStore,
       editProposalStore: fakeEditProposalStore,
