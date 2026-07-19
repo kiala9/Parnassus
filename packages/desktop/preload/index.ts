@@ -31,6 +31,8 @@ import type {
   CodexChangedEvent,
   CodexHistoryRef,
   CodexIntegrityReport,
+  // ── P9 proposal review
+  CodexProposalUpdatedEvent,
 } from '../shared/ipc-contract'
 import type { ChatMessageMetadata, Session, SessionRef, UiState } from '../shared/session'
 import type {
@@ -912,6 +914,30 @@ const api = {
       ipcRenderer.on('event:codex-changed', handler)
       return () => ipcRenderer.removeListener('event:codex-changed', handler)
     },
+  },
+  codexProposal: {
+    list: (
+      input: IpcRequest['codex-proposal:list'],
+    ): Promise<IpcResponse['codex-proposal:list']> =>
+      ipcRenderer.invoke('codex-proposal:list', input),
+    read: (
+      input: IpcRequest['codex-proposal:read'],
+    ): Promise<IpcResponse['codex-proposal:read']> =>
+      ipcRenderer.invoke('codex-proposal:read', input),
+    accept: (
+      input: IpcRequest['codex-proposal:accept'],
+    ): Promise<IpcResponse['codex-proposal:accept']> =>
+      ipcRenderer.invoke('codex-proposal:accept', input),
+    acceptEdited: (
+      input: IpcRequest['codex-proposal:accept-edited'],
+    ): Promise<IpcResponse['codex-proposal:accept-edited']> =>
+      ipcRenderer.invoke('codex-proposal:accept-edited', input),
+    reject: (
+      input: IpcRequest['codex-proposal:reject'],
+    ): Promise<IpcResponse['codex-proposal:reject']> =>
+      ipcRenderer.invoke('codex-proposal:reject', input),
+    onChange: (cb: (payload: CodexProposalUpdatedEvent) => void): (() => void) =>
+      subscribe('event:codex-proposal-updated', cb),
   },
   editProposal: {
     create: (

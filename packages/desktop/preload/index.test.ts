@@ -5,9 +5,11 @@ import { describe, it, expect, vi, beforeAll } from 'vitest'
 // has drifted before (window.muses.editorPrompt and window.muses.fs.writeFile
 // were both declared in global.d.ts long before the bridge actually exposed
 // them, so typecheck stayed green while the call threw at runtime).
-const { exposed, invoke } = vi.hoisted(() => ({
+const { exposed, invoke, on, removeListener } = vi.hoisted(() => ({
   exposed: {} as Record<string, any>,
   invoke: vi.fn(() => Promise.resolve()),
+  on: vi.fn(),
+  removeListener: vi.fn(),
 }))
 
 vi.mock('electron', () => ({
@@ -19,8 +21,8 @@ vi.mock('electron', () => ({
   ipcRenderer: {
     invoke,
     send: vi.fn(),
-    on: vi.fn(),
-    removeListener: vi.fn(),
+    on,
+    removeListener,
     setMaxListeners: vi.fn(),
   },
 }))
@@ -184,5 +186,80 @@ describe('preload outline proposal bridge surface', () => {
     invoke.mockClear()
     await exposed.muses.outline.acknowledgeImpacts(input)
     expect(invoke).toHaveBeenCalledWith('outline:acknowledge-impacts', input)
+  })
+})
+
+describe('preload muses.codexProposal bridge surface', () => {
+  it('exposes five invoke helpers and onChange (no upsert)', () => {
+    expect(typeof exposed.muses.codexProposal.list).toBe('function')
+    expect(typeof exposed.muses.codexProposal.read).toBe('function')
+    expect(typeof exposed.muses.codexProposal.accept).toBe('function')
+    expect(typeof exposed.muses.codexProposal.acceptEdited).toBe('function')
+    expect(typeof exposed.muses.codexProposal.reject).toBe('function')
+    expect(typeof exposed.muses.codexProposal.onChange).toBe('function')
+    expect(exposed.muses.codexProposal.upsert).toBeUndefined()
+  })
+
+  it('invokes list/read/accept/accept-edited/reject channels with typed payloads', async () => {
+    invoke.mockClear()
+    await exposed.muses.codexProposal.list({ bookId: 'book-1', status: 'pending' })
+    expect(invoke).toHaveBeenCalledWith('codex-proposal:list', {
+      bookId: 'book-1',
+      status: 'pending',
+    })
+
+    invoke.mockClear()
+    await exposed.muses.codexProposal.read({ bookId: 'book-1', proposalId: 'p1' })
+    expect(invoke).toHaveBeenCalledWith('codex-proposal:read', {
+      bookId: 'book-1',
+      proposalId: 'p1',
+    })
+
+    invoke.mockClear()
+    await exposed.muses.codexProposal.accept({ bookId: 'book-1', proposalId: 'p1' })
+    expect(invoke).toHaveBeenCalledWith('codex-proposal:accept', {
+      bookId: 'book-1',
+      proposalId: 'p1',
+    })
+
+    const edits = [
+      { intentIndex: 0, field: 'data.currentLocation', edit: { kind: 'set', value: '皇城' } },
+      { intentIndex: 0, field: 'data.currentState', edit: { kind: 'unset' } },
+    ]
+    invoke.mockClear()
+    await exposed.muses.codexProposal.acceptEdited({
+      bookId: 'book-1',
+      proposalId: 'p1',
+      edits,
+    })
+    expect(invoke).toHaveBeenCalledWith('codex-proposal:accept-edited', {
+      bookId: 'book-1',
+      proposalId: 'p1',
+      edits,
+    })
+
+    invoke.mockClear()
+    await exposed.muses.codexProposal.reject({
+      bookId: 'book-1',
+      proposalId: 'p1',
+      reason: 'no',
+    })
+    expect(invoke).toHaveBeenCalledWith('codex-proposal:reject', {
+      bookId: 'book-1',
+      proposalId: 'p1',
+      reason: 'no',
+    })
+  })
+
+  it('onChange subscribes to event:codex-proposal-updated and unsubscribe removes listener', () => {
+    on.mockClear()
+    removeListener.mockClear()
+    const cb = vi.fn()
+    const off = exposed.muses.codexProposal.onChange(cb)
+    expect(on).toHaveBeenCalledWith('event:codex-proposal-updated', expect.any(Function))
+    const handler = on.mock.calls.find((call) => call[0] === 'event:codex-proposal-updated')?.[1]
+    expect(typeof handler).toBe('function')
+    off()
+    expect(removeListener).toHaveBeenCalledWith('event:codex-proposal-updated', handler)
   })
 })

@@ -24,6 +24,7 @@ import type {
   BookBibleFormatReport,
   BookBibleSemanticTarget,
   CandidateToken,
+  CodexChangeProposal,
   CodexEntry,
   CodexEntryInput,
   ContinuityIntervalSuggestion,
@@ -903,6 +904,68 @@ export interface CodexChangedEvent {
   reason: CodexChangeReason
 }
 
+/**
+ * P9 proposal-review wire edit — explicit set/unset discriminant.
+ * Do not encode unset as `value: undefined`.
+ */
+export type CodexProposalFieldEdit =
+  | {
+      intentIndex: number
+      field: string
+      edit: { kind: 'set'; value: unknown }
+    }
+  | {
+      intentIndex: number
+      field: string
+      edit: { kind: 'unset' }
+    }
+
+/** One field path after three-way compare (review UI row). */
+export interface CodexProposalFieldRow {
+  intentIndex: number
+  field: string
+  base: unknown
+  current: unknown
+  proposed: unknown
+  evidence: string
+  outcome: 'apply' | 'noop' | 'conflict'
+}
+
+export interface CodexProposalReviewConflict {
+  intentIndex: number
+  field: string
+  reason: string
+  base: unknown
+  current: unknown
+  proposed: unknown
+}
+
+/** `codex-proposal:read` detail payload. */
+export interface CodexProposalReviewDetail {
+  proposal: CodexChangeProposal
+  rows: CodexProposalFieldRow[]
+  conflicts: CodexProposalReviewConflict[]
+}
+
+/** Accept / accept-edited / reject decision payload. */
+export interface CodexProposalDecisionResult {
+  outcome: 'applied' | 'noop' | 'conflict'
+  proposal: CodexChangeProposal
+  changedIds: string[]
+  rows: CodexProposalFieldRow[]
+  conflicts: CodexProposalReviewConflict[]
+}
+
+export type CodexProposalUpdatedReason = 'accept' | 'accept-edited' | 'reject'
+
+export interface CodexProposalUpdatedEvent {
+  bookId: string
+  proposalId: string
+  proposal: CodexChangeProposal
+  reason: CodexProposalUpdatedReason
+  changedIds: string[]
+}
+
 /** `event:outliner-complete` payload. `bookId` lets the renderer's per-book
  *  useOutlinerRun hook filter events from a different book's run. */
 export interface OutlinerCompletePayload {
@@ -1328,6 +1391,17 @@ export interface IpcRequest {
   'codex:seed-status': { bookId: string }
   'codex:integrity': { bookId: string }
 
+  // P9 proposal review — renderer may list/read/decide; never upsert from renderer
+  'codex-proposal:list': { bookId: string; status?: CodexChangeProposal['status'] }
+  'codex-proposal:read': { bookId: string; proposalId: string }
+  'codex-proposal:accept': { bookId: string; proposalId: string }
+  'codex-proposal:accept-edited': {
+    bookId: string
+    proposalId: string
+    edits: CodexProposalFieldEdit[]
+  }
+  'codex-proposal:reject': { bookId: string; proposalId: string; reason?: string }
+
   // P8-3 S3: anchored edit proposals
   'edit-proposal:create': {
     bookId: string
@@ -1623,6 +1697,13 @@ export interface IpcResponse {
   }
   'codex:integrity': CodexIntegrityReport
 
+  // P9 proposal review
+  'codex-proposal:list': CodexChangeProposal[]
+  'codex-proposal:read': CodexProposalReviewDetail | null
+  'codex-proposal:accept': CodexProposalDecisionResult
+  'codex-proposal:accept-edited': CodexProposalDecisionResult
+  'codex-proposal:reject': CodexProposalDecisionResult
+
   // P8-3 S3: anchored edit proposals
   'edit-proposal:create': EditProposal
   'edit-proposal:list': EditProposal[]
@@ -1881,6 +1962,7 @@ export interface RendererEvents {
     proposal: EditProposal
     reason: 'create' | 'resolve' | 'apply' | 'revert' | 'rebase'
   }
+  'event:codex-proposal-updated': CodexProposalUpdatedEvent
   'event:bookbible-draft-deleted': {
     bookId: string
     index: number

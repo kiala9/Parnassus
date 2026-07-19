@@ -29,6 +29,8 @@ import type {
   CodexChangedEvent,
   CodexHistoryRef,
   CodexIntegrityReport,
+  // ── P9 proposal review
+  CodexProposalUpdatedEvent,
   // ── live-runs contract (Agents Kanban)
   LiveRun,
   LiveRunCommand,
@@ -501,6 +503,24 @@ declare global {
         seedStatus: (bookId: string) => Promise<IpcResponse['codex:seed-status']>
         integrity: (bookId: string) => Promise<CodexIntegrityReport>
         onChange: (cb: (payload: CodexChangedEvent) => void) => () => void
+      }
+      codexProposal: {
+        list: (
+          input: IpcRequest['codex-proposal:list'],
+        ) => Promise<IpcResponse['codex-proposal:list']>
+        read: (
+          input: IpcRequest['codex-proposal:read'],
+        ) => Promise<IpcResponse['codex-proposal:read']>
+        accept: (
+          input: IpcRequest['codex-proposal:accept'],
+        ) => Promise<IpcResponse['codex-proposal:accept']>
+        acceptEdited: (
+          input: IpcRequest['codex-proposal:accept-edited'],
+        ) => Promise<IpcResponse['codex-proposal:accept-edited']>
+        reject: (
+          input: IpcRequest['codex-proposal:reject'],
+        ) => Promise<IpcResponse['codex-proposal:reject']>
+        onChange: (cb: (payload: CodexProposalUpdatedEvent) => void) => () => void
       }
       editProposal: {
         create: (
