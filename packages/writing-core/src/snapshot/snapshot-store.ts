@@ -37,6 +37,17 @@ export interface ChapterSnapshot {
 
 export interface SnapshotStore {
   commit(snapshot: ChapterSnapshot): void;
+  /**
+   * Optional P9·SEED truth-only re-persist (markCodexSeeded / persistRuntimeState).
+   * When absent, callers fall back to full carry-forward commit (#104961).
+   * Atomic on disk when implemented: sibling-temp truth rename, or staged dir.
+   * Memory updates only after durable success.
+   */
+  commitTruthOnly?(input: {
+    chapter: number;
+    truth: RuntimeState;
+    base?: ChapterSnapshot;
+  }): void;
   get(chapter: number): ChapterSnapshot | undefined;
   list(): readonly ChapterSnapshot[];
   /**
@@ -59,6 +70,24 @@ export class InMemorySnapshotStore implements SnapshotStore {
 
   commit(snapshot: ChapterSnapshot): void {
     this.snapshots.set(snapshot.chapter, snapshot);
+  }
+
+  commitTruthOnly(input: {
+    chapter: number
+    truth: RuntimeState
+    base?: ChapterSnapshot
+  }): void {
+    const prev = this.snapshots.get(input.chapter) ?? input.base;
+    this.snapshots.set(input.chapter, {
+      chapter: input.chapter,
+      ...(prev?.title !== undefined ? { title: prev.title } : {}),
+      text: prev?.text ?? "",
+      truth: input.truth,
+      candidates: prev?.candidates,
+      traces: prev?.traces ?? [],
+      committedAt: prev?.committedAt ?? new Date().toISOString(),
+      promptVersions: prev?.promptVersions ?? {},
+    });
   }
 
   get(chapter: number): ChapterSnapshot | undefined {

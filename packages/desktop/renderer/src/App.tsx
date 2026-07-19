@@ -458,7 +458,10 @@ function AppContent() {
           <BookshelfPage onClose={() => setActiveView('workshop')} />
         </div>
       ) : (
-        <OutlinerRunProvider bookId={currentBook?.bookId ?? null}>
+        <OutlinerRunProvider
+          bookId={currentBook?.bookId ?? null}
+          lastOpenedAt={currentBook?.lastOpenedAt ?? null}
+        >
           <CanvasView
             activeSessionId={activeTabId}
             onToggleRightSidebar={() => setRightOpen((o) => !o)}

@@ -19,6 +19,7 @@ export * from "./codex/fs-codex-store.js";
 export * from "./codex/codex-id.js";
 export * from "./codex/project.js";
 export * from "./codex/seed.js";
+export * from "./codex/book-transaction.js";
 export * from "./codex/route-delta.js";
 export * from "./codex/roles-source.js";
 export {

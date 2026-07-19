@@ -1268,6 +1268,8 @@ export interface IpcRequest {
   'codex:delete': { bookId: string; id: string }
   'codex:history': { bookId: string; id: string }
   'codex:seed': { bookId: string }
+  /** P9·SEED: eligibility for 设定稿→秘典 import (never BookSummary). */
+  'codex:seed-status': { bookId: string }
   'codex:integrity': { bookId: string }
 
   // P8-3 S3: anchored edit proposals
@@ -1539,7 +1541,30 @@ export interface IpcResponse {
   'codex:upsert': CodexEntry
   'codex:delete': { deleted: boolean; report: CodexIntegrityReport }
   'codex:history': CodexHistoryRef[]
-  'codex:seed': { seeded: number }
+  'codex:seed': {
+    ok: boolean
+    seeded: number
+    patched: number
+    markedSeeded: boolean
+    error?: string
+    code?: string
+  }
+  'codex:seed-status': {
+    status: 'eligible' | 'not-needed' | 'blocked'
+    counts: {
+      candidates: number
+      create: number
+      patchMissing: number
+      alreadyCovered: number
+      preservedManual: number
+      blockers: number
+    }
+    blockers: Array<{
+      code: string
+      message: string
+      entryId?: string
+    }>
+  }
   'codex:integrity': CodexIntegrityReport
 
   // P8-3 S3: anchored edit proposals

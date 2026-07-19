@@ -84,9 +84,20 @@ export function NotificationCenterHub({
     }
     sections.get(key)!.items.push(item)
   }
-  const sortedSections = [...sections.values()].sort(
-    (a, b) => b.priority - a.priority,
-  )
+  const sortedSections = [...sections.values()]
+    .map((section) => ({
+      ...section,
+      items: [...section.items].sort((a, b) => {
+        const pa = handlers[a.kind]?.priority ?? 0
+        const pb = handlers[b.kind]?.priority ?? 0
+        if (pb !== pa) return pb - pa
+        return a.createdAt.localeCompare(b.createdAt)
+      }),
+    }))
+    .sort((a, b) => b.priority - a.priority)
+
+  // is-primary = first card in display order (not raw items[0])
+  const primaryItemId = sortedSections[0]?.items[0]?.id
 
   if (items.length === 0) {
     return <p className="ncp-empty">暂无通知</p>
@@ -108,7 +119,7 @@ export function NotificationCenterHub({
             const content: NotificationContent | null = customBody
               ? null
               : handler.describe(item.data)
-            const isFirst = item.id === items[0]?.id
+            const isFirst = item.id === primaryItemId
             const primaryClass = isFirst ? 'is-primary' : ''
             const toneClass = content?.tone ? `cc-tone-${content.tone}` : ''
             return (

@@ -107,6 +107,20 @@ vi.mock('./outline-workshop/CodexScreen', () => ({
   ),
 }))
 
+// PipelineConsoleButton → useNotificationFeed needs OutlinerRunCtx + seed
+// provider. This suite asserts CanvasView composition, not the feed — stub
+// unreadCount (same pattern as CanvasUtilityBar.outline-workshop.test.tsx).
+vi.mock('./notifications/use-notification-feed.js', () => ({
+  useNotificationFeed: () => ({
+    items: [],
+    unreadCount: 0,
+    actionContext: {},
+    message: null,
+    setMessage: vi.fn(),
+    onActionError: vi.fn(),
+  }),
+}))
+
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()

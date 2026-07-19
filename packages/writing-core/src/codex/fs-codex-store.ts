@@ -126,11 +126,12 @@ export class CodexStore {
     return (this.index.byName.get(nameOrAlias) ?? []).map((id) => this.entries.get(id)!);
   }
 
-  private writeAtomic(entry: CodexEntry): void {
+  private writeAtomic(entry: CodexEntry, tmpTrack?: string[]): void {
     const dir = this.codexDir();
     mkdirSync(dir, { recursive: true });
     const file = join(dir, codexEntryFilename(entry.id));
     const tmp = `${file}.tmp`;
+    tmpTrack?.push(tmp);
     writeFileSync(tmp, JSON.stringify(entry, null, 2), "utf8");
     renameSync(tmp, file);
   }
@@ -142,8 +143,183 @@ export class CodexStore {
   }
 
   upsert(input: CodexEntryInput, source?: CodexEntrySource): CodexEntry {
+    const prepared = this.prepareUpsert(input, source);
+    if (prepared.prev) this.snapshotHistory(prepared.prev);
+    this.writeAtomic(prepared.next);
+    this.put(prepared.next);
+    return prepared.next;
+  }
+
+  /**
+   * Batch upsert with staging + full rollback (#104257 / #104497).
+   * - Disk first, then memory put (tracked for mid-put rollback).
+   * - History: snapshot pre-existing bytes; restore or delete on undo.
+   * - Tmp debris cleaned; dirs created solely by this batch removed if empty.
+   * - Rollback errors surface as AggregateError (not swallowed).
+   */
+  applyBatch(
+    ops: ReadonlyArray<{ input: CodexEntryInput; source?: CodexEntrySource }>,
+  ): { entries: CodexEntry[]; undo: () => void } {
+    if (ops.length === 0) {
+      return { entries: [], undo: () => undefined };
+    }
+
+    const prepared = ops.map((op) => this.prepareUpsert(op.input, op.source));
+
+    type FileSnap = { path: string; prevBytes: Buffer | null };
+    type HistSnap = { path: string; prevBytes: Buffer | null };
+    const fileSnaps: FileSnap[] = [];
+    const historySnaps: HistSnap[] = [];
+    const tmpPaths: string[] = [];
+    const createdDirs: string[] = [];
+    /** Entries successfully put during this batch (for mid-put undo). */
+    const putApplied: Array<{ next: CodexEntry; prev: CodexEntry | null }> = [];
+
+    const ensureDir = (dir: string): void => {
+      if (!existsSync(dir)) {
+        mkdirSync(dir, { recursive: true });
+        createdDirs.push(dir);
+      } else {
+        mkdirSync(dir, { recursive: true });
+      }
+    };
+
+    const restoreOneMemory = (p: { next: CodexEntry; prev: CodexEntry | null }): void => {
+      if (p.prev) this.put(p.prev);
+      else if (this.entries.has(p.next.id)) {
+        this.unindex(p.next);
+        this.entries.delete(p.next.id);
+      }
+    };
+
+    const restoreMemory = (): void => {
+      for (const p of [...putApplied].reverse()) restoreOneMemory(p);
+      putApplied.length = 0;
+    };
+
+    const rollbackDisk = (): void => {
+      const errors: Error[] = [];
+      const attempt = (label: string, fn: () => void): void => {
+        try {
+          fn();
+        } catch (e) {
+          errors.push(e instanceof Error ? e : new Error(`${label}: ${String(e)}`));
+        }
+      };
+      for (const snap of [...fileSnaps].reverse()) {
+        attempt(`restore ${snap.path}`, () => {
+          if (snap.prevBytes === null) {
+            if (existsSync(snap.path)) rmSync(snap.path);
+          } else {
+            writeFileSync(snap.path, snap.prevBytes);
+          }
+        });
+      }
+      for (const h of [...historySnaps].reverse()) {
+        attempt(`history ${h.path}`, () => {
+          if (h.prevBytes === null) {
+            if (existsSync(h.path)) rmSync(h.path);
+          } else {
+            writeFileSync(h.path, h.prevBytes);
+          }
+        });
+      }
+      for (const tmp of tmpPaths) {
+        attempt(`tmp ${tmp}`, () => {
+          if (existsSync(tmp)) rmSync(tmp);
+        });
+      }
+      // Remove dirs we created if now empty (deepest first). Skip if residue remains.
+      for (const dir of [...createdDirs].reverse()) {
+        attempt(`rmdir ${dir}`, () => {
+          if (!existsSync(dir)) return;
+          if (readdirSync(dir).length === 0) {
+            rmSync(dir, { recursive: true, force: true });
+          }
+        });
+      }
+      if (errors.length > 0) {
+        throw new AggregateError(errors, `applyBatch rollback failed (${errors.length} error(s))`);
+      }
+    };
+
+    const undo = (): void => {
+      // Always attempt restoreMemory even if rollbackDisk fails (#104783).
+      let diskErr: unknown;
+      try {
+        rollbackDisk();
+      } catch (e) {
+        diskErr = e;
+      }
+      let memErr: unknown;
+      try {
+        restoreMemory();
+      } catch (e) {
+        memErr = e;
+      }
+      if (diskErr && memErr) {
+        throw new AggregateError(
+          [
+            diskErr instanceof Error ? diskErr : new Error(String(diskErr)),
+            memErr instanceof Error ? memErr : new Error(String(memErr)),
+          ],
+          "applyBatch undo: disk and memory restore both failed",
+        );
+      }
+      if (diskErr) throw diskErr;
+      if (memErr) throw memErr;
+    };
+
+    try {
+      ensureDir(this.codexDir());
+      for (const p of prepared) {
+        if (p.prev) {
+          const histDir = join(
+            this.historyDir(),
+            codexEntryFilename(p.prev.id).replace(/\.json$/, ""),
+          );
+          ensureDir(histDir);
+          const histPath = join(histDir, `${p.prev.version}.json`);
+          const prevHist = existsSync(histPath) ? readFileSync(histPath) : null;
+          historySnaps.push({ path: histPath, prevBytes: prevHist });
+          writeFileSync(histPath, JSON.stringify(p.prev, null, 2), "utf8");
+        }
+        const file = join(this.codexDir(), codexEntryFilename(p.next.id));
+        const prevBytes = existsSync(file) ? readFileSync(file) : null;
+        fileSnaps.push({ path: file, prevBytes });
+        this.writeAtomic(p.next, tmpPaths);
+      }
+      // Memory put after disk — track each put for mid-put failure
+      for (const p of prepared) {
+        this.put(p.next);
+        putApplied.push(p);
+      }
+      return {
+        entries: prepared.map((p) => p.next),
+        undo,
+      };
+    } catch (e) {
+      try {
+        undo();
+      } catch (rollbackErr) {
+        throw new AggregateError(
+          [
+            e instanceof Error ? e : new Error(String(e)),
+            rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr)),
+          ],
+          "applyBatch failed and rollback also failed",
+        );
+      }
+      throw e;
+    }
+  }
+
+  private prepareUpsert(
+    input: CodexEntryInput,
+    source?: CodexEntrySource,
+  ): { next: CodexEntry; prev: CodexEntry | null } {
     const id = input.id ?? makeCodexId(input.kind);
-    const existing = this.entries.get(id);
+    const existing = this.entries.get(id) ?? null;
     const now = new Date().toISOString();
     const candidate = {
       ...input,
@@ -159,10 +335,7 @@ export class CodexStore {
       updatedAt: now,
     };
     const entry = CodexEntrySchema.parse(candidate);
-    if (existing) this.snapshotHistory(existing);
-    this.writeAtomic(entry);
-    this.put(entry);
-    return entry;
+    return { next: entry, prev: existing };
   }
 
   history(id: string): CodexEntryVersionRef[] {

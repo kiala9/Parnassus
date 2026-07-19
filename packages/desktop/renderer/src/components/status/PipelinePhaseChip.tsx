@@ -4,9 +4,14 @@ import {
 } from '../../hooks/use-pipeline-status'
 import { useContinuityNotifications } from '../../hooks/use-continuity-notifications'
 
-export function PipelinePhaseChip() {
+/**
+ * @param unreadCount — when provided (Pipeline button from shared feed), drives
+ *   the nonintrusive badge. Otherwise falls back to continuity-only pendingCount.
+ */
+export function PipelinePhaseChip({ unreadCount }: { unreadCount?: number } = {}) {
   const status = usePipelineStatus()
-  const { pendingCount } = useContinuityNotifications()
+  const { pendingCount: continuityPending } = useContinuityNotifications()
+  const pendingCount = unreadCount ?? continuityPending
   const label = pipelineStatusLabel(status)
   const isRunning =
     status.phase !== 'idle' &&

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { ContinuityIntervalSuggestion, OutlinerProposal } from '@muses/writing-contracts'
-import { IconTrending, IconGitBranch } from '../../icons.js'
+import { IconTrending, IconGitBranch, IconImport } from '../../icons.js'
 
 // ── 契约（halo Q1 加厚版，P9-extensible）─────────────────────────────
 export interface NotificationContent {
@@ -49,7 +49,9 @@ export interface NotificationActionContext {
   readonly onOpenWorkshop?: () => void
   readonly requestOpenRunReview?: (runId: string, focus?: 'revise' | 'continuity' | 'story-conflict') => void
   // P9·RECON-POLICY will add: readonly requestOpenCodexReview?: (id: string) => void
-  // P9·SEED will add: readonly requestSeedImport?: () => void
+  readonly requestSeedImport?: () => Promise<void>
+  /** Later — hide for current book-open epoch only. */
+  readonly dismissSeedImport?: () => void
 }
 
 export interface NotificationTypeHandler<TData = unknown> {
@@ -156,6 +158,53 @@ function outlineModeLabel(mode: OutlinerProposal['mode']): string {
   }
 }
 
+export interface CodexSeedImportData {
+  readonly bookId: string
+  readonly create: number
+  readonly patchMissing: number
+  readonly alreadyCovered?: number
+  readonly candidates?: number
+}
+
+/** P9·SEED — 设定稿导入秘典（accept → shallow seed; Later = epoch hide）. */
+export const codexSeedImportHandler: NotificationTypeHandler<CodexSeedImportData> = {
+  kind: 'codex-seed-import',
+  sectionLabel: '设定稿导入秘典',
+  priority: 15,
+  describe: (data) => {
+    const wouldAdd = data.create + data.patchMissing
+    return {
+      title: '从设定稿导入秘典',
+      description:
+        wouldAdd > 0
+          ? `可按当前进度导入约 ${wouldAdd} 条设定（新建 ${data.create} · 补缺 ${data.patchMissing}）`
+          : '可按当前进度将设定稿导入秘典（浅导入）',
+      icon: <IconImport size={14} aria-hidden="true" />,
+      status: 'pending',
+      tone: 'info',
+      badges: [{ label: '按当前进度', tone: 'neutral' }],
+    }
+  },
+  actions: (_item, ctx) => [
+    {
+      id: 'accept',
+      label: '导入',
+      variant: 'primary',
+      onClick: async () => {
+        await ctx.requestSeedImport?.()
+      },
+    },
+    {
+      id: 'later',
+      label: '稍后',
+      variant: 'ghost',
+      onClick: () => {
+        ctx.dismissSeedImport?.()
+      },
+    },
+  ],
+}
+
 import {
   reviseGateHandler,
   continuityGateHandler,
@@ -169,6 +218,8 @@ export const NOTIFICATION_TYPE_HANDLERS: Record<string, NotificationTypeHandler>
     continuityIntervalHandler as NotificationTypeHandler,
   [outlineProposalHandler.kind]:
     outlineProposalHandler as NotificationTypeHandler,
+  [codexSeedImportHandler.kind]:
+    codexSeedImportHandler as NotificationTypeHandler,
   [reviseGateHandler.kind]:
     reviseGateHandler as NotificationTypeHandler,
   [continuityGateHandler.kind]:
@@ -177,3 +228,15 @@ export const NOTIFICATION_TYPE_HANDLERS: Record<string, NotificationTypeHandler>
     storyConflictHandler as NotificationTypeHandler,
 }
 
+/** Higher priority first — shared by feed + Console primary + Hub is-primary. */
+export function sortNotificationItemsByPriority(
+  items: ReadonlyArray<NotificationItem>,
+  handlers: Record<string, NotificationTypeHandler> = NOTIFICATION_TYPE_HANDLERS,
+): NotificationItem[] {
+  return [...items].sort((a, b) => {
+    const pa = handlers[a.kind]?.priority ?? 0
+    const pb = handlers[b.kind]?.priority ?? 0
+    if (pb !== pa) return pb - pa
+    return a.createdAt.localeCompare(b.createdAt)
+  })
+}

@@ -14,6 +14,7 @@ import type { ProposalMode, OutlinerProposal } from '@muses/writing-contracts'
 import { useOutlinerRun, type UseOutlinerRunResult } from './hooks/useOutlinerRun.js'
 import { useOutline } from './hooks/useOutline.js'
 import { useLiveRuns } from '../../../hooks/use-live-runs.js'
+import { CodexSeedNotificationProvider } from '../notifications/codex-seed-notification-context.js'
 
 export interface OutlinerActiveRun {
   readonly mode: ProposalMode
@@ -35,10 +36,16 @@ const OutlinerRunContext = createContext<OutlinerRunContextValue | null>(null)
 
 export interface OutlinerRunProviderProps {
   readonly bookId: string | null
+  /** Book-open identity for P9·SEED Later (from App current BookSummary). */
+  readonly lastOpenedAt?: string | null
   readonly children: ReactNode
 }
 
-export function OutlinerRunProvider({ bookId, children }: OutlinerRunProviderProps) {
+export function OutlinerRunProvider({
+  bookId,
+  lastOpenedAt = null,
+  children,
+}: OutlinerRunProviderProps) {
   const { doc } = useOutline(bookId)
   const outlinerRun = useOutlinerRun(bookId ?? '', doc?.version ?? 0)
   const [activeRun, setActiveRun] = useState<OutlinerActiveRun | null>(null)
@@ -124,7 +131,9 @@ export function OutlinerRunProvider({ bookId, children }: OutlinerRunProviderPro
   }
   return (
     <OutlinerRunContext.Provider value={value}>
-      {children}
+      <CodexSeedNotificationProvider bookId={bookId} lastOpenedAt={lastOpenedAt ?? null}>
+        {children}
+      </CodexSeedNotificationProvider>
     </OutlinerRunContext.Provider>
   )
 }

@@ -491,7 +491,8 @@ declare global {
           id: string,
         ) => Promise<{ deleted: boolean; report: CodexIntegrityReport }>
         history: (bookId: string, id: string) => Promise<CodexHistoryRef[]>
-        seed: (bookId: string) => Promise<{ seeded: number }>
+        seed: (bookId: string) => Promise<IpcResponse['codex:seed']>
+        seedStatus: (bookId: string) => Promise<IpcResponse['codex:seed-status']>
         integrity: (bookId: string) => Promise<CodexIntegrityReport>
         onChange: (cb: (payload: CodexChangedEvent) => void) => () => void
       }

@@ -28,7 +28,12 @@ beforeEach(() => {
         list: vi.fn().mockResolvedValue([entry]),
         upsert: vi.fn().mockResolvedValue(entry),
         delete: vi.fn().mockResolvedValue({ deleted: true, report: { internalDangling: [] } }),
-        seed: vi.fn().mockResolvedValue({ seeded: 2 }),
+        seed: vi.fn().mockResolvedValue({
+          ok: true,
+          seeded: 2,
+          patched: 0,
+          markedSeeded: true,
+        }),
         onChange: vi.fn().mockReturnValue(() => {}),
       },
     },
@@ -57,5 +62,38 @@ describe('useCodex', () => {
     const { result } = renderHook(() => useCodex(null))
     expect(result.current.entries).toEqual([])
     expect(result.current.loading).toBe(false)
+  })
+
+  it('seed ok:true returns seeded and reloads', async () => {
+    const { result } = renderHook(() => useCodex('b'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    let seeded = -1
+    await act(async () => {
+      seeded = await result.current.seed()
+    })
+    expect(seeded).toBe(2)
+    expect(window.muses?.codex.seed).toHaveBeenCalledWith('b')
+    expect(window.muses?.codex.list).toHaveBeenCalled()
+    expect(result.current.error).toBeNull()
+  })
+
+  it('seed ok:false sets error and throws — no false success', async () => {
+    vi.mocked(window.muses!.codex.seed).mockResolvedValueOnce({
+      ok: false,
+      seeded: 0,
+      patched: 0,
+      markedSeeded: false,
+      error: 'blocked',
+      code: 'seed_blocked',
+    })
+    const { result } = renderHook(() => useCodex('b'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    const listCallsAfterMount = vi.mocked(window.muses!.codex.list).mock.calls.length
+    await act(async () => {
+      await expect(result.current.seed()).rejects.toThrow(/blocked/)
+    })
+    expect(result.current.error).toBe('blocked')
+    // Must not reload on failure (would look like success side-effect)
+    expect(vi.mocked(window.muses!.codex.list).mock.calls.length).toBe(listCallsAfterMount)
   })
 })

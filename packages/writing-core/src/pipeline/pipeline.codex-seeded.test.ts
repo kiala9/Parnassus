@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, afterEach } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { emptyRuntimeState } from "@muses/writing-contracts";
 import { EventBus } from "../events/event-bus.js";
 import { MockAgentRuntime } from "../llm/pi-mock.js";
 import { Router } from "../routing/router.js";
 import type { RouterConfig } from "@muses/writing-contracts";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
+import { FileSystemSnapshotStore } from "../snapshot/fs-snapshot-store.js";
+import type { SnapshotStore } from "../snapshot/snapshot-store.js";
 import { AgentRegistry } from "./agent-registry.js";
 import { Pipeline } from "./pipeline.js";
 
@@ -90,5 +95,80 @@ describe("Pipeline.markCodexSeeded", () => {
     // text/truth carried forward too.
     expect(after?.text).toBe("已有正文");
     expect(after?.truth.codexSeeded).toBe(true);
+  });
+
+  it("#104497 (c) failing store commit leaves Pipeline + snapshot memory unflipped", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "mark-seed-fail-"));
+    try {
+      const snapshotStore = new FileSystemSnapshotStore({ rootDir: tmp });
+      const h = buildHarness();
+      const pipe = new Pipeline({
+        bus: h.bus,
+        router: h.router,
+        snapshotStore,
+        registry: h.registry,
+        runtime: h.runtime,
+        bookId: "book",
+        initialState: emptyRuntimeState(),
+      });
+      pipe.beginChapter(1);
+      seedSnapshot(snapshotStore as unknown as InMemorySnapshotStore, 1);
+      expect(pipe.runtimeState().codexSeeded).toBe(false);
+      expect(snapshotStore.get(1)?.truth.codexSeeded).toBe(false);
+
+      snapshotStore.commitTruthOnly = () => {
+        throw new Error("disk full");
+      };
+
+      expect(() => pipe.markCodexSeeded()).toThrow(/disk full/);
+      expect(pipe.runtimeState().codexSeeded).toBe(false);
+      expect(snapshotStore.get(1)?.truth.codexSeeded).toBe(false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("#104783 truth-only mark: afterTruthTmpWrite fail + reload keeps old truth / codexSeeded=false", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "mark-truth-atomic-"));
+    try {
+      const snapshotStore = new FileSystemSnapshotStore({
+        rootDir: tmp,
+        afterTruthTmpWrite: () => {
+          throw new Error("post-truth-tmp fail");
+        },
+      });
+      const h = buildHarness();
+      const pipe = new Pipeline({
+        bus: h.bus,
+        router: h.router,
+        snapshotStore,
+        registry: h.registry,
+        runtime: h.runtime,
+        bookId: "book",
+        initialState: emptyRuntimeState(),
+      });
+      pipe.beginChapter(1);
+      seedSnapshot(snapshotStore as unknown as InMemorySnapshotStore, 1);
+
+      const truthPath = join(tmp, ".swarm", "chapters", "0001", "truth.json");
+      const oldBytes = readFileSync(truthPath);
+      expect(JSON.parse(oldBytes.toString()).codexSeeded).toBe(false);
+
+      expect(() => pipe.markCodexSeeded()).toThrow(/post-truth-tmp fail/);
+
+      // Live store memory unflipped
+      expect(pipe.runtimeState().codexSeeded).toBe(false);
+      expect(snapshotStore.get(1)?.truth.codexSeeded).toBe(false);
+      // No tmp debris; truth bytes unchanged
+      expect(existsSync(`${truthPath}.tmp`)).toBe(false);
+      expect(readFileSync(truthPath)).toEqual(oldBytes);
+
+      // Fresh hydrate from disk still sees unflipped truth
+      const reloaded = new FileSystemSnapshotStore({ rootDir: tmp });
+      expect(reloaded.get(1)?.truth.codexSeeded).toBe(false);
+      expect(readFileSync(truthPath)).toEqual(oldBytes);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

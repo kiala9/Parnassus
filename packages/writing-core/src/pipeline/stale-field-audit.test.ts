@@ -19,10 +19,10 @@ interface AllowedHit {
 }
 
 const ALLOWED: readonly AllowedHit[] = [
-  { file: "packages/writing-core/src/codex/seed.ts", line: 20, reason: "migration/backfill: seed characters from RuntimeState" },
-  { file: "packages/writing-core/src/codex/seed.ts", line: 60, reason: "migration/backfill: seed hooks from RuntimeState" },
-  { file: "packages/writing-core/src/codex/seed.ts", line: 90, reason: "migration/backfill: seed secrets from RuntimeState" },
-  { file: "packages/writing-core/src/codex/seed.ts", line: 118, reason: "migration/backfill: patch secret revealChapter from RuntimeState" },
+  { file: "packages/writing-core/src/codex/seed.ts", line: 106, reason: "migration/backfill: seed characters from RuntimeState" },
+  { file: "packages/writing-core/src/codex/seed.ts", line: 167, reason: "migration/backfill: seed hooks from RuntimeState" },
+  { file: "packages/writing-core/src/codex/seed.ts", line: 203, reason: "migration/backfill: seed secrets from RuntimeState" },
+  { file: "packages/writing-core/src/codex/seed.ts", line: 246, reason: "migration/backfill: orphan secret source lookup from RuntimeState" },
   { file: "packages/desktop/main/pipeline-host.test-utils.ts", line: 417, reason: "test util: state.summaries assignment" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 32, reason: "read-model legacy fallback when outline summaries are missing" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 51, reason: "read-model codexSeeded=false branch" },
@@ -35,7 +35,7 @@ const ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/memory/read-model.ts", line: 99, reason: "resolveSummaries codexSeeded=false fallback" },
   { file: "packages/writing-core/src/outline/summary-backfill.ts", line: 80, reason: "backfill: migrate RuntimeState.summaries into outline" },
   { file: "packages/desktop/main/sessions/system-prompts.ts", line: 71, reason: "system prompt legacy/scratch fallback when readModel is unavailable" },
-  { file: "packages/desktop/main/ipc/session-handlers.ts", line: 1446, reason: "recordClue codexSeeded=false legacy fallback" },
+  { file: "packages/desktop/main/ipc/session-handlers.ts", line: 1604, reason: "recordClue codexSeeded=false legacy fallback" },
 ];
 
 const KNOWN_VIOLATIONS: readonly AllowedHit[] = [

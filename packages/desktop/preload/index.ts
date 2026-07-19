@@ -892,8 +892,14 @@ const api = {
       ipcRenderer.invoke('codex:delete', { bookId, id }),
     history: (bookId: string, id: string): Promise<CodexHistoryRef[]> =>
       ipcRenderer.invoke('codex:history', { bookId, id }),
-    seed: (bookId: string): Promise<{ seeded: number }> =>
+    seed: (
+      bookId: string,
+    ): Promise<IpcResponse['codex:seed']> =>
       ipcRenderer.invoke('codex:seed', { bookId }),
+    seedStatus: (
+      bookId: string,
+    ): Promise<IpcResponse['codex:seed-status']> =>
+      ipcRenderer.invoke('codex:seed-status', { bookId }),
     integrity: (bookId: string): Promise<CodexIntegrityReport> =>
       ipcRenderer.invoke('codex:integrity', { bookId }),
     onChange: (cb: (payload: CodexChangedEvent) => void): (() => void) => {

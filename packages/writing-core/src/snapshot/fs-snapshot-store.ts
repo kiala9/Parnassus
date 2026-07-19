@@ -25,13 +25,15 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import type {
-  LlmCallEvent,
-  RuntimeState,
+import {
+  RuntimeStateSchema,
+  type LlmCallEvent,
+  type RuntimeState,
 } from "@muses/writing-contracts";
 import type { ChapterContentVersionStore } from "./chapter-content-version-store.js";
 import type { ChapterSnapshot, SnapshotStore } from "./snapshot-store.js";
@@ -48,6 +50,11 @@ export interface FileSystemSnapshotStoreOptions {
    */
   readonly hydrate?: boolean;
   readonly chapterSeam?: ChapterContentVersionStore;
+  /**
+   * Test-only fault injection for atomic truth-only path (#104783 / #104796).
+   * Called after truth.json.tmp is written, before rename to truth.json.
+   */
+  readonly afterTruthTmpWrite?: () => void;
 }
 
 const PAD = 4;
@@ -56,17 +63,24 @@ export class FileSystemSnapshotStore implements SnapshotStore {
   private readonly rootDir: string;
   private readonly now: () => string;
   readonly chapterSeam: ChapterContentVersionStore | undefined;
+  private readonly afterTruthTmpWrite: (() => void) | undefined;
   private readonly snapshots = new Map<number, ChapterSnapshot>();
 
   constructor(options: FileSystemSnapshotStoreOptions) {
     this.rootDir = options.rootDir;
     this.now = options.now ?? (() => new Date().toISOString());
     this.chapterSeam = options.chapterSeam;
+    this.afterTruthTmpWrite = options.afterTruthTmpWrite;
     if (options.hydrate !== false) {
       this.hydrate();
     }
   }
 
+  /**
+   * Full chapter authoring commit — original multi-file path with
+   * ChapterContentVersionStore seam + text.md history stash (#104911).
+   * Atomic truth-only updates must use commitTruthOnly, not this method.
+   */
   commit(snapshot: ChapterSnapshot): void {
     this.snapshots.set(snapshot.chapter, snapshot);
     const dir = this.chapterDir(snapshot.chapter);
@@ -110,6 +124,103 @@ export class FileSystemSnapshotStore implements SnapshotStore {
       ),
       "utf-8",
     );
+  }
+
+  /**
+   * Truth-only re-persist for markCodexSeeded / persistRuntimeState (#104783 / #104796).
+   * - Existing chapter: sole durable write is truth.json via sibling .tmp + rename.
+   * - Missing chapter: stage minimal complete dir then rename (does not use chapterSeam).
+   * Memory updated only after success; temps cleaned on failure.
+   */
+  commitTruthOnly(input: {
+    chapter: number
+    truth: RuntimeState
+    base?: ChapterSnapshot
+  }): void {
+    const dir = this.chapterDir(input.chapter);
+    const truthPath = path.join(dir, "truth.json");
+    const prev = this.snapshots.get(input.chapter) ?? input.base;
+    const nextSnap: ChapterSnapshot = {
+      chapter: input.chapter,
+      ...(prev?.title !== undefined ? { title: prev.title } : {}),
+      text: prev?.text ?? "",
+      truth: input.truth,
+      candidates: prev?.candidates,
+      traces: prev?.traces ?? [],
+      committedAt: prev?.committedAt ?? this.now(),
+      promptVersions: prev?.promptVersions ?? {},
+    };
+
+    if (existsSync(truthPath)) {
+      // Existing snapshot: atomic sibling-temp truth replace only
+      // (leaves text.md / extractor / meta / chapterSeam untouched)
+      const tmp = `${truthPath}.tmp`;
+      try {
+        writeFileSync(tmp, JSON.stringify(input.truth, null, 2), "utf-8");
+        this.afterTruthTmpWrite?.();
+        renameSync(tmp, truthPath);
+      } catch (e) {
+        if (existsSync(tmp)) {
+          try {
+            rmSync(tmp);
+          } catch {
+            /* clean best-effort */
+          }
+        }
+        throw e;
+      }
+      this.snapshots.set(input.chapter, nextSnap);
+      return;
+    }
+
+    // Missing snapshot: stage minimal complete chapter dir, then rename
+    const parent = path.dirname(dir);
+    mkdirSync(parent, { recursive: true });
+    const staging = path.join(
+      parent,
+      `.staging-${path.basename(dir)}-${Date.now().toString(36)}`,
+    );
+    try {
+      mkdirSync(staging, { recursive: true });
+      writeFileSync(path.join(staging, "text.md"), nextSnap.text, "utf-8");
+      writeFileSync(
+        path.join(staging, "truth.json"),
+        JSON.stringify(input.truth, null, 2),
+        "utf-8",
+      );
+      writeFileSync(
+        path.join(staging, "extractor.json"),
+        JSON.stringify(nextSnap.candidates ?? null, null, 2),
+        "utf-8",
+      );
+      const trace = nextSnap.traces.map((e) => JSON.stringify(e)).join("\n");
+      writeFileSync(
+        path.join(staging, "llm-trace.jsonl"),
+        trace.length > 0 ? `${trace}\n` : "",
+        "utf-8",
+      );
+      writeFileSync(
+        path.join(staging, "meta.json"),
+        JSON.stringify(
+          {
+            chapter: nextSnap.chapter,
+            ...(nextSnap.title !== undefined && nextSnap.title.trim().length > 0
+              ? { title: nextSnap.title.trim() }
+              : {}),
+            committedAt: nextSnap.committedAt,
+            promptVersions: nextSnap.promptVersions,
+          },
+          null,
+          2,
+        ),
+        "utf-8",
+      );
+      renameSync(staging, dir);
+    } catch (e) {
+      if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });
+      throw e;
+    }
+    this.snapshots.set(input.chapter, nextSnap);
   }
 
   get(chapter: number): ChapterSnapshot | undefined {
@@ -188,9 +299,11 @@ export class FileSystemSnapshotStore implements SnapshotStore {
       const dir = path.join(chaptersRoot, entry.name);
       try {
         const text = readFileSync(path.join(dir, "text.md"), "utf-8");
-        const truth = JSON.parse(
-          readFileSync(path.join(dir, "truth.json"), "utf-8"),
-        ) as RuntimeState;
+        // P9·SEED: schema-parse so old snapshots restore missing defaults
+        // (e.g. codexSeeded) instead of raw cast leaving them undefined.
+        const truth = RuntimeStateSchema.parse(
+          JSON.parse(readFileSync(path.join(dir, "truth.json"), "utf-8")),
+        );
         const candidatesRaw = readFileSync(
           path.join(dir, "extractor.json"),
           "utf-8",

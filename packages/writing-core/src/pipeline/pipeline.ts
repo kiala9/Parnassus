@@ -1087,24 +1087,32 @@ export class Pipeline {
   }
 
   private persistRuntimeState(next: RuntimeState): RuntimeState {
-    this.state = next;
     const chapterNumber = this.chapter();
     const existing = this.snapshotStore.get(chapterNumber);
-    // This is a truth-only re-persist (e.g. accepting an interval suggestion or
-    // ticking the consecutive-pass counter), NOT a fresh chapter authoring.
-    // Carry forward the existing snapshot's authored artifacts — title,
-    // promptVersions, and the original commit timestamp — instead of clobbering
-    // them with empty/now values.
-    this.snapshotStore.commit({
-      chapter: chapterNumber,
-      ...(existing?.title !== undefined ? { title: existing.title } : {}),
-      text: existing?.text ?? "",
-      truth: next,
-      candidates: existing?.candidates,
-      traces: existing?.traces ?? [],
-      committedAt: existing?.committedAt ?? nowIso(),
-      promptVersions: existing?.promptVersions ?? {},
-    });
+    // Truth-only re-persist (interval accept / markCodexSeeded / pass counter).
+    // Prefer optional atomic commitTruthOnly when the store implements it
+    // (FileSystemSnapshotStore). Legacy / test stores without the method fall
+    // back to the previous carry-forward full commit payload (#104961).
+    // Pipeline memory flips only after durable success.
+    if (typeof this.snapshotStore.commitTruthOnly === "function") {
+      this.snapshotStore.commitTruthOnly({
+        chapter: chapterNumber,
+        truth: next,
+        ...(existing !== undefined ? { base: existing } : {}),
+      });
+    } else {
+      this.snapshotStore.commit({
+        chapter: chapterNumber,
+        ...(existing?.title !== undefined ? { title: existing.title } : {}),
+        text: existing?.text ?? "",
+        truth: next,
+        candidates: existing?.candidates,
+        traces: existing?.traces ?? [],
+        committedAt: existing?.committedAt ?? nowIso(),
+        promptVersions: existing?.promptVersions ?? {},
+      });
+    }
+    this.state = next;
     return next;
   }
 

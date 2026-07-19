@@ -10,8 +10,10 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import {
   existsSync,
   mkdtempSync,
+  mkdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -95,6 +97,28 @@ describe("FileSystemSnapshotStore", () => {
     expect(b.get(1)?.title).toBe("腰牌与晨雾");
     expect(b.get(2)?.truth.worldClock.currentChapter).toBe(2);
     expect(b.get(2)?.title).toBeUndefined();
+  });
+
+  it("F: hydrates old truth.json missing codexSeeded/cheatProgress with schema defaults", () => {
+    const dir = path.join(tmp, ".swarm", "chapters", "0001");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "text.md"), "legacy body", "utf-8");
+    // Pre-P8-2 snapshot: omit codexSeeded + cheatProgress entirely
+    const legacyTruth = emptyRuntimeState() as Record<string, unknown>;
+    delete legacyTruth.codexSeeded;
+    delete legacyTruth.cheatProgress;
+    writeFileSync(path.join(dir, "truth.json"), JSON.stringify(legacyTruth), "utf-8");
+    writeFileSync(path.join(dir, "extractor.json"), "null", "utf-8");
+    writeFileSync(
+      path.join(dir, "meta.json"),
+      JSON.stringify({ committedAt: "2026-01-01T00:00:00.000Z", promptVersions: {} }),
+      "utf-8",
+    );
+    const store = new FileSystemSnapshotStore({ rootDir: tmp });
+    const truth = store.get(1)?.truth;
+    expect(truth).toBeDefined();
+    expect(truth!.codexSeeded).toBe(false);
+    expect(truth!.cheatProgress).toEqual([]);
   });
 
   it("rewind drops chapter folders above target on disk", () => {

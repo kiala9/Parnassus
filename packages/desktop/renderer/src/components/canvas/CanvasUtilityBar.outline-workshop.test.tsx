@@ -20,6 +20,18 @@ vi.mock('./BeginChapterButton', () => ({
 vi.mock('./RoutingButton', () => ({
   RoutingButton: () => null,
 }))
+// PipelineConsoleButton calls useNotificationFeed (OutlinerRunCtx + seed
+// provider). This suite is entry-contract only — stub unreadCount.
+vi.mock('./notifications/use-notification-feed.js', () => ({
+  useNotificationFeed: () => ({
+    items: [],
+    unreadCount: 0,
+    actionContext: {},
+    message: null,
+    setMessage: vi.fn(),
+    onActionError: vi.fn(),
+  }),
+}))
 
 const noop = () => {}
 const baseProps = {

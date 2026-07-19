@@ -2,7 +2,8 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import {
   CodexStore,
   checkCodexInternalIntegrity,
-  seedCodexFromRuntime,
+  commitCodexSeedFromRuntime,
+  deriveCodexSeedStatus,
 } from '@muses/writing-core'
 import type {
   CodexEntry,
@@ -87,21 +88,121 @@ export class CodexHandlers {
   }
 
   /**
-   * First-open seeding. Writes migrated Codex entries from RuntimeState into
-   * the BookManager-owned store, then flips codexSeeded=true + persists via
-   * Pipeline so the Composer/Planner switches from legacy roles to the Codex
-   * (HR5). Safe + idempotent (seedCodexFromRuntime skips already-present
-   * deterministic ids; markCodexSeeded is a no-op when already seeded).
+   * P9·SEED status for notification feed. Returns eligible | not-needed | blocked
+   * plus counts/blockers — never BookSummary.
    */
-  seed(e: IpcMainInvokeEvent, bookId: string): { seeded: number } {
-    const state = this.deps.getRuntimeState(bookId)
-    if (!state) return { seeded: 0 }
-    const { seeded } = seedCodexFromRuntime(state, this.store(bookId))
-    if (seeded > 0) {
-      this.emit(e, bookId, 'seed')
-      this.deps.markCodexSeeded(bookId)
+  seedStatus(bookId: string): {
+    status: 'eligible' | 'not-needed' | 'blocked'
+    counts: {
+      candidates: number
+      create: number
+      patchMissing: number
+      alreadyCovered: number
+      preservedManual: number
+      blockers: number
     }
-    return { seeded }
+    blockers: Array<{ code: string; message: string; entryId?: string }>
+  } {
+    const state = this.deps.getRuntimeState(bookId)
+    if (!state) {
+      return {
+        status: 'not-needed',
+        counts: {
+          candidates: 0,
+          create: 0,
+          patchMissing: 0,
+          alreadyCovered: 0,
+          preservedManual: 0,
+          blockers: 0,
+        },
+        blockers: [],
+      }
+    }
+    const store = this.deps.getCodexStore(bookId)
+    if (!store) {
+      return {
+        status: 'not-needed',
+        counts: {
+          candidates: 0,
+          create: 0,
+          patchMissing: 0,
+          alreadyCovered: 0,
+          preservedManual: 0,
+          blockers: 0,
+        },
+        blockers: [],
+      }
+    }
+    const result = deriveCodexSeedStatus(state, store.list())
+    return {
+      status: result.status,
+      counts: result.counts,
+      blockers: result.blockers.map((b) => ({
+        code: b.code,
+        message: b.message,
+        ...(b.entryId !== undefined ? { entryId: b.entryId } : {}),
+      })),
+    }
+  }
+
+  /**
+   * Accept seed: re-plan + full validate + book transaction commit.
+   * Orphan secret / collision / schema → zero writes, ok:false.
+   * Marks codexSeeded when candidates exist even if create=0.
+   */
+  seed(
+    e: IpcMainInvokeEvent,
+    bookId: string,
+  ): {
+    ok: boolean
+    seeded: number
+    patched: number
+    markedSeeded: boolean
+    error?: string
+    code?: string
+  } {
+    // G: missing state/store fail safely (no throw through IPC)
+    const state = this.deps.getRuntimeState(bookId)
+    if (!state) {
+      return { ok: true, seeded: 0, patched: 0, markedSeeded: false }
+    }
+    const store = this.deps.getCodexStore(bookId)
+    if (!store) {
+      return {
+        ok: false,
+        seeded: 0,
+        patched: 0,
+        markedSeeded: false,
+        error: `codex: no active book store for ${bookId}`,
+        code: 'no_store',
+      }
+    }
+    // Accept always re-plans inside commitCodexSeedFromRuntime from live store (G)
+    const result = commitCodexSeedFromRuntime(state, store, {
+      markCodexSeeded: () => {
+        this.deps.markCodexSeeded(bookId)
+      },
+    })
+    if (!result.ok) {
+      return {
+        ok: false,
+        seeded: 0,
+        patched: 0,
+        markedSeeded: false,
+        ...(result.error !== undefined ? { error: result.error } : {}),
+        ...(result.code !== undefined ? { code: result.code } : {}),
+      }
+    }
+    if (result.seeded > 0 || result.patched > 0 || result.markedSeeded) {
+      this.emit(e, bookId, 'seed')
+    }
+    // markedSeeded only when commit reports callback completed (E)
+    return {
+      ok: true,
+      seeded: result.seeded,
+      patched: result.patched,
+      markedSeeded: result.markedSeeded,
+    }
   }
 }
 
@@ -115,6 +216,7 @@ export function wireCodexHandlers(deps: CodexHandlersDeps): CodexHandlers {
   ipcMain.handle('codex:delete', (e, i: { bookId: string; id: string }) => h.delete(e, i.bookId, i.id))
   ipcMain.handle('codex:history', (_e, i: { bookId: string; id: string }) => h.history(i.bookId, i.id))
   ipcMain.handle('codex:seed', (e, i: { bookId: string }) => h.seed(e, i.bookId))
+  ipcMain.handle('codex:seed-status', (_e, i: { bookId: string }) => h.seedStatus(i.bookId))
   ipcMain.handle('codex:integrity', (_e, i: { bookId: string }) => h.integrity(i.bookId))
   return h
 }

@@ -7,6 +7,7 @@ import {
   type StagedChapterRun,
 } from './BeginChapterButton'
 import { RoutingButton } from './RoutingButton'
+import { useNotificationFeed } from './notifications/use-notification-feed.js'
 
 export interface CanvasUtilityBarProps {
   onToggleRightSidebar: () => void
@@ -119,15 +120,10 @@ export function CanvasUtilityBar({
             ? { disabledTooltip: '先在 Workshop 完成设定稿' }
             : {})}
         />
-        <button
-          className={`util-btn util-btn-pipeline${isPipelineOpen ? ' util-btn-active' : ''}`}
-          onClick={onTogglePipeline}
-          title="Muses Pipeline"
-          aria-label="切换 Pipeline 浮窗"
-        >
-          <IconWorkflow size={13} />
-          <PipelinePhaseChip />
-        </button>
+        <PipelineConsoleButton
+          isPipelineOpen={isPipelineOpen}
+          onTogglePipeline={onTogglePipeline}
+        />
         <RoutingButton isRoutingOpen={isRoutingOpen} onToggleRouting={onToggleRouting} />
         <button
           className="util-btn util-btn-icon"
@@ -146,5 +142,40 @@ export function CanvasUtilityBar({
         </button>
       </div>
     </div>
+  )
+}
+
+/** Pipeline / Console trigger with nonintrusive unread dot+count (P9·SEED). */
+function PipelineConsoleButton({
+  isPipelineOpen,
+  onTogglePipeline,
+}: {
+  isPipelineOpen: boolean
+  onTogglePipeline: () => void
+}) {
+  const { unreadCount } = useNotificationFeed()
+  return (
+    <button
+      className={`util-btn util-btn-pipeline${isPipelineOpen ? ' util-btn-active' : ''}`}
+      onClick={onTogglePipeline}
+      title={
+        unreadCount > 0
+          ? `Muses Pipeline · ${unreadCount} 条待处理`
+          : 'Muses Pipeline'
+      }
+      aria-label={
+        unreadCount > 0
+          ? `切换 Pipeline 浮窗，${unreadCount} 条未读通知`
+          : '切换 Pipeline 浮窗'
+      }
+    >
+      <IconWorkflow size={13} />
+      <PipelinePhaseChip unreadCount={unreadCount} />
+      {unreadCount > 0 && (
+        <span className="util-pipeline-unread" aria-hidden="true">
+          {unreadCount > 9 ? '9+' : unreadCount}
+        </span>
+      )}
+    </button>
   )
 }

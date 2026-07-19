@@ -77,6 +77,11 @@ export function useCodex(bookId: string | null): UseCodexResult {
     const id = bookIdRef.current
     if (!id || !window.muses?.codex) return 0
     const res = await window.muses.codex.seed(id)
+    if (!res.ok) {
+      const msg = res.error ?? res.code ?? 'seed failed'
+      setError(msg)
+      throw new Error(msg)
+    }
     await reload()
     return res.seeded
   }, [reload])

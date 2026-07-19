@@ -55,6 +55,18 @@ vi.mock('./outline-workshop/OutlinerRunContext.js', () => ({
   useOutlinerRunCtx: () => mockUseOutlinerRunCtx(),
   OutlinerRunProvider: ({ children }: any) => children
 }))
+vi.mock('./notifications/codex-seed-notification-context.js', () => ({
+  CodexSeedNotificationProvider: ({ children }: any) => children,
+  useCodexSeedNotification: () => ({
+    bookId: null,
+    lastOpenedAt: null,
+    status: null,
+    visible: false,
+    refresh: vi.fn(),
+    requestSeedImport: vi.fn(),
+    dismissSeedLater: vi.fn(),
+  }),
+}))
 vi.mock('../../hooks/use-runs.js', () => ({
   useRuns: () => mockUseRuns()
 }))
