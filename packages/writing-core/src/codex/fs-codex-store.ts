@@ -472,7 +472,9 @@ export class CodexStore {
       const lockedInput: CodexEntryInput = {
         ...op.input,
         source: cur.source,
-        sourceChapter: cur.sourceChapter,
+        ...(cur.sourceChapter !== undefined
+          ? { sourceChapter: cur.sourceChapter }
+          : {}),
       };
       const prepared = this.prepareUpsert(lockedInput, cur.source);
       if (semanticEntryEqual(cur, prepared.next)) {

@@ -43,6 +43,7 @@ import type {
   TemporalFact,
   SourceKind,
   RepairLevel,
+  ReconcilerCodexDiagnostic,
 } from "@muses/writing-contracts";
 import {
   candidateTokensMatch,
@@ -57,7 +58,7 @@ import {
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import type { Router } from "../routing/router.js";
-import type { SnapshotStore } from "../snapshot/snapshot-store.js";
+import type { ChapterSnapshot, SnapshotStore } from "../snapshot/snapshot-store.js";
 import { applyDelta, detectCrossVersionDrift } from "../diff/apply-delta.js";
 import { AgentRegistry, type AgentContext, type AgentDelta } from "./agent-registry.js";
 import { dispatchAgent, type AgentDispatchRequest } from "./agent-dispatcher.js";
@@ -76,6 +77,9 @@ import {
 } from "../codex/project.js";
 import { routeDelta } from "../codex/route-delta.js";
 import { hashReconcilerEvidenceSource } from "../codex/reconciler-mutation-emitter.js";
+import type { CodexProposalStore } from "../codex/codex-proposal-store.js";
+import { planReconciliationPolicy } from "../codex/reconciliation-policy-plan.js";
+import { applyReconciliationAutoTransaction } from "../codex/reconciliation-policy-transaction.js";
 import {
   assertCheckpointCodexOpsCurrent,
   requireOccCodexOpsForApproval,
@@ -226,6 +230,30 @@ function isAbortError(e: unknown): boolean {
   );
 }
 
+function compareRawString(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function restoreChapterSnapshot(
+  store: SnapshotStore,
+  chapter: number,
+  previous: ChapterSnapshot | undefined,
+): void {
+  if (previous) {
+    store.commit(structuredClone(previous));
+    return;
+  }
+  if (store.delete) {
+    store.delete(chapter);
+    return;
+  }
+  if (store.get(chapter) !== undefined) {
+    throw new Error(
+      `SnapshotStore cannot roll back newly-created chapter ${chapter}: delete() unavailable`,
+    );
+  }
+}
+
 export interface PipelineOptions {
   readonly bus: EventBus;
   readonly router: Router;
@@ -242,6 +270,8 @@ export interface PipelineOptions {
    */
   readonly styleBaselineStore?: StyleBaselineStore;
   readonly codexStore?: CodexStore;
+  /** Durable author-review inbox for non-AUTO reconciler/architect changes. */
+  readonly codexProposalStore?: CodexProposalStore;
   /**
    * Optional. When provided, reject() (and future rewind/etc.) archives the
    * proposal payload before clearing it. Defaults to NoopArchiveStore — the
@@ -341,6 +371,7 @@ export class Pipeline {
   private readonly bookId: string;
   private readonly styleBaselineStore: StyleBaselineStore | undefined;
   private readonly codexStore: CodexStore | undefined;
+  private readonly codexProposalStore: CodexProposalStore | undefined;
   private outlineDocument: OutlineDocument | undefined;
   private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
@@ -364,6 +395,7 @@ export class Pipeline {
   private pendingAudit: AuditReport | undefined = undefined;
   /** Codex ids changed by the last successful approve() (empty if none / no-op). */
   private lastApproveCodexChangedIds: string[] = [];
+  private lastApproveReconciliationDiagnostics: ReconcilerCodexDiagnostic[] = [];
   /**
    * Audit Token Economy v1: re-audit scope computed from the last
    * audit-driven revise (verificationLevel + selected issues). Survives
@@ -463,6 +495,7 @@ export class Pipeline {
     this.bookId = options.bookId;
     this.styleBaselineStore = options.styleBaselineStore;
     this.codexStore = options.codexStore;
+    this.codexProposalStore = options.codexProposalStore;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
     this.onFeedDog = options.onFeedDog;
@@ -3042,8 +3075,13 @@ export class Pipeline {
     return [...this.lastApproveCodexChangedIds];
   }
 
+  getLastApproveReconciliationDiagnostics(): ReconcilerCodexDiagnostic[] {
+    return structuredClone(this.lastApproveReconciliationDiagnostics);
+  }
+
   approve(decidedBy = "user"): RuntimeState {
     this.lastApproveCodexChangedIds = [];
+    this.lastApproveReconciliationDiagnostics = [];
     if (!this.pendingProposal || !this.pendingAudit) {
       throw new Error(
         "Pipeline.approve: no pending proposal/audit; nothing to apply",
@@ -3078,7 +3116,34 @@ export class Pipeline {
         this.codexStore.list(),
       );
     }
-    this.sm.transitionTo("applying", "user-approve");
+    if (proposal.codexEmission && !this.codexStore) {
+      throw new Error(
+        "Pipeline.approve: codexEmission requires the current book CodexStore",
+      );
+    }
+    const reconciliationPlan = proposal.codexEmission
+      ? planReconciliationPolicy({
+          bookId: this.bookId,
+          emission: proposal.codexEmission,
+          entries: this.codexStore!.list(),
+          createdAt: proposal.generatedAt,
+          generatedBy: {
+            agent: proposal.generatedBy.agent,
+            ...(proposal.generatedBy.model !== undefined
+              ? { model: proposal.generatedBy.model }
+              : {}),
+          },
+        })
+      : undefined;
+    if (
+      reconciliationPlan
+      && reconciliationPlan.pendingProposals.length > 0
+      && !this.codexProposalStore
+    ) {
+      throw new Error(
+        "Pipeline.approve: pending Codex proposals require the current book CodexProposalStore",
+      );
+    }
     const provenance: SliceProvenance = {
       agent: this.pendingProposal.generatedBy.agent,
       promptVersion: this.pendingProposal.generatedBy.promptVersion,
@@ -3102,21 +3167,6 @@ export class Pipeline {
       newState = applyDelta(this.state, proposal.jsonDelta, {
         generatedBy: provenance,
       });
-    }
-    // Return path for desktop host (not a stale side-channel read of prior mutations).
-    this.lastApproveCodexChangedIds = [...new Set(batchChangedIds)];
-    if (
-      this.codexStore
-      && this.codexStore.list().length > 0
-      && (newState.codexSeeded || checkpointCodexOps.length > 0)
-    ) {
-      const projected = projectCodexToRuntimeState(this.codexStore.list(), newState);
-      newState = {
-        ...newState,
-        characters: projected.characters,
-        hooks: projected.hooks,
-        secrets: projected.secrets,
-      };
     }
     const chapterNumber = this.chapter();
     if (this.pendingStoryConflictDecisions.length > 0) {
@@ -3146,7 +3196,6 @@ export class Pipeline {
           temporalFactOps: { upsert: upserts, retract: [], expire: [] },
         });
       }
-      this.pendingStoryConflictDecisions = [];
     }
     let intervalSuggestionEvent: Parameters<EventBus["emit"]>[0] | undefined;
     let committedContinuityReview: ContinuityAuditReview | undefined;
@@ -3298,7 +3347,95 @@ export class Pipeline {
     if (cpfWritebackDelta) {
       newState = applyDelta(newState, cpfWritebackDelta);
     }
+
+    const previousSnapshot = this.snapshotStore.get(chapterNumber);
+    let autoTransaction:
+      | ReturnType<typeof applyReconciliationAutoTransaction>
+      | undefined;
+    let snapshotAttempted = false;
+    const promptVersions: Record<string, string> = {};
+    try {
+      if (reconciliationPlan && this.codexStore) {
+        autoTransaction = applyReconciliationAutoTransaction(
+          this.codexStore,
+          reconciliationPlan.autoIntents,
+        );
+        batchChangedIds.push(...autoTransaction.changedIds);
+      }
+
+      if (
+        this.codexStore
+        && this.codexStore.list().length > 0
+        && (newState.codexSeeded || checkpointCodexOps.length > 0)
+      ) {
+        const projected = projectCodexToRuntimeState(this.codexStore.list(), newState);
+        newState = {
+          ...newState,
+          characters: projected.characters,
+          hooks: projected.hooks,
+          secrets: projected.secrets,
+        };
+      }
+
+      snapshotAttempted = true;
+      this.snapshotStore.commit({
+        chapter: chapterNumber,
+        ...(this.latestChapterTitle ? { title: this.latestChapterTitle } : {}),
+        text: this.latestChapterText ?? "",
+        truth: newState,
+        candidates: this.latestExtractorCandidates,
+        traces: [...this.bus.historyOf("llm.call")].filter(
+          (e) => e.chapter === chapterNumber,
+        ),
+        committedAt: nowIso(),
+        promptVersions,
+      });
+
+      if (reconciliationPlan && reconciliationPlan.pendingProposals.length > 0) {
+        this.codexProposalStore!.upsertIncomingBatch(
+          reconciliationPlan.pendingProposals,
+        );
+      }
+    } catch (error) {
+      const rollbackErrors: unknown[] = [];
+      if (snapshotAttempted) {
+        try {
+          restoreChapterSnapshot(
+            this.snapshotStore,
+            chapterNumber,
+            previousSnapshot,
+          );
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+      if (autoTransaction) {
+        try {
+          autoTransaction.undo();
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+      this.lastApproveCodexChangedIds = [];
+      this.lastApproveReconciliationDiagnostics = [];
+      if (rollbackErrors.length > 0) {
+        throw new AggregateError(
+          [error, ...rollbackErrors],
+          "Pipeline.approve: reconciliation transaction and rollback failed",
+        );
+      }
+      throw error;
+    }
+
+    this.lastApproveCodexChangedIds = [...new Set(batchChangedIds)].sort(compareRawString);
+    this.lastApproveReconciliationDiagnostics = reconciliationPlan
+      ? [...structuredClone(reconciliationPlan.diagnostics)]
+      : [];
+    this.pendingStoryConflictDecisions = [];
     this.state = newState;
+    this.clearPendingContinuityGate();
+    this.sm.transitionTo("applying", "user-approve");
+    this.sm.transitionTo("completed", "auto");
 
     if (intervalSuggestionEvent) {
       this.bus.emit(intervalSuggestionEvent);
@@ -3315,20 +3452,6 @@ export class Pipeline {
       actor: decidedBy,
     });
 
-    // Commit a snapshot for this chapter
-    const promptVersions: Record<string, string> = {};
-    this.snapshotStore.commit({
-      chapter: chapterNumber,
-      ...(this.latestChapterTitle ? { title: this.latestChapterTitle } : {}),
-      text: this.latestChapterText ?? "",
-      truth: newState,
-      candidates: this.latestExtractorCandidates,
-      traces: [...this.bus.historyOf("llm.call")].filter(
-        (e) => e.chapter === chapterNumber,
-      ),
-      committedAt: nowIso(),
-      promptVersions,
-    });
     this.bus.emit({
       type: "snapshot",
       eventId: genId("snap"),
@@ -3392,8 +3515,6 @@ export class Pipeline {
       }
     }
 
-    this.clearPendingContinuityGate();
-    this.sm.transitionTo("completed", "auto");
     return newState;
   }
 

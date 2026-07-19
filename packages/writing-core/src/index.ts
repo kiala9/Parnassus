@@ -29,6 +29,12 @@ export * from "./codex/book-transaction.js";
 export * from "./codex/route-delta.js";
 export * from "./codex/reconciler-target-resolver.js";
 export * from "./codex/reconciler-mutation-emitter.js";
+export * from "./codex/reconciliation-policy.js";
+export * from "./codex/reconciliation-policy-plan.js";
+export * from "./codex/reconciliation-policy-transaction.js";
+export * from "./codex/codex-proposal-inbox.js";
+export * from "./codex/codex-proposal-resolution.js";
+export * from "./codex/codex-auto-journal.js";
 export * from "./codex/checkpoint-codex-op.js";
 export * from "./codex/roles-source.js";
 export {

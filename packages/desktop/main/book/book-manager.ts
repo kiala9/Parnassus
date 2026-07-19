@@ -375,6 +375,7 @@ class DefaultBookManager implements BookManager {
       runtime,
       draftStore,
       codexStore,
+      codexProposalStore,
       continuityAuditIntervalChapters: continuityConfig.intervalChapters,
       ...(latestSnapshot
         ? {

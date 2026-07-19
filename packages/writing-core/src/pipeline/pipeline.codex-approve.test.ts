@@ -11,6 +11,7 @@ import type {
 } from "@muses/writing-contracts";
 import { emptyRuntimeState } from "@muses/writing-contracts";
 import { CodexStore } from "../codex/fs-codex-store.js";
+import { CodexProposalStore } from "../codex/codex-proposal-store.js";
 import { hashReconcilerEvidenceSource } from "../codex/reconciler-mutation-emitter.js";
 import { EventBus } from "../events/event-bus.js";
 import { MockAgentRuntime } from "../llm/pi-mock.js";
@@ -29,6 +30,18 @@ function tmpStore(): CodexStore {
   const dir = mkdtempSync(join(tmpdir(), "pipeline-codex-approve-"));
   dirs.push(dir);
   return CodexStore.load(dir);
+}
+
+function tmpStores(): {
+  codexStore: CodexStore;
+  codexProposalStore: CodexProposalStore;
+} {
+  const dir = mkdtempSync(join(tmpdir(), "pipeline-recon-policy-"));
+  dirs.push(dir);
+  return {
+    codexStore: CodexStore.load(dir),
+    codexProposalStore: CodexProposalStore.load(dir),
+  };
 }
 
 function buildHarness() {
@@ -141,6 +154,73 @@ function makeProposal(chapter: number): StatePatchProposal {
 }
 
 async function driveToApprove(pipe: Pipeline): Promise<RuntimeState> {
+  await driveToDecision(pipe);
+  return pipe.approve();
+}
+
+function makePolicyProposal(id: string, version: number): StatePatchProposal {
+  const proposal = { ...makeProposal(3) };
+  delete proposal.codexOps;
+  proposal.jsonDelta = {
+    chapter: 3,
+    summaryAppends: [],
+    summaryConsolidations: [],
+    notes: [],
+  };
+  proposal.codexEmission = {
+    intents: [
+      {
+        action: "update",
+        id,
+        kind: "character",
+        expectedVersion: version,
+        baseVersion: version,
+        patch: {
+          kind: "character",
+          ops: [{ op: "set", field: "data.currentLocation", value: "北境" }],
+        },
+        evidence: {
+          note: "林秋抵达北境",
+          refs: ["locationChanges/0"],
+          field: "data.currentLocation",
+          base: "山门",
+          proposed: "北境",
+        },
+        sourceChapter: 3,
+      },
+      {
+        action: "update",
+        id,
+        kind: "character",
+        expectedVersion: version,
+        baseVersion: version,
+        patch: {
+          kind: "character",
+          ops: [
+            {
+              op: "set",
+              field: "data.motivation",
+              value: { surface: "查案", hidden: "复仇" },
+            },
+          ],
+        },
+        evidence: {
+          note: "林秋表明查案动机",
+          refs: ["characterActions/0"],
+          field: "data.motivation",
+          base: null,
+          proposed: { surface: "查案", hidden: "复仇" },
+        },
+        sourceChapter: 3,
+      },
+    ],
+    draftProposals: [],
+    diagnostics: [],
+  };
+  return proposal;
+}
+
+async function driveToDecision(pipe: Pipeline): Promise<void> {
   pipe.beginChapter(3);
   await pipe.plan({});
   pipe.approvePlanMemo();
@@ -149,7 +229,6 @@ async function driveToApprove(pipe: Pipeline): Promise<RuntimeState> {
   await pipe.extract({});
   await pipe.reconcile({});
   await pipe.audit({});
-  return pipe.approve();
 }
 
 describe("Pipeline approve codexOps", () => {
@@ -373,7 +452,7 @@ describe("Pipeline approve codexOps", () => {
     ]);
   });
 
-  it("does not apply typed codexEmission before RECON-POLICY and still commits continuity delta", async () => {
+  it("applies typed AUTO codexEmission on approve and projects committed Codex", async () => {
     const store = tmpStore();
     const existing = store.upsert({
       kind: "character",
@@ -441,14 +520,149 @@ describe("Pipeline approve codexOps", () => {
 
     const state = await driveToApprove(pipe);
 
-    expect(store.get(existing.id)).toEqual(existing);
+    expect(store.get(existing.id)).toMatchObject({
+      version: existing.version + 1,
+      data: expect.objectContaining({ currentLocation: "北境" }),
+    });
     expect(state.characters.find((character) => character.id === "lin")).toMatchObject({
       name: "林秋",
-      currentLocation: "山门",
+      currentLocation: "北境",
     });
+    expect(pipe.getLastApproveCodexChangedIds()).toEqual([existing.id]);
+    expect(pipe.getLastApproveReconciliationDiagnostics()).toEqual([]);
+    expect(h.snapshotStore.get(3)?.truth.characters.find((character) => character.id === "lin"))
+      .toMatchObject({ currentLocation: "北境" });
     expect(state.summaries).toEqual([
       expect.objectContaining({ chapter: 3, events: "林秋抵达北境" }),
     ]);
+  });
+
+  it("persists PROPOSE changes as pending without blocking AUTO chapter approval", async () => {
+    const { codexStore, codexProposalStore } = tmpStores();
+    const existing = codexStore.create({
+      kind: "character",
+      id: "codex:character:lin",
+      name: "林秋",
+      legacyKeys: ["characters/lin"],
+      data: { role: "protagonist", currentLocation: "山门" },
+    });
+    const h = buildHarness();
+    h.registry.register(makeHandler("planner", {}));
+    h.registry.register(makeHandler("composer", {}));
+    h.registry.register(makeHandler("writer", { chapterTitle: "章三", chapterText: "正文" }));
+    h.registry.register(makeHandler("extractor", {}));
+    h.registry.register(makeHandler("reconciler", makePolicyProposal(existing.id, existing.version)));
+    h.registry.register(makeHandler("auditor", makeAuditReport(3)));
+    const seeded = emptyRuntimeState();
+    seeded.codexSeeded = true;
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book",
+      initialState: seeded,
+      codexStore,
+      codexProposalStore,
+    });
+
+    const state = await driveToApprove(pipe);
+
+    expect(state.characters.find((character) => character.id === "lin"))
+      .toMatchObject({ currentLocation: "北境" });
+    expect(codexStore.get(existing.id)?.data).not.toHaveProperty("motivation");
+    expect(codexProposalStore.list()).toEqual([
+      expect.objectContaining({
+        status: "pending",
+        generatedBy: expect.objectContaining({ agent: "reconciler" }),
+        intents: [
+          expect.objectContaining({
+            action: "update",
+            patch: expect.objectContaining({
+              ops: [expect.objectContaining({ field: "data.motivation" })],
+            }),
+          }),
+        ],
+      }),
+    ]);
+  });
+
+  it("rejects a chapter with typed emission without persisting AUTO or proposals", async () => {
+    const { codexStore, codexProposalStore } = tmpStores();
+    const existing = codexStore.create({
+      kind: "character",
+      id: "codex:character:lin",
+      name: "林秋",
+      data: { role: "protagonist", currentLocation: "山门" },
+    });
+    const h = buildHarness();
+    h.registry.register(makeHandler("planner", {}));
+    h.registry.register(makeHandler("composer", {}));
+    h.registry.register(makeHandler("writer", { chapterTitle: "章三", chapterText: "正文" }));
+    h.registry.register(makeHandler("extractor", {}));
+    h.registry.register(makeHandler("reconciler", makePolicyProposal(existing.id, existing.version)));
+    h.registry.register(makeHandler("auditor", makeAuditReport(3)));
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book",
+      codexStore,
+      codexProposalStore,
+    });
+
+    await driveToDecision(pipe);
+    pipe.reject("作者拒绝本章");
+
+    expect(codexStore.get(existing.id)).toEqual(existing);
+    expect(codexProposalStore.list()).toEqual([]);
+    expect(h.snapshotStore.get(3)).toBeUndefined();
+    expect(pipe.getLastApproveCodexChangedIds()).toEqual([]);
+  });
+
+  it("rolls back AUTO and snapshot on an ordinary commit failure and keeps the gate retryable", async () => {
+    class FailOnceSnapshotStore extends InMemorySnapshotStore {
+      private fail = true;
+
+      override commit(snapshot: Parameters<InMemorySnapshotStore["commit"]>[0]): void {
+        super.commit(snapshot);
+        if (this.fail) {
+          this.fail = false;
+          throw new Error("injected snapshot failure");
+        }
+      }
+    }
+
+    const { codexStore, codexProposalStore } = tmpStores();
+    const existing = codexStore.create({
+      kind: "character",
+      id: "codex:character:lin",
+      name: "林秋",
+      data: { role: "protagonist", currentLocation: "山门" },
+    });
+    const h = buildHarness();
+    const snapshotStore = new FailOnceSnapshotStore();
+    h.registry.register(makeHandler("planner", {}));
+    h.registry.register(makeHandler("composer", {}));
+    h.registry.register(makeHandler("writer", { chapterTitle: "章三", chapterText: "正文" }));
+    h.registry.register(makeHandler("extractor", {}));
+    h.registry.register(makeHandler("reconciler", makePolicyProposal(existing.id, existing.version)));
+    h.registry.register(makeHandler("auditor", makeAuditReport(3)));
+    const pipe = new Pipeline({
+      ...h,
+      snapshotStore,
+      bookId: "book",
+      codexStore,
+      codexProposalStore,
+    });
+
+    await driveToDecision(pipe);
+    expect(() => pipe.approve()).toThrow(/injected snapshot failure/);
+    expect(pipe.phase()).toBe("awaiting_decisions");
+    expect(pipe.pendingProposalView()).toBeDefined();
+    expect(codexStore.get(existing.id)).toEqual(existing);
+    expect(codexProposalStore.list()).toEqual([]);
+    expect(snapshotStore.get(3)).toBeUndefined();
+
+    expect(() => pipe.approve()).not.toThrow();
+    expect(pipe.phase()).toBe("completed");
+    expect(codexStore.get(existing.id)?.data).toMatchObject({ currentLocation: "北境" });
+    expect(codexProposalStore.list()).toHaveLength(1);
   });
 
   it("rehydrates typed emission losslessly and rejects incompatible checkpoint shapes", () => {
