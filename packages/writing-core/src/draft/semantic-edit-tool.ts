@@ -10,10 +10,14 @@ import type {
   HookDocumentStatus,
   HookDocumentV1,
   HookPayoffTiming,
+  StoryFrameDocumentV2,
+  StoryFrameSemanticTarget,
   VolumeMapDocumentV1,
 } from "@muses/writing-contracts";
 import {
+  encodeStoryFrameDocumentV2,
   parseHookDocument,
+  parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
   serializeHookDocument,
   serializeVolumeMapDocument,
@@ -66,6 +70,26 @@ const SemanticTargetSchema: z.ZodType<BookBibleSemanticTarget> = z.union([
     section: z.literal("volume_map"),
     list: z.literal("pacingPrinciples"),
     index: z.number().int().nonnegative(),
+  }).strict(),
+  z.object({
+    section: z.literal("story_frame"),
+    cardId: z.literal("theme_tone"),
+    field: z.enum(["theme", "tone", "emotionalPromise", "protagonistDirection"]),
+  }).strict(),
+  z.object({
+    section: z.literal("story_frame"),
+    cardId: z.literal("conflict_stakes"),
+    field: z.enum(["coreConflict", "stakes", "protagonistEntryId", "opponentEntryIds"]),
+  }).strict(),
+  z.object({
+    section: z.literal("story_frame"),
+    cardId: z.literal("stage_layers"),
+    field: z.enum(["frontstage", "backstage"]),
+  }).strict(),
+  z.object({
+    section: z.literal("story_frame"),
+    cardId: z.literal("ending_objective"),
+    field: z.enum(["finalImage", "objective"]),
   }).strict(),
 ]);
 
@@ -121,7 +145,7 @@ const DeleteListItemArgsSchema = z.object({
   summary: z.string(),
 });
 
-export type SemanticBookBibleSection = "pendingHooks" | "volumeMap";
+export type SemanticBookBibleSection = "pendingHooks" | "volumeMap" | "storyFrame";
 
 function parseArgs<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
@@ -174,6 +198,9 @@ function targetsEqual(
   if (left.section !== right.section) return false;
   if (left.section === "pending_hooks" && right.section === "pending_hooks") {
     return left.recordId === right.recordId && left.field === right.field;
+  }
+  if (left.section === "story_frame" && right.section === "story_frame") {
+    return left.cardId === right.cardId && left.field === right.field;
   }
   if (left.section !== "volume_map" || right.section !== "volume_map") return false;
   // volume_map: field | keyResults | pacingPrinciples
@@ -290,6 +317,78 @@ function roundTripHooks(document: readonly HookDocumentV1[]): string {
     );
   }
   return canonical;
+}
+
+function roundTripStoryFrame(document: StoryFrameDocumentV2): string {
+  const canonical = encodeStoryFrameDocumentV2(document);
+  const reparsed = parseStoryFrameDocumentV2(canonical);
+  if ("incomplete" in reparsed.document && reparsed.document.incomplete) {
+    throw new DraftEditValidationError(
+      "round_trip_failed",
+      "Story Frame serialize/parse produced incomplete document",
+      false,
+    );
+  }
+  if (encodeStoryFrameDocumentV2(reparsed.document as StoryFrameDocumentV2) !== canonical) {
+    throw new DraftEditValidationError(
+      "round_trip_failed",
+      "Story Frame serialize/parse round-trip failed",
+      false,
+    );
+  }
+  return canonical;
+}
+
+function mutateStoryFrame(
+  document: StoryFrameDocumentV2,
+  name: string,
+  args: Record<string, unknown>,
+): StoryFrameDocumentV2 {
+  if (name !== "write_field") {
+    throw new DraftEditValidationError(
+      "invalid_tool",
+      `list tools are not valid for Story Frame section (${name})`,
+      false,
+    );
+  }
+  const { target, value } = parseArgs(WriteFieldArgsSchema, args);
+  if (target.section !== "story_frame") {
+    throw new DraftEditValidationError(
+      "invalid_semantic_target",
+      "target is not a Story Frame field",
+      false,
+    );
+  }
+  const storyTarget = target as StoryFrameSemanticTarget;
+  if (value.trim().length === 0) {
+    throw new DraftEditValidationError(
+      "invalid_arguments",
+      `${storyTarget.field} must not be blank`,
+      true,
+    );
+  }
+  const cardIndex = document.cards.findIndex((card) => card.id === storyTarget.cardId);
+  if (cardIndex < 0) {
+    throw new DraftEditValidationError(
+      "target_deleted",
+      `Story Frame card ${storyTarget.cardId} not found`,
+      false,
+    );
+  }
+  const cards = document.cards.map((card, index) => {
+    if (index !== cardIndex) return card;
+    if (card.id !== storyTarget.cardId) return card;
+    // opponentEntryIds is multi-line list field; others are plain strings.
+    if (storyTarget.cardId === "conflict_stakes" && storyTarget.field === "opponentEntryIds") {
+      const ids = value
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      return { ...card, opponentEntryIds: ids };
+    }
+    return { ...card, [storyTarget.field]: value };
+  }) as StoryFrameDocumentV2["cards"];
+  return { schemaVersion: 2, cards };
 }
 
 function roundTripVolume(document: VolumeMapDocumentV1): string {
@@ -700,6 +799,27 @@ export function applySemanticBookBibleTool(
     const parsed = parseHookDocument(scratch.text);
     const nextDoc = mutateHooks(parsed.document, call.name, args);
     nextText = roundTripHooks(nextDoc);
+  } else if (section === "storyFrame") {
+    if (call.name !== "write_field") {
+      throw new DraftEditValidationError(
+        "invalid_tool",
+        "Story Frame section only supports write_field + finish_revision",
+        false,
+      );
+    }
+    const parsedArgs = parseArgs(WriteFieldArgsSchema, args);
+    summary = parsedArgs.summary;
+    if (!authz) issueIds = parsedArgs.issueIds;
+    const parsed = parseStoryFrameDocumentV2(scratch.text);
+    if ("incomplete" in parsed.document && parsed.document.incomplete) {
+      throw new DraftEditValidationError(
+        "stale_content",
+        "Story Frame document is incomplete; cannot apply semantic edit",
+        false,
+      );
+    }
+    const nextDoc = mutateStoryFrame(parsed.document as StoryFrameDocumentV2, call.name, args);
+    nextText = roundTripStoryFrame(nextDoc);
   } else {
     const parsed = parseVolumeMapDocument(scratch.text);
     if (call.name === "write_field") {

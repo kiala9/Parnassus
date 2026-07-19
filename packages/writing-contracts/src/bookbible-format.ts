@@ -76,11 +76,16 @@ export interface PacingPrincipleSemanticTarget {
   readonly index: number;
 }
 
+/** Canonical StoryFrame target — import from story-frame (card-discriminated). */
+export type { StoryFrameSemanticTarget as StoryFrameCardSemanticTarget } from "./story-frame.js";
+import type { StoryFrameSemanticTarget } from "./story-frame.js";
+
 export type BookBibleSemanticTarget =
   | HookSemanticTarget
   | VolumeFieldSemanticTarget
   | VolumeListSemanticTarget
-  | PacingPrincipleSemanticTarget;
+  | PacingPrincipleSemanticTarget
+  | StoryFrameSemanticTarget;
 
 export interface FormatSourceRange {
   readonly from: number;

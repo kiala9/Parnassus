@@ -123,10 +123,13 @@ function makeProposal(chapter: number): StatePatchProposal {
       {
         type: "patch",
         id: "codex:character:lin",
+        expectedVersion: 1,
         patch: {
           kind: "character",
-          base: { name: "林惊蛰", aliases: [], tags: [] },
-          data: { role: "protagonist" },
+          ops: [
+            { op: "set", field: "name", value: "林惊蛰" },
+            { op: "set", field: "data.role", value: "protagonist" },
+          ],
         },
       },
     ],

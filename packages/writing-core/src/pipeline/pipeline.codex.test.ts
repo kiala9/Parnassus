@@ -126,7 +126,15 @@ function stateWithCharacter(): RuntimeState {
 function storeWithEntries(entries: readonly CodexEntry[]): { store: CodexStore; dispose: () => void } {
   const bookRoot = mkdtempSync(join(tmpdir(), "muses-pipeline-codex-"));
   const store = CodexStore.load(bookRoot);
-  for (const entry of entries) store.upsert(entry);
+  for (const entry of entries) {
+    const {
+      version: _version,
+      createdAt: _createdAt,
+      updatedAt: _updatedAt,
+      ...input
+    } = entry;
+    store.create(input);
+  }
   return {
     store,
     dispose: () => rmSync(bookRoot, { recursive: true, force: true }),

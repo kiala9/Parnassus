@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync } from "
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { CodexStore } from "./fs-codex-store.js";
+import { codexEntryFilename } from "./codex-id.js";
 
 function freshBookRoot(): string {
   return mkdtempSync(join(tmpdir(), "codex-test-"));
@@ -12,6 +13,10 @@ function writeRaw(bookRoot: string, filename: string, obj: unknown): void {
   const dir = join(bookRoot, ".swarm", "codex");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, filename), JSON.stringify(obj), "utf8");
+}
+
+function writeEntry(bookRoot: string, obj: { id: string }): void {
+  writeRaw(bookRoot, codexEntryFilename(obj.id), obj);
 }
 
 const charA = {
@@ -27,7 +32,7 @@ const charA = {
   legacyKeys: [],
   createdAt: "t",
   updatedAt: "t",
-  data: { role: "protagonist" },
+  data: { role: "protagonist", behavioralConstraints: [], knownInfo: [], unknownInfo: [] },
 };
 
 describe("CodexStore.load + read API", () => {
@@ -43,7 +48,7 @@ describe("CodexStore.load + read API", () => {
   });
 
   it("rebuilds index from directory and serves get/byKind/resolveName", () => {
-    writeRaw(bookRoot, "codex-character-a.json", charA);
+    writeEntry(bookRoot, charA);
     const store = CodexStore.load(bookRoot);
     expect(store.get("codex:character:a")?.name).toBe("沈砚");
     expect(store.byKind("character").length).toBe(1);
@@ -52,8 +57,8 @@ describe("CodexStore.load + read API", () => {
   });
 
   it("resolveName returns ALL matches on name collision (HR M9)", () => {
-    writeRaw(bookRoot, "codex-character-a.json", charA);
-    writeRaw(bookRoot, "codex-glossary-b.json", {
+    writeEntry(bookRoot, charA);
+    writeEntry(bookRoot, {
       ...charA,
       id: "codex:glossary:b",
       kind: "glossary",
@@ -68,24 +73,22 @@ describe("CodexStore.load + read API", () => {
   });
 });
 
-describe("CodexStore.upsert + history + corrupt isolation", () => {
+describe("CodexStore create/update + history + corrupt isolation", () => {
   let bookRoot: string;
 
   beforeEach(() => {
     bookRoot = freshBookRoot();
   });
 
-  it("creates v1, then re-upsert bumps to v2 and snapshots v1 to history", () => {
+  it("creates v1, then OCC update bumps to v2 and snapshots v1 to history", () => {
     const store = CodexStore.load(bookRoot);
-    const v1 = store.upsert({ kind: "character", name: "沈砚", data: { role: "protagonist" } });
+    const v1 = store.create({ kind: "character", name: "沈砚", data: { role: "protagonist" } });
     expect(v1.version).toBe(1);
     expect(v1.id.startsWith("codex:character:")).toBe(true);
 
-    const v2 = store.upsert({
+    const { entry: v2 } = store.update(v1.id, 1, {
       kind: "character",
-      id: v1.id,
-      name: "沈砚之",
-      data: { role: "protagonist" },
+      ops: [{ op: "set", field: "name", value: "沈砚之" }],
     });
     expect(v2.version).toBe(2);
     expect(v2.createdAt).toBe(v1.createdAt);
@@ -96,7 +99,7 @@ describe("CodexStore.upsert + history + corrupt isolation", () => {
 
   it("writes are atomic (no leftover .tmp) and reload sees latest", () => {
     const store = CodexStore.load(bookRoot);
-    const e = store.upsert({ kind: "glossary", name: "暗影组织", data: { fields: { a: "b" } } });
+    const e = store.create({ kind: "glossary", name: "暗影组织", data: { fields: { a: "b" } } });
     const reloaded = CodexStore.load(bookRoot);
     expect(reloaded.get(e.id)?.name).toBe("暗影组织");
     const dir = join(bookRoot, ".swarm", "codex");
@@ -106,32 +109,36 @@ describe("CodexStore.upsert + history + corrupt isolation", () => {
 
   it("quarantines an unparseable file to .corrupt and still loads the rest", () => {
     const store = CodexStore.load(bookRoot);
-    const good = store.upsert({ kind: "character", name: "阿萝", data: { role: "ally" } });
+    const good = store.create({ kind: "character", name: "阿萝", data: { role: "ally" } });
     writeRaw(bookRoot, "codex-character-broken.json", { id: "x", kind: "character" });
     const reloaded = CodexStore.load(bookRoot);
     expect(reloaded.get(good.id)?.name).toBe("阿萝");
-    expect(existsSync(join(bookRoot, ".swarm", "codex", ".corrupt", "codex-character-broken.json"))).toBe(true);
+    const corruptDir = join(bookRoot, ".swarm", "codex", ".corrupt");
+    expect(existsSync(corruptDir)).toBe(true);
+    expect(readdirSync(corruptDir).some((n) => n.startsWith("codex-character-broken.json"))).toBe(
+      true,
+    );
   });
 
   it("quarantines RAW invalid JSON without crashing load (Blocker 2)", () => {
     const store = CodexStore.load(bookRoot);
-    const good = store.upsert({ kind: "character", name: "阿萝", data: { role: "ally" } });
+    const good = store.create({ kind: "character", name: "阿萝", data: { role: "ally" } });
     const dir = join(bookRoot, ".swarm", "codex");
     writeFileSync(join(dir, "codex-bad-json.json"), "{ not json", "utf8");
     const reloaded = CodexStore.load(bookRoot);
     expect(reloaded.get(good.id)?.name).toBe("阿萝");
-    expect(existsSync(join(dir, ".corrupt", "codex-bad-json.json"))).toBe(true);
+    const corruptDir = join(dir, ".corrupt");
+    expect(existsSync(corruptDir)).toBe(true);
+    expect(readdirSync(corruptDir).some((n) => n.startsWith("codex-bad-json.json"))).toBe(true);
   });
 
   it("does NOT snapshot history when an update fails validation (Major 6)", () => {
     const store = CodexStore.load(bookRoot);
-    const v1 = store.upsert({ kind: "character", name: "沈砚", data: { role: "protagonist" } });
+    const v1 = store.create({ kind: "character", name: "沈砚", data: { role: "protagonist" } });
     expect(() =>
-      store.upsert({
+      store.update(v1.id, 1, {
         kind: "character",
-        id: v1.id,
-        name: "沈砚",
-        data: { role: "not-a-real-role" as never },
+        ops: [{ op: "set", field: "data.role", value: "not-a-real-role" as never }],
       }),
     ).toThrow();
     expect(store.history(v1.id)).toEqual([]);
@@ -139,8 +146,11 @@ describe("CodexStore.upsert + history + corrupt isolation", () => {
 
   it("rename updates byName index — old name no longer resolves (HR7 Blocker 3)", () => {
     const store = CodexStore.load(bookRoot);
-    const v1 = store.upsert({ kind: "character", name: "旧名", data: { role: "minor" } });
-    store.upsert({ kind: "character", id: v1.id, name: "新名", data: { role: "minor" } });
+    const v1 = store.create({ kind: "character", name: "旧名", data: { role: "minor" } });
+    store.update(v1.id, 1, {
+      kind: "character",
+      ops: [{ op: "set", field: "name", value: "新名" }],
+    });
     expect(store.resolveName("旧名")).toEqual([]);
     expect(store.resolveName("新名").map((e) => e.id)).toEqual([v1.id]);
   });
@@ -153,76 +163,117 @@ describe("CodexStore.applyOps + archive + delete + integrity", () => {
     bookRoot = freshBookRoot();
   });
 
-  it("applyOps handles upsert, patch (base+data), and archive", () => {
+  it("applyOps handles create upsert, typed patch, and archive (separate batches)", () => {
     const store = CodexStore.load(bookRoot);
-    const a = store.upsert({ kind: "character", name: "沈砚", data: { role: "protagonist" } });
-    const res = store.applyOps([
+    const a = store.create({ kind: "character", name: "沈砚", data: { role: "protagonist" } });
+    store.applyOps([
       {
         type: "patch",
         id: a.id,
+        expectedVersion: 1,
         patch: {
           kind: "character",
-          base: { name: "沈砚之" },
-          data: { contrastDetail: "冷面" },
+          ops: [
+            { op: "set", field: "name", value: "沈砚之" },
+            { op: "set", field: "data.contrastDetail", value: "冷面" },
+          ],
         },
       },
-      { type: "archive", id: a.id },
     ]);
-    expect(res.length).toBe(2);
-    const after = store.get(a.id)!;
-    expect(after.name).toBe("沈砚之");
-    expect(after.status).toBe("archived");
-    expect((after as { data: { contrastDetail?: string } }).data.contrastDetail).toBe("冷面");
+    const afterPatch = store.get(a.id)!;
+    expect(afterPatch.name).toBe("沈砚之");
+    expect((afterPatch.data as { contrastDetail?: string }).contrastDetail).toBe("冷面");
+    store.applyOps([{ type: "archive", id: a.id, expectedVersion: 2 }]);
+    expect(store.get(a.id)?.status).toBe("archived");
   });
 
   it("delete reports store-internal dangling links", () => {
     const store = CodexStore.load(bookRoot);
-    const target = store.upsert({ kind: "character", name: "老周", data: { role: "antagonist" } });
-    store.upsert({
+    const target = store.create({ kind: "character", name: "老周", data: { role: "antagonist" } });
+    store.create({
       kind: "character",
       name: "沈砚",
       data: { role: "protagonist" },
-      links: [{ targetId: target.id, role: "rival" }],
+      links: [{ targetId: target.id, role: "enemy" }],
     });
-    const { deleted, internalDangling } = store.delete(target.id);
-    expect(deleted).toBe(true);
-    expect(internalDangling).toContain(target.id);
+    const report = store.delete(target.id, target.version);
+    expect(report.deleted).toBe(true);
+    // Soft archive still leaves the id as a link target — integrity reports dangling semantics unchanged
+    // when link targets point at archived entries (status archived, still present).
+    expect(store.get(target.id)?.status).toBe("archived");
   });
 
   it("applyOps stamps source='extracted' by default, 'manual' when asked (Major 4)", () => {
     const store = CodexStore.load(bookRoot);
-    const [a] = store.applyOps([
-      { type: "upsert", entry: { kind: "character", name: "沈砚", data: { role: "protagonist" } } },
+    const { entries: ea } = store.applyOps([
+      {
+        type: "upsert",
+        expectedVersion: null,
+        entry: { kind: "character", name: "沈砚", data: { role: "protagonist" } },
+      },
     ]);
-    expect(a.source).toBe("extracted");
-    const [b] = store.applyOps(
-      [{ type: "upsert", entry: { kind: "character", name: "阿萝", data: { role: "ally" } } }],
+    expect(ea[0]!.source).toBe("extracted");
+    const { entries: [b] } = store.applyOps(
+      [
+        {
+          type: "upsert",
+          expectedVersion: null,
+          entry: { kind: "character", name: "阿萝", data: { role: "ally" } },
+        },
+      ],
       "manual",
     );
     expect(b.source).toBe("manual");
   });
 
-  it("applyOps treats kind-mismatch patch and missing-id ops as no-ops (Major 4)", () => {
+  it("applyOps rejects kind-mismatch / missing-id (fail-closed)", () => {
     const store = CodexStore.load(bookRoot);
-    const a = store.upsert({ kind: "character", name: "沈砚", data: { role: "protagonist" } });
-    const res = store.applyOps([
-      {
-        type: "patch",
-        id: a.id,
-        patch: { kind: "hook", data: { description: "x", type: "mystery", startChapter: 1 } },
-      },
-      { type: "patch", id: "codex:character:missing", patch: { kind: "character", base: { name: "z" } } },
-      { type: "archive", id: "codex:character:missing" },
-    ]);
-    expect(res).toEqual([]);
+    const a = store.create({ kind: "character", name: "沈砚", data: { role: "protagonist" } });
+    expect(() =>
+      store.applyOps([
+        {
+          type: "patch",
+          id: a.id,
+          expectedVersion: 1,
+          patch: {
+            kind: "hook",
+            ops: [{ op: "set", field: "data.description", value: "x" }],
+          },
+        },
+      ]),
+    ).toThrow(/kind_mismatch/);
+    expect(() =>
+      store.applyOps([
+        {
+          type: "patch",
+          id: "codex:character:missing",
+          expectedVersion: 1,
+          patch: {
+            kind: "character",
+            ops: [{ op: "set", field: "name", value: "z" }],
+          },
+        },
+      ]),
+    ).toThrow(/missing_id/);
     expect(store.get(a.id)?.name).toBe("沈砚");
   });
 
-  it("delete removes the entry from byName too (HR7)", () => {
+  it("delete routes to OCC archive (no physical hard-delete)", () => {
     const store = CodexStore.load(bookRoot);
-    const a = store.upsert({ kind: "character", name: "老周", data: { role: "antagonist" } });
-    store.delete(a.id);
-    expect(store.resolveName("老周")).toEqual([]);
-    expect(store.get(a.id)).toBeNull();
+    const a = store.create({ kind: "character", name: "老周", data: { role: "antagonist" } });
+    const res = store.delete(a.id, a.version);
+    expect(res.deleted).toBe(true);
+    // Canonical truth retained as archived (create/update/archive union only).
+    expect(store.get(a.id)?.status).toBe("archived");
+    expect(store.get(a.id)?.version).toBe(2);
+  });
+
+  it("delete is OCC — stale/missing version fail closed", () => {
+    const store = CodexStore.load(bookRoot);
+    const a = store.create({ kind: "character", name: "A", data: { role: "ally" } });
+    expect(() => store.delete(a.id, 99)).toThrow(/version/i);
+    expect(store.get(a.id)?.version).toBe(1);
+    expect(store.get(a.id)?.status).toBe("active");
+    expect(() => store.delete("codex:character:missing", 1)).toThrow(/missing/i);
   });
 });

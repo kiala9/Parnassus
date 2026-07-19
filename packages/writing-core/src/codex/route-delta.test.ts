@@ -120,13 +120,15 @@ describe("routeDelta (HR1)", () => {
       notes: [],
     };
     const routed = routeDelta(delta, store);
-    expect(routed.codexOps).toEqual([{ type: "archive", id: "codex:character:lin" }]);
+    expect(routed.codexOps).toEqual([
+      { type: "archive", id: "codex:character:lin", expectedVersion: 1 },
+    ]);
     expect(routed.runtimeDelta.characterOps?.remove).toEqual(["lin"]);
   });
 
   it("archives a codex-native character (no legacyKeys) on remove (bela-B2 round-2)", () => {
     const store = tmpStore();
-    store.upsert(
+    store.create(
       { kind: "character", id: "codex:character:ghost", name: "影", data: { role: "minor" } },
       "manual",
     );
@@ -140,7 +142,9 @@ describe("routeDelta (HR1)", () => {
       summaryAppends: [], summaryConsolidations: [], notes: [],
     };
     const routed = routeDelta(delta, store);
-    expect(routed.codexOps).toEqual([{ type: "archive", id: "codex:character:ghost" }]);
+    expect(routed.codexOps).toEqual([
+      { type: "archive", id: "codex:character:ghost", expectedVersion: 1 },
+    ]);
   });
 
   it("unchanged hook identity emits no codex op", () => {
@@ -203,7 +207,7 @@ describe("routeDelta secretOps", () => {
   }
 
   function upsertDraftSecret(store: CodexStore): void {
-    store.upsert({
+    store.create({
       kind: "secret",
       id: "codex:secret:s1",
       name: "管家",
@@ -244,7 +248,7 @@ describe("routeDelta secretOps", () => {
 
   it("routes secretOps.setStatus by reading existing entry and emitting full upsert", () => {
     const store = tmpStore();
-    store.upsert({
+    store.create({
       kind: "secret",
       id: "codex:secret:s1",
       name: "管家",
@@ -259,8 +263,9 @@ describe("routeDelta secretOps", () => {
     const routed = routeDelta(delta, store);
     expect(routed.codexOps).toHaveLength(1);
     expect(routed.codexOps[0]).toMatchObject({
-      type: "upsert",
-      entry: { kind: "secret", id: "codex:secret:s1", data: { status: "revealed", revealChapter: 5 } },
+      type: "patch",
+      id: "codex:secret:s1",
+      patch: { kind: "secret", ops: [{ op: "set", field: "data.status", value: "revealed" }] },
     });
     expect(routed.runtimeDelta.secretOps).toEqual(delta.secretOps);
   });
@@ -340,7 +345,7 @@ describe("routeDelta secretOps", () => {
   it("skips unchanged secret upsert", () => {
     const store = tmpStore();
     const secret = secretUpsert();
-    store.upsert({
+    store.create({
       kind: "secret",
       id: "codex:secret:s1",
       name: "管家",
@@ -365,14 +370,12 @@ describe("routeDelta character/hook full-field routing", () => {
     const delta = charUpsertDelta();
     const routed = routeDelta(delta, store);
     expect(routed.codexOps).toHaveLength(1);
-    expect(routed.codexOps[0]).toMatchObject({
-      type: "patch",
-      patch: { data: { currentLocation: "北境", currentState: "受伤" } },
-    });
-    expect(routed.runtimeDelta.characterOps?.upsert?.[0]).toMatchObject({
-      currentLocation: "北境",
-      currentState: "受伤",
-    });
+    expect(routed.codexOps[0]).toMatchObject({ type: "patch", patch: { kind: "character" } });
+    const patchOps = (routed.codexOps[0] as { patch: { ops: Array<{ field: string; value: unknown }> } }).patch.ops;
+    expect(patchOps).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: "data.currentLocation", value: "北境" }),
+      expect.objectContaining({ field: "data.currentState", value: "受伤" }),
+    ]));
   });
 
   it("character unchanged check includes full dynamic fields", () => {
@@ -422,12 +425,16 @@ describe("routeDelta character/hook full-field routing", () => {
     expect(routed.codexOps).toHaveLength(1);
     expect(routed.codexOps[0]).toMatchObject({
       type: "patch",
-      patch: { data: { hookStatus: "progressing", lastAdvancedChapter: 6, notes: "advanced" } },
+      patch: { kind: "hook" },
     });
-    const up = routed.runtimeDelta.hookOps?.upsert?.[0];
-    expect(up?.status).toBe("progressing");
-    expect(up?.lastAdvancedChapter).toBe(6);
-    expect(up?.notes).toBe("advanced");
+    const ops = (routed.codexOps[0] as { patch: { ops: Array<{ field: string; value: unknown }> } }).patch.ops;
+    expect(ops).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: "data.hookStatus", value: "progressing" }),
+      expect.objectContaining({ field: "data.lastAdvancedChapter", value: 6 }),
+      expect.objectContaining({ field: "data.notes", value: "advanced" }),
+    ]));
+    // runtime delta still carries the reconciler hook upsert payload
+    expect(routed.runtimeDelta.hookOps?.upsert?.[0]?.id).toBe("h1");
   });
 
   it("hook unchanged check includes full dynamic fields", () => {
@@ -472,19 +479,19 @@ describe("routeDelta character/hook full-field routing", () => {
       summaryAppends: [], summaryConsolidations: [], notes: [],
     };
     expect(routeDelta(resolveDelta, store).codexOps[0]).toMatchObject({
-      type: "upsert",
-      entry: { kind: "hook", data: { hookStatus: "resolved" } },
+      type: "patch",
+      patch: { kind: "hook", ops: [{ op: "set", field: "data.hookStatus", value: "resolved" }] },
     });
     expect(routeDelta(deferDelta, store).codexOps[0]).toMatchObject({
-      type: "upsert",
-      entry: { kind: "hook", data: { hookStatus: "deferred" } },
+      type: "patch",
+      patch: { kind: "hook", ops: [{ op: "set", field: "data.hookStatus", value: "deferred" }] },
     });
   });
 
 
   it("preserves existing hook base metadata when applying resolve full upsert", () => {
     const store = tmpStore();
-    store.upsert({
+    store.create({
       kind: "hook",
       id: "codex:hook:h1",
       name: "断剑",
@@ -527,5 +534,111 @@ describe("routeDelta character/hook full-field routing", () => {
       legacyKeys: ["hooks/h1"],
       data: { hookStatus: "resolved" },
     });
+  });
+
+  it("clears character optional data fields via unset when reconciler omits them", () => {
+    const store = tmpStore();
+    const s = emptyRuntimeState();
+    s.characters = [
+      CharacterSchema.parse({
+        id: "lin",
+        name: "林",
+        role: "protagonist",
+        contrastDetail: "冷面",
+        currentLocation: "北境",
+        currentState: "受伤",
+      }),
+    ];
+    seedCodexFromRuntime(s, store);
+    const cleared = CharacterSchema.parse({
+      id: "lin",
+      name: "林",
+      role: "protagonist",
+      // optional fields omitted → must unset, not leave stale truth
+    });
+    const delta: RuntimeStateDelta = {
+      chapter: 8,
+      characterOps: { upsert: [cleared], remove: [] },
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+    };
+    const routed = routeDelta(delta, store);
+    expect(routed.codexOps).toHaveLength(1);
+    const ops = (
+      routed.codexOps[0] as { patch: { ops: Array<{ op: string; field: string }> } }
+    ).patch.ops;
+    expect(ops).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ op: "unset", field: "data.contrastDetail" }),
+        expect.objectContaining({ op: "unset", field: "data.currentLocation" }),
+        expect.objectContaining({ op: "unset", field: "data.currentState" }),
+      ]),
+    );
+    store.applyOps(routed.codexOps, "extracted");
+    const entry = store.get("codex:character:lin");
+    expect(entry?.kind).toBe("character");
+    if (entry?.kind === "character") {
+      expect(entry.data.contrastDetail).toBeUndefined();
+      expect(entry.data.currentLocation).toBeUndefined();
+      expect(entry.data.currentState).toBeUndefined();
+    }
+  });
+
+  it("never sets secret data.revealChapter to undefined; clears via unset op", () => {
+    const store = tmpStore();
+    const created = store.create(
+      {
+        kind: "secret",
+        id: "codex:secret:s1",
+        name: "管家",
+        legacyKeys: ["secrets/s1"],
+        data: {
+          text: "管家",
+          secretKind: "culprit",
+          status: "hidden",
+          revealChapter: 5,
+          clues: [],
+        },
+      },
+      "manual",
+    );
+    // set(undefined) must be rejected by patch schema / fail closed
+    expect(() =>
+      store.applyOps(
+        [
+          {
+            type: "patch",
+            id: created.id,
+            expectedVersion: created.version,
+            patch: {
+              kind: "secret",
+              ops: [{ op: "set", field: "data.revealChapter", value: undefined as never }],
+            },
+          },
+        ],
+        "extracted",
+      ),
+    ).toThrow();
+    // typed unset clears without rejecting the batch
+    store.applyOps(
+      [
+        {
+          type: "patch",
+          id: created.id,
+          expectedVersion: created.version,
+          patch: {
+            kind: "secret",
+            ops: [{ op: "unset", field: "data.revealChapter" }],
+          },
+        },
+      ],
+      "extracted",
+    );
+    const entry = store.get(created.id);
+    expect(entry?.kind).toBe("secret");
+    if (entry?.kind === "secret") {
+      expect(entry.data.revealChapter).toBeUndefined();
+    }
   });
 });

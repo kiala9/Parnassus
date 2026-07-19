@@ -107,12 +107,13 @@ export function resultFromError<T>(
   error: FormatParseError,
   operations: readonly SectionRepairOperation[],
   partialDocument?: DeepPartial<T>,
+  sourceMap?: BookBibleFormatSourceMap,
 ): SectionRepairResult<T> {
   const beforeHash = stableContentHash(source);
   return {
     status: error.status,
     diagnostics: error.diagnostics,
-    sourceMap: { contentHash: beforeHash, entries: [] },
+    sourceMap: sourceMap ?? { contentHash: beforeHash, entries: [] },
     operations,
     beforeHash,
     afterHash: beforeHash,

@@ -841,11 +841,21 @@ export interface CodexIntegrityReport {
   internalDangling: string[]
 }
 
-export type CodexChangeReason = 'upsert' | 'delete' | 'seed'
+/** P9·CONTRACT: includes proposal lifecycle + batch apply. */
+export type CodexChangeReason =
+  | 'upsert'
+  | 'delete'
+  | 'seed'
+  | 'proposal-pending'
+  | 'proposal-accepted'
+  | 'proposal-rejected'
+  | 'batch'
+  | 'archive'
 
 export interface CodexChangedEvent {
   bookId: string
-  id?: string
+  /** Deduped changed ids; [] is reserved for a seed mark-only runtime refresh. */
+  changedIds: string[]
   reason: CodexChangeReason
 }
 
@@ -1264,8 +1274,10 @@ export interface IpcRequest {
   // P8-2 S4: Codex CRUD + seed + integrity
   'codex:list': { bookId: string }
   'codex:read': { bookId: string; id: string }
-  'codex:upsert': { bookId: string; entry: CodexEntryInput }
-  'codex:delete': { bookId: string; id: string }
+  /** OCC: expectedVersion null = create; number = full-field replace of the version the caller read. Required on the wire (no silent coalesce). */
+  'codex:upsert': { bookId: string; entry: CodexEntryInput; expectedVersion: number | null }
+  /** OCC: expectedVersion is the version the caller actually read. Required. */
+  'codex:delete': { bookId: string; id: string; expectedVersion: number }
   'codex:history': { bookId: string; id: string }
   'codex:seed': { bookId: string }
   /** P9·SEED: eligibility for 设定稿→秘典 import (never BookSummary). */

@@ -14,7 +14,7 @@
  */
 
 import { z } from "zod";
-import { CodexOpSchema } from "./codex.js";
+import { CodexOpSchema } from "./codex-mutation.js";
 import { RuntimeStateDeltaSchema } from "./state.js";
 
 export const ProposalGeneratedBySchema = z.object({

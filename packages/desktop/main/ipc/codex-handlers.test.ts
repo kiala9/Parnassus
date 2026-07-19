@@ -45,7 +45,7 @@ describe('CodexHandlers', () => {
       kind: 'glossary',
       name: '暗影',
       data: { fields: { 暗影: '杀手网络' } },
-    })
+    }, null)
     expect(saved.kind).toBe('glossary')
     expect(h.list('b')).toHaveLength(1)
     expect((e.sender.send as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
@@ -62,7 +62,7 @@ describe('CodexHandlers', () => {
       kind: 'glossary',
       name: '影',
       data: { fields: { 影: '组织' } },
-    })
+    }, null)
     // The store the handler used IS the injected instance — no second
     // self-loaded copy. The Pipeline (which holds the same instance) sees
     // the write immediately.
@@ -134,7 +134,7 @@ describe('CodexHandlers', () => {
   it('seed-status blocked + seed zero-writes on orphan secret', () => {
     const markCodexSeeded = vi.fn()
     const d = makeDeps({ markCodexSeeded })
-    d.store.upsert({
+    d.store.create({
       kind: 'secret',
       id: 'codex:secret:orphan',
       name: '孤儿',
@@ -168,12 +168,12 @@ describe('CodexHandlers', () => {
     const h2 = new CodexHandlers(d)
     expect(h2.seedStatus('b').status).toBe('eligible')
     // Pre-create entries as if another path wrote them
-    d.store.upsert({
+    d.store.create({
       kind: 'character',
       id: 'codex:character:lin',
       name: '林',
       legacyKeys: ['characters/lin'],
-      data: { role: 'protagonist', knownInfo: [], unknownInfo: [] },
+      data: { role: 'protagonist', knownInfo: [], unknownInfo: [], behavioralConstraints: [] },
     }, 'migrated')
     const res = h2.seed(fakeEvent(), 'b')
     expect(res.ok).toBe(true)
@@ -184,15 +184,27 @@ describe('CodexHandlers', () => {
     const d = makeDeps()
     const h = new CodexHandlers(d)
     const e = fakeEvent()
-    h.upsert(e, 'b', {
+    const created = h.upsert(e, 'b', {
       kind: 'glossary',
       id: 'codex:glossary:g',
       name: 'g',
       data: { fields: {} },
-    })
-    const res = h.delete(e, 'b', 'codex:glossary:g')
+    }, null)
+    ;(e.sender.send as ReturnType<typeof vi.fn>).mockClear()
+    const res = h.delete(e, 'b', 'codex:glossary:g', created.version)
     expect(res.deleted).toBe(true)
     expect(res.report.internalDangling).toEqual([])
+    expect(d.store.get(created.id)?.status).toBe('archived')
+    expect(e.sender.send).toHaveBeenCalledWith(
+      'event:codex-changed',
+      { bookId: 'b', changedIds: [created.id], reason: 'archive' },
+    )
+
+    ;(e.sender.send as ReturnType<typeof vi.fn>).mockClear()
+    const noOp = h.delete(e, 'b', created.id, created.version + 1)
+    expect(noOp.deleted).toBe(false)
+    expect(e.sender.send).not.toHaveBeenCalled()
+    expect(d.store.get(created.id)?.version).toBe(created.version + 1)
   })
 
   it('integrity returns the dangling-id report', () => {
@@ -211,9 +223,10 @@ describe('CodexHandlers', () => {
       name: '影',
       data: { fields: { 影: '组织' } },
     }
-    const v1 = h.upsert(e, 'b', input)
+    const v1 = h.upsert(e, 'b', input, null)
     expect(v1.version).toBe(1)
-    const v2 = h.upsert(e, 'b', { ...input, data: { fields: { 影: '杀手网络' } } })
+    // OCC update must pass the version the caller actually read (not null).
+    const v2 = h.upsert(e, 'b', { ...input, data: { fields: { 影: '杀手网络' } } }, v1.version)
     expect(v2.version).toBe(2)
     const refs = h.history('b', v2.id)
     expect(refs.length).toBeGreaterThanOrEqual(1)
@@ -235,7 +248,7 @@ describe('CodexHandlers', () => {
         kind: 'character',
         name: '苏',
         data: { role: 'ally' },
-      })
+      }, null)
       // The store the Pipeline reads (d.store === getCodexStore('b')) sees
       // the IPC write without a reload.
       const injected = d.getCodexStore('b')
@@ -254,6 +267,7 @@ describe('CodexHandlers', () => {
         [
           {
             type: 'upsert',
+            expectedVersion: null,
             entry: {
               kind: 'character',
               id: 'codex:character:mu',

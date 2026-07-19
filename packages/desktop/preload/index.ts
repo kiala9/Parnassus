@@ -883,13 +883,18 @@ const api = {
       ipcRenderer.invoke('codex:list', { bookId }),
     read: (bookId: string, id: string): Promise<CodexEntry | null> =>
       ipcRenderer.invoke('codex:read', { bookId, id }),
-    upsert: (bookId: string, entry: CodexEntryInput): Promise<CodexEntry> =>
-      ipcRenderer.invoke('codex:upsert', { bookId, entry }),
+    upsert: (
+      bookId: string,
+      entry: CodexEntryInput,
+      expectedVersion: number | null,
+    ): Promise<CodexEntry> =>
+      ipcRenderer.invoke('codex:upsert', { bookId, entry, expectedVersion }),
     delete: (
       bookId: string,
       id: string,
+      expectedVersion: number,
     ): Promise<{ deleted: boolean; report: CodexIntegrityReport }> =>
-      ipcRenderer.invoke('codex:delete', { bookId, id }),
+      ipcRenderer.invoke('codex:delete', { bookId, id, expectedVersion }),
     history: (bookId: string, id: string): Promise<CodexHistoryRef[]> =>
       ipcRenderer.invoke('codex:history', { bookId, id }),
     seed: (

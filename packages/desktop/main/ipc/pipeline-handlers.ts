@@ -6017,6 +6017,19 @@ export async function runFullChapter(
       approvedState = pipeline.runtimeState()
     } else {
       approvedState = callPipelineSync(() => pipeline.approve('system'))
+      // P9·CONTRACT: one batch codex-changed after durable approve success.
+      const changedIds =
+        typeof (pipeline as { getLastApproveCodexChangedIds?: () => string[] })
+          .getLastApproveCodexChangedIds === 'function'
+          ? (pipeline as { getLastApproveCodexChangedIds: () => string[] }).getLastApproveCodexChangedIds()
+          : []
+      if (changedIds.length > 0) {
+        broadcast(win, 'event:codex-changed', {
+          bookId: summary.bookId,
+          changedIds,
+          reason: 'batch',
+        })
+      }
     }
     const reinforce = flushReadUsageAtApprove(summary.bookId, approvedState, input.chapter)
     if (reinforce) {

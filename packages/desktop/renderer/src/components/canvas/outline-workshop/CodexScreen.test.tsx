@@ -29,7 +29,7 @@ function char(name: string, overrides: CharOverrides = {}): CodexEntry {
     legacyKeys: [],
     createdAt: 't',
     updatedAt: 't',
-    data: { role: 'minor', knownInfo: [], unknownInfo: [] },
+    data: { role: 'minor', knownInfo: [], unknownInfo: [], behavioralConstraints: [] },
     ...overrides,
   }
 }
@@ -141,7 +141,7 @@ describe('CodexScreen', () => {
       legacyKeys: [],
       createdAt: 't',
       updatedAt: 't',
-      data: { role: 'minor', knownInfo: [], unknownInfo: [] },
+      data: { role: 'minor', knownInfo: [], unknownInfo: [], behavioralConstraints: [] },
     })
     mockUseCodex.mockReturnValue({
       entries: [char('沈砚')],
@@ -164,8 +164,10 @@ describe('CodexScreen', () => {
           kind: 'character',
           name: '新词条',
         }),
+        null,
       )
     })
     expect(upsert.mock.calls[0]?.[0]).not.toHaveProperty('version')
+    expect(upsert.mock.calls[0]?.[1]).toBeNull()
   })
 })

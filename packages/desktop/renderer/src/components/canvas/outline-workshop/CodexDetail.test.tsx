@@ -24,7 +24,7 @@ const characterEntry: CodexEntry = {
   legacyKeys: [],
   createdAt: 't',
   updatedAt: 't',
-  data: { role: 'protagonist', knownInfo: [], unknownInfo: [] },
+  data: { role: 'protagonist', knownInfo: [], unknownInfo: [], behavioralConstraints: [] },
 }
 
 beforeEach(() => {
@@ -64,7 +64,7 @@ describe('CodexDetail', () => {
     expect(screen.getByText('角色核心')).toBeInTheDocument()
   })
 
-  it('calls upsert with entry input shape on save', async () => {
+  it('calls upsert with entry input and draft.version on save (OCC update)', async () => {
     const upsert = vi.fn().mockResolvedValue(characterEntry)
     mockUseCodex.mockReturnValue({
       entries: [characterEntry],
@@ -88,8 +88,14 @@ describe('CodexDetail', () => {
           kind: 'character',
           name: '沈砚·改',
         }),
+        3,
       )
     })
+    const [payload, expectedVersion] = upsert.mock.calls[0]!
+    expect(expectedVersion).toBe(characterEntry.version)
+    expect(payload).not.toHaveProperty('version')
+    expect(payload).not.toHaveProperty('createdAt')
+    expect(payload).not.toHaveProperty('updatedAt')
   })
 
   it('hides save when codex IPC is unavailable', () => {
@@ -98,5 +104,26 @@ describe('CodexDetail', () => {
 
     expect(screen.queryByRole('button', { name: '保存' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '删除' })).toBeInTheDocument()
+  })
+
+  it('calls remove with id and draft.version on delete (OCC)', async () => {
+    const remove = vi.fn().mockResolvedValue(true)
+    mockUseCodex.mockReturnValue({
+      entries: [characterEntry],
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+      upsert: vi.fn(),
+      remove,
+      seed: vi.fn(),
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    render(<CodexDetail bookId="b1" entry={characterEntry} />)
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+
+    await waitFor(() => {
+      expect(remove).toHaveBeenCalledWith(characterEntry.id, characterEntry.version)
+    })
   })
 })

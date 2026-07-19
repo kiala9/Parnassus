@@ -30,7 +30,7 @@ describe("StatePatchProposalSchema.codexOps", () => {
   it("accepts codexOps", () => {
     const p = StatePatchProposalSchema.parse({
       ...baseProposal(),
-      codexOps: [{ type: "archive", id: "codex:character:x" }],
+      codexOps: [{ type: "archive", id: "codex:character:x", expectedVersion: 1 }],
     });
 
     expect(p.codexOps).toHaveLength(1);

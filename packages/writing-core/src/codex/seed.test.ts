@@ -458,7 +458,7 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
 
     try {
       expect(() =>
-        store.applyBatch([
+        store.applyBatchForSeed([
           {
             input: {
               kind: "hook",
@@ -466,6 +466,7 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
               name: "h1",
               data: { description: "d", type: "mystery", startChapter: 1 },
             },
+            expectedVersion: null,
             source: "migrated",
           },
           {
@@ -475,6 +476,7 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
               name: "h2",
               data: { description: "d2", type: "mystery", startChapter: 1 },
             },
+            expectedVersion: null,
             source: "migrated",
           },
         ]),
@@ -515,9 +517,21 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
     expect(plan1.patchMissing.some((p) => p.id === "codex:secret:s1")).toBe(false);
     expect(plan1.create.some((c) => c.id === "codex:character:lin")).toBe(true);
     // 2) apply only the creates/patches from plan1 (not full fixture with reveal)
-    store.applyBatch([
-      ...plan1.create.map((input) => ({ input, source: "migrated" as const })),
-      ...plan1.patchMissing.map((input) => ({ input, source: "migrated" as const })),
+    store.applyBatchForSeed([
+      ...plan1.create.map((input) => ({
+        input,
+        expectedVersion: null as const,
+        source: "migrated" as const,
+      })),
+      ...plan1.patchMissing.map((input) => {
+        const id = input.id!;
+        const cur = store.get(id);
+        return {
+          input,
+          expectedVersion: cur?.version ?? null,
+          source: "migrated" as const,
+        };
+      }),
     ]);
     const secretAfter = store.get("codex:secret:s1")!;
     expect(secretAfter.data.revealChapter).toBeUndefined();
@@ -548,21 +562,23 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
     const root = mkdtempSync(join(tmpdir(), "codex-batch-"));
     dirs.push(root);
     const store = CodexStore.load(root);
-    store.upsert({
+    store.create(
+      {
+        kind: "character",
+        id: "codex:character:keep",
+        name: "v1",
+        data: { role: "protagonist", knownInfo: [], unknownInfo: [] },
+      },
+      "manual",
+    );
+    // v1 → v2 via versioned update; batch then goes 2→3 writing prospective history **2.json**.
+    store.update("codex:character:keep", 1, {
       kind: "character",
-      id: "codex:character:keep",
-      name: "v1",
-      data: { role: "protagonist", knownInfo: [], unknownInfo: [] },
-    }, "manual");
-    // current entry is version 1 → batch update will write history/2.json? No:
-    // after one upsert version=1; second upsert makes version=2 and history 1.json.
-    // Third (batch) goes 2→3 and writes prospective history **2.json**.
-    store.upsert({
-      kind: "character",
-      id: "codex:character:keep",
-      name: "v2",
-      data: { role: "protagonist", knownInfo: ["k"], unknownInfo: [] },
-    }, "manual");
+      ops: [
+        { op: "set", field: "name", value: "v2" },
+        { op: "set", field: "data.knownInfo", value: ["k"] },
+      ],
+    });
     expect(store.get("codex:character:keep")?.version).toBe(2);
 
     const histDir = join(
@@ -596,7 +612,7 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
 
     try {
       expect(() =>
-        store.applyBatch([
+        store.applyBatchForSeed([
           {
             input: {
               kind: "character",
@@ -604,6 +620,8 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
               name: "v3",
               data: { role: "protagonist", knownInfo: ["k"], unknownInfo: [] },
             },
+            // keep is already at version 2; seed OCC requires the version read.
+            expectedVersion: 2,
             source: "migrated",
           },
           {
@@ -613,6 +631,7 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
               name: "n",
               data: { description: "d", type: "mystery", startChapter: 1 },
             },
+            expectedVersion: null,
             source: "migrated",
           },
         ]),
@@ -637,7 +656,7 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
     const root = mkdtempSync(join(tmpdir(), "codex-batch-ok-"));
     dirs.push(root);
     const store = CodexStore.load(root);
-    const { entries } = store.applyBatch([
+    const { entries } = store.applyBatchForSeed([
       {
         input: {
           kind: "character",
@@ -645,7 +664,8 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
           name: "林",
           data: { role: "protagonist", knownInfo: [], unknownInfo: [] },
         },
-        source: "migrated",
+        expectedVersion: null,
+            source: "migrated",
       },
       {
         input: {
@@ -654,7 +674,8 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
           name: "钩",
           data: { description: "d", type: "mystery", startChapter: 1 },
         },
-        source: "migrated",
+        expectedVersion: null,
+            source: "migrated",
       },
     ]);
     expect(entries).toHaveLength(2);

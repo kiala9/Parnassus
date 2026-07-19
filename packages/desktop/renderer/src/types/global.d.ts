@@ -485,10 +485,16 @@ declare global {
       codex: {
         list: (bookId: string) => Promise<CodexEntry[]>
         read: (bookId: string, id: string) => Promise<CodexEntry | null>
-        upsert: (bookId: string, entry: CodexEntryInput) => Promise<CodexEntry>
+        /** OCC: expectedVersion null = create; number = update at that version (no lookup). */
+        upsert: (
+          bookId: string,
+          entry: CodexEntryInput,
+          expectedVersion: number | null,
+        ) => Promise<CodexEntry>
         delete: (
           bookId: string,
           id: string,
+          expectedVersion: number,
         ) => Promise<{ deleted: boolean; report: CodexIntegrityReport }>
         history: (bookId: string, id: string) => Promise<CodexHistoryRef[]>
         seed: (bookId: string) => Promise<IpcResponse['codex:seed']>

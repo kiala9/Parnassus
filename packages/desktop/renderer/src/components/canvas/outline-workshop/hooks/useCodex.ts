@@ -6,8 +6,12 @@ export interface UseCodexResult {
   readonly loading: boolean
   readonly error: string | null
   readonly reload: () => Promise<void>
-  readonly upsert: (entry: CodexEntryInput) => Promise<CodexEntry | null>
-  readonly remove: (id: string) => Promise<boolean>
+  /** OCC: pass version actually read for update; null for create. No lookup/fallback. */
+  readonly upsert: (
+    entry: CodexEntryInput,
+    expectedVersion: number | null,
+  ) => Promise<CodexEntry | null>
+  readonly remove: (id: string, expectedVersion: number) => Promise<boolean>
   readonly seed: () => Promise<number>
 }
 
@@ -29,7 +33,8 @@ export function useCodex(bookId: string | null): UseCodexResult {
     try {
       const loaded = await window.muses.codex.list(id)
       if (bookIdRef.current === id) {
-        setEntries(loaded)
+        // Active UI list: soft-delete (OCC archive via codex:delete) must not reappear.
+        setEntries(loaded.filter((e) => e.status !== 'archived'))
         setError(null)
       }
     } catch (err) {
@@ -52,10 +57,10 @@ export function useCodex(bookId: string | null): UseCodexResult {
   }, [bookId, reload])
 
   const upsert = useCallback(
-    async (entry: CodexEntryInput) => {
+    async (entry: CodexEntryInput, expectedVersion: number | null) => {
       const id = bookIdRef.current
       if (!id || !window.muses?.codex) return null
-      const saved = await window.muses.codex.upsert(id, entry)
+      const saved = await window.muses.codex.upsert(id, entry, expectedVersion)
       await reload()
       return saved
     },
@@ -63,10 +68,10 @@ export function useCodex(bookId: string | null): UseCodexResult {
   )
 
   const remove = useCallback(
-    async (entryId: string) => {
+    async (entryId: string, expectedVersion: number) => {
       const id = bookIdRef.current
       if (!id || !window.muses?.codex) return false
-      const res = await window.muses.codex.delete(id, entryId)
+      const res = await window.muses.codex.delete(id, entryId, expectedVersion)
       await reload()
       return res.deleted
     },

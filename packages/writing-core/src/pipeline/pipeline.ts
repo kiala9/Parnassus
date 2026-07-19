@@ -64,7 +64,10 @@ import type { AgentRuntime } from "../llm/agent-runtime.js";
 import { PipelineStateMachine } from "./state-machine.js";
 import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
-import type { CodexStore } from "../codex/fs-codex-store.js";
+import {
+  assertCodexReadyForGeneration,
+  type CodexStore,
+} from "../codex/fs-codex-store.js";
 import {
   CHARACTER_LEGACY_PREFIX,
   projectCodexToRuntimeState,
@@ -350,6 +353,8 @@ export class Pipeline {
   private currentChapterTag: ChapterTag | undefined = undefined;
   private pendingProposal: StatePatchProposal | undefined = undefined;
   private pendingAudit: AuditReport | undefined = undefined;
+  /** Codex ids changed by the last successful approve() (empty if none / no-op). */
+  private lastApproveCodexChangedIds: string[] = [];
   /**
    * Audit Token Economy v1: re-audit scope computed from the last
    * audit-driven revise (verificationLevel + selected issues). Survives
@@ -1122,6 +1127,10 @@ export class Pipeline {
    * router, runtime, bus and bookId; never reads or transitions phase.
    */
   async dispatchStandalone(req: AgentDispatchRequest): Promise<unknown> {
+    // Generation path — fail closed when forensic/corrupt blockers remain.
+    if (this.codexStore) {
+      assertCodexReadyForGeneration(this.codexStore);
+    }
     return dispatchAgent(
       {
         registry: this.registry,
@@ -1536,6 +1545,10 @@ export class Pipeline {
         `Pipeline.beginChapter: only allowed at idle/completed/failed, current phase is ${phase}`,
       );
     }
+    // P9·CONTRACT: corrupt forensic Codex truth blocks generation (inspection ok).
+    if (this.codexStore) {
+      assertCodexReadyForGeneration(this.codexStore);
+    }
     this.sm.setChapter(chapter);
     if (tag !== undefined) this.currentChapterTag = tag;
     else this.currentChapterTag = undefined;
@@ -1571,6 +1584,10 @@ export class Pipeline {
       throw new Error(
         `Pipeline.skipPlanning: only allowed at idle/completed/failed, current phase is ${phase}`,
       );
+    }
+    // P9·CONTRACT: generation entry paths fail closed on active forensic corrupt.
+    if (this.codexStore) {
+      assertCodexReadyForGeneration(this.codexStore);
     }
     this.sm.setChapter(chapter);
     if (tag !== undefined) this.currentChapterTag = tag;
@@ -2876,7 +2893,13 @@ export class Pipeline {
    * proposal and an audit recorded for this cycle. This is the only
    * code path that mutates `state`.
    */
+  /** Codex entry ids written by the last successful approve() batch (deduped). */
+  getLastApproveCodexChangedIds(): string[] {
+    return [...this.lastApproveCodexChangedIds];
+  }
+
   approve(decidedBy = "user"): RuntimeState {
+    this.lastApproveCodexChangedIds = [];
     if (!this.pendingProposal || !this.pendingAudit) {
       throw new Error(
         "Pipeline.approve: no pending proposal/audit; nothing to apply",
@@ -2907,11 +2930,14 @@ export class Pipeline {
     const proposal = this.pendingProposal;
     const codexOps = proposal.codexOps ?? [];
     let newState: RuntimeState;
+    const batchChangedIds: string[] = [];
     if (this.codexStore && codexOps.length > 0) {
-      this.codexStore.applyOps(codexOps, "extracted");
+      const first = this.codexStore.applyOps(codexOps, "extracted");
+      batchChangedIds.push(...first.changedIds);
       const recomputed = routeDelta(proposal.jsonDelta, this.codexStore);
       if (recomputed.codexOps.length > 0) {
-        this.codexStore.applyOps(recomputed.codexOps, "extracted");
+        const second = this.codexStore.applyOps(recomputed.codexOps, "extracted");
+        batchChangedIds.push(...second.changedIds);
       }
       newState = applyDelta(this.state, recomputed.runtimeDelta, {
         generatedBy: provenance,
@@ -2921,6 +2947,8 @@ export class Pipeline {
         generatedBy: provenance,
       });
     }
+    // Return path for desktop host (not a stale side-channel read of prior mutations).
+    this.lastApproveCodexChangedIds = [...new Set(batchChangedIds)];
     if (this.codexStore && this.codexStore.list().length > 0) {
       const projected = projectCodexToRuntimeState(this.codexStore.list(), newState);
       newState = {
@@ -3575,6 +3603,9 @@ export class Pipeline {
         `Pipeline.createBook: only allowed at idle/completed, current phase is ${phase}`,
       );
     }
+    if (this.codexStore) {
+      assertCodexReadyForGeneration(this.codexStore);
+    }
     if (!isBlankBook(this.state)) {
       throw new Error(
         "Pipeline.createBook: book bible already exists. Rewind to a blank state if you really mean to re-architect.",
@@ -3674,6 +3705,9 @@ export class Pipeline {
       throw new Error(
         `pipeline.streamArchitect: only allowed at idle/completed, current phase is ${phase}`,
       );
+    }
+    if (this.codexStore) {
+      assertCodexReadyForGeneration(this.codexStore);
     }
     const handler = this.registry.get("architect") as
       | {
@@ -4119,6 +4153,10 @@ export class Pipeline {
     signal?: AbortSignal,
     toolHost?: AgentToolHost,
   ): Promise<unknown> {
+    // Fail closed: no generation agent may run with unrepaired forensic codex.
+    if (this.codexStore) {
+      assertCodexReadyForGeneration(this.codexStore);
+    }
     const handler = this.registry.require(name);
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: name };
     if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();

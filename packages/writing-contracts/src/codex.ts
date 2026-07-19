@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { HookStatusSchema } from "./state.js";
+import {
+  HookStatusSchema,
+  SecretKindSchema,
+  SecretStatusSchema,
+} from "./state.js";
 
 export const CodexKindSchema = z.enum([
   "character",
@@ -14,19 +18,75 @@ export type CodexKind = z.infer<typeof CodexKindSchema>;
 export const CodexEntryStatusSchema = z.enum(["draft", "active", "archived"]);
 export type CodexEntryStatus = z.infer<typeof CodexEntryStatusSchema>;
 
-export const CodexEntrySourceSchema = z.enum(["manual", "extracted", "migrated"]);
+/**
+ * Canonical entry sources only. `proposal` is never a canonical source —
+ * proposals stay in CodexChangeProposal until accepted (P9·CONTRACT).
+ */
+export const CodexEntrySourceSchema = z.enum([
+  "manual",
+  "extracted",
+  "migrated",
+  "architect",
+  "reconciler",
+]);
 export type CodexEntrySource = z.infer<typeof CodexEntrySourceSchema>;
 
-export const CodexLinkSchema = z.object({
-  targetId: z.string(),
-  role: z.string(),
-  note: z.string().optional(),
-});
+/** Non-empty canonical entry id (entry / input / link target). */
+export const CodexEntryIdSchema = z.string().min(1);
+export type CodexEntryId = z.infer<typeof CodexEntryIdSchema>;
+
+export const CodexLinkSchema = z
+  .object({
+    targetId: CodexEntryIdSchema,
+    role: z.string(),
+    note: z.string().optional(),
+  })
+  .strict();
 export type CodexLink = z.infer<typeof CodexLinkSchema>;
 
+/** Shared non-empty name invariant (canonical + input + patch set name). */
+export const CodexEntryNameSchema = z.string().min(1);
+export type CodexEntryName = z.infer<typeof CodexEntryNameSchema>;
+
+/** Hook payoff timing — shared with patch set ops (type alias avoids index re-export clash). */
+export const HookPayoffTimingSchema = z.enum([
+  "immediate",
+  "near-term",
+  "mid-arc",
+  "slow-burn",
+  "endgame",
+]);
+export type CodexHookPayoffTiming = z.infer<typeof HookPayoffTimingSchema>;
+
+/** Codex secret clue — re-exported shape for patch SSOT (id non-empty). */
+export const SecretClueSchema = z
+  .object({
+    id: CodexEntryIdSchema,
+    text: z.string(),
+    plantedChapter: z.number().int().nonnegative(),
+    misleading: z.boolean().optional(),
+  })
+  .strict();
+export type SecretClue = z.infer<typeof SecretClueSchema>;
+
+export const WorldRuleTypeSchema = z.enum([
+  "power_ceiling",
+  "cost_rule",
+  "prohibition",
+  "genre_contract",
+  "general",
+]);
+export type WorldRuleType = z.infer<typeof WorldRuleTypeSchema>;
+
+export const WorldRuleScopeSchema = z.enum(["universal", "regional", "factional"]);
+export type WorldRuleScope = z.infer<typeof WorldRuleScopeSchema>;
+
+export const CheatTypeSchema = z.enum(["system", "innate", "acquired", "bestowed"]);
+export type CheatType = z.infer<typeof CheatTypeSchema>;
+
 const baseCodexShape = {
-  id: z.string(),
-  name: z.string(),
+  id: CodexEntryIdSchema,
+  name: CodexEntryNameSchema,
   version: z.number().int().positive(),
   aliases: z.array(z.string()).default([]),
   tags: z.array(z.string()).default([]),
@@ -51,120 +111,174 @@ export const CodexCharacterRoleSchema = z.enum([
   "mentioned",
 ]);
 
-export const CharacterVoiceSchema = z.object({
-  catchphrases: z.array(z.string()).optional(),
-  dialectHints: z.array(z.string()).optional(),
-  forbiddenWords: z.array(z.string()).optional(),
-  sentenceLength: z.enum(["short", "medium", "long", "mixed"]).optional(),
-  formalityLevel: z.union([
-    z.literal(1),
-    z.literal(2),
-    z.literal(3),
-    z.literal(4),
-    z.literal(5),
-  ]).optional(),
-});
+export const CharacterVoiceSchema = z
+  .object({
+    catchphrases: z.array(z.string()).optional(),
+    dialectHints: z.array(z.string()).optional(),
+    forbiddenWords: z.array(z.string()).optional(),
+    sentenceLength: z.enum(["short", "medium", "long", "mixed"]).optional(),
+    formalityLevel: z
+      .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)])
+      .optional(),
+  })
+  .strict();
 
-export const CharacterGrowthArcSchema = z.object({
-  initialFlaw: z.string(),
-  currentStage: z.string(),
-  milestoneChapters: z.array(z.number().int()).default([]),
-});
+export const CharacterGrowthArcSchema = z
+  .object({
+    initialFlaw: z.string(),
+    currentStage: z.string(),
+    milestoneChapters: z.array(z.number().int()).default([]),
+  })
+  .strict();
 
-export const CharacterCodexDataSchema = z.object({
-  role: CodexCharacterRoleSchema,
-  contrastDetail: z.string().optional(),
-  motivation: z.object({ surface: z.string(), hidden: z.string() }).optional(),
-  weaknesses: z.array(z.string()).optional(),
-  blindSpots: z.array(z.string()).optional(),
-  quirkAllowlist: z.array(z.string()).optional(),
-  signatureTics: z.array(z.string()).optional(),
-  voice: CharacterVoiceSchema.optional(),
-  growthArc: CharacterGrowthArcSchema.optional(),
-  legacyRoleContent: z.string().optional(),
-  currentLocation: z.string().optional(),
-  currentState: z.string().optional(),
-  knownInfo: z.array(z.string()).default([]),
-  unknownInfo: z.array(z.string()).default([]),
-});
+export const CharacterCodexDataSchema = z
+  .object({
+    role: CodexCharacterRoleSchema,
+    contrastDetail: z.string().optional(),
+    motivation: z.object({ surface: z.string(), hidden: z.string() }).strict().optional(),
+    weaknesses: z.array(z.string()).optional(),
+    blindSpots: z.array(z.string()).optional(),
+    quirkAllowlist: z.array(z.string()).optional(),
+    signatureTics: z.array(z.string()).optional(),
+    voice: CharacterVoiceSchema.optional(),
+    growthArc: CharacterGrowthArcSchema.optional(),
+    /** Hard behavioral locks (from book_rules / architect). Stable array; missing → []. */
+    behavioralConstraints: z.array(z.string()).default([]),
+    legacyRoleContent: z.string().optional(),
+    currentLocation: z.string().optional(),
+    currentState: z.string().optional(),
+    knownInfo: z.array(z.string()).default([]),
+    unknownInfo: z.array(z.string()).default([]),
+  })
+  .strict();
 
-export const WorldRuleCodexDataSchema = z.object({
-  ruleType: z.enum(["power_ceiling", "cost_rule", "prohibition", "genre_contract", "general"]),
-  scope: z.enum(["universal", "regional", "factional"]),
-  constraints: z.array(z.string()).default([]),
-  forbiddenAbilities: z.array(z.string()).optional(),
-  raw: z.string().optional(),
-});
+export const WorldRuleCodexDataSchema = z
+  .object({
+    ruleType: WorldRuleTypeSchema,
+    scope: WorldRuleScopeSchema,
+    constraints: z.array(z.string()).default([]),
+    forbiddenAbilities: z.array(z.string()).optional(),
+    raw: z.string().optional(),
+  })
+  .strict();
 
-export const CheatCodexDataSchema = z.object({
-  cheatType: z.enum(["system", "innate", "acquired", "bestowed"]),
-  maxLevel: z.number().int().positive(),
-  abilities: z.array(z.string()).default([]),
-  usageConstraints: z.array(z.string()).default([]),
-  sideEffects: z.array(z.string()).optional(),
-});
+export const CheatCodexDataSchema = z
+  .object({
+    cheatType: CheatTypeSchema,
+    maxLevel: z.number().int().positive(),
+    /** Current progress level (writer / reconciler). */
+    currentLevel: z.number().int().nonnegative().optional(),
+    /** Free-text progress note. */
+    progress: z.string().optional(),
+    abilities: z.array(z.string()).default([]),
+    usageConstraints: z.array(z.string()).default([]),
+    sideEffects: z.array(z.string()).optional(),
+  })
+  .strict()
+  .superRefine((d, ctx) => {
+    if (d.currentLevel !== undefined && d.currentLevel > d.maxLevel) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "currentLevel must be <= maxLevel",
+        path: ["currentLevel"],
+      });
+    }
+  });
 
-export const HookCodexDataSchema = z.object({
-  description: z.string(),
-  type: z.string().default("mystery"),
-  startChapter: z.number().int().nonnegative(),
-  expectedPayoff: z.string().optional(),
-  payoffTiming: z.enum(["immediate", "near-term", "mid-arc", "slow-burn", "endgame"]).optional(),
-  promoted: z.boolean().optional(),
-  coreHook: z.boolean().optional(),
-  dependsOn: z.array(z.string()).optional(),
-  lastAdvancedChapter: z.number().int().nonnegative().optional(),
-  notes: z.string().optional(),
-  hookStatus: HookStatusSchema.optional(),
-});
+export const HookCodexDataSchema = z
+  .object({
+    description: z.string(),
+    type: z.string().default("mystery"),
+    startChapter: z.number().int().nonnegative(),
+    expectedPayoff: z.string().optional(),
+    payoffTiming: HookPayoffTimingSchema.optional(),
+    promoted: z.boolean().optional(),
+    coreHook: z.boolean().optional(),
+    dependsOn: z.array(z.string()).optional(),
+    lastAdvancedChapter: z.number().int().nonnegative().optional(),
+    notes: z.string().optional(),
+    hookStatus: HookStatusSchema.optional(),
+  })
+  .strict();
 
-export const SecretCodexDataSchema = z.object({
-  text: z.string(),
-  secretKind: z.enum(["culprit", "trick", "motive", "identity", "other"]),
-  status: z.enum(["hidden", "revealed", "retracted"]),
-  clues: z.array(z.object({
-    id: z.string(),
+/**
+ * Secret — author approval + reveal schedule gate finalization.
+ * Generated secrets may be unapproved; finalize requires authorApproved + non-blank schedule.
+ */
+export const SecretCodexDataSchema = z
+  .object({
     text: z.string(),
-    plantedChapter: z.number().int().nonnegative(),
-    misleading: z.boolean().optional(),
-  })).default([]),
-  revealChapter: z.number().int().nonnegative().optional(),
-});
+    secretKind: SecretKindSchema,
+    status: SecretStatusSchema,
+    clues: z.array(SecretClueSchema).default([]),
+    revealChapter: z.number().int().nonnegative().optional(),
+    /** Author confirmation gate — false for generated drafts. */
+    authorApproved: z.boolean().default(false),
+    /** Reveal schedule note / chapter plan (required non-blank when authorApproved). */
+    revealSchedule: z.string().optional(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.authorApproved) {
+      const schedule = data.revealSchedule?.trim() ?? "";
+      if (schedule.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "authorApproved secrets require a non-blank revealSchedule",
+          path: ["revealSchedule"],
+        });
+      }
+    }
+  });
 
-export const GlossaryCodexDataSchema = z.object({
-  fields: z.record(z.string(), z.string()),
-});
+export const GlossaryCodexDataSchema = z
+  .object({
+    fields: z.record(z.string(), z.string()),
+  })
+  .strict();
 
-export const CharacterCodexEntrySchema = z.object({
-  ...baseCodexShape,
-  kind: z.literal("character"),
-  data: CharacterCodexDataSchema,
-});
-export const WorldRuleCodexEntrySchema = z.object({
-  ...baseCodexShape,
-  kind: z.literal("world_rule"),
-  data: WorldRuleCodexDataSchema,
-});
-export const CheatCodexEntrySchema = z.object({
-  ...baseCodexShape,
-  kind: z.literal("cheat"),
-  data: CheatCodexDataSchema,
-});
-export const HookCodexEntrySchema = z.object({
-  ...baseCodexShape,
-  kind: z.literal("hook"),
-  data: HookCodexDataSchema,
-});
-export const SecretCodexEntrySchema = z.object({
-  ...baseCodexShape,
-  kind: z.literal("secret"),
-  data: SecretCodexDataSchema,
-});
-export const GlossaryCodexEntrySchema = z.object({
-  ...baseCodexShape,
-  kind: z.literal("glossary"),
-  data: GlossaryCodexDataSchema,
-});
+export const CharacterCodexEntrySchema = z
+  .object({
+    ...baseCodexShape,
+    kind: z.literal("character"),
+    data: CharacterCodexDataSchema,
+  })
+  .strict();
+export const WorldRuleCodexEntrySchema = z
+  .object({
+    ...baseCodexShape,
+    kind: z.literal("world_rule"),
+    data: WorldRuleCodexDataSchema,
+  })
+  .strict();
+export const CheatCodexEntrySchema = z
+  .object({
+    ...baseCodexShape,
+    kind: z.literal("cheat"),
+    data: CheatCodexDataSchema,
+  })
+  .strict();
+export const HookCodexEntrySchema = z
+  .object({
+    ...baseCodexShape,
+    kind: z.literal("hook"),
+    data: HookCodexDataSchema,
+  })
+  .strict();
+export const SecretCodexEntrySchema = z
+  .object({
+    ...baseCodexShape,
+    kind: z.literal("secret"),
+    data: SecretCodexDataSchema,
+  })
+  .strict();
+export const GlossaryCodexEntrySchema = z
+  .object({
+    ...baseCodexShape,
+    kind: z.literal("glossary"),
+    data: GlossaryCodexDataSchema,
+  })
+  .strict();
 
 export const CodexEntrySchema = z.discriminatedUnion("kind", [
   CharacterCodexEntrySchema,
@@ -204,8 +318,8 @@ export interface BaseCodexEntry {
 }
 
 const baseCodexInputShape = {
-  id: z.string().optional(),
-  name: z.string(),
+  id: CodexEntryIdSchema.optional(),
+  name: CodexEntryNameSchema,
   aliases: z.array(z.string()).optional(),
   tags: z.array(z.string()).optional(),
   status: CodexEntryStatusSchema.optional(),
@@ -220,65 +334,82 @@ const baseCodexInputShape = {
 };
 
 export const CodexEntryInputSchema = z.discriminatedUnion("kind", [
-  z.object({
-    ...baseCodexInputShape,
-    kind: z.literal("character"),
-    data: CharacterCodexDataSchema,
-  }),
-  z.object({
-    ...baseCodexInputShape,
-    kind: z.literal("world_rule"),
-    data: WorldRuleCodexDataSchema,
-  }),
-  z.object({
-    ...baseCodexInputShape,
-    kind: z.literal("cheat"),
-    data: CheatCodexDataSchema,
-  }),
-  z.object({
-    ...baseCodexInputShape,
-    kind: z.literal("hook"),
-    data: HookCodexDataSchema,
-  }),
-  z.object({
-    ...baseCodexInputShape,
-    kind: z.literal("secret"),
-    data: SecretCodexDataSchema,
-  }),
-  z.object({
-    ...baseCodexInputShape,
-    kind: z.literal("glossary"),
-    data: GlossaryCodexDataSchema,
-  }),
+  z
+    .object({
+      ...baseCodexInputShape,
+      kind: z.literal("character"),
+      data: CharacterCodexDataSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...baseCodexInputShape,
+      kind: z.literal("world_rule"),
+      data: WorldRuleCodexDataSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...baseCodexInputShape,
+      kind: z.literal("cheat"),
+      data: CheatCodexDataSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...baseCodexInputShape,
+      kind: z.literal("hook"),
+      data: HookCodexDataSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...baseCodexInputShape,
+      kind: z.literal("secret"),
+      data: SecretCodexDataSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...baseCodexInputShape,
+      kind: z.literal("glossary"),
+      data: GlossaryCodexDataSchema,
+    })
+    .strict(),
 ]);
 export type CodexEntryInput = z.input<typeof CodexEntryInputSchema>;
 
-const codexPatchBaseSchema = z.object({
-  name: z.string(),
-  aliases: z.array(z.string()),
-  tags: z.array(z.string()),
-  status: CodexEntryStatusSchema,
-  revealChapter: z.number().int().nonnegative(),
-  visibilityRange: z.tuple([z.number(), z.number()]),
-}).partial();
 
-export const CodexEntryPatchSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("character"),
-    base: codexPatchBaseSchema.optional(),
-    data: CharacterCodexDataSchema.partial().optional(),
-  }),
-  z.object({
-    kind: z.literal("hook"),
-    base: codexPatchBaseSchema.optional(),
-    data: HookCodexDataSchema.partial().optional(),
-  }),
+/** OCC / batch failure codes. */
+export const CodexBatchErrorCodeSchema = z.enum([
+  "missing_id",
+  "kind_mismatch",
+  "version_mismatch",
+  "schema",
+  "duplicate_id",
+  "orphan_secret",
+  "unknown",
 ]);
-export type CodexEntryPatch = z.input<typeof CodexEntryPatchSchema>;
+export type CodexBatchErrorCode = z.infer<typeof CodexBatchErrorCodeSchema>;
 
-export const CodexOpSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("upsert"), entry: CodexEntryInputSchema }),
-  z.object({ type: z.literal("patch"), id: z.string(), patch: CodexEntryPatchSchema }),
-  z.object({ type: z.literal("archive"), id: z.string() }),
-]);
-export type CodexOp = z.input<typeof CodexOpSchema>;
+export const CodexBatchErrorSchema = z
+  .object({
+    code: CodexBatchErrorCodeSchema,
+    message: z.string(),
+    id: z.string().optional(),
+    expectedVersion: z.number().optional(),
+    actualVersion: z.number().optional(),
+  })
+  .strict();
+export type CodexBatchError = z.infer<typeof CodexBatchErrorSchema>;
+
+/** Readiness blocker when corrupt canonical entry retained forensically. */
+export const CodexReadinessBlockerSchema = z
+  .object({
+    code: z.enum(["corrupt_entry", "forensic_retained", "version_gap", "generation_blocked"]),
+    message: z.string(),
+    entryId: z.string().optional(),
+    forensicPath: z.string().optional(),
+  })
+  .strict();
+export type CodexReadinessBlocker = z.infer<typeof CodexReadinessBlockerSchema>;

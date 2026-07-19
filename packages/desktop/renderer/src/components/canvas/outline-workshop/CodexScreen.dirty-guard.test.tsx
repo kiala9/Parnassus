@@ -20,7 +20,7 @@ const mk = (id: string, name: string): CodexEntry =>
     links: [],
     source: 'manual',
     legacyKeys: [],
-    data: { role: 'minor', knownInfo: [], unknownInfo: [] },
+    data: { role: 'minor', knownInfo: [], unknownInfo: [], behavioralConstraints: [] },
   }) as unknown as CodexEntry
 
 const entryA = mk('a', '林秋')

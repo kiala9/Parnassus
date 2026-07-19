@@ -119,24 +119,23 @@ describe("ReconcilerAgent codex routing", () => {
       codexStore: store,
     }, buildCtx(runtime));
 
-    expect(proposal.codexOps).toEqual([
-      {
-        type: "patch",
-        id: "codex:character:lin",
-        patch: {
-          kind: "character",
-          base: { name: "林惊蛰", aliases: [], tags: [] },
-          data: {
-            role: "protagonist",
-            contrastDetail: undefined,
-            currentLocation: "北境",
-            currentState: "受伤",
-            knownInfo: [],
-            unknownInfo: [],
-          },
-        },
-      },
-    ]);
+    expect(proposal.codexOps).toHaveLength(1);
+    expect(proposal.codexOps![0]).toMatchObject({
+      type: "patch",
+      id: "codex:character:lin",
+      expectedVersion: expect.any(Number),
+      patch: { kind: "character" },
+    });
+    const ops = (
+      proposal.codexOps![0] as { patch: { ops: Array<{ op: string; field: string; value?: unknown }> } }
+    ).patch.ops;
+    expect(ops).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ op: "set", field: "name", value: "林惊蛰" }),
+        expect.objectContaining({ op: "set", field: "data.currentLocation", value: "北境" }),
+        expect.objectContaining({ op: "set", field: "data.currentState", value: "受伤" }),
+      ]),
+    );
     expect(proposal.jsonDelta.characterOps?.upsert[0]).toMatchObject({
       id: "lin",
       name: "林惊蛰",

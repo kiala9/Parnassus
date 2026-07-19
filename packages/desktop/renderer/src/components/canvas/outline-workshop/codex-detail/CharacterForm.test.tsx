@@ -13,6 +13,7 @@ const baseData: CharacterCodexEntry['data'] = {
   role: 'protagonist',
   knownInfo: ['师父死于灭门案'],
   unknownInfo: [],
+  behavioralConstraints: [],
   motivation: { surface: '讨公道', hidden: '洗脱嫌疑' },
   weaknesses: ['见血晕厥'],
   blindSpots: ['不知师父与仇家有旧'],

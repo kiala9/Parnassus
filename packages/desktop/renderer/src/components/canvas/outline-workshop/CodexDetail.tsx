@@ -38,6 +38,8 @@ const SOURCE_LABELS = {
   manual: '手动',
   extracted: '提取',
   migrated: '迁移',
+  architect: '架构',
+  reconciler: '调和',
 } as const
 
 const KIND_AVATAR_ICONS = {
@@ -50,9 +52,36 @@ const KIND_AVATAR_ICONS = {
 } as const
 
 function toCodexEntryInput(entry: CodexEntry): CodexEntryInput {
-  const input = { ...entry } as CodexEntryInput & { id?: string }
-  if (!input.id?.trim()) delete input.id
-  return input
+  const envelope = {
+    ...(entry.id.trim() ? { id: entry.id } : {}),
+    name: entry.name,
+    aliases: entry.aliases,
+    tags: entry.tags,
+    status: entry.status,
+    ...(entry.revealChapter !== undefined ? { revealChapter: entry.revealChapter } : {}),
+    ...(entry.visibilityRange !== undefined ? { visibilityRange: entry.visibilityRange } : {}),
+    ...(entry.description !== undefined ? { description: entry.description } : {}),
+    ...(entry.notes !== undefined ? { notes: entry.notes } : {}),
+    links: entry.links,
+    source: entry.source,
+    ...(entry.sourceChapter !== undefined ? { sourceChapter: entry.sourceChapter } : {}),
+    legacyKeys: entry.legacyKeys,
+  }
+
+  switch (entry.kind) {
+    case 'character':
+      return { ...envelope, kind: 'character', data: entry.data }
+    case 'world_rule':
+      return { ...envelope, kind: 'world_rule', data: entry.data }
+    case 'cheat':
+      return { ...envelope, kind: 'cheat', data: entry.data }
+    case 'glossary':
+      return { ...envelope, kind: 'glossary', data: entry.data }
+    case 'hook':
+      return { ...envelope, kind: 'hook', data: entry.data }
+    case 'secret':
+      return { ...envelope, kind: 'secret', data: entry.data }
+  }
 }
 
 function toEnvelopeBase(entry: CodexEntry): EnvelopeBase {
@@ -93,16 +122,18 @@ export function CodexDetail({ bookId, entry, onClose, onDirtyChange }: CodexDeta
   }, [patch])
 
   const save = useCallback(async () => {
-    await upsert(toCodexEntryInput(draft))
+    // Update OCC: pass the version actually read into this draft (no lookup).
+    await upsert(toCodexEntryInput(draft), draft.version)
     setDirty(false)
   }, [draft, upsert])
 
   const deleteEntry = useCallback(async () => {
     if (!draft.id) return
     if (!window.confirm(`删除「${draft.name}」？`)) return
-    await remove(draft.id)
+    // Delete OCC: pass the version actually read into this draft (no lookup).
+    await remove(draft.id, draft.version)
     onClose?.()
-  }, [draft.id, draft.name, onClose, remove])
+  }, [draft.id, draft.name, draft.version, onClose, remove])
 
   const AvatarIcon = KIND_AVATAR_ICONS[draft.kind]
 

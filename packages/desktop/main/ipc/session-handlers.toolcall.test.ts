@@ -1027,6 +1027,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
         revealChapter: 12,
         status: 'hidden',
         clues: [],
+        authorApproved: false,
       },
     }
     const runtimeState = {

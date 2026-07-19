@@ -5,9 +5,10 @@ import type {
 } from "@muses/writing-contracts";
 import { parseHookDocument } from "./hook-codec.js";
 import { parseVolumeMapDocument } from "./volume-map-codec.js";
+import { parseStoryFrameDocumentV2 } from "./story-frame-codec.js";
 import { stableContentHash } from "./common.js";
 
-export type SemanticSection = "pendingHooks" | "volumeMap";
+export type SemanticSection = "pendingHooks" | "volumeMap" | "storyFrame";
 
 export interface SemanticResolveResult {
   readonly available: boolean;
@@ -70,7 +71,7 @@ export function resolveBookBibleSemanticTarget(input: {
   readonly knownMap?: BookBibleFormatSourceMap;
 }): SemanticResolveResult {
   const { section, sectionText, anchor, knownMap } = input;
-  if (section !== "pendingHooks" && section !== "volumeMap") {
+  if (section !== "pendingHooks" && section !== "volumeMap" && section !== "storyFrame") {
     return { available: false, reason: "section_unsupported" };
   }
 
@@ -78,9 +79,13 @@ export function resolveBookBibleSemanticTarget(input: {
   const textHash = stableContentHash(sectionText);
   if (!sourceMap || sourceMap.contentHash !== textHash) {
     try {
-      sourceMap = section === "pendingHooks"
-        ? parseHookDocument(sectionText).sourceMap
-        : parseVolumeMapDocument(sectionText).sourceMap;
+      if (section === "pendingHooks") {
+        sourceMap = parseHookDocument(sectionText).sourceMap;
+      } else if (section === "volumeMap") {
+        sourceMap = parseVolumeMapDocument(sectionText).sourceMap;
+      } else {
+        sourceMap = parseStoryFrameDocumentV2(sectionText).sourceMap;
+      }
     } catch {
       return { available: false, reason: "no_source_map" };
     }

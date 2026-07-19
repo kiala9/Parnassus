@@ -117,7 +117,7 @@ function plannerCodexEntry(): CodexEntry {
     legacyKeys: ['characters/ye'],
     createdAt: '2026-06-19T00:00:00.000Z',
     updatedAt: '2026-06-19T00:00:00.000Z',
-    data: { role: 'protagonist', knownInfo: [], unknownInfo: [] },
+    data: { role: 'protagonist', knownInfo: [], unknownInfo: [], behavioralConstraints: [] },
   }
 }
 

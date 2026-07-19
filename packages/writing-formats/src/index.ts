@@ -25,6 +25,12 @@ export {
   type SemanticResolveResult,
   type SemanticSection,
 } from "./semantic-map.js";
+export {
+  encodeStoryFrameDocumentV2,
+  parseStoryFrameDocumentV2,
+  repairStoryFrameSection,
+  type ParsedStoryFrame,
+} from "./story-frame-codec.js";
 
 export type {
   BookBibleFormatReport,

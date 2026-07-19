@@ -2,12 +2,18 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { join } from "node:path";
 import {
   CodexEntrySchema,
+  CodexMutationIntentSchema,
+  CodexOpSchema,
+  type CodexBatchError,
   type CodexEntry,
   type CodexEntryInput,
   type CodexEntrySource,
+  type CodexMutationIntent,
   type CodexOp,
   type CodexKind,
+  type CodexReadinessBlocker,
 } from "@muses/writing-contracts";
+import { applyCodexEntryPatch } from "./apply-codex-entry-patch.js";
 import { codexEntryFilename, makeCodexId } from "./codex-id.js";
 
 export interface CodexIndexEntry {
@@ -38,8 +44,126 @@ export class CodexStore {
     byKind: new Map(),
     byName: new Map(),
   };
+  /**
+   * Active forensic original basenames → absolute path of the stamped corrupt
+   * artifact under `.corrupt/`. Blocks generation until a valid canonical write
+   * repairs the same basename (persists across restarts; reconstructible from
+   * artifacts when metadata is lost).
+   */
+  private readonly activeForensics = new Map<string, string>();
 
   private constructor(private readonly bookRoot: string) {}
+
+  private forensicMetaPath(): string {
+    return join(this.codexDir(), ".forensic-active.json");
+  }
+
+  /** Parse stamped dest name `basename.stamp.corrupt` → original basename. */
+  private static originalBasenameFromCorrupt(destName: string): string | null {
+    if (!destName.endsWith(".corrupt")) return null;
+    // `${filename}.${Date.now()}-${rand}.corrupt` — filename itself ends with .json
+    const m = destName.match(/^(.+\.json)\.\d+-[a-z0-9]+\.corrupt$/i);
+    return m?.[1] ?? null;
+  }
+
+  /**
+   * Reconstruct active forensics from retained `.corrupt` artifacts.
+   * Used when `.forensic-active.json` is missing or unreadable.
+   * Does not re-block basenames that already have a valid canonical file.
+   */
+  private reconstructForensicsFromArtifacts(): void {
+    const corrupt = this.corruptDir();
+    if (!existsSync(corrupt)) return;
+    const codexDir = this.codexDir();
+    for (const name of readdirSync(corrupt)) {
+      const basename = CodexStore.originalBasenameFromCorrupt(name);
+      if (!basename) continue;
+      const abs = join(corrupt, name);
+      const canonical = join(codexDir, basename);
+      if (existsSync(canonical)) {
+        try {
+          const parsed = CodexEntrySchema.safeParse(JSON.parse(readFileSync(canonical, "utf8")));
+          if (parsed.success) continue; // repaired — historical artifact only
+        } catch {
+          // unreadable canonical — keep forensic active
+        }
+      }
+      this.activeForensics.set(basename, abs);
+    }
+  }
+
+  /** When meta lists basenames, point forensicPath at the real stamped artifact. */
+  private upgradeForensicPathsFromArtifacts(): void {
+    if (this.activeForensics.size === 0) return;
+    const corrupt = this.corruptDir();
+    if (!existsSync(corrupt)) return;
+    for (const name of readdirSync(corrupt)) {
+      const basename = CodexStore.originalBasenameFromCorrupt(name);
+      if (!basename || !this.activeForensics.has(basename)) continue;
+      this.activeForensics.set(basename, join(corrupt, name));
+    }
+  }
+
+  private loadForensicMeta(): void {
+    const p = this.forensicMetaPath();
+    let metaLoaded = false;
+    if (existsSync(p)) {
+      try {
+        const raw = JSON.parse(readFileSync(p, "utf8")) as unknown;
+        // Prefer object map { basename: destNameOrAbs }; accept legacy string[].
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          for (const [basename, dest] of Object.entries(raw as Record<string, unknown>)) {
+            if (typeof basename !== "string" || basename.length === 0) continue;
+            if (typeof dest !== "string" || dest.length === 0) continue;
+            const abs = dest.includes("/") || dest.includes("\\")
+              ? dest
+              : join(this.corruptDir(), dest);
+            this.activeForensics.set(basename, abs);
+          }
+          metaLoaded = true;
+        } else if (Array.isArray(raw)) {
+          for (const name of raw) {
+            if (typeof name === "string" && name.length > 0) {
+              this.activeForensics.set(name, join(this.corruptDir(), name));
+            }
+          }
+          metaLoaded = true;
+        }
+      } catch {
+        // corrupt meta — reconstruct from artifacts below
+        metaLoaded = false;
+        this.activeForensics.clear();
+      }
+    }
+    if (!metaLoaded) {
+      // Meta missing or unreadable: authority is retained .corrupt artifacts.
+      this.reconstructForensicsFromArtifacts();
+    } else {
+      this.upgradeForensicPathsFromArtifacts();
+    }
+  }
+
+  private persistForensicMeta(): void {
+    const dir = this.codexDir();
+    mkdirSync(dir, { recursive: true });
+    const record: Record<string, string> = {};
+    for (const [basename, abs] of [...this.activeForensics.entries()].sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      // Store dest basename relative to .corrupt for portability.
+      record[basename] = abs.startsWith(this.corruptDir())
+        ? abs.slice(this.corruptDir().length).replace(/^[/\\]/, "")
+        : abs;
+    }
+    writeFileSync(this.forensicMetaPath(), JSON.stringify(record, null, 2), "utf8");
+  }
+
+  /** Clear forensic blocker when a valid entry is written under the same canonical filename. */
+  private clearForensicIfRepaired(filename: string): void {
+    if (!this.activeForensics.has(filename)) return;
+    this.activeForensics.delete(filename);
+    this.persistForensicMeta();
+  }
 
   private codexDir(): string {
     return join(this.bookRoot, ".swarm", "codex");
@@ -56,14 +180,26 @@ export class CodexStore {
   static load(bookRoot: string): CodexStore {
     const store = new CodexStore(bookRoot);
     const dir = store.codexDir();
+    store.loadForensicMeta();
     if (!existsSync(dir)) return store;
     for (const name of readdirSync(dir)) {
-      if (!name.endsWith(".json")) continue;
+      if (!name.endsWith(".json") || name.startsWith(".")) continue;
       try {
         const raw = readFileSync(join(dir, name), "utf8");
         const parsed = CodexEntrySchema.safeParse(JSON.parse(raw));
-        if (parsed.success) store.put(parsed.data);
-        else store.quarantine(name);
+        if (parsed.success) {
+          // Valid payload under the wrong canonical filename is still corrupt truth.
+          const expectedName = codexEntryFilename(parsed.data.id);
+          if (expectedName !== name) {
+            store.quarantine(name);
+            continue;
+          }
+          store.put(parsed.data);
+          // Successful load of a previously corrupt canonical filename repairs it.
+          store.clearForensicIfRepaired(name);
+        } else {
+          store.quarantine(name);
+        }
       } catch {
         store.quarantine(name);
       }
@@ -71,10 +207,18 @@ export class CodexStore {
     return store;
   }
 
+  /** Collision-safe forensic retention; original basename stays active across restarts. */
   private quarantine(filename: string): void {
     const corrupt = this.corruptDir();
     mkdirSync(corrupt, { recursive: true });
-    renameSync(join(this.codexDir(), filename), join(corrupt, filename));
+    const src = join(this.codexDir(), filename);
+    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const destName = `${filename}.${stamp}.corrupt`;
+    const destPath = join(corrupt, destName);
+    if (existsSync(src)) renameSync(src, destPath);
+    // Map original basename → actual stamped artifact path (exists on disk).
+    this.activeForensics.set(filename, destPath);
+    this.persistForensicMeta();
   }
 
   private put(entry: CodexEntry): void {
@@ -110,30 +254,37 @@ export class CodexStore {
     }
   }
 
+  /** Read APIs return deep clones so callers cannot mutate canonical truth. */
   list(): CodexEntry[] {
-    return [...this.entries.values()];
+    return [...this.entries.values()].map((e) => structuredClone(e));
   }
 
   get(id: string): CodexEntry | null {
-    return this.entries.get(id) ?? null;
+    const entry = this.entries.get(id);
+    return entry ? structuredClone(entry) : null;
   }
 
   byKind(kind: CodexKind): CodexEntry[] {
-    return (this.index.byKind.get(kind) ?? []).map((id) => this.entries.get(id)!);
+    return (this.index.byKind.get(kind) ?? []).map((id) => structuredClone(this.entries.get(id)!));
   }
 
   resolveName(nameOrAlias: string): CodexEntry[] {
-    return (this.index.byName.get(nameOrAlias) ?? []).map((id) => this.entries.get(id)!);
+    return (this.index.byName.get(nameOrAlias) ?? []).map((id) =>
+      structuredClone(this.entries.get(id)!),
+    );
   }
 
   private writeAtomic(entry: CodexEntry, tmpTrack?: string[]): void {
     const dir = this.codexDir();
     mkdirSync(dir, { recursive: true });
-    const file = join(dir, codexEntryFilename(entry.id));
+    const filename = codexEntryFilename(entry.id);
+    const file = join(dir, filename);
     const tmp = `${file}.tmp`;
     tmpTrack?.push(tmp);
     writeFileSync(tmp, JSON.stringify(entry, null, 2), "utf8");
     renameSync(tmp, file);
+    // Valid canonical write repairs forensic for this filename.
+    this.clearForensicIfRepaired(filename);
   }
 
   private snapshotHistory(prev: CodexEntry): void {
@@ -142,22 +293,209 @@ export class CodexStore {
     writeFileSync(join(dir, `${prev.version}.json`), JSON.stringify(prev, null, 2), "utf8");
   }
 
-  upsert(input: CodexEntryInput, source?: CodexEntrySource): CodexEntry {
-    const prepared = this.prepareUpsert(input, source);
-    if (prepared.prev) this.snapshotHistory(prepared.prev);
-    this.writeAtomic(prepared.next);
-    this.put(prepared.next);
-    return prepared.next;
+  /**
+   * Public CREATE-ONLY surface (P9·CONTRACT REOPEN-2).
+   * Existing id → fail closed. For updates use update()/applyMutationBatch.
+   */
+  create(input: CodexEntryInput, source?: CodexEntrySource): CodexEntry {
+    const id = input.id ?? makeCodexId(input.kind);
+    const effectiveSource = source ?? input.source ?? "manual";
+    if (this.entries.has(id)) {
+      throw Object.assign(new Error(`create id already exists: ${id}`), {
+        code: "version_mismatch" as const,
+      });
+    }
+    const res = this.applyMutationBatch(
+      [
+        {
+          action: "create",
+          expectedVersion: null,
+          entry: { ...input, id, source: effectiveSource },
+          evidence: { note: "create" },
+          sourceChapter: input.sourceChapter ?? 0,
+        },
+      ],
+      effectiveSource,
+    );
+    if (!res.ok) {
+      throw Object.assign(new Error(`${res.error.code}: ${res.error.message}`), {
+        code: res.error.code,
+        batchError: res.error,
+      });
+    }
+    // Never alias private map — return a deep clone.
+    return structuredClone(res.entries[0]!);
   }
 
   /**
-   * Batch upsert with staging + full rollback (#104257 / #104497).
-   * - Disk first, then memory put (tracked for mid-put rollback).
-   * - History: snapshot pre-existing bytes; restore or delete on undo.
-   * - Tmp debris cleaned; dirs created solely by this batch removed if empty.
-   * - Rollback errors surface as AggregateError (not swallowed).
+   * OCC update with typed patch. True no-op (changed=false) → zero write/history/version.
    */
-  applyBatch(
+  update(
+    id: string,
+    expectedVersion: number,
+    patch: import("@muses/writing-contracts").CodexEntryPatch,
+    source?: CodexEntrySource,
+  ): { entry: CodexEntry; changed: boolean; changedIds: string[] } {
+    const res = this.applyMutationBatch(
+      [
+        {
+          action: "update",
+          id,
+          kind: patch.kind,
+          expectedVersion,
+          baseVersion: expectedVersion,
+          patch,
+          evidence: { note: "CodexStore.update" },
+          sourceChapter: 0,
+        },
+      ],
+      source ?? "manual",
+    );
+    if (!res.ok) {
+      throw Object.assign(new Error(`${res.error.code}: ${res.error.message}`), {
+        code: res.error.code,
+        batchError: res.error,
+      });
+    }
+    if (res.changedIds.length === 0) {
+      return {
+        entry: structuredClone(this.entries.get(id)!),
+        changed: false,
+        changedIds: [],
+      };
+    }
+    const entry = res.entries.find((e) => e.id === id) ?? res.entries[0]!;
+    return {
+      entry: structuredClone(entry),
+      changed: true,
+      changedIds: res.changedIds,
+    };
+  }
+
+  /**
+   * @deprecated Versionless upsert is not a public OCC surface.
+   * Creates when id absent; **throws** when id exists (no silent update).
+   * Prefer create() / update() / applyMutationBatch.
+   */
+  upsert(input: CodexEntryInput, source?: CodexEntrySource): CodexEntry {
+    const id = input.id;
+    if (id && this.entries.has(id)) {
+      throw Object.assign(
+        new Error(
+          `upsert is create-only; id ${id} exists — use update() with expectedVersion`,
+        ),
+        { code: "version_mismatch" as const },
+      );
+    }
+    return this.create(input, source);
+  }
+
+  /**
+   * Seed/transaction write kernel (staging + full rollback).
+   * Versioned OCC: each item requires expectedVersion number|null.
+   * - null  → create-only (fail if id already exists)
+   * - number → must match the version currently held for that id
+   * Returned entries are deep clones (never alias the private map).
+   * @internal
+   */
+  applyBatchForSeed(
+    ops: ReadonlyArray<{
+      input: CodexEntryInput;
+      expectedVersion: number | null;
+      source?: CodexEntrySource;
+    }>,
+  ): { entries: CodexEntry[]; undo: () => void; changedIds: string[] } {
+    // Reject duplicate resolved ids before any prepare (seed kernel invariant).
+    const seen = new Set<string>();
+    for (const op of ops) {
+      const id = op.input.id;
+      if (!id) continue;
+      if (seen.has(id)) {
+        throw Object.assign(new Error(`duplicate target id in seed batch: ${id}`), {
+          code: "duplicate_id" as const,
+          id,
+        });
+      }
+      seen.add(id);
+    }
+
+    const effective: Array<{ input: CodexEntryInput; source?: CodexEntrySource }> = [];
+    const noOpEntries: CodexEntry[] = [];
+    const changedIds: string[] = [];
+
+    for (const op of ops) {
+      const id = op.input.id;
+      if (op.expectedVersion === null) {
+        if (id && this.entries.has(id)) {
+          throw Object.assign(
+            new Error(`applyBatchForSeed create-only; id ${id} already exists`),
+            { code: "version_mismatch" as const },
+          );
+        }
+        // Create: explicit op.source wins over input.source (prepareUpsert already does).
+        const createInput = op.input.id
+          ? op.input
+          : { ...op.input, id: makeCodexId(op.input.kind) };
+        effective.push(
+          op.source !== undefined
+            ? { input: createInput, source: op.source }
+            : { input: createInput },
+        );
+        changedIds.push(createInput.id!);
+        continue;
+      }
+      if (!id) {
+        throw Object.assign(new Error("applyBatchForSeed update requires input.id"), {
+          code: "missing_id" as const,
+        });
+      }
+      const cur = this.entries.get(id);
+      if (!cur) {
+        throw Object.assign(new Error(`missing id: ${id}`), { code: "missing_id" as const });
+      }
+      if (cur.version !== op.expectedVersion) {
+        throw Object.assign(
+          new Error(
+            `version_mismatch: ${id} expected ${op.expectedVersion} actual ${cur.version}`,
+          ),
+          { code: "version_mismatch" as const },
+        );
+      }
+      if (cur.kind !== op.input.kind) {
+        throw Object.assign(
+          new Error(`kind_mismatch: ${id} entry ${op.input.kind} vs existing ${cur.kind}`),
+          { code: "kind_mismatch" as const },
+        );
+      }
+      // Versioned update: lock immutable provenance (source + sourceChapter).
+      // Op source and input.source/sourceChapter cannot spoof canonical provenance.
+      const lockedInput: CodexEntryInput = {
+        ...op.input,
+        source: cur.source,
+        sourceChapter: cur.sourceChapter,
+      };
+      const prepared = this.prepareUpsert(lockedInput, cur.source);
+      if (semanticEntryEqual(cur, prepared.next)) {
+        noOpEntries.push(structuredClone(cur));
+        continue;
+      }
+      effective.push({ input: lockedInput, source: cur.source });
+      changedIds.push(id);
+    }
+
+    if (effective.length === 0) {
+      return { entries: noOpEntries, undo: () => undefined, changedIds: [] };
+    }
+
+    const result = this.applyBatch(effective);
+    return {
+      entries: [...noOpEntries, ...result.entries.map((e) => structuredClone(e))],
+      undo: result.undo,
+      changedIds: [...new Set(changedIds)],
+    };
+  }
+
+  private applyBatch(
     ops: ReadonlyArray<{ input: CodexEntryInput; source?: CodexEntrySource }>,
   ): { entries: CodexEntry[]; undo: () => void } {
     if (ops.length === 0) {
@@ -174,6 +512,10 @@ export class CodexStore {
     const createdDirs: string[] = [];
     /** Entries successfully put during this batch (for mid-put undo). */
     const putApplied: Array<{ next: CodexEntry; prev: CodexEntry | null }> = [];
+    // Forensic map + meta must roll back with the batch (false-ready after undo).
+    const forensicSnap = new Map(this.activeForensics);
+    const metaPath = this.forensicMetaPath();
+    const metaBytes = existsSync(metaPath) ? readFileSync(metaPath) : null;
 
     const ensureDir = (dir: string): void => {
       if (!existsSync(dir)) {
@@ -243,6 +585,17 @@ export class CodexStore {
       }
     };
 
+    const restoreForensics = (): void => {
+      this.activeForensics.clear();
+      for (const [k, v] of forensicSnap) this.activeForensics.set(k, v);
+      if (metaBytes === null) {
+        if (existsSync(metaPath)) rmSync(metaPath);
+      } else {
+        mkdirSync(this.codexDir(), { recursive: true });
+        writeFileSync(metaPath, metaBytes);
+      }
+    };
+
     const undo = (): void => {
       // Always attempt restoreMemory even if rollbackDisk fails (#104783).
       let diskErr: unknown;
@@ -257,17 +610,19 @@ export class CodexStore {
       } catch (e) {
         memErr = e;
       }
-      if (diskErr && memErr) {
-        throw new AggregateError(
-          [
-            diskErr instanceof Error ? diskErr : new Error(String(diskErr)),
-            memErr instanceof Error ? memErr : new Error(String(memErr)),
-          ],
-          "applyBatch undo: disk and memory restore both failed",
-        );
+      let forensicErr: unknown;
+      try {
+        restoreForensics();
+      } catch (e) {
+        forensicErr = e;
       }
-      if (diskErr) throw diskErr;
-      if (memErr) throw memErr;
+      const errs = [diskErr, memErr, forensicErr]
+        .filter((e): e is Error | unknown => e !== undefined)
+        .map((e) => (e instanceof Error ? e : new Error(String(e))));
+      if (errs.length > 1) {
+        throw new AggregateError(errs, "applyBatch undo: multiple restore failures");
+      }
+      if (errs.length === 1) throw errs[0];
     };
 
     try {
@@ -350,45 +705,398 @@ export class CodexStore {
       .sort((a, b) => a.version - b.version);
   }
 
-  applyOps(ops: CodexOp[], source: CodexEntrySource = "extracted"): CodexEntry[] {
-    const out: CodexEntry[] = [];
-    for (const op of ops) {
+  /**
+   * Production op stream — create-only upsert + versioned patch/archive.
+   * Each op is CodexOpSchema.parse'd first (reject outer sneaky keys; zero write on invalid).
+   * Returns entries + changedIds (no stale side-channel).
+   */
+  applyOps(
+    ops: CodexOp[],
+    source: CodexEntrySource = "extracted",
+  ): { entries: CodexEntry[]; changedIds: string[] } {
+    const parsedOps: CodexOp[] = [];
+    for (const raw of ops) {
+      const parsed = CodexOpSchema.safeParse(raw);
+      if (!parsed.success) {
+        throw Object.assign(
+          new Error(`schema: ${parsed.error.issues.map((i) => i.message).join("; ")}`),
+          { code: "schema" as const },
+        );
+      }
+      parsedOps.push(parsed.data as CodexOp);
+    }
+    const intents: CodexMutationIntent[] = [];
+    for (const op of parsedOps) {
       if (op.type === "upsert") {
-        out.push(this.upsert(op.entry, op.entry.source ?? source));
+        if (op.expectedVersion !== null) {
+          throw Object.assign(new Error("upsert requires expectedVersion null (create-only)"), {
+            code: "schema" as const,
+          });
+        }
+        const id = op.entry.id;
+        if (id && this.entries.has(id)) {
+          throw Object.assign(
+            new Error(`upsert is create-only; id ${id} exists`),
+            { code: "version_mismatch" as const },
+          );
+        }
+        intents.push({
+          action: "create",
+          expectedVersion: null,
+          entry: op.entry,
+          evidence: { note: "applyOps create" },
+          sourceChapter: op.entry.sourceChapter ?? 0,
+        });
       } else if (op.type === "patch") {
+        intents.push({
+          action: "update",
+          id: op.id,
+          kind: op.patch.kind,
+          expectedVersion: op.expectedVersion,
+          baseVersion: op.expectedVersion,
+          patch: op.patch,
+          evidence: { note: "applyOps patch" },
+          sourceChapter: 0,
+        });
+      } else if (op.type === "archive") {
         const cur = this.entries.get(op.id);
-        if (!cur) continue;
-        if (cur.kind !== op.patch.kind) continue;
-        const merged = {
-          ...cur,
-          ...(op.patch.base ?? {}),
-          data: { ...cur.data, ...(op.patch.data ?? {}) },
-        } as CodexEntryInput;
-        out.push(this.upsert({ ...merged, id: op.id }, source));
+        intents.push({
+          action: "archive",
+          id: op.id,
+          kind: cur?.kind ?? "glossary",
+          expectedVersion: op.expectedVersion,
+          baseVersion: op.expectedVersion,
+          evidence: { note: "applyOps archive" },
+          sourceChapter: 0,
+        });
       } else {
-        const cur = this.entries.get(op.id);
-        if (!cur) continue;
-        out.push(this.upsert({ ...(cur as unknown as CodexEntryInput), id: op.id, status: "archived" }, source));
+        throw Object.assign(new Error(`unknown CodexOp action`), {
+          code: "schema" as const,
+        });
       }
     }
-    return out;
+    const res = this.applyMutationBatch(intents, source);
+    if (!res.ok) {
+      throw Object.assign(new Error(`${res.error.code}: ${res.error.message}`), {
+        code: res.error.code,
+        batchError: res.error,
+      });
+    }
+    return {
+      entries: res.entries.map((e) => structuredClone(e)),
+      changedIds: res.changedIds,
+    };
   }
 
-  archive(id: string): void {
-    const cur = this.entries.get(id);
-    if (!cur) return;
-    this.upsert({ ...(cur as unknown as CodexEntryInput), id, status: "archived" });
+  /**
+   * OCC mutation batch — fail-closed.
+   * Rule: reject every duplicate resolved id before prepare (simplest safe rule).
+   * True no-ops (patch no change / archive already archived) skip write and omit from changedIds.
+   * Returned entries are deep clones (never alias the private map).
+   */
+  applyMutationBatch(
+    intentsInput: readonly unknown[],
+    defaultSource: CodexEntrySource = "manual",
+  ):
+    | { ok: true; changedIds: string[]; entries: CodexEntry[] }
+    | { ok: false; error: CodexBatchError } {
+    const intents: CodexMutationIntent[] = [];
+    for (const raw of intentsInput) {
+      const parsed = CodexMutationIntentSchema.safeParse(raw);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: {
+            code: "schema",
+            message: parsed.error.issues.map((i) => i.message).join("; "),
+          },
+        };
+      }
+      intents.push(parsed.data as CodexMutationIntent);
+    }
+
+    // Reject duplicate resolved ids before any prepare
+    const seen = new Set<string>();
+    for (const intent of intents) {
+      const id =
+        intent.action === "create"
+          ? (intent.entry.id ?? `__anon_${intents.indexOf(intent)}`)
+          : intent.id;
+      if (intent.action === "create" && !intent.entry.id) continue;
+      if (seen.has(id)) {
+        return {
+          ok: false,
+          error: {
+            code: "duplicate_id",
+            message: `duplicate target id in batch: ${id}`,
+            id,
+          },
+        };
+      }
+      seen.add(id);
+    }
+
+    type Prep = { input: CodexEntryInput; source?: CodexEntrySource; id: string };
+    const preparedOps: Prep[] = [];
+    const changedIds: string[] = [];
+    const resultEntries: CodexEntry[] = [];
+
+    for (const intent of intents) {
+      if (intent.action === "create") {
+        const id = intent.entry.id ?? makeCodexId(intent.entry.kind);
+        if (this.entries.has(id)) {
+          return {
+            ok: false,
+            error: {
+              code: "version_mismatch",
+              message: `create id already exists: ${id}`,
+              id,
+              expectedVersion: 0,
+              actualVersion: this.entries.get(id)!.version,
+            },
+          };
+        }
+        preparedOps.push({
+          input: { ...intent.entry, id },
+          source: intent.entry.source ?? defaultSource,
+          id,
+        });
+        changedIds.push(id);
+        continue;
+      }
+
+      const cur = this.entries.get(intent.id);
+      if (!cur) {
+        return {
+          ok: false,
+          error: {
+            code: "missing_id",
+            message: `missing id: ${intent.id}`,
+            id: intent.id,
+          },
+        };
+      }
+      if (cur.version !== intent.expectedVersion) {
+        return {
+          ok: false,
+          error: {
+            code: "version_mismatch",
+            message: `version_mismatch: ${intent.id}`,
+            id: intent.id,
+            expectedVersion: intent.expectedVersion,
+            actualVersion: cur.version,
+          },
+        };
+      }
+      if (cur.kind !== intent.kind) {
+        return {
+          ok: false,
+          error: {
+            code: "kind_mismatch",
+            message: `kind_mismatch: ${intent.id}`,
+            id: intent.id,
+          },
+        };
+      }
+
+      if (intent.action === "update") {
+        try {
+          const { entry: patched, changed } = applyCodexEntryPatch(
+            cur,
+            intent.patch as Parameters<typeof applyCodexEntryPatch>[1],
+          );
+          if (!changed) {
+            resultEntries.push(structuredClone(cur));
+            continue; // true no-op
+          }
+          preparedOps.push({
+            input: {
+              ...(patched as unknown as CodexEntryInput),
+              id: intent.id,
+            },
+            source: cur.source,
+            id: intent.id,
+          });
+          changedIds.push(intent.id);
+        } catch (e) {
+          return {
+            ok: false,
+            error: {
+              code: "schema",
+              message: e instanceof Error ? e.message : String(e),
+              id: intent.id,
+            },
+          };
+        }
+      } else if (intent.action === "archive") {
+        if (cur.status === "archived") {
+          resultEntries.push(structuredClone(cur));
+          continue; // archive-already-archived no-op
+        }
+        preparedOps.push({
+          input: {
+            ...(cur as unknown as CodexEntryInput),
+            id: intent.id,
+            status: "archived",
+          },
+          source: cur.source,
+          id: intent.id,
+        });
+        changedIds.push(intent.id);
+      } else {
+        return { ok: false, error: { code: "schema", message: "unknown action" } };
+      }
+    }
+
+    if (preparedOps.length === 0) {
+      return {
+        ok: true,
+        changedIds: [],
+        entries: resultEntries.map((e) => structuredClone(e)),
+      };
+    }
+
+    try {
+      const { entries } = this.applyBatch(
+        preparedOps.map((p) => ({
+          input: p.input,
+          source: p.source ?? defaultSource,
+        })),
+      );
+      const deduped = [...new Set(changedIds)];
+      return {
+        ok: true,
+        changedIds: deduped,
+        entries: [...resultEntries, ...entries].map((e) => structuredClone(e)),
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        error: {
+          code: "unknown",
+          message: e instanceof Error ? e.message : String(e),
+        },
+      };
+    }
   }
 
-  delete(id: string): { deleted: boolean; internalDangling: string[] } {
+  /**
+   * Active forensic blockers persist across restarts until the same canonical
+   * filename is successfully rewritten with a valid entry.
+   */
+  listReadinessBlockers(): CodexReadinessBlocker[] {
+    const blockers: CodexReadinessBlocker[] = [];
+    for (const [name, forensicPath] of this.activeForensics) {
+      blockers.push({
+        code: "forensic_retained",
+        message: `corrupt canonical entry retained until repaired: ${name}`,
+        forensicPath,
+      });
+      blockers.push({
+        code: "generation_blocked",
+        message: `generation blocked: unrepaired forensic corrupt (${name})`,
+        forensicPath,
+      });
+    }
+    return blockers;
+  }
+
+  /** True when generation may use canonical Codex truth. */
+  isReadyForGeneration(): boolean {
+    return this.activeForensics.size === 0;
+  }
+
+  /**
+   * OCC archive — expectedVersion required (no versionless public surface).
+   * Version check is fail-closed BEFORE the already-archived no-op: stale
+   * expectedVersion must throw version_mismatch even when status is archived.
+   * Only archive(currentVersion) on an already-archived entry is a true no-op.
+   */
+  archive(id: string, expectedVersion: number): boolean {
     const cur = this.entries.get(id);
-    if (!cur) return { deleted: false, internalDangling: [] };
-    const file = join(this.codexDir(), codexEntryFilename(id));
-    if (existsSync(file)) rmSync(file);
-    this.unindex(cur);
-    this.entries.delete(id);
+    if (!cur) {
+      throw Object.assign(new Error(`missing id: ${id}`), { code: "missing_id" as const });
+    }
+    if (cur.version !== expectedVersion) {
+      throw Object.assign(
+        new Error(
+          `version_mismatch: ${id} expected ${expectedVersion} actual ${cur.version}`,
+        ),
+        { code: "version_mismatch" as const },
+      );
+    }
+    if (cur.status === "archived") return false;
+    const res = this.applyMutationBatch([
+      {
+        action: "archive",
+        id,
+        kind: cur.kind,
+        expectedVersion,
+        baseVersion: expectedVersion,
+        evidence: { note: "archive" },
+        sourceChapter: 0,
+      },
+    ]);
+    if (!res.ok) {
+      throw Object.assign(new Error(`${res.error.code}: ${res.error.message}`), {
+        code: res.error.code,
+      });
+    }
+    return res.changedIds.includes(id);
+  }
+
+  /**
+   * Public delete is not a canonical mutation — routes to OCC archive.
+   * Allowed mutation union is create/update/archive only.
+   * Returns deleted:true when archived (or already archived at matching version).
+   */
+  delete(id: string, expectedVersion: number): { deleted: boolean; internalDangling: string[] } {
+    const deleted = this.archive(id, expectedVersion);
     const internalDangling = checkCodexInternalIntegrity(this).filter((targetId) => targetId === id);
-    return { deleted: true, internalDangling };
+    return { deleted, internalDangling };
+  }
+}
+
+/** Structural deep equality ignoring version + timestamps (seed identical-update no-op). */
+function semanticEntryEqual(a: CodexEntry, b: CodexEntry): boolean {
+  const strip = (e: CodexEntry): unknown => {
+    const { version: _v, createdAt: _c, updatedAt: _u, ...rest } = e;
+    return rest;
+  };
+  return structuralDeepEqual(strip(a), strip(b));
+}
+
+function structuralDeepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    return a.every((v, i) => structuralDeepEqual(v, b[i]));
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ak = Object.keys(a as object).sort();
+  const bk = Object.keys(b as object).sort();
+  if (ak.length !== bk.length) return false;
+  return ak.every(
+    (k, i) =>
+      k === bk[i] &&
+      structuralDeepEqual(
+        (a as Record<string, unknown>)[k],
+        (b as Record<string, unknown>)[k],
+      ),
+  );
+}
+
+/** Fail closed when corrupt forensic entries block generation. Book inspection remains allowed. */
+export function assertCodexReadyForGeneration(store: CodexStore): void {
+  const blockers = store.listReadinessBlockers().filter(
+    (b) => b.code === "generation_blocked" || b.code === "forensic_retained",
+  );
+  if (blockers.length > 0) {
+    throw Object.assign(
+      new Error(`codex generation blocked: ${blockers.map((b) => b.message).join("; ")}`),
+      { code: "generation_blocked" as const, blockers },
+    );
   }
 }
 

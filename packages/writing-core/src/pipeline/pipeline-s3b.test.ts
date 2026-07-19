@@ -113,7 +113,13 @@ function outlineWithSummary(title: string): OutlineDocument {
 function storeWithEntry(): { store: CodexStore; dispose: () => void } {
   const bookRoot = mkdtempSync(join(tmpdir(), "muses-pipeline-s3b-"));
   const store = CodexStore.load(bookRoot);
-  store.upsert(charEntry());
+  const {
+    version: _version,
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    ...input
+  } = charEntry();
+  store.create(input);
   return { store, dispose: () => rmSync(bookRoot, { recursive: true, force: true }) };
 }
 

@@ -2655,6 +2655,7 @@ function codexCharacterEntry(): CodexEntry {
       currentLocation: '柴山',
       knownInfo: [],
       unknownInfo: [],
+      behavioralConstraints: [],
     },
   }
 }

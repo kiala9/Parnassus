@@ -49,13 +49,38 @@ describe('useCodex', () => {
     expect(result.current.entries).toHaveLength(1)
   })
 
-  it('upsert calls IPC', async () => {
+  it('upsert create passes expectedVersion null', async () => {
     const { result } = renderHook(() => useCodex('b'))
     await waitFor(() => expect(result.current.loading).toBe(false))
     await act(async () => {
-      await result.current.upsert({ kind: 'glossary', name: 'x', data: { fields: {} } })
+      await result.current.upsert({ kind: 'glossary', name: 'x', data: { fields: {} } }, null)
     })
-    expect(window.muses?.codex.upsert).toHaveBeenCalledWith('b', expect.any(Object))
+    expect(window.muses?.codex.upsert).toHaveBeenCalledWith(
+      'b',
+      expect.any(Object),
+      null,
+    )
+  })
+
+  it('upsert update passes the version actually supplied (no lookup)', async () => {
+    const { result } = renderHook(() => useCodex('b'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    await act(async () => {
+      await result.current.upsert(
+        {
+          id: entry.id,
+          kind: 'glossary',
+          name: '暗影·改',
+          data: { fields: { 暗影: '网络' } },
+        },
+        entry.version,
+      )
+    })
+    expect(window.muses?.codex.upsert).toHaveBeenCalledWith(
+      'b',
+      expect.objectContaining({ id: entry.id, name: '暗影·改' }),
+      1,
+    )
   })
 
   it('is inert when bookId is null', async () => {
@@ -95,5 +120,39 @@ describe('useCodex', () => {
     expect(result.current.error).toBe('blocked')
     // Must not reload on failure (would look like success side-effect)
     expect(vi.mocked(window.muses!.codex.list).mock.calls.length).toBe(listCallsAfterMount)
+  })
+
+  it('remove passes expectedVersion to IPC (no lookup)', async () => {
+    const { result } = renderHook(() => useCodex('b'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    await act(async () => {
+      await result.current.remove(entry.id, entry.version)
+    })
+    expect(window.muses?.codex.delete).toHaveBeenCalledWith('b', entry.id, 1)
+  })
+
+  it('hides status=archived entries from the active list (post-delete reload)', async () => {
+    const archived: CodexEntry = { ...entry, id: 'codex:glossary:gone', status: 'archived', version: 2 }
+    vi.mocked(window.muses!.codex.list).mockResolvedValue([entry, archived])
+    const { result } = renderHook(() => useCodex('b'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.entries).toEqual([entry])
+    expect(result.current.entries.every((e) => e.status !== 'archived')).toBe(true)
+  })
+
+  it('after delete+reload, archived survivor stays hidden while version was still sent', async () => {
+    const { result } = renderHook(() => useCodex('b'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.entries).toHaveLength(1)
+
+    // Main routes delete → OCC archive; subsequent list returns archived row.
+    vi.mocked(window.muses!.codex.list).mockResolvedValue([
+      { ...entry, status: 'archived', version: entry.version + 1 },
+    ])
+    await act(async () => {
+      await result.current.remove(entry.id, entry.version)
+    })
+    expect(window.muses?.codex.delete).toHaveBeenCalledWith('b', entry.id, entry.version)
+    expect(result.current.entries).toEqual([])
   })
 })

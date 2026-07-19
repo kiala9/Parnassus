@@ -334,6 +334,8 @@ export interface CodexSeedCommitResult {
   readonly seeded: number;
   readonly patched: number;
   readonly markedSeeded: boolean;
+  /** Actual entry ids written by the seed kernel (excludes semantic no-ops). */
+  readonly changedIds: readonly string[];
   readonly error?: string;
   readonly code?: string;
   readonly plan: CodexSeedPlan;
@@ -410,6 +412,7 @@ export function commitCodexSeedFromRuntime(
     seeded: 0,
     patched: 0,
     markedSeeded: false,
+    changedIds: [],
     error,
     code,
     plan,
@@ -458,16 +461,35 @@ export function commitCodexSeedFromRuntime(
       const gate = schemaGate(safeState, store.list(), livePlan);
       if (gate) throw new Error(gate.message);
 
-      const ops: Array<{ input: CodexEntryInput; source?: "migrated" | "manual" | "extracted" }> = [
-        ...livePlan.create.map((input) => ({ input, source: "migrated" as const })),
-        ...livePlan.patchMissing.map((input) => ({
+      const ops: Array<{
+        input: CodexEntryInput;
+        expectedVersion: number | null;
+        source?: "migrated" | "manual" | "extracted";
+      }> = [
+        ...livePlan.create.map((input) => ({
           input,
-          source: (input.source ?? "migrated") as "migrated" | "manual" | "extracted",
+          expectedVersion: null as number | null,
+          source: "migrated" as const,
         })),
+        ...livePlan.patchMissing.map((input) => {
+          const id = input.id;
+          if (!id) {
+            throw new Error("patchMissing entry missing id");
+          }
+          const cur = store.get(id);
+          if (!cur) {
+            throw new Error(`patchMissing target missing: ${id}`);
+          }
+          return {
+            input,
+            expectedVersion: cur.version,
+            source: (input.source ?? "migrated") as "migrated" | "manual" | "extracted",
+          };
+        }),
       ];
 
       // E: batch with disk/memory rollback seam; undo if mark throws (#104257)
-      const batch = store.applyBatch(ops);
+      const batch = store.applyBatchForSeed(ops);
 
       let markedSeeded = false;
       const shouldMark =
@@ -500,6 +522,8 @@ export function commitCodexSeedFromRuntime(
         patched: livePlan.patchMissing.length,
         markedSeeded,
         plan: livePlan,
+        /** Actual ids written (excludes semantic no-ops). */
+        changedIds: batch.changedIds,
       };
     },
   });
@@ -510,6 +534,7 @@ export function commitCodexSeedFromRuntime(
       seeded: 0,
       patched: 0,
       markedSeeded: false,
+      changedIds: [] as string[],
       error: txn.error,
       ...(txn.code !== undefined ? { code: txn.code } : {}),
       plan,
@@ -521,6 +546,7 @@ export function commitCodexSeedFromRuntime(
     patched: txn.value.patched,
     markedSeeded: txn.value.markedSeeded,
     plan: txn.value.plan,
+    changedIds: txn.value.changedIds,
   };
 }
 

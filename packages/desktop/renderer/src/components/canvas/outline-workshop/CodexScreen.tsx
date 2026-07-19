@@ -58,7 +58,11 @@ function makeDraft(kind: CodexKind): CodexEntryInput {
 
   switch (kind) {
     case 'character':
-      return { ...base, kind, data: { role: 'minor', knownInfo: [], unknownInfo: [] } }
+      return {
+        ...base,
+        kind,
+        data: { role: 'minor', knownInfo: [], unknownInfo: [], behavioralConstraints: [] },
+      }
     case 'hook':
       return { ...base, kind, data: { description: '', type: 'mystery', startChapter: 0 } }
     case 'secret':
@@ -120,7 +124,8 @@ export function CodexScreen({ bookId, bookTitle, onClose, confirmDiscard }: Code
 
   const handleNew = async (kind: CodexKind) => {
     if (!guardDirty()) return
-    const saved = await upsert(makeDraft(kind))
+    // Create OCC: expectedVersion must be null (no current-version lookup).
+    const saved = await upsert(makeDraft(kind), null)
     if (saved) setSelectedId(saved.id)
   }
 
