@@ -132,6 +132,9 @@ importers:
       '@muses/writing-core':
         specifier: workspace:*
         version: link:../writing-core
+      '@muses/writing-formats':
+        specifier: workspace:*
+        version: link:../writing-formats
       '@muses/writing-prompts':
         specifier: workspace:*
         version: link:../writing-prompts
@@ -139,9 +142,6 @@ importers:
         specifier: ^4.4.0
         version: 4.4.3
     devDependencies:
-      '@muses/writing-formats':
-        specifier: workspace:*
-        version: link:../writing-formats
       typescript:
         specifier: ^5.6.0
         version: 5.9.3

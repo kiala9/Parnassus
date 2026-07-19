@@ -26,7 +26,23 @@ import {
   runToolLoop,
 } from '@muses/writing-core'
 import { BaseAgent, type BaseAgentOptions } from './base.js'
-import type { ArchitectOutput } from './architect.js'
+import {
+  architectBookRulesText,
+  architectRolesText,
+  type ArchitectOutput,
+} from './architect.js'
+import type { BibleContent } from '@muses/writing-core'
+
+/** Project ArchitectOutput (V1 or V2) into BibleContent for read tools / summary. */
+function toBibleContent(foundation: ArchitectOutput): BibleContent {
+  return {
+    storyFrame: foundation.storyFrame,
+    volumeMap: foundation.volumeMap,
+    roles: architectRolesText(foundation),
+    bookRules: architectBookRulesText(foundation),
+    pendingHooks: foundation.pendingHooks,
+  }
+}
 
 export interface BookBibleReviewInput {
   readonly foundation: ArchitectOutput
@@ -95,13 +111,13 @@ export class FoundationReviewerAgent extends BaseAgent<
       {
         role: 'user' as const,
         content: shouldUseBibleReadTools(ctx)
-          ? buildBibleSummary(input.foundation, { stageHint: 'foundation-review' })
+          ? buildBibleSummary(toBibleContent(input.foundation), { stageHint: 'foundation-review' })
           : buildFoundationExcerpt(input.foundation, this.language),
       },
     ]
 
     if (shouldUseBibleReadTools(ctx)) {
-      const readTools = createBibleReadTools(input.foundation)
+      const readTools = createBibleReadTools(toBibleContent(input.foundation))
       const loopResult = await runToolLoop({
         runtime: ctx.runtime,
         request: {
@@ -281,8 +297,8 @@ function buildFoundationExcerpt(
   language: 'zh' | 'en',
 ): string {
   return language === 'en'
-    ? `## Story Frame\n${truncatePlainText(foundation.storyFrame, 3000, language)}\n\n## Volume Map\n${truncateVolumeMap(foundation.volumeMap, 3000, language)}\n\n## Roles\n${truncateRoleBlocks(foundation.roles, 1500, language)}\n\n## Book Rules\n${truncateBookRules(foundation.bookRules, 1500, language)}\n\n## Initial Hooks\n${truncatePlainText(foundation.pendingHooks, 1000, language)}`
-    : `## 世界设定\n${truncatePlainText(foundation.storyFrame, 3000, language)}\n\n## 卷纲\n${truncateVolumeMap(foundation.volumeMap, 3000, language)}\n\n## 角色\n${truncateRoleBlocks(foundation.roles, 1500, language)}\n\n## 规则\n${truncateBookRules(foundation.bookRules, 1500, language)}\n\n## 初始伏笔\n${truncatePlainText(foundation.pendingHooks, 1000, language)}`
+    ? `## Story Frame\n${truncatePlainText(foundation.storyFrame, 3000, language)}\n\n## Volume Map\n${truncateVolumeMap(foundation.volumeMap, 3000, language)}\n\n## Roles\n${truncateRoleBlocks(architectRolesText(foundation), 1500, language)}\n\n## Book Rules\n${truncateBookRules(architectBookRulesText(foundation), 1500, language)}\n\n## Initial Hooks\n${truncatePlainText(foundation.pendingHooks, 1000, language)}`
+    : `## 世界设定\n${truncatePlainText(foundation.storyFrame, 3000, language)}\n\n## 卷纲\n${truncateVolumeMap(foundation.volumeMap, 3000, language)}\n\n## 角色\n${truncateRoleBlocks(architectRolesText(foundation), 1500, language)}\n\n## 规则\n${truncateBookRules(architectBookRulesText(foundation), 1500, language)}\n\n## 初始伏笔\n${truncatePlainText(foundation.pendingHooks, 1000, language)}`
 }
 
 interface RenderableBlock {
@@ -602,7 +618,7 @@ function isProtectedVolumeLine(line: string): boolean {
 }
 
 function isProtectedRoleLine(line: string): boolean {
-  return /^\s*(?:tier|层级|级别|梯队|定位)[：:]/iu.test(line) || /梯队/u.test(line)
+  return /^\s*(?:tier|层级|级别|梯队|定位|id|role|aliases|tags|motivation|voice|weaknesses|blindSpots|quirkAllowlist|signatureTics|growthArc|contrastDetail|behavioralConstraints|knownInfo|unknownInfo)[：:]/iu.test(line) || /梯队/u.test(line)
 }
 
 function splitKeyValueLine(line: string): { readonly key: string; readonly value: string } {

@@ -29,6 +29,8 @@ export {
   encodeStoryFrameDocumentV2,
   parseStoryFrameDocumentV2,
   repairStoryFrameSection,
+  escapeStoryFrameNarrative,
+  unescapeStoryFrameNarrative,
   type ParsedStoryFrame,
 } from "./story-frame-codec.js";
 

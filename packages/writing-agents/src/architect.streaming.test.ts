@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentContext, AgentRuntime, AgentRuntimeRequest } from '@muses/writing-core'
-import { ArchitectAgent, type ArchitectInput } from './architect'
-import type { SectionCheckpoint } from './section-boundary-detector'
+import { encodeStoryFrameDocumentV2 } from '@muses/writing-formats'
+import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
+import {
+  ArchitectAgent,
+  deriveV2ResumeState,
+  isArchitectOutputV2,
+  mergeV2ResumeText,
+  type ArchitectInput,
+} from './architect'
+import type {
+  SectionCheckpoint,
+  StoryFrameFieldCheckpoint,
+} from './section-boundary-detector'
 
 const ARCHITECT_INPUT: ArchitectInput = {
   bookTitle: 'Test Book',
@@ -9,6 +20,13 @@ const ARCHITECT_INPUT: ArchitectInput = {
   platform: 'web',
   targetChapters: 100,
   chapterWordCount: 2000,
+  // Streaming detector fixtures are V1 five-section; keep explicit V1 for zero-regression.
+  foundationVersion: 1,
+}
+
+const ARCHITECT_INPUT_V2: ArchitectInput = {
+  ...ARCHITECT_INPUT,
+  foundationVersion: 2,
 }
 
 const COMPLETE_OUTPUT = [
@@ -18,6 +36,192 @@ const COMPLETE_OUTPUT = [
   '=== SECTION: book_rules ===\nRules.\n',
   '=== SECTION: pending_hooks ===\nHooks.\n',
 ].join('')
+
+const storyFrameDocV2: StoryFrameDocumentV2 = {
+  schemaVersion: 2,
+  cards: [
+    {
+      id: 'theme_tone',
+      theme: '成长',
+      tone: '冷峻',
+      emotionalPromise: '破局',
+      protagonistDirection: '直面',
+    },
+    {
+      id: 'conflict_stakes',
+      coreConflict: '灭门',
+      stakes: '身家',
+      protagonistEntryId: 'codex:character:shen',
+      opponentEntryIds: ['codex:character:wang', 'codex:character:li'],
+    },
+    { id: 'stage_layers', frontstage: '江湖', backstage: '朝堂' },
+    {
+      id: 'ending_objective',
+      finalImage: '雪',
+      objective: '真相公开',
+    },
+  ],
+}
+
+function majorV2(
+  id: string,
+  name: string,
+  role: 'protagonist' | 'antagonist' | 'ally',
+) {
+  return {
+    id,
+    kind: 'character' as const,
+    name,
+    data: {
+      role,
+      contrastDetail: '反差',
+      motivation: { surface: '面', hidden: '隐' },
+      weaknesses: ['弱'],
+      blindSpots: ['盲'],
+      quirkAllowlist: ['咬唇'],
+      signatureTics: ['轻叩'],
+      voice: { sentenceLength: 'short' as const },
+      growthArc: {
+        initialFlaw: 'f',
+        currentStage: 'denial',
+        milestoneChapters: [] as number[],
+      },
+      behavioralConstraints: ['锁'],
+      knownInfo: [] as string[],
+      unknownInfo: [] as string[],
+    },
+  }
+}
+
+const volumeMapV2 = `---VOLUME---
+id: V001
+title: 起
+---THEME---
+主题
+---EMOTIONAL_ARC---
+升
+---OBJECTIVE---
+目标
+---KEY_RESULTS---
+1. a
+2. b
+3. c
+---BRIDGE_PROMISE---
+桥
+---IRREVERSIBLE_EVENT---
+不可逆
+---END_VOLUME---
+
+---VOLUME---
+id: V002
+title: 承
+---THEME---
+主题
+---EMOTIONAL_ARC---
+升
+---OBJECTIVE---
+目标
+---KEY_RESULTS---
+1. a
+2. b
+3. c
+---BRIDGE_PROMISE---
+桥
+---IRREVERSIBLE_EVENT---
+不可逆
+---END_VOLUME---
+
+---VOLUME---
+id: V003
+title: 转
+---THEME---
+主题
+---EMOTIONAL_ARC---
+升
+---OBJECTIVE---
+目标
+---KEY_RESULTS---
+1. a
+2. b
+3. c
+---BRIDGE_PROMISE---
+桥
+---IRREVERSIBLE_EVENT---
+不可逆
+---END_VOLUME---
+
+---VOLUME---
+id: V004
+title: 合
+---THEME---
+主题
+---EMOTIONAL_ARC---
+升
+---OBJECTIVE---
+目标
+---KEY_RESULTS---
+1. a
+2. b
+3. c
+---BRIDGE_PROMISE---
+桥
+---IRREVERSIBLE_EVENT---
+不可逆
+---END_VOLUME---
+
+---VOLUME---
+id: V005
+title: 终
+---THEME---
+主题
+---EMOTIONAL_ARC---
+升
+---OBJECTIVE---
+目标
+---KEY_RESULTS---
+1. a
+2. b
+3. c
+---BRIDGE_PROMISE---
+桥
+---IRREVERSIBLE_EVENT---
+不可逆
+---END_VOLUME---
+
+---PACING_PRINCIPLES---
+1. p1
+2. p2
+3. p3
+4. p4
+5. p5
+6. p6
+---END_VOLUME_MAP---
+`
+
+const hooksV2 = `| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| H001 | 灭门真凶 | mystery | planted | 0 | 0 | 揭开 | slow-burn | true |  |
+| H002 | 旧剑 | promise | planted | 0 | 0 | 重铸 | mid-arc | false |  |
+| H003 | 债 | debt | planted | 0 | 0 | 还清 | near-term | false |  |
+`
+
+function completeV2Output(): string {
+  const codex = [
+    majorV2('codex:character:shen', '沈砚', 'protagonist'),
+    majorV2('codex:character:wang', '王长老', 'antagonist'),
+    majorV2('codex:character:li', '李捕头', 'ally'),
+  ]
+  return [
+    '=== SECTION: story_frame ===',
+    encodeStoryFrameDocumentV2(storyFrameDocV2),
+    '=== SECTION: volume_map ===',
+    volumeMapV2,
+    '=== SECTION: codex_entries ===',
+    JSON.stringify(codex, null, 2),
+    '=== SECTION: pending_hooks ===',
+    hooksV2,
+  ].join('\n')
+}
 
 function makeContext(runtime: AgentRuntime): AgentContext {
   return {
@@ -57,6 +261,9 @@ describe('ArchitectAgent.invokeStreaming', () => {
     )
 
     expect(capturedReq?.messages.map((m) => m.role)).toEqual(['system', 'user'])
+    expect(capturedReq?.messages.find((m) => m.role === 'user')?.content).not.toContain(
+      'foundationVersion',
+    )
     expect(completed.map((cp) => cp.field)).toEqual([
       'storyFrame',
       'volumeMap',
@@ -66,6 +273,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
     ])
     expect(out.storyFrame).toBe('Frame.')
     expect(out.pendingHooks).toBe('Hooks.')
+    expect(Object.keys(out)).not.toContain('foundationVersion')
   })
 
   it('adds assistant prefill and continuation user message when resuming', async () => {
@@ -145,5 +353,484 @@ describe('ArchitectAgent.invokeStreaming', () => {
     ).rejects.toMatchObject({ name: 'AbortError' })
 
     expect(partials).toEqual([{ field: 'storyFrame', buffer: 'Half frame' }])
+  })
+
+  it('V2: streams four sections, emits story_frame semantics, loads V2 system prompt', async () => {
+    const completed: SectionCheckpoint[] = []
+    const semantics: StoryFrameFieldCheckpoint[] = []
+    let capturedReq: AgentRuntimeRequest | undefined
+    const full = completeV2Output()
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(req, callbacks) {
+        capturedReq = req
+        // chunk-split to exercise detector feed path
+        for (const chunk of full.match(/.{1,40}/gs) ?? []) {
+          callbacks.onTextDelta?.(chunk)
+        }
+        return { content: full, sessionId: 'session-v2' }
+      },
+    } as AgentRuntime
+
+    const out = await new ArchitectAgent().invokeStreaming(
+      ARCHITECT_INPUT_V2,
+      makeContext(runtime),
+      {
+        onSectionComplete: (cp) => completed.push(cp),
+        onPartialUpdate: () => {},
+        onSemanticCheckpoint: (cp) => semantics.push(cp),
+      },
+    )
+
+    // system prompt = architect.md V2 (not architect-v1)
+    const system = capturedReq?.messages.find((m) => m.role === 'system')?.content ?? ''
+    expect(system).toContain('=== SECTION: codex_entries ===')
+    expect(system).toContain('=== SECTION: story_frame ===')
+    expect(system).not.toContain('=== SECTION: roles ===')
+    expect(system).not.toContain('=== SECTION: book_rules ===')
+
+    const user = capturedReq?.messages.find((m) => m.role === 'user')?.content ?? ''
+    expect(user).toContain('foundationVersion：2')
+    expect(user).toMatch(/codex_entries/)
+
+    // four V2 section completes (no roles/bookRules)
+    expect(completed.map((cp) => cp.field)).toEqual([
+      'storyFrame',
+      'volumeMap',
+      'codexEntries',
+      'pendingHooks',
+    ])
+
+    // story_frame field-level semantic checkpoints while streaming
+    expect(semantics.length).toBeGreaterThanOrEqual(4)
+    expect(semantics.some((s) => s.target.field === 'theme')).toBe(true)
+    expect(semantics.some((s) => s.target.cardId === 'theme_tone')).toBe(true)
+    expect(
+      semantics.every(
+        (s) =>
+          !s.sectionBuffer.includes('=== SECTION: volume_map ===') &&
+          !s.sectionBuffer.includes('=== SECTION: codex_entries ===') &&
+          !s.sectionBuffer.includes('=== SECTION: pending_hooks ==='),
+      ),
+    ).toBe(true)
+
+    expect(isArchitectOutputV2(out)).toBe(true)
+    if (isArchitectOutputV2(out)) {
+      expect(out.foundationVersion).toBe(2)
+      expect(out.codexEntries).toHaveLength(3)
+      expect(out.storyFrameDocument.cards).toHaveLength(4)
+      expect(out.draft.schemaVersion).toBe(2)
+      expect(out.storyFrame).toContain('---END_STORY_FRAME---')
+    }
+  })
+
+  it('V2 resume: provider replay of the completed prefix is merged without duplicate SECTIONs', async () => {
+    const full = completeV2Output()
+    const codexStart = full.indexOf('=== SECTION: codex_entries ===')
+    const prefill = full.slice(0, codexStart).trimEnd()
+    const completed: SectionCheckpoint[] = []
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req, callbacks) {
+        // Some providers replay the full assistant prefix on resume.
+        callbacks.onTextDelta?.(full)
+        return { content: full, sessionId: 'session-v2-resume-replay' }
+      },
+    } as AgentRuntime
+
+    const out = await new ArchitectAgent().invokeStreaming(
+      ARCHITECT_INPUT_V2,
+      makeContext(runtime),
+      {
+        onSectionComplete: (cp) => completed.push(cp),
+        onPartialUpdate: () => {},
+      },
+      {
+        prefill,
+        resumeState: {
+          alreadyComplete: ['storyFrame', 'volumeMap'],
+          activeField: null,
+          activeBuffer: '',
+        },
+      },
+    )
+
+    expect(out.foundationVersion).toBe(2)
+    expect(out.rawResponse.match(/=== SECTION: story_frame ===/g)).toHaveLength(1)
+    expect(out.rawResponse.match(/=== SECTION: volume_map ===/g)).toHaveLength(1)
+    expect(completed.map((cp) => cp.field)).toEqual(['codexEntries', 'pendingHooks'])
+  })
+
+  it('V2 resume: rejects replay edits to immutable completed sections before new checkpoints', async () => {
+    const full = completeV2Output()
+    const codexStart = full.indexOf('=== SECTION: codex_entries ===')
+    const prefill = full.slice(0, codexStart).trimEnd()
+    const changedReplay = full.replace('成长', '篡改主题')
+    const resumeState = {
+      alreadyComplete: ['storyFrame', 'volumeMap'] as const,
+      activeField: null,
+      activeBuffer: '',
+    }
+    expect(() => mergeV2ResumeText(prefill, changedReplay, resumeState)).toThrow(
+      /changed immutable completed section story_frame/,
+    )
+
+    const completed: SectionCheckpoint[] = []
+    const partials: string[] = []
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req, callbacks) {
+        callbacks.onTextDelta?.(changedReplay)
+        return { content: changedReplay, sessionId: 'session-v2-mutated-replay' }
+      },
+    } as AgentRuntime
+    await expect(
+      new ArchitectAgent().invokeStreaming(
+        ARCHITECT_INPUT_V2,
+        makeContext(runtime),
+        {
+          onSectionComplete: (checkpoint) => completed.push(checkpoint),
+          onPartialUpdate: (field) => partials.push(field),
+        },
+        { prefill, resumeState },
+      ),
+    ).rejects.toThrow(/stream ended before section completion/)
+    expect(completed).toEqual([])
+    expect(partials).toEqual([])
+  })
+
+  it('V2 resume: rejects unmarked bytes after a completed prefix before any checkpoint', async () => {
+    const full = completeV2Output()
+    const codexStart = full.indexOf('=== SECTION: codex_entries ===')
+    const prefill = full.slice(0, codexStart).trimEnd()
+    const invalidContinuation = `orphan continuation bytes\n${full.slice(codexStart)}`
+    const resumeState = {
+      alreadyComplete: ['storyFrame', 'volumeMap'] as const,
+      activeField: null,
+      activeBuffer: '',
+    }
+    expect(() => mergeV2ResumeText(prefill, invalidContinuation, resumeState)).toThrow(
+      /continuation after complete sections must start with a SECTION marker/,
+    )
+
+    const completed: SectionCheckpoint[] = []
+    const partials: string[] = []
+    const semantics: StoryFrameFieldCheckpoint[] = []
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req, callbacks) {
+        callbacks.onTextDelta?.('orphan continuation bytes\n')
+        callbacks.onTextDelta?.(full.slice(codexStart))
+        return { content: invalidContinuation, sessionId: 'session-v2-orphan-prefix' }
+      },
+    } as AgentRuntime
+
+    await expect(
+      new ArchitectAgent().invokeStreaming(
+        ARCHITECT_INPUT_V2,
+        makeContext(runtime),
+        {
+          onSectionComplete: (checkpoint) => completed.push(checkpoint),
+          onPartialUpdate: (field) => partials.push(field),
+          onSemanticCheckpoint: (checkpoint) => semantics.push(checkpoint),
+        },
+        { prefill, resumeState },
+      ),
+    ).rejects.toThrow(/stream ended before section completion: codexEntries, pendingHooks/)
+    expect(completed).toEqual([])
+    expect(partials).toEqual([])
+    expect(semantics).toEqual([])
+  })
+
+  it('V2 resume: an unknown marker cannot bypass invalid completed-prefix bytes', async () => {
+    const full = completeV2Output()
+    const codexStart = full.indexOf('=== SECTION: codex_entries ===')
+    const prefill = full.slice(0, codexStart).trimEnd()
+    const invalidContinuation = [
+      'orphan continuation bytes\n',
+      '=== SECTION: unknown-replay ===\n',
+      full.slice(codexStart),
+    ].join('')
+    const resumeState = {
+      alreadyComplete: ['storyFrame', 'volumeMap'] as const,
+      activeField: null,
+      activeBuffer: '',
+    }
+    expect(() => mergeV2ResumeText(prefill, invalidContinuation, resumeState)).toThrow(
+      /continuation after complete sections must start with a SECTION marker/,
+    )
+
+    const completed: SectionCheckpoint[] = []
+    const partials: string[] = []
+    const semantics: StoryFrameFieldCheckpoint[] = []
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req, callbacks) {
+        callbacks.onTextDelta?.(invalidContinuation)
+        return { content: invalidContinuation, sessionId: 'session-v2-unknown-prefix' }
+      },
+    } as AgentRuntime
+
+    await expect(
+      new ArchitectAgent().invokeStreaming(
+        ARCHITECT_INPUT_V2,
+        makeContext(runtime),
+        {
+          onSectionComplete: (checkpoint) => completed.push(checkpoint),
+          onPartialUpdate: (field) => partials.push(field),
+          onSemanticCheckpoint: (checkpoint) => semantics.push(checkpoint),
+        },
+        { prefill, resumeState },
+      ),
+    ).rejects.toThrow(/stream ended before section completion: codexEntries, pendingHooks/)
+    expect(completed).toEqual([])
+    expect(partials).toEqual([])
+    expect(semantics).toEqual([])
+  })
+
+  it('V2 resume: rejects a resumeState that does not describe the prefill bytes', async () => {
+    const full = completeV2Output()
+    const codexStart = full.indexOf('=== SECTION: codex_entries ===')
+    const prefill = full.slice(0, codexStart).trimEnd()
+    let streamCalled = false
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream() {
+        streamCalled = true
+        throw new Error('stream must not run for an invalid resume')
+      },
+    } as AgentRuntime
+
+    await expect(
+      new ArchitectAgent().invokeStreaming(
+        ARCHITECT_INPUT_V2,
+        makeContext(runtime),
+        {
+          onSectionComplete: () => {},
+          onPartialUpdate: () => {},
+        },
+        {
+          prefill,
+          resumeState: {
+            alreadyComplete: ['storyFrame'],
+            activeField: 'volumeMap',
+            activeBuffer: 'different bytes',
+          },
+        },
+      ),
+    ).rejects.toThrow(/prefill and resumeState describe different canonical bytes/)
+    expect(streamCalled).toBe(false)
+  })
+
+  it('V2 resume: keeps a codec-valid pending_hooks row prefix partial until new bytes arrive', async () => {
+    const full = completeV2Output()
+    const pendingMarker = '=== SECTION: pending_hooks ==='
+    const pendingStart = full.indexOf(pendingMarker)
+    const hookLines = hooksV2.trimEnd().split('\n')
+    const oneRow = hookLines.slice(0, 3).join('\n')
+    const prefill = `${full.slice(0, pendingStart)}${pendingMarker}\n${oneRow}`
+
+    expect(deriveV2ResumeState(prefill)).toEqual({
+      alreadyComplete: ['storyFrame', 'volumeMap', 'codexEntries'],
+      activeField: 'pendingHooks',
+      activeBuffer: oneRow,
+    })
+
+    const emptyRuntime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream() {
+        return { content: '', sessionId: 'session-v2-hooks-empty' }
+      },
+    } as AgentRuntime
+    await expect(
+      new ArchitectAgent().invokeStreaming(
+        ARCHITECT_INPUT_V2,
+        makeContext(emptyRuntime),
+        {
+          onSectionComplete: () => {},
+          onPartialUpdate: () => {},
+        },
+        {
+          prefill,
+          resumeState: {
+            alreadyComplete: ['storyFrame', 'volumeMap', 'codexEntries'],
+            activeField: 'pendingHooks',
+            activeBuffer: oneRow,
+          },
+        },
+      ),
+    ).rejects.toThrow(/stream ended before section completion: pendingHooks/)
+
+    const remainingRows = `\n${hookLines.slice(3).join('\n')}`
+    const completed: SectionCheckpoint[] = []
+    const continuingRuntime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req, callbacks) {
+        callbacks.onTextDelta?.(remainingRows)
+        return { content: remainingRows, sessionId: 'session-v2-hooks-continued' }
+      },
+    } as AgentRuntime
+    const out = await new ArchitectAgent().invokeStreaming(
+      ARCHITECT_INPUT_V2,
+      makeContext(continuingRuntime),
+      {
+        onSectionComplete: (checkpoint) => completed.push(checkpoint),
+        onPartialUpdate: () => {},
+      },
+      {
+        prefill,
+        resumeState: {
+          alreadyComplete: ['storyFrame', 'volumeMap', 'codexEntries'],
+          activeField: 'pendingHooks',
+          activeBuffer: oneRow,
+        },
+      },
+    )
+    expect(out.pendingHooks).toContain('H003')
+    expect(completed.map((checkpoint) => checkpoint.field)).toEqual(['pendingHooks'])
+  })
+
+  it('V2 resume: accepts an explicitly complete pending_hooks snapshot', async () => {
+    const prefill = completeV2Output()
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream() {
+        return { content: '', sessionId: 'session-v2-hooks-complete' }
+      },
+    } as AgentRuntime
+    const out = await new ArchitectAgent().invokeStreaming(
+      ARCHITECT_INPUT_V2,
+      makeContext(runtime),
+      {
+        onSectionComplete: () => {},
+        onPartialUpdate: () => {},
+      },
+      {
+        prefill,
+        resumeState: {
+          alreadyComplete: ['storyFrame', 'volumeMap', 'codexEntries', 'pendingHooks'],
+          activeField: null,
+          activeBuffer: '',
+        },
+      },
+    )
+    expect(out.foundationVersion).toBe(2)
+    expect(out.pendingHooks).toContain('H003')
+  })
+
+  it('V2 resume: provider may replay the full prefix while replacing an active partial', async () => {
+    const full = completeV2Output()
+    const pendingMarker = '=== SECTION: pending_hooks ==='
+    const pendingStart = full.indexOf(pendingMarker)
+    const oneRow = hooksV2.trimEnd().split('\n').slice(0, 3).join('\n')
+    const prefill = `${full.slice(0, pendingStart)}${pendingMarker}\n${oneRow}`
+    const resumeState = {
+      alreadyComplete: ['storyFrame', 'volumeMap', 'codexEntries'] as const,
+      activeField: 'pendingHooks' as const,
+      activeBuffer: oneRow,
+    }
+    const changedActiveReplay = full.replace('灭门真凶', '改写已保存的第一条')
+    expect(() => mergeV2ResumeText(prefill, changedActiveReplay, resumeState)).toThrow(
+      /changed immutable active prefix pending_hooks/,
+    )
+    const changedCompleted: SectionCheckpoint[] = []
+    const changedPartials: string[] = []
+    const changedRuntime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req, callbacks) {
+        callbacks.onTextDelta?.(changedActiveReplay)
+        return { content: changedActiveReplay, sessionId: 'session-v2-changed-active' }
+      },
+    } as AgentRuntime
+    await expect(
+      new ArchitectAgent().invokeStreaming(
+        ARCHITECT_INPUT_V2,
+        makeContext(changedRuntime),
+        {
+          onSectionComplete: (checkpoint) => changedCompleted.push(checkpoint),
+          onPartialUpdate: (field) => changedPartials.push(field),
+        },
+        { prefill, resumeState },
+      ),
+    ).rejects.toThrow(/stream ended before section completion: pendingHooks/)
+    expect(changedCompleted).toEqual([])
+    expect(changedPartials).toEqual([])
+
+    const spacedActiveReplay = full.replace(
+      `${pendingMarker}\n${oneRow}`,
+      `${pendingMarker}\n ${oneRow}`,
+    )
+    expect(() => mergeV2ResumeText(prefill, spacedActiveReplay, resumeState)).toThrow(
+      /changed immutable active prefix pending_hooks/,
+    )
+    const spacedCompleted: SectionCheckpoint[] = []
+    const spacedPartials: string[] = []
+    const spacedRuntime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req, callbacks) {
+        callbacks.onTextDelta?.(spacedActiveReplay)
+        return { content: spacedActiveReplay, sessionId: 'session-v2-spaced-active' }
+      },
+    } as AgentRuntime
+    await expect(
+      new ArchitectAgent().invokeStreaming(
+        ARCHITECT_INPUT_V2,
+        makeContext(spacedRuntime),
+        {
+          onSectionComplete: (checkpoint) => spacedCompleted.push(checkpoint),
+          onPartialUpdate: (field) => spacedPartials.push(field),
+        },
+        { prefill, resumeState },
+      ),
+    ).rejects.toThrow(/stream ended before section completion: pendingHooks/)
+    expect(spacedCompleted).toEqual([])
+    expect(spacedPartials).toEqual([])
+
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req, callbacks) {
+        callbacks.onTextDelta?.(full)
+        return { content: full, sessionId: 'session-v2-active-replay' }
+      },
+    } as AgentRuntime
+
+    const out = await new ArchitectAgent().invokeStreaming(
+      ARCHITECT_INPUT_V2,
+      makeContext(runtime),
+      {
+        onSectionComplete: () => {},
+        onPartialUpdate: () => {},
+      },
+      {
+        prefill,
+        resumeState,
+      },
+    )
+    expect(out.pendingHooks).toContain('H003')
+    expect(out.rawResponse.match(/=== SECTION: pending_hooks ===/g)).toHaveLength(1)
   })
 })

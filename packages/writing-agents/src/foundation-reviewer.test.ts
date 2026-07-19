@@ -720,6 +720,274 @@ function readSectionCall(id: string, field: string): ToolCall {
   } as ToolCall
 }
 
+/** Minimal V2 ArchitectOutput for projection / reviewer wiring tests. */
+function v2FoundationFromCodex() {
+  const codexEntries = [
+    {
+      id: "codex:character:shen",
+      kind: "character" as const,
+      name: "沈砚",
+      description: "长人物描述".repeat(500),
+      data: {
+        role: "protagonist" as const,
+        contrastDetail: "外冷内执",
+        motivation: { surface: "求安稳", hidden: "查清灭门" },
+        weaknesses: ["护短"],
+        blindSpots: ["不信权贵"],
+        quirkAllowlist: ["咬唇"],
+        signatureTics: ["轻叩"],
+        voice: { sentenceLength: "short" as const },
+        growthArc: {
+          initialFlaw: "逃避",
+          currentStage: "denial",
+          milestoneChapters: [] as number[],
+        },
+        behavioralConstraints: ["不滥杀无辜", "不跪权贵"],
+        knownInfo: [] as string[],
+        unknownInfo: [] as string[],
+      },
+    },
+    {
+      id: "codex:character:wang",
+      kind: "character" as const,
+      name: "王长老",
+      data: {
+        role: "antagonist" as const,
+        contrastDetail: "慈面蛇心",
+        motivation: { surface: "护宗", hidden: "灭口" },
+        weaknesses: ["执念"],
+        blindSpots: ["轻视凡人"],
+        quirkAllowlist: ["抚须"],
+        signatureTics: ["冷笑"],
+        voice: { sentenceLength: "long" as const },
+        growthArc: {
+          initialFlaw: "伪善",
+          currentStage: "denial",
+          milestoneChapters: [] as number[],
+        },
+        behavioralConstraints: ["当众不破功"],
+        knownInfo: [] as string[],
+        unknownInfo: [] as string[],
+      },
+    },
+    {
+      id: "codex:world_rule:tiandao",
+      kind: "world_rule" as const,
+      name: "天道因果",
+      data: {
+        ruleType: "general" as const,
+        scope: "universal" as const,
+        constraints: ["杀人必留因果债", "灵根不可移植"],
+      },
+    },
+    {
+      id: "codex:cheat:panel",
+      kind: "cheat" as const,
+      name: "残缺面板",
+      data: {
+        cheatType: "system" as const,
+        maxLevel: 9,
+        abilities: ["鉴物"],
+        usageConstraints: ["每日三次"],
+      },
+    },
+    {
+      id: "codex:glossary:lingshi",
+      kind: "glossary" as const,
+      name: "灵石",
+      data: {
+        fields: { 定义: "通用货币", 品级: "下品/中品/上品" },
+      },
+    },
+    {
+      id: "codex:secret:fire",
+      kind: "secret" as const,
+      name: "灭门真凶",
+      data: {
+        text: "真凶是王长老",
+        secretKind: "culprit" as const,
+        status: "hidden" as const,
+        authorApproved: false,
+        clues: [] as string[],
+      },
+    },
+  ]
+  const storyFrameDocument = {
+    schemaVersion: 2 as const,
+    cards: [
+      {
+        id: "theme_tone" as const,
+        theme: "成长",
+        tone: "冷峻",
+        emotionalPromise: "破局",
+        protagonistDirection: "直面",
+      },
+      {
+        id: "conflict_stakes" as const,
+        coreConflict: "灭门",
+        stakes: "身家",
+        protagonistEntryId: "codex:character:shen",
+        opponentEntryIds: ["codex:character:wang", "codex:character:li"],
+      },
+      {
+        id: "stage_layers" as const,
+        frontstage: "江湖",
+        backstage: "朝堂",
+      },
+      {
+        id: "ending_objective" as const,
+        finalImage: "雪",
+        objective: "真相",
+      },
+    ],
+  }
+  return {
+    foundationVersion: 2 as const,
+    storyFrame: "sf-v2",
+    volumeMap: "vm-v2",
+    pendingHooks: "hooks-v2",
+    codexEntries,
+    storyFrameDocument,
+    draft: {
+      schemaVersion: 2 as const,
+      story_frame: "sf-v2",
+      volume_map: "vm-v2",
+      codex_entries: codexEntries,
+      pending_hooks: "hooks-v2",
+    },
+    rawResponse: "raw-v2",
+  }
+}
+
+describe("FoundationReviewerAgent — V2 codex projections", () => {
+  it("non-tool path: projects character/world_rule/constraints into user message (no empty roles/bookRules)", async () => {
+    let observedUserMessage = ""
+    const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      observedUserMessage = req.messages.find((m) => m.role === "user")?.content ?? ""
+      return { content: reviewText(85, "ok"), sessionId: "s-v2-nontool" }
+    })
+    const foundation = v2FoundationFromCodex()
+
+    await new FoundationReviewerAgent({ language: "zh" }).invoke(
+      { foundation, mode: "original" },
+      {
+        runtime: new MockAgentRuntime().setDefault(responder),
+        bus: {} as EventBus,
+        bookId: "bk-v2",
+        chapter: 0,
+        stage: "writing",
+        route: {
+          matched: true,
+          provider: "test",
+          model: "legacy-no-tools",
+          temperature: 0,
+          retries: { on: "never" },
+        },
+      } as unknown as AgentContext,
+    )
+
+    // character projection — seven layers visible
+    expect(observedUserMessage).toContain("沈砚")
+    expect(observedUserMessage).toContain("王长老")
+    expect(observedUserMessage).toContain("### 沈砚")
+    expect(observedUserMessage).toContain("### 王长老")
+    expect(observedUserMessage).toContain("behavioralConstraints")
+    expect(observedUserMessage).toContain("不滥杀无辜")
+    expect(observedUserMessage).toContain("contrastDetail")
+    expect(observedUserMessage).toContain("voice:")
+    expect(observedUserMessage).toContain("sentenceLength=short")
+    expect(observedUserMessage).toContain("weaknesses:")
+    expect(observedUserMessage).toContain("护短")
+    expect(observedUserMessage).toContain("growthArc:")
+    expect(observedUserMessage).toContain("initialFlaw=逃避")
+    // non-character kinds projected into book rules / context
+    expect(observedUserMessage).toContain("天道因果")
+    expect(observedUserMessage).toContain("杀人必留因果债")
+    expect(observedUserMessage).toContain("残缺面板")
+    expect(observedUserMessage).toContain("鉴物")
+    expect(observedUserMessage).toContain("灵石")
+    expect(observedUserMessage).toContain("通用货币")
+    expect(observedUserMessage).toContain("灭门真凶")
+    expect(observedUserMessage).toContain("authorApproved=false")
+    // must not ship empty stand-ins
+    expect(observedUserMessage).not.toMatch(/## 角色\n\s*\n/)
+    expect(observedUserMessage).not.toMatch(/## 规则\n\s*\n/)
+    expect(observedUserMessage).not.toContain("(no characters in codex_entries)")
+    // V2 has no raw roles/bookRules fields on foundation — projection only
+    expect("roles" in foundation).toBe(false)
+    expect("bookRules" in foundation).toBe(false)
+  })
+
+  it("read-tool path: read_section(roles/bookRules) returns codex projections", async () => {
+    const toolResults: string[] = []
+    const requests: AgentRuntimeRequest[] = []
+    let round = 0
+    const responder = vi.fn(async (req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => {
+      requests.push(req)
+      // Capture any tool result messages from prior rounds
+      for (const msg of req.messages) {
+        if (
+          typeof msg.content === "string" &&
+          msg.content.includes("[tool read_section result]")
+        ) {
+          toolResults.push(msg.content)
+        }
+      }
+      if (round < BIBLE_FIELDS.length) {
+        const field = BIBLE_FIELDS[round]!
+        round += 1
+        return {
+          content: "",
+          sessionId: "s-v2-tools",
+          toolCalls: [readSectionCall(`v2-${round}`, field)],
+        }
+      }
+      return { content: reviewText(85, "投影可读"), sessionId: "s-v2-tools" }
+    })
+    const foundation = v2FoundationFromCodex()
+
+    const result = await new FoundationReviewerAgent({ language: "zh" }).invoke(
+      { foundation, mode: "original" },
+      {
+        runtime: new MockAgentRuntime().setDefault(responder),
+        bus: {} as EventBus,
+        bookId: "bk-v2",
+        chapter: 0,
+        stage: "writing",
+        route: {
+          matched: true,
+          provider: "test",
+          model: "gpt-test-with-tools",
+          temperature: 0,
+          retries: { on: "never" },
+        },
+      } as unknown as AgentContext,
+    )
+
+    expect(result.passed).toBe(true)
+    expect(requests[0]?.tools?.map((t) => t.name)).toEqual(["read_section"])
+    const joined = toolResults.join("\n")
+    // roles projection via read_section — seven layers
+    expect(joined).toContain("沈砚")
+    expect(joined).toContain("behavioralConstraints")
+    expect(joined).toContain("不滥杀无辜")
+    expect(joined).toContain("voice:")
+    expect(joined).toContain("sentenceLength=short")
+    expect(joined).toContain("weaknesses:")
+    expect(joined).toContain("growthArc:")
+    expect(joined).toContain("initialFlaw=逃避")
+    // bookRules projection — all non-character kinds
+    expect(joined).toContain("天道因果")
+    expect(joined).toContain("杀人必留因果债")
+    expect(joined).toContain("残缺面板")
+    expect(joined).toContain("灵石")
+    expect(joined).toContain("灭门真凶")
+    expect(joined).toContain("authorApproved=false")
+    expect(joined).not.toContain("(no characters in codex_entries)")
+    expect(joined).not.toContain("(no world_rule entries)")
+  })
+})
+
 function reviewText(score: number, feedback: string): string {
   return [
     "=== DIMENSION: 1 ===",

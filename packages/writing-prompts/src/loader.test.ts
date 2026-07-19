@@ -15,7 +15,8 @@ describe("loadPrompt", () => {
   // audit-continuity / audit-structural / audit-fair-play), loaded via the explicit fileName
   // override below.
   it.each([
-    ["architect", "0.0.1"],
+    // 0.0.2: Foundation V2 (four SECTION + codex_entries + Story Frame sentinel-v2)
+    ["architect", "0.0.2"],
     ["planner", "0.0.1"],
     ["writer", "0.0.1"],
     // 0.0.2: exclusive-state facts (位于) take chapter-end semantics
@@ -40,23 +41,64 @@ describe("loadPrompt", () => {
     expect(loaded.ref.version).toBe("0.0.1");
   });
 
-  it("pins Architect to the Hook GFM and volume-map sentinel generation contracts", () => {
+  it("pins Architect V2 (0.0.2) to Hook GFM, volume-map sentinel, and codex_entries contracts", () => {
     const loaded = loadPrompt({
       agent: "architect",
       language: "zh",
       domain: "webnovel",
-      version: "0.0.1",
+      version: "0.0.2",
     });
 
+    expect(loaded.frontmatter.version).toBe("0.0.2");
     expect(loaded.systemPrompt).toContain("---VOLUME---");
     expect(loaded.systemPrompt).toContain("---KEY_RESULTS---");
     expect(loaded.systemPrompt).toContain("---PACING_PRINCIPLES---");
     expect(loaded.systemPrompt).toContain("---END_VOLUME_MAP---");
-    expect(loaded.systemPrompt).toContain("| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |")
-    expect(loaded.systemPrompt).toContain("5 卷")
-    expect(loaded.systemPrompt).toContain("每卷恰好 3 条 Key Results")
-    expect(loaded.systemPrompt).toContain("恰好 6 条节奏原则")
-    expect(loaded.systemPrompt).toContain("至少 3 条 Hook")
+    expect(loaded.systemPrompt).toContain(
+      "| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |",
+    );
+    expect(loaded.systemPrompt).toContain("5 卷");
+    expect(loaded.systemPrompt).toContain("Key Results");
+    expect(loaded.systemPrompt).toContain("节奏原则");
+    expect(loaded.systemPrompt).toContain("pending_hooks ≥3");
+    // V2 four-section + codex kinds
+    expect(loaded.systemPrompt).toContain("=== SECTION: codex_entries ===");
+    expect(loaded.systemPrompt).toContain("=== SECTION: story_frame ===");
+    expect(loaded.systemPrompt).toContain("=== SECTION: volume_map ===");
+    expect(loaded.systemPrompt).toContain("=== SECTION: pending_hooks ===");
+    expect(loaded.systemPrompt).toMatch(/character.*world_rule.*cheat.*glossary.*secret|五 kind|五类/);
+    // V2 does not ship roles / book_rules as sections
+    expect(loaded.systemPrompt).not.toContain("=== SECTION: roles ===");
+    expect(loaded.systemPrompt).not.toContain("=== SECTION: book_rules ===");
+    expect(loaded.systemPrompt).toContain("任何字面量 `---` 写成 `\\-\\-\\-`");
+    expect(loaded.systemPrompt).toContain("禁止使用 `\"...\"` key");
+  });
+
+  it("loads architect-v1 via fileName override (version 0.0.1, five SECTION contract)", () => {
+    const loaded = loadPrompt(
+      {
+        agent: "architect",
+        language: "zh",
+        domain: "webnovel",
+        version: "0.0.1",
+      },
+      { fileName: "architect-v1" },
+    );
+    expect(loaded.frontmatter.agent).toBe("architect");
+    expect(loaded.frontmatter.version).toBe("0.0.1");
+    expect(loaded.sourcePath).toContain("architect-v1.md");
+    // five-section legacy contract
+    expect(loaded.systemPrompt).toContain("=== SECTION: story_frame ===");
+    expect(loaded.systemPrompt).toContain("=== SECTION: volume_map ===");
+    expect(loaded.systemPrompt).toContain("=== SECTION: roles ===");
+    expect(loaded.systemPrompt).toContain("=== SECTION: book_rules ===");
+    expect(loaded.systemPrompt).toContain("=== SECTION: pending_hooks ===");
+    expect(loaded.systemPrompt).toContain("---VOLUME---");
+    expect(loaded.systemPrompt).toContain(
+      "| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |",
+    );
+    // V1 does not define codex_entries section
+    expect(loaded.systemPrompt).not.toContain("=== SECTION: codex_entries ===");
   });
 
   it("rejects mismatched version when allowLatest=false", () => {

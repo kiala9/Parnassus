@@ -21,11 +21,11 @@
   "dependencies": {
     "@muses/writing-contracts": "workspace:*",
     "@muses/writing-core": "workspace:*",
+    "@muses/writing-formats": "workspace:*",
     "@muses/writing-prompts": "workspace:*",
     "zod": "^4.4.0"
   },
   "devDependencies": {
-    "@muses/writing-formats": "workspace:*",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
   }
