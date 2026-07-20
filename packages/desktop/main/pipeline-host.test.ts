@@ -497,6 +497,40 @@ describe('PipelineHost book generation readiness guard', () => {
     }
   }
 
+  describe('assertBookGenerationReady (direct)', () => {
+    it('allows unknown and complete; throws typed error when blocked', () => {
+      const host = PipelineHost.get()
+      expect(() => host.assertBookGenerationReady(scratchId)).not.toThrow()
+
+      host.setBookGenerationReadiness(bookId, { status: 'complete' })
+      expect(() => host.assertBookGenerationReady(bookId)).not.toThrow()
+
+      host.setBookGenerationReadiness(bookId, blockedReadiness())
+      expect(() => host.assertBookGenerationReady(bookId)).toThrow()
+      try {
+        host.assertBookGenerationReady(bookId)
+      } catch (error) {
+        expect(isBookGenerationBlockedError(error)).toBe(true)
+        expect(error).toMatchObject({
+          code: GENERATION_BLOCKED_CODE,
+          bookId,
+          blockers: blockedReadiness().blockers,
+        })
+      }
+    })
+
+    it('sees live blocked→complete update without rebuilding host', () => {
+      const host = PipelineHost.get()
+      host.setBookGenerationReadiness(bookId, blockedReadiness())
+      expect(() => host.assertBookGenerationReady(bookId)).toThrow(
+        /generation_blocked/,
+      )
+
+      host.updateBookGenerationReadiness(bookId, { status: 'complete' })
+      expect(() => host.assertBookGenerationReady(bookId)).not.toThrow()
+    })
+  })
+
   it('execute/stream block registered blocked books without calling provider runtime', async () => {
     const host = PipelineHost.get()
     host.setBookGenerationReadiness(bookId, blockedReadiness())

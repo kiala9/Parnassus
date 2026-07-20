@@ -203,10 +203,11 @@ export class PipelineHost {
   }
 
   /**
-   * Live registry check — called from the wrapper on every execute/stream.
-   * Unregistered → allow. complete → allow. blocked → throw generation_blocked.
+   * Live registry check — public seam for BookManager / IPC preflight.
+   * Unregistered → allow. complete → allow. blocked → throw generation_blocked
+   * (same typed GenerationBlockedError as the runtime wrapper).
    */
-  private assertGenerationReady(bookId: string): void {
+  assertBookGenerationReady(bookId: string): void {
     const readiness = this.generationReadinessByBookId.get(bookId)
     if (!readiness) return
     if (readiness.status === 'complete') return
@@ -233,14 +234,14 @@ export class PipelineHost {
     const host = this
     const guarded: AgentRuntime = {
       async execute(req: AgentRuntimeRequest): Promise<AgentRuntimeResult> {
-        host.assertGenerationReady(req.bookId)
+        host.assertBookGenerationReady(req.bookId)
         return inner.execute(req)
       },
       async stream(
         req: AgentRuntimeRequest,
         callbacks: AgentRuntimeStreamCallbacks,
       ): Promise<AgentRuntimeResult> {
-        host.assertGenerationReady(req.bookId)
+        host.assertBookGenerationReady(req.bookId)
         return inner.stream(req, callbacks)
       },
     }
