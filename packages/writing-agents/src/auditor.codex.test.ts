@@ -164,3 +164,113 @@ describe("AuditorAgent codex consumption", () => {
     expect(structural.tail).not.toContain("SPOILER_RULE");
   });
 });
+
+/**
+ * Book rules reach the SHARED bundle (every module), not just the structural
+ * tail. The continuity module's dimensions 2 and 3 are defined against
+ * book_rules and its prompt states no other module covers them, so this block
+ * must keep carrying rule content — from Codex now instead of bookBible.
+ */
+describe("AuditorAgent book_rules source", () => {
+  /**
+   * Capture the SHARED bundle (first user message; the module tail is second)
+   * off the continuity module, and answer its sibling modules so the run
+   * completes. The `continuity` profile dispatches prose-surface +
+   * memo-compliance + continuity.
+   */
+  function captureShared(provider: ScriptedRuntime, sink: { shared: string }): void {
+    provider.when(
+      (req) => req.agent === "auditor-continuity",
+      (req) => {
+        const userMessages = req.messages.filter((m) => m.role === "user");
+        sink.shared = userMessages[0]?.content ?? "";
+        return cannedResponse();
+      },
+    );
+    provider.when(() => true, () => cannedResponse());
+  }
+
+  /** Shape the legacy→Codex migration produces: prose in `raw`, constraints empty. */
+  function bookRulesEntry(raw: string, revealChapter?: number): CodexEntry {
+    return {
+      id: "codex:world_rule:book-rules",
+      kind: "world_rule",
+      name: "Book Rules",
+      version: 1,
+      aliases: [],
+      tags: [],
+      status: "active",
+      links: [],
+      source: "migrated",
+      legacyKeys: ["bookBible/bookRules"],
+      sourceChapter: 0,
+      createdAt: "t",
+      updatedAt: "t",
+      ...(revealChapter !== undefined ? { revealChapter } : {}),
+      data: { ruleType: "general", scope: "universal", constraints: [], raw },
+    } as CodexEntry;
+  }
+
+  function truthWithLegacyRules(bookRules: string) {
+    const base = emptyRuntimeState();
+    return {
+      ...base,
+      bookBible: { ...base.bookBible, bookRules },
+    };
+  }
+
+  it("renders book_rules in the shared bundle from the Codex world_rule raw", async () => {
+    const { ctx, provider } = buildHarness();
+    const sink = { shared: "" };
+    captureShared(provider, sink);
+
+    await new AuditorAgent().invoke(
+      buildInput({
+        profile: "continuity",
+        currentTruth: truthWithLegacyRules("LEGACY_MUST_NOT_LEAK"),
+        codex: [bookRulesEntry("CODEX_RULE_TEXT")],
+      } as Partial<AuditorInput>),
+      ctx,
+    );
+
+    expect(sink.shared).toContain("book_rules（节选）");
+    expect(sink.shared).toContain("CODEX_RULE_TEXT");
+    // The legacy field is populated above and must not be the source.
+    expect(sink.shared).not.toContain("LEGACY_MUST_NOT_LEAK");
+  });
+
+  it("omits the block entirely when Codex carries no world rule", async () => {
+    const { ctx, provider } = buildHarness();
+    const sink = { shared: "" };
+    captureShared(provider, sink);
+
+    await new AuditorAgent().invoke(
+      buildInput({
+        profile: "continuity",
+        currentTruth: truthWithLegacyRules("LEGACY_MUST_NOT_LEAK"),
+        codex: [],
+      } as Partial<AuditorInput>),
+      ctx,
+    );
+
+    // No silent fall back to the legacy prose.
+    expect(sink.shared).not.toContain("book_rules（节选）");
+    expect(sink.shared).not.toContain("LEGACY_MUST_NOT_LEAK");
+  });
+
+  it("excludes a not-yet-revealed world rule from the shared bundle", async () => {
+    const { ctx, provider } = buildHarness();
+    const sink = { shared: "" };
+    captureShared(provider, sink);
+
+    await new AuditorAgent().invoke(
+      buildInput({
+        profile: "continuity",
+        codex: [bookRulesEntry("FUTURE_RULE_MUST_NOT_LEAK", 99)],
+      } as Partial<AuditorInput>),
+      ctx,
+    );
+
+    expect(sink.shared).not.toContain("FUTURE_RULE_MUST_NOT_LEAK");
+  });
+});

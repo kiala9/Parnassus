@@ -916,6 +916,7 @@ export class Pipeline {
     const input = buildContinuityAuditorInput(auditState, chapterRange, {
       preflightWarnings: displayedPreflightWarnings,
       recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
+      codex: this.codexEntries(),
     }, this.narrativeReadModelFor(auditState));
     const attemptedModelTrace = this.continuityAttemptModelTrace();
 
@@ -993,6 +994,7 @@ export class Pipeline {
     const input = buildContinuityAuditorInput(auditState, chapterRange, {
       preflightWarnings: displayedPreflightWarnings,
       recalledFacts: this.recentLongRangeContinuityFacts(chapterRange.from),
+      codex: this.codexEntries(),
     }, this.narrativeReadModelFor(auditState));
 
     try {

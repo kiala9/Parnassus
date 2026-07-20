@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   emptyRuntimeState,
+  type CodexEntry,
   type RuntimeState,
   type StoryConflictWarning,
   type ContinuityAuditReview,
@@ -14,6 +15,35 @@ import {
 } from "./continuity-gate.js";
 import { readModelFromState } from "../../test-support/read-model-from-state.js";
 import type { NarrativeReadModel } from "../memory/read-model.js";
+
+/**
+ * The world_rule entry the legacy→Codex migration produces for bookBible.bookRules
+ * (legacy-codex-migration.ts): canonical id, `raw` carrying the original prose,
+ * `constraints` still empty until a later reconcile pass fills it.
+ */
+function bookRulesEntry(raw: string): CodexEntry {
+  return {
+    id: "codex:world_rule:book-rules",
+    kind: "world_rule",
+    name: "Book Rules",
+    version: 1,
+    aliases: [],
+    tags: [],
+    status: "active",
+    links: [],
+    source: "migrated",
+    legacyKeys: ["bookBible/bookRules"],
+    sourceChapter: 0,
+    createdAt: "2026-07-20T00:00:00.000Z",
+    updatedAt: "2026-07-20T00:00:00.000Z",
+    data: {
+      ruleType: "general",
+      scope: "universal",
+      constraints: [],
+      raw,
+    },
+  } as CodexEntry;
+}
 
 const warning: StoryConflictWarning = {
   id: "sc-1",
@@ -107,6 +137,10 @@ describe("buildContinuityAuditorInput", () => {
       {
         preflightWarnings: [warning],
         recalledFacts: [{ chapter: 12, text: "主角立过誓" }],
+        // Book rules now come from the migrated Codex world_rule entry, whose
+        // `raw` holds the original bookBible.bookRules prose verbatim. The
+        // legacy field is still set above and must NOT be what surfaces.
+        codex: [bookRulesEntry("本书无金手指")],
       },
       readModelFromState(state),
     );
@@ -117,6 +151,63 @@ describe("buildContinuityAuditorInput", () => {
     expect(input.recalledFacts).toEqual([{ chapter: 12, text: "主角立过誓" }]);
     // prior unresolved issues pulled from the unsettled review
     expect(input.priorUnresolvedIssues.map((i) => i.id)).toEqual(["old-1"]);
+  });
+
+  it("reads book rules from Codex only — the legacy bookBible field never leaks", () => {
+    const state = stateWith({
+      bookBible: {
+        storyFrame: "",
+        volumeMap: "",
+        roles: "",
+        bookRules: "LEGACY_MUST_NOT_LEAK",
+        rawPendingHooks: "",
+      },
+    });
+
+    const withoutCodex = buildContinuityAuditorInput(
+      state,
+      { from: 1, to: 10 },
+      { preflightWarnings: [], recalledFacts: [] },
+      readModelFromState(state),
+    );
+    // No Codex supplied → empty rules, NOT a silent fall back to the prose.
+    expect(withoutCodex.bookRules).toBe("");
+
+    const withCodex = buildContinuityAuditorInput(
+      state,
+      { from: 1, to: 10 },
+      { preflightWarnings: [], recalledFacts: [], codex: [bookRulesEntry("CODEX_RULES")] },
+      readModelFromState(state),
+    );
+    expect(withCodex.bookRules).toBe("CODEX_RULES");
+    expect(withCodex.bookRules).not.toContain("LEGACY_MUST_NOT_LEAK");
+  });
+
+  it("excludes archived and not-yet-revealed world rules", () => {
+    const state = stateWith({});
+    const archived = {
+      ...bookRulesEntry("ARCHIVED_MUST_NOT_LEAK"),
+      id: "codex:world_rule:archived",
+      status: "archived",
+    } as CodexEntry;
+    const future = {
+      ...bookRulesEntry("FUTURE_MUST_NOT_LEAK"),
+      id: "codex:world_rule:future",
+      revealChapter: 99,
+    } as CodexEntry;
+
+    const input = buildContinuityAuditorInput(
+      state,
+      { from: 1, to: 10 },
+      {
+        preflightWarnings: [],
+        recalledFacts: [],
+        codex: [archived, future, bookRulesEntry("VISIBLE")],
+      },
+      readModelFromState(state),
+    );
+
+    expect(input.bookRules).toBe("VISIBLE");
   });
 
   it("passes through kind + coversRange on consolidated summaries", () => {

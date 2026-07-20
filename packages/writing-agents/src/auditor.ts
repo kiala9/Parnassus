@@ -44,6 +44,7 @@ import {
 } from "@muses/writing-core";
 import {
   isCodexRevealed,
+  renderCodexBookRules,
   renderCodexConstraintsForPlanner,
   renderCodexVoiceForAuditor,
   type AgentContext,
@@ -559,7 +560,21 @@ export function buildSharedBundle(input: AuditorInput): string {
   lines.push(input.memo || "(无 memo —— 当前为 sparse 模式，无承诺即无偏离)");
   lines.push("");
   lines.push(`## 当前 truth 概览`);
-  lines.push(renderTruthSnapshot(input.currentTruth, input.readModel));
+  // Book rules come from the Codex world_rule entry, not state.bookBible. This
+  // block is NOT redundant with the structural module's Codex rules block: the
+  // continuity module's dimensions 2 and 3 (性格锁 / 世界设定) are defined
+  // against book_rules, and its prompt states no other module covers them.
+  lines.push(
+    renderTruthSnapshot(
+      input.currentTruth,
+      input.readModel,
+      renderCodexBookRules(
+        (input.codex ?? []).filter(
+          (e) => e.status !== "archived" && isCodexRevealed(e, input.chapterNumber),
+        ),
+      ),
+    ),
+  );
   lines.push("");
   lines.push(`## 待审章节正文`);
   lines.push(input.chapterText);
@@ -658,7 +673,11 @@ export function buildModuleTail(
   return lines.join("\n").trimEnd();
 }
 
-function renderTruthSnapshot(state: RuntimeState, readModel?: NarrativeReadModel): string {
+function renderTruthSnapshot(
+  state: RuntimeState,
+  readModel: NarrativeReadModel | undefined,
+  bookRules: string,
+): string {
   const lines: string[] = [];
   const characters = resolveChars(readModel, state);
   const hooks = resolveHooks(readModel, state);
@@ -679,9 +698,9 @@ function renderTruthSnapshot(state: RuntimeState, readModel?: NarrativeReadModel
         .join(", ")}`,
     );
   }
-  if (state.bookBible.bookRules) {
+  if (bookRules) {
     lines.push(`- book_rules（节选）：`);
-    lines.push(state.bookBible.bookRules.slice(0, 400));
+    lines.push(bookRules.slice(0, 400));
   }
   return lines.join("\n");
 }

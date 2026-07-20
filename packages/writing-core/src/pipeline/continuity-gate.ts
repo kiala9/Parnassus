@@ -15,11 +15,14 @@ import {
   type ContinuityAuditReview,
   type ContinuityAuditorInput,
   type ContinuityModelTrace,
+  type CodexEntry,
   type ContinuityPreflightSignal,
   type Hook,
   type RuntimeState,
   type StoryConflictWarning,
 } from "@muses/writing-contracts";
+import { isCodexRevealed } from "../codex/codex-select.js";
+import { renderCodexBookRules } from "../codex/codex-render.js";
 import { genId, nowIso } from "../util/id.js";
 import { resolveChars, resolveHooks, resolveSummaries, type NarrativeReadModel } from "../memory/read-model.js";
 
@@ -113,6 +116,12 @@ export function buildContinuityAuditorInput(
   opts: {
     readonly preflightWarnings: ReadonlyArray<StoryConflictWarning>;
     readonly recalledFacts: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
+    /**
+     * Canonical Codex entries. Book rules are read from the world_rule entry
+     * here rather than from `state.bookBible.bookRules`; omitting them yields an
+     * empty rules block rather than silently falling back to the legacy prose.
+     */
+    readonly codex?: readonly CodexEntry[];
   },
   readModel?: NarrativeReadModel,
 ): ContinuityAuditorInput {
@@ -141,7 +150,13 @@ export function buildContinuityAuditorInput(
     summaries,
     truthExcerpt: renderTruthExcerpt(state, chapterRange, readModel),
     recalledFacts: [...opts.recalledFacts],
-    bookRules: state.bookBible?.bookRules ?? "",
+    // Revealed as of the last chapter in the audited window — that is what a
+    // reader reaching the end of this range is allowed to know.
+    bookRules: renderCodexBookRules(
+      (opts.codex ?? []).filter(
+        (e) => e.status !== "archived" && isCodexRevealed(e, chapterRange.to),
+      ),
+    ),
     priorUnresolvedIssues,
   };
 }

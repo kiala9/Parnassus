@@ -42,6 +42,38 @@ export function renderCodexConstraintsForPlanner(entries: readonly CodexEntry[])
   return lines.join("\n");
 }
 
+/**
+ * Render the book-rules prose that used to come from `state.bookBible.bookRules`.
+ *
+ * Distinct from `renderCodexConstraintsForPlanner`, which reads only the
+ * structured `constraints` / `forbiddenAbilities` fields. The legacy→Codex
+ * migration parks the original rules prose in `data.raw` and leaves
+ * `constraints: []` until a later reconcile pass fills it, so a constraints-only
+ * renderer returns nothing for a freshly migrated book. Preferring `raw`
+ * reproduces the original bookRules text verbatim; the structured fields are the
+ * fallback for world rules authored natively in Codex, which have no `raw`.
+ *
+ * Deliberately unsliced — callers apply their own excerpt budget.
+ */
+export function renderCodexBookRules(entries: readonly CodexEntry[]): string {
+  const blocks: string[] = [];
+  for (const e of entries) {
+    if (e.kind !== "world_rule") continue;
+    const raw = e.data.raw?.trim();
+    if (raw) {
+      blocks.push(raw);
+      continue;
+    }
+    const parts: string[] = [];
+    if (e.data.constraints.length) parts.push(e.data.constraints.join("；"));
+    if (e.data.forbiddenAbilities?.length) {
+      parts.push(`禁用能力：${e.data.forbiddenAbilities.join("、")}`);
+    }
+    if (parts.length) blocks.push(`${e.name}：${parts.join("；")}`);
+  }
+  return blocks.join("\n");
+}
+
 export function renderCodexRolesForPlanner(entries: readonly CodexEntry[]): ParsedRole[] {
   const out: ParsedRole[] = [];
   for (const e of entries) {
