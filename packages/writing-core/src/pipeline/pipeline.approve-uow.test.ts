@@ -71,21 +71,10 @@ function makeProposal(chapter: number): StatePatchProposal {
       provider: "mock",
     },
     chapter,
+    // Codex-native, matching what the reconciler now emits: the Codex-owned
+    // buckets are stripped, and character state travels via codexOps below.
     jsonDelta: {
       chapter,
-      characterOps: {
-        upsert: [
-          {
-            id: "lin",
-            name: "林惊蛰",
-            role: "protagonist",
-            aliases: [],
-            tags: [],
-            currentLocation: "北境",
-          },
-        ],
-        remove: [],
-      },
       summaryAppends: [],
       summaryConsolidations: [],
       notes: [],
@@ -342,10 +331,29 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     expect(pipe.getLastApproveCodexChangedIds().length).toBeGreaterThan(0);
   });
 
-  it("UoW parity: does not populate canonical store or runtime state from legacy characterOps without checkpointOps", async () => {
+  // Was: "does not populate canonical store or runtime state from legacy
+  // characterOps without checkpointOps" — i.e. legacy ops were silently ignored.
+  // RETIRE-b T9 turns that into an explicit refusal, so a producer that starts
+  // emitting them again is detected instead of having its ops dropped.
+  it("UoW: refuses legacy characterOps outright, even without checkpointOps", async () => {
     const h = buildFsBook();
     const proposal = makeProposal(3);
     delete proposal.codexOps;
+    // Deliberately re-introduce the retired bucket — this is the regression the
+    // invariant exists to catch.
+    (proposal.jsonDelta as Record<string, unknown>).characterOps = {
+      upsert: [
+        {
+          id: "lin",
+          name: "林惊蛰",
+          role: "protagonist",
+          aliases: [],
+          tags: [],
+          currentLocation: "北境",
+        },
+      ],
+      remove: [],
+    };
     registerAgents(h.registry, proposal);
 
     const pipe = new Pipeline({
@@ -365,9 +373,9 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     });
 
     await driveToDecision(pipe);
-    const state = pipe.approve();
 
-    expect(state.characters).toEqual([]);
+    expect(() => pipe.approve()).toThrow(/characterOps is Codex-owned and must be absent/);
+    // Nothing partially written on the way to the refusal.
     expect(h.codexStore.list()).toEqual([]);
   });
 

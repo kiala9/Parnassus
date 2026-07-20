@@ -121,21 +121,9 @@ function makeProposal(chapter: number): StatePatchProposal {
       provider: "mock",
     },
     chapter,
+    // Codex-native, matching what the reconciler now emits.
     jsonDelta: {
       chapter,
-      characterOps: {
-        upsert: [
-          {
-            id: "lin",
-            name: "林惊蛰",
-            role: "protagonist",
-            aliases: [],
-            tags: [],
-            currentLocation: "北境",
-          },
-        ],
-        remove: [],
-      },
       summaryAppends: [],
       summaryConsolidations: [],
       notes: [],
@@ -150,6 +138,9 @@ function makeProposal(chapter: number): StatePatchProposal {
           ops: [
             { op: "set", field: "name", value: "林惊蛰" },
             { op: "set", field: "data.role", value: "protagonist" },
+            // Codex-native: this used to reach RuntimeState by routing the
+            // legacy characterOps bucket, which RETIRE-b T9 removed.
+            { op: "set", field: "data.currentLocation", value: "北境" },
           ],
         },
       },

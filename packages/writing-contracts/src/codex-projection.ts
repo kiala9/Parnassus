@@ -1,8 +1,12 @@
 // P8-2 HR1: the declarative ownership contract for the Character/Hook
-// projection. `routeDelta` (writing-core) splits a delta by this partition;
-// `projectCodexToRuntimeState` reassembles by it; S3/S4 UI uses it to mark
-// codex-owned fields read-only in the runtime view. Keep in lock-step with
-// CharacterSchema / HookSchema (the tests assert exact key coverage).
+// projection. `projectCodexToRuntimeState` reassembles by this partition; S3/S4
+// UI uses it to mark codex-owned fields read-only in the runtime view. Keep in
+// lock-step with CharacterSchema / HookSchema (the tests assert exact key
+// coverage).
+//
+// `routeDelta` (writing-core) used to split a delta by this same partition; it
+// was retired in RETIRE-b T9, and approve now asserts those buckets are absent
+// rather than translating them.
 
 export type FieldOwner = "codex" | "runtime";
 

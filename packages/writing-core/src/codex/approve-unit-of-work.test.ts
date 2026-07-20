@@ -103,7 +103,13 @@ function pendingProposal(id: string): ReturnType<typeof CodexChangeProposalSchem
 }
 
 describe("planApproveCodexChanges / planApproveUnitOfWork", () => {
-  it("checkpoint → routed same-id chain (create then patch) shares deterministic ids", () => {
+  /**
+   * RETIRE-b T9: these used to assert the legacy delta→Codex routing. The bridge
+   * is gone, so the contract is now "those buckets must never arrive" — asserted
+   * loudly rather than silently translated, so a producer that reappears is
+   * detected instead of masked.
+   */
+  describe("legacy Codex-owned buckets are refused", () => {
     const checkpointOps: CodexOp[] = [
       {
         type: "upsert",
@@ -123,33 +129,56 @@ describe("planApproveCodexChanges / planApproveUnitOfWork", () => {
       },
     ];
 
-    const stageA = planApproveCodexChanges({
-      bookId: BOOK,
-      txId: TX,
-      createdAt: TS,
-      currentEntries: [],
-      checkpointOps,
-      runtimeDelta: charUpsertDelta("皇城"),
-      autoIntents: [],
-    });
+    const legacyBuckets: Array<[string, Partial<RuntimeStateDelta>]> = [
+      ["characterOps", { characterOps: { upsert: [], remove: [] } } as Partial<RuntimeStateDelta>],
+      ["hookOps", { hookOps: { upsert: [], remove: [] } } as Partial<RuntimeStateDelta>],
+      ["secretOps", { secretOps: { upsert: [], remove: [] } } as Partial<RuntimeStateDelta>],
+    ];
 
-    expect(stageA.routedOps).toHaveLength(1);
-    expect(stageA.routedOps[0]?.type).toBe("patch");
-    // Same id touched by checkpoint then routed — output is unique, first-seen order.
-    expect(stageA.changedIds).toEqual(["codex:character:lin"]);
-    expect(stageA.transitions).toHaveLength(2);
-    expect(stageA.bookId).toBe(BOOK);
-    expect(stageA.txId).toBe(TX);
-    expect(stageA.chapter).toBe(7);
-    const final = stageA.finalEntries.find((e) => e.id === "codex:character:lin");
-    expect(final?.version).toBe(2);
-    expect((final?.data as { currentLocation?: string }).currentLocation).toBe("皇城");
-    expect(stageA.journal).toBeNull();
-    expect(stageA.changedAutoIntents).toEqual([]);
+    // Both branches: the old routing only ran when checkpointOps was non-empty,
+    // so an empty-checkpoint legacy delta would have bypassed it entirely.
+    for (const [label, bucket] of legacyBuckets) {
+      for (const [branch, ops] of [
+        ["empty checkpoint", [] as CodexOp[]],
+        ["non-empty checkpoint", checkpointOps],
+      ] as const) {
+        it(`throws on ${label} with ${branch}`, () => {
+          expect(() =>
+            planApproveCodexChanges({
+              bookId: BOOK,
+              txId: TX,
+              createdAt: TS,
+              currentEntries: [],
+              checkpointOps: ops,
+              runtimeDelta: { chapter: 7, ...bucket } as RuntimeStateDelta,
+              autoIntents: [],
+            }),
+          ).toThrow(new RegExp(`${label} is Codex-owned and must be absent`));
+        });
+      }
+    }
+
+    it("accepts a Codex-native delta and performs no routing", () => {
+      const stageA = planApproveCodexChanges({
+        bookId: BOOK,
+        txId: TX,
+        createdAt: TS,
+        currentEntries: [],
+        checkpointOps,
+        runtimeDelta: { chapter: 7 } as RuntimeStateDelta,
+        autoIntents: [],
+      });
+
+      expect(stageA.routedOps).toEqual([]);
+      expect(stageA.changedIds).toEqual(["codex:character:lin"]);
+      // Only the checkpoint transition — the routed second one is gone.
+      expect(stageA.transitions).toHaveLength(1);
+      expect(stageA.finalEntries.find((e) => e.id === "codex:character:lin")?.version).toBe(1);
+    });
   });
 
-  it("empty checkpoint does not route; runtimeDelta passthrough; routedOps empty", () => {
-    const delta = charUpsertDelta("北境");
+  it("Codex-native delta passes through untouched; routedOps empty", () => {
+    const delta = { chapter: 7, summaryAppends: [] } as unknown as RuntimeStateDelta;
     const stageA = planApproveCodexChanges({
       bookId: BOOK,
       txId: TX,
@@ -780,7 +809,9 @@ describe("planApproveCodexChanges / planApproveUnitOfWork", () => {
     ).toThrow(/non_auto_intent|glossary_author_lock/);
   });
 
-  it("hook upsert+resolve via checkpoint route ends at version+2", () => {
+  // Was: "hook upsert+resolve via checkpoint route ends at version+2". Routing
+  // hookOps is retired; the same input must now be refused outright.
+  it("hook upsert+resolve delta is refused rather than routed", () => {
     const hook = CodexEntrySchema.parse({
       id: "codex:hook:h1",
       kind: "hook",
@@ -814,7 +845,7 @@ describe("planApproveCodexChanges / planApproveUnitOfWork", () => {
       },
     ];
     const keep = glossary("codex:glossary:keep", 1, "keep");
-    const stageA = planApproveCodexChanges({
+    expect(() => planApproveCodexChanges({
       bookId: BOOK,
       txId: TX,
       createdAt: TS,
@@ -844,14 +875,6 @@ describe("planApproveCodexChanges / planApproveUnitOfWork", () => {
         },
       },
       autoIntents: [],
-    });
-    const final = stageA.finalEntries.find((e) => e.id === hook.id);
-    expect(final?.version).toBe(3);
-    expect(final?.kind).toBe("hook");
-    if (final?.kind === "hook") {
-      expect(final.data.description).toBe("断剑·加深");
-      expect(final.data.hookStatus).toBe("resolved");
-    }
-    expect(stageA.routedOps.length).toBeGreaterThanOrEqual(2);
+    })).toThrow(/hookOps is Codex-owned and must be absent/);
   });
 });

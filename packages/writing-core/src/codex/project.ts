@@ -17,9 +17,13 @@ export const SECRET_LEGACY_PREFIX = "secrets/";
  * mapping) fall back to their logical id so the projected record stays unique.
  *
  * Exported as the SINGLE id contract (bela-B2 round-2): projection maps
- * entry->runtimeId and routeDelta maps runtimeId->entry through THIS same
- * function, so any entry projection can surface, routeDelta can also resolve
- * back (incl. codex-native entries without legacyKeys).
+ * entry->runtimeId through THIS function, so any entry projection can surface
+ * (incl. codex-native entries without legacyKeys).
+ *
+ * The reverse mapping (runtimeId->entry) used to be the other half of this
+ * contract, consumed by `routeDelta`. That bridge was retired in RETIRE-b T9 —
+ * runtime deltas no longer carry Codex-owned buckets — so this is now
+ * projection-only.
  */
 export function runtimeIdForEntry(entry: CodexEntry, prefix: string): string {
   const key = entry.legacyKeys.find((k) => k.startsWith(prefix));

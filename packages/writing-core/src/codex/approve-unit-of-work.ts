@@ -26,7 +26,6 @@ import {
   type CodexMutationIdFactory,
   type CodexMutationTransition,
 } from "./fs-codex-store.js";
-import { routeDeltaFromEntries } from "./route-delta.js";
 import { buildCodexAutoJournal } from "./codex-auto-journal.js";
 import { planCodexProposalInboxBatch } from "./codex-proposal-inbox.js";
 import { classifyReconcilerIntent } from "./reconciliation-policy.js";
@@ -179,8 +178,39 @@ export function planApproveCodexChanges(
   const changedIdsRaw: string[] = [];
   let working: CodexEntry[] = currentSnapshot.map((e) => structuredClone(e));
 
-  let routedOps: CodexOp[] = [];
-  let runtimeDeltaOut: RuntimeStateDelta = runtimeDeltaIn;
+  // RETIRE-b T9: the legacy delta→Codex bridge is retired. Every proposal
+  // reaching approve is Codex-native — the reconciler strips these buckets
+  // unconditionally and nothing else in production emits them.
+  //
+  // UNCONDITIONAL, and deliberately outside the checkpointOps branch below: the
+  // old routing only ran when checkpointOps was non-empty, so a legacy delta
+  // arriving with an EMPTY checkpoint would sail past and become runtimeDeltaOut
+  // untouched. This has to gate every ingress, not just the one the bridge used
+  // to cover.
+  //
+  // Asserted on ABSENCE, not emptiness: `characterOps: { upsert: [] }` means an
+  // emitter ran and produced nothing this chapter — exactly the run where a
+  // tolerant check would hide a regression that silently drops ops on the next.
+  for (const bucket of ["characterOps", "hookOps", "secretOps"] as const) {
+    if ((runtimeDeltaIn as Record<string, unknown>)[bucket] !== undefined) {
+      throw new ApproveUnitOfWorkPlanError(
+        "legacy_bucket_present",
+        `planApproveCodexChanges: runtimeDelta.${bucket} is Codex-owned and must be absent; `
+          + "the legacy routeDelta bridge was retired in RETIRE-b T9",
+      );
+    }
+  }
+
+  // Always empty since T9 retired the routing step. Kept only because
+  // `routedOps` is part of the PlanApproveCodexChangesResult contract below.
+  const routedOps: CodexOp[] = [];
+  const runtimeDeltaOut: RuntimeStateDelta = runtimeDeltaIn;
+  if (runtimeDeltaOut.chapter !== chapter) {
+    throw new ApproveUnitOfWorkPlanError(
+      "chapter_mismatch",
+      `planApproveCodexChanges: runtimeDelta.chapter ${runtimeDeltaOut.chapter} !== ${chapter}`,
+    );
+  }
 
   if (checkpointOps.length > 0) {
     const checkpointPlan = requireOpPlan(
@@ -195,31 +225,6 @@ export function planApproveCodexChanges(
     );
     appendPlan(transitions, changedIdsRaw, checkpointPlan);
     working = checkpointPlan.finalEntries.map((e) => structuredClone(e));
-
-    const routed = routeDeltaFromEntries(runtimeDeltaIn, working);
-    routedOps = structuredClone(routed.codexOps) as CodexOp[];
-    runtimeDeltaOut = structuredClone(routed.runtimeDelta) as RuntimeStateDelta;
-    if (runtimeDeltaOut.chapter !== chapter) {
-      throw new ApproveUnitOfWorkPlanError(
-        "chapter_mismatch",
-        `planApproveCodexChanges: routed runtimeDelta.chapter ${runtimeDeltaOut.chapter} !== ${chapter}`,
-      );
-    }
-
-    if (routedOps.length > 0) {
-      const routedPlan = requireOpPlan(
-        planCodexOpBatch(
-          working,
-          routedOps,
-          opSource,
-          args.createdAt,
-          idFactory,
-        ),
-        "routed",
-      );
-      appendPlan(transitions, changedIdsRaw, routedPlan);
-      working = routedPlan.finalEntries.map((e) => structuredClone(e));
-    }
   }
 
   // Classify every AUTO intent (per patch op) against post-checkpoint/route

@@ -84,7 +84,6 @@ import {
   projectCodexToRuntimeState,
   runtimeIdForEntry,
 } from "../codex/project.js";
-import { routeDelta } from "../codex/route-delta.js";
 import { hashReconcilerEvidenceSource } from "../codex/reconciler-mutation-emitter.js";
 import type { CodexProposalStore } from "../codex/codex-proposal-store.js";
 import type { BookTransactionCoordinator } from "../codex/book-transaction-coordinator.js";
@@ -3438,12 +3437,10 @@ export class Pipeline {
     if (this.codexStore && checkpointCodexOps.length > 0) {
       const first = this.codexStore.applyOps(approvedCheckpointCodexOps, "extracted");
       batchChangedIds.push(...first.changedIds);
-      const recomputed = routeDelta(proposal.jsonDelta, this.codexStore);
-      if (recomputed.codexOps.length > 0) {
-        const second = this.codexStore.applyOps(recomputed.codexOps, "extracted");
-        batchChangedIds.push(...second.changedIds);
-      }
-      newState = applyDelta(this.state, recomputed.runtimeDelta, {
+      // RETIRE-b T9: no routing step. The reconciler strips the Codex-owned
+      // buckets from every proposal it emits and nothing else in production
+      // writes them, so there is nothing here to translate.
+      newState = applyDelta(this.state, proposal.jsonDelta, {
         generatedBy: provenance,
       });
     } else {

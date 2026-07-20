@@ -1,11 +1,24 @@
 import { describe, it, expect } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
+  CodexStore,
   EventBus,
   MockAgentRuntime,
   type AgentContext,
   type AgentRuntimeResult,
   type NarrativeReadModel,
 } from '@muses/writing-core'
+
+/**
+ * Reconciler is Codex-only (RETIRE-b T9): every invoke needs a store. These
+ * tests exercise the preflight/prompt paths, not Codex emission, so an empty
+ * store is enough.
+ */
+function emptyCodexStore(): CodexStore {
+  return CodexStore.load(mkdtempSync(join(tmpdir(), 'reconciler-test-')))
+}
 import {
   emptyRuntimeState,
   RuntimeStateDeltaSchema,
@@ -429,6 +442,42 @@ function candidatesForTemporalFact(object: string): ExtractorOutput {
   };
 }
 
+describe("ReconcilerAgent Codex-only boundary (RETIRE-b T9)", () => {
+  const input = () => ({
+    chapterNumber: 3,
+    // no codexStore
+    candidates: candidatesForTemporalFact("黑钥匙"),
+    currentTruth: truthWith([temporalFact({ object: "木剑" })]),
+    readModel: rmFromState(truthWith([temporalFact({ object: "木剑" })])),
+  });
+
+  it("refuses a store-less run before the model is ever called", async () => {
+    // A runtime that throws if invoked — proves the guard fires pre-LLM, so a
+    // store-less run never even builds a request.
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () => {
+      throw new Error("model must not be called without a codexStore");
+    });
+
+    await expect(new ReconcilerAgent().invoke(input(), buildCtx(runtime))).rejects.toThrow(
+      /codexStore is required/,
+    );
+  });
+
+  it("also refuses at parse time as defence in depth", async () => {
+    // buildUserMessage is the primary gate; assert the parse-side guard too by
+    // calling it directly with a store-less input.
+    const agent = new ReconcilerAgent() as unknown as {
+      parseResponse: (raw: string, input: unknown) => unknown;
+    };
+    expect(() =>
+      agent.parseResponse(
+        JSON.stringify({ chapter: 3, delta: { chapter: 3, notes: [] }, rationale: "x" }),
+        input(),
+      ),
+    ).toThrow(/codexStore is required/);
+  });
+});
+
 describe("ReconcilerAgent consistency preflight", () => {
   it("attaches missing-transition warnings and lifts conflicting new facts as candidates", async () => {
     const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
@@ -442,6 +491,7 @@ describe("ReconcilerAgent consistency preflight", () => {
 
     const proposal = await agent.invoke({
       chapterNumber: 3,
+      codexStore: emptyCodexStore(),
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth: truthWith([temporalFact({ object: "木剑" })]),
       readModel: rmFromState(truthWith([temporalFact({ object: "木剑" })])),
@@ -473,6 +523,7 @@ describe("ReconcilerAgent consistency preflight", () => {
 
     const proposal = await new ReconcilerAgent().invoke({
       chapterNumber: 3,
+      codexStore: emptyCodexStore(),
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth: truthWith([
         temporalFact({ id: "tf-old", object: "木剑", validFrom: 1 }),
@@ -512,6 +563,7 @@ describe("ReconcilerAgent consistency preflight", () => {
 
     const proposal = await new ReconcilerAgent().invoke({
       chapterNumber: 3,
+      codexStore: emptyCodexStore(),
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth: truthWith([temporalFact({ object: "黑钥匙" })]),
       readModel: rmFromState(truthWith([temporalFact({ object: "黑钥匙" })])),
@@ -533,6 +585,7 @@ describe("ReconcilerAgent consistency preflight", () => {
 
     const proposal = await new ReconcilerAgent().invoke({
       chapterNumber: 3,
+      codexStore: emptyCodexStore(),
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth: truthWith([temporalFact({ object: "木剑", validUntil: 2 })]),
       readModel: rmFromState(truthWith([temporalFact({ object: "木剑", validUntil: 2 })])),
@@ -576,6 +629,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
     const currentTruth = truthWith([temporalFact({ object: "木剑" })]);
     await new ReconcilerAgent().invoke({
       chapterNumber: 3,
+      codexStore: emptyCodexStore(),
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth,
       readModel: rmFromState(currentTruth),
@@ -646,6 +700,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
 
     await new ReconcilerAgent().invoke({
       chapterNumber: 3,
+      codexStore: emptyCodexStore(),
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth,
       readModel,
@@ -669,6 +724,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
     const currentTruth = truthWith(facts);
     await new ReconcilerAgent().invoke({
       chapterNumber: 3,
+      codexStore: emptyCodexStore(),
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth,
       readModel: rmFromState(currentTruth),
@@ -695,6 +751,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
     const currentTruth = truthWith(facts);
     await new ReconcilerAgent().invoke({
       chapterNumber: 3,
+      codexStore: emptyCodexStore(),
       candidates: candidatesForTemporalFact("黑钥匙"), // subject 林烬
       currentTruth,
       readModel: rmFromState(currentTruth),
@@ -713,6 +770,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
 
     await new ReconcilerAgent().invoke({
       chapterNumber: 3,
+      codexStore: emptyCodexStore(),
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth: currentTruth as RuntimeState,
       readModel: rmFromState(currentTruth as RuntimeState),
@@ -731,6 +789,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
     const currentTruth = truthWith(facts);
     await new ReconcilerAgent().invoke({
       chapterNumber: 3,
+      codexStore: emptyCodexStore(),
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth,
       readModel: rmFromState(currentTruth),

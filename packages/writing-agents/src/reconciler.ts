@@ -59,7 +59,24 @@ export class ReconcilerAgent extends BaseAgent<
 > {
   override readonly name: AgentName = "reconciler";
 
+  /**
+   * Codex-only boundary, checked BEFORE the prompt is built so a store-less run
+   * is refused without ever reaching the model. Re-checked at parse time as
+   * defence in depth. The old fallback silently emitted a full legacy runtime
+   * delta (character/hook/secret included) instead of a Codex emission, which is
+   * the dual-source fork this retirement removes.
+   */
+  private requireCodexStore(input: ReconcilerInput): NonNullable<ReconcilerInput["codexStore"]> {
+    if (!input.codexStore) {
+      throw new Error(
+        "ReconcilerAgent: codexStore is required; refusing to emit a legacy runtime delta",
+      );
+    }
+    return input.codexStore;
+  }
+
   protected override buildUserMessage(input: ReconcilerInput): string {
+    const codexStore = this.requireCodexStore(input);
     const lines = [
       `请对账第 ${input.chapterNumber} 章的事实候选与当前 truth files，产出一份 StatePatchProposal。`,
       ``,
@@ -78,15 +95,13 @@ export class ReconcilerAgent extends BaseAgent<
       ``,
     ];
 
-    if (input.codexStore) {
-      lines.push(
-        `## Canonical Codex 目标（只按 name / aliases 引用，不要抄写 id/version）`,
-        "```json",
-        JSON.stringify(buildReconcilerCodexTargetSnapshot(input.codexStore), null, 2),
-        "```",
-        ``,
-      );
-    }
+    lines.push(
+      `## Canonical Codex 目标（只按 name / aliases 引用，不要抄写 id/version）`,
+      "```json",
+      JSON.stringify(buildReconcilerCodexTargetSnapshot(codexStore), null, 2),
+      "```",
+      ``,
+    );
 
     // P7-2 Ship 3b: for SMALL ledgers the full-JSON dump stays byte-for-byte
     // (existing reconciler behaviour/tests unchanged). For LARGE ledgers it
@@ -154,27 +169,29 @@ export class ReconcilerAgent extends BaseAgent<
       preflight.conflictingNewFactIds,
     );
     const generatedAt = nowIso();
-    const codexEmission = input.codexStore
-      ? buildReconcilerCodexEmission({
-          rawDrafts: parsed.codexMutations,
-          entries: input.codexStore.list(),
-          candidatePool: input.candidates as unknown as Readonly<Record<string, unknown>>,
-          ...(input.candidates.evidenceCatalog
-            ? { evidenceCatalog: input.candidates.evidenceCatalog }
-            : {}),
-          ...(input.trustedEvidenceSourceHash !== undefined
-            ? { expectedEvidenceSourceHash: input.trustedEvidenceSourceHash }
-            : {}),
-          legacyRuntimeDelta: enrichedDelta,
-          sourceChapter: input.chapterNumber,
-          bookId: ctx.bookId,
-          createdAt: generatedAt,
-          generatedBy: { agent: this.name, model: ctx.route.model },
-        })
-      : undefined;
-    const runtimeDelta = codexEmission
-      ? stripCodexOwnedRuntimeDelta(enrichedDelta)
-      : enrichedDelta;
+    // Defence in depth — the primary gate is in buildUserMessage, before the
+    // model is ever called.
+    const codexStore = this.requireCodexStore(input);
+    const codexEmission = buildReconcilerCodexEmission({
+      rawDrafts: parsed.codexMutations,
+      entries: codexStore.list(),
+      candidatePool: input.candidates as unknown as Readonly<Record<string, unknown>>,
+      ...(input.candidates.evidenceCatalog
+        ? { evidenceCatalog: input.candidates.evidenceCatalog }
+        : {}),
+      ...(input.trustedEvidenceSourceHash !== undefined
+        ? { expectedEvidenceSourceHash: input.trustedEvidenceSourceHash }
+        : {}),
+      legacyRuntimeDelta: enrichedDelta,
+      sourceChapter: input.chapterNumber,
+      bookId: ctx.bookId,
+      createdAt: generatedAt,
+      generatedBy: { agent: this.name, model: ctx.route.model },
+    });
+    // Unconditional: characterOps / hookOps / secretOps are all Codex-owned, so
+    // every proposal this agent emits is Codex-native. Approve asserts their
+    // absence rather than translating them.
+    const runtimeDelta = stripCodexOwnedRuntimeDelta(enrichedDelta);
     const baseRationale = typeof parsed.rationale === "string"
       ? parsed.rationale
       : "(no rationale supplied)";
@@ -204,7 +221,7 @@ export class ReconcilerAgent extends BaseAgent<
       storyConflictWarnings: preflight.warnings,
       // P7-2 Ship 3a: one-glance risk rollup derived from the same warnings.
       riskBrief: computeRiskBrief(preflight.warnings),
-      ...(codexEmission ? { codexEmission } : {}),
+      codexEmission,
       decision: "pending",
     });
   }
