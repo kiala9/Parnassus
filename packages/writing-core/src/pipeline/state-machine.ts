@@ -74,6 +74,10 @@ export class PipelineStateMachine {
         `Illegal pipeline transition: ${from} -[${trigger}]-> ${to}`,
       );
     }
+    // Commit phase first — observers must not veto an already-decided transition.
+    // Emit may still throw and propagate, but phase/chapter/enteredAt are durable.
+    this.phaseInternal = to;
+    this.enteredAtInternal = nowIso();
     this.bus.emit({
       type: "pipeline.transition",
       eventId: genId("tr"),
@@ -84,8 +88,6 @@ export class PipelineStateMachine {
       to,
       trigger,
     });
-    this.phaseInternal = to;
-    this.enteredAtInternal = nowIso();
   }
 
   /** Check whether `to` is reachable from the current phase under `trigger`. */
@@ -106,6 +108,9 @@ export class PipelineStateMachine {
   forceTo(to: PipelinePhase, opts: { chapter?: number } = {}): void {
     const from = this.phaseInternal;
     if (opts.chapter !== undefined) this.chapterInternal = opts.chapter;
+    // Commit phase first — observers must not veto an already-decided transition.
+    this.phaseInternal = to;
+    this.enteredAtInternal = nowIso();
     this.bus.emit({
       type: "pipeline.transition",
       eventId: genId("tr"),
@@ -116,7 +121,5 @@ export class PipelineStateMachine {
       to,
       trigger: "user-invoke",
     });
-    this.phaseInternal = to;
-    this.enteredAtInternal = nowIso();
   }
 }

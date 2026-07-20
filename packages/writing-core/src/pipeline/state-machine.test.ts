@@ -115,4 +115,30 @@ describe("Audit Token Economy v1: audit-first edges", () => {
     const sm = makeAtPhase("awaiting_extract");
     expect(() => sm.transitionTo("revising", "user-invoke")).toThrow(/Illegal/);
   });
+
+  it("commits phase before emit so transition listeners cannot veto", () => {
+    const bus = new EventBus();
+    const sm = new PipelineStateMachine({ bus, bookId: "book-1" });
+    bus.on("pipeline.transition", () => {
+      throw new Error("observer boom");
+    });
+    expect(() => sm.transitionTo("awaiting_plan", "user-invoke")).toThrow(/observer boom/);
+    expect(sm.phase()).toBe("awaiting_plan");
+  });
+
+  it("forceTo also commits phase before emit", () => {
+    const bus = new EventBus();
+    const sm = new PipelineStateMachine({
+      bus,
+      bookId: "book-1",
+      initialPhase: "awaiting_decisions",
+      initialChapter: 3,
+    });
+    bus.on("pipeline.transition", () => {
+      throw new Error("force observer boom");
+    });
+    expect(() => sm.forceTo("idle", { chapter: 3 })).toThrow(/force observer boom/);
+    expect(sm.phase()).toBe("idle");
+    expect(sm.chapter()).toBe(3);
+  });
 });
