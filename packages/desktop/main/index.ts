@@ -51,7 +51,7 @@ import { PipelineHost } from './pipeline-host'
 import { resolveOutlineAgentRoute } from './outline-agent-route'
 import { AgentRegistry, installLlmKeepAliveDispatcher, type AgentContext } from '@muses/writing-core'
 import { OutlinerAgent } from '@muses/writing-agents'
-import type { DraftProposal, RuntimeState } from '@muses/writing-contracts'
+import type { DraftProposal } from '@muses/writing-contracts'
 import { maybeSeedTestProvider } from './dev-seed'
 
 /**
@@ -305,19 +305,6 @@ void app.whenReady().then(async () => {
       const current = bookManager.getCurrent()
       if (current?.summary.bookId === bookId) return current.codexStore
       return null
-    },
-    getRuntimeState: (bookId) => {
-      const current = bookManager.getCurrent()
-      if (current?.summary.bookId === bookId) {
-        return current.pipeline.runtimeState() as RuntimeState
-      }
-      return null
-    },
-    markCodexSeeded: (bookId) => {
-      const current = bookManager.getCurrent()
-      if (current?.summary.bookId === bookId) {
-        current.pipeline.markCodexSeeded()
-      }
     },
   })
   wireEditProposalHandlers({

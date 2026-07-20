@@ -215,6 +215,39 @@ describe('notification-types registry', () => {
       'outline-proposal',
     ])
   })
+
+  // Restored from retired codex-seed-notification.test (cross-kind priority).
+  // seed (p15) removed; chain uses remaining distinct priorities so Console
+  // primary = Hub display order for mixed kinds.
+  it('sort puts continuity-gate > revise-gate > outline > continuity-interval (Console primary = Hub)', () => {
+    const items: NotificationItem[] = [
+      { id: '1', kind: 'continuity-interval-suggestion', createdAt: 'a', data: SUGGESTION },
+      {
+        id: '2',
+        kind: 'outline-proposal',
+        createdAt: 'b',
+        data: OUTLINE_PROPOSAL,
+      },
+      {
+        id: '3',
+        kind: 'revise-gate',
+        createdAt: 'c',
+        data: { runId: 'r1', chapter: 1, blockCount: 1 },
+      },
+      {
+        id: '4',
+        kind: 'continuity-gate',
+        createdAt: 'd',
+        data: { runId: 'r2', chapter: 2, pendingCount: 1 },
+      },
+    ]
+    expect(sortNotificationItemsByPriority(items).map((i) => i.kind)).toEqual([
+      'continuity-gate', // 35
+      'revise-gate', // 30
+      'outline-proposal', // 20
+      'continuity-interval-suggestion', // 10
+    ])
+  })
 })
 
 describe('notification-types extensibility (P9 guard)', () => {

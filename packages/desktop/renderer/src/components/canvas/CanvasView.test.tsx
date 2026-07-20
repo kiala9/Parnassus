@@ -115,8 +115,8 @@ vi.mock('./outline-workshop/CodexScreen', () => ({
   ),
 }))
 
-// PipelineConsoleButton → useNotificationFeed needs OutlinerRunCtx + seed
-// provider. This suite asserts CanvasView composition, not the feed — stub
+// PipelineConsoleButton → useNotificationFeed needs OutlinerRunCtx.
+// This suite asserts CanvasView composition, not the feed — stub
 // unreadCount (same pattern as CanvasUtilityBar.outline-workshop.test.tsx).
 vi.mock('./notifications/use-notification-feed.js', () => ({
   useNotificationFeed: () => ({
@@ -682,7 +682,6 @@ describe('CanvasView outline workshop — unstable callback regression', () => {
           list: vi.fn().mockResolvedValue([]),
           upsert: vi.fn().mockResolvedValue(undefined),
           delete: vi.fn().mockResolvedValue(undefined),
-          seed: vi.fn().mockResolvedValue(undefined),
           onChange: vi.fn(() => () => undefined),
         },
         pipeline: {

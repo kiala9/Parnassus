@@ -34,7 +34,6 @@ beforeEach(() => {
       read: vi.fn(),
       upsert: vi.fn(),
       delete: vi.fn(),
-      seed: vi.fn(),
       onChange: vi.fn(),
     },
   }
@@ -45,7 +44,6 @@ beforeEach(() => {
     reload: vi.fn(),
     upsert: vi.fn().mockResolvedValue(characterEntry),
     remove: vi.fn(),
-    seed: vi.fn(),
   })
 })
 
@@ -73,7 +71,6 @@ describe('CodexDetail', () => {
       reload: vi.fn(),
       upsert,
       remove: vi.fn(),
-      seed: vi.fn(),
     })
 
     render(<CodexDetail bookId="b1" entry={characterEntry} />)
@@ -115,7 +112,6 @@ describe('CodexDetail', () => {
       reload: vi.fn(),
       upsert: vi.fn(),
       remove,
-      seed: vi.fn(),
     })
     vi.spyOn(window, 'confirm').mockReturnValue(true)
 

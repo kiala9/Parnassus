@@ -12,7 +12,6 @@ export interface UseCodexResult {
     expectedVersion: number | null,
   ) => Promise<CodexEntry | null>
   readonly remove: (id: string, expectedVersion: number) => Promise<boolean>
-  readonly seed: () => Promise<number>
 }
 
 export function useCodex(bookId: string | null): UseCodexResult {
@@ -78,18 +77,5 @@ export function useCodex(bookId: string | null): UseCodexResult {
     [reload],
   )
 
-  const seed = useCallback(async () => {
-    const id = bookIdRef.current
-    if (!id || !window.muses?.codex) return 0
-    const res = await window.muses.codex.seed(id)
-    if (!res.ok) {
-      const msg = res.error ?? res.code ?? 'seed failed'
-      setError(msg)
-      throw new Error(msg)
-    }
-    await reload()
-    return res.seeded
-  }, [reload])
-
-  return { entries, loading, error, reload, upsert, remove, seed }
+  return { entries, loading, error, reload, upsert, remove }
 }

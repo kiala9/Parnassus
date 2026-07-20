@@ -460,7 +460,6 @@ function AppContent() {
       ) : (
         <OutlinerRunProvider
           bookId={currentBook?.bookId ?? null}
-          lastOpenedAt={currentBook?.lastOpenedAt ?? null}
         >
           <CanvasView
             activeSessionId={activeTabId}

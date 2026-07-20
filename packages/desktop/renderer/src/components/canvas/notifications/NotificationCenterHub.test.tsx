@@ -263,4 +263,35 @@ describe('NotificationCenterHub', () => {
     expect(roots[0]).toHaveClass('is-primary')       // non-vacuous: first item primary
     expect(roots[1]).not.toHaveClass('is-primary')   // siblings are not primary (collapsed stack)
   })
+
+  // Restored from retired codex-seed-notification.test — same-kind ordered
+  // list is not enough: Hub must pick primary from *display* order across
+  // sections when input arrives unsorted.
+  it('unsorted cross-kind input still marks highest-priority displayed card is-primary', () => {
+    const items: NotificationItem[] = [
+      {
+        id: 'low',
+        kind: 'continuity-interval-suggestion',
+        createdAt: '2026-01-01T00:00:00Z',
+        data: SUGGESTION,
+      },
+      {
+        id: 'high',
+        kind: 'revise-gate',
+        createdAt: '2026-01-01T00:00:01Z',
+        data: { runId: 'r1', chapter: 1, blockCount: 1 },
+      },
+    ]
+    render(
+      <NotificationCenterHub
+        items={items}
+        handlers={NOTIFICATION_TYPE_HANDLERS}
+        actionContext={EMPTY_CTX}
+      />,
+    )
+    const high = document.querySelector('[data-kind="revise-gate"]')
+    const low = document.querySelector('[data-kind="continuity-interval-suggestion"]')
+    expect(high).toHaveClass('is-primary')
+    expect(low).not.toHaveClass('is-primary')
+  })
 })

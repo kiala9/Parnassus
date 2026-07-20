@@ -61,7 +61,6 @@ function installMock(entries: CodexEntry[] = []) {
     reload: vi.fn(),
     upsert: vi.fn(),
     remove: vi.fn(),
-    seed: vi.fn(),
   })
 }
 
@@ -150,7 +149,6 @@ describe('CodexScreen', () => {
       reload: vi.fn(),
       upsert,
       remove: vi.fn(),
-      seed: vi.fn(),
     })
 
     render(<CodexScreen bookId="b1" bookTitle="观风者" onClose={() => {}} />)

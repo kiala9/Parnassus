@@ -890,7 +890,6 @@ export interface CodexIntegrityReport {
 export type CodexChangeReason =
   | 'upsert'
   | 'delete'
-  | 'seed'
   | 'proposal-pending'
   | 'proposal-accepted'
   | 'proposal-rejected'
@@ -899,7 +898,7 @@ export type CodexChangeReason =
 
 export interface CodexChangedEvent {
   bookId: string
-  /** Deduped changed ids; [] is reserved for a seed mark-only runtime refresh. */
+  /** Deduped changed entry ids (non-empty on emit). */
   changedIds: string[]
   reason: CodexChangeReason
 }
@@ -1378,7 +1377,7 @@ export interface IpcRequest {
   'outline:abort-generate-plan': { bookId: string }
   'outline:acknowledge-impacts': AcknowledgeImpactsInput
 
-  // P8-2 S4: Codex CRUD + seed + integrity
+  // P8-2 S4: Codex CRUD + integrity
   'codex:list': { bookId: string }
   'codex:read': { bookId: string; id: string }
   /** OCC: expectedVersion null = create; number = full-field replace of the version the caller read. Required on the wire (no silent coalesce). */
@@ -1386,9 +1385,6 @@ export interface IpcRequest {
   /** OCC: expectedVersion is the version the caller actually read. Required. */
   'codex:delete': { bookId: string; id: string; expectedVersion: number }
   'codex:history': { bookId: string; id: string }
-  'codex:seed': { bookId: string }
-  /** P9·SEED: eligibility for 设定稿→秘典 import (never BookSummary). */
-  'codex:seed-status': { bookId: string }
   'codex:integrity': { bookId: string }
 
   // P9 proposal review — renderer may list/read/decide; never upsert from renderer
@@ -1665,36 +1661,12 @@ export interface IpcResponse {
     | { outcome: 'aborted' }
   'outline:abort-generate-plan': { ok: boolean }
 
-  // P8-2 S4: Codex CRUD + seed + integrity
+  // P8-2 S4: Codex CRUD + integrity
   'codex:list': CodexEntry[]
   'codex:read': CodexEntry | null
   'codex:upsert': CodexEntry
   'codex:delete': { deleted: boolean; report: CodexIntegrityReport }
   'codex:history': CodexHistoryRef[]
-  'codex:seed': {
-    ok: boolean
-    seeded: number
-    patched: number
-    markedSeeded: boolean
-    error?: string
-    code?: string
-  }
-  'codex:seed-status': {
-    status: 'eligible' | 'not-needed' | 'blocked'
-    counts: {
-      candidates: number
-      create: number
-      patchMissing: number
-      alreadyCovered: number
-      preservedManual: number
-      blockers: number
-    }
-    blockers: Array<{
-      code: string
-      message: string
-      entryId?: string
-    }>
-  }
   'codex:integrity': CodexIntegrityReport
 
   // P9 proposal review
@@ -2142,7 +2114,7 @@ export interface RendererEvents {
   // P7-2-ad: Continuity Audit Gate
   'event:continuity-config-updated': { intervalChapters: number }
 
-  // P8-2 S4: Codex store changed (upsert/delete/seed). bookId lets the
+  // P8-2 S4: Codex store changed (upsert/delete/proposal/batch/archive). bookId lets the
   // per-book useCodex hook filter events from a different book.
   'event:codex-changed': CodexChangedEvent
 

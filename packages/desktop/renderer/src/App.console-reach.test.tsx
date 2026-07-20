@@ -35,18 +35,6 @@ vi.mock('./components/canvas/outline-workshop/OutlinerRunContext.js', () => ({
   useOutlinerRunCtx: () => mockUseOutlinerRunCtx(),
   OutlinerRunProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
-vi.mock('./components/canvas/notifications/codex-seed-notification-context.js', () => ({
-  CodexSeedNotificationProvider: ({ children }: { children: React.ReactNode }) => children,
-  useCodexSeedNotification: () => ({
-    bookId: null,
-    lastOpenedAt: null,
-    status: null,
-    visible: false,
-    refresh: vi.fn(),
-    requestSeedImport: vi.fn(),
-    dismissSeedLater: vi.fn(),
-  }),
-}))
 vi.mock('./components/canvas/notifications/codex-proposal-notification-context.js', () => ({
   CodexProposalNotificationProvider: ({ children }: { children: React.ReactNode }) => children,
   useCodexProposalNotification: () => ({

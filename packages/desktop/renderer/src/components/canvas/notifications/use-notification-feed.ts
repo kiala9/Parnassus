@@ -10,7 +10,6 @@ import {
   type NotificationItem,
   type NotificationActionContext,
 } from './notification-types.js'
-import { useCodexSeedNotification } from './codex-seed-notification-context.js'
 import { useCodexProposalNotification } from './codex-proposal-notification-context.js'
 
 export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
@@ -22,13 +21,6 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
   const runGates = useAllRunGates()
   const { runs } = useRuns()
   const { runs: liveRuns } = useLiveRuns()
-  const {
-    bookId: seedBookId,
-    status: seedStatus,
-    visible: seedVisible,
-    requestSeedImport,
-    dismissSeedLater,
-  } = useCodexSeedNotification()
   const { reviewableProposals } = useCodexProposalNotification()
 
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
@@ -74,18 +66,6 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
       requestOpenProposal,
       requestOpenRunReview,
       requestOpenCodexReview,
-      requestSeedImport: async () => {
-        setMessage(null)
-        try {
-          await requestSeedImport()
-          setMessage({ text: '已按当前进度导入秘典', type: 'success' })
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e)
-          setMessage({ text: `导入失败: ${msg}`, type: 'error' })
-          throw e
-        }
-      },
-      dismissSeedImport: dismissSeedLater,
       ...(options?.onOpenWorkshop ? { onOpenWorkshop: options.onOpenWorkshop } : {}),
     }),
     [
@@ -94,8 +74,6 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
       options?.onOpenWorkshop,
       requestOpenRunReview,
       requestOpenCodexReview,
-      requestSeedImport,
-      dismissSeedLater,
     ],
   )
 
@@ -190,32 +168,12 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
       }
     }
 
-    // P9·SEED — pending iff status === 'eligible' and not Later-hidden for this open
-    if (seedVisible && seedBookId && seedStatus) {
-      const data: import('./notification-types.js').CodexSeedImportData = {
-        bookId: seedBookId,
-        create: seedStatus.counts.create,
-        patchMissing: seedStatus.counts.patchMissing,
-        alreadyCovered: seedStatus.counts.alreadyCovered,
-        candidates: seedStatus.counts.candidates,
-      }
-      list.push({
-        id: `codex-seed-import-${seedBookId}`,
-        kind: 'codex-seed-import',
-        createdAt: new Date().toISOString(),
-        data,
-      })
-    }
-
     return sortNotificationItemsByPriority(list)
   }, [
     pendingProposals,
     reviewableProposals,
     pendingIntervalSuggestions,
     runGates,
-    seedVisible,
-    seedBookId,
-    seedStatus,
   ])
 
   const onActionError = useCallback((item: NotificationItem, actionId: string, err: unknown) => {

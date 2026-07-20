@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { emptyRuntimeState } from '@muses/writing-contracts'
 import { CodexStore } from '@muses/writing-core'
 import { CodexHandlers, type CodexHandlersDeps } from './codex-handlers.js'
 
@@ -18,8 +17,6 @@ function harness() {
   const store = CodexStore.load(root)
   const deps: CodexHandlersDeps = {
     getCodexStore: () => store,
-    getRuntimeState: () => emptyRuntimeState(),
-    markCodexSeeded: vi.fn(),
   }
   const event = { sender: { send: vi.fn() } } as unknown as Electron.IpcMainInvokeEvent
   return { store, handler: new CodexHandlers(deps), event }

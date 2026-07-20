@@ -879,7 +879,7 @@ const api = {
       return () => ipcRenderer.removeListener('event:outliner-failed', handler)
     },
   },
-  // ── P8-2 S4: codex (CRUD + seed + integrity + change events) ──────────────
+  // ── P8-2 S4: codex (CRUD + integrity + change events) ──────────────
   codex: {
     list: (bookId: string): Promise<CodexEntry[]> =>
       ipcRenderer.invoke('codex:list', { bookId }),
@@ -899,14 +899,6 @@ const api = {
       ipcRenderer.invoke('codex:delete', { bookId, id, expectedVersion }),
     history: (bookId: string, id: string): Promise<CodexHistoryRef[]> =>
       ipcRenderer.invoke('codex:history', { bookId, id }),
-    seed: (
-      bookId: string,
-    ): Promise<IpcResponse['codex:seed']> =>
-      ipcRenderer.invoke('codex:seed', { bookId }),
-    seedStatus: (
-      bookId: string,
-    ): Promise<IpcResponse['codex:seed-status']> =>
-      ipcRenderer.invoke('codex:seed-status', { bookId }),
     integrity: (bookId: string): Promise<CodexIntegrityReport> =>
       ipcRenderer.invoke('codex:integrity', { bookId }),
     onChange: (cb: (payload: CodexChangedEvent) => void): (() => void) => {

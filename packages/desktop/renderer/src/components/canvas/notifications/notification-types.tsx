@@ -4,7 +4,7 @@ import type {
   ContinuityIntervalSuggestion,
   OutlinerProposal,
 } from '@muses/writing-contracts'
-import { IconTrending, IconGitBranch, IconImport, IconLibrary } from '../../icons.js'
+import { IconTrending, IconGitBranch, IconLibrary } from '../../icons.js'
 import { proposalRailLabel } from '../outline-workshop/hooks/useCodexProposals.js'
 
 // ── 契约（halo Q1 加厚版，P9-extensible）─────────────────────────────
@@ -54,9 +54,6 @@ export interface NotificationActionContext {
   readonly onOpenWorkshop?: () => void
   readonly requestOpenRunReview?: (runId: string, focus?: 'revise' | 'continuity' | 'story-conflict') => void
   readonly requestOpenCodexReview?: (proposalId: string, bookId: string) => void
-  readonly requestSeedImport?: () => Promise<void>
-  /** Later — hide for current book-open epoch only. */
-  readonly dismissSeedImport?: () => void
 }
 
 export interface NotificationTypeHandler<TData = unknown> {
@@ -163,14 +160,6 @@ function outlineModeLabel(mode: OutlinerProposal['mode']): string {
   }
 }
 
-export interface CodexSeedImportData {
-  readonly bookId: string
-  readonly create: number
-  readonly patchMissing: number
-  readonly alreadyCovered?: number
-  readonly candidates?: number
-}
-
 // ── codex change proposal review 类型 ─────────────────────────────────
 // Data shape = CodexChangeProposal. Actions 走 ctx.requestOpenCodexReview
 // （CanvasView 监听 parnassus:open-codex-proposal → 打开秘典并选中提案）.
@@ -209,45 +198,6 @@ export const codexProposalReviewHandler: NotificationTypeHandler<CodexChangeProp
   ],
 }
 
-/** P9·SEED — 设定稿导入秘典（accept → shallow seed; Later = epoch hide）. */
-export const codexSeedImportHandler: NotificationTypeHandler<CodexSeedImportData> = {
-  kind: 'codex-seed-import',
-  sectionLabel: '设定稿导入秘典',
-  priority: 15,
-  describe: (data) => {
-    const wouldAdd = data.create + data.patchMissing
-    return {
-      title: '从设定稿导入秘典',
-      description:
-        wouldAdd > 0
-          ? `可按当前进度导入约 ${wouldAdd} 条设定（新建 ${data.create} · 补缺 ${data.patchMissing}）`
-          : '可按当前进度将设定稿导入秘典（浅导入）',
-      icon: <IconImport size={14} aria-hidden="true" />,
-      status: 'pending',
-      tone: 'info',
-      badges: [{ label: '按当前进度', tone: 'neutral' }],
-    }
-  },
-  actions: (_item, ctx) => [
-    {
-      id: 'accept',
-      label: '导入',
-      variant: 'primary',
-      onClick: async () => {
-        await ctx.requestSeedImport?.()
-      },
-    },
-    {
-      id: 'later',
-      label: '稍后',
-      variant: 'ghost',
-      onClick: () => {
-        ctx.dismissSeedImport?.()
-      },
-    },
-  ],
-}
-
 import {
   reviseGateHandler,
   continuityGateHandler,
@@ -263,8 +213,6 @@ export const NOTIFICATION_TYPE_HANDLERS: Record<string, NotificationTypeHandler>
     outlineProposalHandler as NotificationTypeHandler,
   [codexProposalReviewHandler.kind]:
     codexProposalReviewHandler as NotificationTypeHandler,
-  [codexSeedImportHandler.kind]:
-    codexSeedImportHandler as NotificationTypeHandler,
   [reviseGateHandler.kind]:
     reviseGateHandler as NotificationTypeHandler,
   [continuityGateHandler.kind]:

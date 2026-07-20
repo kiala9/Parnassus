@@ -145,7 +145,7 @@ export function CanvasUtilityBar({
   )
 }
 
-/** Pipeline / Console trigger with nonintrusive unread dot+count (P9·SEED). */
+/** Pipeline / Console trigger with nonintrusive unread dot+count. */
 function PipelineConsoleButton({
   isPipelineOpen,
   onTogglePipeline,

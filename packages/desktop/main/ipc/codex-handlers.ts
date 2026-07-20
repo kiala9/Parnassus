@@ -2,15 +2,12 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import {
   CodexStore,
   checkCodexInternalIntegrity,
-  commitCodexSeedFromRuntime,
-  deriveCodexSeedStatus,
 } from '@muses/writing-core'
 import {
   CodexEntryInputSchema,
   CodexEntryPatchSchema,
   type CodexEntry,
   type CodexEntryInput,
-  type RuntimeState,
 } from '@muses/writing-contracts'
 import type {
   CodexHistoryRef,
@@ -28,14 +25,6 @@ export interface CodexHandlersDeps {
    * Composer/Writer).
    */
   getCodexStore: (bookId: string) => CodexStore | null
-  /** Current RuntimeState for codex:seed; null when no book is active. */
-  getRuntimeState: (bookId: string) => RuntimeState | null
-  /**
-   * Flip RuntimeState.codexSeeded to true + persist (via Pipeline's
-   * snapshotStore). Called after a successful seed so the Composer/Planner
-   * role source switches from legacy bookBible.roles to the Codex (HR5).
-   */
-  markCodexSeeded: (bookId: string) => void
 }
 
 export class CodexHandlers {
@@ -50,18 +39,16 @@ export class CodexHandlers {
 
   /**
    * Emit after durable success.
-   * - True no-op: do not call (or pass allowEmpty=false with empty ids).
-   * - Seed mark-only (zero entry writes, markedSeeded): allowEmpty=true with [].
+   * Empty/blank changedIds is always a no-op (no event).
    */
   private emit(
     e: IpcMainInvokeEvent,
     bookId: string,
     reason: CodexChangeReason,
     changedIds: string[],
-    allowEmpty = false,
   ): void {
     const deduped = [...new Set(changedIds)].filter(Boolean)
-    if (deduped.length === 0 && !allowEmpty) return
+    if (deduped.length === 0) return
     e.sender.send('event:codex-changed', {
       bookId,
       changedIds: deduped,
@@ -287,132 +274,6 @@ export class CodexHandlers {
   integrity(bookId: string): CodexIntegrityReport {
     return { internalDangling: checkCodexInternalIntegrity(this.store(bookId)) }
   }
-
-  /**
-   * P9·SEED status for notification feed. Returns eligible | not-needed | blocked
-   * plus counts/blockers — never BookSummary.
-   */
-  seedStatus(bookId: string): {
-    status: 'eligible' | 'not-needed' | 'blocked'
-    counts: {
-      candidates: number
-      create: number
-      patchMissing: number
-      alreadyCovered: number
-      preservedManual: number
-      blockers: number
-    }
-    blockers: Array<{ code: string; message: string; entryId?: string }>
-  } {
-    const state = this.deps.getRuntimeState(bookId)
-    if (!state) {
-      return {
-        status: 'not-needed',
-        counts: {
-          candidates: 0,
-          create: 0,
-          patchMissing: 0,
-          alreadyCovered: 0,
-          preservedManual: 0,
-          blockers: 0,
-        },
-        blockers: [],
-      }
-    }
-    const store = this.deps.getCodexStore(bookId)
-    if (!store) {
-      return {
-        status: 'not-needed',
-        counts: {
-          candidates: 0,
-          create: 0,
-          patchMissing: 0,
-          alreadyCovered: 0,
-          preservedManual: 0,
-          blockers: 0,
-        },
-        blockers: [],
-      }
-    }
-    const result = deriveCodexSeedStatus(state, store.list())
-    return {
-      status: result.status,
-      counts: result.counts,
-      blockers: result.blockers.map((b) => ({
-        code: b.code,
-        message: b.message,
-        ...(b.entryId !== undefined ? { entryId: b.entryId } : {}),
-      })),
-    }
-  }
-
-  /**
-   * Accept seed: re-plan + full validate + book transaction commit.
-   * Orphan secret / collision / schema → zero writes, ok:false.
-   * Marks codexSeeded when candidates exist even if create=0.
-   */
-  seed(
-    e: IpcMainInvokeEvent,
-    bookId: string,
-  ): {
-    ok: boolean
-    seeded: number
-    patched: number
-    markedSeeded: boolean
-    error?: string
-    code?: string
-  } {
-    // G: missing state/store fail safely (no throw through IPC)
-    const state = this.deps.getRuntimeState(bookId)
-    if (!state) {
-      return { ok: true, seeded: 0, patched: 0, markedSeeded: false }
-    }
-    const store = this.deps.getCodexStore(bookId)
-    if (!store) {
-      return {
-        ok: false,
-        seeded: 0,
-        patched: 0,
-        markedSeeded: false,
-        error: `codex: no active book store for ${bookId}`,
-        code: 'no_store',
-      }
-    }
-    // Accept always re-plans inside commitCodexSeedFromRuntime from live store (G)
-    const result = commitCodexSeedFromRuntime(state, store, {
-      markCodexSeeded: () => {
-        this.deps.markCodexSeeded(bookId)
-      },
-    })
-    if (!result.ok) {
-      return {
-        ok: false,
-        seeded: 0,
-        patched: 0,
-        markedSeeded: false,
-        ...(result.error !== undefined ? { error: result.error } : {}),
-        ...(result.code !== undefined ? { code: result.code } : {}),
-      }
-    }
-    if (result.ok) {
-      // Emit actual kernel changedIds (skips semantic no-ops). Never plan-reconstructed IDs.
-      const changedIds = [...(result.changedIds ?? [])]
-      if (changedIds.length > 0) {
-        this.emit(e, bookId, 'seed', changedIds)
-      } else if (result.markedSeeded) {
-        // Mark-only seed: allow empty changedIds so runtime truth can refresh.
-        this.emit(e, bookId, 'seed', [], true)
-      }
-      // true no-op (nothing written, not marked) → no event
-    }
-    // markedSeeded only when commit reports callback completed (E)
-    return {
-      ok: true,
-      seeded: result.seeded,
-      patched: result.patched,
-      markedSeeded: result.markedSeeded,
-    }
-  }
 }
 
 export function wireCodexHandlers(deps: CodexHandlersDeps): CodexHandlers {
@@ -430,8 +291,6 @@ export function wireCodexHandlers(deps: CodexHandlersDeps): CodexHandlers {
       h.delete(e, i.bookId, i.id, i.expectedVersion),
   )
   ipcMain.handle('codex:history', (_e, i: { bookId: string; id: string }) => h.history(i.bookId, i.id))
-  ipcMain.handle('codex:seed', (e, i: { bookId: string }) => h.seed(e, i.bookId))
-  ipcMain.handle('codex:seed-status', (_e, i: { bookId: string }) => h.seedStatus(i.bookId))
   ipcMain.handle('codex:integrity', (_e, i: { bookId: string }) => h.integrity(i.bookId))
   return h
 }
