@@ -1,10 +1,24 @@
 import { execSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "../../../..");
+
+function resolveRgExecutable(): string {
+  const candidates = [
+    "/usr/share/code/resources/app/node_modules/@vscode/ripgrep/bin/rg",
+    "/usr/bin/rg",
+    resolve(ROOT, "node_modules/vscode-ripgrep/bin/rg"),
+    resolve(ROOT, "node_modules/.pnpm/vscode-ripgrep@1.15.9/node_modules/vscode-ripgrep/bin/rg"),
+  ];
+  for (const bin of candidates) {
+    if (existsSync(bin)) return bin;
+  }
+  return "rg";
+}
 
 interface AuditHit {
   readonly file: string;
@@ -36,26 +50,25 @@ const ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1011, reason: "migration/backfill: typed archive secrets" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1206, reason: "migration/backfill: global secret winner map from runtime secrets" },
   { file: "packages/desktop/main/pipeline-host.test-utils.ts", line: 417, reason: "test util: state.summaries assignment" },
-  { file: "packages/writing-core/src/memory/read-model.ts", line: 69, reason: "read-model legacy fallback when outline summaries are missing" },
-  { file: "packages/writing-core/src/memory/read-model.ts", line: 88, reason: "read-model codexSeeded=false branch" },
-  { file: "packages/writing-core/src/memory/read-model.ts", line: 89, reason: "read-model codexSeeded=false branch" },
-  { file: "packages/writing-core/src/memory/read-model.ts", line: 90, reason: "read-model codexSeeded=false branch" },
-  { file: "packages/writing-core/src/memory/read-model.ts", line: 91, reason: "read-model codexSeeded=false branch" },
-  { file: "packages/writing-core/src/memory/read-model.ts", line: 103, reason: "resolveChars codexSeeded=false fallback" },
-  { file: "packages/writing-core/src/memory/read-model.ts", line: 114, reason: "resolveHooks codexSeeded=false fallback" },
-  { file: "packages/writing-core/src/memory/read-model.ts", line: 125, reason: "resolveSecrets codexSeeded=false fallback" },
-  { file: "packages/writing-core/src/memory/read-model.ts", line: 136, reason: "resolveSummaries codexSeeded=false fallback" },
+  { file: "packages/writing-core/src/memory/read-model.ts", line: 70, reason: "read-model legacy fallback when outline summaries are missing" },
+  { file: "packages/writing-core/src/memory/read-model.ts", line: 118, reason: "resolveSummaries outline/runtime fallback (summaries are not Codex)" },
   { file: "packages/writing-core/src/outline/summary-backfill.ts", line: 80, reason: "backfill: migrate RuntimeState.summaries into outline" },
   { file: "packages/desktop/main/sessions/system-prompts.ts", line: 71, reason: "system prompt legacy/scratch fallback when readModel is unavailable" },
-  { file: "packages/desktop/main/ipc/session-handlers.ts", line: 1604, reason: "recordClue codexSeeded=false legacy fallback" },
+  { file: "packages/writing-agents/src/composer.ts", line: 286, reason: "legacy fallback: readModel?.summaries ?? state.summaries when readModel is missing" },
+  { file: "packages/writing-agents/src/composer.ts", line: 295, reason: "legacy fallback: readModel?.hooks ?? state.hooks when readModel is missing" },
+  { file: "packages/writing-agents/src/composer.ts", line: 304, reason: "legacy fallback: state.characters filter when writerCodexContext is missing" },
+  { file: "packages/desktop/main/prompts/assembler.ts", line: 110, reason: "read-model legacy fallback when outline summaries are missing" },
 ];
 
 const KNOWN_VIOLATIONS: readonly AllowedHit[] = [
+  { file: "packages/desktop/main/prompts/assembler.ts", line: 108, reason: "RETIRE-b editor prompt projection pending: direct rt?.characters read" },
+  { file: "packages/desktop/main/prompts/assembler.ts", line: 115, reason: "RETIRE-b editor prompt projection pending: direct rt?.hooks read" },
 ];
 
 function scanDeprecatedReads(): AuditHit[] {
-  // Fail-loud: require ripgrep (CI contract). No silent grep/|| true fallback.
-  const command = String.raw`rg -n "\b(?:state|currentTruth|input\.currentTruth)\.(characters|hooks|secrets|summaries)\b" packages/writing-core/src/ packages/writing-agents/src/ packages/desktop/main/ -g '!*.test.*' --no-heading`;
+  // Fail-loud: require ripgrep (CI contract). Force text mode (-a) so null bytes in source files do not cause binary skipping.
+  const rg = resolveRgExecutable();
+  const command = String.raw`${rg} -a -n "\b(?:state|currentTruth|input\.currentTruth|rt)\??\.(characters|hooks|secrets|summaries)\b" packages/writing-core/src/ packages/writing-agents/src/ packages/desktop/main/ -g '!*.test.*' -g '!**/test-support/**' --no-heading`;
   const output = execSync(command, {
     cwd: ROOT,
     encoding: "utf-8",
@@ -79,6 +92,23 @@ function scanDeprecatedReads(): AuditHit[] {
     });
 }
 
+function scanProductionImportsOfTestSupport(): string[] {
+  const rg = resolveRgExecutable();
+  const command = String.raw`${rg} -a -n "test-support/" packages/writing-core/src/ packages/writing-agents/src/ packages/desktop/main/ -g '!*.test.*' --no-heading`;
+  try {
+    const output = execSync(command, {
+      cwd: ROOT,
+      encoding: "utf-8",
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    return output.trim().split("\n").filter(Boolean);
+  } catch (err) {
+    const error = err as { status?: number; stdout?: string };
+    if (error.status === 1) return [];
+    throw err;
+  }
+}
+
 function isListed(hit: AuditHit, list: readonly AllowedHit[]): boolean {
   return list.some((candidate) => candidate.file === hit.file && candidate.line === hit.line);
 }
@@ -94,6 +124,12 @@ describe("P8-5 S4 stale-field audit", () => {
     ).toEqual([]);
   });
 
+  it("scans composer.ts and detects its legacy fallbacks without binary skipping", () => {
+    const hits = scanDeprecatedReads();
+    const composerHits = hits.filter((h) => h.file.includes("composer.ts"));
+    expect(composerHits.length).toBeGreaterThan(0);
+  });
+
   it("keeps the allowed residual list current", () => {
     const hits = scanDeprecatedReads();
     const allListed = [...ALLOWED, ...KNOWN_VIOLATIONS];
@@ -103,7 +139,16 @@ describe("P8-5 S4 stale-field audit", () => {
     expect(stale.map((entry) => `${entry.file}:${entry.line} - ${entry.reason}`)).toEqual([]);
   });
 
-  it("keeps temporary known violations visible until S4 cleanup removes them", () => {
-    expect(KNOWN_VIOLATIONS.map((entry) => `${entry.file}:${entry.line}`)).toEqual([]);
+  it("keeps temporary known violations visible until RETIRE-b cleanup removes them", () => {
+    const hits = scanDeprecatedReads();
+    const activeKnown = KNOWN_VIOLATIONS.filter((entry) =>
+      hits.some((hit) => hit.file === entry.file && hit.line === entry.line),
+    );
+    expect(activeKnown.length).toBeGreaterThan(0);
+    expect(activeKnown).toEqual(KNOWN_VIOLATIONS);
+  });
+
+  it("forbids production src from importing package test-support helpers", () => {
+    expect(scanProductionImportsOfTestSupport()).toEqual([]);
   });
 });

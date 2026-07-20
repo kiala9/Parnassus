@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { emptyRuntimeState, type RuntimeState } from "@muses/writing-contracts";
+import { readModelFromState } from "../../test-support/read-model-from-state.js";
 import { buildPlannerInput, parseChapterRange } from "../index.js";
 
 function fixtureStateWithBible(): RuntimeState {
@@ -28,7 +29,7 @@ describe("parseChapterRange", () => {
 describe("buildPlannerInput", () => {
   it("merges context slots and maps brief to userContext", () => {
     const state = fixtureStateWithBible();
-    const input = buildPlannerInput(state, 2, { brief: "do X" });
+    const input = buildPlannerInput(state, 2, { brief: "do X" }, readModelFromState(state));
 
     expect(input.chapterNumber).toBe(2);
     expect(input.userContext).toBe("do X");
@@ -37,21 +38,21 @@ describe("buildPlannerInput", () => {
 
   it("passes wordBudget through when provided", () => {
     const state = fixtureStateWithBible();
-    const input = buildPlannerInput(state, 2, { wordBudget: 2800 });
+    const input = buildPlannerInput(state, 2, { wordBudget: 2800 }, readModelFromState(state));
 
     expect(input.wordBudget).toBe(2800);
   });
 
   it("omits wordBudget when not provided", () => {
     const state = fixtureStateWithBible();
-    const input = buildPlannerInput(state, 2);
+    const input = buildPlannerInput(state, 2, {}, readModelFromState(state));
 
     expect(input.wordBudget).toBeUndefined();
   });
 
   it("drops non-positive wordBudget", () => {
     const state = fixtureStateWithBible();
-    const input = buildPlannerInput(state, 2, { wordBudget: 0 });
+    const input = buildPlannerInput(state, 2, { wordBudget: 0 }, readModelFromState(state));
 
     expect(input.wordBudget).toBeUndefined();
   });

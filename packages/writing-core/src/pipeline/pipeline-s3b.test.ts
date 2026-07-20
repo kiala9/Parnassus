@@ -161,7 +161,7 @@ describe("Pipeline S3b outline summary read model injection", () => {
     expect(input.recentSummaries).toContain("legacy summary events");
   });
 
-  it("keeps RuntimeState summaries for codexSeeded=false even when outline document is set", async () => {
+  it("prefers outline summaries over RuntimeState even when codexSeeded=false", async () => {
     const { store, dispose } = storeWithEntry();
     disposers.push(dispose);
     const h = buildHarness();
@@ -172,8 +172,8 @@ describe("Pipeline S3b outline summary read model injection", () => {
 
     const input = await capturePlannerInput(pipe, h.registry);
 
-    expect(input.recentSummaries).toContain("legacy summary events");
-    expect(input.recentSummaries).not.toContain("outline summary events");
+    expect(input.recentSummaries).toContain("outline summary events");
+    expect(input.recentSummaries).not.toContain("legacy summary events");
   });
 
   it("clears a previous outline document when setOutlineDocument(undefined) is called", async () => {

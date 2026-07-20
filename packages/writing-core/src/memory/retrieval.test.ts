@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { matchScore } from "./retrieval.js";
 import { normalizeQuery } from "./normalize.js";
 import { emptyRuntimeState, type RuntimeState, type TemporalFact } from "@muses/writing-contracts";
+import { readModelFromState } from "../../test-support/read-model-from-state.js";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
   return {
@@ -14,20 +15,21 @@ const st: RuntimeState = {
   ...emptyRuntimeState(),
   characters: [{ id: "char_lin", name: "林烬", role: "protagonist", tags: [], aliases: ["小林"], knownInfo: [], unknownInfo: [] }],
 };
+const rm = readModelFromState(st);
 
 describe("matchScore", () => {
   it("returns neutral 1.0 when the query has no terms", () => {
-    const q = normalizeQuery({ atChapter: 5, purpose: "context_compile", predicateClasses: ["world_rule"] }, st);
-    expect(matchScore(fact(), q, st)).toBe(1.0);
+    const q = normalizeQuery({ atChapter: 5, purpose: "context_compile", predicateClasses: ["world_rule"] }, st, rm);
+    expect(matchScore(fact(), q, st, rm)).toBe(1.0);
   });
   it("scores a structured entity hit above a bare keyword hit", () => {
-    const qEntity = normalizeQuery({ atChapter: 5, purpose: "write_chapter", subject: "小林" }, st);
-    const qKeyword = normalizeQuery({ atChapter: 5, purpose: "write_chapter", keywords: ["黑钥匙"] }, st);
-    expect(matchScore(fact(), qEntity, st)).toBeGreaterThan(matchScore(fact(), qKeyword, st));
+    const qEntity = normalizeQuery({ atChapter: 5, purpose: "write_chapter", subject: "小林" }, st, rm);
+    const qKeyword = normalizeQuery({ atChapter: 5, purpose: "write_chapter", keywords: ["黑钥匙"] }, st, rm);
+    expect(matchScore(fact(), qEntity, st, rm)).toBeGreaterThan(matchScore(fact(), qKeyword, st, rm));
   });
   it("returns 0 when terms exist but nothing matches", () => {
-    const q = normalizeQuery({ atChapter: 5, purpose: "write_chapter", keywords: ["飞船"] }, st);
-    expect(matchScore(fact(), q, st)).toBe(0);
+    const q = normalizeQuery({ atChapter: 5, purpose: "write_chapter", keywords: ["飞船"] }, st, rm);
+    expect(matchScore(fact(), q, st, rm)).toBe(0);
   });
 });
 
@@ -70,7 +72,7 @@ function bigState(): RuntimeState {
 
 describe("retrieve pipeline", () => {
   it("write_chapter@8 returns live canonical facts, never future/expired/deprecated", () => {
-    const out = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林" }, bigState());
+    const out = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林" }, bigState(), undefined, readModelFromState(bigState()));
     const ids = out.map((r) => r.fact.id);
     expect(ids).toContain("f_live");
     expect(ids).not.toContain("f_future");
@@ -78,7 +80,7 @@ describe("retrieve pipeline", () => {
     expect(ids).not.toContain("f_dep");
   });
   it("attaches factor + gate + explanation trace", () => {
-    const out = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林" }, bigState());
+    const out = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林" }, bigState(), undefined, readModelFromState(bigState()));
     const top = out[0];
     expect(top.factors.match).toBeGreaterThan(0);
     expect(top.gates.temporal).toBe("pass");
@@ -86,11 +88,11 @@ describe("retrieve pipeline", () => {
     expect(top.explanation.length).toBeGreaterThan(0);
   });
   it("respects limit and minScore", () => {
-    const out = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林", limit: 1 }, bigState());
+    const out = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林", limit: 1 }, bigState(), undefined, readModelFromState(bigState()));
     expect(out.length).toBeLessThanOrEqual(1);
   });
   it("audit_consistency with live_plus_expired surfaces the expired fact (penalized)", () => {
-    const out = retrieve({ atChapter: 8, purpose: "audit_consistency", subject: "小林", temporalScope: "live_plus_expired" }, bigState());
+    const out = retrieve({ atChapter: 8, purpose: "audit_consistency", subject: "小林", temporalScope: "live_plus_expired" }, bigState(), undefined, readModelFromState(bigState()));
     expect(out.map((r) => r.fact.id)).toContain("f_expired");
   });
 });

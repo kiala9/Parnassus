@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -307,18 +307,9 @@ describe("Pipeline codex read-path wiring", () => {
       initialState: stateWithCharacter(),
     });
     noStorePipe.beginChapter(5);
-    await noStorePipe.plan({ chapterNumber: 5 });
-    noStorePipe.approvePlanMemo();
-    await noStorePipe.compose({ plan: { frontmatter: { chapter: 5 }, body: "林烬入场" } });
-    await noStorePipe.write({});
-    noStorePipe.auditOnly();
-    await noStorePipe.audit({ chapterNumber: 5, chapterText: "正文" });
-
-    expect(legacyPlanner.calls[0]).not.toHaveProperty("codexConstraints");
-    expect(legacyComposer.calls[0]).not.toHaveProperty("codex");
-    expect(legacyComposer.calls[0]).not.toHaveProperty("codexSelectIds");
-    expect(legacyAuditor.calls[0]).not.toHaveProperty("codex");
-    expect(legacyWriter.contexts[0]?.toolHost).toBeUndefined();
+    await expect(noStorePipe.plan({ chapterNumber: 5 })).rejects.toThrow(
+      /Pipeline\.narrativeReadModelFor: CodexStore unavailable/,
+    );
   });
 
   it("does not expose a partial Codex tool host before the V1 book is seeded", async () => {
@@ -504,5 +495,307 @@ describe("Pipeline codex read-path wiring", () => {
         "codex:character:plan-linked",
       ],
     });
+  });
+
+  it("narrative read model fails without CodexStore and uses list() when supplied", async () => {
+    const withStore = storeWithEntries([charEntry("codex:character:lin", "lin")]);
+    disposers.push(withStore.dispose);
+    const listSpy = vi.spyOn(withStore.store, "list");
+
+    const h = buildHarness();
+    const composer = makeCapturingHandler("composer", { draftPlan: "ok" });
+    h.registry.register(makeCapturingHandler("planner", { memo: "ok" }).handler);
+    h.registry.register(composer.handler);
+    h.registry.register(makeCapturingHandler("writer", {
+      chapterTitle: "章一",
+      chapterText: "正文",
+    }).handler);
+
+    const seeded = { ...stateWithCharacter(), codexSeeded: true };
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-with-store",
+      initialState: seeded,
+      codexStore: withStore.store,
+    });
+    pipe.beginChapter(5);
+    await pipe.plan({ chapterNumber: 5 });
+    pipe.approvePlanMemo();
+    listSpy.mockClear();
+    await pipe.compose({ plan: { frontmatter: { chapter: 5 }, body: "林烬入场" } });
+    expect(listSpy).toHaveBeenCalled();
+
+    const bare = buildHarness();
+    bare.registry.register(makeCapturingHandler("planner", { memo: "ok" }).handler);
+    bare.registry.register(makeCapturingHandler("composer", { draftPlan: "ok" }).handler);
+    const noStorePipe = new Pipeline({
+      ...bare,
+      bookId: "book-no-store",
+      initialState: seeded,
+    });
+    noStorePipe.rehydrateForRetry({
+      chapter: 5,
+      targetPhase: "awaiting_compose",
+    });
+    await expect(noStorePipe.compose({ plan: { frontmatter: { chapter: 5 }, body: "林烬入场" } })).rejects.toThrow(
+      /Pipeline\.narrativeReadModelFor: CodexStore unavailable/,
+    );
+
+    const noStorePipeNull = new Pipeline({
+      ...bare,
+      bookId: "book-no-store-null",
+      initialState: seeded,
+    });
+    noStorePipeNull.rehydrateForRetry({
+      chapter: 5,
+      targetPhase: "awaiting_compose",
+    });
+    await expect(noStorePipeNull.compose(null as any)).rejects.toThrow(
+      /Pipeline\.narrativeReadModelFor: CodexStore unavailable/,
+    );
+  });
+
+  it("plan always strips caller readModel and deletes raw codex while populating canonical slots", async () => {
+    const withStore = storeWithEntries([charEntry("codex:character:lin", "lin")]);
+    disposers.push(withStore.dispose);
+
+    const h = buildHarness();
+    const planner = makeCapturingHandler("planner", { memo: "ok" });
+    h.registry.register(planner.handler);
+
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-plan-stale-readmodel",
+      initialState: stateWithCharacter(),
+      codexStore: withStore.store,
+    });
+    pipe.beginChapter(5);
+    await pipe.plan({
+      chapterNumber: 5,
+      readModel: {
+        characters: [{ id: "stale", name: "STALE", role: "ally", aliases: [], tags: [], knownInfo: [], unknownInfo: [] }],
+        hooks: [],
+        secrets: [],
+        summaries: [],
+      },
+      codex: [{ id: "stale-codex" }] as any,
+    });
+
+    const call = planner.calls[0] as { readModel?: unknown; codex?: unknown; protagonistState?: string };
+    expect(call.readModel).toBeUndefined();
+    expect(call.codex).toBeUndefined();
+    expect(call.protagonistState).toContain("protagonist");
+
+    const noStorePipe = new Pipeline({
+      ...buildHarness(),
+      bookId: "book-plan-null-input",
+      initialState: stateWithCharacter(),
+    });
+    noStorePipe.beginChapter(5);
+    await expect(noStorePipe.plan(null as any)).rejects.toThrow(
+      /Pipeline\.narrativeReadModelFor: CodexStore unavailable/,
+    );
+  });
+
+  it("compose always overwrites caller readModel with store projection", async () => {
+    const withStore = storeWithEntries([charEntry("codex:character:lin", "lin")]);
+    disposers.push(withStore.dispose);
+
+    const h = buildHarness();
+    const composer = makeCapturingHandler("composer", { draftPlan: "ok" });
+    h.registry.register(makeCapturingHandler("planner", { memo: "ok" }).handler);
+    h.registry.register(composer.handler);
+
+    const seeded = { ...stateWithCharacter(), codexSeeded: true };
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-stale-readmodel",
+      initialState: seeded,
+      codexStore: withStore.store,
+    });
+    pipe.beginChapter(5);
+    await pipe.plan({ chapterNumber: 5 });
+    pipe.approvePlanMemo();
+    await pipe.compose({
+      plan: { frontmatter: { chapter: 5 }, body: "林烬入场" },
+      readModel: {
+        characters: [{ id: "stale", name: "STALE", role: "ally", aliases: [], tags: [], knownInfo: [], unknownInfo: [] }],
+        hooks: [],
+        secrets: [],
+        summaries: [],
+      },
+    });
+
+    const call = composer.calls[0] as { readModel?: { characters?: Array<{ id: string }> } };
+    expect(call.readModel?.characters?.map((c) => c.id)).toContain("lin");
+    expect(call.readModel?.characters?.map((c) => c.id)).not.toContain("stale");
+  });
+
+  it("audit injects store readModel and fails without CodexStore", async () => {
+    const withStore = storeWithEntries([charEntry("codex:character:lin", "lin")]);
+    disposers.push(withStore.dispose);
+
+    const h = buildHarness();
+    const auditor = makeCapturingHandler("auditor", makeAuditReport(5));
+    h.registry.register(makeCapturingHandler("planner", { memo: "ok" }).handler);
+    h.registry.register(makeCapturingHandler("composer", { draftPlan: "ok" }).handler);
+    h.registry.register(makeCapturingHandler("writer", {
+      chapterTitle: "章一",
+      chapterText: "正文",
+    }).handler);
+    h.registry.register(auditor.handler);
+
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-audit-readmodel",
+      initialState: stateWithCharacter(),
+      codexStore: withStore.store,
+    });
+    pipe.beginChapter(5);
+    await pipe.plan({ chapterNumber: 5 });
+    pipe.approvePlanMemo();
+    await pipe.compose({ plan: { frontmatter: { chapter: 5 }, body: "林烬入场" } });
+    await pipe.write({});
+    pipe.auditOnly();
+    await pipe.audit({
+      chapterNumber: 5,
+      chapterText: "正文",
+      readModel: {
+        characters: [{ id: "stale", name: "STALE", role: "ally", aliases: [], tags: [], knownInfo: [], unknownInfo: [] }],
+        hooks: [],
+        secrets: [],
+        summaries: [],
+      },
+    });
+
+    const call = auditor.calls[0] as { readModel?: { characters?: Array<{ id: string }> }; codex?: unknown[] };
+    expect(call.readModel?.characters?.map((c) => c.id)).toContain("lin");
+    expect(call.readModel?.characters?.map((c) => c.id)).not.toContain("stale");
+    expect(call.codex).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "codex:character:lin" }),
+    ]));
+
+    const bare = buildHarness();
+    bare.registry.register(makeCapturingHandler("planner", { memo: "ok" }).handler);
+    bare.registry.register(makeCapturingHandler("composer", { draftPlan: "ok" }).handler);
+    bare.registry.register(makeCapturingHandler("writer", {
+      chapterTitle: "章一",
+      chapterText: "正文",
+    }).handler);
+    bare.registry.register(makeCapturingHandler("auditor", makeAuditReport(5)).handler);
+    const noStore = new Pipeline({
+      ...bare,
+      bookId: "book-audit-no-store",
+      initialState: stateWithCharacter(),
+    });
+    noStore.rehydrateForRetry({
+      chapter: 5,
+      targetPhase: "awaiting_audit",
+      chapterTitle: "章五",
+      chapterText: "正文",
+    });
+    await expect(noStore.audit({ chapterNumber: 5, chapterText: "正文" })).rejects.toThrow(
+      /Pipeline\.narrativeReadModelFor: CodexStore unavailable/,
+    );
+
+    const noStoreNull = new Pipeline({
+      ...bare,
+      bookId: "book-audit-no-store-null",
+      initialState: stateWithCharacter(),
+    });
+    noStoreNull.rehydrateForRetry({
+      chapter: 5,
+      targetPhase: "awaiting_audit",
+      chapterTitle: "章五",
+      chapterText: "正文",
+    });
+    await expect(noStoreNull.audit(null as any)).rejects.toThrow(
+      /Pipeline\.narrativeReadModelFor: CodexStore unavailable/,
+    );
+  });
+
+  it("unseeded planner filters future-reveal Codex characters from context", async () => {
+    const future: CodexEntry = {
+      ...charEntry("codex:character:future", "future"),
+      name: "未来反派",
+      revealChapter: 99,
+      data: { role: "antagonist", currentState: "未来反派潜伏中", contrastDetail: "x" },
+    } as CodexEntry;
+    const live: CodexEntry = {
+      ...charEntry("codex:character:lin", "lin"),
+      data: { role: "protagonist", currentState: "林烬在北境", contrastDetail: "冷面热心" },
+    } as CodexEntry;
+    const withStore = storeWithEntries([live, future]);
+    disposers.push(withStore.dispose);
+
+    const h = buildHarness();
+    const planner = makeCapturingHandler("planner", { memo: "ok" });
+    h.registry.register(planner.handler);
+
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-unseeded-planner-reveal",
+      initialState: { ...emptyRuntimeState(), codexSeeded: false },
+      codexStore: withStore.store,
+    });
+    pipe.beginChapter(5);
+    await pipe.plan({ chapterNumber: 5 });
+
+    const dumped = JSON.stringify(planner.calls[0]);
+    expect(dumped).toContain("林烬在北境");
+    expect(dumped).not.toContain("未来反派");
+  });
+
+  it("dispatchStandalone for auditor enriches input with store readModel and fails without CodexStore", async () => {
+    const withStore = storeWithEntries([charEntry("codex:character:lin", "lin")]);
+    disposers.push(withStore.dispose);
+
+    const h = buildHarness();
+    const auditor = makeCapturingHandler("auditor", makeAuditReport(5));
+    h.registry.register(auditor.handler);
+
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-dispatch-auditor",
+      initialState: stateWithCharacter(),
+      codexStore: withStore.store,
+    });
+
+    await pipe.dispatchStandalone({
+      agent: "auditor",
+      stage: "auditing",
+      chapter: 5,
+      input: {
+        chapterNumber: 5,
+        chapterText: "正文",
+        readModel: {
+          characters: [{ id: "stale", name: "STALE", role: "ally", aliases: [], tags: [], knownInfo: [], unknownInfo: [] }],
+          hooks: [],
+          secrets: [],
+          summaries: [],
+        },
+      },
+    });
+
+    const call = auditor.calls[0] as { readModel?: { characters?: Array<{ id: string }> }; codex?: unknown[] };
+    expect(call.readModel?.characters?.map((c) => c.id)).toContain("lin");
+    expect(call.readModel?.characters?.map((c) => c.id)).not.toContain("stale");
+    expect(call.codex).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "codex:character:lin" }),
+    ]));
+
+    const noStorePipe = new Pipeline({
+      ...buildHarness(),
+      bookId: "book-dispatch-auditor-no-store",
+      initialState: stateWithCharacter(),
+    });
+    await expect(
+      noStorePipe.dispatchStandalone({
+        agent: "auditor",
+        stage: "auditing",
+        chapter: 5,
+        input: { chapterNumber: 5, chapterText: "正文" },
+      }),
+    ).rejects.toThrow(/Pipeline\.narrativeReadModelFor: CodexStore unavailable/);
   });
 });

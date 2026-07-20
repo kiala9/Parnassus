@@ -1,5 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { beforeEach, afterEach, describe, it, expect } from "vitest";
 import { Pipeline } from "./pipeline.js";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
+
 import { EventBus } from "../events/event-bus.js";
 import type { ChapterSnapshot, SnapshotStore } from "../snapshot/snapshot-store.js";
 import { emptyRuntimeState, type RuntimeState, type RuntimeStateDelta } from "@muses/writing-contracts";
@@ -7,6 +9,16 @@ import { Router } from "../routing/router.js";
 import { AgentRegistry } from "./agent-registry.js";
 import { MockAgentRuntime } from "../llm/pi-mock.js";
 import { buildSecretDelta } from "../memory/secrets.js";
+
+let _emptyCodex: ReturnType<typeof emptyCodexStore>;
+
+beforeEach(() => {
+  _emptyCodex = emptyCodexStore();
+});
+
+afterEach(() => {
+  _emptyCodex?.dispose();
+});
 
 function fakeSnapshotStore(): SnapshotStore & { committed: ChapterSnapshot[] } {
   const committed: ChapterSnapshot[] = [];
@@ -38,6 +50,7 @@ function buildPipeline(opts: {
     runtime: new MockAgentRuntime(),
     bookId: "book-1",
     initialState: opts.initialState,
+    codexStore: _emptyCodex.store,
   });
 }
 

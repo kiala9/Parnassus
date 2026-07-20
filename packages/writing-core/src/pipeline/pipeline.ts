@@ -1357,12 +1357,15 @@ export class Pipeline {
         ? (req.input as { readonly chapterNumber: number }).chapterNumber
         : undefined
     );
-    const dispatchRequest = req.agent === "planner"
-      ? {
-          ...req,
-          input: this.enrichPlannerInputWithCodex(req.input, requestedChapter),
-        }
-      : req;
+    const dispatchInput = req.agent === "planner"
+      ? this.enrichPlannerInputWithCodex(req.input, requestedChapter)
+      : req.agent === "auditor"
+        ? this.enrichAuditorInputWithCodex(req.input)
+        : req.input;
+    const dispatchRequest = {
+      ...req,
+      input: dispatchInput,
+    };
     return dispatchAgent(
       {
         registry: this.registry,
@@ -1392,11 +1395,18 @@ export class Pipeline {
   }
 
   private narrativeReadModelFor(state: RuntimeState): NarrativeReadModel {
-    const codexEntries = this.codexStore?.list();
-    const outlineInput = this.outlineDocument ? { outlineDocument: this.outlineDocument } : {};
-    return codexEntries
-      ? buildNarrativeReadModel({ state, codexEntries, ...outlineInput })
-      : buildNarrativeReadModel({ state, ...outlineInput });
+    if (!this.codexStore) {
+      throw new Error(
+        "Pipeline.narrativeReadModelFor: CodexStore unavailable",
+      );
+    }
+    return buildNarrativeReadModel({
+      state,
+      codexEntries: this.codexStore.list(),
+      ...(this.outlineDocument
+        ? { outlineDocument: this.outlineDocument }
+        : {}),
+    });
   }
 
   /**
@@ -2049,7 +2059,8 @@ export class Pipeline {
     input: unknown,
     trustedChapter?: number,
   ): unknown {
-    if (!this.codexStore) return input;
+    // Always require CodexStore — fail loud via narrativeReadModelFor when absent.
+    const readModel = this.narrativeReadModelFor(this.state);
     if (typeof input !== "object" || input === null) return input;
     const chapterNumber = (input as { readonly chapterNumber?: unknown }).chapterNumber;
     const pipelineChapter = this.chapter();
@@ -2063,11 +2074,10 @@ export class Pipeline {
     const codexSlots = buildPlannerContext(
       this.state,
       planAtChapter,
-      // Before the one-time seed/migration completes, Planner still needs
-      // legacy summaries/characters/hooks but must not consume partial Codex
-      // entries as canonical constraints.
-      this.state.codexSeeded ? this.codexEntries() : undefined,
-      this.narrativeReadModelFor(this.state),
+      // CodexStore present ⇒ always project; reveal filtering is chapter-based
+      // (not gated on codexSeeded).
+      this.codexEntries(),
+      readModel,
     );
     const base = { ...(input as Record<string, unknown>) };
     if (planAtChapter > 0) base["chapterNumber"] = planAtChapter;
@@ -2082,6 +2092,8 @@ export class Pipeline {
       "relevantThreads",
       "recyclableHooks",
       "codexConstraints",
+      "readModel",
+      "codex",
     ]) {
       delete base[key];
     }
@@ -2275,24 +2287,21 @@ export class Pipeline {
   }
 
   private enrichComposerInputWithCodex(input: unknown): unknown {
-    if (!this.codexStore) return input;
+    // Always require CodexStore — fail loud via narrativeReadModelFor when absent.
+    // Canonical SSOT: always overwrite caller readModel with store projection.
+    const readModel = this.narrativeReadModelFor(this.state);
     if (typeof input !== "object" || input === null) return input;
     const obj = input as {
       readonly plan?: { readonly frontmatter?: { readonly chapter?: unknown } };
     };
     const planChapter = obj.plan?.frontmatter?.chapter;
     const atChapter = typeof planChapter === "number" ? planChapter : this.chapter();
-    const readModel = this.narrativeReadModelFor(this.state);
     const codexSelection = selectCodexForChapter(
       this.codexEntries(),
       readModel.characters,
       atChapter,
     );
     const outlineCodexEntryIds = this.outlineCodexEntryIdsForChapter(atChapter);
-    // P8-5 D1: the compiler's resolvers fail loud on codexSeeded books
-    // without a read model — hand the composer the one we already built
-    // (caller-provided value wins, same as the other enriched slots).
-    const readModelSlot = "readModel" in (input as object) ? {} : { readModel };
     const outlineSlot = "outlineCodexEntryIds" in (input as object)
       ? {}
       : { outlineCodexEntryIds };
@@ -2300,7 +2309,7 @@ export class Pipeline {
       ...(input as object),
       ...codexSelection,
       ...outlineSlot,
-      ...readModelSlot,
+      readModel,
     };
   }
 
@@ -2494,7 +2503,8 @@ export class Pipeline {
     input: unknown,
     trustedChapterText = this.latestChapterText,
   ): unknown {
-    if (!this.codexStore) return input;
+    // Always require CodexStore — fail loud via narrativeReadModelFor when absent.
+    const readModel = this.narrativeReadModelFor(this.state);
     if (typeof input !== "object" || input === null) return input;
     const record = input as Record<string, unknown>;
     const sanitized = { ...record };
@@ -2505,7 +2515,7 @@ export class Pipeline {
     return {
       ...sanitized,
       codexStore: this.codexStore,
-      readModel: this.narrativeReadModelFor(this.state),
+      readModel,
       ...(trustedEvidenceSourceHash !== undefined ? { trustedEvidenceSourceHash } : {}),
     };
   }
@@ -2752,9 +2762,14 @@ export class Pipeline {
   }
 
   private enrichAuditorInputWithCodex(input: unknown): unknown {
-    if (!this.codexStore) return input;
+    // Always require CodexStore — fail loud via narrativeReadModelFor when absent.
+    const readModel = this.narrativeReadModelFor(this.state);
     if (typeof input !== "object" || input === null) return input;
-    return { ...(input as object), codex: this.codexEntries() };
+    return {
+      ...(input as object),
+      codex: this.codexEntries(),
+      readModel,
+    };
   }
 
   /**

@@ -21,6 +21,18 @@ import type {
   StyleFingerprint,
 } from "@muses/writing-contracts";
 import { emptyRuntimeState } from "@muses/writing-contracts";
+
+import type { NarrativeReadModel } from "@muses/writing-core";
+
+function rmFromState(state: RuntimeState): NarrativeReadModel {
+  return {
+    characters: state.characters ?? [],
+    hooks: state.hooks ?? [],
+    secrets: state.secrets ?? [],
+    summaries: state.summaries ?? [],
+  };
+}
+
 import {
   ComposerAgent,
   renderStyleBaselineAsRules,
@@ -151,12 +163,23 @@ describe("renderStyleBaselineAsRules (Subproject G-2)", () => {
 
 describe("ComposerAgent — Subproject G output", () => {
   function buildInput(overrides: Partial<ComposerInput> = {}): ComposerInput {
-    const state: RuntimeState = emptyRuntimeState();
-    return {
+    const state: RuntimeState = overrides.runtimeState ?? emptyRuntimeState();
+    const { readModel: readModelOverride, ...rest } = overrides;
+    const base: ComposerInput = {
       plan: buildPlan(),
       runtimeState: state,
-      ...overrides,
+      readModel: {
+        characters: state.characters ?? [],
+        hooks: state.hooks ?? [],
+        secrets: state.secrets ?? [],
+        summaries: state.summaries ?? [],
+      },
+      ...rest,
     };
+    if ("readModel" in overrides) {
+      return { ...base, readModel: readModelOverride };
+    }
+    return base;
   }
 
   it("includes styleSpec rules when a baseline is passed in", async () => {
@@ -356,7 +379,7 @@ describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
       conflictFact({ id: "tf-b", object: "黑钥匙", status: "candidate" }),
     ]);
     const result = (await composer.invoke(
-      { plan: buildPlan(), runtimeState: state },
+      { plan: buildPlan(), runtimeState: state, readModel: rmFromState(state) },
       buildCtx(),
     )) as ComposerOutput;
     const conflictLines = result.ruleStack.diagnostic.filter((line) =>
@@ -374,7 +397,7 @@ describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
       conflictFact({ id: "tf-a", object: "木剑", status: "contested" }),
     ]);
     const result = (await composer.invoke(
-      { plan: buildPlan(), runtimeState: state },
+      { plan: buildPlan(), runtimeState: state, readModel: rmFromState(state) },
       buildCtx(),
     )) as ComposerOutput;
     expect(
@@ -389,7 +412,7 @@ describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
       conflictFact({ id: "tf-b", object: "黑钥匙", status: "canonical" }),
     ]);
     const result = (await composer.invoke(
-      { plan: buildPlan(), runtimeState: state },
+      { plan: buildPlan(), runtimeState: state, readModel: rmFromState(state) },
       buildCtx(),
     )) as ComposerOutput;
     expect(
@@ -405,7 +428,7 @@ describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
       conflictFact({ id: "tf-a", object: "木剑", status: "candidate", validUntil: 2 }),
     ]);
     const result = (await composer.invoke(
-      { plan: buildPlan(), runtimeState: state },
+      { plan: buildPlan(), runtimeState: state, readModel: rmFromState(state) },
       buildCtx(),
     )) as ComposerOutput;
     expect(
@@ -421,7 +444,7 @@ describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
       conflictFact({ id: "tf-c", subject: "苏清", predicate: "位于", object: "青阳殿", status: "candidate" }),
     ]);
     const result = (await composer.invoke(
-      { plan: buildPlan(), runtimeState: state },
+      { plan: buildPlan(), runtimeState: state, readModel: rmFromState(state) },
       buildCtx(),
     )) as ComposerOutput;
     const conflictLines = result.ruleStack.diagnostic.filter((l) => l.startsWith("注意："));
@@ -464,6 +487,7 @@ describe("composer delegates to compileContext (PM-3)", () => {
       {
         plan: { frontmatter: { chapter: 5, threadRefs: [] }, body: "林烬" } as never,
         runtimeState: state as never,
+        readModel: rmFromState(state) as never,
       },
       {} as never,
     );
@@ -502,6 +526,7 @@ describe("composer delegates to compileContext (PM-3)", () => {
           body: "阿青先到，赵伯随后，钱婆、孙铁、周二、吴掌柜、郑叔都在场。",
         } as never,
         runtimeState: state as never,
+        readModel: rmFromState(state as RuntimeState) as never,
       },
       {} as never,
     );

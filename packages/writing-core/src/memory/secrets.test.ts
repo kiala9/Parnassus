@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { buildSecretDelta, buildClueDelta, effectiveSecrets, renderSecretsForWriter, renderSecretsForAuditor } from "./secrets.js";
-import type { Secret } from "@muses/writing-contracts";
+import type { Secret, RuntimeState } from "@muses/writing-contracts";
+import { readModelFromState } from "../../test-support/read-model-from-state.js";
 
 const baseSecret = (over: Partial<Secret> = {}): Secret => ({
   id: "secret_1", text: "凶手是管家老周", kind: "culprit", revealChapter: 20,
@@ -43,9 +44,11 @@ describe("buildClueDelta", () => {
 });
 
 describe("effectiveSecrets", () => {
-  it("drops retracted, guards undefined", () => {
-    expect(effectiveSecrets({ secrets: undefined as never })).toEqual([]);
-    const out = effectiveSecrets({ secrets: [baseSecret(), baseSecret({ id: "secret_2", status: "retracted" })] });
+  it("drops retracted; empty readModel yields empty", () => {
+    const emptyRm = readModelFromState({} as RuntimeState);
+    expect(effectiveSecrets({} as RuntimeState, emptyRm)).toEqual([]);
+    const state = { secrets: [baseSecret(), baseSecret({ id: "secret_2", status: "retracted" })] } as RuntimeState;
+    const out = effectiveSecrets(state, readModelFromState(state));
     expect(out.map((s) => s.id)).toEqual(["secret_1"]);
   });
 });

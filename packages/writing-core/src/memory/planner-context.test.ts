@@ -5,6 +5,7 @@ import {
   type Hook,
   type RuntimeState,
 } from "@muses/writing-contracts";
+import { readModelFromState } from "../../test-support/read-model-from-state.js";
 import { buildPlannerContext } from "./planner-context.js";
 
 const ROLES = [
@@ -72,7 +73,7 @@ describe("buildPlannerContext", () => {
       ],
     });
 
-    const slots = buildPlannerContext(state, 8);
+    const slots = buildPlannerContext(state, 8, undefined, readModelFromState(state));
 
     expect(slots.arcFocus).toBe(state.bookBible.volumeMap);
     expect(slots.protagonistState).toContain("铜牌第7天");
@@ -90,7 +91,8 @@ describe("buildPlannerContext", () => {
   });
 
   it("omits empty slots for empty Bible and state", () => {
-    expect(buildPlannerContext(emptyRuntimeState(), 1)).toEqual({});
+    const state = emptyRuntimeState();
+    expect(buildPlannerContext(state, 1, undefined, readModelFromState(state))).toEqual({});
   });
 
   it("falls back to the full protagonist role content when 当前现状 is absent", () => {
@@ -108,7 +110,7 @@ describe("buildPlannerContext", () => {
       },
     });
 
-    const slots = buildPlannerContext(state, 1);
+    const slots = buildPlannerContext(state, 1, undefined, readModelFromState(state));
 
     expect(slots.protagonistState).toContain("## 核心标签");
     expect(slots.protagonistState).toContain("他守着柴山旧屋");

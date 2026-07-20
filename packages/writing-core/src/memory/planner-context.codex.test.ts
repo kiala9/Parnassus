@@ -90,10 +90,13 @@ function futureHook(): CodexEntry {
 
 describe("buildPlannerContext codex integration", () => {
   it("uses legacy roles before codex is seeded", () => {
+    const state = stateWith({ codexSeeded: false });
+    const codex = [character("林烬", "冷面热心")];
     const slots = buildPlannerContext(
-      stateWith({ codexSeeded: false }),
+      state,
       5,
-      [character("林烬", "冷面热心")],
+      codex,
+      buildNarrativeReadModel({ state, codexEntries: codex }),
     );
 
     expect(slots.protagonistState).toContain("旧角色当前现状");

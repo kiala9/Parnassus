@@ -29,6 +29,7 @@ import {
 import {
   emptyRuntimeState,
   type CodexEntry,
+  type OutlineDocument,
   type RuntimeState,
   type RuntimeStateDelta,
   type StagedOutline,
@@ -103,6 +104,11 @@ interface StandalonePipelineLike {
   applyStagedOutlineDelta?(delta: RuntimeStateDelta): RuntimeState
   applyTasteDelta?(delta: RuntimeStateDelta): RuntimeState
   applySecretDelta?(delta: RuntimeStateDelta): RuntimeState
+  /**
+   * Required for planner standalone: real Pipeline.enrichPlannerInputWithCodex
+   * rebuilds recentSummaries from this.outlineDocument (deletes caller slots).
+   */
+  setOutlineDocument?(doc: OutlineDocument | undefined): void
   dispatchStandalone(input: {
     agent: DispatchableToolAgent
     stage: StandaloneDispatchStage
@@ -1351,8 +1357,11 @@ export async function dispatchStandalone(
   if (agent !== 'planner' && agent !== 'auditor') {
     return { ok: false, error: `agent not dispatchable: ${agent}` }
   }
-  const pipeline = bookManager.getCurrent()?.pipeline
-  if (!pipeline) return { ok: false, error: 'no active book' }
+  // Pin a single BookView for the whole dispatch — never re-read focus after await
+  // (A→B switch would otherwise feed B's Codex into A's pipeline).
+  const book = bookManager.getCurrent()
+  if (!book?.pipeline) return { ok: false, error: 'no active book' }
+  const pipeline = book.pipeline
   try {
     if (agent === 'planner') {
       if (!pipeline.runtimeState || !pipeline.applyStagedOutlineDelta) {
@@ -1367,16 +1376,18 @@ export async function dispatchStandalone(
       const brief = args.brief === undefined ? undefined : String(args.brief)
       // Synthetic-run recording targets (CODEX-FIX #5: store is on the pipeline).
       const runArchiveStore = pipeline.runArchiveStore
-      const bookId = bookManager.getCurrent()?.summary.bookId ?? 'unknown'
+      const bookId = book.summary.bookId ?? 'unknown'
       const staged: number[] = []
       const failed: PlannerFailure[] = []
       const previews: string[] = []
       const stagedOutlines: StagedOutline[] = []
-      const currentForOutline = bookManager.getCurrent()
-      const outlineBookId = currentForOutline?.summary.bookId ?? bookId
+      const outlineBookId = book.summary.bookId ?? bookId
       const outlineDocument = outlineHandlers
         ? await loadOutlineBridgeDocument(outlineHandlers, outlineBookId, 'session-plan')
         : undefined
+      // Real Pipeline.dispatchStandalone(planner) strips caller recentSummaries
+      // and rebuilds from this.outlineDocument — pin the fresh doc before loop.
+      pipeline.setOutlineDocument?.(outlineDocument)
 
       // Per-chapter checklist streamed back to the consent card so it fills in
       // chapter-by-chapter (pending -> doing -> done) instead of flipping every
@@ -1389,21 +1400,23 @@ export async function dispatchStandalone(
       const emitProgress = () => onProgress?.(progressItems.map((it) => ({ ...it })))
       emitProgress()
 
+      const codexStore = book.codexStore
+      if (!codexStore) {
+        return { ok: false, error: 'plan requires CodexStore' }
+      }
+      const wordBudget = book.summary.chapterWordCount
+
       for (let i = 0; i < chapters.length; i++) {
         const chapter = chapters[i]!
         if (chatSignal?.aborted) break
         progressItems[i] = { label: progressItems[i]!.label, state: 'doing' }
         emitProgress()
         const state = pipeline.runtimeState()
-        const current = bookManager.getCurrent()
-        const wordBudget = current?.summary.chapterWordCount
-        const readModel = current?.codexStore
-          ? buildNarrativeReadModel({
-              state,
-              codexEntries: current.codexStore.list(),
-              ...(outlineDocument ? { outlineDocument } : {}),
-            })
-          : undefined
+        const readModel = buildNarrativeReadModel({
+          state,
+          codexEntries: codexStore.list(),
+          ...(outlineDocument ? { outlineDocument } : {}),
+        })
         const plannerInput = buildPlannerInput(
           state,
           chapter,
@@ -1596,13 +1609,10 @@ function executeClue(
   const readModel = current?.codexStore
     ? buildNarrativeReadModel({ state, codexEntries: current.codexStore.list() })
     : undefined
-  let secrets = readModel?.secrets
-  if (!secrets) {
-    if (state.codexSeeded) {
-      return { ok: false, error: 'recordClue requires CodexStore when codexSeeded=true' }
-    }
-    secrets = state.secrets ?? []
+  if (!readModel) {
+    return { ok: false, error: 'recordClue requires CodexStore' }
   }
+  const secrets = readModel.secrets
   const existingSecret = secrets.find((s) => s.id === args.secretId)
   if (!existingSecret) {
     return { ok: false, error: `unknown secretId: ${args.secretId}` }

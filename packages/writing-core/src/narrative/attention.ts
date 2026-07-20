@@ -1,6 +1,7 @@
 import type { RuntimeState, TemporalFact } from "@muses/writing-contracts";
 import type { RetrievalQuery } from "../memory/normalize.js";
 import { retrieve, type RankedFact, type RerankWeights } from "../memory/retrieval.js";
+import type { NarrativeReadModel } from "../memory/read-model.js";
 
 export type NarrativeTokenKind = "fact";
 
@@ -24,12 +25,13 @@ export function attendNarrative(
   query: NarrativeAttentionQuery,
   state: RuntimeState,
   weights?: RerankWeights,
+  readModel?: NarrativeReadModel,
 ): AttendedNarrativeToken[] {
   if (!isFactOnly(query.tokenKinds)) {
     throw new Error("attendNarrative: non-fact token kinds not implemented in slice 1a");
   }
 
-  return retrieve(query, state, weights).map((rankedFact) => ({
+  return retrieve(query, state, weights, readModel).map((rankedFact) => ({
     kind: "fact",
     fact: rankedFact.fact,
     score: rankedFact.score,

@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from "vitest";
+import { beforeEach, describe, expect, it, afterEach } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,18 @@ import { FileSystemSnapshotStore } from "../snapshot/fs-snapshot-store.js";
 import type { SnapshotStore } from "../snapshot/snapshot-store.js";
 import { AgentRegistry } from "./agent-registry.js";
 import { Pipeline } from "./pipeline.js";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
+
+let _emptyCodex: ReturnType<typeof emptyCodexStore>;
+
+beforeEach(() => {
+  _emptyCodex = emptyCodexStore();
+});
+
+afterEach(() => {
+  _emptyCodex?.dispose();
+});
+
 
 function buildHarness() {
   const bus = new EventBus();
@@ -58,7 +70,8 @@ describe("Pipeline.markCodexSeeded", () => {
       ...h,
       bookId: "book",
       initialState: { ...emptyRuntimeState(), codexSeeded: true },
-    });
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     // Pre-seed a snapshot so we can detect a re-commit by version bump.
     seedSnapshot(h.snapshotStore, 1);
@@ -80,7 +93,8 @@ describe("Pipeline.markCodexSeeded", () => {
       ...h,
       bookId: "book",
       initialState: emptyRuntimeState(),
-    });
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     const seeded = seedSnapshot(h.snapshotStore, 1);
 
@@ -110,7 +124,8 @@ describe("Pipeline.markCodexSeeded", () => {
         runtime: h.runtime,
         bookId: "book",
         initialState: emptyRuntimeState(),
-      });
+    codexStore: _emptyCodex.store,
+  });
       pipe.beginChapter(1);
       seedSnapshot(snapshotStore as unknown as InMemorySnapshotStore, 1);
       expect(pipe.runtimeState().codexSeeded).toBe(false);
@@ -146,7 +161,8 @@ describe("Pipeline.markCodexSeeded", () => {
         runtime: h.runtime,
         bookId: "book",
         initialState: emptyRuntimeState(),
-      });
+    codexStore: _emptyCodex.store,
+  });
       pipe.beginChapter(1);
       seedSnapshot(snapshotStore as unknown as InMemorySnapshotStore, 1);
 

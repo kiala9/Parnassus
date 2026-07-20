@@ -12,6 +12,7 @@ import {
   buildClosedContinuityCacheEntry,
   renderTruthExcerpt,
 } from "./continuity-gate.js";
+import { readModelFromState } from "../../test-support/read-model-from-state.js";
 import type { NarrativeReadModel } from "../memory/read-model.js";
 
 const warning: StoryConflictWarning = {
@@ -83,6 +84,7 @@ describe("buildContinuityAuditorInput", () => {
       raw as unknown as RuntimeState,
       { from: 1, to: 10 },
       { preflightWarnings: [], recalledFacts: [] },
+      readModelFromState(raw as unknown as RuntimeState),
     );
     expect(input.priorUnresolvedIssues).toEqual([]);
     expect(input.summaries).toEqual([]);
@@ -106,6 +108,7 @@ describe("buildContinuityAuditorInput", () => {
         preflightWarnings: [warning],
         recalledFacts: [{ chapter: 12, text: "主角立过誓" }],
       },
+      readModelFromState(state),
     );
     expect(input.chapterRange).toEqual({ from: 41, to: 50 });
     // only in-range summaries
@@ -130,6 +133,7 @@ describe("buildContinuityAuditorInput", () => {
       state,
       { from: 21, to: 31 },
       { preflightWarnings: [], recalledFacts: [] },
+      readModelFromState(state),
     );
     const consolidated = input.summaries.find((s) => s.chapter === 30);
     expect(consolidated?.kind).toBe("consolidated");
@@ -147,6 +151,7 @@ describe("buildContinuityAuditorInput", () => {
       state,
       { from: 41, to: 50 },
       { preflightWarnings: [], recalledFacts: [] },
+      readModelFromState(state),
     );
     // no kind / coversRange leakage on ordinary chapter entries
     expect(input.summaries).toEqual([{ chapter: 45, text: "主角在边关" }]);
@@ -155,13 +160,15 @@ describe("buildContinuityAuditorInput", () => {
 
 describe("buildContinuityAuditorInput — preflightSignals removal", () => {
   it("output has no preflightSignals field even when preflightWarnings is non-empty", () => {
+    const empty = stateWith({});
     const input = buildContinuityAuditorInput(
-      stateWith({}),
+      empty,
       { from: 41, to: 50 },
       {
         preflightWarnings: [warning],
         recalledFacts: [],
       },
+      readModelFromState(empty),
     );
     expect("preflightSignals" in input).toBe(false);
   });
@@ -221,7 +228,7 @@ describe("continuity-gate readModel routing", () => {
       ],
     });
 
-    const out = renderTruthExcerpt(state, { from: 25, to: 31 });
+    const out = renderTruthExcerpt(state, { from: 25, to: 31 }, readModelFromState(state));
 
     expect(out).toContain("第30章 遗老 逃出 塔基暗梯（原文：遗老们从各处暗梯逃出，有的被灵捕截下）");
     // Facts without a quote render as the bare triple, no dangling（原文：）
@@ -239,7 +246,7 @@ describe("continuity-gate readModel routing", () => {
       }],
     });
 
-    const out = renderTruthExcerpt(state, { from: 1, to: 6 });
+    const out = renderTruthExcerpt(state, { from: 1, to: 6 }, readModelFromState(state));
     const line = out.split("\n").find((l) => l.includes("甲 位于 乙"))!;
 
     expect(line.length).toBeLessThan(120);
@@ -258,19 +265,16 @@ describe("continuity-gate readModel routing", () => {
     expect(input.truthExcerpt).toContain("new-hook=progressing");
   });
 
-  it("fails loud when codexSeeded=true and readModel is missing", () => {
-    const state = staleState();
-    state.codexSeeded = true;
-    expect(() => renderTruthExcerpt(state, { from: 1, to: 6 })).toThrow(/codexSeeded=true|readModel not provided/);
-    expect(() => buildContinuityAuditorInput(state, { from: 1, to: 6 }, { preflightWarnings: [], recalledFacts: [] }))
-      .toThrow(/codexSeeded=true|readModel not provided/);
+  it("fails loud when readModel is missing regardless of codexSeeded", () => {
+    for (const seeded of [true, false]) {
+      const state = staleState();
+      state.codexSeeded = seeded;
+      expect(() => renderTruthExcerpt(state, { from: 1, to: 6 })).toThrow(/readModel not provided/);
+      expect(() => buildContinuityAuditorInput(state, { from: 1, to: 6 }, { preflightWarnings: [], recalledFacts: [] }))
+        .toThrow(/readModel not provided/);
+    }
   });
 
-  it("keeps legacy RuntimeState fallback when codexSeeded=false", () => {
-    const input = buildContinuityAuditorInput(staleState(), { from: 1, to: 6 }, { preflightWarnings: [], recalledFacts: [] });
-    expect(input.summaries).toEqual([{ chapter: 4, text: "旧摘要" }]);
-    expect(input.truthExcerpt).toContain("旧人[old]");
-  });
 });
 
 describe("continuity cache builders", () => {

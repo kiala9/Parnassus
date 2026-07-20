@@ -39,6 +39,7 @@ describe("usageScore", () => {
 import { recordFactUsage, foldUsageEvents, type FactUsageEvent } from "./reinforcement.js";
 import { applyDelta } from "../diff/apply-delta.js";
 import { emptyRuntimeState, type RuntimeState, type TemporalFact } from "@muses/writing-contracts";
+import { readModelFromState } from "../../test-support/read-model-from-state.js";
 import { retrieve } from "./retrieval.js";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
@@ -87,7 +88,7 @@ describe("foldUsageEvents (approve-time batch) + reinforcement raises rank", () 
         fact({ id: "f2", object: "黑钥匙" }),
       ],
     };
-    const before = retrieve({ atChapter: 5, purpose: "write_chapter", keywords: ["黑钥匙"] }, st);
+    const before = retrieve({ atChapter: 5, purpose: "write_chapter", keywords: ["黑钥匙"] }, st, undefined, readModelFromState(st));
     expect(before.map((r) => r.fact.id)).toEqual(["f1", "f2"]); // deterministic tie-break by id
 
     const buffer: FactUsageEvent[] = [
@@ -96,7 +97,7 @@ describe("foldUsageEvents (approve-time batch) + reinforcement raises rank", () 
     ];
     st = applyDelta(st, foldUsageEvents(st, buffer));
 
-    const after = retrieve({ atChapter: 5, purpose: "write_chapter", keywords: ["黑钥匙"] }, st);
+    const after = retrieve({ atChapter: 5, purpose: "write_chapter", keywords: ["黑钥匙"] }, st, undefined, readModelFromState(st));
     expect(after[0].fact.id).toBe("f2"); // reinforced fact now leads
     expect(before[0].fact.id).toBe("f1"); // sanity: order really changed
   });

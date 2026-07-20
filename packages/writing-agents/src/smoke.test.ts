@@ -10,9 +10,13 @@
  *   - degradation events fire when a route doesn't match
  */
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   AgentRegistry,
+  CodexStore,
   EventBus,
   InMemorySnapshotStore,
   Pipeline,
@@ -261,6 +265,7 @@ function buildBook(): {
   pipeline: Pipeline;
   bus: EventBus;
   snapshotStore: InMemorySnapshotStore;
+  dispose: () => void;
 } {
   const bus = new EventBus();
   const router = new Router({
@@ -323,6 +328,28 @@ function buildBook(): {
     ],
   };
 
+  const codexDir = mkdtempSync(join(tmpdir(), "muses-smoke-codex-"));
+  const codexStore = CodexStore.load(codexDir);
+  codexStore.create({
+    kind: "hook",
+    id: "codex:hook:h001",
+    name: "父亲案卷",
+    legacyKeys: ["hooks/H001"],
+    status: "active",
+    source: "manual",
+    data: {
+      description: "父亲案卷",
+      type: "mystery",
+      hookStatus: "planted",
+      startChapter: 0,
+      lastAdvancedChapter: 0,
+      expectedPayoff: "查明父亲死因",
+      payoffTiming: "mid-arc",
+      promoted: false,
+      coreHook: true,
+      dependsOn: [],
+    },
+  });
   const pipeline = new Pipeline({
     bus,
     router,
@@ -331,14 +358,27 @@ function buildBook(): {
     runtime: provider.runtime,
     bookId: "book-tunpian",
     initialState,
+    codexStore,
   });
 
-  return { pipeline, bus, snapshotStore };
+  return {
+    pipeline,
+    bus,
+    snapshotStore,
+    dispose: () => rmSync(codexDir, { recursive: true, force: true }),
+  };
 }
+
+const smokeDisposers: Array<() => void> = [];
+afterEach(() => {
+  for (const dispose of smokeDisposers.splice(0)) dispose();
+});
 
 describe("Muses P0 smoke test — full chain end-to-end", () => {
   it("runs plan → compose → write → halts at awaiting_review", async () => {
-    const { pipeline, bus } = buildBook();
+    const book = buildBook();
+    smokeDisposers.push(book.dispose);
+    const { pipeline, bus } = book;
     pipeline.beginChapter(1, "opening");
 
     const planResult = (await pipeline.plan({
@@ -383,7 +423,9 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
   });
 
   it("explicit invoke advances through extract → reconcile → audit", async () => {
-    const { pipeline } = buildBook();
+    const book = buildBook();
+    smokeDisposers.push(book.dispose);
+    const { pipeline } = book;
     pipeline.beginChapter(1, "opening");
     const planResult = (await pipeline.plan({
       chapterNumber: 1,
@@ -432,7 +474,9 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
   });
 
   it("approve applies proposal, commits snapshot, lands on completed", async () => {
-    const { pipeline, snapshotStore, bus } = buildBook();
+    const book = buildBook();
+    smokeDisposers.push(book.dispose);
+    const { pipeline, snapshotStore, bus } = book;
     pipeline.beginChapter(1, "opening");
 
     const planResult = (await pipeline.plan({
@@ -512,7 +556,9 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
   });
 
   it("emits a degradation event when no route matches", async () => {
-    const { pipeline, bus } = buildBook();
+    const book = buildBook();
+    smokeDisposers.push(book.dispose);
+    const { pipeline, bus } = book;
     // Use a non-opening tag — the writer route is opening-only, so other
     // chapter tags will hit the router fallback.
     pipeline.beginChapter(2, "buildup");

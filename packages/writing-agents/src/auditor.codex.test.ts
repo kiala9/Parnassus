@@ -50,14 +50,26 @@ function captureModule(
 }
 
 function buildInput(overrides: Partial<AuditorInput> = {}): AuditorInput {
-  return {
+  const currentTruth = overrides.currentTruth ?? emptyRuntimeState();
+  const { readModel: readModelOverride, ...rest } = overrides;
+  const base: AuditorInput = {
     chapterNumber: 4,
     chapterTitle: "测试章",
     chapterText: "正文。",
     memo: "## 当前任务\n测试。",
-    currentTruth: emptyRuntimeState(),
-    ...overrides,
+    currentTruth,
+    readModel: {
+      characters: currentTruth.characters ?? [],
+      hooks: currentTruth.hooks ?? [],
+      secrets: currentTruth.secrets ?? [],
+      summaries: currentTruth.summaries ?? [],
+    },
+    ...rest,
   };
+  if ("readModel" in overrides) {
+    return { ...base, readModel: readModelOverride };
+  }
+  return base;
 }
 
 function ch(name: string, forbiddenWords: string[], revealChapter?: number): CodexEntry {

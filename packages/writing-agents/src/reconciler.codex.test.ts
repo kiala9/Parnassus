@@ -248,6 +248,7 @@ describe("ReconcilerAgent typed codex emission", () => {
 
   it("keeps the V1 compatibility runtime delta when the book is not seeded", async () => {
     const store = tmpStore();
+    const currentTruth = emptyRuntimeState();
     const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
       okResult(runtimeResponse()),
     );
@@ -255,8 +256,12 @@ describe("ReconcilerAgent typed codex emission", () => {
     const proposal = await new ReconcilerAgent().invoke({
       chapterNumber: 3,
       candidates: emptyCandidates(),
-      currentTruth: emptyRuntimeState(),
+      currentTruth,
       codexStore: store,
+      readModel: buildNarrativeReadModel({
+        state: currentTruth,
+        codexEntries: store.list(),
+      }),
     }, buildCtx(runtime));
 
     expect(proposal.codexOps).toBeUndefined();
@@ -267,6 +272,22 @@ describe("ReconcilerAgent typed codex emission", () => {
       currentLocation: "北境",
       currentState: "受伤",
     });
+  });
+
+  it("fails loud without readModel even when the book is not seeded", async () => {
+    const store = tmpStore();
+    const runtime = new MockAgentRuntime().onAgent("reconciler", () =>
+      okResult(runtimeResponse()),
+    );
+
+    await expect(
+      new ReconcilerAgent().invoke({
+        chapterNumber: 3,
+        candidates: emptyCandidates(),
+        currentTruth: emptyRuntimeState(),
+        codexStore: store,
+      }, buildCtx(runtime)),
+    ).rejects.toThrow(/resolveChars: readModel not provided/);
   });
 
   it("keeps new characters in pending draft proposals and never writes the store", async () => {

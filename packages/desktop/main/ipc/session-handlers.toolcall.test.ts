@@ -159,6 +159,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
       getCurrent: () => ({
         summary: { path: join(tmp, 'book'), bookId: 'b1' },
         pipeline,
+        codexStore: { list: () => [] },
       }),
     }
   }
@@ -214,6 +215,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
     const runtimeState = plannerRuntimeState()
     const currentBook = {
       summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      codexStore: { list: () => [] },
       pipeline: {
         dispatchStandalone: dispatchStandaloneMock,
         applyStagedOutlineDelta,
@@ -421,6 +423,32 @@ describe('session-handlers orchestrator tool-call gate', () => {
 
     expect(out.ok).toBe(false)
     expect(out.error).toContain('bad chapterRange')
+    expect(dispatchStandaloneMock).not.toHaveBeenCalled()
+    expect(applyStagedOutlineDelta).not.toHaveBeenCalled()
+  })
+
+  it('plan fails loud before the chapter loop when CodexStore is missing', async () => {
+    const runtimeState = plannerRuntimeState()
+    const dispatchStandaloneMock = vi.fn(async () => plannerOutputFor(2))
+    const applyStagedOutlineDelta = vi.fn((delta: RuntimeStateDelta) => runtimeState)
+
+    const out = await dispatchStandalone(
+      {
+        getCurrent: () => ({
+          summary: { path: join(tmp, 'book'), bookId: 'b1' },
+          pipeline: {
+            dispatchStandalone: dispatchStandaloneMock,
+            applyStagedOutlineDelta,
+            runtimeState: () => runtimeState,
+          },
+        }),
+      } as never,
+      'planner',
+      { chapterRange: '2-3', brief: 'x' },
+      'sess',
+    )
+
+    expect(out).toEqual({ ok: false, error: 'plan requires CodexStore' })
     expect(dispatchStandaloneMock).not.toHaveBeenCalled()
     expect(applyStagedOutlineDelta).not.toHaveBeenCalled()
   })
@@ -942,6 +970,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
     const applySecretDelta = vi.fn()
     const currentBook = {
       summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      codexStore: { list: () => [] },
       pipeline: {
         runtimeState: () => runtimeState,
         dispatchStandalone: async () => ({}),
@@ -960,22 +989,37 @@ describe('session-handlers orchestrator tool-call gate', () => {
   })
 
   it('PM-6 recordClue routes to pipeline.applySecretDelta and returns clue text', async () => {
-    const existingSecret = {
-      id: 'secret-1',
-      text: '凶手是管家老周',
-      revealChapter: 12,
-      status: 'hidden' as const,
-      clues: [],
+    const codexSecret: CodexEntry = {
+      id: 'codex:secret:secret-1',
+      kind: 'secret',
+      name: '凶手是管家老周',
+      version: 1,
+      aliases: [],
+      tags: [],
+      status: 'active',
+      links: [],
+      source: 'migrated',
+      legacyKeys: ['secrets/secret-1'],
       createdAt: '2026-06-03T00:00:00.000Z',
+      updatedAt: '2026-06-03T00:00:00.000Z',
+      data: {
+        text: '凶手是管家老周',
+        secretKind: 'culprit',
+        revealChapter: 12,
+        status: 'hidden',
+        clues: [],
+        authorApproved: false,
+      },
     }
     const runtimeState = {
       ...emptyRuntimeState(),
       worldClock: { currentChapter: 7 },
-      secrets: [existingSecret],
+      secrets: [],
     }
     let captured: RuntimeStateDelta | undefined
     const currentBook = {
       summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      codexStore: { list: () => [codexSecret] },
       pipeline: {
         runtimeState: () => runtimeState,
         dispatchStandalone: async () => ({}),
@@ -999,7 +1043,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
     expect(assistantText).toContain('鞋印方向不对')
   })
 
-  it('PM-6 recordClue uses read-model secrets when codexSeeded=true', async () => {
+  it('PM-6 recordClue uses read-model secrets unconditionally (even when codexSeeded=false)', async () => {
     const staleSecret = {
       id: 'secret-1',
       text: '旧秘密文本',
@@ -1032,7 +1076,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
     }
     const runtimeState = {
       ...emptyRuntimeState(),
-      codexSeeded: true,
+      codexSeeded: false,
       worldClock: { currentChapter: 7 },
       secrets: [staleSecret],
     }

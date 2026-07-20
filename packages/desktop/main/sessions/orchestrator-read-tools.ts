@@ -23,18 +23,17 @@ function planStub(chapter: number) {
   return { frontmatter: { chapter, threadRefs: [] as string[] }, body: '' }
 }
 
-function readModelFor(ctx: ReadToolContext): NarrativeReadModel | undefined {
-  if (!ctx.state.codexSeeded && !ctx.codexEntries) return undefined
-  return ctx.codexEntries
-    ? buildNarrativeReadModel({
-        state: ctx.state,
-        codexEntries: ctx.codexEntries,
-        ...(ctx.outlineDocument ? { outlineDocument: ctx.outlineDocument } : {}),
-      })
-    : buildNarrativeReadModel({
-        state: ctx.state,
-        ...(ctx.outlineDocument ? { outlineDocument: ctx.outlineDocument } : {}),
-      })
+function readModelFor(ctx: ReadToolContext): NarrativeReadModel {
+  if (!ctx.codexEntries) {
+    throw new Error(
+      "orchestrator-read-tools: codexEntries required for narrative read model",
+    )
+  }
+  return buildNarrativeReadModel({
+    state: ctx.state,
+    codexEntries: ctx.codexEntries,
+    ...(ctx.outlineDocument ? { outlineDocument: ctx.outlineDocument } : {}),
+  })
 }
 
 function renderFacts(ranked: RankedFact[]): string {
@@ -49,7 +48,7 @@ function getProjectContext(args: { atChapter?: number }, ctx: ReadToolContext): 
     state: ctx.state,
     plan: planStub(atChapter) as never,
     atChapter,
-    ...(readModel ? { readModel } : {}),
+    readModel,
   })
   const items: ContextItem[] = [...compiled.longTerm, ...compiled.recent, ...compiled.query]
   const lines = items.map((i) => `[${i.layer}] ${i.excerpt}（${i.reason}）`)

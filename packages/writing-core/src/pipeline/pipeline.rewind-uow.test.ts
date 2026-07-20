@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
   existsSync,
   mkdirSync,
@@ -28,6 +28,18 @@ import { FileSystemSnapshotStore } from "../snapshot/fs-snapshot-store.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
 import { AgentRegistry, type AgentHandler } from "./agent-registry.js";
 import { Pipeline } from "./pipeline.js";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
+
+let _emptyCodex: ReturnType<typeof emptyCodexStore>;
+
+beforeEach(() => {
+  _emptyCodex = emptyCodexStore();
+});
+
+afterEach(() => {
+  _emptyCodex?.dispose();
+});
+
 
 const dirs: string[] = [];
 
@@ -552,7 +564,8 @@ describe("Pipeline rewind UoW (bookTransactionContext.rewind)", () => {
       runtime: new MockAgentRuntime(),
       bookId: "mem-book",
       initialState: base,
-    });
+    codexStore: _emptyCodex.store,
+  });
     pipe.rewind(1, "user");
     expect(snapshotStore.get(2)).toBeUndefined();
     expect(pipe.chapter()).toBe(1);

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
   existsSync,
   mkdirSync,
@@ -28,6 +28,18 @@ import { FileSystemSnapshotStore } from "../snapshot/fs-snapshot-store.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
 import { AgentRegistry, type AgentHandler } from "./agent-registry.js";
 import { Pipeline } from "./pipeline.js";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
+
+let _emptyCodex: ReturnType<typeof emptyCodexStore>;
+
+beforeEach(() => {
+  _emptyCodex = emptyCodexStore();
+});
+
+afterEach(() => {
+  _emptyCodex?.dispose();
+});
+
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -61,6 +73,7 @@ function makePipe(options?: {
     bookId: "book-refresh",
     initialState: options?.initialState ?? emptyRuntimeState(),
     initialChapter: options?.initialChapter ?? 0,
+    codexStore: _emptyCodex.store,
   });
   return { pipe, registry, bus };
 }

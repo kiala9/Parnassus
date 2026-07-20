@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { beforeEach, afterEach, describe, expect, it } from "vitest";
 import {
   emptyRuntimeState,
   type ContinuityAuditCacheEntry,
@@ -14,6 +14,18 @@ import { Router } from "../routing/router.js";
 import type { ChapterSnapshot, SnapshotStore } from "../snapshot/snapshot-store.js";
 import { AgentRegistry } from "./agent-registry.js";
 import { Pipeline } from "./pipeline.js";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
+
+let _emptyCodex: ReturnType<typeof emptyCodexStore>;
+
+beforeEach(() => {
+  _emptyCodex = emptyCodexStore();
+});
+
+afterEach(() => {
+  _emptyCodex?.dispose();
+});
+
 
 function fakeSnapshotStore(): SnapshotStore & { committed: ChapterSnapshot[] } {
   const committed: ChapterSnapshot[] = [];
@@ -45,6 +57,7 @@ function buildPipeline(initialState: RuntimeState, snapshotStore = fakeSnapshotS
     runtime: new MockAgentRuntime(),
     bookId: "book-curator",
     initialState,
+    codexStore: _emptyCodex.store,
   });
 }
 

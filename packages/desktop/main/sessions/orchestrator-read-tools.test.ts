@@ -20,7 +20,7 @@ function codexEntries(): CodexEntry[] {
     },
     {
       id: 'codex:secret:s1', kind: 'secret', name: '新秘密', version: 1, aliases: [], tags: [], status: 'active', links: [], source: 'migrated', legacyKeys: ['secrets/s1'], createdAt: 't', updatedAt: 't',
-      data: { text: '新秘密', secretKind: 'culprit', revealChapter: 12, status: 'hidden', clues: [] },
+      data: { text: '新秘密', secretKind: 'culprit', revealChapter: 12, status: 'hidden', clues: [], authorApproved: false },
     },
   ] as CodexEntry[]
 }
@@ -91,9 +91,9 @@ function outlineDocWithSummary(item: ChapterSummary): OutlineDocument {
 }
 
 describe('executeReadTool readModel routing', () => {
-  it('uses codexEntries for hooks and secrets when codexSeeded=true', () => {
+  it('uses Codex entries for hooks/secrets even when RuntimeState is stale and unseeded', () => {
     const s = state({
-      codexSeeded: true,
+      codexSeeded: false,
       hooks: [{ id: 'old', description: '旧伏笔', status: 'progressing', type: 'mystery', startChapter: 1, lastAdvancedChapter: 1, expectedPayoff: 'x', payoffTiming: 'near-term', promoted: false, coreHook: false, dependsOn: [] }],
       secrets: [{ id: 'old-secret', text: '旧秘密', revealChapter: 9, status: 'hidden', clues: [], createdAt: 't' }],
     })
@@ -105,14 +105,15 @@ describe('executeReadTool readModel routing', () => {
     expect(secrets.text).not.toContain('旧秘密')
   })
 
-  it('fails loud when codexSeeded=true but codexEntries are missing', () => {
-    const s = state({ codexSeeded: true })
-    expect(() => executeReadTool('getSecrets', {}, { state: s, currentChapter: 9 })).toThrow(/codexSeeded=true|codexEntries|readModel/)
+  it('fails loud when codexEntries are missing regardless of codexSeeded', () => {
+    const seeded = state({ codexSeeded: true })
+    const unseeded = state({ codexSeeded: false })
+    expect(() => executeReadTool('getSecrets', {}, { state: seeded, currentChapter: 9 })).toThrow(/codexEntries required/)
+    expect(() => executeReadTool('getSecrets', {}, { state: unseeded, currentChapter: 9 })).toThrow(/codexEntries required/)
   })
 
-  it('uses outline summaries for codex-seeded project context', () => {
+  it('uses outline summaries for project context', () => {
     const s = state({
-      codexSeeded: true,
       summaries: [summary(4, 'legacy stale event')],
     })
     const r = executeReadTool('getProjectContext', {}, {
@@ -132,7 +133,11 @@ describe('executeReadTool getFactsAbout', () => {
       fact({ id: 'live', validFrom: 2, sourceChapter: 6 }),
       fact({ id: 'future', validFrom: 12, sourceChapter: 12, object: '真相' }),
     ] })
-    const r = executeReadTool('getFactsAbout', { subject: '小林' }, { state: s, currentChapter: 8 })
+    const r = executeReadTool('getFactsAbout', { subject: '小林' }, {
+      state: s,
+      currentChapter: 8,
+      codexEntries: [],
+    })
     expect(r.usedFactIds).toContain('live')
     expect(r.usedFactIds).not.toContain('future')
     expect(r.text.length).toBeGreaterThan(0)
@@ -143,7 +148,11 @@ describe('executeReadTool getProjectContext', () => {
   it('returns compiled three-layer text + usedFactIds from fact items', () => {
     const s = state({ bookBible: { storyFrame: '少年逆袭', volumeMap: '', roles: '', bookRules: '灵脉不可逆流', rawPendingHooks: '' },
       temporalFacts: [fact({ id: 'wr', predicate: '规则', object: '灵脉不可逆流', provenance: 'authored' })] })
-    const r = executeReadTool('getProjectContext', {}, { state: s, currentChapter: 8 })
+    const r = executeReadTool('getProjectContext', {}, {
+      state: s,
+      currentChapter: 8,
+      codexEntries: [],
+    })
     expect(r.text).toContain('灵脉')
     expect(Array.isArray(r.usedFactIds)).toBe(true)
   })
@@ -157,12 +166,35 @@ describe('executeReadTool readBible + readHooksNear', () => {
     expect(r.text).toContain('灵脉不可逆流')
     expect(r.usedFactIds).toEqual([])
   })
-  it('readHooksNear lists active hooks only', () => {
-    const s = state({ hooks: [
-      { id: 'act', description: '黑伞人身份', status: 'near_payoff', type: 'mystery', startChapter: 1, lastAdvancedChapter: 5, expectedPayoff: 'x', payoffTiming: 'mid-arc', promoted: false, coreHook: false, dependsOn: [] },
-      { id: 'done', description: '旧伤', status: 'resolved', type: 'mystery', startChapter: 1, lastAdvancedChapter: 2, expectedPayoff: 'y', payoffTiming: 'near-term', promoted: false, coreHook: false, dependsOn: [] },
-    ] })
-    const r = executeReadTool('readHooksNear', {}, { state: s, currentChapter: 8 })
+  it('readHooksNear lists active hooks from Codex projection only', () => {
+    const s = state({
+      hooks: [
+        { id: 'act', description: '黑伞人身份', status: 'near_payoff', type: 'mystery', startChapter: 1, lastAdvancedChapter: 5, expectedPayoff: 'x', payoffTiming: 'mid-arc', promoted: false, coreHook: false, dependsOn: [] },
+        { id: 'done', description: '旧伤', status: 'resolved', type: 'mystery', startChapter: 1, lastAdvancedChapter: 2, expectedPayoff: 'y', payoffTiming: 'near-term', promoted: false, coreHook: false, dependsOn: [] },
+      ],
+    })
+    const r = executeReadTool('readHooksNear', {}, {
+      state: s,
+      currentChapter: 8,
+      codexEntries: [
+        {
+          id: 'codex:hook:act', kind: 'hook', name: '黑伞', version: 1, aliases: [], tags: [], status: 'active', links: [],
+          source: 'migrated', legacyKeys: ['hooks/act'], createdAt: 't', updatedAt: 't',
+          data: {
+            description: '黑伞人身份', type: 'mystery', startChapter: 1, expectedPayoff: 'x', payoffTiming: 'mid-arc',
+            hookStatus: 'near_payoff', lastAdvancedChapter: 5,
+          },
+        },
+        {
+          id: 'codex:hook:done', kind: 'hook', name: '旧伤', version: 1, aliases: [], tags: [], status: 'active', links: [],
+          source: 'migrated', legacyKeys: ['hooks/done'], createdAt: 't', updatedAt: 't',
+          data: {
+            description: '旧伤', type: 'mystery', startChapter: 1, expectedPayoff: 'y', payoffTiming: 'near-term',
+            hookStatus: 'resolved', lastAdvancedChapter: 2,
+          },
+        },
+      ] as CodexEntry[],
+    })
     expect(r.text).toContain('黑伞人身份')
     expect(r.text).not.toContain('旧伤')
   })
@@ -200,29 +232,44 @@ it("PM-5b getTasteRules returns computed corpus rules when the ledger is empty",
 });
 
 it('PM-6 getSecrets returns empty ledger message', () => {
-  const out = executeReadTool('getSecrets', {}, { state: emptyRuntimeState(), currentChapter: 9 })
+  const out = executeReadTool('getSecrets', {}, {
+    state: emptyRuntimeState(),
+    currentChapter: 9,
+    codexEntries: [],
+  })
   expect(out.text).toBe('（暂无秘密账本）')
   expect(out.usedFactIds).toEqual([])
 })
 
 it('PM-6 getSecrets renders id, reveal chapter, and clue text', () => {
-  const s = state({
-    secrets: [
+  const out = executeReadTool('getSecrets', {}, {
+    state: emptyRuntimeState(),
+    currentChapter: 9,
+    codexEntries: [
       {
-        id: 'secret-1',
-        text: '凶手是管家老周',
-        kind: 'culprit',
-        revealChapter: 12,
-        status: 'hidden',
-        clues: [
-          { id: 'clue-1', text: '鞋印方向不对', plantedChapter: 3 },
-        ],
-        createdAt: '2026-06-03T00:00:00.000Z',
+        id: 'codex:secret:secret-1',
+        kind: 'secret',
+        name: '凶手',
+        version: 1,
+        aliases: [],
+        tags: [],
+        status: 'active',
+        links: [],
+        source: 'migrated',
+        legacyKeys: ['secrets/secret-1'],
+        createdAt: 't',
+        updatedAt: 't',
+        data: {
+          text: '凶手是管家老周',
+          secretKind: 'culprit',
+          status: 'hidden',
+          revealChapter: 12,
+          clues: [{ id: 'clue-1', text: '鞋印方向不对', plantedChapter: 3 }],
+          authorApproved: false,
+        },
       },
-    ],
+    ] as CodexEntry[],
   })
-
-  const out = executeReadTool('getSecrets', {}, { state: s, currentChapter: 9 })
 
   expect(out.text).toContain('id=secret-1')
   expect(out.text).toContain('第12章揭')
@@ -230,28 +277,56 @@ it('PM-6 getSecrets renders id, reveal chapter, and clue text', () => {
 })
 
 it('PM-6 getSecrets filters by status', () => {
-  const s = state({
-    secrets: [
+  const out = executeReadTool('getSecrets', { status: 'revealed' }, {
+    state: emptyRuntimeState(),
+    currentChapter: 9,
+    codexEntries: [
       {
-        id: 'secret-hidden',
-        text: '未揭晓秘密',
-        revealChapter: 12,
-        status: 'hidden',
-        clues: [],
-        createdAt: '2026-06-03T00:00:00.000Z',
+        id: 'codex:secret:secret-hidden',
+        kind: 'secret',
+        name: '隐',
+        version: 1,
+        aliases: [],
+        tags: [],
+        status: 'active',
+        links: [],
+        source: 'migrated',
+        legacyKeys: ['secrets/secret-hidden'],
+        createdAt: 't',
+        updatedAt: 't',
+        data: {
+          text: '未揭晓秘密',
+          secretKind: 'other',
+          status: 'hidden',
+          revealChapter: 12,
+          clues: [],
+          authorApproved: false,
+        },
       },
       {
-        id: 'secret-revealed',
-        text: '已揭晓秘密',
-        revealChapter: 5,
-        status: 'revealed',
-        clues: [],
-        createdAt: '2026-06-03T00:00:00.000Z',
+        id: 'codex:secret:secret-revealed',
+        kind: 'secret',
+        name: '显',
+        version: 1,
+        aliases: [],
+        tags: [],
+        status: 'active',
+        links: [],
+        source: 'migrated',
+        legacyKeys: ['secrets/secret-revealed'],
+        createdAt: 't',
+        updatedAt: 't',
+        data: {
+          text: '已揭晓秘密',
+          secretKind: 'other',
+          status: 'revealed',
+          revealChapter: 5,
+          clues: [],
+          authorApproved: false,
+        },
       },
-    ],
+    ] as CodexEntry[],
   })
-
-  const out = executeReadTool('getSecrets', { status: 'revealed' }, { state: s, currentChapter: 9 })
 
   expect(out.text).toContain('已揭晓秘密')
   expect(out.text).not.toContain('未揭晓秘密')

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { beforeEach, describe, it, expect, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +11,17 @@ import { AgentRegistry } from './agent-registry.js'
 import { Pipeline } from './pipeline.js'
 import { CodexStore } from '../codex/fs-codex-store.js'
 import { codexEntryFilename } from '../codex/codex-id.js'
+import { emptyCodexStore } from '../../test-support/empty-codex-store.js'
+
+let _emptyCodex: ReturnType<typeof emptyCodexStore>;
+
+beforeEach(() => {
+  _emptyCodex = emptyCodexStore();
+});
+
+afterEach(() => {
+  _emptyCodex?.dispose();
+});
 
 const ROUTER_CONFIG: RouterConfig = {
   defaults: { provider: 'mock', model: 'mock-model', temperature: 0.7 },
@@ -31,6 +42,7 @@ function buildPipeline(): Pipeline {
       tokens: { prompt: 1, completion: 1 },
     })),
     bookId: 'book-1',
+    codexStore: _emptyCodex.store,
   })
 }
 

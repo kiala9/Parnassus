@@ -7,7 +7,7 @@
  * sites' cause mapping.
  */
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, afterEach, describe, expect, it } from "vitest";
 import type { AgentName, AuditIssue, AuditReport, RouterConfig } from "@muses/writing-contracts";
 import { EventBus } from "../events/event-bus.js";
 import { Router } from "../routing/router.js";
@@ -18,7 +18,19 @@ import { InMemoryDraftStore } from "../draft/draft-store.js";
 import { AgentRegistry, type AgentContext, type AgentHandler } from "./agent-registry.js";
 import type { PipelineDraftEvent } from "./draft-events.js";
 import { Pipeline } from "./pipeline.js";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
 
+
+
+let _emptyCodex: ReturnType<typeof emptyCodexStore>;
+
+beforeEach(() => {
+  _emptyCodex = emptyCodexStore();
+});
+
+afterEach(() => {
+  _emptyCodex?.dispose();
+});
 const WRITER_TEXT = "正文足够长的一段，通过空文本检查。";
 
 function buildHarness() {
@@ -102,7 +114,9 @@ function registerBaseChain(h: ReturnType<typeof buildHarness>): void {
 }
 
 function buildPipeline(h: ReturnType<typeof buildHarness>) {
-  const pipe = new Pipeline({ ...h, bookId: "book-cause" });
+  const pipe = new Pipeline({ ...h, bookId: "book-cause" ,
+    codexStore: _emptyCodex.store,
+  });
   const events: PipelineDraftEvent[] = [];
   pipe.setDraftEventSink((e) => events.push(e));
   pipe.setActiveRunId("run-cause-1");

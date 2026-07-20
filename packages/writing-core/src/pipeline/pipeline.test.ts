@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
   existsSync,
   mkdtempSync,
@@ -47,7 +47,19 @@ import {
   buildComposerSourcesForTest,
   extractionCacheKey,
 } from "./pipeline.js";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
+
 import { synthesizeTargetedAudit } from "./revise-verification.js";
+
+let _emptyCodex: ReturnType<typeof emptyCodexStore>;
+
+beforeEach(() => {
+  _emptyCodex = emptyCodexStore();
+});
+
+afterEach(() => {
+  _emptyCodex?.dispose();
+});
 
 const EMPTY_HOOK_TABLE = `| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |`;
@@ -225,7 +237,9 @@ describe("Pipeline", () => {
     h.registry.register(
       makeLlmHandler("writer", { chapterText: "第一章正文" }),
     );
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1, "buildup");
     await pipe.plan({ chapter: 1 });
     // Subproject E: planner halts at the memo-approval gate. The user
@@ -252,7 +266,9 @@ describe("Pipeline", () => {
     );
     h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -278,7 +294,9 @@ describe("Pipeline", () => {
     h.registry.register(makeLlmHandler("extractor", {}));
     h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -316,7 +334,9 @@ describe("Pipeline", () => {
         rawResponse: "",
       }),
     );
-    const pipe = new Pipeline({ ...h, bookId: "book-revised-title" });
+    const pipe = new Pipeline({ ...h, bookId: "book-revised-title" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -413,7 +433,9 @@ describe("Pipeline", () => {
         };
       },
     });
-    const pipe = new Pipeline({ ...h, bookId: "book-revise-p7-3" });
+    const pipe = new Pipeline({ ...h, bookId: "book-revise-p7-3" ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(1);
     pipe.applyTasteDelta({
@@ -520,7 +542,9 @@ describe("Pipeline", () => {
     h.registry.register(makeLlmHandler("extractor", {}));
     h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(1);
     await pipe.plan({});
@@ -544,7 +568,9 @@ describe("Pipeline", () => {
   it("beginChapter refuses to clear an active chapter cycle", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("planner", {}));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     expect(() => pipe.beginChapter(2)).toThrow(/only allowed at idle/i);
@@ -567,7 +593,9 @@ describe("Pipeline", () => {
         rawResponse: "",
       }),
     );
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(1);
     await pipe.plan({});
@@ -598,7 +626,9 @@ describe("Pipeline", () => {
     h.registry.register(makeLlmHandler("extractor", {}));
     h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -624,7 +654,9 @@ describe("Pipeline", () => {
     h.registry.register(makeLlmHandler("extractor", {}));
     h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -641,7 +673,9 @@ describe("Pipeline", () => {
 
   it("throws if an unregistered agent is invoked", async () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await expect(pipe.plan({})).rejects.toThrow(/planner.*not registered/i);
   });
@@ -650,7 +684,9 @@ describe("Pipeline", () => {
 describe("Pipeline.skipPlanning (Subproject B)", () => {
   it("transitions idle → awaiting_compose with chapter set", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.skipPlanning(5, "climax");
     expect(pipe.phase()).toBe("awaiting_compose");
     expect(pipe.chapter()).toBe(5);
@@ -669,7 +705,9 @@ describe("Pipeline.skipPlanning (Subproject B)", () => {
   it("refuses to skip from non-idle phase", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("planner", {}));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({}); // advance past idle to awaiting_plan_review (Subproject E)
     expect(pipe.phase()).toBe("awaiting_plan_review");
@@ -686,7 +724,9 @@ describe("Pipeline.skipPlanning (Subproject B)", () => {
     h.registry.register(makeLlmHandler("extractor", {}));
     h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -707,7 +747,9 @@ describe("Pipeline.skipPlanning (Subproject B)", () => {
 describe("Pipeline.applyStagedOutlineDelta", () => {
   it("persists to the snapshot store", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-staged-outline" });
+    const pipe = new Pipeline({ ...h, bookId: "book-staged-outline" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
 
     pipe.applyStagedOutlineDelta({
@@ -739,7 +781,8 @@ describe("Pipeline.markStagedOutlineConsumed", () => {
       ...h,
       bookId: "book-staged-claim",
       initialState: runtimeStateWithStagedOutline(2),
-    });
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.skipPlanning(2, "buildup");
     (pipe as Pipeline & { markStagedOutlineConsumed(chapter: number): void })
@@ -760,7 +803,8 @@ describe("Pipeline.markStagedOutlineConsumed", () => {
       ...h,
       bookId: "book-staged-claim",
       initialState: runtimeStateWithStagedOutline(2),
-    });
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.skipPlanning(2, "buildup");
     (pipe as Pipeline & { markStagedOutlineConsumed(chapter: number): void })
@@ -792,7 +836,8 @@ describe("Pipeline.markStagedOutlineConsumed", () => {
       ...h,
       bookId: "book-staged-claim",
       initialState,
-    });
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.skipPlanning(2, "buildup");
     (pipe as Pipeline & { markStagedOutlineConsumed(chapter: number): void })
@@ -808,7 +853,9 @@ describe("Pipeline.importChapter (Subproject B)", () => {
   it("transitions idle → awaiting_review with text populated", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("extractor", { chapter: 1, characterActions: [] }));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.importChapter({ chapter: 1, text: "用户自带的章节正文。", tag: "buildup" });
     expect(pipe.phase()).toBe("awaiting_review");
     expect(pipe.chapter()).toBe(1);
@@ -821,7 +868,9 @@ describe("Pipeline.importChapter (Subproject B)", () => {
 
   it("rejects empty text", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     expect(() => pipe.importChapter({ chapter: 1, text: "" })).toThrow(
       /text must be non-empty/i,
     );
@@ -835,7 +884,9 @@ describe("Pipeline.importChapter (Subproject B)", () => {
   it("refuses to import from non-idle phase", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("planner", {}));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({}); // advance to awaiting_plan_review (Subproject E)
     expect(() =>
@@ -848,7 +899,9 @@ describe("Pipeline.auditOnly (Subproject B)", () => {
   it("transitions awaiting_review → awaiting_audit", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.importChapter({ chapter: 1, text: "用户自带的章节正文。" });
     expect(pipe.phase()).toBe("awaiting_review");
 
@@ -864,7 +917,9 @@ describe("Pipeline.auditOnly (Subproject B)", () => {
 
   it("refuses to audit-only from non-review phase", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     // Still at idle — illegal source for the new transition.
     expect(() => pipe.auditOnly()).toThrow(/illegal pipeline transition/i);
   });
@@ -873,7 +928,9 @@ describe("Pipeline.auditOnly (Subproject B)", () => {
 describe("Pipeline.rehydrateForRetry", () => {
   it("restores cached state and forces phase to awaiting_audit", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-retry-rehydrate" });
+    const pipe = new Pipeline({ ...h, bookId: "book-retry-rehydrate" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.resetAfterAbort();
 
     pipe.rehydrateForRetry({
@@ -901,7 +958,9 @@ describe("Pipeline.rehydrateForRetry", () => {
         return { chapterText: "完整正文" };
       },
     });
-    const pipe = new Pipeline({ ...h, bookId: "book-retry-continuation" });
+    const pipe = new Pipeline({ ...h, bookId: "book-retry-continuation" ,
+    codexStore: _emptyCodex.store,
+  });
     const pipeWithContinuation = pipe as PipelineWithResumeContinuationForTest;
     pipe.resetAfterAbort();
     pipe.rehydrateForRetry({
@@ -928,7 +987,8 @@ describe("Pipeline.rehydrateForRetry", () => {
         worldClock: { currentChapter: 12 },
         lastValidContinuityAuditChapter: 12,
       },
-    });
+    codexStore: _emptyCodex.store,
+  });
     pipe.resetAfterAbort();
 
     pipe.rehydrateForRetry({
@@ -947,7 +1007,9 @@ describe("Pipeline.rehydrateForRetry", () => {
 describe("Pipeline.loadRevisionSnapshot", () => {
   it("restores draft + proposal + audit and re-enters awaiting_decisions so approve() works", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-revision-snapshot" });
+    const pipe = new Pipeline({ ...h, bookId: "book-revision-snapshot" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.resetAfterAbort();
     const c = pipe.chapter();
 
@@ -978,7 +1040,9 @@ describe("Pipeline.reject archive integration", () => {
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
 
     const archiveStore = new InMemoryArchiveStore();
-    const pipe = new Pipeline({ ...h, bookId: "book-1", archiveStore });
+    const pipe = new Pipeline({ ...h, bookId: "book-1", archiveStore ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(1);
     await pipe.plan({});
@@ -1027,7 +1091,9 @@ describe("Pipeline.reject archive integration", () => {
     h.registry.register(makeLlmHandler("reconciler", makeProposal(1)));
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
     // No archiveStore wired — Pipeline falls back to NoopArchiveStore.
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(1);
     await pipe.plan({});
@@ -1068,7 +1134,9 @@ describe("Pipeline.rejectConsolidation archive integration", () => {
     h.registry.register(makeLlmHandler("consolidator", consolidationProposal));
 
     const archiveStore = new InMemoryArchiveStore();
-    const pipe = new Pipeline({ ...h, bookId: "book-1", archiveStore });
+    const pipe = new Pipeline({ ...h, bookId: "book-1", archiveStore ,
+    codexStore: _emptyCodex.store,
+  });
 
     await pipe.consolidate({});
     expect(pipe.pendingConsolidationProposal()).toBeDefined();
@@ -1118,7 +1186,9 @@ describe("Pipeline.createBook Hook projection", () => {
         rawResponse: "raw",
       }),
     );
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
 
     const proposal = await pipe.createBook({
       bookTitle: "T",
@@ -1155,7 +1225,9 @@ describe("Pipeline.rejectBookBible archive integration", () => {
     );
 
     const archiveStore = new InMemoryArchiveStore();
-    const pipe = new Pipeline({ ...h, bookId: "book-1", archiveStore });
+    const pipe = new Pipeline({ ...h, bookId: "book-1", archiveStore ,
+    codexStore: _emptyCodex.store,
+  });
 
     const proposal = await pipe.createBook({
       bookTitle: "T",
@@ -1202,7 +1274,9 @@ describe("Pipeline.rejectBookBible archive integration", () => {
 describe("Pipeline.applyBookBibleDraft", () => {
   it("applies bookBible to blank state", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     const draft = {
       storyFrame: "frame",
       volumeMap: "map",
@@ -1219,7 +1293,9 @@ describe("Pipeline.applyBookBibleDraft", () => {
 
   it("overwrites existing bookBible when chapter === 0", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.applyBookBibleDraft({
       storyFrame: "v1",
@@ -1241,7 +1317,9 @@ describe("Pipeline.applyBookBibleDraft", () => {
 
   it("transactionally persists the Chapter 0 foundation and restores prior truth on undo", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
 
     const committed = pipe.applyBookBibleDraftTransaction({
       storyFrame: "final frame",
@@ -1265,7 +1343,9 @@ describe("Pipeline.applyBookBibleDraft", () => {
 
   it("defers the Chapter 0 lifecycle event until the outer transaction commits", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     const transaction = pipe.applyBookBibleDraftTransaction({
       storyFrame: "final frame",
       volumeMap: "final map",
@@ -1284,7 +1364,9 @@ describe("Pipeline.applyBookBibleDraft", () => {
 
   it("does not report durable Chapter 0 failure when a post-commit listener throws", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     h.bus.on("proposal.lifecycle", () => {
       throw new Error("injected audit listener failure");
     });
@@ -1309,7 +1391,9 @@ describe("Pipeline.applyBookBibleDraft", () => {
 
   it("throws when chapter > 0 (locked after Chapter 1)", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1", initialChapter: 1 });
+    const pipe = new Pipeline({ ...h, bookId: "book-1", initialChapter: 1 ,
+    codexStore: _emptyCodex.store,
+  });
 
     expect(() =>
       pipe.applyBookBibleDraft({
@@ -1324,7 +1408,9 @@ describe("Pipeline.applyBookBibleDraft", () => {
 
   it("applyLiveBibleEdit updates bookBible after chapter 1 while applyBookBibleDraft remains locked", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1", initialChapter: 2 });
+    const pipe = new Pipeline({ ...h, bookId: "book-1", initialChapter: 2 ,
+    codexStore: _emptyCodex.store,
+  });
     const live = {
       storyFrame: "live frame",
       volumeMap: "live map",
@@ -1346,7 +1432,9 @@ describe("Pipeline.applyBookBibleDraft", () => {
 
   it("projects canonical hooks through schema defaults", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
     const pendingHooks = `${EMPTY_HOOK_TABLE}\n| H001 | 门上的红点 | mystery | planted | 0 | 0 | 查清来源 | mid-arc | true | 起手即埋 |`;
 
     const newState = pipe.applyBookBibleDraft({
@@ -1369,7 +1457,9 @@ describe("Pipeline.applyBookBibleDraft", () => {
 
   it("rejects malformed Hook text instead of applying an empty projection", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-1" ,
+    codexStore: _emptyCodex.store,
+  });
 
     expect(() => pipe.applyBookBibleDraft({
       storyFrame: "frame",
@@ -1406,7 +1496,8 @@ describe("Pipeline.rewind archive integration", () => {
         runtime,
         bookId: "book-1",
         archiveStore,
-      });
+    codexStore: _emptyCodex.store,
+  });
 
       // Commit three chapters directly through the snapshot store to
       // sidestep a full pipeline cycle in this test.
@@ -1511,7 +1602,8 @@ describe("Pipeline.rewind archive integration", () => {
       runtime,
       bookId: "book-1",
       archiveStore,
-    });
+    codexStore: _emptyCodex.store,
+  });
 
     const truthAt = (n: number): RuntimeState => ({
       ...emptyRuntimeState(),
@@ -1579,7 +1671,8 @@ describe("Pipeline.reject failure mode", () => {
       ...h,
       bookId: "book-1",
       archiveStore: failingStore,
-    });
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(1);
     await pipe.plan({});
@@ -1653,7 +1746,8 @@ describe("Pipeline.rewind failure mode", () => {
         runtime,
         bookId: "book-1",
         archiveStore: failingStore,
-      });
+    codexStore: _emptyCodex.store,
+  });
 
       // Commit chapters 1, 2, 3 directly through the snapshot store.
       const truthAt = (n: number): RuntimeState => ({
@@ -1724,7 +1818,9 @@ describe("Pipeline archive query pass-through", () => {
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
 
     const archiveStore = new InMemoryArchiveStore();
-    const pipeline = new Pipeline({ ...h, bookId: "book-1", archiveStore });
+    const pipeline = new Pipeline({ ...h, bookId: "book-1", archiveStore ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipeline.beginChapter(1);
     await pipeline.plan({});
@@ -1752,7 +1848,9 @@ describe("Pipeline archive query pass-through", () => {
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(1)));
 
     const archiveStore = new InMemoryArchiveStore();
-    const pipeline = new Pipeline({ ...h, bookId: "book-1", archiveStore });
+    const pipeline = new Pipeline({ ...h, bookId: "book-1", archiveStore ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipeline.beginChapter(1);
     await pipeline.plan({});
@@ -1800,7 +1898,8 @@ describe("Pipeline.rewind target validation", () => {
         runtime,
         bookId: "book-1",
         archiveStore,
-      });
+    codexStore: _emptyCodex.store,
+  });
 
       // Commit chapters 1, 2, 3 directly through the snapshot store —
       // same pattern the other FS-backed rewind tests use.
@@ -1872,7 +1971,9 @@ describe("Pipeline.editDraft (Subproject C)", () => {
     h.registry.register(
       makeLlmHandler("writer", { chapterText: "writer-produced draft" }),
     );
-    const pipe = new Pipeline({ ...h, bookId: "book-edit" });
+    const pipe = new Pipeline({ ...h, bookId: "book-edit" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -1911,7 +2012,9 @@ describe("Pipeline.editDraft (Subproject C)", () => {
 
   it("refuses when phase is not awaiting_review (idle)", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-edit-bad-phase" });
+    const pipe = new Pipeline({ ...h, bookId: "book-edit-bad-phase" ,
+    codexStore: _emptyCodex.store,
+  });
     // Still at idle — no draft to replace.
     expect(() => pipe.editDraft({ newText: "anything" })).toThrow(
       /only allowed at awaiting_review/i,
@@ -1921,7 +2024,9 @@ describe("Pipeline.editDraft (Subproject C)", () => {
   it("refuses when phase is not awaiting_review (mid-chapter)", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("planner", {}));
-    const pipe = new Pipeline({ ...h, bookId: "book-edit-bad-mid" });
+    const pipe = new Pipeline({ ...h, bookId: "book-edit-bad-mid" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({}); // → awaiting_plan_review (Subproject E)
     expect(() => pipe.editDraft({ newText: "x" })).toThrow(
@@ -1931,7 +2036,9 @@ describe("Pipeline.editDraft (Subproject C)", () => {
 
   it("rejects empty / whitespace-only text", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-edit-empty" });
+    const pipe = new Pipeline({ ...h, bookId: "book-edit-empty" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.importChapter({ chapter: 1, text: "现存正文" });
     expect(pipe.phase()).toBe("awaiting_review");
     expect(() => pipe.editDraft({ newText: "" })).toThrow(
@@ -1962,7 +2069,8 @@ describe("Pipeline.editDraft (Subproject C)", () => {
       ...h,
       bookId: "book-edit-style",
       styleBaselineStore,
-    });
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(1);
     await pipe.plan({});
@@ -2000,7 +2108,8 @@ describe("Pipeline.editDraft (Subproject C)", () => {
       ...h,
       bookId: "book-import-style",
       styleBaselineStore,
-    });
+    codexStore: _emptyCodex.store,
+  });
     pipe.importChapter({ chapter: 1, text: "用户从外部带进来的全文。" });
     await pipe.extract({});
     await pipe.reconcile({});
@@ -2026,7 +2135,9 @@ describe("Pipeline.editDraft (Subproject C)", () => {
         rawResponse: "",
       }),
     );
-    const pipe = new Pipeline({ ...h, bookId: "book-instruct" });
+    const pipe = new Pipeline({ ...h, bookId: "book-instruct" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -2051,7 +2162,9 @@ describe("Pipeline.editDraft (Subproject C)", () => {
     h.registry.register(makeLlmHandler("planner", {}));
     h.registry.register(makeNoLlmHandler("composer", {}));
     h.registry.register(makeLlmHandler("writer", { chapterText: "AI 草稿" }));
-    const pipe = new Pipeline({ ...h, bookId: "book-instruct-guard" });
+    const pipe = new Pipeline({ ...h, bookId: "book-instruct-guard" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -2068,7 +2181,9 @@ describe("Pipeline.editDraft (Subproject C)", () => {
 
   it("Pipeline.revise(instruct) refuses from idle phase", async () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-instruct-bad-phase" });
+    const pipe = new Pipeline({ ...h, bookId: "book-instruct-bad-phase" ,
+    codexStore: _emptyCodex.store,
+  });
     await expect(
       pipe.revise({
         mode: "instruct",
@@ -2113,7 +2228,8 @@ describe("Pipeline.editDraft (Subproject C)", () => {
       ...h,
       bookId: "book-edit-reset",
       styleBaselineStore,
-    });
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(1);
     await pipe.plan({});
@@ -2185,7 +2301,8 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
       ...h,
       bookId: "book-style-inject",
       styleBaselineStore,
-    });
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(2);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -2213,7 +2330,8 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
       ...h,
       bookId: "book-style-empty",
       styleBaselineStore,
-    });
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -2240,7 +2358,8 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
       ...h,
       bookId: "book-style-override",
       styleBaselineStore,
-    });
+    codexStore: _emptyCodex.store,
+  });
     const callerBaseline = { sentinel: "caller-passed" };
     pipe.beginChapter(2);
     await pipe.plan({});
@@ -2282,7 +2401,9 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
       promptVersions: {},
     });
 
-    const pipe = new Pipeline({ ...h, bookId: "book-anchors" });
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(3);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -2304,7 +2425,9 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
     const h = buildHarness();
     h.registry.register(makeNoLlmHandler("planner", {}));
     h.registry.register(makeNoLlmHandler("composer", {}));
-    const pipe = new Pipeline({ ...h, bookId: "book-anchors-empty" });
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors-empty" ,
+    codexStore: _emptyCodex.store,
+  });
     expect(pipe.buildStyleAnchors(3)).toEqual([]);
   });
 
@@ -2323,7 +2446,9 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
         promptVersions: {},
       });
     }
-    const pipe = new Pipeline({ ...h, bookId: "book-anchors-count" });
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors-count" ,
+    codexStore: _emptyCodex.store,
+  });
     const anchors = pipe.buildStyleAnchors(3);
     expect(anchors).toHaveLength(3);
     expect(anchors.map((a) => a.chapter)).toEqual([5, 4, 3]);
@@ -2342,7 +2467,9 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
       committedAt: "2026-05-21T00:00:00Z",
       promptVersions: {},
     });
-    const pipe = new Pipeline({ ...h, bookId: "book-anchors-zero" });
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors-zero" ,
+    codexStore: _emptyCodex.store,
+  });
     expect(pipe.buildStyleAnchors(0)).toEqual([]);
   });
 
@@ -2361,7 +2488,9 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
       committedAt: "2026-05-21T00:00:00Z",
       promptVersions: {},
     });
-    const pipe = new Pipeline({ ...h, bookId: "book-anchors-override" });
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors-override" ,
+    codexStore: _emptyCodex.store,
+  });
     const callerAnchors = [{ chapter: 99, excerpt: "explicit anchor" }];
     pipe.beginChapter(8);
     await pipe.plan({});
@@ -2389,7 +2518,9 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
         promptVersions: {},
       });
     }
-    const pipe = new Pipeline({ ...h, bookId: "book-anchors-cfg" });
+    const pipe = new Pipeline({ ...h, bookId: "book-anchors-cfg" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(5);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -2420,7 +2551,9 @@ describe("Pipeline.compose — Subproject G enrichment", () => {
       }),
     );
 
-    const pipe = new Pipeline({ ...h, bookId: "book-context-sources" });
+    const pipe = new Pipeline({ ...h, bookId: "book-context-sources" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(3);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -2525,7 +2658,9 @@ describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
   it("plan() halts at awaiting_plan_review (not awaiting_compose) and caches the memo", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("planner", { goal: "memo body" }));
-    const pipe = new Pipeline({ ...h, bookId: "book-e-plan" });
+    const pipe = new Pipeline({ ...h, bookId: "book-e-plan" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     const result = await pipe.plan({});
     expect(pipe.phase()).toBe("awaiting_plan_review");
@@ -2537,7 +2672,9 @@ describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("planner", { memo: "hi" }));
     h.registry.register(makeNoLlmHandler("composer", { ok: true }));
-    const pipe = new Pipeline({ ...h, bookId: "book-e-approve" });
+    const pipe = new Pipeline({ ...h, bookId: "book-e-approve" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
 
@@ -2567,7 +2704,8 @@ describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
       ...h,
       bookId: "book-e-reject",
       archiveStore,
-    });
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(2);
     await pipe.plan({});
     expect(pipe.phase()).toBe("awaiting_plan_review");
@@ -2602,7 +2740,9 @@ describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("planner", { memo: "x" }));
     h.registry.register(makeNoLlmHandler("composer", {}));
-    const pipe = new Pipeline({ ...h, bookId: "book-e-guard" });
+    const pipe = new Pipeline({ ...h, bookId: "book-e-guard" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     expect(pipe.phase()).toBe("awaiting_plan_review");
@@ -2615,13 +2755,17 @@ describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
 
   it("approvePlanMemo without pending memo throws", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-e-noapp" });
+    const pipe = new Pipeline({ ...h, bookId: "book-e-noapp" ,
+    codexStore: _emptyCodex.store,
+  });
     expect(() => pipe.approvePlanMemo()).toThrow(/no pending plan memo/i);
   });
 
   it("rejectPlanMemo without pending memo throws", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-e-norej" });
+    const pipe = new Pipeline({ ...h, bookId: "book-e-norej" ,
+    codexStore: _emptyCodex.store,
+  });
     expect(() => pipe.rejectPlanMemo("nope")).toThrow(/no pending plan memo/i);
   });
 
@@ -2636,7 +2780,9 @@ describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
       name: "planner",
       invoke: async () => ({ attempt: ++counter }),
     });
-    const pipe = new Pipeline({ ...h, bookId: "book-e-replan" });
+    const pipe = new Pipeline({ ...h, bookId: "book-e-replan" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     const first = await pipe.plan({});
     expect(first).toEqual({ attempt: 1 });
@@ -2653,7 +2799,9 @@ describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
   it("beginChapter clears any in-flight plan memo from a prior cycle", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("planner", { memo: "first" }));
-    const pipe = new Pipeline({ ...h, bookId: "book-e-clear" });
+    const pipe = new Pipeline({ ...h, bookId: "book-e-clear" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     pipe.approvePlanMemo();
@@ -2700,7 +2848,8 @@ describe("Pipeline.approvePlanMemo / rejectPlanMemo (Subproject E)", () => {
       ...h,
       bookId: "book-e-archive-fail",
       archiveStore: failingStore,
-    });
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     await pipe.plan({});
     expect(pipe.phase()).toBe("awaiting_plan_review");
@@ -2718,7 +2867,9 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
   it("resetAfterAbort lets beginChapter retry the same chapter after abort at plan review", async () => {
     const h = buildHarness();
     h.registry.register(makeLlmHandler("planner", { memo: "draft plan" }));
-    const pipe = new Pipeline({ ...h, bookId: "book-abort-retry" });
+    const pipe = new Pipeline({ ...h, bookId: "book-abort-retry" ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(3);
     await pipe.plan({});
@@ -2754,7 +2905,9 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
       },
     });
 
-    const pipe = new Pipeline({ ...h, bookId: "book-abort" });
+    const pipe = new Pipeline({ ...h, bookId: "book-abort" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(1);
     controller.abort();
 
@@ -2800,7 +2953,9 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
       },
     });
 
-    const pipe = new Pipeline({ ...h, bookId: "book-create-abort" });
+    const pipe = new Pipeline({ ...h, bookId: "book-create-abort" ,
+    codexStore: _emptyCodex.store,
+  });
     controller.abort();
 
     await expect(
@@ -2820,7 +2975,9 @@ describe("Pipeline.invokeAgent — AbortSignal propagation (P3-2-1.5)", () => {
 
   it("allows hot-swapping the router via setRouter", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book-hot-swap" });
+    const pipe = new Pipeline({ ...h, bookId: "book-hot-swap" ,
+    codexStore: _emptyCodex.store,
+  });
     const initialRouter = pipe.router;
     expect(initialRouter).toBe(h.router);
 
@@ -2862,7 +3019,9 @@ describe("Audit Token Economy v1: verificationScope stash + lifecycle", () => {
       notes: [],
       rawResponse: "",
     }));
-    const pipe = new Pipeline({ ...h, bookId: "book-scope" });
+    const pipe = new Pipeline({ ...h, bookId: "book-scope" ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(1);
     await pipe.plan({});
@@ -2919,7 +3078,9 @@ describe("Audit Token Economy v1: installSynthesizedAudit", () => {
       notes: [],
       rawResponse: "",
     }));
-    const pipe = new Pipeline({ ...h, bookId: "book-synth" });
+    const pipe = new Pipeline({ ...h, bookId: "book-synth" ,
+    codexStore: _emptyCodex.store,
+  });
 
     pipe.beginChapter(1);
     await pipe.plan({});
@@ -2984,7 +3145,9 @@ describe("Component 5 v4: background extraction chain + smallCa surface", () => 
     }
     h.registry.register(makeLlmHandler("reconciler", proposal));
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(7, true)));
-    const pipe = new Pipeline({ ...h, bookId: "book-chain" });
+    const pipe = new Pipeline({ ...h, bookId: "book-chain" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(7);
     return { h, pipe };
   }
@@ -3116,7 +3279,9 @@ describe("Ship4 B3: extraction-chain product cache", () => {
       },
     });
     h.registry.register(makeLlmHandler("auditor", makeAuditReport(7, true)));
-    const pipe = new Pipeline({ ...h, bookId: "book-cache" });
+    const pipe = new Pipeline({ ...h, bookId: "book-cache" ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.beginChapter(7);
     return { h, pipe, counts, extractorFlags };
   }

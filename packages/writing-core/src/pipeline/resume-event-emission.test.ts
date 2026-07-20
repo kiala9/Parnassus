@@ -10,7 +10,7 @@
  * → stage call.
  */
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, afterEach, describe, expect, it } from "vitest";
 import type { AgentName, RouterConfig } from "@muses/writing-contracts";
 import { EventBus } from "../events/event-bus.js";
 import { Router } from "../routing/router.js";
@@ -26,6 +26,18 @@ import {
 } from "./agent-registry.js";
 import type { PipelineDraftEvent } from "./draft-events.js";
 import { Pipeline } from "./pipeline.js";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
+
+let _emptyCodex: ReturnType<typeof emptyCodexStore>;
+
+beforeEach(() => {
+  _emptyCodex = emptyCodexStore();
+});
+
+afterEach(() => {
+  _emptyCodex?.dispose();
+});
+
 
 const PARTIAL_TEXT = "上半章已经写好的部分。";
 const RESUMED_TEXT = [
@@ -70,7 +82,9 @@ describe("B1 resume event re-emission (core layer)", () => {
     const h = buildHarness();
     const seen: { continuationFrom?: string } = {};
     h.registry.register(streamingWriter(seen));
-    const pipe = new Pipeline({ ...h, bookId: "book-b1" });
+    const pipe = new Pipeline({ ...h, bookId: "book-b1" ,
+    codexStore: _emptyCodex.store,
+  });
 
     const deltas: AgentDelta[] = [];
     const events: PipelineDraftEvent[] = [];
@@ -114,7 +128,9 @@ describe("B1 resume event re-emission (core layer)", () => {
   it("sinks attached to the same pipeline instance keep firing across resetAfterAbort + rehydrate (no silent detach)", async () => {
     const h = buildHarness();
     h.registry.register(streamingWriter({}));
-    const pipe = new Pipeline({ ...h, bookId: "book-b1b" });
+    const pipe = new Pipeline({ ...h, bookId: "book-b1b" ,
+    codexStore: _emptyCodex.store,
+  });
 
     const deltas: AgentDelta[] = [];
     pipe.setStreamSink((d) => deltas.push(d));

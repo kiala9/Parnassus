@@ -158,11 +158,13 @@ function makeDeps(overrides: Record<string, unknown> = {}) {
     body: "memo",
     rawResponse: "",
   });
+  const setOutlineDocument = vi.fn();
   return {
     current: {
       summary: { bookId: "book-1", chapterWordCount: 5200 },
       pipeline: {
         runtimeState,
+        setOutlineDocument,
         dispatchStandalone,
       },
       codexStore: { list: () => [] },
@@ -216,6 +218,38 @@ describe("outline:generate-plan handler", () => {
         input: expect.objectContaining({ wordBudget: 5200 }),
       }),
     );
+  });
+
+  it("pins loaded outline onto the same pipeline before dispatchStandalone", async () => {
+    const deps = makeDeps();
+    const handler = makeHandler(deps);
+    const doc = await deps.loadDoc("book-1") as OutlineDocument;
+    const node = chapterByPipelineChapter(doc, 2);
+    const callOrder: string[] = [];
+    deps.current.pipeline.setOutlineDocument = vi.fn((pinned: OutlineDocument | undefined) => {
+      callOrder.push("setOutlineDocument");
+      expect(pinned).toBe(doc);
+    });
+    deps.current.pipeline.dispatchStandalone = vi.fn(async () => {
+      callOrder.push("dispatchStandalone");
+      return {
+        frontmatter: {
+          chapter: 2,
+          goal: "g",
+          isGoldenOpening: false,
+          threadRefs: [],
+          wordBudget: 4200,
+        },
+        body: "memo",
+        rawResponse: "",
+      };
+    });
+
+    await handler({ bookId: "book-1", nodeId: node.id, chapter: 2, baseVersion: 10 });
+
+    expect(deps.current.pipeline.setOutlineDocument).toHaveBeenCalledTimes(1);
+    expect(deps.current.pipeline.setOutlineDocument).toHaveBeenCalledWith(doc);
+    expect(callOrder).toEqual(["setOutlineDocument", "dispatchStandalone"]);
   });
 
   it("rejects when book bible is missing", async () => {

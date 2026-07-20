@@ -25,7 +25,8 @@ export interface NarrativeReadModel {
 
 export interface BuildReadModelInput {
   state: RuntimeState;
-  codexEntries?: readonly CodexEntry[];
+  /** Required — character/hook/secret reads always project from Codex. */
+  codexEntries: readonly CodexEntry[];
   outlineDocument?: OutlineDocument;
 }
 
@@ -69,69 +70,50 @@ function resolveSummarySource(state: RuntimeState, outlineDocument?: OutlineDocu
   return state.summaries;
 }
 
+/**
+ * Build the generation/authoring narrative read model.
+ * Characters / hooks / secrets always come from Codex projection (independent
+ * of `state.codexSeeded`). Summaries remain outline → RuntimeState fallback.
+ */
 export function buildNarrativeReadModel(input: BuildReadModelInput): NarrativeReadModel {
-  if (input.state.codexSeeded) {
-    if (!input.codexEntries) {
-      throw new Error(
-        "buildNarrativeReadModel: codexSeeded=true but codexEntries not provided (CodexStore unavailable) - fail loud per D1",
-      );
-    }
-    const projected = projectCodexToRuntimeState(input.codexEntries, input.state);
-    return {
-      characters: projected.characters,
-      hooks: projected.hooks,
-      secrets: projected.secrets,
-      summaries: resolveSummarySource(input.state, input.outlineDocument),
-    };
-  }
+  const projected = projectCodexToRuntimeState(input.codexEntries, input.state);
   return {
-    characters: input.state.characters,
-    hooks: input.state.hooks,
-    secrets: input.state.secrets,
-    summaries: input.state.summaries,
+    characters: projected.characters,
+    hooks: projected.hooks,
+    secrets: projected.secrets,
+    summaries: resolveSummarySource(input.state, input.outlineDocument),
   };
 }
 
 export function resolveChars(
   readModel: NarrativeReadModel | undefined,
-  state: RuntimeState,
+  _state: RuntimeState,
 ): Character[] {
   if (readModel) return readModel.characters;
-  if (state.codexSeeded) {
-    throw new Error("resolveChars: codexSeeded=true but readModel not provided (D1 fail loud)");
-  }
-  return state.characters ?? [];
+  throw new Error("resolveChars: readModel not provided");
 }
 
 export function resolveHooks(
   readModel: NarrativeReadModel | undefined,
-  state: RuntimeState,
+  _state: RuntimeState,
 ): Hook[] {
   if (readModel) return readModel.hooks;
-  if (state.codexSeeded) {
-    throw new Error("resolveHooks: codexSeeded=true but readModel not provided (D1 fail loud)");
-  }
-  return state.hooks ?? [];
+  throw new Error("resolveHooks: readModel not provided");
 }
 
 export function resolveSecrets(
   readModel: NarrativeReadModel | undefined,
-  state: RuntimeState,
+  _state: RuntimeState,
 ): Secret[] {
   if (readModel) return readModel.secrets;
-  if (state.codexSeeded) {
-    throw new Error("resolveSecrets: codexSeeded=true but readModel not provided (D1 fail loud)");
-  }
-  return state.secrets ?? [];
+  throw new Error("resolveSecrets: readModel not provided");
 }
 
+/** Summaries are not Codex — keep outline/runtime source via readModel or state. */
 export function resolveSummaries(
   readModel: NarrativeReadModel | undefined,
   state: RuntimeState,
 ): ChapterSummary[] {
   if (readModel) return readModel.summaries;
-  if (state.codexSeeded) {
-    throw new Error("resolveSummaries: codexSeeded=true but readModel not provided (D1 fail loud)");
-  }
   return state.summaries ?? [];
 }

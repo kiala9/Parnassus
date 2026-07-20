@@ -258,6 +258,8 @@ interface GeneratePlanDeps {
     readonly summary: { readonly bookId: string; readonly chapterWordCount?: number }
     readonly pipeline: {
       runtimeState(): RuntimeState
+      /** Real Pipeline rebuilds planner recentSummaries from this.outlineDocument. */
+      setOutlineDocument(doc: OutlineDocument | undefined): void
       dispatchStandalone(input: {
       agent: 'planner'
       stage: 'planning'
@@ -482,9 +484,15 @@ export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
             nodeId: input.nodeId,
           }
         } else {
+          if (!current.codexStore) {
+            throw new Error('generatePlan: CodexStore unavailable')
+          }
+          // Real Pipeline.dispatchStandalone(planner) strips caller recentSummaries
+          // and rebuilds from this.outlineDocument — set before building/dispatch.
+          current.pipeline.setOutlineDocument(plannerBackfill.doc)
           const readModel = buildNarrativeReadModel({
             state,
-            codexEntries: current.codexStore?.list() ?? [],
+            codexEntries: current.codexStore.list(),
             outlineDocument: plannerBackfill.doc,
           })
           const plannerInput = buildPlannerInput(
@@ -5653,15 +5661,13 @@ export async function runFullChapter(
           () => {
             const state = pipeline.runtimeState()
             // SP-K T5: the planner reads THIS run's book — not UI focus.
-            const readModel = book.codexStore
-              ? buildNarrativeReadModel({
-                  state,
-                  codexEntries: book.codexStore.list(),
-                  ...(outlineDocForReadModel
-                    ? { outlineDocument: outlineDocForReadModel }
-                    : {}),
-                })
-              : undefined
+            const readModel = buildNarrativeReadModel({
+              state,
+              codexEntries: book.codexStore.list(),
+              ...(outlineDocForReadModel
+                ? { outlineDocument: outlineDocForReadModel }
+                : {}),
+            })
             const plannerInput: PlannerInput = buildPlannerInput(
               state,
               input.chapter,

@@ -313,6 +313,8 @@ export function buildAttentionPacket(input: ReconcilerInput): string[] {
         limit: PACKET_FACT_CAP,
       },
       attentionState,
+      undefined,
+      input.readModel,
     );
     for (const token of recalled) {
       if (packetFacts.length >= PACKET_FACT_CAP) break;

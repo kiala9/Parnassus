@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { compileContext, type CompileContextInput } from "./compile.js";
 import { buildNarrativeReadModel } from "./read-model.js";
 import { emptyRuntimeState, type RuntimeState, type TemporalFact } from "@muses/writing-contracts";
+import { readModelFromState } from "../../test-support/read-model-from-state.js";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
   return {
@@ -17,7 +18,9 @@ function stateWith(over: Partial<RuntimeState> = {}): RuntimeState {
   return { ...emptyRuntimeState(), ...over };
 }
 function input(over: Partial<CompileContextInput> = {}): CompileContextInput {
-  return { state: stateWith(), plan: plan(), atChapter: 8, ...over };
+  const state = over.state ?? stateWith();
+  const base: CompileContextInput = { state, plan: plan(), atChapter: 8, readModel: readModelFromState(state) };
+  return { ...base, ...over, readModel: over.readModel ?? readModelFromState(over.state ?? state) };
 }
 
 describe("compileContext L1 long-term", () => {

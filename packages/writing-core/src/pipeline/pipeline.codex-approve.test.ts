@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,10 +19,17 @@ import { Router } from "../routing/router.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
 import { AgentRegistry, type AgentContext, type AgentHandler } from "./agent-registry.js";
 import { Pipeline } from "./pipeline.js";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
 
+let emptyCodexFixture: { store: CodexStore; dispose: () => void };
 const dirs: string[] = [];
 
+beforeEach(() => {
+  emptyCodexFixture = emptyCodexStore();
+});
+
 afterEach(() => {
+  emptyCodexFixture?.dispose();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -289,7 +296,9 @@ describe("Pipeline approve codexOps", () => {
     h.registry.register(makeHandler("reconciler", proposal));
     h.registry.register(makeHandler("auditor", makeAuditReport(3)));
 
-    const pipe = new Pipeline({ ...h, bookId: "book", initialState: emptyRuntimeState() });
+    const pipe = new Pipeline({ ...h, bookId: "book", initialState: emptyRuntimeState() ,
+    codexStore: emptyCodexFixture.store,
+  });
     const state = await driveToApprove(pipe);
 
     expect(state.characters.find((c) => c.id === "lin")).toMatchObject({
@@ -400,7 +409,9 @@ describe("Pipeline approve codexOps", () => {
     h.registry.register(makeHandler("writer", { chapterTitle: "章三", chapterText: "正文" }));
     h.registry.register(makeHandler("extractor", {}));
     h.registry.register(makeHandler("reconciler", makeProposal(4)));
-    const pipe = new Pipeline({ ...h, bookId: "book" });
+    const pipe = new Pipeline({ ...h, bookId: "book" ,
+    codexStore: emptyCodexFixture.store,
+  });
 
     pipe.beginChapter(3);
     await pipe.plan({});
@@ -709,7 +720,9 @@ describe("Pipeline approve codexOps", () => {
     };
 
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book" });
+    const pipe = new Pipeline({ ...h, bookId: "book" ,
+    codexStore: emptyCodexFixture.store,
+  });
     pipe.rehydrateForRetry({
       chapter: 3,
       targetPhase: "awaiting_audit",
@@ -722,7 +735,9 @@ describe("Pipeline approve codexOps", () => {
       ...proposal,
       codexOps: makeProposal(3).codexOps,
     } as unknown as StatePatchProposal;
-    const other = new Pipeline({ ...buildHarness(), bookId: "book-2" });
+    const other = new Pipeline({ ...buildHarness(), bookId: "book-2" ,
+    codexStore: emptyCodexFixture.store,
+  });
     expect(() => other.rehydrateForRetry({
       chapter: 3,
       targetPhase: "awaiting_audit",
@@ -732,7 +747,9 @@ describe("Pipeline approve codexOps", () => {
 
   it("rejects a retry proposal from a different chapter before mutating pipeline state", () => {
     const h = buildHarness();
-    const pipe = new Pipeline({ ...h, bookId: "book" });
+    const pipe = new Pipeline({ ...h, bookId: "book" ,
+    codexStore: emptyCodexFixture.store,
+  });
 
     expect(() => pipe.rehydrateForRetry({
       chapter: 3,
@@ -747,7 +764,7 @@ describe("Pipeline approve codexOps", () => {
     expect(pipe.pendingProposalView()).toBeUndefined();
   });
 
-  it("does not add codexStore to no-store reconcile inputs", async () => {
+  it("reconcile fails without CodexStore when store is missing", async () => {
     const h = buildHarness();
     h.registry.register(makeHandler("planner", {}));
     h.registry.register(makeHandler("composer", {}));
@@ -757,15 +774,71 @@ describe("Pipeline approve codexOps", () => {
     h.registry.register(reconciler.handler);
     const pipe = new Pipeline({ ...h, bookId: "book" });
 
+    pipe.rehydrateForRetry({
+      chapter: 3,
+      targetPhase: "awaiting_reconcile",
+      extractorCandidates: { chapter: 3 },
+    });
+    await expect(pipe.reconcile({ chapterNumber: 3, candidates: {} })).rejects.toThrow(
+      /Pipeline\.narrativeReadModelFor: CodexStore unavailable/,
+    );
+
+    const pipeNull = new Pipeline({ ...h, bookId: "book-null" });
+    pipeNull.rehydrateForRetry({
+      chapter: 3,
+      targetPhase: "awaiting_reconcile",
+      extractorCandidates: { chapter: 3 },
+    });
+    await expect(pipeNull.reconcile(null as any)).rejects.toThrow(
+      /Pipeline\.narrativeReadModelFor: CodexStore unavailable/,
+    );
+  });
+
+  it("reconcile always overwrites caller readModel with store projection", async () => {
+    const store = tmpStore();
+    store.upsert({
+      kind: "character",
+      id: "codex:character:lin",
+      name: "林秋",
+      legacyKeys: ["characters/lin"],
+      data: { role: "protagonist" },
+    });
+    const h = buildHarness();
+    h.registry.register(makeHandler("planner", {}));
+    h.registry.register(makeHandler("composer", {}));
+    h.registry.register(makeHandler("writer", { chapterTitle: "章三", chapterText: "正文" }));
+    h.registry.register(makeHandler("extractor", {}));
+    const reconciler = makeCapturingHandler("reconciler", makeProposal(3));
+    h.registry.register(reconciler.handler);
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-reconcile-stale-readmodel",
+      initialState: emptyRuntimeState(),
+      codexStore: store,
+    });
+
     pipe.beginChapter(3);
     await pipe.plan({});
     pipe.approvePlanMemo();
     await pipe.compose({});
     await pipe.write({});
     await pipe.extract({});
-    await pipe.reconcile({ chapterNumber: 3, candidates: {}, currentTruth: emptyRuntimeState() });
+    await pipe.reconcile({
+      chapterNumber: 3,
+      candidates: {},
+      readModel: {
+        characters: [{ id: "stale", name: "STALE", role: "ally", aliases: [], tags: [], knownInfo: [], unknownInfo: [] }],
+        hooks: [],
+        secrets: [],
+        summaries: [],
+      },
+    });
 
-    expect("codexStore" in (reconciler.calls[0] as Record<string, unknown>)).toBe(false);
+    const input = reconciler.calls[0] as {
+      readModel?: { characters: Array<{ id: string }> };
+    };
+    expect(input.readModel?.characters?.map((c) => c.id)).toContain("lin");
+    expect(input.readModel?.characters?.map((c) => c.id)).not.toContain("stale");
   });
 
   it("injects both CodexStore and the seeded narrative read model into Reconciler", async () => {
@@ -819,7 +892,7 @@ describe("Pipeline approve codexOps", () => {
     );
   });
 
-  it("does not add codexStore to no-store extraction-chain reconciler inputs", async () => {
+  it("runExtractionChain degrades with stable CodexStore unavailable error when store is missing", async () => {
     const h = buildHarness();
     h.registry.register(makeHandler("extractor", { chapter: 3, characterActions: [] }));
     const reconciler = makeCapturingHandler("reconciler", makeProposal(3));
@@ -832,6 +905,10 @@ describe("Pipeline approve codexOps", () => {
       chapterText: "正文",
     });
 
-    expect("codexStore" in (reconciler.calls[0] as Record<string, unknown>)).toBe(false);
+    expect(reconciler.calls).toHaveLength(0);
+    expect(pipe.extractionChainState()).toMatchObject({
+      status: "degraded",
+      error: expect.stringMatching(/Pipeline\.narrativeReadModelFor: CodexStore unavailable/),
+    });
   });
 });

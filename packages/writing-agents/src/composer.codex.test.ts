@@ -198,7 +198,21 @@ describe("ComposerAgent codex consumption", () => {
     expect(JSON.stringify(out.writerCodexContext)).not.toContain("临时同伴");
   });
 
-  it("keeps the V1 compatibility context when an unseeded book has an empty CodexStore", async () => {
+  it("fails loud without readModel even when the book is unseeded", async () => {
+    const state = buildState({ codexSeeded: false });
+    await expect(
+      new ComposerAgent().invoke(
+        {
+          plan: buildPlan(),
+          runtimeState: state,
+          codex: [],
+        } as ComposerInput,
+        buildCtx(),
+      ),
+    ).rejects.toThrow(/resolveChars: readModel not provided/);
+  });
+
+  it("empty CodexStore projection wins over stale RuntimeState secrets for unseeded books", async () => {
     const state = buildState({
       codexSeeded: false,
       secrets: [
@@ -230,7 +244,7 @@ describe("ComposerAgent codex consumption", () => {
       {
         // Legacy checkpoints can carry a stale plan chapter. The strict
         // mismatch guard is a Codex reveal-boundary guard and must not break
-        // this one compatibility path before migration completes.
+        // this unseeded Writer path before migration completes.
         plan: {
           ...buildPlan(),
           frontmatter: { ...buildPlan().frontmatter, chapter: 99 },
@@ -238,6 +252,7 @@ describe("ComposerAgent codex consumption", () => {
         runtimeState: state,
         // BookManager always installs a CodexStore, even before migration.
         codex: [],
+        readModel: buildNarrativeReadModel({ state, codexEntries: [] }),
       } as ComposerInput,
       buildCtx(),
     );
@@ -246,10 +261,11 @@ describe("ComposerAgent codex consumption", () => {
     expect(out.contextPackage.relevantRoles).toEqual([
       expect.objectContaining({ name: "LEGACY", content: "旧角色内容" }),
     ]);
-    expect(out.contextPackage.relevantCharacters).toEqual([
-      expect.objectContaining({ name: "临时同伴" }),
-    ]);
-    expect(out.ruleStack.hard.join("\n")).toContain("只有旧链路保存的真相");
+    // Empty Codex projection → no character entities in compile path.
+    expect(out.contextPackage.relevantCharacters).toEqual([]);
+    // Secrets are Codex-projected: empty store → no RuntimeState secret leak.
+    expect(out.ruleStack.hard.join("\n")).not.toContain("只有旧链路保存的真相");
+    expect(JSON.stringify(out)).not.toContain("只有旧链路保存的真相");
   });
 
   it("materializes Codex-native hooks from the read model", async () => {
@@ -308,12 +324,12 @@ describe("ComposerAgent codex consumption", () => {
     );
   });
 
-  it("filters future canonical hooks before they reach compiled context or Writer", async () => {
+  it("filters future canonical hooks before they reach compiled context even when unseeded", async () => {
     const futureHook = {
       ...hook("codex:hook:future", "FUTURE_HOOK_MUST_NOT_LEAK"),
       revealChapter: 99,
     } as CodexEntry;
-    const state = buildState({ codexSeeded: true, hooks: [] });
+    const state = buildState({ codexSeeded: false, hooks: [] });
 
     const out = await new ComposerAgent().invoke(
       {

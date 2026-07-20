@@ -91,10 +91,9 @@ export interface ComposerInput {
   /** Full Composer context budget; Writer Codex receives at most one third. */
   readonly totalContextBudgetTokens?: number;
   /**
-   * P8-5 D1: narrative read model for the three-layer compiler. REQUIRED in
-   * practice when runtimeState.codexSeeded=true (compileContext's resolvers
-   * fail loud without it); Pipeline.compose supplies it, standalone callers
-   * on legacy (codexSeeded=false) books may omit.
+   * Narrative read model for the three-layer compiler. Optional on the type for
+   * API compatibility, but resolvers fail loud without it (Codex projection is
+   * unconditional). Pipeline.compose always supplies it from CodexStore.list().
    */
   readonly readModel?: NarrativeReadModel;
 }
@@ -197,7 +196,7 @@ export function openConflictDiagnostics(
     if (fact.validUntil !== null && fact.validUntil < atChapter) continue;
     const family = classifyPredicateFamily(fact.predicate);
     if (family === undefined) continue;
-    const key = `${fact.subject} ${family}`;
+    const key = `${fact.subject}\u0000${family}`;
     if (seen.has(key)) continue;
     seen.add(key);
     lines.push(
@@ -235,7 +234,7 @@ export class ComposerAgent
     // remain represented only by chapter summaries/facts.
     const readModel = input.readModel === undefined
       ? undefined
-      : state.codexSeeded && input.codex !== undefined
+      : input.codex !== undefined
         ? filterNarrativeReadModelForCodexChapter(
             input.readModel,
             input.codex,

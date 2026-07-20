@@ -7,7 +7,7 @@
  * publish or fail-closed, plus draft-attempt / edit-op event emission.
  */
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, afterEach, describe, expect, it } from "vitest";
 import type {
   AgentName,
   AuditIssue,
@@ -27,7 +27,19 @@ import {
 } from "./agent-registry.js";
 import type { PipelineDraftEvent } from "./draft-events.js";
 import { Pipeline, PipelineAbortError } from "./pipeline.js";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
 
+
+
+let _emptyCodex: ReturnType<typeof emptyCodexStore>;
+
+beforeEach(() => {
+  _emptyCodex = emptyCodexStore();
+});
+
+afterEach(() => {
+  _emptyCodex?.dispose();
+});
 const WRITER_TEXT = [
   "第一段开场，铺垫人物与场景，字数要稍微多一些来撑住比例。",
   "",
@@ -233,7 +245,9 @@ function buildPipeline(h: ReturnType<typeof buildHarness>): {
   pipe: Pipeline;
   events: PipelineDraftEvent[];
 } {
-  const pipe = new Pipeline({ ...h, bookId: "book-draft" });
+  const pipe = new Pipeline({ ...h, bookId: "book-draft" ,
+    codexStore: _emptyCodex.store,
+  });
   const events: PipelineDraftEvent[] = [];
   pipe.setDraftEventSink((event) => events.push(event));
   pipe.setActiveRunId("run-test-1");
@@ -510,7 +524,8 @@ describe("Pipeline draft attempts (Ship 5)", () => {
       registry: h.registry,
       runtime: h.runtime,
       bookId: "book-legacy",
-    });
+    codexStore: _emptyCodex.store,
+  });
     await driveToAwaitingDecisions(pipe);
 
     const out = (await pipe.revise({
@@ -591,7 +606,8 @@ describe("Component 5 v4: per-edit feed-dog emission", () => {
       ...h,
       bookId: "book-dog",
       onFeedDog: (d) => drafts.push({ kind: d.kind, entities: d.entities, anchor: d.spans[0]?.anchorText }),
-    });
+    codexStore: _emptyCodex.store,
+  });
     pipe.setActiveRunId("run-dog-1");
 
     await driveToAwaitingDecisions(pipe);
@@ -609,7 +625,9 @@ describe("Component 5 v4: per-edit feed-dog emission", () => {
     const h = buildHarness();
     registerChain(h, impactReviser(false));
     const drafts: unknown[] = [];
-    const pipe = new Pipeline({ ...h, bookId: "book-dog-2", onFeedDog: (d) => drafts.push(d) });
+    const pipe = new Pipeline({ ...h, bookId: "book-dog-2", onFeedDog: (d) => drafts.push(d) ,
+    codexStore: _emptyCodex.store,
+  });
     pipe.setActiveRunId("run-dog-2");
 
     await driveToAwaitingDecisions(pipe);

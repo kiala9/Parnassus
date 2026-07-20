@@ -24,6 +24,15 @@ import {
 } from './reconciler.js'
 import type { ExtractorOutput } from './extractor.js'
 
+/** Test helper: mirror RuntimeState entity slices into a readModel (not a production fallback). */
+function rmFromState(state: RuntimeState): NarrativeReadModel {
+  return {
+    characters: state.characters ?? [],
+    hooks: state.hooks ?? [],
+    secrets: state.secrets ?? [],
+    summaries: state.summaries ?? [],
+  };
+}
 
 describe("ReconcilerAgent readModel routing", () => {
   function rm(): NarrativeReadModel {
@@ -68,14 +77,16 @@ describe("ReconcilerAgent readModel routing", () => {
     expect(text).not.toContain("旧人（ally）");
   });
 
-  it("buildAttentionPacket fails loud when codexSeeded=true and readModel is missing", () => {
-    const currentTruth = largeTruth();
-    currentTruth.codexSeeded = true;
-    expect(() => buildAttentionPacket({
-      chapterNumber: 5,
-      candidates: { temporalFacts: [], characterUpdates: [], hookUpdates: [], summary: "" },
-      currentTruth,
-    })).toThrow(/codexSeeded=true|readModel not provided/);
+  it("buildAttentionPacket fails loud when readModel is missing regardless of codexSeeded", () => {
+    for (const seeded of [true, false]) {
+      const currentTruth = largeTruth();
+      currentTruth.codexSeeded = seeded;
+      expect(() => buildAttentionPacket({
+        chapterNumber: 5,
+        candidates: { temporalFacts: [], characterUpdates: [], hookUpdates: [], summary: "" },
+        currentTruth,
+      })).toThrow(/readModel not provided/);
+    }
   });
 });
 
@@ -433,6 +444,7 @@ describe("ReconcilerAgent consistency preflight", () => {
       chapterNumber: 3,
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth: truthWith([temporalFact({ object: "木剑" })]),
+      readModel: rmFromState(truthWith([temporalFact({ object: "木剑" })])),
     }, buildCtx(runtime));
 
     expect(proposal.storyConflictWarnings).toHaveLength(1);
@@ -472,6 +484,16 @@ describe("ReconcilerAgent consistency preflight", () => {
           sourceChapter: 2,
         }),
       ]),
+      readModel: rmFromState(truthWith([
+        temporalFact({ id: "tf-old", object: "木剑", validFrom: 1 }),
+        temporalFact({
+          id: "tf-transition",
+          predicate: "离开",
+          object: "木剑",
+          validFrom: 2,
+          sourceChapter: 2,
+        }),
+      ])),
     }, buildCtx(runtime));
 
     expect(proposal.storyConflictWarnings).toEqual([]);
@@ -492,6 +514,7 @@ describe("ReconcilerAgent consistency preflight", () => {
       chapterNumber: 3,
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth: truthWith([temporalFact({ object: "黑钥匙" })]),
+      readModel: rmFromState(truthWith([temporalFact({ object: "黑钥匙" })])),
     }, buildCtx(runtime));
 
     expect(proposal.storyConflictWarnings).toEqual([]);
@@ -512,6 +535,7 @@ describe("ReconcilerAgent consistency preflight", () => {
       chapterNumber: 3,
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth: truthWith([temporalFact({ object: "木剑", validUntil: 2 })]),
+      readModel: rmFromState(truthWith([temporalFact({ object: "木剑", validUntil: 2 })])),
     }, buildCtx(runtime));
 
     expect(proposal.storyConflictWarnings).toEqual([]);
@@ -554,6 +578,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
       chapterNumber: 3,
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth,
+      readModel: rmFromState(currentTruth),
     }, buildCtx(cap.runtime));
 
     const prompt = cap.get();
@@ -646,6 +671,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
       chapterNumber: 3,
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth,
+      readModel: rmFromState(currentTruth),
     }, buildCtx(cap.runtime));
 
     const prompt = cap.get();
@@ -671,6 +697,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
       chapterNumber: 3,
       candidates: candidatesForTemporalFact("黑钥匙"), // subject 林烬
       currentTruth,
+      readModel: rmFromState(currentTruth),
     }, buildCtx(cap.runtime));
 
     const prompt = cap.get();
@@ -688,6 +715,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
       chapterNumber: 3,
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth: currentTruth as RuntimeState,
+      readModel: rmFromState(currentTruth as RuntimeState),
     }, buildCtx(cap.runtime));
 
     expect(cap.get()).toContain("## 当前 truth 完整内容");
@@ -705,6 +733,7 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
       chapterNumber: 3,
       candidates: candidatesForTemporalFact("黑钥匙"),
       currentTruth,
+      readModel: rmFromState(currentTruth),
     }, buildCtx(cap.runtime));
 
     const prompt = cap.get();

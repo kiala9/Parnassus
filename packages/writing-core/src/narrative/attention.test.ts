@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyRuntimeState, type RuntimeState, type TemporalFact } from "@muses/writing-contracts";
 import { retrieve, type RerankWeights } from "../memory/retrieval.js";
+import { readModelFromState } from "../../test-support/read-model-from-state.js";
 import { attendNarrative, type NarrativeAttentionQuery, type NarrativeTokenKind } from "./attention.js";
 
 function fact(over: Partial<TemporalFact> = {}): TemporalFact {
@@ -47,8 +48,9 @@ function expectFactModeMatchesRetrieve(
   state: RuntimeState,
   weights?: RerankWeights,
 ): void {
-  const expected = retrieve(query, state, weights);
-  const actual = attendNarrative(query, state, weights);
+  const readModel = readModelFromState(state);
+  const expected = retrieve(query, state, weights, readModel);
+  const actual = attendNarrative(query, state, weights, readModel);
 
   expect(actual.map((token) => token.kind)).toEqual(expected.map(() => "fact"));
   expect(actual.map((token) => token.fact)).toEqual(expected.map((ranked) => ranked.fact));
@@ -93,8 +95,10 @@ describe("attendNarrative fact-mode sidecar", () => {
   });
 
   it("maps reason from the RankedFact explanation", () => {
-    const expected = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林" }, bigState());
-    const actual = attendNarrative({ atChapter: 8, purpose: "write_chapter", subject: "小林" }, bigState());
+    const state = bigState();
+    const readModel = readModelFromState(state);
+    const expected = retrieve({ atChapter: 8, purpose: "write_chapter", subject: "小林" }, state, undefined, readModel);
+    const actual = attendNarrative({ atChapter: 8, purpose: "write_chapter", subject: "小林" }, state, undefined, readModel);
 
     expect(actual[0]?.reason).toBe(expected[0]?.explanation);
   });
@@ -109,6 +113,8 @@ describe("attendNarrative fact-mode sidecar", () => {
           tokenKinds: ["fact", "arc" as NarrativeTokenKind],
         },
         bigState(),
+        undefined,
+        readModelFromState(bigState()),
       ),
     ).toThrow("attendNarrative: non-fact token kinds not implemented in slice 1a");
   });

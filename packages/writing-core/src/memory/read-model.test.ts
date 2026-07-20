@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { emptyRuntimeState, type CodexEntry, type RuntimeState } from "@muses/writing-contracts";
 import { projectCodexToRuntimeState } from "../codex/project.js";
-import { buildNarrativeReadModel } from "./read-model.js";
+import {
+  buildNarrativeReadModel,
+  resolveChars,
+  resolveHooks,
+  resolveSecrets,
+  resolveSummaries,
+} from "./read-model.js";
 
 const ts = "2026-01-01T00:00:00.000Z";
 
@@ -115,18 +121,21 @@ function codexEntries(): CodexEntry[] {
 }
 
 describe("buildNarrativeReadModel", () => {
-  it("uses legacy RuntimeState truth when codexSeeded=false", () => {
+  it("projects Codex even when codexSeeded=false (stale RuntimeState loses)", () => {
     const state = stateWithLegacyTruth();
+    expect(state.codexSeeded).toBe(false);
 
-    const readModel = buildNarrativeReadModel({ state });
+    const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries() });
 
-    expect(readModel.characters).toBe(state.characters);
-    expect(readModel.hooks).toBe(state.hooks);
-    expect(readModel.secrets).toBe(state.secrets);
-    expect(readModel.summaries).toBe(state.summaries);
+    expect(readModel.characters.map((c) => c.id)).toEqual(["lin"]);
+    expect(readModel.characters.map((c) => c.id)).not.toContain("legacy-char");
+    expect(readModel.hooks.map((h) => h.id)).toEqual(["h1"]);
+    expect(readModel.hooks.map((h) => h.id)).not.toContain("legacy-hook");
+    expect(readModel.secrets.map((s) => s.id)).toEqual(["s1"]);
+    expect(readModel.secrets.map((s) => s.id)).not.toContain("legacy-secret");
   });
 
-  it("uses Codex projection for characters, hooks, and secrets when codexSeeded=true", () => {
+  it("uses Codex projection for characters, hooks, and secrets", () => {
     const state = stateWithLegacyTruth();
     state.codexSeeded = true;
 
@@ -147,29 +156,34 @@ describe("buildNarrativeReadModel", () => {
     });
     expect(readModel.secrets.map((s) => s.id)).toEqual(["s1"]);
     expect(readModel.secrets[0]).toMatchObject({ text: "管家", revealChapter: 5 });
-    expect(readModel.characters.map((c) => c.id)).not.toContain("legacy-char");
   });
 
-  it("throws when codexSeeded=true but Codex entries are unavailable", () => {
-    const state = stateWithLegacyTruth();
-    state.codexSeeded = true;
+  it("requires codexEntries regardless of codexSeeded", () => {
+    const seeded = stateWithLegacyTruth();
+    seeded.codexSeeded = true;
+    const unseeded = stateWithLegacyTruth();
+    expect(unseeded.codexSeeded).toBe(false);
 
-    expect(() => buildNarrativeReadModel({ state })).toThrow(/codexSeeded=true.*codexEntries/);
+    // TypeScript requires the field; runtime callers that omit it must fail.
+    expect(() =>
+      buildNarrativeReadModel({ state: seeded } as never),
+    ).toThrow();
+    expect(() =>
+      buildNarrativeReadModel({ state: unseeded } as never),
+    ).toThrow();
   });
 
-  it("keeps summaries from RuntimeState during S2", () => {
+  it("keeps summaries from RuntimeState when outline is absent", () => {
     const state = stateWithLegacyTruth();
-    state.codexSeeded = true;
 
     const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries() });
 
     expect(readModel.summaries).toBe(state.summaries);
-    expect(readModel.summaries[0].title).toBe("旧摘要");
+    expect(readModel.summaries[0]!.title).toBe("旧摘要");
   });
 
   it("matches projectCodexToRuntimeState projection output", () => {
     const state = stateWithLegacyTruth();
-    state.codexSeeded = true;
     const entries = codexEntries();
 
     const readModel = buildNarrativeReadModel({ state, codexEntries: entries });
@@ -178,5 +192,33 @@ describe("buildNarrativeReadModel", () => {
     expect(readModel.characters).toEqual(projected.characters);
     expect(readModel.hooks).toEqual(projected.hooks);
     expect(readModel.secrets).toEqual(projected.secrets);
+  });
+});
+
+describe("resolveChars / resolveHooks / resolveSecrets / resolveSummaries", () => {
+  it("fails loud without readModel regardless of codexSeeded", () => {
+    const seeded = stateWithLegacyTruth();
+    seeded.codexSeeded = true;
+    const unseeded = stateWithLegacyTruth();
+
+    for (const state of [seeded, unseeded]) {
+      expect(() => resolveChars(undefined, state)).toThrow(/resolveChars: readModel not provided/);
+      expect(() => resolveHooks(undefined, state)).toThrow(/resolveHooks: readModel not provided/);
+      expect(() => resolveSecrets(undefined, state)).toThrow(/resolveSecrets: readModel not provided/);
+    }
+  });
+
+  it("resolveSummaries keeps RuntimeState fallback without readModel", () => {
+    const state = stateWithLegacyTruth();
+    expect(resolveSummaries(undefined, state)).toBe(state.summaries);
+  });
+
+  it("returns readModel slices when provided", () => {
+    const state = stateWithLegacyTruth();
+    const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries() });
+    expect(resolveChars(readModel, state)).toBe(readModel.characters);
+    expect(resolveHooks(readModel, state)).toBe(readModel.hooks);
+    expect(resolveSecrets(readModel, state)).toBe(readModel.secrets);
+    expect(resolveSummaries(readModel, state)).toBe(readModel.summaries);
   });
 });

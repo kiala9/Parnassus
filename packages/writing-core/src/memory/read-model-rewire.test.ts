@@ -62,10 +62,12 @@ function fact(over: Partial<TemporalFact> = {}): TemporalFact {
   };
 }
 
-function assertCodexSeededThrows(fn: (state: RuntimeState) => unknown): void {
-  const state = staleState();
-  state.codexSeeded = true;
-  expect(() => fn(state)).toThrow(/codexSeeded=true|readModel not provided/);
+function assertReadModelRequired(fn: (state: RuntimeState) => unknown): void {
+  const seeded = staleState();
+  seeded.codexSeeded = true;
+  const unseeded = staleState();
+  expect(() => fn(seeded)).toThrow(/readModel not provided|codexSeeded=true/);
+  expect(() => fn(unseeded)).toThrow(/readModel not provided/);
 }
 
 describe("memory read sites use NarrativeReadModel", () => {
@@ -119,22 +121,20 @@ describe("memory read sites use NarrativeReadModel", () => {
     expect(retrieve({ atChapter: 2, purpose: "write_chapter", subject: "新名" }, state, undefined, rm).map((r) => r.fact.id)).toEqual(["f-read"]);
   });
 
-  it("memory helpers fail loud when codexSeeded=true and readModel is missing", () => {
-    assertCodexSeededThrows((state) => compileContext({ state, plan: { frontmatter: { chapter: 3, threadRefs: [] }, body: "旧人" }, atChapter: 3 }));
-    assertCodexSeededThrows((state) => buildPlannerContext(state, 3));
-    assertCodexSeededThrows((state) => buildPlannerInput(state, 3));
-    assertCodexSeededThrows((state) => buildAliasMap(state));
-    assertCodexSeededThrows((state) => normalizeQuery({ atChapter: 3, purpose: "write_chapter", subject: "旧人" }, state));
-    assertCodexSeededThrows((state) => buildRetrievalIndex(state));
-    assertCodexSeededThrows((state) => generateCandidates(normalizeQuery({ atChapter: 3, purpose: "context_compile" }, { ...state, codexSeeded: false }), state));
-    assertCodexSeededThrows((state) => effectiveSecrets(state));
-    assertCodexSeededThrows((state) => retrieve({ atChapter: 3, purpose: "write_chapter", subject: "旧人" }, state));
-  });
-
-  it("codexSeeded=false preserves legacy RuntimeState fallback", () => {
-    const state = staleState();
-    expect(buildPlannerContext(state, 3).relevantThreads).toContain("stale-hook");
-    expect(buildAliasMap(state).get("旧名")).toBe("stale");
-    expect(effectiveSecrets(state).map((s) => s.id)).toEqual(["stale-secret"]);
+  it("memory helpers fail loud when readModel is missing regardless of codexSeeded", () => {
+    assertReadModelRequired((state) => compileContext({ state, plan: { frontmatter: { chapter: 3, threadRefs: [] }, body: "旧人" }, atChapter: 3 }));
+    assertReadModelRequired((state) => buildPlannerContext(state, 3));
+    assertReadModelRequired((state) => buildPlannerInput(state, 3));
+    assertReadModelRequired((state) => buildAliasMap(state));
+    assertReadModelRequired((state) => normalizeQuery({ atChapter: 3, purpose: "write_chapter", subject: "旧人" }, state));
+    assertReadModelRequired((state) => buildRetrievalIndex(state));
+    assertReadModelRequired((state) =>
+      generateCandidates(
+        normalizeQuery({ atChapter: 3, purpose: "context_compile" }, state, readModel()),
+        state,
+      ),
+    );
+    assertReadModelRequired((state) => effectiveSecrets(state));
+    assertReadModelRequired((state) => retrieve({ atChapter: 3, purpose: "write_chapter", subject: "旧人" }, state));
   });
 });

@@ -39,7 +39,7 @@ export function buildPlannerContext(
     (e) => e.status !== "archived" && isCodexRevealed(e, chapter),
   );
   const effectiveReadModel =
-    state.codexSeeded && codex !== undefined && readModel !== undefined
+    codex !== undefined && readModel !== undefined
       ? filterNarrativeReadModelForCodexChapter(readModel, codex, chapter)
       : readModel;
 

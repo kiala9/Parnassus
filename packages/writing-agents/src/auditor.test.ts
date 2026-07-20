@@ -117,15 +117,32 @@ function captureModule(
   );
 }
 
-function buildInput(overrides: Partial<AuditorInput> = {}): AuditorInput {
+/** Test helper: mirror RuntimeState entity slices into a readModel (not a production fallback). */
+function rmFromState(state: RuntimeState): NarrativeReadModel {
   return {
+    characters: state.characters ?? [],
+    hooks: state.hooks ?? [],
+    secrets: state.secrets ?? [],
+    summaries: state.summaries ?? [],
+  };
+}
+
+function buildInput(overrides: Partial<AuditorInput> = {}): AuditorInput {
+  const currentTruth = overrides.currentTruth ?? emptyRuntimeState();
+  const { readModel: readModelOverride, ...rest } = overrides;
+  const base: AuditorInput = {
     chapterNumber: 1,
     chapterTitle: "测试章",
     chapterText: "正文。林秋走进了文书房。",
     memo: "## 当前任务\n林秋夜探文书房。",
-    currentTruth: emptyRuntimeState(),
-    ...overrides,
+    currentTruth,
+    readModel: rmFromState(currentTruth),
+    ...rest,
   };
+  if ("readModel" in overrides) {
+    return { ...base, readModel: readModelOverride };
+  }
+  return base;
 }
 
 
@@ -157,10 +174,14 @@ describe("AuditorAgent readModel routing", () => {
     expect(bundle).not.toContain("旧人[old]");
   });
 
-  it("buildSharedBundle fails loud when codexSeeded=true and readModel is missing", () => {
-    const currentTruth = emptyRuntimeState();
-    currentTruth.codexSeeded = true;
-    expect(() => buildSharedBundle(buildInput({ currentTruth }))).toThrow(/codexSeeded=true|readModel not provided/);
+  it("buildSharedBundle fails loud when readModel is missing regardless of codexSeeded", () => {
+    for (const seeded of [true, false]) {
+      const currentTruth = emptyRuntimeState();
+      currentTruth.codexSeeded = seeded;
+      expect(() => buildSharedBundle(buildInput({ currentTruth, readModel: undefined }))).toThrow(
+        /readModel not provided/,
+      );
+    }
   });
 });
 
@@ -591,6 +612,7 @@ describe("AuditorAgent.invoke — shared bundle + module tail shape (v1)", () =>
         chapterText: "本章正文用一个完全独立的占位字符串：CHAPTER-TEXT-CANARY",
         memo: "## 当前任务\nSOME-MEMO-CANARY",
         currentTruth: truth,
+        readModel: rmFromState(truth),
       }),
       ctx,
     );
@@ -723,6 +745,7 @@ describe("AuditorAgent.invoke — shared bundle + module tail shape (v1)", () =>
         profile: "continuity",
         memo: "## 当前任务\nMEMO-CANARY-MUST-APPEAR",
         currentTruth: truth,
+        readModel: rmFromState(truth),
       }),
       ctx,
     );
@@ -765,6 +788,7 @@ describe("AuditorAgent.invoke — shared bundle + module tail shape (v1)", () =>
       buildInput({
         profile: "full",
         currentTruth: truth,
+        readModel: rmFromState(truth),
       }),
       ctx,
     );

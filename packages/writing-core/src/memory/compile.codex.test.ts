@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { emptyRuntimeState } from "@muses/writing-contracts";
 import type { CodexEntry } from "@muses/writing-contracts";
 import { compileContext } from "./compile.js";
+import { readModelFromState } from "../../test-support/read-model-from-state.js";
 
 function entry(kind: CodexEntry["kind"], id: string, data: unknown, reveal?: number): CodexEntry {
   return {
@@ -23,6 +24,7 @@ function entry(kind: CodexEntry["kind"], id: string, data: unknown, reveal?: num
 }
 
 const planStub = (chapter: number) => ({ frontmatter: { chapter, threadRefs: [] }, body: "" });
+const emptyRm = () => readModelFromState(emptyRuntimeState());
 
 describe("buildCodexLayer (compileContext)", () => {
   it("includes revealed world_rule globally and reveal-gates future entries", () => {
@@ -40,6 +42,7 @@ describe("buildCodexLayer (compileContext)", () => {
       atChapter: 5,
       codex,
       codexSelectIds: [],
+      readModel: emptyRm(),
     });
     const codexItems = compiled.longTerm.filter((i) => i.sourceKind === "codex");
     expect(codexItems.map((i) => i.sourceId)).toContain("codex/world_rule/codex:world_rule:r1");
@@ -56,6 +59,7 @@ describe("buildCodexLayer (compileContext)", () => {
       atChapter: 5,
       codex,
       codexSelectIds: ["codex:character:lin"],
+      readModel: emptyRm(),
     });
     expect(compiled.longTerm.some((i) => i.sourceId === "codex/character/codex:character:lin")).toBe(true);
   });
@@ -65,6 +69,7 @@ describe("buildCodexLayer (compileContext)", () => {
       state: emptyRuntimeState(),
       plan: planStub(5),
       atChapter: 5,
+      readModel: emptyRm(),
     });
     expect(compiled.longTerm.some((i) => i.sourceKind === "codex")).toBe(false);
   });

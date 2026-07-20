@@ -93,9 +93,8 @@ function outlineWithSummaries(): OutlineDocument {
 }
 
 describe("buildNarrativeReadModel S3b summaries source", () => {
-  it("uses outline summaries when codexSeeded=true and outlineDocument has summaries", () => {
+  it("uses outline summaries when outlineDocument has summaries", () => {
     const state = stateWithSummary();
-    state.codexSeeded = true;
     const outlineDocument = outlineWithSummaries();
 
     const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries(), outlineDocument });
@@ -105,9 +104,8 @@ describe("buildNarrativeReadModel S3b summaries source", () => {
     expect(readModel.summaries.map((item) => item.title)).not.toContain("legacy summary");
   });
 
-  it("falls back to RuntimeState summaries when codexSeeded=true and outlineDocument has no summaries", () => {
+  it("falls back to RuntimeState summaries when outlineDocument has no summaries", () => {
     const state = stateWithSummary();
-    state.codexSeeded = true;
     const outlineDocument = createEmptyOutlineDocument("book-1", "Book");
 
     const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries(), outlineDocument });
@@ -115,36 +113,27 @@ describe("buildNarrativeReadModel S3b summaries source", () => {
     expect(readModel.summaries).toBe(state.summaries);
   });
 
-  it("falls back to RuntimeState summaries when codexSeeded=true and outlineDocument is missing", () => {
+  it("falls back to RuntimeState summaries when outlineDocument is missing", () => {
     const state = stateWithSummary();
-    state.codexSeeded = true;
 
     const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries() });
 
     expect(readModel.summaries).toBe(state.summaries);
   });
 
-  it("keeps RuntimeState summaries when codexSeeded=false even if outlineDocument has summaries", () => {
+  it("prefers outline summaries even when RuntimeState still has legacy summaries", () => {
     const state = stateWithSummary();
+    expect(state.codexSeeded).toBe(false);
     const outlineDocument = outlineWithSummaries();
 
-    const readModel = buildNarrativeReadModel({ state, outlineDocument });
+    const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries(), outlineDocument });
 
-    expect(readModel.summaries).toBe(state.summaries);
-    expect(readModel.summaries.map((item) => item.title)).toEqual(["legacy summary"]);
-  });
-
-  it("keeps RuntimeState summaries when codexSeeded=false and outlineDocument is missing", () => {
-    const state = stateWithSummary();
-
-    const readModel = buildNarrativeReadModel({ state });
-
-    expect(readModel.summaries).toBe(state.summaries);
+    expect(readModel.summaries).toEqual(readOutlineSummaries(outlineDocument));
+    expect(readModel.summaries.map((item) => item.title)).not.toContain("legacy summary");
   });
 
   it("does not merge legacy and outline summaries when outline summaries exist", () => {
     const state = stateWithSummary();
-    state.codexSeeded = true;
     const outlineDocument = withChapter(createEmptyOutlineDocument("book-1", "Book"), "ch-5", 5, summary(5, "outline only"));
 
     const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries(), outlineDocument });

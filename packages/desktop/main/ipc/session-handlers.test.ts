@@ -5,7 +5,13 @@ import { join } from 'node:path'
 import { SessionStore } from '../sessions/session-store'
 import { SessionHandlers, wireSessionHandlers, dispatchStandalone } from './session-handlers'
 import {
+  AgentRegistry,
+  CodexStore,
   EventBus,
+  InMemorySnapshotStore,
+  MockAgentRuntime,
+  Pipeline,
+  Router,
   type AgentRuntime,
   type AgentRuntimeRequest,
   type AgentRuntimeResult,
@@ -1217,14 +1223,12 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     const bookManager = {
       getCurrent: () => ({
         summary: { path: '/tmp/book', bookId: 'b1', chapterWordCount: 2500 },
+        codexStore: { list: () => [] },
         pipeline: {
           runtimeState: () => ({
+            ...emptyRuntimeState(),
             worldClock: { currentChapter: 0 },
-            characters: [],
-            hooks: [],
-            summaries: [],
             stagedOutlines: [],
-            bookBible: { storyFrame: '', volumeMap: '', roles: '', bookRules: '', rawPendingHooks: '' },
           }),
           applyStagedOutlineDelta: vi.fn((delta) => delta),
           dispatchStandalone: planSpy,
@@ -1259,6 +1263,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       },
       rawResponse: 'raw',
     })
+    const setOutlineDocument = vi.fn()
     const state = emptyRuntimeState()
     state.codexSeeded = true
     state.worldClock.currentChapter = 4
@@ -1271,6 +1276,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         pipeline: {
           runtimeState: () => state,
           applyStagedOutlineDelta: vi.fn((delta) => delta),
+          setOutlineDocument,
           dispatchStandalone: planSpy,
         },
       }),
@@ -1292,11 +1298,98 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     )
 
     expect(result.ok).toBe(true)
+    expect(setOutlineDocument).toHaveBeenCalledTimes(1)
+    expect(setOutlineDocument).toHaveBeenCalledWith(outlineDoc)
     const dispatchArg = planSpy.mock.calls[0]?.[0] as
       | { input: { recentSummaries?: string } }
       | undefined
     expect(dispatchArg?.input.recentSummaries).toContain('第4章：outline canonical event')
     expect(dispatchArg?.input.recentSummaries).not.toContain('legacy stale event')
+  })
+
+  it('real Pipeline keeps outline summary after enrich strips caller recentSummaries', async () => {
+    const bookRoot = mkdtempSync(join(tmpdir(), 'muses-session-outline-wire-'))
+    try {
+      const store = CodexStore.load(bookRoot)
+      const {
+        version: _v,
+        createdAt: _c,
+        updatedAt: _u,
+        ...charInput
+      } = plannerCodexEntry()
+      store.create(charInput)
+
+      const bus = new EventBus()
+      const router = new Router({
+        schemaVersion: 2,
+        agents: {},
+        defaults: { provider: 'mock', model: 'mock-model', temperature: 0.7 },
+        allowStyleClassMixing: false,
+      })
+      const registry = new AgentRegistry()
+      const plannerCalls: unknown[] = []
+      registry.register({
+        name: 'planner',
+        invoke: async (input: unknown) => {
+          plannerCalls.push(input)
+          return {
+            body: '## 当前任务\n推进。',
+            frontmatter: {
+              chapter: 5,
+              goal: 'g',
+              isGoldenOpening: false,
+              threadRefs: [],
+            },
+            rawResponse: 'raw',
+          }
+        },
+      })
+      const state = emptyRuntimeState()
+      state.codexSeeded = true
+      state.worldClock.currentChapter = 4
+      state.summaries = [plannerSummary(4, 'Legacy 4', 'legacy stale event')]
+      const pipe = new Pipeline({
+        bus,
+        router,
+        registry,
+        runtime: new MockAgentRuntime(),
+        snapshotStore: new InMemorySnapshotStore(),
+        bookId: 'b1',
+        initialState: state,
+        codexStore: store,
+      })
+      const outlineDoc = plannerOutlineDoc(plannerSummary(4, 'Outline 4', 'outline canonical event'))
+      const bookManager = {
+        getCurrent: () => ({
+          summary: { path: bookRoot, bookId: 'b1', chapterWordCount: 2500 },
+          codexStore: store,
+          pipeline: pipe,
+        }),
+      }
+      const outlineHandlers = {
+        load: vi.fn(async () => outlineDoc),
+        getLoadedDoc: vi.fn(() => outlineDoc),
+        persistBridgeUpdate: vi.fn(async () => {}),
+      }
+
+      const result = await dispatchStandalone(
+        bookManager as never,
+        'planner',
+        { chapterRange: '5' },
+        'session-id',
+        undefined,
+        undefined,
+        outlineHandlers,
+      )
+
+      expect(result.ok).toBe(true)
+      expect(plannerCalls).toHaveLength(1)
+      const captured = plannerCalls[0] as { recentSummaries?: string }
+      expect(captured.recentSummaries).toContain('第4章：outline canonical event')
+      expect(captured.recentSummaries).not.toContain('legacy stale event')
+    } finally {
+      rmSync(bookRoot, { recursive: true, force: true })
+    }
   })
 
   it('omits wordBudget when summary.chapterWordCount is missing or invalid', async () => {
@@ -1314,14 +1407,12 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     const bookManager = {
       getCurrent: () => ({
         summary: { path: '/tmp/book', bookId: 'b1' },
+        codexStore: { list: () => [] },
         pipeline: {
           runtimeState: () => ({
+            ...emptyRuntimeState(),
             worldClock: { currentChapter: 0 },
-            characters: [],
-            hooks: [],
-            summaries: [],
             stagedOutlines: [],
-            bookBible: { storyFrame: '', volumeMap: '', roles: '', bookRules: '', rawPendingHooks: '' },
           }),
           applyStagedOutlineDelta: vi.fn((delta) => delta),
           dispatchStandalone: planSpy,
@@ -1341,5 +1432,123 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       | { input: { wordBudget?: number } }
       | undefined
     expect(dispatchArg?.input.wordBudget).toBeUndefined()
+  })
+
+  it('fails loud before the chapter loop when CodexStore is missing', async () => {
+    const planSpy = vi.fn().mockResolvedValue({
+      body: '## 当前任务\n推进。',
+      frontmatter: {
+        chapter: 5,
+        goal: 'g',
+        isGoldenOpening: false,
+        threadRefs: [],
+      },
+      rawResponse: 'raw',
+    })
+    const bookManager = {
+      getCurrent: () => ({
+        summary: { path: '/tmp/book', bookId: 'b1', chapterWordCount: 2500 },
+        pipeline: {
+          runtimeState: () => emptyRuntimeState(),
+          applyStagedOutlineDelta: vi.fn((delta) => delta),
+          dispatchStandalone: planSpy,
+        },
+      }),
+    }
+
+    const result = await dispatchStandalone(
+      bookManager as never,
+      'planner',
+      { chapterRange: '5-6' },
+      'session-id',
+    )
+
+    expect(result).toEqual({ ok: false, error: 'plan requires CodexStore' })
+    expect(planSpy).not.toHaveBeenCalled()
+  })
+
+  it('pins one BookView: alternating getCurrent A→B cannot cross-feed plan', async () => {
+    const planSpyA = vi.fn().mockResolvedValue({
+      body: '## 当前任务\n推进。',
+      frontmatter: {
+        chapter: 5,
+        goal: 'goal-a',
+        isGoldenOpening: false,
+        threadRefs: [],
+        wordBudget: 2500,
+      },
+      rawResponse: 'raw-a',
+    })
+    const planSpyB = vi.fn().mockResolvedValue({
+      body: '## 当前任务\n串书。',
+      frontmatter: {
+        chapter: 5,
+        goal: 'goal-b',
+        isGoldenOpening: false,
+        threadRefs: [],
+        wordBudget: 9999,
+      },
+      rawResponse: 'raw-b',
+    })
+    const listA = vi.fn(() => [plannerCodexEntry()])
+    const listB = vi.fn(() => [] as CodexEntry[])
+    const applyA = vi.fn((delta: unknown) => delta)
+    const applyB = vi.fn((delta: unknown) => delta)
+    const bookA = {
+      summary: { path: '/tmp/book-a', bookId: 'book-a', chapterWordCount: 2500 },
+      codexStore: { list: listA },
+      pipeline: {
+        runtimeState: () => ({
+          ...emptyRuntimeState(),
+          worldClock: { currentChapter: 0 },
+          stagedOutlines: [],
+        }),
+        applyStagedOutlineDelta: applyA,
+        dispatchStandalone: planSpyA,
+      },
+    }
+    const bookB = {
+      summary: { path: '/tmp/book-b', bookId: 'book-b', chapterWordCount: 9999 },
+      codexStore: { list: listB },
+      pipeline: {
+        runtimeState: () => emptyRuntimeState(),
+        applyStagedOutlineDelta: applyB,
+        dispatchStandalone: planSpyB,
+      },
+    }
+    let focusCalls = 0
+    const getCurrent = vi.fn(() => {
+      focusCalls += 1
+      return focusCalls === 1 ? bookA : bookB
+    })
+    const outlineDoc = plannerOutlineDoc(plannerSummary(4, 'Outline A', 'a-event'))
+    const outlineHandlers = {
+      load: vi.fn(async () => outlineDoc),
+      getLoadedDoc: vi.fn(() => outlineDoc),
+      persistBridgeUpdate: vi.fn(async () => {}),
+    }
+
+    const result = await dispatchStandalone(
+      { getCurrent } as never,
+      'planner',
+      { chapterRange: '5' },
+      'session-id',
+      undefined,
+      undefined,
+      outlineHandlers,
+    )
+
+    expect(result.ok).toBe(true)
+    expect(getCurrent).toHaveBeenCalledTimes(1)
+    expect(planSpyA).toHaveBeenCalledTimes(1)
+    expect(planSpyB).not.toHaveBeenCalled()
+    expect(listA).toHaveBeenCalled()
+    expect(listB).not.toHaveBeenCalled()
+    expect(applyB).not.toHaveBeenCalled()
+    expect(outlineHandlers.getLoadedDoc).toHaveBeenCalledWith('book-a')
+    const dispatchArg = planSpyA.mock.calls[0]?.[0] as
+      | { input: { wordBudget?: number } }
+      | undefined
+    expect(dispatchArg?.input.wordBudget).toBe(2500)
   })
 })
