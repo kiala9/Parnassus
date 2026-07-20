@@ -51,6 +51,7 @@ export * from "./codex/rewind-archive-file-plan.js";
 export * from "./codex/checkpoint-codex-op.js";
 export * from "./codex/approve-unit-of-work.js";
 export * from "./codex/roles-source.js";
+export * from "./codex/codex-migration-meta.js";
 export {
   buildNarrativeReadModel,
   filterNarrativeReadModelForCodexChapter,

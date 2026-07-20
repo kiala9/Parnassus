@@ -14,6 +14,7 @@ import {
   type CodexReadinessBlocker,
 } from "@muses/writing-contracts";
 import { applyCodexEntryPatch } from "./apply-codex-entry-patch.js";
+import { isCodexMigrationMetaBasename } from "./codex-migration-meta.js";
 import { codexEntryFilename, makeCodexId } from "./codex-id.js";
 
 export interface CodexIndexEntry {
@@ -656,6 +657,8 @@ export class CodexStore {
     if (!existsSync(dir)) return;
     for (const name of readdirSync(dir)) {
       if (!name.endsWith(".json") || name.startsWith(".")) continue;
+      // Reserved RETIRE-a migration meta — not a Codex entry (ASCII case-insensitive).
+      if (isCodexMigrationMetaBasename(name)) continue;
       try {
         const raw = readFileSync(join(dir, name), "utf8");
         const parsed = CodexEntrySchema.safeParse(JSON.parse(raw));
