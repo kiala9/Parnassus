@@ -9,6 +9,7 @@ import {
 import { buildCodexAutoJournal } from "./codex-auto-journal.js";
 import { planRewindCodexChanges } from "./rewind-codex-changes.js";
 import {
+  isRewindUnitOfWorkPlanError,
   planRewindUnitOfWork,
   RewindUnitOfWorkPlanError,
 } from "./rewind-unit-of-work.js";
@@ -169,6 +170,12 @@ describe("planRewindUnitOfWork", () => {
       stageA,
       currentProposals: [prop],
       droppedChapters: [5, 6],
+      archiveFiles: [
+        { path: ".swarm/archive/rewound/order/manifest.json", content: "{}" },
+      ],
+      targetTruthFiles: [
+        { path: ".swarm/chapters/0004/truth.json", content: "{}" },
+      ],
     });
 
     expect(result.kind).toBe("transaction");
@@ -195,6 +202,26 @@ describe("planRewindUnitOfWork", () => {
     expect(paths).toContain(".swarm/chapters/5");
     expect(paths).toContain(chapterDirRelative(6));
     expect(paths).toContain(".swarm/chapters/6");
+
+    const lastEntryIndex = Math.max(
+      paths.indexOf(codexHistoryRelativePath(v1.id, 2)),
+      paths.indexOf(codexEntryRelativePath(live.id)),
+    );
+    const proposalIndex = paths.indexOf(codexProposalRelativePath("prop:after"));
+    const journalIndex = paths.indexOf(codexAutoJournalRelativePath(journal.id));
+    const archiveIndex = paths.indexOf(
+      ".swarm/archive/rewound/order/manifest.json",
+    );
+    const truthIndex = paths.indexOf(".swarm/chapters/0004/truth.json");
+    const firstChapterIndex = Math.min(
+      paths.indexOf(chapterDirRelative(5)),
+      paths.indexOf(".swarm/chapters/5"),
+    );
+    expect(lastEntryIndex).toBeLessThan(proposalIndex);
+    expect(proposalIndex).toBeLessThan(journalIndex);
+    expect(journalIndex).toBeLessThan(archiveIndex);
+    expect(archiveIndex).toBeLessThan(truthIndex);
+    expect(truthIndex).toBeLessThan(firstChapterIndex);
   });
 
   it("author skip: no entry writes but still tombstones journals and chapters", () => {
@@ -572,6 +599,366 @@ describe("planRewindUnitOfWork", () => {
     expect(wrapped.message.length).toBeGreaterThan(0);
     // cause must be the original thrown object (strict identity).
     expect(wrapped.cause).toBe(hostileCause);
+  });
+
+  it("merges archiveFiles before chapter tombstones; truth-only becomes transaction", () => {
+    const stageA = stageAFor({
+      targetChapter: 2,
+      current: [],
+      journals: [],
+    });
+    // Empty Stage A + empty proposals/journals would be noop without extras.
+    const empty = planRewindUnitOfWork({
+      bookId: BOOK_ID,
+      txId: TX_ID,
+      targetChapter: 2,
+      decidedAt: DECIDED_AT,
+      stageA,
+      currentProposals: [],
+      droppedChapters: [],
+    });
+    expect(empty.kind).toBe("noop");
+
+    const sourceBytes = new Uint8Array([1, 2, 3]);
+    const archiveFiles = [
+      {
+        path: ".swarm/archive/rewound/x/manifest.json",
+        content: "{}",
+      },
+      {
+        path: ".swarm/archive/rewound/x/chapters/0003/text.md",
+        content: "archived",
+      },
+      {
+        path: ".swarm/archive/rewound/x/chapters/0003/raw.bin",
+        content: sourceBytes,
+      },
+    ];
+    const withArchive = planRewindUnitOfWork({
+      bookId: BOOK_ID,
+      txId: TX_ID,
+      targetChapter: 2,
+      decidedAt: DECIDED_AT,
+      stageA,
+      currentProposals: [],
+      droppedChapters: [3],
+      archiveFiles,
+    });
+    expect(withArchive.kind).toBe("transaction");
+    if (withArchive.kind !== "transaction") throw new Error("expected tx");
+    const paths = withArchive.files.map((f) => f.path);
+    const archiveIdx = paths.findIndex((p) =>
+      p.startsWith(".swarm/archive/rewound/"),
+    );
+    const tombIdx = paths.findIndex(
+      (p) => p === ".swarm/chapters/0003" || p === ".swarm/chapters/3",
+    );
+    expect(archiveIdx).toBeGreaterThanOrEqual(0);
+    expect(tombIdx).toBeGreaterThanOrEqual(0);
+    expect(archiveIdx).toBeLessThan(tombIdx);
+    // Caller array not mutated / output detached.
+    expect(archiveFiles[0]!.content).toBe("{}");
+    const outArch = withArchive.files.find((f) =>
+      f.path.endsWith("manifest.json"),
+    )!;
+    expect("content" in outArch && outArch.content).toBe("{}");
+    const outBinary = withArchive.files.find((f) => f.path.endsWith("raw.bin"))!;
+    const preparedBinary = withArchive.prepareInput.files.find((f) =>
+      f.path.endsWith("raw.bin"),
+    )!;
+    expect("content" in outBinary && outBinary.content).not.toBe(sourceBytes);
+    expect("content" in preparedBinary && preparedBinary.content).not.toBe(
+      sourceBytes,
+    );
+    sourceBytes[0] = 9;
+    expect(
+      "content" in outBinary && outBinary.content instanceof Uint8Array
+        ? outBinary.content[0]
+        : undefined,
+    ).toBe(1);
+    if ("content" in outBinary && outBinary.content instanceof Uint8Array) {
+      outBinary.content[0] = 8;
+    }
+    expect(
+      "content" in preparedBinary && preparedBinary.content instanceof Uint8Array
+        ? preparedBinary.content[0]
+        : undefined,
+    ).toBe(1);
+
+    // truth-only: previously noop + one target truth file → transaction
+    const truthOnly = planRewindUnitOfWork({
+      bookId: BOOK_ID,
+      txId: TX_ID,
+      targetChapter: 2,
+      decidedAt: DECIDED_AT,
+      stageA,
+      currentProposals: [],
+      droppedChapters: [],
+      targetTruthFiles: [
+        { path: ".swarm/chapters/0002/truth.json", content: "{\"x\":1}" },
+      ],
+    });
+    expect(truthOnly.kind).toBe("transaction");
+    if (truthOnly.kind !== "transaction") throw new Error("expected tx");
+    expect(truthOnly.prepareInput.id).toBe(TX_ID);
+    expect(truthOnly.prepareInput.bookId).toBe(BOOK_ID);
+    expect(truthOnly.prepareInput.createdAt).toBe(DECIDED_AT);
+    expect(truthOnly.files.some((f) => f.path.endsWith("truth.json"))).toBe(
+      true,
+    );
+
+    // absent/empty additions preserve noop
+    const stillNoop = planRewindUnitOfWork({
+      bookId: BOOK_ID,
+      txId: TX_ID,
+      targetChapter: 2,
+      decidedAt: DECIDED_AT,
+      stageA,
+      currentProposals: [],
+      droppedChapters: [],
+      archiveFiles: [],
+      targetTruthFiles: [],
+    });
+    expect(stillNoop.kind).toBe("noop");
+  });
+
+  it("fails typed on archive/truth merge conflicts and hostile arrays", () => {
+    const stageA = stageAFor({
+      targetChapter: 1,
+      current: [],
+      journals: [],
+    });
+    expect(() =>
+      planRewindUnitOfWork({
+        bookId: BOOK_ID,
+        txId: TX_ID,
+        targetChapter: 1,
+        decidedAt: DECIDED_AT,
+        stageA,
+        currentProposals: [],
+        droppedChapters: [2],
+        archiveFiles: [
+          { path: ".swarm/chapters/0002", content: "not-a-tombstone" },
+        ],
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        name: "RewindUnitOfWorkPlanError",
+      }),
+    );
+
+    expect(() =>
+      planRewindUnitOfWork({
+        bookId: BOOK_ID,
+        txId: TX_ID,
+        targetChapter: 1,
+        decidedAt: DECIDED_AT,
+        stageA,
+        currentProposals: [],
+        droppedChapters: [],
+        archiveFiles: { length: -1 } as unknown as never[],
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        name: "RewindUnitOfWorkPlanError",
+        code: "invalid_archiveFiles",
+      }),
+    );
+
+    expect(() =>
+      planRewindUnitOfWork({
+        bookId: BOOK_ID,
+        txId: TX_ID,
+        targetChapter: 1,
+        decidedAt: DECIDED_AT,
+        stageA,
+        currentProposals: [],
+        droppedChapters: [],
+        archiveFiles: [{ path: ".swarm/archive/x", content: "parent" }],
+        targetTruthFiles: [
+          { path: ".swarm/archive/x/child.json", content: "child" },
+        ],
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        name: "RewindUnitOfWorkPlanError",
+        code: "merge_failed",
+      }),
+    );
+
+    expect(() =>
+      planRewindUnitOfWork({
+        bookId: BOOK_ID,
+        txId: TX_ID,
+        targetChapter: 1,
+        decidedAt: DECIDED_AT,
+        stageA,
+        currentProposals: [],
+        droppedChapters: [],
+        archiveFiles: [
+          {
+            path: ".swarm/archive/bad",
+            tombstone: true,
+            tombstoneKind: "bogus",
+          } as unknown as never,
+        ],
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        name: "RewindUnitOfWorkPlanError",
+        code: "invalid_tombstone_kind",
+      }),
+    );
+
+    expect(() =>
+      planRewindUnitOfWork({
+        bookId: BOOK_ID,
+        txId: TX_ID,
+        targetChapter: 1,
+        decidedAt: DECIDED_AT,
+        stageA,
+        currentProposals: [],
+        droppedChapters: [],
+        archiveFiles: [
+          {
+            path: ".swarm/archive/bad-discriminant",
+            tombstone: "yes",
+            content: "payload",
+          } as unknown as never,
+        ],
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        name: "RewindUnitOfWorkPlanError",
+        code: "invalid_tombstone",
+      }),
+    );
+
+    const explicitPayload = planRewindUnitOfWork({
+      bookId: BOOK_ID,
+      txId: TX_ID,
+      targetChapter: 1,
+      decidedAt: DECIDED_AT,
+      stageA,
+      currentProposals: [],
+      droppedChapters: [],
+      archiveFiles: [
+        {
+          path: ".swarm/archive/explicit-payload",
+          tombstone: false,
+          content: "payload",
+        },
+      ],
+    });
+    expect(explicitPayload.kind).toBe("transaction");
+    expect(explicitPayload.files).toContainEqual({
+      path: ".swarm/archive/explicit-payload",
+      content: "payload",
+    });
+
+    expect(() =>
+      planRewindUnitOfWork({
+        bookId: BOOK_ID,
+        txId: TX_ID,
+        targetChapter: 1,
+        decidedAt: DECIDED_AT,
+        stageA,
+        currentProposals: [],
+        droppedChapters: [],
+        targetTruthFiles: { length: -1 } as unknown as never[],
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        name: "RewindUnitOfWorkPlanError",
+        code: "invalid_targetTruthFiles",
+      }),
+    );
+
+    for (const field of ["archiveFiles", "targetTruthFiles"] as const) {
+      const hostileArgs = {
+        bookId: BOOK_ID,
+        txId: TX_ID,
+        targetChapter: 1,
+        decidedAt: DECIDED_AT,
+        stageA,
+        currentProposals: [],
+        droppedChapters: [],
+        get [field](): never {
+          throw new Error(`${field} getter boom`);
+        },
+      };
+      expect(() =>
+        planRewindUnitOfWork(
+          hostileArgs as unknown as Parameters<typeof planRewindUnitOfWork>[0],
+        ),
+      ).toThrowError(
+        expect.objectContaining({
+          name: "RewindUnitOfWorkPlanError",
+          code: "invalid_args",
+        }),
+      );
+    }
+
+    const attackerCode = { code: "attacker_code" };
+    const codeArgs = {
+      bookId: BOOK_ID,
+      txId: TX_ID,
+      targetChapter: 1,
+      decidedAt: DECIDED_AT,
+      stageA,
+      currentProposals: [],
+      droppedChapters: [],
+      get archiveFiles(): never {
+        throw attackerCode;
+      },
+    };
+    let codeError: unknown;
+    try {
+      planRewindUnitOfWork(codeArgs);
+    } catch (error) {
+      codeError = error;
+    }
+    expect(codeError).toMatchObject({
+      name: "RewindUnitOfWorkPlanError",
+      code: "invalid_args",
+    });
+    expect(isRewindUnitOfWorkPlanError(codeError)).toBe(true);
+    expect(Object.isFrozen(codeError)).toBe(true);
+
+    const spoof = new Proxy(Object.create(Error.prototype), {
+      get(target, property, receiver) {
+        if (property === "message") throw new Error("message boom");
+        if (property === "code") return "attacker_code";
+        return Reflect.get(target, property, receiver);
+      },
+      getPrototypeOf() {
+        return RewindUnitOfWorkPlanError.prototype;
+      },
+    });
+    expect(spoof instanceof RewindUnitOfWorkPlanError).toBe(true);
+    expect(isRewindUnitOfWorkPlanError(spoof)).toBe(false);
+    let spoofError: unknown;
+    try {
+      planRewindUnitOfWork({
+        bookId: BOOK_ID,
+        txId: TX_ID,
+        targetChapter: 1,
+        decidedAt: DECIDED_AT,
+        stageA,
+        currentProposals: [],
+        droppedChapters: [],
+        get targetTruthFiles(): never {
+          throw spoof;
+        },
+      });
+    } catch (error) {
+      spoofError = error;
+    }
+    expect(spoofError === spoof).toBe(false);
+    expect(isRewindUnitOfWorkPlanError(spoofError)).toBe(true);
+    const typedSpoofError = spoofError as RewindUnitOfWorkPlanError;
+    expect(typedSpoofError.code).toBe("invalid_args");
+    expect(() => String(typedSpoofError.message)).not.toThrow();
   });
 
   it("rejects hostile currentProposals.length (Proxy -1) with plan error", () => {
