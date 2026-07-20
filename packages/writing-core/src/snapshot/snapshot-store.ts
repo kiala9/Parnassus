@@ -65,6 +65,13 @@ export interface SnapshotStore {
    *  - the store doesn't back to disk (e.g. InMemorySnapshotStore).
    */
   dirOf(chapter: number): string | undefined;
+  /**
+   * Optional post-transaction rehydrate: re-read durable chapter snapshots into
+   * this store instance (object identity preserved). Disk-backed stores replace
+   * the in-memory cache only after a full successful load; load failure must
+   * leave the previous cache intact. In-memory stores may omit or no-op.
+   */
+  reloadFromDisk?(): void;
 }
 
 export class InMemorySnapshotStore implements SnapshotStore {
@@ -125,5 +132,10 @@ export class InMemorySnapshotStore implements SnapshotStore {
 
   dirOf(_chapter: number): string | undefined {
     return undefined;
+  }
+
+  /** No disk backing — explicit no-op so callers may invoke optionally. */
+  reloadFromDisk(): void {
+    // intentionally empty
   }
 }

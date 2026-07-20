@@ -273,6 +273,30 @@ export class FileSystemSnapshotStore implements SnapshotStore {
     return this.chapterDir(chapter);
   }
 
+  /**
+   * Re-read `.swarm/chapters/*` into this instance (object identity preserved;
+   * `chapterSeam` reference unchanged). Fully hydrates a temporary store with
+   * RuntimeStateSchema validation first; only on success replaces the cache.
+   * Hydrate failure leaves this cache untouched and does no extra disk repair.
+   */
+  reloadFromDisk(): void {
+    const temp = new FileSystemSnapshotStore({
+      rootDir: this.rootDir,
+      now: this.now,
+      hydrate: false,
+      // No chapterSeam: temp is read-only cache build; seam stays on `this`.
+    });
+    temp.hydrate();
+    this.replaceCacheFrom(temp);
+  }
+
+  private replaceCacheFrom(source: FileSystemSnapshotStore): void {
+    this.snapshots.clear();
+    for (const [chapter, snap] of source.snapshots) {
+      this.snapshots.set(chapter, snap);
+    }
+  }
+
   private chapterDir(chapter: number): string {
     const padded = String(chapter).padStart(PAD, "0");
     return path.join(this.rootDir, ".swarm", "chapters", padded);

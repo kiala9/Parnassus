@@ -177,4 +177,49 @@ describe("FileSystemSnapshotStore", () => {
     expect(dir).toBe(path.join(tmp, ".swarm", "chapters", "0001"));
     expect(store.dirOf(99)).toBeUndefined();
   });
+
+  describe("reloadFromDisk", () => {
+    it("preserves object identity and sees external manifest writes (add/update/delete)", () => {
+      const store = new FileSystemSnapshotStore({ rootDir: tmp });
+      store.commit(makeSnapshot(1, { text: "old-1" }));
+      store.commit(makeSnapshot(2, { text: "old-2" }));
+      const holder = store;
+
+      // External UoW: update ch1, delete ch2, add ch3
+      const writer = new FileSystemSnapshotStore({ rootDir: tmp, hydrate: false });
+      writer.commit(makeSnapshot(1, { text: "new-1" }));
+      writer.commit(makeSnapshot(3, { text: "new-3" }));
+      // Remove ch2 from disk only (simulate transaction delete without going through store)
+      rmSync(path.join(tmp, ".swarm", "chapters", "0002"), {
+        recursive: true,
+        force: true,
+      });
+
+      store.reloadFromDisk();
+      expect(store).toBe(holder);
+      expect(store.get(1)?.text).toBe("new-1");
+      expect(store.get(2)).toBeUndefined();
+      expect(store.get(3)?.text).toBe("new-3");
+      expect(store.size()).toBe(2);
+    });
+
+    it("corrupt chapter causes reload throw and leaves prior cache intact", () => {
+      const store = new FileSystemSnapshotStore({ rootDir: tmp });
+      store.commit(makeSnapshot(1, { text: "keep-me" }));
+      expect(store.get(1)?.text).toBe("keep-me");
+
+      // Plant corrupt truth under a new chapter folder
+      const badDir = path.join(tmp, ".swarm", "chapters", "0009");
+      mkdirSync(badDir, { recursive: true });
+      writeFileSync(path.join(badDir, "text.md"), "x", "utf-8");
+      writeFileSync(path.join(badDir, "truth.json"), "{not-valid-json", "utf-8");
+      writeFileSync(path.join(badDir, "extractor.json"), "null", "utf-8");
+
+      expect(() => store.reloadFromDisk()).toThrow(/failed to hydrate chapter 9/i);
+      // Prior cache unchanged; no partial pollution
+      expect(store.get(1)?.text).toBe("keep-me");
+      expect(store.size()).toBe(1);
+      expect(store.get(9)).toBeUndefined();
+    });
+  });
 });

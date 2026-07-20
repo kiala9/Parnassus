@@ -83,4 +83,13 @@ describe("InMemorySnapshotStore", () => {
     });
     expect(store.dirOf(1)).toBeUndefined();
   });
+
+  it("InMemorySnapshotStore.reloadFromDisk is a no-op (optional seam)", () => {
+    const store = new InMemorySnapshotStore();
+    store.commit(makeSnapshot(1));
+    const before = store.get(1);
+    store.reloadFromDisk();
+    expect(store.get(1)).toBe(before);
+    expect(store.size()).toBe(1);
+  });
 });
