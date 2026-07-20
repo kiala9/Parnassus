@@ -102,8 +102,16 @@ vi.mock('../../hooks/use-providers', () => ({
 }))
 
 vi.mock('./outline-workshop/CodexScreen', () => ({
-  CodexScreen: ({ bookTitle }: { bookTitle: string }) => (
-    <section aria-label="Codex manager">{bookTitle}</section>
+  CodexScreen: ({
+    bookTitle,
+    requestedProposalId,
+  }: {
+    bookTitle: string
+    requestedProposalId?: string | null
+  }) => (
+    <section aria-label="Codex manager" data-requested={requestedProposalId ?? ''}>
+      {bookTitle}
+    </section>
   ),
 }))
 

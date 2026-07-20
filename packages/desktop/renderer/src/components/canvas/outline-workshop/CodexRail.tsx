@@ -1,5 +1,6 @@
 import type { CodexEntry, CodexKind } from '@muses/writing-contracts'
 import {
+  IconAlertTriangle,
   IconEye,
   IconFileText,
   IconFolder,
@@ -18,6 +19,11 @@ export interface CodexRailGroup {
   readonly entries: CodexEntry[]
 }
 
+export interface CodexRailPendingProposal {
+  readonly id: string
+  readonly label: string
+}
+
 export interface CodexRailProps {
   readonly groups: CodexRailGroup[]
   readonly selectedId: string | null
@@ -26,6 +32,10 @@ export interface CodexRailProps {
   readonly onQuery: (q: string) => void
   readonly onSelect: (id: string) => void
   readonly onNew: (kind: CodexKind) => void
+  /** Pending codex change proposals (P9 review). */
+  readonly pendingProposals?: readonly CodexRailPendingProposal[]
+  readonly selectedProposalId?: string | null
+  readonly onSelectProposal?: (id: string) => void
 }
 
 const KIND_ICONS: Record<CodexKind, typeof IconUser> = {
@@ -59,9 +69,13 @@ export function CodexRail({
   onQuery,
   onSelect,
   onNew,
+  pendingProposals = [],
+  selectedProposalId = null,
+  onSelectProposal,
 }: CodexRailProps) {
   const visibleGroups = groups.filter((group) => group.entries.length > 0)
   const hasVisibleEntries = visibleGroups.length > 0
+  const pendingCount = pendingProposals.length
 
   return (
     <aside className="rail codex-rail">
@@ -77,6 +91,34 @@ export function CodexRail({
           />
         </label>
       </div>
+
+      {pendingCount > 0 && (
+        <div className="railsec codex-rail-pending" aria-label={`待审变更 ${pendingCount}`}>
+          <h4>
+            <IconAlertTriangle size={13} aria-hidden="true" />
+            待审变更
+            <span className="railsec-meta">
+              <span className="ct">{pendingCount}</span>
+            </span>
+          </h4>
+          {pendingProposals.map((proposal) => (
+            <button
+              key={proposal.id}
+              type="button"
+              className={`entry codex-entry codex-proposal-entry${
+                selectedProposalId === proposal.id ? ' on' : ''
+              }`}
+              onClick={() => onSelectProposal?.(proposal.id)}
+            >
+              <span className="ekind" aria-hidden="true">
+                <IconAlertTriangle size={14} />
+              </span>
+              <span className="stt draft" aria-hidden="true" />
+              <span className="ename">{proposal.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {groups.map((group) => (
         <div className="railsec" key={group.kind}>
@@ -134,13 +176,14 @@ export function CodexRail({
         </div>
       ))}
 
-      {!hasVisibleEntries && query.trim() && (
+      {!hasVisibleEntries && query.trim() && pendingCount === 0 && (
         <div className="codex-rail-empty">无匹配词条</div>
       )}
 
       <div className="railfoot">
         <IconFolder size={12} aria-hidden="true" />
         codex.json · {totalCount} 词条
+        {pendingCount > 0 ? ` · 待审 ${pendingCount}` : ''}
       </div>
     </aside>
   )

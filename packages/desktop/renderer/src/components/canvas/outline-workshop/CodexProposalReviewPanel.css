@@ -1,0 +1,213 @@
+.codex-proposal-review {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 22px;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  background: var(--color-app);
+}
+
+.codex-proposal-review-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.codex-proposal-review-eyebrow {
+  font: 600 11px var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-4);
+}
+
+.codex-proposal-review-title {
+  margin: 4px 0 0;
+  font: 600 16px var(--font-serif);
+  color: var(--text-1);
+}
+
+.codex-proposal-review-rationale {
+  margin: 6px 0 0;
+  font: 400 12.5px var(--font-sans);
+  color: var(--text-3);
+  line-height: 1.45;
+}
+
+.codex-proposal-status {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  font: 500 11px var(--font-mono);
+  color: var(--text-3);
+  background: var(--surface-hover-subtle);
+}
+
+.codex-proposal-status--pending {
+  color: var(--brand);
+  border-color: color-mix(in srgb, var(--brand) 35%, var(--border));
+}
+
+.codex-proposal-status--conflict {
+  color: var(--brand-hover);
+}
+
+.codex-proposal-review-error {
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, var(--brand-hover) 40%, var(--border));
+  background: color-mix(in srgb, var(--brand-hover) 10%, transparent);
+  color: var(--text-2);
+  font: 500 12px var(--font-sans);
+}
+
+.codex-proposal-review-empty {
+  padding: 24px 0;
+  text-align: center;
+  color: var(--text-4);
+  font: 500 13px var(--font-sans);
+}
+
+.codex-proposal-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.codex-proposal-row {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--color-rail);
+  padding: 10px 12px;
+}
+
+.codex-proposal-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.codex-proposal-field {
+  font: 500 12px var(--font-mono);
+  color: var(--text-2);
+}
+
+.codex-proposal-outcome {
+  font: 500 10.5px var(--font-mono);
+  text-transform: uppercase;
+  color: var(--text-4);
+}
+
+.codex-proposal-outcome--apply {
+  color: var(--brand);
+}
+
+.codex-proposal-outcome--conflict {
+  color: var(--brand-hover);
+}
+
+.codex-proposal-triad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.codex-proposal-triad dt {
+  margin: 0 0 3px;
+  font: 600 10.5px var(--font-mono);
+  color: var(--text-4);
+  text-transform: uppercase;
+}
+
+.codex-proposal-triad dd {
+  margin: 0;
+  min-height: 28px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-hover-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-2);
+  font: 400 12px var(--font-sans);
+  word-break: break-word;
+}
+
+.codex-proposal-proposed-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  border-radius: var(--r-sm);
+}
+
+.codex-proposal-proposed-input:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.codex-proposal-evidence {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.codex-proposal-evidence > span {
+  font: 600 10.5px var(--font-mono);
+  color: var(--text-4);
+  text-transform: uppercase;
+}
+
+.codex-proposal-evidence p {
+  margin: 4px 0 0;
+  font: 400 12px var(--font-sans);
+  color: var(--text-3);
+  line-height: 1.45;
+}
+
+.codex-proposal-conflicts {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, var(--brand-hover) 35%, var(--border));
+  background: color-mix(in srgb, var(--brand-hover) 8%, transparent);
+  color: var(--text-2);
+  font: 400 12px var(--font-sans);
+}
+
+.codex-proposal-conflicts ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.codex-proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.codex-proposal-actions .util-btn {
+  gap: 6px;
+}
+
+.codex-proposal-review .codex-proposal-btn-danger {
+  color: var(--brand-hover);
+}
+
+.codex-proposal-row-edit-controls {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.codex-proposal-proposed-unset {
+  color: var(--text-4);
+  font-style: italic;
+}

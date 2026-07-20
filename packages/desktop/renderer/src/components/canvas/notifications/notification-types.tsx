@@ -1,6 +1,11 @@
 import type { ReactNode } from 'react'
-import type { ContinuityIntervalSuggestion, OutlinerProposal } from '@muses/writing-contracts'
-import { IconTrending, IconGitBranch, IconImport } from '../../icons.js'
+import type {
+  CodexChangeProposal,
+  ContinuityIntervalSuggestion,
+  OutlinerProposal,
+} from '@muses/writing-contracts'
+import { IconTrending, IconGitBranch, IconImport, IconLibrary } from '../../icons.js'
+import { proposalRailLabel } from '../outline-workshop/hooks/useCodexProposals.js'
 
 // ── 契约（halo Q1 加厚版，P9-extensible）─────────────────────────────
 export interface NotificationContent {
@@ -48,7 +53,7 @@ export interface NotificationActionContext {
   readonly requestOpenProposal?: (proposalId: string) => void
   readonly onOpenWorkshop?: () => void
   readonly requestOpenRunReview?: (runId: string, focus?: 'revise' | 'continuity' | 'story-conflict') => void
-  // P9·RECON-POLICY will add: readonly requestOpenCodexReview?: (id: string) => void
+  readonly requestOpenCodexReview?: (proposalId: string, bookId: string) => void
   readonly requestSeedImport?: () => Promise<void>
   /** Later — hide for current book-open epoch only. */
   readonly dismissSeedImport?: () => void
@@ -166,6 +171,44 @@ export interface CodexSeedImportData {
   readonly candidates?: number
 }
 
+// ── codex change proposal review 类型 ─────────────────────────────────
+// Data shape = CodexChangeProposal. Actions 走 ctx.requestOpenCodexReview
+// （CanvasView 监听 parnassus:open-codex-proposal → 打开秘典并选中提案）.
+export const codexProposalReviewHandler: NotificationTypeHandler<CodexChangeProposal> = {
+  kind: 'codex-proposal-review',
+  sectionLabel: '秘典提案待审',
+  priority: 30,
+  describe: (data) => {
+    const label = proposalRailLabel(data)
+    const agent = data.generatedBy?.agent
+    return {
+      title: label,
+      description:
+        data.status === 'conflict'
+          ? '秘典提案冲突，需人工裁决'
+          : '秘典字段变更待审',
+      icon: <IconLibrary size={14} aria-hidden="true" />,
+      status: data.status === 'conflict' ? 'conflict' : 'pending',
+      tone: data.status === 'conflict' ? 'warn' : 'info',
+      badges: agent
+        ? [{ label: agent, tone: 'neutral' as const }]
+        : [{ label: 'codex', tone: 'neutral' as const }],
+    }
+  },
+  actions: (item, ctx) => [
+    {
+      id: 'review',
+      label: '审查→',
+      variant: 'primary',
+      opens: 'surface',
+      onClick: () => {
+        // Bare proposal id + bookId from data (item.id may be namespaced).
+        ctx.requestOpenCodexReview?.(item.data.id, item.data.bookId)
+      },
+    },
+  ],
+}
+
 /** P9·SEED — 设定稿导入秘典（accept → shallow seed; Later = epoch hide）. */
 export const codexSeedImportHandler: NotificationTypeHandler<CodexSeedImportData> = {
   kind: 'codex-seed-import',
@@ -218,6 +261,8 @@ export const NOTIFICATION_TYPE_HANDLERS: Record<string, NotificationTypeHandler>
     continuityIntervalHandler as NotificationTypeHandler,
   [outlineProposalHandler.kind]:
     outlineProposalHandler as NotificationTypeHandler,
+  [codexProposalReviewHandler.kind]:
+    codexProposalReviewHandler as NotificationTypeHandler,
   [codexSeedImportHandler.kind]:
     codexSeedImportHandler as NotificationTypeHandler,
   [reviseGateHandler.kind]:

@@ -11,6 +11,7 @@ import {
   type NotificationActionContext,
 } from './notification-types.js'
 import { useCodexSeedNotification } from './codex-seed-notification-context.js'
+import { useCodexProposalNotification } from './codex-proposal-notification-context.js'
 
 export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
   const {
@@ -28,6 +29,7 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
     requestSeedImport,
     dismissSeedLater,
   } = useCodexSeedNotification()
+  const { reviewableProposals } = useCodexProposalNotification()
 
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
 
@@ -47,6 +49,14 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
     [runs, liveRuns],
   )
 
+  const requestOpenCodexReview = useCallback((proposalId: string, bookId: string) => {
+    window.dispatchEvent(
+      new CustomEvent('parnassus:open-codex-proposal', {
+        detail: { proposalId, bookId },
+      }),
+    )
+  }, [])
+
   const actionContext: NotificationActionContext = useMemo(
     () => ({
       resolveIntervalSuggestion: async (suggestion, action) => {
@@ -63,6 +73,7 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
       },
       requestOpenProposal,
       requestOpenRunReview,
+      requestOpenCodexReview,
       requestSeedImport: async () => {
         setMessage(null)
         try {
@@ -82,6 +93,7 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
       requestOpenProposal,
       options?.onOpenWorkshop,
       requestOpenRunReview,
+      requestOpenCodexReview,
       requestSeedImport,
       dismissSeedLater,
     ],
@@ -96,6 +108,15 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
         kind: 'outline-proposal',
         createdAt: p.createdAt || new Date().toISOString(),
         data: p,
+      })
+    }
+
+    for (const proposal of reviewableProposals) {
+      list.push({
+        id: `codex-proposal-${proposal.id}`,
+        kind: 'codex-proposal-review',
+        createdAt: proposal.createdAt || new Date().toISOString(),
+        data: proposal,
       })
     }
 
@@ -189,6 +210,7 @@ export function useNotificationFeed(options?: { onOpenWorkshop?: () => void }) {
     return sortNotificationItemsByPriority(list)
   }, [
     pendingProposals,
+    reviewableProposals,
     pendingIntervalSuggestions,
     runGates,
     seedVisible,

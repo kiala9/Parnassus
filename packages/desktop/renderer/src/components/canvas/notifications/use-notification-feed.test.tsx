@@ -29,6 +29,12 @@ vi.mock('./codex-seed-notification-context.js', () => ({
     dismissSeedLater: vi.fn(),
   }),
 }))
+
+const mockUseCodexProposalNotification = vi.fn()
+vi.mock('./codex-proposal-notification-context.js', () => ({
+  CodexProposalNotificationProvider: ({ children }: any) => children,
+  useCodexProposalNotification: () => mockUseCodexProposalNotification(),
+}))
 vi.mock('../../../hooks/use-runs.js', () => ({
   useRuns: () => mockUseRuns()
 }))
@@ -49,6 +55,11 @@ describe('useNotificationFeed', () => {
     })
     mockUseRuns.mockReturnValue({ runs: [] })
     mockUseLiveRuns.mockReturnValue({ runs: [] })
+    mockUseCodexProposalNotification.mockReturnValue({
+      bookId: null,
+      reviewableProposals: [],
+      reload: vi.fn(),
+    })
   })
 
   const sliceFor = (over: Partial<RunGateSlice> & { runId: string }): RunGateSlice => ({
@@ -150,5 +161,46 @@ describe('useNotificationFeed', () => {
     expect(result.current.items.map((i) => i.kind)).toContain('outline-proposal')
     expect(result.current.items.map((i) => i.kind)).toContain('continuity-interval-suggestion')
     expect(result.current.items.map((i) => i.kind)).toContain('revise-gate')
+  })
+
+  it('includes pending/conflict codex proposals, sorts by priority, and bumps unreadCount', () => {
+    mockUseCodexProposalNotification.mockReturnValue({
+      bookId: 'book-1',
+      reviewableProposals: [
+        {
+          id: 'cp1',
+          bookId: 'book-1',
+          status: 'pending',
+          createdAt: '2026-07-19T00:00:00.000Z',
+          intents: [],
+          generatedBy: { agent: 'reconciler' },
+        },
+      ],
+      reload: vi.fn(),
+    })
+    mockUseOutlinerRunCtx.mockReturnValue({
+      pendingProposals: [{ id: 'p1', createdAt: '2026-06-22T00:00:00Z', items: [] }],
+      requestOpenProposal: vi.fn(),
+    })
+    const { result } = renderFeed([])
+    expect(result.current.items.map((i) => i.kind)).toEqual([
+      'codex-proposal-review',
+      'outline-proposal',
+    ])
+    expect(result.current.unreadCount).toBe(2)
+    expect(result.current.items[0]?.id).toBe('codex-proposal-cp1')
+  })
+
+  it('requestOpenCodexReview dispatches parnassus:open-codex-proposal with bookId', () => {
+    const { result } = renderFeed([])
+    const spy = vi.fn()
+    window.addEventListener('parnassus:open-codex-proposal', spy as EventListener)
+    result.current.actionContext.requestOpenCodexReview?.('cp9', 'book-9')
+    window.removeEventListener('parnassus:open-codex-proposal', spy as EventListener)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect((spy.mock.calls[0]![0] as CustomEvent).detail).toEqual({
+      proposalId: 'cp9',
+      bookId: 'book-9',
+    })
   })
 })

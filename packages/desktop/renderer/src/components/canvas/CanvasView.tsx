@@ -11,6 +11,7 @@ import { AdoptToBookBanner } from './AdoptToBookBanner'
 import { ArchitectWorkshop } from './architect-workshop'
 import { WorkshopScreen } from './outline-workshop/WorkshopScreen'
 import { CodexScreen } from './outline-workshop/CodexScreen'
+import { runWorkshopDirtyGuard } from './outline-workshop/workshop-dirty-registry.js'
 import { CanvasUtilityBar } from './CanvasUtilityBar'
 import { PipelineCertGuardModal } from './PipelineCertGuardModal'
 import { PipelinePlanGateModal } from './PipelinePlanGateModal'
@@ -92,6 +93,17 @@ export function CanvasView({
   // outlineWorkshopOpen is now owned by App (hoisted) so the
   // NotificationCenterPanel can trigger it. CanvasView reads it as a prop.
   const [codexOpen, setCodexOpen] = useState(false)
+  /** Deep-link target; book-scoped + generation token so stale guards cannot clobber newer requests. */
+  const [requestedCodex, setRequestedCodex] = useState<{
+    bookId: string
+    proposalId: string
+    token: number
+  } | null>(null)
+  const bookIdRef = useRef(current?.bookId ?? null)
+  bookIdRef.current = current?.bookId ?? null
+  const codexOpenRef = useRef(codexOpen)
+  codexOpenRef.current = codexOpen
+  const deepLinkTokenRef = useRef(0)
   // Pipeline safety valve: when the user tries to begin a chapter whose
   // outline node is not yet certified, surface a modal instead of
   // immediately firing onBeginChapter. Stores the pending begin context
@@ -125,7 +137,48 @@ export function CanvasView({
     setWorkshopReopened(false)
     onCloseOutlineWorkshop()
     setCodexOpen(false)
+    deepLinkTokenRef.current += 1
+    setRequestedCodex(null)
   }, [current?.bookId, onCloseOutlineWorkshop])
+
+  useEffect(() => {
+    const onOpenCodexProposal = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        proposalId?: unknown
+        bookId?: unknown
+      }>).detail
+      const proposalId = detail?.proposalId
+      const bookId = detail?.bookId
+      if (typeof proposalId !== 'string' || proposalId.length === 0) return
+      if (typeof bookId !== 'string' || bookId.length === 0) return
+
+      const token = ++deepLinkTokenRef.current
+
+      void (async () => {
+        // Ignore deep-links for a different book than the one currently open.
+        if (bookIdRef.current !== bookId) return
+        if (token !== deepLinkTokenRef.current) return
+
+        // Switching onto Codex unmounts Workshop (and any other surface).
+        // Refuse the switch when the active workshop/codex dirty guard declines.
+        if (!codexOpenRef.current) {
+          if (!(await runWorkshopDirtyGuard())) return
+          // Guard may have taken time; book / newer request may have changed.
+          if (bookIdRef.current !== bookId) return
+          if (token !== deepLinkTokenRef.current) return
+        } else if (token !== deepLinkTokenRef.current) {
+          return
+        }
+
+        setRequestedCodex({ bookId, proposalId, token })
+        setCodexOpen(true)
+      })()
+    }
+    window.addEventListener('parnassus:open-codex-proposal', onOpenCodexProposal)
+    return () => {
+      window.removeEventListener('parnassus:open-codex-proposal', onOpenCodexProposal)
+    }
+  }, [])
 
   const handleRewind = async (messageId: string) => {
     const target = sessionState.session?.messages.find(
@@ -382,6 +435,29 @@ export function CanvasView({
           bookId={current.bookId}
           bookTitle={current.bookTitle}
           onClose={() => setCodexOpen(false)}
+          requestedProposalId={
+            requestedCodex && requestedCodex.bookId === current.bookId
+              ? requestedCodex.proposalId
+              : null
+          }
+          requestedProposalToken={
+            requestedCodex && requestedCodex.bookId === current.bookId
+              ? requestedCodex.token
+              : null
+          }
+          onClearRequestedProposal={(cleared) => {
+            setRequestedCodex((prev) => {
+              if (!prev) return null
+              if (
+                cleared
+                && (prev.proposalId !== cleared.proposalId
+                  || prev.token !== cleared.token)
+              ) {
+                return prev
+              }
+              return null
+            })
+          }}
         />
         {guardModal}{planGateModal}
       </main>

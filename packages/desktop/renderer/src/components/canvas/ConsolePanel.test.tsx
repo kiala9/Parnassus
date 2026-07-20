@@ -67,6 +67,14 @@ vi.mock('./notifications/codex-seed-notification-context.js', () => ({
     dismissSeedLater: vi.fn(),
   }),
 }))
+vi.mock('./notifications/codex-proposal-notification-context.js', () => ({
+  CodexProposalNotificationProvider: ({ children }: any) => children,
+  useCodexProposalNotification: () => ({
+    bookId: null,
+    reviewableProposals: [],
+    reload: vi.fn(),
+  }),
+}))
 vi.mock('../../hooks/use-runs.js', () => ({
   useRuns: () => mockUseRuns()
 }))

@@ -13,6 +13,7 @@ import {
   CodexSeedNotificationProvider,
   useCodexSeedNotification,
 } from './codex-seed-notification-context.js'
+import { CodexProposalNotificationProvider } from './codex-proposal-notification-context.js'
 import {
   codexSeedImportHandler,
   NOTIFICATION_TYPE_HANDLERS,
@@ -69,7 +70,9 @@ function SeedHarness({
   return (
     <RunGateStoreProvider>
       <CodexSeedNotificationProvider bookId={bookId} lastOpenedAt={lastOpenedAt}>
-        {children ?? <SeedProbe />}
+        <CodexProposalNotificationProvider bookId={bookId}>
+          {children ?? <SeedProbe />}
+        </CodexProposalNotificationProvider>
       </CodexSeedNotificationProvider>
     </RunGateStoreProvider>
   )
@@ -123,6 +126,10 @@ describe('shared Console ↔ Pipeline Later behavior', () => {
           patched: 1,
           markedSeeded: true,
         })),
+        onChange: vi.fn(() => () => {}),
+      },
+      codexProposal: {
+        list: vi.fn(async () => []),
         onChange: vi.fn(() => () => {}),
       },
     }

@@ -17,6 +17,7 @@ import { wireProviderHandlers } from './ipc/provider-handlers'
 import { wireOutlineHandlers, composeBibleSummary } from './ipc/outline-handlers'
 import { wireCodexHandlers } from './ipc/codex-handlers'
 import { wireEditProposalHandlers } from './ipc/edit-proposal-handlers'
+import { wireCodexProposalHandlers } from './ipc/codex-proposal-handlers'
 import { wireScratchpadHandlers } from './ipc/scratchpad-handlers'
 import { registerRoutingHandlers } from './ipc/routing-handlers'
 import { wireDialogHandlers } from './ipc/dialog-handlers'
@@ -322,6 +323,18 @@ void app.whenReady().then(async () => {
   wireEditProposalHandlers({
     outlineHandlers,
     getCurrentBook: () => bookManager.getCurrent(),
+    broadcast: makeBroadcast(),
+  })
+  wireCodexProposalHandlers({
+    getCurrentBook: () => {
+      const current = bookManager.getCurrent()
+      if (!current) return null
+      return {
+        summary: { bookId: current.summary.bookId, path: current.summary.path },
+        codexStore: current.codexStore,
+        codexProposalStore: current.codexProposalStore,
+      }
+    },
     broadcast: makeBroadcast(),
   })
   const liveRunsRegistry = new LiveRunRegistry((delta) => {

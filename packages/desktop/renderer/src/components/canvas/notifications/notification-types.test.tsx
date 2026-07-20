@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   NOTIFICATION_TYPE_HANDLERS,
+  sortNotificationItemsByPriority,
   type NotificationActionContext,
-  type NotificationContent,
   type NotificationItem,
-  type NotificationTypeHandler,
 } from './notification-types.js'
-import type { ContinuityIntervalSuggestion, OutlinerProposal } from '@muses/writing-contracts'
+import type {
+  CodexChangeProposal,
+  ContinuityIntervalSuggestion,
+  OutlinerProposal,
+} from '@muses/writing-contracts'
 
 const SUGGESTION: ContinuityIntervalSuggestion = {
   id: 'cis-1',
@@ -33,6 +36,39 @@ const OUTLINE_PROPOSAL = {
 } as unknown as OutlinerProposal
 
 const EMPTY_CTX: NotificationActionContext = {}
+
+const CODEX_PROPOSAL: CodexChangeProposal = {
+  id: 'cp1',
+  bookId: 'book-1',
+  intents: [
+    {
+      action: 'update',
+      id: 'codex:character:lin',
+      kind: 'character',
+      expectedVersion: 1,
+      baseVersion: 1,
+      patch: {
+        kind: 'character',
+        ops: [{ op: 'set', field: 'data.currentLocation', value: '皇城' }],
+      },
+      evidence: {
+        note: 'n',
+        refs: ['r'],
+        field: 'data.currentLocation',
+        base: '山门',
+        proposed: '皇城',
+      },
+      sourceChapter: 7,
+    },
+  ],
+  rationale: '林秋迁至皇城',
+  status: 'pending',
+  fieldDeltas: [
+    { field: 'data.currentLocation', base: '山门', proposed: '皇城', evidence: 'e' },
+  ],
+  createdAt: '2026-07-19T00:00:00.000Z',
+  generatedBy: { agent: 'reconciler' },
+}
 
 describe('notification-types registry', () => {
   it('exports a Record<string, NotificationTypeHandler> map with handlers', () => {
@@ -130,77 +166,71 @@ describe('notification-types registry', () => {
     expect(requestOpenProposal).not.toHaveBeenCalledWith('prop-p1')
     expect(onOpenWorkshop).toHaveBeenCalled()
   })
+
+  it('registers codex-proposal-review (priority 30, 秘典提案待审) and opens via requestOpenCodexReview', () => {
+    const handler = NOTIFICATION_TYPE_HANDLERS['codex-proposal-review']
+    expect(handler).toBeDefined()
+    expect(handler!.sectionLabel).toBe('秘典提案待审')
+    expect(handler!.priority).toBe(30)
+    const content = handler!.describe(CODEX_PROPOSAL)
+    expect(content.title).toContain('林秋迁至皇城')
+    expect(content.status).toBe('pending')
+    expect(content.badges?.[0]?.label).toBe('reconciler')
+
+    const conflictContent = handler!.describe({ ...CODEX_PROPOSAL, status: 'conflict' })
+    expect(conflictContent.status).toBe('conflict')
+
+    const requestOpenCodexReview = vi.fn()
+    const item: NotificationItem<'codex-proposal-review', CodexChangeProposal> = {
+      id: 'codex-proposal-cp1',
+      kind: 'codex-proposal-review',
+      createdAt: '',
+      data: CODEX_PROPOSAL,
+    }
+    const actions = handler!.actions(item, { requestOpenCodexReview })
+    expect(actions).toHaveLength(1)
+    expect(actions[0]!.opens).toBe('surface')
+    actions[0]!.onClick(item)
+    expect(requestOpenCodexReview).toHaveBeenCalledWith('cp1', 'book-1')
+    expect(requestOpenCodexReview).not.toHaveBeenCalledWith('codex-proposal-cp1')
+  })
+
+  it('sorts codex-proposal-review above outline-proposal by priority', () => {
+    const items: NotificationItem[] = [
+      {
+        id: 'prop-1',
+        kind: 'outline-proposal',
+        createdAt: '2026-07-19T00:00:00.000Z',
+        data: OUTLINE_PROPOSAL,
+      },
+      {
+        id: 'codex-1',
+        kind: 'codex-proposal-review',
+        createdAt: '2026-07-19T00:00:01.000Z',
+        data: CODEX_PROPOSAL,
+      },
+    ]
+    expect(sortNotificationItemsByPriority(items).map((i) => i.kind)).toEqual([
+      'codex-proposal-review',
+      'outline-proposal',
+    ])
+  })
 })
 
 describe('notification-types extensibility (P9 guard)', () => {
-  it('a new type with ctx-dependent actions registers without touching existing handlers or panel JSX', () => {
-    // Simulate P9·RECON-POLICY registering a codex-proposal-review type.
-    // This handler declares its own actions that use a ctx dispatcher
-    // (requestOpenCodexReview) — the real path P9 will walk, NOT a pure
-    // handler with no ctx. The guard asserts the registry is the single
-    // insertion point: NC builds ctx once, all handlers read from it.
-    const requestOpenCodexReview = vi.fn()
-    interface CodexProposalData {
-      readonly field: string
-      readonly delta: string
-    }
-    const stubHandler: NotificationTypeHandler<CodexProposalData> = {
-      kind: 'codex-proposal-review',
-      sectionLabel: '秘典提案待审',
-      priority: 30,
-      describe: (data) => ({
-        title: `字段变更：${data.field}`,
-        description: `增量：${data.delta}`,
-        badges: [{ label: 'reconciler', tone: 'neutral' }],
-        status: 'pending',
-      }),
-      actions: (item, _ctx) => [
-        {
-          id: 'accept-as-edited',
-          label: '接受并编辑',
-          variant: 'primary',
-          opens: 'surface',
-          onClick: () => {
-            // P9 would call ctx.requestOpenCodexReview?.(item.id)
-            requestOpenCodexReview(item.id)
-          },
-        },
-        {
-          id: 'reject',
-          label: '拒绝',
-          variant: 'ghost',
-          onClick: async () => undefined,
-        },
-      ],
-    }
-    // Register without mutating the existing map
-    const extended = {
-      ...NOTIFICATION_TYPE_HANDLERS,
-      [stubHandler.kind]: stubHandler as NotificationTypeHandler,
-    }
-    expect(extended[stubHandler.kind]).toBe(stubHandler)
-    expect(extended['continuity-interval-suggestion']).toBeDefined()
-    expect(extended['outline-proposal']).toBeDefined()
-    // describe() returns the thick NotificationContent shape (badges + status)
-    const content: NotificationContent = stubHandler.describe({
-      field: 'motivation',
-      delta: '+1',
-    })
-    expect(content.badges).toHaveLength(1)
-    expect(content.badges![0]!.tone).toBe('neutral')
-    expect(content.status).toBe('pending')
-    // actions include opens:'surface' (entry-type, not inline-resolve)
-    const item: NotificationItem<'codex-proposal-review', CodexProposalData> = {
-      id: 'codex-1',
+  it('codex-proposal-review is registered in the shared handler map (single insertion point)', () => {
+    expect(NOTIFICATION_TYPE_HANDLERS['codex-proposal-review']).toBeDefined()
+    expect(NOTIFICATION_TYPE_HANDLERS['continuity-interval-suggestion']).toBeDefined()
+    expect(NOTIFICATION_TYPE_HANDLERS['outline-proposal']).toBeDefined()
+    const handler = NOTIFICATION_TYPE_HANDLERS['codex-proposal-review']!
+    const item: NotificationItem = {
+      id: 'codex-proposal-cp1',
       kind: 'codex-proposal-review',
       createdAt: '',
-      data: { field: 'motivation', delta: '+1' },
+      data: CODEX_PROPOSAL,
     }
-    const actions = stubHandler.actions(item, EMPTY_CTX)
+    const actions = handler.actions(item, EMPTY_CTX)
     expect(actions.some((a) => a.opens === 'surface')).toBe(true)
-    // The action actually calls its ctx-dependent dispatcher (real P9 path)
-    actions[0]!.onClick(item)
-    expect(requestOpenCodexReview).toHaveBeenCalledWith('codex-1')
   })
 })
 

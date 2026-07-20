@@ -15,6 +15,7 @@ import { useOutlinerRun, type UseOutlinerRunResult } from './hooks/useOutlinerRu
 import { useOutline } from './hooks/useOutline.js'
 import { useLiveRuns } from '../../../hooks/use-live-runs.js'
 import { CodexSeedNotificationProvider } from '../notifications/codex-seed-notification-context.js'
+import { CodexProposalNotificationProvider } from '../notifications/codex-proposal-notification-context.js'
 
 export interface OutlinerActiveRun {
   readonly mode: ProposalMode
@@ -132,7 +133,9 @@ export function OutlinerRunProvider({
   return (
     <OutlinerRunContext.Provider value={value}>
       <CodexSeedNotificationProvider bookId={bookId} lastOpenedAt={lastOpenedAt ?? null}>
-        {children}
+        <CodexProposalNotificationProvider bookId={bookId}>
+          {children}
+        </CodexProposalNotificationProvider>
       </CodexSeedNotificationProvider>
     </OutlinerRunContext.Provider>
   )
