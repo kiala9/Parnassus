@@ -104,13 +104,260 @@ describe("CodexProposalStore", () => {
   const storeDir = (): string => join(bookRoot, ".swarm", "codex-proposals");
 
   const proposalFileName = (id: string): string => {
-    const safe = id.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").replace(/[. ]+$/g, "-").slice(0, 120) || "proposal";
+    // Mirror production: surrogate-safe truncate (must match file-plan / store).
+    const raw =
+      id.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").replace(/[. ]+$/g, "-");
+    let safe = raw;
+    if (safe.length > 120) {
+      let end = 120;
+      const last = safe.charCodeAt(end - 1);
+      if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+      safe = safe.slice(0, end);
+    }
+    if (!safe) safe = "proposal";
     const hash = createHash("sha1").update(id).digest("hex").slice(0, 12);
     return `${safe}-${hash}.json`;
   };
 
   it("loads an empty book to an empty list", () => {
     expect(CodexProposalStore.load(bookRoot).list()).toEqual([]);
+  });
+
+  it("fail-closed on unpaired surrogate proposal ids (no D800↔FFFD hash fold, zero writes)", () => {
+    const store = CodexProposalStore.load(bookRoot);
+    const d800 = "proposal-\uD800";
+    const d801 = "proposal-\uD801";
+    const fffd = "proposal-\uFFFD";
+    // Would collide under createHash UTF-8 replacement if allowed.
+    expect(createHash("sha1").update(d800).digest("hex")).toBe(
+      createHash("sha1").update(d801).digest("hex"),
+    );
+    expect(createHash("sha1").update(d800).digest("hex")).toBe(
+      createHash("sha1").update(fffd).digest("hex"),
+    );
+
+    expect(() => store.create(proposal(d800))).toThrow(
+      /unpaired high surrogate|malformed_unicode/,
+    );
+    expect(() => store.create(proposal(d801))).toThrow(
+      /unpaired high surrogate|malformed_unicode/,
+    );
+    // No durable proposal files (dir may exist from store bootstrap).
+    expect(store.list()).toEqual([]);
+    if (existsSync(storeDir())) {
+      expect(
+        readdirSync(storeDir()).filter((n) => n.endsWith(".json")),
+      ).toEqual([]);
+    }
+
+    // U+FFFD alone is a valid scalar — create succeeds and is durable.
+    const ok = store.create(proposal(fffd));
+    expect(ok.id).toBe(fffd);
+    expect(existsSync(join(storeDir(), proposalFileName(fffd)))).toBe(true);
+  });
+
+  it("proposal filename algorithm stays in parity with file-plan helper on safe ids", async () => {
+    const { proposalFileName: planName } = await import(
+      "./book-transaction-file-plan.js"
+    );
+    for (const id of ["prop-a", "prop:colon", "中文-id", "emoji-🌙"]) {
+      expect(proposalFileName(id)).toBe(planName(id));
+    }
+    // Boundary: 119 a's + emoji — code-point-safe truncate, both sides match.
+    const boundary = "a".repeat(119) + "🌙";
+    expect(proposalFileName(boundary)).toBe(planName(boundary));
+    expect(proposalFileName(boundary)).not.toMatch(/\uD800|\uD801/);
+    // Round-trip create + reload.
+    const store = CodexProposalStore.load(bookRoot);
+    store.create(proposal(boundary));
+    const reloaded = CodexProposalStore.load(bookRoot);
+    expect(reloaded.read(boundary)?.id).toBe(boundary);
+  });
+
+  it("foreign-book legacy file quarantined under original name before migrate", () => {
+    const boundary = "a".repeat(119) + "🌙";
+    const legacyUtf8 = (() => {
+      const safe =
+        boundary
+          .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
+          .replace(/[. ]+$/g, "-")
+          .slice(0, 120) || "proposal";
+      const hash = createHash("sha1").update(boundary).digest("hex").slice(0, 12);
+      const exact = `${safe}-${hash}.json`;
+      return exact.replace(
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|[\uDC00-\uDFFF]/g,
+        "\uFFFD",
+      );
+    })();
+    const canonical = proposalFileName(boundary);
+    mkdirSync(storeDir(), { recursive: true });
+    // Same-book canonical must sort *before* legacy "aaa…" name (readdir order).
+    const sameId = "0-same-book";
+    writeFileSync(
+      join(storeDir(), proposalFileName(sameId)),
+      JSON.stringify(proposal(sameId), null, 2),
+      "utf-8",
+    );
+    // Foreign-book boundary under legacy physical name.
+    const foreign = {
+      ...proposal(boundary),
+      bookId: "book-foreign",
+    };
+    writeFileSync(
+      join(storeDir(), legacyUtf8),
+      JSON.stringify(foreign, null, 2),
+      "utf-8",
+    );
+
+    expect(() => CodexProposalStore.load(bookRoot)).toThrow(
+      /quarantined invalid proposal|cross-book/,
+    );
+    // Foreign original + its canonical absent from live dir.
+    expect(existsSync(join(storeDir(), legacyUtf8))).toBe(false);
+    expect(existsSync(join(storeDir(), canonical))).toBe(false);
+    const corrupt = join(storeDir(), ".corrupt");
+    expect(existsSync(corrupt)).toBe(true);
+    expect(readdirSync(corrupt).length).toBeGreaterThan(0);
+    // Same-book still live on disk; second load stable.
+    expect(existsSync(join(storeDir(), proposalFileName(sameId)))).toBe(true);
+    const again = CodexProposalStore.load(bookRoot);
+    expect(again.list().map((p) => p.id)).toEqual([sameId]);
+    expect(again.read(boundary)).toBeNull();
+  });
+
+  it("lexically-first non-canonical foreign file does not claim bookId before accept (0-invalid)", () => {
+    // Inverse of same-book-first: a schema-valid foreign proposal under a
+    // non-canonical physical name that sorts *before* the real canonical file
+    // must not poison store bookId, or the real book is wrongly cross-booked.
+    const realId = "real-canonical";
+    const realName = proposalFileName(realId);
+    // Physical name forces readdir order ahead of "real-…"; content id's
+    // canonical is NOT this name and is not a legacy prepatch form either.
+    const poisonName = "0-invalid.json";
+    expect(poisonName < realName).toBe(true);
+    expect(poisonName).not.toBe(proposalFileName("foreign-payload"));
+
+    mkdirSync(storeDir(), { recursive: true });
+    writeFileSync(
+      join(storeDir(), poisonName),
+      JSON.stringify(
+        {
+          ...proposal("foreign-payload"),
+          bookId: "book-foreign",
+        },
+        null,
+        2,
+      ),
+      "utf-8",
+    );
+    writeFileSync(
+      join(storeDir(), realName),
+      JSON.stringify(proposal(realId), null, 2),
+      "utf-8",
+    );
+
+    // First load: only the poison file is quarantined (filename not accepted).
+    expect(() => CodexProposalStore.load(bookRoot)).toThrow(
+      /quarantined invalid proposal|filename does not match canonical/,
+    );
+    expect(existsSync(join(storeDir(), poisonName))).toBe(false);
+    expect(existsSync(join(storeDir(), realName))).toBe(true);
+    // Must NOT have been quarantined as cross-book against book-foreign.
+    const corrupt = join(storeDir(), ".corrupt");
+    expect(existsSync(corrupt)).toBe(true);
+    const corruptNames = readdirSync(corrupt);
+    expect(corruptNames.some((n) => n.includes("0-invalid") || n.includes("foreign"))).toBe(
+      true,
+    );
+    expect(corruptNames.some((n) => n.includes("real-canonical"))).toBe(false);
+
+    // Retry stable: real book loads alone.
+    const again = CodexProposalStore.load(bookRoot);
+    expect(again.list().map((p) => p.id)).toEqual([realId]);
+    expect(again.read(realId)?.bookId).toBe("book-1");
+    expect(again.read("foreign-payload")).toBeNull();
+  });
+
+  it("migrates legacy prepatch boundary filename (119a+emoji) to canonical; no corrupt", () => {
+    const boundary = "a".repeat(119) + "🌙";
+    // Logical id is valid; old physical name used raw slice(0,120).
+    const legacyExact = (() => {
+      const safe =
+        boundary
+          .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
+          .replace(/[. ]+$/g, "-")
+          .slice(0, 120) || "proposal";
+      const hash = createHash("sha1").update(boundary).digest("hex").slice(0, 12);
+      return `${safe}-${hash}.json`;
+    })();
+    // OS-visible form: unpaired high → U+FFFD in the stem.
+    const legacyUtf8 = legacyExact.replace(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|[\uDC00-\uDFFF]/g,
+      "\uFFFD",
+    );
+    const canonical = proposalFileName(boundary);
+    expect(canonical).not.toBe(legacyExact);
+    expect(canonical).not.toBe(legacyUtf8);
+
+    mkdirSync(storeDir(), { recursive: true });
+    // Prefer writing the UTF-8 replacement form (what readdir often returns).
+    writeFileSync(
+      join(storeDir(), legacyUtf8),
+      JSON.stringify(proposal(boundary), null, 2),
+      "utf-8",
+    );
+
+    const loaded = CodexProposalStore.load(bookRoot);
+    expect(loaded.read(boundary)?.id).toBe(boundary);
+    expect(existsSync(join(storeDir(), canonical))).toBe(true);
+    expect(existsSync(join(storeDir(), legacyUtf8))).toBe(false);
+    expect(existsSync(join(storeDir(), legacyExact))).toBe(false);
+    // No quarantine noise for this migration.
+    const corrupt = join(storeDir(), ".corrupt");
+    if (existsSync(corrupt)) {
+      expect(readdirSync(corrupt)).toEqual([]);
+    }
+    // Restart stable under canonical name.
+    const again = CodexProposalStore.load(bookRoot);
+    expect(again.list().map((p) => p.id)).toEqual([boundary]);
+    expect(existsSync(join(storeDir(), canonical))).toBe(true);
+  });
+
+  it("legacy D800 proposal on disk is quarantined — U+FFFD create does not overwrite", () => {
+    const d800 = "legacy-\uD800";
+    const fffd = "legacy-\uFFFD";
+    // Pre-guard filename (same algorithm as old store: UTF-16 slice + hash).
+    const legacyName = (() => {
+      const safe =
+        d800.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").replace(/[. ]+$/g, "-").slice(0, 120)
+        || "proposal";
+      const hash = createHash("sha1").update(d800).digest("hex").slice(0, 12);
+      return `${safe}-${hash}.json`;
+    })();
+    mkdirSync(storeDir(), { recursive: true });
+    writeFileSync(
+      join(storeDir(), legacyName),
+      JSON.stringify(proposal(d800), null, 2),
+      "utf-8",
+    );
+
+    expect(() => CodexProposalStore.load(bookRoot)).toThrow(
+      /quarantined invalid proposal|unpaired high surrogate|malformed_unicode/,
+    );
+    // File moved to .corrupt, not in map.
+    expect(existsSync(join(storeDir(), legacyName))).toBe(false);
+    const corrupt = join(storeDir(), ".corrupt");
+    expect(existsSync(corrupt)).toBe(true);
+    expect(readdirSync(corrupt).some((n) => n.includes("legacy"))).toBe(true);
+
+    // After quarantine, U+FFFD can be created without clobbering lost D800 identity.
+    // (May share hash path shape with legacy name stem; corrupt is separate.)
+    const store = CodexProposalStore.load(bookRoot);
+    const created = store.create(proposal(fffd));
+    expect(created.id).toBe(fffd);
+    expect(store.read(d800)).toBeNull();
+    expect(store.read(fffd)?.id).toBe(fffd);
+    expect(store.list().map((p) => p.id)).toEqual([fffd]);
   });
 
   it("creates, reads, lists deterministically, and reloads schema-parsed proposals", () => {

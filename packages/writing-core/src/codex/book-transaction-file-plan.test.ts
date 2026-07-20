@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -13,7 +20,9 @@ import {
   type RuntimeState,
 } from "@muses/writing-contracts";
 import { buildCodexAutoJournal } from "./codex-auto-journal.js";
-import { codexEntryFilename } from "./codex-id.js";
+import { BookTransactionCoordinator } from "./book-transaction-coordinator.js";
+import { BookTransactionManifestStore } from "./book-transaction-manifest-store.js";
+import { CodexIdError, codexEntryFilename } from "./codex-id.js";
 import {
   BookTransactionFilePlanError,
   chapterDirRelative,
@@ -145,6 +154,58 @@ describe("book-transaction-file-plan (pure, zero IO)", () => {
   });
 
   describe("A) codex entry + history", () => {
+    it("planCodexEntryFileRecords wraps CodexIdError as BookTransactionFilePlanError", () => {
+      const badId = "codex:glossary:x\uD800";
+      let err: unknown;
+      try {
+        planCodexEntryFileRecords([
+          {
+            before: null,
+            after: {
+              id: badId,
+              kind: "glossary",
+              name: "g",
+              version: 1,
+              aliases: [],
+              tags: [],
+              status: "active",
+              links: [],
+              source: "manual",
+              sourceChapter: 0,
+              legacyKeys: [],
+              createdAt: TS,
+              updatedAt: TS,
+              data: { fields: {} },
+            },
+          },
+        ]);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(BookTransactionFilePlanError);
+      expect(err).not.toBeInstanceOf(CodexIdError);
+      const planErr = err as BookTransactionFilePlanError;
+      expect(planErr.code).toBe("malformed_unicode");
+      expect(planErr.cause).toBeInstanceOf(CodexIdError);
+      // Zero records produced (throw before return).
+      expect(planErr.message).toMatch(/planCodexEntryFileRecords/);
+    });
+
+    it("proposal/journal filename boundary keeps no unpaired surrogate (parity)", () => {
+      const boundary = "a".repeat(119) + "🌙";
+      const p = proposalFileName(boundary);
+      const j = codexAutoJournalFileName(boundary);
+      expect(p).toMatch(/\.json$/);
+      expect(j).toMatch(/\.json$/);
+      // Stem before hash must not contain lone high surrogate.
+      expect(p.slice(0, p.lastIndexOf("-"))).not.toMatch(
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/,
+      );
+      expect(j.slice(0, j.lastIndexOf("-"))).not.toMatch(
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/,
+      );
+    });
+
     it("plans entry path/filename parity and schema-roundtrippable JSON (no trailing NL)", () => {
       const after = character("codex:character:cn-林秋", 1, "京城");
       const files = planCodexEntryFileRecords([{ after }]);
@@ -571,7 +632,136 @@ describe("book-transaction-file-plan (pure, zero IO)", () => {
       );
       expect(() =>
         planCodexAutoJournalTombstoneRecords(["\uD800"]),
-      ).toThrowError(expect.objectContaining({ code: "invalid_journal_id" }));
+      ).toThrowError(expect.objectContaining({ code: "malformed_unicode" }));
+    });
+
+    it("filename helpers + planners reject unpaired surrogates before prepare (no D800↔FFFD fold)", () => {
+      const d800 = "codex:glossary:x\uD800";
+      const d801 = "codex:glossary:x\uD801";
+      const fffd = "codex:glossary:x\uFFFD";
+      // Hash would collapse if allowed:
+      expect(createHash("sha1").update(d800).digest("hex")).toBe(
+        createHash("sha1").update(fffd).digest("hex"),
+      );
+
+      expect(() => proposalFileName(d800)).toThrow(/unpaired high surrogate|malformed_unicode/);
+      expect(() => codexAutoJournalFileName(d801)).toThrow(/unpaired high surrogate|malformed_unicode/);
+      expect(() => codexEntryRelativePath(d800)).toThrow(/unpaired high surrogate|malformed_unicode/);
+      // Lone U+FFFD is a real scalar — filename helpers accept it.
+      expect(() => proposalFileName(fffd)).not.toThrow();
+      expect(() => codexEntryRelativePath(fffd)).not.toThrow();
+
+      // Planner paths fail before any Coordinator prepare.
+      expect(() =>
+        planProposalFileRecords([
+          {
+            id: d800,
+            bookId: "b",
+            status: "pending",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            intents: [
+              {
+                action: "create",
+                expectedVersion: null,
+                entry: { kind: "glossary", name: "g", data: { fields: {} } },
+                evidence: { note: "t" },
+                sourceChapter: 1,
+              },
+            ],
+          },
+        ]),
+      ).toThrow(/unpaired|malformed_unicode/);
+    });
+
+    it("Coordinator: surrogate id rejected at plan — zero staged/target/committing", () => {
+      const root = join(
+        tmpdir(),
+        `surrogate-tx-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      );
+      mkdirSync(root, { recursive: true });
+      try {
+        const badId = "codex:glossary:bad\uD800";
+        let plannedFiles: ReturnType<typeof planCodexEntryFileRecords> | null =
+          null;
+        try {
+          plannedFiles = planCodexEntryFileRecords([
+            {
+              before: null,
+              after: {
+                id: badId,
+                kind: "glossary",
+                name: "g",
+                version: 1,
+                aliases: [],
+                tags: [],
+                status: "active",
+                links: [],
+                source: "manual",
+                sourceChapter: 0,
+                legacyKeys: [],
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                data: { fields: {} },
+              },
+            },
+          ]);
+        } catch (error) {
+          expect(error).toMatchObject({
+            message: expect.stringMatching(/unpaired|malformed_unicode/),
+          });
+        }
+        expect(plannedFiles).toBeNull();
+
+        // No prepare ever ran — transactions spine must stay absent / empty.
+        const txRoot = join(root, ".swarm", "transactions");
+        expect(existsSync(txRoot) ? readdirSync(txRoot).length : 0).toBe(0);
+        expect(existsSync(join(root, ".swarm", "codex"))).toBe(false);
+
+        // Safe plan then coordinator commit still works (control).
+        const good = planCodexEntryFileRecords([
+          {
+            before: null,
+            after: {
+              id: "codex:glossary:ok",
+              kind: "glossary",
+              name: "g",
+              version: 1,
+              aliases: [],
+              tags: [],
+              status: "active",
+              links: [],
+              source: "manual",
+              sourceChapter: 0,
+              legacyKeys: [],
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+              data: { fields: {} },
+            },
+          },
+        ]);
+        const store = new BookTransactionManifestStore({ bookRoot: root });
+        const coordinator = new BookTransactionCoordinator(store);
+        const result = coordinator.execute({
+          id: "tx-surrogate-ctrl",
+          bookId: "b",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          intents: [],
+          files: good,
+        });
+        expect(result.manifest.status).toBe("committed");
+        expect(store.readManifest("tx-surrogate-ctrl")?.status).toBe(
+          "committed",
+        );
+        // No stuck committing leftover from the failed plan attempt.
+        for (const name of readdirSync(txRoot)) {
+          if (name.startsWith(".")) continue;
+          const m = store.readManifest(name);
+          expect(m?.status).not.toBe("committing");
+          expect(m?.status).not.toBe("prepared");
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     });
 
     it("merge rejects exact-duplicate chapter/journal tombstones across groups", () => {

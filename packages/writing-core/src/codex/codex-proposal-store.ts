@@ -18,6 +18,11 @@ import {
   type CodexProposalInboxOutcome,
   type PlanCodexProposalInboxResult,
 } from "./codex-proposal-inbox.js";
+import {
+  assertNoUnpairedSurrogatesInLogicalId,
+  MAX_FILENAME_COMPONENT_UTF16,
+  truncateFilenameComponentUtf16Safe,
+} from "./codex-id.js";
 
 const WIN_RESERVED = /[<>:"/\\|?*\x00-\x1f]/g;
 const RECONCILER_AGENT = "reconciler";
@@ -115,20 +120,90 @@ export class CodexProposalStore {
         failures.push(`${fileName}: schema validation failed`);
         continue;
       }
-      if (this.proposals.has(parsed.data.id)) {
+      // Guarded canonical filename: unpaired surrogates / empty id must not
+      // enter the Map (legacy on-disk D800 would otherwise fold with U+FFFD).
+      let canonicalName: string;
+      try {
+        canonicalName = proposalFileName(parsed.data.id);
+      } catch (error) {
         this.quarantine(fileName);
-        failures.push(`${fileName}: duplicate proposal id ${parsed.data.id}`);
+        const detail =
+          error instanceof Error ? error.message : "filename validation failed";
+        failures.push(`${fileName}: ${detail}`);
         continue;
       }
-      if (bookId === undefined) {
-        bookId = parsed.data.bookId;
-      } else if (parsed.data.bookId !== bookId) {
+
+      // Cross-book only against an **already accepted** store bookId, and still
+      // **before** any legacy rename — so a foreign proposal is quarantined
+      // under its current on-disk name and never leaves a canonical path live.
+      // Do **not** claim bookId from a not-yet-accepted file: a lexically-first
+      // schema-valid but non-canonical foreign file must not poison the store
+      // book and cause a later real canonical same-book file to be quarantined
+      // as cross-book.
+      if (bookId !== undefined && parsed.data.bookId !== bookId) {
         this.quarantine(fileName);
         failures.push(
           `${fileName}: cross-book id ${parsed.data.bookId} (store book ${bookId})`,
         );
         continue;
       }
+
+      if (this.proposals.has(parsed.data.id)) {
+        this.quarantine(fileName);
+        failures.push(`${fileName}: duplicate proposal id ${parsed.data.id}`);
+        continue;
+      }
+
+      // Narrow migration: prepatch slice(0,120) could leave an unpaired high
+      // surrogate in the stem for legal IDs (e.g. 119×'a'+emoji). After the
+      // logical id itself passes unpaired checks, accept only that exact legacy
+      // physical name (or its OS-visible UTF-8 U+FFFD replacement form) and
+      // rename to the new code-point-safe canonical name before put.
+      let activeFileName = fileName;
+      if (canonicalName !== fileName) {
+        const legacyExact = legacyPrepatchProposalFileName(parsed.data.id);
+        const legacyUtf8 = replaceUnpairedSurrogatesWithFffd(legacyExact);
+        const isLegacy =
+          fileName === legacyExact || fileName === legacyUtf8;
+        if (!isLegacy) {
+          this.quarantine(fileName);
+          failures.push(
+            `${fileName}: filename does not match canonical ${canonicalName}`,
+          );
+          continue;
+        }
+        const fromAbs = join(dir, fileName);
+        const toAbs = join(dir, canonicalName);
+        if (storeFs.existsSync(toAbs)) {
+          this.quarantine(fileName);
+          failures.push(
+            `${fileName}: cannot migrate to ${canonicalName} (target exists)`,
+          );
+          continue;
+        }
+        try {
+          storeFs.renameSync(fromAbs, toAbs);
+          activeFileName = canonicalName;
+        } catch (error) {
+          // Rename failed — quarantine under original on-disk name.
+          this.quarantine(fileName);
+          const detail =
+            error instanceof Error ? error.message : "rename failed";
+          failures.push(
+            `${fileName}: migrate to ${canonicalName} failed: ${detail}`,
+          );
+          continue;
+        }
+      }
+
+      // Filename accepted (canonical match or successful legacy migrate).
+      // Only now may the first accepted proposal claim store bookId.
+      if (bookId === undefined) {
+        bookId = parsed.data.bookId;
+      }
+
+      // activeFileName tracked for future post-migrate error paths (currently put).
+      void activeFileName;
       this.put(parsed.data);
     }
 
@@ -447,8 +522,65 @@ export class CodexProposalStore {
   }
 }
 
+/**
+ * Must match book-transaction-file-plan.proposalFileName exactly.
+ * Fail-closed on unpaired UTF-16 surrogates before sanitize/hash so D800 /
+ * D801 / U+FFFD cannot fold via createHash UTF-8 replacement.
+ */
 function proposalFileName(id: string): string {
-  const safe = id.replace(WIN_RESERVED, "-").replace(/[. ]+$/g, "-").slice(0, 120) || "proposal";
+  if (typeof id !== "string" || id.length === 0) {
+    throw new Error("CodexProposalStore: proposal id must be a non-empty string");
+  }
+  assertNoUnpairedSurrogatesInLogicalId(id, "proposalId");
+  const safe =
+    truncateFilenameComponentUtf16Safe(
+      id.replace(WIN_RESERVED, "-").replace(/[. ]+$/g, "-"),
+      MAX_FILENAME_COMPONENT_UTF16,
+    ) || "proposal";
   const hash = createHash("sha1").update(id).digest("hex").slice(0, 12);
   return `${safe}-${hash}.json`;
+}
+
+/**
+ * Prepatch physical name: sanitize + raw UTF-16 `slice(0, 120)` + hash.
+ * May embed an unpaired high surrogate at the stem boundary (the bug we migrate).
+ * Does **not** re-validate unpaired surrogates on the full id — caller must
+ * already have passed `proposalFileName` (logical id clean).
+ */
+function legacyPrepatchProposalFileName(id: string): string {
+  const safe =
+    id.replace(WIN_RESERVED, "-").replace(/[. ]+$/g, "-").slice(0, 120)
+    || "proposal";
+  const hash = createHash("sha1").update(id).digest("hex").slice(0, 12);
+  return `${safe}-${hash}.json`;
+}
+
+/**
+ * Node/OS often re-encodes unpaired surrogates in pathnames as U+FFFD when
+ * round-tripping through UTF-8. Produce the OS-visible candidate for a
+ * legacy prepatch name that contained unpaired surrogates.
+ */
+function replaceUnpairedSurrogatesWithFffd(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          out += text[i]! + text[i + 1]!;
+          i += 1;
+          continue;
+        }
+      }
+      out += "\uFFFD";
+      continue;
+    }
+    if (unit >= 0xdc00 && unit <= 0xdfff) {
+      out += "\uFFFD";
+      continue;
+    }
+    out += text[i]!;
+  }
+  return out;
 }

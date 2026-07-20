@@ -17,7 +17,13 @@ import {
   type CodexChangeProposal,
   type CodexEntry,
 } from "@muses/writing-contracts";
-import { codexEntryFilename } from "./codex-id.js";
+import {
+  assertNoUnpairedSurrogatesInLogicalId,
+  codexEntryFilename,
+  CodexIdError,
+  MAX_FILENAME_COMPONENT_UTF16,
+  truncateFilenameComponentUtf16Safe,
+} from "./codex-id.js";
 import type { BookTransactionPrepareFileInput } from "./book-transaction-manifest-store.js";
 import {
   normalizeBookRelativeTargetPath,
@@ -39,20 +45,27 @@ export const MAX_PATH_SEGMENT_UTF8_BYTES = 255;
 
 export class BookTransactionFilePlanError extends Error {
   readonly code: string;
-  constructor(code: string, message: string) {
+  override readonly cause?: unknown;
+
+  constructor(code: string, message: string, cause?: unknown) {
     super(message);
     this.name = "BookTransactionFilePlanError";
     this.code = code;
+    if (cause !== undefined) this.cause = cause;
   }
 }
 
 /**
  * Must match CodexProposalStore private `proposalFileName` algorithm exactly.
+ * Fail-closed on unpaired UTF-16 surrogates (parity with codexEntryFilename).
  */
 export function proposalFileName(id: string): string {
+  assertLogicalIdForFilename(id, "proposal id");
   const safe =
-    id.replace(WIN_RESERVED, "-").replace(/[. ]+$/g, "-").slice(0, 120)
-    || "proposal";
+    truncateFilenameComponentUtf16Safe(
+      id.replace(WIN_RESERVED, "-").replace(/[. ]+$/g, "-"),
+      MAX_FILENAME_COMPONENT_UTF16,
+    ) || "proposal";
   const hash = createHash("sha1").update(id).digest("hex").slice(0, 12);
   return `${safe}-${hash}.json`;
 }
@@ -60,13 +73,41 @@ export function proposalFileName(id: string): string {
 /**
  * Windows-safe stable filename for AUTO journal ids under
  * `.swarm/codex-auto-journals/`.
+ * Fail-closed on unpaired UTF-16 surrogates.
  */
 export function codexAutoJournalFileName(journalId: string): string {
+  assertLogicalIdForFilename(journalId, "journal id");
   const safe =
-    journalId.replace(WIN_RESERVED, "-").replace(/[. ]+$/g, "-").slice(0, 120)
-    || "journal";
+    truncateFilenameComponentUtf16Safe(
+      journalId.replace(WIN_RESERVED, "-").replace(/[. ]+$/g, "-"),
+      MAX_FILENAME_COMPONENT_UTF16,
+    ) || "journal";
   const hash = createHash("sha1").update(journalId).digest("hex").slice(0, 12);
   return `${safe}-${hash}.json`;
+}
+
+/**
+ * Shared logical-id gate for filename helpers. Rewraps CodexIdError as
+ * BookTransactionFilePlanError so planner call sites keep one error type.
+ */
+function assertLogicalIdForFilename(id: string, label: string): void {
+  if (typeof id !== "string" || id.length === 0) {
+    throw new BookTransactionFilePlanError(
+      "invalid_id",
+      `filename helper: ${label} must be a non-empty string`,
+    );
+  }
+  try {
+    assertNoUnpairedSurrogatesInLogicalId(id, label);
+  } catch (error) {
+    if (error instanceof CodexIdError) {
+      throw new BookTransactionFilePlanError(
+        error.code,
+        `filename helper: ${error.message}`,
+      );
+    }
+    throw error;
+  }
 }
 
 /** Codex entry relative path — parity with CodexStore.codexDir + codexEntryFilename. */
@@ -299,17 +340,32 @@ export function planCodexEntryFileRecords(
   };
 
   for (const step of steps) {
-    if (step.before != null) {
-      pushUnique(step.index, {
-        path: withSafePath(codexHistoryRelativePath(step.before.id, step.before.version)),
-        content: codexJsonBytes(step.before),
-      });
-    }
-    if (lastIndexById.get(step.id) === step.index) {
-      pushUnique(step.index, {
-        path: withSafePath(codexEntryRelativePath(step.after.id)),
-        content: codexJsonBytes(step.after),
-      });
+    try {
+      if (step.before != null) {
+        pushUnique(step.index, {
+          path: withSafePath(
+            codexHistoryRelativePath(step.before.id, step.before.version),
+          ),
+          content: codexJsonBytes(step.before),
+        });
+      }
+      if (lastIndexById.get(step.id) === step.index) {
+        pushUnique(step.index, {
+          path: withSafePath(codexEntryRelativePath(step.after.id)),
+          content: codexJsonBytes(step.after),
+        });
+      }
+    } catch (error) {
+      // One-error-type contract: planner surfaces BookTransactionFilePlanError.
+      if (error instanceof BookTransactionFilePlanError) throw error;
+      if (error instanceof CodexIdError) {
+        throw new BookTransactionFilePlanError(
+          error.code === "malformed_unicode" ? "malformed_unicode" : error.code,
+          `planCodexEntryFileRecords[${step.index}]: ${error.message}`,
+          error,
+        );
+      }
+      throw error;
     }
   }
 
@@ -433,7 +489,17 @@ export function planCodexAutoJournalTombstoneRecords(
         `planCodexAutoJournalTombstoneRecords[${i}]: journal id must be a non-empty string`,
       );
     }
-    assertNoUnpairedSurrogatesInId(id, i);
+    try {
+      assertNoUnpairedSurrogatesInLogicalId(id, `journalIds[${i}]`);
+    } catch (error) {
+      if (error instanceof CodexIdError) {
+        throw new BookTransactionFilePlanError(
+          error.code,
+          `planCodexAutoJournalTombstoneRecords[${i}]: ${error.message}`,
+        );
+      }
+      throw error;
+    }
     if (seen.has(id)) {
       throw new BookTransactionFilePlanError(
         "duplicate_journal_id",
@@ -449,35 +515,6 @@ export function planCodexAutoJournalTombstoneRecords(
     tombstone: true as const,
     tombstoneKind: "file" as const,
   }));
-}
-
-function assertNoUnpairedSurrogatesInId(text: string, index: number): void {
-  for (let i = 0; i < text.length; i++) {
-    const unit = text.charCodeAt(i);
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      if (i + 1 >= text.length) {
-        throw new BookTransactionFilePlanError(
-          "invalid_journal_id",
-          `planCodexAutoJournalTombstoneRecords[${index}]: unpaired high surrogate in journal id`,
-        );
-      }
-      const next = text.charCodeAt(i + 1);
-      if (next < 0xdc00 || next > 0xdfff) {
-        throw new BookTransactionFilePlanError(
-          "invalid_journal_id",
-          `planCodexAutoJournalTombstoneRecords[${index}]: unpaired high surrogate in journal id`,
-        );
-      }
-      i += 1;
-      continue;
-    }
-    if (unit >= 0xdc00 && unit <= 0xdfff) {
-      throw new BookTransactionFilePlanError(
-        "invalid_journal_id",
-        `planCodexAutoJournalTombstoneRecords[${index}]: unpaired low surrogate in journal id`,
-      );
-    }
-  }
 }
 
 // ── D) Chapter snapshot + content-version seam ─────────────────────────
