@@ -49,6 +49,11 @@ interface MockSnapshot {
   truth: MockRuntimeState
 }
 
+interface MockBookTransactionContext {
+  coordinator: { readonly store: unknown }
+  chapterContentVersionStore: unknown
+}
+
 interface MockPipelineOptions {
   bus: unknown
   router: unknown
@@ -60,6 +65,7 @@ interface MockPipelineOptions {
   codexStore?: unknown
   initialState?: MockRuntimeState
   initialChapter?: number
+  bookTransactionContext?: MockBookTransactionContext
 }
 
 interface MockPipelineInstance {
@@ -146,6 +152,10 @@ const testState = vi.hoisted(() => ({
    * increments this (evictInstance calls busBridge()).
    */
   busBridgeUnsubCount: 0,
+  /** All BookTransactionManifestStore instances constructed this test. */
+  manifestStores: [] as Array<{ readonly bookRoot: string }>,
+  /** All BookTransactionCoordinator instances (hold .store identity). */
+  coordinators: [] as Array<{ readonly store: { readonly bookRoot: string } }>,
   transactionRecover: {
     recovered: [] as string[],
     failed: [] as Array<{ txId: string; error: string }>,
@@ -175,6 +185,7 @@ vi.mock('@muses/writing-core', () => {
     constructor(options: { bookRoot: string }) {
       this.bookRoot = options.bookRoot
       testState.constructOrder.push(`BookTransactionManifestStore:${options.bookRoot}`)
+      testState.manifestStores.push(this)
     }
 
     recoverAll(): {
@@ -208,6 +219,16 @@ vi.mock('@muses/writing-core', () => {
         recovered: [...testState.transactionRecover.recovered],
         failed: [...testState.transactionRecover.failed],
       }
+    }
+  }
+
+  class BookTransactionCoordinator {
+    readonly store: { readonly bookRoot: string }
+
+    constructor(store: { readonly bookRoot: string }) {
+      this.store = store
+      testState.constructOrder.push(`BookTransactionCoordinator:${store.bookRoot}`)
+      testState.coordinators.push(this)
     }
   }
 
@@ -255,6 +276,7 @@ vi.mock('@muses/writing-core', () => {
 
     constructor(options: { rootDir: string }) {
       this.rootDir = options.rootDir
+      testState.constructOrder.push(`FileSystemArchiveStore:${options.rootDir}`)
     }
   }
 
@@ -263,6 +285,7 @@ vi.mock('@muses/writing-core', () => {
 
     constructor(options: { rootDir: string }) {
       this.rootDir = options.rootDir
+      testState.constructOrder.push(`FsRunArchiveStore:${options.rootDir}`)
     }
   }
 
@@ -271,6 +294,7 @@ vi.mock('@muses/writing-core', () => {
 
     constructor(options: { rootDir: string }) {
       this.rootDir = options.rootDir
+      testState.constructOrder.push(`FsDraftStore:${options.rootDir}`)
     }
   }
 
@@ -308,6 +332,7 @@ vi.mock('@muses/writing-core', () => {
     }
 
     static load(rootDir: string): OutlineSnapshotStore {
+      testState.constructOrder.push(`OutlineSnapshotStore.load:${rootDir}`)
       const existing = testState.outlineSnapshotStoresByRoot.get(rootDir)
       if (existing) return existing as OutlineSnapshotStore
       const store = new OutlineSnapshotStore(rootDir)
@@ -334,6 +359,7 @@ vi.mock('@muses/writing-core', () => {
     }
 
     static load(rootDir: string): EditProposalStore {
+      testState.constructOrder.push(`EditProposalStore.load:${rootDir}`)
       const existing = testState.editProposalStoresByRoot.get(rootDir)
       if (existing) return existing as EditProposalStore
       const store = new EditProposalStore(rootDir)
@@ -435,6 +461,7 @@ vi.mock('@muses/writing-core', () => {
 
   return {
     AgentRegistry,
+    BookTransactionCoordinator,
     BookTransactionManifestStore,
     ChapterContentVersionStore,
     CodexStore,
@@ -613,6 +640,8 @@ describe('bookManager', () => {
     testState.decisionsLogInstances.length = 0
     testState.constructOrder.length = 0
     testState.busBridgeUnsubCount = 0
+    testState.manifestStores.length = 0
+    testState.coordinators.length = 0
     testState.transactionRecover.recovered = []
     testState.transactionRecover.failed = []
     testState.transactionRecover.throwMessage = null
@@ -927,15 +956,29 @@ describe('bookManager', () => {
       const busIdx = order.indexOf('EventBus')
       const chapterSeamIdx = order.indexOf(`ChapterContentVersionStore:${resolved}`)
       const snapIdx = order.indexOf(`FileSystemSnapshotStore:${resolved}`)
+      const archiveIdx = order.indexOf(`FileSystemArchiveStore:${resolved}`)
+      const runArchiveIdx = order.indexOf(`FsRunArchiveStore:${resolved}`)
+      const draftIdx = order.indexOf(`FsDraftStore:${resolved}`)
       const codexIdx = order.indexOf(`CodexStore.load:${resolved}`)
       const proposalIdx = order.indexOf(`CodexProposalStore.load:${resolved}`)
+      const outlineIdx = order.indexOf(`OutlineSnapshotStore.load:${resolved}`)
+      const editIdx = order.indexOf(`EditProposalStore.load:${resolved}`)
+      const coordIdx = order.indexOf(`BookTransactionCoordinator:${resolved}`)
       const pipeIdx = order.indexOf('Pipeline')
       expect(recoverIdx).toBeGreaterThanOrEqual(0)
       expect(recoverIdx).toBeLessThan(busIdx)
       expect(recoverIdx).toBeLessThan(chapterSeamIdx)
       expect(recoverIdx).toBeLessThan(snapIdx)
+      // Secondary stores all constructed strictly after recoverAll.
+      expect(recoverIdx).toBeLessThan(archiveIdx)
+      expect(recoverIdx).toBeLessThan(runArchiveIdx)
+      expect(recoverIdx).toBeLessThan(draftIdx)
       expect(recoverIdx).toBeLessThan(codexIdx)
       expect(recoverIdx).toBeLessThan(proposalIdx)
+      expect(recoverIdx).toBeLessThan(outlineIdx)
+      expect(recoverIdx).toBeLessThan(editIdx)
+      expect(recoverIdx).toBeLessThan(coordIdx)
+      expect(coordIdx).toBeLessThan(pipeIdx)
       expect(recoverIdx).toBeLessThan(pipeIdx)
 
       const marker = `rolled-forward:${resolved}`
@@ -950,6 +993,32 @@ describe('bookManager', () => {
       }
       expect(codex.seenRollForward).toBe(marker)
       expect(bookManager.getCurrent()?.codexStore).toBe(codex)
+    })
+
+    it('reuses one ManifestStore for recoverAll and Coordinator; injects context seam identity', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir)
+      const resolved = path.resolve(rootDir)
+
+      await bookManager.open(rootDir)
+
+      // Exactly one ManifestStore constructed for this root (not a second for coordinator).
+      const manifestsForRoot = testState.manifestStores.filter(
+        (s) => s.bookRoot === resolved,
+      )
+      expect(manifestsForRoot).toHaveLength(1)
+      expect(testState.coordinators).toHaveLength(1)
+      expect(testState.coordinators[0]!.store).toBe(manifestsForRoot[0])
+
+      const ctx = testState.pipelineInstances.at(-1)?.options.bookTransactionContext
+      expect(ctx).toBeDefined()
+      expect(ctx!.coordinator).toBe(testState.coordinators[0])
+      expect(ctx!.coordinator.store).toBe(manifestsForRoot[0])
+      const chapterSeam = testState.chapterContentVersionStoresByRoot.get(resolved)
+      expect(chapterSeam).toBeDefined()
+      expect(ctx!.chapterContentVersionStore).toBe(chapterSeam)
+      expect(bookManager.getCurrent()?.chapterContentVersionStore).toBe(chapterSeam)
     })
 
     it('failed recovery throws and constructs zero stores/pipeline', async () => {
@@ -968,11 +1037,17 @@ describe('bookManager', () => {
       expect(testState.pipelineInstances).toHaveLength(0)
       expect(testState.codexStoresByRoot.has(resolved)).toBe(false)
       expect(testState.codexProposalStoresByRoot.has(resolved)).toBe(false)
+      expect(testState.coordinators).toHaveLength(0)
       expect(
         testState.constructOrder.some((s) => s.startsWith('EventBus')),
       ).toBe(false)
       expect(
         testState.constructOrder.some((s) => s.startsWith('Pipeline')),
+      ).toBe(false)
+      expect(
+        testState.constructOrder.some((s) =>
+          s.startsWith('BookTransactionCoordinator:'),
+        ),
       ).toBe(false)
       // Zero post-recoverAll construction markers (fail-closed before hydrate).
       expect(
@@ -993,7 +1068,29 @@ describe('bookManager', () => {
           s.startsWith('CodexProposalStore.load:'),
         ),
       ).toBe(false)
-      // Only recover path ran (manifest + recoverAll), nothing after.
+      // Secondary stores never constructed on failed recovery.
+      expect(
+        testState.constructOrder.some((s) =>
+          s.startsWith('FileSystemArchiveStore:'),
+        ),
+      ).toBe(false)
+      expect(
+        testState.constructOrder.some((s) => s.startsWith('FsRunArchiveStore:')),
+      ).toBe(false)
+      expect(
+        testState.constructOrder.some((s) => s.startsWith('FsDraftStore:')),
+      ).toBe(false)
+      expect(
+        testState.constructOrder.some((s) =>
+          s.startsWith('OutlineSnapshotStore.load:'),
+        ),
+      ).toBe(false)
+      expect(
+        testState.constructOrder.some((s) =>
+          s.startsWith('EditProposalStore.load:'),
+        ),
+      ).toBe(false)
+      // Only recover path ran (manifest + recoverAll), nothing after — including no coordinator.
       expect(testState.constructOrder).toEqual([
         `BookTransactionManifestStore:${resolved}`,
         `recoverAll:${resolved}`,

@@ -59,6 +59,10 @@ import {
 import type { EventBus } from "../events/event-bus.js";
 import type { Router } from "../routing/router.js";
 import type { ChapterSnapshot, SnapshotStore } from "../snapshot/snapshot-store.js";
+import type {
+  ChapterContentVersionBasis,
+  ChapterContentVersionStore,
+} from "../snapshot/chapter-content-version-store.js";
 import { applyDelta, detectCrossVersionDrift } from "../diff/apply-delta.js";
 import { AgentRegistry, type AgentContext, type AgentDelta } from "./agent-registry.js";
 import { dispatchAgent, type AgentDispatchRequest } from "./agent-dispatcher.js";
@@ -78,6 +82,7 @@ import {
 import { routeDelta } from "../codex/route-delta.js";
 import { hashReconcilerEvidenceSource } from "../codex/reconciler-mutation-emitter.js";
 import type { CodexProposalStore } from "../codex/codex-proposal-store.js";
+import type { BookTransactionCoordinator } from "../codex/book-transaction-coordinator.js";
 import { planReconciliationPolicy } from "../codex/reconciliation-policy-plan.js";
 import { applyReconciliationAutoTransaction } from "../codex/reconciliation-policy-transaction.js";
 import {
@@ -254,6 +259,26 @@ function restoreChapterSnapshot(
   }
 }
 
+/**
+ * Optional P9 UoW wiring. Desktop BookManager injects a coordinator that
+ * shares the same BookTransactionManifestStore used for cold recoverAll, plus
+ * the chapter content-version seam. Pipeline stores this for a later approve
+ * seam — **not used by approve() in this slice**.
+ *
+ * `chapterContentVersionStore` may be the concrete store or a minimal
+ * inspect-only facade.
+ */
+export interface BookTransactionContext {
+  readonly coordinator: BookTransactionCoordinator;
+  readonly chapterContentVersionStore:
+    | ChapterContentVersionStore
+    | {
+        readonly inspect: (
+          chapter: number,
+        ) => Readonly<ChapterContentVersionBasis>;
+      };
+}
+
 export interface PipelineOptions {
   readonly bus: EventBus;
   readonly router: Router;
@@ -302,6 +327,12 @@ export interface PipelineOptions {
    * applies at the workflow layer).
    */
   readonly onFeedDog?: (draft: FeedDogMemoDraft, liveText: string) => void;
+  /**
+   * Optional cohesive P9 transaction context (coordinator + content-version
+   * seam). Absent in unit tests that do not wire BookManager — approve does
+   * not read this field yet.
+   */
+  readonly bookTransactionContext?: BookTransactionContext;
 }
 
 export type PipelineRouteOverride = Pick<
@@ -372,6 +403,11 @@ export class Pipeline {
   private readonly styleBaselineStore: StyleBaselineStore | undefined;
   private readonly codexStore: CodexStore | undefined;
   private readonly codexProposalStore: CodexProposalStore | undefined;
+  /**
+   * P9 UoW context when BookManager injects it. Stored for a future approve
+   * seam only — not read by approve() in this slice.
+   */
+  private readonly bookTransactionContext: BookTransactionContext | undefined;
   private outlineDocument: OutlineDocument | undefined;
   private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
@@ -496,6 +532,7 @@ export class Pipeline {
     this.styleBaselineStore = options.styleBaselineStore;
     this.codexStore = options.codexStore;
     this.codexProposalStore = options.codexProposalStore;
+    this.bookTransactionContext = options.bookTransactionContext;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
     this.onFeedDog = options.onFeedDog;

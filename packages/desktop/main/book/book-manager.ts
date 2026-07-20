@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   AgentRegistry,
+  BookTransactionCoordinator,
   BookTransactionManifestStore,
   ChapterContentVersionStore,
   CodexStore,
@@ -350,11 +351,16 @@ class DefaultBookManager implements BookManager {
    * this slice (no cache-hit refresh / eviction design here).
    */
   private constructInstance(rootDir: string, metadata: BookMetadata): ManagedBookInstance {
+    // One ManifestStore per cold construct: recoverAll first, then the same
+    // store backs BookTransactionCoordinator injected into Pipeline context.
     // recoverAll may throw (kernel error) or return failed[] — both fail closed
-    // with zero EventBus/store/Pipeline construction (nothing below has run yet).
+    // with zero EventBus/store/Pipeline/Coordinator construction.
+    const transactionManifestStore = new BookTransactionManifestStore({
+      bookRoot: rootDir,
+    })
     let recovery: { recovered: readonly string[]; failed: readonly { txId: string; error: string }[] }
     try {
-      recovery = new BookTransactionManifestStore({ bookRoot: rootDir }).recoverAll()
+      recovery = transactionManifestStore.recoverAll()
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(
@@ -402,6 +408,10 @@ class DefaultBookManager implements BookManager {
 
     const continuityConfig = providerStore.getContinuityConfig()
     const latestSnapshot = snapshotStore.list().at(-1)
+    // Same ManifestStore identity as recoverAll — not a second store.
+    const transactionCoordinator = new BookTransactionCoordinator(
+      transactionManifestStore,
+    )
     const pipeline = new Pipeline({
       bus,
       router,
@@ -414,6 +424,10 @@ class DefaultBookManager implements BookManager {
       codexStore,
       codexProposalStore,
       continuityAuditIntervalChapters: continuityConfig.intervalChapters,
+      bookTransactionContext: {
+        coordinator: transactionCoordinator,
+        chapterContentVersionStore,
+      },
       ...(latestSnapshot
         ? {
             initialState: latestSnapshot.truth,
