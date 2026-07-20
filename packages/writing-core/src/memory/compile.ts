@@ -100,14 +100,7 @@ function buildLongTerm(inp: CompileContextInput): ContextItem[] {
   const out: ContextItem[] = [];
   const bb = bookBibleFrom(inp.state);
   const storyFrame = bb.storyFrame ?? "";
-  const bookRules = bb.bookRules ?? "";
   if (storyFrame.trim()) out.push(item("long_term", "bible", "bible/storyFrame", "长期锚：故事框架", storyFrame, 1000));
-  // Once Codex is canonical, legacy bookRules is migration/archive material,
-  // not a second Writer truth path. V1 books that have not been seeded keep
-  // the historical long-term anchor for checkpoint compatibility.
-  if (!inp.state.codexSeeded && bookRules.trim()) {
-    out.push(item("long_term", "bible", "bible/bookRules", "长期锚：世界规则", bookRules, 990));
-  }
   for (const s of resolveSummaries(inp.readModel, inp.state)) {
     if (s.kind === "consolidated") {
       out.push(item("long_term", "summary", `summary/${s.chapter}`, "长期锚：卷摘要", s.events, 900));

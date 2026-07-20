@@ -27,7 +27,7 @@ const planStub = (chapter: number) => ({ frontmatter: { chapter, threadRefs: [] 
 const emptyRm = () => readModelFromState(emptyRuntimeState());
 
 describe("buildCodexLayer (compileContext)", () => {
-  it("includes revealed world_rule globally and reveal-gates future entries", () => {
+  it("keeps StoryFrame and revealed Codex world_rule while excluding legacy bookRules", () => {
     const codex: CodexEntry[] = [
       entry("world_rule", "codex:world_rule:r1", {
         ruleType: "general",
@@ -36,17 +36,30 @@ describe("buildCodexLayer (compileContext)", () => {
       }),
       entry("character", "codex:character:spoiler", { role: "antagonist" }, 99),
     ];
+    const state = {
+      ...emptyRuntimeState(),
+      bookBible: {
+        storyFrame: "少年逆袭",
+        volumeMap: "",
+        roles: "",
+        bookRules: "LEGACY_RULE_MUST_NOT_REACH_WRITER",
+        rawPendingHooks: "",
+      },
+    };
     const compiled = compileContext({
-      state: emptyRuntimeState(),
+      state,
       plan: planStub(5),
       atChapter: 5,
       codex,
       codexSelectIds: [],
-      readModel: emptyRm(),
+      readModel: readModelFromState(state),
     });
-    const codexItems = compiled.longTerm.filter((i) => i.sourceKind === "codex");
-    expect(codexItems.map((i) => i.sourceId)).toContain("codex/world_rule/codex:world_rule:r1");
-    expect(codexItems.some((i) => i.sourceId.includes("spoiler"))).toBe(false);
+    const ids = compiled.longTerm.map((i) => i.sourceId);
+    expect(ids).toContain("bible/storyFrame");
+    expect(ids).toContain("codex/world_rule/codex:world_rule:r1");
+    expect(ids).not.toContain("bible/bookRules");
+    expect(ids.some((id) => id.includes("spoiler"))).toBe(false);
+    expect(JSON.stringify(compiled)).not.toContain("LEGACY_RULE_MUST_NOT_REACH_WRITER");
   });
 
   it("includes a selected character entry", () => {

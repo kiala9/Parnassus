@@ -24,20 +24,8 @@ function input(over: Partial<CompileContextInput> = {}): CompileContextInput {
 }
 
 describe("compileContext L1 long-term", () => {
-  it("includes non-empty bible storyFrame and bookRules", () => {
+  it("includes non-empty bible storyFrame but never legacy bookRules", () => {
     const state = stateWith({
-      bookBible: { storyFrame: "少年逆袭", volumeMap: "", roles: "", bookRules: "灵脉不可逆流", rawPendingHooks: "" },
-    });
-    const out = compileContext(input({ state }));
-    const ids = out.longTerm.map((i) => i.sourceId);
-    expect(ids).toContain("bible/storyFrame");
-    expect(ids).toContain("bible/bookRules");
-    expect(out.longTerm.every((i) => i.layer === "long_term" && i.reason.length > 0)).toBe(true);
-  });
-
-  it("does not expose legacy bookRules after Codex becomes canonical", () => {
-    const state = stateWith({
-      codexSeeded: true,
       bookBible: {
         storyFrame: "少年逆袭",
         volumeMap: "",
@@ -46,13 +34,39 @@ describe("compileContext L1 long-term", () => {
         rawPendingHooks: "",
       },
     });
-    const out = compileContext(input({
-      state,
-      readModel: buildNarrativeReadModel({ state, codexEntries: [] }),
-    }));
-    expect(out.longTerm.map((item) => item.sourceId)).toContain("bible/storyFrame");
-    expect(out.longTerm.map((item) => item.sourceId)).not.toContain("bible/bookRules");
+    const out = compileContext(input({ state }));
+    const ids = out.longTerm.map((i) => i.sourceId);
+    expect(ids).toContain("bible/storyFrame");
+    expect(ids).not.toContain("bible/bookRules");
     expect(JSON.stringify(out)).not.toContain("LEGACY_RULE_MUST_NOT_REACH_WRITER");
+    expect(out.longTerm.every((i) => i.layer === "long_term" && i.reason.length > 0)).toBe(true);
+  });
+
+  it("codexSeeded does not affect compiled context after legacy bookRules retirement", () => {
+    const bookBible = {
+      storyFrame: "少年逆袭",
+      volumeMap: "",
+      roles: "",
+      bookRules: "LEGACY_RULE_MUST_NOT_REACH_WRITER",
+      rawPendingHooks: "",
+    };
+    const unseededState = stateWith({ codexSeeded: false, bookBible });
+    const seededState = stateWith({ codexSeeded: true, bookBible });
+    const unseeded = compileContext(input({
+      state: unseededState,
+      readModel: buildNarrativeReadModel({ state: unseededState, codexEntries: [] }),
+    }));
+    const seeded = compileContext(input({
+      state: seededState,
+      readModel: buildNarrativeReadModel({ state: seededState, codexEntries: [] }),
+    }));
+
+    expect(unseeded).toEqual(seeded);
+    for (const out of [unseeded, seeded]) {
+      expect(out.longTerm.map((item) => item.sourceId)).toContain("bible/storyFrame");
+      expect(out.longTerm.map((item) => item.sourceId)).not.toContain("bible/bookRules");
+      expect(JSON.stringify(out)).not.toContain("LEGACY_RULE_MUST_NOT_REACH_WRITER");
+    }
   });
 
   it("includes world_rule / character_core facts via retrieve, reason = explanation", () => {
@@ -130,7 +144,13 @@ describe("compileContext budget truncation", () => {
     const longBody = "字".repeat(400); // ~160 tokens each
     const hooks = Array.from({ length: 20 }, (_, i) => hook({ id: `h${i}`, description: longBody, status: "progressing", lastAdvancedChapter: 1 }));
     const state = stateWith({
-      bookBible: { storyFrame: "锚", volumeMap: "", roles: "", bookRules: "规则", rawPendingHooks: "" },
+      bookBible: {
+        storyFrame: "锚",
+        volumeMap: "",
+        roles: "",
+        bookRules: "LEGACY_BUDGET_RULE_MUST_NOT_REACH_WRITER",
+        rawPendingHooks: "",
+      },
       hooks,
     });
     const out = compileContext(input({ state, atChapter: 8, budgetTokens: 500 }));
@@ -139,7 +159,8 @@ describe("compileContext budget truncation", () => {
     // L1 bible anchors survive even under tight budget
     const survivingIds = [...out.longTerm, ...out.recent, ...out.query].map((i) => i.sourceId);
     expect(survivingIds).toContain("bible/storyFrame");
-    expect(survivingIds).toContain("bible/bookRules");
+    expect(survivingIds).not.toContain("bible/bookRules");
+    expect(JSON.stringify(out)).not.toContain("LEGACY_BUDGET_RULE_MUST_NOT_REACH_WRITER");
   });
 
   it("under a generous budget nothing is dropped", () => {
