@@ -14,7 +14,7 @@ import {
   type CodexChangeProposal,
 } from "@muses/writing-contracts";
 import {
-  planCodexProposalInbox,
+  planCodexProposalInboxBatch,
   type CodexProposalInboxOutcome,
   type PlanCodexProposalInboxResult,
 } from "./codex-proposal-inbox.js";
@@ -208,7 +208,8 @@ export class CodexProposalStore {
 
   /**
    * Pipeline same-UoW batch: validate all inputs, plan sequentially on a pure
-   * working snapshot, merge the final write set, then `commitWrites` once.
+   * working snapshot (`planCodexProposalInboxBatch`), merge the final write set,
+   * then `commitWrites` once.
    * Any plan/commit failure leaves durable state untouched (ordinary exceptions).
    * Returned `undo` restores the pre-batch memory map and disk bytes.
    */
@@ -217,41 +218,20 @@ export class CodexProposalStore {
     for (const proposal of parsed) {
       this.assertBookId(proposal.bookId);
     }
-    if (parsed.length >= 2) {
-      const firstBookId = parsed[0]!.bookId;
-      for (const proposal of parsed) {
-        if (proposal.bookId !== firstBookId) {
-          throw new Error(
-            `CodexProposalStore.upsertIncomingBatch: mixed bookId in batch (${firstBookId} vs ${proposal.bookId})`,
-          );
-        }
-      }
+
+    const existing = [...this.proposals.values()].map((p) => structuredClone(p));
+    const planned = planCodexProposalInboxBatch(existing, parsed);
+    for (const write of planned.finalWrites) {
+      this.assertBookId(write.bookId);
     }
 
-    const working = new Map(
-      [...this.proposals.entries()].map(([id, proposal]) => [id, structuredClone(proposal)]),
-    );
-    const mergedWrites = new Map<string, CodexChangeProposal>();
-    const results: CodexProposalInboxUpsertResult[] = [];
+    const finalWrites = planned.finalWrites;
+    const results: CodexProposalInboxUpsertResult[] = planned.results.map((item) => ({
+      writes: item.writes.map((w) => structuredClone(w)),
+      outcome: structuredClone(item.outcome) as CodexProposalInboxOutcome,
+      pending: structuredClone(item.pending),
+    }));
 
-    for (const incoming of parsed) {
-      const planned = planCodexProposalInbox(listFromMap(working), incoming);
-      for (const write of planned.writes) {
-        this.assertBookId(write.bookId);
-        const cloned = structuredClone(write);
-        mergedWrites.set(cloned.id, cloned);
-        working.set(cloned.id, structuredClone(cloned));
-      }
-
-      const pending = resolvePending(planned, working);
-      results.push({
-        writes: planned.writes.map((item) => structuredClone(item)),
-        outcome: structuredClone(planned.outcome) as CodexProposalInboxOutcome,
-        pending: structuredClone(pending),
-      });
-    }
-
-    const finalWrites = [...mergedWrites.values()].sort(compareCreatedAtThenId);
     const memoryBefore = new Map(
       [...this.proposals.entries()].map(([id, proposal]) => [id, structuredClone(proposal)]),
     );
@@ -471,39 +451,4 @@ function proposalFileName(id: string): string {
   const safe = id.replace(WIN_RESERVED, "-").replace(/[. ]+$/g, "-").slice(0, 120) || "proposal";
   const hash = createHash("sha1").update(id).digest("hex").slice(0, 12);
   return `${safe}-${hash}.json`;
-}
-
-function compareCreatedAtThenId(a: CodexChangeProposal, b: CodexChangeProposal): number {
-  const byTime = compareCodeUnit(a.createdAt, b.createdAt);
-  if (byTime !== 0) return byTime;
-  return compareCodeUnit(a.id, b.id);
-}
-
-function listFromMap(
-  proposals: ReadonlyMap<string, CodexChangeProposal>,
-): CodexChangeProposal[] {
-  return [...proposals.values()]
-    .sort(compareCreatedAtThenId)
-    .map((proposal) => structuredClone(proposal));
-}
-
-function resolvePending(
-  planned: PlanCodexProposalInboxResult,
-  working: ReadonlyMap<string, CodexChangeProposal>,
-): CodexChangeProposal {
-  if (planned.outcome.kind === "noop") {
-    const pending = working.get(planned.outcome.pendingId);
-    if (!pending) {
-      throw new Error(
-        `CodexProposalStore: noop pending ${planned.outcome.pendingId} missing from working snapshot`,
-      );
-    }
-    return pending;
-  }
-  const pending = planned.writes.find((item) => item.status === "pending")
-    ?? working.get(planned.outcome.pendingId);
-  if (!pending) {
-    throw new Error("CodexProposalStore: planner returned no pending proposal");
-  }
-  return pending;
 }

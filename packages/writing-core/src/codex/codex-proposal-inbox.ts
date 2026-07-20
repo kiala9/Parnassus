@@ -46,6 +46,26 @@ export interface PlanCodexProposalInboxResult {
   readonly outcome: CodexProposalInboxOutcome;
 }
 
+/** One sequential plan step result (includes resolved pending after that step). */
+export interface PlanCodexProposalInboxBatchItem extends PlanCodexProposalInboxResult {
+  readonly pending: CodexChangeProposal;
+}
+
+/**
+ * Pure sequential batch plan over an existing snapshot + ordered incoming.
+ * Zero IO / zero store mutation. Caller persists `finalWrites` once.
+ */
+export interface PlanCodexProposalInboxBatchResult {
+  /** One result per incoming, in input order. */
+  readonly results: readonly PlanCodexProposalInboxBatchItem[];
+  /**
+   * Deduped final write set after sequential planning (id → last write wins),
+   * sorted by createdAt then id. Includes superseded history rows and the
+   * final pending for each key. Canonical for serialization.
+   */
+  readonly finalWrites: readonly CodexChangeProposal[];
+}
+
 type ResolvedProposal = {
   readonly key: CodexProposalInboxKey;
   readonly proposedFingerprint: string;
@@ -59,6 +79,110 @@ type ResolvedProposal = {
  * loudly. Same-id collisions with different content fail loudly; identical
  * same-id payloads are idempotent no-ops.
  */
+/**
+ * Sequential batch planner used by CodexProposalStore.upsertIncomingBatch and
+ * future manifest UoW. Clones all inputs into a pure working map — callers'
+ * arrays/objects are never mutated.
+ *
+ * Rules match single-item `planCodexProposalInbox` applied in order:
+ * one pending per entry/path, same-value evidence merge, different-value
+ * supersede, cross-book / duplicate fail-closed.
+ *
+ * Batch-level guards beyond the single planner:
+ * - existing: duplicate ids with identical content are collapsed; different
+ *   content fail closed (no Map last-write-wins).
+ * - bookId: existing∪incoming must be a single book (including length-1 incoming).
+ * - incoming id fingerprints: even when a same-value merge absorbs an incoming
+ *   id into another pending, the donor id+canonical content is remembered so a
+ *   later different payload for that id throws (never silent supersede).
+ */
+export function planCodexProposalInboxBatch(
+  existing: readonly CodexChangeProposal[],
+  incoming: readonly CodexChangeProposal[],
+): PlanCodexProposalInboxBatchResult {
+  assertBatchBookIdUnity(existing, incoming);
+
+  // Pure working snapshot — never alias caller objects.
+  // Deduplicate existing ids; conflict on divergent content.
+  const working = new Map<string, CodexChangeProposal>();
+  for (const proposal of existing) {
+    const cloned = structuredClone(proposal);
+    const prior = working.get(cloned.id);
+    if (prior) {
+      if (proposalContentFingerprint(prior) === proposalContentFingerprint(cloned)) {
+        continue; // identical full proposal — collapse
+      }
+      throw new Error(
+        `planCodexProposalInboxBatch: existing duplicate id ${cloned.id} with different content`,
+      );
+    }
+    working.set(cloned.id, cloned);
+  }
+
+  /** Incoming ids seen in this batch → content fingerprint (survives merge-absorb). */
+  const batchIncomingFingerprints = new Map<string, string>();
+  const mergedWrites = new Map<string, CodexChangeProposal>();
+  const results: PlanCodexProposalInboxBatchItem[] = [];
+
+  for (const rawIncoming of incoming) {
+    // Clone each incoming so sequential plan cannot alias caller refs.
+    const stepIncoming = structuredClone(rawIncoming);
+    const fingerprint = proposalContentFingerprint(stepIncoming);
+    const priorIncomingFp = batchIncomingFingerprints.get(stepIncoming.id);
+    if (priorIncomingFp !== undefined && priorIncomingFp !== fingerprint) {
+      throw new Error(
+        `planCodexProposalInboxBatch: incoming id ${stepIncoming.id} already used in this batch with different content`,
+      );
+    }
+    // Record fingerprint even when this id will be merge-absorbed (not left as pending).
+    batchIncomingFingerprints.set(stepIncoming.id, fingerprint);
+
+    const planned = planCodexProposalInbox(listProposalsFromMap(working), stepIncoming);
+    for (const write of planned.writes) {
+      const cloned = structuredClone(write);
+      mergedWrites.set(cloned.id, cloned);
+      working.set(cloned.id, structuredClone(cloned));
+    }
+    const pending = resolveBatchPending(planned, working);
+    results.push({
+      writes: planned.writes.map((item) => structuredClone(item)),
+      outcome: structuredClone(planned.outcome) as CodexProposalInboxOutcome,
+      pending: structuredClone(pending),
+    });
+  }
+
+  const finalWrites = [...mergedWrites.values()]
+    .map((p) => structuredClone(p))
+    .sort(compareCreatedAtThenId);
+
+  return { results, finalWrites };
+}
+
+function assertBatchBookIdUnity(
+  existing: readonly CodexChangeProposal[],
+  incoming: readonly CodexChangeProposal[],
+): void {
+  let bookId: string | undefined;
+  for (const proposal of existing) {
+    if (bookId === undefined) {
+      bookId = proposal.bookId;
+    } else if (proposal.bookId !== bookId) {
+      throw new Error(
+        `planCodexProposalInboxBatch: mixed bookId in existing (${bookId} vs ${proposal.bookId})`,
+      );
+    }
+  }
+  for (const proposal of incoming) {
+    if (bookId === undefined) {
+      bookId = proposal.bookId;
+    } else if (proposal.bookId !== bookId) {
+      throw new Error(
+        `planCodexProposalInboxBatch: mixed bookId in batch (${bookId} vs ${proposal.bookId})`,
+      );
+    }
+  }
+}
+
 export function planCodexProposalInbox(
   existing: readonly CodexChangeProposal[],
   incoming: CodexChangeProposal,
@@ -485,6 +609,35 @@ function compareCodeUnit(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;
   return 0;
+}
+
+function listProposalsFromMap(
+  proposals: ReadonlyMap<string, CodexChangeProposal>,
+): CodexChangeProposal[] {
+  return [...proposals.values()]
+    .sort(compareCreatedAtThenId)
+    .map((proposal) => structuredClone(proposal));
+}
+
+function resolveBatchPending(
+  planned: PlanCodexProposalInboxResult,
+  working: ReadonlyMap<string, CodexChangeProposal>,
+): CodexChangeProposal {
+  if (planned.outcome.kind === "noop") {
+    const pending = working.get(planned.outcome.pendingId);
+    if (!pending) {
+      throw new Error(
+        `planCodexProposalInboxBatch: noop pending ${planned.outcome.pendingId} missing from working snapshot`,
+      );
+    }
+    return pending;
+  }
+  const pending = planned.writes.find((item) => item.status === "pending")
+    ?? working.get(planned.outcome.pendingId);
+  if (!pending) {
+    throw new Error("planCodexProposalInboxBatch: planner returned no pending proposal");
+  }
+  return pending;
 }
 
 function uniqueStrings(values: readonly string[]): string[] {

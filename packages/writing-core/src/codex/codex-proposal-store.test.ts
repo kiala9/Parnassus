@@ -525,7 +525,7 @@ describe("CodexProposalStore", () => {
             location: "北境",
           }),
         ])
-      ).toThrow(/already exists with different content/i);
+      ).toThrow(/different content/i);
 
       expect(store.list()).toEqual([]);
       expect(existsSync(storeDir()) ? readdirSync(storeDir()).filter((name) => name.endsWith(".json")) : []).toEqual([]);

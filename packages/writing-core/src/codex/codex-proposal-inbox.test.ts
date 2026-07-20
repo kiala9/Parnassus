@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { CodexChangeProposal } from "@muses/writing-contracts";
-import { planCodexProposalInbox } from "./codex-proposal-inbox.js";
+import {
+  planCodexProposalInbox,
+  planCodexProposalInboxBatch,
+} from "./codex-proposal-inbox.js";
 
 function reconcilerUpdate(
   id: string,
@@ -385,6 +388,128 @@ describe("planCodexProposalInbox", () => {
 
     expect(result.outcome.kind).toBe("merge");
     expect(result.outcome.pendingId).toBe("c1");
+  });
+});
+
+describe("planCodexProposalInboxBatch", () => {
+  it("does not mutate or alias caller inputs", () => {
+    const existing = [reconcilerUpdate("e1", { location: "山门" })];
+    const incoming = [
+      reconcilerUpdate("n1", { location: "皇城", createdAt: "2026-07-19T01:00:00.000Z" }),
+      reconcilerUpdate("n2", {
+        location: "皇城·改",
+        note: "second",
+        createdAt: "2026-07-19T02:00:00.000Z",
+      }),
+    ];
+    const existingSnap = structuredClone(existing);
+    const incomingSnap = structuredClone(incoming);
+
+    const batch = planCodexProposalInboxBatch(existing, incoming);
+    expect(existing).toEqual(existingSnap);
+    expect(incoming).toEqual(incomingSnap);
+    // Results are deep clones, not same refs as caller objects.
+    expect(batch.results[0]!.pending).not.toBe(incoming[0]);
+    if (batch.finalWrites[0] && existing[0]) {
+      expect(batch.finalWrites.find((w) => w.id === "e1")).not.toBe(existing[0]);
+    }
+  });
+
+  it("applies sequential merge then supersede on same key", () => {
+    const a = reconcilerUpdate("a", {
+      location: "皇城",
+      createdAt: "2026-07-19T00:00:00.000Z",
+    });
+    const b = reconcilerUpdate("b", {
+      location: "皇城",
+      note: "same-value-merge-evidence",
+      refs: ["ref:b"],
+      createdAt: "2026-07-19T01:00:00.000Z",
+    });
+    const c = reconcilerUpdate("c", {
+      location: "边关",
+      note: "different-value-supersede",
+      createdAt: "2026-07-19T02:00:00.000Z",
+    });
+
+    const batch = planCodexProposalInboxBatch([], [a, b, c]);
+    expect(batch.results.map((r) => r.outcome.kind)).toEqual([
+      "insert",
+      "merge",
+      "supersede",
+    ]);
+    // merge keeps first pending id; supersede marks it and writes new pending.
+    expect(batch.results.map((r) => r.pending.id)).toEqual(["a", "a", "c"]);
+    const byId = new Map(batch.finalWrites.map((w) => [w.id, w]));
+    expect(byId.get("a")?.status).toBe("superseded");
+    expect(byId.get("c")?.status).toBe("pending");
+    // same-value merge does not leave a separate durable row for b
+    expect(byId.has("b")).toBe(false);
+    expect(batch.results[2]!.pending.status).toBe("pending");
+  });
+
+  it("mixed bookId fails with zero mutation of inputs", () => {
+    const left = reconcilerUpdate("x", { bookId: "book-1" });
+    const right = reconcilerUpdate("y", { bookId: "book-2" });
+    const snap = structuredClone([left, right]);
+    expect(() => planCodexProposalInboxBatch([], [left, right])).toThrow(
+      /mixed bookId/i,
+    );
+    expect([left, right]).toEqual(snap);
+  });
+
+  it("failure mid-batch does not leak partial finalWrites (throws, no return)", () => {
+    const good = reconcilerUpdate("g1", { location: "A" });
+    // non-pending incoming fails single planner
+    const bad = { ...reconcilerUpdate("g2"), status: "applied" as const };
+    expect(() => planCodexProposalInboxBatch([], [good, bad])).toThrow(
+      /status must be pending/i,
+    );
+  });
+
+  it("P1: same-value merge absorb then different content for donor id throws (no supersede)", () => {
+    // existing a holds key with proposed A; first incoming b(A) merges into a
+    // (b absorbed); second b(B) must throw, not supersede a via id re-use.
+    const a = reconcilerUpdate("a", {
+      location: "皇城",
+      createdAt: "2026-07-19T00:00:00.000Z",
+    });
+    const bSame = reconcilerUpdate("b", {
+      location: "皇城",
+      note: "absorbed-into-a",
+      createdAt: "2026-07-19T01:00:00.000Z",
+    });
+    const bDiff = reconcilerUpdate("b", {
+      location: "边关",
+      note: "different",
+      createdAt: "2026-07-19T02:00:00.000Z",
+    });
+    expect(() =>
+      planCodexProposalInboxBatch([a], [bSame, bDiff]),
+    ).toThrow(/already used in this batch with different content/i);
+  });
+
+  it("P2: existing duplicate id with different content fails closed", () => {
+    const xA = reconcilerUpdate("x", { location: "A" });
+    const xB = reconcilerUpdate("x", { location: "B", note: "other" });
+    expect(() => planCodexProposalInboxBatch([xA, xB], [])).toThrow(
+      /existing duplicate id x with different content/i,
+    );
+  });
+
+  it("P2: existing duplicate id with identical content is collapsed", () => {
+    const x = reconcilerUpdate("x", { location: "皇城" });
+    const batch = planCodexProposalInboxBatch([x, structuredClone(x)], []);
+    expect(batch.results).toEqual([]);
+    expect(batch.finalWrites).toEqual([]);
+  });
+
+  it("P2: single incoming bookId must match existing book", () => {
+    const existing = reconcilerUpdate("e1", { bookId: "book-1" });
+    const foreign = reconcilerUpdate("n1", { bookId: "book-2" });
+    expect(() => planCodexProposalInboxBatch([existing], [foreign])).toThrow(
+      /mixed bookId/i,
+    );
   });
 });
 
