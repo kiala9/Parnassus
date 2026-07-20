@@ -23,6 +23,18 @@ const ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/codex/seed.ts", line: 167, reason: "migration/backfill: seed hooks from RuntimeState" },
   { file: "packages/writing-core/src/codex/seed.ts", line: 203, reason: "migration/backfill: seed secrets from RuntimeState" },
   { file: "packages/writing-core/src/codex/seed.ts", line: 246, reason: "migration/backfill: orphan secret source lookup from RuntimeState" },
+  // RETIRE-a pure legacy Codex migration planner — read-only corpus access for
+  // fingerprint / runtime desired targets / typed archive / secret winners.
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 308, reason: "migration/backfill: fingerprint corpus characters" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 309, reason: "migration/backfill: fingerprint corpus hooks" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 310, reason: "migration/backfill: fingerprint corpus secrets" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 448, reason: "migration/backfill: runtime desired characters" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 500, reason: "migration/backfill: runtime desired hooks" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 531, reason: "migration/backfill: runtime desired secrets" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1009, reason: "migration/backfill: typed archive characters" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1010, reason: "migration/backfill: typed archive hooks" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1011, reason: "migration/backfill: typed archive secrets" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1206, reason: "migration/backfill: global secret winner map from runtime secrets" },
   { file: "packages/desktop/main/pipeline-host.test-utils.ts", line: 417, reason: "test util: state.summaries assignment" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 69, reason: "read-model legacy fallback when outline summaries are missing" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 88, reason: "read-model codexSeeded=false branch" },
@@ -42,8 +54,13 @@ const KNOWN_VIOLATIONS: readonly AllowedHit[] = [
 ];
 
 function scanDeprecatedReads(): AuditHit[] {
+  // Fail-loud: require ripgrep (CI contract). No silent grep/|| true fallback.
   const command = String.raw`rg -n "\b(?:state|currentTruth|input\.currentTruth)\.(characters|hooks|secrets|summaries)\b" packages/writing-core/src/ packages/writing-agents/src/ packages/desktop/main/ -g '!*.test.*' --no-heading`;
-  const output = execSync(command, { cwd: ROOT, encoding: "utf-8", maxBuffer: 10 * 1024 * 1024 });
+  const output = execSync(command, {
+    cwd: ROOT,
+    encoding: "utf-8",
+    maxBuffer: 10 * 1024 * 1024,
+  });
   return output
     .trim()
     .split("\n")
