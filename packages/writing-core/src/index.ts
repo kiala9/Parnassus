@@ -47,6 +47,7 @@ export * from "./codex/rewind-codex-changes.js";
 export * from "./codex/rewind-unit-of-work.js";
 export * from "./codex/rewind-target-truth-file-plan.js";
 export * from "./codex/rewind-transaction-id.js";
+export * from "./codex/rewind-archive-file-plan.js";
 export * from "./codex/checkpoint-codex-op.js";
 export * from "./codex/approve-unit-of-work.js";
 export * from "./codex/roles-source.js";
