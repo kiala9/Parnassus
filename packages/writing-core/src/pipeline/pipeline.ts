@@ -72,6 +72,7 @@ import { AgentRegistry, type AgentContext, type AgentDelta } from "./agent-regis
 import { dispatchAgent, type AgentDispatchRequest } from "./agent-dispatcher.js";
 import type { AgentRuntime } from "../llm/agent-runtime.js";
 import { PipelineStateMachine } from "./state-machine.js";
+import { hydrateRuntimeState } from "./hydrate-runtime-state.js";
 import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
 import {
@@ -4744,157 +4745,25 @@ export class Pipeline {
       readonly bookRules: string;
       readonly pendingHooks: string;
     };
+    /** Durable final-draft envelope timestamp; defaults to now for legacy callers. */
+    readonly bookBibleCreatedAt?: string;
   }): RuntimeState {
     this.assertCanRefreshAfterBookDiskReload();
-
-    const chapter = input.chapter;
-    if (
-      typeof chapter !== "number"
-      || !Number.isSafeInteger(chapter)
-      || chapter < 0
-    ) {
-      throw new Error(
-        `Pipeline.refreshAfterBookDiskReload: chapter must be a non-negative `
-          + `safe integer, got ${String(chapter)}`,
-      );
-    }
-
-    const parsed = RuntimeStateSchema.safeParse(input.truth);
-    if (!parsed.success) {
-      throw new Error(
-        `Pipeline.refreshAfterBookDiskReload: truth failed RuntimeStateSchema: `
-          + parsed.error.message,
-      );
-    }
-
-    let finalTruth = parsed.data;
-    if (input.bookBibleDraft !== undefined) {
-      finalTruth = this.synthesizeTruthWithBookBibleDraft(
-        parsed.data,
-        chapter,
-        input.bookBibleDraft,
-      );
-      const reparsed = RuntimeStateSchema.safeParse(finalTruth);
-      if (!reparsed.success) {
-        throw new Error(
-          `Pipeline.refreshAfterBookDiskReload: hydrated truth failed RuntimeStateSchema: `
-            + reparsed.error.message,
-        );
-      }
-      finalTruth = reparsed.data;
-    }
+    const finalTruth = hydrateRuntimeState({
+      truth: input.truth,
+      chapter: input.chapter,
+      ...(input.bookBibleDraft !== undefined
+        ? {
+            bookBibleDraft: input.bookBibleDraft,
+            bookBibleCreatedAt: input.bookBibleCreatedAt ?? nowIso(),
+          }
+        : {}),
+      context: "Pipeline.refreshAfterBookDiskReload",
+    });
 
     // Single mutation point — silent SM hydrate (no transition emit).
-    this.applyDiskReloadedMemoryState(finalTruth, chapter);
+    this.applyDiskReloadedMemoryState(finalTruth, input.chapter);
     return this.state;
-  }
-
-  /**
-   * Pure (no Pipeline field writes) synthesis of snapshot truth + final draft.
-   * Mirrors cold hydrate semantics without lifecycle emits.
-   */
-  private synthesizeTruthWithBookBibleDraft(
-    base: RuntimeState,
-    chapter: number,
-    draft: {
-      readonly storyFrame: string;
-      readonly volumeMap: string;
-      readonly roles: string;
-      readonly bookRules: string;
-      readonly pendingHooks: string;
-    },
-  ): RuntimeState {
-    for (const key of [
-      "storyFrame",
-      "volumeMap",
-      "roles",
-      "bookRules",
-      "pendingHooks",
-    ] as const) {
-      if (typeof draft[key] !== "string") {
-        throw new Error(
-          `Pipeline.refreshAfterBookDiskReload: bookBibleDraft.${key} must be a string`,
-        );
-      }
-    }
-
-    if (isBlankBook(base)) {
-      if (chapter > 0) {
-        throw new Error(
-          `Pipeline.refreshAfterBookDiskReload: cannot hydrate blank-book bible `
-            + `draft at chapter ${chapter} (bookBible locked after chapter 1)`,
-        );
-      }
-      return this.computeBookBibleAppliedState(base, draft);
-    }
-
-    if (!this.bookBibleDraftMatchesTruth(draft, base)) {
-      return this.computeBookBibleAppliedState(base, draft);
-    }
-    return base;
-  }
-
-  private bookBibleDraftMatchesTruth(
-    draft: {
-      readonly storyFrame: string;
-      readonly volumeMap: string;
-      readonly roles: string;
-      readonly bookRules: string;
-      readonly pendingHooks: string;
-    },
-    truth: RuntimeState,
-  ): boolean {
-    const bible = truth.bookBible;
-    return (
-      bible.storyFrame === draft.storyFrame
-      && bible.volumeMap === draft.volumeMap
-      && bible.roles === draft.roles
-      && bible.bookRules === draft.bookRules
-      && bible.rawPendingHooks === draft.pendingHooks
-    );
-  }
-
-  /** applyDelta onto a base truth without touching `this.state` or emitting. */
-  private computeBookBibleAppliedState(
-    base: RuntimeState,
-    architectOutput: {
-      readonly storyFrame: string;
-      readonly volumeMap: string;
-      readonly roles: string;
-      readonly bookRules: string;
-      readonly pendingHooks: string;
-    },
-  ): RuntimeState {
-    const seedHooks = architectOutput.pendingHooks.trim().length === 0
-      ? []
-      : parsePendingHooksTable(architectOutput.pendingHooks);
-    const delta: RuntimeStateDelta = {
-      chapter: 0,
-      bookBiblePatch: {
-        storyFrame: architectOutput.storyFrame,
-        volumeMap: architectOutput.volumeMap,
-        roles: architectOutput.roles,
-        bookRules: architectOutput.bookRules,
-        rawPendingHooks: architectOutput.pendingHooks,
-        createdAt: nowIso(),
-      },
-      hookOps: {
-        upsert: seedHooks,
-        mention: [],
-        resolve: [],
-        defer: [],
-      },
-      summaryAppends: [],
-      summaryConsolidations: [],
-      notes: [],
-    };
-    const provenance: SliceProvenance = {
-      agent: "architect",
-      promptVersion: "0.0.1",
-      model: "system-hydrate",
-      chapter: 0,
-    };
-    return applyDelta(base, delta, { generatedBy: provenance });
   }
 
   rewind(targetChapter: number, performedBy = "user"): RuntimeState {

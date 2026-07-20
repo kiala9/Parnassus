@@ -31,6 +31,7 @@ import { Pipeline } from "./pipeline.js";
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -184,6 +185,8 @@ describe("Pipeline.refreshAfterBookDiskReload", () => {
   });
 
   it("optional bookBibleDraft hydrates in one mutation; no lifecycle emit; blank@ch>0 fails pre-mutation", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-20T04:05:06.007Z"));
     const { pipe, bus } = makePipe();
     const events: unknown[] = [];
     bus.on("proposal.lifecycle", (e) => events.push(e));
@@ -200,6 +203,7 @@ describe("Pipeline.refreshAfterBookDiskReload", () => {
       },
     });
     expect(pipe.runtimeState().bookBible.storyFrame).toBe("frame");
+    expect(pipe.runtimeState().bookBible.createdAt).toBe("2026-07-20T04:05:06.007Z");
     expect(pipe.chapter()).toBe(0);
     expect(events).toHaveLength(0);
 
