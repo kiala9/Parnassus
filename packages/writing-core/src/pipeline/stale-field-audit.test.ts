@@ -59,13 +59,20 @@ const ALLOWED: readonly AllowedHit[] = [
   // imports went away.
   { file: "packages/writing-agents/src/composer.ts", line: 276, reason: "legacy fallback: readModel?.summaries ?? state.summaries when readModel is missing" },
   { file: "packages/writing-agents/src/composer.ts", line: 285, reason: "legacy fallback: readModel?.hooks ?? state.hooks when readModel is missing" },
-  { file: "packages/desktop/main/prompts/assembler.ts", line: 110, reason: "read-model legacy fallback when outline summaries are missing" },
+  { file: "packages/desktop/main/prompts/assembler.ts", line: 122, reason: "read-model legacy fallback when outline summaries are missing" },
+  // RETIRE-b Package 4 resolved these two. The reads remain syntactically —
+  // the assembler reads its OWN input fields — but editor-prompt-handlers now
+  // fills them from the Codex read model, so they are residual, not violations.
+  { file: "packages/desktop/main/prompts/assembler.ts", line: 120, reason: "assembler reads its own already-Codex-projected characters (projected in editor-prompt-handlers)" },
+  { file: "packages/desktop/main/prompts/assembler.ts", line: 127, reason: "assembler reads its own already-Codex-projected hooks (projected in editor-prompt-handlers)" },
 ];
 
-const KNOWN_VIOLATIONS: readonly AllowedHit[] = [
-  { file: "packages/desktop/main/prompts/assembler.ts", line: 108, reason: "RETIRE-b editor prompt projection pending: direct rt?.characters read" },
-  { file: "packages/desktop/main/prompts/assembler.ts", line: 115, reason: "RETIRE-b editor prompt projection pending: direct rt?.hooks read" },
-];
+/**
+ * Temporary, still-unfixed direct reads. RETIRE-b Package 4 cleared the last
+ * two entries (the editor-prompt assembler projection); the list stays as the
+ * landing place for any future ones.
+ */
+const KNOWN_VIOLATIONS: readonly AllowedHit[] = [];
 
 function scanDeprecatedReads(): AuditHit[] {
   // Fail-loud: require ripgrep (CI contract). Force text mode (-a) so null bytes in source files do not cause binary skipping.
@@ -141,12 +148,14 @@ describe("P8-5 S4 stale-field audit", () => {
     expect(stale.map((entry) => `${entry.file}:${entry.line} - ${entry.reason}`)).toEqual([]);
   });
 
-  it("keeps temporary known violations visible until RETIRE-b cleanup removes them", () => {
+  it("keeps every listed known violation actually present in the source", () => {
     const hits = scanDeprecatedReads();
     const activeKnown = KNOWN_VIOLATIONS.filter((entry) =>
       hits.some((hit) => hit.file === entry.file && hit.line === entry.line),
     );
-    expect(activeKnown.length).toBeGreaterThan(0);
+    // Guards against the list going stale in either direction. The old
+    // `length > 0` assertion was scaffolding for the RETIRE-b transition and
+    // would now fail purely because the cleanup succeeded and the list is empty.
     expect(activeKnown).toEqual(KNOWN_VIOLATIONS);
   });
 

@@ -25,6 +25,30 @@ function codexEntries(): CodexEntry[] {
   ] as CodexEntry[]
 }
 
+/** Shape the legacy→Codex migration writes for bookBible.bookRules. */
+function bookRulesEntry(raw: string, revealChapter?: number): CodexEntry {
+  return {
+    id: 'codex:world_rule:book-rules', kind: 'world_rule', name: 'Book Rules', version: 1,
+    aliases: [], tags: [], status: 'active', links: [], source: 'migrated',
+    legacyKeys: ['bookBible/bookRules'], sourceChapter: 0, createdAt: 't', updatedAt: 't',
+    ...(revealChapter !== undefined ? { revealChapter } : {}),
+    data: { ruleType: 'general', scope: 'universal', constraints: [], raw },
+  } as CodexEntry
+}
+
+function protagonistEntry(name: string, revealChapter?: number): CodexEntry {
+  return {
+    id: `codex:character:${name}`, kind: 'character', name, version: 1,
+    aliases: [], tags: [], status: 'active', links: [], source: 'migrated',
+    legacyKeys: [`characters/${name}`], sourceChapter: 0, createdAt: 't', updatedAt: 't',
+    ...(revealChapter !== undefined ? { revealChapter } : {}),
+    data: {
+      role: 'protagonist', currentState: '', knownInfo: [], unknownInfo: [],
+      behavioralConstraints: [],
+    },
+  } as CodexEntry
+}
+
 function summary(chapter: number, events: string): ChapterSummary {
   return { chapter, title: `Chapter ${chapter}`, characters: [], events, kind: 'chapter' }
 }
@@ -159,12 +183,46 @@ describe('executeReadTool getProjectContext', () => {
 })
 
 describe('executeReadTool readBible + readHooksNear', () => {
-  it('readBible renders bible sections, no facts', () => {
-    const s = state({ bookBible: { storyFrame: '少年逆袭', volumeMap: '', roles: '主角林烬', bookRules: '灵脉不可逆流', rawPendingHooks: '' } })
-    const r = executeReadTool('readBible', {}, { state: s, currentChapter: 8 })
+  it('readBible renders story frame from bookBible and rules/roles from Codex', () => {
+    // Legacy prose is populated on purpose — it must NOT be what surfaces.
+    const s = state({ bookBible: { storyFrame: '少年逆袭', volumeMap: '', roles: 'LEGACY_ROLES_MUST_NOT_LEAK', bookRules: 'LEGACY_RULES_MUST_NOT_LEAK', rawPendingHooks: '' } })
+    const r = executeReadTool('readBible', {}, {
+      state: s,
+      currentChapter: 8,
+      codexEntries: [bookRulesEntry('灵脉不可逆流'), protagonistEntry('林烬')],
+    })
+    // Story frame stays an author document.
     expect(r.text).toContain('少年逆袭')
     expect(r.text).toContain('灵脉不可逆流')
+    expect(r.text).toContain('林烬')
+    expect(r.text).not.toContain('LEGACY_RULES_MUST_NOT_LEAK')
+    expect(r.text).not.toContain('LEGACY_ROLES_MUST_NOT_LEAK')
     expect(r.usedFactIds).toEqual([])
+  })
+
+  it('readBible omits Codex-sourced sections when no entries are supplied', () => {
+    const s = state({ bookBible: { storyFrame: '少年逆袭', volumeMap: '', roles: 'LEGACY_ROLES_MUST_NOT_LEAK', bookRules: 'LEGACY_RULES_MUST_NOT_LEAK', rawPendingHooks: '' } })
+    const r = executeReadTool('readBible', {}, { state: s, currentChapter: 8 })
+    expect(r.text).toContain('少年逆袭')
+    // No silent fall back to the legacy prose.
+    expect(r.text).not.toContain('LEGACY_RULES_MUST_NOT_LEAK')
+    expect(r.text).not.toContain('LEGACY_ROLES_MUST_NOT_LEAK')
+    expect(r.text).not.toContain('## 世界规则')
+    expect(r.text).not.toContain('## 角色')
+  })
+
+  it('readBible hides not-yet-revealed Codex rules and roles', () => {
+    const s = state({ bookBible: { storyFrame: '少年逆袭', volumeMap: '', roles: '', bookRules: '', rawPendingHooks: '' } })
+    const r = executeReadTool('readBible', {}, {
+      state: s,
+      currentChapter: 8,
+      codexEntries: [
+        bookRulesEntry('FUTURE_RULE_MUST_NOT_LEAK', 99),
+        protagonistEntry('FUTURE_ROLE_MUST_NOT_LEAK', 99),
+      ],
+    })
+    expect(r.text).not.toContain('FUTURE_RULE_MUST_NOT_LEAK')
+    expect(r.text).not.toContain('FUTURE_ROLE_MUST_NOT_LEAK')
   })
   it('readHooksNear lists active hooks from Codex projection only', () => {
     const s = state({

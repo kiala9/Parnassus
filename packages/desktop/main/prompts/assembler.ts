@@ -34,10 +34,22 @@ export interface AssembleSummary {
 }
 
 export interface AssembleRuntime {
+  /** Codex-projected characters (read-model), not raw RuntimeState.characters. */
   characters?: MatchableCharacter[]
+  /** Codex-projected hooks (read-model), not raw RuntimeState.hooks. */
   hooks?: AssembleHook[]
   summaries?: AssembleSummary[]
-  bookBible?: { storyFrame?: string; volumeMap?: string; bookRules?: string }
+  /**
+   * Author-authored documents only. `bookRules` deliberately does NOT live here
+   * any more: rules are narrative truth and come from Codex via `worldRules`.
+   */
+  bookBible?: { storyFrame?: string; volumeMap?: string }
+  /**
+   * World rules rendered from Codex world_rule entries by the caller. Kept as a
+   * pre-rendered string so this module stays free of Codex/core dependencies and
+   * unit-testable without Electron.
+   */
+  worldRules?: string
 }
 
 export interface AssembleInput {
@@ -121,7 +133,7 @@ export function assembleEditorPrompt(
 
   const bb = rt?.bookBible
   const frame = bb?.storyFrame ?? ''
-  const rules = bb?.bookRules ?? ''
+  const rules = rt?.worldRules ?? ''
   const world = [frame, bb?.volumeMap ?? '', rules]
     .filter((x) => x.length > 0)
     .join('\n\n')

@@ -48,7 +48,9 @@ const runtime: AssembleRuntime = {
     { status: 'paid_off', description: '旧账已清' },
   ],
   summaries: [{ chapter: 1, summary: '林远登场' }],
-  bookBible: { storyFrame: '修真世界', volumeMap: '第一卷：崛起', bookRules: '灵气复苏' },
+  // Author documents stay on bookBible; rules arrive pre-rendered from Codex.
+  bookBible: { storyFrame: '修真世界', volumeMap: '第一卷：崛起' },
+  worldRules: '灵气复苏',
 }
 
 function deps(body: string, over: Partial<AssembleDeps> = {}): AssembleDeps {

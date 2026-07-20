@@ -1,6 +1,7 @@
 import {
   retrieve, compileContext, effectiveSecrets, effectiveTasteRules,
   buildNarrativeReadModel, resolveHooks,
+  isCodexRevealed, renderCodexBookRules, renderCodexRolesForPlanner,
   type NarrativeReadModel, type RankedFact,
 } from '@muses/writing-core'
 import type { RuntimeState, ContextItem, CodexEntry, OutlineDocument } from '@muses/writing-contracts'
@@ -72,12 +73,24 @@ function getFactsAbout(args: { subject?: string; keywords?: string[]; atChapter?
 
 const ACTIVE_HOOK = new Set(['planted', 'progressing', 'pressured', 'near_payoff'])
 
+/**
+ * Story frame stays on the author-authored bookBible; world rules and roles are
+ * narrative truth and now come from Codex, reveal-filtered to the current
+ * chapter so an unrevealed entry cannot leak through the read tool.
+ */
 function readBible(ctx: ReadToolContext): ReadToolResult {
   const bb = ctx.state.bookBible
+  const revealed = (ctx.codexEntries ?? []).filter(
+    (entry) => entry.status !== 'archived' && isCodexRevealed(entry, ctx.currentChapter),
+  )
   const parts: string[] = []
   if (bb.storyFrame.trim()) parts.push(`## 故事框架\n${bb.storyFrame}`)
-  if (bb.bookRules.trim()) parts.push(`## 世界规则\n${bb.bookRules}`)
-  if (bb.roles.trim()) parts.push(`## 角色\n${bb.roles}`)
+  const rules = renderCodexBookRules(revealed)
+  if (rules.trim()) parts.push(`## 世界规则\n${rules}`)
+  const roles = renderCodexRolesForPlanner(revealed)
+    .map((role) => `- ${role.name}：${role.content}`)
+    .join('\n')
+  if (roles.trim()) parts.push(`## 角色\n${roles}`)
   return { text: parts.join('\n\n') || '（设定圣经尚未建立）', usedFactIds: [] }
 }
 

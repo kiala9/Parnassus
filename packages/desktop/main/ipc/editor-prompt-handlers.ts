@@ -1,10 +1,23 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { genId, type AgentRuntime } from '@muses/writing-core'
+import {
+  buildNarrativeReadModel,
+  genId,
+  isCodexRevealed,
+  renderCodexBookRules,
+  resolveChars,
+  resolveHooks,
+  resolveSummaries,
+  type AgentRuntime,
+} from '@muses/writing-core'
 import { bookManager } from '../book/book-manager'
 import { getPromptStore } from './prompts-handlers'
-import { assembleEditorPrompt, type AssembleRuntime } from '../prompts/assembler'
+import {
+  assembleEditorPrompt,
+  type AssembleRuntime,
+  type AssembleSummary,
+} from '../prompts/assembler'
 import {
   startEditorStream,
   stopEditorStream,
@@ -45,10 +58,34 @@ async function assembleForBook(
   if (!prompt) {
     throw new Error(`editor-prompt: prompt not found: ${input.promptId}`)
   }
-  // RuntimeState is structurally a superset of AssembleRuntime; the assembler
-  // only reads name/role/state + bookBible prose, all defensive.
-  const runtimeState =
-    current.pipeline.runtimeState() as unknown as AssembleRuntime
+  // Project RuntimeState through the Codex read model HERE rather than handing
+  // the assembler raw state: characters, hooks and world rules are narrative
+  // truth and must come from Codex. The assembler stays pure — it receives
+  // already-projected values and never imports Codex/core itself.
+  const state = current.pipeline.runtimeState()
+  const readModel = buildNarrativeReadModel({
+    state,
+    codexEntries: current.codexStore.list(),
+  })
+  const revealedCodex = current.codexStore
+    .list()
+    .filter(
+      (entry) =>
+        entry.status !== 'archived' && isCodexRevealed(entry, state.worldClock.currentChapter),
+    )
+  const runtimeState: AssembleRuntime = {
+    characters: resolveChars(readModel, state),
+    hooks: resolveHooks(readModel, state),
+    // Summaries are not Codex-backed (outline/runtime path), but go through the
+    // read-model accessor rather than a raw state read.
+    summaries: resolveSummaries(readModel, state) as unknown as AssembleSummary[],
+    // Author-authored documents only.
+    bookBible: {
+      storyFrame: state.bookBible?.storyFrame ?? '',
+      volumeMap: state.bookBible?.volumeMap ?? '',
+    },
+    worldRules: renderCodexBookRules(revealedCodex),
+  }
   const bookRoot = current.summary.path
   return assembleEditorPrompt(input, {
     loadPrompt: () => ({ body: prompt.body }),

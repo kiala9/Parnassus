@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { emptyRuntimeState, type CodexEntry, type RuntimeState } from '@muses/writing-contracts'
 
 const handlers: Record<string, (...a: unknown[]) => unknown> = {}
 vi.mock('electron', () => ({
@@ -14,17 +15,45 @@ vi.mock('electron', () => ({
 
 let root = ''
 let bookId = 'b1'
+// Legacy narrative fields are populated on purpose: characters and rules must
+// now come from Codex, so anything sourced from here would be a regression.
 const runtime = {
-  characters: [{ id: 'c1', name: '林远', role: 'protagonist' }],
+  ...emptyRuntimeState(),
+  characters: [{ id: 'legacy', name: 'LEGACY_CHAR_MUST_NOT_LEAK', role: 'protagonist' }],
   hooks: [],
   summaries: [],
-  bookBible: { storyFrame: '修真世界', volumeMap: '', bookRules: '灵气复苏' },
-}
+  worldClock: { currentChapter: 1 },
+  bookBible: {
+    storyFrame: '修真世界',
+    volumeMap: '',
+    roles: '',
+    bookRules: 'LEGACY_RULES_MUST_NOT_LEAK',
+    rawPendingHooks: '',
+  },
+} as unknown as RuntimeState
+
+/** Migrated shapes: legacyKeys keep the runtime-facing ids stable ('c1'). */
+const codex = [
+  {
+    id: 'codex:character:c1', kind: 'character', name: '林远', version: 1,
+    aliases: [], tags: [], status: 'active', links: [], source: 'migrated',
+    legacyKeys: ['characters/c1'], sourceChapter: 0, createdAt: 't', updatedAt: 't',
+    data: { role: 'protagonist', currentState: '', knownInfo: [], unknownInfo: [] },
+  },
+  {
+    id: 'codex:world_rule:book-rules', kind: 'world_rule', name: 'Book Rules', version: 1,
+    aliases: [], tags: [], status: 'active', links: [], source: 'migrated',
+    legacyKeys: ['bookBible/bookRules'], sourceChapter: 0, createdAt: 't', updatedAt: 't',
+    data: { ruleType: 'general', scope: 'universal', constraints: [], raw: '灵气复苏' },
+  },
+] as unknown as CodexEntry[]
+
 vi.mock('../book/book-manager', () => ({
   bookManager: {
     getCurrent: () => ({
       summary: { bookId, path: root },
       pipeline: { runtimeState: () => runtime },
+      codexStore: { list: () => codex },
     }),
   },
 }))
@@ -66,8 +95,13 @@ describe('editor-prompt:assemble handler', () => {
       selection: '这是选中段落',
     })
     expect(r.user).toContain('这是选中段落')
+    // Character comes from the Codex projection, not RuntimeState.characters.
     expect(r.user).toContain('林远 · protagonist')
+    expect(r.user).not.toContain('LEGACY_CHAR_MUST_NOT_LEAK')
+    // Story frame is still the author document; rules come from Codex.
     expect(r.user).toContain('修真世界')
+    expect(r.user).toContain('灵气复苏')
+    expect(r.user).not.toContain('LEGACY_RULES_MUST_NOT_LEAK')
     expect(r.system.length).toBeGreaterThan(0)
     expect(r.matchedCharacters).toEqual([
       { id: 'c1', name: '林远', role: 'protagonist' },

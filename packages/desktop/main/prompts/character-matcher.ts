@@ -12,9 +12,12 @@ export interface MatchableCharacter {
   id: string
   name: string
   role: string
-  currentState?: string
-  currentLocation?: string
-  knownInfo?: string[]
+  // Explicitly `| undefined`: under exactOptionalPropertyTypes the real
+  // Character's optional fields are `string | undefined`, and without this the
+  // structural assignability this module documents does not actually hold.
+  currentState?: string | undefined
+  currentLocation?: string | undefined
+  knownInfo?: string[] | undefined
 }
 
 export interface MatchOptions {
