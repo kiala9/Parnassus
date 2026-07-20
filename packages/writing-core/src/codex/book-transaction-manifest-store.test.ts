@@ -3,22 +3,27 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import {
   BookTransactionManifestStore,
+  assertNoAncestorDescendantPathCollisions,
   normalizeBookRelativeTargetPath,
   portablePathKey,
   type BookTransactionDurabilityEvent,
   type BookTransactionFaultContext,
   type BookTransactionFaultPhase,
 } from "./book-transaction-manifest-store.js";
+import { BookTransactionCoordinator } from "./book-transaction-coordinator.js";
+import { planDroppedChapterTombstoneRecords } from "./book-transaction-file-plan.js";
 
 function sha256(bytes: string | Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -186,6 +191,299 @@ describe("BookTransactionManifestStore", () => {
         "after_committed",
       ]),
     );
+  });
+
+  it("directory tombstoneKind removes non-empty padded chapter via quarantine", () => {
+    const ch = join(root, ".swarm", "chapters", "0007");
+    mkdirSync(join(ch, ".history", "1"), { recursive: true });
+    writeFileSync(join(ch, "text.md"), "正文");
+    writeFileSync(join(ch, "truth.json"), "{}");
+    writeFileSync(join(ch, ".history", "1", "text.md"), "旧");
+
+    store.prepare({
+      id: "tx-rm-padded",
+      bookId: "b",
+      files: [{
+        path: ".swarm/chapters/0007",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }],
+    });
+    store.commit("tx-rm-padded");
+    expect(existsSync(ch)).toBe(false);
+    // txDir-direct `.quarantine-<sha>` must be purged; no intermediate quarantine/.
+    const qName = createHash("sha256")
+      .update(".swarm/chapters/0007")
+      .digest("hex");
+    expect(
+      existsSync(join(store.txDir("tx-rm-padded"), `.quarantine-${qName}`)),
+    ).toBe(false);
+    expect(existsSync(join(store.txDir("tx-rm-padded"), "quarantine"))).toBe(
+      false,
+    );
+    // Idempotent second prepare/commit of absent dir
+    store.prepare({
+      id: "tx-rm-padded-2",
+      bookId: "b",
+      files: [{
+        path: ".swarm/chapters/0007",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }],
+    });
+    store.commit("tx-rm-padded-2");
+    expect(existsSync(ch)).toBe(false);
+  });
+
+  it("directory tombstone removes legacy unpadded chapter directory", () => {
+    const ch = join(root, ".swarm", "chapters", "7");
+    mkdirSync(ch, { recursive: true });
+    writeFileSync(join(ch, "text.md"), "legacy");
+
+    store.prepare({
+      id: "tx-rm-legacy",
+      bookId: "b",
+      files: [{
+        path: ".swarm/chapters/7",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }],
+    });
+    store.commit("tx-rm-legacy");
+    expect(existsSync(ch)).toBe(false);
+  });
+
+  it("file tombstone refuses to delete a directory (no rm)", () => {
+    const ch = join(root, ".swarm", "chapters", "0002");
+    mkdirSync(ch, { recursive: true });
+    writeFileSync(join(ch, "text.md"), "keep");
+
+    store.prepare({
+      id: "tx-file-vs-dir",
+      bookId: "b",
+      files: [{ path: ".swarm/chapters/0002", tombstone: true }],
+    });
+    expect(() => store.commit("tx-file-vs-dir")).toThrow(
+      /file tombstone cannot delete directory/i,
+    );
+    expect(existsSync(join(ch, "text.md"))).toBe(true);
+  });
+
+  it("prepare rejects non-chapter directory tombstone paths (.swarm etc.)", () => {
+    expect(() =>
+      store.prepare({
+        id: "tx-bad-dir",
+        bookId: "b",
+        files: [{
+          path: ".swarm",
+          tombstone: true,
+          tombstoneKind: "directory",
+        }],
+      }),
+    ).toThrow(/exactly \.swarm\/chapters/i);
+  });
+
+  it("directory tombstone nested symlink deletes link only (outside preserved)", () => {
+    const ch = join(root, ".swarm", "chapters", "0003");
+    mkdirSync(ch, { recursive: true });
+    writeFileSync(join(ch, "keep.md"), "stay");
+    const outside = join(root, "outside.txt");
+    writeFileSync(outside, "ext");
+    symlinkSync(outside, join(ch, "link.md"));
+
+    store.prepare({
+      id: "tx-symlink-tree",
+      bookId: "b",
+      files: [{
+        path: ".swarm/chapters/0003",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }],
+    });
+    // rmSync recursive deletes the symlink node without following → outside kept.
+    store.commit("tx-symlink-tree");
+    expect(existsSync(ch)).toBe(false);
+    expect(existsSync(outside)).toBe(true);
+    expect(readFileSync(outside, "utf8")).toBe("ext");
+    const qName = createHash("sha256")
+      .update(".swarm/chapters/0003")
+      .digest("hex");
+    expect(
+      existsSync(join(store.txDir("tx-symlink-tree"), `.quarantine-${qName}`)),
+    ).toBe(false);
+  });
+
+  it("directory tombstone purges legal nested .history / history / llm-prompts", () => {
+    const ch = join(root, ".swarm", "chapters", "0011");
+    mkdirSync(join(ch, ".history", "2"), { recursive: true });
+    mkdirSync(join(ch, "history"), { recursive: true });
+    mkdirSync(join(ch, "llm-prompts"), { recursive: true });
+    writeFileSync(join(ch, "text.md"), "正文");
+    writeFileSync(join(ch, ".history", "2", "text.md"), "旧版");
+    writeFileSync(join(ch, "history", "text-stamp.md"), "stash");
+    writeFileSync(join(ch, "llm-prompts", "evt.json"), "{}");
+
+    store.prepare({
+      id: "tx-legal-nested",
+      bookId: "b",
+      files: [{
+        path: ".swarm/chapters/0011",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }],
+    });
+    store.commit("tx-legal-nested");
+    expect(existsSync(ch)).toBe(false);
+    const qName = createHash("sha256")
+      .update(".swarm/chapters/0011")
+      .digest("hex");
+    expect(
+      existsSync(join(store.txDir("tx-legal-nested"), `.quarantine-${qName}`)),
+    ).toBe(false);
+  });
+
+  it("directory tombstone refuses quarantine root that is a symlink", () => {
+    const ch = join(root, ".swarm", "chapters", "0013");
+    mkdirSync(ch, { recursive: true });
+    writeFileSync(join(ch, "text.md"), "x");
+    const outsideDir = join(root, "outside-ch");
+    mkdirSync(outsideDir, { recursive: true });
+    writeFileSync(join(outsideDir, "secret.txt"), "keep");
+
+    store.prepare({
+      id: "tx-q-symlink",
+      bookId: "b",
+      files: [{
+        path: ".swarm/chapters/0013",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }],
+    });
+    // Simulate race: quarantine name already a symlink to outside.
+    const qName = createHash("sha256")
+      .update(".swarm/chapters/0013")
+      .digest("hex");
+    const qAbs = join(store.txDir("tx-q-symlink"), `.quarantine-${qName}`);
+    symlinkSync(outsideDir, qAbs);
+
+    expect(() => store.commit("tx-q-symlink")).toThrow(
+      /both original and quarantine|quarantine symlink/i,
+    );
+    // Outside must not be deleted.
+    expect(existsSync(join(outsideDir, "secret.txt"))).toBe(true);
+    expect(readFileSync(join(outsideDir, "secret.txt"), "utf8")).toBe("keep");
+  });
+
+  it("prepare rejects portable ancestor/descendant path collision", () => {
+    expect(() =>
+      store.prepare({
+        id: "tx-anc",
+        bookId: "b",
+        files: [
+          {
+            path: ".swarm/chapters/0001",
+            tombstone: true,
+            tombstoneKind: "directory",
+          },
+          { path: ".swarm/chapters/0001/text.md", content: "x" },
+        ],
+      }),
+    ).toThrow(/ancestor\/descendant/i);
+    expect(existsSync(store.txDir("tx-anc"))).toBe(false);
+
+    // Case-fold / NFC portable prefix
+    expect(() =>
+      assertNoAncestorDescendantPathCollisions(
+        ["Dir/A", "dir/a/child"],
+        "test",
+      ),
+    ).toThrow(/ancestor\/descendant/);
+    expect(() =>
+      assertNoAncestorDescendantPathCollisions(
+        ["caf\u00e9", "cafe\u0301/child"],
+        "test",
+      ),
+    ).toThrow(/ancestor\/descendant/);
+    expect(() =>
+      assertNoAncestorDescendantPathCollisions(["x", "y"], "test"),
+    ).not.toThrow();
+  });
+
+  it("recoverAll continues directory tombstone when original gone and quarantine remains", () => {
+    const ch = join(root, ".swarm", "chapters", "0009");
+    mkdirSync(join(ch, "nested"), { recursive: true });
+    writeFileSync(join(ch, "text.md"), "t");
+    writeFileSync(join(ch, "nested", "x.json"), "{}");
+
+    store.prepare({
+      id: "tx-dir-rf",
+      bookId: "b",
+      files: [
+        { path: "payload.txt", content: "P" },
+        {
+          path: ".swarm/chapters/0009",
+          tombstone: true,
+          tombstoneKind: "directory",
+        },
+      ],
+    });
+    // Manually quarantine (simulate rename done, purge incomplete) —
+    // txDir-direct `.quarantine-<sha>` (no intermediate quarantine/ ancestor).
+    const qName = createHash("sha256")
+      .update(".swarm/chapters/0009")
+      .digest("hex");
+    const qAbs = join(store.txDir("tx-dir-rf"), `.quarantine-${qName}`);
+    // move chapter into quarantine, leave one nested file for purge
+    renameSync(ch, qAbs);
+    writeFileSync(join(qAbs, "leftover.md"), "partial");
+
+    const m = store.readManifest("tx-dir-rf")!;
+    writeFileSync(
+      store.manifestPath("tx-dir-rf"),
+      `${JSON.stringify({ ...m, status: "committing" }, null, 2)}\n`,
+    );
+
+    const result = store.recoverAll();
+    expect(result.failed).toEqual([]);
+    expect(result.recovered).toContain("tx-dir-rf");
+    expect(readFileSync(join(root, "payload.txt"), "utf8")).toBe("P");
+    expect(existsSync(ch)).toBe(false);
+    expect(existsSync(qAbs)).toBe(false);
+    expect(store.readManifest("tx-dir-rf")!.status).toBe("committed");
+  });
+
+  it("Coordinator+planner: non-empty padded and legacy dirs deleted via integration", () => {
+    const padded = join(root, ".swarm", "chapters", "0005");
+    const legacy = join(root, ".swarm", "chapters", "5");
+    mkdirSync(join(padded, ".history"), { recursive: true });
+    writeFileSync(join(padded, "text.md"), "pad");
+    writeFileSync(join(padded, ".history", "1.json"), "{}");
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, "text.md"), "leg");
+
+    const coordinator = new BookTransactionCoordinator(store);
+    const files = planDroppedChapterTombstoneRecords([5]);
+    expect(files.some((f) => f.path === ".swarm/chapters/0005")).toBe(true);
+    expect(files.some((f) => f.path === ".swarm/chapters/5")).toBe(true);
+    expect(
+      files.every(
+        (f) =>
+          "tombstone" in f
+          && f.tombstone === true
+          && (f as { tombstoneKind?: string }).tombstoneKind === "directory",
+      ),
+    ).toBe(true);
+
+    const result = coordinator.execute({
+      id: "tx-coord-ch",
+      bookId: "b",
+      createdAt: "2026-07-20T00:00:00.000Z",
+      intents: [],
+      files,
+    });
+    expect(result.manifest.status).toBe("committed");
+    expect(existsSync(padded)).toBe(false);
+    expect(existsSync(legacy)).toBe(false);
   });
 
   it("commit is idempotent when target already matches checksum", () => {

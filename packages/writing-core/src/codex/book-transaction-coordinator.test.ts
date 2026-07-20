@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -118,6 +118,88 @@ describe("BookTransactionCoordinator", () => {
     expect(result).toMatchObject({ resumed: true, manifest: { status: "committed" } });
     expect(prepareSpy).not.toHaveBeenCalled();
     expect(readFileSync(join(root, "codex", "entry.json"), "utf8")).toBe("entry-v1");
+  });
+
+  it("exact-retry directory tombstone with tombstoneKind matches (no files mismatch)", () => {
+    const ch = join(root, ".swarm", "chapters", "0004");
+    mkdirSync(join(ch, "nested"), { recursive: true });
+    writeFileSync(join(ch, "text.md"), "body");
+    writeFileSync(join(ch, "nested", "x.json"), "{}");
+
+    const files = [
+      {
+        path: ".swarm/chapters/0004",
+        tombstone: true as const,
+        tombstoneKind: "directory" as const,
+      },
+    ];
+    const first = coordinator.execute({
+      id: "tx-dir-retry",
+      bookId: "book-1",
+      createdAt: "2026-07-20T00:00:00.000Z",
+      intents: [],
+      files,
+    });
+    expect(first.resumed).toBe(false);
+    expect(first.manifest.status).toBe("committed");
+    expect(existsSync(ch)).toBe(false);
+
+    // Identical retry must resume without files mismatch on tombstoneKind.
+    const second = coordinator.execute({
+      id: "tx-dir-retry",
+      bookId: "book-1",
+      createdAt: "2026-07-20T00:00:00.000Z",
+      intents: [],
+      files,
+    });
+    expect(second.resumed).toBe(true);
+    expect(second.manifest.status).toBe("committed");
+  });
+
+  it("crash after_committing then resume directory tombstone exact prepareInput", () => {
+    const ch = join(root, ".swarm", "chapters", "0008");
+    mkdirSync(ch, { recursive: true });
+    writeFileSync(join(ch, "text.md"), "t");
+
+    const files = [
+      {
+        path: ".swarm/chapters/0008",
+        tombstone: true as const,
+        tombstoneKind: "directory" as const,
+      },
+      { path: "marker.txt", content: "ok" },
+    ];
+    let faulted = false;
+    store = new BookTransactionManifestStore({
+      bookRoot: root,
+      onFault: ({ phase }) => {
+        if (!faulted && phase === "after_committing") {
+          faulted = true;
+          throw new Error("fault after committing dir");
+        }
+      },
+    });
+    coordinator = new BookTransactionCoordinator(store);
+    store.prepare({
+      id: "tx-dir-crash",
+      bookId: "book-1",
+      createdAt: "2026-07-20T00:00:00.000Z",
+      intents: [],
+      files,
+    });
+    expect(() => store.commit("tx-dir-crash")).toThrow(/fault after committing/);
+
+    const result = coordinator.execute({
+      id: "tx-dir-crash",
+      bookId: "book-1",
+      createdAt: "2026-07-20T00:00:00.000Z",
+      intents: [],
+      files,
+    });
+    expect(result.resumed).toBe(true);
+    expect(result.manifest.status).toBe("committed");
+    expect(existsSync(ch)).toBe(false);
+    expect(readFileSync(join(root, "marker.txt"), "utf8")).toBe("ok");
   });
 
   it("retries an already committed transaction through store.commit cleanup", () => {

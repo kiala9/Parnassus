@@ -19,6 +19,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -54,6 +55,8 @@ export type BookTransactionFaultHook = (
   ctx: BookTransactionFaultContext,
 ) => void;
 
+export type BookTransactionTombstoneKind = "file" | "directory";
+
 export type BookTransactionPrepareFileInput =
   | {
       readonly path: string;
@@ -63,6 +66,8 @@ export type BookTransactionPrepareFileInput =
   | {
       readonly path: string;
       readonly tombstone: true;
+      /** Default/omit = file. directory only for exact `.swarm/chapters/<digits>`. */
+      readonly tombstoneKind?: BookTransactionTombstoneKind;
     };
 
 export interface BookTransactionPrepareInput {
@@ -104,6 +109,11 @@ export type BookTransactionDurabilityEvent =
     }
   | {
       readonly op: "unlink";
+      readonly path: string;
+      readonly tag: string;
+    }
+  | {
+      readonly op: "rmdir";
       readonly path: string;
       readonly tag: string;
     };
@@ -300,6 +310,59 @@ export function assertNoPortablePathCollisions(
     if (prior === undefined) {
       seen.set(key, p);
     }
+  }
+}
+
+/**
+ * Fail-closed when one target path is a strict portable ancestor of another
+ * (NFC + case-fold + ß via portablePathKey segment prefix).
+ * Covers `A` vs `a/child` and `café` vs `cafe\u0301/child`.
+ */
+export function assertNoAncestorDescendantPathCollisions(
+  paths: readonly string[],
+  context: string,
+): void {
+  const items = paths.map((path) => ({
+    path,
+    segs: portablePathKey(path).split("/").filter((s) => s.length > 0),
+  }));
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i]!;
+      const b = items[j]!;
+      if (
+        isStrictSegmentPrefix(a.segs, b.segs)
+        || isStrictSegmentPrefix(b.segs, a.segs)
+      ) {
+        throw new Error(
+          `BookTransactionManifestStore.${context}: ancestor/descendant path collision `
+            + `"${a.path}" vs "${b.path}" (portable)`,
+        );
+      }
+    }
+  }
+}
+
+function isStrictSegmentPrefix(
+  prefix: readonly string[],
+  full: readonly string[],
+): boolean {
+  if (prefix.length === 0 || prefix.length >= full.length) return false;
+  for (let i = 0; i < prefix.length; i++) {
+    if (prefix[i] !== full[i]) return false;
+  }
+  return true;
+}
+
+/** Exact chapter directory tombstone path (parity with contracts). */
+export const CHAPTER_DIR_TOMBSTONE_RE = /^\.swarm\/chapters\/[0-9]+$/;
+
+export function assertChapterDirectoryTombstonePath(rel: string): void {
+  if (!CHAPTER_DIR_TOMBSTONE_RE.test(rel)) {
+    throw new Error(
+      `BookTransactionManifestStore: directory tombstone path must be exactly `
+        + `.swarm/chapters/<digits> (got "${rel}")`,
+    );
   }
 }
 
@@ -513,6 +576,168 @@ export class BookTransactionManifestStore {
     this.fsyncDirectory(dirname(absPath), `${tag}:parent`);
   }
 
+  private durableRmdir(absPath: string, tag: string): void {
+    rmdirSync(absPath);
+    this.emitDurability({ op: "rmdir", path: absPath, tag });
+    this.fsyncDirectory(dirname(absPath), `${tag}:parent`);
+  }
+
+  /**
+   * Deterministic quarantine path: **direct child of txDir**
+   * (`.quarantine-<sha256(rel)>`). No intermediate `quarantine/` ancestor
+   * that could be swapped for a symlink.
+   *
+   * ## Threat / exclusivity contract (directory tombstone + purge)
+   *
+   * Node 20 has **no portable descriptor-relative recursive delete** API.
+   * After `rename` into `txDir/.quarantine-<sha>`, purge uses
+   * `rmSync(path, { recursive, force })`, which re-resolves the path by name.
+   * Therefore this implementation **cannot** defend against an active race
+   * where an external process, *during* purge, replaces that private
+   * quarantine path under `.swarm/transactions/<txId>/` with a different
+   * directory (or symlink) that points elsewhere.
+   *
+   * **Supported boundary:** from `prepare` through commit/cleanup,
+   * `.swarm/transactions/<txId>` is owned exclusively by this ManifestStore
+   * for the book. Concurrent external mutation of that internal tree is
+   * **out of scope** / unsupported.
+   *
+   * **Still guaranteed (fail-closed):** static / restart-time inspection of
+   * already-present symlink roots or corruption before purge begins
+   * (final-component `lstat` refuses symlink quarantine roots; chapter
+   * source symlink refused before rename). Nested symlinks *inside* a real
+   * quarantine directory are unlinked as link nodes by `rmSync` (no follow)
+   * and must not delete external targets — covered by tests.
+   *
+   * Do **not** document or claim active in-purge path-swap resistance.
+   */
+  private quarantineAbs(txId: string, rel: string): string {
+    return join(this.txDir(txId), `.quarantine-${sha256Hex(rel)}`);
+  }
+
+  /**
+   * Directory tombstone (no walk on original path after lstat):
+   * 1) lstat original — refuse symlink; require directory (or absent)
+   * 2) if both original + quarantine exist → fail
+   * 3) if original present → atomic rename into txDir-direct quarantine + fsync parents
+   * 4) final-component lstat on q root: must be real dir (refuse symlink)
+   * 5) purge via Node rmSync(recursive) — deletes link nodes without following;
+   *    legal nested `.history` / `history` / `llm-prompts` are fully removed
+   *
+   * Recovery: original absent + quarantine present → continue purge;
+   * both absent → done; both present → fail.
+   *
+   * See `quarantineAbs` threat-boundary comment: writer exclusivity of
+   * `txDir` is assumed; static symlink fail-closed remains mandatory.
+   */
+  private applyDirectoryTombstone(txId: string, rel: string): void {
+    assertChapterDirectoryTombstonePath(rel);
+    const targetAbs = this.absTargetPath(rel);
+    const quarantineAbs = this.quarantineAbs(txId, rel);
+    const txDir = this.txDir(txId);
+
+    let targetSt: ReturnType<typeof lstatSync> | null = null;
+    try {
+      targetSt = lstatSync(targetAbs);
+    } catch (error) {
+      if (!isEnoent(error)) throw error;
+    }
+
+    let quarantineSt: ReturnType<typeof lstatSync> | null = null;
+    try {
+      quarantineSt = lstatSync(quarantineAbs);
+    } catch (error) {
+      if (!isEnoent(error)) throw error;
+    }
+
+    if (targetSt !== null && quarantineSt !== null) {
+      throw new Error(
+        `BookTransactionManifestStore: directory tombstone race for ${rel}: `
+          + `both original and quarantine exist`,
+      );
+    }
+
+    if (targetSt !== null) {
+      if (targetSt.isSymbolicLink()) {
+        throw new Error(
+          `BookTransactionManifestStore: refusing directory tombstone symlink target ${rel}`,
+        );
+      }
+      if (!targetSt.isDirectory()) {
+        throw new Error(
+          `BookTransactionManifestStore: directory tombstone target is not a directory: ${rel}`,
+        );
+      }
+      // Atomic move off the live path into txDir-direct quarantine name.
+      // No intermediate `quarantine/` ancestor (symlink-swappable).
+      renameSync(targetAbs, quarantineAbs);
+      this.emitDurability({
+        op: "rename",
+        from: targetAbs,
+        to: quarantineAbs,
+        tag: "dir_tombstone_quarantine",
+      });
+      this.fsyncDirectory(dirname(targetAbs), "dir_tombstone_quarantine:src_parent");
+      this.fsyncDirectory(txDir, "dir_tombstone_quarantine:dst_parent");
+      quarantineSt = lstatSync(quarantineAbs);
+    }
+
+    if (quarantineSt === null) {
+      // Original already gone and no quarantine — fully applied.
+      return;
+    }
+
+    // Final-component lstat of q root: must be a real directory (refuse symlink).
+    let qFinal: ReturnType<typeof lstatSync>;
+    try {
+      qFinal = lstatSync(quarantineAbs);
+    } catch (error) {
+      if (isEnoent(error)) return;
+      throw error;
+    }
+    if (qFinal.isSymbolicLink()) {
+      throw new Error(
+        `BookTransactionManifestStore: refusing quarantine symlink root at ${quarantineAbs}`,
+      );
+    }
+    if (!qFinal.isDirectory()) {
+      throw new Error(
+        `BookTransactionManifestStore: quarantine root is not a directory: ${quarantineAbs}`,
+      );
+    }
+
+    // Standard recursive rm: tree-internal symlinks delete the link only
+    // (no follow). Clears legal nested .history / history / llm-prompts.
+    this.purgeQuarantineRoot(quarantineAbs, "dir_tombstone_purge");
+  }
+
+  /**
+   * Purge a quarantine root that has already been final-component-lstat'd
+   * as a real directory. Uses Node `rmSync` — no hand-rolled lstat→readdir walk.
+   *
+   * Cross-platform limit: path is re-resolved by name (not an open fd).
+   * Active replacement of this private path mid-purge is outside the
+   * supported threat model (see `quarantineAbs` contract comment).
+   */
+  private purgeQuarantineRoot(quarantineAbs: string, tag: string): void {
+    try {
+      rmSync(quarantineAbs, {
+        recursive: true,
+        force: true,
+        maxRetries: 3,
+      });
+    } catch (error) {
+      if (isEnoent(error)) return;
+      throw error;
+    }
+    this.emitDurability({
+      op: "unlink",
+      path: quarantineAbs,
+      tag,
+    });
+    this.fsyncDirectory(dirname(quarantineAbs), `${tag}:parent`);
+  }
+
   transactionsRoot(): string {
     return join(this.bookRoot, ".swarm", "transactions");
   }
@@ -622,7 +847,24 @@ export class BookTransactionManifestStore {
       normalizedPaths.push(rel);
 
       if ("tombstone" in file && file.tombstone === true) {
+        const kind = (file as { tombstoneKind?: unknown }).tombstoneKind;
+        if (kind !== undefined && kind !== "file" && kind !== "directory") {
+          throw new Error(
+            `BookTransactionManifestStore.prepare: files[${i}] tombstoneKind must be file|directory`,
+          );
+        }
+        if (kind === "directory") {
+          assertChapterDirectoryTombstonePath(rel);
+        }
         continue;
+      }
+      if (
+        "tombstoneKind" in file
+        && (file as { tombstoneKind?: unknown }).tombstoneKind !== undefined
+      ) {
+        throw new Error(
+          `BookTransactionManifestStore.prepare: files[${i}] tombstoneKind only allowed with tombstone:true`,
+        );
       }
       const content = (file as { content?: unknown }).content;
       if (content === undefined || content === null) {
@@ -638,6 +880,8 @@ export class BookTransactionManifestStore {
     }
     // Portable collision (NFC + case-fold) — fail before any staging.
     assertNoPortablePathCollisions(normalizedPaths, "prepare");
+    // Directory tombstone vs nested payload must not share a lineage.
+    assertNoAncestorDescendantPathCollisions(normalizedPaths, "prepare");
 
     // Stage under a temp tx dir name, then rename into place with manifest —
     // if anything fails mid-stage, clean the temp dir (targets untouched).
@@ -662,10 +906,13 @@ export class BookTransactionManifestStore {
           // Empty staged marker; checksum of empty payload.
           const empty = Buffer.alloc(0);
           this.durableWriteFile(stagedAbs, empty, "staged");
+          const kind = (file as { tombstoneKind?: "file" | "directory" })
+            .tombstoneKind;
           fileRecords.push({
             path: rel,
             checksum: sha256Hex(empty),
             tombstone: true,
+            ...(kind !== undefined ? { tombstoneKind: kind } : {}),
           });
         } else {
           const bytes = toBuffer(
@@ -923,9 +1170,11 @@ export class BookTransactionManifestStore {
     manifest: BookTransactionManifest,
   ): void {
     const files = manifest.files ?? [];
-    // Recovery / hand-edited manifests: fail closed on portable collisions.
+    // Recovery / hand-edited manifests: fail closed on portable collisions
+    // and ancestor/descendant path pairs (same rules as prepare).
     const paths = files.map((f) => normalizeBookRelativeTargetPath(f.path));
     assertNoPortablePathCollisions(paths, "recover");
+    assertNoAncestorDescendantPathCollisions(paths, "recover");
 
     for (let index = 0; index < files.length; index++) {
       const record = files[index]!;
@@ -950,7 +1199,8 @@ export class BookTransactionManifestStore {
   /**
    * Idempotent apply:
    * - refuse target or any existing parent symlink (no write-through / external "done")
-   * - tombstone: success when target absent (delete if present regular file)
+   * - tombstone file (default/legacy): unlink regular file only; **fail if directory**
+   * - tombstone directory: quarantine-rename then purge (no original-path walk)
    * - payload: matching *regular-file* target checksum ⇒ already done;
    *   else staged checksum must match then atomic rename/copy-to-target
    * - neither matching target nor valid staged ⇒ fail loud
@@ -961,6 +1211,7 @@ export class BookTransactionManifestStore {
       readonly path: string;
       readonly checksum: string;
       readonly tombstone?: boolean | undefined;
+      readonly tombstoneKind?: "file" | "directory" | undefined;
     },
   ): void {
     const rel = normalizeBookRelativeTargetPath(record.path);
@@ -972,19 +1223,36 @@ export class BookTransactionManifestStore {
     assertNoSymlinkAlongTarget(this.bookRoot, rel);
 
     if (isTombstone) {
+      const kind = record.tombstoneKind ?? "file";
+      if (kind === "directory") {
+        this.applyDirectoryTombstone(txId, rel);
+        return;
+      }
+      // file tombstone (including legacy undefined kind)
       let st;
       try {
         st = lstatSync(targetAbs);
       } catch (error) {
         if (isEnoent(error)) {
-          return; // already absent
+          // Also clear residual quarantine if a prior directory attempt left one
+          // (should not for file kind — ignore).
+          return;
         }
         throw error;
       }
-      // assertNoSymlinkAlongTarget already refused symlinks; delete regular/file.
       if (st.isSymbolicLink()) {
         throw new Error(
           `BookTransactionManifestStore: refusing to tombstone symlink target ${rel}`,
+        );
+      }
+      if (st.isDirectory()) {
+        throw new Error(
+          `BookTransactionManifestStore: file tombstone cannot delete directory ${rel}`,
+        );
+      }
+      if (!st.isFile()) {
+        throw new Error(
+          `BookTransactionManifestStore: refusing to tombstone non-file target ${rel}`,
         );
       }
       this.durableUnlink(targetAbs, "target_tombstone");
@@ -1039,6 +1307,7 @@ export class BookTransactionManifestStore {
   private cleanupStaging(txId: string): void {
     // Only called after committed manifest is durable.
     const staged = this.stagedDir(txId);
+    const txDir = this.txDir(txId);
     if (existsSync(staged)) {
       rmSync(staged, { recursive: true, force: true });
       this.emitDurability({
@@ -1046,8 +1315,40 @@ export class BookTransactionManifestStore {
         path: staged,
         tag: "staging_cleanup",
       });
-      this.fsyncDirectory(this.txDir(txId), "staging_cleanup:parent");
+      this.fsyncDirectory(txDir, "staging_cleanup:parent");
     }
+    // Residual quarantine roots: txDir-direct `.quarantine-<sha>` (and legacy
+    // intermediate `quarantine/` folder from older builds).
+    this.cleanupResidualQuarantine(txId);
+  }
+
+  /** Remove leftover `.quarantine-*` (and legacy `quarantine/`) under txDir. */
+  private cleanupResidualQuarantine(txId: string): void {
+    const txDir = this.txDir(txId);
+    let names: string[];
+    try {
+      names = readdirSync(txDir);
+    } catch (error) {
+      if (isEnoent(error)) return;
+      throw error;
+    }
+    for (const name of names) {
+      if (name === "quarantine" || name.startsWith(".quarantine-")) {
+        const qAbs = join(txDir, name);
+        try {
+          rmSync(qAbs, { recursive: true, force: true, maxRetries: 3 });
+        } catch (error) {
+          if (isEnoent(error)) continue;
+          throw error;
+        }
+        this.emitDurability({
+          op: "unlink",
+          path: qAbs,
+          tag: "quarantine_cleanup",
+        });
+      }
+    }
+    this.fsyncDirectory(txDir, "quarantine_cleanup:parent");
   }
 
   private fireHook(ctx: BookTransactionFaultContext): void {

@@ -358,6 +358,128 @@ export function planCodexAutoJournalFileRecords(
   ];
 }
 
+/**
+ * Plan tombstones for dropped chapter directories.
+ *
+ * Emits **both** padded (`.swarm/chapters/NNNN`) and legacy unpadded
+ * (`.swarm/chapters/N`) directory paths per chapter so either layout is
+ * removed. When padded and unpadded normalize to the same path (impossible
+ * for pad-4 vs bare digits except pathological cases), only one record is
+ * kept. Output is sorted by path (UTF-16 order), unique exact paths.
+ *
+ * Fail-closed on non-positive / non-integer / duplicate chapters.
+ * Does not mutate `chapters`.
+ */
+export function planDroppedChapterTombstoneRecords(
+  chapters: readonly number[],
+): BookTransactionPrepareFileInput[] {
+  const seenChapters = new Set<number>();
+  const normalized: number[] = [];
+  for (let i = 0; i < chapters.length; i++) {
+    const ch = chapters[i];
+    if (typeof ch !== "number" || !Number.isSafeInteger(ch) || ch <= 0) {
+      throw new BookTransactionFilePlanError(
+        "invalid_dropped_chapter",
+        `planDroppedChapterTombstoneRecords[${i}]: chapter must be a positive safe integer, got ${String(ch)}`,
+      );
+    }
+    if (seenChapters.has(ch)) {
+      throw new BookTransactionFilePlanError(
+        "duplicate_dropped_chapter",
+        `planDroppedChapterTombstoneRecords[${i}]: duplicate chapter ${ch}`,
+      );
+    }
+    seenChapters.add(ch);
+    normalized.push(ch);
+  }
+  normalized.sort((a, b) => a - b);
+
+  const seenPaths = new Set<string>();
+  const out: BookTransactionPrepareFileInput[] = [];
+  for (const chapter of normalized) {
+    const padded = withSafePath(chapterDirRelative(chapter));
+    const legacy = withSafePath(`.swarm/chapters/${String(chapter)}`);
+    for (const path of [padded, legacy]) {
+      if (seenPaths.has(path)) continue;
+      seenPaths.add(path);
+      out.push({
+        path,
+        tombstone: true as const,
+        tombstoneKind: "directory" as const,
+      });
+    }
+  }
+  out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return out;
+}
+
+/**
+ * Plan tombstones for AUTO journal files under `.swarm/codex-auto-journals/`.
+ *
+ * Deterministic: unique non-empty well-formed ids, sorted by UTF-16 code unit
+ * order (locale-independent). Fail-closed on empty/non-string/duplicate/
+ * unpaired-surrogate ids. Does not mutate `journalIds`.
+ */
+export function planCodexAutoJournalTombstoneRecords(
+  journalIds: readonly string[],
+): BookTransactionPrepareFileInput[] {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (let i = 0; i < journalIds.length; i++) {
+    const id = journalIds[i];
+    if (typeof id !== "string" || id.length === 0) {
+      throw new BookTransactionFilePlanError(
+        "invalid_journal_id",
+        `planCodexAutoJournalTombstoneRecords[${i}]: journal id must be a non-empty string`,
+      );
+    }
+    assertNoUnpairedSurrogatesInId(id, i);
+    if (seen.has(id)) {
+      throw new BookTransactionFilePlanError(
+        "duplicate_journal_id",
+        `planCodexAutoJournalTombstoneRecords[${i}]: duplicate journal id ${id}`,
+      );
+    }
+    seen.add(id);
+    normalized.push(id);
+  }
+  normalized.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return normalized.map((id) => ({
+    path: withSafePath(codexAutoJournalRelativePath(id)),
+    tombstone: true as const,
+    tombstoneKind: "file" as const,
+  }));
+}
+
+function assertNoUnpairedSurrogatesInId(text: string, index: number): void {
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (i + 1 >= text.length) {
+        throw new BookTransactionFilePlanError(
+          "invalid_journal_id",
+          `planCodexAutoJournalTombstoneRecords[${index}]: unpaired high surrogate in journal id`,
+        );
+      }
+      const next = text.charCodeAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) {
+        throw new BookTransactionFilePlanError(
+          "invalid_journal_id",
+          `planCodexAutoJournalTombstoneRecords[${index}]: unpaired high surrogate in journal id`,
+        );
+      }
+      i += 1;
+      continue;
+    }
+    if (unit >= 0xdc00 && unit <= 0xdfff) {
+      throw new BookTransactionFilePlanError(
+        "invalid_journal_id",
+        `planCodexAutoJournalTombstoneRecords[${index}]: unpaired low surrogate in journal id`,
+      );
+    }
+  }
+}
+
 // ── D) Chapter snapshot + content-version seam ─────────────────────────
 
 export interface ChapterContentVersionFilePlan {
@@ -658,7 +780,18 @@ export function mergeTransactionFileRecords(
       const path = assertStagingRelativePath(raw.path);
       const input: BookTransactionPrepareFileInput =
         "tombstone" in raw && raw.tombstone === true
-          ? { path, tombstone: true }
+          ? {
+              path,
+              tombstone: true as const,
+              ...((raw as { tombstoneKind?: "file" | "directory" }).tombstoneKind
+                !== undefined
+                ? {
+                    tombstoneKind: (raw as {
+                      tombstoneKind: "file" | "directory";
+                    }).tombstoneKind,
+                  }
+                : {}),
+            }
           : {
               path,
               content: (raw as { content: string | Uint8Array }).content,

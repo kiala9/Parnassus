@@ -18,11 +18,20 @@ interface ComparableTargetRecord {
   readonly path: string;
   readonly checksum: string;
   readonly tombstone: boolean;
+  /** Canonical: tombstone records use record.tombstoneKind ?? "file". */
+  readonly tombstoneKind: "file" | "directory";
+}
+
+interface CanonicalFileRecord {
+  readonly path: string;
+  readonly checksum: string;
+  readonly tombstone: boolean;
+  readonly tombstoneKind?: "file" | "directory";
 }
 
 interface CanonicalTransaction {
   readonly prepareInput: BookTransactionPrepareInput;
-  readonly files: readonly ComparableTargetRecord[];
+  readonly files: readonly CanonicalFileRecord[];
 }
 
 type JsonValue =
@@ -235,7 +244,7 @@ function snapshotFile(
   index: number,
 ): {
   readonly input: BookTransactionPrepareFileInput;
-  readonly record: ComparableTargetRecord;
+  readonly record: CanonicalFileRecord;
 } {
   if (typeof raw !== "object" || raw === null) {
     throw new Error(
@@ -258,13 +267,34 @@ function snapshotFile(
         `BookTransactionCoordinator.execute: files[${index}] tombstone must not contain content`,
       );
     }
-    const input = Object.freeze({ path, tombstone: true as const });
+    const kindRaw = file.tombstoneKind;
+    if (
+      kindRaw !== undefined
+      && kindRaw !== "file"
+      && kindRaw !== "directory"
+    ) {
+      throw new Error(
+        `BookTransactionCoordinator.execute: files[${index}] tombstoneKind must be file|directory`,
+      );
+    }
+    const tombstoneKind = kindRaw as "file" | "directory" | undefined;
+    const input = Object.freeze({
+      path,
+      tombstone: true as const,
+      ...(tombstoneKind !== undefined ? { tombstoneKind } : {}),
+    });
     const record = Object.freeze({
       path,
       checksum: sha256Hex(new Uint8Array()),
       tombstone: true,
+      ...(tombstoneKind !== undefined ? { tombstoneKind } : {}),
     });
     return { input, record };
+  }
+  if (Object.prototype.hasOwnProperty.call(file, "tombstoneKind")) {
+    throw new Error(
+      `BookTransactionCoordinator.execute: files[${index}] tombstoneKind only allowed with tombstone:true`,
+    );
   }
 
   if (!hasOwnContent) {
@@ -366,20 +396,44 @@ function canonicalizeInput(input: BookTransactionPrepareInput): CanonicalTransac
   return Object.freeze({ prepareInput, files: records });
 }
 
+function comparableFileRecords(
+  files: readonly {
+    readonly path: string;
+    readonly checksum: string;
+    readonly tombstone?: boolean | undefined;
+    readonly tombstoneKind?: "file" | "directory" | undefined;
+  }[],
+  context: string,
+): readonly ComparableTargetRecord[] {
+  const normalized = files.map((file) => {
+    const tombstone = file.tombstone === true;
+    return {
+      path: normalizeBookRelativeTargetPath(file.path),
+      checksum: file.checksum,
+      tombstone,
+      // Directory must round-trip; legacy undefined → file.
+      tombstoneKind: (tombstone
+        ? (file.tombstoneKind ?? "file")
+        : "file") as "file" | "directory",
+    };
+  });
+  normalizeAndAssertUniquePaths(
+    normalized.map((file) => file.path),
+    context,
+  );
+  return normalized;
+}
+
 function comparableManifestFiles(
   manifest: BookTransactionManifest,
 ): readonly ComparableTargetRecord[] {
-  const files = manifest.files ?? [];
-  const normalized = files.map((file) => ({
-    path: normalizeBookRelativeTargetPath(file.path),
+  const files = (manifest.files ?? []).map((file) => ({
+    path: file.path,
     checksum: file.checksum,
-    tombstone: file.tombstone ?? false,
+    tombstone: file.tombstone,
+    tombstoneKind: file.tombstoneKind,
   }));
-  normalizeAndAssertUniquePaths(
-    normalized.map((file) => file.path),
-    "existing",
-  );
-  return normalized;
+  return comparableFileRecords(files, "existing");
 }
 
 function assertExistingMatches(
@@ -402,7 +456,12 @@ function assertExistingMatches(
       `BookTransactionCoordinator.execute: existing transaction ${input.id} intents mismatch`,
     );
   }
-  if (!isDeepStrictEqual(comparableManifestFiles(existing), desired.files)) {
+  if (
+    !isDeepStrictEqual(
+      comparableManifestFiles(existing),
+      comparableFileRecords(desired.files, "desired"),
+    )
+  ) {
     throw new Error(
       `BookTransactionCoordinator.execute: existing transaction ${input.id} files mismatch`,
     );

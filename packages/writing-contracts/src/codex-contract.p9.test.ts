@@ -7,6 +7,7 @@ import {
 import {
   CodexChangeProposalSchema,
   CodexMutationIntentSchema,
+  BookTransactionFileRecordSchema,
   BookTransactionManifestSchema,
   CodexAutoJournalEntrySchema,
 } from "./codex-mutation.js";
@@ -213,6 +214,122 @@ describe("P9·CONTRACT codex surface (REOPEN)", () => {
         ],
         createdAt: "t",
         status: "pending",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("BookTransactionFileRecord tombstoneKind: legacy/file/chapter-dir ok; non-tombstone kind and bad dir paths reject", () => {
+    // Legacy tombstone without kind → accepted (file semantics at apply time).
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: ".swarm/codex/entry.json",
+        checksum: "sha256:abc",
+        tombstone: true,
+      }).success,
+    ).toBe(true);
+
+    // Explicit file kind → accepted.
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: ".swarm/codex/entry.json",
+        checksum: "sha256:abc",
+        tombstone: true,
+        tombstoneKind: "file",
+      }).success,
+    ).toBe(true);
+
+    // Legal chapter directory tombstone → accepted.
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: ".swarm/chapters/0001",
+        checksum: "sha256:dir",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }).success,
+    ).toBe(true);
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: ".swarm/chapters/7",
+        checksum: "sha256:dir",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }).success,
+    ).toBe(true);
+
+    // Non-tombstone must not carry tombstoneKind.
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: "payload.json",
+        checksum: "sha256:x",
+        tombstone: false,
+        tombstoneKind: "file",
+      }).success,
+    ).toBe(false);
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: "payload.json",
+        checksum: "sha256:x",
+        tombstoneKind: "directory",
+      }).success,
+    ).toBe(false);
+
+    // Directory kind only for exact .swarm/chapters/<digits>.
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: ".swarm",
+        checksum: "sha256:x",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }).success,
+    ).toBe(false);
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: ".swarm/transactions/tx1",
+        checksum: "sha256:x",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }).success,
+    ).toBe(false);
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: ".swarm/chapters/0001/text.md",
+        checksum: "sha256:x",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }).success,
+    ).toBe(false);
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: ".swarm/chapters/abc",
+        checksum: "sha256:x",
+        tombstone: true,
+        tombstoneKind: "directory",
+      }).success,
+    ).toBe(false);
+
+    // Unknown kind / sneaky keys rejected by enum + .strict().
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: ".swarm/chapters/0001",
+        checksum: "sha256:x",
+        tombstone: true,
+        tombstoneKind: "recursive",
+      }).success,
+    ).toBe(false);
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: "payload.json",
+        checksum: "sha256:x",
+        sneaky: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      BookTransactionFileRecordSchema.safeParse({
+        path: ".swarm/codex/e.json",
+        checksum: "sha256:x",
+        tombstone: true,
+        tombstoneKind: "file",
+        extra: 1,
       }).success,
     ).toBe(false);
   });

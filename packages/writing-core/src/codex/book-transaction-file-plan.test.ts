@@ -31,7 +31,9 @@ import {
   planChapterSnapshotAuxiliaryFileRecords,
   planChapterSnapshotFileRecords,
   planCodexAutoJournalFileRecords,
+  planCodexAutoJournalTombstoneRecords,
   planCodexEntryFileRecords,
+  planDroppedChapterTombstoneRecords,
   planProposalFileRecords,
   proposalFileName,
   proposalJsonBytes,
@@ -504,6 +506,83 @@ describe("book-transaction-file-plan (pure, zero IO)", () => {
       expect(
         CodexAutoJournalEntrySchema.parse(JSON.parse(content)).id,
       ).toBe(journal.id);
+    });
+
+    it("plans dropped chapter directory tombstones: padded + legacy, sorted, input immutable", () => {
+      const chapters = [12, 3, 7] as const;
+      const snap = structuredClone(chapters);
+      const files = planDroppedChapterTombstoneRecords(chapters);
+      expect(chapters).toEqual(snap);
+      // Both padded and unpadded dirs; sorted by path string.
+      expect(files).toEqual([
+        { path: ".swarm/chapters/0003", tombstone: true, tombstoneKind: "directory" },
+        { path: ".swarm/chapters/0007", tombstone: true, tombstoneKind: "directory" },
+        { path: ".swarm/chapters/0012", tombstone: true, tombstoneKind: "directory" },
+        { path: ".swarm/chapters/12", tombstone: true, tombstoneKind: "directory" },
+        { path: ".swarm/chapters/3", tombstone: true, tombstoneKind: "directory" },
+        { path: ".swarm/chapters/7", tombstone: true, tombstoneKind: "directory" },
+      ]);
+      expect(files.some((f) => f.path === chapterDirRelative(3))).toBe(true);
+      expect(files.some((f) => f.path === ".swarm/chapters/3")).toBe(true);
+      // No exact path duplicates
+      expect(new Set(files.map((f) => f.path)).size).toBe(files.length);
+      expect(() => mergeTransactionFileRecords([files])).not.toThrow();
+    });
+
+    it("fail-closed on nonpositive/non-integer/duplicate dropped chapters", () => {
+      expect(() => planDroppedChapterTombstoneRecords([0])).toThrowError(
+        expect.objectContaining({ code: "invalid_dropped_chapter" }),
+      );
+      expect(() => planDroppedChapterTombstoneRecords([-1])).toThrowError(
+        expect.objectContaining({ code: "invalid_dropped_chapter" }),
+      );
+      expect(() => planDroppedChapterTombstoneRecords([1.5])).toThrowError(
+        expect.objectContaining({ code: "invalid_dropped_chapter" }),
+      );
+      expect(() => planDroppedChapterTombstoneRecords([2, 2])).toThrowError(
+        expect.objectContaining({ code: "duplicate_dropped_chapter" }),
+      );
+    });
+
+    it("plans AUTO journal tombstones: sorted ids, path parity, input immutable", () => {
+      const ids = ["journal:z", "journal:a", "journal:m"] as const;
+      const snap = structuredClone(ids);
+      const files = planCodexAutoJournalTombstoneRecords(ids);
+      expect(ids).toEqual(snap);
+      expect(files.map((f) => f.path)).toEqual(
+        ["journal:a", "journal:m", "journal:z"].map((id) =>
+          codexAutoJournalRelativePath(id),
+        ),
+      );
+      expect(files.every((f) => "tombstone" in f && f.tombstone === true)).toBe(
+        true,
+      );
+      expect(() => mergeTransactionFileRecords([files])).not.toThrow();
+    });
+
+    it("fail-closed on empty/duplicate/malformed journal tombstone ids", () => {
+      expect(() => planCodexAutoJournalTombstoneRecords([""])).toThrowError(
+        expect.objectContaining({ code: "invalid_journal_id" }),
+      );
+      expect(() =>
+        planCodexAutoJournalTombstoneRecords(["a", "a"]),
+      ).toThrowError(
+        expect.objectContaining({ code: "duplicate_journal_id" }),
+      );
+      expect(() =>
+        planCodexAutoJournalTombstoneRecords(["\uD800"]),
+      ).toThrowError(expect.objectContaining({ code: "invalid_journal_id" }));
+    });
+
+    it("merge rejects exact-duplicate chapter/journal tombstones across groups", () => {
+      const ch = planDroppedChapterTombstoneRecords([5]);
+      expect(() => mergeTransactionFileRecords([ch, ch])).toThrow(
+        /exact duplicate/i,
+      );
+      const j = planCodexAutoJournalTombstoneRecords(["j1"]);
+      expect(() => mergeTransactionFileRecords([j, j])).toThrow(
+        /exact duplicate/i,
+      );
     });
   });
 

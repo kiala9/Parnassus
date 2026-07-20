@@ -624,13 +624,43 @@ export const CodexAutoJournalEntrySchema = z
   });
 export type CodexAutoJournalEntry = z.input<typeof CodexAutoJournalEntrySchema>;
 
+/** Exact chapter-directory tombstone path: `.swarm/chapters/<digits>` only. */
+export const CHAPTER_DIRECTORY_TOMBSTONE_PATH =
+  /^\.swarm\/chapters\/[0-9]+$/;
+
 export const BookTransactionFileRecordSchema = z
   .object({
     path: z.string().min(1),
     checksum: z.string().min(1),
     tombstone: z.boolean().default(false),
+    /**
+     * Only meaningful when `tombstone: true`.
+     * - undefined (legacy manifests) / "file" → unlink regular file only
+     * - "directory" → chapter-dir quarantine delete (exact path shape required)
+     */
+    tombstoneKind: z.enum(["file", "directory"]).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((rec, ctx) => {
+    if (rec.tombstoneKind !== undefined && rec.tombstone !== true) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "tombstoneKind is only allowed when tombstone is true",
+        path: ["tombstoneKind"],
+      });
+    }
+    if (rec.tombstone === true && rec.tombstoneKind === "directory") {
+      if (!CHAPTER_DIRECTORY_TOMBSTONE_PATH.test(rec.path)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "directory tombstone path must be exactly .swarm/chapters/<digits> "
+            + `(got ${rec.path})`,
+          path: ["path"],
+        });
+      }
+    }
+  });
 export type BookTransactionFileRecord = z.infer<typeof BookTransactionFileRecordSchema>;
 
 /** Book transaction — intents may be empty (snapshot/runtime-only / seed mark-only UoW). */
