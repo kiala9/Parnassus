@@ -224,6 +224,149 @@ describe("planCodexAutoRewind", () => {
     expect(applied.entry.version).toBe(11);
   });
 
+  it("reverses fractional appliedAt A→B→C as C→B→A (not lexical)", () => {
+    const entryA = character("codex:character:frac", 1, { location: "A" });
+    const entryB = character("codex:character:frac", 2, { location: "B" });
+    const entryC = character("codex:character:frac", 3, { location: "C" });
+    const entryD = character("codex:character:frac", 4, { location: "D" });
+    const jA = locationJournal({
+      txId: "tx:a",
+      sourceChapter: 5,
+      appliedAt: "2026-07-20T05:00:00.000Z",
+      before: entryA,
+      after: entryB,
+    });
+    const jB = locationJournal({
+      txId: "tx:b",
+      sourceChapter: 5,
+      appliedAt: "2026-07-20T05:00:00.100Z",
+      before: entryB,
+      after: entryC,
+    });
+    const jC = locationJournal({
+      txId: "tx:c",
+      sourceChapter: 5,
+      appliedAt: "2026-07-20T05:00:00.500Z",
+      before: entryC,
+      after: entryD,
+    });
+    const plan = planCodexAutoRewind({
+      bookId: BOOK_ID,
+      targetChapter: 4,
+      current: [entryD],
+      journals: [jA, jC, jB],
+    });
+    expect(plan.revertedJournalIds).toEqual([jC.id, jB.id, jA.id]);
+  });
+
+  it("equal-time journals reverse by id (approve-01 then approve-00)", () => {
+    const e1 = character("codex:character:eq-a", 1, { location: "A0" });
+    const e1b = character("codex:character:eq-a", 2, { location: "A1" });
+    const e2 = character("codex:character:eq-b", 1, { location: "B0" });
+    const e2b = character("codex:character:eq-b", 2, { location: "B1" });
+    const j00 = {
+      ...locationJournal({
+        txId: "tx-eq-00",
+        sourceChapter: 5,
+        appliedAt: "2026-07-20T05:00:00.000Z",
+        before: e1,
+        after: e1b,
+      }),
+      id: "approve-00",
+    };
+    const j01 = {
+      ...locationJournal({
+        txId: "tx-eq-01",
+        sourceChapter: 5,
+        appliedAt: "2026-07-20T05:00:00.000Z",
+        before: e2,
+        after: e2b,
+      }),
+      id: "approve-01",
+    };
+    const plan = planCodexAutoRewind({
+      bookId: BOOK_ID,
+      targetChapter: 4,
+      current: [e1b, e2b],
+      journals: [j00, j01],
+    });
+    expect(plan.revertedJournalIds).toEqual(["approve-01", "approve-00"]);
+  });
+
+  it("fails closed on invalid appliedAt", () => {
+    const before = character("codex:character:bad-t", 1, { location: "A" });
+    const after = character("codex:character:bad-t", 2, { location: "B" });
+    const j = locationJournal({
+      txId: "tx:bad",
+      sourceChapter: 5,
+      appliedAt: "2026-02-30T00:00:00.000Z",
+      before,
+      after,
+    });
+    expect(() =>
+      planCodexAutoRewind({
+        bookId: BOOK_ID,
+        targetChapter: 4,
+        current: [after],
+        journals: [j],
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        name: "CodexAutoRewindError",
+        code: "invalid_appliedAt",
+      }),
+    );
+  });
+  it("reverses by appliedAt order when sourceChapter is inverted (C→B→A, not source-first)", () => {
+    // Chain A→B at sourceChapter 6 applied EARLY; B→C at sourceChapter 5 applied LATE.
+    // sourceChapter-first would undo ch6 first against live C (diverge). appliedAt order undoes C→B→A.
+    const a = character("codex:character:applied-order", 1, { location: "A" });
+    const b = character(a.id, 2, { location: "B" });
+    const c = character(a.id, 3, { location: "C" });
+    const j6Early = locationJournal({
+      txId: "tx-early-src6",
+      appliedAt: "2026-07-20T05:00:00.000Z",
+      sourceChapter: 6,
+      before: a,
+      after: b,
+    });
+    const j5Late = locationJournal({
+      txId: "tx-late-src5",
+      appliedAt: "2026-07-20T06:00:00.000Z",
+      sourceChapter: 5,
+      before: b,
+      after: c,
+    });
+    const live = character(a.id, 3, { location: "C" });
+
+    const plan = planRewind({
+      targetChapter: 4,
+      current: [live],
+      journals: [j6Early, j5Late],
+    });
+
+    // Later-applied journal first in reverse order.
+    expect(plan.droppedJournalIds).toEqual([j5Late.id, j6Early.id]);
+    expect(plan.revertedJournalIds).toEqual([j5Late.id, j6Early.id]);
+    expect(plan.revertedPaths.map((p) => p.journalId)).toEqual([
+      j5Late.id,
+      j6Early.id,
+    ]);
+    expect(plan.intents).toHaveLength(1);
+    expect(plan.intents[0]).toMatchObject({
+      action: "update",
+      id: a.id,
+      patch: {
+        kind: "character",
+        ops: [{ op: "set", field: PATH_LOCATION, value: "A" }],
+      },
+    });
+    const applied = applyCodexEntryPatch(live, plan.intents[0]!.patch);
+    expect(applied.entry.kind).toBe("character");
+    if (applied.entry.kind !== "character") throw new Error("expected character");
+    expect(applied.entry.data.currentLocation).toBe("A");
+  });
+
   it("preserves a same-path author edit and records the divergence", () => {
     const before = character("codex:character:author", 1, { location: "A" });
     const after = character(before.id, 2, { location: "B" });

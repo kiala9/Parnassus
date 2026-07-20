@@ -16,6 +16,12 @@ import {
 } from "@muses/writing-contracts";
 import type { z } from "zod";
 import { applyCodexEntryPatch } from "./apply-codex-entry-patch.js";
+import {
+  CodexJournalOrderError,
+  compareJournalAppliedOrder,
+  compareJournalReverseAppliedOrder,
+  parseJournalAppliedAtMs,
+} from "./codex-journal-applied-order.js";
 
 export type CodexAutoRewindIntent = Extract<
   CodexMutationIntent,
@@ -392,6 +398,17 @@ function validateJournals(
         `AUTO journal ${journal.id} has bookId ${journal.bookId}; expected ${bookId}`,
       );
     }
+    try {
+      parseJournalAppliedAtMs(journal.appliedAt, `journals[${index}].appliedAt`);
+    } catch (error) {
+      if (error instanceof CodexJournalOrderError) {
+        throw new CodexAutoRewindError(
+          error.code,
+          `AUTO journal ${journal.id}: ${error.message}`,
+        );
+      }
+      throw error;
+    }
     if (seenIds.has(journal.id)) {
       throw new CodexAutoRewindError(
         "duplicate_journal_id",
@@ -678,27 +695,27 @@ function pathStateRecord(
   }));
 }
 
+/**
+ * Reverse chronological for *undo* order: later-applied journals first.
+ * Matches store source-of-truth: epoch appliedAt → journal id (not txId;
+ * not sourceChapter-first — sourceChapter only decides dropped vs retained).
+ */
 function compareReverseChronological(
   a: ValidatedJournal,
   b: ValidatedJournal,
 ): number {
-  if (a.sourceChapter !== b.sourceChapter) {
-    return a.sourceChapter < b.sourceChapter ? 1 : -1;
-  }
-  const appliedAt = compareText(b.journal.appliedAt, a.journal.appliedAt);
-  if (appliedAt !== 0) return appliedAt;
-  const txId = compareText(b.journal.txId, a.journal.txId);
-  if (txId !== 0) return txId;
-  return compareText(b.journal.id, a.journal.id);
+  return compareJournalReverseAppliedOrder(
+    { appliedAt: a.journal.appliedAt, id: a.journal.id },
+    { appliedAt: b.journal.appliedAt, id: b.journal.id },
+  );
 }
 
-/** Positive means a is later than b by transaction metadata. */
+/** Positive means a is later than b by actual-applied order. */
 function compareAppliedOrder(a: ValidatedJournal, b: ValidatedJournal): number {
-  const appliedAt = compareText(a.journal.appliedAt, b.journal.appliedAt);
-  if (appliedAt !== 0) return appliedAt;
-  const txId = compareText(a.journal.txId, b.journal.txId);
-  if (txId !== 0) return txId;
-  return compareText(a.journal.id, b.journal.id);
+  return compareJournalAppliedOrder(
+    { appliedAt: a.journal.appliedAt, id: a.journal.id },
+    { appliedAt: b.journal.appliedAt, id: b.journal.id },
+  );
 }
 
 function compareText(a: string, b: string): number {

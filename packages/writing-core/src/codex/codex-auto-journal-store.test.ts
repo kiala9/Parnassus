@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   mkdtempSync,
   mkdirSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -125,7 +126,7 @@ describe("CodexAutoJournalStore", () => {
     expect(journalStore.read("missing")).toBeNull();
   });
 
-  it("lists by appliedAt then id and reads from fresh disk each call", () => {
+  it("lists by actual-applied epoch then id and reads from fresh disk each call", () => {
     const root = makeRoot();
     const later = journal("tx:later", "2026-07-20T02:00:00.000Z");
     const sameTimeB = journal("tx:same-b", "2026-07-20T01:00:00.000Z");
@@ -134,27 +135,47 @@ describe("CodexAutoJournalStore", () => {
     writeJournal(root, sameTimeB);
 
     const journalStore = store(root);
-    expect(journalStore.list().map((entry) => entry.id)).toEqual(
-      [sameTimeB, later].sort((a, b) =>
-        a.appliedAt < b.appliedAt
-          ? -1
-          : a.appliedAt > b.appliedAt
-            ? 1
-            : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-      ).map((entry) => entry.id),
-    );
+    expect(journalStore.list().map((entry) => entry.id)).toEqual([
+      sameTimeB.id,
+      later.id,
+    ]);
 
     writeJournal(root, sameTimeA);
     expect(journalStore.read(sameTimeA.id)).toEqual(sameTimeA);
-    expect(journalStore.list().map((entry) => entry.id)).toEqual(
-      [sameTimeA, sameTimeB, later].sort((a, b) =>
-        a.appliedAt < b.appliedAt
-          ? -1
-          : a.appliedAt > b.appliedAt
-            ? 1
-            : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-      ).map((entry) => entry.id),
-    );
+    expect(journalStore.list().map((entry) => entry.id)).toEqual([
+      sameTimeA.id,
+      sameTimeB.id,
+      later.id,
+    ]);
+  });
+
+  it("lists fractional appliedAt chronologically (not lexical) and equal-time by id", () => {
+    const root = makeRoot();
+    // Lexical trap: no-fraction Z sorts after .500Z incorrectly.
+    const plain = journal("approve-01", "2026-07-20T05:00:00Z");
+    const half = journal("approve-00", "2026-07-20T05:00:00.500Z");
+    writeJournal(root, half);
+    writeJournal(root, plain);
+    const journalStore = store(root);
+    const listed = journalStore.list();
+    expect(listed.map((e) => e.appliedAt)).toEqual([
+      "2026-07-20T05:00:00Z", // earlier instant
+      "2026-07-20T05:00:00.500Z", // later .500
+    ]);
+    // Equal-time: approve-00 id < approve-01 id when same ms (use forced same appliedAt via rebuild)
+    const sameA = { ...journal("tx-eq-a", "2026-07-20T06:00:00.000Z"), id: "approve-00" };
+    const sameB = { ...journal("tx-eq-b", "2026-07-20T06:00:00.000Z"), id: "approve-01" };
+    // rewrite with forced ids + matching filenames
+    const dir = join(root, ".swarm", "codex-auto-journals");
+    for (const f of readdirSync(dir)) {
+      if (f.endsWith(".json")) rmSync(join(dir, f));
+    }
+    writeJournal(root, sameB, codexAutoJournalFileName(sameB.id));
+    writeJournal(root, sameA, codexAutoJournalFileName(sameA.id));
+    expect(store(root).list().map((e) => e.id)).toEqual([
+      "approve-00",
+      "approve-01",
+    ]);
   });
 
   it("returns deep clones with no caller alias", () => {

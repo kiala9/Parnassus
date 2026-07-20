@@ -43,6 +43,8 @@ export * from "./codex/codex-auto-journal.js";
 export * from "./codex/codex-auto-journal-store.js";
 export * from "./codex/codex-auto-rewind.js";
 export * from "./codex/codex-proposal-rewind.js";
+export * from "./codex/rewind-codex-changes.js";
+export * from "./codex/rewind-unit-of-work.js";
 export * from "./codex/checkpoint-codex-op.js";
 export * from "./codex/approve-unit-of-work.js";
 export * from "./codex/roles-source.js";

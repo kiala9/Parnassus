@@ -12,6 +12,7 @@ import {
 } from "@muses/writing-contracts";
 import { codexAutoJournalFileName } from "./book-transaction-file-plan.js";
 import { assertNoSymlinkAlongTarget } from "./book-transaction-manifest-store.js";
+import { compareJournalAppliedOrder } from "./codex-journal-applied-order.js";
 
 function compareCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -41,10 +42,12 @@ export class CodexAutoJournalStore {
 
   list(): CodexAutoJournalEntry[] {
     return this.readAllFromDisk()
-      .sort((a, b) => {
-        const byAppliedAt = compareCodeUnit(a.appliedAt, b.appliedAt);
-        return byAppliedAt !== 0 ? byAppliedAt : compareCodeUnit(a.id, b.id);
-      })
+      .sort((a, b) =>
+        compareJournalAppliedOrder(
+          { appliedAt: a.appliedAt, id: a.id },
+          { appliedAt: b.appliedAt, id: b.id },
+        ),
+      )
       .map((entry) => structuredClone(entry));
   }
 
