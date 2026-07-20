@@ -13,14 +13,17 @@ import {
   DecisionsLog,
   EventBus,
   EditProposalStore,
+  ensureLegacyCodexMigration,
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
   FsDraftStore,
   FsRunArchiveStore,
+  hydrateRuntimeState,
   OutlineSnapshotStore,
   Pipeline,
   Router,
   type AgentHandler,
+  type EnsureLegacyCodexMigrationResult,
   type RunArchiveStore,
 } from '@muses/writing-core'
 import { isBlankBook, emptyRuntimeState } from '@muses/writing-contracts'
@@ -44,8 +47,22 @@ import type {
 } from '../../shared/ipc-contract'
 import { providerStore } from '../providers/provider-store'
 import { setLogsTailRoot } from '../ipc/logs-tail'
-import { PipelineHost } from '../pipeline-host'
+import {
+  PipelineHost,
+  type BookGenerationReadiness,
+} from '../pipeline-host'
 import { isFoundationV2Content } from '../../shared/bookbible-draft-content.js'
+
+/** Host readiness while cache-hit ensure has not yet finished. */
+const MIGRATION_PENDING_READINESS: BookGenerationReadiness = {
+  status: 'blocked',
+  blockers: [
+    {
+      code: 'migration_pending',
+      message: 'Legacy Codex migration ensure is pending',
+    },
+  ],
+}
 
 export type BookCreateInput = IpcRequest['book:create']
 
@@ -279,10 +296,16 @@ class DefaultBookManager implements BookManager {
     } else {
       // Cache hit: align with open — live/staged bindings soft-skip before phase
       // gate so an in-flight `writing` pipeline can still be reused (SP-K T2).
+      // Soft-skip is zero-IO and MUST NOT change host readiness.
       if (this.runBindingsProbe(instance.metadata.bookId)) {
         return this.viewOf(instance)
       }
       instance.pipeline.assertCanRefreshAfterBookDiskReload()
+      // Block generation before recover / any further await (RETIRE-a).
+      PipelineHost.get().setBookGenerationReadiness(
+        instance.metadata.bookId,
+        MIGRATION_PENDING_READINESS,
+      )
       this.refreshCachedInstance(instance)
     }
     // No `current` assignment, no setLogsTailRoot — focus is untouched.
@@ -320,11 +343,16 @@ class DefaultBookManager implements BookManager {
         })
       }
 
-      // Idle cache-hit (P9 recovery-first): zero-IO gate → recoverAll →
-      // provider/book.json → store reload/Pipeline refresh → metadata/focus/evict.
-      // book.json/provider failure may leave durable recovery applied, but must
-      // not mutate Pipeline memory / current / focus / eviction.
+      // Idle cache-hit (P9 recovery-first + RETIRE-a): zero-IO gate →
+      // migration_pending → recoverAll → provider/book.json → identity check →
+      // reload/hydrate/ensure/Pipeline refresh → update readiness →
+      // metadata/focus/evict. Failures leave readiness blocked and must not
+      // mutate Pipeline memory / current / focus / eviction / metadata.
       cached.pipeline.assertCanRefreshAfterBookDiskReload()
+      PipelineHost.get().setBookGenerationReadiness(
+        cached.metadata.bookId,
+        MIGRATION_PENDING_READINESS,
+      )
       this.recoverCachedInstance(cached)
 
       if (!providerStore.getDefaultLLM()) {
@@ -340,8 +368,19 @@ class DefaultBookManager implements BookManager {
         bookJsonPath,
       )
 
-      // May throw on reload/hydrate — keep prior instance/current.
-      this.reloadCachedInstance(cached)
+      // Reject identity drift before reload/ensure (retained bookId is authoritative).
+      if (metadata.bookId !== cached.metadata.bookId) {
+        throw new Error(
+          `BookManager: bookId identity mismatch under ${rootDir}: `
+            + `retained=${cached.metadata.bookId} fresh=${metadata.bookId}`,
+        )
+      }
+
+      // May throw on reload/hydrate/ensure — keep prior instance/current/metadata.
+      this.reloadCachedInstance(cached, {
+        bookId: metadata.bookId,
+        foundationVersion: metadata.foundationVersion,
+      })
       cached.metadata = metadata
       cached.lastOpenedAt = new Date().toISOString()
 
@@ -427,54 +466,74 @@ class DefaultBookManager implements BookManager {
   }
 
   /**
-   * P9 cache-hit reload stage — snapshot/Codex/proposals → meta placeholder →
-   * strict draft → single Pipeline refresh. Does not run recoverAll.
-   *
-   * Meta migration step is a private no-op placeholder until the next slice
-   * wires Kela's ensureMigration API (do not import meta modules here).
+   * P9 cache-hit reload stage — snapshot/Codex/proposals → strict draft →
+   * pure hydrateRuntimeState → ensureLegacyCodexMigration (same retained
+   * coordinator) → single Pipeline refresh with already-effective truth →
+   * update host readiness from `readyForGeneration`. Does not run recoverAll.
    */
-  private reloadCachedInstance(instance: ManagedBookInstance): void {
+  private reloadCachedInstance(
+    instance: ManagedBookInstance,
+    options: {
+      readonly bookId: string
+      readonly foundationVersion: 1 | 2
+    },
+  ): void {
     instance.snapshotStore.reloadFromDisk()
     instance.codexStore.reloadFromDisk()
     instance.codexProposalStore.reloadFromDisk()
 
-    // RETIRE-a: Codex migration meta step — placeholder for later slice.
-    this.runCodexMigrationMetaStepPlaceholder(instance.rootDir)
-
-    // Strict final-draft load BEFORE Pipeline mutation (fail-closed for cache refresh).
     const finalDraft = this.loadFinalBookBibleDraftStrict(instance.rootDir)
-
     const latestSnapshot = instance.snapshotStore.list().at(-1)
-    instance.pipeline.refreshAfterBookDiskReload({
-      truth: latestSnapshot?.truth ?? emptyRuntimeState(),
-      chapter: latestSnapshot?.chapter ?? 0,
+    const chapter = latestSnapshot?.chapter ?? 0
+    const snapshotTruth = latestSnapshot?.truth ?? emptyRuntimeState()
+    const effective = hydrateRuntimeState({
+      truth: snapshotTruth,
+      chapter,
       ...(finalDraft !== undefined
         ? {
             bookBibleDraft: finalDraft.content,
             bookBibleCreatedAt: finalDraft.createdAt,
           }
         : {}),
+      context: 'BookManager.reloadCachedInstance',
+    })
+    const now = new Date().toISOString()
+    const ensureResult = ensureLegacyCodexMigration({
+      bookRoot: instance.rootDir,
+      bookId: options.bookId,
+      foundationVersion: options.foundationVersion,
+      state: effective,
+      codexStore: instance.codexStore,
+      coordinator: instance.transactionCoordinator,
+      now,
+    })
+    // Already-effective truth — no second draft synthesis inside Pipeline.
+    instance.pipeline.refreshAfterBookDiskReload({
+      truth: effective,
+      chapter,
+    })
+    this.applyHostReadinessFromEnsure(options.bookId, ensureResult)
+  }
+
+  /**
+   * Caller-gated recover → reload for materializeBackground idle cache-hit.
+   * Caller owns live soft-skip + phase gate + migration_pending; this helper
+   * must not re-probe or re-assert (a second probe could flip false→true and
+   * leave readiness stuck at migration_pending).
+   */
+  private refreshCachedInstance(instance: ManagedBookInstance): void {
+    this.recoverCachedInstance(instance)
+    this.reloadCachedInstance(instance, {
+      bookId: instance.metadata.bookId,
+      foundationVersion: instance.metadata.foundationVersion,
     })
   }
 
   /**
-   * Combined recover → reload for materializeBackground idle cache-hit.
-   * Live/staged bindings soft-skip entirely (SP-K T2).
-   */
-  private refreshCachedInstance(instance: ManagedBookInstance): void {
-    if (this.runBindingsProbe(instance.metadata.bookId)) {
-      return
-    }
-    instance.pipeline.assertCanRefreshAfterBookDiskReload()
-    this.recoverCachedInstance(instance)
-    this.reloadCachedInstance(instance)
-  }
-
-  /**
-   * Cache-refresh only: if a final draft is declared, it must be readable and
-   * projectable. Throws (does not swallow) so Pipeline is never half-updated.
-   * Returns undefined when no final draft is marked.
-   * Preserves the draft envelope `createdAt` for Pipeline hydrate provenance.
+   * Cache-refresh / cold construct: if a final draft is declared, it must be
+   * readable and projectable. Throws (does not swallow) so Pipeline is never
+   * half-updated. Returns undefined when no final draft is marked.
+   * Preserves the draft envelope `createdAt` for hydrate provenance.
    */
   private loadFinalBookBibleDraftStrict(rootDir: string): {
     content: {
@@ -536,27 +595,31 @@ class DefaultBookManager implements BookManager {
     return { content, createdAt }
   }
 
-  /**
-   * Placeholder for RETIRE-a meta / ensureMigration. Next slice wires the real
-   * API; keep call order (after Codex/proposal reload, before Pipeline refresh).
-   */
-  private runCodexMigrationMetaStepPlaceholder(_rootDir: string): void {
-    // intentionally no-op
+  /** Map ensure result → host readiness (authoritative readyForGeneration only). */
+  private applyHostReadinessFromEnsure(
+    bookId: string,
+    result: EnsureLegacyCodexMigrationResult,
+  ): void {
+    PipelineHost.get().updateBookGenerationReadiness(
+      bookId,
+      mapEnsureToHostReadiness(result),
+    )
   }
 
   /**
    * SP-K T1 (luga minor 7): everything open() used to construct inline —
    * EventBus, stores, Router seeding, Pipeline, the runArchiveStore
-   * monkey-patch, bookBible hydration, decisionsLog + bus bridge. Shared by
-   * open() and (from T4) materializeBackground. Deliberately excludes
-   * setLogsTailRoot and the `current` assignment — those are focus concerns.
+   * monkey-patch, decisionsLog + bus bridge. Shared by open() and
+   * materializeBackground. Deliberately excludes setLogsTailRoot and the
+   * `current` assignment — those are focus concerns.
    *
-   * P9 transaction (cache-miss / cold materialization):
-   * recoverAll runs as the **first** store action, before EventBus and any
-   * Snapshot/Codex/Proposal load or Pipeline construction, so committing
-   * UoWs roll-forward before hydrate. `recovery.failed` is fail-closed:
-   * throw and do not construct stores/pipeline. Cache-hit paths re-run the
-   * same recover → reload → refresh sequence via refreshCachedInstance.
+   * P9 / RETIRE-a cold construct:
+   * recoverAll first → stores + retained coordinator → strict draft →
+   * hydrateRuntimeState (one effective truth) → ensureLegacyCodexMigration →
+   * register host readiness → buildAgentRuntime / Pipeline (with guard +
+   * effective initialState). `needs_input` ensure is success (book still
+   * builds, readiness blocked). Failure after provisional registration
+   * clears readiness (no cache entry).
    */
   private constructInstance(rootDir: string, metadata: BookMetadata): ManagedBookInstance {
     // One ManifestStore per cold construct: recoverAll first, then the same
@@ -613,7 +676,6 @@ class DefaultBookManager implements BookManager {
       },
     )
     const registry = buildRegistry()
-    const runtime = PipelineHost.get().buildAgentRuntime(bus)
 
     const continuityConfig = providerStore.getContinuityConfig()
     const latestSnapshot = snapshotStore.list().at(-1)
@@ -627,113 +689,107 @@ class DefaultBookManager implements BookManager {
       bookRoot: rootDir,
       bookId: metadata.bookId,
     })
-    const pipeline = new Pipeline({
-      bus,
-      router,
-      snapshotStore,
-      registry,
-      bookId: metadata.bookId,
-      archiveStore,
-      runtime,
-      draftStore,
-      codexStore,
-      codexProposalStore,
-      continuityAuditIntervalChapters: continuityConfig.intervalChapters,
-      bookTransactionContext: {
-        coordinator: transactionCoordinator,
-        chapterContentVersionStore,
-        rewind: {
-          bookRoot: rootDir,
-          codexAutoJournalStore,
-        },
-      },
-      ...(latestSnapshot
+
+    const finalDraft = this.loadFinalBookBibleDraftStrict(rootDir)
+    const chapter = latestSnapshot?.chapter ?? 0
+    const snapshotTruth = latestSnapshot?.truth ?? emptyRuntimeState()
+    const effective = hydrateRuntimeState({
+      truth: snapshotTruth,
+      chapter,
+      ...(finalDraft !== undefined
         ? {
-            initialState: latestSnapshot.truth,
-            initialChapter: latestSnapshot.chapter,
+            bookBibleDraft: finalDraft.content,
+            bookBibleCreatedAt: finalDraft.createdAt,
           }
         : {}),
+      context: 'BookManager.constructInstance',
     })
-    ;(pipeline as Pipeline & { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
-
-    this.hydrateBookBibleFromFinalDraft(rootDir, pipeline)
-
-    try {
-      bookBibleDraftStore.reconcileOnStartup(rootDir)
-    } catch (e) {
-      console.warn(
-        '[BookManager.open] failed to reconcile BookBible draft progress:',
-        e,
-      )
-    }
-
-    const decisionsLog = new DecisionsLog({ rootDir })
-    decisionsLog.attach(bus)
-    const busBridge = bus.onAny((event) => {
-      PipelineHost.get().bus.emit(event)
-    })
-
-    return {
-      rootDir,
-      metadata,
-      pipeline,
-      transactionManifestStore,
-      transactionCoordinator,
+    const now = new Date().toISOString()
+    // needs_input is a successful ensure outcome — still build the book, but
+    // readiness stays blocked from readyForGeneration === false.
+    const ensureResult = ensureLegacyCodexMigration({
+      bookRoot: rootDir,
+      bookId: metadata.bookId,
+      foundationVersion: metadata.foundationVersion,
+      state: effective,
       codexStore,
-      codexProposalStore,
-      outlineSnapshotStore,
-      chapterContentVersionStore,
-      editProposalStore,
-      snapshotStore,
-      runArchiveStore,
-      decisionsLog,
-      busBridge,
-      lastOpenedAt: new Date().toISOString(),
-    }
-  }
+      coordinator: transactionCoordinator,
+      now,
+    })
 
-  /**
-   * Re-apply final BookBible draft into Pipeline memory when Chapter 0 has no
-   * snapshot (or live edit drifted). Shared by cold construct + cache-hit refresh.
-   */
-  private hydrateBookBibleFromFinalDraft(rootDir: string, pipeline: Pipeline): void {
-    // P2-8 hotfix 3: Pipeline.applyBookBibleDraft only mutates in-memory
-    // state. Snapshots are committed at chapter completion, so set-final
-    // before Chapter 1 leaves no snapshot. On restart / book switch we'd
-    // hydrate Pipeline from an empty initial state → hasBookBible=false
-    // → ArchitectWorkshop takeover loops forever. Re-apply the final
-    // draft from bookBibleDraftStore so in-memory state matches what user
-    // already approved. Idempotent: if state already has bookBible from
-    // a real chapter snapshot, isBlankBook returns false and we skip.
+    // Register BEFORE buildAgentRuntime / Pipeline so the live guard sees it.
+    PipelineHost.get().setBookGenerationReadiness(
+      metadata.bookId,
+      mapEnsureToHostReadiness(ensureResult),
+    )
+    let readinessRegistered = true
     try {
-      const draftIndex = bookBibleDraftStore.list(rootDir)
-      if (draftIndex.finalIndex !== null) {
-        const finalDraft = bookBibleDraftStore.read(
-          rootDir,
-          draftIndex.finalIndex,
+      const runtime = PipelineHost.get().buildAgentRuntime(bus)
+      const pipeline = new Pipeline({
+        bus,
+        router,
+        snapshotStore,
+        registry,
+        bookId: metadata.bookId,
+        archiveStore,
+        runtime,
+        draftStore,
+        codexStore,
+        codexProposalStore,
+        continuityAuditIntervalChapters: continuityConfig.intervalChapters,
+        bookTransactionContext: {
+          coordinator: transactionCoordinator,
+          chapterContentVersionStore,
+          rewind: {
+            bookRoot: rootDir,
+            codexAutoJournalStore,
+          },
+        },
+        generationReadinessGuard: () => {
+          PipelineHost.get().assertBookGenerationReady(metadata.bookId)
+        },
+        initialState: effective,
+        initialChapter: chapter,
+      })
+      ;(pipeline as Pipeline & { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+
+      try {
+        bookBibleDraftStore.reconcileOnStartup(rootDir)
+      } catch (e) {
+        console.warn(
+          '[BookManager.open] failed to reconcile BookBible draft progress:',
+          e,
         )
-        if (finalDraft && isBlankBook(pipeline.runtimeState())) {
-          pipeline.applyBookBibleDraft(
-            projectBookBibleContent(finalDraft.architectOutput),
-            'system-hydrate',
-          )
-        } else if (
-          finalDraft &&
-          !bookBibleContentMatchesRuntime(finalDraft.architectOutput, pipeline.runtimeState())
-        ) {
-          pipeline.applyLiveBibleEdit(
-            projectBookBibleContent(finalDraft.architectOutput),
-            'system-hydrate',
-          )
-        }
       }
-    } catch (e) {
-      // Non-fatal — at worst hasBookBible reads false and the workshop
-      // shows; the user can re-finalize from the draft chip strip.
-      console.warn(
-        '[BookManager.open] failed to hydrate bookBible from draft store:',
-        e,
-      )
+
+      const decisionsLog = new DecisionsLog({ rootDir })
+      decisionsLog.attach(bus)
+      const busBridge = bus.onAny((event) => {
+        PipelineHost.get().bus.emit(event)
+      })
+
+      return {
+        rootDir,
+        metadata,
+        pipeline,
+        transactionManifestStore,
+        transactionCoordinator,
+        codexStore,
+        codexProposalStore,
+        outlineSnapshotStore,
+        chapterContentVersionStore,
+        editProposalStore,
+        snapshotStore,
+        runArchiveStore,
+        decisionsLog,
+        busBridge,
+        lastOpenedAt: new Date().toISOString(),
+      }
+    } catch (error) {
+      if (readinessRegistered) {
+        PipelineHost.get().clearBookGenerationReadiness(metadata.bookId)
+      }
+      throw error
     }
   }
 
@@ -841,6 +897,7 @@ class DefaultBookManager implements BookManager {
     if (!instance) return
     instance.decisionsLog.detach()
     instance.busBridge()
+    PipelineHost.get().clearBookGenerationReadiness(instance.metadata.bookId)
     this.instances.delete(rootDir)
   }
 }
@@ -1076,19 +1133,19 @@ function buildSummary(input: {
   }
 }
 
-function bookBibleContentMatchesRuntime(
-  content: BookBibleDraftContent,
-  runtimeState: ReturnType<Pipeline['runtimeState']>,
-): boolean {
-  const bible = runtimeState.bookBible
-  const projected = projectBookBibleContent(content)
-  return (
-    bible.storyFrame === projected.storyFrame &&
-    bible.volumeMap === projected.volumeMap &&
-    bible.roles === projected.roles &&
-    bible.bookRules === projected.bookRules &&
-    bible.rawPendingHooks === projected.pendingHooks
-  )
+function mapEnsureToHostReadiness(
+  result: EnsureLegacyCodexMigrationResult,
+): BookGenerationReadiness {
+  if (result.readyForGeneration) {
+    return { status: 'complete' }
+  }
+  return {
+    status: 'blocked',
+    blockers: result.readinessBlockers.map((blocker) => ({
+      code: blocker.code,
+      message: blocker.message,
+    })),
+  }
 }
 
 function projectBookBibleContent(content: BookBibleDraftContent): {

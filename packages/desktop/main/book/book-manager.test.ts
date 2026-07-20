@@ -70,6 +70,36 @@ interface MockPipelineOptions {
   initialState?: MockRuntimeState
   initialChapter?: number
   bookTransactionContext?: MockBookTransactionContext
+  generationReadinessGuard?: () => void
+}
+
+interface MockHostReadiness {
+  status: 'complete' | 'blocked'
+  blockers?: ReadonlyArray<{ code: string; message: string }>
+}
+
+interface MockEnsureCall {
+  bookRoot: string
+  bookId: string
+  foundationVersion: 1 | 2
+  state: MockRuntimeState
+  codexStore: unknown
+  coordinator: unknown
+  now: string
+}
+
+interface MockHydrateCall {
+  truth: MockRuntimeState
+  chapter: number
+  bookBibleDraft?: {
+    storyFrame: string
+    volumeMap: string
+    roles: string
+    bookRules: string
+    pendingHooks: string
+  }
+  bookBibleCreatedAt?: string
+  context?: string
 }
 
 interface MockPipelineInstance {
@@ -134,10 +164,14 @@ const testState = vi.hoisted(() => ({
   editProposalStoresByRoot: new Map<string, unknown>(),
   decisionsLogInstances: [] as MockDecisionsLogInstance[],
   setLogsTailRoot: vi.fn(),
-  buildAgentRuntime: vi.fn((bus: unknown): { kind: 'runtime'; bus: unknown } => ({
-    kind: 'runtime',
-    bus,
-  })),
+  buildAgentRuntime: vi.fn((bus: unknown): { kind: 'runtime'; bus: unknown } => {
+    testState.globalOrder.push('buildAgentRuntime')
+    testState.constructOrder.push('buildAgentRuntime')
+    return {
+      kind: 'runtime',
+      bus,
+    }
+  }),
   routingListeners: new Set<(cfg: any) => void>(),
   routingConfig: {
     schemaVersion: 2,
@@ -153,6 +187,16 @@ const testState = vi.hoisted(() => ({
   },
   /** Ordered construction markers for recoverAll-before-stores locking. */
   constructOrder: [] as string[],
+  /**
+   * Single timeline for cold + cache seam ordering (readiness / runtime /
+   * Pipeline / recover / hydrate / ensure / refresh). Cross-array index
+   * compares are invalid — use this only.
+   */
+  globalOrder: [] as string[],
+  /** Last object returned by hydrateRuntimeState (identity for ensure/Pipeline). */
+  lastHydratedTruth: null as MockRuntimeState | null,
+  /** Last truth arg passed to pipeline.refreshAfterBookDiskReload. */
+  lastRefreshTruth: null as MockRuntimeState | null,
   /**
    * Observable busBridge unsubscribe count — each EventBus.onAny() teardown
    * increments this (evictInstance calls busBridge()).
@@ -176,6 +220,61 @@ const testState = vi.hoisted(() => ({
    * Cleared independently from constructOrder in tests.
    */
   refreshOrder: [] as string[],
+  hydrateCalls: [] as MockHydrateCall[],
+  ensureCalls: [] as MockEnsureCall[],
+  /** Default ensure outcome: ready for generation (existing tests stay green). */
+  ensureReady: true,
+  ensureOutcome: 'already_complete' as string,
+  ensureBlockers: [] as Array<{ code: string; message: string }>,
+  ensureThrowMessage: null as string | null,
+  readinessByBookId: new Map<string, MockHostReadiness>(),
+  readinessOrder: [] as Array<{
+    op: 'set' | 'update' | 'clear'
+    bookId: string
+    readiness?: MockHostReadiness
+  }>,
+  setBookGenerationReadiness: vi.fn(
+    (bookId: string, readiness: MockHostReadiness) => {
+      const blockerCode = readiness.blockers?.[0]?.code
+      testState.globalOrder.push(
+        blockerCode
+          ? `setBookGenerationReadiness:${bookId}:${readiness.status}:${blockerCode}`
+          : `setBookGenerationReadiness:${bookId}:${readiness.status}`,
+      )
+      testState.readinessOrder.push({ op: 'set', bookId, readiness })
+      testState.readinessByBookId.set(bookId, readiness)
+    },
+  ),
+  updateBookGenerationReadiness: vi.fn(
+    (bookId: string, readiness: MockHostReadiness) => {
+      const blockerCode = readiness.blockers?.[0]?.code
+      testState.globalOrder.push(
+        blockerCode
+          ? `updateBookGenerationReadiness:${bookId}:${readiness.status}:${blockerCode}`
+          : `updateBookGenerationReadiness:${bookId}:${readiness.status}`,
+      )
+      testState.readinessOrder.push({ op: 'update', bookId, readiness })
+      testState.readinessByBookId.set(bookId, readiness)
+    },
+  ),
+  clearBookGenerationReadiness: vi.fn((bookId: string) => {
+    testState.globalOrder.push(`clearBookGenerationReadiness:${bookId}`)
+    testState.readinessOrder.push({ op: 'clear', bookId })
+    testState.readinessByBookId.delete(bookId)
+  }),
+  assertBookGenerationReady: vi.fn((bookId: string) => {
+    const readiness = testState.readinessByBookId.get(bookId)
+    if (!readiness || readiness.status === 'complete') return
+    const error = new Error(`generation_blocked: book "${bookId}"`) as Error & {
+      code: string
+      bookId: string
+      blockers: ReadonlyArray<{ code: string; message: string }>
+    }
+    error.code = 'generation_blocked'
+    error.bookId = bookId
+    error.blockers = readiness.blockers ?? []
+    throw error
+  }),
   reloadFaults: {
     snapshot: null as string | null,
     codex: null as string | null,
@@ -223,6 +322,7 @@ vi.mock('@muses/writing-core', () => {
     } {
       testState.constructOrder.push(`recoverAll:${this.bookRoot}`)
       testState.refreshOrder.push(`recoverAll:${this.bookRoot}`)
+      testState.globalOrder.push(`recoverAll:${this.bookRoot}`)
       if (testState.transactionRecover.throwMessage) {
         throw new Error(testState.transactionRecover.throwMessage)
       }
@@ -484,6 +584,7 @@ vi.mock('@muses/writing-core', () => {
       this._chapter = options.initialChapter ?? 0
       this._state = options.initialState ?? emptyRuntimeState()
       testState.constructOrder.push('Pipeline')
+      testState.globalOrder.push('Pipeline')
       testState.pipelineInstances.push(this)
     }
 
@@ -527,6 +628,8 @@ vi.mock('@muses/writing-core', () => {
       }) => {
         this.assertCanRefreshAfterBookDiskReload()
         testState.refreshOrder.push('pipeline.refreshAfterBookDiskReload')
+        testState.globalOrder.push('pipeline.refreshAfterBookDiskReload')
+        testState.lastRefreshTruth = input.truth
         let next = input.truth
         if (input.bookBibleDraft) {
           const blank =
@@ -586,6 +689,68 @@ vi.mock('@muses/writing-core', () => {
     }
   }
 
+  function hydrateRuntimeState(input: MockHydrateCall): MockRuntimeState {
+    testState.constructOrder.push('hydrateRuntimeState')
+    testState.refreshOrder.push('hydrateRuntimeState')
+    testState.globalOrder.push('hydrateRuntimeState')
+    testState.hydrateCalls.push(input)
+    // Always return a fresh object so ensure.state === Pipeline initialState /
+    // refresh.truth fails if callers pass raw snapshot truth instead of the
+    // hydrate return value.
+    let out: MockRuntimeState
+    if (input.bookBibleDraft !== undefined) {
+      if (
+        typeof input.bookBibleCreatedAt !== 'string'
+        || input.bookBibleCreatedAt.length === 0
+      ) {
+        throw new Error(
+          `${input.context ?? 'hydrateRuntimeState'}: bookBibleCreatedAt must be a non-empty string when bookBibleDraft is provided`,
+        )
+      }
+      out = {
+        ...input.truth,
+        bookBible: {
+          storyFrame: input.bookBibleDraft.storyFrame,
+          volumeMap: input.bookBibleDraft.volumeMap,
+          roles: input.bookBibleDraft.roles,
+          bookRules: input.bookBibleDraft.bookRules,
+          rawPendingHooks: input.bookBibleDraft.pendingHooks,
+        },
+      }
+    } else {
+      out = {
+        ...input.truth,
+        bookBible: { ...input.truth.bookBible },
+        summaries: [...input.truth.summaries],
+        worldClock: { ...input.truth.worldClock },
+      }
+    }
+    testState.lastHydratedTruth = out
+    return out
+  }
+
+  function ensureLegacyCodexMigration(input: MockEnsureCall) {
+    testState.constructOrder.push('ensureLegacyCodexMigration')
+    testState.refreshOrder.push('ensureLegacyCodexMigration')
+    testState.globalOrder.push('ensureLegacyCodexMigration')
+    testState.ensureCalls.push(input)
+    if (testState.ensureThrowMessage) {
+      throw new Error(testState.ensureThrowMessage)
+    }
+    return {
+      attemptPlan: { outcome: testState.ensureOutcome },
+      plan: { outcome: testState.ensureOutcome },
+      meta: {
+        status: testState.ensureReady ? 'complete' : 'needs_input',
+        blockers: [],
+      },
+      readinessBlockers: [...testState.ensureBlockers],
+      readyForGeneration: testState.ensureReady,
+      transactionId: null,
+      transaction: null,
+    }
+  }
+
   return {
     AgentRegistry,
     BookTransactionCoordinator,
@@ -596,11 +761,13 @@ vi.mock('@muses/writing-core', () => {
     CodexAutoJournalStore,
     DecisionsLog,
     EditProposalStore,
+    ensureLegacyCodexMigration,
     EventBus,
     FileSystemArchiveStore,
     FileSystemSnapshotStore,
     FsDraftStore,
     FsRunArchiveStore,
+    hydrateRuntimeState,
     OutlineSnapshotStore,
     PiAiAgentRuntime,
     Pipeline,
@@ -662,6 +829,10 @@ vi.mock('../pipeline-host', () => ({
     get: vi.fn(() => ({
       bus: testState.hostBus,
       buildAgentRuntime: testState.buildAgentRuntime,
+      setBookGenerationReadiness: testState.setBookGenerationReadiness,
+      updateBookGenerationReadiness: testState.updateBookGenerationReadiness,
+      clearBookGenerationReadiness: testState.clearBookGenerationReadiness,
+      assertBookGenerationReady: testState.assertBookGenerationReady,
     })),
   },
 }))
@@ -768,6 +939,21 @@ describe('bookManager', () => {
     testState.decisionsLogInstances.length = 0
     testState.constructOrder.length = 0
     testState.refreshOrder.length = 0
+    testState.globalOrder.length = 0
+    testState.lastHydratedTruth = null
+    testState.lastRefreshTruth = null
+    testState.hydrateCalls.length = 0
+    testState.ensureCalls.length = 0
+    testState.ensureReady = true
+    testState.ensureOutcome = 'already_complete'
+    testState.ensureBlockers = []
+    testState.ensureThrowMessage = null
+    testState.readinessByBookId.clear()
+    testState.readinessOrder.length = 0
+    testState.setBookGenerationReadiness.mockClear()
+    testState.updateBookGenerationReadiness.mockClear()
+    testState.clearBookGenerationReadiness.mockClear()
+    testState.assertBookGenerationReady.mockClear()
     testState.reloadFaults.snapshot = null
     testState.reloadFaults.codex = null
     testState.reloadFaults.proposal = null
@@ -1459,6 +1645,8 @@ describe('bookManager', () => {
         `snapshot.reloadFromDisk:${resolved}`,
         `codex.reloadFromDisk:${resolved}`,
         `proposal.reloadFromDisk:${resolved}`,
+        'hydrateRuntimeState',
+        'ensureLegacyCodexMigration',
         'pipeline.refreshAfterBookDiskReload',
       ])
       // No second Pipeline / EventBus construct.
@@ -1762,19 +1950,27 @@ describe('bookManager', () => {
       await bookManager.open(rootDir)
       const pipe = testState.pipelineInstances.at(-1)!
       expect(pipe.runtimeState().bookBible?.storyFrame).toBe('final frame')
+      expect(testState.hydrateCalls.at(-1)?.bookBibleCreatedAt).toBe(envelopeCreatedAt)
 
-      // Second open: refresh must forward durable **envelope** createdAt
-      // (not revision createdAt, not a fresh nowIso()).
+      // Second open: pure hydrate gets durable envelope createdAt; Pipeline
+      // refresh receives already-effective truth (no second draft synthesis).
       pipe.refreshAfterBookDiskReload.mockClear()
+      testState.hydrateCalls.length = 0
       await bookManager.open(rootDir)
       expect(pipe.refreshAfterBookDiskReload).toHaveBeenCalled()
+      const hydrate = testState.hydrateCalls.at(-1)
+      expect(hydrate?.bookBibleDraft?.storyFrame).toBe('final frame')
+      expect(hydrate?.bookBibleCreatedAt).toBe(envelopeCreatedAt)
+      expect(hydrate?.bookBibleCreatedAt).not.toBe(revisionCreatedAt)
       const call = pipe.refreshAfterBookDiskReload.mock.calls.at(-1)?.[0] as {
-        bookBibleDraft?: { storyFrame: string }
+        truth: MockRuntimeState
+        chapter: number
+        bookBibleDraft?: unknown
         bookBibleCreatedAt?: string
       }
-      expect(call?.bookBibleDraft?.storyFrame).toBe('final frame')
-      expect(call?.bookBibleCreatedAt).toBe(envelopeCreatedAt)
-      expect(call?.bookBibleCreatedAt).not.toBe(revisionCreatedAt)
+      expect(call?.bookBibleDraft).toBeUndefined()
+      expect(call?.bookBibleCreatedAt).toBeUndefined()
+      expect(call?.truth.bookBible?.storyFrame).toBe('final frame')
       expect(pipe.runtimeState().bookBible?.storyFrame).toBe('final frame')
       expect(bookManager.getCurrent()?.summary.hasBookBible).toBe(true)
     })
@@ -2329,7 +2525,7 @@ describe('bookManager', () => {
     expect(summary?.currentChapter).toBe(3)
   })
 
-  it('rehydrates latest live BookBible revision on post-Ch1 reopen', async () => {
+  it('hydrates drifted final BookBible into Pipeline initialState via hydrateRuntimeState', async () => {
     const { bookManager } = await loadBookManager()
     const { bookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
     const rootDir = await makeTempRoot()
@@ -2379,12 +2575,16 @@ describe('bookManager', () => {
 
     await bookManager.open(rootDir)
 
+    const hydrate = testState.hydrateCalls.at(-1)
+    expect(hydrate?.bookBibleDraft?.storyFrame).toBe('live frame')
+    expect(hydrate?.bookBibleCreatedAt).toBe('2026-06-14T00:00:00.000Z')
     const pipeline = testState.pipelineInstances.at(-1)
-    expect(pipeline?.applyLiveBibleEdit).toHaveBeenCalledWith(liveBible, 'system-hydrate')
+    expect(pipeline?.options.initialState?.bookBible?.storyFrame).toBe('live frame')
+    expect(pipeline?.applyLiveBibleEdit).not.toHaveBeenCalled()
     expect(pipeline?.applyBookBibleDraft).not.toHaveBeenCalled()
   })
 
-  it('does not rehydrate live BookBible revision when runtime already matches active revision', async () => {
+  it('skips draft synthesis when snapshot BookBible already matches final draft', async () => {
     const { bookManager } = await loadBookManager()
     const { bookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
     const rootDir = await makeTempRoot()
@@ -2427,8 +2627,11 @@ describe('bookManager', () => {
     await bookManager.open(rootDir)
 
     const pipeline = testState.pipelineInstances.at(-1)
+    expect(pipeline?.options.initialState?.bookBible?.storyFrame).toBe('live frame')
     expect(pipeline?.applyLiveBibleEdit).not.toHaveBeenCalled()
     expect(pipeline?.applyBookBibleDraft).not.toHaveBeenCalled()
+    // hydrate still receives draft (strict final load); synthesis is pure helper's job
+    expect(testState.hydrateCalls.at(-1)?.bookBibleDraft?.storyFrame).toBe('live frame')
   })
 
   // P4-1 T3: BookManager.open still requires an enabled provider/runtime, but
@@ -2741,6 +2944,298 @@ describe('bookManager', () => {
 
       bookManager.close()
       expect(bookManager.instanceForRoot(rootB)).toBeNull()
+    })
+  })
+
+  describe('RETIRE-a hydrate + ensure + host readiness', () => {
+    it('cold open: ensure uses retained coordinator; registers complete readiness; wires generationReadinessGuard', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-cold', foundationVersion: 2 }))
+      const resolved = path.resolve(rootDir)
+
+      testState.globalOrder.length = 0
+      await bookManager.open(rootDir)
+
+      expect(testState.ensureCalls).toHaveLength(1)
+      const ensure = testState.ensureCalls[0]!
+      expect(ensure.bookRoot).toBe(resolved)
+      expect(ensure.bookId).toBe('book-cold')
+      expect(ensure.foundationVersion).toBe(2)
+      expect(ensure.coordinator).toBe(testState.coordinators[0])
+      expect(ensure.codexStore).toBe(testState.codexStoresByRoot.get(resolved))
+      expect(ensure.now).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+      expect(testState.hydrateCalls.at(-1)?.context).toBe('BookManager.constructInstance')
+
+      // Unified timeline — set readiness BEFORE buildAgentRuntime / Pipeline.
+      const order = testState.globalOrder
+      const hydrateIdx = order.indexOf('hydrateRuntimeState')
+      const ensureIdx = order.indexOf('ensureLegacyCodexMigration')
+      const setIdx = order.indexOf('setBookGenerationReadiness:book-cold:complete')
+      const runtimeIdx = order.indexOf('buildAgentRuntime')
+      const pipeIdx = order.indexOf('Pipeline')
+      expect(hydrateIdx).toBeGreaterThanOrEqual(0)
+      expect(ensureIdx).toBeGreaterThan(hydrateIdx)
+      expect(setIdx).toBeGreaterThan(ensureIdx)
+      expect(runtimeIdx).toBeGreaterThan(setIdx)
+      expect(pipeIdx).toBeGreaterThan(runtimeIdx)
+
+      expect(testState.readinessByBookId.get('book-cold')).toEqual({ status: 'complete' })
+      const pipe = testState.pipelineInstances.at(-1)!
+      // Same hydrated object identity → ensure.state + Pipeline initialState.
+      expect(testState.lastHydratedTruth).not.toBeNull()
+      expect(ensure.state).toBe(testState.lastHydratedTruth)
+      expect(pipe.options.initialState).toBe(testState.lastHydratedTruth)
+      expect(ensure.state).toBe(pipe.options.initialState)
+      expect(typeof pipe.options.generationReadinessGuard).toBe('function')
+      expect(() => pipe.options.generationReadinessGuard!()).not.toThrow()
+      expect(testState.assertBookGenerationReady).toHaveBeenCalledWith('book-cold')
+    })
+
+    it('cold open needs_input: still builds book but readiness is blocked from ensure blockers', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-needs' }))
+      testState.ensureReady = false
+      testState.ensureOutcome = 'needs_input'
+      testState.ensureBlockers = [{ code: 'needs_user', message: 'pick dual-case' }]
+
+      await bookManager.open(rootDir)
+
+      expect(bookManager.getCurrent()?.summary.bookId).toBe('book-needs')
+      expect(testState.readinessByBookId.get('book-needs')).toEqual({
+        status: 'blocked',
+        blockers: [{ code: 'needs_user', message: 'pick dual-case' }],
+      })
+      const pipe = testState.pipelineInstances.at(-1)!
+      expect(() => pipe.options.generationReadinessGuard!()).toThrow(/generation_blocked/)
+    })
+
+    it('cold construct failure after readiness registration clears host readiness', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-fail' }))
+      testState.buildAgentRuntime.mockImplementationOnce(() => {
+        throw new Error('runtime boom')
+      })
+
+      await expect(bookManager.open(rootDir)).rejects.toThrow(/runtime boom/)
+      expect(testState.readinessByBookId.has('book-fail')).toBe(false)
+      expect(testState.clearBookGenerationReadiness).toHaveBeenCalledWith('book-fail')
+      expect(bookManager.instanceForRoot(rootDir)).toBeNull()
+    })
+
+    it('cache-hit open sets migration_pending before recover; threads fresh foundationVersion', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-1', foundationVersion: 1 }))
+      const resolved = path.resolve(rootDir)
+      await bookManager.open(rootDir)
+
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-1', foundationVersion: 2 }))
+      testState.readinessOrder.length = 0
+      testState.ensureCalls.length = 0
+      testState.refreshOrder.length = 0
+      testState.globalOrder.length = 0
+      testState.lastHydratedTruth = null
+      testState.lastRefreshTruth = null
+
+      await bookManager.open(rootDir)
+
+      // Unified timeline — migration_pending set BEFORE recoverAll.
+      const order = testState.globalOrder
+      const pendingIdx = order.indexOf(
+        'setBookGenerationReadiness:book-1:blocked:migration_pending',
+      )
+      const recoverIdx = order.indexOf(`recoverAll:${resolved}`)
+      expect(pendingIdx).toBeGreaterThanOrEqual(0)
+      expect(recoverIdx).toBeGreaterThan(pendingIdx)
+
+      expect(testState.ensureCalls.at(-1)?.foundationVersion).toBe(2)
+      expect(testState.ensureCalls.at(-1)?.coordinator).toBe(testState.coordinators[0])
+      expect(testState.readinessByBookId.get('book-1')).toEqual({ status: 'complete' })
+      expect(
+        testState.readinessOrder.some(
+          (e) => e.op === 'update' && e.bookId === 'book-1' && e.readiness?.status === 'complete',
+        ),
+      ).toBe(true)
+
+      // Same effective object identity → ensure.state + refresh.truth.
+      const ensure = testState.ensureCalls.at(-1)!
+      expect(testState.lastHydratedTruth).not.toBeNull()
+      expect(ensure.state).toBe(testState.lastHydratedTruth)
+      expect(testState.lastRefreshTruth).toBe(testState.lastHydratedTruth)
+      expect(ensure.state).toBe(testState.lastRefreshTruth)
+    })
+
+    it('cache-hit materializeBackground ensure uses retained metadata foundationVersion', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b', foundationVersion: 2 }))
+      await bookManager.open(rootA)
+      await bookManager.materializeBackground(rootB)
+
+      testState.ensureCalls.length = 0
+      testState.readinessOrder.length = 0
+      await bookManager.materializeBackground(rootB)
+
+      expect(testState.ensureCalls.at(-1)?.bookId).toBe('book-b')
+      expect(testState.ensureCalls.at(-1)?.foundationVersion).toBe(2)
+      expect(
+        testState.readinessOrder.some(
+          (e) =>
+            e.op === 'set'
+            && e.bookId === 'book-b'
+            && e.readiness?.blockers?.[0]?.code === 'migration_pending',
+        ),
+      ).toBe(true)
+    })
+
+    it('cache-hit materializeBackground probes bindings once; does not leave migration_pending if probe would flip', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+      const resolvedB = path.resolve(rootB)
+
+      await bookManager.open(rootA)
+      await bookManager.materializeBackground(rootB)
+
+      let probeCalls = 0
+      bookManager.setRunBindingsProbe((bookId) => {
+        if (bookId !== 'book-b') return false
+        probeCalls += 1
+        // First call: idle (allow refresh). A second call would flip to live —
+        // pre-fix helper would soft-return and leave migration_pending.
+        return probeCalls > 1
+      })
+
+      testState.refreshOrder.length = 0
+      testState.ensureCalls.length = 0
+      testState.readinessOrder.length = 0
+      await bookManager.materializeBackground(rootB)
+
+      expect(probeCalls).toBe(1)
+      expect(testState.refreshOrder).toEqual([
+        `recoverAll:${resolvedB}`,
+        `snapshot.reloadFromDisk:${resolvedB}`,
+        `codex.reloadFromDisk:${resolvedB}`,
+        `proposal.reloadFromDisk:${resolvedB}`,
+        'hydrateRuntimeState',
+        'ensureLegacyCodexMigration',
+        'pipeline.refreshAfterBookDiskReload',
+      ])
+      expect(testState.ensureCalls).toHaveLength(1)
+      expect(testState.readinessByBookId.get('book-b')).toEqual({ status: 'complete' })
+    })
+
+    it('cache-hit ensure failure leaves migration_pending and does not refresh Pipeline', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir)
+      const resolved = path.resolve(rootDir)
+      await bookManager.open(rootDir)
+      const pipe = testState.pipelineInstances.at(-1)!
+      const stateBefore = pipe.runtimeState()
+      pipe.refreshAfterBookDiskReload.mockClear()
+
+      testState.ensureThrowMessage = 'ensure boom'
+      testState.readinessOrder.length = 0
+      await expect(bookManager.open(rootDir)).rejects.toThrow(/ensure boom/)
+
+      expect(pipe.refreshAfterBookDiskReload).not.toHaveBeenCalled()
+      expect(pipe.runtimeState()).toBe(stateBefore)
+      expect(testState.readinessByBookId.get('book-1')).toEqual({
+        status: 'blocked',
+        blockers: [
+          {
+            code: 'migration_pending',
+            message: 'Legacy Codex migration ensure is pending',
+          },
+        ],
+      })
+      expect(testState.refreshOrder).toContain(`recoverAll:${resolved}`)
+      expect(testState.refreshOrder).not.toContain('pipeline.refreshAfterBookDiskReload')
+    })
+
+    it('cache-hit open rejects fresh bookId mismatch before reload/ensure', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-1' }))
+      const resolved = path.resolve(rootDir)
+      await bookManager.open(rootDir)
+      const pipe = testState.pipelineInstances.at(-1)!
+      pipe.refreshAfterBookDiskReload.mockClear()
+      testState.ensureCalls.length = 0
+
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-other' }))
+      testState.refreshOrder.length = 0
+      await expect(bookManager.open(rootDir)).rejects.toThrow(/bookId identity mismatch/)
+
+      expect(pipe.refreshAfterBookDiskReload).not.toHaveBeenCalled()
+      expect(testState.ensureCalls).toHaveLength(0)
+      expect(testState.refreshOrder.some((s) => s.includes('snapshot.reload'))).toBe(false)
+      expect(bookManager.instanceForRoot(resolved)).not.toBeNull()
+      expect(testState.readinessByBookId.get('book-1')?.status).toBe('blocked')
+    })
+
+    it('live soft-skip does not mutate readiness', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-live' }))
+      bookManager.setRunBindingsProbe((id) => id === 'book-live')
+      await bookManager.open(rootDir)
+      expect(testState.readinessByBookId.get('book-live')?.status).toBe('complete')
+
+      testState.readinessOrder.length = 0
+      testState.refreshOrder.length = 0
+      await bookManager.open(rootDir)
+
+      expect(testState.refreshOrder).toEqual([])
+      expect(testState.readinessOrder).toEqual([])
+      expect(testState.readinessByBookId.get('book-live')).toEqual({ status: 'complete' })
+    })
+
+    it('cache success maps readyForGeneration false → blocked; true → complete', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-map' }))
+      await bookManager.open(rootDir)
+
+      testState.ensureReady = false
+      testState.ensureBlockers = [{ code: 'codex_block', message: 'blocked entry' }]
+      await bookManager.open(rootDir)
+      expect(testState.readinessByBookId.get('book-map')).toEqual({
+        status: 'blocked',
+        blockers: [{ code: 'codex_block', message: 'blocked entry' }],
+      })
+
+      testState.ensureReady = true
+      testState.ensureBlockers = []
+      await bookManager.open(rootDir)
+      expect(testState.readinessByBookId.get('book-map')).toEqual({ status: 'complete' })
+    })
+
+    it('evictInstance / close clears host readiness', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+      await bookManager.open(rootA)
+      expect(testState.readinessByBookId.has('book-a')).toBe(true)
+
+      await bookManager.open(rootB)
+      expect(testState.readinessByBookId.has('book-a')).toBe(false)
+      expect(testState.clearBookGenerationReadiness).toHaveBeenCalledWith('book-a')
+      expect(testState.readinessByBookId.has('book-b')).toBe(true)
+
+      bookManager.close()
+      expect(testState.readinessByBookId.has('book-b')).toBe(false)
+      expect(testState.clearBookGenerationReadiness).toHaveBeenCalledWith('book-b')
     })
   })
 })
