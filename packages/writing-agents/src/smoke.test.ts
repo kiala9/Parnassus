@@ -97,13 +97,15 @@ const WRITER_CANNED = `=== CHAPTER_TITLE ===
 红点
 
 === CHAPTER_CONTENT ===
-林秋蹲在文书房的窗外，夜风从瓦片缝里钻进来，凉得他的指节发白。
+林秋来到文书房窗外。夜风从瓦片缝里钻进来，凉得他的指节发白。
 
 他翻了三本名册才找到那一页。父亲的名字写在末尾，被一个红点盖住。
 
-红点不大，墨色已经发干。但林秋知道，这种红点在杂役院只用来标三种人。
+父亲案卷中红点线索出现。
 
-他撕下那一页，揣进怀里。窗外，更夫的梆子刚响过三声。
+红点不大，墨色已经发干。林秋知道父亲名字旁有红点。这样的红点在杂役院只用来标三种人。
+
+他撕下那一页，揣进怀里。林秋持有撕下的父亲名字残纸。窗外，更夫的梆子刚响过三声。
 
 他没听见身后那双眼睛是从哪个时辰开始盯着他的。
 
@@ -115,14 +117,26 @@ const EXTRACTOR_CANNED = JSON.stringify({
     {
       character: "林秋",
       action: "夜探文书房，翻名册找到父亲名字旁的红点",
+      currentState: "持有撕下的父亲名字残纸",
       scene: "文书房窗外",
+      evidenceQuote: "林秋持有撕下的父亲名字残纸。",
     },
   ],
   locationChanges: [
-    { character: "林秋", from: "杂役院", to: "文书房窗外" },
+    {
+      character: "林秋",
+      from: "杂役院",
+      to: "文书房窗外",
+      evidenceQuote: "林秋来到文书房窗外。",
+    },
   ],
   resourceChanges: [
-    { character: "林秋", delta: "+1 残纸（撕下的父亲名字页）", source: "文书房名册" },
+    {
+      character: "林秋",
+      delta: "+1 残纸（撕下的父亲名字页）",
+      source: "文书房名册",
+      evidenceQuote: "他撕下那一页，揣进怀里。",
+    },
   ],
   relationshipChanges: [],
   emotionChanges: [],
@@ -131,21 +145,50 @@ const EXTRACTOR_CANNED = JSON.stringify({
       character: "林秋",
       learned: "父亲名字旁有红点",
       source: "亲眼看见名册",
+      evidenceQuote: "林秋知道父亲名字旁有红点。",
     },
   ],
   plotThreadActivity: [
     {
       kind: "advanced",
       hookId: "H001",
-      progress: "红点首次落地",
+      progress: "红点线索出现",
+      evidenceQuote: "父亲案卷中红点线索出现。",
     },
     {
       kind: "new",
       description: "暗中盯着林秋的眼睛",
+      evidenceQuote: "他没听见身后那双眼睛是从哪个时辰开始盯着他的。",
     },
   ],
-  timeMarkers: [{ marker: "更夫三声", spans: "约凌晨" }],
+  timeMarkers: [{ marker: "更夫三声", spans: "约凌晨", evidenceQuote: "窗外，更夫的梆子刚响过三声。" }],
   physicalState: [],
+  evidenceCatalog: [
+    {
+      ref: "locationChanges/0",
+      category: "locationChanges",
+      index: 0,
+      quote: "林秋来到文书房窗外。",
+    },
+    {
+      ref: "characterActions/0",
+      category: "characterActions",
+      index: 0,
+      quote: "林秋持有撕下的父亲名字残纸。",
+    },
+    {
+      ref: "informationFlow/0",
+      category: "informationFlow",
+      index: 0,
+      quote: "林秋知道父亲名字旁有红点。",
+    },
+    {
+      ref: "plotThreadActivity/0",
+      category: "plotThreadActivity",
+      index: 0,
+      quote: "父亲案卷中红点线索出现。",
+    },
+  ],
 });
 
 const RECONCILER_CANNED = JSON.stringify({
@@ -153,42 +196,6 @@ const RECONCILER_CANNED = JSON.stringify({
   delta: {
     chapter: 1,
     worldClockPatch: { currentChapter: 1 },
-    characterOps: {
-      upsert: [
-        {
-          id: "lin-qiu",
-          name: "林秋",
-          role: "protagonist",
-          tags: ["杂役"],
-          currentLocation: "文书房窗外",
-          currentState: "持有撕下的父亲名字残纸",
-          knownInfo: ["父亲名字旁有红点"],
-          unknownInfo: [],
-        },
-      ],
-      remove: [],
-    },
-    hookOps: {
-      upsert: [
-        {
-          id: "H001",
-          description: "父亲名字旁的红点",
-          status: "near_payoff",
-          type: "mystery",
-          startChapter: 0,
-          lastAdvancedChapter: 1,
-          expectedPayoff: "解释红点含义并把父亲案卷扩到完整真相",
-          payoffTiming: "mid-arc",
-          promoted: true,
-          coreHook: true,
-          dependsOn: [],
-          notes: "本章首次在文书房落地",
-        },
-      ],
-      mention: [],
-      resolve: [],
-      defer: [],
-    },
     summaryAppends: [
       {
         chapter: 1,
@@ -196,15 +203,57 @@ const RECONCILER_CANNED = JSON.stringify({
         characters: ["林秋"],
         events: "林秋夜探文书房，翻出父亲名字旁的红点并撕下残纸",
         stateChanges: "持有残纸；知晓红点存在",
-        hookActivity: "H001 → near_payoff",
+        hookActivity: "H001 → progressing",
         mood: "压抑+紧张",
         chapterType: "opening",
       },
     ],
     notes: [],
   },
+  codexMutations: [
+    {
+      action: "update",
+      kind: "character",
+      target: "林秋",
+      patch: {
+        kind: "character",
+        ops: [{ op: "set", field: "data.currentLocation", value: "文书房窗外" }],
+      },
+      evidence: { refs: ["locationChanges/0"] },
+    },
+    {
+      action: "update",
+      kind: "character",
+      target: "林秋",
+      patch: {
+        kind: "character",
+        ops: [{ op: "set", field: "data.currentState", value: "持有撕下的父亲名字残纸" }],
+      },
+      evidence: { refs: ["characterActions/0"] },
+    },
+    {
+      action: "update",
+      kind: "character",
+      target: "林秋",
+      patch: {
+        kind: "character",
+        ops: [{ op: "appendUnique", field: "data.knownInfo", value: "父亲名字旁有红点" }],
+      },
+      evidence: { refs: ["informationFlow/0"] },
+    },
+    {
+      action: "update",
+      kind: "hook",
+      target: "父亲案卷",
+      patch: {
+        kind: "hook",
+        ops: [{ op: "set", field: "data.hookStatus", value: "progressing" }],
+      },
+      evidence: { refs: ["plotThreadActivity/0"] },
+    },
+  ],
   rationale:
-    "H001 从 planted 推进到 near_payoff：本章红点真正落到名册可见位置；新角色 lin-qiu 首次入库；新候选'暗中盯着的眼睛'放进 notes 等下游分配 hook id。",
+    "H001 从 planted 推进到 progressing；规范角色林秋状态更新。",
 });
 
 // Subproject F: AuditorAgent is now an orchestrator that fans out to 5
@@ -331,9 +380,27 @@ function buildBook(): {
   const codexDir = mkdtempSync(join(tmpdir(), "muses-smoke-codex-"));
   const codexStore = CodexStore.load(codexDir);
   codexStore.create({
+    kind: "character",
+    id: "codex:character:lin-qiu",
+    name: "林秋",
+    legacyKeys: ["characters/lin-qiu"],
+    status: "active",
+    source: "manual",
+    aliases: [],
+    tags: ["杂役"],
+    data: {
+      role: "protagonist",
+      currentLocation: "杂役院",
+      currentState: "藏锋",
+      knownInfo: [],
+      unknownInfo: [],
+    },
+  });
+  codexStore.create({
     kind: "hook",
     id: "codex:hook:h001",
     name: "父亲案卷",
+    aliases: ["父亲的名字"],
     legacyKeys: ["hooks/H001"],
     status: "active",
     source: "manual",
@@ -506,6 +573,9 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
       candidates: extractResult,
       currentTruth: pipeline.runtimeState(),
     });
+    const pendingProposal = pipeline.pendingProposalView();
+    expect(pendingProposal?.codexEmission?.diagnostics).toEqual([]);
+    expect(pendingProposal?.codexEmission?.intents).toHaveLength(4);
     await pipeline.audit({
       chapterNumber: 1,
       chapterTitle: writeResult.chapterTitle,
@@ -521,7 +591,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
       true,
     );
     expect(newState.hooks.find((h: Hook) => h.id === "H001")?.status).toBe(
-      "near_payoff",
+      "progressing",
     );
     expect(newState.summaries).toHaveLength(1);
     expect(snapshotStore.size()).toBe(1);
@@ -561,9 +631,9 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     const { pipeline, bus } = book;
     // Use a non-opening tag — the writer route is opening-only, so other
     // chapter tags will hit the router fallback.
-    pipeline.beginChapter(2, "buildup");
+    pipeline.beginChapter(1, "buildup");
     const planResult = (await pipeline.plan({
-      chapterNumber: 2,
+      chapterNumber: 1,
     })) as PlannerOutput;
     pipeline.approvePlanMemo(); // Subproject E
     const composeResult = (await pipeline.compose({

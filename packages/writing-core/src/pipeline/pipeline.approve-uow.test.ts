@@ -342,6 +342,35 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     expect(pipe.getLastApproveCodexChangedIds().length).toBeGreaterThan(0);
   });
 
+  it("UoW parity: does not populate canonical store or runtime state from legacy characterOps without checkpointOps", async () => {
+    const h = buildFsBook();
+    const proposal = makeProposal(3);
+    delete proposal.codexOps;
+    registerAgents(h.registry, proposal);
+
+    const pipe = new Pipeline({
+      bus: h.bus,
+      router: h.router,
+      snapshotStore: h.snapshotStore,
+      registry: h.registry,
+      runtime: h.runtime,
+      bookId: "book-uow-parity",
+      initialState: emptyRuntimeState(),
+      codexStore: h.codexStore,
+      codexProposalStore: h.codexProposalStore,
+      bookTransactionContext: {
+        coordinator: h.coordinator,
+        chapterContentVersionStore: h.chapterContentVersionStore,
+      },
+    });
+
+    await driveToDecision(pipe);
+    const state = pipe.approve();
+
+    expect(state.characters).toEqual([]);
+    expect(h.codexStore.list()).toEqual([]);
+  });
+
   it("generatedAt=t: StatePatchProposal still accepts; journal appliedAt is canonical ISO; list+rewind ok", async () => {
     const approvalNow = "2026-07-20T12:34:56.789Z";
     vi.useFakeTimers();

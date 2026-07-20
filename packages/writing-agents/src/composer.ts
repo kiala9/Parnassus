@@ -217,8 +217,7 @@ export class ComposerAgent
   ): Promise<ComposerOutput> {
     const plannedChapter = input.plan.frontmatter.chapter;
     if (
-      input.runtimeState.codexSeeded
-      && input.codex !== undefined
+      input.codex !== undefined
       && ctx.chapter > 0
       && plannedChapter !== ctx.chapter
     ) {
@@ -257,12 +256,7 @@ export class ComposerAgent
     // Compile the canonical Writer package exactly once. Codex is deliberately
     // absent from compileContext above: longTerm/ruleStack/relevantRoles must
     // not become parallel truth channels.
-    // A CodexStore exists for every opened book, including legacy V1 books
-    // that have not completed the one-time seed/migration yet.  Presence of
-    // `input.codex` therefore does not by itself mean Codex is canonical.
-    // Keep the single legacy compatibility path until the runtime truth says
-    // the book has switched to Codex SSOT.
-    const writerCodexContext = !state.codexSeeded || input.codex === undefined
+    const writerCodexContext = input.codex === undefined
       ? undefined
       : compileWriterCodexContext({
           entries: input.codex,

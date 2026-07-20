@@ -265,13 +265,7 @@ describe("ReconcilerAgent typed codex emission", () => {
     }, buildCtx(runtime));
 
     expect(proposal.codexOps).toBeUndefined();
-    expect(proposal.codexEmission).toBeUndefined();
-    expect(proposal.jsonDelta.characterOps?.upsert[0]).toMatchObject({
-      id: "lin",
-      name: "林惊蛰",
-      currentLocation: "北境",
-      currentState: "受伤",
-    });
+    expect(proposal.codexEmission).toBeDefined();
   });
 
   it("fails loud without readModel even when the book is not seeded", async () => {

@@ -285,7 +285,7 @@ describe("Pipeline approve codexOps", () => {
     });
   });
 
-  it("keeps omitted codexOps on the legacy applyDelta path", async () => {
+  it("keeps omitted codexOps on the legacy applyDelta path without populating empty codexStore", async () => {
     const h = buildHarness();
     h.registry.register(makeHandler("planner", {}));
     h.registry.register(makeHandler("composer", {}));
@@ -296,16 +296,11 @@ describe("Pipeline approve codexOps", () => {
     h.registry.register(makeHandler("reconciler", proposal));
     h.registry.register(makeHandler("auditor", makeAuditReport(3)));
 
-    const pipe = new Pipeline({ ...h, bookId: "book", initialState: emptyRuntimeState() ,
-    codexStore: emptyCodexFixture.store,
-  });
+    const pipe = new Pipeline({ ...h, bookId: "book", initialState: emptyRuntimeState(), codexStore: emptyCodexFixture.store });
     const state = await driveToApprove(pipe);
 
-    expect(state.characters.find((c) => c.id === "lin")).toMatchObject({
-      id: "lin",
-      name: "林惊蛰",
-      currentLocation: "北境",
-    });
+    expect(state.characters).toEqual([]);
+    expect(emptyCodexFixture.store.list()).toEqual([]);
   });
 
   it("rejects a versionless checkpoint before entering applying so retry remains available", async () => {
@@ -430,7 +425,7 @@ describe("Pipeline approve codexOps", () => {
     );
   });
 
-  it("does not project a partial Codex store over an unseeded V1 runtime delta", async () => {
+  it("projects Codex store over unseeded V1 runtime state upon approve", async () => {
     const store = tmpStore();
     store.upsert({
       kind: "character",
@@ -459,7 +454,7 @@ describe("Pipeline approve codexOps", () => {
 
     expect(state.codexSeeded).toBe(false);
     expect(state.characters).toEqual([
-      expect.objectContaining({ id: "lin", name: "林惊蛰", currentLocation: "北境" }),
+      expect.objectContaining({ id: "partial", name: "半成品条目" }),
     ]);
   });
 
@@ -910,5 +905,81 @@ describe("Pipeline approve codexOps", () => {
       status: "degraded",
       error: expect.stringMatching(/Pipeline\.narrativeReadModelFor: CodexStore unavailable/),
     });
+  });
+
+  it("re-projects codexStore entries into newState upon approve even when codexSeeded is false", async () => {
+    const store = tmpStore();
+    store.create({
+      kind: "character",
+      id: "codex:character:lin",
+      name: "林秋",
+      legacyKeys: ["characters/lin"],
+      status: "active",
+      source: "manual",
+      aliases: [],
+      tags: [],
+      data: {
+        role: "protagonist",
+        currentLocation: "文书房窗外",
+        currentState: "夜探",
+        contrastDetail: "藏锋",
+        knownInfo: [],
+        unknownInfo: [],
+      },
+    });
+
+    const h = buildHarness();
+    h.registry.register(makeHandler("planner", {}));
+    h.registry.register(makeHandler("composer", {}));
+    h.registry.register(makeHandler("writer", { chapterTitle: "章三", chapterText: "正文" }));
+    h.registry.register(makeHandler("extractor", {}));
+    const proposal1 = { ...makeProposal(3) };
+    delete proposal1.codexOps;
+    h.registry.register(makeHandler("reconciler", proposal1));
+    h.registry.register(makeHandler("auditor", makeAuditReport(3)));
+
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-unseeded-approve-reproject",
+      initialState: { ...emptyRuntimeState(), codexSeeded: false },
+      codexStore: store,
+    });
+
+    const newState = await driveToApprove(pipe);
+
+    expect(newState.codexSeeded).toBe(false);
+    expect(newState.characters).toEqual([
+      expect.objectContaining({ id: "lin", name: "林秋", currentLocation: "文书房窗外" }),
+    ]);
+  });
+
+  it("clears stale runtime truth upon approve when codexStore is empty even if proposal has legacy characterOps", async () => {
+    const store = tmpStore();
+    const h = buildHarness();
+    h.registry.register(makeHandler("planner", {}));
+    h.registry.register(makeHandler("composer", {}));
+    h.registry.register(makeHandler("writer", { chapterTitle: "章三", chapterText: "正文" }));
+    h.registry.register(makeHandler("extractor", {}));
+    const proposal2 = { ...makeProposal(3) };
+    delete proposal2.codexOps; // retains legacy proposal2.jsonDelta.characterOps
+    h.registry.register(makeHandler("reconciler", proposal2));
+    h.registry.register(makeHandler("auditor", makeAuditReport(3)));
+
+    const pipe = new Pipeline({
+      ...h,
+      bookId: "book-empty-store-reproject",
+      initialState: {
+        ...emptyRuntimeState(),
+        codexSeeded: false,
+        characters: [{ id: "stale-char", name: "旧角色", role: "ally", tags: [], currentLocation: "旧地", currentState: "旧态", knownInfo: [], unknownInfo: [] }],
+      },
+      codexStore: store,
+    });
+
+    const newState = await driveToApprove(pipe);
+
+    expect(newState.codexSeeded).toBe(false);
+    expect(newState.characters).toEqual([]);
+    expect(store.list()).toEqual([]);
   });
 });

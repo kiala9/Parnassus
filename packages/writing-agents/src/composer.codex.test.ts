@@ -242,13 +242,7 @@ describe("ComposerAgent codex consumption", () => {
 
     const out = await new ComposerAgent().invoke(
       {
-        // Legacy checkpoints can carry a stale plan chapter. The strict
-        // mismatch guard is a Codex reveal-boundary guard and must not break
-        // this unseeded Writer path before migration completes.
-        plan: {
-          ...buildPlan(),
-          frontmatter: { ...buildPlan().frontmatter, chapter: 99 },
-        },
+        plan: buildPlan(),
         runtimeState: state,
         // BookManager always installs a CodexStore, even before migration.
         codex: [],
@@ -257,15 +251,33 @@ describe("ComposerAgent codex consumption", () => {
       buildCtx(),
     );
 
-    expect(out.writerCodexContext).toBeUndefined();
-    expect(out.contextPackage.relevantRoles).toEqual([
-      expect.objectContaining({ name: "LEGACY", content: "旧角色内容" }),
-    ]);
+    expect(out.writerCodexContext).toBeDefined();
+    expect(out.writerCodexContext?.selectedCharacters).toEqual([]);
+    // Unseeded + Codex gets canonical package and must NOT walk legacy runtime roles.
+    expect(out.contextPackage.relevantRoles).toEqual([]);
     // Empty Codex projection → no character entities in compile path.
     expect(out.contextPackage.relevantCharacters).toEqual([]);
     // Secrets are Codex-projected: empty store → no RuntimeState secret leak.
     expect(out.ruleStack.hard.join("\n")).not.toContain("只有旧链路保存的真相");
     expect(JSON.stringify(out)).not.toContain("只有旧链路保存的真相");
+  });
+
+  it("rejects mismatched plan chapter when codex is supplied even if codexSeeded=false", async () => {
+    const state = buildState({ codexSeeded: false });
+    await expect(
+      new ComposerAgent().invoke(
+        {
+          plan: {
+            ...buildPlan(),
+            frontmatter: { ...buildPlan().frontmatter, chapter: 99 },
+          },
+          runtimeState: state,
+          codex: [],
+          readModel: buildNarrativeReadModel({ state, codexEntries: [] }),
+        } as ComposerInput,
+        buildCtx(),
+      ),
+    ).rejects.toThrow(/ComposerAgent: plan chapter 99 does not match runtime chapter /);
   });
 
   it("materializes Codex-native hooks from the read model", async () => {

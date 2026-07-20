@@ -3625,11 +3625,7 @@ export class Pipeline {
         batchChangedIds.push(...autoTransaction.changedIds);
       }
 
-      if (
-        this.codexStore
-        && this.codexStore.list().length > 0
-        && (newState.codexSeeded || checkpointCodexOps.length > 0)
-      ) {
+      if (this.codexStore) {
         const projected = projectCodexToRuntimeState(this.codexStore.list(), newState);
         newState = {
           ...newState,
@@ -5425,10 +5421,7 @@ export class Pipeline {
     const transforms = this.applyApprovePureStateTransforms(newState, chapterNumber);
     newState = transforms.newState;
 
-    if (
-      stageA.finalEntries.length > 0
-      && (newState.codexSeeded || args.approvedCheckpointCodexOps.length > 0)
-    ) {
+    if (this.codexStore) {
       const projected = projectCodexToRuntimeState(stageA.finalEntries, newState);
       newState = {
         ...newState,

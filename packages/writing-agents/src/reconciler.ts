@@ -78,7 +78,7 @@ export class ReconcilerAgent extends BaseAgent<
       ``,
     ];
 
-    if (input.currentTruth.codexSeeded && input.codexStore) {
+    if (input.codexStore) {
       lines.push(
         `## Canonical Codex 目标（只按 name / aliases 引用，不要抄写 id/version）`,
         "```json",
@@ -154,7 +154,7 @@ export class ReconcilerAgent extends BaseAgent<
       preflight.conflictingNewFactIds,
     );
     const generatedAt = nowIso();
-    const codexEmission = input.codexStore && input.currentTruth.codexSeeded
+    const codexEmission = input.codexStore
       ? buildReconcilerCodexEmission({
           rawDrafts: parsed.codexMutations,
           entries: input.codexStore.list(),
