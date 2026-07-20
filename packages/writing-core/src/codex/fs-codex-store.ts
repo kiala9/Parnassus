@@ -179,9 +179,34 @@ export class CodexStore {
 
   static load(bookRoot: string): CodexStore {
     const store = new CodexStore(bookRoot);
-    const dir = store.codexDir();
-    store.loadForensicMeta();
-    if (!existsSync(dir)) return store;
+    store.hydrateFromDisk();
+    return store;
+  }
+
+  /**
+   * Re-read canonical codex files into this store instance (object identity
+   * preserved for Pipeline / BookManager holders).
+   *
+   * Loads fully into a temporary CodexStore first; only on success replaces
+   * entries / index / activeForensics in-memory. A failed load leaves this
+   * instance's memory untouched (disk may still quarantine corrupt files,
+   * same as `load`).
+   */
+  reloadFromDisk(): void {
+    const temp = new CodexStore(this.bookRoot);
+    temp.hydrateFromDisk();
+    this.replaceMemoryFrom(temp);
+  }
+
+  /**
+   * Populate this instance from disk (entries + forensics). May quarantine
+   * corrupt basenames on disk. Does not clear pre-existing memory first —
+   * callers that need a clean slate use a fresh instance or reloadFromDisk.
+   */
+  private hydrateFromDisk(): void {
+    const dir = this.codexDir();
+    this.loadForensicMeta();
+    if (!existsSync(dir)) return;
     for (const name of readdirSync(dir)) {
       if (!name.endsWith(".json") || name.startsWith(".")) continue;
       try {
@@ -191,20 +216,34 @@ export class CodexStore {
           // Valid payload under the wrong canonical filename is still corrupt truth.
           const expectedName = codexEntryFilename(parsed.data.id);
           if (expectedName !== name) {
-            store.quarantine(name);
+            this.quarantine(name);
             continue;
           }
-          store.put(parsed.data);
+          this.put(parsed.data);
           // Successful load of a previously corrupt canonical filename repairs it.
-          store.clearForensicIfRepaired(name);
+          this.clearForensicIfRepaired(name);
         } else {
-          store.quarantine(name);
+          this.quarantine(name);
         }
       } catch {
-        store.quarantine(name);
+        this.quarantine(name);
       }
     }
-    return store;
+  }
+
+  /** Atomic in-memory takeover from a fully hydrated peer (same bookRoot). */
+  private replaceMemoryFrom(source: CodexStore): void {
+    this.entries.clear();
+    this.index.byId.clear();
+    this.index.byKind.clear();
+    this.index.byName.clear();
+    this.activeForensics.clear();
+    for (const entry of source.entries.values()) {
+      this.put(entry);
+    }
+    for (const [basename, abs] of source.activeForensics) {
+      this.activeForensics.set(basename, abs);
+    }
   }
 
   /** Collision-safe forensic retention; original basename stays active across restarts. */

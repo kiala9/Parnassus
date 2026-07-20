@@ -617,4 +617,46 @@ describe("CodexProposalStore", () => {
       expect(store.read("solo")?.status).toBe("pending");
     });
   });
+
+  describe("reloadFromDisk", () => {
+    it("preserves object identity and reflects external disk writes", () => {
+      const store = CodexProposalStore.load(bookRoot);
+      store.create(proposal("p-old"));
+      const holder = store;
+
+      // External writer drops a new proposal file (UoW path).
+      const id = "p-external";
+      const payload = proposal(id, "2026-07-20T00:00:00.000Z");
+      const hash = createHash("sha1").update(id).digest("hex").slice(0, 12);
+      const fileName = `${id}-${hash}.json`;
+      const dir = join(bookRoot, ".swarm", "codex-proposals");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, fileName),
+        `${JSON.stringify(payload, null, 2)}\n`,
+        "utf-8",
+      );
+
+      store.reloadFromDisk();
+      expect(store).toBe(holder);
+      expect(store.read("p-old")?.id).toBe("p-old");
+      expect(store.read("p-external")?.id).toBe("p-external");
+      expect(store.list().map((p) => p.id).sort()).toEqual(["p-external", "p-old"]);
+    });
+
+    it("failed load does not pollute existing memory", () => {
+      const store = CodexProposalStore.load(bookRoot);
+      store.create(proposal("keep-me"));
+      expect(store.read("keep-me")?.id).toBe("keep-me");
+
+      // Plant a corrupt proposal file so hydrate throws after quarantine.
+      const dir = join(bookRoot, ".swarm", "codex-proposals");
+      writeFileSync(join(dir, "broken.json"), "{not-json", "utf-8");
+
+      expect(() => store.reloadFromDisk()).toThrow(/quarantined invalid/i);
+      // Prior memory intact — same identity, same entry.
+      expect(store.read("keep-me")?.id).toBe("keep-me");
+      expect(store.list().map((p) => p.id)).toEqual(["keep-me"]);
+    });
+  });
 });

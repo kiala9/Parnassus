@@ -73,8 +73,26 @@ export class CodexProposalStore {
 
   static load(bookRoot: string): CodexProposalStore {
     const store = new CodexProposalStore(bookRoot);
-    const dir = store.rootDir();
-    if (!storeFs.existsSync(dir)) return store;
+    store.hydrateFromDisk();
+    return store;
+  }
+
+  /**
+   * Re-read proposal files into this store instance (object identity preserved).
+   *
+   * Fully loads/validates into a temporary store first; only on success replaces
+   * the in-memory map. Load failure (e.g. quarantined invalid files) throws and
+   * leaves this instance's memory untouched.
+   */
+  reloadFromDisk(): void {
+    const temp = new CodexProposalStore(this.bookRoot);
+    temp.hydrateFromDisk();
+    this.replaceMemoryFrom(temp);
+  }
+
+  private hydrateFromDisk(): void {
+    const dir = this.rootDir();
+    if (!storeFs.existsSync(dir)) return;
 
     const failures: string[] = [];
     let bookId: string | undefined;
@@ -86,32 +104,32 @@ export class CodexProposalStore {
       try {
         input = JSON.parse(storeFs.readFileSync(join(dir, fileName), "utf-8"));
       } catch {
-        store.quarantine(fileName);
+        this.quarantine(fileName);
         failures.push(`${fileName}: invalid JSON`);
         continue;
       }
 
       const parsed = CodexChangeProposalSchema.safeParse(input);
       if (!parsed.success) {
-        store.quarantine(fileName);
+        this.quarantine(fileName);
         failures.push(`${fileName}: schema validation failed`);
         continue;
       }
-      if (store.proposals.has(parsed.data.id)) {
-        store.quarantine(fileName);
+      if (this.proposals.has(parsed.data.id)) {
+        this.quarantine(fileName);
         failures.push(`${fileName}: duplicate proposal id ${parsed.data.id}`);
         continue;
       }
       if (bookId === undefined) {
         bookId = parsed.data.bookId;
       } else if (parsed.data.bookId !== bookId) {
-        store.quarantine(fileName);
+        this.quarantine(fileName);
         failures.push(
           `${fileName}: cross-book id ${parsed.data.bookId} (store book ${bookId})`,
         );
         continue;
       }
-      store.put(parsed.data);
+      this.put(parsed.data);
     }
 
     if (failures.length > 0) {
@@ -119,8 +137,13 @@ export class CodexProposalStore {
         `CodexProposalStore.load: quarantined invalid proposal files under ${dir}: ${failures.join("; ")}`,
       );
     }
+  }
 
-    return store;
+  private replaceMemoryFrom(source: CodexProposalStore): void {
+    this.proposals.clear();
+    for (const [id, proposal] of source.proposals) {
+      this.proposals.set(id, structuredClone(proposal));
+    }
   }
 
   create(input: unknown): CodexChangeProposal {

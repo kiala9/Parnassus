@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { CodexStore } from "./fs-codex-store.js";
@@ -344,5 +351,74 @@ describe("CodexStore.applyOps + archive + delete + integrity", () => {
     expect(store.get(a.id)?.version).toBe(1);
     expect(store.get(a.id)?.status).toBe("active");
     expect(() => store.delete("codex:character:missing", 1)).toThrow(/missing/i);
+  });
+});
+
+describe("CodexStore.reloadFromDisk", () => {
+  let bookRoot: string;
+
+  beforeEach(() => {
+    bookRoot = freshBookRoot();
+  });
+
+  it("preserves object identity and sees external disk writes", () => {
+    writeEntry(bookRoot, charA);
+    const store = CodexStore.load(bookRoot);
+    const holder = store; // Pipeline-style shared reference
+    expect(store.get("codex:character:a")?.name).toBe("沈砚");
+
+    // External UoW wrote a new entry + updated name on disk without going through this instance.
+    writeEntry(bookRoot, {
+      ...charA,
+      name: "沈砚·改",
+      version: 2,
+      updatedAt: "t2",
+    });
+    writeEntry(bookRoot, {
+      id: "codex:glossary:new",
+      kind: "glossary",
+      name: "新词",
+      version: 1,
+      aliases: [],
+      tags: [],
+      status: "active",
+      links: [],
+      source: "manual",
+      legacyKeys: [],
+      createdAt: "t",
+      updatedAt: "t",
+      data: { fields: {} },
+    });
+
+    store.reloadFromDisk();
+    expect(store).toBe(holder);
+    expect(store.get("codex:character:a")?.name).toBe("沈砚·改");
+    expect(store.get("codex:character:a")?.version).toBe(2);
+    expect(store.get("codex:glossary:new")?.name).toBe("新词");
+    expect(store.byKind("glossary").map((e) => e.id)).toEqual([
+      "codex:glossary:new",
+    ]);
+  });
+
+  it("replaces memory wholesale — removed disk entries disappear from list", () => {
+    writeEntry(bookRoot, charA);
+    writeEntry(bookRoot, {
+      ...charA,
+      id: "codex:glossary:g",
+      kind: "glossary",
+      name: "G",
+      aliases: [],
+      data: { fields: {} },
+    });
+    const store = CodexStore.load(bookRoot);
+    expect(store.list()).toHaveLength(2);
+
+    // Simulate disk after transaction deleted glossary file (only char remains).
+    const gFile = join(bookRoot, ".swarm", "codex", codexEntryFilename("codex:glossary:g"));
+    rmSync(gFile, { force: true });
+
+    store.reloadFromDisk();
+    expect(store.list().map((e) => e.id)).toEqual(["codex:character:a"]);
+    expect(store.get("codex:glossary:g")).toBeNull();
   });
 });
