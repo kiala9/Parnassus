@@ -44,6 +44,7 @@ export * from "./codex/codex-auto-journal-store.js";
 export * from "./codex/codex-auto-rewind.js";
 export * from "./codex/codex-proposal-rewind.js";
 export * from "./codex/checkpoint-codex-op.js";
+export * from "./codex/approve-unit-of-work.js";
 export * from "./codex/roles-source.js";
 export {
   buildNarrativeReadModel,
