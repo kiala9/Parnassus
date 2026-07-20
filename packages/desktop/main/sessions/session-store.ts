@@ -211,7 +211,7 @@ export class SessionStore {
     userText: string
     userMetadata?: ChatMessageMetadata
     assistantId?: string
-  }): { userMsgId: string; assistantMsgId: string } {
+  }): { userMsgId: string; assistantMsgId: string; assistantCreatedAt: string } {
     const now = new Date().toISOString()
     const userMsg: ChatMessage = {
       id: genId('msg'),
@@ -250,7 +250,11 @@ export class SessionStore {
       }
       session.updatedAt = now
     })
-    return { userMsgId: userMsg.id, assistantMsgId: assistantMsg.id }
+    return {
+      userMsgId: userMsg.id,
+      assistantMsgId: assistantMsg.id,
+      assistantCreatedAt: assistantMsg.createdAt,
+    }
   }
 
   beginPendingAssistantOnly(input: {
@@ -260,7 +264,7 @@ export class SessionStore {
     assistantId?: string
     versionGroupId?: string
     versionIndex?: number
-  }): { assistantMsgId: string } {
+  }): { assistantMsgId: string; assistantCreatedAt: string } {
     const now = new Date().toISOString()
     const assistantMsg: ChatMessage = {
       id: input.assistantId ?? genId('msg'),
@@ -282,7 +286,10 @@ export class SessionStore {
       })
       session.updatedAt = now
     })
-    return { assistantMsgId: assistantMsg.id }
+    return {
+      assistantMsgId: assistantMsg.id,
+      assistantCreatedAt: assistantMsg.createdAt,
+    }
   }
 
   /**

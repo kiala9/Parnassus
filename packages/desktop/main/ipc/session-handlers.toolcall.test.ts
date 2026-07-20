@@ -39,6 +39,15 @@ vi.mock('electron', () => ({
 vi.mock('../book/book-manager', () => ({ bookManager: bookManagerMock }))
 
 import { dispatchStandalone, wireSessionHandlers } from './session-handlers'
+import {
+  commitAuthorCodexTransactionWith,
+  type AuthorCodexCommitInput,
+} from '../book/author-codex-commit'
+import {
+  BookTransactionCoordinator,
+  BookTransactionManifestStore,
+  CodexStore,
+} from '@muses/writing-core'
 
 describe('session-handlers orchestrator tool-call gate', () => {
   let tmp: string
@@ -57,7 +66,16 @@ describe('session-handlers orchestrator tool-call gate', () => {
     name: string
     args: Record<string, unknown>
     currentBook?: unknown
-  }): Promise<{ assistantText: string; requests: AgentRuntimeRequest[] }> {
+    commitAuthorCodexTransaction?: (commit: AuthorCodexCommitInput) => unknown
+    /** Override the provider tool-call id to model retries / distinct calls. */
+    toolCallId?: string
+  }): Promise<{
+    assistantText: string
+    requests: AgentRuntimeRequest[]
+    broadcast: ReturnType<typeof vi.fn>
+    commits: AuthorCodexCommitInput[]
+  }> {
+    const commits: AuthorCodexCommitInput[] = []
     const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
     const bus = new EventBus()
     const provider = {
@@ -84,7 +102,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
           toolCalls: [
             {
               type: 'toolCall',
-              id: `call-${input.name}`,
+              id: input.toolCallId ?? `call-${input.name}`,
               name: input.name,
               arguments: input.args,
             },
@@ -109,7 +127,17 @@ describe('session-handlers orchestrator tool-call gate', () => {
 
     wireSessionHandlers({
       store,
-      bookManager: { getCurrent: () => input.currentBook ?? null } as never,
+      bookManager: {
+        getCurrent: () => input.currentBook ?? null,
+        ...(input.commitAuthorCodexTransaction
+          ? {
+              commitAuthorCodexTransaction: (commit: AuthorCodexCommitInput) => {
+                commits.push(commit)
+                return input.commitAuthorCodexTransaction!(commit)
+              },
+            }
+          : {}),
+      } as never,
       providerStore: providerStore as never,
       pipelineHost: { buildAgentRuntime: () => runtime },
       bus,
@@ -125,6 +153,8 @@ describe('session-handlers orchestrator tool-call gate', () => {
     return {
       assistantText: (appended as { assistantMsg: { content: string } }).assistantMsg.content,
       requests,
+      broadcast,
+      commits,
     }
   }
 
@@ -894,103 +924,10 @@ describe('session-handlers orchestrator tool-call gate', () => {
     expect(applySecretDelta).not.toHaveBeenCalled()
   })
 
-  it('PM-6 recordSecret routes to pipeline.applySecretDelta and returns id', async () => {
-    const runtimeState = {
-      ...emptyRuntimeState(),
-      worldClock: { currentChapter: 7 },
-    }
-    let captured: RuntimeStateDelta | undefined
-    const currentBook = {
-      summary: { path: join(tmp, 'book'), bookId: 'b1' },
-      pipeline: {
-        runtimeState: () => runtimeState,
-        dispatchStandalone: async () => ({}),
-        applySecretDelta: (delta: RuntimeStateDelta) => {
-          captured = delta
-          return { ...runtimeState, secrets: delta.secretOps?.upsert ?? [] }
-        },
-      },
-    }
-
-    const { assistantText } = await runApprovedToolCall({
-      name: 'recordSecret',
-      args: { text: '凶手是管家老周', revealChapter: 12, kind: 'culprit' },
-      currentBook,
-    })
-
-    expect(captured?.secretOps?.upsert[0]).toMatchObject({
-      text: '凶手是管家老周',
-      revealChapter: 12,
-      kind: 'culprit',
-      status: 'hidden',
-    })
-    expect(assistantText).toContain('id=secret-')
-  })
-
-  it('PM-6 recordClue rejects missing required fields', async () => {
-    const runtimeState = {
-      ...emptyRuntimeState(),
-      worldClock: { currentChapter: 7 },
-      secrets: [
-        {
-          id: 'secret-1',
-          text: '凶手是管家老周',
-          revealChapter: 12,
-          status: 'hidden' as const,
-          clues: [],
-          createdAt: '2026-06-03T00:00:00.000Z',
-        },
-      ],
-    }
-    const applySecretDelta = vi.fn()
-    const currentBook = {
-      summary: { path: join(tmp, 'book'), bookId: 'b1' },
-      pipeline: {
-        runtimeState: () => runtimeState,
-        dispatchStandalone: async () => ({}),
-        applySecretDelta,
-      },
-    }
-
-    const { assistantText } = await runApprovedToolCall({
-      name: 'recordClue',
-      args: { secretId: 'secret-1', text: '鞋印方向不对' },
-      currentBook,
-    })
-
-    expect(assistantText).toContain('ERROR: recordClue requires secretId + text + plantedChapter')
-    expect(applySecretDelta).not.toHaveBeenCalled()
-  })
-
-  it('PM-6 recordClue rejects unknown secretId', async () => {
-    const runtimeState = {
-      ...emptyRuntimeState(),
-      worldClock: { currentChapter: 7 },
-    }
-    const applySecretDelta = vi.fn()
-    const currentBook = {
-      summary: { path: join(tmp, 'book'), bookId: 'b1' },
-      codexStore: { list: () => [] },
-      pipeline: {
-        runtimeState: () => runtimeState,
-        dispatchStandalone: async () => ({}),
-        applySecretDelta,
-      },
-    }
-
-    const { assistantText } = await runApprovedToolCall({
-      name: 'recordClue',
-      args: { secretId: 'missing-secret', text: '鞋印方向不对', plantedChapter: 3 },
-      currentBook,
-    })
-
-    expect(assistantText).toContain('ERROR: unknown secretId: missing-secret')
-    expect(applySecretDelta).not.toHaveBeenCalled()
-  })
-
-  it('PM-6 recordClue routes to pipeline.applySecretDelta and returns clue text', async () => {
-    const codexSecret: CodexEntry = {
-      id: 'codex:secret:secret-1',
+  /** Minimal secret entry the clue path can resolve by its runtime id. */
+  function codexSecretEntry(overrides?: { id?: string; text?: string }): CodexEntry {
+    return {
+      id: overrides?.id ?? 'codex:secret:secret-1',
       kind: 'secret',
       name: '凶手是管家老周',
       version: 1,
@@ -1003,109 +940,568 @@ describe('session-handlers orchestrator tool-call gate', () => {
       createdAt: '2026-06-03T00:00:00.000Z',
       updatedAt: '2026-06-03T00:00:00.000Z',
       data: {
-        text: '凶手是管家老周',
+        text: overrides?.text ?? '凶手是管家老周',
         secretKind: 'culprit',
         revealChapter: 12,
         status: 'hidden',
         clues: [],
         authorApproved: false,
       },
-    }
+    } as CodexEntry
+  }
+
+  function authorBook(input?: {
+    bookId?: string
+    entries?: CodexEntry[]
+    /** Conflicting legacy runtime secrets — the author path must ignore these. */
+    staleRuntimeSecrets?: unknown[]
+  }) {
     const runtimeState = {
       ...emptyRuntimeState(),
       worldClock: { currentChapter: 7 },
-      secrets: [],
+      secrets: (input?.staleRuntimeSecrets ?? []) as never,
     }
-    let captured: RuntimeStateDelta | undefined
-    const currentBook = {
-      summary: { path: join(tmp, 'book'), bookId: 'b1' },
-      codexStore: { list: () => [codexSecret] },
+    return {
+      summary: { path: join(tmp, 'book'), bookId: input?.bookId ?? 'b1' },
+      codexStore: { list: () => input?.entries ?? [] },
       pipeline: {
         runtimeState: () => runtimeState,
         dispatchStandalone: async () => ({}),
-        applySecretDelta: (delta: RuntimeStateDelta) => {
-          captured = delta
-          return { ...runtimeState, secrets: delta.secretOps?.upsert ?? [] }
-        },
+        // Present on purpose: the author path must NOT call it any more.
+        applySecretDelta: vi.fn(),
       },
     }
+  }
 
-    const { assistantText } = await runApprovedToolCall({
+  /** Stand-in for the manager seam: reports one changed id. */
+  function acceptingCommit(changedId = 'codex:secret:new') {
+    return () => ({
+      changedIds: [changedId],
+      entries: [],
+      transaction: { manifest: {}, resumed: false },
+    })
+  }
+
+  it('PM-6 recordSecret commits a Codex transaction and never dual-writes runtime secrets', async () => {
+    const currentBook = authorBook()
+
+    const { assistantText, commits, broadcast } = await runApprovedToolCall({
+      name: 'recordSecret',
+      args: { text: '凶手是管家老周', revealChapter: 12, kind: 'culprit' },
+      currentBook,
+      commitAuthorCodexTransaction: acceptingCommit(),
+    })
+
+    expect(commits).toHaveLength(1)
+    expect(commits[0]!.bookId).toBe('b1')
+    expect(commits[0]!.intents).toHaveLength(1)
+    const intent = commits[0]!.intents[0] as unknown as {
+      action: string
+      entry: { id: string; data: { text: string } }
+    }
+    expect(intent.action).toBe('create')
+    expect(intent.entry.data.text).toBe('凶手是管家老周')
+    // Sole write: the retired runtime-state path must stay untouched.
+    expect(currentBook.pipeline.applySecretDelta).not.toHaveBeenCalled()
+    expect(assistantText).toContain(`id=${intent.entry.id}`)
+    expect(broadcast).toHaveBeenCalledWith('event:codex-changed', {
+      bookId: 'b1',
+      changedIds: ['codex:secret:new'],
+      reason: 'batch',
+    })
+  })
+
+  it('PM-6 recordClue rejects missing required fields before committing', async () => {
+    const currentBook = authorBook({ entries: [codexSecretEntry()] })
+
+    const { assistantText, commits } = await runApprovedToolCall({
+      name: 'recordClue',
+      args: { secretId: 'secret-1', text: '鞋印方向不对' },
+      currentBook,
+      commitAuthorCodexTransaction: acceptingCommit(),
+    })
+
+    expect(assistantText).toContain('recordClue requires secretId + text + plantedChapter')
+    expect(commits).toHaveLength(0)
+    expect(currentBook.pipeline.applySecretDelta).not.toHaveBeenCalled()
+  })
+
+  it('PM-6 recordClue commits an appendUnique intent against the canonical secret', async () => {
+    // A conflicting legacy runtime secret is present on purpose: the author
+    // path reads Codex only, so this stale copy must never surface.
+    const currentBook = authorBook({
+      entries: [codexSecretEntry({ text: 'Codex 秘密文本' })],
+      staleRuntimeSecrets: [
+        {
+          id: 'secret-1',
+          text: '旧秘密文本',
+          revealChapter: 9,
+          status: 'hidden',
+          clues: [],
+          createdAt: '2026-06-03T00:00:00.000Z',
+        },
+      ],
+    })
+
+    const { assistantText, commits } = await runApprovedToolCall({
       name: 'recordClue',
       args: { secretId: 'secret-1', text: '鞋印方向不对', plantedChapter: 3 },
       currentBook,
+      commitAuthorCodexTransaction: acceptingCommit('codex:secret:secret-1'),
     })
 
-    expect(captured?.secretOps?.upsert[0]?.clues[0]).toMatchObject({
-      text: '鞋印方向不对',
-      plantedChapter: 3,
-    })
+    expect(commits).toHaveLength(1)
+    const intent = commits[0]!.intents[0] as unknown as {
+      action: string
+      id: string
+      patch: {
+        ops: Array<{ op: string; field: string; value: { text: string; plantedChapter: number } }>
+      }
+    }
+    expect(intent.action).toBe('update')
+    expect(intent.id).toBe('codex:secret:secret-1')
+    expect(intent.patch.ops[0]).toMatchObject({ op: 'appendUnique', field: 'data.clues' })
+    expect(intent.patch.ops[0]!.value).toMatchObject({ text: '鞋印方向不对', plantedChapter: 3 })
+    expect(currentBook.pipeline.applySecretDelta).not.toHaveBeenCalled()
+    // Confirmation quotes canonical Codex text, not the stale runtime copy.
+    expect(assistantText).toContain('Codex 秘密文本')
+    expect(assistantText).not.toContain('旧秘密文本')
     expect(assistantText).toContain('鞋印方向不对')
   })
 
-  it('PM-6 recordClue uses read-model secrets unconditionally (even when codexSeeded=false)', async () => {
-    const staleSecret = {
-      id: 'secret-1',
-      text: '旧秘密文本',
-      revealChapter: 9,
-      status: 'hidden' as const,
-      clues: [],
-      createdAt: '2026-06-03T00:00:00.000Z',
-    }
-    const codexSecret: CodexEntry = {
-      id: 'codex:secret:secret-1',
-      kind: 'secret',
-      name: '新秘密',
-      version: 1,
-      aliases: [],
-      tags: [],
-      status: 'active',
-      links: [],
-      source: 'migrated',
-      legacyKeys: ['secrets/secret-1'],
-      createdAt: '2026-06-03T00:00:00.000Z',
-      updatedAt: '2026-06-03T00:00:00.000Z',
-      data: {
-        text: 'Codex 秘密文本',
-        secretKind: 'culprit',
-        revealChapter: 12,
-        status: 'hidden',
-        clues: [],
-        authorApproved: false,
-      },
-    }
-    const runtimeState = {
-      ...emptyRuntimeState(),
-      codexSeeded: false,
-      worldClock: { currentChapter: 7 },
-      secrets: [staleSecret],
-    }
-    let captured: RuntimeStateDelta | undefined
-    const currentBook = {
-      summary: { path: join(tmp, 'book'), bookId: 'b1' },
-      codexStore: { list: () => [codexSecret] },
-      pipeline: {
-        runtimeState: () => runtimeState,
-        dispatchStandalone: async () => ({}),
-        applySecretDelta: (delta: RuntimeStateDelta) => {
-          captured = delta
-          return { ...runtimeState, secrets: delta.secretOps?.upsert ?? [] }
-        },
-      },
-    }
+  it('PM-6 recordClue rejects unknown secretId before committing', async () => {
+    const { assistantText, commits } = await runApprovedToolCall({
+      name: 'recordClue',
+      args: { secretId: 'missing-secret', text: '鞋印方向不对', plantedChapter: 3 },
+      currentBook: authorBook({ entries: [] }),
+      commitAuthorCodexTransaction: acceptingCommit(),
+    })
+
+    expect(assistantText).toContain('unknown secretId: missing-secret')
+    expect(commits).toHaveLength(0)
+  })
+
+  it('PM-6 author write fails closed when the manager transaction seam is absent', async () => {
+    const currentBook = authorBook()
 
     const { assistantText } = await runApprovedToolCall({
-      name: 'recordClue',
-      args: { secretId: 'secret-1', text: '鞋印方向不对', plantedChapter: 3 },
+      name: 'recordSecret',
+      args: { text: '凶手是管家老周', revealChapter: 12 },
       currentBook,
     })
 
-    expect(captured?.secretOps?.upsert[0]).toMatchObject({
-      id: 'secret-1',
-      text: 'Codex 秘密文本',
-      revealChapter: 12,
+    expect(assistantText).toContain('author Codex write requires BookManager transaction seam')
+    expect(currentBook.pipeline.applySecretDelta).not.toHaveBeenCalled()
+  })
+
+  // Determinism/stability of the id formula itself is unit-tested in
+  // author-codex-identity.test.ts. It cannot be asserted through this harness:
+  // every runApprovedToolCall creates a fresh scratch session and a fresh
+  // pending assistant, so sessionId and assistantMsgId legitimately differ
+  // between runs and the ids SHOULD differ. What is checked here instead is
+  // that the wiring feeds real call coordinates through to the commit.
+  it('PM-6 identity is derived per call and never hashes tool arguments', async () => {
+    const idsFor = async (toolCallId: string, text: string) => {
+      const res = await runApprovedToolCall({
+        name: 'recordSecret',
+        args: { text, revealChapter: 12 },
+        currentBook: authorBook(),
+        commitAuthorCodexTransaction: acceptingCommit(),
+        toolCallId,
+      })
+      const intent = res.commits[0]!.intents[0] as unknown as { entry: { id: string } }
+      return { txId: res.commits[0]!.transactionId, entityId: intent.entry.id }
+    }
+
+    const first = await idsFor('call-a', '凶手是管家老周')
+    const second = await idsFor('call-b', '凶手是管家老周')
+
+    // Distinct approvals are independent operations even with identical args.
+    expect(second.txId).not.toBe(first.txId)
+    expect(second.entityId).not.toBe(first.entityId)
+    // Both remain path-safe regardless of what the author typed.
+    for (const id of [first.txId, first.entityId, second.txId, second.entityId]) {
+      expect(id).toMatch(/^[a-z]+-[0-9a-f]{32}$/)
+    }
+  })
+
+  it('PM-6 hostile provider tool-call ids cannot escape into path segments', async () => {
+    const { commits } = await runApprovedToolCall({
+      name: 'recordSecret',
+      args: { text: '凶手是管家老周', revealChapter: 12 },
+      currentBook: authorBook(),
+      commitAuthorCodexTransaction: acceptingCommit(),
+      toolCallId: '../../etc/passwd: x',
     })
-    expect(assistantText).toContain('Codex 秘密文本')
-    expect(assistantText).not.toContain('旧秘密文本')
+
+    const commit = commits[0]!
+    const entityId = (commit.intents[0] as unknown as { entry: { id: string } }).entry.id
+    for (const id of [commit.transactionId, entityId]) {
+      expect(id).toMatch(/^[a-z]+-[0-9a-f]{32}$/)
+      expect(id).not.toContain('..')
+      expect(id).not.toContain('/')
+      expect(id).not.toContain('\\')
+      expect(id).not.toContain(':')
+      expect(id).not.toContain(' ')
+    }
+  })
+
+  it('PM-6 the commit always names the book that was actually current', async () => {
+    const forBook = async (bookId: string) => {
+      const res = await runApprovedToolCall({
+        name: 'recordSecret',
+        args: { text: '凶手是管家老周', revealChapter: 12 },
+        currentBook: authorBook({ bookId }),
+        commitAuthorCodexTransaction: acceptingCommit(),
+        toolCallId: 'call-fixed',
+      })
+      return res.commits[0]!
+    }
+
+    // The manager seam re-validates this against the open book, so a stale or
+    // rotated focus cannot land a write on the wrong book.
+    expect((await forBook('book-a')).bookId).toBe('book-a')
+    expect((await forBook('book-b')).bookId).toBe('book-b')
+  })
+
+  it('PM-6 a failed commit surfaces a retryable error and broadcasts nothing', async () => {
+    const { assistantText, broadcast } = await runApprovedToolCall({
+      name: 'recordSecret',
+      args: { text: '凶手是管家老周', revealChapter: 12 },
+      currentBook: authorBook(),
+      commitAuthorCodexTransaction: () => {
+        throw new Error('coordinator unavailable')
+      },
+    })
+
+    expect(assistantText).toContain('coordinator unavailable')
+    expect(broadcast).not.toHaveBeenCalledWith('event:codex-changed', expect.anything())
+  })
+
+  it('PM-6 a no-op commit reports success without broadcasting', async () => {
+    const { assistantText, broadcast } = await runApprovedToolCall({
+      name: 'recordSecret',
+      args: { text: '凶手是管家老周', revealChapter: 12 },
+      currentBook: authorBook(),
+      commitAuthorCodexTransaction: () => ({
+        changedIds: [],
+        entries: [],
+        transaction: null,
+      }),
+    })
+
+    expect(assistantText).not.toContain('ERROR')
+    expect(broadcast).not.toHaveBeenCalledWith('event:codex-changed', expect.anything())
+  })
+
+  /**
+   * Everything above stubs the commit seam. These drive the REAL kernel — real
+   * CodexStore, real manifest store, real coordinator, real
+   * commitAuthorCodexTransactionWith — against a real book root on disk, which
+   * is the only way to observe durable retry behaviour.
+   */
+  describe('PM-6 real kernel', () => {
+    const BOOK_ID = 'book-real'
+
+    function realBook() {
+      const rootDir = mkdtempSync(join(tmp, 'real-book-'))
+      const codexStore = CodexStore.load(rootDir)
+      const manifestStore = new BookTransactionManifestStore({
+        bookRoot: rootDir,
+        expectedBookId: BOOK_ID,
+      })
+      const coordinator = new BookTransactionCoordinator(manifestStore)
+      const runtimeState = {
+        ...emptyRuntimeState(),
+        worldClock: { currentChapter: 7 },
+        secrets: [],
+      }
+      const bookManager = {
+        getCurrent: () => ({
+          summary: { path: rootDir, bookId: BOOK_ID },
+          codexStore,
+          pipeline: {
+            runtimeState: () => runtimeState,
+            dispatchStandalone: async () => ({}),
+            applySecretDelta: vi.fn(),
+          },
+        }),
+        commitAuthorCodexTransaction: (input: AuthorCodexCommitInput) =>
+          commitAuthorCodexTransactionWith({ codexStore, manifestStore, coordinator }, input),
+      }
+      return { rootDir, codexStore, bookManager }
+    }
+
+    /** One fixed approved call — reuse it verbatim to model a retry. */
+    function authorContext(toolCallId: string) {
+      return {
+        bookId: BOOK_ID,
+        sessionId: 'sess-real',
+        assistantMsgId: 'msg-real',
+        toolCallId,
+        now: '2026-07-20T00:00:00.000Z',
+      }
+    }
+
+    const secrets = (store: CodexStore) =>
+      store.list().filter((e) => e.kind === 'secret' && e.status !== 'archived')
+
+    it('recordSecret writes one durable entry, and retrying the same call is idempotent', async () => {
+      const { codexStore, bookManager } = realBook()
+      const ctx = authorContext('call-secret')
+      const args = { text: '凶手是管家老周', revealChapter: 12, kind: 'culprit' }
+
+      const first = await dispatchStandalone(
+        bookManager as never,
+        'recordSecret',
+        args,
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        ctx,
+        undefined,
+      )
+      expect(first.ok).toBe(true)
+      expect(secrets(codexStore)).toHaveLength(1)
+      const createdId = secrets(codexStore)[0]!.id
+
+      // Same approved call replayed — must resume, not write a second secret.
+      const retry = await dispatchStandalone(
+        bookManager as never,
+        'recordSecret',
+        args,
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        ctx,
+        undefined,
+      )
+      expect(retry.ok).toBe(true)
+      expect(secrets(codexStore)).toHaveLength(1)
+      expect(secrets(codexStore)[0]!.id).toBe(createdId)
+    })
+
+    it('recordClue appends once, and retrying the committed call does not double-append', async () => {
+      const { codexStore, bookManager } = realBook()
+      const secretCtx = authorContext('call-secret')
+      const clueCtx = authorContext('call-clue')
+
+      await dispatchStandalone(
+        bookManager as never,
+        'recordSecret',
+        { text: '凶手是管家老周', revealChapter: 12 },
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        secretCtx,
+        undefined,
+      )
+      const secretId = secrets(codexStore)[0]!.id
+
+      const clueArgs = { secretId, text: '鞋印方向不对', plantedChapter: 3 }
+      const first = await dispatchStandalone(
+        bookManager as never,
+        'recordClue',
+        clueArgs,
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        clueCtx,
+        undefined,
+      )
+      expect(first.ok).toBe(true)
+      const afterFirst = secrets(codexStore)[0]! as { data: { clues: unknown[] }; version: number }
+      expect(afterFirst.data.clues).toHaveLength(1)
+
+      // The entry version has advanced, so a naive rebuild would plan against
+      // version 2 and diverge from the stored manifest. The frozen intents must
+      // be replayed instead, leaving exactly one clue.
+      const retry = await dispatchStandalone(
+        bookManager as never,
+        'recordClue',
+        clueArgs,
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        clueCtx,
+        undefined,
+      )
+      expect(retry.ok).toBe(true)
+      const afterRetry = secrets(codexStore)[0]! as { data: { clues: unknown[] } }
+      expect(afterRetry.data.clues).toHaveLength(1)
+    })
+
+    it('refuses an edited retry of a committed call, leaving disk on the original', async () => {
+      const { codexStore, bookManager } = realBook()
+      const ctx = authorContext('call-secret')
+      const broadcast = vi.fn()
+
+      const first = await dispatchStandalone(
+        bookManager as never,
+        'recordSecret',
+        { text: '凶手是管家老周', revealChapter: 12 },
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        ctx,
+        broadcast as never,
+      )
+      expect(first.ok).toBe(true)
+      broadcast.mockClear()
+
+      // Same approved call, edited arguments. Identity is arg-independent by
+      // design, so this lands on the committed transaction id — it must be
+      // refused rather than resumed-and-reported-as-the-new-text.
+      const edited = await dispatchStandalone(
+        bookManager as never,
+        'recordSecret',
+        { text: '凶手其实是园丁', revealChapter: 3 },
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        ctx,
+        broadcast as never,
+      )
+
+      expect(edited.ok).toBe(false)
+      expect(edited.error).toContain('different content')
+      // No phantom success: the edited text must not be reported as written.
+      expect(String(edited.result ?? '')).not.toContain('凶手其实是园丁')
+      // Disk still holds the original, unchanged and un-duplicated.
+      const stored = secrets(codexStore)
+      expect(stored).toHaveLength(1)
+      expect((stored[0] as { data: { text: string; revealChapter: number } }).data.text).toBe(
+        '凶手是管家老周',
+      )
+      expect((stored[0] as { data: { revealChapter: number } }).data.revealChapter).toBe(12)
+      expect(broadcast).not.toHaveBeenCalledWith('event:codex-changed', expect.anything())
+    })
+
+    it('refuses an edited clue retry the same way', async () => {
+      const { codexStore, bookManager } = realBook()
+      await dispatchStandalone(
+        bookManager as never,
+        'recordSecret',
+        { text: '凶手是管家老周', revealChapter: 12 },
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        authorContext('call-secret'),
+        undefined,
+      )
+      const secretId = secrets(codexStore)[0]!.id
+      const clueCtx = authorContext('call-clue')
+
+      await dispatchStandalone(
+        bookManager as never,
+        'recordClue',
+        { secretId, text: '鞋印方向不对', plantedChapter: 3 },
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        clueCtx,
+        undefined,
+      )
+
+      const edited = await dispatchStandalone(
+        bookManager as never,
+        'recordClue',
+        { secretId, text: '完全不同的伏笔', plantedChapter: 9 },
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        clueCtx,
+        undefined,
+      )
+
+      expect(edited.ok).toBe(false)
+      // Two layers guard this. The clue path trips the earlier one: the intent
+      // builder sees a deterministic clue id already present with different
+      // content and raises a clue-id conflict before a transaction is ever
+      // prepared. The commit-seam fingerprint check behind it is what catches
+      // the secret path (previous test).
+      expect(edited.error).toMatch(/clue id conflict|different content/)
+      const clues = (secrets(codexStore)[0] as { data: { clues: Array<{ text: string }> } }).data
+        .clues
+      expect(clues).toHaveLength(1)
+      expect(clues[0]!.text).toBe('鞋印方向不对')
+    })
+
+    it('rejects empty intents even when a manifest already exists', () => {
+      const { codexStore, bookManager } = realBook()
+
+      expect(() =>
+        bookManager.commitAuthorCodexTransaction({
+          bookId: BOOK_ID,
+          transactionId: 'authortx-empty',
+          now: '2026-07-20T00:00:00.000Z',
+          intents: [],
+        }),
+      ).toThrow(/non-empty array/)
+      expect(secrets(codexStore)).toHaveLength(0)
+    })
+
+    it('rejects a create intent with no durable id', () => {
+      const { codexStore, bookManager } = realBook()
+
+      expect(() =>
+        bookManager.commitAuthorCodexTransaction({
+          bookId: BOOK_ID,
+          transactionId: 'authortx-anon',
+          now: '2026-07-20T00:00:00.000Z',
+          intents: [{ action: 'create', entry: { kind: 'secret' } }] as never,
+        }),
+      ).toThrow()
+      expect(secrets(codexStore)).toHaveLength(0)
+    })
+
+    it('refuses to write when the author switched books after approving', async () => {
+      const { codexStore, bookManager } = realBook()
+
+      const result = await dispatchStandalone(
+        bookManager as never,
+        'recordSecret',
+        { text: '凶手是管家老周', revealChapter: 12 },
+        'sess-real',
+        undefined,
+        undefined,
+        undefined,
+        { ...authorContext('call-secret'), bookId: 'book-somewhere-else' },
+        undefined,
+      )
+
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain('active book changed')
+      expect(secrets(codexStore)).toHaveLength(0)
+    })
+  })
+
+  it('PM-6 internal author context never leaks into the public tool schemas', async () => {
+    const { requests } = await runApprovedToolCall({
+      name: 'recordSecret',
+      args: { text: '凶手是管家老周', revealChapter: 12 },
+      currentBook: authorBook(),
+      commitAuthorCodexTransaction: acceptingCommit(),
+    })
+
+    const tools = requests[0]?.tools ?? []
+    const authored = tools.filter((t) => t.name === 'recordSecret' || t.name === 'recordClue')
+    expect(authored.length).toBeGreaterThan(0)
+    for (const tool of authored) {
+      const serialized = JSON.stringify(tool)
+      for (const leaked of ['toolCallId', 'assistantMsgId', 'sessionId', 'transactionId']) {
+        expect(serialized).not.toContain(leaked)
+      }
+    }
   })
 })

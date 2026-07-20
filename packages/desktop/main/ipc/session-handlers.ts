@@ -11,16 +11,17 @@ import type {
   RunArchiveStore,
 } from '@muses/writing-core'
 import {
+  buildAuthorClueAppendIntent,
+  buildAuthorSecretCreateIntent,
   buildNarrativeReadModel,
   buildPlannerInput,
-  buildClueDelta,
   buildDecisionDelta,
-  buildSecretDelta,
   buildTasteDelta,
   foldUsageEvents,
   genId,
   parseChapterRange,
   seedDefaultTasteRules,
+  type ExecuteAuthorCodexTransactionResult,
   type RecordClueArgs,
   type RecordDecisionArgs,
   type RecordSecretArgs,
@@ -31,10 +32,14 @@ import {
   type CodexEntry,
   type OutlineDocument,
   type RuntimeState,
+  type SecretClue,
   type RuntimeStateDelta,
   type StagedOutline,
 } from '@muses/writing-contracts'
 import { getModel as piGetModel } from '@earendil-works/pi-ai'
+import type { CodexChangedEvent } from '../../shared/ipc-contract'
+import type { AuthorCodexCommitInput } from '../book/author-codex-commit'
+import { authorCodexId } from './author-codex-identity'
 import type { ReasoningEffort } from '../../shared/session'
 import { resolveDefaultReasoningLevel } from '../providers/reasoning-efforts'
 
@@ -142,6 +147,33 @@ interface PlannerFailure {
   readonly error: string
 }
 
+/**
+ * Internal-only identity for one approved author tool call. Assembled by the
+ * chat turn from state the model never sees, so the public recordSecret /
+ * recordClue schemas stay unchanged.
+ */
+export interface AuthorToolCallContext {
+  /**
+   * Book this turn was started against, frozen BEFORE consent. Consent is
+   * async: the author can switch books between seeing the proposal and
+   * approving it. Re-reading the current book at execution time would then
+   * land the write on whatever is open now, so the write is validated against
+   * this frozen id and refused on mismatch.
+   */
+  readonly bookId: string
+  readonly sessionId: string
+  readonly assistantMsgId: string
+  readonly toolCallId: string
+  /** Durable pending-assistant createdAt — frozen, so retries stay identical. */
+  readonly now: string
+}
+
+/** Narrow slice of the renderer broadcast used for durable Codex changes. */
+type CodexChangedBroadcast = (
+  channel: 'event:codex-changed',
+  payload: CodexChangedEvent,
+) => void
+
 // Type-only interfaces matching the shapes we need from existing stores.
 interface BookManagerLike {
   getCurrent(): {
@@ -154,6 +186,14 @@ interface BookManagerLike {
     pipeline?: StandalonePipelineLike
     codexStore?: { list(): readonly CodexEntry[] }
   } | null
+  /**
+   * Manager-owned author Codex commit. Optional so minimal test mocks and
+   * non-author call paths need not provide it; author writes fail closed when
+   * it is absent rather than silently falling back to a runtime-state write.
+   */
+  commitAuthorCodexTransaction?: (
+    input: AuthorCodexCommitInput,
+  ) => ExecuteAuthorCodexTransactionResult
 }
 interface ProviderLike {
   id: string
@@ -306,6 +346,12 @@ async function runStreamingChatTurn(
   const { sessionId, broadcast, store, runtime } = args
   let userMsgId: string | undefined
   let assistantMsgId: string
+  /**
+   * Durable creation stamp of the pending assistant message. Author Codex
+   * writes freeze their `now` to this so a retry of the same approved tool
+   * call reproduces the identical transaction payload instead of a new one.
+   */
+  let assistantCreatedAt: string
 
   if (args.newUserMessage) {
     const result = store.beginPendingAssistant({
@@ -317,6 +363,7 @@ async function runStreamingChatTurn(
     })
     userMsgId = result.userMsgId
     assistantMsgId = result.assistantMsgId
+    assistantCreatedAt = result.assistantCreatedAt
   } else {
     const result = store.beginPendingAssistantOnly({
       id: sessionId,
@@ -326,6 +373,7 @@ async function runStreamingChatTurn(
       ...(args.versionIndex !== undefined ? { versionIndex: args.versionIndex } : {}),
     })
     assistantMsgId = result.assistantMsgId
+    assistantCreatedAt = result.assistantCreatedAt
   }
 
   emitSessionUpdated(store, broadcast, sessionId, args.scope, args.bookRoot)
@@ -351,6 +399,11 @@ async function runStreamingChatTurn(
         ...(typeof cur.genre === 'string' && cur.genre ? { genre: cur.genre } : {}),
       }
     })()
+
+  // Author Codex writes pin their target book under the SAME freeze rule: a
+  // scratch session still writes to whatever book was active when the turn
+  // started, and consent arriving after a book switch must not retarget.
+  const turnAuthorBookId = turnOracleBook?.id ?? ''
 
   const segments: ChatSegment[] = []
   let lastKind: 'text' | 'thinking' | null = null
@@ -413,7 +466,7 @@ async function runStreamingChatTurn(
             bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
             return { text: r.text }
           },
-          dispatch: async (agent, input, onProgress) =>
+          dispatch: async (agent, input, onProgress, toolCallId) =>
             dispatchStandalone(
               args.bookManager,
               agent,
@@ -422,6 +475,16 @@ async function runStreamingChatTurn(
               abortController.signal,
               onProgress,
               args.outlineHandlers,
+              // Internal-only identity for durable author Codex writes. Never
+              // reaches the model: the public tool schemas are unchanged.
+              {
+                bookId: turnAuthorBookId,
+                sessionId,
+                assistantMsgId,
+                toolCallId,
+                now: assistantCreatedAt,
+              },
+              broadcast,
             ),
           requestConsent: async (proposal) => {
             const call = {
@@ -1271,6 +1334,8 @@ export async function dispatchStandalone(
   chatSignal?: AbortSignal,
   onProgress?: (items: ToolCallChecklistItem[]) => void,
   outlineHandlers?: PipelineOutlineBridge,
+  authorContext?: AuthorToolCallContext,
+  broadcast?: CodexChangedBroadcast,
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   if (agent === 'recordDecision') {
     return executeDecision(bookManager, input, sessionId)
@@ -1279,10 +1344,10 @@ export async function dispatchStandalone(
     return executeTaste(bookManager, input, sessionId)
   }
   if (agent === 'recordSecret') {
-    return executeSecret(bookManager, input, sessionId)
+    return executeSecret(bookManager, input, authorContext, broadcast)
   }
   if (agent === 'recordClue') {
-    return executeClue(bookManager, input, sessionId)
+    return executeClue(bookManager, input, authorContext, broadcast)
   }
   // Oracle: shared runner (not a second ad-hoc instance; not pipeline stage).
   // consent already obtained via ToolCallCard; runId published via onProgress items optional.
@@ -1568,62 +1633,168 @@ function executeTaste(
   return { ok: true, result: `已记录口味规则：${rule.text}` }
 }
 
+/**
+ * Resolve the pieces every author Codex write needs, or the reason it cannot
+ * proceed. Kept separate so both handlers fail identically.
+ */
+function resolveAuthorWriteTarget(
+  bookManager: BookManagerLike,
+  authorContext: AuthorToolCallContext | undefined,
+):
+  | { ok: true; bookId: string; sourceChapter: number; entries: readonly CodexEntry[] }
+  | { ok: false; error: string } {
+  if (!authorContext) {
+    return { ok: false, error: 'author tool-call context unavailable' }
+  }
+  if (!authorContext.bookId || authorContext.bookId === 'scratch') {
+    return { ok: false, error: 'no active book' }
+  }
+  const current = bookManager.getCurrent()
+  const pipeline = current?.pipeline
+  if (!current || !pipeline?.runtimeState) {
+    return { ok: false, error: 'no active book' }
+  }
+  // Consent race: the proposal was raised for authorContext.bookId, but the
+  // author may have switched books before approving. Refuse rather than write
+  // the approved content into whatever book happens to be open now.
+  if (current.summary.bookId !== authorContext.bookId) {
+    return {
+      ok: false,
+      error:
+        `active book changed since this tool call was proposed `
+        + `(approved for ${authorContext.bookId}, now ${current.summary.bookId})`,
+    }
+  }
+  if (!current.codexStore) {
+    return { ok: false, error: 'author Codex write requires CodexStore' }
+  }
+  if (!bookManager.commitAuthorCodexTransaction) {
+    return { ok: false, error: 'author Codex write requires BookManager transaction seam' }
+  }
+  return {
+    ok: true,
+    bookId: authorContext.bookId,
+    sourceChapter: pipeline.runtimeState().worldClock.currentChapter,
+    entries: current.codexStore.list(),
+  }
+}
+
+/**
+ * Convert an author-write boundary failure into a dispatch-level result.
+ *
+ * The orchestrator contract is `{ ok, result?, error? }`; letting a synchronous
+ * throw from an intent builder or the transaction coordinator escape would tear
+ * down the whole chat turn instead of failing one tool call. The message is
+ * preserved rather than swallowed, and the call stays retryable: transaction
+ * identity comes from the call coordinates, so retrying resumes the same
+ * transaction instead of writing a second one.
+ */
+function authorWriteError(error: unknown): { ok: false; error: string } {
+  return { ok: false, error: error instanceof Error ? error.message : String(error) }
+}
+
+/**
+ * Announce a durable Codex change. Called only after the coordinator has
+ * committed — a broadcast before durability would make the renderer show a
+ * write that a later fault could erase.
+ */
+function broadcastCodexChanged(
+  broadcast: CodexChangedBroadcast | undefined,
+  bookId: string,
+  changedIds: readonly string[],
+): void {
+  if (!broadcast || changedIds.length === 0) return
+  broadcast('event:codex-changed', {
+    bookId,
+    changedIds: [...changedIds],
+    reason: 'batch',
+  })
+}
+
 function executeSecret(
   bookManager: BookManagerLike,
   rawArgs: unknown,
-  _sessionId: string,
+  authorContext: AuthorToolCallContext | undefined,
+  broadcast: CodexChangedBroadcast | undefined,
 ): { ok: boolean; result?: unknown; error?: string } {
-  const pipeline = bookManager.getCurrent()?.pipeline
-  if (!pipeline?.applySecretDelta || !pipeline.runtimeState) {
-    return { ok: false, error: 'no active book' }
-  }
-  const state = pipeline.runtimeState()
   const args = (rawArgs ?? {}) as RecordSecretArgs
   if (!args.text || typeof args.revealChapter !== 'number') {
     return { ok: false, error: 'recordSecret requires text + revealChapter' }
   }
-  const { secret, delta } = buildSecretDelta(args, {
-    secretId: genId('secret'),
-    createdAt: new Date().toISOString(),
-    decidedAtChapter: state.worldClock.currentChapter,
-  })
-  pipeline.applySecretDelta(delta)
-  return { ok: true, result: `已记录秘密（第${secret.revealChapter}章揭晓）：${secret.text}（id=${secret.id}）` }
+  const target = resolveAuthorWriteTarget(bookManager, authorContext)
+  if (!target.ok) return { ok: false, error: target.error }
+
+  const identity = { ...authorContext!, bookId: target.bookId }
+  let secretId: string
+  let changedIds: readonly string[]
+  try {
+    secretId = authorCodexId('secret', identity)
+    const { intent } = buildAuthorSecretCreateIntent(args, {
+      secretId,
+      sourceChapter: target.sourceChapter,
+    })
+    changedIds = bookManager.commitAuthorCodexTransaction!({
+      bookId: target.bookId,
+      transactionId: authorCodexId('transaction', identity),
+      now: authorContext!.now,
+      intents: [intent],
+    }).changedIds
+  } catch (error) {
+    return authorWriteError(error)
+  }
+  // Only reached once the coordinator has committed.
+  broadcastCodexChanged(broadcast, target.bookId, changedIds)
+
+  return {
+    ok: true,
+    result: `已记录秘密（第${args.revealChapter}章揭晓）：${args.text}（id=${secretId}）`,
+  }
 }
 
 function executeClue(
   bookManager: BookManagerLike,
   rawArgs: unknown,
-  _sessionId: string,
+  authorContext: AuthorToolCallContext | undefined,
+  broadcast: CodexChangedBroadcast | undefined,
 ): { ok: boolean; result?: unknown; error?: string } {
-  const current = bookManager.getCurrent()
-  const pipeline = current?.pipeline
-  if (!pipeline?.applySecretDelta || !pipeline.runtimeState) {
-    return { ok: false, error: 'no active book' }
-  }
-  const state = pipeline.runtimeState()
   const args = (rawArgs ?? {}) as RecordClueArgs
   if (!args.secretId || !args.text || typeof args.plantedChapter !== 'number') {
     return { ok: false, error: 'recordClue requires secretId + text + plantedChapter' }
   }
-  const readModel = current?.codexStore
-    ? buildNarrativeReadModel({ state, codexEntries: current.codexStore.list() })
-    : undefined
-  if (!readModel) {
-    return { ok: false, error: 'recordClue requires CodexStore' }
+  const target = resolveAuthorWriteTarget(bookManager, authorContext)
+  if (!target.ok) return { ok: false, error: target.error }
+
+  const identity = { ...authorContext!, bookId: target.bookId }
+  let clue: SecretClue
+  let secretText: string
+  let changedIds: readonly string[]
+  try {
+    const built = buildAuthorClueAppendIntent(args, {
+      clueId: authorCodexId('clue', identity),
+      sourceChapter: target.sourceChapter,
+      entries: target.entries,
+    })
+    clue = built.clue
+    // Canonical Codex text, so the confirmation quotes the secret the clue
+    // actually attached to rather than any staler runtime copy.
+    const targetEntry = target.entries.find((entry) => entry.id === built.targetEntryId)
+    secretText = targetEntry?.kind === 'secret' ? targetEntry.data.text : args.secretId
+    changedIds = bookManager.commitAuthorCodexTransaction!({
+      bookId: target.bookId,
+      transactionId: authorCodexId('transaction', identity),
+      now: authorContext!.now,
+      intents: [built.intent],
+    }).changedIds
+  } catch (error) {
+    return authorWriteError(error)
   }
-  const secrets = readModel.secrets
-  const existingSecret = secrets.find((s) => s.id === args.secretId)
-  if (!existingSecret) {
-    return { ok: false, error: `unknown secretId: ${args.secretId}` }
+  // Only reached once the coordinator has committed.
+  broadcastCodexChanged(broadcast, target.bookId, changedIds)
+
+  return {
+    ok: true,
+    result: `已为「${secretText}」埋伏笔（第${clue.plantedChapter}章${clue.misleading ? '·红鲱鱼' : ''}）：${clue.text}`,
   }
-  const { clue, delta } = buildClueDelta(args, {
-    clueId: genId('clue'),
-    decidedAtChapter: state.worldClock.currentChapter,
-    existingSecret,
-  })
-  pipeline.applySecretDelta(delta)
-  return { ok: true, result: `已为「${existingSecret.text}」埋伏笔（第${clue.plantedChapter}章${clue.misleading ? '·红鲱鱼' : ''}）：${clue.text}` }
 }
 
 function readSessionByScope(

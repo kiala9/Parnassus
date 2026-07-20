@@ -28,10 +28,20 @@ export interface RunOrchestratorTurnArgs {
   readonly runtime: AgentRuntime
   readonly baseRequest: AgentRuntimeRequest
   readonly tools: Tool[]
+  /**
+   * `toolCallId` is the provider's own tool-call id, passed through verbatim as
+   * INTERNAL context only — it is never added to any public tool schema. Author
+   * Codex writes hash it into their durable transaction identity so the same
+   * approved call retried after a fault resolves to the same transaction.
+   *
+   * `onProgress` is explicitly nullable rather than optional so `toolCallId` can
+   * stay a required trailing parameter.
+   */
   readonly dispatch: (
     agent: string,
     args: unknown,
-    onProgress?: (items: ToolCallChecklistItem[]) => void,
+    onProgress: ((items: ToolCallChecklistItem[]) => void) | undefined,
+    toolCallId: string,
   ) => Promise<{ ok: boolean; result?: unknown; error?: string }>
   readonly isReadTool?: (name: string) => boolean
   readonly executeRead?: (name: string, args: unknown) => Promise<{ text: string }>
@@ -168,8 +178,12 @@ export async function runOrchestratorTurn(
 
       args.onSegment({ toolCallId: call.id, name: call.name, args: dispatchArgs, state: 'running' })
       const agent = AGENT_FOR_TOOL[call.name] ?? call.name
-      const out = await args.dispatch(agent, dispatchArgs, (items) =>
-        args.onSegment({ toolCallId: call.id, name: call.name, args: dispatchArgs, state: 'running', items }),
+      const out = await args.dispatch(
+        agent,
+        dispatchArgs,
+        (items) =>
+          args.onSegment({ toolCallId: call.id, name: call.name, args: dispatchArgs, state: 'running', items }),
+        call.id,
       )
       if (out.ok) {
         if (resolvedChapters.length > 0) {

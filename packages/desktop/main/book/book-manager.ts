@@ -14,6 +14,7 @@ import {
   EventBus,
   EditProposalStore,
   ensureLegacyCodexMigration,
+  executeAuthorCodexTransaction,
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
   FsDraftStore,
@@ -24,9 +25,15 @@ import {
   Router,
   type AgentHandler,
   type EnsureLegacyCodexMigrationResult,
+  type ExecuteAuthorCodexTransactionResult,
   type RunArchiveStore,
 } from '@muses/writing-core'
 import { isBlankBook, emptyRuntimeState } from '@muses/writing-contracts'
+import {
+  AuthorCodexBookMismatchError,
+  commitAuthorCodexTransactionWith,
+  type AuthorCodexCommitInput,
+} from './author-codex-commit'
 import * as writingAgents from '@muses/writing-agents'
 import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
 import {
@@ -96,6 +103,13 @@ export interface BookView {
   editProposalStore: EditProposalStore
 }
 
+export {
+  AuthorCodexBookMismatchError,
+  commitAuthorCodexTransactionWith,
+  type AuthorCodexCommitInput,
+  type AuthorCodexCommitStores,
+} from './author-codex-commit'
+
 export interface BookManager {
   getCurrent(): BookView | null
   open(path: string): Promise<BookSummary>
@@ -111,6 +125,21 @@ export interface BookManager {
   isRunInFlight(): boolean
   instanceForRoot(rootDir: string): BookInstance | null
   instanceForBookId(bookId: string): BookInstance | null
+  /**
+   * Manager-owned seam for author-originated canonical Codex writes
+   * (recordSecret / recordClue).
+   *
+   * The manager — not the caller — supplies the codexStore, manifest store and
+   * transaction coordinator, and they are guaranteed to be the SAME retained
+   * identities the rest of this book's lifecycle uses. None of those internals
+   * are reachable through BookView, so a renderer-facing surface can never
+   * drive a raw transaction.
+   *
+   * Refuses unless `bookId` names the currently-open book exactly. A tool call
+   * approved against one book must never land in another because focus moved
+   * between approval and execution; the write is rejected, not redirected.
+   */
+  commitAuthorCodexTransaction(input: AuthorCodexCommitInput): ExecuteAuthorCodexTransactionResult
   /**
    * SP-K T2: inject the live-run registry probe. On switching away from a
    * book, its instance is retained iff the probe reports live pipeline
@@ -877,6 +906,27 @@ class DefaultBookManager implements BookManager {
       if (instance.metadata.bookId === bookId) return instance
     }
     return null
+  }
+
+  commitAuthorCodexTransaction(
+    input: AuthorCodexCommitInput,
+  ): ExecuteAuthorCodexTransactionResult {
+    const current = this.current
+    const currentBookId = current?.metadata.bookId ?? null
+    // Exact-match against the OPEN book. Resolving by id across all retained
+    // instances would let a background book be mutated by a call the author
+    // approved while looking at something else.
+    if (current === null || currentBookId !== input.bookId) {
+      throw new AuthorCodexBookMismatchError(input.bookId, currentBookId)
+    }
+    return commitAuthorCodexTransactionWith(
+      {
+        codexStore: current.codexStore,
+        manifestStore: current.transactionManifestStore,
+        coordinator: current.transactionCoordinator,
+      },
+      input,
+    )
   }
 
   setRunBindingsProbe(probe: (bookId: string) => boolean): void {

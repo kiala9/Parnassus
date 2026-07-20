@@ -88,6 +88,16 @@ interface MockEnsureCall {
   now: string
 }
 
+interface MockAuthorCommitCall {
+  bookId: string
+  transactionId: string
+  now: string
+  intents: readonly unknown[]
+  codexStore: unknown
+  manifestStore: unknown
+  coordinator: unknown
+}
+
 interface MockHydrateCall {
   truth: MockRuntimeState
   chapter: number
@@ -222,6 +232,9 @@ const testState = vi.hoisted(() => ({
   refreshOrder: [] as string[],
   hydrateCalls: [] as MockHydrateCall[],
   ensureCalls: [] as MockEnsureCall[],
+  authorCommitCalls: [] as MockAuthorCommitCall[],
+  authorCommitThrowMessage: null as string | null,
+  existingManifestsByTxId: new Map<string, { createdAt: string; intents: unknown[] }>(),
   /** Default ensure outcome: ready for generation (existing tests stay green). */
   ensureReady: true,
   ensureOutcome: 'already_complete' as string,
@@ -314,6 +327,15 @@ vi.mock('@muses/writing-core', () => {
       this.expectedBookId = options.expectedBookId
       testState.constructOrder.push(`BookTransactionManifestStore:${options.bookRoot}`)
       testState.manifestStores.push(this)
+    }
+
+    /**
+     * Author commits consult this to decide whether to replay frozen intents.
+     * Defaults to "no prior transaction"; tests set
+     * testState.existingManifestsByTxId to model a committed retry.
+     */
+    readManifest(txId: string): unknown {
+      return testState.existingManifestsByTxId.get(txId) ?? null
     }
 
     recoverAll(): {
@@ -751,6 +773,23 @@ vi.mock('@muses/writing-core', () => {
     }
   }
 
+  /**
+   * Records exactly what the manager seam injected, so tests can assert the
+   * helper received the SAME retained store/coordinator identities rather than
+   * freshly constructed ones.
+   */
+  function executeAuthorCodexTransaction(input: MockAuthorCommitCall) {
+    testState.authorCommitCalls.push(input)
+    if (testState.authorCommitThrowMessage) {
+      throw new Error(testState.authorCommitThrowMessage)
+    }
+    return {
+      changedIds: ['codex:secret:committed'],
+      entries: [],
+      transaction: { manifest: { id: input.transactionId }, resumed: false },
+    }
+  }
+
   return {
     AgentRegistry,
     BookTransactionCoordinator,
@@ -763,6 +802,7 @@ vi.mock('@muses/writing-core', () => {
     EditProposalStore,
     ensureLegacyCodexMigration,
     EventBus,
+    executeAuthorCodexTransaction,
     FileSystemArchiveStore,
     FileSystemSnapshotStore,
     FsDraftStore,
@@ -944,6 +984,9 @@ describe('bookManager', () => {
     testState.lastRefreshTruth = null
     testState.hydrateCalls.length = 0
     testState.ensureCalls.length = 0
+    testState.authorCommitCalls.length = 0
+    testState.authorCommitThrowMessage = null
+    testState.existingManifestsByTxId.clear()
     testState.ensureReady = true
     testState.ensureOutcome = 'already_complete'
     testState.ensureBlockers = []
@@ -1246,6 +1289,140 @@ describe('bookManager', () => {
     expect(current?.summary.bookId).toBe('book-2')
     expect(current?.summary.path).toBe(path.resolve(secondRoot))
     expect(current?.pipeline).not.toBe(firstPipeline)
+  })
+
+  describe('commitAuthorCodexTransaction (manager-owned author write seam)', () => {
+    const INTENTS = [
+      { action: 'create', entry: { id: 'secret-fixed', kind: 'secret' } },
+    ] as never
+
+    function commitArgs(bookId: string) {
+      return {
+        bookId,
+        transactionId: 'authortx-deadbeef',
+        now: '2026-07-20T00:00:00.000Z',
+        intents: INTENTS,
+      }
+    }
+
+    it('injects the retained codexStore, manifest store and coordinator of the open book', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-1' }))
+      await bookManager.open(rootDir)
+
+      const result = bookManager.commitAuthorCodexTransaction(commitArgs('book-1'))
+
+      expect(testState.authorCommitCalls).toHaveLength(1)
+      const call = testState.authorCommitCalls[0]!
+      expect(call.bookId).toBe('book-1')
+      expect(call.transactionId).toBe('authortx-deadbeef')
+      expect(call.now).toBe('2026-07-20T00:00:00.000Z')
+      // Same identities the rest of this book's lifecycle uses — not new ones.
+      expect(call.codexStore).toBe(bookManager.getCurrent()?.codexStore)
+      expect(call.manifestStore).toBe(testState.manifestStores.at(-1))
+      expect(call.coordinator).toBe(testState.coordinators.at(-1))
+      expect(result.changedIds).toEqual(['codex:secret:committed'])
+    })
+
+    it('refuses a stale bookId after focus moves to another book, writing nothing', async () => {
+      const { bookManager } = await loadBookManager()
+      const firstRoot = await makeTempRoot()
+      const secondRoot = await makeTempRoot()
+      await writeBookJson(firstRoot, makeBookJson({ bookId: 'book-1' }))
+      await writeBookJson(secondRoot, makeBookJson({ bookId: 'book-2' }))
+
+      await bookManager.open(firstRoot)
+      await bookManager.open(secondRoot)
+      testState.authorCommitCalls.length = 0
+
+      // A call approved against book-1 must not land on the now-current book-2.
+      expect(() => bookManager.commitAuthorCodexTransaction(commitArgs('book-1'))).toThrow(
+        /refusing write for book book-1/,
+      )
+      expect(testState.authorCommitCalls).toHaveLength(0)
+
+      // The book that IS current still works, proving the refusal is targeted.
+      bookManager.commitAuthorCodexTransaction(commitArgs('book-2'))
+      expect(testState.authorCommitCalls).toHaveLength(1)
+      expect(testState.authorCommitCalls[0]!.bookId).toBe('book-2')
+    })
+
+    it('refuses an unknown bookId, writing nothing', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-1' }))
+      await bookManager.open(rootDir)
+      testState.authorCommitCalls.length = 0
+
+      expect(() => bookManager.commitAuthorCodexTransaction(commitArgs('book-nope'))).toThrow(
+        /refusing write for book book-nope/,
+      )
+      expect(testState.authorCommitCalls).toHaveLength(0)
+    })
+
+    it('refuses when no book is open at all, writing nothing', async () => {
+      const { bookManager } = await loadBookManager()
+
+      expect(() => bookManager.commitAuthorCodexTransaction(commitArgs('book-1'))).toThrow(
+        /current book is none/,
+      )
+      expect(testState.authorCommitCalls).toHaveLength(0)
+    })
+
+    it('replays the frozen manifest intents on a retry instead of the rebuilt ones', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-1' }))
+      await bookManager.open(rootDir)
+      // A prior committed attempt for this id, recorded against version 1.
+      testState.existingManifestsByTxId.set('authortx-deadbeef', {
+        createdAt: '2026-07-19T00:00:00.000Z',
+        intents: [{ action: 'update', id: 'secret-fixed', expectedVersion: 1 }],
+      })
+      testState.authorCommitCalls.length = 0
+
+      // Caller re-derives an intent against the advanced version 2.
+      bookManager.commitAuthorCodexTransaction({
+        bookId: 'book-1',
+        transactionId: 'authortx-deadbeef',
+        now: '2026-07-20T00:00:00.000Z',
+        intents: [{ action: 'update', id: 'secret-fixed', expectedVersion: 2 }] as never,
+      })
+
+      const call = testState.authorCommitCalls[0]!
+      expect(call.intents).toEqual([
+        { action: 'update', id: 'secret-fixed', expectedVersion: 1 },
+      ])
+      // The original stamp travels with the original plan.
+      expect(call.now).toBe('2026-07-19T00:00:00.000Z')
+    })
+
+    it('uses the caller intents when no manifest exists yet', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-1' }))
+      await bookManager.open(rootDir)
+      testState.authorCommitCalls.length = 0
+
+      bookManager.commitAuthorCodexTransaction(commitArgs('book-1'))
+
+      const call = testState.authorCommitCalls[0]!
+      expect(call.intents).toEqual(INTENTS)
+      expect(call.now).toBe('2026-07-20T00:00:00.000Z')
+    })
+
+    it('propagates a helper failure instead of reporting a phantom success', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-1' }))
+      await bookManager.open(rootDir)
+      testState.authorCommitThrowMessage = 'coordinator unavailable'
+
+      expect(() => bookManager.commitAuthorCodexTransaction(commitArgs('book-1'))).toThrow(
+        'coordinator unavailable',
+      )
+    })
   })
 
   it('open injects the same CodexStore into Pipeline and getCurrent()', async () => {
