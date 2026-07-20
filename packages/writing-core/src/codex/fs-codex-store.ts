@@ -284,6 +284,114 @@ export function planCodexMutationBatch(
   };
 }
 
+/**
+ * Pure CodexOp batch planner — checkpoint / reconciliation op-stream seam.
+ *
+ * Adapts `CodexOp` (upsert|patch|archive) onto {@link planCodexMutationBatch}
+ * without IO. Sequential within the batch: later archive/patch see earlier
+ * creates' kinds/ids. Fail-closed: any invalid op or OCC miss → `{ ok:false }`
+ * with empty plan (caller must not write).
+ */
+export function planCodexOpBatch(
+  currentEntriesInput: readonly CodexEntry[],
+  opsInput: readonly unknown[],
+  defaultSource: CodexEntrySource,
+  now: string,
+  idFactory: CodexMutationIdFactory = makeCodexId,
+): CodexMutationBatchPlan {
+  const parsedOps: CodexOp[] = [];
+  for (const raw of opsInput) {
+    const parsed = CodexOpSchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: {
+          code: "schema",
+          message: parsed.error.issues.map((issue) => issue.message).join("; "),
+        },
+      };
+    }
+    parsedOps.push(parsed.data as CodexOp);
+  }
+
+  // Project kinds (and known create ids) as we walk the batch so archive
+  // intents resolve kind without reading a live store.
+  const kindById = new Map<string, CodexKind>();
+  for (const raw of currentEntriesInput) {
+    const parsed = CodexEntrySchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: {
+          code: "schema",
+          message: parsed.error.issues.map((issue) => issue.message).join("; "),
+        },
+      };
+    }
+    kindById.set(parsed.data.id, parsed.data.kind);
+  }
+
+  const intents: CodexMutationIntent[] = [];
+  for (const op of parsedOps) {
+    if (op.type === "upsert") {
+      if (op.expectedVersion !== null) {
+        return {
+          ok: false,
+          error: {
+            code: "schema",
+            message: "upsert requires expectedVersion null (create-only)",
+          },
+        };
+      }
+      intents.push({
+        action: "create",
+        expectedVersion: null,
+        entry: structuredClone(op.entry),
+        evidence: { note: "applyOps create" },
+        sourceChapter: op.entry.sourceChapter ?? 0,
+      });
+      const id = op.entry.id;
+      if (typeof id === "string" && id.length > 0) {
+        kindById.set(id, op.entry.kind);
+      }
+    } else if (op.type === "patch") {
+      intents.push({
+        action: "update",
+        id: op.id,
+        kind: op.patch.kind,
+        expectedVersion: op.expectedVersion,
+        baseVersion: op.expectedVersion,
+        patch: structuredClone(op.patch),
+        evidence: { note: "applyOps patch" },
+        sourceChapter: 0,
+      });
+    } else if (op.type === "archive") {
+      intents.push({
+        action: "archive",
+        id: op.id,
+        kind: kindById.get(op.id) ?? "glossary",
+        expectedVersion: op.expectedVersion,
+        baseVersion: op.expectedVersion,
+        evidence: { note: "applyOps archive" },
+        sourceChapter: 0,
+      });
+    } else {
+      return {
+        ok: false,
+        error: { code: "schema", message: "unknown CodexOp action" },
+      };
+    }
+  }
+
+  return planCodexMutationBatch(
+    currentEntriesInput,
+    intents,
+    defaultSource,
+    now,
+    idFactory,
+  );
+}
+
 function preparePlannedCodexEntry(
   input: CodexEntryInput,
   existing: CodexEntry | null,
@@ -1119,11 +1227,19 @@ export class CodexStore {
    * Production op stream — create-only upsert + versioned patch/archive.
    * Each op is CodexOpSchema.parse'd first (reject outer sneaky keys; zero write on invalid).
    * Returns entries + changedIds (no stale side-channel).
+   * Planning is pure via {@link planCodexOpBatch}; this method only persists transitions.
+   *
+   * Public throw shapes (compat — do not “improve”):
+   * - invalid raw op → `Error("schema: …")` + `{ code: "schema" }` (no batchError)
+   * - existing-id upsert → `Error("upsert is create-only; id <id> exists")` + `{ code: "version_mismatch" }` (no batchError)
+   * - other planner / applyMutationBatch failures → `Error("<code>: <message>")` + `{ code, batchError }`
+   * - persistence failure → `Error("unknown: <underlying>")` + `{ code: "unknown", batchError }`
    */
   applyOps(
     ops: CodexOp[],
     source: CodexEntrySource = "extracted",
   ): { entries: CodexEntry[]; changedIds: string[] } {
+    // Exact pre-plan validation throws (legacy public surface).
     const parsedOps: CodexOp[] = [];
     for (const raw of ops) {
       const parsed = CodexOpSchema.safeParse(raw);
@@ -1135,67 +1251,56 @@ export class CodexStore {
       }
       parsedOps.push(parsed.data as CodexOp);
     }
-    const intents: CodexMutationIntent[] = [];
     for (const op of parsedOps) {
-      if (op.type === "upsert") {
-        if (op.expectedVersion !== null) {
-          throw Object.assign(new Error("upsert requires expectedVersion null (create-only)"), {
-            code: "schema" as const,
-          });
-        }
-        const id = op.entry.id;
-        if (id && this.entries.has(id)) {
-          throw Object.assign(
-            new Error(`upsert is create-only; id ${id} exists`),
-            { code: "version_mismatch" as const },
-          );
-        }
-        intents.push({
-          action: "create",
-          expectedVersion: null,
-          entry: op.entry,
-          evidence: { note: "applyOps create" },
-          sourceChapter: op.entry.sourceChapter ?? 0,
-        });
-      } else if (op.type === "patch") {
-        intents.push({
-          action: "update",
-          id: op.id,
-          kind: op.patch.kind,
-          expectedVersion: op.expectedVersion,
-          baseVersion: op.expectedVersion,
-          patch: op.patch,
-          evidence: { note: "applyOps patch" },
-          sourceChapter: 0,
-        });
-      } else if (op.type === "archive") {
-        const cur = this.entries.get(op.id);
-        intents.push({
-          action: "archive",
-          id: op.id,
-          kind: cur?.kind ?? "glossary",
-          expectedVersion: op.expectedVersion,
-          baseVersion: op.expectedVersion,
-          evidence: { note: "applyOps archive" },
-          sourceChapter: 0,
-        });
-      } else {
-        throw Object.assign(new Error(`unknown CodexOp action`), {
+      if (op.type !== "upsert") continue;
+      if (op.expectedVersion !== null) {
+        throw Object.assign(new Error("upsert requires expectedVersion null (create-only)"), {
           code: "schema" as const,
         });
       }
+      const id = op.entry.id;
+      if (id && this.entries.has(id)) {
+        throw Object.assign(
+          new Error(`upsert is create-only; id ${id} exists`),
+          { code: "version_mismatch" as const },
+        );
+      }
     }
-    const res = this.applyMutationBatch(intents, source);
-    if (!res.ok) {
-      throw Object.assign(new Error(`${res.error.code}: ${res.error.message}`), {
-        code: res.error.code,
-        batchError: res.error,
+
+    const plan = planCodexOpBatch(
+      [...this.entries.values()],
+      parsedOps,
+      source,
+      new Date().toISOString(),
+    );
+    if (!plan.ok) {
+      throw Object.assign(new Error(`${plan.error.code}: ${plan.error.message}`), {
+        code: plan.error.code,
+        batchError: plan.error,
       });
     }
-    return {
-      entries: res.entries.map((e) => structuredClone(e)),
-      changedIds: res.changedIds,
-    };
+    if (plan.transitions.length === 0) {
+      return {
+        entries: plan.entries.map((e) => structuredClone(e)),
+        changedIds: [...plan.changedIds],
+      };
+    }
+    try {
+      this.applyPreparedTransitions(plan.transitions);
+      return {
+        entries: plan.entries.map((e) => structuredClone(e)),
+        changedIds: [...plan.changedIds],
+      };
+    } catch (e) {
+      const underlying = e instanceof Error ? e.message : String(e);
+      throw Object.assign(new Error(`unknown: ${underlying}`), {
+        code: "unknown" as const,
+        batchError: {
+          code: "unknown" as const,
+          message: underlying,
+        },
+      });
+    }
   }
 
   /**
