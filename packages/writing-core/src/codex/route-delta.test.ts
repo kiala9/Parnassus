@@ -12,7 +12,7 @@ import {
 import { CodexStore } from "./fs-codex-store.js";
 import { seedCodexFromRuntime } from "./seed.js";
 import { projectCodexToRuntimeState } from "./project.js";
-import { routeDelta, routeDeltaFromEntries } from "./route-delta.js";
+import { routeDelta, routeDeltaFromEntries, previewApplyCodexOps } from "./route-delta.js";
 
 const dirs: string[] = [];
 function tmpStore(): CodexStore {
@@ -649,5 +649,150 @@ describe("routeDelta character/hook full-field routing", () => {
     if (entry?.kind === "secret") {
       expect(entry.data.revealChapter).toBeUndefined();
     }
+  });
+});
+
+describe("routeDeltaFromEntries overlap (working-set expectedVersion)", () => {
+  it("hook upsert+resolve uses incremented expectedVersion and matches applyDelta", () => {
+    const store = tmpStore();
+    const s = emptyRuntimeState();
+    s.hooks = [
+      HookSchema.parse({
+        id: "h1",
+        description: "断剑",
+        status: "planted",
+        type: "mystery",
+        startChapter: 1,
+        lastAdvancedChapter: 1,
+        expectedPayoff: "X",
+        payoffTiming: "near-term",
+      }),
+    ];
+    seedCodexFromRuntime(s, store);
+    const entries = store.list();
+    const base = entries.find((e) => e.kind === "hook")!;
+    const delta: RuntimeStateDelta = {
+      chapter: 3,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      hookOps: {
+        upsert: [
+          HookSchema.parse({
+            id: "h1",
+            description: "断剑·加深",
+            status: "planted",
+            type: "mystery",
+            startChapter: 1,
+            lastAdvancedChapter: 3,
+            expectedPayoff: "X",
+            payoffTiming: "near-term",
+          }),
+        ],
+        mention: [],
+        resolve: ["h1"],
+        defer: [],
+      },
+    };
+    const routed = routeDeltaFromEntries(delta, entries);
+    expect(routed.codexOps.length).toBeGreaterThanOrEqual(2);
+    const patches = routed.codexOps.filter((o) => o.type === "patch");
+    expect(patches[0]).toMatchObject({
+      type: "patch",
+      id: base.id,
+      expectedVersion: base.version,
+    });
+    expect(patches[1]).toMatchObject({
+      type: "patch",
+      id: base.id,
+      expectedVersion: base.version + 1,
+    });
+    // Preview must succeed (no version_mismatch) and match applyDelta semantics.
+    const preview = previewApplyCodexOps(entries, routed.codexOps);
+    const hook = preview.find((e) => e.kind === "hook" && e.id === base.id);
+    expect(hook?.kind).toBe("hook");
+    if (hook?.kind === "hook") {
+      expect(hook.data.description).toBe("断剑·加深");
+      expect(hook.data.hookStatus).toBe("resolved");
+      expect(hook.version).toBe(base.version + 2);
+    }
+  });
+
+  it("character upsert+remove archives post-upsert version", () => {
+    const store = seededStore();
+    const base = store.get("codex:character:lin")!;
+    const delta: RuntimeStateDelta = {
+      chapter: 3,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      characterOps: {
+        upsert: [
+          CharacterSchema.parse({
+            id: "lin",
+            name: "林惊蛰",
+            role: "protagonist",
+            currentLocation: "北境",
+          }),
+        ],
+        remove: ["lin"],
+      },
+    };
+    const routed = routeDeltaFromEntries(delta, store.list());
+    expect(routed.codexOps).toHaveLength(2);
+    expect(routed.codexOps[0]).toMatchObject({
+      type: "patch",
+      id: base.id,
+      expectedVersion: base.version,
+    });
+    expect(routed.codexOps[1]).toMatchObject({
+      type: "archive",
+      id: base.id,
+      expectedVersion: base.version + 1,
+    });
+  });
+
+  it("secret upsert+setStatus chains expectedVersion", () => {
+    const store = tmpStore();
+    const secret = SecretSchema.parse({
+      id: "s1",
+      text: "管家",
+      kind: "culprit",
+      revealChapter: 5,
+      status: "hidden",
+      clues: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    const s = emptyRuntimeState();
+    s.secrets = [secret];
+    seedCodexFromRuntime(s, store);
+    const base = store.list().find((e) => e.kind === "secret")!;
+    const delta: RuntimeStateDelta = {
+      chapter: 4,
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+      secretOps: {
+        upsert: [
+          SecretSchema.parse({
+            ...secret,
+            text: "管家·修订",
+          }),
+        ],
+        setStatus: [{ id: "s1", status: "revealed" }],
+      },
+    };
+    const routed = routeDeltaFromEntries(delta, store.list());
+    expect(routed.codexOps.length).toBeGreaterThanOrEqual(2);
+    expect(routed.codexOps[0]).toMatchObject({
+      type: "patch",
+      id: base.id,
+      expectedVersion: base.version,
+    });
+    expect(routed.codexOps[1]).toMatchObject({
+      type: "patch",
+      id: base.id,
+      expectedVersion: base.version + 1,
+    });
   });
 });

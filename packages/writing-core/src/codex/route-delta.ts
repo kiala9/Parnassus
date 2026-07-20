@@ -459,6 +459,10 @@ function secretSetStatusOp(
  *
  * The explicit entry boundary lets manifest transactions route a delta against
  * a planned post-checkpoint state without mutating the live CodexStore first.
+ *
+ * Ops are planned in **applyDelta order** against a working entry set so the
+ * same entity's upsert+resolve/remove/setStatus chain uses incremented
+ * expectedVersion (never all keyed off the original snapshot).
  */
 export function routeDeltaFromEntries(
   delta: RuntimeStateDelta,
@@ -472,17 +476,29 @@ export function routeDeltaFromEntries(
   const hookResolves = delta.hookOps?.resolve ?? [];
   const hookDefers = delta.hookOps?.defer ?? [];
 
-  const codexOps: CodexOp[] = [
-    ...charUpserts.map((c) => characterCodexOp(c, entries)),
-    ...hookUpserts.map((h) => hookCodexOp(h, entries)),
-    ...hookResolves.map((runtimeId) => hookSetStatusOp(runtimeId, "resolved", entries)),
-    ...hookDefers.map((runtimeId) => hookSetStatusOp(runtimeId, "deferred", entries)),
-    ...secretUpserts.map((secret) => secretCodexOp(secret, entries)),
-    ...secretSetStatuses.map((status) => secretSetStatusOp(status, entries)),
-    ...charRemoves.map((rid) => archiveOpForRemove(rid, entries)),
-  ].filter((op): op is CodexOp => op !== null);
+  // Match applyDelta: character upsert→remove, then hook upsert→resolve→defer,
+  // then secret upsert→setStatus. Each non-null op advances the working set.
+  let working: CodexEntry[] = entries.map((e) => structuredClone(e));
+  const codexOps: CodexOp[] = [];
+  const pushOp = (op: CodexOp | null): void => {
+    if (op === null) return;
+    codexOps.push(op);
+    working = previewApplyCodexOps(working, [op]);
+  };
 
-  const preview = previewApplyCodexOps(entries, codexOps);
+  for (const c of charUpserts) pushOp(characterCodexOp(c, working));
+  for (const rid of charRemoves) pushOp(archiveOpForRemove(rid, working));
+  for (const h of hookUpserts) pushOp(hookCodexOp(h, working));
+  for (const runtimeId of hookResolves) {
+    pushOp(hookSetStatusOp(runtimeId, "resolved", working));
+  }
+  for (const runtimeId of hookDefers) {
+    pushOp(hookSetStatusOp(runtimeId, "deferred", working));
+  }
+  for (const secret of secretUpserts) pushOp(secretCodexOp(secret, working));
+  for (const status of secretSetStatuses) pushOp(secretSetStatusOp(status, working));
+
+  const preview = working;
   const projected = projectCodexToRuntimeState(preview, {
     characters: charUpserts,
     hooks: hookUpserts,

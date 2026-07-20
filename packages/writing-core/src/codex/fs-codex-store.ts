@@ -287,10 +287,13 @@ export function planCodexMutationBatch(
 /**
  * Pure CodexOp batch planner — checkpoint / reconciliation op-stream seam.
  *
- * Adapts `CodexOp` (upsert|patch|archive) onto {@link planCodexMutationBatch}
- * without IO. Sequential within the batch: later archive/patch see earlier
- * creates' kinds/ids. Fail-closed: any invalid op or OCC miss → `{ ok:false }`
- * with empty plan (caller must not write).
+ * Plans ops **sequentially** against a working entry set (each op → one
+ * {@link planCodexMutationBatch} call with a single intent). Same-id chains
+ * such as patch→patch or patch→archive are legal here; the MutationIntent
+ * batch duplicate-target guard is intentionally **not** relaxed.
+ *
+ * Fail-closed: any invalid op or OCC miss → `{ ok:false }` with zero
+ * transitions (caller must not write). No IO; does not alias caller inputs.
  */
 export function planCodexOpBatch(
   currentEntriesInput: readonly CodexEntry[],
@@ -314,25 +317,34 @@ export function planCodexOpBatch(
     parsedOps.push(parsed.data as CodexOp);
   }
 
-  // Project kinds (and known create ids) as we walk the batch so archive
-  // intents resolve kind without reading a live store.
-  const kindById = new Map<string, CodexKind>();
-  for (const raw of currentEntriesInput) {
-    const parsed = CodexEntrySchema.safeParse(raw);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        error: {
-          code: "schema",
-          message: parsed.error.issues.map((issue) => issue.message).join("; "),
-        },
-      };
-    }
-    kindById.set(parsed.data.id, parsed.data.kind);
+  // Validate / clone current entries once up front (fail closed on schema /
+  // duplicate current ids via the first single-op plan when ops empty).
+  let working: CodexEntry[];
+  {
+    const bootstrap = planCodexMutationBatch(
+      currentEntriesInput,
+      [],
+      defaultSource,
+      now,
+      idFactory,
+    );
+    if (!bootstrap.ok) return bootstrap;
+    working = bootstrap.finalEntries.map((e) => structuredClone(e));
   }
 
-  const intents: CodexMutationIntent[] = [];
+  // Project kinds as we walk so archive intents resolve kind without a live store.
+  const kindById = new Map<string, CodexKind>();
+  for (const entry of working) {
+    kindById.set(entry.id, entry.kind);
+  }
+
+  const transitions: CodexMutationTransition[] = [];
+  const changedIdsRaw: string[] = [];
+  const noOpEntries: CodexEntry[] = [];
+  const changedEntries: CodexEntry[] = [];
+
   for (const op of parsedOps) {
+    let intent: CodexMutationIntent;
     if (op.type === "upsert") {
       if (op.expectedVersion !== null) {
         return {
@@ -343,19 +355,15 @@ export function planCodexOpBatch(
           },
         };
       }
-      intents.push({
+      intent = {
         action: "create",
         expectedVersion: null,
         entry: structuredClone(op.entry),
         evidence: { note: "applyOps create" },
         sourceChapter: op.entry.sourceChapter ?? 0,
-      });
-      const id = op.entry.id;
-      if (typeof id === "string" && id.length > 0) {
-        kindById.set(id, op.entry.kind);
-      }
+      };
     } else if (op.type === "patch") {
-      intents.push({
+      intent = {
         action: "update",
         id: op.id,
         kind: op.patch.kind,
@@ -364,9 +372,9 @@ export function planCodexOpBatch(
         patch: structuredClone(op.patch),
         evidence: { note: "applyOps patch" },
         sourceChapter: 0,
-      });
+      };
     } else if (op.type === "archive") {
-      intents.push({
+      intent = {
         action: "archive",
         id: op.id,
         kind: kindById.get(op.id) ?? "glossary",
@@ -374,22 +382,74 @@ export function planCodexOpBatch(
         baseVersion: op.expectedVersion,
         evidence: { note: "applyOps archive" },
         sourceChapter: 0,
-      });
+      };
     } else {
       return {
         ok: false,
         error: { code: "schema", message: "unknown CodexOp action" },
       };
     }
+
+    const step = planCodexMutationBatch(
+      working,
+      [intent],
+      defaultSource,
+      now,
+      idFactory,
+    );
+    if (!step.ok) return step;
+
+    for (const transition of step.transitions) {
+      transitions.push({
+        before: transition.before ? structuredClone(transition.before) : null,
+        after: structuredClone(transition.after),
+      });
+    }
+    for (const id of step.changedIds) changedIdsRaw.push(id);
+    // Preserve MutationBatch public contract: all no-ops first, then writes.
+    // transitions/changedIds stay in op-application order.
+    const changedIdSet = new Set(step.changedIds);
+    for (const entry of step.entries) {
+      if (changedIdSet.has(entry.id)) {
+        changedEntries.push(structuredClone(entry));
+      } else {
+        noOpEntries.push(structuredClone(entry));
+      }
+    }
+    working = step.finalEntries.map((e) => structuredClone(e));
+
+    if (op.type === "upsert") {
+      const id = op.entry.id;
+      if (typeof id === "string" && id.length > 0) {
+        kindById.set(id, op.entry.kind);
+      } else {
+        const created = step.transitions[0]?.after;
+        if (created) kindById.set(created.id, created.kind);
+      }
+    } else if (op.type === "archive" || op.type === "patch") {
+      const after = working.find((e) => e.id === op.id);
+      if (after) kindById.set(after.id, after.kind);
+    }
   }
 
-  return planCodexMutationBatch(
-    currentEntriesInput,
-    intents,
-    defaultSource,
-    now,
-    idFactory,
-  );
+  const seen = new Set<string>();
+  const changedIds: string[] = [];
+  for (const id of changedIdsRaw) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    changedIds.push(id);
+  }
+
+  return {
+    ok: true,
+    changedIds,
+    entries: [...noOpEntries, ...changedEntries].map((e) => structuredClone(e)),
+    finalEntries: working.map((e) => structuredClone(e)),
+    transitions: transitions.map((t) => ({
+      before: t.before ? structuredClone(t.before) : null,
+      after: structuredClone(t.after),
+    })),
+  };
 }
 
 function preparePlannedCodexEntry(
