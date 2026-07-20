@@ -50,7 +50,6 @@ export * from "./codex/rewind-transaction-id.js";
 export * from "./codex/rewind-archive-file-plan.js";
 export * from "./codex/checkpoint-codex-op.js";
 export * from "./codex/approve-unit-of-work.js";
-export * from "./codex/roles-source.js";
 export * from "./codex/codex-migration-meta.js";
 export * from "./codex/legacy-codex-migration.js";
 export * from "./codex/legacy-codex-migration-coordinator.js";

@@ -54,9 +54,11 @@ const ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/memory/read-model.ts", line: 118, reason: "resolveSummaries outline/runtime fallback (summaries are not Codex)" },
   { file: "packages/writing-core/src/outline/summary-backfill.ts", line: 80, reason: "backfill: migrate RuntimeState.summaries into outline" },
   { file: "packages/desktop/main/sessions/system-prompts.ts", line: 71, reason: "system prompt legacy/scratch fallback when readModel is unavailable" },
-  { file: "packages/writing-agents/src/composer.ts", line: 280, reason: "legacy fallback: readModel?.summaries ?? state.summaries when readModel is missing" },
-  { file: "packages/writing-agents/src/composer.ts", line: 289, reason: "legacy fallback: readModel?.hooks ?? state.hooks when readModel is missing" },
-  { file: "packages/writing-agents/src/composer.ts", line: 298, reason: "legacy fallback: state.characters filter when writerCodexContext is missing" },
+  // RETIRE-b removed the third composer residual (state.characters filter when
+  // writerCodexContext is missing); the remaining two shifted up as the legacy
+  // imports went away.
+  { file: "packages/writing-agents/src/composer.ts", line: 276, reason: "legacy fallback: readModel?.summaries ?? state.summaries when readModel is missing" },
+  { file: "packages/writing-agents/src/composer.ts", line: 285, reason: "legacy fallback: readModel?.hooks ?? state.hooks when readModel is missing" },
   { file: "packages/desktop/main/prompts/assembler.ts", line: 110, reason: "read-model legacy fallback when outline summaries are missing" },
 ];
 

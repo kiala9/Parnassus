@@ -2416,10 +2416,12 @@ export class Pipeline {
   }
 
   private writerCodexReadToolHost(): AgentToolHost | undefined {
-    // Every opened book has a store, including V1 books whose migration has
-    // not committed. Never let a partial/non-canonical Codex compete with the
-    // legacy compatibility context.
-    if (!this.codexStore || !this.state.codexSeeded) return undefined;
+    // Codex is the only role/character source the Writer sees, so the store
+    // alone gates these tools. The old codexSeeded check guarded against a
+    // partial Codex competing with the legacy compatibility context; that
+    // context is gone, and generation cannot start before the migration has
+    // committed anyway.
+    if (!this.codexStore) return undefined;
     const atChapter = this.chapter();
     const readTools = createCodexReadTools({
       entries: this.codexEntries(),

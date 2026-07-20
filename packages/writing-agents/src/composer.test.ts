@@ -496,34 +496,37 @@ describe("composer delegates to compileContext (PM-3)", () => {
     expect(out.compiled.longTerm.concat(out.compiled.query).length).toBeGreaterThanOrEqual(0);
   });
 
-  it("populates relevantRoles from Bible roles in protagonist-first and earliest-mention order with a cap", async () => {
-    const roles = [
-      "---ROLE---", "tier: major", "name: 叶一", "---CONTENT---", "叶一完整人设",
-      "---ROLE---", "tier: secondary", "name: 阿青", "---CONTENT---", "阿青完整人设",
-      "---ROLE---", "tier: secondary", "name: 赵伯", "---CONTENT---", "赵伯完整人设",
-      "---ROLE---", "tier: secondary", "name: 钱婆", "---CONTENT---", "钱婆完整人设",
-      "---ROLE---", "tier: secondary", "name: 孙铁", "---CONTENT---", "孙铁完整人设",
-      "---ROLE---", "tier: secondary", "name: 周二", "---CONTENT---", "周二完整人设",
-      "---ROLE---", "tier: secondary", "name: 吴掌柜", "---CONTENT---", "吴掌柜完整人设",
-      "---ROLE---", "tier: secondary", "name: 郑叔", "---CONTENT---", "郑叔完整人设",
-    ].join("\n");
+  // RETIRE-b: Composer no longer populates relevantRoles/relevantCharacters from
+  // bookBible.roles or state.characters — Codex is the sole source, so both
+  // fields are structurally empty and the old assertion has nothing to test.
+  // The protagonist-first / earliest-mention / cap ordering it exercised is
+  // still covered where that algorithm lives, in
+  // writing-core/src/memory/bible.test.ts ("puts the protagonist first, then
+  // mentioned roles by earliest mention, deduped and capped") against the same
+  // fixture and expected order.
+  it("leaves relevantRoles and relevantCharacters empty; Codex is the only source", async () => {
     const state = {
       ...emptyRuntimeState(),
       bookBible: {
         storyFrame: "",
         volumeMap: "",
-        roles,
+        roles: [
+          "---ROLE---", "tier: major", "name: 叶一", "---CONTENT---", "叶一完整人设",
+          "---ROLE---", "tier: secondary", "name: 阿青", "---CONTENT---", "阿青完整人设",
+        ].join("\n"),
         bookRules: "protagonist:\n  name: 叶一",
         rawPendingHooks: "",
       },
-      characters: [],
+      characters: [
+        { id: "c1", name: "叶一", role: "protagonist", traits: [], status: "active" },
+      ],
     };
 
     const out = await new ComposerAgent().invoke(
       {
         plan: {
           frontmatter: { chapter: 1, threadRefs: [] },
-          body: "阿青先到，赵伯随后，钱婆、孙铁、周二、吴掌柜、郑叔都在场。",
+          body: "阿青先到。",
         } as never,
         runtimeState: state as never,
         readModel: rmFromState(state as RuntimeState) as never,
@@ -531,10 +534,9 @@ describe("composer delegates to compileContext (PM-3)", () => {
       {} as never,
     );
 
+    // Legacy sources are richly populated above and must still yield nothing:
+    // this is the regression guard against reviving the fallback.
+    expect(out.contextPackage.relevantRoles).toEqual([]);
     expect(out.contextPackage.relevantCharacters).toEqual([]);
-    expect(out.contextPackage.relevantRoles.map((role) => role.name))
-      .toEqual(["叶一", "阿青", "赵伯", "钱婆", "孙铁", "周二"]);
-    expect(out.contextPackage.relevantRoles.map((role) => role.content))
-      .toEqual(["叶一完整人设", "阿青完整人设", "赵伯完整人设", "钱婆完整人设", "孙铁完整人设", "周二完整人设"]);
   });
 });

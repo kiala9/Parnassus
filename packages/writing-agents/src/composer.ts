@@ -43,12 +43,8 @@ import {
   effectiveSecrets,
   effectiveTasteRules,
   filterNarrativeReadModelForCodexChapter,
-  parseRoles,
-  protagonistName,
   renderSecretsForWriter,
   renderTasteSpec,
-  selectRelevantRoles,
-  shouldUseLegacyRoles,
   type AgentContext,
   type AgentHandler,
   type NarrativeReadModel,
@@ -290,28 +286,9 @@ export class ComposerAgent
     const relevantHooks = effectiveHooks.filter((h) =>
       hookIds.has(h.id),
     );
-    const characterIds = new Set(
-      [...compiled.longTerm, ...compiled.query]
-        .filter((i) => i.sourceKind === "character")
-        .map((i) => i.sourceId.split("/")[1]),
-    );
-    const legacyRelevantCharacters = state.characters.filter(
-      (c) => c.role === "protagonist" || characterIds.has(c.id),
-    );
     const relevantFacts = [...compiled.longTerm, ...compiled.query].filter(
       (i) => i.sourceKind === "fact",
     );
-    const bookBible =
-      (state as { bookBible?: Partial<RuntimeState["bookBible"]> }).bookBible
-      ?? {};
-    const relevantRoles = writerCodexContext === undefined
-      ? selectRelevantRoles(
-          shouldUseLegacyRoles(state) ? parseRoles(bookBible.roles ?? "") : [],
-          protagonistName(bookBible.bookRules ?? ""),
-          input.plan.body,
-          6,
-        ).map((role) => ({ name: role.name, content: role.content }))
-      : [];
 
     const styleSpec = [
       ...renderStyleBaselineAsRules(input.styleBaseline),
@@ -324,11 +301,12 @@ export class ComposerAgent
         plan: input.plan,
         recentSummaries,
         relevantHooks,
-        relevantCharacters:
-          writerCodexContext === undefined
-            ? legacyRelevantCharacters
-            : [],
-        relevantRoles,
+        // Characters and roles reach the Writer only through writerCodexContext.
+        // The legacy runtime/Bible fallbacks that used to fill these two fields
+        // are gone: a book cannot reach generation until its Codex migration has
+        // committed, so those paths were unreachable and are not to be revived.
+        relevantCharacters: [],
+        relevantRoles: [],
         relevantFacts,
         relevantWorldRules: [],
         relevantCheats: [],

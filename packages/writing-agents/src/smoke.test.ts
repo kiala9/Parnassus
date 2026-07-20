@@ -600,10 +600,12 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
 
     // Verify the event surface
     // Subproject F: the auditor used to be one LLM call; the orchestrator
-    // now fans out to 5 sub-modules at the default "full" profile, so the
-    // total grew from 5 → 9 (planner + writer + extractor + reconciler +
-    // 5 auditor-* modules).
-    expect(bus.historyOf("llm.call").length).toBe(9);
+    // now fans out to 5 sub-modules at the default "full" profile.
+    // RETIRE-b P2: the Writer now receives Codex read tools whenever a
+    // populated store is present (the old codexSeeded gate is gone), so it
+    // makes one extra Codex-read round. Total 10 = planner + writer(2: draft
+    // + codex-read) + extractor + reconciler + 5 auditor-* modules.
+    expect(bus.historyOf("llm.call").length).toBe(10);
     expect(bus.historyOf("pipeline.transition").length).toBeGreaterThan(7);
     // Subproject E: 3 = plan-memo-approved + proposal-created + proposal-applied
     expect(bus.historyOf("proposal.lifecycle").length).toBe(3);

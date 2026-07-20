@@ -312,7 +312,11 @@ describe("Pipeline codex read-path wiring", () => {
     );
   });
 
-  it("does not expose a partial Codex tool host before the V1 book is seeded", async () => {
+  // RETIRE-b: the codexSeeded half of this guard is gone. It existed to stop a
+  // partial Codex competing with the legacy compatibility context; that context
+  // no longer exists, and the readiness gate already blocks generation until the
+  // migration commits. The store alone now gates the tool host.
+  it("exposes the Codex tool host whenever a store is present, regardless of codexSeeded", async () => {
     const withStore = storeWithEntries([
       charEntry("codex:character:lin", "lin"),
     ]);
@@ -341,7 +345,13 @@ describe("Pipeline codex read-path wiring", () => {
     await pipe.compose({ plan: { frontmatter: { chapter: 5 }, body: "林烬入场" } });
     await pipe.write({});
 
-    expect(writer.contexts[0]?.toolHost).toBeUndefined();
+    const toolHost = writer.contexts[0]?.toolHost;
+    expect(toolHost).toBeDefined();
+    // Read-only surface: exactly the two Codex read tools, no mutation path.
+    expect(toolHost?.tools.map((tool) => tool.name).sort()).toEqual([
+      "read_codex_entry",
+      "search_codex",
+    ]);
   });
 
   it("replaces prefilled Planner slots with chapter-filtered canonical slots", async () => {
