@@ -1,46 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { buildSecretDelta, buildClueDelta, effectiveSecrets, renderSecretsForWriter, renderSecretsForAuditor } from "./secrets.js";
+import { effectiveSecrets, renderSecretsForWriter, renderSecretsForAuditor } from "./secrets.js";
 import type { Secret, RuntimeState } from "@muses/writing-contracts";
 import { readModelFromState } from "../../test-support/read-model-from-state.js";
 
 const baseSecret = (over: Partial<Secret> = {}): Secret => ({
   id: "secret_1", text: "凶手是管家老周", kind: "culprit", revealChapter: 20,
   status: "hidden", clues: [], createdAt: "t", ...over,
-});
-
-describe("buildSecretDelta", () => {
-  it("creates a hidden secret upsert", () => {
-    const { secret, delta } = buildSecretDelta(
-      { text: "凶手是管家老周", revealChapter: 20, kind: "culprit" },
-      { secretId: "secret_1", createdAt: "t", decidedAtChapter: 3 },
-    );
-    expect(secret.status).toBe("hidden");
-    expect(secret.clues).toEqual([]);
-    expect(delta.secretOps?.upsert).toEqual([secret]);
-    expect(delta.chapter).toBe(3);
-  });
-});
-
-describe("buildClueDelta", () => {
-  it("appends a clue to the existing secret and re-upserts", () => {
-    const existing = baseSecret({ clues: [{ id: "clue_0", text: "旧伏笔", plantedChapter: 2 }] });
-    const { clue, delta } = buildClueDelta(
-      { secretId: "secret_1", text: "管家手背的烫疤", plantedChapter: 5, misleading: false },
-      { clueId: "clue_1", decidedAtChapter: 5, existingSecret: existing },
-    );
-    expect(clue.id).toBe("clue_1");
-    const upserted = delta.secretOps!.upsert[0]!;
-    expect(upserted.clues).toHaveLength(2);
-    expect(upserted.clues[1]!.text).toBe("管家手背的烫疤");
-  });
-
-  it("flags misleading clues (red herring)", () => {
-    const { clue } = buildClueDelta(
-      { secretId: "secret_1", text: "园丁的可疑沉默", plantedChapter: 6, misleading: true },
-      { clueId: "clue_2", decidedAtChapter: 6, existingSecret: baseSecret() },
-    );
-    expect(clue.misleading).toBe(true);
-  });
 });
 
 describe("effectiveSecrets", () => {

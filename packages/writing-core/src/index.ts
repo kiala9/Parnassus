@@ -151,8 +151,6 @@ export type {
   BuildTasteDeltaContext,
 } from "./memory/taste.js";
 export {
-  buildSecretDelta,
-  buildClueDelta,
   effectiveSecrets,
   renderSecretsForWriter,
   renderSecretsForAuditor,
@@ -160,8 +158,6 @@ export {
 export type {
   RecordSecretArgs,
   RecordClueArgs,
-  BuildSecretDeltaContext,
-  BuildClueDeltaContext,
 } from "./memory/secrets.js";
 export {
   type FactUsageSignal,

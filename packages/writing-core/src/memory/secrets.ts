@@ -1,4 +1,4 @@
-import type { RuntimeState, RuntimeStateDelta, Secret, Clue } from "@muses/writing-contracts";
+import type { RuntimeState, Secret } from "@muses/writing-contracts";
 import { resolveSecrets, type NarrativeReadModel } from "./read-model.js";
 
 export interface RecordSecretArgs {
@@ -12,66 +12,6 @@ export interface RecordClueArgs {
   text: string;
   plantedChapter: number;
   misleading?: boolean;
-}
-
-export interface BuildSecretDeltaContext {
-  secretId: string;
-  createdAt: string; // ISO 8601
-  decidedAtChapter: number;
-}
-
-export interface BuildClueDeltaContext {
-  clueId: string;
-  decidedAtChapter: number;
-  /** the existing secret the clue attaches to (fetched by the caller). */
-  existingSecret: Secret;
-}
-
-export function buildSecretDelta(
-  args: RecordSecretArgs,
-  ctx: BuildSecretDeltaContext,
-): { secret: Secret; delta: RuntimeStateDelta } {
-  const secret: Secret = {
-    id: ctx.secretId,
-    text: args.text,
-    revealChapter: args.revealChapter,
-    status: "hidden",
-    clues: [],
-    createdAt: ctx.createdAt,
-    ...(args.kind ? { kind: args.kind } : {}),
-  };
-  const delta: RuntimeStateDelta = {
-    chapter: ctx.decidedAtChapter,
-    summaryAppends: [],
-    summaryConsolidations: [],
-    notes: [],
-    secretOps: { upsert: [secret], setStatus: [] },
-  };
-  return { secret, delta };
-}
-
-export function buildClueDelta(
-  args: RecordClueArgs,
-  ctx: BuildClueDeltaContext,
-): { clue: Clue; delta: RuntimeStateDelta } {
-  const clue: Clue = {
-    id: ctx.clueId,
-    text: args.text,
-    plantedChapter: args.plantedChapter,
-    ...(args.misleading ? { misleading: true } : {}),
-  };
-  const updated: Secret = {
-    ...ctx.existingSecret,
-    clues: [...(ctx.existingSecret.clues ?? []), clue],
-  };
-  const delta: RuntimeStateDelta = {
-    chapter: ctx.decidedAtChapter,
-    summaryAppends: [],
-    summaryConsolidations: [],
-    notes: [],
-    secretOps: { upsert: [updated], setStatus: [] },
-  };
-  return { clue, delta };
 }
 
 /** Non-retracted secrets to apply (writer + auditor + read tool). The `?? []`

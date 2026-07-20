@@ -1533,29 +1533,6 @@ export class Pipeline {
     return next;
   }
 
-  /**
-   * PM-6: apply an out-of-band secret/clue delta (recordSecret / recordClue)
-   * and persist it immediately — mirrors applyTasteDelta but emits no
-   * lifecycle event (no UI consumer in v1).
-   */
-  applySecretDelta(delta: RuntimeStateDelta): RuntimeState {
-    this.assertNoFrozenApprovePlan("applySecretDelta");
-    const next = applyDelta(this.state, delta);
-    this.state = next;
-    const chapterNumber = this.chapter();
-    const existing = this.snapshotStore.get(chapterNumber);
-    this.snapshotStore.commit({
-      chapter: chapterNumber,
-      text: existing?.text ?? "",
-      truth: next,
-      candidates: existing?.candidates,
-      traces: existing?.traces ?? [],
-      committedAt: nowIso(),
-      promptVersions: {},
-    });
-    return next;
-  }
-
   applyStagedOutlineDelta(delta: RuntimeStateDelta): RuntimeState {
     this.assertNoFrozenApprovePlan("applyStagedOutlineDelta");
     const next = applyDelta(this.state, delta);

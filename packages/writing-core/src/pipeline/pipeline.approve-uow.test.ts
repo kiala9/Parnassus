@@ -1148,7 +1148,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
       // runtime delta / live bible / outline
       ["applyDecisionDelta", () => pipe.applyDecisionDelta(emptyDelta)],
       ["applyTasteDelta", () => pipe.applyTasteDelta(emptyDelta)],
-      ["applySecretDelta", () => pipe.applySecretDelta(emptyDelta)],
       ["applyStagedOutlineDelta", () => pipe.applyStagedOutlineDelta(emptyDelta)],
       ["applyKeywordProposalDelta", () => pipe.applyKeywordProposalDelta(emptyDelta)],
       ["markStagedOutlineConsumed", () => pipe.markStagedOutlineConsumed(3)],
