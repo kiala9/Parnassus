@@ -53,6 +53,7 @@ export * from "./codex/approve-unit-of-work.js";
 export * from "./codex/roles-source.js";
 export * from "./codex/codex-migration-meta.js";
 export * from "./codex/legacy-codex-migration.js";
+export * from "./codex/legacy-codex-migration-coordinator.js";
 export {
   buildNarrativeReadModel,
   filterNarrativeReadModelForCodexChapter,
@@ -246,6 +247,7 @@ export {
 } from "./llm/reasoning-capability.js";
 export * from "./pipeline/state-machine.js";
 export * from "./pipeline/agent-registry.js";
+export * from "./pipeline/hydrate-runtime-state.js";
 export * from "./pipeline/pipeline.js";
 export * from "./pipeline/continuity-gate.js";
 export * from "./pipeline/agent-dispatcher.js";
