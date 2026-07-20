@@ -485,4 +485,56 @@ describe('BookBibleDraftStore', () => {
       expect(store.read(tmp, 1)).not.toBeNull()
     })
   })
+
+  describe('listStrict (fail-loud index)', () => {
+    let tmp: string
+    let store: BookBibleDraftStore
+
+    beforeEach(() => {
+      tmp = mkdtempSync(join(tmpdir(), 'muses-bbds-strict-'))
+      store = new BookBibleDraftStore()
+    })
+
+    afterEach(() => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    it('missing index is legal empty for both list and listStrict', () => {
+      expect(store.list(tmp)).toEqual({ drafts: [], finalIndex: null, nextIndex: 1 })
+      expect(store.listStrict(tmp)).toEqual({ drafts: [], finalIndex: null, nextIndex: 1 })
+    })
+
+    it('list stays fail-open on corrupt JSON; listStrict throws', () => {
+      const dir = join(tmp, '.swarm', 'bookbible-drafts')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'index.json'), '{not-json', 'utf-8')
+
+      expect(store.list(tmp)).toEqual({ drafts: [], finalIndex: null, nextIndex: 1 })
+      expect(() => store.listStrict(tmp)).toThrow(/index JSON invalid/i)
+    })
+
+    it('list stays fail-open on schema-shape; listStrict throws', () => {
+      const dir = join(tmp, '.swarm', 'bookbible-drafts')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, 'index.json'),
+        `${JSON.stringify({ drafts: 'nope', finalIndex: 1, nextIndex: 2 }, null, 2)}\n`,
+        'utf-8',
+      )
+
+      // Soft list still coerces drafts → [] and keeps numeric finalIndex.
+      expect(store.list(tmp)).toEqual({
+        drafts: [],
+        finalIndex: 1,
+        nextIndex: 2,
+      })
+      expect(() => store.listStrict(tmp)).toThrow(/drafts must be an array/i)
+    })
+
+    it('listStrict returns the same happy-path index as list', () => {
+      store.write(tmp, makeDraft(1))
+      store.markFinal(tmp, 1)
+      expect(store.listStrict(tmp)).toEqual(store.list(tmp))
+    })
+  })
 })

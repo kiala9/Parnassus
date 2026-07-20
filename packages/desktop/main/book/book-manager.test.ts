@@ -76,6 +76,8 @@ interface MockPipelineInstance {
   readonly options: MockPipelineOptions
   readonly applyBookBibleDraft: ReturnType<typeof vi.fn>
   readonly applyLiveBibleEdit: ReturnType<typeof vi.fn>
+  readonly assertCanRefreshAfterBookDiskReload: ReturnType<typeof vi.fn>
+  readonly refreshAfterBookDiskReload: ReturnType<typeof vi.fn>
   phase(): string
   chapter(): number
   runtimeState(): MockRuntimeState
@@ -166,6 +168,18 @@ const testState = vi.hoisted(() => ({
     readonly bookId: string
     list: () => unknown[]
   }>,
+  /**
+   * Cache-hit refresh order markers (recoverAll / reloadFromDisk / pipeline.refresh).
+   * Cleared independently from constructOrder in tests.
+   */
+  refreshOrder: [] as string[],
+  reloadFaults: {
+    snapshot: null as string | null,
+    codex: null as string | null,
+    proposal: null as string | null,
+  },
+  /** Mock Pipeline phase override for gate tests (null = idle). */
+  pipelinePhaseOverride: null as string | null,
   transactionRecover: {
     recovered: [] as string[],
     failed: [] as Array<{ txId: string; error: string }>,
@@ -203,6 +217,7 @@ vi.mock('@muses/writing-core', () => {
       failed: Array<{ txId: string; error: string }>
     } {
       testState.constructOrder.push(`recoverAll:${this.bookRoot}`)
+      testState.refreshOrder.push(`recoverAll:${this.bookRoot}`)
       if (testState.transactionRecover.throwMessage) {
         throw new Error(testState.transactionRecover.throwMessage)
       }
@@ -295,6 +310,13 @@ vi.mock('@muses/writing-core', () => {
     list(): readonly MockSnapshot[] {
       return testState.snapshotsByRoot.get(this.rootDir) ?? []
     }
+
+    reloadFromDisk(): void {
+      testState.refreshOrder.push(`snapshot.reloadFromDisk:${this.rootDir}`)
+      if (testState.reloadFaults.snapshot) {
+        throw new Error(testState.reloadFaults.snapshot)
+      }
+    }
   }
 
   class FileSystemArchiveStore {
@@ -347,6 +369,13 @@ vi.mock('@muses/writing-core', () => {
 
     list(): unknown[] {
       return []
+    }
+
+    reloadFromDisk(): void {
+      testState.refreshOrder.push(`codex.reloadFromDisk:${this.rootDir}`)
+      if (testState.reloadFaults.codex) {
+        throw new Error(testState.reloadFaults.codex)
+      }
     }
   }
 
@@ -409,6 +438,13 @@ vi.mock('@muses/writing-core', () => {
       testState.codexProposalStoresByRoot.set(rootDir, store)
       return store
     }
+
+    reloadFromDisk(): void {
+      testState.refreshOrder.push(`proposal.reloadFromDisk:${this.rootDir}`)
+      if (testState.reloadFaults.proposal) {
+        throw new Error(testState.reloadFaults.proposal)
+      }
+    }
   }
 
   class Router {
@@ -434,10 +470,14 @@ vi.mock('@muses/writing-core', () => {
   class Pipeline implements MockPipelineInstance {
     readonly options: MockPipelineOptions
     router: Router
+    private _chapter: number
+    private _state: MockRuntimeState
 
     constructor(options: MockPipelineOptions) {
       this.options = options
       this.router = options.router as Router
+      this._chapter = options.initialChapter ?? 0
+      this._state = options.initialState ?? emptyRuntimeState()
       testState.constructOrder.push('Pipeline')
       testState.pipelineInstances.push(this)
     }
@@ -446,19 +486,75 @@ vi.mock('@muses/writing-core', () => {
       this.router = router
     }
 
-    readonly applyBookBibleDraft = vi.fn()
+    readonly applyBookBibleDraft = vi.fn(
+      (content: { storyFrame: string; roles: string }) => {
+        this._state = {
+          ...this._state,
+          bookBible: {
+            storyFrame: content.storyFrame,
+            roles: content.roles,
+          },
+        }
+      },
+    )
     readonly applyLiveBibleEdit = vi.fn()
 
+    readonly assertCanRefreshAfterBookDiskReload = vi.fn(() => {
+      const phase = this.phase()
+      if (phase !== 'idle' && phase !== 'completed' && phase !== 'failed') {
+        throw new Error(
+          `Pipeline.refreshAfterBookDiskReload: only allowed at idle/completed/failed, current phase is ${phase} (fail-closed)`,
+        )
+      }
+    })
+
+    readonly refreshAfterBookDiskReload = vi.fn(
+      (input: {
+        truth: MockRuntimeState
+        chapter: number
+        bookBibleDraft?: {
+          storyFrame: string
+          volumeMap: string
+          roles: string
+          bookRules: string
+          pendingHooks: string
+        }
+      }) => {
+        this.assertCanRefreshAfterBookDiskReload()
+        testState.refreshOrder.push('pipeline.refreshAfterBookDiskReload')
+        let next = input.truth
+        if (input.bookBibleDraft) {
+          const blank =
+            !next.bookBible?.storyFrame && !next.bookBible?.roles
+          if (blank || next.bookBible?.storyFrame !== input.bookBibleDraft.storyFrame) {
+            next = {
+              ...next,
+              bookBible: {
+                storyFrame: input.bookBibleDraft.storyFrame,
+                volumeMap: input.bookBibleDraft.volumeMap,
+                roles: input.bookBibleDraft.roles,
+                bookRules: input.bookBibleDraft.bookRules,
+                rawPendingHooks: input.bookBibleDraft.pendingHooks,
+              },
+            }
+          }
+        }
+        this._state = next
+        this._chapter = input.chapter
+        return this._state
+      },
+    )
+
     phase(): string {
-      return 'idle'
+      return testState.pipelinePhaseOverride ?? 'idle'
     }
 
     chapter(): number {
-      return this.options.initialChapter ?? 0
+      return this._chapter
     }
 
     runtimeState(): MockRuntimeState {
-      return this.options.initialState ?? emptyRuntimeState()
+      return this._state
     }
   }
 
@@ -666,6 +762,11 @@ describe('bookManager', () => {
     testState.editProposalStoresByRoot.clear()
     testState.decisionsLogInstances.length = 0
     testState.constructOrder.length = 0
+    testState.refreshOrder.length = 0
+    testState.reloadFaults.snapshot = null
+    testState.reloadFaults.codex = null
+    testState.reloadFaults.proposal = null
+    testState.pipelinePhaseOverride = null
     testState.busBridgeUnsubCount = 0
     testState.manifestStores.length = 0
     testState.coordinators.length = 0
@@ -1284,25 +1385,508 @@ describe('bookManager', () => {
       expect(testState.codexStoresByRoot.has(resolvedB)).toBe(false)
     })
 
-    it('cache-hit open does not re-run recoverAll (out of scope for this slice)', async () => {
+    it('cache-hit open re-runs recoverAll → reload → pipeline refresh; preserves identity', async () => {
       const { bookManager } = await loadBookManager()
       const rootDir = await makeTempRoot()
       await writeBookJson(rootDir)
       const resolved = path.resolve(rootDir)
 
       await bookManager.open(rootDir)
-      const recoverCallsAfterFirst = testState.constructOrder.filter((s) =>
-        s.startsWith(`recoverAll:${resolved}`),
-      ).length
-      expect(recoverCallsAfterFirst).toBe(1)
+      const pipeBefore = testState.pipelineInstances.at(-1)
+      const codexBefore = testState.codexStoresByRoot.get(resolved)
+      const proposalBefore = testState.codexProposalStoresByRoot.get(resolved)
+      const instanceBefore = bookManager.instanceForRoot(resolved)
+      expect(pipeBefore).toBeDefined()
+      expect(instanceBefore).not.toBeNull()
 
       testState.constructOrder.length = 0
+      testState.refreshOrder.length = 0
       await bookManager.open(rootDir)
-      // Reuses ManagedBookInstance — no second constructInstance / recoverAll.
-      expect(
-        testState.constructOrder.filter((s) => s.startsWith('recoverAll:')),
-      ).toHaveLength(0)
+
+      expect(testState.refreshOrder).toEqual([
+        `recoverAll:${resolved}`,
+        `snapshot.reloadFromDisk:${resolved}`,
+        `codex.reloadFromDisk:${resolved}`,
+        `proposal.reloadFromDisk:${resolved}`,
+        'pipeline.refreshAfterBookDiskReload',
+      ])
+      // No second Pipeline / EventBus construct.
+      expect(testState.constructOrder.filter((s) => s === 'Pipeline')).toHaveLength(0)
+      expect(testState.constructOrder.filter((s) => s === 'EventBus')).toHaveLength(0)
+      expect(testState.pipelineInstances.at(-1)).toBe(pipeBefore)
+      expect(testState.codexStoresByRoot.get(resolved)).toBe(codexBefore)
+      expect(testState.codexProposalStoresByRoot.get(resolved)).toBe(proposalBefore)
+      expect(bookManager.instanceForRoot(resolved)).toBe(instanceBefore)
+      expect(testState.manifestStores).toHaveLength(1)
     })
+
+    it('cache-hit materializeBackground refreshes without touching focus/log tail', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+      const resolvedB = path.resolve(rootB)
+
+      await bookManager.open(rootA)
+      await bookManager.materializeBackground(rootB)
+      const focusBefore = bookManager.getCurrent()?.summary.bookId
+      const pipeB = testState.pipelineInstances.find(
+        (p) => (p.options.snapshotStore as { rootDir?: string }).rootDir === resolvedB,
+      )
+      expect(pipeB).toBeDefined()
+
+      testState.setLogsTailRoot.mockClear()
+      testState.refreshOrder.length = 0
+      const view = await bookManager.materializeBackground(rootB)
+
+      expect(testState.refreshOrder[0]).toBe(`recoverAll:${resolvedB}`)
+      expect(testState.refreshOrder.at(-1)).toBe('pipeline.refreshAfterBookDiskReload')
+      expect(view.pipeline).toBe(pipeB)
+      expect(bookManager.getCurrent()?.summary.bookId).toBe(focusBefore)
+      expect(testState.setLogsTailRoot).not.toHaveBeenCalled()
+    })
+
+    it('cache-hit materializeBackground soft-skips live-bound active phase; survives missing book.json', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+      const resolvedB = path.resolve(rootB)
+
+      await bookManager.open(rootA)
+      await bookManager.materializeBackground(rootB)
+      const focusBefore = bookManager.getCurrent()?.summary.bookId
+      const pipeB = testState.pipelineInstances.find(
+        (p) => (p.options.snapshotStore as { rootDir?: string }).rootDir === resolvedB,
+      )
+      expect(pipeB).toBeDefined()
+
+      bookManager.setRunBindingsProbe((id) => id === 'book-b')
+      testState.pipelinePhaseOverride = 'writing'
+      await rm(path.join(resolvedB, '.swarm', 'book.json'), { force: true })
+
+      testState.setLogsTailRoot.mockClear()
+      testState.refreshOrder.length = 0
+      const view = await bookManager.materializeBackground(rootB)
+
+      expect(testState.refreshOrder).toEqual([])
+      expect(pipeB!.assertCanRefreshAfterBookDiskReload).not.toHaveBeenCalled()
+      expect(pipeB!.refreshAfterBookDiskReload).not.toHaveBeenCalled()
+      expect(view.pipeline).toBe(pipeB)
+      expect(bookManager.getCurrent()?.summary.bookId).toBe(focusBefore)
+      expect(testState.setLogsTailRoot).not.toHaveBeenCalled()
+    })
+
+    it('cache-hit open skips refresh under live bindings; refuses non-idle with zero reload IO', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-bound' }))
+      const resolved = path.resolve(rootDir)
+
+      await bookManager.open(rootDir)
+      bookManager.setRunBindingsProbe((bookId) => bookId === 'book-bound')
+      testState.refreshOrder.length = 0
+      // SP-K T2: open must succeed; refresh is skipped (no recover/reload).
+      await bookManager.open(rootDir)
+      expect(testState.refreshOrder).toEqual([])
+      expect(bookManager.getCurrent()?.summary.path).toBe(resolved)
+
+      bookManager.setRunBindingsProbe(() => false)
+      testState.pipelinePhaseOverride = 'writing'
+      testState.refreshOrder.length = 0
+      await expect(bookManager.open(rootDir)).rejects.toThrow(/idle\/completed\/failed|writing/i)
+      expect(testState.refreshOrder).toEqual([])
+      expect(bookManager.getCurrent()?.summary.path).toBe(resolved)
+      expect(bookManager.instanceForRoot(resolved)).not.toBeNull()
+    })
+
+    it('cache-hit mid reload failure skips Pipeline refresh and keeps focus', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+      const resolvedB = path.resolve(rootB)
+
+      await bookManager.open(rootA)
+      await bookManager.materializeBackground(rootB)
+      const focusBefore = bookManager.getCurrent()?.summary.bookId
+      const pipesBefore = testState.pipelineInstances.length
+
+      testState.reloadFaults.snapshot = 'snapshot reload boom'
+      testState.refreshOrder.length = 0
+      await expect(bookManager.open(rootB)).rejects.toThrow(/snapshot reload boom/i)
+
+      expect(testState.refreshOrder).toEqual([
+        `recoverAll:${resolvedB}`,
+        `snapshot.reloadFromDisk:${resolvedB}`,
+      ])
+      expect(testState.refreshOrder).not.toContain('pipeline.refreshAfterBookDiskReload')
+      expect(bookManager.getCurrent()?.summary.bookId).toBe(focusBefore)
+      expect(testState.pipelineInstances).toHaveLength(pipesBefore)
+      expect(bookManager.instanceForRoot(resolvedB)).not.toBeNull()
+    })
+
+    it.each([
+      {
+        label: 'missing book.json',
+        setup: async (resolvedB: string) => {
+          await rm(path.join(resolvedB, '.swarm', 'book.json'), { force: true })
+        },
+        expectError: /no book\.json found/i,
+      },
+      {
+        label: 'corrupt book.json',
+        setup: async (resolvedB: string) => {
+          await writeFile(
+            path.join(resolvedB, '.swarm', 'book.json'),
+            '{not-json',
+            'utf-8',
+          )
+        },
+        expectError: /invalid book\.json/i,
+      },
+      {
+        label: 'provider missing',
+        setup: async () => {
+          testState.defaultLLM = null
+        },
+        expectError: /no active provider/i,
+      },
+    ] as const)(
+      'cache-hit idle $label: recoverAll first; no Pipeline refresh/current/evict',
+      async ({ setup, expectError }) => {
+        const { bookManager } = await loadBookManager()
+        const rootA = await makeTempRoot()
+        const rootB = await makeTempRoot()
+        await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+        await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+        const resolvedA = path.resolve(rootA)
+        const resolvedB = path.resolve(rootB)
+
+        await bookManager.open(rootA)
+        await bookManager.materializeBackground(rootB)
+        const focusBefore = bookManager.getCurrent()?.summary.bookId
+        const instanceA = bookManager.instanceForRoot(resolvedA)
+        const instanceB = bookManager.instanceForRoot(resolvedB)
+        const pipeB = testState.pipelineInstances.find(
+          (p) => (p.options.snapshotStore as { rootDir?: string }).rootDir === resolvedB,
+        )
+        expect(pipeB).toBeDefined()
+        const stateBefore = pipeB!.runtimeState()
+        const chapterBefore = pipeB!.chapter()
+        const decisionsLogA = testState.decisionsLogInstances.find(
+          (d) => (d as { rootDir?: string }).rootDir === resolvedA,
+        )
+        const unsubBefore = testState.busBridgeUnsubCount
+
+        await setup(resolvedB)
+        testState.refreshOrder.length = 0
+        pipeB!.refreshAfterBookDiskReload.mockClear()
+
+        await expect(bookManager.open(rootB)).rejects.toThrow(expectError)
+
+        // Recovery already applied to durable disk order; reload/Pipeline stopped.
+        expect(testState.refreshOrder).toEqual([`recoverAll:${resolvedB}`])
+        expect(testState.refreshOrder).not.toContain(
+          `snapshot.reloadFromDisk:${resolvedB}`,
+        )
+        expect(pipeB!.refreshAfterBookDiskReload).not.toHaveBeenCalled()
+        expect(pipeB!.runtimeState()).toBe(stateBefore)
+        expect(pipeB!.chapter()).toBe(chapterBefore)
+
+        // Focus / cache / eviction invariants.
+        expect(bookManager.getCurrent()?.summary.bookId).toBe(focusBefore)
+        expect(bookManager.getCurrent()?.summary.bookId).toBe('book-a')
+        expect(bookManager.instanceForRoot(resolvedA)).toBe(instanceA)
+        expect(bookManager.instanceForRoot(resolvedB)).toBe(instanceB)
+        expect(decisionsLogA?.detach).toHaveBeenCalledTimes(0)
+        expect(testState.busBridgeUnsubCount).toBe(unsubBefore)
+      },
+    )
+
+    it.each([
+      {
+        label: 'recoverAll throw',
+        setup: () => {
+          testState.transactionRecover.throwMessage = 'kernel hard fail'
+        },
+        expectError: /transaction recovery threw|kernel hard fail/i,
+      },
+      {
+        label: 'recovery.failed[]',
+        setup: () => {
+          testState.transactionRecover.failed = [
+            { txId: 'tx-cache', error: 'missing staged payload' },
+          ]
+        },
+        expectError: /transaction recovery failed|missing staged/i,
+      },
+    ] as const)(
+      'cache-hit idle $label: recover fails before metadata IO; no reload/focus change',
+      async ({ setup, expectError }) => {
+        const { bookManager } = await loadBookManager()
+        const rootA = await makeTempRoot()
+        const rootB = await makeTempRoot()
+        await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+        await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+        const resolvedB = path.resolve(rootB)
+
+        await bookManager.open(rootA)
+        await bookManager.materializeBackground(rootB)
+        const focusBefore = bookManager.getCurrent()?.summary.bookId
+        const pipeB = testState.pipelineInstances.find(
+          (p) => (p.options.snapshotStore as { rootDir?: string }).rootDir === resolvedB,
+        )
+        expect(pipeB).toBeDefined()
+
+        // Corrupt book.json: if metadata were read before recover, parse would win.
+        await writeFile(
+          path.join(resolvedB, '.swarm', 'book.json'),
+          '{not-json',
+          'utf-8',
+        )
+        setup()
+        testState.refreshOrder.length = 0
+        pipeB!.refreshAfterBookDiskReload.mockClear()
+
+        let caught: unknown
+        try {
+          await bookManager.open(rootB)
+        } catch (error) {
+          caught = error
+        }
+        expect(caught).toBeInstanceOf(Error)
+        expect((caught as Error).message).toMatch(expectError)
+        expect((caught as Error).message).not.toMatch(/invalid book\.json/i)
+
+        expect(testState.refreshOrder).toEqual([`recoverAll:${resolvedB}`])
+        expect(testState.refreshOrder).not.toContain(
+          `snapshot.reloadFromDisk:${resolvedB}`,
+        )
+        expect(pipeB!.refreshAfterBookDiskReload).not.toHaveBeenCalled()
+        expect(bookManager.getCurrent()?.summary.bookId).toBe(focusBefore)
+        expect(bookManager.instanceForRoot(resolvedB)).not.toBeNull()
+      },
+    )
+
+    it('cache-hit no-snapshot refresh re-hydrates final BookBible draft', async () => {
+      const { bookManager } = await loadBookManager()
+      const { bookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
+      const rootDir = await makeTempRoot()
+      const resolved = path.resolve(rootDir)
+      await writeBookJson(rootDir)
+      const bible = {
+        storyFrame: 'final frame',
+        volumeMap: 'map',
+        roles: 'roles',
+        bookRules: 'rules',
+        pendingHooks: 'hooks',
+      }
+      bookBibleDraftStore.write(rootDir, {
+        index: 1,
+        architectOutput: bible,
+        auditReport: null,
+        status: 'manual-edit',
+        createdAt: '2026-06-14T00:00:00.000Z',
+        revisions: [
+          {
+            version: 1,
+            label: '初稿',
+            content: bible,
+            createdAt: '2026-06-14T00:00:00.000Z',
+            source: 'architect',
+          },
+        ],
+        activeRevision: 1,
+      })
+      bookBibleDraftStore.markRevisionFinal(rootDir, 1, 1)
+      // No snapshots — cold + cache-hit both empty→hydrate.
+      testState.snapshotsByRoot.set(resolved, [])
+
+      await bookManager.open(rootDir)
+      const pipe = testState.pipelineInstances.at(-1)!
+      expect(pipe.runtimeState().bookBible?.storyFrame).toBe('final frame')
+
+      // Second open: refresh must re-apply draft into observable runtimeState.
+      pipe.refreshAfterBookDiskReload.mockClear()
+      await bookManager.open(rootDir)
+      expect(pipe.refreshAfterBookDiskReload).toHaveBeenCalled()
+      const call = pipe.refreshAfterBookDiskReload.mock.calls.at(-1)?.[0] as {
+        bookBibleDraft?: { storyFrame: string }
+      }
+      expect(call?.bookBibleDraft?.storyFrame).toBe('final frame')
+      expect(pipe.runtimeState().bookBible?.storyFrame).toBe('final frame')
+      expect(bookManager.getCurrent()?.summary.hasBookBible).toBe(true)
+    })
+
+    it('cache-hit live soft-skip works when book.json is gone (no metadata IO)', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir, makeBookJson({ bookId: 'book-live' }))
+      const resolved = path.resolve(rootDir)
+
+      await bookManager.open(rootDir)
+      const pipe = testState.pipelineInstances.at(-1)
+      bookManager.setRunBindingsProbe((id) => id === 'book-live')
+      await rm(path.join(resolved, '.swarm', 'book.json'), { force: true })
+
+      testState.refreshOrder.length = 0
+      await bookManager.open(rootDir)
+      expect(testState.refreshOrder).toEqual([])
+      expect(bookManager.getCurrent()?.pipeline).toBe(pipe)
+      expect(bookManager.getCurrent()?.summary.bookId).toBe('book-live')
+    })
+
+    it('cache-hit non-idle fails before book.json IO', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir)
+      const resolved = path.resolve(rootDir)
+
+      await bookManager.open(rootDir)
+      const chapterBefore = testState.pipelineInstances.at(-1)!.chapter()
+      const stateBefore = testState.pipelineInstances.at(-1)!.runtimeState()
+
+      testState.pipelinePhaseOverride = 'writing'
+      await rm(path.join(resolved, '.swarm', 'book.json'), { force: true })
+      testState.refreshOrder.length = 0
+
+      await expect(bookManager.open(rootDir)).rejects.toThrow(
+        /idle\/completed\/failed|writing/i,
+      )
+      expect(testState.refreshOrder).toEqual([])
+      expect(testState.pipelineInstances.at(-1)!.chapter()).toBe(chapterBefore)
+      expect(testState.pipelineInstances.at(-1)!.runtimeState()).toBe(stateBefore)
+      expect(bookManager.getCurrent()?.summary.path).toBe(resolved)
+    })
+
+    it('cache-hit strict draft failure leaves Pipeline state/chapter unchanged', async () => {
+      const { bookManager } = await loadBookManager()
+      const { bookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
+      const rootDir = await makeTempRoot()
+      const resolved = path.resolve(rootDir)
+      await writeBookJson(rootDir)
+      testState.snapshotsByRoot.set(resolved, [])
+
+      await bookManager.open(rootDir)
+      const pipe = testState.pipelineInstances.at(-1)!
+      const stateBefore = pipe.runtimeState()
+      const chapterBefore = pipe.chapter()
+
+      // Mark final index but leave draft unreadable → strict load throws after
+      // store reload order starts; Pipeline refresh must not run.
+      bookBibleDraftStore.write(rootDir, {
+        index: 1,
+        architectOutput: {
+          storyFrame: 'x',
+          volumeMap: 'x',
+          roles: 'x',
+          bookRules: 'x',
+          pendingHooks: 'x',
+        },
+        auditReport: null,
+        status: 'manual-edit',
+        createdAt: '2026-06-14T00:00:00.000Z',
+        revisions: [
+          {
+            version: 1,
+            label: '初稿',
+            content: {
+              storyFrame: 'x',
+              volumeMap: 'x',
+              roles: 'x',
+              bookRules: 'x',
+              pendingHooks: 'x',
+            },
+            createdAt: '2026-06-14T00:00:00.000Z',
+            source: 'architect',
+          },
+        ],
+        activeRevision: 1,
+      })
+      bookBibleDraftStore.markRevisionFinal(rootDir, 1, 1)
+      const readSpy = vi.spyOn(bookBibleDraftStore, 'read').mockReturnValue(null)
+
+      testState.refreshOrder.length = 0
+      pipe.refreshAfterBookDiskReload.mockClear()
+      await expect(bookManager.open(rootDir)).rejects.toThrow(
+        /final bookBible draft missing/i,
+      )
+      expect(pipe.refreshAfterBookDiskReload).not.toHaveBeenCalled()
+      expect(pipe.runtimeState()).toBe(stateBefore)
+      expect(pipe.chapter()).toBe(chapterBefore)
+      expect(bookManager.getCurrent()?.summary.path).toBe(resolved)
+      readSpy.mockRestore()
+    })
+
+    it.each([
+      {
+        label: 'corrupt JSON index',
+        writeIndex: async (rootDir: string) => {
+          const dir = path.join(rootDir, '.swarm', 'bookbible-drafts')
+          await mkdir(dir, { recursive: true })
+          await writeFile(path.join(dir, 'index.json'), '{not-json', 'utf-8')
+        },
+        expectError: /draft index unreadable|index JSON invalid/i,
+      },
+      {
+        label: 'schema-shape index',
+        writeIndex: async (rootDir: string) => {
+          const dir = path.join(rootDir, '.swarm', 'bookbible-drafts')
+          await mkdir(dir, { recursive: true })
+          await writeFile(
+            path.join(dir, 'index.json'),
+            `${JSON.stringify({ drafts: 'nope', finalIndex: 1, nextIndex: 2 }, null, 2)}\n`,
+            'utf-8',
+          )
+        },
+        expectError: /draft index unreadable|index schema invalid|drafts must be an array/i,
+      },
+    ] as const)(
+      'cache-hit $label: strict fail-loud; no Pipeline refresh/focus/evict',
+      async ({ writeIndex, expectError }) => {
+        const { bookManager } = await loadBookManager()
+        const rootA = await makeTempRoot()
+        const rootB = await makeTempRoot()
+        await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+        await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+        const resolvedA = path.resolve(rootA)
+        const resolvedB = path.resolve(rootB)
+
+        await bookManager.open(rootA)
+        await bookManager.materializeBackground(rootB)
+        const focusBefore = bookManager.getCurrent()?.summary.bookId
+        const instanceA = bookManager.instanceForRoot(resolvedA)
+        const instanceB = bookManager.instanceForRoot(resolvedB)
+        const pipeB = testState.pipelineInstances.find(
+          (p) => (p.options.snapshotStore as { rootDir?: string }).rootDir === resolvedB,
+        )
+        expect(pipeB).toBeDefined()
+        const stateBefore = pipeB!.runtimeState()
+        const chapterBefore = pipeB!.chapter()
+        const unsubBefore = testState.busBridgeUnsubCount
+
+        await writeIndex(resolvedB)
+        testState.refreshOrder.length = 0
+        pipeB!.refreshAfterBookDiskReload.mockClear()
+
+        await expect(bookManager.open(rootB)).rejects.toThrow(expectError)
+
+        expect(testState.refreshOrder[0]).toBe(`recoverAll:${resolvedB}`)
+        expect(testState.refreshOrder).toContain(`snapshot.reloadFromDisk:${resolvedB}`)
+        expect(testState.refreshOrder).not.toContain('pipeline.refreshAfterBookDiskReload')
+        expect(pipeB!.refreshAfterBookDiskReload).not.toHaveBeenCalled()
+        expect(pipeB!.runtimeState()).toBe(stateBefore)
+        expect(pipeB!.chapter()).toBe(chapterBefore)
+        expect(bookManager.getCurrent()?.summary.bookId).toBe(focusBefore)
+        expect(bookManager.instanceForRoot(resolvedA)).toBe(instanceA)
+        expect(bookManager.instanceForRoot(resolvedB)).toBe(instanceB)
+        expect(testState.busBridgeUnsubCount).toBe(unsubBefore)
+      },
+    )
   })
 
   it('open owns one OutlineSnapshotStore and ChapterContentVersionStore and injects the seam into snapshots', async () => {
@@ -1515,16 +2099,17 @@ describe('bookManager', () => {
     expect(initial?.totalChapters).toBe(0)
     expect(initial?.hasBookBible).toBe(false)
 
-    // Simulate state advancement: pipeline clock is ahead at chapter 4,
-    // bookBible finalized, 2 snapshots committed.
+    // Simulate state advancement via the real refresh seam (not options alias).
     const pipeline = testState.pipelineInstances.at(-1)
     expect(pipeline).toBeDefined()
-    ;(pipeline!.options as { initialChapter?: number }).initialChapter = 4
-    ;(pipeline!.options as { initialState?: MockRuntimeState }).initialState = {
-      worldClock: { currentChapter: 4 },
-      bookBible: { storyFrame: 'a story', roles: 'cast' },
-      summaries: [],
-    }
+    pipeline!.refreshAfterBookDiskReload({
+      truth: {
+        worldClock: { currentChapter: 4 },
+        bookBible: { storyFrame: 'a story', roles: 'cast' },
+        summaries: [],
+      },
+      chapter: 4,
+    })
     testState.snapshotsByRoot.set(resolvedRoot, [
       { chapter: 1, text: '正文一', truth: emptyRuntimeState() },
       { chapter: 2, text: '正文二', truth: emptyRuntimeState() },
@@ -1534,9 +2119,6 @@ describe('bookManager', () => {
     expect(refreshed?.currentChapter).toBe(2)
     expect(refreshed?.totalChapters).toBe(2)
     expect(refreshed?.hasBookBible).toBe(true)
-    // currentPhase mock is hardcoded to 'idle'; the three dynamic-field
-    // asserts above already prove getCurrent re-runs buildSummary on each
-    // call, which is the only thing this test needs to verify.
   })
 
   it('derives currentChapter from max saved snapshot chapter, not the pipeline clock', async () => {

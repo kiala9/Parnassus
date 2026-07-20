@@ -23,7 +23,7 @@ import {
   type AgentHandler,
   type RunArchiveStore,
 } from '@muses/writing-core'
-import { isBlankBook } from '@muses/writing-contracts'
+import { isBlankBook, emptyRuntimeState } from '@muses/writing-contracts'
 import * as writingAgents from '@muses/writing-agents'
 import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
 import {
@@ -138,6 +138,8 @@ interface ManagedBookInstance {
   rootDir: string
   metadata: BookMetadata
   pipeline: Pipeline
+  /** Same ManifestStore identity used for cold recoverAll + coordinator. */
+  transactionManifestStore: BookTransactionManifestStore
   codexStore: CodexStore
   codexProposalStore: CodexProposalStore
   outlineSnapshotStore: OutlineSnapshotStore
@@ -269,6 +271,14 @@ class DefaultBookManager implements BookManager {
       )
       instance = this.constructInstance(rootDir, metadata)
       this.instances.set(rootDir, instance)
+    } else {
+      // Cache hit: align with open — live/staged bindings soft-skip before phase
+      // gate so an in-flight `writing` pipeline can still be reused (SP-K T2).
+      if (this.runBindingsProbe(instance.metadata.bookId)) {
+        return this.viewOf(instance)
+      }
+      instance.pipeline.assertCanRefreshAfterBookDiskReload()
+      this.refreshCachedInstance(instance)
     }
     // No `current` assignment, no setLogsTailRoot — focus is untouched.
     return this.viewOf(instance)
@@ -280,6 +290,74 @@ class DefaultBookManager implements BookManager {
     // every begin/resume/retry/takeover launch site), not changing UI focus.
     const rootDir = resolveSafeBookPath(rawPath)
 
+    const departing =
+      this.current && this.current.rootDir !== rootDir ? this.current : null
+
+    // Cache-hit: zero-IO gates BEFORE any book.json existsSync/readFile.
+    const cached = this.instances.get(rootDir)
+    if (cached) {
+      // Live/staged bindings: soft-skip refresh + metadata IO; switch focus to
+      // the same live Pipeline even if book.json is missing/corrupt on disk.
+      if (this.runBindingsProbe(cached.metadata.bookId)) {
+        if (departing) {
+          if (!this.runBindingsProbe(departing.metadata.bookId)) {
+            this.evictInstance(departing.rootDir)
+          }
+        }
+        this.current = cached
+        setLogsTailRoot(rootDir)
+        return buildSummary({
+          rootDir,
+          metadata: cached.metadata,
+          pipeline: cached.pipeline,
+          snapshotStore: cached.snapshotStore,
+          lastOpenedAt: cached.lastOpenedAt,
+        })
+      }
+
+      // Idle cache-hit (P9 recovery-first): zero-IO gate → recoverAll →
+      // provider/book.json → store reload/Pipeline refresh → metadata/focus/evict.
+      // book.json/provider failure may leave durable recovery applied, but must
+      // not mutate Pipeline memory / current / focus / eviction.
+      cached.pipeline.assertCanRefreshAfterBookDiskReload()
+      this.recoverCachedInstance(cached)
+
+      if (!providerStore.getDefaultLLM()) {
+        throw new Error('BookManager: no active provider')
+      }
+
+      const bookJsonPath = path.join(rootDir, '.swarm', 'book.json')
+      if (!existsSync(bookJsonPath)) {
+        throw new Error(`BookManager: no book.json found at ${rootDir}`)
+      }
+      const metadata = parseBookMetadata(
+        await readFile(bookJsonPath, 'utf-8'),
+        bookJsonPath,
+      )
+
+      // May throw on reload/hydrate — keep prior instance/current.
+      this.reloadCachedInstance(cached)
+      cached.metadata = metadata
+      cached.lastOpenedAt = new Date().toISOString()
+
+      if (departing) {
+        if (!this.runBindingsProbe(departing.metadata.bookId)) {
+          this.evictInstance(departing.rootDir)
+        }
+      }
+
+      this.current = cached
+      setLogsTailRoot(rootDir)
+      return buildSummary({
+        rootDir,
+        metadata: cached.metadata,
+        pipeline: cached.pipeline,
+        snapshotStore: cached.snapshotStore,
+        lastOpenedAt: cached.lastOpenedAt,
+      })
+    }
+
+    // Cold path: read book.json then construct.
     const bookJsonPath = path.join(rootDir, '.swarm', 'book.json')
 
     if (!existsSync(bookJsonPath)) {
@@ -295,29 +373,9 @@ class DefaultBookManager implements BookManager {
       throw new Error('BookManager: no active provider')
     }
 
-    // SP-K ordering (P9 recovery reviewer):
-    // (1) resolve target from cache or construct (may recoverAll + throw),
-    // (2) only then evict departing book if unbound,
-    // (3) set current.
-    // Must NOT evict A before B succeeds — if B recovery/construct fails,
-    // keep A as complete current/cache/bridge (do not null focus).
-    // T2 retention: keep departing instance iff probe reports live/staged
-    // pipeline bindings; otherwise evict after target is ready.
-    const departing =
-      this.current && this.current.rootDir !== rootDir ? this.current : null
-
-    let instance = this.instances.get(rootDir)
-    if (instance) {
-      // Cache hit: reuse the materialized book (same pipeline identity).
-      // Metadata is re-read so a reopen still reflects book.json on disk.
-      // Cache-hit recovery/refresh is out of scope for this slice.
-      instance.metadata = metadata
-      instance.lastOpenedAt = new Date().toISOString()
-    } else {
-      // May throw on recoverAll / construct — departing stays current.
-      instance = this.constructInstance(rootDir, metadata)
-      this.instances.set(rootDir, instance)
-    }
+    // May throw on recoverAll / construct — departing stays current.
+    const instance = this.constructInstance(rootDir, metadata)
+    this.instances.set(rootDir, instance)
 
     if (departing) {
       if (!this.runBindingsProbe(departing.metadata.bookId)) {
@@ -337,19 +395,141 @@ class DefaultBookManager implements BookManager {
   }
 
   /**
+   * P9 cache-hit recover stage only — durable transaction roll-forward before
+   * any provider/book.json IO or Pipeline memory mutation.
+   */
+  private recoverCachedInstance(instance: ManagedBookInstance): void {
+    let recovery: {
+      recovered: readonly string[]
+      failed: readonly { txId: string; error: string }[]
+    }
+    try {
+      recovery = instance.transactionManifestStore.recoverAll()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `BookManager: transaction recovery threw under ${instance.rootDir}: ${message}`,
+      )
+    }
+    if (recovery.failed.length > 0) {
+      const detail = recovery.failed
+        .map((item) => `${item.txId}: ${item.error}`)
+        .join('; ')
+      throw new Error(
+        `BookManager: transaction recovery failed under ${instance.rootDir}: ${detail}`,
+      )
+    }
+  }
+
+  /**
+   * P9 cache-hit reload stage — snapshot/Codex/proposals → meta placeholder →
+   * strict draft → single Pipeline refresh. Does not run recoverAll.
+   *
+   * Meta migration step is a private no-op placeholder until the next slice
+   * wires Kela's ensureMigration API (do not import meta modules here).
+   */
+  private reloadCachedInstance(instance: ManagedBookInstance): void {
+    instance.snapshotStore.reloadFromDisk()
+    instance.codexStore.reloadFromDisk()
+    instance.codexProposalStore.reloadFromDisk()
+
+    // RETIRE-a: Codex migration meta step — placeholder for later slice.
+    this.runCodexMigrationMetaStepPlaceholder(instance.rootDir)
+
+    // Strict final-draft load BEFORE Pipeline mutation (fail-closed for cache refresh).
+    const bookBibleDraft = this.loadFinalBookBibleDraftStrict(instance.rootDir)
+
+    const latestSnapshot = instance.snapshotStore.list().at(-1)
+    instance.pipeline.refreshAfterBookDiskReload({
+      truth: latestSnapshot?.truth ?? emptyRuntimeState(),
+      chapter: latestSnapshot?.chapter ?? 0,
+      ...(bookBibleDraft !== undefined ? { bookBibleDraft } : {}),
+    })
+  }
+
+  /**
+   * Combined recover → reload for materializeBackground idle cache-hit.
+   * Live/staged bindings soft-skip entirely (SP-K T2).
+   */
+  private refreshCachedInstance(instance: ManagedBookInstance): void {
+    if (this.runBindingsProbe(instance.metadata.bookId)) {
+      return
+    }
+    instance.pipeline.assertCanRefreshAfterBookDiskReload()
+    this.recoverCachedInstance(instance)
+    this.reloadCachedInstance(instance)
+  }
+
+  /**
+   * Cache-refresh only: if a final draft is declared, it must be readable and
+   * projectable. Throws (does not swallow) so Pipeline is never half-updated.
+   * Returns undefined when no final draft is marked.
+   */
+  private loadFinalBookBibleDraftStrict(rootDir: string): {
+    storyFrame: string
+    volumeMap: string
+    roles: string
+    bookRules: string
+    pendingHooks: string
+  } | undefined {
+    let draftIndex: ReturnType<typeof bookBibleDraftStore.listStrict>
+    try {
+      draftIndex = bookBibleDraftStore.listStrict(rootDir)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `BookManager: final bookBible draft index unreadable under ${rootDir}: ${message}`,
+      )
+    }
+    if (draftIndex.finalIndex === null) return undefined
+
+    let finalDraft: ReturnType<typeof bookBibleDraftStore.read>
+    try {
+      finalDraft = bookBibleDraftStore.read(rootDir, draftIndex.finalIndex)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `BookManager: final bookBible draft read failed under ${rootDir} `
+          + `index ${draftIndex.finalIndex}: ${message}`,
+      )
+    }
+    if (!finalDraft) {
+      throw new Error(
+        `BookManager: final bookBible draft missing under ${rootDir} `
+          + `index ${draftIndex.finalIndex}`,
+      )
+    }
+    try {
+      return projectBookBibleContent(finalDraft.architectOutput)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `BookManager: final bookBible draft invalid under ${rootDir}: ${message}`,
+      )
+    }
+  }
+
+  /**
+   * Placeholder for RETIRE-a meta / ensureMigration. Next slice wires the real
+   * API; keep call order (after Codex/proposal reload, before Pipeline refresh).
+   */
+  private runCodexMigrationMetaStepPlaceholder(_rootDir: string): void {
+    // intentionally no-op
+  }
+
+  /**
    * SP-K T1 (luga minor 7): everything open() used to construct inline —
    * EventBus, stores, Router seeding, Pipeline, the runArchiveStore
    * monkey-patch, bookBible hydration, decisionsLog + bus bridge. Shared by
    * open() and (from T4) materializeBackground. Deliberately excludes
    * setLogsTailRoot and the `current` assignment — those are focus concerns.
    *
-   * P9 transaction (cache-miss / cold materialization only):
+   * P9 transaction (cache-miss / cold materialization):
    * recoverAll runs as the **first** store action, before EventBus and any
    * Snapshot/Codex/Proposal load or Pipeline construction, so committing
    * UoWs roll-forward before hydrate. `recovery.failed` is fail-closed:
-   * throw and do not construct stores/pipeline. Cache-hit open paths that
-   * reuse an existing ManagedBookInstance do **not** re-run recovery in
-   * this slice (no cache-hit refresh / eviction design here).
+   * throw and do not construct stores/pipeline. Cache-hit paths re-run the
+   * same recover → reload → refresh sequence via refreshCachedInstance.
    */
   private constructInstance(rootDir: string, metadata: BookMetadata): ManagedBookInstance {
     // One ManifestStore per cold construct: recoverAll first, then the same
@@ -448,6 +628,46 @@ class DefaultBookManager implements BookManager {
     })
     ;(pipeline as Pipeline & { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
+    this.hydrateBookBibleFromFinalDraft(rootDir, pipeline)
+
+    try {
+      bookBibleDraftStore.reconcileOnStartup(rootDir)
+    } catch (e) {
+      console.warn(
+        '[BookManager.open] failed to reconcile BookBible draft progress:',
+        e,
+      )
+    }
+
+    const decisionsLog = new DecisionsLog({ rootDir })
+    decisionsLog.attach(bus)
+    const busBridge = bus.onAny((event) => {
+      PipelineHost.get().bus.emit(event)
+    })
+
+    return {
+      rootDir,
+      metadata,
+      pipeline,
+      transactionManifestStore,
+      codexStore,
+      codexProposalStore,
+      outlineSnapshotStore,
+      chapterContentVersionStore,
+      editProposalStore,
+      snapshotStore,
+      runArchiveStore,
+      decisionsLog,
+      busBridge,
+      lastOpenedAt: new Date().toISOString(),
+    }
+  }
+
+  /**
+   * Re-apply final BookBible draft into Pipeline memory when Chapter 0 has no
+   * snapshot (or live edit drifted). Shared by cold construct + cache-hit refresh.
+   */
+  private hydrateBookBibleFromFinalDraft(rootDir: string, pipeline: Pipeline): void {
     // P2-8 hotfix 3: Pipeline.applyBookBibleDraft only mutates in-memory
     // state. Snapshots are committed at chapter completion, so set-final
     // before Chapter 1 leaves no snapshot. On restart / book switch we'd
@@ -485,37 +705,6 @@ class DefaultBookManager implements BookManager {
         '[BookManager.open] failed to hydrate bookBible from draft store:',
         e,
       )
-    }
-
-    try {
-      bookBibleDraftStore.reconcileOnStartup(rootDir)
-    } catch (e) {
-      console.warn(
-        '[BookManager.open] failed to reconcile BookBible draft progress:',
-        e,
-      )
-    }
-
-    const decisionsLog = new DecisionsLog({ rootDir })
-    decisionsLog.attach(bus)
-    const busBridge = bus.onAny((event) => {
-      PipelineHost.get().bus.emit(event)
-    })
-
-    return {
-      rootDir,
-      metadata,
-      pipeline,
-      codexStore,
-      codexProposalStore,
-      outlineSnapshotStore,
-      chapterContentVersionStore,
-      editProposalStore,
-      snapshotStore,
-      runArchiveStore,
-      decisionsLog,
-      busBridge,
-      lastOpenedAt: new Date().toISOString(),
     }
   }
 

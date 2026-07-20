@@ -56,6 +56,7 @@ import {
   isContinuitySettled,
   isBlankBook,
   emptyRuntimeState,
+  RuntimeStateSchema,
   StatePatchProposalSchema,
   validateContinuityInterval,
 } from "@muses/writing-contracts";
@@ -4686,6 +4687,216 @@ export class Pipeline {
     return this.archiveStore.read(archivePath);
   }
 
+  /**
+   * Zero-IO gate for BookManager cache-hit disk refresh (RETIRE-a Slice 0).
+   * Fail-closed when the Pipeline is not parked or has frozen / in-flight work.
+   */
+  assertCanRefreshAfterBookDiskReload(): void {
+    if (this.pendingApproveTransaction) {
+      throw new Error(
+        `Pipeline.refreshAfterBookDiskReload: approve transaction `
+          + `${this.pendingApproveTransaction.txId} is frozen (fail-closed)`,
+      );
+    }
+    if (this.pendingRewindTransaction) {
+      throw new Error(
+        `Pipeline.refreshAfterBookDiskReload: rewind transaction `
+          + `${this.pendingRewindTransaction.txId} is frozen (fail-closed)`,
+      );
+    }
+    if (this.inFlightBackgroundOps.size > 0) {
+      throw new Error(
+        `Pipeline.refreshAfterBookDiskReload: refuse while background op in-flight `
+          + `(${this.inFlightBackgroundOps.size} pending); `
+          + "wait for consolidate/createBook to settle (fail-closed)",
+      );
+    }
+    const phase = this.sm.phase();
+    if (phase !== "idle" && phase !== "completed" && phase !== "failed") {
+      throw new Error(
+        `Pipeline.refreshAfterBookDiskReload: only allowed at idle/completed/failed, `
+          + `current phase is ${phase} (fail-closed)`,
+      );
+    }
+  }
+
+  /**
+   * Apply durable snapshot truth into this Pipeline instance after BookManager
+   * has reloaded stores from disk. Preserves bus / router / store identity.
+   * Does not emit `snapshot.rewound`. Validates all inputs before mutation.
+   *
+   * Optional `bookBibleDraft`: when provided, synthesizes the final hydrated
+   * truth (blank → apply draft; drifted → live-edit equivalent) in memory
+   * before the single memory apply. Failures throw with zero Pipeline mutation.
+   * Does not emit bookBible lifecycle events (system hydrate).
+   *
+   * Uses silent SM `hydrateTo` (no `pipeline.transition`) so post-commit
+   * observers cannot turn a successful disk refresh into a thrown half-failure.
+   * Rewind continues to use `forceTo` (with emit).
+   */
+  refreshAfterBookDiskReload(input: {
+    readonly truth: RuntimeState;
+    readonly chapter: number;
+    readonly bookBibleDraft?: {
+      readonly storyFrame: string;
+      readonly volumeMap: string;
+      readonly roles: string;
+      readonly bookRules: string;
+      readonly pendingHooks: string;
+    };
+  }): RuntimeState {
+    this.assertCanRefreshAfterBookDiskReload();
+
+    const chapter = input.chapter;
+    if (
+      typeof chapter !== "number"
+      || !Number.isSafeInteger(chapter)
+      || chapter < 0
+    ) {
+      throw new Error(
+        `Pipeline.refreshAfterBookDiskReload: chapter must be a non-negative `
+          + `safe integer, got ${String(chapter)}`,
+      );
+    }
+
+    const parsed = RuntimeStateSchema.safeParse(input.truth);
+    if (!parsed.success) {
+      throw new Error(
+        `Pipeline.refreshAfterBookDiskReload: truth failed RuntimeStateSchema: `
+          + parsed.error.message,
+      );
+    }
+
+    let finalTruth = parsed.data;
+    if (input.bookBibleDraft !== undefined) {
+      finalTruth = this.synthesizeTruthWithBookBibleDraft(
+        parsed.data,
+        chapter,
+        input.bookBibleDraft,
+      );
+      const reparsed = RuntimeStateSchema.safeParse(finalTruth);
+      if (!reparsed.success) {
+        throw new Error(
+          `Pipeline.refreshAfterBookDiskReload: hydrated truth failed RuntimeStateSchema: `
+            + reparsed.error.message,
+        );
+      }
+      finalTruth = reparsed.data;
+    }
+
+    // Single mutation point — silent SM hydrate (no transition emit).
+    this.applyDiskReloadedMemoryState(finalTruth, chapter);
+    return this.state;
+  }
+
+  /**
+   * Pure (no Pipeline field writes) synthesis of snapshot truth + final draft.
+   * Mirrors cold hydrate semantics without lifecycle emits.
+   */
+  private synthesizeTruthWithBookBibleDraft(
+    base: RuntimeState,
+    chapter: number,
+    draft: {
+      readonly storyFrame: string;
+      readonly volumeMap: string;
+      readonly roles: string;
+      readonly bookRules: string;
+      readonly pendingHooks: string;
+    },
+  ): RuntimeState {
+    for (const key of [
+      "storyFrame",
+      "volumeMap",
+      "roles",
+      "bookRules",
+      "pendingHooks",
+    ] as const) {
+      if (typeof draft[key] !== "string") {
+        throw new Error(
+          `Pipeline.refreshAfterBookDiskReload: bookBibleDraft.${key} must be a string`,
+        );
+      }
+    }
+
+    if (isBlankBook(base)) {
+      if (chapter > 0) {
+        throw new Error(
+          `Pipeline.refreshAfterBookDiskReload: cannot hydrate blank-book bible `
+            + `draft at chapter ${chapter} (bookBible locked after chapter 1)`,
+        );
+      }
+      return this.computeBookBibleAppliedState(base, draft);
+    }
+
+    if (!this.bookBibleDraftMatchesTruth(draft, base)) {
+      return this.computeBookBibleAppliedState(base, draft);
+    }
+    return base;
+  }
+
+  private bookBibleDraftMatchesTruth(
+    draft: {
+      readonly storyFrame: string;
+      readonly volumeMap: string;
+      readonly roles: string;
+      readonly bookRules: string;
+      readonly pendingHooks: string;
+    },
+    truth: RuntimeState,
+  ): boolean {
+    const bible = truth.bookBible;
+    return (
+      bible.storyFrame === draft.storyFrame
+      && bible.volumeMap === draft.volumeMap
+      && bible.roles === draft.roles
+      && bible.bookRules === draft.bookRules
+      && bible.rawPendingHooks === draft.pendingHooks
+    );
+  }
+
+  /** applyDelta onto a base truth without touching `this.state` or emitting. */
+  private computeBookBibleAppliedState(
+    base: RuntimeState,
+    architectOutput: {
+      readonly storyFrame: string;
+      readonly volumeMap: string;
+      readonly roles: string;
+      readonly bookRules: string;
+      readonly pendingHooks: string;
+    },
+  ): RuntimeState {
+    const seedHooks = architectOutput.pendingHooks.trim().length === 0
+      ? []
+      : parsePendingHooksTable(architectOutput.pendingHooks);
+    const delta: RuntimeStateDelta = {
+      chapter: 0,
+      bookBiblePatch: {
+        storyFrame: architectOutput.storyFrame,
+        volumeMap: architectOutput.volumeMap,
+        roles: architectOutput.roles,
+        bookRules: architectOutput.bookRules,
+        rawPendingHooks: architectOutput.pendingHooks,
+        createdAt: nowIso(),
+      },
+      hookOps: {
+        upsert: seedHooks,
+        mention: [],
+        resolve: [],
+        defer: [],
+      },
+      summaryAppends: [],
+      summaryConsolidations: [],
+      notes: [],
+    };
+    const provenance: SliceProvenance = {
+      agent: "architect",
+      promptVersion: "0.0.1",
+      model: "system-hydrate",
+      chapter: 0,
+    };
+    return applyDelta(base, delta, { generatedBy: provenance });
+  }
+
   rewind(targetChapter: number, performedBy = "user"): RuntimeState {
     // Approve freeze blocks rewind entirely (global read-only).
     if (this.pendingApproveTransaction) {
@@ -5007,6 +5218,24 @@ export class Pipeline {
     truth: RuntimeState,
     targetChapter: number,
   ): void {
+    this.clearMidFlightAndApplyTruth(truth);
+    this.sm.forceTo("idle", { chapter: targetChapter });
+  }
+
+  /**
+   * Disk-reload memory apply: same mid-flight clear as rewind, but SM uses
+   * silent `hydrateTo` (no `pipeline.transition`) so observer throws cannot
+   * half-fail an already-validated refresh.
+   */
+  private applyDiskReloadedMemoryState(
+    truth: RuntimeState,
+    targetChapter: number,
+  ): void {
+    this.clearMidFlightAndApplyTruth(truth);
+    this.sm.hydrateTo("idle", { chapter: targetChapter });
+  }
+
+  private clearMidFlightAndApplyTruth(truth: RuntimeState): void {
     this.state = truth;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
@@ -5024,7 +5253,6 @@ export class Pipeline {
     this.resumeContinuationAttemptId = undefined;
     this.userEditedThisChapter = false;
     this.bumpChapterCycleNonce();
-    this.sm.forceTo("idle", { chapter: targetChapter });
   }
 
   private emitRewoundSnapshot(

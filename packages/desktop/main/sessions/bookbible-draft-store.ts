@@ -414,13 +414,99 @@ function parseDraftProgress(raw: unknown): DraftProgress {
 export class BookBibleDraftStore {
   /** List all drafts under a book's .swarm/bookbible-drafts/index.json. */
   list(bookRoot: string): BookBibleDraftIndex {
+    return this.readIndex(bookRoot, { strict: false })
+  }
+
+  /**
+   * Fail-loud index read for cache-hit disk refresh.
+   * Missing index → legal empty. Present but unreadable / invalid JSON /
+   * wrong schema shape → throw. Does not coerce corrupt files to EMPTY_INDEX.
+   */
+  listStrict(bookRoot: string): BookBibleDraftIndex {
+    return this.readIndex(bookRoot, { strict: true })
+  }
+
+  private readIndex(
+    bookRoot: string,
+    options: { readonly strict: boolean },
+  ): BookBibleDraftIndex {
     const indexPath = this.indexPathFor(bookRoot)
-    if (!existsSync(indexPath)) return { ...EMPTY_INDEX, drafts: [...EMPTY_INDEX.drafts] }
+    if (!existsSync(indexPath)) {
+      return { ...EMPTY_INDEX, drafts: [...EMPTY_INDEX.drafts] }
+    }
+
+    let raw: string
     try {
-      const raw = readFileSync(indexPath, 'utf-8')
-      const parsed = JSON.parse(raw) as BookBibleDraftIndex
-      const drafts = Array.isArray(parsed.drafts) ? parsed.drafts : []
-      // Defensive: ensure shape even if file hand-edited
+      raw = readFileSync(indexPath, 'utf-8')
+    } catch (error) {
+      if (!options.strict) {
+        return { ...EMPTY_INDEX, drafts: [...EMPTY_INDEX.drafts] }
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `BookBibleDraftStore: index unreadable at ${indexPath}: ${message}`,
+      )
+    }
+
+    let parsedUnknown: unknown
+    try {
+      parsedUnknown = JSON.parse(raw)
+    } catch (error) {
+      if (!options.strict) {
+        return { ...EMPTY_INDEX, drafts: [...EMPTY_INDEX.drafts] }
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `BookBibleDraftStore: index JSON invalid at ${indexPath}: ${message}`,
+      )
+    }
+
+    if (
+      typeof parsedUnknown !== 'object'
+      || parsedUnknown === null
+      || Array.isArray(parsedUnknown)
+    ) {
+      if (!options.strict) {
+        return { ...EMPTY_INDEX, drafts: [...EMPTY_INDEX.drafts] }
+      }
+      throw new Error(
+        `BookBibleDraftStore: index schema invalid at ${indexPath}: root must be an object`,
+      )
+    }
+    const parsed = parsedUnknown as Record<string, unknown>
+
+    if (options.strict) {
+      if (!Array.isArray(parsed.drafts)) {
+        throw new Error(
+          `BookBibleDraftStore: index schema invalid at ${indexPath}: drafts must be an array`,
+        )
+      }
+      if (
+        parsed.finalIndex !== null
+        && parsed.finalIndex !== undefined
+        && typeof parsed.finalIndex !== 'number'
+      ) {
+        throw new Error(
+          `BookBibleDraftStore: index schema invalid at ${indexPath}: finalIndex must be number|null`,
+        )
+      }
+      if (
+        parsed.nextIndex !== undefined
+        && (typeof parsed.nextIndex !== 'number'
+          || !Number.isSafeInteger(parsed.nextIndex)
+          || parsed.nextIndex <= 0)
+      ) {
+        throw new Error(
+          `BookBibleDraftStore: index schema invalid at ${indexPath}: nextIndex must be a positive integer`,
+        )
+      }
+    }
+
+    const drafts = Array.isArray(parsed.drafts)
+      ? (parsed.drafts as BookBibleDraftIndex['drafts'])
+      : []
+
+    try {
       return {
         drafts: drafts.map((entry) => {
           const draft = this.read(bookRoot, entry.index)
@@ -440,10 +526,16 @@ export class BookBibleDraftStore {
           }
         }),
         finalIndex: typeof parsed.finalIndex === 'number' ? parsed.finalIndex : null,
-        nextIndex: typeof parsed.nextIndex === 'number' && parsed.nextIndex > 0 ? parsed.nextIndex : 1,
+        nextIndex:
+          typeof parsed.nextIndex === 'number' && parsed.nextIndex > 0
+            ? parsed.nextIndex
+            : 1,
       }
-    } catch {
-      return { ...EMPTY_INDEX, drafts: [...EMPTY_INDEX.drafts] }
+    } catch (error) {
+      if (!options.strict) {
+        return { ...EMPTY_INDEX, drafts: [...EMPTY_INDEX.drafts] }
+      }
+      throw error
     }
   }
 

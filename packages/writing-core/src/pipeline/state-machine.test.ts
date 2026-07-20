@@ -141,4 +141,24 @@ describe("Audit Token Economy v1: audit-first edges", () => {
     expect(sm.phase()).toBe("idle");
     expect(sm.chapter()).toBe(3);
   });
+
+  it("hydrateTo updates phase/chapter without emitting pipeline.transition", () => {
+    const bus = new EventBus();
+    const sm = new PipelineStateMachine({
+      bus,
+      bookId: "book-1",
+      initialPhase: "completed",
+      initialChapter: 1,
+    });
+    let calls = 0;
+    bus.on("pipeline.transition", () => {
+      calls += 1;
+      throw new Error("hydrate must not emit");
+    });
+    sm.hydrateTo("idle", { chapter: 4 });
+    expect(sm.phase()).toBe("idle");
+    expect(sm.chapter()).toBe(4);
+    expect(calls).toBe(0);
+    expect(bus.historyOf("pipeline.transition")).toHaveLength(0);
+  });
 });

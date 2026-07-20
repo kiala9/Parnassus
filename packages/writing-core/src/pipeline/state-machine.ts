@@ -122,4 +122,16 @@ export class PipelineStateMachine {
       trigger: "user-invoke",
     });
   }
+
+  /**
+   * System hydrate/reset without emitting `pipeline.transition`.
+   * Used by disk-reload paths where post-commit observers must not create
+   * half-failure (state committed but caller sees throw). Rewind keeps
+   * `forceTo` (with emit) semantics.
+   */
+  hydrateTo(to: PipelinePhase, opts: { chapter?: number } = {}): void {
+    if (opts.chapter !== undefined) this.chapterInternal = opts.chapter;
+    this.phaseInternal = to;
+    this.enteredAtInternal = nowIso();
+  }
 }
