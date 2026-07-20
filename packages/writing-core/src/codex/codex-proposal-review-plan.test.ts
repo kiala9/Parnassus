@@ -188,6 +188,36 @@ describe("planCodexProposalDecision", () => {
     }
   });
 
+  it("shows append-unique proposed as the final field value", () => {
+    const base = char("codex:character:lin", 1, "旧京");
+    const withKnown = {
+      ...base,
+      data: { ...base.data, knownInfo: ["旧知"] },
+    } as CodexEntry;
+    const intent: CodexMutationIntent = {
+      action: "update",
+      id: base.id,
+      kind: "character",
+      expectedVersion: 1,
+      baseVersion: 1,
+      patch: {
+        kind: "character",
+        ops: [{ op: "appendUnique", field: "data.knownInfo", value: "新知" }],
+      },
+      evidence: { note: "learned", refs: ["informationFlow/0"] },
+      sourceChapter: 3,
+    };
+
+    const plan = planCodexProposalDecision({
+      proposal: proposal([intent]),
+      currentEntries: [withKnown],
+      baseByIntentIndex: [withKnown],
+    });
+
+    expect(plan.status).toBe("applied");
+    expect(plan.fieldRows[0]?.proposed).toEqual(["旧知", "新知"]);
+  });
+
   it("create accept forces status active; requires id; fails if exists", () => {
     const create: CodexMutationIntent = {
       action: "create",
@@ -301,6 +331,121 @@ describe("planCodexProposalDecision", () => {
     ).toThrow(/duplicate path/);
   });
 
+  it("requires an archive intent instead of update status=archived", () => {
+    const base = char("codex:character:lin", 1, "旧京");
+    const current = char(base.id, 4, "旧京");
+    const disguisedArchive: CodexMutationIntent = {
+      action: "update",
+      id: base.id,
+      kind: "character",
+      expectedVersion: 1,
+      baseVersion: 1,
+      patch: {
+        kind: "character",
+        ops: [{ op: "set", field: "status", value: "archived" }],
+      },
+      evidence: { note: "gone", refs: ["x/0"] },
+      sourceChapter: 4,
+    };
+
+    expect(() =>
+      planCodexProposalDecision({
+        proposal: proposal([disguisedArchive]),
+        currentEntries: [current],
+        baseByIntentIndex: [base],
+      }),
+    ).toThrow(/use an archive intent/);
+
+    const editableStatus: CodexMutationIntent = {
+      ...disguisedArchive,
+      patch: {
+        kind: "character",
+        ops: [{ op: "set", field: "status", value: "draft" }],
+      },
+    };
+    expect(() =>
+      planCodexProposalDecision({
+        proposal: proposal([editableStatus]),
+        currentEntries: [current],
+        baseByIntentIndex: [base],
+        edits: [
+          {
+            intentIndex: 0,
+            field: "status",
+            kind: "set",
+            value: "archived",
+          },
+        ],
+      }),
+    ).toThrow(/use an archive intent/);
+  });
+
+  it("rejects parent/child patch paths instead of reordering their semantics", () => {
+    const base = char("codex:character:lin", 1, "旧京");
+    const overlapping: CodexMutationIntent = {
+      action: "update",
+      id: base.id,
+      kind: "character",
+      expectedVersion: 1,
+      baseVersion: 1,
+      patch: {
+        kind: "character",
+        ops: [
+          {
+            op: "set",
+            field: "data.growthArc.currentStage",
+            value: "觉醒",
+          },
+          {
+            op: "set",
+            field: "data.growthArc",
+            value: {
+              initialFlaw: "轻信",
+              currentStage: "怀疑",
+              milestoneChapters: [3],
+            },
+          },
+        ],
+      },
+      evidence: { note: "growth", refs: ["growth/0"] },
+      sourceChapter: 4,
+    };
+
+    expect(() =>
+      planCodexProposalDecision({
+        proposal: proposal([overlapping]),
+        currentEntries: [base],
+        baseByIntentIndex: [base],
+      }),
+    ).toThrow(/overlapping paths/);
+  });
+
+  it.each(["archive-first", "update-first"] as const)(
+    "rejects archive and update targeting the same entry (%s)",
+    (order) => {
+      const base = char("codex:character:lin", 1, "旧京");
+      const archive: CodexMutationIntent = {
+        action: "archive",
+        id: base.id,
+        kind: "character",
+        expectedVersion: 1,
+        baseVersion: 1,
+        evidence: { note: "gone", refs: ["x/0"] },
+        sourceChapter: 4,
+      };
+      const update = updateLoc(base.id, 1, "皇城");
+      const intents = order === "archive-first" ? [archive, update] : [update, archive];
+
+      expect(() =>
+        planCodexProposalDecision({
+          proposal: proposal(intents),
+          currentEntries: [base],
+          baseByIntentIndex: [base, base],
+        }),
+      ).toThrow(/collides with/);
+    },
+  );
+
   it("bad baseline fails loud", () => {
     const base = char("codex:character:lin", 1, "旧京");
     expect(() =>
@@ -328,5 +473,124 @@ describe("planCodexProposalDecision", () => {
     });
     expect(plan.status).toBe("conflict");
     expect(plan.intents).toEqual([]);
+  });
+
+  it("edits fail-closed: bad index/field/create target/set without value", () => {
+    const base = char("codex:character:lin", 1, "旧京");
+    const current = char("codex:character:lin", 1, "旧京");
+    const create: CodexMutationIntent = {
+      action: "create",
+      expectedVersion: null,
+      entry: {
+        id: "codex:character:new",
+        kind: "character",
+        name: "新",
+        status: "draft",
+        source: "architect",
+        sourceChapter: 1,
+        data: {
+          role: "minor",
+          knownInfo: [],
+          unknownInfo: [],
+          behavioralConstraints: [],
+        },
+      },
+      evidence: { note: "c", refs: ["a/0"] },
+      sourceChapter: 1,
+    };
+
+    expect(() =>
+      planCodexProposalDecision({
+        proposal: proposal([updateLoc(base.id, 1, "皇城")]),
+        currentEntries: [current],
+        baseByIntentIndex: [base],
+        edits: [{ intentIndex: -1, field: "data.currentLocation", kind: "set", value: "x" }],
+      }),
+    ).toThrow(/intentIndex/);
+
+    expect(() =>
+      planCodexProposalDecision({
+        proposal: proposal([updateLoc(base.id, 1, "皇城")]),
+        currentEntries: [current],
+        baseByIntentIndex: [base],
+        edits: [{ intentIndex: 0, field: "data.notAField", kind: "set", value: "x" }],
+      }),
+    ).toThrow(/not an op/);
+
+    expect(() =>
+      planCodexProposalDecision({
+        proposal: proposal([create]),
+        currentEntries: [],
+        baseByIntentIndex: [null],
+        edits: [{ intentIndex: 0, field: "name", kind: "set", value: "x" }],
+      }),
+    ).toThrow(/only update intents/);
+
+    // set without explicit value property → throw (not silent unset)
+    expect(() =>
+      planCodexProposalDecision({
+        proposal: proposal([updateLoc(base.id, 1, "皇城")]),
+        currentEntries: [current],
+        baseByIntentIndex: [base],
+        edits: [
+          { intentIndex: 0, field: "data.currentLocation", kind: "set" } as {
+            intentIndex: number;
+            field: string;
+            kind: "set";
+          },
+        ],
+      }),
+    ).toThrow(/requires explicit value/);
+
+    expect(() =>
+      planCodexProposalDecision({
+        proposal: proposal([updateLoc(base.id, 1, "皇城")]),
+        currentEntries: [current],
+        baseByIntentIndex: [base],
+        edits: [
+          {
+            intentIndex: 0,
+            field: "data.currentLocation",
+            kind: "set",
+            value: undefined,
+          },
+        ],
+      }),
+    ).toThrow(/requires explicit value/);
+
+    expect(() =>
+      planCodexProposalDecision({
+        proposal: proposal([updateLoc(base.id, 1, "皇城")]),
+        currentEntries: [current],
+        baseByIntentIndex: [base],
+        edits: [
+          {
+            intentIndex: 0,
+            field: "data.currentLocation",
+            kind: "unset",
+            value: "北城",
+          } as unknown as {
+            intentIndex: number;
+            field: string;
+            kind: "unset";
+          },
+        ],
+      }),
+    ).toThrow(/must not carry value/);
+  });
+
+  it("update missing current emits $entry fieldRow + conflict", () => {
+    const base = char("codex:character:lin", 1, "旧京");
+    const plan = planCodexProposalDecision({
+      proposal: proposal([updateLoc(base.id, 1, "皇城")]),
+      currentEntries: [],
+      baseByIntentIndex: [base],
+    });
+    expect(plan.status).toBe("conflict");
+    expect(plan.intents).toEqual([]);
+    expect(plan.fieldRows.some((r) => r.field === "$entry" && r.outcome === "conflict")).toBe(
+      true,
+    );
+    expect(plan.conflicts.some((c) => c.field === "$entry")).toBe(true);
   });
 });

@@ -7,6 +7,7 @@
  */
 import {
   CodexChangeProposalSchema,
+  CodexEntryPatchSchema,
   CodexEntrySchema,
   CodexMutationIntentSchema,
   type CodexChangeProposal,
@@ -14,6 +15,7 @@ import {
   type CodexKind,
   type CodexMutationIntent,
 } from "@muses/writing-contracts";
+import { applyCodexEntryPatch } from "./apply-codex-entry-patch.js";
 import {
   planCodexProposalFieldResolution,
   CodexProposalResolutionError,
@@ -21,12 +23,15 @@ import {
 
 export type CodexProposalReviewStatus = "applied" | "noop" | "conflict";
 
-export type CodexProposalFieldEdit = {
+type CodexProposalFieldEditTarget = {
   readonly intentIndex: number;
   readonly field: string;
-  readonly kind: "set" | "unset";
-  readonly value?: unknown;
 };
+
+export type CodexProposalFieldEdit = CodexProposalFieldEditTarget & (
+  | { readonly kind: "set"; readonly value: unknown }
+  | { readonly kind: "unset"; readonly value?: never }
+);
 
 export type CodexProposalFieldRow = {
   readonly intentIndex: number;
@@ -98,10 +103,9 @@ export function planCodexProposalDecision(
   }
 
   const currentById = indexCurrent(args.currentEntries);
-  const editsByKey = indexEdits(args.edits ?? []);
-
   // Fail closed: create+update same id, duplicate path targets
   assertNoDuplicateTargets(proposal.intents);
+  const editsByKey = indexEdits(args.edits ?? [], proposal.intents);
 
   const fieldRows: CodexProposalFieldRow[] = [];
   const conflicts: CodexProposalReviewConflict[] = [];
@@ -156,17 +160,26 @@ export function planCodexProposalDecision(
         intentIndex,
         field: "$entry",
         reason: "missing_current_for_update",
-        base: null,
+        base: base.id,
         current: null,
-        proposed: null,
+        proposed: intent.id,
       };
       conflicts.push(conflict);
+      fieldRows.push({
+        intentIndex,
+        field: "$entry",
+        base: base.id,
+        current: null,
+        proposed: intent.id,
+        evidence: intent.evidence.note,
+        outcome: "conflict",
+      });
       continue;
     }
 
     for (const op of intent.patch.ops) {
       const field = op.field;
-      const editKey = `${intentIndex}\0${field}`;
+      const editKey = editKeyOf(intentIndex, field);
       const edit = editsByKey.get(editKey);
 
       const singleIntent = {
@@ -178,25 +191,42 @@ export function planCodexProposalDecision(
       } as Extract<CodexMutationIntent, { action: "update" }>;
 
       try {
-        const resolution =
-          edit !== undefined
-            ? planCodexProposalFieldResolution({
-                current,
-                base,
-                intent: singleIntent,
-                editedProposed:
-                  edit.kind === "unset" ? undefined : edit.value,
-              })
-            : planCodexProposalFieldResolution({
-                current,
-                base,
-                intent: singleIntent,
-              });
+        let resolution;
+        if (edit !== undefined) {
+          if (edit.kind === "unset") {
+            // Explicit unset path — pass editedProposed: undefined with hasOwnProperty
+            resolution = planCodexProposalFieldResolution({
+              current,
+              base,
+              intent: singleIntent,
+              editedProposed: undefined,
+            });
+          } else {
+            // set — value required at indexEdits validation; never silent-unset
+            resolution = planCodexProposalFieldResolution({
+              current,
+              base,
+              intent: singleIntent,
+              editedProposed: edit.value,
+            });
+          }
+        } else {
+          resolution = planCodexProposalFieldResolution({
+            current,
+            base,
+            intent: singleIntent,
+          });
+        }
 
         const baseVal = getAt(base, field);
         const currentVal = getAt(current, field);
-        let proposedVal: unknown =
-          op.op === "set" || op.op === "appendUnique" ? op.value : undefined;
+        let proposedVal: unknown = getAt(
+          applyCodexEntryPatch(
+            base,
+            CodexEntryPatchSchema.parse(singleIntent.patch),
+          ).entry,
+          field,
+        );
         if (edit !== undefined) {
           proposedVal = edit.kind === "unset" ? undefined : edit.value;
         }
@@ -591,7 +621,6 @@ function mergeApplyPieces(
   for (const bucket of [...updateBuckets.values()].sort((a, b) =>
     cmpRaw(a.entryId, b.entryId),
   )) {
-    bucket.ops.sort((a, b) => cmpRaw(a.field, b.field));
     updates.push(
       CodexMutationIntentSchema.parse({
         action: "update",
@@ -637,6 +666,7 @@ function assertNoDuplicateTargets(
   const updateIds = new Set<string>();
   const archiveIds = new Set<string>();
   const pathKeys = new Set<string>();
+  const pathsByEntry = new Map<string, string[]>();
 
   for (let i = 0; i < intents.length; i++) {
     const intent = intents[i]!;
@@ -664,22 +694,42 @@ function assertNoDuplicateTargets(
       continue;
     }
     // update
-    if (createIds.has(intent.id)) {
+    if (createIds.has(intent.id) || archiveIds.has(intent.id)) {
       throw new CodexProposalReviewPlanError(
-        "create_update_same_id",
-        `create+update both target ${intent.id}`,
+        "duplicate_target",
+        `update id ${intent.id} collides with create/archive intent`,
       );
     }
     updateIds.add(intent.id);
     for (const op of intent.patch.ops) {
-      const key = `${intent.id}\0${op.field}`;
+      if (
+        op.field === "status"
+        && op.op === "set"
+        && op.value === "archived"
+      ) {
+        throw new CodexProposalReviewPlanError(
+          "archive_requires_action",
+          `update ${intent.id} cannot set status=archived; use an archive intent`,
+        );
+      }
+      const key = pathKeyOf(intent.id, op.field);
       if (pathKeys.has(key)) {
         throw new CodexProposalReviewPlanError(
           "duplicate_path",
           `duplicate path ${op.field} on ${intent.id}`,
         );
       }
+      const existingPaths = pathsByEntry.get(intent.id) ?? [];
+      const overlap = existingPaths.find((path) => pathsOverlap(path, op.field));
+      if (overlap !== undefined) {
+        throw new CodexProposalReviewPlanError(
+          "overlapping_path",
+          `overlapping paths ${overlap} and ${op.field} on ${intent.id}`,
+        );
+      }
       pathKeys.add(key);
+      existingPaths.push(op.field);
+      pathsByEntry.set(intent.id, existingPaths);
     }
   }
 }
@@ -705,12 +755,95 @@ function indexCurrent(entries: readonly CodexEntry[]): Map<string, CodexEntry> {
   return map;
 }
 
+/**
+ * Runtime fail-closed edit index.
+ * - intentIndex: non-negative integer within intents
+ * - field: non-empty, must match a real update op on that intent
+ * - cannot target create/archive intents
+ * - set requires explicit `value` property (never silent-unset)
+ * - keys are JSON tuples (collision-safe)
+ */
 function indexEdits(
   edits: readonly CodexProposalFieldEdit[],
+  intents: readonly CodexMutationIntent[],
 ): Map<string, CodexProposalFieldEdit> {
   const map = new Map<string, CodexProposalFieldEdit>();
-  for (const e of edits) {
-    const key = `${e.intentIndex}\0${e.field}`;
+  for (let i = 0; i < edits.length; i++) {
+    const e = edits[i]!;
+    if (
+      typeof e.intentIndex !== "number"
+      || !Number.isInteger(e.intentIndex)
+      || e.intentIndex < 0
+    ) {
+      throw new CodexProposalReviewPlanError(
+        "invalid_edit_intentIndex",
+        `edits[${i}].intentIndex must be a non-negative integer`,
+      );
+    }
+    if (e.intentIndex >= intents.length) {
+      throw new CodexProposalReviewPlanError(
+        "invalid_edit_intentIndex",
+        `edits[${i}].intentIndex ${e.intentIndex} out of range (intents=${intents.length})`,
+      );
+    }
+    if (typeof e.field !== "string" || e.field.trim().length === 0) {
+      throw new CodexProposalReviewPlanError(
+        "invalid_edit_field",
+        `edits[${i}].field must be a non-empty string`,
+      );
+    }
+    if (e.kind !== "set" && e.kind !== "unset") {
+      throw new CodexProposalReviewPlanError(
+        "invalid_edit_kind",
+        `edits[${i}].kind must be set|unset`,
+      );
+    }
+    if (
+      e.kind === "set"
+      && (
+        !Object.prototype.hasOwnProperty.call(e, "value")
+        || e.value === undefined
+      )
+    ) {
+      throw new CodexProposalReviewPlanError(
+        "invalid_edit_set_value",
+        `edits[${i}] kind=set requires explicit value that is defined (use kind=unset to remove)`,
+      );
+    }
+    if (
+      e.kind === "unset"
+      && Object.prototype.hasOwnProperty.call(e, "value")
+    ) {
+      throw new CodexProposalReviewPlanError(
+        "invalid_edit_unset_value",
+        `edits[${i}] kind=unset must not carry value`,
+      );
+    }
+
+    const target = intents[e.intentIndex]!;
+    if (target.action !== "update") {
+      throw new CodexProposalReviewPlanError(
+        "invalid_edit_target",
+        `edits[${i}] targets ${target.action} intent; only update intents accept field edits`,
+      );
+    }
+    const opFields = new Set<string>(
+      target.patch.ops.map((op) => op.field as string),
+    );
+    if (!opFields.has(e.field)) {
+      throw new CodexProposalReviewPlanError(
+        "invalid_edit_field",
+        `edits[${i}].field "${e.field}" is not an op on intent ${e.intentIndex}`,
+      );
+    }
+    if (e.field === "status" && e.kind === "set" && e.value === "archived") {
+      throw new CodexProposalReviewPlanError(
+        "archive_requires_action",
+        `edits[${i}] cannot set status=archived; use an archive intent`,
+      );
+    }
+
+    const key = editKeyOf(e.intentIndex, e.field);
     if (map.has(key)) {
       throw new CodexProposalReviewPlanError(
         "duplicate_edit",
@@ -720,6 +853,18 @@ function indexEdits(
     map.set(key, e);
   }
   return map;
+}
+
+function editKeyOf(intentIndex: number, field: string): string {
+  return JSON.stringify([intentIndex, field]);
+}
+
+function pathKeyOf(entryId: string, field: string): string {
+  return JSON.stringify([entryId, field]);
+}
+
+function pathsOverlap(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
 }
 
 function requireBase(
