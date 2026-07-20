@@ -159,7 +159,10 @@ const testState = vi.hoisted(() => ({
    */
   busBridgeUnsubCount: 0,
   /** All BookTransactionManifestStore instances constructed this test. */
-  manifestStores: [] as Array<{ readonly bookRoot: string }>,
+  manifestStores: [] as Array<{
+    readonly bookRoot: string
+    readonly expectedBookId: string
+  }>,
   /** All BookTransactionCoordinator instances (hold .store identity). */
   coordinators: [] as Array<{ readonly store: { readonly bookRoot: string } }>,
   /** All CodexAutoJournalStore instances for rewind seam ordering. */
@@ -205,9 +208,11 @@ vi.mock('@muses/writing-contracts', async (importOriginal) => {
 vi.mock('@muses/writing-core', () => {
   class BookTransactionManifestStore {
     readonly bookRoot: string
+    readonly expectedBookId: string
 
-    constructor(options: { bookRoot: string }) {
+    constructor(options: { bookRoot: string; expectedBookId: string }) {
       this.bookRoot = options.bookRoot
+      this.expectedBookId = options.expectedBookId
       testState.constructOrder.push(`BookTransactionManifestStore:${options.bookRoot}`)
       testState.manifestStores.push(this)
     }
@@ -1140,6 +1145,7 @@ describe('bookManager', () => {
         (s) => s.bookRoot === resolved,
       )
       expect(manifestsForRoot).toHaveLength(1)
+      expect(manifestsForRoot[0]!.expectedBookId).toBe('book-1')
       expect(testState.coordinators).toHaveLength(1)
       expect(testState.coordinators[0]!.store).toBe(manifestsForRoot[0])
 

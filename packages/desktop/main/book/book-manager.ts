@@ -538,6 +538,7 @@ class DefaultBookManager implements BookManager {
     // with zero EventBus/store/Pipeline/Coordinator construction.
     const transactionManifestStore = new BookTransactionManifestStore({
       bookRoot: rootDir,
+      expectedBookId: metadata.bookId,
     })
     let recovery: { recovered: readonly string[]; failed: readonly { txId: string; error: string }[] }
     try {
