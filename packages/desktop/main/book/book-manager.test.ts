@@ -52,6 +52,10 @@ interface MockSnapshot {
 interface MockBookTransactionContext {
   coordinator: { readonly store: unknown }
   chapterContentVersionStore: unknown
+  rewind?: {
+    readonly bookRoot: string
+    readonly codexAutoJournalStore: { readonly list: () => unknown[] }
+  }
 }
 
 interface MockPipelineOptions {
@@ -156,6 +160,12 @@ const testState = vi.hoisted(() => ({
   manifestStores: [] as Array<{ readonly bookRoot: string }>,
   /** All BookTransactionCoordinator instances (hold .store identity). */
   coordinators: [] as Array<{ readonly store: { readonly bookRoot: string } }>,
+  /** All CodexAutoJournalStore instances for rewind seam ordering. */
+  journalStores: [] as Array<{
+    readonly bookRoot: string
+    readonly bookId: string
+    list: () => unknown[]
+  }>,
   transactionRecover: {
     recovered: [] as string[],
     failed: [] as Array<{ txId: string; error: string }>,
@@ -229,6 +239,22 @@ vi.mock('@muses/writing-core', () => {
       this.store = store
       testState.constructOrder.push(`BookTransactionCoordinator:${store.bookRoot}`)
       testState.coordinators.push(this)
+    }
+  }
+
+  class CodexAutoJournalStore {
+    readonly bookRoot: string
+    readonly bookId: string
+
+    constructor(options: { bookRoot: string; bookId: string }) {
+      this.bookRoot = options.bookRoot
+      this.bookId = options.bookId
+      testState.constructOrder.push(`CodexAutoJournalStore:${options.bookRoot}`)
+      testState.journalStores.push(this)
+    }
+
+    list(): unknown[] {
+      return []
     }
   }
 
@@ -466,6 +492,7 @@ vi.mock('@muses/writing-core', () => {
     ChapterContentVersionStore,
     CodexStore,
     CodexProposalStore,
+    CodexAutoJournalStore,
     DecisionsLog,
     EditProposalStore,
     EventBus,
@@ -642,6 +669,7 @@ describe('bookManager', () => {
     testState.busBridgeUnsubCount = 0
     testState.manifestStores.length = 0
     testState.coordinators.length = 0
+    testState.journalStores.length = 0
     testState.transactionRecover.recovered = []
     testState.transactionRecover.failed = []
     testState.transactionRecover.throwMessage = null
@@ -964,6 +992,7 @@ describe('bookManager', () => {
       const outlineIdx = order.indexOf(`OutlineSnapshotStore.load:${resolved}`)
       const editIdx = order.indexOf(`EditProposalStore.load:${resolved}`)
       const coordIdx = order.indexOf(`BookTransactionCoordinator:${resolved}`)
+      const journalIdx = order.indexOf(`CodexAutoJournalStore:${resolved}`)
       const pipeIdx = order.indexOf('Pipeline')
       expect(recoverIdx).toBeGreaterThanOrEqual(0)
       expect(recoverIdx).toBeLessThan(busIdx)
@@ -978,6 +1007,8 @@ describe('bookManager', () => {
       expect(recoverIdx).toBeLessThan(outlineIdx)
       expect(recoverIdx).toBeLessThan(editIdx)
       expect(recoverIdx).toBeLessThan(coordIdx)
+      expect(recoverIdx).toBeLessThan(journalIdx)
+      expect(journalIdx).toBeLessThan(pipeIdx)
       expect(coordIdx).toBeLessThan(pipeIdx)
       expect(recoverIdx).toBeLessThan(pipeIdx)
 
@@ -1019,6 +1050,21 @@ describe('bookManager', () => {
       expect(chapterSeam).toBeDefined()
       expect(ctx!.chapterContentVersionStore).toBe(chapterSeam)
       expect(bookManager.getCurrent()?.chapterContentVersionStore).toBe(chapterSeam)
+
+      // Exactly one journal store; rewind seam injects identity + bookRoot.
+      expect(testState.journalStores).toHaveLength(1)
+      expect(testState.journalStores[0]!.bookRoot).toBe(resolved)
+      expect(testState.journalStores[0]!.bookId).toBe('book-1')
+      expect(ctx!.rewind).toBeDefined()
+      expect(ctx!.rewind!.bookRoot).toBe(resolved)
+      expect(ctx!.rewind!.codexAutoJournalStore).toBe(testState.journalStores[0])
+      // Not exposed through BookView / getCurrent().
+      expect(
+        (bookManager.getCurrent() as Record<string, unknown> | null)?.codexAutoJournalStore,
+      ).toBeUndefined()
+      expect(
+        (bookManager.getCurrent() as Record<string, unknown> | null)?.rewind,
+      ).toBeUndefined()
     })
 
     it('failed recovery throws and constructs zero stores/pipeline', async () => {
@@ -1090,6 +1136,12 @@ describe('bookManager', () => {
           s.startsWith('EditProposalStore.load:'),
         ),
       ).toBe(false)
+      expect(
+        testState.constructOrder.some((s) =>
+          s.startsWith('CodexAutoJournalStore:'),
+        ),
+      ).toBe(false)
+      expect(testState.journalStores).toHaveLength(0)
       // Only recover path ran (manifest + recoverAll), nothing after — including no coordinator.
       expect(testState.constructOrder).toEqual([
         `BookTransactionManifestStore:${resolved}`,
@@ -1170,6 +1222,14 @@ describe('bookManager', () => {
             (s) => s === `FileSystemSnapshotStore:${resolvedB}`,
           ),
         ).toBe(false)
+        expect(
+          testState.constructOrder.some(
+            (s) => s === `CodexAutoJournalStore:${resolvedB}`,
+          ),
+        ).toBe(false)
+        expect(
+          testState.journalStores.filter((s) => s.bookRoot === resolvedB),
+        ).toHaveLength(0)
       },
     )
 

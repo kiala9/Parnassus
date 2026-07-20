@@ -46,6 +46,7 @@ import type {
   ReconcilerCodexDiagnostic,
   CodexOp,
   CodexMutationIntent,
+  CodexAutoJournalEntry,
 } from "@muses/writing-contracts";
 import {
   candidateTokensMatch,
@@ -287,6 +288,17 @@ export interface BookTransactionContext {
           chapter: number,
         ) => Readonly<ChapterContentVersionBasis>;
       };
+  /**
+   * Optional rewind seam (transaction-rewind). When absent, approve UoW /
+   * legacy paths stay unchanged. `codexAutoJournalStore` is read-through
+   * (list from disk); no reload seam.
+   */
+  readonly rewind?: {
+    readonly bookRoot: string;
+    readonly codexAutoJournalStore: {
+      readonly list: () => CodexAutoJournalEntry[];
+    };
+  };
 }
 
 export interface PipelineOptions {

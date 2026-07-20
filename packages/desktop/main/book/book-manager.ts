@@ -9,6 +9,7 @@ import {
   ChapterContentVersionStore,
   CodexStore,
   CodexProposalStore,
+  CodexAutoJournalStore,
   DecisionsLog,
   EventBus,
   EditProposalStore,
@@ -412,6 +413,12 @@ class DefaultBookManager implements BookManager {
     const transactionCoordinator = new BookTransactionCoordinator(
       transactionManifestStore,
     )
+    // Read-through AUTO journal store for transaction-rewind (after recoverAll,
+    // before Pipeline). Not exposed on BookView / ManagedBookInstance.
+    const codexAutoJournalStore = new CodexAutoJournalStore({
+      bookRoot: rootDir,
+      bookId: metadata.bookId,
+    })
     const pipeline = new Pipeline({
       bus,
       router,
@@ -427,6 +434,10 @@ class DefaultBookManager implements BookManager {
       bookTransactionContext: {
         coordinator: transactionCoordinator,
         chapterContentVersionStore,
+        rewind: {
+          bookRoot: rootDir,
+          codexAutoJournalStore,
+        },
       },
       ...(latestSnapshot
         ? {
