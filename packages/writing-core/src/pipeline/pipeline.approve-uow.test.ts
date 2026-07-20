@@ -1,18 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
   AgentName,
   AuditReport,
   RouterConfig,
+  RuntimeState,
   StatePatchProposal,
 } from "@muses/writing-contracts";
-import { emptyRuntimeState } from "@muses/writing-contracts";
+import { emptyRuntimeState, StatePatchProposalSchema } from "@muses/writing-contracts";
+import { FileSystemArchiveStore } from "../archive/fs-archive-store.js";
 import { BookTransactionCoordinator } from "../codex/book-transaction-coordinator.js";
 import { BookTransactionManifestStore } from "../codex/book-transaction-manifest-store.js";
 import { CodexStore } from "../codex/fs-codex-store.js";
 import { CodexProposalStore } from "../codex/codex-proposal-store.js";
+import { CodexAutoJournalStore } from "../codex/codex-auto-journal-store.js";
 import { buildApproveTransactionId } from "../codex/approve-transaction-id.js";
 import { EventBus } from "../events/event-bus.js";
 import { MockAgentRuntime } from "../llm/pi-mock.js";
@@ -26,6 +29,7 @@ import { Pipeline } from "./pipeline.js";
 const dirs: string[] = [];
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -166,8 +170,71 @@ function registerAgents(
   registry.register(makeHandler("auditor", makeAuditReport(3)));
 }
 
+function pad(ch: number): string {
+  return String(ch).padStart(4, "0");
+}
+
+function writeChapterDir(bookRoot: string, chapter: number, text: string): void {
+  const dir = join(bookRoot, ".swarm", "chapters", pad(chapter));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "text.md"), text, "utf8");
+}
+
+function commitChapter(
+  snapshotStore: FileSystemSnapshotStore,
+  chapter: number,
+  truth: RuntimeState,
+  text: string,
+): void {
+  snapshotStore.commit({
+    chapter,
+    text,
+    truth: {
+      ...truth,
+      worldClock: { ...truth.worldClock, currentChapter: chapter },
+    },
+    committedAt: `2026-07-20T0${chapter}:00:00.000Z`,
+    promptVersions: {},
+    traces: [],
+  });
+}
+
+function journalAppliedAtFromPrepare(prepare: unknown): string {
+  const input = prepare as {
+    files?: Array<{ path?: string; content?: string }>;
+  };
+  const file = input.files?.find(
+    (f) =>
+      typeof f.path === "string"
+      && f.path.includes("codex-auto-journals")
+      && typeof f.content === "string",
+  );
+  expect(file).toBeDefined();
+  const journal = JSON.parse(file!.content!) as { appliedAt?: unknown };
+  expect(typeof journal.appliedAt).toBe("string");
+  return journal.appliedAt as string;
+}
+
+function snapshotCommittedAtFromPrepare(prepare: unknown): string {
+  const input = prepare as {
+    files?: Array<{ path?: string; content?: string }>;
+  };
+  const file = input.files?.find(
+    (f) =>
+      typeof f.path === "string"
+      && f.path.includes(".swarm/chapters/")
+      && f.path.endsWith("/meta.json")
+      && typeof f.content === "string",
+  );
+  expect(file).toBeDefined();
+  const meta = JSON.parse(file!.content!) as { committedAt?: unknown };
+  expect(typeof meta.committedAt).toBe("string");
+  return meta.committedAt as string;
+}
+
 function buildFsBook(options?: {
   onFault?: ConstructorParameters<typeof BookTransactionManifestStore>[0]["onFault"];
+  withRewind?: boolean;
 }) {
   const bookRoot = mkdtempSync(join(tmpdir(), "pipeline-approve-uow-"));
   dirs.push(bookRoot);
@@ -184,6 +251,7 @@ function buildFsBook(options?: {
   const codexStore = CodexStore.load(bookRoot);
   const codexProposalStore = CodexProposalStore.load(bookRoot);
   const coordinator = new BookTransactionCoordinator(manifestStore);
+  const archiveStore = new FileSystemArchiveStore({ rootDir: bookRoot });
   const bus = new EventBus();
   const router = new Router({
     defaults: { provider: "mock", model: "mock-model", temperature: 0.7 },
@@ -191,6 +259,16 @@ function buildFsBook(options?: {
   } satisfies RouterConfig);
   const registry = new AgentRegistry();
   const runtime = new MockAgentRuntime();
+  const rewind =
+    options?.withRewind === true
+      ? {
+          bookRoot,
+          codexAutoJournalStore: new CodexAutoJournalStore({
+            bookRoot,
+            bookId: "book-uow",
+          }),
+        }
+      : undefined;
   return {
     bookRoot,
     manifestStore,
@@ -199,10 +277,12 @@ function buildFsBook(options?: {
     codexStore,
     codexProposalStore,
     coordinator,
+    archiveStore,
     bus,
     router,
     registry,
     runtime,
+    rewind,
   };
 }
 
@@ -260,6 +340,165 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     expect(existsSync(journalDir)).toBe(true);
     expect(readdirSync(journalDir).some((n) => n.endsWith(".json"))).toBe(true);
     expect(pipe.getLastApproveCodexChangedIds().length).toBeGreaterThan(0);
+  });
+
+  it("generatedAt=t: StatePatchProposal still accepts; journal appliedAt is canonical ISO; list+rewind ok", async () => {
+    const approvalNow = "2026-07-20T12:34:56.789Z";
+    vi.useFakeTimers();
+    vi.setSystemTime(approvalNow);
+    const h = buildFsBook({ withRewind: true });
+    const base = emptyRuntimeState();
+    base.codexSeeded = true;
+    writeChapterDir(h.bookRoot, 1, "c1");
+    writeChapterDir(h.bookRoot, 2, "c2");
+    commitChapter(h.snapshotStore, 1, base, "c1");
+    commitChapter(h.snapshotStore, 2, base, "c2");
+
+    h.codexStore.upsert({
+      kind: "character",
+      id: "codex:character:lin",
+      name: "林",
+      legacyKeys: ["characters/lin"],
+      data: { role: "protagonist", currentLocation: "山门" },
+    });
+    const proposal = makePolicyProposal("codex:character:lin", 1);
+    proposal.generatedAt = "t";
+    proposal.codexEmission = {
+      ...proposal.codexEmission!,
+      intents: [
+        ...proposal.codexEmission!.intents,
+        {
+          action: "update",
+          id: "codex:character:lin",
+          kind: "character",
+          expectedVersion: 1,
+          baseVersion: 1,
+          patch: {
+            kind: "character",
+            ops: [
+              {
+                op: "set",
+                field: "data.motivation",
+                value: { surface: "查案", hidden: "复仇" },
+              },
+            ],
+          },
+          evidence: {
+            note: "林秋仍以查案掩护复仇",
+            refs: ["characterActions/1"],
+            field: "data.motivation",
+          },
+          sourceChapter: 3,
+        },
+      ],
+    };
+    expect(StatePatchProposalSchema.safeParse(proposal).success).toBe(true);
+    registerAgents(h.registry, proposal);
+
+    const pipe = new Pipeline({
+      bus: h.bus,
+      router: h.router,
+      snapshotStore: h.snapshotStore,
+      registry: h.registry,
+      runtime: h.runtime,
+      bookId: "book-uow",
+      initialState: base,
+      initialChapter: 2,
+      codexStore: h.codexStore,
+      codexProposalStore: h.codexProposalStore,
+      archiveStore: h.archiveStore,
+      bookTransactionContext: {
+        coordinator: h.coordinator,
+        chapterContentVersionStore: h.chapterContentVersionStore,
+        rewind: h.rewind!,
+      },
+    });
+
+    await driveToDecision(pipe);
+    pipe.approve();
+    expect(pipe.phase()).toBe("completed");
+
+    const journals = h.rewind!.codexAutoJournalStore.list();
+    expect(journals.length).toBeGreaterThan(0);
+    for (const journal of journals) {
+      expect(journal.appliedAt).toBe(approvalNow);
+    }
+    expect(h.snapshotStore.get(3)?.committedAt).toBe(approvalNow);
+    expect(h.codexProposalStore.list()).toEqual([
+      expect.objectContaining({ createdAt: "t" }),
+    ]);
+
+    const truth = pipe.rewind(2, "user");
+    expect(truth).toBeDefined();
+    expect(pipe.chapter()).toBe(2);
+    expect(h.snapshotStore.get(3)).toBeUndefined();
+  });
+
+  it("after_prepared fault retry reuses exact prepareInput timestamp bytes (not proposal.generatedAt)", async () => {
+    const firstApprovalNow = "2026-07-20T12:34:56.789Z";
+    const retryNow = "2026-07-20T12:35:56.789Z";
+    vi.useFakeTimers();
+    vi.setSystemTime(firstApprovalNow);
+    let faulted = false;
+    const h = buildFsBook({
+      onFault: ({ phase }) => {
+        if (!faulted && phase === "after_prepared") {
+          faulted = true;
+          throw new Error("fault after_prepared");
+        }
+      },
+    });
+    h.codexStore.upsert({
+      kind: "character",
+      id: "codex:character:lin",
+      name: "林",
+      legacyKeys: ["characters/lin"],
+      data: { role: "protagonist", currentLocation: "山门" },
+    });
+    const proposal = makePolicyProposal("codex:character:lin", 1);
+    proposal.generatedAt = "t";
+    registerAgents(h.registry, proposal);
+    const initial = emptyRuntimeState();
+    initial.codexSeeded = true;
+    const pipe = new Pipeline({
+      bus: h.bus,
+      router: h.router,
+      snapshotStore: h.snapshotStore,
+      registry: h.registry,
+      runtime: h.runtime,
+      bookId: "book-uow",
+      initialState: initial,
+      codexStore: h.codexStore,
+      codexProposalStore: h.codexProposalStore,
+      bookTransactionContext: {
+        coordinator: h.coordinator,
+        chapterContentVersionStore: h.chapterContentVersionStore,
+      },
+    });
+    await driveToDecision(pipe);
+
+    const frozenInputs: unknown[] = [];
+    const originalExecute = h.coordinator.execute.bind(h.coordinator);
+    vi.spyOn(h.coordinator, "execute").mockImplementation((input) => {
+      frozenInputs.push(structuredClone(input));
+      return originalExecute(input);
+    });
+
+    expect(() => pipe.approve()).toThrow(/fault after_prepared/);
+    expect(frozenInputs).toHaveLength(1);
+    const firstPrepare = structuredClone(frozenInputs[0]);
+    const firstAppliedAt = journalAppliedAtFromPrepare(firstPrepare);
+    expect(firstAppliedAt).toBe(firstApprovalNow);
+    expect(snapshotCommittedAtFromPrepare(firstPrepare)).toBe(firstApprovalNow);
+
+    vi.setSystemTime(retryNow);
+    const state = pipe.approve();
+    expect(frozenInputs).toHaveLength(2);
+    expect(frozenInputs[1]).toEqual(firstPrepare);
+    expect(journalAppliedAtFromPrepare(frozenInputs[1])).toBe(firstAppliedAt);
+    expect(snapshotCommittedAtFromPrepare(frozenInputs[1])).toBe(firstApprovalNow);
+    expect(pipe.phase()).toBe("completed");
+    expect(state.characters.find((c) => c.id === "lin")?.currentLocation).toBe("北境");
   });
 
   it("happy checkpoint-only path (legacy codexOps, no emission)", async () => {

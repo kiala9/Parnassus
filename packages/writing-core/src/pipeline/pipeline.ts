@@ -5470,7 +5470,11 @@ export class Pipeline {
       chapter: chapterNumber,
       proposalId: proposal.proposalId,
     });
-    const createdAt = proposal.generatedAt;
+    // Journal appliedAt / snapshot committedAt must be canonical ISO UTC.
+    // Do NOT reuse proposal.generatedAt — StatePatchProposal schema still
+    // accepts legacy short values like "t", which break AUTO journal list/rewind.
+    // Frozen prepareInput retains this timestamp so retry reuses exact bytes.
+    const createdAt = nowIso();
 
     // First pure plan — never write stores here.
     const stageA = planApproveCodexChanges({
