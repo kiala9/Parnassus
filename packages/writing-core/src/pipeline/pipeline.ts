@@ -86,13 +86,23 @@ import { routeDelta } from "../codex/route-delta.js";
 import { hashReconcilerEvidenceSource } from "../codex/reconciler-mutation-emitter.js";
 import type { CodexProposalStore } from "../codex/codex-proposal-store.js";
 import type { BookTransactionCoordinator } from "../codex/book-transaction-coordinator.js";
-import type { BookTransactionPrepareInput } from "../codex/book-transaction-manifest-store.js";
+import type {
+  BookTransactionPrepareFileInput,
+  BookTransactionPrepareInput,
+} from "../codex/book-transaction-manifest-store.js";
 import {
   planApproveCodexChanges,
   planApproveUnitOfWork,
 } from "../codex/approve-unit-of-work.js";
 import { buildApproveTransactionId } from "../codex/approve-transaction-id.js";
+import { buildRewindTransactionId } from "../codex/rewind-transaction-id.js";
+import { planRewindCodexChanges } from "../codex/rewind-codex-changes.js";
+import { captureRewoundArchiveFileRecords } from "../codex/rewind-archive-file-plan.js";
+import { planRewindTargetTruthFile } from "../codex/rewind-target-truth-file-plan.js";
+import { planRewindUnitOfWork } from "../codex/rewind-unit-of-work.js";
 import { reloadApproveTransactionState } from "./reload-approve-transaction.js";
+import { existsSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
 import { planReconciliationPolicy } from "../codex/reconciliation-policy-plan.js";
 import { applyReconciliationAutoTransaction } from "../codex/reconciliation-policy-transaction.js";
 import {
@@ -471,6 +481,23 @@ export class Pipeline {
       }
     | undefined = undefined;
   /**
+   * Frozen prepareInput from the first pure rewind UoW plan for this target.
+   * Retained across coordinator/reload faults so retry reuses exact bytes.
+   * Cleared on success / cycle reset. Absent when rewind is legacy or noop.
+   */
+  private pendingRewindTransaction:
+    | {
+        readonly bookId: string;
+        readonly txId: string;
+        readonly targetChapter: number;
+        readonly decidedAt: string;
+        readonly performedBy: string;
+        readonly prepareInput: BookTransactionPrepareInput;
+        /** Absolute archive bucket path for event parity with ArchiveStore.list. */
+        readonly archivePathAbs: string | undefined;
+      }
+    | undefined = undefined;
+  /**
    * Audit Token Economy v1: re-audit scope computed from the last
    * audit-driven revise (verificationLevel + selected issues). Survives
    * revise() clearing pendingAudit — the workflow reads it AFTER revise
@@ -511,6 +538,14 @@ export class Pipeline {
    * chapter/proposal/token identity.
    */
   private chapterCycleNonce = 0;
+
+  /**
+   * Operation-level in-flight set for async work that keeps phase idle/
+   * completed (consolidate / createBook). Transactional rewind fail-closes
+   * while non-empty. Entries are only added/removed via try/finally — never
+   * cleared by reset()/beginChapter (unsettled ops must stay visible).
+   */
+  private readonly inFlightBackgroundOps = new Set<symbol>();
 
   // Consolidation runs OUTSIDE the chapter cycle (only at idle/completed).
   // Keep its pending state separate so it can't collide with a mid-chapter
@@ -3244,6 +3279,13 @@ export class Pipeline {
   }
 
   approve(decidedBy = "user"): RuntimeState {
+    // Frozen rewind blocks approve before any lastApprove clear / gate work.
+    if (this.pendingRewindTransaction) {
+      throw new Error(
+        `Pipeline.approve: rewind transaction ${this.pendingRewindTransaction.txId} is frozen; `
+          + "Pipeline is globally read-only until rewind() exact-resume succeeds (fail-closed)",
+      );
+    }
     this.lastApproveCodexChangedIds = [];
     this.lastApproveReconciliationDiagnostics = [];
     if (!this.pendingProposal || !this.pendingAudit) {
@@ -3940,50 +3982,55 @@ export class Pipeline {
         "Pipeline.consolidate: a pending consolidation already exists; approve or reject it before starting another",
       );
     }
-    const raw = (await this.invokeAgent(
-      "consolidator",
-      // Stage label uses an existing phase string for AgentContext typing;
-      // consolidation does NOT actually transition the state machine.
-      phase,
-      input,
-      signal,
-    )) as StatePatchProposal;
+    const op = this.beginBackgroundOp("consolidate");
+    try {
+      const raw = (await this.invokeAgent(
+        "consolidator",
+        // Stage label uses an existing phase string for AgentContext typing;
+        // consolidation does NOT actually transition the state machine.
+        phase,
+        input,
+        signal,
+      )) as StatePatchProposal;
 
-    // Compute cross-version drift relative to current state, same shape as
-    // Pipeline.reconcile().
-    const newProv: SliceProvenance = {
-      agent: raw.generatedBy.agent,
-      promptVersion: raw.generatedBy.promptVersion,
-      model: raw.generatedBy.model,
-      chapter: raw.chapter,
-    };
-    const conflicts = detectCrossVersionDrift(
-      this.state,
-      raw.jsonDelta,
-      newProv,
-    );
-    const result: StatePatchProposal = {
-      ...raw,
-      crossVersionWarnings: conflicts.map((c) => ({
-        sliceKey: c.sliceKey,
-        existingPromptVersion: c.existing.promptVersion,
-        existingAgent: c.existing.agent,
-        newPromptVersion: newProv.promptVersion,
-        newAgent: newProv.agent,
-      })),
-    };
-    this.pendingConsolidation = result;
-    this.bus.emit({
-      type: "proposal.lifecycle",
-      eventId: genId("plf"),
-      timestamp: nowIso(),
-      bookId: this.bookId,
-      chapter: result.chapter,
-      proposalId: result.proposalId,
-      action: "created",
-      actor: "system",
-    });
-    return result;
+      // Compute cross-version drift relative to current state, same shape as
+      // Pipeline.reconcile().
+      const newProv: SliceProvenance = {
+        agent: raw.generatedBy.agent,
+        promptVersion: raw.generatedBy.promptVersion,
+        model: raw.generatedBy.model,
+        chapter: raw.chapter,
+      };
+      const conflicts = detectCrossVersionDrift(
+        this.state,
+        raw.jsonDelta,
+        newProv,
+      );
+      const result: StatePatchProposal = {
+        ...raw,
+        crossVersionWarnings: conflicts.map((c) => ({
+          sliceKey: c.sliceKey,
+          existingPromptVersion: c.existing.promptVersion,
+          existingAgent: c.existing.agent,
+          newPromptVersion: newProv.promptVersion,
+          newAgent: newProv.agent,
+        })),
+      };
+      this.pendingConsolidation = result;
+      this.bus.emit({
+        type: "proposal.lifecycle",
+        eventId: genId("plf"),
+        timestamp: nowIso(),
+        bookId: this.bookId,
+        chapter: result.chapter,
+        proposalId: result.proposalId,
+        action: "created",
+        actor: "system",
+      });
+      return result;
+    } finally {
+      this.endBackgroundOp(op);
+    }
   }
 
   /**
@@ -4108,76 +4155,82 @@ export class Pipeline {
       );
     }
 
-    const result = await this.invokeAgent("architect", phase, input, signal);
-    // The architect returns ArchitectOutput { storyFrame, volumeMap, roles,
-    // bookRules, pendingHooks, rawResponse }. Build a delta + proposal here
-    // — the agent layer doesn't know about RuntimeState.
-    if (typeof result !== "object" || result === null) {
-      throw new Error(
-        "Pipeline.createBook: architect returned non-object output",
-      );
+    const op = this.beginBackgroundOp("createBook");
+    try {
+      const result = await this.invokeAgent("architect", phase, input, signal);
+
+      // The architect returns ArchitectOutput { storyFrame, volumeMap, roles,
+      // bookRules, pendingHooks, rawResponse }. Build a delta + proposal here
+      // — the agent layer doesn't know about RuntimeState.
+      if (typeof result !== "object" || result === null) {
+        throw new Error(
+          "Pipeline.createBook: architect returned non-object output",
+        );
+      }
+      const arch = result as {
+        storyFrame: string;
+        volumeMap: string;
+        roles: string;
+        bookRules: string;
+        pendingHooks: string;
+      };
+
+      const delta: RuntimeStateDelta = {
+        chapter: 0,
+        bookBiblePatch: {
+          storyFrame: arch.storyFrame,
+          volumeMap: arch.volumeMap,
+          roles: arch.roles,
+          bookRules: arch.bookRules,
+          rawPendingHooks: arch.pendingHooks,
+          createdAt: nowIso(),
+        },
+        hookOps: {
+          upsert: [],
+          mention: [],
+          resolve: [],
+          defer: [],
+        },
+        summaryAppends: [],
+        summaryConsolidations: [],
+        notes: [],
+      };
+
+      const queryArgs: Parameters<Router["resolve"]>[0] = { agent: "architect" };
+      const route = this.resolveRoute(queryArgs);
+      const proposal: StatePatchProposal = {
+        proposalId: genId("bb"),
+        generatedAt: nowIso(),
+        generatedBy: {
+          agent: "architect",
+          agentVersion: "0.0.1",
+          promptVersion: "0.0.1",
+          model: route.model,
+          provider: route.provider,
+        },
+        chapter: 0,
+        jsonDelta: delta,
+        diffView: generateDiffView(this.state, delta),
+        rationale: "Architect produced raw pending hooks and 4 prose sections; Hook projection is deferred until format validation.",
+        crossVersionWarnings: [],
+        decision: "pending",
+      };
+
+      this.pendingBookBible = proposal;
+      this.bus.emit({
+        type: "proposal.lifecycle",
+        eventId: genId("plf"),
+        timestamp: nowIso(),
+        bookId: this.bookId,
+        chapter: 0,
+        proposalId: proposal.proposalId,
+        action: "created",
+        actor: "system",
+      });
+      return proposal;
+    } finally {
+      this.endBackgroundOp(op);
     }
-    const arch = result as {
-      storyFrame: string;
-      volumeMap: string;
-      roles: string;
-      bookRules: string;
-      pendingHooks: string;
-    };
-
-    const delta: RuntimeStateDelta = {
-      chapter: 0,
-      bookBiblePatch: {
-        storyFrame: arch.storyFrame,
-        volumeMap: arch.volumeMap,
-        roles: arch.roles,
-        bookRules: arch.bookRules,
-        rawPendingHooks: arch.pendingHooks,
-        createdAt: nowIso(),
-      },
-      hookOps: {
-        upsert: [],
-        mention: [],
-        resolve: [],
-        defer: [],
-      },
-      summaryAppends: [],
-      summaryConsolidations: [],
-      notes: [],
-    };
-
-    const queryArgs: Parameters<Router["resolve"]>[0] = { agent: "architect" };
-    const route = this.resolveRoute(queryArgs);
-    const proposal: StatePatchProposal = {
-      proposalId: genId("bb"),
-      generatedAt: nowIso(),
-      generatedBy: {
-        agent: "architect",
-        agentVersion: "0.0.1",
-        promptVersion: "0.0.1",
-        model: route.model,
-        provider: route.provider,
-      },
-      chapter: 0,
-      jsonDelta: delta,
-      diffView: generateDiffView(this.state, delta),
-      rationale: "Architect produced raw pending hooks and 4 prose sections; Hook projection is deferred until format validation.",
-      crossVersionWarnings: [],
-      decision: "pending",
-    };
-
-    this.pendingBookBible = proposal;
-    this.bus.emit({
-      type: "proposal.lifecycle",
-      eventId: genId("plf"),
-      timestamp: nowIso(),
-      bookId: this.bookId,
-      chapter: 0,
-      proposalId: proposal.proposalId,
-      action: "created",
-      actor: "system",
-    });
-    return proposal;
   }
 
   /**
@@ -4634,21 +4687,83 @@ export class Pipeline {
   }
 
   rewind(targetChapter: number, performedBy = "user"): RuntimeState {
-    this.assertNoFrozenApprovePlan("rewind");
+    // Approve freeze blocks rewind entirely (global read-only).
+    if (this.pendingApproveTransaction) {
+      throw new Error(
+        `Pipeline.rewind: approve transaction ${this.pendingApproveTransaction.txId} is frozen; `
+          + "Pipeline is globally read-only until approve() exact-resume succeeds (fail-closed)",
+      );
+    }
+    // Frozen rewind UoW retry: identity check only — never re-plan.
+    // Resume is allowed even if phase was left mid-flight before the freeze.
+    if (this.pendingRewindTransaction) {
+      return this.resumeFrozenRewindTransaction(targetChapter, performedBy);
+    }
+    // Transaction path only when rewind seam is present.
+    if (this.bookTransactionContext?.rewind) {
+      // Active-stage gate is UoW-only — legacy fallback must stay unchanged.
+      this.assertRewindNotDuringActiveStage();
+      return this.rewindViaBookTransaction(targetChapter, performedBy);
+    }
+    return this.rewindLegacy(targetChapter, performedBy);
+  }
+
+  /**
+   * Fail-closed when an agent stage is actively running, or when a phase-
+   * preserving background op (consolidate / createBook) is awaiting.
+   * Prevents concurrent stage completion from mutating Pipeline after rewind
+   * planning/freeze. UoW-only — legacy rewind does not call this.
+   */
+  private assertRewindNotDuringActiveStage(): void {
+    const phase = this.sm.phase();
+    const active: ReadonlySet<PipelinePhase> = new Set([
+      "planning",
+      "composing",
+      "writing",
+      "extracting",
+      "reconciling",
+      "auditing",
+      "revising",
+      "applying",
+    ]);
+    if (active.has(phase)) {
+      throw new Error(
+        `Pipeline.rewind: refuse while phase is ${phase} (in-flight stage); `
+          + "wait for the stage to settle or abort first (fail-closed)",
+      );
+    }
+    if (this.inFlightBackgroundOps.size > 0) {
+      throw new Error(
+        `Pipeline.rewind: refuse while background op in-flight `
+          + `(${this.inFlightBackgroundOps.size} pending); `
+          + "wait for consolidate/createBook to settle or abort first (fail-closed)",
+      );
+    }
+  }
+
+  private beginBackgroundOp(kind: "consolidate" | "createBook"): symbol {
+    const id = Symbol(kind);
+    this.inFlightBackgroundOps.add(id);
+    return id;
+  }
+
+  private endBackgroundOp(id: symbol): void {
+    this.inFlightBackgroundOps.delete(id);
+  }
+
+  /**
+   * Legacy rewind: archiveStore move + snapshotStore.rewind (no Manifest UoW).
+   * Preserved when `bookTransactionContext.rewind` is absent.
+   */
+  private rewindLegacy(targetChapter: number, performedBy: string): RuntimeState {
     // Validate target FIRST (non-mutating) — fail fast on bad input so we
     // don't destructively archive chapters when the caller passed a typo.
-    // Without this, rewind(0) after committing chapters 1-3 would archive
-    // (move) the chapter dirs before the post-rewind throw, leaving the
-    // user with chapters/0001-0003 gone for a typo.
     if (!this.snapshotStore.get(targetChapter)) {
       throw new Error(
         `Pipeline.rewind: no snapshot for chapter ${targetChapter}; cannot rewind to it.`,
       );
     }
 
-    // Collect chapters strictly above the target. dirOf is undefined for
-    // in-memory stores → those chapters can't be archived as folders, so we
-    // skip the archive call entirely in that case.
     const droppedSpecs = this.snapshotStore
       .list()
       .filter((s) => s.chapter > targetChapter)
@@ -4657,9 +4772,6 @@ export class Pipeline {
         sourceDir: this.snapshotStore.dirOf(s.chapter),
       }));
 
-    // Archive FIRST — if the archive write throws, snapshotStore.rewind is
-    // never reached and the on-disk chapter folders stay put. The user can
-    // retry. (Task 15 locks this with a failure-mode test.)
     let archivePath = "";
     const archivable = droppedSpecs.filter(
       (d): d is { chapter: number; sourceDir: string } =>
@@ -4674,13 +4786,7 @@ export class Pipeline {
       archivePath = result.archivePath;
     }
 
-    // Now drop the chapters from the snapshot store. For FS-backed stores
-    // the dirs may already have been MOVED by the archive step — the FS
-    // store's existsSync guard handles that gracefully.
     const truthAtTarget = this.snapshotStore.rewind(targetChapter);
-    // After the early validation above, this MUST succeed; the check is
-    // defensive against a race condition where the snapshot vanishes
-    // between validation and rewind.
     if (!truthAtTarget) {
       throw new Error(
         `Pipeline.rewind: snapshot for chapter ${targetChapter} disappeared between validation and rewind (race condition?)`,
@@ -4692,7 +4798,216 @@ export class Pipeline {
       && truthAtTarget.lastValidContinuityAuditChapter > targetChapter
         ? { ...truthAtTarget, lastValidContinuityAuditChapter: targetChapter }
         : truthAtTarget;
-    this.state = clampedTruthAtTarget;
+    this.applyRewoundMemoryState(clampedTruthAtTarget, targetChapter);
+    this.emitRewoundSnapshot(targetChapter, archivePath || undefined);
+    return clampedTruthAtTarget;
+  }
+
+  /**
+   * P9 UoW rewind: pure plan (or reuse frozen prepareInput) → coordinator.execute
+   * → reloadApproveTransactionState(target). Only then mutates Pipeline memory /
+   * SM / events. Noop skips coordinator. Ordinary failures keep freeze.
+   */
+  private rewindViaBookTransaction(
+    targetChapter: number,
+    performedBy: string,
+  ): RuntimeState {
+    const ctx = this.bookTransactionContext;
+    const rewind = ctx?.rewind;
+    if (!ctx || !rewind) {
+      throw new Error("Pipeline.rewindViaBookTransaction: rewind context required");
+    }
+    if (this.pendingRewindTransaction) {
+      throw new Error(
+        "Pipeline.rewindViaBookTransaction: frozen cache present; use resumeFrozenRewindTransaction",
+      );
+    }
+
+    // One get — reuse for truth planning (no re-read after validation).
+    const targetSnapshot = this.snapshotStore.get(targetChapter);
+    if (!targetSnapshot) {
+      throw new Error(
+        `Pipeline.rewind: no snapshot for chapter ${targetChapter}; cannot rewind to it.`,
+      );
+    }
+    const truthAtTarget = targetSnapshot.truth;
+
+    const droppedChapters = this.snapshotStore
+      .list()
+      .filter((s) => s.chapter > targetChapter)
+      .map((s) => s.chapter);
+
+    // One decidedAt for txId / Stage A / archive / Stage B.
+    const decidedAt = nowIso();
+    const txId = buildRewindTransactionId({
+      bookId: this.bookId,
+      targetChapter,
+      decidedAt,
+      performedBy,
+      droppedChapters,
+    });
+
+    const stageA = planRewindCodexChanges({
+      bookId: this.bookId,
+      txId,
+      targetChapter,
+      decidedAt,
+      currentEntries: this.codexStore?.list() ?? [],
+      journals: rewind.codexAutoJournalStore.list(),
+    });
+
+    let archiveFiles: BookTransactionPrepareFileInput[] | undefined;
+    let archivePathAbs: string | undefined;
+    if (droppedChapters.length > 0) {
+      // Full archive contract: every dropped snapshot chapter must have a
+      // real on-disk sourceDir via inspect — never silently skip missing dirs.
+      const archivable = droppedChapters.map((chapter) => {
+        const basis = ctx.chapterContentVersionStore.inspect(chapter);
+        const sourceDir = resolvePath(rewind.bookRoot, basis.chapterDir);
+        if (!existsSync(sourceDir)) {
+          throw new Error(
+            `Pipeline.rewind: dropped chapter ${chapter} sourceDir missing at `
+              + `${sourceDir} (inspect.chapterDir=${basis.chapterDir}); `
+              + "refuse incomplete archive (fail-closed)",
+          );
+        }
+        return { chapter, sourceDir };
+      });
+      const archivePlan = captureRewoundArchiveFileRecords({
+        bookRoot: rewind.bookRoot,
+        performedBy,
+        targetChapter,
+        decidedAt,
+        dropped: archivable,
+      });
+      archiveFiles = archivePlan.files;
+      archivePathAbs =
+        archivePlan.archivePathAbs
+        ?? resolvePath(rewind.bookRoot, archivePlan.archivePathRel);
+    }
+
+    const targetBasis = ctx.chapterContentVersionStore.inspect(targetChapter);
+    const truthPlan = planRewindTargetTruthFile({
+      targetChapter,
+      chapterDir: targetBasis.chapterDir,
+      truth: truthAtTarget,
+    });
+
+    const stageB = planRewindUnitOfWork({
+      bookId: this.bookId,
+      txId,
+      targetChapter,
+      decidedAt,
+      stageA,
+      currentProposals: this.codexProposalStore?.list() ?? [],
+      droppedChapters,
+      ...(archiveFiles !== undefined ? { archiveFiles } : {}),
+      targetTruthFiles: truthPlan.files,
+    });
+
+    if (stageB.kind === "noop") {
+      // Legal rewind-to-current / empty plan — no coordinator; memory clear only.
+      const clamped =
+        truthPlan.changed
+          ? truthPlan.truth
+          : truthAtTarget.lastValidContinuityAuditChapter !== undefined
+            && truthAtTarget.lastValidContinuityAuditChapter > targetChapter
+            ? {
+              ...truthAtTarget,
+              lastValidContinuityAuditChapter: targetChapter,
+            }
+            : truthAtTarget;
+      this.applyRewoundMemoryState(clamped, targetChapter);
+      this.emitRewoundSnapshot(targetChapter, undefined);
+      return clamped;
+    }
+
+    this.pendingRewindTransaction = {
+      bookId: this.bookId,
+      txId,
+      targetChapter,
+      decidedAt,
+      performedBy,
+      prepareInput: structuredClone(stageB.prepareInput),
+      archivePathAbs,
+    };
+
+    return this.commitPendingRewindTransaction();
+  }
+
+  private resumeFrozenRewindTransaction(
+    targetChapter: number,
+    performedBy: string,
+  ): RuntimeState {
+    const cached = this.pendingRewindTransaction;
+    if (!cached) {
+      throw new Error("Pipeline.resumeFrozenRewindTransaction: no frozen cache");
+    }
+    if (
+      cached.targetChapter !== targetChapter
+      || cached.bookId !== this.bookId
+      || cached.performedBy !== performedBy
+    ) {
+      throw new Error(
+        "Pipeline.rewind: pendingRewindTransaction identity mismatch "
+          + `(cached ${cached.bookId}/${cached.targetChapter}/${cached.performedBy} `
+          + `vs ${this.bookId}/${targetChapter}/${performedBy})`,
+      );
+    }
+    return this.commitPendingRewindTransaction();
+  }
+
+  /** Execute frozen prepareInput → reload → success tail (or keep freeze on fault). */
+  private commitPendingRewindTransaction(): RuntimeState {
+    const ctx = this.bookTransactionContext;
+    const cached = this.pendingRewindTransaction;
+    if (!ctx || !cached) {
+      throw new Error("Pipeline.commitPendingRewindTransaction: context/cache required");
+    }
+    const targetChapter = cached.targetChapter;
+
+    let reloaded: ReturnType<typeof reloadApproveTransactionState>;
+    try {
+      ctx.coordinator.execute(structuredClone(cached.prepareInput));
+      // Codex → proposal → snapshot → target chapter (reuse approve reload helper).
+      reloaded = reloadApproveTransactionState({
+        chapter: targetChapter,
+        snapshotStore: this.snapshotStore,
+        codexStore: this.codexStore ?? null,
+        codexProposalStore: this.codexProposalStore ?? null,
+      });
+    } catch (error) {
+      throw error;
+    }
+
+    // Durable OK: update state/tail, clear freeze (inside apply), then emit.
+    const archivePathAbs = cached.archivePathAbs;
+    this.applyRewoundMemoryState(reloaded.truth, targetChapter);
+
+    const postCommitErrors: unknown[] = [];
+    try {
+      this.emitRewoundSnapshot(targetChapter, archivePathAbs);
+    } catch (error) {
+      postCommitErrors.push(error);
+    }
+    if (postCommitErrors.length === 1) {
+      throw postCommitErrors[0];
+    }
+    if (postCommitErrors.length > 1) {
+      throw new AggregateError(
+        postCommitErrors,
+        "Pipeline.rewind: post-commit observers failed",
+      );
+    }
+    return reloaded.truth;
+  }
+
+  /** Shared mid-flight clear + SM idle after a successful rewind (legacy or UoW). */
+  private applyRewoundMemoryState(
+    truth: RuntimeState,
+    targetChapter: number,
+  ): void {
+    this.state = truth;
     this.pendingProposal = undefined;
     this.pendingAudit = undefined;
     this.pendingConsolidation = undefined;
@@ -4700,6 +5015,7 @@ export class Pipeline {
     this.pendingPlanMemo = undefined;
     this.clearPendingContinuityGate();
     this.clearPendingApproveTransaction();
+    this.clearPendingRewindTransaction();
     this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
     this.latestExtractorCandidates = undefined;
@@ -4709,6 +5025,12 @@ export class Pipeline {
     this.userEditedThisChapter = false;
     this.bumpChapterCycleNonce();
     this.sm.forceTo("idle", { chapter: targetChapter });
+  }
+
+  private emitRewoundSnapshot(
+    targetChapter: number,
+    archivePath: string | undefined,
+  ): void {
     this.bus.emit({
       type: "snapshot",
       eventId: genId("rew"),
@@ -4720,7 +5042,6 @@ export class Pipeline {
       targetChapter,
       ...(archivePath ? { archivePath } : {}),
     });
-    return clampedTruthAtTarget;
   }
 
   // -------------------------------------------------------------------------
@@ -4801,11 +5122,21 @@ export class Pipeline {
     this.pendingApproveTransaction = undefined;
   }
 
+  private clearPendingRewindTransaction(): void {
+    this.pendingRewindTransaction = undefined;
+  }
+
   private assertNoFrozenApprovePlan(action: string): void {
     if (this.pendingApproveTransaction) {
       throw new Error(
         `Pipeline.${action}: approve transaction ${this.pendingApproveTransaction.txId} is frozen; `
           + "Pipeline is globally read-only until approve() exact-resume succeeds (fail-closed)",
+      );
+    }
+    if (this.pendingRewindTransaction) {
+      throw new Error(
+        `Pipeline.${action}: rewind transaction ${this.pendingRewindTransaction.txId} is frozen; `
+          + "Pipeline is globally read-only until rewind() exact-resume succeeds (fail-closed)",
       );
     }
   }
@@ -4816,13 +5147,14 @@ export class Pipeline {
 
   /**
    * Background extraction chain continuation gate. Silent stale when the
-   * chapter cycle moved, approve froze a prepareInput, or the chapter cycle
-   * already finished — never overwrite pendingProposal / extractionCache
+   * chapter cycle moved, approve/rewind froze a prepareInput, or the chapter
+   * cycle already finished — never overwrite pendingProposal / extractionCache
    * under a frozen exact-retry or into a completed cycle.
    */
   private extractionContinuationStillCurrent(cycleNonce: number): boolean {
     if (this.chapterCycleNonce !== cycleNonce) return false;
     if (this.pendingApproveTransaction) return false;
+    if (this.pendingRewindTransaction) return false;
     const phase = this.sm.phase();
     if (phase === "completed" || phase === "failed") return false;
     return true;
