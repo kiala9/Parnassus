@@ -124,6 +124,8 @@ export type BookTransactionDurabilityHook = (
 
 export interface BookTransactionManifestStoreOptions {
   readonly bookRoot: string;
+  /** Bind this store to one book identity; omitted preserves legacy behavior. */
+  readonly expectedBookId?: string;
   readonly now?: () => string;
   /** Injectable fault hooks at each durable boundary (tests / crash sim). */
   readonly onFault?: BookTransactionFaultHook;
@@ -144,6 +146,11 @@ function sha256Hex(bytes: Uint8Array | string): string {
   return h.digest("hex");
 }
 
+const INTERNAL_TRANSACTION_PREFIX = ".tmp-";
+const PREPARE_TEMP_DIR_PREFIX = ".tmp-prepare-";
+const PREPARE_TEMP_DIR_RE =
+  /^\.tmp-prepare-([\s\S]+)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 function assertSafeTxId(txId: string): void {
   if (
     typeof txId !== "string"
@@ -153,8 +160,25 @@ function assertSafeTxId(txId: string): void {
     || txId.includes("..")
     || txId.includes(":")
     || txId.includes("\0")
+    || txId.toLowerCase().startsWith(INTERNAL_TRANSACTION_PREFIX)
   ) {
     throw new Error(`BookTransactionManifestStore: unsafe txId "${txId}"`);
+  }
+}
+
+/**
+ * Recognize only the exact internal prepare-temp shape emitted by prepare().
+ * Public transaction IDs cannot share the `.tmp-` namespace.
+ */
+function prepareTempSourceTxId(dirName: string): string | null {
+  const match = PREPARE_TEMP_DIR_RE.exec(dirName);
+  const txId = match?.[1];
+  if (txId === undefined) return null;
+  try {
+    assertSafeTxId(txId);
+    return txId;
+  } catch {
+    return null;
   }
 }
 
@@ -393,13 +417,26 @@ export function isWindowsDirectoryFsyncUnsupported(error: unknown): boolean {
 
 export class BookTransactionManifestStore {
   private readonly bookRoot: string;
+  private readonly expectedBookId: string | undefined;
   private readonly now: () => string;
   private readonly onFault: BookTransactionFaultHook | undefined;
   private readonly onDurability: BookTransactionDurabilityHook | undefined;
   private readonly skipNativeFsync: boolean;
 
   constructor(options: BookTransactionManifestStoreOptions) {
+    if (
+      options.expectedBookId !== undefined
+      && (
+        typeof options.expectedBookId !== "string"
+        || options.expectedBookId.trim().length === 0
+      )
+    ) {
+      throw new Error(
+        "BookTransactionManifestStore: expectedBookId must be a non-empty string when provided",
+      );
+    }
     this.bookRoot = resolve(options.bookRoot);
+    this.expectedBookId = options.expectedBookId;
     this.now = options.now ?? (() => new Date().toISOString());
     this.onFault = options.onFault;
     this.onDurability = options.onDurability;
@@ -800,17 +837,32 @@ export class BookTransactionManifestStore {
     return BookTransactionManifestSchema.parse(raw);
   }
 
+  private assertExpectedBookId(actualBookId: string, context: string): void {
+    if (
+      this.expectedBookId === undefined
+      || actualBookId === this.expectedBookId
+    ) {
+      return;
+    }
+    throw new Error(
+      `BookTransactionManifestStore.${context}: bookId "${actualBookId}" `
+        + `does not match expectedBookId "${this.expectedBookId}"`,
+    );
+  }
+
   /**
    * Validate all inputs, stage full payloads/tombstones with SHA-256,
    * then atomically write status=prepared. Never mutates targets.
    */
   prepare(input: BookTransactionPrepareInput): BookTransactionManifest {
     assertSafeTxId(input.id);
-    // Refuse storage symlink escape before any staging/mkdir.
-    this.assertInternalStorageSafe(input.id);
     if (typeof input.bookId !== "string" || input.bookId.trim().length === 0) {
       throw new Error("BookTransactionManifestStore.prepare: bookId required");
     }
+    // Identity mismatch must fail before any storage inspection or write.
+    this.assertExpectedBookId(input.bookId, "prepare");
+    // Refuse storage symlink escape before any staging/mkdir.
+    this.assertInternalStorageSafe(input.id);
     if (!Array.isArray(input.files)) {
       throw new Error("BookTransactionManifestStore.prepare: files must be an array");
     }
@@ -888,7 +940,7 @@ export class BookTransactionManifestStore {
     const finalDir = this.txDir(input.id);
     const tempDir = join(
       this.transactionsRoot(),
-      `.tmp-prepare-${input.id}-${randomUUID()}`,
+      `${PREPARE_TEMP_DIR_PREFIX}${input.id}-${randomUUID()}`,
     );
     // Durable spine + prepare temp tree (layer-by-layer fsync).
     this.durableMkdirRecursive(this.transactionsRoot(), "tx_root");
@@ -986,6 +1038,7 @@ export class BookTransactionManifestStore {
         `BookTransactionManifestStore.commit: transaction ${txId} not found`,
       );
     }
+    this.assertExpectedBookId(current.bookId, "commit");
     if (current.status === "committed") {
       // Idempotent: ensure residual staging cleaned.
       this.cleanupStaging(txId);
@@ -1062,14 +1115,12 @@ export class BookTransactionManifestStore {
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
       const name = ent.name;
-      if (name.startsWith(".tmp-")) {
-        // Orphan prepare temp — discard only if not a symlink escape.
+      const prepareSourceTxId = prepareTempSourceTxId(name);
+      if (prepareSourceTxId !== null) {
+        // Exact prepare-temp namespace only. A durable manifest may already
+        // exist after a crash, so validate its identity before discarding.
         try {
-          assertNoSymlinkAlongTarget(
-            this.bookRoot,
-            `.swarm/transactions/${name}`,
-          );
-          rmSync(join(root, name), { recursive: true, force: true });
+          this.discardOrphanPrepareTemp(name, prepareSourceTxId);
           recovered.push(name);
         } catch (e) {
           failed.push({
@@ -1104,6 +1155,57 @@ export class BookTransactionManifestStore {
 
   // ── internals ────────────────────────────────────────────────────────
 
+  private discardOrphanPrepareTemp(
+    dirName: string,
+    sourceTxId: string,
+  ): void {
+    const relativeTemp = `.swarm/transactions/${dirName}`;
+    const tempDir = join(this.transactionsRoot(), dirName);
+    const manifestPath = join(tempDir, "manifest.json");
+    assertNoSymlinkAlongTarget(this.bookRoot, relativeTemp);
+
+    let manifestStat: ReturnType<typeof lstatSync> | null = null;
+    try {
+      // lstat sees dangling symlinks; existsSync would misclassify them absent.
+      manifestStat = lstatSync(manifestPath);
+    } catch (error) {
+      if (!isEnoent(error)) throw error;
+    }
+
+    if (manifestStat !== null) {
+      assertNoSymlinkAlongTarget(
+        this.bookRoot,
+        `${relativeTemp}/manifest.json`,
+      );
+      if (!manifestStat.isFile()) {
+        throw new Error(
+          `BookTransactionManifestStore.recover: prepare temp ${dirName} `
+            + "manifest is not a regular file; retaining forensic evidence",
+        );
+      }
+      const raw = JSON.parse(readFileSync(manifestPath, "utf8")) as unknown;
+      const manifest = BookTransactionManifestSchema.parse(raw);
+      this.assertExpectedBookId(manifest.bookId, "recover prepare temp");
+      if (manifest.id !== sourceTxId) {
+        throw new Error(
+          `BookTransactionManifestStore.recover: prepare temp ${dirName} `
+            + `contains manifest id "${manifest.id}" instead of "${sourceTxId}"; `
+            + "retaining forensic evidence",
+        );
+      }
+      if (manifest.status !== "prepared") {
+        throw new Error(
+          `BookTransactionManifestStore.recover: prepare temp ${dirName} `
+            + `has unexpected status ${manifest.status}; retaining forensic evidence`,
+        );
+      }
+    }
+
+    // No manifest means the crash occurred before prepared publication and is
+    // safe to discard. A matching, valid prepared manifest is also unpublished.
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+
   private recoverOne(txId: string): void {
     const manifestPath = this.manifestPath(txId);
     if (!existsSync(manifestPath)) {
@@ -1121,6 +1223,7 @@ export class BookTransactionManifestStore {
           + `retaining forensic evidence`,
       );
     }
+    this.assertExpectedBookId(manifest.bookId, "recover");
 
     if (manifest.status === "prepared") {
       rmSync(this.txDir(txId), { recursive: true, force: true });

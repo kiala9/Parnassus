@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -36,6 +37,33 @@ function mkBookRoot(): string {
   );
   mkdirSync(root, { recursive: true });
   return root;
+}
+
+function writeManifestStatus(
+  store: BookTransactionManifestStore,
+  txId: string,
+  status: "prepared" | "committing" | "committed",
+): void {
+  const manifest = store.readManifest(txId);
+  if (!manifest) {
+    throw new Error(`missing test manifest for ${txId}`);
+  }
+  writeFileSync(
+    store.manifestPath(txId),
+    `${JSON.stringify({ ...manifest, status }, null, 2)}\n`,
+  );
+}
+
+const TEST_PREPARE_TEMP_UUID = "00000000-0000-4000-8000-000000000001";
+
+function moveTransactionToPrepareTemp(
+  store: BookTransactionManifestStore,
+  txId: string,
+): { readonly name: string; readonly path: string } {
+  const name = `.tmp-prepare-${txId}-${TEST_PREPARE_TEMP_UUID}`;
+  const path = join(store.transactionsRoot(), name);
+  renameSync(store.txDir(txId), path);
+  return { name, path };
 }
 
 const createIntent = {
@@ -110,6 +138,53 @@ describe("BookTransactionManifestStore", () => {
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
   });
+
+  it("validates configured expectedBookId", () => {
+    expect(() =>
+      new BookTransactionManifestStore({
+        bookRoot: root,
+        expectedBookId: "   ",
+      }),
+    ).toThrow(/expectedBookId.*non-empty/i);
+  });
+
+  it("rejects mismatched prepare before creating transaction storage", () => {
+    const durability: BookTransactionDurabilityEvent[] = [];
+    const bound = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: "book-a",
+      skipNativeFsync: true,
+      onDurability: (event) => durability.push(event),
+    });
+
+    expect(() =>
+      bound.prepare({
+        id: "tx-foreign-prepare",
+        bookId: "book-b",
+        files: [{ path: "foreign.txt", content: "FOREIGN" }],
+      }),
+    ).toThrow(/book-b.*expectedBookId.*book-a/i);
+
+    expect(durability).toEqual([]);
+    expect(existsSync(bound.transactionsRoot())).toBe(false);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it.each([".tmp-foreign", ".TMP-foreign"])(
+    "reserves internal transaction id %s before creating storage",
+    (txId) => {
+      expect(() =>
+        store.prepare({
+          id: txId,
+          bookId: "book-a",
+          files: [{ path: "foreign.txt", content: "FOREIGN" }],
+        }),
+      ).toThrow(/unsafe txId/i);
+
+      expect(existsSync(store.transactionsRoot())).toBe(false);
+      expect(readdirSync(root)).toEqual([]);
+    },
+  );
 
   it("prepare stages payloads, writes prepared manifest, leaves targets untouched", () => {
     const m = store.prepare({
@@ -498,6 +573,292 @@ describe("BookTransactionManifestStore", () => {
     expect(again.status).toBe("committed");
     expect(readFileSync(join(root, "f.txt"), "utf8")).toBe("same");
   });
+
+  it("commit rejects a foreign manifest before mutation or staging cleanup", () => {
+    writeFileSync(join(root, "foreign.txt"), "LOCAL");
+    store.prepare({
+      id: "tx-foreign-commit",
+      bookId: "book-b",
+      files: [{ path: "foreign.txt", content: "FOREIGN" }],
+    });
+    const bound = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: "book-a",
+    });
+
+    expect(() => bound.commit("tx-foreign-commit")).toThrow(
+      /book-b.*expectedBookId.*book-a/i,
+    );
+    expect(readFileSync(join(root, "foreign.txt"), "utf8")).toBe("LOCAL");
+    expect(store.readManifest("tx-foreign-commit")!.status).toBe("prepared");
+    expect(existsSync(store.stagedPayloadPath("tx-foreign-commit", "foreign.txt"))).toBe(
+      true,
+    );
+  });
+
+  it.each(["prepared", "committing", "committed"] as const)(
+    "recoverAll rejects foreign %s manifest without target or transaction mutation",
+    (status) => {
+      const txId = `tx-foreign-${status}`;
+      writeFileSync(join(root, "foreign.txt"), "LOCAL");
+      store.prepare({
+        id: txId,
+        bookId: "book-b",
+        files: [{ path: "foreign.txt", content: "FOREIGN" }],
+      });
+      writeManifestStatus(store, txId, status);
+
+      const bound = new BookTransactionManifestStore({
+        bookRoot: root,
+        expectedBookId: "book-a",
+      });
+      const result = bound.recoverAll();
+
+      expect(result.recovered).not.toContain(txId);
+      expect(result.failed).toHaveLength(1);
+      expect(result.failed[0]).toMatchObject({ txId });
+      expect(result.failed[0]!.error).toMatch(
+        /book-b.*expectedBookId.*book-a/i,
+      );
+      expect(readFileSync(join(root, "foreign.txt"), "utf8")).toBe("LOCAL");
+      expect(store.readManifest(txId)!.status).toBe(status);
+      expect(existsSync(store.stagedPayloadPath(txId, "foreign.txt"))).toBe(true);
+    },
+  );
+
+  it("recoverAll accepts a matching book identity", () => {
+    const bound = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: "book-a",
+    });
+    bound.prepare({
+      id: "tx-matching",
+      bookId: "book-a",
+      files: [{ path: "matching.txt", content: "MATCH" }],
+    });
+    writeManifestStatus(bound, "tx-matching", "committing");
+
+    const result = bound.recoverAll();
+
+    expect(result.failed).toEqual([]);
+    expect(result.recovered).toContain("tx-matching");
+    expect(readFileSync(join(root, "matching.txt"), "utf8")).toBe("MATCH");
+    expect(bound.readManifest("tx-matching")!.status).toBe("committed");
+    expect(existsSync(bound.stagedDir("tx-matching"))).toBe(false);
+  });
+
+  it("recoverAll continues independent transactions after reporting a foreign one", () => {
+    store.prepare({
+      id: "a-foreign",
+      bookId: "book-b",
+      files: [{ path: "foreign.txt", content: "FOREIGN" }],
+    });
+    writeManifestStatus(store, "a-foreign", "committing");
+    store.prepare({
+      id: "z-matching",
+      bookId: "book-a",
+      files: [{ path: "matching.txt", content: "MATCH" }],
+    });
+    writeManifestStatus(store, "z-matching", "committing");
+
+    const bound = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: "book-a",
+    });
+    const result = bound.recoverAll();
+
+    expect(result.failed).toHaveLength(1);
+    expect(result.failed[0]).toMatchObject({ txId: "a-foreign" });
+    expect(result.recovered).toContain("z-matching");
+    expect(existsSync(join(root, "foreign.txt"))).toBe(false);
+    expect(existsSync(store.stagedPayloadPath("a-foreign", "foreign.txt"))).toBe(true);
+    expect(readFileSync(join(root, "matching.txt"), "utf8")).toBe("MATCH");
+    expect(existsSync(store.stagedDir("z-matching"))).toBe(false);
+  });
+
+  it.each(["prepared", "committing", "committed"] as const)(
+    "recoverAll retains reserved legacy %s transaction directory",
+    (status) => {
+      const seedTxId = `seed-reserved-${status}`;
+      const reservedName = `.tmp-foreign-${status}`;
+      const reservedDir = join(store.transactionsRoot(), reservedName);
+      writeFileSync(join(root, "foreign.txt"), "LOCAL");
+      store.prepare({
+        id: seedTxId,
+        bookId: "book-b",
+        files: [{ path: "foreign.txt", content: "FOREIGN" }],
+      });
+      writeManifestStatus(store, seedTxId, status);
+      renameSync(store.txDir(seedTxId), reservedDir);
+
+      const bound = new BookTransactionManifestStore({
+        bookRoot: root,
+        expectedBookId: "book-a",
+      });
+      const result = bound.recoverAll();
+
+      expect(result.recovered).not.toContain(reservedName);
+      expect(result.failed).toEqual([
+        { txId: reservedName, error: "unsafe txId directory name" },
+      ]);
+      expect(existsSync(reservedDir)).toBe(true);
+      expect(existsSync(join(reservedDir, "staged", "foreign.txt"))).toBe(true);
+      expect(
+        (JSON.parse(readFileSync(join(reservedDir, "manifest.json"), "utf8")) as {
+          status: string;
+        }).status,
+      ).toBe(status);
+      expect(readFileSync(join(root, "foreign.txt"), "utf8")).toBe("LOCAL");
+    },
+  );
+
+  it.each(["prepared", "committing", "committed"] as const)(
+    "recoverAll retains foreign crash-left prepare temp with %s manifest",
+    (status) => {
+      const txId = `foreign-temp-${status}`;
+      writeFileSync(join(root, "foreign.txt"), "LOCAL");
+      store.prepare({
+        id: txId,
+        bookId: "book-b",
+        files: [{ path: "foreign.txt", content: "FOREIGN" }],
+      });
+      writeManifestStatus(store, txId, status);
+      const temp = moveTransactionToPrepareTemp(store, txId);
+
+      const bound = new BookTransactionManifestStore({
+        bookRoot: root,
+        expectedBookId: "book-a",
+      });
+      const result = bound.recoverAll();
+
+      expect(result.recovered).not.toContain(temp.name);
+      expect(result.failed).toHaveLength(1);
+      expect(result.failed[0]).toMatchObject({ txId: temp.name });
+      expect(result.failed[0]!.error).toMatch(
+        /book-b.*expectedBookId.*book-a/i,
+      );
+      expect(existsSync(temp.path)).toBe(true);
+      expect(existsSync(join(temp.path, "staged", "foreign.txt"))).toBe(true);
+      expect(readFileSync(join(root, "foreign.txt"), "utf8")).toBe("LOCAL");
+    },
+  );
+
+  it("recoverAll discards matching prepared crash-left temp", () => {
+    store.prepare({
+      id: "matching-temp",
+      bookId: "book-a",
+      files: [{ path: "matching.txt", content: "MATCH" }],
+    });
+    const temp = moveTransactionToPrepareTemp(store, "matching-temp");
+    const bound = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: "book-a",
+    });
+
+    const result = bound.recoverAll();
+
+    expect(result.failed).toEqual([]);
+    expect(result.recovered).toContain(temp.name);
+    expect(existsSync(temp.path)).toBe(false);
+    expect(existsSync(join(root, "matching.txt"))).toBe(false);
+  });
+
+  it("recoverAll discards exact prepare temp without a manifest", () => {
+    const name = `.tmp-prepare-orphan-${TEST_PREPARE_TEMP_UUID}`;
+    const path = join(store.transactionsRoot(), name);
+    mkdirSync(join(path, "staged"), { recursive: true });
+    writeFileSync(join(path, "staged", "partial.txt"), "PARTIAL");
+    const bound = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: "book-a",
+    });
+
+    const result = bound.recoverAll();
+
+    expect(result.failed).toEqual([]);
+    expect(result.recovered).toContain(name);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("recoverAll retains exact prepare temp with dangling manifest symlink", () => {
+    const name = `.tmp-prepare-dangling-${TEST_PREPARE_TEMP_UUID}`;
+    const path = join(store.transactionsRoot(), name);
+    const manifestPath = join(path, "manifest.json");
+    mkdirSync(join(path, "staged"), { recursive: true });
+    writeFileSync(join(path, "staged", "evidence.txt"), "EVIDENCE");
+    symlinkSync(join(root, "missing-manifest-target.json"), manifestPath);
+    expect(existsSync(manifestPath)).toBe(false);
+    expect(lstatSync(manifestPath).isSymbolicLink()).toBe(true);
+    const bound = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: "book-a",
+    });
+
+    const result = bound.recoverAll();
+
+    expect(result.recovered).not.toContain(name);
+    expect(result.failed).toHaveLength(1);
+    expect(result.failed[0]).toMatchObject({ txId: name });
+    expect(result.failed[0]!.error).toMatch(/symlink/i);
+    expect(lstatSync(manifestPath).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(path, "staged", "evidence.txt"), "utf8")).toBe(
+      "EVIDENCE",
+    );
+  });
+
+  it.each([
+    ["U+2028", "\u2028"],
+    ["U+2029", "\u2029"],
+  ] as const)(
+    "recoverAll recognizes generated prepare temp for accepted %s transaction id",
+    (_label, separator) => {
+      const txId = `line${separator}separator`;
+      store.prepare({
+        id: txId,
+        bookId: "book-a",
+        files: [{ path: "matching.txt", content: "MATCH" }],
+      });
+      const temp = moveTransactionToPrepareTemp(store, txId);
+      const bound = new BookTransactionManifestStore({
+        bookRoot: root,
+        expectedBookId: "book-a",
+      });
+
+      const result = bound.recoverAll();
+
+      expect(result.failed).toEqual([]);
+      expect(result.recovered).toContain(temp.name);
+      expect(existsSync(temp.path)).toBe(false);
+      expect(existsSync(join(root, "matching.txt"))).toBe(false);
+    },
+  );
+
+  it.each(["committing", "committed"] as const)(
+    "recoverAll retains matching prepare temp with impossible %s status",
+    (status) => {
+      const txId = `matching-temp-${status}`;
+      store.prepare({
+        id: txId,
+        bookId: "book-a",
+        files: [{ path: "matching.txt", content: "MATCH" }],
+      });
+      writeManifestStatus(store, txId, status);
+      const temp = moveTransactionToPrepareTemp(store, txId);
+      const bound = new BookTransactionManifestStore({
+        bookRoot: root,
+        expectedBookId: "book-a",
+      });
+
+      const result = bound.recoverAll();
+
+      expect(result.recovered).not.toContain(temp.name);
+      expect(result.failed[0]).toMatchObject({ txId: temp.name });
+      expect(result.failed[0]!.error).toMatch(/unexpected status/i);
+      expect(existsSync(temp.path)).toBe(true);
+      expect(existsSync(join(temp.path, "staged", "matching.txt"))).toBe(true);
+      expect(existsSync(join(root, "matching.txt"))).toBe(false);
+    },
+  );
 
   it("recoverAll discards prepared transactions", () => {
     store.prepare({
