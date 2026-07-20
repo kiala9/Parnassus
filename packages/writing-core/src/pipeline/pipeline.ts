@@ -366,6 +366,15 @@ export interface PipelineOptions {
    * seam). Absent → legacy approve (direct store writes). Present → UoW path.
    */
   readonly bookTransactionContext?: BookTransactionContext;
+  /**
+   * Optional live generation readiness gate (e.g. BookManager / PipelineHost
+   * book-scoped migration readiness). Retained as the callback reference —
+   * **not** snapshotted at construct time — so host updates take effect on
+   * the next entry without rebuilding Pipeline. Invoked at every generation
+   * entry that also runs Codex forensic readiness. Throws to block; absent
+   * preserves prior behavior.
+   */
+  readonly generationReadinessGuard?: () => void;
 }
 
 export type PipelineRouteOverride = Pick<
@@ -441,6 +450,10 @@ export class Pipeline {
    * coordinator path; when absent, legacy direct writes remain.
    */
   private readonly bookTransactionContext: BookTransactionContext | undefined;
+  /**
+   * Live optional host readiness gate (see PipelineOptions.generationReadinessGuard).
+   */
+  private readonly generationReadinessGuard: (() => void) | undefined;
   private outlineDocument: OutlineDocument | undefined;
   private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
@@ -615,6 +628,7 @@ export class Pipeline {
     this.codexStore = options.codexStore;
     this.codexProposalStore = options.codexProposalStore;
     this.bookTransactionContext = options.bookTransactionContext;
+    this.generationReadinessGuard = options.generationReadinessGuard;
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
     this.onFeedDog = options.onFeedDog;
@@ -1331,7 +1345,8 @@ export class Pipeline {
    */
   async dispatchStandalone(req: AgentDispatchRequest): Promise<unknown> {
     this.assertNoFrozenApprovePlan("dispatchStandalone");
-    // Generation path — fail closed when forensic/corrupt blockers remain.
+    // Host readiness (live), then original Codex forensic check.
+    this.generationReadinessGuard?.();
     if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
     }
@@ -1764,6 +1779,9 @@ export class Pipeline {
   /** Begin a new chapter cycle. Must be called before plan(). */
   beginChapter(chapter: number, tag?: ChapterTag): void {
     this.assertNoFrozenApprovePlan("beginChapter");
+    // Host guard before any mutation (including completed/failed reset).
+    this.generationReadinessGuard?.();
+    // Original phase/reset sequence (unchanged when host guard absent).
     const phase = this.sm.phase();
     if (phase === "completed" || phase === "failed") {
       this.reset();
@@ -1772,7 +1790,7 @@ export class Pipeline {
         `Pipeline.beginChapter: only allowed at idle/completed/failed, current phase is ${phase}`,
       );
     }
-    // P9·CONTRACT: corrupt forensic Codex truth blocks generation (inspection ok).
+    // Original Codex forensic position (after phase/reset, before chapter mutate).
     if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
     }
@@ -1807,6 +1825,9 @@ export class Pipeline {
    */
   skipPlanning(chapter: number, tag?: ChapterTag): void {
     this.assertNoFrozenApprovePlan("skipPlanning");
+    // Host guard before any mutation (including completed/failed reset).
+    this.generationReadinessGuard?.();
+    // Original phase/reset sequence (unchanged when host guard absent).
     const phase = this.sm.phase();
     if (phase === "completed" || phase === "failed") {
       this.reset();
@@ -1815,7 +1836,7 @@ export class Pipeline {
         `Pipeline.skipPlanning: only allowed at idle/completed/failed, current phase is ${phase}`,
       );
     }
-    // P9·CONTRACT: generation entry paths fail closed on active forensic corrupt.
+    // Original Codex forensic position (after phase/reset, before chapter mutate).
     if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
     }
@@ -4137,12 +4158,16 @@ export class Pipeline {
     signal?: AbortSignal,
   ): Promise<StatePatchProposal> {
     this.assertNoFrozenApprovePlan("createBook");
+    // Phase validation first (read-only) — preserves invalid-phase precedence.
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
       throw new Error(
         `Pipeline.createBook: only allowed at idle/completed, current phase is ${phase}`,
       );
     }
+    // Host guard after phase check, before mutations / invoke.
+    this.generationReadinessGuard?.();
+    // Original Codex forensic position.
     if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
     }
@@ -4159,7 +4184,15 @@ export class Pipeline {
 
     const op = this.beginBackgroundOp("createBook");
     try {
-      const result = await this.invokeAgent("architect", phase, input, signal);
+      // Nested invoke keeps Codex check; skip host to avoid double host call.
+      const result = await this.invokeAgent(
+        "architect",
+        phase,
+        input,
+        signal,
+        undefined,
+        { skipHostGenerationReadiness: true },
+      );
 
       // The architect returns ArchitectOutput { storyFrame, volumeMap, roles,
       // bookRules, pendingHooks, rawResponse }. Build a delta + proposal here
@@ -4247,12 +4280,16 @@ export class Pipeline {
     signal?: AbortSignal,
   ): Promise<unknown> {
     this.assertNoFrozenApprovePlan("streamArchitect");
+    // Phase validation first (read-only) — preserves invalid-phase precedence.
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
       throw new Error(
         `pipeline.streamArchitect: only allowed at idle/completed, current phase is ${phase}`,
       );
     }
+    // Host guard after phase check, before handler.
+    this.generationReadinessGuard?.();
+    // Original Codex forensic position.
     if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
     }
@@ -5151,8 +5188,13 @@ export class Pipeline {
     input: unknown,
     signal?: AbortSignal,
     toolHost?: AgentToolHost,
+    options?: { readonly skipHostGenerationReadiness?: boolean },
   ): Promise<unknown> {
-    // Fail closed: no generation agent may run with unrepaired forensic codex.
+    // Host readiness unless nested under an entry that already ran it
+    // (createBook → invokeAgent). Codex forensic always runs here as before.
+    if (!options?.skipHostGenerationReadiness) {
+      this.generationReadinessGuard?.();
+    }
     if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
     }
