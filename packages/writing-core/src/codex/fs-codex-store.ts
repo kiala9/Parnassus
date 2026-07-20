@@ -37,6 +37,285 @@ export interface CodexEntryVersionRef {
   path: string;
 }
 
+/** Exact canonical before/after pair consumed by book transaction file planning. */
+export interface CodexMutationTransition {
+  readonly before: CodexEntry | null;
+  readonly after: CodexEntry;
+}
+
+export interface CodexMutationBatchPlanSuccess {
+  readonly ok: true;
+  readonly changedIds: string[];
+  /** Current applyMutationBatch result semantics: no-ops first, then writes. */
+  readonly entries: CodexEntry[];
+  /** Complete canonical entry set after applying the planned transitions. */
+  readonly finalEntries: CodexEntry[];
+  /** Changed entries only; true no-ops are deliberately omitted. */
+  readonly transitions: CodexMutationTransition[];
+}
+
+export interface CodexMutationBatchPlanFailure {
+  readonly ok: false;
+  readonly error: CodexBatchError;
+}
+
+export type CodexMutationBatchPlan =
+  | CodexMutationBatchPlanSuccess
+  | CodexMutationBatchPlanFailure;
+
+export type CodexMutationIdFactory = (kind: CodexKind) => string;
+
+/**
+ * Pure OCC mutation planner for manifest UoW composition.
+ *
+ * It performs no IO and never mutates or aliases caller-owned entries/intents.
+ * `now` and anonymous-create ids are injected so persistence can apply the
+ * returned transitions verbatim without a second clock/id evaluation.
+ */
+export function planCodexMutationBatch(
+  currentEntriesInput: readonly CodexEntry[],
+  intentsInput: readonly unknown[],
+  defaultSource: CodexEntrySource,
+  now: string,
+  idFactory: CodexMutationIdFactory = makeCodexId,
+): CodexMutationBatchPlan {
+  const currentEntries: CodexEntry[] = [];
+  const currentIds = new Set<string>();
+  for (const raw of currentEntriesInput) {
+    const parsed = CodexEntrySchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: {
+          code: "schema",
+          message: parsed.error.issues.map((issue) => issue.message).join("; "),
+        },
+      };
+    }
+    if (currentIds.has(parsed.data.id)) {
+      return {
+        ok: false,
+        error: {
+          code: "duplicate_id",
+          message: `duplicate current entry id: ${parsed.data.id}`,
+          id: parsed.data.id,
+        },
+      };
+    }
+    currentIds.add(parsed.data.id);
+    currentEntries.push(structuredClone(parsed.data));
+  }
+
+  const intents: CodexMutationIntent[] = [];
+  for (const raw of intentsInput) {
+    const parsed = CodexMutationIntentSchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: {
+          code: "schema",
+          message: parsed.error.issues.map((issue) => issue.message).join("; "),
+        },
+      };
+    }
+    intents.push(structuredClone(parsed.data) as CodexMutationIntent);
+  }
+
+  const resolvedIds: string[] = [];
+  const seen = new Set<string>();
+  for (const intent of intents) {
+    let id: string;
+    try {
+      id = intent.action === "create"
+        ? (intent.entry.id ?? idFactory(intent.entry.kind))
+        : intent.id;
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: "unknown",
+          message: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
+    if (seen.has(id)) {
+      return {
+        ok: false,
+        error: {
+          code: "duplicate_id",
+          message: `duplicate target id in batch: ${id}`,
+          id,
+        },
+      };
+    }
+    seen.add(id);
+    resolvedIds.push(id);
+  }
+
+  const finalById = new Map<string, CodexEntry>();
+  for (const entry of currentEntries) {
+    finalById.set(entry.id, structuredClone(entry));
+  }
+  const noOpEntries: CodexEntry[] = [];
+  const changedEntries: CodexEntry[] = [];
+  const changedIds: string[] = [];
+  const transitions: CodexMutationTransition[] = [];
+
+  for (let index = 0; index < intents.length; index++) {
+    const intent = intents[index]!;
+    const id = resolvedIds[index]!;
+
+    if (intent.action === "create") {
+      const existing = finalById.get(id);
+      if (existing) {
+        return {
+          ok: false,
+          error: {
+            code: "version_mismatch",
+            message: `create id already exists: ${id}`,
+            id,
+            expectedVersion: 0,
+            actualVersion: existing.version,
+          },
+        };
+      }
+      const prepared = preparePlannedCodexEntry(
+        { ...intent.entry, id },
+        null,
+        intent.entry.source ?? defaultSource,
+        now,
+      );
+      if (!prepared.ok) return prepared;
+      const after = prepared.entry;
+      transitions.push({ before: null, after: structuredClone(after) });
+      changedEntries.push(structuredClone(after));
+      changedIds.push(id);
+      finalById.set(id, structuredClone(after));
+      continue;
+    }
+
+    const current = finalById.get(id);
+    if (!current) {
+      return {
+        ok: false,
+        error: { code: "missing_id", message: `missing id: ${id}`, id },
+      };
+    }
+    if (current.version !== intent.expectedVersion) {
+      return {
+        ok: false,
+        error: {
+          code: "version_mismatch",
+          message: `version_mismatch: ${id}`,
+          id,
+          expectedVersion: intent.expectedVersion,
+          actualVersion: current.version,
+        },
+      };
+    }
+    if (current.kind !== intent.kind) {
+      return {
+        ok: false,
+        error: {
+          code: "kind_mismatch",
+          message: `kind_mismatch: ${id}`,
+          id,
+        },
+      };
+    }
+
+    let nextInput: CodexEntryInput;
+    if (intent.action === "update") {
+      try {
+        const { entry: patched, changed } = applyCodexEntryPatch(
+          current,
+          intent.patch as Parameters<typeof applyCodexEntryPatch>[1],
+        );
+        if (!changed) {
+          noOpEntries.push(structuredClone(current));
+          continue;
+        }
+        nextInput = { ...(patched as unknown as CodexEntryInput), id };
+      } catch (error) {
+        return {
+          ok: false,
+          error: {
+            code: "schema",
+            message: error instanceof Error ? error.message : String(error),
+            id,
+          },
+        };
+      }
+    } else if (intent.action === "archive") {
+      if (current.status === "archived") {
+        noOpEntries.push(structuredClone(current));
+        continue;
+      }
+      nextInput = {
+        ...(current as unknown as CodexEntryInput),
+        id,
+        status: "archived",
+      };
+    } else {
+      return { ok: false, error: { code: "schema", message: "unknown action" } };
+    }
+
+    const prepared = preparePlannedCodexEntry(nextInput, current, current.source, now);
+    if (!prepared.ok) return { ...prepared, error: { ...prepared.error, id } };
+    const after = prepared.entry;
+    transitions.push({
+      before: structuredClone(current),
+      after: structuredClone(after),
+    });
+    changedEntries.push(structuredClone(after));
+    changedIds.push(id);
+    finalById.set(id, structuredClone(after));
+  }
+
+  return {
+    ok: true,
+    changedIds: [...changedIds],
+    entries: [...noOpEntries, ...changedEntries].map((entry) => structuredClone(entry)),
+    finalEntries: [...finalById.values()].map((entry) => structuredClone(entry)),
+    transitions: transitions.map((transition) => ({
+      before: transition.before ? structuredClone(transition.before) : null,
+      after: structuredClone(transition.after),
+    })),
+  };
+}
+
+function preparePlannedCodexEntry(
+  input: CodexEntryInput,
+  existing: CodexEntry | null,
+  source: CodexEntrySource,
+  now: string,
+): { ok: true; entry: CodexEntry } | CodexMutationBatchPlanFailure {
+  const candidate = {
+    ...structuredClone(input),
+    id: input.id,
+    version: existing ? existing.version + 1 : 1,
+    links: input.links ?? [],
+    aliases: input.aliases ?? [],
+    tags: input.tags ?? [],
+    legacyKeys: input.legacyKeys ?? [],
+    status: input.status ?? "active",
+    source,
+    createdAt: existing ? existing.createdAt : now,
+    updatedAt: now,
+  };
+  const parsed = CodexEntrySchema.safeParse(candidate);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: {
+        code: "schema",
+        message: parsed.error.issues.map((issue) => issue.message).join("; "),
+      },
+    };
+  }
+  return { ok: true, entry: structuredClone(parsed.data) };
+}
+
 export class CodexStore {
   private readonly entries = new Map<string, CodexEntry>();
   private readonly index: CodexIndex = {
@@ -539,11 +818,23 @@ export class CodexStore {
   private applyBatch(
     ops: ReadonlyArray<{ input: CodexEntryInput; source?: CodexEntrySource }>,
   ): { entries: CodexEntry[]; undo: () => void } {
-    if (ops.length === 0) {
+    const prepared = ops.map((op) => this.prepareUpsert(op.input, op.source));
+    return this.applyPreparedTransitions(
+      prepared.map(({ prev, next }) => ({ before: prev, after: next })),
+    );
+  }
+
+  /** Persist precomputed canonical transitions without re-running schema/id/time planning. */
+  private applyPreparedTransitions(
+    transitions: readonly CodexMutationTransition[],
+  ): { entries: CodexEntry[]; undo: () => void } {
+    const prepared = transitions.map(({ before, after }) => ({
+      prev: before ? structuredClone(before) : null,
+      next: structuredClone(after),
+    }));
+    if (prepared.length === 0) {
       return { entries: [], undo: () => undefined };
     }
-
-    const prepared = ops.map((op) => this.prepareUpsert(op.input, op.source));
 
     type FileSnap = { path: string; prevBytes: Buffer | null };
     type HistSnap = { path: string; prevBytes: Buffer | null };
@@ -919,174 +1210,26 @@ export class CodexStore {
   ):
     | { ok: true; changedIds: string[]; entries: CodexEntry[] }
     | { ok: false; error: CodexBatchError } {
-    const intents: CodexMutationIntent[] = [];
-    for (const raw of intentsInput) {
-      const parsed = CodexMutationIntentSchema.safeParse(raw);
-      if (!parsed.success) {
-        return {
-          ok: false,
-          error: {
-            code: "schema",
-            message: parsed.error.issues.map((i) => i.message).join("; "),
-          },
-        };
-      }
-      intents.push(parsed.data as CodexMutationIntent);
-    }
-
-    // Reject duplicate resolved ids before any prepare
-    const seen = new Set<string>();
-    for (const intent of intents) {
-      const id =
-        intent.action === "create"
-          ? (intent.entry.id ?? `__anon_${intents.indexOf(intent)}`)
-          : intent.id;
-      if (intent.action === "create" && !intent.entry.id) continue;
-      if (seen.has(id)) {
-        return {
-          ok: false,
-          error: {
-            code: "duplicate_id",
-            message: `duplicate target id in batch: ${id}`,
-            id,
-          },
-        };
-      }
-      seen.add(id);
-    }
-
-    type Prep = { input: CodexEntryInput; source?: CodexEntrySource; id: string };
-    const preparedOps: Prep[] = [];
-    const changedIds: string[] = [];
-    const resultEntries: CodexEntry[] = [];
-
-    for (const intent of intents) {
-      if (intent.action === "create") {
-        const id = intent.entry.id ?? makeCodexId(intent.entry.kind);
-        if (this.entries.has(id)) {
-          return {
-            ok: false,
-            error: {
-              code: "version_mismatch",
-              message: `create id already exists: ${id}`,
-              id,
-              expectedVersion: 0,
-              actualVersion: this.entries.get(id)!.version,
-            },
-          };
-        }
-        preparedOps.push({
-          input: { ...intent.entry, id },
-          source: intent.entry.source ?? defaultSource,
-          id,
-        });
-        changedIds.push(id);
-        continue;
-      }
-
-      const cur = this.entries.get(intent.id);
-      if (!cur) {
-        return {
-          ok: false,
-          error: {
-            code: "missing_id",
-            message: `missing id: ${intent.id}`,
-            id: intent.id,
-          },
-        };
-      }
-      if (cur.version !== intent.expectedVersion) {
-        return {
-          ok: false,
-          error: {
-            code: "version_mismatch",
-            message: `version_mismatch: ${intent.id}`,
-            id: intent.id,
-            expectedVersion: intent.expectedVersion,
-            actualVersion: cur.version,
-          },
-        };
-      }
-      if (cur.kind !== intent.kind) {
-        return {
-          ok: false,
-          error: {
-            code: "kind_mismatch",
-            message: `kind_mismatch: ${intent.id}`,
-            id: intent.id,
-          },
-        };
-      }
-
-      if (intent.action === "update") {
-        try {
-          const { entry: patched, changed } = applyCodexEntryPatch(
-            cur,
-            intent.patch as Parameters<typeof applyCodexEntryPatch>[1],
-          );
-          if (!changed) {
-            resultEntries.push(structuredClone(cur));
-            continue; // true no-op
-          }
-          preparedOps.push({
-            input: {
-              ...(patched as unknown as CodexEntryInput),
-              id: intent.id,
-            },
-            source: cur.source,
-            id: intent.id,
-          });
-          changedIds.push(intent.id);
-        } catch (e) {
-          return {
-            ok: false,
-            error: {
-              code: "schema",
-              message: e instanceof Error ? e.message : String(e),
-              id: intent.id,
-            },
-          };
-        }
-      } else if (intent.action === "archive") {
-        if (cur.status === "archived") {
-          resultEntries.push(structuredClone(cur));
-          continue; // archive-already-archived no-op
-        }
-        preparedOps.push({
-          input: {
-            ...(cur as unknown as CodexEntryInput),
-            id: intent.id,
-            status: "archived",
-          },
-          source: cur.source,
-          id: intent.id,
-        });
-        changedIds.push(intent.id);
-      } else {
-        return { ok: false, error: { code: "schema", message: "unknown action" } };
-      }
-    }
-
-    if (preparedOps.length === 0) {
+    const plan = planCodexMutationBatch(
+      [...this.entries.values()],
+      intentsInput,
+      defaultSource,
+      new Date().toISOString(),
+    );
+    if (!plan.ok) return plan;
+    if (plan.transitions.length === 0) {
       return {
         ok: true,
-        changedIds: [],
-        entries: resultEntries.map((e) => structuredClone(e)),
+        changedIds: [...plan.changedIds],
+        entries: plan.entries.map((entry) => structuredClone(entry)),
       };
     }
-
     try {
-      const { entries } = this.applyBatch(
-        preparedOps.map((p) => ({
-          input: p.input,
-          source: p.source ?? defaultSource,
-        })),
-      );
-      const deduped = [...new Set(changedIds)];
+      this.applyPreparedTransitions(plan.transitions);
       return {
         ok: true,
-        changedIds: deduped,
-        entries: [...resultEntries, ...entries].map((e) => structuredClone(e)),
+        changedIds: [...plan.changedIds],
+        entries: plan.entries.map((entry) => structuredClone(entry)),
       };
     } catch (e) {
       return {
