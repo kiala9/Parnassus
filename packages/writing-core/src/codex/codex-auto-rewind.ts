@@ -7,6 +7,7 @@
 import {
   CodexAutoJournalEntrySchema,
   CodexEntryPatchSchema,
+  CodexEntrySchema,
   CodexMutationIntentSchema,
   type CodexAutoJournalEntry,
   type CodexEntry,
@@ -22,6 +23,8 @@ export type CodexAutoRewindIntent = Extract<
 >;
 
 export interface PlanCodexAutoRewindArgs {
+  /** Required book identity — every journal.bookId must equal this exactly. */
+  readonly bookId: string;
   readonly targetChapter: number;
   readonly current: readonly CodexEntry[];
   readonly journals: readonly CodexAutoJournalEntry[];
@@ -37,6 +40,7 @@ export interface CodexAutoRevertedPath {
 
 export type CodexAutoRewindDiagnosticCode =
   | "missing_current_entry"
+  | "kind_mismatch"
   | "current_value_diverged"
   | "retained_owner"
   | "blocked_by_later_divergence";
@@ -50,7 +54,10 @@ export interface CodexAutoRewindDiagnostic {
   readonly path?: string;
   readonly ownerJournalId?: string;
   readonly blockingJournalId?: string;
-  readonly blockingCode?: "current_value_diverged" | "retained_owner";
+  readonly blockingCode?:
+    | "current_value_diverged"
+    | "retained_owner"
+    | "kind_mismatch";
   readonly expectedAfterPresent?: boolean;
   readonly expectedAfter?: unknown;
   readonly actualPresent?: boolean;
@@ -101,7 +108,7 @@ interface RetainedOwner {
 
 interface BlockedPath {
   readonly journalId: string;
-  readonly code: "current_value_diverged" | "retained_owner";
+  readonly code: "current_value_diverged" | "retained_owner" | "kind_mismatch";
 }
 
 /**
@@ -111,10 +118,11 @@ interface BlockedPath {
 export function planCodexAutoRewind(
   args: PlanCodexAutoRewindArgs,
 ): CodexAutoRewindPlan {
+  const bookId = validateBookId(args.bookId);
   validateTargetChapter(args.targetChapter);
 
   const { originalById, workingById } = indexCurrentEntries(args.current);
-  const validatedJournals = validateJournals(args.journals);
+  const validatedJournals = validateJournals(args.journals, bookId);
   const dropped = validatedJournals
     .filter(({ sourceChapter }) => sourceChapter > args.targetChapter)
     .sort(compareReverseChronological);
@@ -161,6 +169,7 @@ export function planCodexAutoRewind(
       const paths = [...new Set(originalIntent.patch.ops.map((op) => op.field))]
         .sort(compareText);
 
+      const unblockedPaths: string[] = [];
       for (const path of paths) {
         const blocked = blockedPathsById.get(originalIntent.id)?.get(path);
         if (blocked) {
@@ -176,7 +185,39 @@ export function planCodexAutoRewind(
           });
           continue;
         }
+        unblockedPaths.push(path);
+      }
+      if (unblockedPaths.length === 0) continue;
 
+      if (
+        working.kind !== originalIntent.kind
+        || working.kind !== before.kind
+        || working.kind !== after.kind
+        || before.kind !== after.kind
+        || originalIntent.kind !== before.kind
+      ) {
+        skipped.push({
+          code: "kind_mismatch",
+          message:
+            `Current/journal kind mismatch for ${originalIntent.id}`
+            + ` (current=${working.kind}, intent=${originalIntent.kind},`
+            + ` before=${before.kind}, after=${after.kind}); skipping rewind`,
+          journalId: journal.id,
+          txId: journal.txId,
+          entryId: originalIntent.id,
+        });
+        for (const path of unblockedPaths) {
+          blockOlderJournals(
+            blockedPathsById,
+            originalIntent.id,
+            path,
+            { journalId: journal.id, code: "kind_mismatch" },
+          );
+        }
+        continue;
+      }
+
+      for (const path of unblockedPaths) {
         const retainedOwner = findLaterRetainedOwner(
           retainedOwners,
           originalIntent.id,
@@ -281,6 +322,16 @@ export function planCodexAutoRewind(
   };
 }
 
+function validateBookId(bookId: string): string {
+  if (typeof bookId !== "string" || bookId.trim().length === 0) {
+    throw new CodexAutoRewindError(
+      "invalid_bookId",
+      "bookId is required and must be a non-empty string",
+    );
+  }
+  return bookId;
+}
+
 function validateTargetChapter(targetChapter: number): void {
   if (!Number.isInteger(targetChapter) || targetChapter < 0) {
     throw new CodexAutoRewindError(
@@ -298,20 +349,21 @@ function indexCurrentEntries(entries: readonly CodexEntry[]): {
   const workingById = new Map<string, CodexEntry>();
 
   for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index]!;
-    if (typeof entry.id !== "string" || entry.id.trim().length === 0) {
+    const parsed = CodexEntrySchema.safeParse(entries[index]);
+    if (!parsed.success) {
       throw new CodexAutoRewindError(
-        "missing_current_id",
-        `current[${index}] is missing a non-empty id`,
+        "invalid_current_entry",
+        `current[${index}] failed CodexEntrySchema: ${parsed.error.message}`,
       );
     }
+    const entry = structuredClone(parsed.data) as CodexEntry;
     if (originalById.has(entry.id)) {
       throw new CodexAutoRewindError(
         "duplicate_current_id",
         `Duplicate current Codex entry id ${entry.id}`,
       );
     }
-    originalById.set(entry.id, structuredClone(entry));
+    originalById.set(entry.id, entry);
     workingById.set(entry.id, structuredClone(entry));
   }
 
@@ -320,6 +372,7 @@ function indexCurrentEntries(entries: readonly CodexEntry[]): {
 
 function validateJournals(
   journals: readonly CodexAutoJournalEntry[],
+  bookId: string,
 ): ValidatedJournal[] {
   const result: ValidatedJournal[] = [];
   const seenIds = new Set<string>();
@@ -333,6 +386,12 @@ function validateJournals(
       );
     }
     const journal: ParsedCodexAutoJournalEntry = parsed.data;
+    if (journal.bookId !== bookId) {
+      throw new CodexAutoRewindError(
+        "cross_book_journal",
+        `AUTO journal ${journal.id} has bookId ${journal.bookId}; expected ${bookId}`,
+      );
+    }
     if (seenIds.has(journal.id)) {
       throw new CodexAutoRewindError(
         "duplicate_journal_id",

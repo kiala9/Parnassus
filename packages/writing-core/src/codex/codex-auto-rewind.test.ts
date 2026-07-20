@@ -16,6 +16,15 @@ import {
 const CREATED_AT = "2026-01-01T00:00:00.000Z";
 const PATH_LOCATION = "data.currentLocation";
 const PATH_STATE = "data.currentState";
+const BOOK_ID = "book:rewind";
+
+function planRewind(
+  args: Omit<Parameters<typeof planCodexAutoRewind>[0], "bookId"> & {
+    readonly bookId?: string;
+  },
+) {
+  return planCodexAutoRewind({ bookId: BOOK_ID, ...args });
+}
 
 type UpdateIntent = Extract<CodexMutationIntent, { action: "update" }>;
 type CharacterPatch = Extract<CodexEntryPatch, { kind: "character" }>;
@@ -89,7 +98,7 @@ function journal(args: {
   readonly intents: readonly UpdateIntent[];
 }): CodexAutoJournalEntry {
   return buildCodexAutoJournal({
-    bookId: "book:rewind",
+    bookId: BOOK_ID,
     txId: args.txId,
     appliedAt: args.appliedAt,
     before: args.before,
@@ -109,7 +118,7 @@ function schemaJournal(args: {
 }): CodexAutoJournalEntry {
   return CodexAutoJournalEntrySchema.parse({
     id: `schema-journal:${args.txId}`,
-    bookId: "book:rewind",
+    bookId: BOOK_ID,
     txId: args.txId,
     intents: [updateIntent(
       args.before.id,
@@ -181,7 +190,7 @@ describe("planCodexAutoRewind", () => {
       state: "作者后来改的状态",
     });
 
-    const plan = planCodexAutoRewind({
+    const plan = planRewind({
       targetChapter: 4,
       current: [live],
       journals: [chapter5, chapter6],
@@ -227,7 +236,7 @@ describe("planCodexAutoRewind", () => {
     });
     const authorEdited = character(before.id, 9, { location: "作者地点" });
 
-    const plan = planCodexAutoRewind({
+    const plan = planRewind({
       targetChapter: 6,
       current: [authorEdited],
       journals: [dropped],
@@ -275,7 +284,7 @@ describe("planCodexAutoRewind", () => {
       // The live owner deliberately chose B. It diverges from newer AFTER=C,
       // but happens to equal older AFTER=B and must not be mistaken for J1 ownership.
       const live = character(v1.id, 10, { location: "B" });
-      const plan = planCodexAutoRewind({
+      const plan = planRewind({
         targetChapter: 4,
         current: [live],
         journals: [older, newer],
@@ -320,7 +329,7 @@ describe("planCodexAutoRewind", () => {
       ])],
     });
 
-    const plan = planCodexAutoRewind({
+    const plan = planRewind({
       targetChapter: 7,
       current: [character(before.id, 10, { location: "B", state: "S2" })],
       journals: [dropped],
@@ -348,7 +357,7 @@ describe("planCodexAutoRewind", () => {
       after,
     });
 
-    const plan = planCodexAutoRewind({
+    const plan = planRewind({
       targetChapter: 8,
       current: [character(before.id, 5, { location: "临时地点" })],
       journals: [dropped],
@@ -370,7 +379,7 @@ describe("planCodexAutoRewind", () => {
       after,
     });
 
-    const plan = planCodexAutoRewind({
+    const plan = planRewind({
       targetChapter: 9,
       current: [],
       journals: [dropped],
@@ -398,7 +407,7 @@ describe("planCodexAutoRewind", () => {
       after,
     });
 
-    const plan = planCodexAutoRewind({
+    const plan = planRewind({
       targetChapter: 4,
       current: [],
       journals: [retained],
@@ -429,7 +438,7 @@ describe("planCodexAutoRewind", () => {
       changedIds: [],
     } as unknown as CodexAutoJournalEntry;
 
-    expect(() => planCodexAutoRewind({
+    expect(() => planRewind({
       targetChapter: 0,
       current: [after],
       journals: [corrupt],
@@ -452,7 +461,7 @@ describe("planCodexAutoRewind", () => {
       ],
     });
     expect(CodexAutoJournalEntrySchema.safeParse(ambiguous).success).toBe(true);
-    expect(() => planCodexAutoRewind({
+    expect(() => planRewind({
       targetChapter: 0,
       current: [after, after2],
       journals: [ambiguous],
@@ -512,7 +521,7 @@ describe("planCodexAutoRewind", () => {
 
     // The child value still equals dropped AFTER, while the whole parent is
     // exactly retained AFTER. Exact-path ownership alone would rewind the child.
-    expect(() => planCodexAutoRewind({
+    expect(() => planRewind({
       targetChapter: 4,
       current: [retainedAfter],
       journals: [droppedChild, retainedParent],
@@ -522,7 +531,7 @@ describe("planCodexAutoRewind", () => {
     }));
 
     // The same overlap is harmless when both journals are retained.
-    expect(planCodexAutoRewind({
+    expect(planRewind({
       targetChapter: 10,
       current: [],
       journals: [droppedChild, retainedParent],
@@ -574,7 +583,7 @@ describe("planCodexAutoRewind", () => {
 
     // Current parent deep-equals dropped AFTER, so the old exact-path logic
     // would restore the entire parent and erase the retained child decision.
-    expect(() => planCodexAutoRewind({
+    expect(() => planRewind({
       targetChapter: 4,
       current: [retainedAfter],
       journals: [droppedParent, retainedChild],
@@ -624,7 +633,7 @@ describe("planCodexAutoRewind", () => {
       ])],
     } satisfies CodexAutoJournalEntry;
     expect(CodexAutoJournalEntrySchema.safeParse(overlap).success).toBe(true);
-    expect(() => planCodexAutoRewind({
+    expect(() => planRewind({
       targetChapter: 0,
       current: [arcAfter],
       journals: [overlap],
@@ -654,7 +663,7 @@ describe("planCodexAutoRewind", () => {
       ])],
     } satisfies CodexAutoJournalEntry;
     expect(CodexAutoJournalEntrySchema.safeParse(invalidRestoration).success).toBe(true);
-    expect(() => planCodexAutoRewind({
+    expect(() => planRewind({
       targetChapter: 0,
       current: [withArc],
       journals: [invalidRestoration],
@@ -663,18 +672,18 @@ describe("planCodexAutoRewind", () => {
 
   it("rejects missing/duplicate current ids", () => {
     const valid = character("codex:character:duplicate", 1);
-    expect(() => planCodexAutoRewind({
+    expect(() => planRewind({
       targetChapter: 0,
       current: [valid, structuredClone(valid)],
       journals: [],
     })).toThrowError(expect.objectContaining({ code: "duplicate_current_id" }));
 
     const missingId = { ...valid, id: "" } as CodexEntry;
-    expect(() => planCodexAutoRewind({
+    expect(() => planRewind({
       targetChapter: 0,
       current: [missingId],
       journals: [],
-    })).toThrowError(expect.objectContaining({ code: "missing_current_id" }));
+    })).toThrowError(expect.objectContaining({ code: "invalid_current_entry" }));
   });
 
   it("is deterministic across input order and does not mutate inputs", () => {
@@ -704,12 +713,12 @@ describe("planCodexAutoRewind", () => {
     const currentSnapshot = structuredClone(current);
     const journalsSnapshot = structuredClone(journals);
 
-    const first = planCodexAutoRewind({
+    const first = planRewind({
       targetChapter: 13,
       current,
       journals,
     });
-    const second = planCodexAutoRewind({
+    const second = planRewind({
       targetChapter: 13,
       current: [...current].reverse(),
       journals: [...journals].reverse(),
@@ -742,7 +751,7 @@ describe("planCodexAutoRewind", () => {
       after: retainedAfter,
     });
 
-    const plan = planCodexAutoRewind({
+    const plan = planRewind({
       targetChapter: 4,
       current: [retainedAfter],
       journals: [dropped, retained],
@@ -760,10 +769,217 @@ describe("planCodexAutoRewind", () => {
   });
 
   it("exposes a typed planner error", () => {
-    expect(() => planCodexAutoRewind({
+    expect(() => planRewind({
       targetChapter: -1,
       current: [],
       journals: [],
     })).toThrow(CodexAutoRewindError);
+  });
+
+  it("fails closed when journal.bookId does not match required bookId", () => {
+    const before = character("codex:character:foreign", 1, { location: "A" });
+    const after = character(before.id, 2, { location: "B" });
+    const foreign = {
+      ...locationJournal({
+        txId: "tx:foreign",
+        appliedAt: "2026-07-20T15:00:00.000Z",
+        sourceChapter: 8,
+        before,
+        after,
+      }),
+      bookId: "book:other",
+    } as CodexAutoJournalEntry;
+
+    expect(() => planRewind({
+      targetChapter: 0,
+      current: [after],
+      journals: [foreign],
+    })).toThrowError(expect.objectContaining({ code: "cross_book_journal" }));
+
+    expect(() => planRewind({
+      bookId: "book:other",
+      targetChapter: 0,
+      current: [after],
+      journals: [
+        locationJournal({
+          txId: "tx:home",
+          appliedAt: "2026-07-20T15:01:00.000Z",
+          sourceChapter: 8,
+          before,
+          after,
+        }),
+      ],
+    })).toThrowError(expect.objectContaining({ code: "cross_book_journal" }));
+
+    expect(() => planCodexAutoRewind({
+      bookId: "   ",
+      targetChapter: 0,
+      current: [],
+      journals: [],
+    })).toThrowError(expect.objectContaining({ code: "invalid_bookId" }));
+  });
+
+  it("validates every journal.bookId before dropped/retained split (foreign last in batch)", () => {
+    // [home journal, foreign journal] with foreign last — must fail-closed while
+    // validating the full list, not only journals that would later be dropped.
+    const before = character("codex:character:xbook-batch", 1, { location: "A" });
+    const mid = character(before.id, 2, { location: "B" });
+    const after = character(before.id, 3, { location: "C" });
+    const home = locationJournal({
+      txId: "tx:home-dropped",
+      appliedAt: "2026-07-20T16:00:00.000Z",
+      sourceChapter: 5,
+      before,
+      after: mid,
+    });
+    const foreignLast = {
+      ...locationJournal({
+        txId: "tx:foreign-last",
+        appliedAt: "2026-07-20T16:01:00.000Z",
+        sourceChapter: 6,
+        before: mid,
+        after,
+      }),
+      bookId: "book:other",
+    } as CodexAutoJournalEntry;
+
+    const journals: CodexAutoJournalEntry[] = [home, foreignLast];
+    const journalsSnapshot = structuredClone(journals);
+    const current = [after];
+    const currentSnapshot = structuredClone(current);
+
+    expect(() => planRewind({
+      targetChapter: 4,
+      current,
+      journals,
+    })).toThrowError(expect.objectContaining({
+      code: "cross_book_journal",
+      message: expect.stringContaining(foreignLast.id),
+    }));
+
+    // Fail-closed: no partial plan; inputs must not be mutated.
+    expect(journals).toEqual(journalsSnapshot);
+    expect(current).toEqual(currentSnapshot);
+  });
+
+  it("fails closed when a foreign journal would fall into the retained set", () => {
+    // Foreign journal at/before targetChapter would be retained if validation
+    // ran only on dropped journals. Full-list bookId check must reject first.
+    const before = character("codex:character:xbook-retained", 1, {
+      location: "A",
+    });
+    const mid = character(before.id, 2, { location: "B" });
+    const after = character(before.id, 3, { location: "C" });
+    const foreignRetained = {
+      ...locationJournal({
+        txId: "tx:foreign-retained",
+        appliedAt: "2026-07-20T17:00:00.000Z",
+        // sourceChapter <= targetChapter → retained set if validation were late
+        sourceChapter: 3,
+        before,
+        after: mid,
+      }),
+      bookId: "book:other",
+    } as CodexAutoJournalEntry;
+    const homeDropped = locationJournal({
+      txId: "tx:home-after-target",
+      appliedAt: "2026-07-20T17:01:00.000Z",
+      sourceChapter: 6,
+      before: mid,
+      after,
+    });
+
+    const journals: CodexAutoJournalEntry[] = [foreignRetained, homeDropped];
+    const journalsSnapshot = structuredClone(journals);
+    const current = [after];
+    const currentSnapshot = structuredClone(current);
+
+    expect(() => planRewind({
+      targetChapter: 4,
+      current,
+      journals,
+    })).toThrowError(expect.objectContaining({
+      code: "cross_book_journal",
+      message: expect.stringContaining(foreignRetained.id),
+    }));
+
+    expect(journals).toEqual(journalsSnapshot);
+    expect(current).toEqual(currentSnapshot);
+  });
+
+  it("rejects schema-invalid current entries", () => {
+    expect(() => planRewind({
+      targetChapter: 0,
+      current: [{ id: "broken" } as unknown as CodexEntry],
+      journals: [],
+    })).toThrowError(expect.objectContaining({ code: "invalid_current_entry" }));
+  });
+
+  it("skips kind_mismatch without mutation and blocks older journals on that path", () => {
+    const id = "codex:character:kind-flip";
+    const ch5Before = character(id, 1, { location: "A" });
+    const ch5After = character(id, 2, { location: "B" });
+    const ch6Before = character(id, 2, { location: "B" });
+    const ch6After = character(id, 3, { location: "C" });
+    const older = locationJournal({
+      txId: "tx:kind-old",
+      appliedAt: "2026-07-20T05:00:00.000Z",
+      sourceChapter: 5,
+      before: ch5Before,
+      after: ch5After,
+    });
+    const newer = locationJournal({
+      txId: "tx:kind-new",
+      appliedAt: "2026-07-20T06:00:00.000Z",
+      sourceChapter: 6,
+      before: ch6Before,
+      after: ch6After,
+    });
+
+    // Live entry still has the newer AFTER location but a different kind.
+    const liveHook: CodexEntry = {
+      id,
+      kind: "hook",
+      name: "钩子",
+      version: 9,
+      aliases: [],
+      tags: [],
+      status: "active",
+      links: [],
+      source: "manual",
+      sourceChapter: 0,
+      legacyKeys: [],
+      createdAt: CREATED_AT,
+      updatedAt: CREATED_AT,
+      data: {
+        description: "C",
+        type: "mystery",
+        startChapter: 1,
+      },
+    };
+
+    const plan = planRewind({
+      targetChapter: 4,
+      current: [liveHook],
+      journals: [older, newer],
+    });
+
+    expect(plan.intents).toEqual([]);
+    expect(plan.revertedPaths).toEqual([]);
+    expect(plan.skipped).toEqual([
+      expect.objectContaining({
+        code: "kind_mismatch",
+        journalId: newer.id,
+        entryId: id,
+      }),
+      expect.objectContaining({
+        code: "blocked_by_later_divergence",
+        journalId: older.id,
+        entryId: id,
+        path: PATH_LOCATION,
+        blockingJournalId: newer.id,
+        blockingCode: "kind_mismatch",
+      }),
+    ]);
   });
 });
