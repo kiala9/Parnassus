@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   AgentRegistry,
+  BookTransactionManifestStore,
   ChapterContentVersionStore,
   CodexStore,
   CodexProposalStore,
@@ -292,26 +293,34 @@ class DefaultBookManager implements BookManager {
       throw new Error('BookManager: no active provider')
     }
 
-    // SP-K ordering: (1) departing book's fate, (2) resolve target from
-    // cache or construct, (3) set current. T2 retention rule: keep the
-    // departing instance iff it still has live pipeline bindings (a running
-    // or staged run needs its bus bridge + decisions log alive in the
-    // background); otherwise evict.
-    if (this.current && this.current.rootDir !== rootDir) {
-      if (!this.runBindingsProbe(this.current.metadata.bookId)) {
-        this.evictInstance(this.current.rootDir)
-      }
-    }
+    // SP-K ordering (P9 recovery reviewer):
+    // (1) resolve target from cache or construct (may recoverAll + throw),
+    // (2) only then evict departing book if unbound,
+    // (3) set current.
+    // Must NOT evict A before B succeeds — if B recovery/construct fails,
+    // keep A as complete current/cache/bridge (do not null focus).
+    // T2 retention: keep departing instance iff probe reports live/staged
+    // pipeline bindings; otherwise evict after target is ready.
+    const departing =
+      this.current && this.current.rootDir !== rootDir ? this.current : null
 
     let instance = this.instances.get(rootDir)
     if (instance) {
       // Cache hit: reuse the materialized book (same pipeline identity).
       // Metadata is re-read so a reopen still reflects book.json on disk.
+      // Cache-hit recovery/refresh is out of scope for this slice.
       instance.metadata = metadata
       instance.lastOpenedAt = new Date().toISOString()
     } else {
+      // May throw on recoverAll / construct — departing stays current.
       instance = this.constructInstance(rootDir, metadata)
       this.instances.set(rootDir, instance)
+    }
+
+    if (departing) {
+      if (!this.runBindingsProbe(departing.metadata.bookId)) {
+        this.evictInstance(departing.rootDir)
+      }
     }
 
     this.current = instance
@@ -331,8 +340,36 @@ class DefaultBookManager implements BookManager {
    * monkey-patch, bookBible hydration, decisionsLog + bus bridge. Shared by
    * open() and (from T4) materializeBackground. Deliberately excludes
    * setLogsTailRoot and the `current` assignment — those are focus concerns.
+   *
+   * P9 transaction (cache-miss / cold materialization only):
+   * recoverAll runs as the **first** store action, before EventBus and any
+   * Snapshot/Codex/Proposal load or Pipeline construction, so committing
+   * UoWs roll-forward before hydrate. `recovery.failed` is fail-closed:
+   * throw and do not construct stores/pipeline. Cache-hit open paths that
+   * reuse an existing ManagedBookInstance do **not** re-run recovery in
+   * this slice (no cache-hit refresh / eviction design here).
    */
   private constructInstance(rootDir: string, metadata: BookMetadata): ManagedBookInstance {
+    // recoverAll may throw (kernel error) or return failed[] — both fail closed
+    // with zero EventBus/store/Pipeline construction (nothing below has run yet).
+    let recovery: { recovered: readonly string[]; failed: readonly { txId: string; error: string }[] }
+    try {
+      recovery = new BookTransactionManifestStore({ bookRoot: rootDir }).recoverAll()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `BookManager: transaction recovery threw under ${rootDir}: ${message}`,
+      )
+    }
+    if (recovery.failed.length > 0) {
+      const detail = recovery.failed
+        .map((item) => `${item.txId}: ${item.error}`)
+        .join('; ')
+      throw new Error(
+        `BookManager: transaction recovery failed under ${rootDir}: ${detail}`,
+      )
+    }
+
     const bus = new EventBus()
     const chapterContentVersionStore = new ChapterContentVersionStore({ rootDir })
     const snapshotStore = new FileSystemSnapshotStore({ rootDir, chapterSeam: chapterContentVersionStore })

@@ -139,6 +139,24 @@ const testState = vi.hoisted(() => ({
       testState.hostBusEvents.push(event)
     }),
   },
+  /** Ordered construction markers for recoverAll-before-stores locking. */
+  constructOrder: [] as string[],
+  /**
+   * Observable busBridge unsubscribe count — each EventBus.onAny() teardown
+   * increments this (evictInstance calls busBridge()).
+   */
+  busBridgeUnsubCount: 0,
+  transactionRecover: {
+    recovered: [] as string[],
+    failed: [] as Array<{ txId: string; error: string }>,
+    /** If set, recoverAll throws instead of returning failed[]. */
+    throwMessage: null as string | null,
+    /**
+     * Written during recoverAll so subsequent Snapshot.list / CodexStore.load
+     * can prove hydrate sees roll-forward (not mere identity).
+     */
+    rollForwardMarkerByRoot: new Map<string, string>(),
+  },
 }))
 
 vi.mock('@muses/writing-contracts', async (importOriginal) => {
@@ -151,13 +169,60 @@ vi.mock('@muses/writing-contracts', async (importOriginal) => {
 })
 
 vi.mock('@muses/writing-core', () => {
+  class BookTransactionManifestStore {
+    readonly bookRoot: string
+
+    constructor(options: { bookRoot: string }) {
+      this.bookRoot = options.bookRoot
+      testState.constructOrder.push(`BookTransactionManifestStore:${options.bookRoot}`)
+    }
+
+    recoverAll(): {
+      recovered: string[]
+      failed: Array<{ txId: string; error: string }>
+    } {
+      testState.constructOrder.push(`recoverAll:${this.bookRoot}`)
+      if (testState.transactionRecover.throwMessage) {
+        throw new Error(testState.transactionRecover.throwMessage)
+      }
+      // Observable roll-forward fixture: subsequent hydrate/load must see this.
+      const marker = `rolled-forward:${this.bookRoot}`
+      testState.transactionRecover.rollForwardMarkerByRoot.set(this.bookRoot, marker)
+      if (testState.transactionRecover.recovered.length > 0) {
+        testState.snapshotsByRoot.set(this.bookRoot, [
+          {
+            chapter: 7,
+            text: marker,
+            truth: {
+              worldClock: { currentChapter: 7 },
+              bookBible: {
+                storyFrame: marker,
+                roles: '',
+              },
+              summaries: [],
+            },
+          },
+        ])
+      }
+      return {
+        recovered: [...testState.transactionRecover.recovered],
+        failed: [...testState.transactionRecover.failed],
+      }
+    }
+  }
+
   class EventBus {
     private readonly listeners = new Set<(event: unknown) => void>()
+
+    constructor() {
+      testState.constructOrder.push('EventBus')
+    }
 
     onAny(listener: (event: unknown) => void): () => void {
       this.listeners.add(listener)
       return () => {
         this.listeners.delete(listener)
+        testState.busBridgeUnsubCount += 1
       }
     }
 
@@ -177,6 +242,7 @@ vi.mock('@muses/writing-core', () => {
     constructor(options: { rootDir: string; chapterSeam?: unknown }) {
       this.rootDir = options.rootDir
       this.chapterSeam = options.chapterSeam
+      testState.constructOrder.push(`FileSystemSnapshotStore:${options.rootDir}`)
     }
 
     list(): readonly MockSnapshot[] {
@@ -210,15 +276,21 @@ vi.mock('@muses/writing-core', () => {
 
   class CodexStore {
     readonly rootDir: string
+    /** Set at load from recoverAll roll-forward marker (hydrate visibility). */
+    readonly seenRollForward: string | null
 
-    private constructor(rootDir: string) {
+    private constructor(rootDir: string, seenRollForward: string | null) {
       this.rootDir = rootDir
+      this.seenRollForward = seenRollForward
     }
 
     static load(rootDir: string): CodexStore {
+      testState.constructOrder.push(`CodexStore.load:${rootDir}`)
       const existing = testState.codexStoresByRoot.get(rootDir)
       if (existing) return existing as CodexStore
-      const store = new CodexStore(rootDir)
+      const seen =
+        testState.transactionRecover.rollForwardMarkerByRoot.get(rootDir) ?? null
+      const store = new CodexStore(rootDir, seen)
       testState.codexStoresByRoot.set(rootDir, store)
       return store
     }
@@ -249,6 +321,7 @@ vi.mock('@muses/writing-core', () => {
 
     constructor(options: { rootDir: string }) {
       this.rootDir = options.rootDir
+      testState.constructOrder.push(`ChapterContentVersionStore:${options.rootDir}`)
       testState.chapterContentVersionStoresByRoot.set(options.rootDir, this)
     }
   }
@@ -277,6 +350,7 @@ vi.mock('@muses/writing-core', () => {
     }
 
     static load(rootDir: string): CodexProposalStore {
+      testState.constructOrder.push(`CodexProposalStore.load:${rootDir}`)
       const existing = testState.codexProposalStoresByRoot.get(rootDir)
       if (existing) return existing as CodexProposalStore
       const store = new CodexProposalStore(rootDir)
@@ -312,6 +386,7 @@ vi.mock('@muses/writing-core', () => {
     constructor(options: MockPipelineOptions) {
       this.options = options
       this.router = options.router as Router
+      testState.constructOrder.push('Pipeline')
       testState.pipelineInstances.push(this)
     }
 
@@ -360,6 +435,7 @@ vi.mock('@muses/writing-core', () => {
 
   return {
     AgentRegistry,
+    BookTransactionManifestStore,
     ChapterContentVersionStore,
     CodexStore,
     CodexProposalStore,
@@ -531,7 +607,16 @@ describe('bookManager', () => {
     testState.snapshotsByRoot.clear()
     testState.codexStoresByRoot.clear()
     testState.codexProposalStoresByRoot.clear()
+    testState.outlineSnapshotStoresByRoot.clear()
+    testState.chapterContentVersionStoresByRoot.clear()
+    testState.editProposalStoresByRoot.clear()
     testState.decisionsLogInstances.length = 0
+    testState.constructOrder.length = 0
+    testState.busBridgeUnsubCount = 0
+    testState.transactionRecover.recovered = []
+    testState.transactionRecover.failed = []
+    testState.transactionRecover.throwMessage = null
+    testState.transactionRecover.rollForwardMarkerByRoot.clear()
     testState.setLogsTailRoot.mockClear()
     testState.buildAgentRuntime.mockClear()
     testState.hostBusEvents.length = 0
@@ -825,6 +910,242 @@ describe('bookManager', () => {
     const constructed = testState.pipelineInstances.at(-1)?.options.codexStore
     expect(current?.codexStore).toBeDefined()
     expect(constructed).toBe(current?.codexStore)
+  })
+
+  describe('constructInstance transaction recoverAll (cache-miss only)', () => {
+    it('calls recoverAll before EventBus, ChapterContentVersion, Snapshot, Codex, Proposal, Pipeline; hydrate sees roll-forward', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir)
+      const resolved = path.resolve(rootDir)
+      testState.transactionRecover.recovered = ['tx-committing-1']
+
+      await bookManager.open(rootDir)
+
+      const order = testState.constructOrder
+      const recoverIdx = order.indexOf(`recoverAll:${resolved}`)
+      const busIdx = order.indexOf('EventBus')
+      const chapterSeamIdx = order.indexOf(`ChapterContentVersionStore:${resolved}`)
+      const snapIdx = order.indexOf(`FileSystemSnapshotStore:${resolved}`)
+      const codexIdx = order.indexOf(`CodexStore.load:${resolved}`)
+      const proposalIdx = order.indexOf(`CodexProposalStore.load:${resolved}`)
+      const pipeIdx = order.indexOf('Pipeline')
+      expect(recoverIdx).toBeGreaterThanOrEqual(0)
+      expect(recoverIdx).toBeLessThan(busIdx)
+      expect(recoverIdx).toBeLessThan(chapterSeamIdx)
+      expect(recoverIdx).toBeLessThan(snapIdx)
+      expect(recoverIdx).toBeLessThan(codexIdx)
+      expect(recoverIdx).toBeLessThan(proposalIdx)
+      expect(recoverIdx).toBeLessThan(pipeIdx)
+
+      const marker = `rolled-forward:${resolved}`
+      // Snapshot list (and thus Pipeline initialState) sees recoverAll fixture.
+      expect(testState.pipelineInstances.at(-1)?.options.initialChapter).toBe(7)
+      expect(
+        testState.pipelineInstances.at(-1)?.options.initialState?.bookBible.storyFrame,
+      ).toBe(marker)
+      // CodexStore.load captured the same roll-forward marker after recoverAll.
+      const codex = testState.codexStoresByRoot.get(resolved) as {
+        seenRollForward: string | null
+      }
+      expect(codex.seenRollForward).toBe(marker)
+      expect(bookManager.getCurrent()?.codexStore).toBe(codex)
+    })
+
+    it('failed recovery throws and constructs zero stores/pipeline', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir)
+      const resolved = path.resolve(rootDir)
+      testState.transactionRecover.failed = [
+        { txId: 'tx-bad', error: 'missing staged payload' },
+      ]
+
+      await expect(bookManager.open(rootDir)).rejects.toThrow(
+        /transaction recovery failed|missing staged/i,
+      )
+
+      expect(testState.pipelineInstances).toHaveLength(0)
+      expect(testState.codexStoresByRoot.has(resolved)).toBe(false)
+      expect(testState.codexProposalStoresByRoot.has(resolved)).toBe(false)
+      expect(
+        testState.constructOrder.some((s) => s.startsWith('EventBus')),
+      ).toBe(false)
+      expect(
+        testState.constructOrder.some((s) => s.startsWith('Pipeline')),
+      ).toBe(false)
+      // Zero post-recoverAll construction markers (fail-closed before hydrate).
+      expect(
+        testState.constructOrder.some((s) =>
+          s.startsWith('ChapterContentVersionStore:'),
+        ),
+      ).toBe(false)
+      expect(
+        testState.constructOrder.some((s) =>
+          s.startsWith('FileSystemSnapshotStore:'),
+        ),
+      ).toBe(false)
+      expect(
+        testState.constructOrder.some((s) => s.startsWith('CodexStore.load:')),
+      ).toBe(false)
+      expect(
+        testState.constructOrder.some((s) =>
+          s.startsWith('CodexProposalStore.load:'),
+        ),
+      ).toBe(false)
+      // Only recover path ran (manifest + recoverAll), nothing after.
+      expect(testState.constructOrder).toEqual([
+        `BookTransactionManifestStore:${resolved}`,
+        `recoverAll:${resolved}`,
+      ])
+      expect(bookManager.getCurrent()).toBeNull()
+    })
+
+    it.each([
+      {
+        label: 'recoverAll throw',
+        setup: () => {
+          testState.transactionRecover.throwMessage = 'kernel hard fail'
+        },
+        expectError: /transaction recovery threw|kernel hard fail/i,
+      },
+      {
+        label: 'recovery.failed[]',
+        setup: () => {
+          testState.transactionRecover.failed = [
+            { txId: 'tx-bad', error: 'missing staged payload' },
+          ]
+        },
+        expectError: /transaction recovery failed|missing staged/i,
+      },
+    ] as const)(
+      'A→B $label: keeps same instance A, no detach/busBridge unsub, zero B stores',
+      async ({ setup, expectError }) => {
+        const { bookManager } = await loadBookManager()
+        const rootA = await makeTempRoot()
+        const rootB = await makeTempRoot()
+        await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+        await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+        const resolvedA = path.resolve(rootA)
+        const resolvedB = path.resolve(rootB)
+
+        await bookManager.open(rootA)
+        const pipelineA = bookManager.getCurrent()?.pipeline
+        const codexA = bookManager.getCurrent()?.codexStore
+        const instanceA = bookManager.instanceForRoot(resolvedA)
+        const decisionsLogA = testState.decisionsLogInstances.at(-1)
+        const busA = testState.pipelineInstances.at(-1)?.options.bus as {
+          listenerCount: () => number
+        }
+        expect(pipelineA).toBeDefined()
+        expect(instanceA).not.toBeNull()
+        expect(decisionsLogA).toBeDefined()
+        expect(decisionsLogA?.detach).toHaveBeenCalledTimes(0)
+        expect(testState.busBridgeUnsubCount).toBe(0)
+        expect(busA.listenerCount()).toBe(1)
+
+        setup()
+        await expect(bookManager.open(rootB)).rejects.toThrow(expectError)
+
+        // A remains complete current — not null, not evicted; same instance identity.
+        expect(bookManager.getCurrent()?.summary.bookId).toBe('book-a')
+        expect(bookManager.getCurrent()?.pipeline).toBe(pipelineA)
+        expect(bookManager.getCurrent()?.codexStore).toBe(codexA)
+        expect(bookManager.instanceForRoot(resolvedA)).toBe(instanceA)
+        // No detach / busBridge unsubscribe for A (evict only after B success).
+        expect(decisionsLogA?.detach).toHaveBeenCalledTimes(0)
+        expect(testState.busBridgeUnsubCount).toBe(0)
+        expect(busA.listenerCount()).toBe(1)
+        // B never entered cache / stores.
+        expect(bookManager.instanceForRoot(resolvedB)).toBeNull()
+        expect(testState.codexStoresByRoot.has(resolvedA)).toBe(true)
+        expect(testState.codexStoresByRoot.has(resolvedB)).toBe(false)
+        expect(
+          testState.pipelineInstances.some((p) => p.options.bookId === 'book-b'),
+        ).toBe(false)
+        expect(
+          testState.constructOrder.some(
+            (s) => s === `ChapterContentVersionStore:${resolvedB}`,
+          ),
+        ).toBe(false)
+        expect(
+          testState.constructOrder.some(
+            (s) => s === `FileSystemSnapshotStore:${resolvedB}`,
+          ),
+        ).toBe(false)
+      },
+    )
+
+    it('relative open path: BookTransactionManifestStore receives resolved absolute root', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir)
+      const resolved = path.resolve(rootDir)
+      // Temp roots often sit outside cwd; relative(cwd, root) would include `..`
+      // which resolveSafeBookPath rejects. chdir into the parent so the open
+      // input is a real relative basename (no `..`).
+      const prevCwd = process.cwd()
+      try {
+        process.chdir(path.dirname(resolved))
+        const relativeInput = path.basename(resolved)
+        expect(path.isAbsolute(relativeInput)).toBe(false)
+        expect(relativeInput.includes('..')).toBe(false)
+
+        await bookManager.open(relativeInput)
+
+        expect(testState.constructOrder).toContain(
+          `BookTransactionManifestStore:${resolved}`,
+        )
+        expect(testState.constructOrder).toContain(`recoverAll:${resolved}`)
+        expect(bookManager.getCurrent()?.summary.path).toBe(resolved)
+        expect(bookManager.instanceForRoot(resolved)).not.toBeNull()
+      } finally {
+        process.chdir(prevCwd)
+      }
+    })
+
+    it('cold materializeBackground is recovery-first; failure stays out of cache and focus', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootA = await makeTempRoot()
+      const rootB = await makeTempRoot()
+      await writeBookJson(rootA, makeBookJson({ bookId: 'book-a' }))
+      await writeBookJson(rootB, makeBookJson({ bookId: 'book-b' }))
+      const resolvedB = path.resolve(rootB)
+
+      await bookManager.open(rootA)
+      const focusBefore = bookManager.getCurrent()?.summary.bookId
+
+      testState.transactionRecover.failed = [
+        { txId: 'tx-bg', error: 'missing staged payload' },
+      ]
+      await expect(bookManager.materializeBackground(rootB)).rejects.toThrow(
+        /transaction recovery failed/i,
+      )
+
+      expect(bookManager.getCurrent()?.summary.bookId).toBe(focusBefore)
+      expect(bookManager.instanceForRoot(resolvedB)).toBeNull()
+      expect(testState.codexStoresByRoot.has(resolvedB)).toBe(false)
+    })
+
+    it('cache-hit open does not re-run recoverAll (out of scope for this slice)', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir)
+      const resolved = path.resolve(rootDir)
+
+      await bookManager.open(rootDir)
+      const recoverCallsAfterFirst = testState.constructOrder.filter((s) =>
+        s.startsWith(`recoverAll:${resolved}`),
+      ).length
+      expect(recoverCallsAfterFirst).toBe(1)
+
+      testState.constructOrder.length = 0
+      await bookManager.open(rootDir)
+      // Reuses ManagedBookInstance — no second constructInstance / recoverAll.
+      expect(
+        testState.constructOrder.filter((s) => s.startsWith('recoverAll:')),
+      ).toHaveLength(0)
+    })
   })
 
   it('open owns one OutlineSnapshotStore and ChapterContentVersionStore and injects the seam into snapshots', async () => {
