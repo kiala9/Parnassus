@@ -8,9 +8,15 @@ import {
 import { readModelFromState } from "../../test-support/read-model-from-state.js";
 import { buildPlannerContext } from "./planner-context.js";
 
-const ROLES = [
+const LEGACY_ROLES = [
   "---ROLE---", "tier: major", "name: 叶一", "---CONTENT---",
   "## 核心标签", "坚毅 · 寡言", "## 当前现状", "十五岁，砍柴，铜牌第7天", "",
+].join("\n");
+
+const LEGACY_BOOK_RULES = [
+  "protagonist:",
+  "  name: 叶一",
+  "plannerRule: LEGACY_BOOK_RULE_PROSE_MUST_NOT_LEAK",
 ].join("\n");
 
 function summary(chapter: number): ChapterSummary {
@@ -45,13 +51,13 @@ function stateWith(over: Partial<RuntimeState> = {}): RuntimeState {
 }
 
 describe("buildPlannerContext", () => {
-  it("fills planner slots from Bible, protagonist state, summaries, and hooks", () => {
+  it("fills planner slots from volume map, read-model state, summaries, and hooks", () => {
     const state = stateWith({
       bookBible: {
         storyFrame: "",
         volumeMap: "第一卷：柴山铜牌与旧矿路",
-        roles: ROLES,
-        bookRules: "protagonist:\n  name: 叶一",
+        roles: LEGACY_ROLES,
+        bookRules: LEGACY_BOOK_RULES,
         rawPendingHooks: "",
       },
       characters: [{
@@ -76,9 +82,10 @@ describe("buildPlannerContext", () => {
     const slots = buildPlannerContext(state, 8, undefined, readModelFromState(state));
 
     expect(slots.arcFocus).toBe(state.bookBible.volumeMap);
-    expect(slots.protagonistState).toContain("铜牌第7天");
     expect(slots.protagonistState).toContain("刚拿到铜牌");
     expect(slots.protagonistState).toContain("位置：柴山");
+    expect(slots.protagonistState).not.toContain("铜牌第7天");
+    expect(slots.protagonistState).not.toContain("LEGACY_BOOK_RULE_PROSE_MUST_NOT_LEAK");
     expect(slots.recentSummaries).toContain("第4章：第4章事件");
     expect(slots.recentSummaries).toContain("第3章：第3章事件");
     expect(slots.recentSummaries).toContain("第2章：第2章事件");
@@ -95,7 +102,7 @@ describe("buildPlannerContext", () => {
     expect(buildPlannerContext(state, 1, undefined, readModelFromState(state))).toEqual({});
   });
 
-  it("falls back to the full protagonist role content when 当前现状 is absent", () => {
+  it("does not fall back to legacy role or bookRules prose without Codex roles", () => {
     const roleWithoutCurrentState = [
       "---ROLE---", "tier: major", "name: 叶一", "---CONTENT---",
       "## 核心标签", "沉默，记仇", "## 人物小传", "他守着柴山旧屋，不肯离开。",
@@ -105,14 +112,16 @@ describe("buildPlannerContext", () => {
         storyFrame: "",
         volumeMap: "",
         roles: roleWithoutCurrentState,
-        bookRules: "protagonist:\n  name: 叶一",
+        bookRules: LEGACY_BOOK_RULES,
         rawPendingHooks: "",
       },
     });
 
     const slots = buildPlannerContext(state, 1, undefined, readModelFromState(state));
 
-    expect(slots.protagonistState).toContain("## 核心标签");
-    expect(slots.protagonistState).toContain("他守着柴山旧屋");
+    expect(slots.protagonistState).toBeUndefined();
+    expect(JSON.stringify(slots)).not.toContain("## 核心标签");
+    expect(JSON.stringify(slots)).not.toContain("他守着柴山旧屋");
+    expect(JSON.stringify(slots)).not.toContain("LEGACY_BOOK_RULE_PROSE_MUST_NOT_LEAK");
   });
 });

@@ -9,7 +9,13 @@ const LEGACY_ROLES = [
   "tier: major",
   "name: LEGACY",
   "---CONTENT---",
-  "旧角色当前现状",
+  "LEGACY_ROLE_PROSE_MUST_NOT_LEAK",
+].join("\n");
+
+const LEGACY_BOOK_RULES = [
+  "protagonist:",
+  "  name: LEGACY_RULE_TARGET",
+  "plannerRule: LEGACY_RULE_PROSE_MUST_NOT_LEAK",
 ].join("\n");
 
 function stateWith(overrides: Partial<RuntimeState> = {}): RuntimeState {
@@ -19,14 +25,18 @@ function stateWith(overrides: Partial<RuntimeState> = {}): RuntimeState {
       storyFrame: "",
       volumeMap: "",
       roles: LEGACY_ROLES,
-      bookRules: "",
+      bookRules: LEGACY_BOOK_RULES,
       rawPendingHooks: "",
     },
     ...overrides,
   };
 }
 
-function character(name: string, contrastDetail: string): CodexEntry {
+function character(
+  name: string,
+  contrastDetail: string,
+  role: "protagonist" | "antagonist" = "protagonist",
+): CodexEntry {
   return {
     id: `codex:character:${name}`,
     kind: "character",
@@ -40,7 +50,7 @@ function character(name: string, contrastDetail: string): CodexEntry {
     legacyKeys: [],
     createdAt: "t",
     updatedAt: "t",
-    data: { role: "protagonist", contrastDetail },
+    data: { role, contrastDetail },
   } as CodexEntry;
 }
 
@@ -89,32 +99,30 @@ function futureHook(): CodexEntry {
 }
 
 describe("buildPlannerContext codex integration", () => {
-  it("uses legacy roles before codex is seeded", () => {
-    const state = stateWith({ codexSeeded: false });
-    const codex = [character("林烬", "冷面热心")];
-    const slots = buildPlannerContext(
-      state,
-      5,
-      codex,
-      buildNarrativeReadModel({ state, codexEntries: codex }),
-    );
+  it("uses identical Codex role context regardless of codexSeeded", () => {
+    const codex = [
+      character("林烬", "冷面热心"),
+      character("LEGACY_RULE_TARGET", "LEGACY_RULE_TARGET_MUST_NOT_WIN", "antagonist"),
+    ];
+    const buildSlots = (codexSeeded: boolean) => {
+      const state = stateWith({ codexSeeded });
+      return buildPlannerContext(
+        state,
+        5,
+        codex,
+        buildNarrativeReadModel({ state, codexEntries: codex }),
+      );
+    };
+    const beforeSeed = buildSlots(false);
+    const afterSeed = buildSlots(true);
 
-    expect(slots.protagonistState).toContain("旧角色当前现状");
-    expect(slots.protagonistState).not.toContain("冷面热心");
-  });
-
-  it("uses codex roles after seeding without legacy double-injection", () => {
-    const state = stateWith({ codexSeeded: true });
-    const codex = [character("林烬", "冷面热心")];
-    const slots = buildPlannerContext(
-      state,
-      5,
-      codex,
-      buildNarrativeReadModel({ state, codexEntries: codex }),
-    );
-
-    expect(slots.protagonistState).toContain("冷面热心");
-    expect(slots.protagonistState).not.toContain("旧角色当前现状");
+    expect(beforeSeed.protagonistState).toBe(afterSeed.protagonistState);
+    expect(beforeSeed.protagonistState).toContain("冷面热心");
+    for (const slots of [beforeSeed, afterSeed]) {
+      expect(slots.protagonistState).not.toContain("LEGACY_ROLE_PROSE_MUST_NOT_LEAK");
+      expect(slots.protagonistState).not.toContain("LEGACY_RULE_PROSE_MUST_NOT_LEAK");
+      expect(slots.protagonistState).not.toContain("LEGACY_RULE_TARGET_MUST_NOT_WIN");
+    }
   });
 
   it("reveal-gates codex constraints by planned chapter, not worldClock.currentChapter", () => {

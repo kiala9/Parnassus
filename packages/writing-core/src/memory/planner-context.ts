@@ -3,9 +3,8 @@ import {
   renderCodexConstraintsForPlanner,
   renderCodexRolesForPlanner,
 } from "../codex/codex-render.js";
-import { shouldUseLegacyRoles } from "../codex/roles-source.js";
 import { isCodexRevealed } from "../codex/codex-select.js";
-import { extractSection, parseRoles, protagonistName } from "./bible.js";
+import { extractSection } from "./bible.js";
 import {
   filterNarrativeReadModelForCodexChapter,
   resolveChars,
@@ -45,27 +44,23 @@ export function buildPlannerContext(
 
   if (volumeMap.trim()) slots.arcFocus = volumeMap.trim();
 
-  const roles = shouldUseLegacyRoles(state)
-    ? parseRoles(bb.roles ?? "")
-    : renderCodexRolesForPlanner(revealedCodex);
-  const proto = protagonistName(bb.bookRules ?? "");
-  const protoRole = roles.find((role) => role.name === proto) ?? roles.find((role) => role.tier === "major");
+  const roles = renderCodexRolesForPlanner(revealedCodex);
   const characters = resolveChars(effectiveReadModel, state);
+  const protoChar = characters.find((character) => character.role === "protagonist");
+  const protoRole = roles.find((role) => role.name === protoChar?.name)
+    ?? roles.find((role) => role.tier === "major");
   const summaries = resolveSummaries(effectiveReadModel, state);
   const hooks = resolveHooks(effectiveReadModel, state);
 
-  const protoChar = characters.find((character) =>
-    character.role === "protagonist"
-    || (!!proto && character.name === proto)
-    || (!!protoRole && character.name === protoRole.name),
-  );
+  const resolvedProtoChar = protoChar
+    ?? characters.find((character) => !!protoRole && character.name === protoRole.name);
   const protoRoleState = protoRole
     ? extractSection(protoRole.content, "当前现状") ?? protoRole.content
     : undefined;
   const protoParts = [
     protoRoleState,
-    protoChar?.currentState,
-    protoChar?.currentLocation ? `位置：${protoChar.currentLocation}` : undefined,
+    resolvedProtoChar?.currentState,
+    resolvedProtoChar?.currentLocation ? `位置：${resolvedProtoChar.currentLocation}` : undefined,
   ].filter((part): part is string => !!part);
   if (protoParts.length) slots.protagonistState = protoParts.join("\n");
 
