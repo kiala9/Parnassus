@@ -6,6 +6,7 @@
  * serialization parity (JSON newline rules, path shapes, filename helpers).
  */
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   CodexAutoJournalEntrySchema,
   CodexChangeProposalSchema,
@@ -167,16 +168,41 @@ export interface CodexEntryTransition {
  *
  * Create (no before): after.version must be 1.
  * Update (before set): same kind; after.version === before.version + 1.
+ *
+ * Same-id consecutive chains (e.g. v1→v2, v2→v3) are accepted: each
+ * `before` becomes a unique history file, and only the **last** transition
+ * for that id emits the canonical entry file (so mergeTransactionFileRecords
+ * sees no exact-duplicate canonical). Different ids may interleave.
+ * Fail-closed on discontinuous chains, duplicate before versions, forks/
+ * rollbacks, id/kind mismatches, create not first for an id, and any
+ * would-be duplicate canonical path in the planned output.
+ *
+ * Chain continuation requires **full** canonical equality of
+ * `next.before` vs `previous.after` (id/kind/version/data/status/timestamps/
+ * source/… via isDeepStrictEqual) — version+kind alone is not enough
+ * (blocks v2A→v2B content swap at the same version).
+ *
+ * Does not mutate `transitions` or its entries.
  */
 export function planCodexEntryFileRecords(
   transitions: readonly CodexEntryTransition[],
 ): BookTransactionPrepareFileInput[] {
-  const out: BookTransactionPrepareFileInput[] = [];
+  // Pass 1: parse + per-step validation; record last index per id.
+  type ParsedStep = {
+    readonly index: number;
+    readonly id: string;
+    readonly before: CodexEntry | null;
+    readonly after: CodexEntry;
+  };
+  const steps: ParsedStep[] = [];
+  const lastIndexById = new Map<string, number>();
+
   for (let i = 0; i < transitions.length; i++) {
     const t = transitions[i]!;
     const after = CodexEntrySchema.parse(t.after);
+    let before: CodexEntry | null = null;
     if (t.before != null) {
-      const before = CodexEntrySchema.parse(t.before);
+      before = CodexEntrySchema.parse(t.before);
       if (before.id !== after.id) {
         throw new BookTransactionFilePlanError(
           "codex_id_mismatch",
@@ -196,21 +222,97 @@ export function planCodexEntryFileRecords(
             + `(got ${before.version} → ${after.version})`,
         );
       }
-      out.push({
-        path: withSafePath(codexHistoryRelativePath(before.id, before.version)),
-        content: codexJsonBytes(before),
-      });
     } else if (after.version !== 1) {
       throw new BookTransactionFilePlanError(
         "codex_create_version",
         `planCodexEntryFileRecords[${i}]: create requires after.version === 1 (got ${after.version})`,
       );
     }
-    out.push({
-      path: withSafePath(codexEntryRelativePath(after.id)),
-      content: codexJsonBytes(after),
-    });
+    steps.push({ index: i, id: after.id, before, after });
+    lastIndexById.set(after.id, i);
   }
+
+  // Pass 2: same-id chain continuity (create-only-first, no gaps/forks/rollbacks).
+  const chainTailById = new Map<string, CodexEntry>();
+  const historyVersionsById = new Map<string, Set<number>>();
+
+  for (const step of steps) {
+    const prev = chainTailById.get(step.id);
+    if (step.before == null) {
+      // Create must be the first step for this id in the batch.
+      if (prev !== undefined) {
+        throw new BookTransactionFilePlanError(
+          "codex_create_not_first",
+          `planCodexEntryFileRecords[${step.index}]: create is not first for id ${step.id}`,
+        );
+      }
+    } else {
+      // Duplicate before.version first (fork from the same history slot).
+      let versions = historyVersionsById.get(step.id);
+      if (!versions) {
+        versions = new Set();
+        historyVersionsById.set(step.id, versions);
+      }
+      if (versions.has(step.before.version)) {
+        throw new BookTransactionFilePlanError(
+          "codex_duplicate_before_version",
+          `planCodexEntryFileRecords[${step.index}]: duplicate before.version `
+            + `${step.before.version} for id ${step.id}`,
+        );
+      }
+      versions.add(step.before.version);
+
+      if (prev !== undefined) {
+        // Continuation: next.before must be the full previous after (not only
+        // version/kind). Prevents same-version content forks (v2A vs v2B).
+        if (!isDeepStrictEqual(step.before, prev)) {
+          throw new BookTransactionFilePlanError(
+            "codex_chain_discontinuous",
+            `planCodexEntryFileRecords[${step.index}]: chain for ${step.id} discontinuous `
+              + `(next before is not deep-equal to previous after; `
+              + `prev after.version=${prev.version} kind=${prev.kind}, `
+              + `next before.version=${step.before.version} kind=${step.before.kind})`,
+          );
+        }
+      }
+    }
+
+    chainTailById.set(step.id, step.after);
+  }
+
+  // Pass 3: emit history for every before; canonical only on last step per id.
+  const out: BookTransactionPrepareFileInput[] = [];
+  const plannedPaths = new Set<string>();
+
+  const pushUnique = (
+    index: number,
+    record: BookTransactionPrepareFileInput,
+  ): void => {
+    if (plannedPaths.has(record.path)) {
+      throw new BookTransactionFilePlanError(
+        "codex_duplicate_canonical",
+        `planCodexEntryFileRecords[${index}]: duplicate planned path "${record.path}"`,
+      );
+    }
+    plannedPaths.add(record.path);
+    out.push(record);
+  };
+
+  for (const step of steps) {
+    if (step.before != null) {
+      pushUnique(step.index, {
+        path: withSafePath(codexHistoryRelativePath(step.before.id, step.before.version)),
+        content: codexJsonBytes(step.before),
+      });
+    }
+    if (lastIndexById.get(step.id) === step.index) {
+      pushUnique(step.index, {
+        path: withSafePath(codexEntryRelativePath(step.after.id)),
+        content: codexJsonBytes(step.after),
+      });
+    }
+  }
+
   return out;
 }
 

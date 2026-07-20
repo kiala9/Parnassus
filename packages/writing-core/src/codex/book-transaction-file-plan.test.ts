@@ -221,6 +221,220 @@ describe("book-transaction-file-plan (pure, zero IO)", () => {
         /path segment exceeds|path_segment_too_long/i,
       );
     });
+
+    it("accepts same-id consecutive transition chains with unique histories and one final canonical", () => {
+      const v1 = character("codex:character:chain", 1, "一");
+      const v2 = character("codex:character:chain", 2, "二");
+      const v3 = character("codex:character:chain", 3, "三");
+      const transitions = [
+        { before: v1, after: v2 },
+        { before: v2, after: v3 },
+      ] as const;
+      const snap = structuredClone(transitions);
+
+      const files = planCodexEntryFileRecords(transitions);
+
+      expect(transitions).toEqual(snap);
+      expect(files.map((f) => f.path)).toEqual([
+        codexHistoryRelativePath(v1.id, 1),
+        codexHistoryRelativePath(v2.id, 2),
+        codexEntryRelativePath(v3.id),
+      ]);
+      expect(
+        CodexEntrySchema.parse(JSON.parse((files[0] as { content: string }).content)).version,
+      ).toBe(1);
+      expect(
+        CodexEntrySchema.parse(JSON.parse((files[1] as { content: string }).content)).version,
+      ).toBe(2);
+      expect(
+        CodexEntrySchema.parse(JSON.parse((files[2] as { content: string }).content)).version,
+      ).toBe(3);
+      // Single-transition byte/order contract still holds for a lone update.
+      const single = planCodexEntryFileRecords([{ before: v1, after: v2 }]);
+      expect(single.map((f) => f.path)).toEqual([
+        codexHistoryRelativePath(v1.id, 1),
+        codexEntryRelativePath(v2.id),
+      ]);
+      expect((single[0] as { content: string }).content).toBe(codexJsonBytes(v1));
+      expect((single[1] as { content: string }).content).toBe(codexJsonBytes(v2));
+      // Chain output merges without exact-duplicate paths.
+      expect(() => mergeTransactionFileRecords([files])).not.toThrow();
+    });
+
+    it("allows interleaved different ids; each id still one final canonical", () => {
+      const a1 = character("codex:character:a-chain", 1, "a1");
+      const a2 = character("codex:character:a-chain", 2, "a2");
+      const a3 = character("codex:character:a-chain", 3, "a3");
+      const b1 = character("codex:character:b-chain", 1, "b1");
+      const files = planCodexEntryFileRecords([
+        { before: a1, after: a2 },
+        { after: b1 },
+        { before: a2, after: a3 },
+      ]);
+      expect(files.map((f) => f.path)).toEqual([
+        codexHistoryRelativePath(a1.id, 1),
+        codexEntryRelativePath(b1.id),
+        codexHistoryRelativePath(a2.id, 2),
+        codexEntryRelativePath(a3.id),
+      ]);
+      expect(() => mergeTransactionFileRecords([files])).not.toThrow();
+    });
+
+    it("create-then-update chain emits history for create result only once as history on step 2", () => {
+      const v1 = character("codex:character:create-chain", 1, "new");
+      const v2 = character("codex:character:create-chain", 2, "upd");
+      const files = planCodexEntryFileRecords([
+        { after: v1 },
+        { before: v1, after: v2 },
+      ]);
+      expect(files.map((f) => f.path)).toEqual([
+        codexHistoryRelativePath(v1.id, 1),
+        codexEntryRelativePath(v2.id),
+      ]);
+      expect((files[1] as { content: string }).content).toBe(codexJsonBytes(v2));
+    });
+
+    it("fail-closed on discontinuous chain, duplicate before version, fork/rollback, create not first", () => {
+      const v1 = character("codex:character:bad-chain", 1, "a");
+      const v2 = character("codex:character:bad-chain", 2, "b");
+      const v3 = character("codex:character:bad-chain", 3, "c");
+      const v4 = character("codex:character:bad-chain", 4, "d");
+
+      // Gap: after v2 then before v3+1 without v2→v3 link (before is v3, prev after is v2 — wait continuous)
+      // Discontinuous: v1→v2 then v3→v4 (before.version 3 !== prev after 2)
+      expect(() =>
+        planCodexEntryFileRecords([
+          { before: v1, after: v2 },
+          { before: v3, after: v4 },
+        ]),
+      ).toThrowError(
+        expect.objectContaining({
+          code: "codex_chain_discontinuous",
+        }),
+      );
+
+      // Duplicate before.version (fork from same version)
+      const v2alt = character("codex:character:bad-chain", 2, "b-alt");
+      expect(() =>
+        planCodexEntryFileRecords([
+          { before: v1, after: v2 },
+          { before: v1, after: v2alt },
+        ]),
+      ).toThrowError(
+        expect.objectContaining({
+          code: "codex_duplicate_before_version",
+        }),
+      );
+
+      // Rollback: v1→v2 then pretends before is v1 again after already advanced
+      // (same as duplicate before). Explicit lower version:
+      expect(() =>
+        planCodexEntryFileRecords([
+          { before: v2, after: v3 },
+          { before: v1, after: v2 },
+        ]),
+      ).toThrowError(
+        expect.objectContaining({
+          code: "codex_chain_discontinuous",
+        }),
+      );
+
+      // Create not first for id
+      expect(() =>
+        planCodexEntryFileRecords([
+          { before: v1, after: v2 },
+          { after: character("codex:character:bad-chain", 1, "again") },
+        ]),
+      ).toThrowError(
+        expect.objectContaining({
+          code: "codex_create_not_first",
+        }),
+      );
+    });
+
+    it("fail-closed on id/kind mismatch still holds inside multi-step batch", () => {
+      const a1 = character("codex:character:m1", 1, "a");
+      const a2 = character("codex:character:m1", 2, "b");
+      const other = character("codex:character:m2", 2, "x");
+      expect(() =>
+        planCodexEntryFileRecords([
+          { before: a1, after: a2 },
+          { before: a1, after: other },
+        ]),
+      ).toThrow(/before\.id|codex_id_mismatch/i);
+
+      const wrongKind = CodexEntrySchema.parse({
+        ...character("codex:character:m1", 2, "b"),
+        kind: "glossary",
+        data: { fields: {} },
+      });
+      expect(() =>
+        planCodexEntryFileRecords([{ before: a1, after: wrongKind }]),
+      ).toThrowError(expect.objectContaining({ code: "codex_kind_mismatch" }));
+    });
+
+    it("fail-closed when same-version before is not deep-equal to previous after (v2A vs v2B data fork)", () => {
+      const id = "codex:character:v2-fork";
+      const v1 = character(id, 1, "base");
+      const v2A = character(id, 2, "A-city");
+      const v2B = character(id, 2, "B-city"); // same id/version/kind, different data
+      const v3 = character(id, 3, "C-city");
+
+      // Each transition is valid in isolation (version+1, kind stable).
+      expect(() => planCodexEntryFileRecords([{ before: v1, after: v2A }])).not.toThrow();
+      expect(() => planCodexEntryFileRecords([{ before: v2B, after: v3 }])).not.toThrow();
+
+      // Chain seam: next.before must deep-equal previous.after — v2B ≠ v2A.
+      expect(() =>
+        planCodexEntryFileRecords([
+          { before: v1, after: v2A },
+          { before: v2B, after: v3 },
+        ]),
+      ).toThrowError(
+        expect.objectContaining({
+          code: "codex_chain_discontinuous",
+          message: expect.stringMatching(/deep-equal|discontinuous/i),
+        }),
+      );
+    });
+
+    it("fail-closed on cross-step kind seam: each step self-valid, seam deep-equal rejects kind swap", () => {
+      // Step1: character v1→v2 (self-valid). Step2: forge before as same
+      // id/version but kind glossary, then glossary v2→v3 (self-valid).
+      // Seam rejects because character v2 is not deep-equal to glossary v2.
+      const id = "codex:character:kind-seam";
+      const v1 = character(id, 1, "here");
+      const v2Char = character(id, 2, "there");
+      const v2Glossary = CodexEntrySchema.parse({
+        ...v2Char,
+        kind: "glossary",
+        data: { fields: { note: "forged" } },
+      });
+      const v3Glossary = CodexEntrySchema.parse({
+        ...v2Glossary,
+        version: 3,
+        data: { fields: { note: "next" } },
+      });
+
+      expect(() =>
+        planCodexEntryFileRecords([{ before: v1, after: v2Char }]),
+      ).not.toThrow();
+      expect(() =>
+        planCodexEntryFileRecords([{ before: v2Glossary, after: v3Glossary }]),
+      ).not.toThrow();
+
+      expect(() =>
+        planCodexEntryFileRecords([
+          { before: v1, after: v2Char },
+          { before: v2Glossary, after: v3Glossary },
+        ]),
+      ).toThrowError(
+        expect.objectContaining({
+          code: "codex_chain_discontinuous",
+          message: expect.stringMatching(/kind=character.*kind=glossary|deep-equal|discontinuous/i),
+        }),
+      );
+    });
   });
 
   describe("B) proposal writes", () => {
