@@ -1,0 +1,1057 @@
+/**
+ * Filesystem transaction manifest kernel (P9).
+ *
+ * Layout:
+ *   <bookRoot>/.swarm/transactions/<txId>/manifest.json
+ *   <bookRoot>/.swarm/transactions/<txId>/staged/<relative-target-path>
+ *
+ * Owns only durable file apply/recover for checksummed payloads and
+ * tombstones. Does not touch CodexStore / ProposalStore / Pipeline memory.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+  type Dirent,
+} from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  BookTransactionManifestSchema,
+  CodexMutationIntentSchema,
+  type BookTransactionFileRecord,
+  type BookTransactionManifest,
+  type CodexMutationIntent,
+} from "@muses/writing-contracts";
+
+// ── public types ───────────────────────────────────────────────────────
+
+export type BookTransactionFaultPhase =
+  | "after_prepared"
+  | "after_committing"
+  | "before_target"
+  | "after_target"
+  | "after_committed";
+
+export interface BookTransactionFaultContext {
+  readonly phase: BookTransactionFaultPhase;
+  readonly txId: string;
+  readonly path?: string;
+  readonly index?: number;
+  readonly manifestPath: string;
+}
+
+export type BookTransactionFaultHook = (
+  ctx: BookTransactionFaultContext,
+) => void;
+
+export type BookTransactionPrepareFileInput =
+  | {
+      readonly path: string;
+      readonly content: string | Uint8Array;
+      readonly tombstone?: false;
+    }
+  | {
+      readonly path: string;
+      readonly tombstone: true;
+    };
+
+export interface BookTransactionPrepareInput {
+  readonly id: string;
+  readonly bookId: string;
+  readonly intents?: readonly unknown[];
+  readonly createdAt?: string;
+  readonly files: readonly BookTransactionPrepareFileInput[];
+}
+
+export interface BookTransactionRecoverResult {
+  readonly recovered: readonly string[];
+  readonly failed: readonly {
+    readonly txId: string;
+    readonly error: string;
+  }[];
+}
+
+/**
+ * Durability / fsync observation seam (tests assert ordering).
+ * Production uses real fsync; inject to record or fault-inject.
+ */
+export type BookTransactionDurabilityEvent =
+  | {
+      readonly op: "fsync_file";
+      readonly path: string;
+      readonly tag: string;
+    }
+  | {
+      readonly op: "fsync_dir";
+      readonly path: string;
+      readonly tag: string;
+    }
+  | {
+      readonly op: "rename";
+      readonly from: string;
+      readonly to: string;
+      readonly tag: string;
+    }
+  | {
+      readonly op: "unlink";
+      readonly path: string;
+      readonly tag: string;
+    };
+
+export type BookTransactionDurabilityHook = (
+  event: BookTransactionDurabilityEvent,
+) => void;
+
+export interface BookTransactionManifestStoreOptions {
+  readonly bookRoot: string;
+  readonly now?: () => string;
+  /** Injectable fault hooks at each durable boundary (tests / crash sim). */
+  readonly onFault?: BookTransactionFaultHook;
+  /**
+   * Optional durability observer / injector. Called around real fsync/rename.
+   * When provided, real fsync still runs unless `skipNativeFsync` is true.
+   */
+  readonly onDurability?: BookTransactionDurabilityHook;
+  /** Test-only: skip native fsync (still emit onDurability events). */
+  readonly skipNativeFsync?: boolean;
+}
+
+// ── helpers ────────────────────────────────────────────────────────────
+
+function sha256Hex(bytes: Uint8Array | string): string {
+  const h = createHash("sha256");
+  h.update(typeof bytes === "string" ? Buffer.from(bytes, "utf8") : Buffer.from(bytes));
+  return h.digest("hex");
+}
+
+function assertSafeTxId(txId: string): void {
+  if (
+    typeof txId !== "string"
+    || txId.length === 0
+    || txId.includes("/")
+    || txId.includes("\\")
+    || txId.includes("..")
+    || txId.includes(":")
+    || txId.includes("\0")
+  ) {
+    throw new Error(`BookTransactionManifestStore: unsafe txId "${txId}"`);
+  }
+}
+
+/**
+ * Portable collision key: Unicode NFC + dependency-free case-fold approximation.
+ *
+ * Fold: NFC → toUpperCase → toLowerCase → map ß→ss → NFC.
+ * Catches ASCII case, Greek final-sigma (σ/ς), and German sharp-s forms:
+ * ß, SS, and capital sharp S ẞ (which upper/lower alone leaves as ß while
+ * SS becomes ss). Not a full Unicode CaseFold, but closes the known gap.
+ */
+export function portablePathKey(relativePath: string): string {
+  return relativePath
+    .normalize("NFC")
+    .toUpperCase()
+    .toLowerCase()
+    // Capital sharp S ẞ → upper/lower yields ß; SS → ss. Force both to ss.
+    .replaceAll("\u00df", "ss")
+    .normalize("NFC");
+}
+
+/** True when a path segment is illegal on Windows / ADS / control chars. */
+function assertLegalPathSegment(seg: string, raw: string): void {
+  if (seg.length === 0) {
+    throw new Error(
+      `BookTransactionManifestStore: target path has empty segment: ${raw}`,
+    );
+  }
+  if (seg === "." || seg === "..") {
+    throw new Error(
+      `BookTransactionManifestStore: target path must not contain traversal: ${raw}`,
+    );
+  }
+  // Colon → Windows drive / ADS stream (file:stream). Control chars banned.
+  if (/[:\x00-\x1f]/.test(seg)) {
+    throw new Error(
+      `BookTransactionManifestStore: target path segment has illegal character (colon/control): ${raw}`,
+    );
+  }
+  // Trailing dot or space is stripped/ambiguous on Windows.
+  if (/[.\s]$/.test(seg)) {
+    throw new Error(
+      `BookTransactionManifestStore: target path segment must not end with dot or space: ${raw}`,
+    );
+  }
+}
+
+/**
+ * Normalize + validate a book-root-relative target path.
+ * Rejects absolute, traversal, empty/illegal segments, duplicates (caller),
+ * and targets inside `.swarm/transactions/`.
+ * Chinese and other non-ASCII path segments remain allowed.
+ */
+export function normalizeBookRelativeTargetPath(raw: string): string {
+  if (typeof raw !== "string" || raw.length === 0 || raw.trim().length === 0) {
+    throw new Error("BookTransactionManifestStore: target path must be non-empty");
+  }
+  // Do not trim trailing spaces from the whole path — trailing space/dot on
+  // segments is illegal and must fail closed (Windows strips/ambiguates them).
+  if (isAbsolute(raw) || /^[A-Za-z]:[\\/]/.test(raw) || raw.startsWith("/")) {
+    throw new Error(
+      `BookTransactionManifestStore: target path must be book-root-relative (got absolute): ${raw}`,
+    );
+  }
+  // Normalize separators then drop a single leading ./
+  const posix = raw.replace(/\\/g, "/");
+  const cleaned = posix.replace(/^\.\//, "");
+  if (cleaned.length === 0 || cleaned.trim().length === 0) {
+    throw new Error("BookTransactionManifestStore: target path must be non-empty");
+  }
+  // Reject ADS / alternate stream syntax at path level (name:stream).
+  if (cleaned.includes(":")) {
+    throw new Error(
+      `BookTransactionManifestStore: target path must not contain colon (ADS/drive): ${raw}`,
+    );
+  }
+  const segments = cleaned.split("/");
+  for (const seg of segments) {
+    assertLegalPathSegment(seg, raw);
+  }
+  const relativePath = segments.join("/");
+  const lower = relativePath.toLowerCase();
+  if (
+    lower === ".swarm/transactions"
+    || lower.startsWith(".swarm/transactions/")
+  ) {
+    throw new Error(
+      `BookTransactionManifestStore: target path must not be transaction-internal: ${raw}`,
+    );
+  }
+  return relativePath;
+}
+
+function isEnoent(error: unknown): boolean {
+  return (
+    typeof error === "object"
+    && error !== null
+    && "code" in error
+    && (error as { code: unknown }).code === "ENOENT"
+  );
+}
+
+/**
+ * Walk bookRoot → target; refuse if the leaf or any *existing* ancestor is a
+ * symlink (prevents write-through / treating external symlink content as done).
+ */
+export function assertNoSymlinkAlongTarget(
+  bookRoot: string,
+  relativePath: string,
+): void {
+  const segments = relativePath.split("/").filter((s) => s.length > 0);
+  let cur = bookRoot;
+  for (let i = 0; i < segments.length; i++) {
+    cur = join(cur, segments[i]!);
+    let st;
+    try {
+      st = lstatSync(cur);
+    } catch (error) {
+      if (isEnoent(error)) {
+        // Remaining path does not exist — nothing left to inspect.
+        return;
+      }
+      throw error;
+    }
+    if (st.isSymbolicLink()) {
+      const hit = segments.slice(0, i + 1).join("/");
+      throw new Error(
+        `BookTransactionManifestStore: refusing symlink along target path at "${hit}" `
+          + `(target or parent must not be a symlink)`,
+      );
+    }
+  }
+}
+
+/**
+ * Fail-closed portable duplicate check (NFC + case-fold).
+ * `paths` are already normalizeBookRelativeTargetPath outputs.
+ */
+export function assertNoPortablePathCollisions(
+  paths: readonly string[],
+  context: string,
+): void {
+  const seen = new Map<string, string>();
+  for (const p of paths) {
+    const key = portablePathKey(p);
+    const prior = seen.get(key);
+    if (prior !== undefined && prior !== p) {
+      throw new Error(
+        `BookTransactionManifestStore.${context}: portable path collision `
+          + `"${prior}" vs "${p}" (NFC+case-fold)`,
+      );
+    }
+    if (prior === undefined) {
+      seen.set(key, p);
+    }
+  }
+}
+
+function toBuffer(content: string | Uint8Array): Buffer {
+  return typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content);
+}
+
+/**
+ * Windows does not support fsync on directories the same way POSIX does.
+ * Only swallow *that* platform limitation; other errors still throw.
+ */
+export function isWindowsDirectoryFsyncUnsupported(error: unknown): boolean {
+  if (process.platform !== "win32") return false;
+  if (typeof error !== "object" || error === null || !("code" in error)) {
+    return false;
+  }
+  const code = (error as { code: unknown }).code;
+  return (
+    code === "EINVAL"
+    || code === "ENOTSUP"
+    || code === "EPERM"
+    || code === "EBADF"
+    || code === "EISDIR"
+  );
+}
+
+// ── store ──────────────────────────────────────────────────────────────
+
+export class BookTransactionManifestStore {
+  private readonly bookRoot: string;
+  private readonly now: () => string;
+  private readonly onFault: BookTransactionFaultHook | undefined;
+  private readonly onDurability: BookTransactionDurabilityHook | undefined;
+  private readonly skipNativeFsync: boolean;
+
+  constructor(options: BookTransactionManifestStoreOptions) {
+    this.bookRoot = resolve(options.bookRoot);
+    this.now = options.now ?? (() => new Date().toISOString());
+    this.onFault = options.onFault;
+    this.onDurability = options.onDurability;
+    this.skipNativeFsync = options.skipNativeFsync === true;
+  }
+
+  // ── durability primitives ────────────────────────────────────────────
+
+  private emitDurability(event: BookTransactionDurabilityEvent): void {
+    if (this.onDurability) {
+      this.onDurability(event);
+    }
+  }
+
+  private fsyncOpenPath(absPath: string, tag: string): void {
+    this.emitDurability({ op: "fsync_file", path: absPath, tag });
+    if (this.skipNativeFsync) return;
+    const fd = openSync(absPath, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  private fsyncDirectory(dirPath: string, tag: string): void {
+    this.emitDurability({ op: "fsync_dir", path: dirPath, tag });
+    if (this.skipNativeFsync) return;
+    let fd: number | undefined;
+    try {
+      fd = openSync(dirPath, "r");
+      fsyncSync(fd);
+    } catch (error) {
+      if (isWindowsDirectoryFsyncUnsupported(error)) {
+        return;
+      }
+      throw error;
+    } finally {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore close after fsync failure
+        }
+      }
+    }
+  }
+
+  /**
+   * Create absDir and all missing ancestors with per-level durability:
+   * from the nearest existing ancestor, mkdir one level at a time, fsync the
+   * parent after each create, then fsync the new directory itself.
+   * Ensures nested staged trees / new target ancestors survive power loss
+   * before a later committed manifest.
+   */
+  private durableMkdirRecursive(absDir: string, tag: string): void {
+    const target = resolve(absDir);
+    if (existsSync(target)) {
+      // Ensure it is a directory; lstat avoids following a symlink escape.
+      const st = lstatSync(target);
+      if (st.isSymbolicLink()) {
+        throw new Error(
+          `BookTransactionManifestStore: refusing symlink directory ${target}`,
+        );
+      }
+      if (!st.isDirectory()) {
+        throw new Error(
+          `BookTransactionManifestStore: path exists and is not a directory: ${target}`,
+        );
+      }
+      return;
+    }
+
+    const missing: string[] = [];
+    let cur = target;
+    for (;;) {
+      missing.unshift(cur);
+      const parent = dirname(cur);
+      if (parent === cur) {
+        break;
+      }
+      if (existsSync(parent)) {
+        // Parent exists — refuse symlink parents (containment).
+        const st = lstatSync(parent);
+        if (st.isSymbolicLink()) {
+          throw new Error(
+            `BookTransactionManifestStore: refusing symlink ancestor ${parent}`,
+          );
+        }
+        break;
+      }
+      cur = parent;
+    }
+
+    for (const dir of missing) {
+      mkdirSync(dir);
+      // Durable dirent in parent first, then the new directory node itself.
+      this.fsyncDirectory(dirname(dir), `${tag}:mkdir_parent`);
+      this.fsyncDirectory(dir, `${tag}:mkdir_new`);
+    }
+  }
+
+  /**
+   * Write bytes, fsync file, fsync parent dir (staged payload durability).
+   */
+  private durableWriteFile(
+    absPath: string,
+    content: string | Uint8Array,
+    tag: string,
+  ): void {
+    this.durableMkdirRecursive(dirname(absPath), `${tag}:ancestors`);
+    if (typeof content === "string") {
+      writeFileSync(absPath, content, "utf8");
+    } else {
+      writeFileSync(absPath, content);
+    }
+    this.fsyncOpenPath(absPath, tag);
+    this.fsyncDirectory(dirname(absPath), `${tag}:parent`);
+  }
+
+  /**
+   * Atomic replace: write temp → fsync temp → rename → fsync parent dir.
+   */
+  private durableAtomicWrite(
+    absPath: string,
+    content: string | Uint8Array,
+    tag: string,
+  ): void {
+    this.durableMkdirRecursive(dirname(absPath), `${tag}:ancestors`);
+    const temp = join(
+      dirname(absPath),
+      `.tmp-${randomUUID()}-${process.pid}`,
+    );
+    try {
+      if (typeof content === "string") {
+        writeFileSync(temp, content, "utf8");
+      } else {
+        writeFileSync(temp, content);
+      }
+      this.fsyncOpenPath(temp, `${tag}:tmp`);
+      renameSync(temp, absPath);
+      this.emitDurability({
+        op: "rename",
+        from: temp,
+        to: absPath,
+        tag,
+      });
+      this.fsyncDirectory(dirname(absPath), `${tag}:parent`);
+    } catch (error) {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        // best-effort cleanup
+      }
+      throw error;
+    }
+  }
+
+  private durableAtomicWriteJson(
+    absPath: string,
+    value: unknown,
+    tag: string,
+  ): void {
+    this.durableAtomicWrite(
+      absPath,
+      `${JSON.stringify(value, null, 2)}\n`,
+      tag,
+    );
+  }
+
+  private durableUnlink(absPath: string, tag: string): void {
+    unlinkSync(absPath);
+    this.emitDurability({ op: "unlink", path: absPath, tag });
+    this.fsyncDirectory(dirname(absPath), `${tag}:parent`);
+  }
+
+  transactionsRoot(): string {
+    return join(this.bookRoot, ".swarm", "transactions");
+  }
+
+  txDir(txId: string): string {
+    assertSafeTxId(txId);
+    return join(this.transactionsRoot(), txId);
+  }
+
+  manifestPath(txId: string): string {
+    return join(this.txDir(txId), "manifest.json");
+  }
+
+  stagedDir(txId: string): string {
+    return join(this.txDir(txId), "staged");
+  }
+
+  stagedPayloadPath(txId: string, relativePath: string): string {
+    // Mirror relative path under staged/ (segments already validated).
+    return join(this.stagedDir(txId), ...relativePath.split("/"));
+  }
+
+  absTargetPath(relativePath: string): string {
+    const abs = resolve(this.bookRoot, ...relativePath.split("/"));
+    const rel = relative(this.bookRoot, abs);
+    if (
+      rel.startsWith("..")
+      || isAbsolute(rel)
+      || rel.split(sep).includes("..")
+    ) {
+      throw new Error(
+        `BookTransactionManifestStore: resolved target escaped bookRoot: ${relativePath}`,
+      );
+    }
+    return abs;
+  }
+
+  /**
+   * Fail-closed: refuse if bookRoot/.swarm or .swarm/transactions (or an
+   * optional deeper relative under them) is an existing symlink, so staged
+   * payloads / manifests cannot be written outside bookRoot.
+   */
+  assertInternalStorageSafe(txId?: string): void {
+    // Always inspect the storage spine (.swarm + transactions).
+    assertNoSymlinkAlongTarget(this.bookRoot, ".swarm/transactions");
+    if (txId !== undefined) {
+      assertSafeTxId(txId);
+      assertNoSymlinkAlongTarget(
+        this.bookRoot,
+        `.swarm/transactions/${txId}`,
+      );
+    }
+  }
+
+  readManifest(txId: string): BookTransactionManifest | null {
+    this.assertInternalStorageSafe(txId);
+    const p = this.manifestPath(txId);
+    if (!existsSync(p)) return null;
+    const raw = JSON.parse(readFileSync(p, "utf8")) as unknown;
+    return BookTransactionManifestSchema.parse(raw);
+  }
+
+  /**
+   * Validate all inputs, stage full payloads/tombstones with SHA-256,
+   * then atomically write status=prepared. Never mutates targets.
+   */
+  prepare(input: BookTransactionPrepareInput): BookTransactionManifest {
+    assertSafeTxId(input.id);
+    // Refuse storage symlink escape before any staging/mkdir.
+    this.assertInternalStorageSafe(input.id);
+    if (typeof input.bookId !== "string" || input.bookId.trim().length === 0) {
+      throw new Error("BookTransactionManifestStore.prepare: bookId required");
+    }
+    if (!Array.isArray(input.files)) {
+      throw new Error("BookTransactionManifestStore.prepare: files must be an array");
+    }
+
+    // Reject if tx already exists (any status).
+    if (existsSync(this.txDir(input.id))) {
+      throw new Error(
+        `BookTransactionManifestStore.prepare: transaction ${input.id} already exists`,
+      );
+    }
+
+    const intents: CodexMutationIntent[] = (input.intents ?? []).map((raw, i) => {
+      const parsed = CodexMutationIntentSchema.safeParse(raw);
+      if (!parsed.success) {
+        throw new Error(
+          `BookTransactionManifestStore.prepare: intents[${i}] invalid: ${parsed.error.message}`,
+        );
+      }
+      return parsed.data;
+    });
+
+    // Validate ALL paths first (zero staging on failure).
+    const normalizedPaths: string[] = [];
+    const seenExact = new Set<string>();
+    for (let i = 0; i < input.files.length; i++) {
+      const file = input.files[i]!;
+      const rel = normalizeBookRelativeTargetPath(file.path);
+      if (seenExact.has(rel)) {
+        throw new Error(
+          `BookTransactionManifestStore.prepare: duplicate target path ${rel}`,
+        );
+      }
+      seenExact.add(rel);
+      normalizedPaths.push(rel);
+
+      if ("tombstone" in file && file.tombstone === true) {
+        continue;
+      }
+      const content = (file as { content?: unknown }).content;
+      if (content === undefined || content === null) {
+        throw new Error(
+          `BookTransactionManifestStore.prepare: files[${i}] payload requires content`,
+        );
+      }
+      if (typeof content !== "string" && !(content instanceof Uint8Array)) {
+        throw new Error(
+          `BookTransactionManifestStore.prepare: files[${i}] content must be string|Uint8Array`,
+        );
+      }
+    }
+    // Portable collision (NFC + case-fold) — fail before any staging.
+    assertNoPortablePathCollisions(normalizedPaths, "prepare");
+
+    // Stage under a temp tx dir name, then rename into place with manifest —
+    // if anything fails mid-stage, clean the temp dir (targets untouched).
+    const finalDir = this.txDir(input.id);
+    const tempDir = join(
+      this.transactionsRoot(),
+      `.tmp-prepare-${input.id}-${randomUUID()}`,
+    );
+    // Durable spine + prepare temp tree (layer-by-layer fsync).
+    this.durableMkdirRecursive(this.transactionsRoot(), "tx_root");
+    this.durableMkdirRecursive(join(tempDir, "staged"), "prepare_temp");
+
+    const fileRecords: BookTransactionFileRecord[] = [];
+    try {
+      for (let i = 0; i < input.files.length; i++) {
+        const file = input.files[i]!;
+        const rel = normalizedPaths[i]!;
+        const stagedAbs = join(tempDir, "staged", ...rel.split("/"));
+        // Nested staged ancestors are created durably inside durableWriteFile.
+
+        if ("tombstone" in file && file.tombstone === true) {
+          // Empty staged marker; checksum of empty payload.
+          const empty = Buffer.alloc(0);
+          this.durableWriteFile(stagedAbs, empty, "staged");
+          fileRecords.push({
+            path: rel,
+            checksum: sha256Hex(empty),
+            tombstone: true,
+          });
+        } else {
+          const bytes = toBuffer(
+            (file as { content: string | Uint8Array }).content,
+          );
+          this.durableWriteFile(stagedAbs, bytes, "staged");
+          fileRecords.push({
+            path: rel,
+            checksum: sha256Hex(bytes),
+            tombstone: false,
+          });
+        }
+      }
+
+      const manifestInput = {
+        id: input.id,
+        bookId: input.bookId,
+        intents,
+        createdAt: input.createdAt ?? this.now(),
+        status: "prepared" as const,
+        files: fileRecords,
+      };
+      const manifest = BookTransactionManifestSchema.parse(manifestInput);
+      this.durableAtomicWriteJson(
+        join(tempDir, "manifest.json"),
+        manifest,
+        "manifest:prepared",
+      );
+
+      // Publish the prepared transaction directory (parent already durable).
+      renameSync(tempDir, finalDir);
+      this.emitDurability({
+        op: "rename",
+        from: tempDir,
+        to: finalDir,
+        tag: "tx_publish",
+      });
+      this.fsyncDirectory(this.transactionsRoot(), "tx_publish:parent");
+
+      this.fireHook({
+        phase: "after_prepared",
+        txId: input.id,
+        manifestPath: this.manifestPath(input.id),
+      });
+
+      return BookTransactionManifestSchema.parse(
+        JSON.parse(readFileSync(this.manifestPath(input.id), "utf8")),
+      );
+    } catch (error) {
+      try {
+        rmSync(tempDir, { recursive: true, force: true });
+      } catch {
+        // best-effort
+      }
+      // If rename already published, leave it — only clean temp.
+      // Validation/staging failures must never touch targets (they don't).
+      throw error;
+    }
+  }
+
+  /**
+   * Persist status=committing BEFORE first target mutation, apply each record
+   * idempotently, then status=committed and clean staged payloads.
+   */
+  commit(txId: string): BookTransactionManifest {
+    assertSafeTxId(txId);
+    this.assertInternalStorageSafe(txId);
+    const current = this.readManifest(txId);
+    if (!current) {
+      throw new Error(
+        `BookTransactionManifestStore.commit: transaction ${txId} not found`,
+      );
+    }
+    if (current.status === "committed") {
+      // Idempotent: ensure residual staging cleaned.
+      this.cleanupStaging(txId);
+      return current;
+    }
+    if (current.status !== "prepared" && current.status !== "committing") {
+      throw new Error(
+        `BookTransactionManifestStore.commit: unexpected status ${String((current as { status: string }).status)}`,
+      );
+    }
+
+    if ((current.files ?? []).length === 0) {
+      throw new Error(
+        `BookTransactionManifestStore.commit: cannot commit empty-files transaction ${txId}`,
+      );
+    }
+
+    let manifest = current;
+    if (manifest.status === "prepared") {
+      manifest = this.persistStatus(txId, manifest, "committing");
+      this.fireHook({
+        phase: "after_committing",
+        txId,
+        manifestPath: this.manifestPath(txId),
+      });
+    }
+
+    this.applyAllRecords(txId, manifest);
+
+    manifest = this.persistStatus(txId, manifest, "committed");
+    this.fireHook({
+      phase: "after_committed",
+      txId,
+      manifestPath: this.manifestPath(txId),
+    });
+    this.cleanupStaging(txId);
+    return BookTransactionManifestSchema.parse(
+      JSON.parse(readFileSync(this.manifestPath(txId), "utf8")),
+    );
+  }
+
+  /**
+   * Crash recovery over all transactions under `.swarm/transactions/`.
+   * - prepared  → discard staged transaction
+   * - committing → checksum/tombstone roll-forward then committed + cleanup
+   * - committed → cleanup residual staging
+   */
+  recoverAll(): BookTransactionRecoverResult {
+    // Spine first: if .swarm or transactions is a symlink, fail closed for
+    // the whole recovery pass (do not walk / mutate through the link).
+    try {
+      this.assertInternalStorageSafe();
+    } catch (e) {
+      return {
+        recovered: [],
+        failed: [
+          {
+            txId: ".swarm/transactions",
+            error: e instanceof Error ? e.message : String(e),
+          },
+        ],
+      };
+    }
+
+    const root = this.transactionsRoot();
+    if (!existsSync(root)) {
+      return { recovered: [], failed: [] };
+    }
+
+    const recovered: string[] = [];
+    const failed: { txId: string; error: string }[] = [];
+
+    const entries = readdirSync(root, { withFileTypes: true }) as Dirent[];
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const name = ent.name;
+      if (name.startsWith(".tmp-")) {
+        // Orphan prepare temp — discard only if not a symlink escape.
+        try {
+          assertNoSymlinkAlongTarget(
+            this.bookRoot,
+            `.swarm/transactions/${name}`,
+          );
+          rmSync(join(root, name), { recursive: true, force: true });
+          recovered.push(name);
+        } catch (e) {
+          failed.push({
+            txId: name,
+            error: e instanceof Error ? e.message : String(e),
+          });
+        }
+        continue;
+      }
+
+      try {
+        assertSafeTxId(name);
+      } catch {
+        failed.push({ txId: name, error: "unsafe txId directory name" });
+        continue;
+      }
+
+      try {
+        this.assertInternalStorageSafe(name);
+        this.recoverOne(name);
+        recovered.push(name);
+      } catch (e) {
+        failed.push({
+          txId: name,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+
+    return { recovered, failed };
+  }
+
+  // ── internals ────────────────────────────────────────────────────────
+
+  private recoverOne(txId: string): void {
+    const manifestPath = this.manifestPath(txId);
+    if (!existsSync(manifestPath)) {
+      // Final tx dir without manifest: fail loud and KEEP staged forensic
+      // evidence — never report as recovered / never rm the tree.
+      throw new Error(
+        `BookTransactionManifestStore.recover: missing manifest for ${txId}; `
+          + `retaining staged forensic evidence under ${this.txDir(txId)}`,
+      );
+    }
+    const manifest = this.readManifest(txId);
+    if (!manifest) {
+      throw new Error(
+        `BookTransactionManifestStore.recover: unreadable manifest for ${txId}; `
+          + `retaining forensic evidence`,
+      );
+    }
+
+    if (manifest.status === "prepared") {
+      rmSync(this.txDir(txId), { recursive: true, force: true });
+      this.fsyncDirectory(this.transactionsRoot(), "recover_discard:parent");
+      return;
+    }
+
+    if (manifest.status === "committing") {
+      this.applyAllRecords(txId, manifest);
+      this.persistStatus(txId, manifest, "committed");
+      // Staging removed only after committed is durable (inside cleanup after persist).
+      this.cleanupStaging(txId);
+      return;
+    }
+
+    if (manifest.status === "committed") {
+      this.cleanupStaging(txId);
+      return;
+    }
+
+    throw new Error(
+      `BookTransactionManifestStore.recover: unknown status for ${txId}`,
+    );
+  }
+
+  private persistStatus(
+    txId: string,
+    current: BookTransactionManifest,
+    status: "committing" | "committed",
+  ): BookTransactionManifest {
+    const next = BookTransactionManifestSchema.parse({
+      ...current,
+      status,
+      files: current.files,
+    });
+    // Tag encodes status so tests can assert committing fsync before targets.
+    this.durableAtomicWriteJson(
+      this.manifestPath(txId),
+      next,
+      `manifest:${status}`,
+    );
+    return next;
+  }
+
+  private applyAllRecords(
+    txId: string,
+    manifest: BookTransactionManifest,
+  ): void {
+    const files = manifest.files ?? [];
+    // Recovery / hand-edited manifests: fail closed on portable collisions.
+    const paths = files.map((f) => normalizeBookRelativeTargetPath(f.path));
+    assertNoPortablePathCollisions(paths, "recover");
+
+    for (let index = 0; index < files.length; index++) {
+      const record = files[index]!;
+      this.fireHook({
+        phase: "before_target",
+        txId,
+        path: record.path,
+        index,
+        manifestPath: this.manifestPath(txId),
+      });
+      this.applyOneRecord(txId, record);
+      this.fireHook({
+        phase: "after_target",
+        txId,
+        path: record.path,
+        index,
+        manifestPath: this.manifestPath(txId),
+      });
+    }
+  }
+
+  /**
+   * Idempotent apply:
+   * - refuse target or any existing parent symlink (no write-through / external "done")
+   * - tombstone: success when target absent (delete if present regular file)
+   * - payload: matching *regular-file* target checksum ⇒ already done;
+   *   else staged checksum must match then atomic rename/copy-to-target
+   * - neither matching target nor valid staged ⇒ fail loud
+   */
+  private applyOneRecord(
+    txId: string,
+    record: {
+      readonly path: string;
+      readonly checksum: string;
+      readonly tombstone?: boolean | undefined;
+    },
+  ): void {
+    const rel = normalizeBookRelativeTargetPath(record.path);
+    const targetAbs = this.absTargetPath(rel);
+    const stagedAbs = this.stagedPayloadPath(txId, rel);
+    const isTombstone = record.tombstone === true;
+
+    // Containment: no target/parent symlink before any read/write/delete.
+    assertNoSymlinkAlongTarget(this.bookRoot, rel);
+
+    if (isTombstone) {
+      let st;
+      try {
+        st = lstatSync(targetAbs);
+      } catch (error) {
+        if (isEnoent(error)) {
+          return; // already absent
+        }
+        throw error;
+      }
+      // assertNoSymlinkAlongTarget already refused symlinks; delete regular/file.
+      if (st.isSymbolicLink()) {
+        throw new Error(
+          `BookTransactionManifestStore: refusing to tombstone symlink target ${rel}`,
+        );
+      }
+      this.durableUnlink(targetAbs, "target_tombstone");
+      return;
+    }
+
+    // Payload: only treat a real regular file with matching checksum as done.
+    // Never follow a symlink to external content with the same checksum.
+    try {
+      const st = lstatSync(targetAbs);
+      if (st.isSymbolicLink()) {
+        throw new Error(
+          `BookTransactionManifestStore: refusing symlink target ${rel}`,
+        );
+      }
+      if (st.isFile()) {
+        const targetBytes = readFileSync(targetAbs);
+        if (sha256Hex(targetBytes) === record.checksum) {
+          return; // already applied (real file only)
+        }
+      }
+    } catch (error) {
+      if (!isEnoent(error)) {
+        throw error;
+      }
+      // absent — fall through to stage
+    }
+
+    if (!existsSync(stagedAbs)) {
+      throw new Error(
+        `BookTransactionManifestStore: committing ${txId} missing staged payload for ${rel} `
+          + `(target checksum mismatch or absent; cannot silently skip)`,
+      );
+    }
+
+    const stagedBytes = readFileSync(stagedAbs);
+    const stagedSum = sha256Hex(stagedBytes);
+    if (stagedSum !== record.checksum) {
+      throw new Error(
+        `BookTransactionManifestStore: staged checksum mismatch for ${rel} `
+          + `(expected ${record.checksum}, got ${stagedSum})`,
+      );
+    }
+
+    // Atomic place: write temp beside target, fsync, rename, fsync parent.
+    // Ancestors are created with layer-by-layer durability inside durableAtomicWrite.
+    assertNoSymlinkAlongTarget(this.bookRoot, rel);
+
+    this.durableAtomicWrite(targetAbs, stagedBytes, "target");
+  }
+
+  private cleanupStaging(txId: string): void {
+    // Only called after committed manifest is durable.
+    const staged = this.stagedDir(txId);
+    if (existsSync(staged)) {
+      rmSync(staged, { recursive: true, force: true });
+      this.emitDurability({
+        op: "unlink",
+        path: staged,
+        tag: "staging_cleanup",
+      });
+      this.fsyncDirectory(this.txDir(txId), "staging_cleanup:parent");
+    }
+  }
+
+  private fireHook(ctx: BookTransactionFaultContext): void {
+    if (!this.onFault) return;
+    this.onFault(ctx);
+  }
+}
