@@ -12,7 +12,7 @@ import {
 import { CodexStore } from "./fs-codex-store.js";
 import { seedCodexFromRuntime } from "./seed.js";
 import { projectCodexToRuntimeState } from "./project.js";
-import { routeDelta } from "./route-delta.js";
+import { routeDelta, routeDeltaFromEntries } from "./route-delta.js";
 
 const dirs: string[] = [];
 function tmpStore(): CodexStore {
@@ -75,6 +75,15 @@ describe("routeDelta (HR1)", () => {
     routeDelta(charUpsertDelta(), store);
     expect(store.get("codex:character:lin")?.version).toBe(before);
     expect(store.get("codex:character:lin")?.name).toBe("林");
+  });
+
+  it("entry-based pure seam is equivalent to the store wrapper", () => {
+    const store = seededStore();
+    const delta = charUpsertDelta();
+
+    expect(routeDeltaFromEntries(delta, store.list())).toEqual(
+      routeDelta(delta, store),
+    );
   });
 
   it("preview == post-commit recompute (bela watchpoint)", () => {

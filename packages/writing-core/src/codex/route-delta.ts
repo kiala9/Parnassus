@@ -455,14 +455,15 @@ function secretSetStatusOp(
 }
 
 /**
- * HR1: split a reconciler delta into codex identity/depth ops + a runtimeDelta.
- * `routeDelta` is pure - it reads `store` but never writes it. The runtimeDelta
- * upserts carry full projected records so unchanged `applyDelta` wholesale
- * replace stays correct. Codex ops are emitted only for codex-owned changes.
+ * Pure HR1 router over a caller-owned canonical Codex snapshot.
+ *
+ * The explicit entry boundary lets manifest transactions route a delta against
+ * a planned post-checkpoint state without mutating the live CodexStore first.
  */
-export function routeDelta(delta: RuntimeStateDelta, store: CodexStore): RoutedDelta {
-  const entries = store.list();
-
+export function routeDeltaFromEntries(
+  delta: RuntimeStateDelta,
+  entries: readonly CodexEntry[],
+): RoutedDelta {
   const charUpserts = delta.characterOps?.upsert ?? [];
   const hookUpserts = delta.hookOps?.upsert ?? [];
   const charRemoves = delta.characterOps?.remove ?? [];
@@ -511,4 +512,12 @@ export function routeDelta(delta: RuntimeStateDelta, store: CodexStore): RoutedD
   };
 
   return { codexOps, runtimeDelta };
+}
+
+/**
+ * Compatibility wrapper for callers that already own a CodexStore. It reads a
+ * snapshot once and delegates to the pure entry-based router; it never writes.
+ */
+export function routeDelta(delta: RuntimeStateDelta, store: CodexStore): RoutedDelta {
+  return routeDeltaFromEntries(delta, store.list());
 }
