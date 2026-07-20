@@ -38,6 +38,8 @@ export * from "./codex/codex-proposal-resolution.js";
 export * from "./codex/codex-proposal-review-plan.js";
 export * from "./codex/codex-proposal-review-service.js";
 export * from "./codex/codex-auto-journal.js";
+export * from "./codex/codex-auto-rewind.js";
+export * from "./codex/codex-proposal-rewind.js";
 export * from "./codex/checkpoint-codex-op.js";
 export * from "./codex/roles-source.js";
 export {
