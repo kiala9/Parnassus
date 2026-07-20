@@ -49,7 +49,13 @@ import { getModels } from '@earendil-works/pi-ai'
 import type { ModelEntry } from '../shared/ipc-contract'
 import { PipelineHost } from './pipeline-host'
 import { resolveOutlineAgentRoute } from './outline-agent-route'
-import { AgentRegistry, installLlmKeepAliveDispatcher, type AgentContext } from '@muses/writing-core'
+import {
+  AgentRegistry,
+  installLlmKeepAliveDispatcher,
+  isCodexRevealed,
+  renderCodexBookRules,
+  type AgentContext,
+} from '@muses/writing-core'
 import { OutlinerAgent } from '@muses/writing-agents'
 import type { DraftProposal } from '@muses/writing-contracts'
 import { maybeSeedTestProvider } from './dev-seed'
@@ -287,10 +293,22 @@ void app.whenReady().then(async () => {
     getBookBibleSummary: (bookId) => {
       const current = bookManager.getCurrent()
       if (current?.summary.bookId !== bookId) return ''
-      const rt = current.pipeline.runtimeState() as
-        | { bookBible?: { storyFrame?: string; volumeMap?: string; bookRules?: string } }
-        | undefined
-      return composeBibleSummary(rt?.bookBible)
+      const rt = current.pipeline.runtimeState()
+      // World rules are narrative truth and come from Codex (reveal-filtered),
+      // not from bookBible.bookRules. Story frame / volume map remain author
+      // documents. Projected here so composeBibleSummary stays a pure renderer.
+      const revealed = current.codexStore
+        .list()
+        .filter(
+          (entry) =>
+            entry.status !== 'archived'
+            && isCodexRevealed(entry, rt.worldClock.currentChapter),
+        )
+      return composeBibleSummary({
+        storyFrame: rt.bookBible?.storyFrame ?? '',
+        volumeMap: rt.bookBible?.volumeMap ?? '',
+        bookRules: renderCodexBookRules(revealed),
+      })
     },
   })
   wireScratchpadHandlers({

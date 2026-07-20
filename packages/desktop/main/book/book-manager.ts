@@ -33,6 +33,7 @@ import {
   AuthorCodexBookMismatchError,
   commitAuthorCodexTransactionWith,
   type AuthorCodexCommitInput,
+  type AuthorCodexCommitStores,
 } from './author-codex-commit'
 import * as writingAgents from '@muses/writing-agents'
 import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
@@ -109,7 +110,6 @@ export {
   type AuthorCodexCommitInput,
   type AuthorCodexCommitStores,
 } from './author-codex-commit'
-
 export interface BookManager {
   getCurrent(): BookView | null
   open(path: string): Promise<BookSummary>
@@ -919,14 +919,16 @@ class DefaultBookManager implements BookManager {
     if (current === null || currentBookId !== input.bookId) {
       throw new AuthorCodexBookMismatchError(input.bookId, currentBookId)
     }
-    return commitAuthorCodexTransactionWith(
-      {
-        codexStore: current.codexStore,
-        manifestStore: current.transactionManifestStore,
-        coordinator: current.transactionCoordinator,
-      },
-      input,
-    )
+    return commitAuthorCodexTransactionWith(this.authorCodexStores(current), input)
+  }
+
+  /** The retained per-book identities every Codex commit must run against. */
+  private authorCodexStores(instance: ManagedBookInstance): AuthorCodexCommitStores {
+    return {
+      codexStore: instance.codexStore,
+      manifestStore: instance.transactionManifestStore,
+      coordinator: instance.transactionCoordinator,
+    }
   }
 
   setRunBindingsProbe(probe: (bookId: string) => boolean): void {

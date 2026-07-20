@@ -1,9 +1,24 @@
 import type { CodexEntry } from "@muses/writing-contracts";
 import type { ParsedRole } from "../memory/bible.js";
 
+/** Per-patch rule-writeback entries share this id prefix. */
+const RULE_WRITEBACK_ID_PREFIX = "codex:world_rule:rule-writeback:";
+
 export function renderCodexForWriter(entries: readonly CodexEntry[]): string[] {
   const lines: string[] = [];
-  for (const e of entries) {
+  // World rules are emitted in deterministic order for the same reason the
+  // other two renderers are; non-world_rule entries keep their input order.
+  //
+  // Done by refilling the world_rule SLOTS rather than sorting the whole array:
+  // a comparator that returns 0 for every non-world_rule pair is not transitive,
+  // so `sort` could leave two world rules unordered whenever a character sat
+  // between them.
+  const sortedWorldRules = orderedWorldRules(entries);
+  let nextWorldRule = 0;
+  const ordered = entries.map((entry) =>
+    entry.kind === "world_rule" ? sortedWorldRules[nextWorldRule++]! : entry,
+  );
+  for (const e of ordered) {
     if (e.kind === "character") {
       const d = e.data;
       if (d.motivation) {
@@ -32,9 +47,15 @@ export function renderCodexVoiceForAuditor(entries: readonly CodexEntry[]): stri
   return lines.join("\n");
 }
 
+/**
+ * Structured world rules. NEVER suppressed — a migrated per-patch entry's
+ * constraints are the only way structured readers can see a legacy applied
+ * rule, since the aggregate's own `constraints` stay empty until a reconcile
+ * pass fills them.
+ */
 export function renderCodexConstraintsForPlanner(entries: readonly CodexEntry[]): string {
   const lines: string[] = [];
-  for (const e of entries) {
+  for (const e of orderedWorldRules(entries)) {
     if (e.kind !== "world_rule") continue;
     if (e.data.constraints.length) lines.push(`- ${e.name}：${e.data.constraints.join("；")}`);
     if (e.data.forbiddenAbilities?.length) lines.push(`- 禁用能力：${e.data.forbiddenAbilities.join("、")}`);
@@ -55,10 +76,72 @@ export function renderCodexConstraintsForPlanner(entries: readonly CodexEntry[])
  *
  * Deliberately unsliced — callers apply their own excerpt budget.
  */
+/** Aggregate entry the legacy migration / Architect own; rendered first. */
+const BASE_BOOK_RULES_ID = "codex:world_rule:book-rules";
+
+/**
+ * Deterministic order: the aggregate book-rules entry first, then everything
+ * else by id. CodexStore hydrates from an unsorted `readdirSync` and `list()`
+ * returns map insertion order, so without this the rendered rules text reorders
+ * between reloads once per-rule entries exist.
+ */
+function orderedWorldRules(entries: readonly CodexEntry[]): CodexEntry[] {
+  return entries
+    .filter((e) => e.kind === "world_rule")
+    .sort((a, b) => {
+      if (a.id === BASE_BOOK_RULES_ID) return b.id === BASE_BOOK_RULES_ID ? 0 : -1;
+      if (b.id === BASE_BOOK_RULES_ID) return 1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+}
+
+/**
+ * Compatibility bridge for MIGRATED per-patch rule entries only.
+ *
+ * A book that was migrated before P5 has its applied rule-writeback marker
+ * lines sitting inside the aggregate entry's `raw` prose. The backfill also
+ * creates a per-patch entry so structured readers can finally see those rules —
+ * which would make raw readers render the same line twice. This suppresses the
+ * per-patch RAW (never its constraints) when the line is already visible via
+ * the aggregate.
+ *
+ * Deliberately narrow:
+ * - only `source: "migrated"` entries; live `reconciler` entries are never
+ *   suppressed, because their text was never written into the aggregate;
+ * - the aggregate must itself be renderable (non-archived). The guarantee lives
+ *   HERE rather than relying on callers to pre-filter, so handing this function
+ *   an unfiltered archived aggregate cannot hide the only active copy of a rule;
+ * - the aggregate must contain a standalone line EXACTLY equal to this entry's
+ *   own rule line — no substring matching against prose, no cross-patch match.
+ */
+function migratedRawIsAlreadyInAggregate(
+  entry: CodexEntry,
+  entries: readonly CodexEntry[],
+): boolean {
+  if (entry.kind !== "world_rule") return false;
+  if (entry.source !== "migrated") return false;
+  if (!entry.id.startsWith(RULE_WRITEBACK_ID_PREFIX)) return false;
+  const ruleLine = entry.data.raw?.trim();
+  if (!ruleLine) return false;
+  const patchId = entry.id.slice(RULE_WRITEBACK_ID_PREFIX.length);
+  if (!ruleLine.startsWith(`[rule-writeback:${patchId}]`)) return false;
+
+  const aggregate = entries.find((candidate) => candidate.id === BASE_BOOK_RULES_ID);
+  if (!aggregate || aggregate.kind !== "world_rule") return false;
+  if (aggregate.status === "archived") return false;
+  const aggregateRaw = aggregate.data.raw;
+  if (typeof aggregateRaw !== "string") return false;
+
+  return aggregateRaw
+    .split("\n")
+    .some((line) => line.trim() === ruleLine);
+}
+
 export function renderCodexBookRules(entries: readonly CodexEntry[]): string {
   const blocks: string[] = [];
-  for (const e of entries) {
+  for (const e of orderedWorldRules(entries)) {
     if (e.kind !== "world_rule") continue;
+    if (migratedRawIsAlreadyInAggregate(e, entries)) continue;
     const raw = e.data.raw?.trim();
     if (raw) {
       blocks.push(raw);

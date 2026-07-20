@@ -103,6 +103,12 @@ import { captureRewoundArchiveFileRecords } from "../codex/rewind-archive-file-p
 import { planRewindTargetTruthFile } from "../codex/rewind-target-truth-file-plan.js";
 import { planRewindUnitOfWork } from "../codex/rewind-unit-of-work.js";
 import { reloadApproveTransactionState } from "./reload-approve-transaction.js";
+import {
+  planRuleWritebackUnitOfWork,
+  ruleWritebackRejectDelta,
+  ruleWritebackTransactionId,
+} from "./rule-writeback-unit-of-work.js";
+import { ruleWritebackEntryId } from "../codex/rule-writeback-entry.js";
 import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { planReconciliationPolicy } from "../codex/reconciliation-policy-plan.js";
@@ -496,6 +502,28 @@ export class Pipeline {
       }
     | undefined = undefined;
   /**
+   * Frozen prepareInput from the first pure rule-writeback UoW plan.
+   *
+   * Same contract as the approve cache: retained across coordinator/reload
+   * faults so an exact retry replays these bytes rather than re-planning from
+   * stores that may already be partially committed. While it is set the
+   * Pipeline is globally read-only, because another delta landing on truth
+   * would invalidate the frozen snapshot payload this transaction is going to
+   * write, and the retry would no longer be safe.
+   */
+  private pendingRuleWritebackTransaction:
+    | {
+        readonly patchId: string;
+        readonly chapter: number;
+        readonly bookId: string;
+        readonly txId: string;
+        readonly prepareInput: BookTransactionPrepareInput;
+        readonly postState: RuntimeState;
+        readonly entryId: string;
+        readonly changedIds: readonly string[];
+      }
+    | undefined = undefined;
+  /**
    * Frozen prepareInput from the first pure rewind UoW plan for this target.
    * Retained across coordinator/reload faults so retry reuses exact bytes.
    * Cleared on success / cycle reset. Absent when rewind is legacy or noop.
@@ -665,7 +693,7 @@ export class Pipeline {
   // ---------------------------------------------------------------------------
 
   preselectAuditDecision(action: string, token: CandidateToken): void {
-    this.assertNoFrozenApprovePlan("preselectAuditDecision");
+    this.assertNoFrozenTransaction("preselectAuditDecision");
     this._pendingAuditDecision = { action, candidateToken: token, status: "pending" };
   }
 
@@ -674,7 +702,7 @@ export class Pipeline {
   }
 
   setCurrentCandidateToken(token: CandidateToken): void {
-    this.assertNoFrozenApprovePlan("setCurrentCandidateToken");
+    this.assertNoFrozenTransaction("setCurrentCandidateToken");
     this._currentCandidateToken = token;
     this.invalidateStaleCandidates(token);
   }
@@ -684,7 +712,7 @@ export class Pipeline {
   }
 
   invalidateStaleCandidates(currentToken: CandidateToken): void {
-    this.assertNoFrozenApprovePlan("invalidateStaleCandidates");
+    this.assertNoFrozenTransaction("invalidateStaleCandidates");
     if (this._pendingAuditDecision
       && !candidateTokensMatch(this._pendingAuditDecision.candidateToken, currentToken)) {
       this._pendingAuditDecision = undefined;
@@ -704,7 +732,7 @@ export class Pipeline {
   }
 
   requestContinuityReauditForNextCandidate(): void {
-    this.assertNoFrozenApprovePlan("requestContinuityReauditForNextCandidate");
+    this.assertNoFrozenTransaction("requestContinuityReauditForNextCandidate");
     this.pendingContinuityAudit = undefined;
     this.pendingContinuityPreflightWarnings = [];
     this.pendingCpfMaskStatusUpdates = [];
@@ -721,7 +749,7 @@ export class Pipeline {
   }
 
   consumeContinuityReauditRequest(): boolean {
-    this.assertNoFrozenApprovePlan("consumeContinuityReauditRequest");
+    this.assertNoFrozenTransaction("consumeContinuityReauditRequest");
     const requested = this._forceContinuityReauditForNextCandidate;
     this._forceContinuityReauditForNextCandidate = false;
     return requested;
@@ -731,7 +759,7 @@ export class Pipeline {
     review: ContinuityAuditReview;
     token: CandidateToken;
   }): void {
-    this.assertNoFrozenApprovePlan("attachCaResult");
+    this.assertNoFrozenTransaction("attachCaResult");
     if (
       !this._currentCandidateToken
       || !candidateTokensMatch(result.token, this._currentCandidateToken)
@@ -759,7 +787,7 @@ export class Pipeline {
   }
 
   confirmPendingAfterCaSettle(token: CandidateToken): void {
-    this.assertNoFrozenApprovePlan("confirmPendingAfterCaSettle");
+    this.assertNoFrozenTransaction("confirmPendingAfterCaSettle");
     if (
       !this._pendingAuditDecision
       || !candidateTokensMatch(this._pendingAuditDecision.candidateToken, token)
@@ -772,7 +800,7 @@ export class Pipeline {
   }
 
   overrideCaUnavailable(token: CandidateToken): void {
-    this.assertNoFrozenApprovePlan("overrideCaUnavailable");
+    this.assertNoFrozenTransaction("overrideCaUnavailable");
     if (
       !this._currentCandidateToken
       || !candidateTokensMatch(token, this._currentCandidateToken)
@@ -797,7 +825,7 @@ export class Pipeline {
   }
 
   setContinuityInterval(intervalChapters: number): void {
-    this.assertNoFrozenApprovePlan("setContinuityInterval");
+    this.assertNoFrozenTransaction("setContinuityInterval");
     this.continuityAuditIntervalChapters =
       validateContinuityInterval(intervalChapters).value;
   }
@@ -892,7 +920,7 @@ export class Pipeline {
     preflightWarnings: StoryConflictWarning[],
     signal?: AbortSignal,
   ): Promise<{ blocked: boolean }> {
-    this.assertNoFrozenApprovePlan("runContinuityGate");
+    this.assertNoFrozenTransaction("runContinuityGate");
     const phase = this.sm.phase();
     // awaiting_decisions = first run; awaiting_continuity_acceptance = a retry
     // after a fail-closed/blocked gate (retryContinuityGate self-loops there).
@@ -931,7 +959,7 @@ export class Pipeline {
       if (!this.continuityContinuationCycleCurrent(cycle)) {
         return { blocked: false };
       }
-      this.assertNoFrozenApprovePlan("runContinuityGate");
+      this.assertNoFrozenTransaction("runContinuityGate");
       this.pendingContinuityAudit = review;
       this.pendingContinuityPreflightWarnings = [...displayedPreflightWarnings];
       this.pendingContinuityFailure = undefined;
@@ -948,7 +976,7 @@ export class Pipeline {
       }
       // Frozen → throw with zero writes. Do not regex error messages
       // (providers may say "model frozen").
-      this.assertNoFrozenApprovePlan("runContinuityGate");
+      this.assertNoFrozenTransaction("runContinuityGate");
       const failureClass = continuityFailureClass(e);
       const reason = errorMessage(e);
       this.pendingContinuityAudit = undefined;
@@ -980,7 +1008,7 @@ export class Pipeline {
     preflightWarnings: StoryConflictWarning[],
     signal?: AbortSignal,
   ): Promise<{ attached: boolean }> {
-    this.assertNoFrozenApprovePlan("runContinuitySidecar");
+    this.assertNoFrozenTransaction("runContinuitySidecar");
     // 1. Record CA attempt as running
     this._caAttempt = { candidateToken: token, status: "running" };
     const cycle = this.captureContinuityContinuationCycle(token);
@@ -1008,7 +1036,7 @@ export class Pipeline {
       if (!this.continuityContinuationCycleCurrent(cycle)) {
         return { attached: false };
       }
-      this.assertNoFrozenApprovePlan("runContinuitySidecar");
+      this.assertNoFrozenTransaction("runContinuitySidecar");
 
       // 2. Check if token is still current before attaching
       if (!this._currentCandidateToken) {
@@ -1047,7 +1075,7 @@ export class Pipeline {
       if (!this.continuityContinuationCycleCurrent(cycle)) {
         return { attached: false };
       }
-      this.assertNoFrozenApprovePlan("runContinuitySidecar");
+      this.assertNoFrozenTransaction("runContinuitySidecar");
       if (!this._currentCandidateToken) {
         this._caAttempt = undefined;
         this.pendingCpfMaskStatusUpdates = [];
@@ -1117,7 +1145,7 @@ export class Pipeline {
 
   acceptContinuityIssue(issueId: string, note?: string, decidedBy = "user"): void {
     void decidedBy;
-    this.assertNoFrozenApprovePlan("acceptContinuityIssue");
+    this.assertNoFrozenTransaction("acceptContinuityIssue");
     if (!this.pendingContinuityAudit) {
       throw new Error("Pipeline.acceptContinuityIssue: no pending continuity audit");
     }
@@ -1155,7 +1183,7 @@ export class Pipeline {
    * no-op for unknown/stale warning IDs.
    */
   resolveStoryConflict(warningId: string, action: "accept-new" | "revoke"): void {
-    this.assertNoFrozenApprovePlan("resolveStoryConflict");
+    this.assertNoFrozenTransaction("resolveStoryConflict");
     if (this.sm.phase() !== "awaiting_decisions") {
       throw new Error(
         `Pipeline.resolveStoryConflict: only at awaiting_decisions, current phase is ${this.sm.phase()}`,
@@ -1184,7 +1212,7 @@ export class Pipeline {
   rehydrateStoryConflictDecisions(
     decisions: ReadonlyArray<{ warningId: string; action: "accept-new" }>,
   ): void {
-    this.assertNoFrozenApprovePlan("rehydrateStoryConflictDecisions");
+    this.assertNoFrozenTransaction("rehydrateStoryConflictDecisions");
     this.pendingStoryConflictDecisions = decisions.map((d) => ({ ...d }));
   }
 
@@ -1200,7 +1228,7 @@ export class Pipeline {
    */
   revokeContinuityAcceptance(issueId: string, decidedBy = "user"): void {
     void decidedBy;
-    this.assertNoFrozenApprovePlan("revokeContinuityAcceptance");
+    this.assertNoFrozenTransaction("revokeContinuityAcceptance");
     if (!this.pendingContinuityAudit) {
       throw new Error("Pipeline.revokeContinuityAcceptance: no pending continuity audit");
     }
@@ -1218,7 +1246,7 @@ export class Pipeline {
   }
 
   acceptAllWarnContinuity(decidedBy = "user"): void {
-    this.assertNoFrozenApprovePlan("acceptAllWarnContinuity");
+    this.assertNoFrozenTransaction("acceptAllWarnContinuity");
     if (!this.pendingContinuityAudit) {
       throw new Error("Pipeline.acceptAllWarnContinuity: no pending continuity audit");
     }
@@ -1232,7 +1260,7 @@ export class Pipeline {
 
   skipContinuityGateOnce(reason: string, decidedBy = "user"): void {
     void decidedBy;
-    this.assertNoFrozenApprovePlan("skipContinuityGateOnce");
+    this.assertNoFrozenTransaction("skipContinuityGateOnce");
     if (!this.pendingContinuityFailure) {
       throw new Error("Pipeline.skipContinuityGateOnce: no pending continuity failure");
     }
@@ -1252,7 +1280,7 @@ export class Pipeline {
   }
 
   retryContinuityGate(): void {
-    this.assertNoFrozenApprovePlan("retryContinuityGate");
+    this.assertNoFrozenTransaction("retryContinuityGate");
     const phase = this.sm.phase();
     const sidecarGateActive = this._caAttempt !== undefined;
     if (phase === "awaiting_decisions" && this.hasPendingContinuityGate() && !sidecarGateActive) {
@@ -1270,7 +1298,7 @@ export class Pipeline {
   }
 
   ensureContinuityGateParked(): void {
-    this.assertNoFrozenApprovePlan("ensureContinuityGateParked");
+    this.assertNoFrozenTransaction("ensureContinuityGateParked");
     if (!this.hasPendingContinuityGate()) return;
     this.parkAtContinuityAcceptance();
   }
@@ -1310,7 +1338,7 @@ export class Pipeline {
   }
 
   private persistRuntimeState(next: RuntimeState): RuntimeState {
-    this.assertNoFrozenApprovePlan("persistRuntimeState");
+    this.assertNoFrozenTransaction("persistRuntimeState");
     const chapterNumber = this.chapter();
     const existing = this.snapshotStore.get(chapterNumber);
     // Truth-only re-persist (interval accept / markCodexSeeded / pass counter).
@@ -1346,7 +1374,7 @@ export class Pipeline {
    * router, runtime, bus and bookId; never reads or transitions phase.
    */
   async dispatchStandalone(req: AgentDispatchRequest): Promise<unknown> {
-    this.assertNoFrozenApprovePlan("dispatchStandalone");
+    this.assertNoFrozenTransaction("dispatchStandalone");
     // Host readiness (live), then original Codex forensic check.
     this.generationReadinessGuard?.();
     if (this.codexStore) {
@@ -1421,7 +1449,7 @@ export class Pipeline {
    * emits one decision.lifecycle event per recorded/status-changed decision.
    */
   applyDecisionDelta(delta: RuntimeStateDelta): RuntimeState {
-    this.assertNoFrozenApprovePlan("applyDecisionDelta");
+    this.assertNoFrozenTransaction("applyDecisionDelta");
     const next = applyDelta(this.state, delta);
     this.state = next;
     const chapterNumber = this.chapter();
@@ -1489,7 +1517,7 @@ export class Pipeline {
    * persist it immediately — mirrors applyDecisionDelta.
    */
   applyTasteDelta(delta: RuntimeStateDelta): RuntimeState {
-    this.assertNoFrozenApprovePlan("applyTasteDelta");
+    this.assertNoFrozenTransaction("applyTasteDelta");
     const next = applyDelta(this.state, delta);
     this.state = next;
     const chapterNumber = this.chapter();
@@ -1536,7 +1564,7 @@ export class Pipeline {
   }
 
   applyStagedOutlineDelta(delta: RuntimeStateDelta): RuntimeState {
-    this.assertNoFrozenApprovePlan("applyStagedOutlineDelta");
+    this.assertNoFrozenTransaction("applyStagedOutlineDelta");
     const next = applyDelta(this.state, delta);
     this.state = next;
     const chapterNumber = this.chapter();
@@ -1559,7 +1587,7 @@ export class Pipeline {
    * event because the contracts package has no keyword-proposal event yet.
    */
   applyKeywordProposalDelta(delta: RuntimeStateDelta): RuntimeState {
-    this.assertNoFrozenApprovePlan("applyKeywordProposalDelta");
+    this.assertNoFrozenTransaction("applyKeywordProposalDelta");
     const next = applyDelta(this.state, delta);
     this.state = next;
     const chapterNumber = this.chapter();
@@ -1577,7 +1605,7 @@ export class Pipeline {
   }
 
   runCurator(): PredicateKeywordProposal[] {
-    this.assertNoFrozenApprovePlan("runCurator");
+    this.assertNoFrozenTransaction("runCurator");
     const cache = this.state.continuityAuditCache ?? [];
     const unparsedCache = cache.filter((entry) =>
       (entry.curatorParseStatus ?? "unparsed") === "unparsed",
@@ -1671,7 +1699,7 @@ export class Pipeline {
     status: PredicateKeywordProposalStatus,
     decidedBy = "user",
   ): RuntimeState {
-    this.assertNoFrozenApprovePlan("setKeywordProposalStatus");
+    this.assertNoFrozenTransaction("setKeywordProposalStatus");
     void decidedBy;
     if (!(this.state.predicateKeywordProposals ?? []).some((proposal) => proposal.id === id)) {
       throw new Error(`Pipeline.setKeywordProposalStatus: no keyword proposal ${id}`);
@@ -1692,7 +1720,7 @@ export class Pipeline {
    * consumed status persists when the chapter's snapshot commits at approve();
    * an aborted run therefore leaves it "staged" and re-claimable. */
   markStagedOutlineConsumed(chapter: number): void {
-    this.assertNoFrozenApprovePlan("markStagedOutlineConsumed");
+    this.assertNoFrozenTransaction("markStagedOutlineConsumed");
     this.state = applyDelta(this.state, {
       chapter,
       summaryAppends: [],
@@ -1751,7 +1779,7 @@ export class Pipeline {
    *  `partialAttemptId` (Ship 2 resume lineage) is the materialized aborted
    *  attempt backing the partial, if any. */
   setResumeContinuation(partial: string | null, partialAttemptId?: string | null): void {
-    this.assertNoFrozenApprovePlan("setResumeContinuation");
+    this.assertNoFrozenTransaction("setResumeContinuation");
     this.resumeContinuation = partial ?? undefined;
     this.resumeContinuationAttemptId = partialAttemptId ?? undefined;
   }
@@ -1767,7 +1795,7 @@ export class Pipeline {
 
   /** Begin a new chapter cycle. Must be called before plan(). */
   beginChapter(chapter: number, tag?: ChapterTag): void {
-    this.assertNoFrozenApprovePlan("beginChapter");
+    this.assertNoFrozenTransaction("beginChapter");
     // Host guard before any mutation (including completed/failed reset).
     this.generationReadinessGuard?.();
     // Original phase/reset sequence (unchanged when host guard absent).
@@ -1813,7 +1841,7 @@ export class Pipeline {
    * Post: phase === awaiting_compose, chapter context set.
    */
   skipPlanning(chapter: number, tag?: ChapterTag): void {
-    this.assertNoFrozenApprovePlan("skipPlanning");
+    this.assertNoFrozenTransaction("skipPlanning");
     // Host guard before any mutation (including completed/failed reset).
     this.generationReadinessGuard?.();
     // Original phase/reset sequence (unchanged when host guard absent).
@@ -1858,7 +1886,7 @@ export class Pipeline {
    * Post: phase === awaiting_review, latestChapterText = text, chapter set.
    */
   importChapter(input: { chapter: number; text: string; tag?: ChapterTag }): void {
-    this.assertNoFrozenApprovePlan("importChapter");
+    this.assertNoFrozenTransaction("importChapter");
     const phase = this.sm.phase();
     if (phase === "completed" || phase === "failed") {
       this.reset();
@@ -1920,7 +1948,7 @@ export class Pipeline {
    * Post: latestChapterText = newText; phase unchanged; userEdited flag set.
    */
   editDraft(input: { newText: string }): void {
-    this.assertNoFrozenApprovePlan("editDraft");
+    this.assertNoFrozenTransaction("editDraft");
     const phase = this.sm.phase();
     if (phase !== "awaiting_review") {
       throw new Error(
@@ -1991,7 +2019,7 @@ export class Pipeline {
    * Post: phase === awaiting_audit (auditor.invoke() will then advance to auditing).
    */
   auditOnly(): void {
-    this.assertNoFrozenApprovePlan("auditOnly");
+    this.assertNoFrozenTransaction("auditOnly");
     this.sm.transitionTo("awaiting_audit", "user-invoke");
   }
 
@@ -2005,7 +2033,7 @@ export class Pipeline {
    * Post: phase === awaiting_decisions.
    */
   returnToDecisions(): void {
-    this.assertNoFrozenApprovePlan("returnToDecisions");
+    this.assertNoFrozenTransaction("returnToDecisions");
     this.sm.transitionTo("awaiting_decisions", "auto");
   }
 
@@ -2014,7 +2042,7 @@ export class Pipeline {
   // -------------------------------------------------------------------------
 
   async plan(input: unknown, signal?: AbortSignal): Promise<unknown> {
-    this.assertNoFrozenApprovePlan("plan");
+    this.assertNoFrozenTransaction("plan");
     // Subproject E: from awaiting_plan_review (re-plan after the user
     // rejected the previous memo via re-invocation rather than reject) we
     // need to step back to awaiting_plan first; the contract allows that
@@ -2088,7 +2116,7 @@ export class Pipeline {
    * Pre: phase === awaiting_plan_review with pendingPlanMemo set.
    */
   approvePlanMemo(decidedBy = "user"): unknown {
-    this.assertNoFrozenApprovePlan("approvePlanMemo");
+    this.assertNoFrozenTransaction("approvePlanMemo");
     if (this.pendingPlanMemo === undefined) {
       throw new Error("Pipeline.approvePlanMemo: no pending plan memo");
     }
@@ -2125,7 +2153,7 @@ export class Pipeline {
    * Pre: phase === awaiting_plan_review with pendingPlanMemo set.
    */
   rejectPlanMemo(reason: string, decidedBy = "user"): void {
-    this.assertNoFrozenApprovePlan("rejectPlanMemo");
+    this.assertNoFrozenTransaction("rejectPlanMemo");
     if (this.pendingPlanMemo === undefined) {
       throw new Error("Pipeline.rejectPlanMemo: no pending plan memo");
     }
@@ -2193,7 +2221,7 @@ export class Pipeline {
   }
 
   async compose(input: unknown, signal?: AbortSignal): Promise<unknown> {
-    this.assertNoFrozenApprovePlan("compose");
+    this.assertNoFrozenTransaction("compose");
     this.sm.transitionTo("composing", "auto");
     // Subproject G-2 + G-3: enrich the composer input with the frozen
     // style baseline (when one exists) and a small set of style-anchor
@@ -2338,7 +2366,7 @@ export class Pipeline {
   }
 
   async write(input: unknown, signal?: AbortSignal): Promise<unknown> {
-    this.assertNoFrozenApprovePlan("write");
+    this.assertNoFrozenTransaction("write");
     const phase = this.sm.phase();
     if (phase === "awaiting_review" || phase === "awaiting_decisions") {
       this.pendingProposal = undefined;
@@ -2448,7 +2476,7 @@ export class Pipeline {
   }
 
   async extract(input: unknown, signal?: AbortSignal): Promise<unknown> {
-    this.assertNoFrozenApprovePlan("extract");
+    this.assertNoFrozenTransaction("extract");
     this.sm.transitionTo("awaiting_extract", "user-invoke");
     this.sm.transitionTo("extracting", "user-invoke");
     const result = await this.invokeAgent(
@@ -2466,7 +2494,7 @@ export class Pipeline {
     input: unknown,
     signal?: AbortSignal,
   ): Promise<StatePatchProposal> {
-    this.assertNoFrozenApprovePlan("reconcile");
+    this.assertNoFrozenTransaction("reconcile");
     this.sm.transitionTo("reconciling", "user-invoke");
     const reconcilerInput = this.enrichReconcilerInputWithCodex(input);
     const raw = (await this.invokeAgent(
@@ -2581,7 +2609,7 @@ export class Pipeline {
     },
     signal?: AbortSignal,
   ): Promise<void> {
-    this.assertNoFrozenApprovePlan("runExtractionChain");
+    this.assertNoFrozenTransaction("runExtractionChain");
     const cycleNonce = this.chapterCycleNonce;
     // Ship4 B3: same draft text + same truth ⇒ reuse the cached extractor/
     // reconciler products and skip the LLM chain (retry auditing re-entered
@@ -2690,7 +2718,7 @@ export class Pipeline {
    * deterministic re-check — no LLM.
    */
   replacePendingProposal(proposal: StatePatchProposal): StatePatchProposal {
-    this.assertNoFrozenApprovePlan("replacePendingProposal");
+    this.assertNoFrozenTransaction("replacePendingProposal");
     if (this.pendingProposal === undefined) {
       throw new Error(
         "Pipeline.replacePendingProposal: no pending proposal to replace (chain never seeded)",
@@ -2726,7 +2754,7 @@ export class Pipeline {
   }
 
   async audit(input: unknown, signal?: AbortSignal): Promise<AuditReport> {
-    this.assertNoFrozenApprovePlan("audit");
+    this.assertNoFrozenTransaction("audit");
     this.sm.transitionTo("auditing", "user-invoke");
     const auditorInput = this.enrichAuditorInputWithCodex(input);
     const result = (await this.invokeAgent(
@@ -2771,7 +2799,7 @@ export class Pipeline {
    * indistinguishable from a real audit.
    */
   installSynthesizedAudit(report: AuditReport): AuditReport {
-    this.assertNoFrozenApprovePlan("installSynthesizedAudit");
+    this.assertNoFrozenTransaction("installSynthesizedAudit");
     this.sm.transitionTo("auditing", "user-invoke");
     this.pendingAudit = report;
     this.lastVerificationScope = undefined;
@@ -2816,7 +2844,7 @@ export class Pipeline {
    * those stages.
    */
   async revise(input: unknown, signal?: AbortSignal): Promise<unknown> {
-    this.assertNoFrozenApprovePlan("revise");
+    this.assertNoFrozenTransaction("revise");
     const phase = this.sm.phase();
     const mode = extractMode(input);
     const isInstruct = mode === "instruct";
@@ -3305,6 +3333,18 @@ export class Pipeline {
           + "Pipeline is globally read-only until rewind() exact-resume succeeds (fail-closed)",
       );
     }
+    // Same position, same reason: a frozen rule-writeback holds a snapshot
+    // payload for this chapter that it will write verbatim on resume, so
+    // approve must not commit its own truth first. Must sit ahead of the
+    // lastApprove clears and every continuity gate below — refusing later would
+    // already have mutated observable state under a frozen read-only Pipeline.
+    if (this.pendingRuleWritebackTransaction) {
+      throw new Error(
+        `Pipeline.approve: rule-writeback transaction `
+          + `${this.pendingRuleWritebackTransaction.txId} is frozen; `
+          + "Pipeline is globally read-only until it resolves (fail-closed)",
+      );
+    }
     this.lastApproveCodexChangedIds = [];
     this.lastApproveReconciliationDiagnostics = [];
     if (!this.pendingProposal || !this.pendingAudit) {
@@ -3758,7 +3798,7 @@ export class Pipeline {
   }
 
   reject(reason: string, decidedBy = "user"): void {
-    this.assertNoFrozenApprovePlan("reject");
+    this.assertNoFrozenTransaction("reject");
     if (!this.pendingProposal) {
       throw new Error("Pipeline.reject: no pending proposal");
     }
@@ -3798,7 +3838,7 @@ export class Pipeline {
 
   /** After completed/failed, call this to begin the next chapter. */
   reset(): void {
-    this.assertNoFrozenApprovePlan("reset");
+    this.assertNoFrozenTransaction("reset");
     this.resumeContinuation = undefined;
     this.resumeContinuationAttemptId = undefined;
     this.latestChapterTitle = undefined;
@@ -3813,7 +3853,7 @@ export class Pipeline {
    * immediately begin the same chapter again.
    */
   resetAfterAbort(): void {
-    this.assertNoFrozenApprovePlan("resetAfterAbort");
+    this.assertNoFrozenTransaction("resetAfterAbort");
     if (
       this.sm.phase() === "idle"
       && this.pendingProposal === undefined
@@ -3858,7 +3898,7 @@ export class Pipeline {
     reconcilerProposal?: StatePatchProposal;
     auditReport?: AuditReport;
   }): void {
-    this.assertNoFrozenApprovePlan("rehydrateForRetry");
+    this.assertNoFrozenTransaction("rehydrateForRetry");
     const reconcilerProposal = input.reconcilerProposal === undefined
       ? undefined
       : StatePatchProposalSchema.parse(input.reconcilerProposal);
@@ -3906,7 +3946,7 @@ export class Pipeline {
     continuityReview: ContinuityAuditReview;
     preflightWarnings?: readonly StoryConflictWarning[];
   }): void {
-    this.assertNoFrozenApprovePlan("rehydrateContinuityGate");
+    this.assertNoFrozenTransaction("rehydrateContinuityGate");
     this.rehydrateForRetry({
       chapter: input.chapter,
       targetPhase: "awaiting_continuity_acceptance",
@@ -3949,7 +3989,7 @@ export class Pipeline {
     audit: AuditReport;
     continuity?: ContinuityAuditReview;
   }): void {
-    this.assertNoFrozenApprovePlan("loadRevisionSnapshot");
+    this.assertNoFrozenTransaction("loadRevisionSnapshot");
     this.latestChapterText = snapshot.chapterText;
     this.latestExtractorCandidates = snapshot.extractorCandidates;
     this.pendingProposal = snapshot.proposal === undefined
@@ -3985,7 +4025,7 @@ export class Pipeline {
     input: unknown,
     signal?: AbortSignal,
   ): Promise<StatePatchProposal> {
-    this.assertNoFrozenApprovePlan("consolidate");
+    this.assertNoFrozenTransaction("consolidate");
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
       throw new Error(
@@ -4053,7 +4093,7 @@ export class Pipeline {
    * is — consolidation is orthogonal to the chapter cycle.
    */
   approveConsolidation(decidedBy = "user"): RuntimeState {
-    this.assertNoFrozenApprovePlan("approveConsolidation");
+    this.assertNoFrozenTransaction("approveConsolidation");
     if (!this.pendingConsolidation) {
       throw new Error(
         "Pipeline.approveConsolidation: no pending consolidation",
@@ -4086,7 +4126,7 @@ export class Pipeline {
 
   /** Reject a pending consolidation. Source summaries stay untouched. */
   rejectConsolidation(reason: string, decidedBy = "user"): void {
-    this.assertNoFrozenApprovePlan("rejectConsolidation");
+    this.assertNoFrozenTransaction("rejectConsolidation");
     if (!this.pendingConsolidation) {
       throw new Error(
         "Pipeline.rejectConsolidation: no pending consolidation",
@@ -4149,7 +4189,7 @@ export class Pipeline {
     input: unknown,
     signal?: AbortSignal,
   ): Promise<StatePatchProposal> {
-    this.assertNoFrozenApprovePlan("createBook");
+    this.assertNoFrozenTransaction("createBook");
     // Phase validation first (read-only) — preserves invalid-phase precedence.
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
@@ -4271,7 +4311,7 @@ export class Pipeline {
     resume?: unknown,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    this.assertNoFrozenApprovePlan("streamArchitect");
+    this.assertNoFrozenTransaction("streamArchitect");
     // Phase validation first (read-only) — preserves invalid-phase precedence.
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
@@ -4335,7 +4375,7 @@ export class Pipeline {
     mode: "original" | "fanfic" | "series" = "original",
     signal?: AbortSignal,
   ): Promise<unknown> {
-    this.assertNoFrozenApprovePlan("invokeFoundationReviewer");
+    this.assertNoFrozenTransaction("invokeFoundationReviewer");
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
       throw new Error(
@@ -4389,7 +4429,7 @@ export class Pipeline {
     },
     signal?: AbortSignal,
   ): Promise<unknown> {
-    this.assertNoFrozenApprovePlan("invokeRevisionRelevanceReviewer");
+    this.assertNoFrozenTransaction("invokeRevisionRelevanceReviewer");
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
       throw new Error(
@@ -4407,7 +4447,7 @@ export class Pipeline {
 
   /** Apply the pending book bible. State machine stays put. */
   approveBookBible(decidedBy = "user"): RuntimeState {
-    this.assertNoFrozenApprovePlan("approveBookBible");
+    this.assertNoFrozenTransaction("approveBookBible");
     if (!this.pendingBookBible) {
       throw new Error("Pipeline.approveBookBible: no pending book bible");
     }
@@ -4469,7 +4509,7 @@ export class Pipeline {
     },
     decidedBy = "user",
   ): RuntimeState {
-    this.assertNoFrozenApprovePlan("applyBookBibleDraft");
+    this.assertNoFrozenTransaction("applyBookBibleDraft");
     if (this.chapter() > 0) {
       throw new Error(
         `Pipeline.applyBookBibleDraft: bookBible is locked after chapter 1 starts (current chapter: ${this.chapter()})`,
@@ -4495,7 +4535,7 @@ export class Pipeline {
     },
     decidedBy = "user",
   ): { state: RuntimeState; commit: () => void; undo: () => void } {
-    this.assertNoFrozenApprovePlan("applyBookBibleDraftTransaction");
+    this.assertNoFrozenTransaction("applyBookBibleDraftTransaction");
     if (this.chapter() > 0) {
       throw new Error(
         `Pipeline.applyBookBibleDraftTransaction: bookBible is locked after chapter 1 starts (current chapter: ${this.chapter()})`,
@@ -4567,7 +4607,7 @@ export class Pipeline {
     },
     decidedBy = "user",
   ): RuntimeState {
-    this.assertNoFrozenApprovePlan("applyLiveBibleEdit");
+    this.assertNoFrozenTransaction("applyLiveBibleEdit");
     return this.applyBookBibleContent(architectOutput, decidedBy);
   }
 
@@ -4642,7 +4682,7 @@ export class Pipeline {
    * so createBook() accepts the call.
    */
   resetBookBibleForRetry(): void {
-    this.assertNoFrozenApprovePlan("resetBookBibleForRetry");
+    this.assertNoFrozenTransaction("resetBookBibleForRetry");
     if (this.chapter() > 0) {
       throw new Error(
         `Pipeline.resetBookBibleForRetry: bookBible is locked after chapter 1 starts (current chapter: ${this.chapter()})`,
@@ -4660,7 +4700,7 @@ export class Pipeline {
 
   /** Reject the pending book bible. State stays blank. */
   rejectBookBible(reason: string, decidedBy = "user"): void {
-    this.assertNoFrozenApprovePlan("rejectBookBible");
+    this.assertNoFrozenTransaction("rejectBookBible");
     if (!this.pendingBookBible) {
       throw new Error("Pipeline.rejectBookBible: no pending book bible");
     }
@@ -4722,6 +4762,12 @@ export class Pipeline {
    * Fail-closed when the Pipeline is not parked or has frozen / in-flight work.
    */
   assertCanRefreshAfterBookDiskReload(): void {
+    if (this.pendingRuleWritebackTransaction) {
+      throw new Error(
+        `Pipeline.refreshAfterBookDiskReload: rule-writeback transaction `
+          + `${this.pendingRuleWritebackTransaction.txId} is frozen (fail-closed)`,
+      )
+    }
     if (this.pendingApproveTransaction) {
       throw new Error(
         `Pipeline.refreshAfterBookDiskReload: approve transaction `
@@ -4797,6 +4843,13 @@ export class Pipeline {
 
   rewind(targetChapter: number, performedBy = "user"): RuntimeState {
     // Approve freeze blocks rewind entirely (global read-only).
+    if (this.pendingRuleWritebackTransaction) {
+      throw new Error(
+        `Pipeline.rewind: rule-writeback transaction `
+          + `${this.pendingRuleWritebackTransaction.txId} is frozen; `
+          + "resolve it before rewinding (fail-closed)",
+      )
+    }
     if (this.pendingApproveTransaction) {
       throw new Error(
         `Pipeline.rewind: approve transaction ${this.pendingApproveTransaction.txId} is frozen; `
@@ -5257,7 +5310,257 @@ export class Pipeline {
     this.pendingRewindTransaction = undefined;
   }
 
-  private assertNoFrozenApprovePlan(action: string): void {
+  /** True while a rule-writeback UoW is frozen for this exact patch. */
+  frozenRuleWritebackPatchId(): string | undefined {
+    return this.pendingRuleWritebackTransaction?.patchId;
+  }
+
+  /**
+   * Whether a rule-writeback patch may still be rejected.
+   *
+   * Reject is legal only while nothing durable exists for it. Once a
+   * transaction is frozen (prepared/committing) or its entry has landed, the
+   * rule may already be truth on disk, and flipping the patch to `rejected`
+   * would strand it. Those states fail closed and remain recovery-required —
+   * a failed resume is precisely when we know least about what committed, so
+   * "fall back to reject" would be the most dangerous possible default.
+   */
+  ruleWritebackRejectable(
+    patchId: string,
+  ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+    const frozen = this.pendingRuleWritebackTransaction;
+    if (frozen) {
+      return {
+        ok: false,
+        reason:
+          `a rule-writeback transaction for ${frozen.patchId} is frozen; resume or `
+          + "explicitly discard it before rejecting (fail-closed)",
+      };
+    }
+    // Without a store we cannot tell whether a durable entry exists, and
+    // "cannot see one" must never be read as "there is none" — that would let a
+    // patch backed by real truth be rejected.
+    if (!this.codexStore) {
+      return {
+        ok: false,
+        reason:
+          "codexStore unavailable; cannot prove no durable rule-writeback entry exists "
+          + "(fail-closed)",
+      };
+    }
+    const entryId = ruleWritebackEntryId(patchId);
+    if (this.codexEntries().some((entry) => entry.id === entryId)) {
+      return {
+        ok: false,
+        reason:
+          `patch ${patchId} already has a durable Codex entry ${entryId}; `
+          + "it cannot be rejected (fail-closed)",
+      };
+    }
+    return { ok: true };
+  }
+
+  /**
+   * Plan + commit a rule-writeback as ONE durable transaction.
+   *
+   * Pipeline owns this end to end: callers route a patch here and never
+   * pre-commit Codex or classify an existing entry themselves, because doing so
+   * ahead of the frozen-cache/manifest check is exactly how a partially
+   * committed transaction gets mistaken for fresh work.
+   *
+   * Same patch while frozen → exact resume of the cached bytes. Different patch
+   * while frozen → the generic guard refuses.
+   */
+  applyRuleWritebackTransaction(args: {
+    readonly patch: RuleWritebackPatch;
+    readonly sourceMaskIds: readonly string[];
+  }): { readonly entryId: string; readonly changedIds: readonly string[] } {
+    const ctx = this.bookTransactionContext;
+    if (!ctx) {
+      throw new Error("Pipeline.applyRuleWritebackTransaction: bookTransactionContext required");
+    }
+    // Checked BEFORE anything is planned or committed. The success tail reloads
+    // and verifies through the Codex store, so a book with a coordinator but no
+    // store would commit durably and then fail verification forever, leaving the
+    // Pipeline permanently frozen with no way to converge.
+    if (!this.codexStore) {
+      throw new Error("Pipeline.applyRuleWritebackTransaction: codexStore required");
+    }
+
+    const frozen = this.pendingRuleWritebackTransaction;
+    if (frozen) {
+      if (frozen.patchId !== args.patch.id) {
+        // Fall through to the generic guard so the message is uniform.
+        this.assertNoFrozenTransaction("applyRuleWritebackTransaction");
+      }
+      return this.commitPendingRuleWritebackTransaction();
+    }
+    this.assertNoFrozenTransaction("applyRuleWritebackTransaction");
+
+    const chapter = this.chapter();
+    const txId = ruleWritebackTransactionId(this.bookId, args.patch.id);
+    const existingSnapshot = this.snapshotStore.get(chapter);
+    const basis = ctx.chapterContentVersionStore?.inspect(chapter);
+
+    const planned = planRuleWritebackUnitOfWork({
+      bookId: this.bookId,
+      txId,
+      createdAt: args.patch.createdAt,
+      patch: args.patch,
+      sourceMaskIds: args.sourceMaskIds,
+      chapter,
+      preState: this.state,
+      currentEntries: this.codexEntries(),
+      ...(existingSnapshot ? { existingSnapshot } : {}),
+      ...(basis ? { contentVersionBasis: basis } : {}),
+      ...(existingSnapshot
+        ? {}
+        : {
+            fallbackSnapshot: {
+              chapter,
+              text: this.latestChapterText ?? "",
+              truth: this.state,
+              candidates: this.latestExtractorCandidates,
+              traces: [],
+              committedAt: args.patch.createdAt,
+              promptVersions: {},
+            } as ChapterSnapshot,
+          }),
+    });
+
+    this.pendingRuleWritebackTransaction = {
+      patchId: args.patch.id,
+      chapter,
+      bookId: this.bookId,
+      txId,
+      prepareInput: structuredClone(planned.prepareInput),
+      postState: structuredClone(planned.postState),
+      entryId: planned.entryId,
+      changedIds: [...planned.changedIds],
+    };
+
+    return this.commitPendingRuleWritebackTransaction();
+  }
+
+  /**
+   * Durably reject a rule-writeback patch.
+   *
+   * Snapshot-only — deliberately NOT the apply path's transaction. Reject flips
+   * one runtime status and has no Codex half, so it goes through
+   * `persistRuntimeState` (atomic commitTruthOnly, memory only after the durable
+   * write) and never opens a manifest.
+   *
+   * It used to go through `applyDecisionDelta`, which mutates memory before
+   * committing the snapshot: a snapshot fault then left memory `rejected` while
+   * disk stayed `pending`, and because the handler only looks up pending patches
+   * the retry was refused forever. Here nothing in memory moves until the commit
+   * lands.
+   */
+  rejectRuleWritebackTransaction(args: {
+    readonly patchId: string;
+    readonly masks: readonly CpfSuppressionMask[];
+  }): void {
+    // No bookTransactionContext precondition: reject is snapshot-only now and
+    // never touches the coordinator. `ruleWritebackRejectable` enforces the
+    // codexStore requirement, which is the one that actually matters here.
+    const verdict = this.ruleWritebackRejectable(args.patchId);
+    if (!verdict.ok) {
+      throw new Error(`Pipeline.rejectRuleWritebackTransaction: ${verdict.reason}`);
+    }
+    this.assertNoFrozenTransaction("rejectRuleWritebackTransaction");
+
+    const chapter = this.chapter();
+    const postState = applyDelta(
+      this.state,
+      ruleWritebackRejectDelta(chapter, args.patchId, args.masks),
+    );
+    // Snapshot-only persist through the existing helper, deliberately NOT a
+    // coordinator transaction.
+    //
+    // Reject flips one runtime status and has no Codex half, so it needs
+    // ordering, not multi-file atomicity. A transaction here would need a
+    // frozen prepareInput plus a global read-only window to be retry-safe — and
+    // a stable tx id WITHOUT those is worse than none: a retry that re-plans
+    // different bytes (a fresh `committedAt` in the no-snapshot case) hits a
+    // files mismatch on the same id and can never converge. It would also have
+    // to hash the patch id, since `RuleWritebackPatch.id` is an unconstrained
+    // string and one containing `/` or `..` would be rejected as an unsafe tx id.
+    //
+    // `persistRuntimeState` already does the right thing: atomic commitTruthOnly
+    // when the store supports it, carry-forward full commit otherwise, and
+    // memory flips only after the durable write succeeds. So a fault here leaves
+    // the patch `pending` in BOTH memory and on disk, and the retry is clean.
+    this.persistRuntimeState(postState);
+  }
+
+  /**
+   * Durable commit + reload, then a single state update. Structured exactly
+   * like commitPendingApproveTransaction: only the durable half is inside the
+   * try, so a post-reload failure cannot fake-rollback a committed transaction.
+   */
+  private commitPendingRuleWritebackTransaction(): {
+    readonly entryId: string;
+    readonly changedIds: readonly string[];
+  } {
+    const ctx = this.bookTransactionContext;
+    const cached = this.pendingRuleWritebackTransaction;
+    if (!ctx || !cached) {
+      throw new Error("Pipeline.commitPendingRuleWritebackTransaction: context/cache required");
+    }
+
+    let reloaded: ChapterSnapshot;
+    try {
+      ctx.coordinator.execute(structuredClone(cached.prepareInput));
+      reloaded = reloadApproveTransactionState({
+        chapter: cached.chapter,
+        snapshotStore: this.snapshotStore,
+        codexStore: this.codexStore ?? null,
+        codexProposalStore: null,
+      });
+    } catch (error) {
+      // Keep the frozen cache so the exact bytes can be replayed. Never
+      // fake-rollback: the transaction may be committing on disk.
+      throw error;
+    }
+
+    // Scoped verification: the two lifecycle facts plus the entry landing. Not
+    // a deep state compare — that would be slow and brittle without adding
+    // safety.
+    const patch = (reloaded.truth.ruleWritebackPatches ?? []).find(
+      (candidate) => candidate.id === cached.patchId,
+    );
+    if (patch?.status !== "applied") {
+      throw new Error(
+        `Pipeline.commitPendingRuleWritebackTransaction: patch ${cached.patchId} `
+          + `is ${String(patch?.status)} after commit (expected applied)`,
+      );
+    }
+    const stillActiveMask = (reloaded.truth.cpfSuppressionMasks ?? []).find(
+      (mask) =>
+        cached.postState.cpfSuppressionMasks?.some(
+          (expected) => expected.maskId === mask.maskId && expected.status === "expired",
+        )
+        && mask.status !== "expired",
+    );
+    if (stillActiveMask) {
+      throw new Error(
+        `Pipeline.commitPendingRuleWritebackTransaction: mask ${stillActiveMask.maskId} `
+          + "was not expired after commit",
+      );
+    }
+    if (!this.codexEntries().some((entry) => entry.id === cached.entryId)) {
+      throw new Error(
+        `Pipeline.commitPendingRuleWritebackTransaction: entry ${cached.entryId} missing after commit`,
+      );
+    }
+
+    const result = { entryId: cached.entryId, changedIds: [...cached.changedIds] };
+    this.state = reloaded.truth;
+    this.pendingRuleWritebackTransaction = undefined;
+    return result;
+  }
+
+  private assertNoFrozenTransaction(action: string): void {
     if (this.pendingApproveTransaction) {
       throw new Error(
         `Pipeline.${action}: approve transaction ${this.pendingApproveTransaction.txId} is frozen; `
@@ -5268,6 +5571,13 @@ export class Pipeline {
       throw new Error(
         `Pipeline.${action}: rewind transaction ${this.pendingRewindTransaction.txId} is frozen; `
           + "Pipeline is globally read-only until rewind() exact-resume succeeds (fail-closed)",
+      );
+    }
+    if (this.pendingRuleWritebackTransaction) {
+      throw new Error(
+        `Pipeline.${action}: rule-writeback transaction `
+          + `${this.pendingRuleWritebackTransaction.txId} is frozen; Pipeline is globally `
+          + "read-only until the exact-resume succeeds (fail-closed)",
       );
     }
   }
@@ -5286,6 +5596,7 @@ export class Pipeline {
     if (this.chapterCycleNonce !== cycleNonce) return false;
     if (this.pendingApproveTransaction) return false;
     if (this.pendingRewindTransaction) return false;
+    if (this.pendingRuleWritebackTransaction) return false;
     const phase = this.sm.phase();
     if (phase === "completed" || phase === "failed") return false;
     return true;

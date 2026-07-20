@@ -2797,7 +2797,20 @@ export function registerPipelineHandlers(
       const current = bookManager.getCurrent()
       if (!current) throw new Error('no active book')
       if (bookManager.isRunInFlight()) throw new Error('run in flight')
-      applyRuleWritebackPatch(current.pipeline, input.patchId)
+      applyRuleWritebackPatch(
+        {
+          pipeline: current.pipeline,
+          bookId: current.summary.bookId,
+          broadcastCodexChanged: (bookId, changedIds) => {
+            broadcastForHandler(null, 'event:codex-changed', {
+              bookId,
+              changedIds: [...changedIds],
+              reason: 'batch',
+            })
+          },
+        },
+        input.patchId,
+      )
       return continuityRuntimeOverview(current.pipeline)
     },
   )
@@ -7314,7 +7327,42 @@ function sourceMasksForPatch(
   })
 }
 
-function applyRuleWritebackPatch(pipeline: Pipeline, patchId: string): void {
+/**
+ * Apply a rule-writeback patch: the rule becomes a canonical Codex world_rule
+ * entry, and the runtime only records lifecycle (patch applied, source masks
+ * expired). `bookBible.bookRules` is no longer written at all.
+ *
+ * THERE IS NO ORDERING WINDOW: the Codex entry and the runtime lifecycle land in
+ * ONE transaction manifest, so either both are durable or neither is. Do not
+ * re-introduce a two-step sequence here — the earlier Codex-then-runtime design
+ * is exactly what this replaced, because a fault between the steps left the rule
+ * on disk with the patch still `pending` (or, reversed, a patch reading
+ * `applied` with no rule at all, which the pending-only guard then refused to
+ * retry).
+ *
+ * What makes a retry safe is the frozen payload, not the ordering: Pipeline
+ * caches the exact prepareInput and replays those bytes, so an interrupted
+ * attempt resumes the same transaction instead of re-planning a divergent one.
+ */
+/**
+ * Route a rule-writeback apply into the Pipeline-owned durable transaction.
+ *
+ * This layer validates the patch and its masks and then gets out of the way.
+ * It deliberately does NOT pre-commit Codex or classify an existing entry:
+ * doing either before Pipeline has consulted its frozen cache and the manifest
+ * is how a partially committed transaction gets mistaken for fresh work.
+ * Codex entry and runtime lifecycle land in one manifest, so there is no
+ * ordering window left to get wrong here.
+ */
+function applyRuleWritebackPatch(
+  deps: {
+    readonly pipeline: Pipeline
+    readonly bookId: string
+    readonly broadcastCodexChanged: (bookId: string, changedIds: readonly string[]) => void
+  },
+  patchId: string,
+): void {
+  const { pipeline } = deps
   const state = pipeline.runtimeState()
   const patch = findRuleWritebackPatch(state, patchId)
   const sourceMasks = sourceMasksForPatch(state, patch)
@@ -7325,54 +7373,47 @@ function applyRuleWritebackPatch(pipeline: Pipeline, patchId: string): void {
   if (inactiveMask) {
     throw new Error(`continuity:rule-patch: source mask ${inactiveMask.maskId} is ${inactiveMask.status}`)
   }
-  const delta: RuntimeStateDelta = {
-    chapter: pipeline.chapter(),
-    summaryAppends: [],
-    summaryConsolidations: [],
-    bookBiblePatch: {
-      bookRules: applyRuleWritebackToBookRules(state.bookBible.bookRules, patch),
-    },
-    ruleWritebackPatchOps: {
-      upsert: [],
-      setStatus: [{ id: patch.id, status: 'applied' }],
-    },
-    cpfSuppressionMaskOps: {
-      upsert: [],
-      setStatus: sourceMasks.map((mask) => ({ maskId: mask.maskId, status: 'expired' })),
-    },
-    notes: [],
+
+  const result = pipeline.applyRuleWritebackTransaction({
+    patch,
+    sourceMaskIds: sourceMasks.map((mask) => mask.maskId),
+  })
+
+  // Durable and reloaded by the time we get here — including a recovery that
+  // finished a previously interrupted transaction.
+  //
+  // Best-effort on purpose: the transaction is already committed and the frozen
+  // cache is gone, so a throwing renderer send must not turn a successful write
+  // into a reported failure. A caller that retried on that error would find the
+  // patch already applied and could never re-emit the event anyway.
+  if (result.changedIds.length > 0) {
+    try {
+      deps.broadcastCodexChanged(deps.bookId, result.changedIds)
+    } catch {
+      // Swallowed deliberately; the durable outcome stands.
+    }
   }
-  pipeline.applyDecisionDelta(delta)
 }
 
-function applyRuleWritebackToBookRules(currentBookRules: string, patch: RuleWritebackPatch): string {
-  const marker = `[rule-writeback:${patch.id}]`
-  if (currentBookRules.includes(marker)) return currentBookRules
-  const ruleLine = `${marker} ${patch.entityId}/${patch.ruleFamily}: ${patch.rationale}`
-  return currentBookRules.trim()
-    ? `${currentBookRules.trimEnd()}\n${ruleLine}`
-    : ruleLine
-}
-
+/**
+ * Reject is only legal while nothing durable exists for this patch.
+ *
+ * Once a transaction has been prepared, is committing, or has committed, the
+ * rule may already be on disk; flipping the patch to `rejected` would strand
+ * that rule as truth nobody points at. So those states fail closed and stay
+ * recovery-required rather than falling back to a "safe" reject — a failed
+ * resume is exactly when we know least about what landed.
+ */
 function rejectRuleWritebackPatch(pipeline: Pipeline, patchId: string): void {
   const state = pipeline.runtimeState()
   const patch = findRuleWritebackPatch(state, patchId)
   const sourceMasks = sourceMasksForPatch(state, patch)
-  const delta: RuntimeStateDelta = {
-    chapter: pipeline.chapter(),
-    summaryAppends: [],
-    summaryConsolidations: [],
-    ruleWritebackPatchOps: {
-      upsert: [],
-      setStatus: [{ id: patch.id, status: 'rejected' }],
-    },
-    cpfSuppressionMaskOps: {
-      upsert: sourceMasks.map((mask) => ({ ...mask, writebackRejected: true })),
-      setStatus: [],
-    },
-    notes: [],
-  }
-  pipeline.applyDecisionDelta(delta)
+  // Durable, not applyDecisionDelta: that path mutates memory before the
+  // snapshot commits, so a snapshot fault would leave memory `rejected` while
+  // disk stayed `pending` — and the pending-only lookup above would then refuse
+  // every retry. Pipeline also owns the rejectability verdict, so the handler
+  // never inspects Codex or the manifest itself.
+  pipeline.rejectRuleWritebackTransaction({ patchId: patch.id, masks: sourceMasks })
 }
 
 function continuityRuntimeOverview(

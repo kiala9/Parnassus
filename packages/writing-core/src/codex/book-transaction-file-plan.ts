@@ -780,6 +780,48 @@ export function planChapterSnapshotAuxiliaryFileRecords(
  * Validates truth via RuntimeStateSchema (and each trace via LlmCallEventSchema)
  * before emitting any records — illegal inputs yield zero records + throw.
  */
+/**
+ * Plan the single `truth.json` record for a chapter whose snapshot already
+ * exists on disk.
+ *
+ * Used by the rule-writeback UoW, where the ONLY thing changing about the
+ * chapter is runtime lifecycle inside truth. Re-emitting the full auxiliary set
+ * would re-serialize `candidates` and the trace body that were just read back
+ * out of the store — bytes this caller never computed and has no business
+ * rewriting. `chapterDir` is passed through so legacy/padded directory layouts
+ * are preserved.
+ */
+export function planChapterTruthFileRecord(args: {
+  readonly chapter: number;
+  readonly truth: unknown;
+  readonly chapterDir?: string;
+}): BookTransactionPrepareFileInput[] {
+  if (!Number.isSafeInteger(args.chapter) || args.chapter < 0) {
+    throw new BookTransactionFilePlanError(
+      "invalid_chapter",
+      `planChapterTruthFileRecord: invalid chapter ${String(args.chapter)}`,
+    );
+  }
+  const truthParsed = RuntimeStateSchema.safeParse(args.truth);
+  if (!truthParsed.success) {
+    throw new BookTransactionFilePlanError(
+      "invalid_truth",
+      `planChapterTruthFileRecord: truth failed RuntimeStateSchema: ${truthParsed.error.message}`,
+    );
+  }
+  const dir = selectedChapterDir(
+    args.chapter,
+    args.chapterDir ?? chapterDirRelative(args.chapter),
+    "planChapterTruthFileRecord",
+  );
+  return [
+    {
+      path: withSafePath(`${dir}/truth.json`),
+      content: snapshotJsonBytes(truthParsed.data),
+    },
+  ];
+}
+
 export function planChapterSnapshotFileRecords(
   snapshot: ChapterSnapshot,
 ): BookTransactionPrepareFileInput[] {

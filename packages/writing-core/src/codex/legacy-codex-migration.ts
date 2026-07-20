@@ -39,6 +39,19 @@ import {
 } from "./fs-codex-store.js";
 import { normalizeCodexEntityName } from "./reconciler-target-resolver.js";
 import { planCodexSeed } from "./seed.js";
+import {
+  buildMigratedRuleWritebackDesired,
+  classifyRuleWritebackEntry,
+  isRuleWritebackEntryId,
+} from "./rule-writeback-entry.js";
+
+const RULE_WRITEBACK_TARGET_PREFIX = "codex:world_rule:rule-writeback:";
+
+/** The exact rule line a desired per-patch entry carries. */
+function ruleWritebackLineFromDesired(entryInput: CodexEntryInput): string {
+  const data = (entryInput as { data?: { raw?: unknown } }).data;
+  return typeof data?.raw === "string" ? data.raw : "";
+}
 
 // ── public types ───────────────────────────────────────────────────────
 
@@ -52,6 +65,8 @@ export type LegacyCodexMigrationArchivePayload =
       readonly characters: RuntimeState["characters"];
       readonly hooks: RuntimeState["hooks"];
       readonly secrets: RuntimeState["secrets"];
+      /** Also a desired-entry source (rule-writeback backfill). */
+      readonly ruleWritebackPatches: RuntimeState["ruleWritebackPatches"];
     }
   | {
       readonly kind: "forensic_raw";
@@ -308,6 +323,12 @@ export function fingerprintLegacyCodexSource(input: {
     characters: input.state.characters,
     hooks: input.state.hooks,
     secrets: input.state.secrets,
+    // Also a desired-entry source, so it must feed the staleness signal. Note
+    // this alone does NOT rescue a book whose meta was written by an older
+    // version — that fingerprint already covered the same patches — which is
+    // why the complete-shortcut additionally refuses to skip pending
+    // rule-writeback backfill.
+    ruleWritebackPatches: input.state.ruleWritebackPatches ?? [],
   };
   return createHash("sha256")
     .update(stableJsonStringify(corpus), "utf8")
@@ -370,6 +391,25 @@ type ResolveHit =
   | { readonly kind: "hit"; readonly entry: CodexEntry }
   | { readonly kind: "miss" }
   | { readonly kind: "ambiguous"; readonly message: string };
+
+/**
+ * Id-only resolution, for desired families that deliberately share a display
+ * name. No name or alias fallback — a miss means "create your own id".
+ */
+export function resolveExactIdMigrationTarget(
+  desired: { readonly id: string; readonly kind: CodexKind },
+  current: readonly CodexEntry[],
+): ResolveHit {
+  const byId = current.find((e) => e.id === desired.id);
+  if (!byId) return { kind: "miss" };
+  if (byId.kind !== desired.kind) {
+    return {
+      kind: "ambiguous",
+      message: `id ${desired.id} exists as ${byId.kind}, expected ${desired.kind}`,
+    };
+  }
+  return { kind: "hit", entry: byId };
+}
 
 export function resolveMigrationTarget(
   desired: {
@@ -440,6 +480,15 @@ interface DesiredTarget {
   readonly name: string;
   readonly entryInput: CodexEntryInput;
   readonly origin: "runtime" | "v1_prose";
+  /**
+   * `exact-id` disables the normalized name/alias fallback in
+   * `resolveMigrationTarget`. Required for families where every entry shares one
+   * display name — rule-writeback entries are all named "Rule Writeback", so
+   * name matching would resolve a second patch onto the first patch's entry and
+   * silently skip creating its own id (silent at exactly two patches; three or
+   * more surface as `alias_ambiguity`).
+   */
+  readonly resolution?: "exact-id";
 }
 
 function runtimeDesiredTargets(state: RuntimeState): DesiredTarget[] {
@@ -491,6 +540,42 @@ function runtimeDesiredTargets(state: RuntimeState): DesiredTarget[] {
           scope: "universal",
           constraints: [],
           raw: bookRules,
+        },
+      },
+      origin: "runtime",
+    });
+  }
+
+  // Historical rule-writeback backfill.
+  //
+  // A book that migrated once has a non-empty aggregate `raw`, and the
+  // existing-vs-desired reconcile only FILLS raw when it is missing/empty. So a
+  // marker appended to bookBible.bookRules by the pre-P5 handler after that
+  // first migration never reaches Codex, while the migration still reports
+  // complete — the applied rule becomes invisible to every Codex reader. These
+  // per-patch entries are what make those rules visible again, and they give
+  // structured readers a parity they never had.
+  for (const patch of state.ruleWritebackPatches ?? []) {
+    if (patch.status !== "applied") continue;
+    const desiredEntry = buildMigratedRuleWritebackDesired(patch);
+    out.push({
+      id: desiredEntry.id,
+      kind: "world_rule",
+      name: desiredEntry.name,
+      // Every rule-writeback entry shares one display name on purpose.
+      resolution: "exact-id",
+      entryInput: {
+        kind: "world_rule",
+        id: desiredEntry.id,
+        name: desiredEntry.name,
+        source: desiredEntry.source,
+        sourceChapter: desiredEntry.sourceChapter,
+        legacyKeys: [...desiredEntry.legacyKeys],
+        data: {
+          ruleType: desiredEntry.data.ruleType,
+          scope: desiredEntry.data.scope,
+          constraints: [...desiredEntry.data.constraints],
+          raw: desiredEntry.data.raw,
         },
       },
       origin: "runtime",
@@ -1009,6 +1094,10 @@ function typedArchive(
     characters: structuredClone(state.characters),
     hooks: structuredClone(state.hooks),
     secrets: structuredClone(state.secrets),
+    // Consumed as a desired-entry source (the rule-writeback backfill), so it
+    // belongs in the archive too — an archive that omits a migration input is
+    // not a complete record of what the migration was planned from.
+    ruleWritebackPatches: structuredClone(state.ruleWritebackPatches ?? []),
   };
 }
 
@@ -1263,7 +1352,9 @@ export function planLegacyCodexMigration(
   >();
 
   for (const target of desired) {
-    const resolved = resolveMigrationTarget(target, working);
+    const resolved = target.resolution === "exact-id"
+      ? resolveExactIdMigrationTarget(target, working)
+      : resolveMigrationTarget(target, working);
     if (resolved.kind === "ambiguous") {
       blockers.push({
         code: "alias_ambiguity",
@@ -1332,6 +1423,35 @@ export function planLegacyCodexMigration(
 
     const wIdx = working.findIndex((e) => e.id === resolved.entry.id);
     const workingEntry = wIdx >= 0 ? working[wIdx]! : resolved.entry;
+
+    // Rule-writeback entries never take the generic fill-empty path. Its first
+    // step appends missing legacyKeys, which on a LIVE reconciler entry would
+    // graft the migration key onto it — polluting live truth and then making
+    // the canonical classifier call its own handiwork a mismatch. The shared
+    // classifier decides instead: either provenance is canonical → zero ops;
+    // anything else → fail closed.
+    if (target.resolution === "exact-id" && isRuleWritebackEntryId(target.id)) {
+      const patchId = target.id.slice(RULE_WRITEBACK_TARGET_PREFIX.length);
+      const expectedLine = ruleWritebackLineFromDesired(target.entryInput);
+      const verdict = classifyRuleWritebackEntry(workingEntry, patchId, expectedLine);
+      if (verdict.kind === "canonical") continue;
+      blockers.push({
+        code: "collision",
+        message:
+          `rule-writeback entry ${target.id} is not canonical: `
+          + (verdict.kind === "mismatch" ? verdict.reason : "unexpected absence"),
+        detail: target.id,
+      });
+      return needsInputResult(
+        fingerprint,
+        archive,
+        archiveRef,
+        blockers,
+        legacyStoryFrameAdapter,
+        now,
+      );
+    }
+
     const ops = buildFillEmptyOps(workingEntry, target.entryInput);
     if (ops.length === 0) continue;
 
@@ -1385,10 +1505,27 @@ export function planLegacyCodexMigration(
   }
 
   // ── 7) complete shortcut only after full pure plan succeeded ─────────
+  //
+  // A book migrated by an OLDER version has meta.status=complete for a
+  // fingerprint that ALREADY includes its applied rule-writeback markers, so
+  // the fingerprint can never go stale and the shortcut would discard the newly
+  // planned per-patch backfill forever — leaving those applied rules with no
+  // Codex entry on every future run.
+  //
+  // Scoped to rule-writeback creates rather than `intents.length === 0`: the
+  // shortcut is a deliberate "trust meta, skip re-planning" path and is
+  // legitimately reached with a non-empty plan (e.g. complete meta over an
+  // empty Codex). Widening it would change that contract; this only refuses to
+  // skip work the older version could not have done.
+  const pendingRuleWritebackBackfill = intents.some(
+    (intent) =>
+      intent.action === "create" && isRuleWritebackEntryId(String(intent.entry.id)),
+  );
   if (
     input.currentMeta
     && input.currentMeta.status === "complete"
     && input.currentMeta.sourceFingerprint === fingerprint
+    && !pendingRuleWritebackBackfill
   ) {
     return {
       outcome: "already_complete",

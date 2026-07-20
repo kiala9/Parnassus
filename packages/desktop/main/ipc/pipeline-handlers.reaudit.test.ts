@@ -422,6 +422,16 @@ function makeContinuityIpcPipeline(options: {
     runtimeState: vi.fn(() => state),
     phase: vi.fn(() => 'awaiting_decisions'),
     chapter: vi.fn(() => 12),
+    // Pipeline owns the combined Codex+runtime transaction; the handler only
+    // routes into it. Default: one entry committed.
+    applyRuleWritebackTransaction: vi.fn(() => ({
+      entryId: 'codex:world_rule:rule-writeback:rwp-1',
+      changedIds: ['codex:world_rule:rule-writeback:rwp-1'],
+    })),
+    ruleWritebackRejectable: vi.fn(() => ({ ok: true })),
+    // Reject is durable and Pipeline-owned too; the handler must not fall back
+    // to applyDecisionDelta for it.
+    rejectRuleWritebackTransaction: vi.fn(),
     currentCandidateToken: vi.fn(() => options.currentToken ?? sidecarToken),
     caAttempt: vi.fn(() => ({
       candidateToken: options.currentToken ?? sidecarToken,
@@ -617,14 +627,104 @@ describe('continuity sidecar/writeback IPC', () => {
     const apply = handlers.get('continuity:apply-rule-patch')!
     await apply(null, { patchId: 'rwp-1' })
 
-    expect(pipeline.applyDecisionDelta).toHaveBeenCalledWith(
+    // Routed into the Pipeline-owned combined transaction, with the resolved
+    // masks — the handler does not pre-commit or classify anything.
+    expect(pipeline.applyRuleWritebackTransaction).toHaveBeenCalledWith(
       expect.objectContaining({
-        ruleWritebackPatchOps: { upsert: [], setStatus: [{ id: 'rwp-1', status: 'applied' }] },
-        cpfSuppressionMaskOps: { upsert: [], setStatus: [{ maskId: 'mask-1', status: 'expired' }] },
-        bookBiblePatch: {
-          bookRules: expect.stringContaining('[rule-writeback:rwp-1] Ye Yi/location: settled continuity issue'),
-        },
+        patch: expect.objectContaining({ id: 'rwp-1' }),
+        sourceMaskIds: ['mask-1'],
       }),
+    )
+    // Codex entry and runtime lifecycle now land in ONE manifest, so the
+    // non-atomic runtime write is gone entirely — which also makes the legacy
+    // bookBible.bookRules write structurally impossible.
+    expect(pipeline.applyDecisionDelta).not.toHaveBeenCalled()
+    // Broadcast only after the transaction is durable and reloaded.
+    expect(fakeBroadcast).toHaveBeenCalledWith(
+      null,
+      'event:codex-changed',
+      expect.objectContaining({ bookId, reason: 'batch' }),
+    )
+  })
+
+  it('does not broadcast when the transaction changed nothing', async () => {
+    const pipeline = makeContinuityIpcPipeline({
+      masks: [makeCpfMask()],
+      patches: [makeRulePatch()],
+    })
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+    vi.mocked(pipeline.applyRuleWritebackTransaction).mockReturnValueOnce({
+      entryId: 'codex:world_rule:rule-writeback:rwp-1',
+      changedIds: [],
+    } as never)
+
+    await handlers.get('continuity:apply-rule-patch')!(null, { patchId: 'rwp-1' })
+
+    // Nothing changed in Codex, so there is no reload signal to send.
+    expect(fakeBroadcast).not.toHaveBeenCalledWith(
+      null,
+      'event:codex-changed',
+      expect.anything(),
+    )
+  })
+
+  // The transaction is already committed and the frozen cache is gone by the
+  // time we broadcast, so a throwing renderer send must not turn a successful
+  // durable write into a reported failure — a caller retrying on that error
+  // would find the patch already applied and could never re-emit the event.
+  it('still resolves when the post-commit broadcast throws', async () => {
+    const pipeline = makeContinuityIpcPipeline({
+      masks: [makeCpfMask()],
+      patches: [makeRulePatch()],
+    })
+    const throwingBroadcast = vi.fn((_w: unknown, channel: string) => {
+      if (channel === 'event:codex-changed') throw new Error('renderer gone')
+    })
+    registerPipelineHandlers(fakeIpcMain, { broadcast: throwingBroadcast as never })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+
+    await expect(
+      handlers.get('continuity:apply-rule-patch')!(null, { patchId: 'rwp-1' }),
+    ).resolves.toBeDefined()
+
+    // The durable write still happened.
+    expect(pipeline.applyRuleWritebackTransaction).toHaveBeenCalled()
+  })
+
+  it('does not broadcast when the durable transaction fails', async () => {
+    const pipeline = makeContinuityIpcPipeline({
+      masks: [makeCpfMask()],
+      patches: [makeRulePatch()],
+    })
+    registerPipelineHandlers(fakeIpcMain, { broadcast: fakeBroadcast })
+    const { bookManager } = await import('../book/book-manager')
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      summary: makeBookSummary(bookId, tmpRoot),
+      pipeline,
+    } as never)
+    vi.mocked(pipeline.applyRuleWritebackTransaction).mockImplementationOnce(() => {
+      throw new Error('coordinator unavailable')
+    })
+
+    await expect(
+      handlers.get('continuity:apply-rule-patch')!(null, { patchId: 'rwp-1' }),
+    ).rejects.toThrow('coordinator unavailable')
+
+    // Nothing durable landed, so nothing is announced; Pipeline keeps its
+    // frozen cache and the patch stays pending for an exact retry.
+    expect(fakeBroadcast).not.toHaveBeenCalledWith(
+      null,
+      'event:codex-changed',
+      expect.anything(),
     )
   })
 
@@ -663,15 +763,15 @@ describe('continuity sidecar/writeback IPC', () => {
     const reject = handlers.get('continuity:reject-rule-patch')!
     await reject(null, { patchId: 'rwp-1' })
 
-    expect(pipeline.applyDecisionDelta).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ruleWritebackPatchOps: { upsert: [], setStatus: [{ id: 'rwp-1', status: 'rejected' }] },
-        cpfSuppressionMaskOps: {
-          upsert: [expect.objectContaining({ maskId: 'mask-1', writebackRejected: true })],
-          setStatus: [],
-        },
-      }),
-    )
+    // Routed into the durable Pipeline-owned reject with the resolved masks.
+    expect(pipeline.rejectRuleWritebackTransaction).toHaveBeenCalledWith({
+      patchId: 'rwp-1',
+      masks: [expect.objectContaining({ maskId: 'mask-1' })],
+    })
+    // applyDecisionDelta moves memory BEFORE the snapshot commits, so a fault
+    // there left memory `rejected` while disk stayed `pending` and the
+    // pending-only lookup then refused every retry. It must not be used here.
+    expect(pipeline.applyDecisionDelta).not.toHaveBeenCalled()
   })
 })
 

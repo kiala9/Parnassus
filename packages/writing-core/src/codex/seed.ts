@@ -11,6 +11,10 @@ import {
 } from "@muses/writing-contracts";
 import { CodexStore } from "./fs-codex-store.js";
 import { commitBookTransaction } from "./book-transaction.js";
+import {
+  buildMigratedRuleWritebackDesired,
+  classifyRuleWritebackEntry,
+} from "./rule-writeback-entry.js";
 
 const WORLD_RULE_ID = "codex:world_rule:book-rules";
 const SECRET_ID_PREFIX = "codex:secret:";
@@ -162,6 +166,55 @@ export function planCodexSeed(
       if (existing.source === "manual") preservedManual.push(WORLD_RULE_ID);
       if (claimPlanned(WORLD_RULE_ID)) alreadyCovered.push(WORLD_RULE_ID);
     }
+  }
+
+  // Rule-writeback backfill. This is a SEPARATE first-migration entry point
+  // from the migration's desired-build (and the migration also calls this
+  // function as an integrity gate), so it must plan the same entries or a
+  // direct seed would leave applied patches without their structured entry.
+  // Shape and classification come from the shared helper so the two producers
+  // cannot drift.
+  for (const patch of state.ruleWritebackPatches ?? []) {
+    if (patch.status !== "applied") continue;
+    const desired = buildMigratedRuleWritebackDesired(patch);
+    const existing = byId.get(desired.id);
+    const classification = classifyRuleWritebackEntry(
+      existing,
+      patch.id,
+      desired.data.raw,
+    );
+    if (classification.kind === "absent") {
+      if (claimPlanned(desired.id)) {
+        create.push({
+          kind: "world_rule",
+          id: desired.id,
+          name: desired.name,
+          // Required by the migrated envelope — without it a direct first seed
+          // writes an entry the classifier then rejects on every later run.
+          sourceChapter: desired.sourceChapter,
+          legacyKeys: [...desired.legacyKeys],
+          data: {
+            ruleType: desired.data.ruleType,
+            scope: desired.data.scope,
+            constraints: [...desired.data.constraints],
+            raw: desired.data.raw,
+          },
+        });
+      }
+      continue;
+    }
+    if (classification.kind === "canonical") {
+      // Either provenance is legitimate here: `migrated` is our own idempotent
+      // re-run, `reconciler` is an entry the live P5 path already wrote. Zero
+      // writes either way.
+      if (claimPlanned(desired.id)) alreadyCovered.push(desired.id);
+      continue;
+    }
+    blockers.push({
+      code: existing && existing.kind !== "world_rule" ? "collision" : "schema",
+      message: `rule-writeback entry ${desired.id} is not canonical: ${classification.reason}`,
+      entryId: desired.id,
+    });
   }
 
   for (const h of state.hooks) {

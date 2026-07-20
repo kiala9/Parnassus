@@ -55,6 +55,13 @@ export interface FileSystemSnapshotStoreOptions {
    * Called after truth.json.tmp is written, before rename to truth.json.
    */
   readonly afterTruthTmpWrite?: () => void;
+  /**
+   * Test-only counterpart for the MISSING-snapshot branch: fires after the
+   * staging directory is fully written but before the rename that publishes it.
+   * `afterTruthTmpWrite` only covers the existing-truth path, so without this
+   * the staging branch's atomicity cannot be fault-tested at all.
+   */
+  readonly beforeStagingRename?: () => void;
 }
 
 const PAD = 4;
@@ -64,6 +71,7 @@ export class FileSystemSnapshotStore implements SnapshotStore {
   private readonly now: () => string;
   readonly chapterSeam: ChapterContentVersionStore | undefined;
   private readonly afterTruthTmpWrite: (() => void) | undefined;
+  private readonly beforeStagingRename: (() => void) | undefined;
   private readonly snapshots = new Map<number, ChapterSnapshot>();
 
   constructor(options: FileSystemSnapshotStoreOptions) {
@@ -71,6 +79,7 @@ export class FileSystemSnapshotStore implements SnapshotStore {
     this.now = options.now ?? (() => new Date().toISOString());
     this.chapterSeam = options.chapterSeam;
     this.afterTruthTmpWrite = options.afterTruthTmpWrite;
+    this.beforeStagingRename = options.beforeStagingRename;
     if (options.hydrate !== false) {
       this.hydrate();
     }
@@ -215,6 +224,7 @@ export class FileSystemSnapshotStore implements SnapshotStore {
         ),
         "utf-8",
       );
+      this.beforeStagingRename?.();
       renameSync(staging, dir);
     } catch (e) {
       if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });
