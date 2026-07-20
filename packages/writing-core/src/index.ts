@@ -54,6 +54,8 @@ export * from "./codex/roles-source.js";
 export * from "./codex/codex-migration-meta.js";
 export * from "./codex/legacy-codex-migration.js";
 export * from "./codex/legacy-codex-migration-coordinator.js";
+export * from "./codex/author-codex-transaction.js";
+export * from "./codex/author-secret-intents.js";
 export {
   buildNarrativeReadModel,
   filterNarrativeReadModelForCodexChapter,
