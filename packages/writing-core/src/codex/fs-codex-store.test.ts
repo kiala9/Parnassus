@@ -97,6 +97,75 @@ describe("CodexStore create/update + history + corrupt isolation", () => {
     expect(hist.map((h) => h.version)).toEqual([1]);
   });
 
+  it("readVersion returns current clone, history snapshot, null when missing", () => {
+    const store = CodexStore.load(bookRoot);
+    const v1 = store.create({
+      kind: "character",
+      name: "沈砚",
+      data: { role: "protagonist" },
+    });
+    const { entry: v2 } = store.update(v1.id, 1, {
+      kind: "character",
+      ops: [{ op: "set", field: "name", value: "沈砚之" }],
+    });
+
+    // current version
+    const live = store.readVersion(v1.id, 2);
+    expect(live?.name).toBe("沈砚之");
+    expect(live?.version).toBe(2);
+    // no alias into map
+    if (live) live.name = "mutated";
+    expect(store.get(v1.id)?.name).toBe("沈砚之");
+
+    // history v1
+    const past = store.readVersion(v1.id, 1);
+    expect(past?.name).toBe("沈砚");
+    expect(past?.version).toBe(1);
+    expect(past?.id).toBe(v1.id);
+
+    // missing version / unknown id
+    expect(store.readVersion(v1.id, 99)).toBeNull();
+    expect(store.readVersion("codex:character:nope", 1)).toBeNull();
+    // v2 is current so also readable after reload from live file path via memory
+    const reloaded = CodexStore.load(bookRoot);
+    expect(reloaded.readVersion(v2.id, 2)?.name).toBe("沈砚之");
+    expect(reloaded.readVersion(v2.id, 1)?.name).toBe("沈砚");
+  });
+
+  it("readVersion fails loud on corrupt history JSON/schema", () => {
+    const store = CodexStore.load(bookRoot);
+    const v1 = store.create({
+      kind: "character",
+      name: "沈砚",
+      data: { role: "protagonist" },
+    });
+    store.update(v1.id, 1, {
+      kind: "character",
+      ops: [{ op: "set", field: "name", value: "沈砚之" }],
+    });
+
+    const histDir = join(
+      bookRoot,
+      ".swarm",
+      "codex",
+      ".history",
+      // mirror codexEntryFilename stem
+      readdirSync(join(bookRoot, ".swarm", "codex", ".history"))[0]!,
+    );
+    const histFile = join(histDir, "1.json");
+    expect(existsSync(histFile)).toBe(true);
+
+    writeFileSync(histFile, "{ not json", "utf8");
+    expect(() => store.readVersion(v1.id, 1)).toThrow(/corrupt history JSON/);
+
+    writeFileSync(
+      histFile,
+      JSON.stringify({ id: v1.id, kind: "character", name: "x", version: 1 }),
+      "utf8",
+    );
+    expect(() => store.readVersion(v1.id, 1)).toThrow(/history schema fail/);
+  });
+
   it("writes are atomic (no leftover .tmp) and reload sees latest", () => {
     const store = CodexStore.load(bookRoot);
     const e = store.create({ kind: "glossary", name: "暗影组织", data: { fields: { a: "b" } } });

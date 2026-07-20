@@ -708,6 +708,84 @@ export class CodexStore {
   }
 
   /**
+   * Read a specific historical (or current) version of an entry.
+   * - current in-memory version matches → deep clone of live entry
+   * - else load `.history/<entryStem>/<version>.json` and CodexEntrySchema.parse
+   * - missing file / unknown id → null
+   * - corrupt JSON or schema fail → throw (fail loud; does not quarantine history)
+   */
+  readVersion(id: string, version: number): CodexEntry | null {
+    if (typeof id !== "string" || id.trim().length === 0) {
+      throw Object.assign(new Error("readVersion: id must be non-empty"), {
+        code: "schema" as const,
+      });
+    }
+    if (!Number.isInteger(version) || version < 1) {
+      throw Object.assign(
+        new Error(`readVersion: version must be a positive integer, got ${String(version)}`),
+        { code: "schema" as const },
+      );
+    }
+
+    const live = this.entries.get(id);
+    if (live && live.version === version) {
+      return structuredClone(live);
+    }
+
+    const histPath = join(
+      this.historyDir(),
+      codexEntryFilename(id).replace(/\.json$/, ""),
+      `${version}.json`,
+    );
+    if (!existsSync(histPath)) {
+      return null;
+    }
+
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(histPath, "utf8"));
+    } catch (err) {
+      throw Object.assign(
+        new Error(
+          `readVersion: corrupt history JSON for ${id}@${version}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        ),
+        { code: "corrupt_history" as const, entryId: id, version, path: histPath },
+      );
+    }
+
+    const parsed = CodexEntrySchema.safeParse(raw);
+    if (!parsed.success) {
+      throw Object.assign(
+        new Error(
+          `readVersion: history schema fail for ${id}@${version}: ${parsed.error.message}`,
+        ),
+        { code: "corrupt_history" as const, entryId: id, version, path: histPath },
+      );
+    }
+
+    if (parsed.data.id !== id) {
+      throw Object.assign(
+        new Error(
+          `readVersion: history id mismatch for ${id}@${version}: file has ${parsed.data.id}`,
+        ),
+        { code: "corrupt_history" as const, entryId: id, version, path: histPath },
+      );
+    }
+    if (parsed.data.version !== version) {
+      throw Object.assign(
+        new Error(
+          `readVersion: history version mismatch for ${id}@${version}: file has version ${parsed.data.version}`,
+        ),
+        { code: "corrupt_history" as const, entryId: id, version, path: histPath },
+      );
+    }
+
+    return structuredClone(parsed.data);
+  }
+
+  /**
    * Production op stream — create-only upsert + versioned patch/archive.
    * Each op is CodexOpSchema.parse'd first (reject outer sneaky keys; zero write on invalid).
    * Returns entries + changedIds (no stale side-channel).
