@@ -140,6 +140,11 @@ interface ManagedBookInstance {
   pipeline: Pipeline
   /** Same ManifestStore identity used for cold recoverAll + coordinator. */
   transactionManifestStore: BookTransactionManifestStore
+  /**
+   * Same BookTransactionCoordinator injected into Pipeline context at cold
+   * construct — retained for later cache-hit ensure/migration (not on BookView).
+   */
+  transactionCoordinator: BookTransactionCoordinator
   codexStore: CodexStore
   codexProposalStore: CodexProposalStore
   outlineSnapshotStore: OutlineSnapshotStore
@@ -437,13 +442,18 @@ class DefaultBookManager implements BookManager {
     this.runCodexMigrationMetaStepPlaceholder(instance.rootDir)
 
     // Strict final-draft load BEFORE Pipeline mutation (fail-closed for cache refresh).
-    const bookBibleDraft = this.loadFinalBookBibleDraftStrict(instance.rootDir)
+    const finalDraft = this.loadFinalBookBibleDraftStrict(instance.rootDir)
 
     const latestSnapshot = instance.snapshotStore.list().at(-1)
     instance.pipeline.refreshAfterBookDiskReload({
       truth: latestSnapshot?.truth ?? emptyRuntimeState(),
       chapter: latestSnapshot?.chapter ?? 0,
-      ...(bookBibleDraft !== undefined ? { bookBibleDraft } : {}),
+      ...(finalDraft !== undefined
+        ? {
+            bookBibleDraft: finalDraft.content,
+            bookBibleCreatedAt: finalDraft.createdAt,
+          }
+        : {}),
     })
   }
 
@@ -464,13 +474,17 @@ class DefaultBookManager implements BookManager {
    * Cache-refresh only: if a final draft is declared, it must be readable and
    * projectable. Throws (does not swallow) so Pipeline is never half-updated.
    * Returns undefined when no final draft is marked.
+   * Preserves the draft envelope `createdAt` for Pipeline hydrate provenance.
    */
   private loadFinalBookBibleDraftStrict(rootDir: string): {
-    storyFrame: string
-    volumeMap: string
-    roles: string
-    bookRules: string
-    pendingHooks: string
+    content: {
+      storyFrame: string
+      volumeMap: string
+      roles: string
+      bookRules: string
+      pendingHooks: string
+    }
+    createdAt: string
   } | undefined {
     let draftIndex: ReturnType<typeof bookBibleDraftStore.listStrict>
     try {
@@ -499,14 +513,27 @@ class DefaultBookManager implements BookManager {
           + `index ${draftIndex.finalIndex}`,
       )
     }
+    let content: {
+      storyFrame: string
+      volumeMap: string
+      roles: string
+      bookRules: string
+      pendingHooks: string
+    }
     try {
-      return projectBookBibleContent(finalDraft.architectOutput)
+      content = projectBookBibleContent(finalDraft.architectOutput)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(
         `BookManager: final bookBible draft invalid under ${rootDir}: ${message}`,
       )
     }
+    // Fail-loud on durable envelope timestamp — never invent nowIso().
+    const createdAt = requireCanonicalIsoUtcTimestamp(
+      finalDraft.createdAt,
+      `BookManager: final bookBible draft createdAt under ${rootDir}`,
+    )
+    return { content, createdAt }
   }
 
   /**
@@ -595,7 +622,7 @@ class DefaultBookManager implements BookManager {
       transactionManifestStore,
     )
     // Read-through AUTO journal store for transaction-rewind (after recoverAll,
-    // before Pipeline). Not exposed on BookView / ManagedBookInstance.
+    // before Pipeline). Not exposed on BookView.
     const codexAutoJournalStore = new CodexAutoJournalStore({
       bookRoot: rootDir,
       bookId: metadata.bookId,
@@ -651,6 +678,7 @@ class DefaultBookManager implements BookManager {
       metadata,
       pipeline,
       transactionManifestStore,
+      transactionCoordinator,
       codexStore,
       codexProposalStore,
       outlineSnapshotStore,
@@ -956,6 +984,38 @@ function requireNumber(
 
 function invalidBookJson(bookJsonPath: string): Error {
   return new Error(`BookManager: invalid book.json at ${bookJsonPath}`)
+}
+
+/**
+ * Fail-closed canonical ISO-8601 UTC (…Z), matching writing-core journal
+ * `parseJournalAppliedAtMs` style — non-empty, no outer whitespace, real calendar.
+ */
+function requireCanonicalIsoUtcTimestamp(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(`${field} must be a non-empty ISO-8601 timestamp string`)
+  }
+  if (value.trim() !== value) {
+    throw new Error(`${field} must not have leading/trailing whitespace`)
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(value)) {
+    throw new Error(`${field} is not a canonical ISO-8601 UTC timestamp: ${value}`)
+  }
+  const ms = Date.parse(value)
+  if (Number.isNaN(ms)) {
+    throw new Error(`${field} failed Date.parse: ${value}`)
+  }
+  const canonical = new Date(ms).toISOString()
+  const match = value.match(
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?Z$/,
+  )
+  const frac = (match?.[2] ?? '').padEnd(3, '0').slice(0, 3)
+  const normalized = match ? `${match[1]}.${frac}Z` : value
+  if (normalized !== canonical) {
+    throw new Error(
+      `${field} is not a real calendar instant (got ${value}, normalizes to ${canonical})`,
+    )
+  }
+  return value
 }
 
 function isJsonRecord(value: unknown): value is JsonRecord {

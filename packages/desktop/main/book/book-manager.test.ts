@@ -1158,6 +1158,23 @@ describe('bookManager', () => {
       expect(ctx!.chapterContentVersionStore).toBe(chapterSeam)
       expect(bookManager.getCurrent()?.chapterContentVersionStore).toBe(chapterSeam)
 
+      // Managed instance retains the cold coordinator; store identity matches
+      // transactionManifestStore. Not exposed on BookView.
+      const managed = bookManager.instanceForRoot(resolved) as {
+        transactionManifestStore: unknown
+        transactionCoordinator: { readonly store: unknown }
+      } | null
+      expect(managed).not.toBeNull()
+      expect(managed!.transactionCoordinator).toBe(testState.coordinators[0])
+      expect(managed!.transactionCoordinator.store).toBe(managed!.transactionManifestStore)
+      expect(managed!.transactionManifestStore).toBe(manifestsForRoot[0])
+      expect(
+        (bookManager.getCurrent() as Record<string, unknown> | null)?.transactionCoordinator,
+      ).toBeUndefined()
+      expect(
+        (bookManager.getCurrent() as Record<string, unknown> | null)?.transactionManifestStore,
+      ).toBeUndefined()
+
       // Exactly one journal store; rewind seam injects identity + bookRoot.
       expect(testState.journalStores).toHaveLength(1)
       expect(testState.journalStores[0]!.bookRoot).toBe(resolved)
@@ -1172,6 +1189,34 @@ describe('bookManager', () => {
       expect(
         (bookManager.getCurrent() as Record<string, unknown> | null)?.rewind,
       ).toBeUndefined()
+    })
+
+    it('cache-hit retains the same BookTransactionCoordinator identity', async () => {
+      const { bookManager } = await loadBookManager()
+      const rootDir = await makeTempRoot()
+      await writeBookJson(rootDir)
+      const resolved = path.resolve(rootDir)
+
+      await bookManager.open(rootDir)
+      const managedBefore = bookManager.instanceForRoot(resolved) as {
+        transactionCoordinator: unknown
+        transactionManifestStore: unknown
+      } | null
+      expect(managedBefore).not.toBeNull()
+      const coordinatorBefore = managedBefore!.transactionCoordinator
+      expect(testState.coordinators).toHaveLength(1)
+
+      await bookManager.open(rootDir)
+      const managedAfter = bookManager.instanceForRoot(resolved) as {
+        transactionCoordinator: unknown
+        transactionManifestStore: unknown
+      } | null
+      expect(managedAfter!.transactionCoordinator).toBe(coordinatorBefore)
+      expect(managedAfter!.transactionCoordinator).toBe(testState.coordinators[0])
+      expect(
+        (managedAfter!.transactionCoordinator as { store: unknown }).store,
+      ).toBe(managedAfter!.transactionManifestStore)
+      expect(testState.coordinators).toHaveLength(1)
     })
 
     it('failed recovery throws and constructs zero stores/pipeline', async () => {
@@ -1691,18 +1736,20 @@ describe('bookManager', () => {
         bookRules: 'rules',
         pendingHooks: 'hooks',
       }
+      const envelopeCreatedAt = '2026-06-14T12:34:56.000Z'
+      const revisionCreatedAt = '2026-06-14T01:00:00.000Z'
       bookBibleDraftStore.write(rootDir, {
         index: 1,
         architectOutput: bible,
         auditReport: null,
         status: 'manual-edit',
-        createdAt: '2026-06-14T00:00:00.000Z',
+        createdAt: envelopeCreatedAt,
         revisions: [
           {
             version: 1,
             label: '初稿',
             content: bible,
-            createdAt: '2026-06-14T00:00:00.000Z',
+            createdAt: revisionCreatedAt,
             source: 'architect',
           },
         ],
@@ -1716,17 +1763,96 @@ describe('bookManager', () => {
       const pipe = testState.pipelineInstances.at(-1)!
       expect(pipe.runtimeState().bookBible?.storyFrame).toBe('final frame')
 
-      // Second open: refresh must re-apply draft into observable runtimeState.
+      // Second open: refresh must forward durable **envelope** createdAt
+      // (not revision createdAt, not a fresh nowIso()).
       pipe.refreshAfterBookDiskReload.mockClear()
       await bookManager.open(rootDir)
       expect(pipe.refreshAfterBookDiskReload).toHaveBeenCalled()
       const call = pipe.refreshAfterBookDiskReload.mock.calls.at(-1)?.[0] as {
         bookBibleDraft?: { storyFrame: string }
+        bookBibleCreatedAt?: string
       }
       expect(call?.bookBibleDraft?.storyFrame).toBe('final frame')
+      expect(call?.bookBibleCreatedAt).toBe(envelopeCreatedAt)
+      expect(call?.bookBibleCreatedAt).not.toBe(revisionCreatedAt)
       expect(pipe.runtimeState().bookBible?.storyFrame).toBe('final frame')
       expect(bookManager.getCurrent()?.summary.hasBookBible).toBe(true)
     })
+
+    it.each([
+      {
+        label: 'missing envelope createdAt',
+        createdAt: undefined,
+        expectError: /final bookBible draft createdAt.*non-empty ISO-8601/i,
+      },
+      {
+        label: 'empty envelope createdAt',
+        createdAt: '',
+        expectError: /final bookBible draft createdAt.*non-empty ISO-8601/i,
+      },
+      {
+        label: 'invalid envelope createdAt',
+        createdAt: 't',
+        expectError: /final bookBible draft createdAt.*canonical ISO-8601 UTC timestamp/i,
+      },
+    ] as const)(
+      'cache-hit $label: strict fail-loud; no Pipeline refresh',
+      async ({ createdAt, expectError }) => {
+        const { bookManager } = await loadBookManager()
+        const { bookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
+        const rootDir = await makeTempRoot()
+        const resolved = path.resolve(rootDir)
+        await writeBookJson(rootDir)
+        testState.snapshotsByRoot.set(resolved, [])
+
+        await bookManager.open(rootDir)
+        const pipe = testState.pipelineInstances.at(-1)!
+        const stateBefore = pipe.runtimeState()
+        const chapterBefore = pipe.chapter()
+
+        const bible = {
+          storyFrame: 'x',
+          volumeMap: 'x',
+          roles: 'x',
+          bookRules: 'x',
+          pendingHooks: 'x',
+        }
+        bookBibleDraftStore.write(rootDir, {
+          index: 1,
+          architectOutput: bible,
+          auditReport: null,
+          status: 'manual-edit',
+          createdAt: '2026-06-14T00:00:00.000Z',
+          revisions: [
+            {
+              version: 1,
+              label: '初稿',
+              content: bible,
+              createdAt: '2026-06-14T00:00:00.000Z',
+              source: 'architect',
+            },
+          ],
+          activeRevision: 1,
+        })
+        bookBibleDraftStore.markRevisionFinal(rootDir, 1, 1)
+        const valid = bookBibleDraftStore.read(rootDir, 1)!
+        const readSpy = vi.spyOn(bookBibleDraftStore, 'read').mockReturnValue({
+          ...valid,
+          ...(createdAt === undefined
+            ? { createdAt: undefined as unknown as string }
+            : { createdAt }),
+        })
+
+        testState.refreshOrder.length = 0
+        pipe.refreshAfterBookDiskReload.mockClear()
+        await expect(bookManager.open(rootDir)).rejects.toThrow(expectError)
+        expect(pipe.refreshAfterBookDiskReload).not.toHaveBeenCalled()
+        expect(pipe.runtimeState()).toBe(stateBefore)
+        expect(pipe.chapter()).toBe(chapterBefore)
+        expect(bookManager.getCurrent()?.summary.path).toBe(resolved)
+        readSpy.mockRestore()
+      },
+    )
 
     it('cache-hit live soft-skip works when book.json is gone (no metadata IO)', async () => {
       const { bookManager } = await loadBookManager()
