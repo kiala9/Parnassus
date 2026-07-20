@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import type { TemporalFact } from '@muses/writing-contracts'
 import {
   ORIGINAL_WRITER_TEXT,
@@ -293,7 +293,12 @@ describe('pipeline host full chapter run', () => {
   })
 })
 
-import { PipelineHost, ProviderStoreAdapter } from './pipeline-host'
+import {
+  GENERATION_BLOCKED_CODE,
+  isBookGenerationBlockedError,
+  PipelineHost,
+  ProviderStoreAdapter,
+} from './pipeline-host'
 import {
   EventBus,
   InMemoryRunArchiveStore,
@@ -396,8 +401,288 @@ describe('ProviderStoreAdapter', () => {
 })
 
 describe('PipelineHost.buildAgentRuntime', () => {
-  it('returns a PiAiAgentRuntime bound to the supplied bus', () => {
+  it('returns a readiness-guarded AgentRuntime wrapping PiAiAgentRuntime', () => {
     const runtime = PipelineHost.get().buildAgentRuntime(new EventBus())
-    expect(runtime).toBeInstanceOf(PiAiAgentRuntime)
+    expect(typeof runtime.execute).toBe('function')
+    expect(typeof runtime.stream).toBe('function')
+    expect(typeof runtime.cachePricing).toBe('function')
+  })
+})
+
+describe('PipelineHost book generation readiness guard', () => {
+  const bookId = 'book-readiness-guard'
+  const bookIdB = 'book-readiness-guard-b'
+  const scratchId = 'oracle-scratch-unregistered'
+  const okResult = {
+    content: 'ok',
+    sessionId: 'sess-test',
+  }
+  const route = {
+    matched: true,
+    provider: 'provider-1',
+    model: 'test-model',
+    temperature: 0.7,
+  }
+  const baseReq = {
+    agent: 'writer' as const,
+    stage: 'writing' as const,
+    bookId,
+    messages: [{ role: 'user' as const, content: 'hi' }],
+    route,
+  }
+
+  // vitest MockInstance generics are awkward with class prototypes — keep loose.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let executeSpy: any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let streamSpy: any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let pricingSpy: any
+
+  beforeEach(() => {
+    const host = PipelineHost.get()
+    host.clearBookGenerationReadiness(bookId)
+    host.clearBookGenerationReadiness(bookIdB)
+    host.clearBookGenerationReadiness(scratchId)
+    executeSpy = vi
+      .spyOn(PiAiAgentRuntime.prototype, 'execute')
+      .mockImplementation(async function (this: PiAiAgentRuntime) {
+        // Fail closed if wrapper dropped the receiver.
+        expect(this).toBeInstanceOf(PiAiAgentRuntime)
+        return okResult as never
+      })
+    streamSpy = vi
+      .spyOn(PiAiAgentRuntime.prototype, 'stream')
+      .mockImplementation(async function (
+        this: PiAiAgentRuntime,
+        _req,
+        callbacks,
+      ) {
+        expect(this).toBeInstanceOf(PiAiAgentRuntime)
+        callbacks.onTextDelta?.('delta-from-inner')
+        callbacks.onThinkingDelta?.('think-from-inner')
+        return okResult as never
+      })
+    pricingSpy = vi
+      .spyOn(PiAiAgentRuntime.prototype, 'cachePricing')
+      .mockImplementation(function (this: PiAiAgentRuntime) {
+        expect(this).toBeInstanceOf(PiAiAgentRuntime)
+        return {
+          input: 3,
+          cacheRead: 0.3,
+          api: 'anthropic-messages' as const,
+        }
+      })
+  })
+
+  afterEach(() => {
+    executeSpy.mockRestore()
+    streamSpy.mockRestore()
+    pricingSpy.mockRestore()
+    const host = PipelineHost.get()
+    host.clearBookGenerationReadiness(bookId)
+    host.clearBookGenerationReadiness(bookIdB)
+    host.clearBookGenerationReadiness(scratchId)
+  })
+
+  function blockedReadiness() {
+    return {
+      status: 'blocked' as const,
+      blockers: [
+        {
+          code: 'migration_pending',
+          message: 'codex migration not ensured',
+        },
+      ],
+    }
+  }
+
+  it('execute/stream block registered blocked books without calling provider runtime', async () => {
+    const host = PipelineHost.get()
+    host.setBookGenerationReadiness(bookId, blockedReadiness())
+    const runtime = host.buildAgentRuntime(new EventBus())
+
+    const executeErr = await runtime.execute(baseReq).then(
+      () => null,
+      (error: unknown) => error,
+    )
+    expect(isBookGenerationBlockedError(executeErr)).toBe(true)
+    expect(executeErr).toMatchObject({
+      code: GENERATION_BLOCKED_CODE,
+      bookId,
+      blockers: blockedReadiness().blockers,
+    })
+
+    const streamErr = await runtime.stream(baseReq, {}).then(
+      () => null,
+      (error: unknown) => error,
+    )
+    expect(isBookGenerationBlockedError(streamErr)).toBe(true)
+    expect(streamErr).toMatchObject({
+      code: GENERATION_BLOCKED_CODE,
+      bookId,
+    })
+    expect(executeSpy).not.toHaveBeenCalled()
+    expect(streamSpy).not.toHaveBeenCalled()
+  })
+
+  it('isBookGenerationBlockedError rejects Codex-style code-only generation_blocked', () => {
+    const codexStyle = Object.assign(
+      new Error('generation blocked: unrepaired forensic corrupt'),
+      { code: GENERATION_BLOCKED_CODE },
+    )
+    expect(isBookGenerationBlockedError(codexStyle)).toBe(false)
+
+    const emptyBookId = Object.assign(new Error('blocked'), {
+      code: GENERATION_BLOCKED_CODE,
+      bookId: '',
+      blockers: [{ code: 'x', message: 'y' }],
+    })
+    expect(isBookGenerationBlockedError(emptyBookId)).toBe(false)
+
+    const badBlockers = Object.assign(new Error('blocked'), {
+      code: GENERATION_BLOCKED_CODE,
+      bookId: 'book-1',
+      blockers: [{ code: 1, message: 'y' }],
+    })
+    expect(isBookGenerationBlockedError(badBlockers)).toBe(false)
+
+    const bookScoped = Object.assign(new Error('blocked'), {
+      code: GENERATION_BLOCKED_CODE,
+      bookId: 'book-1',
+      blockers: [{ code: 'migration_pending', message: 'not ensured' }],
+    })
+    expect(isBookGenerationBlockedError(bookScoped)).toBe(true)
+  })
+
+  it('execute/stream allow complete books through to PiAi runtime with receiver', async () => {
+    const host = PipelineHost.get()
+    host.setBookGenerationReadiness(bookId, { status: 'complete' })
+    const runtime = host.buildAgentRuntime(new EventBus())
+
+    await expect(runtime.execute(baseReq)).resolves.toMatchObject({ content: 'ok' })
+    await expect(runtime.stream(baseReq, {})).resolves.toMatchObject({ content: 'ok' })
+    expect(executeSpy).toHaveBeenCalledTimes(1)
+    expect(streamSpy).toHaveBeenCalledTimes(1)
+    expect(executeSpy.mock.instances[0]).toBeInstanceOf(PiAiAgentRuntime)
+    expect(streamSpy.mock.instances[0]).toBeInstanceOf(PiAiAgentRuntime)
+  })
+
+  it('stream forwards sentinel callbacks by reference and triggers them', async () => {
+    const host = PipelineHost.get()
+    host.setBookGenerationReadiness(bookId, { status: 'complete' })
+    const runtime = host.buildAgentRuntime(new EventBus())
+
+    const deltas: string[] = []
+    const thinks: string[] = []
+    const sentinel = {
+      onTextDelta: (delta: string) => {
+        deltas.push(delta)
+      },
+      onThinkingDelta: (delta: string) => {
+        thinks.push(delta)
+      },
+    }
+
+    await expect(runtime.stream(baseReq, sentinel)).resolves.toMatchObject({
+      content: 'ok',
+    })
+    expect(streamSpy).toHaveBeenCalledTimes(1)
+    expect(streamSpy.mock.calls[0]![1]).toBe(sentinel)
+    expect(deltas).toEqual(['delta-from-inner'])
+    expect(thinks).toEqual(['think-from-inner'])
+    expect(streamSpy.mock.instances[0]).toBeInstanceOf(PiAiAgentRuntime)
+  })
+
+  it('unknown scratch bookId is allowed (unregistered → pass)', async () => {
+    const host = PipelineHost.get()
+    const runtime = host.buildAgentRuntime(new EventBus())
+    const scratchReq = { ...baseReq, bookId: scratchId }
+
+    await expect(runtime.execute(scratchReq)).resolves.toMatchObject({ content: 'ok' })
+    await expect(runtime.stream(scratchReq, {})).resolves.toMatchObject({ content: 'ok' })
+    expect(executeSpy).toHaveBeenCalled()
+    expect(streamSpy).toHaveBeenCalled()
+  })
+
+  it('isolates readiness across two registered books', async () => {
+    const host = PipelineHost.get()
+    host.setBookGenerationReadiness(bookId, blockedReadiness())
+    host.setBookGenerationReadiness(bookIdB, { status: 'complete' })
+    const runtime = host.buildAgentRuntime(new EventBus())
+
+    await expect(runtime.execute(baseReq)).rejects.toMatchObject({
+      code: GENERATION_BLOCKED_CODE,
+      bookId,
+    })
+    await expect(
+      runtime.execute({ ...baseReq, bookId: bookIdB }),
+    ).resolves.toMatchObject({ content: 'ok' })
+    expect(executeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('already-built runtime sees blocked→complete and complete→blocked live', async () => {
+    const host = PipelineHost.get()
+    host.setBookGenerationReadiness(bookId, blockedReadiness())
+    const runtime = host.buildAgentRuntime(new EventBus())
+
+    await expect(runtime.execute(baseReq)).rejects.toMatchObject({
+      code: GENERATION_BLOCKED_CODE,
+    })
+    expect(executeSpy).not.toHaveBeenCalled()
+
+    host.updateBookGenerationReadiness(bookId, { status: 'complete' })
+    await expect(runtime.execute(baseReq)).resolves.toMatchObject({ content: 'ok' })
+    expect(executeSpy).toHaveBeenCalledTimes(1)
+
+    host.setBookGenerationReadiness(bookId, blockedReadiness())
+    await expect(runtime.stream(baseReq, {})).rejects.toMatchObject({
+      code: GENERATION_BLOCKED_CODE,
+    })
+    expect(streamSpy).not.toHaveBeenCalled()
+  })
+
+  it('clear restores unknown semantics on already-built runtime', async () => {
+    const host = PipelineHost.get()
+    host.setBookGenerationReadiness(bookId, blockedReadiness())
+    const runtime = host.buildAgentRuntime(new EventBus())
+
+    await expect(runtime.execute(baseReq)).rejects.toMatchObject({
+      code: GENERATION_BLOCKED_CODE,
+    })
+
+    host.clearBookGenerationReadiness(bookId)
+    await expect(runtime.execute(baseReq)).resolves.toMatchObject({ content: 'ok' })
+    expect(executeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('cachePricing passthrough keeps inner this-binding', () => {
+    const host = PipelineHost.get()
+    const runtime = host.buildAgentRuntime(new EventBus())
+    const pricing = runtime.cachePricing?.(route as never)
+    expect(pricing).toEqual({
+      input: 3,
+      cacheRead: 0.3,
+      api: 'anthropic-messages',
+    })
+    expect(pricingSpy).toHaveBeenCalledTimes(1)
+    // Prototype spy receives (thisArg=inner instance, route).
+    expect(pricingSpy.mock.instances[0]).toBeInstanceOf(PiAiAgentRuntime)
+  })
+
+  it('omits cachePricing on wrapper when inner has no cachePricing', () => {
+    pricingSpy.mockRestore()
+    const original = PiAiAgentRuntime.prototype.cachePricing
+    // Simulate an AgentRuntime without optional cachePricing.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    delete (PiAiAgentRuntime.prototype as any).cachePricing
+    try {
+      const host = PipelineHost.get()
+      const runtime = host.buildAgentRuntime(new EventBus())
+      expect(Object.hasOwn(runtime, 'cachePricing')).toBe(false)
+      expect(runtime.cachePricing).toBeUndefined()
+    } finally {
+      PiAiAgentRuntime.prototype.cachePricing = original
+    }
   })
 })

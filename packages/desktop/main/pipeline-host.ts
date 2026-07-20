@@ -2,6 +2,9 @@ import {
   EventBus,
   PiAiAgentRuntime,
   type AgentRuntime,
+  type AgentRuntimeRequest,
+  type AgentRuntimeResult,
+  type AgentRuntimeStreamCallbacks,
   type OauthStore,
   type PresetConfig,
   type ProviderConfig,
@@ -9,15 +12,65 @@ import {
   type RuntimeModelDescriptor,
   type RuntimeModelResolution,
 } from '@muses/writing-core'
-import type { MusesEvent } from '@muses/writing-contracts'
+import type { MusesEvent, ResolvedRoute } from '@muses/writing-contracts'
 import type { ProviderProfile, PresetProvider } from '../shared/ipc-contract'
 import { providerStore } from './providers/provider-store'
 import { PRESET_CATALOG } from './providers/preset-catalog'
 import { broadcastApiCallLog } from './providers/api-call-logger'
-import { adapterForProfile } from './providers/adapter/registry'
 import { buildRuntimeModelResolution } from './providers/adapter/runtime-resolution'
 
 let _instance: PipelineHost | null = null
+
+/** Stable error `code` thrown when a registered book is blocked for generation. */
+export const GENERATION_BLOCKED_CODE = 'generation_blocked' as const
+
+export interface BookGenerationReadinessBlocker {
+  readonly code: string
+  readonly message: string
+}
+
+/**
+ * Book-scoped generation readiness for PipelineHost runtime guard.
+ * Unregistered bookIds are intentionally allowed (Oracle scratch / no-book).
+ */
+export type BookGenerationReadiness =
+  | { readonly status: 'complete' }
+  | {
+      readonly status: 'blocked'
+      readonly blockers: readonly BookGenerationReadinessBlocker[]
+    }
+
+export interface GenerationBlockedError extends Error {
+  readonly code: typeof GENERATION_BLOCKED_CODE
+  readonly bookId: string
+  readonly blockers: readonly BookGenerationReadinessBlocker[]
+}
+
+function isBookGenerationReadinessBlocker(
+  value: unknown,
+): value is BookGenerationReadinessBlocker {
+  if (typeof value !== 'object' || value === null) return false
+  const blocker = value as Record<string, unknown>
+  return typeof blocker.code === 'string' && typeof blocker.message === 'string'
+}
+
+/**
+ * Narrow book-scoped generation blocked errors.
+ * Codex readiness may also use `code: 'generation_blocked'` without bookId/
+ * blockers — those must NOT match (avoid false positives at desktop boundary).
+ */
+export function isBookGenerationBlockedError(
+  error: unknown,
+): error is GenerationBlockedError {
+  if (!(error instanceof Error)) return false
+  const candidate = error as Error & Record<string, unknown>
+  if (candidate.code !== GENERATION_BLOCKED_CODE) return false
+  if (typeof candidate.bookId !== 'string' || candidate.bookId.length === 0) {
+    return false
+  }
+  if (!Array.isArray(candidate.blockers)) return false
+  return candidate.blockers.every(isBookGenerationReadinessBlocker)
+}
 
 interface ProviderStoreAdapterSource {
   getActive(): ProviderProfile | null
@@ -87,6 +140,15 @@ export class PipelineHost {
    *  OauthStore singleton into every AgentRuntime built afterwards. */
   private oauthStore: OauthStore | undefined = undefined
 
+  /**
+   * Live bookId → readiness. Looked up on every execute/stream — never
+   * snapshotted into a built runtime (so set/update/clear is visible immediately).
+   */
+  private readonly generationReadinessByBookId = new Map<
+    string,
+    BookGenerationReadiness
+  >()
+
   private constructor() {}
 
   static get(): PipelineHost {
@@ -100,8 +162,32 @@ export class PipelineHost {
     this.oauthStore = store
   }
 
+  /**
+   * Register or replace generation readiness for a book.
+   * BookManager (later) will set `blocked` on load, then `complete` after ensure.
+   */
+  setBookGenerationReadiness(
+    bookId: string,
+    readiness: BookGenerationReadiness,
+  ): void {
+    this.generationReadinessByBookId.set(bookId, readiness)
+  }
+
+  /** Alias of set — upsert readiness for an already-registered or new bookId. */
+  updateBookGenerationReadiness(
+    bookId: string,
+    readiness: BookGenerationReadiness,
+  ): void {
+    this.setBookGenerationReadiness(bookId, readiness)
+  }
+
+  /** Remove readiness entry → unknown bookId semantics (allow / scratch). */
+  clearBookGenerationReadiness(bookId: string): void {
+    this.generationReadinessByBookId.delete(bookId)
+  }
+
   buildAgentRuntime(bus: EventBus = this.bus): AgentRuntime {
-    return new PiAiAgentRuntime(
+    const inner = new PiAiAgentRuntime(
       new ProviderStoreAdapter(providerStore, this.oauthStore),
       bus,
       {
@@ -109,10 +195,60 @@ export class PipelineHost {
         ...(this.oauthStore ? { oauthStore: this.oauthStore } : {}),
       },
     )
+    return this.wrapWithGenerationReadinessGuard(inner)
   }
 
   emitMockEvent(event: MusesEvent): void {
     this.bus.emit(event)
+  }
+
+  /**
+   * Live registry check — called from the wrapper on every execute/stream.
+   * Unregistered → allow. complete → allow. blocked → throw generation_blocked.
+   */
+  private assertGenerationReady(bookId: string): void {
+    const readiness = this.generationReadinessByBookId.get(bookId)
+    if (!readiness) return
+    if (readiness.status === 'complete') return
+
+    const blockers = readiness.blockers
+    const detail = blockers
+      .map((b) => `${b.code}: ${b.message}`)
+      .join('; ')
+    const error = new Error(
+      detail.length > 0
+        ? `generation_blocked: book "${bookId}" is not ready for generation (${detail})`
+        : `generation_blocked: book "${bookId}" is not ready for generation`,
+    ) as GenerationBlockedError
+    Object.assign(error, {
+      code: GENERATION_BLOCKED_CODE,
+      bookId,
+      blockers,
+    })
+    throw error
+  }
+
+  private wrapWithGenerationReadinessGuard(inner: AgentRuntime): AgentRuntime {
+    // Capture host (not readiness map snapshot) so set/update/clear is live.
+    const host = this
+    const guarded: AgentRuntime = {
+      async execute(req: AgentRuntimeRequest): Promise<AgentRuntimeResult> {
+        host.assertGenerationReady(req.bookId)
+        return inner.execute(req)
+      },
+      async stream(
+        req: AgentRuntimeRequest,
+        callbacks: AgentRuntimeStreamCallbacks,
+      ): Promise<AgentRuntimeResult> {
+        host.assertGenerationReady(req.bookId)
+        return inner.stream(req, callbacks)
+      },
+    }
+    if (typeof inner.cachePricing === 'function') {
+      // Method-call form keeps `this` bound to the PiAi runtime instance.
+      guarded.cachePricing = (route: ResolvedRoute) => inner.cachePricing!(route)
+    }
+    return guarded
   }
 }
 
