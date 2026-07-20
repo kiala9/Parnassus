@@ -16,6 +16,18 @@ export interface ChapterContentVersionStoreOptions {
   readonly rootDir: string;
 }
 
+/**
+ * Immutable, read-only disk basis used by pure transaction planners.
+ * `chapterDir` is book-root-relative and preserves the store's padded versus
+ * legacy-unpadded directory selection.
+ */
+export interface ChapterContentVersionBasis {
+  readonly chapter: number;
+  readonly chapterDir: string;
+  readonly currentText: string | null;
+  readonly currentVersion: number | null;
+}
+
 const PAD = 4;
 
 export class ChapterContentVersionStore {
@@ -23,6 +35,26 @@ export class ChapterContentVersionStore {
 
   constructor(options: ChapterContentVersionStoreOptions) {
     this.rootDir = options.rootDir;
+  }
+
+  /** Inspect current chapter state without materializing a version sidecar. */
+  inspect(chapter: number): Readonly<ChapterContentVersionBasis> {
+    const dir = this.existingOrPreferredChapterDir(chapter);
+    const textPath = path.join(dir, "text.md");
+    const currentVersion = this.readCurrentVersion(dir);
+    const hasText = existsSync(textPath);
+    if (currentVersion !== null && !hasText) {
+      throw new Error(
+        `Chapter ${chapter} has content-version ${currentVersion} but no text.md`,
+      );
+    }
+    const chapterDir = path.relative(this.rootDir, dir).split(path.sep).join("/");
+    return Object.freeze({
+      chapter,
+      chapterDir,
+      currentText: hasText ? readFileSync(textPath, "utf-8") : null,
+      currentVersion,
+    });
   }
 
   captureRef(chapter: number): OutlineContentRef | null {
@@ -63,9 +95,16 @@ export class ChapterContentVersionStore {
 
   commitVersion(chapter: number, artifacts: ChapterArtifacts): OutlineContentRef {
     const dir = this.existingOrPreferredChapterDir(chapter);
-    mkdirSync(dir, { recursive: true });
     const textPath = path.join(dir, "text.md");
-    if (!existsSync(textPath)) {
+    const currentVersion = this.readCurrentVersion(dir);
+    const hasText = existsSync(textPath);
+    if (currentVersion !== null && !hasText) {
+      throw new Error(
+        `Chapter ${chapter} has content-version ${currentVersion} but no text.md`,
+      );
+    }
+    mkdirSync(dir, { recursive: true });
+    if (!hasText) {
       this.writeAtomic(textPath, artifacts.text);
       this.writeVersion(dir, 1);
       return { chapterNumber: chapter, contentVersion: 1 };
@@ -77,6 +116,11 @@ export class ChapterContentVersionStore {
       return currentRef;
     }
 
+    if (currentRef.contentVersion >= Number.MAX_SAFE_INTEGER) {
+      throw new Error(
+        `Chapter ${chapter} content-version cannot increment beyond Number.MAX_SAFE_INTEGER`,
+      );
+    }
     const nextVersion = currentRef.contentVersion + 1;
     this.archiveText(dir, currentRef.contentVersion, currentText);
     this.writeAtomic(textPath, artifacts.text);
@@ -103,12 +147,24 @@ export class ChapterContentVersionStore {
   }
 
   private existingOrPreferredChapterDir(chapter: number): string {
+    if (!Number.isSafeInteger(chapter) || chapter < 0) {
+      throw new Error(
+        `ChapterContentVersionStore: chapter must be a non-negative safe integer, got ${String(chapter)}`,
+      );
+    }
     const padded = path.join(this.rootDir, ".swarm", "chapters", String(chapter).padStart(PAD, "0"));
-    if (existsSync(padded)) {
+    const unpadded = path.join(this.rootDir, ".swarm", "chapters", String(chapter));
+    const paddedExists = existsSync(padded);
+    const unpaddedExists = existsSync(unpadded);
+    if (padded !== unpadded && paddedExists && unpaddedExists) {
+      throw new Error(
+        `Chapter ${chapter} has ambiguous padded and legacy chapter directories`,
+      );
+    }
+    if (paddedExists) {
       return padded;
     }
-    const unpadded = path.join(this.rootDir, ".swarm", "chapters", String(chapter));
-    return existsSync(unpadded) ? unpadded : padded;
+    return unpaddedExists ? unpadded : padded;
   }
 
   private readCurrentVersion(dir: string): number | null {
@@ -116,9 +172,21 @@ export class ChapterContentVersionStore {
     if (!existsSync(versionPath)) {
       return null;
     }
-    const parsed = JSON.parse(readFileSync(versionPath, "utf-8")) as { contentVersion?: unknown };
-    return Number.isInteger(parsed.contentVersion) && Number(parsed.contentVersion) > 0
-      ? Number(parsed.contentVersion)
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(versionPath, "utf-8")) as unknown;
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        return null;
+      }
+      throw error;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const contentVersion = (parsed as { contentVersion?: unknown }).contentVersion;
+    return Number.isSafeInteger(contentVersion) && Number(contentVersion) > 0
+      ? Number(contentVersion)
       : null;
   }
 

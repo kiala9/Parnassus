@@ -45,6 +45,92 @@ describe("ChapterContentVersionStore", () => {
     expect(existsSync(path.join(chapterDir(1), "content-version.json"))).toBe(false);
   });
 
+  it("inspects a frozen planning basis without materializing or writing files", () => {
+    const dir = unpaddedChapterDir(2);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "text.md"), "旧稿\n第二行", "utf-8");
+    const before = readdirSync(tmp, { recursive: true }).map(String).sort();
+    const store = new ChapterContentVersionStore({ rootDir: tmp });
+
+    const basis = store.inspect(2);
+
+    expect(basis).toEqual({
+      chapter: 2,
+      chapterDir: ".swarm/chapters/2",
+      currentText: "旧稿\n第二行",
+      currentVersion: null,
+    });
+    expect(Object.isFrozen(basis)).toBe(true);
+    expect(readdirSync(tmp, { recursive: true }).map(String).sort()).toEqual(before);
+    expect(existsSync(path.join(dir, "content-version.json"))).toBe(false);
+  });
+
+  it("fails closed when partial padded and valid legacy-unpadded directories both exist", () => {
+    const legacyDir = unpaddedChapterDir(2);
+    mkdirSync(legacyDir, { recursive: true });
+    writeFileSync(path.join(legacyDir, "text.md"), "legacy", "utf-8");
+    writeFileSync(
+      path.join(legacyDir, "content-version.json"),
+      '{\n  "contentVersion": 4\n}\n',
+      "utf-8",
+    );
+    mkdirSync(chapterDir(2), { recursive: true });
+    writeFileSync(path.join(chapterDir(2), "meta.json"), "{}", "utf-8");
+    const store = new ChapterContentVersionStore({ rootDir: tmp });
+
+    expect(() => store.inspect(2)).toThrow(/ambiguous.*directories/i);
+    expect(() => store.captureRef(2)).toThrow(/ambiguous.*directories/i);
+    expect(() => store.commitVersion(2, { text: "new" })).toThrow(/ambiguous.*directories/i);
+    expect(readFileSync(path.join(legacyDir, "text.md"), "utf-8")).toBe("legacy");
+    expect(existsSync(path.join(chapterDir(2), "text.md"))).toBe(false);
+  });
+
+  it.each([
+    ["malformed JSON", "{broken"],
+    ["non-positive version", '{"contentVersion":0}'],
+    ["non-integer version", '{"contentVersion":1.5}'],
+    ["unsafe integer version", `{"contentVersion":${Number.MAX_SAFE_INTEGER + 1}}`],
+    ["non-object JSON", "null"],
+  ])("inspection reports null for an invalid sidecar: %s", (_label, sidecar) => {
+    const dir = chapterDir(3);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "text.md"), "legacy", "utf-8");
+    writeFileSync(path.join(dir, "content-version.json"), sidecar, "utf-8");
+    const before = readFileSync(path.join(dir, "content-version.json"), "utf-8");
+
+    const basis = new ChapterContentVersionStore({ rootDir: tmp }).inspect(3);
+
+    expect(basis.currentVersion).toBeNull();
+    expect(readFileSync(path.join(dir, "content-version.json"), "utf-8")).toBe(before);
+    expect(tmpFiles(dir)).toEqual([]);
+  });
+
+  it("rejects a positive sidecar with missing text as corrupt without writing", () => {
+    const dir = chapterDir(5);
+    mkdirSync(dir, { recursive: true });
+    const sidecar = '{\n  "contentVersion": 3\n}\n';
+    writeFileSync(path.join(dir, "content-version.json"), sidecar, "utf-8");
+    const store = new ChapterContentVersionStore({ rootDir: tmp });
+
+    expect(() => store.inspect(5)).toThrow(/content-version 3.*no text\.md/i);
+    expect(() => store.commitVersion(5, { text: "replacement" })).toThrow(
+      /content-version 3.*no text\.md/i,
+    );
+    expect(existsSync(path.join(dir, "text.md"))).toBe(false);
+    expect(readFileSync(path.join(dir, "content-version.json"), "utf-8")).toBe(sidecar);
+    expect(tmpFiles(dir)).toEqual([]);
+  });
+
+  it("rejects unsafe chapter numbers before resolving a directory", () => {
+    const store = new ChapterContentVersionStore({ rootDir: tmp });
+    const unsafeChapter = Number.MAX_SAFE_INTEGER + 1;
+
+    expect(() => store.inspect(unsafeChapter)).toThrow(/safe integer/i);
+    expect(() => store.captureRef(unsafeChapter)).toThrow(/safe integer/i);
+    expect(() => store.commitVersion(unsafeChapter, { text: "x" })).toThrow(/safe integer/i);
+    expect(existsSync(path.join(tmp, ".swarm"))).toBe(false);
+  });
+
   it("commits changed text as monotonic versions and archives replaced text", () => {
     const store = new ChapterContentVersionStore({ rootDir: tmp });
 
@@ -112,6 +198,43 @@ describe("ChapterContentVersionStore", () => {
     expect(store.captureRef(2)).toEqual({ chapterNumber: 2, contentVersion: 1 });
     expect(store.readVersion({ chapterNumber: 2, contentVersion: 1 })?.text).toBe("legacy");
     expect(readFileSync(path.join(unpaddedChapterDir(2), "content-version.json"), "utf-8")).toContain("\"contentVersion\": 1");
+  });
+
+  it("accepts MAX_SAFE_INTEGER as current but fails before an overflowing change", () => {
+    const dir = chapterDir(6);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "text.md"), "max", "utf-8");
+    const sidecar = `${JSON.stringify({ contentVersion: Number.MAX_SAFE_INTEGER }, null, 2)}\n`;
+    writeFileSync(path.join(dir, "content-version.json"), sidecar, "utf-8");
+    const store = new ChapterContentVersionStore({ rootDir: tmp });
+
+    expect(store.inspect(6).currentVersion).toBe(Number.MAX_SAFE_INTEGER);
+    expect(store.commitVersion(6, { text: "max" })).toEqual({
+      chapterNumber: 6,
+      contentVersion: Number.MAX_SAFE_INTEGER,
+    });
+    expect(() => store.commitVersion(6, { text: "overflow" })).toThrow(
+      /cannot increment beyond Number\.MAX_SAFE_INTEGER/i,
+    );
+    expect(readFileSync(path.join(dir, "text.md"), "utf-8")).toBe("max");
+    expect(readFileSync(path.join(dir, "content-version.json"), "utf-8")).toBe(sidecar);
+    expect(existsSync(path.join(dir, ".history"))).toBe(false);
+  });
+
+  it("backfills malformed legacy sidecars with commitVersion parity", () => {
+    const dir = chapterDir(4);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "text.md"), "legacy", "utf-8");
+    writeFileSync(path.join(dir, "content-version.json"), "{broken", "utf-8");
+    const store = new ChapterContentVersionStore({ rootDir: tmp });
+
+    expect(store.commitVersion(4, { text: "legacy" })).toEqual({
+      chapterNumber: 4,
+      contentVersion: 1,
+    });
+    expect(JSON.parse(readFileSync(path.join(dir, "content-version.json"), "utf-8"))).toEqual({
+      contentVersion: 1,
+    });
   });
 
   it("returns null for a missing historical version", () => {

@@ -23,9 +23,12 @@ import {
   codexHistoryRelativePath,
   codexJsonBytes,
   codexProposalRelativePath,
+  contentVersionJsonBytes,
   journalJsonBytes,
   MAX_PATH_SEGMENT_UTF8_BYTES,
   mergeTransactionFileRecords,
+  planChapterContentVersionFileRecords,
+  planChapterSnapshotAuxiliaryFileRecords,
   planChapterSnapshotFileRecords,
   planCodexAutoJournalFileRecords,
   planCodexEntryFileRecords,
@@ -34,6 +37,7 @@ import {
   proposalJsonBytes,
   snapshotJsonBytes,
 } from "./book-transaction-file-plan.js";
+import type { ChapterContentVersionBasis } from "../snapshot/chapter-content-version-store.js";
 import type { ChapterSnapshot } from "../snapshot/snapshot-store.js";
 import type { LlmCallEvent } from "@muses/writing-contracts";
 
@@ -87,6 +91,27 @@ function minimalProposal(id: string, bookId = "book:1"): CodexChangeProposal {
     fieldDeltas: [],
     generatedBy: { agent: "reconciler" },
   });
+}
+
+function contentBasis(
+  chapter: number,
+  currentText: string | null,
+  currentVersion: number | null,
+  chapterDir = chapterDirRelative(chapter),
+): ChapterContentVersionBasis {
+  return { chapter, chapterDir, currentText, currentVersion };
+}
+
+function minimalSnapshot(chapter: number, text: string): ChapterSnapshot {
+  return {
+    chapter,
+    text,
+    truth: { ...emptyRuntimeState(), worldClock: { currentChapter: chapter } },
+    candidates: null,
+    traces: [],
+    committedAt: TS,
+    promptVersions: {},
+  };
 }
 
 /** Mirror of CodexProposalStore.proposalFileName — lock algorithm parity. */
@@ -268,7 +293,188 @@ describe("book-transaction-file-plan (pure, zero IO)", () => {
     });
   });
 
-  describe("D) chapter snapshot five files", () => {
+  describe("D) chapter content-version seam", () => {
+    it("plans first content including empty text as text.md plus pretty-LF v1 sidecar", () => {
+      const plan = planChapterContentVersionFileRecords(
+        { chapter: 1, text: "" },
+        contentBasis(1, null, null),
+      );
+
+      expect(plan.ref).toEqual({ chapterNumber: 1, contentVersion: 1 });
+      expect(plan.files).toEqual([
+        { path: ".swarm/chapters/0001/text.md", content: "" },
+        {
+          path: ".swarm/chapters/0001/content-version.json",
+          content: '{\n  "contentVersion": 1\n}\n',
+        },
+      ]);
+      expect((plan.files[1] as { content: string }).content).toBe(contentVersionJsonBytes(1));
+    });
+
+    it("plans zero files and preserves the ref for unchanged valid-version text", () => {
+      const plan = planChapterContentVersionFileRecords(
+        { chapter: 7, text: "相同\n正文" },
+        contentBasis(7, "相同\n正文", 5),
+      );
+
+      expect(plan).toEqual({
+        ref: { chapterNumber: 7, contentVersion: 5 },
+        files: [],
+      });
+    });
+
+    it("plans archive + unicode/newline text + incremented sidecar for changed valid content", () => {
+      const plan = planChapterContentVersionFileRecords(
+        { chapter: 7, text: "新稿 🌙\n尾行\n" },
+        contentBasis(7, "旧稿\n", 5),
+      );
+
+      expect(plan.ref).toEqual({ chapterNumber: 7, contentVersion: 6 });
+      expect(plan.files).toEqual([
+        { path: ".swarm/chapters/0007/.history/5/text.md", content: "旧稿\n" },
+        { path: ".swarm/chapters/0007/text.md", content: "新稿 🌙\n尾行\n" },
+        {
+          path: ".swarm/chapters/0007/content-version.json",
+          content: contentVersionJsonBytes(6),
+        },
+      ]);
+    });
+
+    it("materializes missing or invalid legacy sidecar as v1 without rewriting same text", () => {
+      const plan = planChapterContentVersionFileRecords(
+        { chapter: 2, text: "legacy" },
+        contentBasis(2, "legacy", null, ".swarm/chapters/2"),
+      );
+
+      expect(plan).toEqual({
+        ref: { chapterNumber: 2, contentVersion: 1 },
+        files: [{
+          path: ".swarm/chapters/2/content-version.json",
+          content: contentVersionJsonBytes(1),
+        }],
+      });
+    });
+
+    it("materializes legacy v1 then archives it when text changes", () => {
+      const plan = planChapterContentVersionFileRecords(
+        { chapter: 2, text: "changed" },
+        contentBasis(2, "legacy", null, ".swarm/chapters/2"),
+      );
+
+      expect(plan.ref).toEqual({ chapterNumber: 2, contentVersion: 2 });
+      expect(plan.files).toEqual([
+        { path: ".swarm/chapters/2/.history/1/text.md", content: "legacy" },
+        { path: ".swarm/chapters/2/text.md", content: "changed" },
+        {
+          path: ".swarm/chapters/2/content-version.json",
+          content: contentVersionJsonBytes(2),
+        },
+      ]);
+    });
+
+    it("emits the archive record even when that history path already exists", () => {
+      const plan = planChapterContentVersionFileRecords(
+        { chapter: 8, text: "new" },
+        contentBasis(8, "old", 3),
+      );
+
+      expect(plan.files[0]).toEqual({
+        path: ".swarm/chapters/0008/.history/3/text.md",
+        content: "old",
+      });
+    });
+
+    it("composes auxiliary records in the selected directory with no duplicate text.md", () => {
+      const scenarios = [
+        { basis: contentBasis(2, null, null, ".swarm/chapters/2"), text: "first", count: 6 },
+        { basis: contentBasis(2, "same", 2, ".swarm/chapters/2"), text: "same", count: 4 },
+        { basis: contentBasis(2, "old", 2, ".swarm/chapters/2"), text: "new", count: 7 },
+        { basis: contentBasis(2, "same", null, ".swarm/chapters/2"), text: "same", count: 5 },
+      ] as const;
+
+      for (const scenario of scenarios) {
+        const snapshot = minimalSnapshot(2, scenario.text);
+        const content = planChapterContentVersionFileRecords(snapshot, scenario.basis);
+        const auxiliary = planChapterSnapshotAuxiliaryFileRecords(
+          snapshot,
+          scenario.basis.chapterDir,
+        );
+        const composed = mergeTransactionFileRecords([content.files, auxiliary]);
+
+        expect(composed).toHaveLength(scenario.count);
+        expect(composed.filter(
+          (record) => record.path === `${scenario.basis.chapterDir}/text.md`,
+        )).toHaveLength(
+          content.files.some((record) => record.path === ".swarm/chapters/2/text.md") ? 1 : 0,
+        );
+        expect(auxiliary).toHaveLength(4);
+        expect(auxiliary.every((record) => record.path.startsWith(".swarm/chapters/2/"))).toBe(true);
+      }
+    });
+
+    it("rejects a chapter-directory basis that does not match the snapshot", () => {
+      expect(() => planChapterContentVersionFileRecords(
+        { chapter: 1, text: "x" },
+        contentBasis(1, null, null, ".swarm/chapters/../../escape"),
+      )).toThrow(/relative|chapterDir|traversal/i);
+    });
+
+    it("rejects unsafe chapter and content-version integers", () => {
+      const unsafe = Number.MAX_SAFE_INTEGER + 1;
+      expect(() => planChapterContentVersionFileRecords(
+        { chapter: unsafe, text: "x" },
+        {
+          chapter: unsafe,
+          chapterDir: `.swarm/chapters/${unsafe}`,
+          currentText: null,
+          currentVersion: null,
+        },
+      )).toThrow(/invalid chapter/i);
+      expect(() => chapterDirRelative(unsafe)).toThrow(/safe integer/i);
+      expect(() => planChapterContentVersionFileRecords(
+        { chapter: 1, text: "x" },
+        contentBasis(1, "old", unsafe),
+      )).toThrow(/positive safe integer/i);
+    });
+
+    it("returns MAX_SAFE_INTEGER unchanged but rejects a required version increment", () => {
+      const basis = contentBasis(1, "max", Number.MAX_SAFE_INTEGER);
+      expect(planChapterContentVersionFileRecords(
+        { chapter: 1, text: "max" },
+        basis,
+      )).toEqual({
+        ref: { chapterNumber: 1, contentVersion: Number.MAX_SAFE_INTEGER },
+        files: [],
+      });
+      expect(() => planChapterContentVersionFileRecords(
+        { chapter: 1, text: "changed" },
+        basis,
+      )).toThrow(/cannot be incremented safely|overflow/i);
+    });
+
+    it("rejects malformed snapshot text and basis currentText", () => {
+      expect(() => planChapterContentVersionFileRecords(
+        { chapter: 1, text: 42 } as unknown as Pick<ChapterSnapshot, "chapter" | "text">,
+        contentBasis(1, null, null),
+      )).toThrow(/snapshot\.text must be a string/i);
+      expect(() => planChapterContentVersionFileRecords(
+        { chapter: 1, text: "x" },
+        {
+          ...contentBasis(1, null, null),
+          currentText: 42,
+        } as unknown as ChapterContentVersionBasis,
+      )).toThrow(/currentText must be a string or null/i);
+    });
+
+    it("rejects a positive-version basis with missing current text as corrupt", () => {
+      expect(() => planChapterContentVersionFileRecords(
+        { chapter: 1, text: "replacement" },
+        contentBasis(1, null, 3),
+      )).toThrow(/currentVersion requires currentText|corrupt/i);
+    });
+  });
+
+  describe("D2) chapter snapshot five files", () => {
     const validTrace: LlmCallEvent = {
       type: "llm.call",
       eventId: "t1",
@@ -370,6 +576,61 @@ describe("book-transaction-file-plan (pure, zero IO)", () => {
           promptVersions: {},
         }),
       ).toThrow(/truth failed RuntimeStateSchema|invalid_truth/i);
+    });
+
+    it("rejects an auxiliary directory belonging to another chapter", () => {
+      expect(() => planChapterSnapshotAuxiliaryFileRecords(
+        minimalSnapshot(2, "x"),
+        ".swarm/chapters/0003",
+      )).toThrow(/chapterDir.*does not match chapter 2/i);
+      expect(() => planChapterSnapshotAuxiliaryFileRecords(
+        minimalSnapshot(2, "x"),
+        ".swarm/chapters/3",
+      )).toThrow(/chapterDir.*does not match chapter 2/i);
+    });
+
+    it("rejects malformed text before planning auxiliary records", () => {
+      const snapshot = {
+        ...minimalSnapshot(1, "x"),
+        text: 42,
+      } as unknown as ChapterSnapshot;
+
+      expect(() => planChapterSnapshotAuxiliaryFileRecords(snapshot)).toThrow(
+        /text must be a string/i,
+      );
+      expect(() => planChapterSnapshotFileRecords(snapshot)).toThrow(
+        /text must be a string/i,
+      );
+    });
+
+    it("requires promptVersions to be a plain record of string values", () => {
+      const nonStringValue = {
+        ...minimalSnapshot(1, "x"),
+        promptVersions: { writer: 1 },
+      } as unknown as ChapterSnapshot;
+      const nonPlainRecord = {
+        ...minimalSnapshot(1, "x"),
+        promptVersions: new Date(),
+      } as unknown as ChapterSnapshot;
+
+      expect(() => planChapterSnapshotAuxiliaryFileRecords(nonStringValue)).toThrow(
+        /promptVersions must be a string record/i,
+      );
+      expect(() => planChapterSnapshotAuxiliaryFileRecords(nonPlainRecord)).toThrow(
+        /promptVersions must be a string record/i,
+      );
+    });
+
+    it("rejects unsafe snapshot chapters", () => {
+      const snapshot = {
+        ...minimalSnapshot(1, "x"),
+        chapter: Number.MAX_SAFE_INTEGER + 1,
+      };
+
+      expect(() => planChapterSnapshotAuxiliaryFileRecords(snapshot)).toThrow(
+        /invalid chapter/i,
+      );
+      expect(() => planChapterSnapshotFileRecords(snapshot)).toThrow(/invalid chapter/i);
     });
   });
 

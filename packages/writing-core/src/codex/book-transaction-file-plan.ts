@@ -23,6 +23,7 @@ import {
   portablePathKey,
 } from "./book-transaction-manifest-store.js";
 import type { ChapterSnapshot } from "../snapshot/snapshot-store.js";
+import type { ChapterContentVersionBasis } from "../snapshot/chapter-content-version-store.js";
 
 // ── filename helpers (parity with stores; exported for tests) ──────────
 
@@ -91,9 +92,9 @@ export function codexAutoJournalRelativePath(journalId: string): string {
 
 /** Chapter folder pad = 4 (parity with FileSystemSnapshotStore PAD). */
 export function chapterDirRelative(chapter: number): string {
-  if (!Number.isInteger(chapter) || chapter < 0) {
+  if (!Number.isSafeInteger(chapter) || chapter < 0) {
     throw new Error(
-      `book-transaction-file-plan: chapter must be non-negative integer, got ${String(chapter)}`,
+      `book-transaction-file-plan: chapter must be non-negative safe integer, got ${String(chapter)}`,
     );
   }
   return `.swarm/chapters/${String(chapter).padStart(4, "0")}`;
@@ -139,6 +140,11 @@ export function proposalJsonBytes(value: unknown): string {
 /** Snapshot JSON files (truth/extractor/meta): no trailing newline. */
 export function snapshotJsonBytes(value: unknown): string {
   return JSON.stringify(value, null, 2);
+}
+
+/** Chapter content-version sidecar: pretty JSON plus trailing LF. */
+export function contentVersionJsonBytes(contentVersion: number): string {
+  return `${JSON.stringify({ contentVersion }, null, 2)}\n`;
 }
 
 /** AUTO journal: pretty JSON + trailing newline (new domain; stable for tests). */
@@ -250,26 +256,180 @@ export function planCodexAutoJournalFileRecords(
   ];
 }
 
-// ── D) Chapter snapshot (five files) ───────────────────────────────────
+// ── D) Chapter snapshot + content-version seam ─────────────────────────
+
+export interface ChapterContentVersionFilePlan {
+  readonly ref: {
+    readonly chapterNumber: number;
+    readonly contentVersion: number;
+  };
+  readonly files: BookTransactionPrepareFileInput[];
+}
+
+function selectedChapterDir(
+  chapter: number,
+  rawDir: unknown,
+  context: string,
+): string {
+  if (typeof rawDir !== "string") {
+    throw new BookTransactionFilePlanError(
+      "invalid_chapter_dir_basis",
+      `${context}: chapterDir must be a string`,
+    );
+  }
+  const paddedDir = chapterDirRelative(chapter);
+  const legacyDir = `.swarm/chapters/${String(chapter)}`;
+  const dir = assertStagingRelativePath(rawDir);
+  if (dir !== paddedDir && dir !== legacyDir) {
+    throw new BookTransactionFilePlanError(
+      "chapter_dir_basis_mismatch",
+      `${context}: chapterDir "${dir}" does not match chapter ${chapter}`,
+    );
+  }
+  return dir;
+}
 
 /**
- * Plan FileSystemSnapshotStore.commit five-file set for one chapter.
- * Serialization matches fs-snapshot-store.ts commit() exactly
- * (no chapterSeam branch — plain text.md write).
- *
- * Validates truth via RuntimeStateSchema (and each trace via LlmCallEventSchema)
- * before emitting any records — illegal inputs yield zero records + throw.
+ * Pure parity planner for ChapterContentVersionStore.commitVersion().
+ * The read-only basis comes from ChapterContentVersionStore.inspect().
  */
-export function planChapterSnapshotFileRecords(
-  snapshot: ChapterSnapshot,
-): BookTransactionPrepareFileInput[] {
-  if (!Number.isInteger(snapshot.chapter) || snapshot.chapter < 0) {
+export function planChapterContentVersionFileRecords(
+  snapshot: Pick<ChapterSnapshot, "chapter" | "text">,
+  basis: Readonly<ChapterContentVersionBasis>,
+): ChapterContentVersionFilePlan {
+  if (!Number.isSafeInteger(snapshot.chapter) || snapshot.chapter < 0) {
+    throw new BookTransactionFilePlanError(
+      "invalid_chapter",
+      `planChapterContentVersionFileRecords: invalid chapter ${String(snapshot.chapter)}`,
+    );
+  }
+  if (typeof snapshot.text !== "string") {
+    throw new BookTransactionFilePlanError(
+      "invalid_chapter_text",
+      "planChapterContentVersionFileRecords: snapshot.text must be a string",
+    );
+  }
+  if (basis.chapter !== snapshot.chapter) {
+    throw new BookTransactionFilePlanError(
+      "chapter_basis_mismatch",
+      `planChapterContentVersionFileRecords: basis chapter ${String(basis.chapter)} `
+        + `does not match snapshot chapter ${String(snapshot.chapter)}`,
+    );
+  }
+  if (
+    basis.currentVersion !== null
+    && (!Number.isSafeInteger(basis.currentVersion) || basis.currentVersion <= 0)
+  ) {
+    throw new BookTransactionFilePlanError(
+      "invalid_content_version_basis",
+      `planChapterContentVersionFileRecords: currentVersion must be a positive safe integer or null`,
+    );
+  }
+  if (basis.currentText !== null && typeof basis.currentText !== "string") {
+    throw new BookTransactionFilePlanError(
+      "invalid_chapter_text_basis",
+      "planChapterContentVersionFileRecords: basis.currentText must be a string or null",
+    );
+  }
+  if (basis.currentText === null && basis.currentVersion !== null) {
+    throw new BookTransactionFilePlanError(
+      "corrupt_content_version_basis",
+      "planChapterContentVersionFileRecords: currentVersion requires currentText",
+    );
+  }
+  const dir = selectedChapterDir(
+    snapshot.chapter,
+    basis.chapterDir,
+    "planChapterContentVersionFileRecords",
+  );
+
+  const textRecord = (): BookTransactionPrepareFileInput => ({
+    path: withSafePath(`${dir}/text.md`),
+    content: snapshot.text,
+  });
+  const versionRecord = (contentVersion: number): BookTransactionPrepareFileInput => ({
+    path: withSafePath(`${dir}/content-version.json`),
+    content: contentVersionJsonBytes(contentVersion),
+  });
+  const ref = (contentVersion: number): ChapterContentVersionFilePlan["ref"] => ({
+    chapterNumber: snapshot.chapter,
+    contentVersion,
+  });
+
+  if (basis.currentText === null) {
+    return { ref: ref(1), files: [textRecord(), versionRecord(1)] };
+  }
+
+  if (basis.currentVersion !== null) {
+    if (basis.currentText === snapshot.text) {
+      return { ref: ref(basis.currentVersion), files: [] };
+    }
+    if (basis.currentVersion >= Number.MAX_SAFE_INTEGER) {
+      throw new BookTransactionFilePlanError(
+        "content_version_overflow",
+        "planChapterContentVersionFileRecords: currentVersion cannot be incremented safely",
+      );
+    }
+    const nextVersion = basis.currentVersion + 1;
+    return {
+      ref: ref(nextVersion),
+      files: [
+        {
+          path: withSafePath(`${dir}/.history/${basis.currentVersion}/text.md`),
+          content: basis.currentText,
+        },
+        textRecord(),
+        versionRecord(nextVersion),
+      ],
+    };
+  }
+
+  if (basis.currentText === snapshot.text) {
+    return { ref: ref(1), files: [versionRecord(1)] };
+  }
+  return {
+    ref: ref(2),
+    files: [
+      {
+        path: withSafePath(`${dir}/.history/1/text.md`),
+        content: basis.currentText,
+      },
+      textRecord(),
+      versionRecord(2),
+    ],
+  };
+}
+
+function isPlainStringRecord(value: unknown): value is Readonly<Record<string, string>> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value) as unknown;
+  if (prototype !== Object.prototype && prototype !== null) {
+    return false;
+  }
+  return Object.values(value).every((entry) => typeof entry === "string");
+}
+
+function validateChapterSnapshot(snapshot: ChapterSnapshot) {
+  if (!Number.isSafeInteger(snapshot.chapter) || snapshot.chapter < 0) {
     throw new BookTransactionFilePlanError(
       "invalid_chapter",
       `planChapterSnapshotFileRecords: invalid chapter ${String(snapshot.chapter)}`,
     );
   }
-  // Fail closed before any records are built.
+  if (typeof snapshot.text !== "string") {
+    throw new BookTransactionFilePlanError(
+      "invalid_chapter_text",
+      "planChapterSnapshotFileRecords: text must be a string",
+    );
+  }
+  if (snapshot.title !== undefined && typeof snapshot.title !== "string") {
+    throw new BookTransactionFilePlanError(
+      "invalid_meta",
+      "planChapterSnapshotFileRecords: title must be a string when present",
+    );
+  }
   const truthParsed = RuntimeStateSchema.safeParse(snapshot.truth);
   if (!truthParsed.success) {
     throw new BookTransactionFilePlanError(
@@ -283,11 +443,7 @@ export function planChapterSnapshotFileRecords(
       "planChapterSnapshotFileRecords: committedAt required",
     );
   }
-  if (
-    snapshot.promptVersions === null
-    || typeof snapshot.promptVersions !== "object"
-    || Array.isArray(snapshot.promptVersions)
-  ) {
+  if (!isPlainStringRecord(snapshot.promptVersions)) {
     throw new BookTransactionFilePlanError(
       "invalid_meta",
       "planChapterSnapshotFileRecords: promptVersions must be a string record",
@@ -300,44 +456,77 @@ export function planChapterSnapshotFileRecords(
     );
   }
   for (let i = 0; i < snapshot.traces.length; i++) {
-    const t = LlmCallEventSchema.safeParse(snapshot.traces[i]);
-    if (!t.success) {
+    const trace = LlmCallEventSchema.safeParse(snapshot.traces[i]);
+    if (!trace.success) {
       throw new BookTransactionFilePlanError(
         "invalid_traces",
-        `planChapterSnapshotFileRecords: traces[${i}] failed LlmCallEventSchema: ${t.error.message}`,
+        `planChapterSnapshotFileRecords: traces[${i}] failed LlmCallEventSchema: ${trace.error.message}`,
       );
     }
   }
-
-  const dir = chapterDirRelative(snapshot.chapter);
   const title =
     snapshot.title !== undefined && snapshot.title.trim().length > 0
       ? snapshot.title.trim()
       : undefined;
+  const trace = snapshot.traces.map((event) => JSON.stringify(event)).join("\n");
+  return {
+    truth: truthParsed.data,
+    title,
+    traceBody: trace.length > 0 ? `${trace}\n` : "",
+  };
+}
+
+/** Plan the four non-text snapshot artifacts in a caller-selected chapter dir. */
+export function planChapterSnapshotAuxiliaryFileRecords(
+  snapshot: ChapterSnapshot,
+  chapterDir?: string,
+): BookTransactionPrepareFileInput[] {
+  const validated = validateChapterSnapshot(snapshot);
+  const dir = selectedChapterDir(
+    snapshot.chapter,
+    chapterDir ?? chapterDirRelative(snapshot.chapter),
+    "planChapterSnapshotAuxiliaryFileRecords",
+  );
   const meta = {
     chapter: snapshot.chapter,
-    ...(title !== undefined ? { title } : {}),
+    ...(validated.title !== undefined ? { title: validated.title } : {}),
     committedAt: snapshot.committedAt,
     promptVersions: snapshot.promptVersions,
   };
-  const trace = snapshot.traces.map((e) => JSON.stringify(e)).join("\n");
-  const traceBody = trace.length > 0 ? `${trace}\n` : "";
 
   return [
-    { path: withSafePath(`${dir}/text.md`), content: snapshot.text },
     {
       path: withSafePath(`${dir}/truth.json`),
-      content: snapshotJsonBytes(truthParsed.data),
+      content: snapshotJsonBytes(validated.truth),
     },
     {
       path: withSafePath(`${dir}/extractor.json`),
       content: snapshotJsonBytes(snapshot.candidates ?? null),
     },
-    { path: withSafePath(`${dir}/llm-trace.jsonl`), content: traceBody },
+    { path: withSafePath(`${dir}/llm-trace.jsonl`), content: validated.traceBody },
     {
       path: withSafePath(`${dir}/meta.json`),
       content: snapshotJsonBytes(meta),
     },
+  ];
+}
+
+/**
+ * Plan FileSystemSnapshotStore.commit five-file set for one chapter.
+ * Serialization matches fs-snapshot-store.ts commit() exactly
+ * (no chapterSeam branch — plain text.md write).
+ *
+ * Validates truth via RuntimeStateSchema (and each trace via LlmCallEventSchema)
+ * before emitting any records — illegal inputs yield zero records + throw.
+ */
+export function planChapterSnapshotFileRecords(
+  snapshot: ChapterSnapshot,
+): BookTransactionPrepareFileInput[] {
+  const auxiliary = planChapterSnapshotAuxiliaryFileRecords(snapshot);
+  const dir = chapterDirRelative(snapshot.chapter);
+  return [
+    { path: withSafePath(`${dir}/text.md`), content: snapshot.text },
+    ...auxiliary,
   ];
 }
 
