@@ -107,12 +107,20 @@ function makeBookBibleCyclePipeline(): {
   rejectBookBible: ReturnType<typeof vi.fn>
   invokeFoundationReviewer: ReturnType<typeof vi.fn>
   phase: ReturnType<typeof vi.fn>
+  setStreamSink: ReturnType<typeof vi.fn>
+  setActiveRunId: ReturnType<typeof vi.fn>
+  resetAfterAbort: ReturnType<typeof vi.fn>
 } {
   return {
     createBook: vi.fn(async () => mockArchitectProposal()),
     rejectBookBible: vi.fn((_reason: string, _decidedBy?: string): void => {}),
     invokeFoundationReviewer: vi.fn(async () => mockMainResult()),
     phase: vi.fn((): string => 'idle'),
+    // runWithActiveRun wires these for BookBible quiet-timer / header control.
+    setStreamSink: vi.fn(),
+    setActiveRunId: vi.fn(),
+    // Abort/cleanup path calls resetAfterAbort after runWithActiveRun finally.
+    resetAfterAbort: vi.fn(),
   }
 }
 
