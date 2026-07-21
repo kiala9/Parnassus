@@ -47,9 +47,9 @@ interface AllowedHit {
 
 const ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/codex/seed.ts", line: 105, reason: "migration/backfill: seed characters from RuntimeState" },
-  { file: "packages/writing-core/src/codex/seed.ts", line: 215, reason: "migration/backfill: seed hooks from RuntimeState" },
-  { file: "packages/writing-core/src/codex/seed.ts", line: 251, reason: "migration/backfill: seed secrets from RuntimeState" },
-  { file: "packages/writing-core/src/codex/seed.ts", line: 294, reason: "migration/backfill: orphan secret source lookup from RuntimeState" },
+  { file: "packages/writing-core/src/codex/seed.ts", line: 220, reason: "migration/backfill: seed hooks from RuntimeState" },
+  { file: "packages/writing-core/src/codex/seed.ts", line: 256, reason: "migration/backfill: seed secrets from RuntimeState" },
+  { file: "packages/writing-core/src/codex/seed.ts", line: 299, reason: "migration/backfill: orphan secret source lookup from RuntimeState" },
   // RETIRE-a pure legacy Codex migration planner — read-only corpus access for
   // fingerprint / runtime desired targets / typed archive / secret winners.
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 323, reason: "migration/backfill: fingerprint corpus characters" },
@@ -118,7 +118,7 @@ const BOOKBIBLE_READ_ALLOWED: readonly AllowedHit[] = [
 const BOOKBIBLE_WRITE_ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/pipeline/hydrate-runtime-state.ts", line: 178, reason: "hydrate producer: all three mirror fields version-gated", gate: ['roles: isV2 ? ""', 'bookRules: isV2 ? ""', 'rawPendingHooks: isV2 ? ""'] },
   { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 4239, reason: "createBook StatePatchProposal producer: V1-only; createBook rejects V2 fail-loud upstream (branch + throw message)", gate: ["if (foundationVersion === 2)", "V2 books do not use the legacy StatePatchProposal flow"], gateScope: "file" },
-  { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 4616, reason: "applyBookBibleContent producer: all three mirror fields version-gated", gate: ['roles: isV2 ? ""', 'bookRules: isV2 ? ""', 'rawPendingHooks: isV2 ? ""'] },
+  { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 4667, reason: "applyBookBibleContent producer: all three mirror fields version-gated", gate: ['roles: isV2 ? ""', 'bookRules: isV2 ? ""', 'rawPendingHooks: isV2 ? ""'] },
   { file: "packages/writing-core/src/diff/apply-delta.ts", line: 118, reason: "delta applier: writes patch.roles verbatim; gating is at the producers", gate: "next.bookBible.roles = patch.roles" },
   { file: "packages/writing-core/src/diff/apply-delta.ts", line: 119, reason: "delta applier: writes patch.bookRules verbatim; gating is at the producers", gate: "next.bookBible.bookRules = patch.bookRules" },
   { file: "packages/writing-core/src/diff/apply-delta.ts", line: 121, reason: "delta applier: writes patch.rawPendingHooks verbatim; gating is at the producers", gate: "next.bookBible.rawPendingHooks = patch.rawPendingHooks" },
