@@ -1,14 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentContext, AgentRuntime, AgentRuntimeRequest } from '@muses/writing-core'
-import { encodeStoryFrameDocumentV2 } from '@muses/writing-formats'
+import type { AgentContext, AgentDelta, AgentRuntime, AgentRuntimeRequest } from '@muses/writing-core'
+import {
+  encodeStoryFrameDocumentV2,
+} from '@muses/writing-formats'
 import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
 import {
   ArchitectAgent,
   deriveV2ResumeState,
   isArchitectOutputV2,
+  mergeV1ResumeText,
   mergeV2ResumeText,
   type ArchitectInput,
 } from './architect'
+import {
+  tryCompletePendingHooksSection,
+  tryCompleteVolumeMapSection,
+} from './architect-section-complete'
 import type {
   SectionCheckpoint,
   StoryFrameFieldCheckpoint,
@@ -223,7 +230,10 @@ function completeV2Output(): string {
   ].join('\n')
 }
 
-function makeContext(runtime: AgentRuntime): AgentContext {
+function makeContext(
+  runtime: AgentRuntime,
+  extras?: { readonly onAgentDelta?: (d: AgentDelta) => void },
+): AgentContext {
   return {
     runtime,
     bus: { emit() {} } as never,
@@ -231,10 +241,63 @@ function makeContext(runtime: AgentRuntime): AgentContext {
     chapter: 0,
     stage: 'architecting',
     route: { matched: true, provider: 'test', model: 'test-model', temperature: 0.7 } as never,
+    ...(extras?.onAgentDelta ? { onAgentDelta: extras.onAgentDelta } : {}),
   } as AgentContext
 }
 
+/** Expose protected parseResponse for focused V2 canonicalize tests. */
+class ParseProbe extends ArchitectAgent {
+  parse(raw: string, foundationVersion: 1 | 2 = 2) {
+    return this.parseResponse(
+      raw,
+      {
+        bookTitle: '测',
+        genre: '仙侠',
+        platform: '起点',
+        targetChapters: 100,
+        chapterWordCount: 3000,
+        foundationVersion,
+      },
+      {
+        bookId: 'b',
+        stage: 'architecting',
+        chapter: 0,
+        route: { provider: 'mock', model: 'm' },
+        runtime: {} as never,
+      } as AgentContext,
+    )
+  }
+}
+
 describe('ArchitectAgent.invokeStreaming', () => {
+  it('emits text and thinking deltas through ctx.onAgentDelta', async () => {
+    const deltas: AgentDelta[] = []
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req, callbacks) {
+        callbacks.onThinkingDelta?.('想')
+        callbacks.onTextDelta?.(COMPLETE_OUTPUT)
+        return { content: COMPLETE_OUTPUT, sessionId: 'session-delta' }
+      },
+    } as AgentRuntime
+
+    await new ArchitectAgent().invokeStreaming(
+      ARCHITECT_INPUT,
+      makeContext(runtime, { onAgentDelta: (d) => deltas.push(d) }),
+      {
+        onSectionComplete: () => {},
+        onPartialUpdate: () => {},
+      },
+    )
+
+    expect(deltas).toEqual([
+      { agent: 'architect', stage: 'architecting', kind: 'thinking', delta: '想' },
+      { agent: 'architect', stage: 'architecting', kind: 'text', delta: COMPLETE_OUTPUT },
+    ])
+  })
+
   it('streams text through SectionBoundaryDetector and parses final output', async () => {
     const completed: SectionCheckpoint[] = []
     let capturedReq: AgentRuntimeRequest | undefined
@@ -326,6 +389,66 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(out.storyFrame).toBe('Frame.')
     expect(out.volumeMap).toBe('Map.')
     expect(out.roles).toBe('Roles.')
+  })
+
+  it('V1 resume: full SECTION replay merges without duplicate markers and matches checkpoints', async () => {
+    const completed: SectionCheckpoint[] = []
+    const prefill = [
+      '=== SECTION: story_frame ===\nFrame.\n',
+      '=== SECTION: volume_map ===\nhalf\n',
+    ].join('')
+    // Direct unit: marker-leading replay drops prefill (incl. partial volume).
+    expect(mergeV1ResumeText(prefill, COMPLETE_OUTPUT)).toBe(COMPLETE_OUTPUT)
+    expect(COMPLETE_OUTPUT.match(/=== SECTION: story_frame ===/g)).toHaveLength(1)
+
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req, callbacks) {
+        callbacks.onTextDelta?.(COMPLETE_OUTPUT)
+        return { content: COMPLETE_OUTPUT, sessionId: 'session-v1-full-replay' }
+      },
+    } as AgentRuntime
+
+    const out = await new ArchitectAgent().invokeStreaming(
+      ARCHITECT_INPUT,
+      makeContext(runtime),
+      {
+        onSectionComplete: (cp) => completed.push(cp),
+        onPartialUpdate: () => {},
+      },
+      {
+        prefill,
+        resumeState: {
+          alreadyComplete: ['storyFrame'],
+          activeField: 'volumeMap',
+          activeBuffer: 'half\n',
+        },
+      },
+    )
+
+    const byField = Object.fromEntries(completed.map((cp) => [cp.field, cp.content]))
+    // Durable storyFrame was already complete; detector may skip re-emit.
+    // Final parse must match the durable + later checkpoint contents.
+    expect(out.storyFrame).toBe('Frame.')
+    expect(out.volumeMap).toBe(byField.volumeMap ?? 'Map.')
+    expect(out.roles).toBe(byField.roles)
+    expect(out.bookRules).toBe(byField.bookRules)
+    expect(out.pendingHooks).toBe(byField.pendingHooks)
+    expect(out.rawResponse.match(/=== SECTION: story_frame ===/g)).toHaveLength(1)
+    expect(out.rawResponse.match(/=== SECTION: volume_map ===/g)).toHaveLength(1)
+    expect(out.rawResponse).not.toContain('half\n=== SECTION: story_frame')
+  })
+
+  it('V1 mergeV1ResumeText: append when continuation has no marker or prose before marker', () => {
+    const prefill = '=== SECTION: story_frame ===\nFrame.\n=== SECTION: volume_map ===\nhalf'
+    expect(mergeV1ResumeText(prefill, '\nmore')).toBe(`${prefill}\nmore`)
+    expect(mergeV1ResumeText(prefill, 'glue=== SECTION: roles ===\nRoles.\n')).toBe(
+      `${prefill}glue=== SECTION: roles ===\nRoles.\n`,
+    )
+    const fromRoles = '=== SECTION: roles ===\nRoles.\n=== SECTION: book_rules ===\nRules.\n=== SECTION: pending_hooks ===\nHooks.\n'
+    expect(mergeV1ResumeText(prefill, fromRoles)).toBe(`${prefill.trimEnd()}\n${fromRoles}`)
   })
 
   it('flushes the active section as partial when the stream aborts', async () => {
@@ -832,5 +955,33 @@ describe('ArchitectAgent.invokeStreaming', () => {
     )
     expect(out.pendingHooks).toContain('H003')
     expect(out.rawResponse.match(/=== SECTION: pending_hooks ===/g)).toHaveLength(1)
+  })
+
+  it('V2 final parse: noncanonical-but-parseable volume/hooks become detector canonical', () => {
+    const noncanonicalVolume = volumeMapV2.replaceAll('---VOLUME---', '---volume---')
+    const noncanonicalHooks = hooksV2
+      .replaceAll('planted', 'PLANTED')
+      .replaceAll('true', 'YES')
+    expect(tryCompleteVolumeMapSection(noncanonicalVolume).complete).toBe(false)
+    expect(tryCompletePendingHooksSection(noncanonicalHooks).complete).toBe(false)
+
+    const raw = completeV2Output()
+      .replace(volumeMapV2, noncanonicalVolume)
+      .replace(hooksV2, noncanonicalHooks)
+    const out = new ParseProbe().parse(raw, 2)
+    expect(isArchitectOutputV2(out)).toBe(true)
+    if (!isArchitectOutputV2(out)) return
+
+    const volumeOk = tryCompleteVolumeMapSection(out.volumeMap)
+    const hooksOk = tryCompletePendingHooksSection(out.pendingHooks)
+    expect(volumeOk.complete).toBe(true)
+    expect(hooksOk.complete).toBe(true)
+    if (!volumeOk.complete || !hooksOk.complete) return
+    expect(out.volumeMap).toBe(volumeOk.canonical)
+    expect(out.pendingHooks).toBe(hooksOk.canonical)
+    expect(out.draft.volume_map).toBe(volumeOk.canonical)
+    expect(out.draft.pending_hooks).toBe(hooksOk.canonical)
+    expect(out.volumeMap).not.toBe(noncanonicalVolume.trim())
+    expect(out.pendingHooks).not.toBe(noncanonicalHooks.trim())
   })
 })

@@ -24,6 +24,8 @@ import {
   parseHookDocument,
   parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
+  repairHookDocument,
+  repairVolumeMapDocument,
 } from "@muses/writing-formats";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
 import { BaseAgent, extractSection } from "./base.js";
@@ -219,6 +221,51 @@ function sectionNameForField(field: EditableField | null): string | null {
     if (candidate === field) return name;
   }
   return null;
+}
+
+/**
+ * Merge a V1 resume prefill with the provider stream.
+ *
+ * Providers may continue after the prefill or replay from a known V1 SECTION
+ * marker. When streamed starts (after optional whitespace) with a known V1
+ * marker, rebuild as: prefill bytes before that marker + newline + streamed
+ * from the marker — avoiding duplicate/glued SECTION lines. A full replay
+ * that opens on `story_frame` returns the stream alone. No marker, or prose
+ * before the first marker, keeps append semantics (`prefill + streamed`).
+ */
+export function mergeV1ResumeText(prefill: string, streamed: string): string {
+  if (!prefill) return streamed;
+  if (!streamed) return prefill;
+
+  const streamedHits = collectStandaloneSectionHits(streamed);
+  const first = streamedHits[0];
+  if (!first) {
+    return prefill + streamed;
+  }
+
+  const known = (V1_SECTION_ORDER as readonly string[]).includes(first.name);
+  if (!known) {
+    return prefill + streamed;
+  }
+
+  // Non-empty text before the first marker is a body continuation, not replay.
+  if (streamed.slice(0, first.lineStart).trim().length > 0) {
+    return prefill + streamed;
+  }
+
+  // Full five-section replay — drop the stale prefill (incl. partials).
+  if (first.name === "story_frame") {
+    return streamed;
+  }
+
+  const prefillHits = collectStandaloneSectionHits(prefill);
+  const prefillHit = prefillHits.find((hit) => hit.name === first.name);
+  const prefix = (
+    prefillHit ? prefill.slice(0, prefillHit.lineStart) : prefill
+  ).trimEnd();
+  const suffix = streamed.slice(first.lineStart);
+  if (!prefix) return suffix;
+  return `${prefix}\n${suffix}`;
 }
 
 /**
@@ -654,6 +701,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       ...(replayCompletedContent ? { replayCompletedContent } : {}),
     });
     let streamedText = "";
+    const onAgentDelta = ctx.onAgentDelta;
 
     try {
       await ctx.runtime.stream(
@@ -668,8 +716,22 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
         },
         {
           onTextDelta: (delta) => {
+            onAgentDelta?.({
+              agent: this.name,
+              stage: ctx.stage,
+              kind: "text",
+              delta,
+            });
             streamedText += delta;
             detector.feed(delta);
+          },
+          onThinkingDelta: (delta) => {
+            onAgentDelta?.({
+              agent: this.name,
+              stage: ctx.stage,
+              kind: "thinking",
+              delta,
+            });
           },
         },
       );
@@ -702,7 +764,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
           detectorResume,
         );
       } else {
-        fullText = resume.prefill + streamedText;
+        fullText = mergeV1ResumeText(resume.prefill, streamedText);
       }
     }
     return this.parseResponse(fullText, input, ctx);
@@ -804,13 +866,8 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       throw new Error(`ArchitectAgent: story_frame parse failed: ${msg}`);
     }
 
-    try {
-      const parsed = parseVolumeMapDocument(volumeMap);
-      assertArchitectVolumeMapInvariants(parsed.document);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      throw new Error(`ArchitectAgent: volume_map parse failed: ${msg}`);
-    }
+    const volumeMapCanonical = canonicalizeV2VolumeMapSection(volumeMap);
+    const pendingHooksCanonical = canonicalizeV2PendingHooksSection(pendingHooks);
 
     let codexEntries: ArchitectCodexEntries;
     try {
@@ -828,34 +885,91 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       );
     }
 
-    try {
-      const parsed = parseHookDocument(pendingHooks);
-      assertArchitectPendingHooksInvariants(parsed.document);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      throw new Error(`ArchitectAgent: pending_hooks parse failed: ${msg}`);
-    }
-
     validateArchitectFoundationV2({ storyFrameDocument, codexEntries });
 
     // draft via contract schema (single source of truth for FoundationDraftV2 shape)
     const draft = FoundationDraftV2Schema.parse({
       schemaVersion: 2,
       story_frame: storyFrameCanonical,
-      volume_map: volumeMap,
+      volume_map: volumeMapCanonical,
       codex_entries: codexEntries,
-      pending_hooks: pendingHooks,
+      pending_hooks: pendingHooksCanonical,
     });
 
     return {
       foundationVersion: 2,
       storyFrame: storyFrameCanonical,
-      volumeMap,
-      pendingHooks,
+      volumeMap: volumeMapCanonical,
+      pendingHooks: pendingHooksCanonical,
       codexEntries,
       storyFrameDocument,
       draft,
       rawResponse: raw,
     };
+  }
+}
+
+/**
+ * Align final V2 volume_map with detector checkpoints: prefer
+ * `tryCompleteVolumeMapSection` canonical. Deterministic repair covers the
+ * representation-drift case (lowercase markers / legacy spellings) so draft
+ * fields match the serialize form detector stores on success. Incomplete /
+ * invalid inputs keep legacy parse / invariant errors.
+ */
+function canonicalizeV2VolumeMapSection(raw: string): string {
+  const ok = tryCompleteVolumeMapSection(raw);
+  if (ok.complete) return ok.canonical;
+
+  const repaired = repairVolumeMapDocument(raw.replace(/\r\n?/g, "\n").trim());
+  if (
+    (repaired.status === "valid" || repaired.status === "repaired")
+    && repaired.canonical
+    && repaired.document
+  ) {
+    try {
+      assertArchitectVolumeMapInvariants(repaired.document);
+      return repaired.canonical;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new Error(`ArchitectAgent: volume_map parse failed: ${msg}`);
+    }
+  }
+
+  try {
+    const parsed = parseVolumeMapDocument(raw);
+    assertArchitectVolumeMapInvariants(parsed.document);
+    return raw;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new Error(`ArchitectAgent: volume_map parse failed: ${msg}`);
+  }
+}
+
+function canonicalizeV2PendingHooksSection(raw: string): string {
+  const ok = tryCompletePendingHooksSection(raw);
+  if (ok.complete) return ok.canonical;
+
+  const repaired = repairHookDocument(raw.replace(/\r\n?/g, "\n").trim());
+  if (
+    (repaired.status === "valid" || repaired.status === "repaired")
+    && repaired.canonical
+    && repaired.document
+  ) {
+    try {
+      assertArchitectPendingHooksInvariants(repaired.document);
+      return repaired.canonical;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new Error(`ArchitectAgent: pending_hooks parse failed: ${msg}`);
+    }
+  }
+
+  try {
+    const parsed = parseHookDocument(raw);
+    assertArchitectPendingHooksInvariants(parsed.document);
+    return raw;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new Error(`ArchitectAgent: pending_hooks parse failed: ${msg}`);
   }
 }
