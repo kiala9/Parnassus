@@ -531,6 +531,82 @@ describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
     ])
   })
 
+  it('retry after prepared fault freezes createdAt so same txId resumes without checksum mismatch', () => {
+    const candidate = foundation()
+    const gate = writeCandidate(candidate)
+    const runtime = realPipelineHarness(root, 'book-1')
+    let preparedHits = 0
+    const manifestStore = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: 'book-1',
+      onFault: ({ phase }) => {
+        if (phase === 'after_prepared' && preparedHits === 0) {
+          preparedHits += 1
+          throw new Error('injected after_prepared fault')
+        }
+      },
+    })
+    const coordinator = new BookTransactionCoordinator(manifestStore)
+    const transaction = {
+      coordinator,
+      manifestStore,
+      reloadSnapshotFromDisk: () => runtime.snapshotStore.reloadFromDisk(),
+    }
+
+    const firstNow = '2026-07-19T12:00:00.000Z'
+    const secondNow = '2026-07-19T18:30:00.000Z'
+    const args = {
+      bookId: 'book-1',
+      bookRoot: root,
+      draftIndex: 1,
+      revision: 1,
+      revisionCreatedAt: CREATED_AT,
+      chapter: 0 as const,
+      content: gate.content,
+      formatReport: gate.formatReport,
+      runtimeProjection: candidate,
+    }
+
+    expect(() => finalizeArchitectDraft(args, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => firstNow,
+    })).toThrow(/injected after_prepared fault/)
+
+    // Prepared manifest exists; targets not applied yet.
+    expect(codexStore.list()).toEqual([])
+    expect(new ArchitectFinalizationReceiptStore(root).read()).toBeNull()
+
+    // Retry with a later clock must freeze firstNow from the existing manifest.
+    const result = finalizeArchitectDraft(args, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => secondNow,
+    })
+
+    expect(result.mode).toBe('applied')
+    expect(codexStore.list().length).toBeGreaterThan(0)
+    const receipt = new ArchitectFinalizationReceiptStore(root).read()
+    expect(receipt?.committedAt).toBe(firstNow)
+    // Codex stamps must match frozen first clock, not the retry clock.
+    for (const entry of codexStore.list()) {
+      expect(entry.createdAt).toBe(firstNow)
+      expect(entry.updatedAt).toBe(firstNow)
+    }
+    const truth = JSON.parse(
+      readFileSync(join(root, '.swarm', 'chapters', '0000', 'truth.json'), 'utf8'),
+    ) as RuntimeState
+    expect(truth.bookBible.createdAt).toBe(firstNow)
+  })
+
   it('preview does not mutate pipeline memory before coordinator success', () => {
     const candidate = foundation()
     const gate = writeCandidate(candidate)

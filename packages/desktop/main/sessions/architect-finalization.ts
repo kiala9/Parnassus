@@ -3,6 +3,7 @@ import {
   CodexProposalStore,
   buildArchitectBibleProposals,
   buildArchitectChangeProposal,
+  buildArchitectFinalizationTransactionId,
   buildArchitectV1DesiredEntries,
   buildArchitectV2DesiredEntries,
   buildArchitectV2ProposalEntries,
@@ -129,6 +130,32 @@ export function finalizeArchitectDraft(
     )
   }
 
+  // Deterministic txId first so a crash-retry reuses the same durable identity.
+  // When a prepare/commit is already staged, freeze createdAt from the existing
+  // manifest — that timestamp is baked into Codex entry stamps, truth, receipt,
+  // and file checksums. A later deps.now() must not replan different bytes.
+  const txId = buildArchitectFinalizationTransactionId({
+    bookId: input.bookId,
+    draftIndex: input.draftIndex,
+    revision: input.revision,
+    contentHash,
+  })
+  const existingManifest = deps.transaction.manifestStore.readManifest(txId)
+  if (existingManifest !== null && existingManifest.bookId !== input.bookId) {
+    throw new Error(
+      `Architect finalization transaction ${txId} book mismatch: `
+        + `manifest=${existingManifest.bookId}, book=${input.bookId}`,
+    )
+  }
+  if (existingManifest !== null && existingManifest.id !== txId) {
+    throw new Error(
+      `Architect finalization transaction id mismatch: `
+        + `manifest=${existingManifest.id}, expected=${txId}`,
+    )
+  }
+  const createdAt = existingManifest?.createdAt
+    ?? (deps.now ?? (() => new Date().toISOString()))()
+
   const desired = isFoundationV2Content(input.content)
     ? buildArchitectV2DesiredEntries(input.content)
     : buildArchitectV1DesiredEntries(input.content)
@@ -138,7 +165,6 @@ export function finalizeArchitectDraft(
     previousReceipt?.entryVersions,
   )
 
-  const createdAt = (deps.now ?? (() => new Date().toISOString()))()
   const material = materializeArchitectFinalizationTransitions({
     ops: plan.ops,
     current: deps.codexStore.list(),
