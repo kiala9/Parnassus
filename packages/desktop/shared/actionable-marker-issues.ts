@@ -5,7 +5,16 @@
  */
 import type { MarkerIssue, MarkerResult } from './ipc-contract'
 
-const STRUCTURED_SEMANTIC_SECTIONS = new Set(['pendingHooks', 'volumeMap'])
+/**
+ * Sections that require exact local anchors for the actionable rail.
+ * storyFrame stays outside: enrichment fail-closed is enforced at revision start
+ * (missing provenance → conflict), matching pre-Phase-2 behavior.
+ */
+const STRUCTURED_SEMANTIC_SECTIONS = new Set([
+  'pendingHooks',
+  'volumeMap',
+  'codexEntries',
+])
 
 /** Exact char span present in section text — required for local AI revise. */
 export function hasExactUsableAnchor(issue: Pick<MarkerIssue, 'anchor'>): boolean {
@@ -21,8 +30,9 @@ export function hasExactUsableAnchor(issue: Pick<MarkerIssue, 'anchor'>): boolea
 }
 
 /**
- * Keep range-tool sections unchanged. For Hook/volume, keep only issues with an
- * exact usable anchor (and, when enrichment already ran, a unique semantic target).
+ * Keep range-tool sections unchanged. For structured semantic sections, keep
+ * only issues with an exact usable anchor (and, when enrichment already ran,
+ * a unique semantic target). Never invent targets for unanchored feedback.
  */
 export function isActionableMarkerIssue(issue: MarkerIssue): boolean {
   if (!STRUCTURED_SEMANTIC_SECTIONS.has(issue.section)) return true

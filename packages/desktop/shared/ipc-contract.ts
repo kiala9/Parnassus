@@ -1237,7 +1237,8 @@ export interface IpcRequest {
     bookId: string
     draftIndex: number
     baseRevision: number
-    section: EditableField
+    /** V1 five-axis or V2 workshop sections (incl. codexEntries semantic revise). */
+    section: WorkshopSectionId
     issueId: string
     /** Optional host-neutral user instruction; empty/omitted keeps issue semantics unchanged. */
     prompt?: string
@@ -1971,7 +1972,7 @@ export interface RendererEvents {
   'event:bookbible-revision-operation': {
     sessionId: string
     issueId: string
-    section: EditableField
+    section: WorkshopSectionId
     opIndex: number
     operation: BookBibleRevisionOperation
     changes: SectionRevisionChange[]
@@ -1979,7 +1980,7 @@ export interface RendererEvents {
   'event:bookbible-revision-done': {
     sessionId: string
     issueId: string
-    section: EditableField
+    section: WorkshopSectionId
     baselineRevision: string
     status: Exclude<BookBibleRevisionPhase, 'running'>
     reason?: string

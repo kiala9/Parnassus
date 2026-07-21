@@ -16,6 +16,7 @@ import {
   handleRunBookBibleMarker,
 } from './bookbible-marker-handler'
 import { filterActionableMarkerIssues } from '../../shared/actionable-marker-issues'
+import { readWorkshopSection } from '../../shared/bookbible-draft-content.js'
 
 const validHooks = serializeHookDocument([{
   id: 'H001',
@@ -571,6 +572,107 @@ describe('enrichMarkerIssuesWithSemanticTargets', () => {
       semanticTargetAvailable: false,
     })
     expect(enriched[0]?.semanticTarget).toBeUndefined()
+    expect(filterActionableMarkerIssues(enriched)).toEqual([])
+  })
+
+  it('attaches codexEntries character target from native JSON (not projected roles)', () => {
+    const v2Content = {
+      schemaVersion: 2 as const,
+      story_frame: 'sf',
+      volume_map: validVolume,
+      codex_entries: [
+        {
+          id: 'codex:character:shen',
+          kind: 'character' as const,
+          name: '沈砚',
+          data: {
+            role: 'protagonist' as const,
+            behavioralConstraints: [],
+            knownInfo: [],
+            unknownInfo: [],
+          },
+        },
+      ],
+      pending_hooks: validHooks,
+    }
+    const sectionText = readWorkshopSection(v2Content, 'codexEntries')
+    const nameToken = JSON.stringify('沈砚')
+    const charStart = sectionText.indexOf(nameToken)
+    expect(charStart).toBeGreaterThanOrEqual(0)
+    const issues: MarkerIssue[] = [{
+      id: 'mk-codex-name',
+      dimension: '角色',
+      severity: 'warn',
+      section: 'codexEntries',
+      evidence: '沈砚',
+      description: '角色名可强化',
+      suggestion: '补称号',
+      anchor: {
+        matchQuality: 'exact',
+        charStart,
+        charEnd: charStart + nameToken.length,
+      },
+    }]
+    const revision = {
+      version: 1,
+      label: 'V2',
+      content: v2Content,
+      createdAt: '2026-06-14T00:00:00Z',
+      source: 'architect' as const,
+    }
+    const enriched = enrichMarkerIssuesWithSemanticTargets(issues, revision)
+    expect(enriched[0]).toMatchObject({
+      section: 'codexEntries',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'codex_entries',
+        entryId: 'codex:character:shen',
+        kind: 'character',
+        field: 'name',
+      },
+    })
+    expect(enriched[0]?.semanticSourceHash).toBe(stableContentHash(sectionText))
+    expect(filterActionableMarkerIssues(enriched)).toHaveLength(1)
+  })
+
+  it('drops codexEntries issues without unique semantic target from actionable rail', () => {
+    const v2Content = {
+      schemaVersion: 2 as const,
+      story_frame: 'sf',
+      volume_map: validVolume,
+      codex_entries: [
+        {
+          id: 'codex:character:shen',
+          kind: 'character' as const,
+          name: '沈砚',
+          data: {
+            role: 'protagonist' as const,
+            behavioralConstraints: [],
+            knownInfo: [],
+            unknownInfo: [],
+          },
+        },
+      ],
+      pending_hooks: validHooks,
+    }
+    const issues: MarkerIssue[] = [{
+      id: 'mk-codex-none',
+      dimension: '角色',
+      severity: 'warn',
+      section: 'codexEntries',
+      evidence: '不在 JSON 里的反馈散文',
+      description: '无锚点',
+      suggestion: '换证据',
+      anchor: { matchQuality: 'none' },
+    }]
+    const enriched = enrichMarkerIssuesWithSemanticTargets(issues, {
+      version: 1,
+      label: 'V2',
+      content: v2Content,
+      createdAt: 't',
+      source: 'architect' as const,
+    })
+    expect(enriched[0]?.semanticTargetAvailable).toBe(false)
     expect(filterActionableMarkerIssues(enriched)).toEqual([])
   })
 })

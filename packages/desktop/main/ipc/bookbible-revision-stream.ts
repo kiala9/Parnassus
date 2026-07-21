@@ -16,6 +16,7 @@ import {
   type SemanticBookBibleSection,
 } from '@muses/writing-core'
 import {
+  parseArchitectCodexEntries,
   parseHookDocument,
   parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
@@ -24,7 +25,6 @@ import {
 import {
   bookBibleDraftStore,
   type BookBibleDraft,
-  type EditableField,
 } from '../sessions/bookbible-draft-store'
 import { allocateServerOwnedSaveSeq } from '../sessions/live-bible-edit'
 import type {
@@ -40,6 +40,7 @@ import {
   isFoundationV2Content,
   parseEditableFoundationContent,
   readWorkshopSection,
+  replaceArchitectCodexEntries,
   replaceWorkshopTextSection,
 } from '../../shared/bookbible-draft-content.js'
 import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
@@ -61,7 +62,7 @@ export interface BookBibleRevisionSession {
   readonly baseRevision: number
   readonly markerRunId: string
   readonly issueId: string
-  readonly section: EditableField
+  readonly section: WorkshopSectionId
   readonly baselineRevision: string
   readonly originalText: string
   readonly scratch: DraftEditScratch
@@ -328,7 +329,7 @@ export async function acceptBookBibleRevision(
     rebased = true
   }
 
-  const proposedContent = replaceWorkshopTextSection(
+  const proposedContent = applyAcceptedSectionText(
     currentContent,
     session.section,
     acceptedText,
@@ -842,6 +843,16 @@ function semanticTargetExistsInSection(
       if (!hook) return false
       return Object.prototype.hasOwnProperty.call(hook, target.field)
     }
+    if (section === 'codexEntries') {
+      if (target.section !== 'codex_entries' || target.kind !== 'character') return false
+      const { sourceMap } = parseArchitectCodexEntries(sectionText)
+      return sourceMap.entries.some((entry) => (
+        entry.target.section === 'codex_entries'
+        && entry.target.kind === 'character'
+        && entry.target.entryId === target.entryId
+        && entry.target.field === target.field
+      ))
+    }
     if (target.section !== 'volume_map') return false
     const doc = parseVolumeMapDocument(sectionText).document
     if ('list' in target && target.list === 'pacingPrinciples') {
@@ -889,10 +900,37 @@ function injectSemanticDefaults(
   }
 }
 
-function isRevisableSection(
+function isRevisableSection(section: WorkshopSectionId): boolean {
+  // V2 codexEntries is semantic-revisable with full provenance.
+  // V1 roles/bookRules remain range-tool revisable.
+  return (
+    section === 'storyFrame'
+    || section === 'volumeMap'
+    || section === 'pendingHooks'
+    || section === 'roles'
+    || section === 'bookRules'
+    || section === 'codexEntries'
+  )
+}
+
+/** Persist accepted scratch text into draft content (codexEntries is array-shaped). */
+function applyAcceptedSectionText(
+  currentContent: NonNullable<BookBibleDraft['revisions']>[number]['content'],
   section: WorkshopSectionId,
-): section is EditableField {
-  return section !== 'codexEntries'
+  acceptedText: string,
+): ReturnType<typeof parseEditableFoundationContent> {
+  if (section === 'codexEntries') {
+    const { document } = parseArchitectCodexEntries(acceptedText)
+    return replaceArchitectCodexEntries(
+      parseEditableFoundationContent(currentContent),
+      document,
+    )
+  }
+  return replaceWorkshopTextSection(
+    parseEditableFoundationContent(currentContent),
+    section as Exclude<WorkshopSectionId, 'codexEntries'>,
+    acceptedText,
+  )
 }
 
 function resolveSemanticRevisionSection(
@@ -902,20 +940,34 @@ function resolveSemanticRevisionSection(
   if (issue.section === 'pendingHooks' || issue.section === 'volumeMap') {
     return issue.section
   }
-  if (issue.section !== 'storyFrame') return null
-  return isFoundationV2Content(parseEditableFoundationContent(content))
-    ? 'storyFrame'
-    : null
+  if (issue.section === 'storyFrame') {
+    return isFoundationV2Content(parseEditableFoundationContent(content))
+      ? 'storyFrame'
+      : null
+  }
+  if (issue.section === 'codexEntries') {
+    return isFoundationV2Content(parseEditableFoundationContent(content))
+      ? 'codexEntries'
+      : null
+  }
+  return null
 }
 
-function sectionLabel(section: EditableField): string {
-  return ({
-    storyFrame: '世界设定',
-    volumeMap: '卷纲',
-    roles: '角色',
-    bookRules: '规则',
-    pendingHooks: '伏笔',
-  } satisfies Record<EditableField, string>)[section]
+function sectionLabel(section: WorkshopSectionId): string {
+  switch (section) {
+    case 'storyFrame':
+      return '世界设定'
+    case 'volumeMap':
+      return '卷纲'
+    case 'roles':
+      return '角色'
+    case 'bookRules':
+      return '规则'
+    case 'pendingHooks':
+      return '伏笔'
+    case 'codexEntries':
+      return '秘典词条'
+  }
 }
 
 export function isBookBibleRevisionSessionCurrent(
@@ -953,7 +1005,7 @@ function discardIncompatibleActiveSessions(
 function discardTerminalSessionsForSection(
   bookRoot: string,
   draftIndex: number,
-  section: EditableField,
+  section: WorkshopSectionId,
   sessions: Map<string, BookBibleRevisionSession>,
 ): void {
   for (const [sessionId, session] of sessions) {

@@ -8,6 +8,7 @@ export type MarkerEditableField =
   | 'roles'
   | 'bookRules'
   | 'pendingHooks'
+  | 'codexEntries'
 
 const EDITABLE_FIELDS = new Set<string>([
   'storyFrame',
@@ -15,6 +16,14 @@ const EDITABLE_FIELDS = new Set<string>([
   'roles',
   'bookRules',
   'pendingHooks',
+  'codexEntries',
+])
+
+/** Structured sections that require an exact local span for actionable AI revise. */
+const STRICT_SEMANTIC_SECTIONS = new Set<string>([
+  'pendingHooks',
+  'volumeMap',
+  'codexEntries',
 ])
 
 export interface MarkerAgentInput {
@@ -74,7 +83,8 @@ export class MarkerAgent {
       '每个维度的分数已标注在维度名称后面的括号里。',
       '',
       '只输出 JSON 数组。每个元素必须包含：dimension, severity, section, evidence, description, suggestion。',
-      'severity 只能是 block、warn、info。section 只能是 storyFrame、volumeMap、roles、bookRules、pendingHooks。',
+      'severity 只能是 block、warn、info。section 只能是 storyFrame、volumeMap、roles、bookRules、pendingHooks、codexEntries。',
+      '若正文含 codexEntries（V2 角色/设定词条 JSON），角色与设定问题必须标注在 codexEntries，evidence 必须是该 JSON 中的连续原文片段；不要用 roles/bookRules 投影散文当 evidence。',
       'evidence 必须是对应 section 中 8-60 字符的连续原文；找不到原文证据的问题不要输出。',
       '不要把 === SECTION === 分隔符当作 evidence；不要把 ## 标题、字段名、Markdown 噪声当作 evidence。',
       'evidence 必须保留原文全角/半角标点，不要改写、补标点、统一标点或省略号。',
@@ -125,13 +135,11 @@ export class MarkerAgent {
       if (!EDITABLE_FIELDS.has(issue.section)) continue
       const sectionText = sections[issue.section]
       if (!sectionText) continue
-      // Hook/volume: actionable rail requires an exact local span in section
-      // text. Audit-only paraphrases (matchQuality none/fuzzy) stay in
-      // auditReport — never as Marker cards. Range sections still accept fuzzy.
+      // Hook/volume/codexEntries: actionable rail requires an exact local span
+      // in section text. Audit-only paraphrases stay in auditReport — never as
+      // Marker cards. Range sections still accept fuzzy (but not none).
       const anchor = computeAnchor(evidence, sectionText)
-      const semanticSection =
-        issue.section === 'pendingHooks' || issue.section === 'volumeMap'
-      if (semanticSection) {
+      if (STRICT_SEMANTIC_SECTIONS.has(issue.section)) {
         if (
           anchor.matchQuality !== 'exact'
           || typeof anchor.charStart !== 'number'

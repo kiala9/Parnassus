@@ -62,6 +62,48 @@ describe('MarkerAgent', () => {
     expect(issues[0]?.id).toMatch(/^mk-[a-f0-9]{12}$/)
   })
 
+  it('accepts exact-anchored codexEntries character evidence from native JSON', async () => {
+    const agent = new MarkerAgent()
+    const codexEntries = JSON.stringify(
+      [{
+        id: 'codex:character:shen',
+        kind: 'character',
+        name: '沈砚',
+        data: { role: 'protagonist', behavioralConstraints: [], knownInfo: [], unknownInfo: [] },
+      }],
+      null,
+      2,
+    )
+    const response = JSON.stringify([
+      {
+        dimension: '角色',
+        severity: 'warn',
+        section: 'codexEntries',
+        evidence: '沈砚',
+        description: '角色名可强化',
+        suggestion: '补称号',
+      },
+      {
+        dimension: '角色',
+        severity: 'info',
+        section: 'codexEntries',
+        evidence: '不存在的词条证据',
+        description: '无锚点应丢弃',
+        suggestion: '换证据',
+      },
+    ])
+    const issues = await agent.invoke({
+      dimensions: [{ name: '角色', score: 70, feedback: '角色名可强化' }],
+      sections: { ...sections, codexEntries },
+    }, async () => response)
+    expect(issues).toHaveLength(1)
+    expect(issues[0]).toMatchObject({
+      section: 'codexEntries',
+      evidence: '沈砚',
+      anchor: { matchQuality: 'exact' },
+    })
+  })
+
   it('drops Hook/volume issues whose evidence is absent from section text', async () => {
     const agent = new MarkerAgent()
     // Mirrors Draft #7 v3 mk-704c0fb5fb5c: evidence only appears in audit

@@ -3,6 +3,7 @@
  * Main + renderer must share this — no first-match computeAnchor authorization.
  */
 import {
+  parseArchitectCodexEntries,
   parseHookDocument,
   parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
@@ -71,12 +72,28 @@ const VOLUME_TARGET_FIELDS = new Set([
   'irreversibleEvent',
 ])
 
+const CODEX_CHARACTER_TARGET_FIELDS = new Set([
+  'name',
+  'description',
+  'notes',
+  'data.role',
+  'data.currentLocation',
+  'data.currentState',
+  'data.contrastDetail',
+  'data.legacyRoleContent',
+])
+
 type NormalizedSemanticTarget =
   | { readonly kind: 'hook_field'; readonly recordId: string; readonly field: string }
   | { readonly kind: 'volume_field'; readonly volumeId: string; readonly field: string }
   | { readonly kind: 'key_results'; readonly volumeId: string; readonly index: number }
   | { readonly kind: 'pacing_principles'; readonly index: number }
   | { readonly kind: 'story_field'; readonly cardId: string; readonly field: string }
+  | {
+      readonly kind: 'codex_character_field'
+      readonly entryId: string
+      readonly field: string
+    }
 
 /**
  * Persisted Marker issues are loaded from JSON, so the TypeScript union is not
@@ -109,6 +126,22 @@ function normalizeSemanticTarget(
       || raw.field.length === 0
     ) return null
     return { kind: 'story_field', cardId: raw.cardId, field: raw.field }
+  }
+
+  if (raw.section === 'codex_entries') {
+    if (has('list') || has('index') || has('volumeId') || has('recordId') || has('cardId')) {
+      return null
+    }
+    if (
+      raw.kind !== 'character'
+      || typeof raw.entryId !== 'string'
+      || raw.entryId.length === 0
+      || typeof raw.field !== 'string'
+      || !CODEX_CHARACTER_TARGET_FIELDS.has(raw.field)
+    ) {
+      return null
+    }
+    return { kind: 'codex_character_field', entryId: raw.entryId, field: raw.field }
   }
 
   if (raw.section !== 'volume_map' || has('recordId')) return null
@@ -164,6 +197,7 @@ function isModernSemanticIssue(issue: MarkerIssue): boolean {
       issue.section === 'pendingHooks'
       || issue.section === 'volumeMap'
       || issue.section === 'storyFrame'
+      || issue.section === 'codexEntries'
     )
     && issue.semanticTargetAvailable === true
     && issue.semanticTarget != null
@@ -192,6 +226,9 @@ export function isSemanticOwnerCompatible(
   }
   if (left.kind === 'story_field' && right.kind === 'story_field') {
     return left.cardId === right.cardId && left.field === right.field
+  }
+  if (left.kind === 'codex_character_field' && right.kind === 'codex_character_field') {
+    return left.entryId === right.entryId && left.field === right.field
   }
   return left.kind === 'pacing_principles' && right.kind === 'pacing_principles'
 }
@@ -232,6 +269,15 @@ export function semanticTargetsEqual(
       && normalizedLeft.field === normalizedRight.field
     )
   }
+  if (
+    normalizedLeft.kind === 'codex_character_field'
+    && normalizedRight.kind === 'codex_character_field'
+  ) {
+    return (
+      normalizedLeft.entryId === normalizedRight.entryId
+      && normalizedLeft.field === normalizedRight.field
+    )
+  }
   return (
     normalizedLeft.kind === 'pacing_principles'
     && normalizedRight.kind === 'pacing_principles'
@@ -248,12 +294,13 @@ function isFieldTarget(target: BookBibleSemanticTarget): boolean {
 }
 
 function parseLiveSourceMap(
-  section: 'pendingHooks' | 'volumeMap' | 'storyFrame',
+  section: 'pendingHooks' | 'volumeMap' | 'storyFrame' | 'codexEntries',
   sectionText: string,
 ): BookBibleFormatSourceMap | null {
   try {
     if (section === 'pendingHooks') return parseHookDocument(sectionText).sourceMap
     if (section === 'volumeMap') return parseVolumeMapDocument(sectionText).sourceMap
+    if (section === 'codexEntries') return parseArchitectCodexEntries(sectionText).sourceMap
     return parseStoryFrameDocumentV2(sectionText).sourceMap
   } catch {
     return null
@@ -481,7 +528,7 @@ function remintIssue(
     charEnd: entry.range.to,
   }
   const resolved = resolveBookBibleSemanticTarget({
-    section: issue.section as 'pendingHooks' | 'volumeMap' | 'storyFrame',
+    section: issue.section as 'pendingHooks' | 'volumeMap' | 'storyFrame' | 'codexEntries',
     sectionText,
     anchor,
     knownMap: sourceMap,
@@ -570,7 +617,7 @@ function tryExactEvidenceMigration(
     charEnd: chosenHit.to,
   }
   const resolved = resolveBookBibleSemanticTarget({
-    section: issue.section as 'pendingHooks' | 'volumeMap' | 'storyFrame',
+    section: issue.section as 'pendingHooks' | 'volumeMap' | 'storyFrame' | 'codexEntries',
     sectionText,
     anchor,
     knownMap: sourceMap,
@@ -647,6 +694,7 @@ export function reanchorSemanticMarkerIssue(
     issue.section !== 'pendingHooks'
     && issue.section !== 'volumeMap'
     && issue.section !== 'storyFrame'
+    && issue.section !== 'codexEntries'
   ) {
     return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
   }

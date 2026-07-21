@@ -11,10 +11,6 @@ import {
 } from '@muses/writing-formats'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import {
-  projectArchitectBookRulesFromCodex,
-  projectArchitectRolesFromCodex,
-} from '@muses/writing-agents'
-import {
   isFoundationV2Content,
   readWorkshopSection,
 } from '../../shared/bookbible-draft-content.js'
@@ -85,20 +81,12 @@ export async function handleRunBookBibleMarker(
         sections: projectMarkerSections(revision.content),
       },
     })
+    // V2: do NOT remap projected roles/bookRules issues onto codexEntries with
+    // available:false — anchors on projection prose are not JSON ranges.
+    // Marker input for V2 exposes native codexEntries text; unanchored or
+    // non-unique issues are dropped by filterActionableMarkerIssues.
     const issues = filterActionableMarkerIssues(
-      enrichMarkerIssuesWithSemanticTargets(
-        parseMarkerIssues(output).map((issue) => (
-          isFoundationV2Content(revision.content)
-          && (issue.section === 'roles' || issue.section === 'bookRules')
-            ? {
-                ...issue,
-                section: 'codexEntries' as const,
-                semanticTargetAvailable: false,
-              }
-            : issue
-        )),
-        revision,
-      ),
+      enrichMarkerIssuesWithSemanticTargets(parseMarkerIssues(output), revision),
     )
     const markerResult: MarkerResult = {
       ...baseResult,
@@ -164,27 +152,35 @@ function parseMarkerIssues(output: unknown): MarkerIssue[] {
 }
 
 /**
- * Attach unique BookBibleSemanticTarget for Hook/volume issues via formatReport
- * source maps (Task 6). Non-unique / missing → semanticTargetAvailable=false
+ * Attach unique BookBibleSemanticTarget for structured sections via formatReport
+ * / live parse source maps. Non-unique / missing → semanticTargetAvailable=false
  * (caller must filter those out of the actionable rail — do not invent targets).
+ *
+ * codexEntries maps against **native** section JSON only — never against
+ * projected roles/bookRules prose offsets.
  */
 export function enrichMarkerIssuesWithSemanticTargets(
   issues: readonly MarkerIssue[],
   revision: DraftRevision,
 ): MarkerIssue[] {
   return issues.map((issue) => {
-    const semanticSection = issue.section === 'pendingHooks' || issue.section === 'volumeMap'
-      ? issue.section
-      : issue.section === 'storyFrame' && isFoundationV2Content(revision.content)
-        ? 'storyFrame'
-        : null
+    const semanticSection =
+      issue.section === 'pendingHooks' || issue.section === 'volumeMap'
+        ? issue.section
+        : issue.section === 'storyFrame' && isFoundationV2Content(revision.content)
+          ? 'storyFrame'
+          : issue.section === 'codexEntries' && isFoundationV2Content(revision.content)
+            ? 'codexEntries'
+            : null
     if (semanticSection === null) return issue
     const sectionText = readWorkshopSection(revision.content, semanticSection)
     const sectionReport = semanticSection === 'pendingHooks'
       ? revision.formatReport?.pendingHooks
       : semanticSection === 'volumeMap'
         ? revision.formatReport?.volumeMap
-        : revision.formatReport?.storyFrame
+        : semanticSection === 'storyFrame'
+          ? revision.formatReport?.storyFrame
+          : revision.formatReport?.codexEntries
     const rawKnownMap = sectionReport?.sourceMap as BookBibleFormatSourceMap | undefined
     // Empty entry maps whose contentHash still matches sectionText cause
     // resolveBookBibleSemanticTarget to skip re-parse and fail as no_source_map.
@@ -218,11 +214,12 @@ export function enrichMarkerIssuesWithSemanticTargets(
 
 function projectMarkerSections(content: DraftRevision['content']): Record<string, string> {
   if (isFoundationV2Content(content)) {
+    // Native V2 sections only. Do not feed projected roles/bookRules prose —
+    // anchors must be taken against codexEntries JSON (or other native texts).
     return {
       storyFrame: content.story_frame,
       volumeMap: content.volume_map,
-      roles: projectArchitectRolesFromCodex(content.codex_entries),
-      bookRules: projectArchitectBookRulesFromCodex(content.codex_entries),
+      codexEntries: readWorkshopSection(content, 'codexEntries'),
       pendingHooks: content.pending_hooks,
     }
   }
