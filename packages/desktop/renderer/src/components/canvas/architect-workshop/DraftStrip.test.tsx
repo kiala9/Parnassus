@@ -231,7 +231,9 @@ describe('DraftStrip card rail', () => {
       auditReport: null,
     }
     const drafts = makeDrafts()
-    drafts[0] = { ...drafts[0]!, status: 'generating', auditTotalScore: undefined }
+    const { auditTotalScore: _omitScore, ...firstDraft } = drafts[0]!
+    void _omitScore
+    drafts[0] = { ...firstDraft, status: 'generating' }
     const { container } = renderStrip({
       drafts,
       activeIndex: 1,
