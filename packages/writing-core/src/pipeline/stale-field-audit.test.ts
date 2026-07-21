@@ -70,8 +70,8 @@ const ALLOWED: readonly AllowedHit[] = [
   // RETIRE-b removed the third composer residual (state.characters filter when
   // writerCodexContext is missing); the remaining two shifted up as the legacy
   // imports went away.
-  { file: "packages/writing-agents/src/composer.ts", line: 278, reason: "legacy fallback: readModel?.summaries ?? state.summaries when readModel is missing" },
-  { file: "packages/writing-agents/src/composer.ts", line: 287, reason: "legacy fallback: readModel?.hooks ?? state.hooks when readModel is missing" },
+  { file: "packages/writing-agents/src/composer.ts", line: 281, reason: "legacy fallback: readModel?.summaries ?? state.summaries when readModel is missing" },
+  { file: "packages/writing-agents/src/composer.ts", line: 290, reason: "legacy fallback: readModel?.hooks ?? state.hooks when readModel is missing" },
   { file: "packages/desktop/main/prompts/assembler.ts", line: 122, reason: "read-model legacy fallback when outline summaries are missing" },
   // RETIRE-b Package 4 resolved these two. The reads remain syntactically —
   // the assembler reads its OWN input fields — but editor-prompt-handlers now
