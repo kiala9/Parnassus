@@ -2690,4 +2690,154 @@ describe('bookbible native reviser coordinator', () => {
       prompt: '',
     }, deps)).toThrow(/belongs to codexEntries|not found/)
   })
+
+  it('V2 codexEntries write_field data.role mutates only role; name and sibling entry survive', async () => {
+    const codexJson = serializeArchitectCodexEntries([
+      {
+        id: 'codex:character:shen',
+        kind: 'character',
+        name: '沈砚',
+        description: '观风者传记',
+        notes: '冷静克制',
+        data: {
+          role: 'protagonist',
+          behavioralConstraints: ['不与王长老正面冲突'],
+          knownInfo: [],
+          unknownInfo: [],
+          currentLocation: '山门',
+        },
+      },
+      {
+        id: 'codex:character:wang',
+        kind: 'character',
+        name: '王长老',
+        data: {
+          role: 'antagonist',
+          behavioralConstraints: [],
+          knownInfo: [],
+          unknownInfo: [],
+        },
+      },
+    ])
+    const base = v2Content({ codex_entries: parseArchitectCodexEntries(codexJson).document })
+    const sectionText = readWorkshopSection(base, 'codexEntries')
+    const liveHash = stableContentHash(sectionText)
+    const map = parseArchitectCodexEntries(sectionText).sourceMap
+    const roleEntry = map.entries.find((row) => (
+      row.target.section === 'codex_entries'
+      && row.target.kind === 'character'
+      && row.target.entryId === 'codex:character:shen'
+      && row.target.field === 'data.role'
+    ))!
+    expect(roleEntry).toBeDefined()
+    const roleIssue: MarkerIssue = {
+      id: 'mk-codex-role',
+      dimension: '角色',
+      severity: 'warn',
+      section: 'codexEntries',
+      evidence: 'protagonist',
+      description: '定位偏主角向',
+      suggestion: '改为 ally',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: roleEntry.range.from,
+        charEnd: roleEntry.range.to,
+      },
+      semanticTargetAvailable: true,
+      semanticTarget: roleEntry.target,
+      semanticSourceHash: liveHash,
+    }
+
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: 'V2',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [roleIssue],
+          runId: 'marker-codex-role',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime } = runtimeWithScript([
+      {
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'call-role',
+          name: 'write_field',
+          arguments: {
+            baselineRevision: draftRevision(sectionText),
+            contentHash: liveHash,
+            target: roleIssue.semanticTarget,
+            value: 'ally',
+            issueIds: ['mk-codex-role'],
+            summary: '改定位',
+          },
+        } as ToolCall],
+      },
+      {
+        toolCalls: [finishCall('call-finish-role', ['mk-codex-role'], '完成定位修改')],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'codexEntries',
+      issueId: 'mk-codex-role',
+      prompt: '',
+    }, deps)
+    await started.done
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({
+        status: 'reviewing',
+        section: 'codexEntries',
+        issueId: 'mk-codex-role',
+      }),
+    ]))
+
+    const accepted = await acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: started.sessionId,
+    }, deps)
+    expect(accepted.rebased).toBe(false)
+
+    const sidecar = bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)
+    const nextEntries = (sidecar!.content as BookBibleDraftContentV2).codex_entries
+    const shen = nextEntries.find((e) => e.id === 'codex:character:shen')
+    expect(shen).toMatchObject({
+      kind: 'character',
+      name: '沈砚',
+      description: '观风者传记',
+      notes: '冷静克制',
+      data: expect.objectContaining({
+        role: 'ally',
+        currentLocation: '山门',
+        behavioralConstraints: ['不与王长老正面冲突'],
+      }),
+    })
+    const wang = nextEntries.find((e) => e.id === 'codex:character:wang')
+    expect(wang).toMatchObject({
+      kind: 'character',
+      name: '王长老',
+      data: expect.objectContaining({ role: 'antagonist' }),
+    })
+  })
 })

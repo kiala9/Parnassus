@@ -675,4 +675,74 @@ describe('enrichMarkerIssuesWithSemanticTargets', () => {
     expect(enriched[0]?.semanticTargetAvailable).toBe(false)
     expect(filterActionableMarkerIssues(enriched)).toEqual([])
   })
+
+  it('enriches description, notes, and data.role exact anchors to matching character fields', () => {
+    const v2Content = {
+      schemaVersion: 2 as const,
+      story_frame: 'sf',
+      volume_map: validVolume,
+      codex_entries: [
+        {
+          id: 'codex:character:shen',
+          kind: 'character' as const,
+          name: '沈砚',
+          description: '观风者传记',
+          notes: '冷静克制',
+          data: {
+            role: 'protagonist' as const,
+            behavioralConstraints: [],
+            knownInfo: [],
+            unknownInfo: [],
+            currentLocation: '山门',
+          },
+        },
+      ],
+      pending_hooks: validHooks,
+    }
+    const sectionText = readWorkshopSection(v2Content, 'codexEntries')
+    const hash = stableContentHash(sectionText)
+    const fieldCases = [
+      { field: 'description' as const, token: JSON.stringify('观风者传记'), evidence: '观风者传记' },
+      { field: 'notes' as const, token: JSON.stringify('冷静克制'), evidence: '冷静克制' },
+      { field: 'data.role' as const, token: JSON.stringify('protagonist'), evidence: 'protagonist' },
+    ]
+    for (const { field, token, evidence } of fieldCases) {
+      const charStart = sectionText.indexOf(token)
+      expect(charStart).toBeGreaterThanOrEqual(0)
+      const issues: MarkerIssue[] = [{
+        id: `mk-codex-${field}`,
+        dimension: '角色',
+        severity: 'warn',
+        section: 'codexEntries',
+        evidence,
+        description: `定位 ${field}`,
+        suggestion: '改字段',
+        anchor: {
+          matchQuality: 'exact',
+          charStart,
+          charEnd: charStart + token.length,
+        },
+      }]
+      const enriched = enrichMarkerIssuesWithSemanticTargets(issues, {
+        version: 1,
+        label: 'V2',
+        content: v2Content,
+        createdAt: 't',
+        source: 'architect' as const,
+      })
+      expect(enriched[0]).toMatchObject({
+        semanticTargetAvailable: true,
+        semanticTarget: {
+          section: 'codex_entries',
+          entryId: 'codex:character:shen',
+          kind: 'character',
+          field,
+        },
+        semanticSourceHash: hash,
+      })
+      // Must not collapse every span to name
+      expect(enriched[0]?.semanticTarget).not.toMatchObject({ field: 'name' })
+      expect(filterActionableMarkerIssues(enriched)).toHaveLength(1)
+    }
+  })
 })
