@@ -531,6 +531,84 @@ describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
     ])
   })
 
+  it('retry after committing/before_target fault freezes createdAt with no checksum mismatch', () => {
+    const candidate = foundation()
+    const gate = writeCandidate(candidate)
+    const runtime = realPipelineHarness(root, 'book-1')
+    let beforeTargetHits = 0
+    let frozenCreatedAt: string | undefined
+    const manifestStore = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: 'book-1',
+      onFault: ({ phase, txId }) => {
+        if (phase === 'before_target' && beforeTargetHits === 0) {
+          beforeTargetHits += 1
+          const m = manifestStore.readManifest(txId)
+          expect(m?.status).toBe('committing')
+          frozenCreatedAt = m?.createdAt
+          throw new Error('injected before_target committing fault')
+        }
+      },
+    })
+    const coordinator = new BookTransactionCoordinator(manifestStore)
+    const transaction = {
+      coordinator,
+      manifestStore,
+      reloadSnapshotFromDisk: () => runtime.snapshotStore.reloadFromDisk(),
+    }
+
+    const firstNow = '2026-07-19T12:00:00.000Z'
+    const secondNow = '2026-07-20T09:15:00.000Z'
+    const args = {
+      bookId: 'book-1',
+      bookRoot: root,
+      draftIndex: 1,
+      revision: 1,
+      revisionCreatedAt: CREATED_AT,
+      chapter: 0 as const,
+      content: gate.content,
+      formatReport: gate.formatReport,
+      runtimeProjection: candidate,
+    }
+
+    expect(() => finalizeArchitectDraft(args, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => firstNow,
+    })).toThrow(/injected before_target committing fault/)
+
+    expect(frozenCreatedAt).toBe(firstNow)
+    // Receipt not adopted into memory yet; disk may be partial — retry must resume.
+    expect(new ArchitectFinalizationReceiptStore(root).read()).toBeNull()
+
+    const result = finalizeArchitectDraft(args, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => secondNow,
+    })
+
+    expect(result.mode).toBe('applied')
+    expect(codexStore.list().length).toBeGreaterThan(0)
+    const receipt = new ArchitectFinalizationReceiptStore(root).read()
+    expect(receipt?.committedAt).toBe(firstNow)
+    for (const entry of codexStore.list()) {
+      expect(entry.createdAt).toBe(firstNow)
+      expect(entry.updatedAt).toBe(firstNow)
+    }
+    const truth = JSON.parse(
+      readFileSync(join(root, '.swarm', 'chapters', '0000', 'truth.json'), 'utf8'),
+    ) as RuntimeState
+    expect(truth.bookBible.createdAt).toBe(firstNow)
+  })
+
   it('retry after prepared fault freezes createdAt so same txId resumes without checksum mismatch', () => {
     const candidate = foundation()
     const gate = writeCandidate(candidate)
