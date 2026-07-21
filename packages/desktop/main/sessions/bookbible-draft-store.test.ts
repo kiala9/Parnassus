@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BookBibleDraftStore, type BookBibleDraft } from './bookbible-draft-store'
@@ -262,6 +262,86 @@ describe('BookBibleDraftStore', () => {
       expect(draft!.architectOutput.storyFrame).toBe('Full frame')
       expect(draft!.architectOutput.volumeMap).toBe('Half map')
       expect(draft!.architectOutput.roles).toBe('roles-1')
+    })
+
+    it('V1 generating read projects complete progress into architectOutput and active revision', () => {
+      // Real draft-7 shape: empty persisted shell + complete stalled progress sidecar.
+      // Workshop prefers revisions[active].content, so hydration must fill both.
+      const hooksTable = [
+        '| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+        '| H001 | test hook | mystery | planted | 0 | 0 | payoff | mid-arc | true | note |',
+      ].join('\n')
+      store.write(tmp, makeDraft(1, {
+        status: 'generating',
+        architectOutput: {
+          storyFrame: '',
+          volumeMap: '',
+          roles: '',
+          bookRules: '',
+          pendingHooks: '',
+        },
+      }))
+      store.createProgress(tmp, 1, 'run-draft7')
+      store.updateProgress(tmp, 1, {
+        stalled: true,
+        sections: {
+          storyFrame: {
+            status: 'complete',
+            content: 'Hydrated story frame',
+            completedAt: '2026-07-21T11:37:27.278Z',
+          },
+          volumeMap: {
+            status: 'complete',
+            content: 'Hydrated volume map',
+            completedAt: '2026-07-21T11:40:30.987Z',
+          },
+          roles: {
+            status: 'complete',
+            content: 'Hydrated roles',
+            completedAt: '2026-07-21T12:02:12.526Z',
+          },
+          bookRules: {
+            status: 'complete',
+            content: 'Hydrated rules',
+            completedAt: '2026-07-21T12:32:52.527Z',
+          },
+          pendingHooks: {
+            status: 'complete',
+            content: hooksTable,
+            completedAt: '2026-07-21T12:33:30.541Z',
+          },
+        },
+      })
+
+      const draft = store.read(tmp, 1)!
+      expect(draft.stalled).toBe(true)
+      expect(draft.architectOutput.storyFrame).toBe('Hydrated story frame')
+      expect(draft.architectOutput.pendingHooks).toContain('H001')
+      expect(draft.architectOutput.pendingHooks).toMatch(/hook_id.*description.*type/)
+
+      const active = draft.revisions?.find((revision) => revision.version === draft.activeRevision)
+      expect(active?.content).toMatchObject({
+        storyFrame: 'Hydrated story frame',
+        volumeMap: 'Hydrated volume map',
+        roles: 'Hydrated roles',
+        bookRules: 'Hydrated rules',
+      })
+      expect(active?.content.pendingHooks).toBe(hooksTable)
+      expect(active?.label).toBe('初稿')
+      expect(active?.source).toBe('architect')
+
+      // Durable file stays the empty shell — hydration is read-view only.
+      const persisted = JSON.parse(
+        readFileSync(join(tmp, '.swarm', 'bookbible-drafts', 'draft-1.json'), 'utf8'),
+      ) as BookBibleDraft
+      expect(persisted.architectOutput).toMatchObject({
+        storyFrame: '',
+        volumeMap: '',
+        roles: '',
+        bookRules: '',
+        pendingHooks: '',
+      })
     })
 
     it('foldProgress refuses when any section is incomplete', () => {

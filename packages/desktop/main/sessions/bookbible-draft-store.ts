@@ -572,9 +572,20 @@ export class BookBibleDraftStore {
           sectionProgress[field] = section.status
           if (section.content) output[field] = section.content
         }
+        // Workshop sync prefers active revision content over architectOutput.
+        // Progress hydration must project into the in-memory active revision too
+        // (read-only — never rewrite the durable draft file).
+        const hydratedEditable = editableContent(output)
+        const activeRevision = draft.activeRevision ?? 1
+        const revisions = draft.revisions?.map((revision) => (
+          revision.version === activeRevision
+            ? { ...revision, content: hydratedEditable }
+            : revision
+        ))
         return {
           ...draft,
           architectOutput: output,
+          ...(revisions !== undefined ? { revisions } : {}),
           sectionProgress,
           ...(progress.stalled === true ? { stalled: true } : {}),
         }
