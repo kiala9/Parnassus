@@ -13,6 +13,7 @@ import {
 import {
   encodeStoryFrameDocumentV2,
   parseHookDocument,
+  parseVolumeMapDocument,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
@@ -27,6 +28,7 @@ import type {
   RendererEvents,
 } from '../../shared/ipc-contract'
 import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
+import { enrichMarkerIssuesWithSemanticTargets } from './bookbible-marker-handler'
 import {
   acceptBookBibleRevision,
   findActiveBookBibleRevisionSession,
@@ -1060,6 +1062,200 @@ describe('bookbible native reviser coordinator', () => {
     })
     expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(/位置不可用|无唯一/)
     expect(deps.revisionSessions.get(started.sessionId)?.controller.signal.aborted).toBe(true)
+  })
+
+  it('accepts AI revise after enriching a structural Volume Map marker past empty knownMap', async () => {
+    const volumeMap = validVolumeMap()
+    const volumeParsed = parseVolumeMapDocument(volumeMap)
+    const theme = volumeParsed.sourceMap.entries.find(
+      (entry) => (
+        entry.target.section === 'volume_map'
+        && 'field' in entry.target
+        && entry.target.field === 'theme'
+      ),
+    )!
+    const rawIssue = issue({
+      id: 'mk-volume-theme',
+      section: 'volumeMap',
+      dimension: '结构',
+      evidence: '主题',
+      description: '主题偏虚',
+      suggestion: '补冲突',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: theme.range.from,
+        charEnd: theme.range.to,
+      },
+    })
+    const liveHash = stableContentHash(volumeMap)
+    const hooks = validHooks()
+    const base = content({ volumeMap })
+    const [enrichedIssue] = enrichMarkerIssuesWithSemanticTargets([rawIssue], {
+      version: 1,
+      label: '初稿',
+      content: base,
+      createdAt: '2026-06-14T00:00:00.000Z',
+      source: 'architect',
+      formatReport: {
+        status: 'valid',
+        pendingHooks: {
+          status: 'valid',
+          section: 'pending_hooks',
+          diagnostics: [],
+          sourceMap: { contentHash: stableContentHash(hooks), entries: [] },
+          operations: [],
+          beforeHash: stableContentHash(hooks),
+          afterHash: stableContentHash(hooks),
+          document: [],
+          canonical: hooks,
+        },
+        volumeMap: {
+          status: 'valid',
+          section: 'volume_map',
+          diagnostics: [],
+          // Matching hash + empty entries — the production fail path before the fix.
+          sourceMap: { contentHash: liveHash, entries: [] },
+          operations: [],
+          beforeHash: liveHash,
+          afterHash: liveHash,
+          document: volumeParsed.document,
+          canonical: volumeMap,
+        },
+      },
+    })
+    expect(enrichedIssue).toMatchObject({
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        field: 'theme',
+      },
+      semanticSourceHash: liveHash,
+    })
+
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [enrichedIssue!],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      {
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'call-1',
+          name: 'write_field',
+          arguments: {
+            baselineRevision: draftRevision(volumeMap),
+            contentHash: liveHash,
+            target: enrichedIssue!.semanticTarget,
+            value: '更硬的主题',
+            issueIds: ['mk-volume-theme'],
+            summary: '改主题',
+          },
+        } as ToolCall],
+      },
+      {
+        toolCalls: [finishCall('call-2', ['mk-volume-theme'], '完成卷纲定点修改')],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'volumeMap',
+      issueId: 'mk-volume-theme',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(requests.length).toBeGreaterThan(0)
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({
+        status: 'reviewing',
+        section: 'volumeMap',
+        issueId: 'mk-volume-theme',
+      }),
+    ]))
+  })
+
+  it('fails closed for Volume Map markers without a unique semantic target', async () => {
+    const volumeMap = validVolumeMap()
+    const volumeIssue = issue({
+      id: 'mk-volume-none',
+      section: 'volumeMap',
+      evidence: '不存在的卷纲证据',
+      description: '无唯一映射',
+      semanticTargetAvailable: false,
+    })
+    const base = content({ volumeMap })
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [volumeIssue],
+          runId: 'marker-1',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', draftRevision(volumeMap), '主题', 'x', 'mk-volume-none')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'volumeMap',
+      issueId: 'mk-volume-none',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(requests).toHaveLength(0)
+    const done = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')
+    expect(done?.[1]).toMatchObject({
+      section: 'volumeMap',
+      status: 'conflict',
+    })
+    expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(/位置不可用|无唯一/)
   })
 
   it('fails closed for V2 Story Frame without semantic provenance (no range fallback)', async () => {

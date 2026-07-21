@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   parseHookDocument,
+  parseVolumeMapDocument,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
@@ -378,5 +379,174 @@ describe('enrichMarkerIssuesWithSemanticTargets', () => {
     })
     // Must NOT stamp the stale known-map hash.
     expect(enriched[0]?.semanticSourceHash).not.toBe('fnv1a64:deadbeefdeadbeef')
+  })
+
+  it('attaches a unique semanticTarget for a structural V1 Volume Map marker', () => {
+    const volumeParsed = parseVolumeMapDocument(validVolume)
+    const theme = volumeParsed.sourceMap.entries.find(
+      (entry) => (
+        entry.target.section === 'volume_map'
+        && 'field' in entry.target
+        && entry.target.field === 'theme'
+      ),
+    )!
+    const issues: MarkerIssue[] = [{
+      id: 'mk-volume-theme',
+      dimension: '结构',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence: '主题正文',
+      description: '主题偏虚',
+      suggestion: '补具体冲突',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: theme.range.from,
+        charEnd: theme.range.to,
+      },
+    }]
+    const revision = {
+      version: 1,
+      label: '初稿',
+      content,
+      createdAt: '2026-06-14T00:00:00Z',
+      source: 'architect' as const,
+      formatReport: {
+        status: 'valid' as const,
+        pendingHooks: {
+          status: 'valid' as const,
+          section: 'pending_hooks' as const,
+          diagnostics: [],
+          sourceMap: { contentHash: stableContentHash(validHooks), entries: [] },
+          operations: [],
+          beforeHash: stableContentHash(validHooks),
+          afterHash: stableContentHash(validHooks),
+          document: [],
+          canonical: validHooks,
+        },
+        volumeMap: {
+          status: 'valid' as const,
+          section: 'volume_map' as const,
+          diagnostics: [],
+          sourceMap: volumeParsed.sourceMap,
+          operations: [],
+          beforeHash: volumeParsed.sourceMap.contentHash,
+          afterHash: volumeParsed.sourceMap.contentHash,
+          document: volumeParsed.document,
+          canonical: validVolume,
+        },
+      },
+    }
+
+    const enriched = enrichMarkerIssuesWithSemanticTargets(issues, revision)
+    expect(enriched[0]).toMatchObject({
+      id: 'mk-volume-theme',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        field: 'theme',
+      },
+      semanticSourceHash: volumeParsed.sourceMap.contentHash,
+    })
+  })
+
+  it('re-parses structural Volume Map text when formatReport sourceMap entries are empty', () => {
+    // Real Workshop/store fixtures often stamp contentHash + entries:[] while the
+    // section text is already canonical. Trusting that knownMap skips re-parse
+    // and marks every Volume Map issue 位置不可用.
+    const volumeParsed = parseVolumeMapDocument(validVolume)
+    const objective = volumeParsed.sourceMap.entries.find(
+      (entry) => (
+        entry.target.section === 'volume_map'
+        && 'field' in entry.target
+        && entry.target.field === 'objective'
+      ),
+    )!
+    const issues: MarkerIssue[] = [{
+      id: 'mk-volume-empty-map',
+      dimension: '结构',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence: '目标',
+      description: '目标不够硬',
+      suggestion: '补代价',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: objective.range.from,
+        charEnd: objective.range.to,
+      },
+    }]
+    const liveHash = stableContentHash(validVolume)
+    const revision = {
+      version: 1,
+      label: '初稿',
+      content,
+      createdAt: '2026-06-14T00:00:00Z',
+      source: 'architect' as const,
+      formatReport: {
+        status: 'valid' as const,
+        pendingHooks: {
+          status: 'valid' as const,
+          section: 'pending_hooks' as const,
+          diagnostics: [],
+          sourceMap: { contentHash: stableContentHash(validHooks), entries: [] },
+          operations: [],
+          beforeHash: stableContentHash(validHooks),
+          afterHash: stableContentHash(validHooks),
+          document: [],
+          canonical: validHooks,
+        },
+        volumeMap: {
+          status: 'valid' as const,
+          section: 'volume_map' as const,
+          diagnostics: [],
+          sourceMap: { contentHash: liveHash, entries: [] },
+          operations: [],
+          beforeHash: liveHash,
+          afterHash: liveHash,
+          document: volumeParsed.document,
+          canonical: validVolume,
+        },
+      },
+    }
+
+    const enriched = enrichMarkerIssuesWithSemanticTargets(issues, revision)
+    expect(enriched[0]).toMatchObject({
+      id: 'mk-volume-empty-map',
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'volume_map',
+        volumeId: 'V001',
+        field: 'objective',
+      },
+      semanticSourceHash: liveHash,
+    })
+  })
+
+  it('keeps Volume Map markers fail-closed when the anchor has no unique range', () => {
+    const issues: MarkerIssue[] = [{
+      id: 'mk-volume-none',
+      dimension: '结构',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence: '不存在的卷纲证据',
+      description: '无法定位',
+      suggestion: '换证据',
+      anchor: { matchQuality: 'none' },
+    }]
+    const revision = {
+      version: 1,
+      label: '初稿',
+      content,
+      createdAt: '2026-06-14T00:00:00Z',
+      source: 'architect' as const,
+    }
+    const enriched = enrichMarkerIssuesWithSemanticTargets(issues, revision)
+    expect(enriched).toHaveLength(1)
+    expect(enriched[0]).toMatchObject({
+      id: 'mk-volume-none',
+      semanticTargetAvailable: false,
+    })
+    expect(enriched[0]?.semanticTarget).toBeUndefined()
   })
 })

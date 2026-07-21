@@ -182,7 +182,14 @@ export function enrichMarkerIssuesWithSemanticTargets(
       : semanticSection === 'volumeMap'
         ? revision.formatReport?.volumeMap
         : revision.formatReport?.storyFrame
-    const knownMap = sectionReport?.sourceMap as BookBibleFormatSourceMap | undefined
+    const rawKnownMap = sectionReport?.sourceMap as BookBibleFormatSourceMap | undefined
+    // Empty entry maps whose contentHash still matches sectionText cause
+    // resolveBookBibleSemanticTarget to skip re-parse and fail as no_source_map.
+    // Treat them as absent so structural sectionText can rebuild the map
+    // (Workshop/store fixtures and resultFromError empty maps share this shape).
+    const knownMap = rawKnownMap && rawKnownMap.entries.length > 0
+      ? rawKnownMap
+      : undefined
     const resolved = resolveBookBibleSemanticTarget({
       section: semanticSection,
       sectionText,
