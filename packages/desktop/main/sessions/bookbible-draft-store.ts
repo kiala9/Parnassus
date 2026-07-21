@@ -624,7 +624,11 @@ export class BookBibleDraftStore {
   write(bookRoot: string, draft: BookBibleDraft): BookBibleDraft {
     const baseContent = editableContent(parseDraftContent(draft.architectOutput))
     for (const revision of draft.revisions ?? []) {
-      assertSameFoundationVersion(baseContent, parseFoundationContent(revision.content))
+      // Same legacy V1 rawResponse envelope tolerance as normalizeBookBibleDraft.
+      assertSameFoundationVersion(
+        baseContent,
+        editableContent(parseDraftContent(revision.content)),
+      )
     }
     const draftPath = this.draftPathFor(bookRoot, draft.index)
     this.atomicWriteJson(draftPath, draft)
@@ -666,7 +670,7 @@ export class BookBibleDraftStore {
   appendRevision(bookRoot: string, index: number, revision: DraftRevision): void {
     const draft = this.read(bookRoot, index)
     if (!draft) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
-    const content = parseFoundationContent(revision.content)
+    const content = editableContent(parseDraftContent(revision.content))
     assertSameFoundationVersion(editableContent(draft.architectOutput), content)
     const nextRevision = { ...revision, content }
     const updated: BookBibleDraft = {
@@ -1311,7 +1315,7 @@ export class BookBibleDraftStore {
       if (current.version !== revision) return current
       found = true
       const next = updateRevision(current)
-      const content = parseFoundationContent(next.content)
+      const content = editableContent(parseDraftContent(next.content))
       assertSameFoundationVersion(editableContent(draft.architectOutput), content)
       return { ...next, content }
     })

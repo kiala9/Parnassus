@@ -177,6 +177,33 @@ describe('BookBibleDraftStore', () => {
     const first = draft!.revisions!.find((revision) => revision.version === 1)!
     expect(first.content).toEqual(legacyBody)
     expect(first.content).not.toHaveProperty('rawResponse')
+
+    // list + update round-trip: re-persist normalized draft so index tracks it
+    store.write(tmp, draft!)
+    const listed = store.list(tmp)
+    expect(listed.drafts.map((entry) => entry.index)).toContain(6)
+    expect(listed.drafts.find((entry) => entry.index === 6)).toMatchObject({
+      index: 6,
+      status: 'audited',
+      auditPassed: true,
+    })
+
+    const updated = store.update(tmp, 6, {
+      status: 'pending',
+      auditReport: null,
+    })
+    expect(updated.revisions).toHaveLength(6)
+    expect(updated.activeRevision).toBe(6)
+    expect(updated.architectOutput).toMatchObject(activeBody)
+    const reloaded = store.read(tmp, 6)
+    expect(reloaded).not.toBeNull()
+    expect(reloaded!.revisions).toHaveLength(6)
+    expect(reloaded!.revisions!.find((revision) => revision.version === 1)!.content)
+      .toEqual(legacyBody)
+    expect(reloaded!.revisions!.find((revision) => revision.version === 1)!.content)
+      .not.toHaveProperty('rawResponse')
+    expect(store.list(tmp).drafts.find((entry) => entry.index === 6)?.status)
+      .toBe('pending')
   })
 
   it('still rejects non-string rawResponse on a V1 revision', () => {
