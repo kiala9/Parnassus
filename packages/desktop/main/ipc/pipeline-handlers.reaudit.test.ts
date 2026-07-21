@@ -288,16 +288,18 @@ function writeFinalBibleDraft(root: string, content = editedContent()): void {
   bookBibleDraftStore.markRevisionFinal(root, 1, 1)
 }
 
+type BookBibleReauditPipelineFixture = Pick<
+  Pipeline,
+  | 'invokeFoundationReviewer'
+  | 'invokeRevisionRelevanceReviewer'
+  | 'setStreamSink'
+  | 'setActiveRunId'
+>
+
 function registerWithBook(
   bookId: string,
   root: string,
-  pipeline: Pick<
-    Pipeline,
-    | 'invokeFoundationReviewer'
-    | 'invokeRevisionRelevanceReviewer'
-    | 'setStreamSink'
-    | 'setActiveRunId'
-  >,
+  pipeline: BookBibleReauditPipelineFixture,
 ): void {
   registerPipelineHandlers(fakeIpcMain, {
     requireActiveBook: () => ({
@@ -1741,7 +1743,7 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     registerWithBook(bookId, tmpRoot, {
       ...makeFakePipeline({}),
       applyLiveBibleEdit: vi.fn(),
-    } as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+    } as unknown as BookBibleReauditPipelineFixture)
 
     for (const channel of [
       'pipeline:list-bible-revisions',
@@ -1766,7 +1768,7 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     registerWithBook(bookId, tmpRoot, {
       ...makeFakePipeline({}),
       applyLiveBibleEdit: vi.fn(),
-    } as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+    } as unknown as BookBibleReauditPipelineFixture)
 
     await expect(handlers.get('pipeline:list-bible-revisions')!({}, { bookId }))
       .resolves.toEqual([
@@ -1793,7 +1795,7 @@ describe('revision-aware BookBible draft IPC handlers', () => {
       ...makeFakePipeline({}),
       applyLiveBibleEdit: vi.fn(),
     }
-    registerWithBook(bookId, tmpRoot, pipeline as unknown as Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>)
+    registerWithBook(bookId, tmpRoot, pipeline as unknown as BookBibleReauditPipelineFixture)
 
     const result = await handlers.get('pipeline:restore-bible-revision')!({}, { bookId, revision: 1 })
 
