@@ -1807,6 +1807,65 @@ describe('ArchitectWorkshop resolved-abort does not open audit', () => {
     expect(within(container).queryByText(/v1 · 0 字/)).toBeNull()
   })
 
+  it('active-draft effect catches openDraft rejection without clearing live draft', async () => {
+    const empty = makeEmptyGeneratingV2Draft()
+    installMusesMocks(empty)
+    window.muses!.pipeline.listBookBibleDrafts = vi.fn(async () => ({
+      drafts: [{
+        index: 1,
+        status: 'generating' as const,
+        createdAt: empty.createdAt,
+        activeRevision: 1,
+        revisionCount: 0,
+      }],
+      finalIndex: null,
+      nextIndex: 2,
+    }))
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => empty)
+    window.muses!.events.onBookBibleSectionCompleted = vi.fn(() => unsubscribe)
+
+    const unhandled: PromiseRejectionEvent[] = []
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      unhandled.push(event)
+      event.preventDefault()
+    }
+    window.addEventListener('unhandledrejection', onUnhandled)
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { container } = renderWorkshop()
+    try {
+      await waitFor(() => {
+        expect(container.querySelector('.aw-draft-viewer')).not.toBeNull()
+      })
+      const latestSectionCb = vi.mocked(window.muses!.events.onBookBibleSectionCompleted)
+        .mock.calls.at(-1)?.[0]
+      expect(latestSectionCb).toBeTypeOf('function')
+
+      // After invalidateDraft, the active-draft effect re-reads and rejects.
+      window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => {
+        throw new Error('progress hydration failed for generating draft 1')
+      })
+      const storyContent = encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT)
+      await act(async () => {
+        latestSectionCb?.({
+          bookId: 'book-1',
+          index: 1,
+          field: 'storyFrame',
+          content: storyContent,
+        })
+      })
+      await flushEffects()
+
+      expect(unhandled).toEqual([])
+      await within(container).findByTestId('story-frame-v2-board')
+      expect(within(container).getByText(/成长/)).toBeInTheDocument()
+      expect(warnSpy).toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('unhandledrejection', onUnhandled)
+      warnSpy.mockRestore()
+    }
+  })
+
   it('bootstrap resolved-abort (preserved generating) does not open Audit', async () => {
     installMusesMocksBootstrap()
     // Override: streamArchitectCycle resolves (abort-like), but the draft is

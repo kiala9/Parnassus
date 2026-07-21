@@ -569,11 +569,20 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     setWorkingFormatReport(undefined)
     clearFormatRepairLifecycle()
     clearCodexRepair()
-    void openDraft(activeIndex).then((d) => {
-      // Never replace a live draft with null — section-complete + hydration
-      // races used to wipe event-merged sectionBuffers this way.
-      if (!cancelled && d) setActiveDraft(d)
-    })
+    void openDraft(activeIndex).then(
+      (d) => {
+        // Never replace a live draft with null — section-complete + hydration
+        // races used to wipe event-merged sectionBuffers this way.
+        if (!cancelled && d) setActiveDraft(d)
+      },
+      (err: unknown) => {
+        if (cancelled) return
+        // invalidateDraft after section-complete changes openDraft identity and
+        // re-runs this effect; hydration may reject. Keep any live/event-merged
+        // draft — never clear it, and never leave an unhandled rejection.
+        console.warn('[ArchitectWorkshop] active draft refresh failed', err)
+      },
+    )
     return () => { cancelled = true }
   }, [activeIndex, activeStatus, activeScore, openDraft, clearCodexRepair, clearFormatRepairLifecycle])
 
