@@ -1915,7 +1915,78 @@ describe('ArchitectWorkshop resolved-abort does not open audit', () => {
 
     await within(container).findByText(storyFrameText)
     expect(await screen.findByRole('button', { name: /继续生成/ })).toBeInTheDocument()
+    const viewerStatus = container.querySelector('.aw-viewer-status-chip')
+    expect(viewerStatus).toHaveTextContent('生成中断')
+    expect(viewerStatus?.querySelector('.aw-spinner')).toBeNull()
+    const stripCard = container.querySelector('.aw-draft-card.is-active')
+    expect(stripCard).toHaveAttribute('data-status', 'stalled')
+    expect(within(stripCard as HTMLElement).getByText('生成中断')).toBeInTheDocument()
     expect(readCount).toBeGreaterThan(readsBeforeEnd)
+  })
+
+  it('ignores stale force-reread after the user switches drafts', async () => {
+    const emptyOne = makeEmptyGeneratingV1Draft()
+    const auditedTwo: BookBibleDraftWithDiff = {
+      ...makeDraft(),
+      index: 2,
+      status: 'audited',
+    }
+    let resolveDraftOne!: (draft: BookBibleDraftWithDiff) => void
+    const delayedOne = new Promise<BookBibleDraftWithDiff>((resolve) => {
+      resolveDraftOne = resolve
+    })
+    installMusesMocks(auditedTwo)
+    window.muses!.pipeline.listBookBibleDrafts = vi.fn(async () => ({
+      drafts: [
+        {
+          index: 1,
+          status: 'generating' as const,
+          createdAt: emptyOne.createdAt,
+          activeRevision: 1,
+          revisionCount: 0,
+        },
+        {
+          index: 2,
+          status: 'audited' as const,
+          createdAt: auditedTwo.createdAt,
+          auditPassed: true,
+          auditTotalScore: 85,
+          activeRevision: 2,
+          revisionCount: 2,
+        },
+      ],
+      finalIndex: null,
+      nextIndex: 3,
+    }))
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async (_bookId: string, index: number) => {
+      if (index === 1) return delayedOne
+      return auditedTwo
+    })
+
+    const { container } = renderWorkshop()
+    await within(container).findByText('V2 story active')
+    fireEvent.click(screen.getByRole('tab', { name: '草稿 1' }))
+    fireEvent.click(screen.getByRole('tab', { name: '草稿 2' }))
+    await within(container).findByText('V2 story active')
+
+    await act(async () => {
+      resolveDraftOne({
+        ...emptyOne,
+        stalled: true,
+        architectOutput: {
+          storyFrame: 'STALE draft-1 body that must not overwrite draft 2',
+          volumeMap: 'stale volume',
+          roles: 'stale roles',
+          bookRules: 'stale rules',
+          pendingHooks: 'stale hooks',
+        },
+      })
+      await delayedOne
+      await Promise.resolve()
+    })
+
+    expect(within(container).queryByText(/STALE draft-1 body/)).toBeNull()
+    expect(within(container).getByText('V2 story active')).toBeInTheDocument()
   })
 
   it('active-draft effect catches openDraft rejection without clearing live draft', async () => {

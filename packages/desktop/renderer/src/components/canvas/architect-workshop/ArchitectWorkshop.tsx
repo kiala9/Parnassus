@@ -554,6 +554,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   }, [state.mode, bookId, verifyAndOpenAudit])
 
   const activeIndex = 'activeIndex' in state ? state.activeIndex : null
+  const activeIndexRef = useRef(activeIndex)
+  activeIndexRef.current = activeIndex
   const activeSummary = useMemo(
     () => drafts.find((d) => d.index === activeIndex),
     [drafts, activeIndex],
@@ -561,16 +563,27 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const activeStatus = activeSummary?.status
   const activeScore = activeSummary?.auditTotalScore
 
+  const applyActiveDraftIfCurrent = useCallback(
+    (requestedIndex: number, draft: BookBibleDraftWithDiff | null) => {
+      if (!mountedRef.current) return
+      if (activeIndexRef.current !== requestedIndex) return
+      if (!draft || draft.index !== requestedIndex) return
+      setActiveDraft(draft)
+    },
+    [],
+  )
+
   const refreshActiveDraft = useCallback(async (): Promise<BookBibleDraftWithDiff | null> => {
     if (activeIndex === null) return null
+    const requestedIndex = activeIndex
     // Format-gate failures stamp formatReport without audited/final events —
     // bust cache so openDraft force-reads the updated revision body.
-    invalidateDraft(activeIndex)
+    invalidateDraft(requestedIndex)
     await refresh()
-    const draft = await openDraft(activeIndex, { force: true })
-    if (draft) setActiveDraft(draft)
+    const draft = await openDraft(requestedIndex, { force: true })
+    applyActiveDraftIfCurrent(requestedIndex, draft)
     return draft ?? null
-  }, [activeIndex, invalidateDraft, openDraft, refresh])
+  }, [activeIndex, applyActiveDraftIfCurrent, invalidateDraft, openDraft, refresh])
 
   useEffect(() => {
     if (activeIndex === null) { setActiveDraft(null); return }
@@ -585,7 +598,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       (d) => {
         // Never replace a live draft with null — section-complete + hydration
         // races used to wipe event-merged sectionBuffers this way.
-        if (!cancelled && d) setActiveDraft(d)
+        if (!cancelled) applyActiveDraftIfCurrent(activeIndex, d)
       },
       (err: unknown) => {
         if (cancelled) return
@@ -596,7 +609,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       },
     )
     return () => { cancelled = true }
-  }, [activeIndex, activeStatus, activeScore, openDraft, clearCodexRepair, clearFormatRepairLifecycle])
+  }, [activeIndex, activeStatus, activeScore, applyActiveDraftIfCurrent, openDraft, clearCodexRepair, clearFormatRepairLifecycle])
 
   // Sync editState scope to externally changed draft data. Revision
   // navigation inside an already-synced draft is handled by SWITCH_REVISION;
@@ -776,10 +789,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         // Progress sidecar may have been marked stalled with full section
         // bodies after an empty generating draft was cached — force reread.
         if (activeIndex !== null) {
-          invalidateDraft(activeIndex)
-          void openDraft(activeIndex, { force: true }).then(
+          const requestedIndex = activeIndex
+          invalidateDraft(requestedIndex)
+          void openDraft(requestedIndex, { force: true }).then(
             (draft) => {
-              if (draft) setActiveDraft(draft)
+              applyActiveDraftIfCurrent(requestedIndex, draft)
             },
             (err: unknown) => {
               console.warn('[ArchitectWorkshop] post-run draft refresh failed', err)
@@ -800,7 +814,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         invalidateDraft(index)
         void openDraft(index, { force: true }).then(
           (draft) => {
-            if (draft) setActiveDraft(draft)
+            applyActiveDraftIfCurrent(index, draft)
           },
           (err: unknown) => {
             console.warn('[ArchitectWorkshop] draft-created refresh failed', err)
@@ -832,10 +846,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       }))
       invalidateDraft(p.index)
       if (p.index === activeIndex) {
-        void openDraft(p.index, { force: true }).then(
+        const requestedIndex = p.index
+        void openDraft(requestedIndex, { force: true }).then(
           (draft) => {
             if (draft) {
-              setActiveDraft(draft)
+              applyActiveDraftIfCurrent(requestedIndex, draft)
               return
             }
             if (!p.content) {
@@ -874,7 +889,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       })
     })
     return () => { offEnded?.(); offCreated?.(); offSection?.(); offOperation?.(); offDone?.() }
-  }, [activeIndex, bookId, invalidateDraft, markerDispatch, openDraft, state.mode])
+  }, [activeIndex, applyActiveDraftIfCurrent, bookId, invalidateDraft, markerDispatch, openDraft, state.mode])
 
   const handleRetry = async () => {
     setSectionProgress(null)
@@ -1779,6 +1794,9 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                   status: activeDraft.status,
                   score: viewerAuditReport?.totalScore ?? null,
                   reviewRunning: isReauditing,
+                  ...(activeDraft.status === 'generating' && activeDraft.stalled
+                    ? { stalled: true }
+                    : {}),
                 }}
                 activeSection={displayedActiveSection}
                 onSectionChange={setActiveSection}

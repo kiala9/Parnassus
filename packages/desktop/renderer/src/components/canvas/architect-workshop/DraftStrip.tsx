@@ -363,8 +363,15 @@ export function DraftStrip({
         {drafts.map((d) => {
           const isActive = activeIndex === d.index
           const isFinalChip = finalIndex !== null && finalIndex === d.index
-          const badge = statusBadge(d.status)
-          const label = statusLabel(d.status)
+          const presentStalled = isActive
+            && activeDraft?.index === d.index
+            && activeDraft.status === 'generating'
+            && activeDraft.stalled === true
+          const badge = presentStalled
+            ? <IconX size={10} />
+            : statusBadge(d.status)
+          const label = presentStalled ? '生成中断' : statusLabel(d.status)
+          const displayStatus = presentStalled ? 'stalled' : d.status
           const isWorking = d.hasWorkingDraft === true
           const summaryVersion = d.activeRevision ?? 1
           const version = isActive ? activeRevision ?? summaryVersion : summaryVersion
@@ -386,7 +393,7 @@ export function DraftStrip({
               }}
               className={`aw-draft-card${isActive ? ' is-active' : ''}${isFinalChip ? ' is-final' : ''}${isWorking ? ' has-working-draft' : ''}${showFormatBadge ? ' has-format-issue' : ''}`}
               data-index={d.index}
-              data-status={d.status}
+              data-status={displayStatus}
               data-score={score}
               data-version={`v${version}`}
               onTransitionEnd={(event) => {
@@ -409,7 +416,7 @@ export function DraftStrip({
                 className="aw-draft-face"
                 onClick={() => handleChipClick(d.index)}
                 onKeyDown={(e) => handleChipKeyDown(e, d.index)}
-                title={`${d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}${showFormatBadge ? ' · 格式问题' : ''}`}
+                title={`${presentStalled ? '生成中断' : d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}${showFormatBadge ? ' · 格式问题' : ''}`}
               >
                 {isWorking && (
                   <span className="aw-draft-working-dot" aria-label="有未保存编辑" />

@@ -222,6 +222,27 @@ describe('DraftStrip card rail', () => {
     expect(within(card(6)).getByLabelText('有未保存编辑')).toBeInTheDocument()
   })
 
+  it('presents the active generating+stalled card as 生成中断 without spinner', () => {
+    const stalledBody: BookBibleDraftWithDiff = {
+      ...makeActiveDraft(),
+      index: 1,
+      status: 'generating',
+      stalled: true,
+      auditReport: null,
+    }
+    const drafts = makeDrafts()
+    drafts[0] = { ...drafts[0]!, status: 'generating', auditTotalScore: undefined }
+    const { container } = renderStrip({
+      drafts,
+      activeIndex: 1,
+      activeDraft: stalledBody,
+    })
+    const active = container.querySelector<HTMLElement>('.aw-draft-card[data-index="1"]')!
+    expect(active).toHaveAttribute('data-status', 'stalled')
+    expect(within(active).getByText('生成中断')).toHaveClass('aw-draft-status-chip')
+    expect(active.querySelector('.aw-spinner')).toBeNull()
+  })
+
   it('observes the active tab and exposes the matching left or right return anchor', () => {
     const { container } = renderStrip({ activeIndex: 6 })
     const strip = container.querySelector<HTMLElement>('.aw-drafts-strip')!

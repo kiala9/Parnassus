@@ -310,6 +310,29 @@ describe('SectionDeck progress + edges (T2)', () => {
     expect(chip?.querySelector('.aw-spinner')).not.toBeNull()
   })
 
+  it('presents generating+stalled as 生成中断 without a spinner', () => {
+    const stalledViewerMeta = {
+      ...VIEWER_META,
+      status: 'generating' as const,
+      score: null,
+      stalled: true,
+    }
+    const { container } = render(
+      <SectionDeck
+        viewerMeta={stalledViewerMeta}
+        activeSection="storyFrame"
+        onSectionChange={vi.fn()}
+        sectionMeta={SECTION_META}
+        renderSection={() => null}
+      />,
+    )
+
+    const chip = container.querySelector<HTMLElement>('.aw-viewer-status-chip')
+    expect(chip).toHaveAttribute('data-status', 'stalled')
+    expect(chip).toHaveTextContent('生成中断')
+    expect(chip?.querySelector('.aw-spinner')).toBeNull()
+  })
+
   it('renders five progress chips; active has aria-current=step', () => {
     render(deck('roles'))
     const progress = progressNav()

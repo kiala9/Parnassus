@@ -29,6 +29,8 @@ export interface DraftViewerMeta {
   status: BookBibleDraftWithDiff['status']
   score: number | null
   reviewRunning?: boolean
+  /** Presentation-only: generating draft interrupted (progress stalled). */
+  stalled?: boolean
 }
 
 export interface SectionDeckProps<
@@ -50,6 +52,7 @@ function padIndex(i: number): string {
 function viewerStatus(
   status: BookBibleDraftWithDiff['status'],
   reviewRunning = false,
+  stalled = false,
 ): {
   label: string
   icon: ReactNode
@@ -58,6 +61,12 @@ function viewerStatus(
     return {
       label: '待审核',
       icon: <span className="aw-spinner aw-spinner-chip" aria-hidden />,
+    }
+  }
+  if (status === 'generating' && stalled) {
+    return {
+      label: '生成中断',
+      icon: <IconX size={10} />,
     }
   }
   switch (status) {
@@ -198,6 +207,7 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
   const status = viewerStatus(
     props.viewerMeta.status,
     props.viewerMeta.reviewRunning,
+    props.viewerMeta.stalled === true,
   )
   const sectionNavigationLabel = fields.length === 5
     ? '正文五节'
@@ -206,7 +216,9 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
       : `正文${fields.length}节`
   const viewerStatusKey = props.viewerMeta.reviewRunning
     ? 'pending'
-    : props.viewerMeta.status
+    : props.viewerMeta.status === 'generating' && props.viewerMeta.stalled
+      ? 'stalled'
+      : props.viewerMeta.status
 
   return (
     <div ref={deckRef} className="aw-deck">
