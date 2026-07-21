@@ -25,6 +25,12 @@ import "./codex-draft-panel.css";
 export interface ArchitectCodexSemanticHighlight {
   readonly entryId: string;
   readonly field: string;
+  /**
+   * Locate request discriminator: the panel effect keys on primitives, so a
+   * repeat click must bump the nonce to re-scroll/re-latch; a fresh object
+   * with the same nonce is a no-op.
+   */
+  readonly nonce: number;
 }
 
 export interface ArchitectCodexDraftPanelProps {
@@ -297,10 +303,22 @@ export function ArchitectCodexDraftPanel({
   // Select owning entry, latch `is-semantic-target` on the entryId+field
   // host, then scroll it into view. The panel owns no nested scroll
   // (`data-scroll-contract="none"`), so a nearest scroll only moves the
-  // outer Workshop canvas.
+  // outer Workshop canvas. Effect keys on primitives — parent may build the
+  // highlight object inline; only a nonce bump re-triggers the locate.
+  const highlightEntryId = semanticHighlight?.entryId ?? null;
+  const highlightField = semanticHighlight?.field ?? null;
+  const highlightNonce = semanticHighlight?.nonce ?? null;
+
   useEffect(() => {
-    if (!semanticHighlight) return;
-    const { entryId, field } = semanticHighlight;
+    if (
+      highlightEntryId === null ||
+      highlightField === null ||
+      highlightNonce === null
+    ) {
+      return;
+    }
+    const entryId = highlightEntryId;
+    const field = highlightField;
     if (selectedId !== entryId) {
       onSelect(entryId);
       return;
@@ -329,7 +347,7 @@ export function ArchitectCodexDraftPanel({
     return () => {
       el.classList.remove("is-semantic-target");
     };
-  }, [semanticHighlight, selectedId, onSelect]);
+  }, [highlightEntryId, highlightField, highlightNonce, selectedId, onSelect]);
 
   const emitValid = useCallback(
     (next: ArchitectCodexEntries) => {

@@ -541,6 +541,7 @@ describe("ArchitectCodexDraftPanel", () => {
         semanticHighlight={{
           entryId: "codex:character:shen",
           field: "name",
+          nonce: 1,
         }}
       />,
     );
@@ -555,6 +556,7 @@ describe("ArchitectCodexDraftPanel", () => {
         semanticHighlight={{
           entryId: "codex:character:shen",
           field: "name",
+          nonce: 1,
         }}
       />,
     );
@@ -688,6 +690,7 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
         semanticHighlight={{
           entryId: "codex:character:shen",
           field: "data.currentState",
+          nonce: 1,
         }}
       />,
     );
@@ -721,6 +724,7 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
         semanticHighlight={{
           entryId: "codex:character:shen",
           field: "data.contrastDetail",
+          nonce: 1,
         }}
       />,
     );
@@ -728,5 +732,88 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
     expect(scrollSpy).toHaveBeenCalledWith(
       expect.objectContaining({ behavior: "auto" }),
     );
+  });
+});
+
+describe("ArchitectCodexDraftPanel semantic highlight nonce", () => {
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    delete (window as { matchMedia?: unknown }).matchMedia;
+  });
+
+  it("does not re-scroll when a new object carries the same entryId+field+nonce", () => {
+    const scrollSpy = vi.fn();
+    (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = scrollSpy;
+    const onSelect = vi.fn();
+
+    const { rerender } = render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={onSelect}
+        onChange={() => {}}
+        semanticHighlight={{
+          entryId: "codex:character:shen",
+          field: "data.currentState",
+          nonce: 1,
+        }}
+      />,
+    );
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+    // Parent rerender creating an inline object with identical primitives.
+    rerender(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={onSelect}
+        onChange={() => {}}
+        semanticHighlight={{
+          entryId: "codex:character:shen",
+          field: "data.currentState",
+          nonce: 1,
+        }}
+      />,
+    );
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-scrolls and re-latches when the nonce increments (repeat click)", () => {
+    const scrollSpy = vi.fn();
+    (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = scrollSpy;
+    const onSelect = vi.fn();
+
+    const { rerender } = render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={onSelect}
+        onChange={() => {}}
+        semanticHighlight={{
+          entryId: "codex:character:shen",
+          field: "data.currentState",
+          nonce: 1,
+        }}
+      />,
+    );
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={onSelect}
+        onChange={() => {}}
+        semanticHighlight={{
+          entryId: "codex:character:shen",
+          field: "data.currentState",
+          nonce: 2,
+        }}
+      />,
+    );
+    expect(scrollSpy).toHaveBeenCalledTimes(2);
+    expect(
+      document.querySelector('[data-semantic-field="data.currentState"]'),
+    ).toHaveClass("is-semantic-target");
   });
 });
