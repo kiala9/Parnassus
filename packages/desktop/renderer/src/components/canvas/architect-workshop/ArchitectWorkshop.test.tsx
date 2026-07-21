@@ -1756,73 +1756,114 @@ describe('ArchitectWorkshop resolved-abort does not open audit', () => {
     }
   }
 
-  it('merges section-completed content even when openDraft returns null', async () => {
-    const empty = makeEmptyGeneratingV2Draft()
-    installMusesMocks(empty)
+  function makeEmptyGeneratingV1Draft(): BookBibleDraftWithDiff {
+    return {
+      index: 1,
+      status: 'generating',
+      createdAt: '2026-06-15T00:00:00.000Z',
+      activeRevision: 1,
+      architectOutput: {
+        storyFrame: '',
+        volumeMap: '',
+        roles: '',
+        bookRules: '',
+        pendingHooks: '',
+      },
+      auditReport: null,
+      sectionProgress: {
+        storyFrame: 'empty',
+        volumeMap: 'empty',
+        roles: 'empty',
+        bookRules: 'empty',
+        pendingHooks: 'empty',
+      },
+      sectionBuffers: {},
+    }
+  }
+
+  function installGeneratingDraftMocks(draft: BookBibleDraftWithDiff) {
+    installMusesMocks(draft)
     window.muses!.pipeline.listBookBibleDrafts = vi.fn(async () => ({
       drafts: [{
         index: 1,
         status: 'generating' as const,
-        createdAt: empty.createdAt,
+        createdAt: draft.createdAt,
         activeRevision: 1,
         revisionCount: 0,
       }],
       finalIndex: null,
       nextIndex: 2,
     }))
-    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => empty)
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => draft)
+    window.muses!.events.onBookBibleSectionCompleted = vi.fn(() => unsubscribe)
+  }
 
-    let sectionCb:
-      | ((p: { bookId: string; index: number; field: string; content: string }) => void)
-      | undefined
-    window.muses!.events.onBookBibleSectionCompleted = vi.fn((cb) => {
-      sectionCb = cb
-      return unsubscribe
-    })
-
-    const { container } = renderWorkshop()
-    await waitFor(() => expect(sectionCb).toBeDefined())
-    // Wait until viewing mode has selected the generating draft.
+  async function fireSectionCompleteAfterViewerReady(
+    container: HTMLElement,
+    payload: { field: string; content: string },
+    beforeFire?: () => void,
+  ) {
     await waitFor(() => {
       expect(container.querySelector('.aw-draft-viewer')).not.toBeNull()
     })
+    beforeFire?.()
     const latestSectionCb = vi.mocked(window.muses!.events.onBookBibleSectionCompleted)
-      .mock.calls.at(-1)?.[0] as typeof sectionCb
+      .mock.calls.at(-1)?.[0]
     expect(latestSectionCb).toBeTypeOf('function')
-
-    // Simulate the race: section badge completes but read returns null.
-    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => null)
-    const storyContent = encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT)
     await act(async () => {
       latestSectionCb?.({
         bookId: 'book-1',
         index: 1,
-        field: 'storyFrame',
-        content: storyContent,
+        field: payload.field,
+        content: payload.content,
       })
     })
+  }
+
+  it('merges section-completed content even when openDraft returns null', async () => {
+    const empty = makeEmptyGeneratingV2Draft()
+    installGeneratingDraftMocks(empty)
+
+    const { container } = renderWorkshop()
+    await fireSectionCompleteAfterViewerReady(
+      container,
+      {
+        field: 'storyFrame',
+        content: encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT),
+      },
+      () => {
+        window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => null)
+      },
+    )
 
     await within(container).findByTestId('story-frame-v2-board')
     expect(within(container).getByText(/成长/)).toBeInTheDocument()
     expect(within(container).queryByText(/v1 · 0 字/)).toBeNull()
   })
 
+  it('V1 storyFrame section-complete stays visible when openDraft returns null', async () => {
+    const empty = makeEmptyGeneratingV1Draft()
+    installGeneratingDraftMocks(empty)
+
+    const { container } = renderWorkshop()
+    const v1Frame = 'V1 frame from section-complete — 灭门案开场'
+    await fireSectionCompleteAfterViewerReady(
+      container,
+      { field: 'storyFrame', content: v1Frame },
+      () => {
+        window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => null)
+      },
+    )
+
+    await within(container).findByText(v1Frame)
+    expect(within(container).queryByText(/0 字/)).toBeNull()
+    // Five-tab V1 foundation chrome still present (screenshot shape).
+    expect(within(container).getByRole('tablist', { name: '正文五节' })).toBeInTheDocument()
+  })
+
   it('active-draft effect catches openDraft rejection without clearing live draft', async () => {
     const empty = makeEmptyGeneratingV2Draft()
-    installMusesMocks(empty)
-    window.muses!.pipeline.listBookBibleDrafts = vi.fn(async () => ({
-      drafts: [{
-        index: 1,
-        status: 'generating' as const,
-        createdAt: empty.createdAt,
-        activeRevision: 1,
-        revisionCount: 0,
-      }],
-      finalIndex: null,
-      nextIndex: 2,
-    }))
-    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => empty)
-    window.muses!.events.onBookBibleSectionCompleted = vi.fn(() => unsubscribe)
+    installGeneratingDraftMocks(empty)
 
     const unhandled: PromiseRejectionEvent[] = []
     const onUnhandled = (event: PromiseRejectionEvent) => {
@@ -1834,26 +1875,18 @@ describe('ArchitectWorkshop resolved-abort does not open audit', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { container } = renderWorkshop()
     try {
-      await waitFor(() => {
-        expect(container.querySelector('.aw-draft-viewer')).not.toBeNull()
-      })
-      const latestSectionCb = vi.mocked(window.muses!.events.onBookBibleSectionCompleted)
-        .mock.calls.at(-1)?.[0]
-      expect(latestSectionCb).toBeTypeOf('function')
-
-      // After invalidateDraft, the active-draft effect re-reads and rejects.
-      window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => {
-        throw new Error('progress hydration failed for generating draft 1')
-      })
-      const storyContent = encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT)
-      await act(async () => {
-        latestSectionCb?.({
-          bookId: 'book-1',
-          index: 1,
+      await fireSectionCompleteAfterViewerReady(
+        container,
+        {
           field: 'storyFrame',
-          content: storyContent,
-        })
-      })
+          content: encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT),
+        },
+        () => {
+          window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => {
+            throw new Error('progress hydration failed for generating draft 1')
+          })
+        },
+      )
       await flushEffects()
 
       expect(unhandled).toEqual([])
