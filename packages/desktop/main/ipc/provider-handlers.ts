@@ -12,6 +12,39 @@ import { withReasoningEfforts } from '../providers/reasoning-efforts'
 import type { OauthStore } from '../oauth/oauth-store'
 import { resolveConnectionAuth } from '../providers/adapter/connection-auth'
 import { adapterForProfile } from '../providers/adapter/registry'
+import {
+  MODEL_MANIFEST,
+  listPinnedRegistrySlugs,
+  piRegistryKeyForPreset,
+} from '../providers/model-manifest'
+
+/**
+ * Stamp metadataStatus for provider:add-model.
+ * Calls adapter.resolveModel (no credentials); upgrades to complete when the
+ * slug is in the versioned manifest or pinned pi registry (no network).
+ */
+function metadataStatusForAddedModel(
+  profile: ProviderProfile,
+  modelSlug: string,
+): 'complete' | 'partial' {
+  const adapter = adapterForProfile(profile)
+  const raw = adapter.resolveModel(profile, modelSlug)
+  const providerId = profile.presetId ?? profile.id
+  if (MODEL_MANIFEST.some((row) => row.provider === providerId && row.slug === modelSlug)) {
+    return 'complete'
+  }
+  const isOauth =
+    profile.authMode === 'oauth'
+    || (profile.authMode !== 'api_key' && Boolean(profile.useOauth))
+  const registryKey =
+    (isOauth && adapter.oauthProviderId ? adapter.oauthProviderId : undefined)
+    ?? piRegistryKeyForPreset(providerId)
+    ?? providerId
+  if (listPinnedRegistrySlugs(registryKey).includes(modelSlug)) {
+    return 'complete'
+  }
+  return raw.metadataStatus
+}
 
 function broadcastProviderChanged(): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -181,7 +214,17 @@ export function wireProviderHandlers(deps: { oauthStore?: OauthStore } = {}): vo
   ipcMain.handle(
     'provider:add-model',
     async (_e, input: IpcRequest['provider:add-model']): Promise<IpcResponse['provider:add-model']> => {
-      const out = providerStore.addModel(input.providerId, input.model)
+      // Persist decrypted profile → adapter.resolveModel (no credentials) →
+      // stamp metadataStatus. No network.
+      const profile = providerStore.listWithKeys().find((p) => p.id === input.providerId)
+      if (!profile) {
+        throw new Error(`ProviderStore.addModel: not found: ${input.providerId}`)
+      }
+      const model = {
+        ...input.model,
+        metadataStatus: metadataStatusForAddedModel(profile, input.model.slug),
+      }
+      const out = providerStore.addModel(input.providerId, model)
       broadcastProviderChanged()
       return out
     },

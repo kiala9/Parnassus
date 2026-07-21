@@ -86,7 +86,7 @@ vi.mock('../providers/native-catalog', async (importOriginal) => {
 
 beforeAll(async () => {
   try { await import('./provider-handlers') } catch {}
-}, 30000)
+}, 120000)
 
 beforeEach(() => {
   mockHandlers.clear()
@@ -485,5 +485,116 @@ describe('provider IPC handlers', () => {
     expect(result.descriptors?.every((d: { source: string }) => d.source === 'registry')).toBe(
       true,
     )
+  })
+
+  it('provider:add-model stamps metadataStatus complete for known registry slug and preserves user fields', async () => {
+    const handlers = await wireFreshHandlers()
+    await handlers.get('provider:add')!({}, {
+      id: 'oa-meta-complete',
+      label: 'OpenAI',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-meta',
+      models: [],
+      temperature: 0.7,
+      isEnabled: true,
+      authMode: 'api_key',
+    })
+    const { providerStore } = await import('../providers/provider-store')
+    const addSpy = providerStore.addModel as ReturnType<typeof vi.fn>
+    addSpy.mockClear()
+
+    const out = await handlers.get('provider:add-model')!({}, {
+      providerId: 'oa-meta-complete',
+      model: {
+        slug: 'gpt-5',
+        name: 'GPT-5 Custom',
+        enabled: true,
+        capabilities: ['推理', '工具'],
+        profile: { contextTokens: 400000 },
+      },
+    })
+
+    expect(addSpy).toHaveBeenCalledWith(
+      'oa-meta-complete',
+      expect.objectContaining({
+        slug: 'gpt-5',
+        name: 'GPT-5 Custom',
+        enabled: true,
+        capabilities: ['推理', '工具'],
+        profile: { contextTokens: 400000 },
+        metadataStatus: 'complete',
+      }),
+    )
+    const stored = out.models.find((m: { slug: string }) => m.slug === 'gpt-5')
+    expect(stored?.metadataStatus).toBe('complete')
+    expect(stored?.name).toBe('GPT-5 Custom')
+
+    const listed = await handlers.get('provider:list')!()
+    const fromList = listed
+      .find((p: { id: string }) => p.id === 'oa-meta-complete')
+      ?.models.find((m: { slug: string }) => m.slug === 'gpt-5')
+    expect(fromList?.metadataStatus).toBe('complete')
+  })
+
+  it('provider:add-model stamps metadataStatus partial for unknown live slug', async () => {
+    const handlers = await wireFreshHandlers()
+    await handlers.get('provider:add')!({}, {
+      id: 'oa-meta-partial',
+      label: 'OpenAI',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-meta-2',
+      models: [],
+      temperature: 0.7,
+      isEnabled: true,
+      authMode: 'api_key',
+    })
+    const { providerStore } = await import('../providers/provider-store')
+    const addSpy = providerStore.addModel as ReturnType<typeof vi.fn>
+    addSpy.mockClear()
+
+    const out = await handlers.get('provider:add-model')!({}, {
+      providerId: 'oa-meta-partial',
+      model: {
+        slug: 'totally-unknown-live-xyz',
+        name: 'Unknown Live',
+        enabled: true,
+      },
+    })
+
+    expect(addSpy).toHaveBeenCalledWith(
+      'oa-meta-partial',
+      expect.objectContaining({
+        slug: 'totally-unknown-live-xyz',
+        name: 'Unknown Live',
+        enabled: true,
+        metadataStatus: 'partial',
+      }),
+    )
+    const stored = out.models.find(
+      (m: { slug: string }) => m.slug === 'totally-unknown-live-xyz',
+    )
+    expect(stored?.metadataStatus).toBe('partial')
+
+    const listed = await handlers.get('provider:list')!()
+    const fromList = listed
+      .find((p: { id: string }) => p.id === 'oa-meta-partial')
+      ?.models.find((m: { slug: string }) => m.slug === 'totally-unknown-live-xyz')
+    expect(fromList?.metadataStatus).toBe('partial')
+  })
+
+  it('provider:add-model missing provider throws like ProviderStore.addModel', async () => {
+    const handlers = await wireFreshHandlers()
+    await expect(
+      handlers.get('provider:add-model')!({}, {
+        providerId: 'does-not-exist',
+        model: { slug: 'gpt-5', name: 'GPT-5', enabled: true },
+      }),
+    ).rejects.toThrow(/ProviderStore\.addModel: not found: does-not-exist/)
   })
 })

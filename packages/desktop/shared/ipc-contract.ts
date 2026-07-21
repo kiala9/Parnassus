@@ -196,6 +196,8 @@ export interface ModelEntry {
   enabled: boolean
   capabilities?: string[]
   profile?: ModelProfile
+  /** Catalog/runtime metadata honesty; stamped on provider:add-model. */
+  metadataStatus?: 'complete' | 'partial'
 }
 
 export interface ProviderProfile {
