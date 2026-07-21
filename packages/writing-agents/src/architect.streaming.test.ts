@@ -451,6 +451,24 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(mergeV1ResumeText(prefill, fromRoles)).toBe(`${prefill.trimEnd()}\n${fromRoles}`)
   })
 
+  it('V1 mergeV1ResumeText: discovers legacy non-standalone V1 markers', () => {
+    const prefill = '=== SECTION: story_frame ===\nFrame.\n=== SECTION: volume_map ===\nhalf'
+    // No newline between marker and body — V2 standalone grammar misses this; V1 does not.
+    const legacyReplay = [
+      '=== SECTION: story_frame ===Frame.',
+      '=== SECTION: volume_map ===Map.',
+      '=== SECTION: roles ===Roles.',
+      '=== SECTION: book_rules ===Rules.',
+      '=== SECTION: pending_hooks ===Hooks.',
+    ].join('\n')
+    expect(mergeV1ResumeText(prefill, legacyReplay)).toBe(legacyReplay)
+
+    const leadingWsRoles = '  === SECTION: roles ===Roles.\n=== SECTION: book_rules ===Rules.\n=== SECTION: pending_hooks ===Hooks.\n'
+    expect(mergeV1ResumeText(prefill, leadingWsRoles)).toBe(
+      `${prefill.trimEnd()}\n${leadingWsRoles.trimStart()}`,
+    )
+  })
+
   it('flushes the active section as partial when the stream aborts', async () => {
     const partials: Array<{ field: string; buffer: string }> = []
     const abortError = Object.assign(new Error('aborted'), { name: 'AbortError' })
@@ -957,31 +975,38 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(out.rawResponse.match(/=== SECTION: pending_hooks ===/g)).toHaveLength(1)
   })
 
-  it('V2 final parse: noncanonical-but-parseable volume/hooks become detector canonical', () => {
-    const noncanonicalVolume = volumeMapV2.replaceAll('---VOLUME---', '---volume---')
-    const noncanonicalHooks = hooksV2
-      .replaceAll('planted', 'PLANTED')
-      .replaceAll('true', 'YES')
-    expect(tryCompleteVolumeMapSection(noncanonicalVolume).complete).toBe(false)
-    expect(tryCompletePendingHooksSection(noncanonicalHooks).complete).toBe(false)
+  it('V2 final parse: whitespace-padded volume/hooks normalize to detector canonical', () => {
+    // Trailing blanks are non-canonical as raw strings but accepted after the
+    // same trim the strict parser / tryComplete path already applies — not repair.
+    const paddedVolume = `${volumeMapV2.trimEnd()}\n\n`
+    const paddedHooks = `${hooksV2.trimEnd()}\n\n`
+    expect(paddedVolume).not.toBe(volumeMapV2.trim())
+    expect(paddedHooks).not.toBe(hooksV2.trim())
+    const volumeOk = tryCompleteVolumeMapSection(paddedVolume)
+    const hooksOk = tryCompletePendingHooksSection(paddedHooks)
+    expect(volumeOk.complete).toBe(true)
+    expect(hooksOk.complete).toBe(true)
+    if (!volumeOk.complete || !hooksOk.complete) return
 
     const raw = completeV2Output()
-      .replace(volumeMapV2, noncanonicalVolume)
-      .replace(hooksV2, noncanonicalHooks)
+      .replace(volumeMapV2, paddedVolume)
+      .replace(hooksV2, paddedHooks)
     const out = new ParseProbe().parse(raw, 2)
     expect(isArchitectOutputV2(out)).toBe(true)
     if (!isArchitectOutputV2(out)) return
 
-    const volumeOk = tryCompleteVolumeMapSection(out.volumeMap)
-    const hooksOk = tryCompletePendingHooksSection(out.pendingHooks)
-    expect(volumeOk.complete).toBe(true)
-    expect(hooksOk.complete).toBe(true)
-    if (!volumeOk.complete || !hooksOk.complete) return
     expect(out.volumeMap).toBe(volumeOk.canonical)
     expect(out.pendingHooks).toBe(hooksOk.canonical)
     expect(out.draft.volume_map).toBe(volumeOk.canonical)
     expect(out.draft.pending_hooks).toBe(hooksOk.canonical)
-    expect(out.volumeMap).not.toBe(noncanonicalVolume.trim())
-    expect(out.pendingHooks).not.toBe(noncanonicalHooks.trim())
+  })
+
+  it('V2 final parse: still rejects repair-only malformed volume/hooks', () => {
+    const brokenVolume = volumeMapV2.replaceAll('---VOLUME---', '---volume---')
+    const brokenHooks = hooksV2.replaceAll('planted', 'PLANTED').replaceAll('true', 'YES')
+    const raw = completeV2Output()
+      .replace(volumeMapV2, brokenVolume)
+      .replace(hooksV2, brokenHooks)
+    expect(() => new ParseProbe().parse(raw, 2)).toThrow(/volume_map parse failed/)
   })
 })

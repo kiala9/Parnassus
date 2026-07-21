@@ -24,8 +24,8 @@ import {
   parseHookDocument,
   parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
-  repairHookDocument,
-  repairVolumeMapDocument,
+  serializeHookDocument,
+  serializeVolumeMapDocument,
 } from "@muses/writing-formats";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
 import { BaseAgent, extractSection } from "./base.js";
@@ -224,6 +224,35 @@ function sectionNameForField(field: EditableField | null): string | null {
 }
 
 /**
+ * V1-compatible SECTION marker discovery (aligned with SectionBoundaryDetector
+ * MARKER_RE_V1 / extractSection): non-anchored `=== SECTION: (\w+) ===`.
+ * Do not reuse V2 standalone whole-line hits — legacy V1 may glue content to
+ * the marker or place markers mid-line.
+ */
+const V1_SECTION_MARKER_RE = /===\s*SECTION:\s*(\w+)\s*===/gi;
+
+type V1SectionHit = {
+  readonly name: string;
+  /** Index of the first `=` of the marker. */
+  readonly index: number;
+  readonly matchEnd: number;
+};
+
+function collectV1SectionHits(raw: string): V1SectionHit[] {
+  const re = new RegExp(V1_SECTION_MARKER_RE.source, V1_SECTION_MARKER_RE.flags);
+  const hits: V1SectionHit[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(raw)) !== null) {
+    hits.push({
+      name: match[1]!.toLowerCase(),
+      index: match.index,
+      matchEnd: match.index + match[0].length,
+    });
+  }
+  return hits;
+}
+
+/**
  * Merge a V1 resume prefill with the provider stream.
  *
  * Providers may continue after the prefill or replay from a known V1 SECTION
@@ -237,7 +266,7 @@ export function mergeV1ResumeText(prefill: string, streamed: string): string {
   if (!prefill) return streamed;
   if (!streamed) return prefill;
 
-  const streamedHits = collectStandaloneSectionHits(streamed);
+  const streamedHits = collectV1SectionHits(streamed);
   const first = streamedHits[0];
   if (!first) {
     return prefill + streamed;
@@ -249,7 +278,7 @@ export function mergeV1ResumeText(prefill: string, streamed: string): string {
   }
 
   // Non-empty text before the first marker is a body continuation, not replay.
-  if (streamed.slice(0, first.lineStart).trim().length > 0) {
+  if (streamed.slice(0, first.index).trim().length > 0) {
     return prefill + streamed;
   }
 
@@ -258,12 +287,12 @@ export function mergeV1ResumeText(prefill: string, streamed: string): string {
     return streamed;
   }
 
-  const prefillHits = collectStandaloneSectionHits(prefill);
+  const prefillHits = collectV1SectionHits(prefill);
   const prefillHit = prefillHits.find((hit) => hit.name === first.name);
   const prefix = (
-    prefillHit ? prefill.slice(0, prefillHit.lineStart) : prefill
+    prefillHit ? prefill.slice(0, prefillHit.index) : prefill
   ).trimEnd();
-  const suffix = streamed.slice(first.lineStart);
+  const suffix = streamed.slice(first.index);
   if (!prefix) return suffix;
   return `${prefix}\n${suffix}`;
 }
@@ -911,34 +940,18 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
 
 /**
  * Align final V2 volume_map with detector checkpoints: prefer
- * `tryCompleteVolumeMapSection` canonical. Deterministic repair covers the
- * representation-drift case (lowercase markers / legacy spellings) so draft
- * fields match the serialize form detector stores on success. Incomplete /
- * invalid inputs keep legacy parse / invariant errors.
+ * `tryCompleteVolumeMapSection` canonical. Otherwise only the strict
+ * parse + invariant path (same errors as before) — then re-serialize.
+ * No repair / representation widening.
  */
 function canonicalizeV2VolumeMapSection(raw: string): string {
   const ok = tryCompleteVolumeMapSection(raw);
   if (ok.complete) return ok.canonical;
 
-  const repaired = repairVolumeMapDocument(raw.replace(/\r\n?/g, "\n").trim());
-  if (
-    (repaired.status === "valid" || repaired.status === "repaired")
-    && repaired.canonical
-    && repaired.document
-  ) {
-    try {
-      assertArchitectVolumeMapInvariants(repaired.document);
-      return repaired.canonical;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      throw new Error(`ArchitectAgent: volume_map parse failed: ${msg}`);
-    }
-  }
-
   try {
     const parsed = parseVolumeMapDocument(raw);
     assertArchitectVolumeMapInvariants(parsed.document);
-    return raw;
+    return serializeVolumeMapDocument(parsed.document);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     throw new Error(`ArchitectAgent: volume_map parse failed: ${msg}`);
@@ -949,25 +962,10 @@ function canonicalizeV2PendingHooksSection(raw: string): string {
   const ok = tryCompletePendingHooksSection(raw);
   if (ok.complete) return ok.canonical;
 
-  const repaired = repairHookDocument(raw.replace(/\r\n?/g, "\n").trim());
-  if (
-    (repaired.status === "valid" || repaired.status === "repaired")
-    && repaired.canonical
-    && repaired.document
-  ) {
-    try {
-      assertArchitectPendingHooksInvariants(repaired.document);
-      return repaired.canonical;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      throw new Error(`ArchitectAgent: pending_hooks parse failed: ${msg}`);
-    }
-  }
-
   try {
     const parsed = parseHookDocument(raw);
     assertArchitectPendingHooksInvariants(parsed.document);
-    return raw;
+    return serializeHookDocument(parsed.document);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     throw new Error(`ArchitectAgent: pending_hooks parse failed: ${msg}`);
