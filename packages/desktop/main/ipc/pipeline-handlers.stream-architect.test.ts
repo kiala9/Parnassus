@@ -615,6 +615,76 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(pipeline.invokeFoundationReviewer).toHaveBeenCalled()
   })
 
+  it('resume-architect: durable padded volumeMap matches canonical V2 return (no false disagree)', async () => {
+    // User-reported path: completed volumeMap on disk has codec-equivalent trailing
+    // padding; final return is canonical. Must fold/audit via resume, not stall.
+    const output = completeV2Output()
+    const paddedVolumeMap = `${output.volumeMap.trimEnd()}\n\n`
+    expect(paddedVolumeMap).not.toBe(output.volumeMap)
+
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: {
+        schemaVersion: 2,
+        story_frame: output.storyFrame,
+        volume_map: paddedVolumeMap,
+        codex_entries: output.codexEntries,
+        pending_hooks: '',
+      },
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.createProgress(tmp, 1, 'run-old', 2)
+    bookBibleDraftStore.updateProgress(tmp, 1, {
+      activeField: 'pendingHooks',
+      rawPartial: '',
+      trimmedPartial: '',
+      sections: {
+        storyFrame: {
+          status: 'complete',
+          content: output.storyFrame,
+          completedAt: '2026-06-14T00:00:00Z',
+        },
+        volumeMap: {
+          status: 'complete',
+          content: paddedVolumeMap,
+          completedAt: '2026-06-14T00:00:01Z',
+        },
+        codexEntries: {
+          status: 'complete',
+          content: JSON.stringify(output.codexEntries, null, 2),
+          completedAt: '2026-06-14T00:00:02Z',
+        },
+        pendingHooks: { status: 'empty', content: '' },
+      },
+      stalled: true,
+    })
+    const pipeline = makePipeline(async (_input, callbacks, resume) => {
+      expect(resume).toEqual(expect.objectContaining({
+        resumeState: expect.objectContaining({
+          alreadyComplete: ['storyFrame', 'volumeMap', 'codexEntries'],
+        }),
+      }))
+      // volumeMap stays durable (skipFields) — padded bytes are not re-emitted.
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+      return output
+    })
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    const result = await handlers.get('pipeline:resume-architect')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+    })
+
+    expect(result).toEqual({ draftIndex: 1 })
+    const draft = bookBibleDraftStore.read(tmp, 1)
+    expect(draft?.status).toBe('audited')
+    expect(draft?.architectOutput).toEqual(output.draft)
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalled()
+  })
+
   it('resume-architect builds explicit resume input and completes the draft', async () => {
     bookBibleDraftStore.write(tmp, {
       index: 1,
