@@ -81,6 +81,12 @@ vi.mock('../book/book-manager', () => ({
     // SP-K T3: terminal paths call releaseIfUnbound — no-op in this harness.
     releaseIfUnbound: vi.fn(),
     setRunBindingsProbe: vi.fn(),
+    // Chapter-0 set-bookbible-final requests the retained UoW seam (not BookView).
+    architectFinalizationTransaction: vi.fn(() => ({
+      coordinator: {},
+      manifestStore: {},
+      reloadSnapshotFromDisk: vi.fn(),
+    })),
   },
 }))
 
