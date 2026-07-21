@@ -82,16 +82,6 @@ export function WorkshopProgress({ fallbackLabel, sectionProgress }: WorkshopPro
             )}
           </div>
         )}
-        <div className={`aw-progress-step ${stage === 'reviewer' ? 'aw-progress-step-active' : ''} ${!isReaudit && stage === 'architect' ? 'aw-progress-step-waiting' : ''}`}>
-          <span className="aw-progress-step-icon">
-            {stage === 'reviewer' && !isReaudit
-              ? <span className="aw-spinner aw-spinner-sm" aria-hidden />
-              : <span className="aw-progress-step-dot" />}
-          </span>
-          <span className="aw-progress-step-label">
-            ② Reviewer 审核
-          </span>
-        </div>
       </div>
       <span className="aw-progress-spacer" />
       {run.durationMs > 0 && (

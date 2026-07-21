@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkshopProgress } from './WorkshopProgress'
 
@@ -33,13 +33,22 @@ afterEach(() => {
 })
 
 describe('WorkshopProgress reviewer projection', () => {
-  it('leaves the top reviewer step static during reaudit because the viewer pill owns the spinner', () => {
-    const { container } = render(
-      <WorkshopProgress fallbackLabel="Reviewer 审核中" />,
-    )
+  it('does not render a reviewer progress step while Architect runs', () => {
+    useBookBibleRunMock.mockReturnValue({
+      kind: 'bookbible-generate',
+      status: 'running',
+      startedAt: 0,
+      durationMs: 32_000,
+      bookId: 'book-1',
+      draftIndex: 4,
+      stage: 'architect',
+      logTail: [],
+      error: null,
+    })
 
-    const reviewerIcon = container.querySelector('.aw-progress-step-icon')
-    expect(reviewerIcon?.querySelector('.aw-spinner')).toBeNull()
-    expect(reviewerIcon?.querySelector('.aw-progress-step-dot')).not.toBeNull()
+    render(<WorkshopProgress fallbackLabel="Architect 起草中" />)
+
+    expect(screen.getByText('① Architect 起草')).toBeInTheDocument()
+    expect(screen.queryByText('② Reviewer 审核')).not.toBeInTheDocument()
   })
 })
