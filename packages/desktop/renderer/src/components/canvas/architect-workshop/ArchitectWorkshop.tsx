@@ -49,7 +49,6 @@ import {
 import { AuditPanel } from './AuditPanel'
 import { AuditPreviewIsland } from './AuditPreviewIsland'
 import { WorkshopFooter } from './WorkshopFooter'
-import { WorkshopProgress } from './WorkshopProgress'
 import { workshopReducer, initialState } from './workshop-reducer'
 import { DraftEditProvider, useDraftEdit } from './DraftEditContext'
 import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
@@ -1627,17 +1626,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             </button>
           </div>
         </div>
-      )}
-
-      {(state.mode === 'bootstrapping' || state.mode === 'resuming' || (state.mode === 'running' && state.submode === 'retry')) && (
-        <WorkshopProgress
-          fallbackLabel={
-            state.mode === 'running' ? state.label
-            : state.mode === 'resuming' ? 'Architect 续写中（约 30-60s）'
-            : 'Architect 起草中（约 30-60s）'
-          }
-          sectionProgress={sectionProgress ?? undefined}
-        />
       )}
 
       {state.mode === 'running' && state.submode !== 'retry' && state.submode !== 'reaudit' && (

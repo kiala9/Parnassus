@@ -753,7 +753,7 @@ function installMusesMocks(draft: BookBibleDraftWithDiff) {
         onBookBibleMarkerUpdated: vi.fn(() => unsubscribe),
       },
       {
-        // WorkshopProgress / use-bookbible-run subscribe additional event channels
+        // use-bookbible-run subscribe additional event channels
         // during bootstrap; return a stable unsubscribe for any missing key.
         get(target, prop, receiver) {
           if (prop in target) return Reflect.get(target, prop, receiver)

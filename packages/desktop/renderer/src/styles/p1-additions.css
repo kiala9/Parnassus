@@ -1745,52 +1745,10 @@
 .aw-section-collapse-btn:hover{color:var(--text-2)}
 .aw-section-edit-btn:disabled{opacity:.3;cursor:not-allowed}
 
-/* ── Phase 2: Staged progress ── */
-.aw-progress{
-  padding:18px 28px;display:flex;align-items:center;gap:14px;
-  color:var(--text-3);font:400 13px var(--font-sans);flex-shrink:0;
-}
-.aw-progress-steps{display:flex;gap:24px;align-items:center}
-.aw-progress-step{
-  display:flex;align-items:center;gap:6px;
-  font:500 12.5px var(--font-sans);color:var(--text-4);
-  transition:color var(--t-fast) var(--ease);
-}
-.aw-progress-step-label{white-space:nowrap}
-.aw-progress-step-active{color:var(--text-1)}
-.aw-progress-step-done{color:var(--brand)}
-.aw-progress-step-icon{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px}
+/* ── Phase 2: Staged progress (top WorkshopProgress bar removed) ── */
 .aw-spinner-sm{width:12px;height:12px;border-width:1.5px}
-.aw-progress-spacer{flex:1}
-.aw-progress-time{
-  font:400 11px var(--font-mono);color:var(--text-4);
-  font-variant-numeric:tabular-nums;
-}
-.aw-progress-abort{
-  display:inline-flex;align-items:center;gap:4px;
-  padding:3px 10px;border-radius:var(--r-sm);
-  background:transparent;border:1px solid var(--border);
-  color:var(--text-3);font:500 11.5px var(--font-sans);
-  cursor:pointer;flex-shrink:0;
-  transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease);
-}
-.aw-progress-abort:hover:not(:disabled){background:rgba(239,68,68,.1);color:#fca5a5;border-color:rgba(239,68,68,.3)}
-.aw-progress-abort:disabled{opacity:.4;cursor:not-allowed}
-
-/* ── Section-level progress indicators ── */
-.aw-progress-sections{
-  display:flex;gap:10px;margin-top:6px;padding-left:22px;
-  flex-wrap:wrap;
-}
-.aw-progress-section{
-  display:inline-flex;align-items:center;gap:4px;
-  font:400 11px var(--font-sans);color:var(--text-4);
-}
-.aw-progress-section-complete{color:var(--brand)}
-.aw-progress-section-partial{color:var(--text-2)}
 .aw-spinner-xs{width:9px;height:9px;border-width:1.2px}
 .aw-spinner-chip{width:8px;height:8px;border-width:1.2px;border-top-color:var(--brand)}
-.aw-progress-section-label{white-space:nowrap}
 .aw-section-partial{opacity:.7;border-style:dashed}
 .aw-section-partial-label{
   display:block;margin-top:8px;
