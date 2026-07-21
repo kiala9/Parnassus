@@ -12,18 +12,15 @@ import { withReasoningEfforts } from '../providers/reasoning-efforts'
 import type { OauthStore } from '../oauth/oauth-store'
 import { resolveConnectionAuth } from '../providers/adapter/connection-auth'
 import { adapterForProfile } from '../providers/adapter/registry'
-import {
-  MODEL_MANIFEST,
-  listPinnedRegistrySlugs,
-  piRegistryKeyForPreset,
-} from '../providers/model-manifest'
+import { MODEL_MANIFEST } from '../providers/model-manifest'
 
 /**
- * Stamp metadataStatus for provider:add-model.
- * Calls adapter.resolveModel (no credentials); upgrades to complete when the
- * slug is in the versioned manifest or pinned pi registry (no network).
+ * Derive metadataStatus for provider:add-model.
+ * Only a matching versioned MODEL_MANIFEST row is complete; otherwise use
+ * adapter.resolveModel status (normally partial for new entries). Registry-only
+ * / profile-only hits must stay partial — do not upgrade via listPinnedRegistrySlugs.
  */
-function metadataStatusForAddedModel(
+function derivedMetadataStatusForAddedModel(
   profile: ProviderProfile,
   modelSlug: string,
 ): 'complete' | 'partial' {
@@ -31,16 +28,6 @@ function metadataStatusForAddedModel(
   const raw = adapter.resolveModel(profile, modelSlug)
   const providerId = profile.presetId ?? profile.id
   if (MODEL_MANIFEST.some((row) => row.provider === providerId && row.slug === modelSlug)) {
-    return 'complete'
-  }
-  const isOauth =
-    profile.authMode === 'oauth'
-    || (profile.authMode !== 'api_key' && Boolean(profile.useOauth))
-  const registryKey =
-    (isOauth && adapter.oauthProviderId ? adapter.oauthProviderId : undefined)
-    ?? piRegistryKeyForPreset(providerId)
-    ?? providerId
-  if (listPinnedRegistrySlugs(registryKey).includes(modelSlug)) {
     return 'complete'
   }
   return raw.metadataStatus
@@ -215,14 +202,15 @@ export function wireProviderHandlers(deps: { oauthStore?: OauthStore } = {}): vo
     'provider:add-model',
     async (_e, input: IpcRequest['provider:add-model']): Promise<IpcResponse['provider:add-model']> => {
       // Persist decrypted profile → adapter.resolveModel (no credentials) →
-      // stamp metadataStatus. No network.
+      // stamp metadataStatus. Explicit input wins for future live-catalog path.
       const profile = providerStore.listWithKeys().find((p) => p.id === input.providerId)
       if (!profile) {
         throw new Error(`ProviderStore.addModel: not found: ${input.providerId}`)
       }
+      const derivedStatus = derivedMetadataStatusForAddedModel(profile, input.model.slug)
       const model = {
         ...input.model,
-        metadataStatus: metadataStatusForAddedModel(profile, input.model.slug),
+        metadataStatus: input.model.metadataStatus ?? derivedStatus,
       }
       const out = providerStore.addModel(input.providerId, model)
       broadcastProviderChanged()

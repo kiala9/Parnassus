@@ -487,7 +487,7 @@ describe('provider IPC handlers', () => {
     )
   })
 
-  it('provider:add-model stamps metadataStatus complete for known registry slug and preserves user fields', async () => {
+  it('provider:add-model stamps metadataStatus complete for known manifest slug and preserves user fields', async () => {
     const handlers = await wireFreshHandlers()
     await handlers.get('provider:add')!({}, {
       id: 'oa-meta-complete',
@@ -537,6 +537,54 @@ describe('provider IPC handlers', () => {
       .find((p: { id: string }) => p.id === 'oa-meta-complete')
       ?.models.find((m: { slug: string }) => m.slug === 'gpt-5')
     expect(fromList?.metadataStatus).toBe('complete')
+  })
+
+  it('provider:add-model preserves explicit metadataStatus partial on known manifest slug', async () => {
+    const handlers = await wireFreshHandlers()
+    await handlers.get('provider:add')!({}, {
+      id: 'oa-meta-explicit-partial',
+      label: 'OpenAI',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: 'sk-meta-explicit',
+      models: [],
+      temperature: 0.7,
+      isEnabled: true,
+      authMode: 'api_key',
+    })
+    const { providerStore } = await import('../providers/provider-store')
+    const addSpy = providerStore.addModel as ReturnType<typeof vi.fn>
+    addSpy.mockClear()
+
+    const out = await handlers.get('provider:add-model')!({}, {
+      providerId: 'oa-meta-explicit-partial',
+      model: {
+        slug: 'gpt-5',
+        name: 'GPT-5 Live Partial',
+        enabled: true,
+        metadataStatus: 'partial',
+      },
+    })
+
+    expect(addSpy).toHaveBeenCalledWith(
+      'oa-meta-explicit-partial',
+      expect.objectContaining({
+        slug: 'gpt-5',
+        name: 'GPT-5 Live Partial',
+        enabled: true,
+        metadataStatus: 'partial',
+      }),
+    )
+    const stored = out.models.find((m: { slug: string }) => m.slug === 'gpt-5')
+    expect(stored?.metadataStatus).toBe('partial')
+
+    const listed = await handlers.get('provider:list')!()
+    const fromList = listed
+      .find((p: { id: string }) => p.id === 'oa-meta-explicit-partial')
+      ?.models.find((m: { slug: string }) => m.slug === 'gpt-5')
+    expect(fromList?.metadataStatus).toBe('partial')
   })
 
   it('provider:add-model stamps metadataStatus partial for unknown live slug', async () => {
