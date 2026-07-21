@@ -32,12 +32,35 @@ if (useFakeEsbuild) {
   register(new URL('./vitest-esbuild-loader.mjs', import.meta.url))
 }
 
-const forwardedArgs = process.argv.slice(2)
+/**
+ * Drop any caller `--pool` / `--pool=…` so the runner injects exactly one.
+ * Supports both `--pool=forks` and `--pool forks`.
+ */
+function stripPoolArgs(args) {
+  const out = []
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]
+    if (arg === '--pool') {
+      i += 1
+      continue
+    }
+    if (typeof arg === 'string' && arg.startsWith('--pool=')) {
+      continue
+    }
+    out.push(arg)
+  }
+  return out
+}
+
+// Default stays threads (fast path). Forks required for process.chdir tests —
+// override with MUSES_VITEST_POOL=forks (or vmThreads) without editing the script.
+const pool = (process.env.MUSES_VITEST_POOL ?? 'threads').trim() || 'threads'
+const forwardedArgs = stripPoolArgs(process.argv.slice(2))
 process.argv = [
   process.argv[0],
   'vitest',
   'run',
-  '--pool=threads',
+  `--pool=${pool}`,
   ...forwardedArgs,
 ]
 
