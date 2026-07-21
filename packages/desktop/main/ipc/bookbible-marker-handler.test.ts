@@ -15,6 +15,7 @@ import {
   enrichMarkerIssuesWithSemanticTargets,
   handleRunBookBibleMarker,
 } from './bookbible-marker-handler'
+import { filterActionableMarkerIssues } from '../../shared/actionable-marker-issues'
 
 const validHooks = serializeHookDocument([{
   id: 'H001',
@@ -290,7 +291,34 @@ describe('enrichMarkerIssuesWithSemanticTargets', () => {
     expect(enriched[1]?.semanticTarget).toBeUndefined()
   })
 
-  it('retains unavailable Hook issues without dropping them', () => {
+  it('drops Hook/volume issues that lack an exact usable anchor (audit-feedback-only)', () => {
+    // Draft #7 v3 shape: evidence lives in audit feedback, not Volume Map text.
+    const issues: MarkerIssue[] = [{
+      id: 'mk-704c0fb5fb5c',
+      dimension: '伏笔',
+      severity: 'warn',
+      section: 'volumeMap',
+      evidence: 'V001实验期、V004大学研究期、V005迷宫决策陷阱期',
+      description: '无法定位',
+      suggestion: '换证据',
+      anchor: { matchQuality: 'none' },
+    }]
+    const revision = {
+      version: 3,
+      label: '修订',
+      content,
+      createdAt: '2026-06-14T00:00:00Z',
+      source: 'architect' as const,
+    }
+    const enriched = enrichMarkerIssuesWithSemanticTargets(issues, revision)
+    expect(enriched[0]).toMatchObject({
+      id: 'mk-704c0fb5fb5c',
+      semanticTargetAvailable: false,
+    })
+    expect(filterActionableMarkerIssues(enriched)).toEqual([])
+  })
+
+  it('drops Hook issues enrichment marked unavailable without inventing a target', () => {
     const issues: MarkerIssue[] = [{
       id: 'mk-miss',
       dimension: '伏笔',
@@ -309,13 +337,9 @@ describe('enrichMarkerIssuesWithSemanticTargets', () => {
       source: 'architect' as const,
     }
     const enriched = enrichMarkerIssuesWithSemanticTargets(issues, revision)
-    expect(enriched).toHaveLength(1)
-    expect(enriched[0]).toMatchObject({
-      id: 'mk-miss',
-      semanticTargetAvailable: false,
-    })
+    expect(enriched[0]?.semanticTargetAvailable).toBe(false)
     expect(enriched[0]?.semanticTarget).toBeUndefined()
-    expect(enriched[0]?.semanticSourceHash).toBeUndefined()
+    expect(filterActionableMarkerIssues(enriched)).toEqual([])
   })
 
   it('stamps semanticSourceHash from sectionText even when knownMap hash is stale', () => {
@@ -542,11 +566,11 @@ describe('enrichMarkerIssuesWithSemanticTargets', () => {
       source: 'architect' as const,
     }
     const enriched = enrichMarkerIssuesWithSemanticTargets(issues, revision)
-    expect(enriched).toHaveLength(1)
     expect(enriched[0]).toMatchObject({
       id: 'mk-volume-none',
       semanticTargetAvailable: false,
     })
     expect(enriched[0]?.semanticTarget).toBeUndefined()
+    expect(filterActionableMarkerIssues(enriched)).toEqual([])
   })
 })

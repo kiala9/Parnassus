@@ -18,6 +18,7 @@ import {
   isFoundationV2Content,
   readWorkshopSection,
 } from '../../shared/bookbible-draft-content.js'
+import { filterActionableMarkerIssues } from '../../shared/actionable-marker-issues.js'
 import type {
   BookSummary,
   DraftRevision,
@@ -84,18 +85,20 @@ export async function handleRunBookBibleMarker(
         sections: projectMarkerSections(revision.content),
       },
     })
-    const issues = enrichMarkerIssuesWithSemanticTargets(
-      parseMarkerIssues(output).map((issue) => (
-        isFoundationV2Content(revision.content)
-        && (issue.section === 'roles' || issue.section === 'bookRules')
-          ? {
-              ...issue,
-              section: 'codexEntries' as const,
-              semanticTargetAvailable: false,
-            }
-          : issue
-      )),
-      revision,
+    const issues = filterActionableMarkerIssues(
+      enrichMarkerIssuesWithSemanticTargets(
+        parseMarkerIssues(output).map((issue) => (
+          isFoundationV2Content(revision.content)
+          && (issue.section === 'roles' || issue.section === 'bookRules')
+            ? {
+                ...issue,
+                section: 'codexEntries' as const,
+                semanticTargetAvailable: false,
+              }
+            : issue
+        )),
+        revision,
+      ),
     )
     const markerResult: MarkerResult = {
       ...baseResult,
@@ -162,8 +165,8 @@ function parseMarkerIssues(output: unknown): MarkerIssue[] {
 
 /**
  * Attach unique BookBibleSemanticTarget for Hook/volume issues via formatReport
- * source maps (Task 6). Non-unique / missing → semanticTargetAvailable=false.
- * Other sections left unchanged (legacy range tools).
+ * source maps (Task 6). Non-unique / missing → semanticTargetAvailable=false
+ * (caller must filter those out of the actionable rail — do not invent targets).
  */
 export function enrichMarkerIssuesWithSemanticTargets(
   issues: readonly MarkerIssue[],

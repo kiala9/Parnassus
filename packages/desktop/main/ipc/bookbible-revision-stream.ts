@@ -44,6 +44,7 @@ import {
 } from '../../shared/bookbible-draft-content.js'
 import { projectSectionRevisionChanges } from '../../shared/section-revision-diff'
 import { reanchorSemanticMarkerIssue } from '../../shared/semantic-marker-live-reanchor'
+import { isActionableMarkerIssue } from '../../shared/actionable-marker-issues'
 import { requireWorkshopBookBible, serializeAcceptBookBibleFormatFailure } from './bookbible-format-gate.js'
 
 type SessionStatus = BookBibleRevisionPhase | 'applied'
@@ -997,7 +998,9 @@ function resolveIssueFromRevision(
   issueId: string,
 ): MarkerIssue {
   const issue = revision.markerResult?.issues.find((candidate) => candidate.id === issueId)
-  if (!issue) throw new Error(`Marker issue ${issueId} not found`)
+  if (!issue || !isActionableMarkerIssue(issue)) {
+    throw new Error(`Marker issue ${issueId} not found`)
+  }
   return issue
 }
 

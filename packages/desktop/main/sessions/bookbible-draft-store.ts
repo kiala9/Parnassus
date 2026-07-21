@@ -33,6 +33,7 @@ import {
   parseFoundationContent,
   workshopSectionsFor,
 } from '../../shared/bookbible-draft-content.js'
+import { filterActionableMarkerResult } from '../../shared/actionable-marker-issues.js'
 
 export type {
   BookBibleDraft,
@@ -197,7 +198,14 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
         const parsed = parseDraftContent(revision.content)
         const content = editableContent(parsed)
         assertSameFoundationVersion(baseContent, content)
-        return { ...revision, content }
+        const markerResult = revision.markerResult
+          ? filterActionableMarkerResult(revision.markerResult)
+          : undefined
+        return {
+          ...revision,
+          content,
+          ...(markerResult ? { markerResult } : {}),
+        }
       })
     : undefined
 
@@ -846,14 +854,18 @@ export class BookBibleDraftStore {
     revision: number,
     markerResult: MarkerResult,
   ): void {
-    const issueIds = new Set(markerResult.issues.map((issue) => issue.id))
+    const actionable = filterActionableMarkerResult(markerResult)
+    const issueIds = new Set(actionable.issues.map((issue) => issue.id))
     const draft = this.read(bookRoot, index)
     const existingStates = draft?.revisionStates?.[revision]?.markerIssueStates ?? {}
     const markerIssueStates: MarkerIssueStates = {}
     for (const [issueId, state] of Object.entries(existingStates)) {
       if (issueIds.has(issueId)) markerIssueStates[issueId] = state
     }
-    this.updateRevision(bookRoot, index, revision, (current) => ({ ...current, markerResult }))
+    this.updateRevision(bookRoot, index, revision, (current) => ({
+      ...current,
+      markerResult: actionable,
+    }))
     this.update(bookRoot, index, {
       revisionStates: {
         ...(this.read(bookRoot, index)?.revisionStates ?? {}),

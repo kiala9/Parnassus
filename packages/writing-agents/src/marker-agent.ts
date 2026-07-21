@@ -125,13 +125,24 @@ export class MarkerAgent {
       if (!EDITABLE_FIELDS.has(issue.section)) continue
       const sectionText = sections[issue.section]
       if (!sectionText) continue
-      // Unanchored retention is scoped to Hook/volume only (semantic path can
-      // still surface 位置不可用). Range-tool sections (storyFrame/roles/
-      // bookRules) fail closed: drop matchQuality:none.
+      // Hook/volume: actionable rail requires an exact local span in section
+      // text. Audit-only paraphrases (matchQuality none/fuzzy) stay in
+      // auditReport — never as Marker cards. Range sections still accept fuzzy.
       const anchor = computeAnchor(evidence, sectionText)
       const semanticSection =
         issue.section === 'pendingHooks' || issue.section === 'volumeMap'
-      if (!semanticSection && anchor.matchQuality === 'none') continue
+      if (semanticSection) {
+        if (
+          anchor.matchQuality !== 'exact'
+          || typeof anchor.charStart !== 'number'
+          || typeof anchor.charEnd !== 'number'
+          || anchor.charEnd < anchor.charStart
+        ) {
+          continue
+        }
+      } else if (anchor.matchQuality === 'none') {
+        continue
+      }
       issues.push({
         id: this.stableId(issue.dimension, issue.section, evidence),
         dimension: issue.dimension,

@@ -1004,7 +1004,7 @@ describe('bookbible native reviser coordinator', () => {
     }, deps)).toThrow(/批量修改/)
   })
 
-  it('exposes only semantic tools for Hook and fails closed without target (no range fallback)', async () => {
+  it('exposes only semantic tools for Hook and rejects unanchored Hook issues before tools', async () => {
     const hooks = validHooks()
     const hookIssue = issue({
       id: 'issue-hook',
@@ -1039,29 +1039,24 @@ describe('bookbible native reviser coordinator', () => {
       activeRevision: 1,
     })
 
+    // Read-side filter strips non-actionable Hook issues from the draft.
+    expect(
+      bookBibleDraftStore.read(tmpRoot, 1)?.revisions?.[0]?.markerResult?.issues,
+    ).toEqual([])
+
     const { runtime, requests } = runtimeWithScript([
-      // if range tools were exposed the model could still "succeed" — must not start tools
       { toolCalls: [replaceCall('call-1', draftRevision(hooks), '父亲名字旁的红点', 'x', 'issue-hook')] },
     ])
     const deps = makeDeps(tmpRoot, runtime, requests)
-    const started = startBookBibleRevisionStream({
+    expect(() => startBookBibleRevisionStream({
       bookId: 'book-1',
       draftIndex: 1,
       baseRevision: 1,
       section: 'pendingHooks',
       issueId: 'issue-hook',
       prompt: '',
-    }, deps)
-    await started.done
-
-    expect(requests).toHaveLength(0) // fail closed before tool loop
-    const done = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')
-    expect(done?.[1]).toMatchObject({
-      section: 'pendingHooks',
-      status: 'conflict',
-    })
-    expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(/位置不可用|无唯一/)
-    expect(deps.revisionSessions.get(started.sessionId)?.controller.signal.aborted).toBe(true)
+    }, deps)).toThrow(/Marker issue issue-hook not found/)
+    expect(requests).toHaveLength(0)
   })
 
   it('accepts AI revise after enriching a structural Volume Map marker past empty knownMap', async () => {
@@ -1200,7 +1195,7 @@ describe('bookbible native reviser coordinator', () => {
     ]))
   })
 
-  it('fails closed for Volume Map markers without a unique semantic target', async () => {
+  it('rejects Volume Map markers without a unique semantic target before tools', async () => {
     const volumeMap = validVolumeMap()
     const volumeIssue = issue({
       id: 'mk-volume-none',
@@ -1208,6 +1203,7 @@ describe('bookbible native reviser coordinator', () => {
       evidence: '不存在的卷纲证据',
       description: '无唯一映射',
       semanticTargetAvailable: false,
+      anchor: { matchQuality: 'none' },
     })
     const base = content({ volumeMap })
     bookBibleDraftStore.write(tmpRoot, {
@@ -1235,27 +1231,23 @@ describe('bookbible native reviser coordinator', () => {
       activeRevision: 1,
     })
 
+    expect(
+      bookBibleDraftStore.read(tmpRoot, 1)?.revisions?.[0]?.markerResult?.issues,
+    ).toEqual([])
+
     const { runtime, requests } = runtimeWithScript([
       { toolCalls: [replaceCall('call-1', draftRevision(volumeMap), '主题', 'x', 'mk-volume-none')] },
     ])
     const deps = makeDeps(tmpRoot, runtime, requests)
-    const started = startBookBibleRevisionStream({
+    expect(() => startBookBibleRevisionStream({
       bookId: 'book-1',
       draftIndex: 1,
       baseRevision: 1,
       section: 'volumeMap',
       issueId: 'mk-volume-none',
       prompt: '',
-    }, deps)
-    await started.done
-
+    }, deps)).toThrow(/Marker issue mk-volume-none not found/)
     expect(requests).toHaveLength(0)
-    const done = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')
-    expect(done?.[1]).toMatchObject({
-      section: 'volumeMap',
-      status: 'conflict',
-    })
-    expect(String((done?.[1] as { reason?: string })?.reason ?? '')).toMatch(/位置不可用|无唯一/)
   })
 
   it('fails closed for V2 Story Frame without semantic provenance (no range fallback)', async () => {
@@ -1496,17 +1488,25 @@ describe('bookbible native reviser coordinator', () => {
 
   it('fails closed for legacy Hook issues without semanticSourceHash (no silent remap)', async () => {
     const hooks = validHooks()
+    const desc = parseHookDocument(hooks).sourceMap.entries.find(
+      (entry) => entry.target.section === 'pending_hooks' && entry.target.field === 'description',
+    )!
     const legacyIssue = issue({
       id: 'issue-legacy',
       section: 'pendingHooks',
       evidence: '父亲名字旁的红点',
       description: 'legacy 无 provenance',
-      // has target but no semanticSourceHash — still fail closed
+      // has target + exact span but no semanticSourceHash — still fail closed
       semanticTargetAvailable: true,
       semanticTarget: {
         section: 'pending_hooks',
         recordId: 'H001',
         field: 'description',
+      },
+      anchor: {
+        matchQuality: 'exact',
+        charStart: desc.range.from,
+        charEnd: desc.range.to,
       },
       // semanticSourceHash intentionally omitted
     })
@@ -1936,6 +1936,9 @@ describe('bookbible native reviser coordinator', () => {
   it('recovers after unauthorized semantic target then finishes reviewing', async () => {
     const hooks = validHooks()
     const hash = stableContentHash(hooks)
+    const desc = parseHookDocument(hooks).sourceMap.entries.find(
+      (entry) => entry.target.section === 'pending_hooks' && entry.target.field === 'description',
+    )!
     const authorized = {
       section: 'pending_hooks' as const,
       recordId: 'H001',
@@ -1949,6 +1952,11 @@ describe('bookbible native reviser coordinator', () => {
       semanticTargetAvailable: true,
       semanticTarget: authorized,
       semanticSourceHash: hash,
+      anchor: {
+        matchQuality: 'exact',
+        charStart: desc.range.from,
+        charEnd: desc.range.to,
+      },
     })
     const base = content({ pendingHooks: hooks })
     bookBibleDraftStore.write(tmpRoot, {
@@ -2042,6 +2050,9 @@ describe('bookbible native reviser coordinator', () => {
   it('recovers after invalid Hook value with the unchanged CAS baseline', async () => {
     const hooks = validHooks()
     const hash = stableContentHash(hooks)
+    const statusEntry = parseHookDocument(hooks).sourceMap.entries.find(
+      (entry) => entry.target.section === 'pending_hooks' && entry.target.field === 'status',
+    )!
     const target = {
       section: 'pending_hooks' as const,
       recordId: 'H001',
@@ -2055,6 +2066,11 @@ describe('bookbible native reviser coordinator', () => {
       semanticTargetAvailable: true,
       semanticTarget: target,
       semanticSourceHash: hash,
+      anchor: {
+        matchQuality: 'exact',
+        charStart: statusEntry.range.from,
+        charEnd: statusEntry.range.to,
+      },
     })
     seedDraft(tmpRoot, [hookIssue])
 

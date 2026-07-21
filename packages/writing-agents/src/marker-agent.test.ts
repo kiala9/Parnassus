@@ -62,23 +62,25 @@ describe('MarkerAgent', () => {
     expect(issues[0]?.id).toMatch(/^mk-[a-f0-9]{12}$/)
   })
 
-  it('retains Hook/volume unanchored issues but drops range-section unanchored', async () => {
+  it('drops Hook/volume issues whose evidence is absent from section text', async () => {
     const agent = new MarkerAgent()
+    // Mirrors Draft #7 v3 mk-704c0fb5fb5c: evidence only appears in audit
+    // feedback prose, not in the Volume Map / Hook section body.
     const response = JSON.stringify([
       {
         dimension: '伏笔',
         severity: 'warn',
         section: 'pendingHooks',
         evidence: '不存在的伏笔证据',
-        description: 'Hook unanchored retained as 位置不可用.',
+        description: 'Hook unanchored must not reach actionable rail.',
         suggestion: '换证据。',
       },
       {
         dimension: '卷纲',
         severity: 'info',
         section: 'volumeMap',
-        evidence: '不存在的卷纲证据',
-        description: 'volume unanchored retained.',
+        evidence: 'V001实验期、V004大学研究期、V005迷宫决策陷阱期',
+        description: 'volume feedback-only paraphrase must be dropped.',
         suggestion: '换证据。',
       },
       {
@@ -97,16 +99,31 @@ describe('MarkerAgent', () => {
         description: 'range unanchored dropped.',
         suggestion: '换证据。',
       },
+      {
+        dimension: '卷纲',
+        severity: 'warn',
+        section: 'volumeMap',
+        evidence: '第一卷：星门危机。',
+        description: 'exact local volume evidence retained.',
+        suggestion: 'ok',
+      },
     ])
 
     const issues = await agent.invoke({
-      dimensions: [{ name: '伏笔', feedback: 'x' }],
+      dimensions: [{
+        name: '卷纲',
+        score: 70,
+        feedback: 'V001实验期、V004大学研究期、V005迷宫决策陷阱期节奏不均。',
+      }],
       sections,
     }, async () => response)
 
-    expect(issues).toHaveLength(2)
-    expect(issues.map((row) => row.section).sort()).toEqual(['pendingHooks', 'volumeMap'])
-    expect(issues.every((row) => row.anchor.matchQuality === 'none')).toBe(true)
+    expect(issues).toHaveLength(1)
+    expect(issues[0]).toMatchObject({
+      section: 'volumeMap',
+      evidence: '第一卷：星门危机。',
+      anchor: { matchQuality: 'exact' },
+    })
   })
 
   it('generates stable ids for the same dimension, section, and evidence', async () => {
