@@ -1540,6 +1540,49 @@ describe('ArchitectWorkshop audit navigation', () => {
     })
   })
 
+  it('re-scrolls the same Codex name host when the audit issue is clicked again', async () => {
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+    installMusesMocks(makeV2DraftWithCodexMarker())
+    const { container } = renderWorkshop()
+
+    await within(container).findByTestId('architect-codex-draft-panel')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    const issueCard = await within(host).findByRole('button', { name: /Codex 角色名称字段定位/ })
+    await userEvent.click(issueCard)
+
+    const codexSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="codexEntries"]',
+    )
+    if (!codexSlide) throw new Error('Missing codexEntries slide')
+
+    let nameHost: HTMLElement | null = null
+    await waitFor(() => {
+      expect(codexSlide).not.toHaveAttribute('inert')
+      nameHost = codexSlide.querySelector<HTMLElement>(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="name"]',
+      )
+      expect(nameHost).not.toBeNull()
+      expect(nameHost).toHaveClass('is-semantic-target')
+    })
+
+    const callsOnNameHost = () =>
+      (scrollSpy.mock.instances as unknown as readonly unknown[])
+        .filter((instance) => instance === nameHost).length
+
+    await waitFor(() => {
+      expect(callsOnNameHost()).toBeGreaterThanOrEqual(1)
+    })
+    const afterFirstLocate = callsOnNameHost()
+
+    await userEvent.click(issueCard)
+
+    await waitFor(() => {
+      expect(callsOnNameHost()).toBe(afterFirstLocate + 1)
+    })
+  })
+
   it('opens the owning volume and target block from an Audit issue without ancestor scrolling', async () => {
     installMusesMocks(makeDraftWithVolumeMarker())
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView')
