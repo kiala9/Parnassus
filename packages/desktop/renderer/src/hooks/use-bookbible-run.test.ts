@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { useBookBibleRun } from './use-bookbible-run'
+import {
+  ARCHITECT_OUTPUT_IDLE_MS,
+  useBookBibleRun,
+} from './use-bookbible-run'
 
 interface Handlers {
   status?: (() => void) | undefined
@@ -10,29 +13,81 @@ interface Handlers {
   created?: ((p: any) => void) | undefined
   audited?: ((p: any) => void) | undefined
   error?: ((p: any) => void) | undefined
+  stream?: ((p: any) => void) | undefined
 }
 
-function installMocks(statusSequence: any[]): { handlers: Handlers; statusMock: ReturnType<typeof vi.fn> } {
+function installMocks(statusSequence: any[]): {
+  handlers: Handlers
+  statusMock: ReturnType<typeof vi.fn>
+  abortMock: ReturnType<typeof vi.fn>
+} {
   let idx = 0
   const handlers: Handlers = {}
-  const statusMock = vi.fn(() => Promise.resolve(statusSequence[Math.min(idx++, statusSequence.length - 1)]))
+  const statusMock = vi.fn(() =>
+    Promise.resolve(statusSequence[Math.min(idx++, statusSequence.length - 1)]),
+  )
+  const abortMock = vi.fn(() => Promise.resolve())
   ;(globalThis as Record<string, unknown>).window = globalThis.window ?? {}
   ;(globalThis.window as { muses?: unknown }).muses = {
-    pipeline: { status: statusMock },
+    pipeline: { status: statusMock, abort: abortMock },
     events: {
-      onPipelinePhase: (cb: any) => { handlers.phase = cb; return () => { handlers.phase = undefined } },
-      onRunEnded: (cb: any) => { handlers.ended = cb; return () => { handlers.ended = undefined } },
-      onBookBibleDraftCreated: (cb: any) => { handlers.created = cb; return () => { handlers.created = undefined } },
-      onBookBibleDraftAudited: (cb: any) => { handlers.audited = cb; return () => { handlers.audited = undefined } },
-      onRunError: (cb: any) => { handlers.error = cb; return () => { handlers.error = undefined } },
+      onPipelinePhase: (cb: any) => {
+        handlers.phase = cb
+        return () => {
+          handlers.phase = undefined
+        }
+      },
+      onRunEnded: (cb: any) => {
+        handlers.ended = cb
+        return () => {
+          handlers.ended = undefined
+        }
+      },
+      onBookBibleDraftCreated: (cb: any) => {
+        handlers.created = cb
+        return () => {
+          handlers.created = undefined
+        }
+      },
+      onBookBibleDraftAudited: (cb: any) => {
+        handlers.audited = cb
+        return () => {
+          handlers.audited = undefined
+        }
+      },
+      onRunError: (cb: any) => {
+        handlers.error = cb
+        return () => {
+          handlers.error = undefined
+        }
+      },
+      onPipelineStream: (cb: any) => {
+        handlers.stream = cb
+        return () => {
+          handlers.stream = undefined
+        }
+      },
     },
   } as any
-  return { handlers, statusMock }
+  return { handlers, statusMock, abortMock }
+}
+
+const RUNNING_STATUS = {
+  bookId: 'bk1',
+  phase: 'bookbible:drafting',
+  chapter: null,
+  chapterTag: null,
+  hasPipeline: true,
+  kind: 'bookbible-bootstrap',
+  runId: 'run-bb-1',
+  startedAt: 1_000_000,
+  lastOutputAt: 1_000_000,
 }
 
 describe('useBookBibleRun', () => {
   afterEach(() => {
     delete (globalThis.window as { muses?: unknown }).muses
+    vi.useRealTimers()
   })
 
   it('returns null when no active run', async () => {
@@ -41,33 +96,108 @@ describe('useBookBibleRun', () => {
     await waitFor(() => expect(result.current).toBeNull())
   })
 
-  it('returns running state when status reports a bookbible kind', async () => {
-    installMocks([{ bookId: 'bk1', phase: 'bookbible:drafting', chapter: null, chapterTag: null, hasPipeline: true, kind: 'bookbible-bootstrap' }])
+  it('returns running state from status timestamps (does not invent startedAt)', async () => {
+    installMocks([RUNNING_STATUS])
     const { result } = renderHook(() => useBookBibleRun())
     await waitFor(() => expect(result.current).not.toBeNull())
     expect(result.current?.kind).toBe('bookbible-bootstrap')
     expect(result.current?.status).toBe('running')
     expect(result.current?.bookId).toBe('bk1')
+    expect(result.current?.runId).toBe('run-bb-1')
+    expect(result.current?.startedAt).toBe(1_000_000)
+    expect(result.current?.lastOutputAt).toBe(1_000_000)
+    expect(result.current?.quietRemainingMs).toBeLessThanOrEqual(ARCHITECT_OUTPUT_IDLE_MS)
+  })
+
+  it('thinking delta resets quietRemainingMs toward a fresh 5min window', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    const { handlers } = installMocks([RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(result.current?.runId).toBe('run-bb-1')
+
+    act(() => {
+      vi.setSystemTime(1_000_000 + 120_000)
+      handlers.stream?.({
+        runId: 'run-bb-1',
+        stage: 'architecting',
+        agent: 'architect',
+        kind: 'thinking',
+        delta: '仍在推演',
+        seq: 1,
+      })
+    })
+
+    expect(result.current?.lastOutputAt).toBe(1_120_000)
+    expect(result.current?.quietRemainingMs).toBe(ARCHITECT_OUTPUT_IDLE_MS)
+
+    act(() => {
+      handlers.stream?.({
+        runId: 'other-run',
+        stage: 'architecting',
+        agent: 'architect',
+        kind: 'thinking',
+        delta: 'ignored',
+        seq: 2,
+      })
+    })
+    expect(result.current?.lastOutputAt).toBe(1_120_000)
   })
 
   it('F3 — transitions stage from architect to reviewer on event:bookbible-draft-created', async () => {
-    const { handlers } = installMocks([{ bookId: 'bk1', phase: 'bookbible:drafting', chapter: null, chapterTag: null, hasPipeline: true, kind: 'bookbible-bootstrap' }])
+    const { handlers } = installMocks([RUNNING_STATUS])
     const { result } = renderHook(() => useBookBibleRun())
     await waitFor(() => expect(result.current?.stage).toBe('architect'))
 
-    act(() => { handlers.created?.({ bookId: 'bk1', index: 1 }) })
+    act(() => {
+      handlers.created?.({ bookId: 'bk1', index: 1 })
+    })
     await waitFor(() => expect(result.current?.stage).toBe('reviewer'))
   })
 
-  it('F4 — returns null after event:run-ended', async () => {
+  it('F4 — returns null after matching event:run-ended', async () => {
     const { handlers } = installMocks([
-      { bookId: 'bk1', phase: 'bookbible:drafting', chapter: null, chapterTag: null, hasPipeline: true, kind: 'bookbible-bootstrap' },
+      RUNNING_STATUS,
       { bookId: 'bk1', phase: 'idle', chapter: null, chapterTag: null, hasPipeline: true },
     ])
     const { result } = renderHook(() => useBookBibleRun())
     await waitFor(() => expect(result.current).not.toBeNull())
 
-    act(() => { handlers.ended?.({ runId: 'r1', kind: 'bookbible-bootstrap', terminated: 'completed' }) })
+    act(() => {
+      handlers.ended?.({ runId: 'run-bb-1', kind: 'bookbible-bootstrap', terminated: 'completed' })
+    })
     await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('ignores stale event:run-error for a different runId', async () => {
+    const { handlers } = installMocks([RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current?.status).toBe('running'))
+
+    act(() => {
+      handlers.error?.({
+        runId: 'stale-other-run',
+        phase: 'architecting',
+        message: 'not ours',
+        retriable: false,
+      })
+    })
+    expect(result.current?.status).toBe('running')
+    expect(result.current?.error).toBeNull()
+
+    act(() => {
+      handlers.error?.({
+        runId: 'run-bb-1',
+        phase: 'architecting',
+        message: 'ours',
+        retriable: false,
+      })
+    })
+    await waitFor(() => expect(result.current?.status).toBe('errored'))
+    expect(result.current?.error).toEqual({ message: 'ours', phase: 'architecting' })
   })
 })

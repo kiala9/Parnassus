@@ -588,6 +588,8 @@ interface ActiveRunInfo {
   readonly bookId: string
   readonly kind: ActiveRunKind
   readonly startedAt: number  // Date.now()
+  /** Last non-empty text/thinking delta; mutable for BookBible quiet timer. */
+  lastOutputAt: number
   readonly controller: AbortController  // P3-2-1.5: hard abort signal source
   // chapter-specific
   readonly chapter?: number
@@ -1934,6 +1936,9 @@ export function registerPipelineHandlers(
       chapterTag: activeRun.tag ?? null,
       hasPipeline: true,
       kind: activeRun.kind,
+      runId: activeRun.runId,
+      startedAt: activeRun.startedAt,
+      lastOutputAt: activeRun.lastOutputAt,
     }
   })
 
@@ -2292,11 +2297,13 @@ export function registerPipelineHandlers(
 
       const runId = randomUUID()
       const controller = new AbortController()
+      const startedAt = Date.now()
       activeRun = {
         runId,
         bookId: current.summary.bookId,
         kind: 'chapter',
-        startedAt: Date.now(),
+        startedAt,
+        lastOutputAt: startedAt,
         controller,
         chapter: input.chapter,
         tag: input.tag ?? null,
@@ -2309,7 +2316,7 @@ export function registerPipelineHandlers(
         bookId: current.summary.bookId,
         chapter: input.chapter,
         status: 'running',
-        startedAt: activeRun.startedAt,
+        startedAt,
       })
       liveRuns.bindPipeline(runId, current.pipeline, current.summary.bookId)
 
@@ -4122,11 +4129,13 @@ async function runWithActiveRun<T>(
   const current = requireCurrent(bookId)
   const runId = randomUUID()
   const controller = new AbortController()
+  const startedAt = Date.now()
   activeRun = {
     runId,
     bookId: current.summary.bookId,
     kind,
-    startedAt: Date.now(),
+    startedAt,
+    lastOutputAt: startedAt,
     controller,
     ...(draftIndex !== undefined ? { draftIndex } : {}),
   }
@@ -4138,13 +4147,36 @@ async function runWithActiveRun<T>(
     bookId: current.summary.bookId,
     kind,
     status: 'running',
-    startedAt: activeRun.startedAt,
+    startedAt,
   })
   liveRuns.bindPipeline(runId, current.pipeline, current.summary.bookId)
 
   const win = BrowserWindow.getFocusedWindow()
     ?? BrowserWindow.getAllWindows()[0]
     ?? null
+  const broadcaster = options.broadcast ?? broadcast
+  let streamSeq = 0
+  // BookBible has no RunRecorder archive — still emit live pipeline-stream
+  // for the Architect quiet timer / header control.
+  current.pipeline.setActiveRunId(runId)
+  current.pipeline.setStreamSink((delta) => {
+    if (delta.delta.length === 0) return
+    if (activeRun?.runId !== runId) return
+    activeRun.lastOutputAt = Date.now()
+    streamSeq += 1
+    try {
+      broadcaster(win, 'event:pipeline-stream', {
+        runId,
+        stage: delta.stage,
+        agent: delta.agent,
+        kind: delta.kind,
+        delta: delta.delta,
+        seq: streamSeq,
+      })
+    } catch {
+      // Observability only — never break the agent stream.
+    }
+  })
 
   let errorReported = false
   let errorWasAbort = false
@@ -4158,6 +4190,12 @@ async function runWithActiveRun<T>(
     }
     throw error
   } finally {
+    try {
+      current.pipeline.setStreamSink(null)
+      current.pipeline.setActiveRunId(null)
+    } catch {
+      // best-effort cleanup
+    }
     const terminated: 'completed' | 'aborted' | 'errored' =
       (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
       : errorReported ? 'errored'
@@ -4185,7 +4223,7 @@ async function runWithActiveRun<T>(
       kind,
       win,
       terminated,
-      options.broadcast ?? broadcast,
+      broadcaster,
     )
   }
 }
@@ -5247,11 +5285,13 @@ function launchRecoveryRun(args: {
 }): void {
   const { runId, meta } = args
   const controller = new AbortController()
+  const startedAt = Date.now()
   activeRun = {
     runId,
     bookId: args.current.summary.bookId,
     kind: 'chapter',
-    startedAt: Date.now(),
+    startedAt,
+    lastOutputAt: startedAt,
     controller,
     chapter: meta.chapter,
     tag: meta.tag ?? null,

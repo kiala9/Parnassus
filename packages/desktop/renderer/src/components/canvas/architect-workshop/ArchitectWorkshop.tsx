@@ -19,6 +19,7 @@ import type {
 import {
   useBookBibleDrafts,
 } from '../../../hooks/use-bookbible-drafts'
+import { useBookBibleRun } from '../../../hooks/use-bookbible-run'
 import { useWorkshopAuditTab } from '../../../hooks/useWorkshopAuditTab'
 import {
   IconCheck,
@@ -27,6 +28,7 @@ import {
   IconSparkle,
   IconX,
 } from '../../icons'
+import { ArchitectRunControl } from './ArchitectRunControl'
 
 import { DraftStrip } from './DraftStrip'
 import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
@@ -233,6 +235,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     invalidateDraft,
     requestRevisionReaudit,
   } = useBookBibleDrafts(bookId)
+  const bookbibleRun = useBookBibleRun()
+  const activeBookBibleRun =
+    bookbibleRun !== null
+    && bookbibleRun.status === 'running'
+    && bookbibleRun.bookId === bookId
+      ? bookbibleRun
+      : null
   const [activeDraft, setActiveDraft] = useState<BookBibleDraftWithDiff | null>(null)
   const {
     tab: auditTabEntry,
@@ -1591,6 +1600,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             <span>查看评审</span>
           </button>
         )}
+        {activeBookBibleRun ? <ArchitectRunControl state={activeBookBibleRun} /> : null}
       </header>
 
       {drafts.length > 0 && (

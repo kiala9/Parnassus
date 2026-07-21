@@ -2076,6 +2076,81 @@ describe('pipeline:status (Bug 1 — derive idle from activeRun)', () => {
 
     void cyclePromise
   })
+
+  it('BookBible sink emits event:pipeline-stream and status timestamps', async () => {
+    const { bookManager } = await import('../book/book-manager')
+    const bookId = 'bk1'
+    let capturedSink: ((delta: {
+      agent: string
+      stage: string
+      kind: 'text' | 'thinking'
+      delta: string
+    }) => void) | null = null
+    const pipeline = {
+      ...makeBookBibleCyclePipeline(),
+      createBook: vi.fn(() => new Promise(() => {})),
+      setStreamSink: vi.fn((sink: typeof capturedSink) => {
+        capturedSink = sink
+      }),
+      setActiveRunId: vi.fn(),
+    }
+    const current = {
+      summary: makeBookSummary(bookId, '/tmp/bk1'),
+      pipeline: pipeline as unknown as Pipeline,
+    }
+    vi.mocked(bookManager.getCurrent).mockReturnValue(current as any)
+    vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
+
+    const cyclePromise = handlers.get('pipeline:bootstrap-architect-cycle')!(null, { bookId })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(pipeline.setActiveRunId).toHaveBeenCalledWith(expect.any(String))
+    expect(pipeline.setStreamSink).toHaveBeenCalled()
+    expect(capturedSink).toBeTypeOf('function')
+
+    const before = (await handlers.get('pipeline:status')!(null, undefined)) as PipelineStatus
+    expect(before.runId).toEqual(expect.any(String))
+    expect(before.startedAt).toEqual(expect.any(Number))
+    expect(before.lastOutputAt).toBe(before.startedAt)
+
+    const runId = before.runId!
+    capturedSink!({
+      agent: 'architect',
+      stage: 'architecting',
+      kind: 'thinking',
+      delta: '推演中',
+    })
+
+    expect(fakeBroadcast).toHaveBeenCalledWith(
+      null,
+      'event:pipeline-stream',
+      expect.objectContaining({
+        runId,
+        stage: 'architecting',
+        agent: 'architect',
+        kind: 'thinking',
+        delta: '推演中',
+        seq: 1,
+      }),
+    )
+
+    const after = (await handlers.get('pipeline:status')!(null, undefined)) as PipelineStatus
+    expect(after.runId).toBe(runId)
+    expect(after.lastOutputAt).toBeGreaterThanOrEqual(after.startedAt!)
+
+    capturedSink!({
+      agent: 'architect',
+      stage: 'architecting',
+      kind: 'text',
+      delta: '',
+    })
+    const streamCalls = fakeBroadcast.mock.calls.filter((c) => c[1] === 'event:pipeline-stream')
+    expect(streamCalls).toHaveLength(1)
+
+    await handlers.get('pipeline:abort')!(null, { runId })
+    void cyclePromise
+  })
 })
 
 describe('event:run-ended (B11 — universal cycle finalization)', () => {
@@ -7962,7 +8037,9 @@ function makeBookBibleCyclePipeline(): BookBibleCyclePipeline {
     rejectBookBible: vi.fn((_reason: string, _decidedBy?: string): void => {}),
     invokeFoundationReviewer: vi.fn(async () => mockMainResult()),
     phase: vi.fn((): ReturnType<Pipeline['phase']> => 'idle'),
-  }
+    setStreamSink: vi.fn(),
+    setActiveRunId: vi.fn(),
+  } as unknown as BookBibleCyclePipeline
 }
 
 function broadcastChannels(): unknown[] {

@@ -109,6 +109,20 @@
 .aw-icon{font-size:18px;line-height:1}
 .aw-title{flex:1}
 .aw-retry-hint{font:400 11px var(--font-sans);color:var(--text-4)}
+.aw-run-control{
+  display:inline-flex;align-items:center;gap:8px;
+  margin-left:auto;flex-shrink:0;
+  font:500 11px/1 var(--font-mono);color:var(--text-3);
+  letter-spacing:.02em;
+}
+.aw-run-elapsed{color:var(--text-2)}
+.aw-run-quiet{color:var(--text-4)}
+.aw-run-abort{
+  width:22px;height:22px;min-width:22px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  font:500 10px var(--font-sans);color:var(--text-3);
+}
+.aw-run-abort:disabled{opacity:.55;cursor:wait;min-width:auto;padding:0 6px;width:auto}
 
 .aw-drafts-wrap{
   position:relative;flex-shrink:0;

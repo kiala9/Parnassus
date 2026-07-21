@@ -125,6 +125,12 @@ export interface PipelineStatus {
   hasPipeline: boolean
   /** P3-2-1: present when activeRun is set. Used by drawer + chip for kind-aware rendering. */
   kind?: ActiveRunKind
+  /** Present while an active run is in flight (chapter or bookbible). */
+  runId?: string
+  /** Epoch ms when the active run started. */
+  startedAt?: number
+  /** Epoch ms of the last non-empty Architect/agent text|thinking delta. */
+  lastOutputAt?: number
 }
 
 export interface FileEntry {

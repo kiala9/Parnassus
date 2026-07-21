@@ -82,7 +82,7 @@ declare global {
         resolveStoryConflict: (
           input: IpcRequest['pipeline:resolve-story-conflict'],
         ) => Promise<IpcResponse['pipeline:resolve-story-conflict']>
-        abort: () => Promise<void>
+        abort: (input?: IpcRequest['pipeline:abort']) => Promise<void>
         purgeStagedRun: (
           runId: string,
         ) => Promise<IpcResponse['pipeline:purge-staged-run']>
