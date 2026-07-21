@@ -71,6 +71,8 @@ export class CodexProposalResolutionError extends Error {
  * - current == proposed → noop (already applied; no version bump intent)
  * - current == base (path unchanged) → apply, rebase expectedVersion to current.version
  * - current != base AND current != proposed → conflict (divergent edit)
+ * - appendUnique is monotonic: if the value is absent on current, apply even when
+ *   sibling unique values landed since base (no false divergent_path_edit)
  * - edit-then-accept is based on current and therefore intentionally bypasses
  *   the old baseline comparison while retaining OCC on current.version
  *
@@ -232,8 +234,13 @@ export function planCodexProposalFieldResolution(
     };
   }
 
-  // Divergent: both current and proposed moved away from base on this path
-  if (!deepEqual(currentValue, baseValue) && !deepEqual(currentValue, proposedValue)) {
+  // Divergent set/unset: both current and proposed moved away from base on this path.
+  // appendUnique skips this — sibling unique appends since base are not conflicts.
+  if (
+    op.op !== "appendUnique"
+    && !deepEqual(currentValue, baseValue)
+    && !deepEqual(currentValue, proposedValue)
+  ) {
     return {
       status: "conflict",
       reason: "divergent_path_edit",
@@ -246,6 +253,7 @@ export function planCodexProposalFieldResolution(
 
   // Path unchanged since base (unrelated version bumps ok) → apply with OCC on current
   // OR current somehow equals base but not proposed (normal apply)
+  // OR appendUnique with value still absent on a diverged array
   const rebased = current.version !== intent.expectedVersion;
   const nextIntent = parseResolvedIntent({
     ...intent,

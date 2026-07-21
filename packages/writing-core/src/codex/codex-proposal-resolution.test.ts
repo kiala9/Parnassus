@@ -305,6 +305,73 @@ describe("planCodexProposalFieldResolution", () => {
     }
   });
 
+  it("appendUnique applies despite sibling unique values landing since base (no false 3-way conflict)", () => {
+    const base = char(1, "旧京", {
+      data: {
+        ...char(1, "旧京").data,
+        knownInfo: ["A"],
+      },
+    });
+    const current = char(2, "旧京", {
+      data: {
+        ...char(2, "旧京").data,
+        knownInfo: ["A", "B"],
+      },
+    });
+    const intent: Extract<CodexMutationIntent, { action: "update" }> = {
+      ...updateIntent(1, 1, "皇城"),
+      patch: {
+        kind: "character",
+        ops: [{ op: "appendUnique", field: "data.knownInfo", value: "C" }],
+      },
+      evidence: {
+        note: "learned C",
+        refs: ["characterActions/0"],
+        field: "data.knownInfo",
+      },
+    };
+    const r = planCodexProposalFieldResolution({ current, base, intent });
+    expect(r.status).toBe("apply");
+    if (r.status === "apply") {
+      expect(r.rebased).toBe(true);
+      expect(r.intent.expectedVersion).toBe(2);
+      expect(r.intent.patch.ops[0]).toEqual({
+        op: "appendUnique",
+        field: "data.knownInfo",
+        value: "C",
+      });
+    }
+  });
+
+  it("appendUnique still noops when current already holds the unique value after sibling growth", () => {
+    const base = char(1, "旧京", {
+      data: {
+        ...char(1, "旧京").data,
+        knownInfo: ["A"],
+      },
+    });
+    const current = char(2, "旧京", {
+      data: {
+        ...char(2, "旧京").data,
+        knownInfo: ["A", "B", "C"],
+      },
+    });
+    const intent: Extract<CodexMutationIntent, { action: "update" }> = {
+      ...updateIntent(1, 1, "皇城"),
+      patch: {
+        kind: "character",
+        ops: [{ op: "appendUnique", field: "data.knownInfo", value: "C" }],
+      },
+      evidence: {
+        note: "learned C",
+        refs: ["characterActions/0"],
+        field: "data.knownInfo",
+      },
+    };
+    const r = planCodexProposalFieldResolution({ current, base, intent });
+    expect(r.status).toBe("noop");
+  });
+
   it("applies without rebase flag when expectedVersion already matches current", () => {
     const base = char(2, "旧京");
     const current = char(2, "旧京");
