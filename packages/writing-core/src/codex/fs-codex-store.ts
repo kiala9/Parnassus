@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   CodexEntrySchema,
@@ -1426,9 +1426,10 @@ export class CodexStore {
   /**
    * Best-effort id from a retained forensic artifact (valid-but-misfiled JSON,
    * or schema-invalid JSON that still carries `id`). Broken bytes → undefined.
-   * Reads only when the path is canonically inside this book's corruptDir —
-   * legacy meta may point at absolute paths outside; blockers still report
-   * those paths, but entryId extraction must not follow them.
+   * Reads only when the path is lexically inside this book's corruptDir **and**
+   * the filesystem object is a real regular file (lstat): reject a symlinked
+   * corruptDir and reject symlink / non-regular candidates so readFileSync
+   * cannot follow a link to external JSON. Blockers still report the path.
    */
   private tryReadForensicEntryId(forensicPath: string): string | undefined {
     try {
@@ -1436,7 +1437,25 @@ export class CodexStore {
       // dest is interpreted under corruptDir.
       const candidate = resolve(this.corruptDir(), forensicPath);
       if (!this.isResolvedPathInsideCorruptDir(candidate)) return undefined;
-      if (!existsSync(candidate)) return undefined;
+
+      const corruptRoot = resolve(this.corruptDir());
+      let corruptSt: ReturnType<typeof lstatSync>;
+      try {
+        corruptSt = lstatSync(corruptRoot);
+      } catch {
+        return undefined;
+      }
+      if (corruptSt.isSymbolicLink() || !corruptSt.isDirectory()) return undefined;
+
+      let fileSt: ReturnType<typeof lstatSync>;
+      try {
+        fileSt = lstatSync(candidate);
+      } catch {
+        return undefined;
+      }
+      // lstat: symlink → not a regular file; do not follow with readFileSync.
+      if (fileSt.isSymbolicLink() || !fileSt.isFile()) return undefined;
+
       const raw = JSON.parse(readFileSync(candidate, "utf8")) as unknown;
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
       const id = (raw as { id?: unknown }).id;

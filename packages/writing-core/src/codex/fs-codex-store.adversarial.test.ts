@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +24,16 @@ function makeRoot(prefix: string): string {
   const root = mkdtempSync(join(tmpdir(), prefix));
   roots.push(root);
   return root;
+}
+
+function isSymlinkPermissionError(error: unknown): boolean {
+  return (
+    typeof error === "object"
+    && error !== null
+    && "code" in error
+    && ((error as { code: unknown }).code === "EPERM"
+      || (error as { code: unknown }).code === "EACCES")
+  );
 }
 
 describe("CodexStore adversarial OCC/readiness surface", () => {
@@ -177,6 +188,55 @@ describe("CodexStore adversarial OCC/readiness surface", () => {
       CodexStore.load(root)
         .listReadinessBlockers()
         .some((b) => b.entryId === "codex:glossary:must-not-leak"),
+    ).toBe(false);
+  });
+
+  it("does not follow a symlink artifact inside corruptDir for entryId", (context) => {
+    const root = makeRoot("codex-forensic-symlink-");
+    const outside = makeRoot("codex-forensic-symlink-out-");
+    const codexDir = join(root, ".swarm", "codex");
+    const corruptDir = join(codexDir, ".corrupt");
+    mkdirSync(corruptDir, { recursive: true });
+    const externalPath = join(outside, "leaked-via-symlink.json");
+    writeFileSync(
+      externalPath,
+      JSON.stringify({
+        id: "codex:glossary:symlink-leak",
+        kind: "glossary",
+        name: "leaked",
+        version: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        data: { fields: {} },
+      }),
+      "utf8",
+    );
+    const basename = codexEntryFilename("codex:glossary:claimed");
+    const linkPath = join(corruptDir, `${basename}.1-abc.corrupt`);
+    try {
+      symlinkSync(externalPath, linkPath);
+    } catch (error) {
+      if (isSymlinkPermissionError(error)) {
+        context.skip();
+        return;
+      }
+      throw error;
+    }
+    writeFileSync(
+      join(codexDir, ".forensic-active.json"),
+      JSON.stringify({ [basename]: linkPath }),
+      "utf8",
+    );
+
+    const retained = CodexStore.load(root)
+      .listReadinessBlockers()
+      .find((b) => b.code === "forensic_retained");
+    expect(retained?.forensicPath).toBe(linkPath);
+    expect(retained?.entryId).toBeUndefined();
+    expect(
+      CodexStore.load(root)
+        .listReadinessBlockers()
+        .some((b) => b.entryId === "codex:glossary:symlink-leak"),
     ).toBe(false);
   });
 
