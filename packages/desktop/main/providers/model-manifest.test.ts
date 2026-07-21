@@ -57,6 +57,19 @@ describe('versioned model manifest', () => {
     expect(unknown.reasoning).toBeUndefined()
   })
 
+  it('enrichLiveModels collapses duplicate live IDs into a first-seen set', () => {
+    const enriched = enrichLiveModels(
+      'openai',
+      ['gpt-5', 'brand-new', 'gpt-5', 'brand-new', 'gpt-5'],
+      'openai-responses',
+    )
+    expect(enriched.map((m) => m.slug)).toEqual(['gpt-5', 'brand-new'])
+    expect(enriched).toHaveLength(2)
+    expect(enriched[0]?.metadataStatus).toBe('complete')
+    expect(enriched[1]?.metadataStatus).toBe('partial')
+    expect(enriched[1]?.reasoning).toBeUndefined()
+  })
+
   it('manifestFallbackDescriptors returns source manifest rows', () => {
     const fallback = manifestFallbackDescriptors('xai')
     expect(fallback.length).toBeGreaterThan(0)

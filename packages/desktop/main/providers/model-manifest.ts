@@ -158,8 +158,9 @@ export function manifestFallbackDescriptors(providerId: string): ModelDescriptor
 }
 
 /**
- * Live IDs are the exact available set. Enrich matching IDs from the manifest;
- * never append a manifest-only model that live did not return.
+ * Live IDs are the exact available **set**. Enrich matching IDs from the
+ * manifest; never append a manifest-only model that live did not return.
+ * Duplicate live IDs are collapsed (first-seen order) so the catalog is a set.
  */
 export function enrichLiveModels(
   providerId: string,
@@ -169,7 +170,14 @@ export function enrichLiveModels(
   const bySlug = new Map(
     MODEL_MANIFEST.filter((row) => row.provider === providerId).map((row) => [row.slug, row]),
   )
-  return liveSlugs.map((slug) => {
+  const seen = new Set<string>()
+  const uniqueSlugs: string[] = []
+  for (const slug of liveSlugs) {
+    if (seen.has(slug)) continue
+    seen.add(slug)
+    uniqueSlugs.push(slug)
+  }
+  return uniqueSlugs.map((slug) => {
     const row = bySlug.get(slug)
     if (row) {
       return {

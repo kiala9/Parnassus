@@ -262,6 +262,22 @@ describe('buildLiveCatalogResult live∪enrich / fallback', () => {
     }
   })
 
+  it('live success dedupes repeated IDs into a usable set', () => {
+    const result = buildLiveCatalogResult({
+      providerId: 'openai',
+      transport: 'openai-responses',
+      live: {
+        ok: true,
+        slugs: ['gpt-5', 'totally-new', 'gpt-5', 'totally-new'],
+        latencyMs: 8,
+      },
+    })
+    expect(result.status).toBe('live')
+    if (result.status === 'live') {
+      expect(result.models.map((m) => m.slug)).toEqual(['gpt-5', 'totally-new'])
+    }
+  })
+
   it('live failure returns manifest fallback + warning + category', () => {
     const result = buildLiveCatalogResult({
       providerId: 'xai',
