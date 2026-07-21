@@ -11,7 +11,10 @@ export interface UseBookBibleDraftsResult {
   finalIndex: number | null
   loading: boolean
   draftCache: Map<number, BookBibleDraftWithDiff>
-  openDraft: (index: number) => Promise<BookBibleDraftWithDiff | null>
+  openDraft: (
+    index: number,
+    options?: { force?: boolean },
+  ) => Promise<BookBibleDraftWithDiff | null>
   refresh: () => Promise<void>
   /**
    * Drop a cached draft body so the next openDraft force-reads from main.
@@ -58,10 +61,17 @@ export function useBookBibleDrafts(bookId: string | null): UseBookBibleDraftsRes
   }, [])
 
   const openDraft = useCallback(
-    async (index: number): Promise<BookBibleDraftWithDiff | null> => {
+    async (
+      index: number,
+      options?: { force?: boolean },
+    ): Promise<BookBibleDraftWithDiff | null> => {
       if (bookId === null) return null
-      const cached = cacheRef.current.get(index)
-      if (cached) return cached
+      if (options?.force) {
+        cacheRef.current.delete(index)
+      } else {
+        const cached = cacheRef.current.get(index)
+        if (cached) return cached
+      }
       const draft = await window.muses?.pipeline.readBookBibleDraft(bookId, index)
       if (draft) cacheRef.current.set(index, draft)
       return draft ?? null

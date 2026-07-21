@@ -1862,6 +1862,62 @@ describe('ArchitectWorkshop resolved-abort does not open audit', () => {
     expect(within(container).getByRole('tablist', { name: '正文五节' })).toBeInTheDocument()
   })
 
+  it('force-rereads cached empty generating V1 draft after run-ended to surface stalled content', async () => {
+    // Real fixture shape (draft-7): empty generating body + progress sidecar with
+    // stalled:true and complete V1 sections. An earlier empty openDraft must not
+    // stick in the renderer cache after the run ends.
+    const empty = makeEmptyGeneratingV1Draft()
+    const storyFrameText = 'V1 hydrated story frame from progress sidecar — 理性与世界'
+    const hydrated: BookBibleDraftWithDiff = {
+      ...empty,
+      stalled: true,
+      architectOutput: {
+        storyFrame: storyFrameText,
+        volumeMap: 'volume hydrated',
+        roles: 'roles hydrated',
+        bookRules: 'rules hydrated',
+        pendingHooks: 'hooks hydrated',
+      },
+      sectionProgress: {
+        storyFrame: 'complete',
+        volumeMap: 'complete',
+        roles: 'complete',
+        bookRules: 'complete',
+        pendingHooks: 'complete',
+      },
+    }
+    let serveHydrated = false
+    let readCount = 0
+    installGeneratingDraftMocks(empty)
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => {
+      readCount += 1
+      return serveHydrated ? hydrated : empty
+    })
+
+    const { container } = renderWorkshop()
+    await waitFor(() => {
+      expect(within(container).getByText(/0 字/)).toBeInTheDocument()
+    })
+    expect(within(container).getAllByText('(空)').length).toBeGreaterThan(0)
+    const readsBeforeEnd = readCount
+    expect(readsBeforeEnd).toBeGreaterThanOrEqual(1)
+
+    const runEndedCb = vi.mocked(window.muses!.events.onRunEnded).mock.calls.at(-1)?.[0]
+    expect(runEndedCb).toBeTypeOf('function')
+    serveHydrated = true
+    await act(async () => {
+      runEndedCb?.({
+        runId: 'run-stalled-1',
+        kind: 'bookbible-bootstrap',
+        terminated: 'errored',
+      })
+    })
+
+    await within(container).findByText(storyFrameText)
+    expect(await screen.findByRole('button', { name: /继续生成/ })).toBeInTheDocument()
+    expect(readCount).toBeGreaterThan(readsBeforeEnd)
+  })
+
   it('active-draft effect catches openDraft rejection without clearing live draft', async () => {
     const empty = makeEmptyGeneratingV2Draft()
     installGeneratingDraftMocks(empty)

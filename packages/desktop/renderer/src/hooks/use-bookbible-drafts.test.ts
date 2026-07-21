@@ -136,6 +136,21 @@ describe('useBookBibleDrafts', () => {
     expect(readMock).toHaveBeenCalledTimes(1)
   })
 
+  it('openDraft({ force: true }) bypasses cache and re-reads', async () => {
+    const { readMock } = installMocks({
+      drafts: [{ index: 1, status: 'generating', createdAt: '2026-05-25T00:00:00Z' }],
+      finalIndex: null,
+      nextIndex: 2,
+    })
+    const { result } = renderHook(() => useBookBibleDrafts('bk1'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    await act(async () => {
+      await result.current.openDraft(1)
+      await result.current.openDraft(1, { force: true })
+    })
+    expect(readMock).toHaveBeenCalledTimes(2)
+  })
+
   it('F6 — refreshes and clears cache when event:bookbible-draft-deleted fires', async () => {
     const { handlers, listMock } = installMocks({
       drafts: [

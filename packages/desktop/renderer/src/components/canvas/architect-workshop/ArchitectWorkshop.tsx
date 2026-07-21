@@ -567,7 +567,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     // bust cache so openDraft force-reads the updated revision body.
     invalidateDraft(activeIndex)
     await refresh()
-    const draft = await openDraft(activeIndex)
+    const draft = await openDraft(activeIndex, { force: true })
     if (draft) setActiveDraft(draft)
     return draft ?? null
   }, [activeIndex, invalidateDraft, openDraft, refresh])
@@ -578,7 +578,10 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     setWorkingFormatReport(undefined)
     clearFormatRepairLifecycle()
     clearCodexRepair()
-    void openDraft(activeIndex).then(
+    // Generating drafts hydrate from a progress sidecar that can fill in after
+    // an earlier empty body was cached — always bypass cache on select/mount.
+    const force = activeStatus === 'generating'
+    void openDraft(activeIndex, force ? { force: true } : undefined).then(
       (d) => {
         // Never replace a live draft with null — section-complete + hydration
         // races used to wipe event-merged sectionBuffers this way.
@@ -770,12 +773,39 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         e.kind === 'bookbible-reaudit'
       ) {
         dispatch({ type: 'BACKEND_RUN_ENDED' })
+        // Progress sidecar may have been marked stalled with full section
+        // bodies after an empty generating draft was cached — force reread.
+        if (activeIndex !== null) {
+          invalidateDraft(activeIndex)
+          void openDraft(activeIndex, { force: true }).then(
+            (draft) => {
+              if (draft) setActiveDraft(draft)
+            },
+            (err: unknown) => {
+              console.warn('[ArchitectWorkshop] post-run draft refresh failed', err)
+            },
+          )
+        }
       }
     })
     const offCreated = window.muses?.events.onBookBibleDraftCreated((p) => {
       if (p.bookId !== bookId) return
       if (state.mode === 'running' || state.mode === 'bootstrapping') {
         dispatch({ type: 'SELECT_DRAFT', index: p.index })
+      }
+      // Stalled rebroadcasts reuse draft-created; force-hydrate the selected
+      // generating draft even when the index did not change.
+      if (activeIndex === p.index || state.mode === 'running' || state.mode === 'bootstrapping') {
+        const index = p.index
+        invalidateDraft(index)
+        void openDraft(index, { force: true }).then(
+          (draft) => {
+            if (draft) setActiveDraft(draft)
+          },
+          (err: unknown) => {
+            console.warn('[ArchitectWorkshop] draft-created refresh failed', err)
+          },
+        )
       }
     })
     const offSection = window.muses?.events.onBookBibleSectionCompleted((p) => {
@@ -802,7 +832,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       }))
       invalidateDraft(p.index)
       if (p.index === activeIndex) {
-        void openDraft(p.index).then(
+        void openDraft(p.index, { force: true }).then(
           (draft) => {
             if (draft) {
               setActiveDraft(draft)
