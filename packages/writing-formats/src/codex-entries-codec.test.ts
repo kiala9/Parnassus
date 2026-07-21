@@ -149,6 +149,117 @@ describe("codex-entries-codec", () => {
     expect(serializeArchitectCodexEntries(parsed.document)).toBe(text);
   });
 
+  it("maps every phase-1 scalar allowlist field and never maps deep/list fields", () => {
+    const entries: ArchitectCodexEntries = [
+      {
+        id: "codex:character:lin",
+        kind: "character",
+        name: "林澈",
+        description: "传记",
+        notes: "备忘",
+        data: {
+          role: "protagonist",
+          currentLocation: "京城",
+          currentState: "负伤",
+          contrastDetail: "外冷内热",
+          legacyRoleContent: "旧角色卡",
+          behavioralConstraints: ["不杀无辜"],
+          knownInfo: ["知晓血脉"],
+          unknownInfo: ["不知幕后"],
+          weaknesses: ["心软"],
+          blindSpots: ["轻信旧友"],
+        },
+      },
+    ];
+    const text = serializeArchitectCodexEntries(entries);
+    const map = buildCodexEntriesSourceMap(entries);
+    const fields = map.entries
+      .filter(
+        (e) =>
+          e.target.section === "codex_entries"
+          && e.target.entryId === "codex:character:lin",
+      )
+      .map((e) => e.target.field)
+      .sort();
+    expect(fields).toEqual([
+      "data.contrastDetail",
+      "data.currentLocation",
+      "data.currentState",
+      "data.legacyRoleContent",
+      "data.role",
+      "description",
+      "name",
+      "notes",
+    ].sort());
+    // Deep/list CharacterCodexData paths must stay unavailable (no nearest-map).
+    for (const forbidden of [
+      "data.behavioralConstraints",
+      "data.knownInfo",
+      "data.unknownInfo",
+      "data.weaknesses",
+      "data.blindSpots",
+      "data.motivation",
+      "data.voice",
+    ]) {
+      expect(fields).not.toContain(forbidden);
+    }
+    for (const field of fields) {
+      const entry = map.entries.find(
+        (e) =>
+          e.target.section === "codex_entries"
+          && e.target.entryId === "codex:character:lin"
+          && e.target.field === field,
+      )!;
+      const hit = resolveSemanticTargetFromSourceMap(map, {
+        charStart: entry.range.from,
+        charEnd: entry.range.to,
+        matchQuality: "exact",
+      });
+      expect(hit.available).toBe(true);
+      expect(hit.target).toEqual({
+        section: "codex_entries",
+        entryId: "codex:character:lin",
+        kind: "character",
+        field,
+      });
+      // Slice must be the actual serialized token on the section text.
+      expect(text.slice(entry.range.from, entry.range.to).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("ambiguous multi-entry containment on codex character map is fail-closed (no nearest)", () => {
+    const entries = sampleEntries().slice(0, 1);
+    const text = serializeArchitectCodexEntries(entries);
+    const map = buildCodexEntriesSourceMap(entries);
+    const name = map.entries.find(
+      (e) =>
+        e.target.section === "codex_entries" && e.target.field === "name",
+    )!;
+    const mid = Math.floor((name.range.from + name.range.to) / 2);
+    const synthetic = {
+      ...map,
+      contentHash: stableContentHash(text),
+      entries: [
+        ...map.entries,
+        {
+          target: {
+            section: "codex_entries" as const,
+            entryId: "codex:character:shen",
+            kind: "character" as const,
+            field: "description" as const,
+          },
+          range: { from: name.range.from - 2, to: name.range.to + 2, line: 1, column: 1 },
+        },
+      ],
+    };
+    const result = resolveSemanticTargetFromSourceMap(synthetic, {
+      matchQuality: "exact",
+      charStart: mid,
+      charEnd: mid,
+    });
+    expect(result).toEqual({ available: false, reason: "ambiguous" });
+  });
+
   it("maps ranges against actual valid non-canonical JSON (not re-serialized canonical)", () => {
     // Valid schema payload, but key order / spacing differ from serializeArchitectCodexEntries.
     const nonCanonical = `[
