@@ -206,6 +206,39 @@ describe("planCodexSeed + legacyRuntimeId + applyBatchForSeed (P9·SEED)", () =>
     expect(after.data).toMatchObject({ text: "用户文本", revealChapter: 5 });
   });
 
+  it("A: empty world_rule raw is patchMissing from bookRules; non-empty raw stays alreadyCovered", () => {
+    const store = tmpStore();
+    store.upsert({
+      kind: "world_rule",
+      id: "codex:world_rule:book-rules",
+      name: "Book Rules",
+      description: "envelope-wr",
+      legacyKeys: ["bookBible/bookRules"],
+      data: { ruleType: "general", scope: "universal", constraints: [], raw: "   " },
+    }, "manual");
+    const s = fixture();
+    const plan = planCodexSeed(s, store.list());
+    const patch = plan.patchMissing.find((p) => p.id === "codex:world_rule:book-rules");
+    expect(patch).toBeDefined();
+    expect(plan.alreadyCovered).not.toContain("codex:world_rule:book-rules");
+    expect(plan.preservedManual).toContain("codex:world_rule:book-rules");
+    expect(patch).toMatchObject({
+      name: "Book Rules",
+      description: "envelope-wr",
+      data: { raw: "战力上限：化神。" },
+    });
+
+    applyPlan(store, plan);
+    const after = store.get("codex:world_rule:book-rules")!;
+    expect(after.description).toBe("envelope-wr");
+    expect(after.source).toBe("manual");
+    expect(after.data).toMatchObject({ raw: "战力上限：化神。" });
+
+    const covered = planCodexSeed(s, store.list());
+    expect(covered.patchMissing.some((p) => p.id === "codex:world_rule:book-rules")).toBe(false);
+    expect(covered.alreadyCovered).toContain("codex:world_rule:book-rules");
+  });
+
   it("B: secret legacyRuntimeId strips codex:secret: when legacyKeys absent", () => {
     const entry = {
       kind: "secret" as const,

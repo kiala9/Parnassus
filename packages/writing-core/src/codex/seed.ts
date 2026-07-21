@@ -159,7 +159,12 @@ export function planCodexSeed(
       });
     } else {
       if (existing.source === "manual") preservedManual.push(WORLD_RULE_ID);
-      if (claimPlanned(WORLD_RULE_ID)) alreadyCovered.push(WORLD_RULE_ID);
+      const patched = patchWorldRuleBookRulesInput(existing, bookRules);
+      if (patched) {
+        if (claimPlanned(WORLD_RULE_ID)) patchMissing.push(patched);
+      } else if (claimPlanned(WORLD_RULE_ID)) {
+        alreadyCovered.push(WORLD_RULE_ID);
+      }
     }
   }
 
@@ -463,6 +468,22 @@ function patchHookInput(
   }
   if (!changed) return null;
   return preserveEnvelope(entry, nextData);
+}
+
+/**
+ * Patch missing book-rules raw only. Non-empty raw is already covered —
+ * never overwrite author/manual content.
+ */
+function patchWorldRuleBookRulesInput(
+  entry: Extract<CodexEntry, { kind: "world_rule" }>,
+  bookRules: string,
+): CodexEntryInput | null {
+  const currentRaw = typeof entry.data.raw === "string" ? entry.data.raw.trim() : "";
+  if (currentRaw.length > 0) return null;
+  return preserveEnvelope(entry, {
+    ...entry.data,
+    raw: bookRules,
+  });
 }
 
 /**
