@@ -45,13 +45,12 @@ export function parseArchitectCodexEntries(
     throw new Error("codex_entries: invalid JSON");
   }
   const document = ArchitectCodexEntriesSchema.parse(raw);
-  const canonical = serializeArchitectCodexEntries(document);
-  // Prefer mapping ranges against the text the caller actually holds when it
-  // already is canonical; otherwise map against canonical form.
-  const mapSource = source === canonical ? source : canonical;
+  // Always map ranges + contentHash against the actual section text the
+  // Marker/Auditor anchor was computed on. Re-serializing to canonical key
+  // order/spacing would shift offsets and break resolveBookBibleSemanticTarget.
   return {
     document,
-    sourceMap: buildCodexEntriesSourceMapFromText(document, mapSource),
+    sourceMap: buildCodexEntriesSourceMapFromText(document, source),
   };
 }
 
@@ -67,25 +66,23 @@ function makeCharacterTarget(
   };
 }
 
-function findAllIndices(source: string, needle: string): number[] {
-  const hits: number[] = [];
-  let from = 0;
-  while (from < source.length) {
-    const index = source.indexOf(needle, from);
-    if (index < 0) break;
-    hits.push(index);
-    from = index + Math.max(needle.length, 1);
-  }
-  return hits;
-}
-
-/** Object span that owns a unique `"id": "<entryId>"` occurrence. */
+/**
+ * Object span that owns a unique `"id": <entryId>` occurrence.
+ * Whitespace after `:` is flexible so non-canonical pretty/minified JSON still maps.
+ */
 function findEntryObjectSpan(
   source: string,
   entryId: string,
 ): { readonly from: number; readonly to: number } | null {
-  const idNeedle = `"id": ${JSON.stringify(entryId)}`;
-  const hits = findAllIndices(source, idNeedle);
+  const idRe = new RegExp(
+    `"id"\\s*:\\s*${escapeRegExp(JSON.stringify(entryId))}`,
+    "g",
+  );
+  const hits: number[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = idRe.exec(source)) !== null) {
+    hits.push(match.index);
+  }
   if (hits.length !== 1) return null;
 
   const idPos = hits[0]!;

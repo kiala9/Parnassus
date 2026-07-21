@@ -148,4 +148,68 @@ describe("codex-entries-codec", () => {
     expect(parsed.document[0]?.id).toBe("codex:character:shen");
     expect(serializeArchitectCodexEntries(parsed.document)).toBe(text);
   });
+
+  it("maps ranges against actual valid non-canonical JSON (not re-serialized canonical)", () => {
+    // Valid schema payload, but key order / spacing differ from serializeArchitectCodexEntries.
+    const nonCanonical = `[
+  {
+    "name": "沈砚",
+    "kind": "character",
+    "id":"codex:character:shen",
+    "description":  "观风者",
+    "data": {
+      "currentLocation": "山门",
+      "role": "protagonist",
+      "behavioralConstraints": [],
+      "knownInfo": [],
+      "unknownInfo": []
+    }
+  }
+]`;
+    const canonical = serializeArchitectCodexEntries(sampleEntries().slice(0, 1));
+    expect(nonCanonical).not.toBe(canonical);
+
+    const parsed = parseArchitectCodexEntries(nonCanonical);
+    expect(parsed.sourceMap.contentHash).toBe(stableContentHash(nonCanonical));
+    expect(parsed.sourceMap.contentHash).not.toBe(stableContentHash(canonical));
+
+    const name = parsed.sourceMap.entries.find(
+      (e) =>
+        e.target.section === "codex_entries"
+        && e.target.entryId === "codex:character:shen"
+        && e.target.field === "name",
+    );
+    expect(name).toBeDefined();
+    // Offsets must slice the *input* text Marker anchors would use.
+    expect(nonCanonical.slice(name!.range.from, name!.range.to)).toBe(
+      JSON.stringify("沈砚"),
+    );
+    // Canonical-map offsets would be wrong on this input:
+    const wrongMap = buildCodexEntriesSourceMap(parsed.document);
+    const wrongName = wrongMap.entries.find(
+      (e) =>
+        e.target.section === "codex_entries" && e.target.field === "name",
+    )!;
+    expect(
+      nonCanonical.slice(wrongName.range.from, wrongName.range.to),
+    ).not.toBe(JSON.stringify("沈砚"));
+
+    const resolved = resolveBookBibleSemanticTarget({
+      section: "codexEntries",
+      sectionText: nonCanonical,
+      knownMap: parsed.sourceMap,
+      anchor: {
+        charStart: name!.range.from,
+        charEnd: name!.range.to,
+        matchQuality: "exact",
+      },
+    });
+    expect(resolved.available).toBe(true);
+    expect(resolved.target).toEqual({
+      section: "codex_entries",
+      entryId: "codex:character:shen",
+      kind: "character",
+      field: "name",
+    });
+  });
 });
