@@ -90,16 +90,13 @@ describe("ReconcilerAgent readModel routing", () => {
     expect(text).not.toContain("旧人（ally）");
   });
 
-  it("buildAttentionPacket fails loud when readModel is missing regardless of codexSeeded", () => {
-    for (const seeded of [true, false]) {
-      const currentTruth = largeTruth();
-      currentTruth.codexSeeded = seeded;
-      expect(() => buildAttentionPacket({
-        chapterNumber: 5,
-        candidates: { temporalFacts: [], characterUpdates: [], hookUpdates: [], summary: "" },
-        currentTruth,
-      })).toThrow(/readModel not provided/);
-    }
+  it("buildAttentionPacket fails loud when readModel is missing", () => {
+    const currentTruth = largeTruth();
+    expect(() => buildAttentionPacket({
+      chapterNumber: 5,
+      candidates: { temporalFacts: [], characterUpdates: [], hookUpdates: [], summary: "" },
+      currentTruth,
+    })).toThrow(/readModel not provided/);
   });
 });
 
@@ -641,10 +638,9 @@ describe("ReconcilerAgent prompt efficiency cap (P7-2 Ship 3b)", () => {
     expect(prompt).toContain(JSON.stringify(currentTruth, null, 2));
   });
 
-  it("small codexSeeded book: full JSON dump uses readModel projections", async () => {
+  it("small migrated book: full JSON dump uses readModel projections", async () => {
     const cap = captureUserMessage();
     const currentTruth = truthWith([temporalFact({ object: "木剑" })]);
-    currentTruth.codexSeeded = true;
     currentTruth.characters = [{
       id: "stale",
       name: "旧人",

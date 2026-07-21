@@ -356,14 +356,11 @@ describe("continuity-gate readModel routing", () => {
     expect(input.truthExcerpt).toContain("new-hook=progressing");
   });
 
-  it("fails loud when readModel is missing regardless of codexSeeded", () => {
-    for (const seeded of [true, false]) {
-      const state = staleState();
-      state.codexSeeded = seeded;
-      expect(() => renderTruthExcerpt(state, { from: 1, to: 6 })).toThrow(/readModel not provided/);
-      expect(() => buildContinuityAuditorInput(state, { from: 1, to: 6 }, { preflightWarnings: [], recalledFacts: [] }))
-        .toThrow(/readModel not provided/);
-    }
+  it("fails loud when readModel is missing", () => {
+    const state = staleState();
+    expect(() => renderTruthExcerpt(state, { from: 1, to: 6 })).toThrow(/readModel not provided/);
+    expect(() => buildContinuityAuditorInput(state, { from: 1, to: 6 }, { preflightWarnings: [], recalledFacts: [] }))
+      .toThrow(/readModel not provided/);
   });
 
 });

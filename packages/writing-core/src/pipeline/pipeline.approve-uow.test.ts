@@ -290,7 +290,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     registerAgents(h.registry, proposal);
 
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
 
     const pipe = new Pipeline({
       bus: h.bus,
@@ -385,7 +384,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     vi.setSystemTime(approvalNow);
     const h = buildFsBook({ withRewind: true });
     const base = emptyRuntimeState();
-    base.codexSeeded = true;
     writeChapterDir(h.bookRoot, 1, "c1");
     writeChapterDir(h.bookRoot, 2, "c2");
     commitChapter(h.snapshotStore, 1, base, "c1");
@@ -496,7 +494,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     proposal.generatedAt = "t";
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -550,7 +547,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makeProposal(3);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -593,7 +589,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -641,7 +636,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -683,7 +677,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -732,7 +725,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     initial.continuityIntervalSuggestions = [
       {
         id: "cis-frozen-1",
@@ -853,7 +845,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makeProposal(3);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -918,7 +909,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -981,7 +971,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -1029,7 +1018,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const styleBaselineStore = {
       current: () => undefined,
       recordChapter: () => {
@@ -1079,7 +1067,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -1213,7 +1200,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     });
 
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -1295,7 +1281,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
       },
     });
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     // Force continuity due so serial gate is allowed / meaningful.
     initial.forceContinuityAuditNextChapter = true;
     const pipe = new Pipeline({
@@ -1355,7 +1340,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     h.registry.register(makeHandler("auditor", makeAuditReport(3)));
 
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -1444,7 +1428,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     h.registry.register(makeHandler("auditor", makeAuditReport(3)));
 
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -1508,7 +1491,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     });
 
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     initial.forceContinuityAuditNextChapter = true;
     const pipe = new Pipeline({
       bus: h.bus,
@@ -1596,7 +1578,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     });
 
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -1682,7 +1663,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     });
 
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -1755,7 +1735,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -1806,7 +1785,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,
@@ -1850,7 +1828,6 @@ describe("Pipeline approve UoW (bookTransactionContext)", () => {
     const proposal = makePolicyProposal("codex:character:lin", 1);
     registerAgents(h.registry, proposal);
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: h.bus,
       router: h.router,

@@ -114,7 +114,7 @@ interface MockHydrateCall {
 
 interface MockPipelineInstance {
   readonly options: MockPipelineOptions
-  readonly applyBookBibleDraft: ReturnType<typeof vi.fn>
+  readonly applyBookBibleDraftTransaction: ReturnType<typeof vi.fn>
   readonly applyLiveBibleEdit: ReturnType<typeof vi.fn>
   readonly assertCanRefreshAfterBookDiskReload: ReturnType<typeof vi.fn>
   readonly refreshAfterBookDiskReload: ReturnType<typeof vi.fn>
@@ -614,7 +614,7 @@ vi.mock('@muses/writing-core', () => {
       this.router = router
     }
 
-    readonly applyBookBibleDraft = vi.fn(
+    readonly applyBookBibleDraftTransaction = vi.fn(
       (content: { storyFrame: string; roles: string }) => {
         this._state = {
           ...this._state,
@@ -623,6 +623,7 @@ vi.mock('@muses/writing-core', () => {
             roles: content.roles,
           },
         }
+        return { undo: vi.fn(), commit: vi.fn(), state: this._state }
       },
     )
     readonly applyLiveBibleEdit = vi.fn()
@@ -2758,7 +2759,7 @@ describe('bookManager', () => {
     const pipeline = testState.pipelineInstances.at(-1)
     expect(pipeline?.options.initialState?.bookBible?.storyFrame).toBe('live frame')
     expect(pipeline?.applyLiveBibleEdit).not.toHaveBeenCalled()
-    expect(pipeline?.applyBookBibleDraft).not.toHaveBeenCalled()
+    expect(pipeline?.applyBookBibleDraftTransaction).not.toHaveBeenCalled()
   })
 
   it('skips draft synthesis when snapshot BookBible already matches final draft', async () => {
@@ -2806,7 +2807,7 @@ describe('bookManager', () => {
     const pipeline = testState.pipelineInstances.at(-1)
     expect(pipeline?.options.initialState?.bookBible?.storyFrame).toBe('live frame')
     expect(pipeline?.applyLiveBibleEdit).not.toHaveBeenCalled()
-    expect(pipeline?.applyBookBibleDraft).not.toHaveBeenCalled()
+    expect(pipeline?.applyBookBibleDraftTransaction).not.toHaveBeenCalled()
     // hydrate still receives draft (strict final load); synthesis is pure helper's job
     expect(testState.hydrateCalls.at(-1)?.bookBibleDraft?.storyFrame).toBe('live frame')
   })

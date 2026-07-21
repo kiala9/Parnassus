@@ -196,7 +196,7 @@ export function planApproveCodexChanges(
       throw new ApproveUnitOfWorkPlanError(
         "legacy_bucket_present",
         `planApproveCodexChanges: runtimeDelta.${bucket} is Codex-owned and must be absent; `
-          + "the legacy routeDelta bridge was retired in RETIRE-b T9",
+          + "the legacy delta-routing bridge was retired in RETIRE-b T9",
       );
     }
   }

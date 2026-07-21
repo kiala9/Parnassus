@@ -1265,7 +1265,6 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     })
     const setOutlineDocument = vi.fn()
     const state = emptyRuntimeState()
-    state.codexSeeded = true
     state.worldClock.currentChapter = 4
     state.summaries = [plannerSummary(4, 'Legacy 4', 'legacy stale event')]
     const outlineDoc = plannerOutlineDoc(plannerSummary(4, 'Outline 4', 'outline canonical event'))
@@ -1345,7 +1344,6 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         },
       })
       const state = emptyRuntimeState()
-      state.codexSeeded = true
       state.worldClock.currentChapter = 4
       state.summaries = [plannerSummary(4, 'Legacy 4', 'legacy stale event')]
       const pipe = new Pipeline({

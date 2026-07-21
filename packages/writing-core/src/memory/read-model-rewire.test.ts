@@ -63,11 +63,8 @@ function fact(over: Partial<TemporalFact> = {}): TemporalFact {
 }
 
 function assertReadModelRequired(fn: (state: RuntimeState) => unknown): void {
-  const seeded = staleState();
-  seeded.codexSeeded = true;
-  const unseeded = staleState();
-  expect(() => fn(seeded)).toThrow(/readModel not provided|codexSeeded=true/);
-  expect(() => fn(unseeded)).toThrow(/readModel not provided/);
+  const state = staleState();
+  expect(() => fn(state)).toThrow(/readModel not provided/);
 }
 
 describe("memory read sites use NarrativeReadModel", () => {
@@ -121,7 +118,7 @@ describe("memory read sites use NarrativeReadModel", () => {
     expect(retrieve({ atChapter: 2, purpose: "write_chapter", subject: "新名" }, state, undefined, rm).map((r) => r.fact.id)).toEqual(["f-read"]);
   });
 
-  it("memory helpers fail loud when readModel is missing regardless of codexSeeded", () => {
+  it("memory helpers fail loud when readModel is missing", () => {
     assertReadModelRequired((state) => compileContext({ state, plan: { frontmatter: { chapter: 3, threadRefs: [] }, body: "旧人" }, atChapter: 3 }));
     assertReadModelRequired((state) => buildPlannerContext(state, 3));
     assertReadModelRequired((state) => buildPlannerInput(state, 3));

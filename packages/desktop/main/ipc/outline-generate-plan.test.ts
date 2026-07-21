@@ -131,7 +131,6 @@ function runtimeState(): RuntimeState {
     hooks: [],
     secrets: [],
     summaries: [],
-    codexSeeded: false,
   } as unknown as RuntimeState;
 }
 

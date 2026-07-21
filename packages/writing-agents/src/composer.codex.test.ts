@@ -132,7 +132,7 @@ describe("ComposerAgent codex consumption", () => {
       }, 99),
     ];
 
-    const state = buildState({ codexSeeded: true });
+    const state = buildState();
     const out = await new ComposerAgent().invoke(
       {
         plan: buildPlan(),
@@ -160,7 +160,6 @@ describe("ComposerAgent codex consumption", () => {
       }),
     ];
     const state = buildState({
-      codexSeeded: true,
       bookBible: {
         storyFrame: "",
         volumeMap: "",
@@ -182,7 +181,7 @@ describe("ComposerAgent codex consumption", () => {
         runtimeState: state,
         codex,
         codexSelectIds: ["codex:character:lin"],
-        // P8-5 D1: codexSeeded=true requires the read model (Pipeline.compose
+        // P8-5 D1: composing requires the read model (Pipeline.compose
         // supplies it in production; this direct invoke mirrors that).
         readModel: buildNarrativeReadModel({ state, codexEntries: codex }),
       } as ComposerInput,
@@ -199,7 +198,7 @@ describe("ComposerAgent codex consumption", () => {
   });
 
   it("fails loud without readModel even when the book is unseeded", async () => {
-    const state = buildState({ codexSeeded: false });
+    const state = buildState();
     await expect(
       new ComposerAgent().invoke(
         {
@@ -214,7 +213,6 @@ describe("ComposerAgent codex consumption", () => {
 
   it("empty CodexStore projection wins over stale RuntimeState secrets for unseeded books", async () => {
     const state = buildState({
-      codexSeeded: false,
       secrets: [
         {
           id: "legacy-secret",
@@ -262,8 +260,8 @@ describe("ComposerAgent codex consumption", () => {
     expect(JSON.stringify(out)).not.toContain("只有旧链路保存的真相");
   });
 
-  it("rejects mismatched plan chapter when codex is supplied even if codexSeeded=false", async () => {
-    const state = buildState({ codexSeeded: false });
+  it("rejects mismatched plan chapter when codex is supplied", async () => {
+    const state = buildState();
     await expect(
       new ComposerAgent().invoke(
         {
@@ -282,7 +280,7 @@ describe("ComposerAgent codex consumption", () => {
 
   it("materializes Codex-native hooks from the read model", async () => {
     const codex = [hook("codex:hook:blade", "断剑会在雨夜发出回响")];
-    const state = buildState({ codexSeeded: true, hooks: [] });
+    const state = buildState({ hooks: [] });
 
     const out = await new ComposerAgent().invoke(
       {
@@ -316,7 +314,7 @@ describe("ComposerAgent codex consumption", () => {
         },
       ),
     ];
-    const state = buildState({ codexSeeded: true });
+    const state = buildState();
 
     const out = await new ComposerAgent().invoke(
       {
@@ -341,7 +339,7 @@ describe("ComposerAgent codex consumption", () => {
       ...hook("codex:hook:future", "FUTURE_HOOK_MUST_NOT_LEAK"),
       revealChapter: 99,
     } as CodexEntry;
-    const state = buildState({ codexSeeded: false, hooks: [] });
+    const state = buildState({ hooks: [] });
 
     const out = await new ComposerAgent().invoke(
       {
@@ -373,7 +371,7 @@ describe("ComposerAgent codex consumption", () => {
       },
       99,
     );
-    const state = buildState({ codexSeeded: true });
+    const state = buildState();
     const mismatchedPlan = {
       ...buildPlan(),
       frontmatter: { ...buildPlan().frontmatter, chapter: 99 },
@@ -426,7 +424,7 @@ describe("ComposerAgent codex consumption", () => {
       ...entry,
       legacyKeys: entry.legacyKeys ?? [],
     })) as CodexEntry[];
-    const state = buildState({ codexSeeded: true });
+    const state = buildState();
     const composed = await new ComposerAgent().invoke(
       {
         plan: buildPlan(),

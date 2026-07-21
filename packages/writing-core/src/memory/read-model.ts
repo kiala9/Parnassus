@@ -72,8 +72,9 @@ function resolveSummarySource(state: RuntimeState, outlineDocument?: OutlineDocu
 
 /**
  * Build the generation/authoring narrative read model.
- * Characters / hooks / secrets always come from Codex projection (independent
- * of `state.codexSeeded`). Summaries remain outline → RuntimeState fallback.
+ * Characters / hooks / secrets always come from Codex projection (with no
+ * generation-style gate on the retired seed flag). Summaries remain outline →
+ * RuntimeState fallback.
  */
 export function buildNarrativeReadModel(input: BuildReadModelInput): NarrativeReadModel {
   const projected = projectCodexToRuntimeState(input.codexEntries, input.state);

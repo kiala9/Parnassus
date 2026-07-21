@@ -325,7 +325,6 @@ describe("Pipeline.refreshAfterBookDiskReload", () => {
     }));
 
     const initial = emptyRuntimeState();
-    initial.codexSeeded = true;
     const pipe = new Pipeline({
       bus: new EventBus(),
       router: new Router({

@@ -108,7 +108,6 @@ interface StandalonePipelineLike {
   applyDecisionDelta?(delta: RuntimeStateDelta): RuntimeState
   applyStagedOutlineDelta?(delta: RuntimeStateDelta): RuntimeState
   applyTasteDelta?(delta: RuntimeStateDelta): RuntimeState
-  applySecretDelta?(delta: RuntimeStateDelta): RuntimeState
   /**
    * Required for planner standalone: real Pipeline.enrichPlannerInputWithCodex
    * rebuilds recentSummaries from this.outlineDocument (deletes caller slots).

@@ -121,9 +121,8 @@ function codexEntries(): CodexEntry[] {
 }
 
 describe("buildNarrativeReadModel", () => {
-  it("projects Codex even when codexSeeded=false (stale RuntimeState loses)", () => {
+  it("projects Codex over a stale legacy RuntimeState (RuntimeState loses)", () => {
     const state = stateWithLegacyTruth();
-    expect(state.codexSeeded).toBe(false);
 
     const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries() });
 
@@ -137,7 +136,6 @@ describe("buildNarrativeReadModel", () => {
 
   it("uses Codex projection for characters, hooks, and secrets", () => {
     const state = stateWithLegacyTruth();
-    state.codexSeeded = true;
 
     const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries() });
 
@@ -158,18 +156,12 @@ describe("buildNarrativeReadModel", () => {
     expect(readModel.secrets[0]).toMatchObject({ text: "管家", revealChapter: 5 });
   });
 
-  it("requires codexEntries regardless of codexSeeded", () => {
-    const seeded = stateWithLegacyTruth();
-    seeded.codexSeeded = true;
-    const unseeded = stateWithLegacyTruth();
-    expect(unseeded.codexSeeded).toBe(false);
+  it("requires codexEntries", () => {
+    const state = stateWithLegacyTruth();
 
     // TypeScript requires the field; runtime callers that omit it must fail.
     expect(() =>
-      buildNarrativeReadModel({ state: seeded } as never),
-    ).toThrow();
-    expect(() =>
-      buildNarrativeReadModel({ state: unseeded } as never),
+      buildNarrativeReadModel({ state } as never),
     ).toThrow();
   });
 
@@ -196,16 +188,12 @@ describe("buildNarrativeReadModel", () => {
 });
 
 describe("resolveChars / resolveHooks / resolveSecrets / resolveSummaries", () => {
-  it("fails loud without readModel regardless of codexSeeded", () => {
-    const seeded = stateWithLegacyTruth();
-    seeded.codexSeeded = true;
-    const unseeded = stateWithLegacyTruth();
+  it("fails loud without readModel", () => {
+    const state = stateWithLegacyTruth();
 
-    for (const state of [seeded, unseeded]) {
-      expect(() => resolveChars(undefined, state)).toThrow(/resolveChars: readModel not provided/);
-      expect(() => resolveHooks(undefined, state)).toThrow(/resolveHooks: readModel not provided/);
-      expect(() => resolveSecrets(undefined, state)).toThrow(/resolveSecrets: readModel not provided/);
-    }
+    expect(() => resolveChars(undefined, state)).toThrow(/resolveChars: readModel not provided/);
+    expect(() => resolveHooks(undefined, state)).toThrow(/resolveHooks: readModel not provided/);
+    expect(() => resolveSecrets(undefined, state)).toThrow(/resolveSecrets: readModel not provided/);
   });
 
   it("resolveSummaries keeps RuntimeState fallback without readModel", () => {

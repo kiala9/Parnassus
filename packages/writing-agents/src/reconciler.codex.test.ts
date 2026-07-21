@@ -121,7 +121,6 @@ function runtimeResponse(codexMutations?: unknown[]): string {
 
 function seededInput(store: CodexStore, candidates: ExtractorOutput) {
   const currentTruth = emptyRuntimeState();
-  currentTruth.codexSeeded = true;
   return {
     chapterNumber: 3,
     candidates,
@@ -287,7 +286,6 @@ describe("ReconcilerAgent typed codex emission", () => {
   it("keeps new characters in pending draft proposals and never writes the store", async () => {
     const store = tmpStore();
     const currentTruth = emptyRuntimeState();
-    currentTruth.codexSeeded = true;
     const candidates = bindCandidates({
       ...emptyCandidates(),
       characterActions: [

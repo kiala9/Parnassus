@@ -99,34 +99,27 @@ function futureHook(): CodexEntry {
 }
 
 describe("buildPlannerContext codex integration", () => {
-  it("uses identical Codex role context regardless of codexSeeded", () => {
+  it("builds Codex role context without leaking legacy role/rule prose", () => {
     const codex = [
       character("林烬", "冷面热心"),
       character("LEGACY_RULE_TARGET", "LEGACY_RULE_TARGET_MUST_NOT_WIN", "antagonist"),
     ];
-    const buildSlots = (codexSeeded: boolean) => {
-      const state = stateWith({ codexSeeded });
-      return buildPlannerContext(
-        state,
-        5,
-        codex,
-        buildNarrativeReadModel({ state, codexEntries: codex }),
-      );
-    };
-    const beforeSeed = buildSlots(false);
-    const afterSeed = buildSlots(true);
+    const state = stateWith({});
+    const slots = buildPlannerContext(
+      state,
+      5,
+      codex,
+      buildNarrativeReadModel({ state, codexEntries: codex }),
+    );
 
-    expect(beforeSeed.protagonistState).toBe(afterSeed.protagonistState);
-    expect(beforeSeed.protagonistState).toContain("冷面热心");
-    for (const slots of [beforeSeed, afterSeed]) {
-      expect(slots.protagonistState).not.toContain("LEGACY_ROLE_PROSE_MUST_NOT_LEAK");
-      expect(slots.protagonistState).not.toContain("LEGACY_RULE_PROSE_MUST_NOT_LEAK");
-      expect(slots.protagonistState).not.toContain("LEGACY_RULE_TARGET_MUST_NOT_WIN");
-    }
+    expect(slots.protagonistState).toContain("冷面热心");
+    expect(slots.protagonistState).not.toContain("LEGACY_ROLE_PROSE_MUST_NOT_LEAK");
+    expect(slots.protagonistState).not.toContain("LEGACY_RULE_PROSE_MUST_NOT_LEAK");
+    expect(slots.protagonistState).not.toContain("LEGACY_RULE_TARGET_MUST_NOT_WIN");
   });
 
   it("reveal-gates codex constraints by planned chapter, not worldClock.currentChapter", () => {
-    const state = stateWith({ codexSeeded: true, worldClock: { currentChapter: 1 } });
+    const state = stateWith({ worldClock: { currentChapter: 1 } });
     const codex = [worldRule(5)];
     const slots = buildPlannerContext(
       state,
@@ -151,7 +144,7 @@ describe("buildPlannerContext codex integration", () => {
         behavioralConstraints: [],
       },
     } as CodexEntry;
-    const state = stateWith({ codexSeeded: true });
+    const state = stateWith({});
     const codex = [futureCharacter, futureHook()];
     const slots = buildPlannerContext(
       state,

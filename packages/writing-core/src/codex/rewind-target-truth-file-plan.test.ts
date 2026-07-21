@@ -68,7 +68,6 @@ describe("planRewindTargetTruthFile", () => {
       ...emptyRuntimeState(),
       worldClock: { currentChapter: 3 },
     } as RuntimeState & Record<string, unknown>;
-    delete sparse.codexSeeded;
     delete sparse.cheatProgress;
     const first = planRewindTargetTruthFile({
       targetChapter: 3,
@@ -82,7 +81,6 @@ describe("planRewindTargetTruthFile", () => {
     });
 
     expect(first).toEqual(second);
-    expect(first.truth.codexSeeded).toBe(false);
     expect(first.truth.cheatProgress).toEqual([]);
   });
 

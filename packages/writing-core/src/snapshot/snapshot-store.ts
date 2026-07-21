@@ -38,7 +38,7 @@ export interface ChapterSnapshot {
 export interface SnapshotStore {
   commit(snapshot: ChapterSnapshot): void;
   /**
-   * Optional P9·SEED truth-only re-persist (markCodexSeeded / persistRuntimeState).
+   * Optional P9·SEED truth-only re-persist (persistRuntimeState re-persist path).
    * When absent, callers fall back to full carry-forward commit (#104961).
    * Atomic on disk when implemented: sibling-temp truth rename, or staged dir.
    * Memory updates only after durable success.

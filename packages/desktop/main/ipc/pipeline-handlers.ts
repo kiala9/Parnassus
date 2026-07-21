@@ -3199,7 +3199,11 @@ export function registerPipelineHandlers(
         `回退到 v${input.revision}`,
         'user-live-edit',
       )
-      current.pipeline.applyLiveBibleEdit(toRuntimeBookBibleProjection(target.content))
+      current.pipeline.applyLiveBibleEdit(
+        toRuntimeBookBibleProjection(target.content),
+        'user',
+        isFoundationV2Content(target.content) ? 2 : 1,
+      )
       broadcastForHandler(null, 'event:bookbible-live-edited', {
         bookId: input.bookId,
         revision,
@@ -4220,7 +4224,8 @@ async function runBookBibleCycleWithAbort(
       foundationVersion: 1,
     }
 
-    const proposal = await pipeline.createBook(architectInput, signal)
+    // Legacy StatePatchProposal flow is V1-only; createBook fail-loud rejects V2.
+    const proposal = await pipeline.createBook(architectInput, signal, 1)
 
     if (abortedRunIds.has(runId)) {
       return { draftIndex: -1 }
@@ -5014,7 +5019,7 @@ function toReviewerArchitectOutput(
 
 function toRuntimeBookBibleProjection(
   content: BookBibleDraftEditableContent,
-): Parameters<Pipeline['applyBookBibleDraft']>[0] {
+): Parameters<Pipeline['applyBookBibleDraftTransaction']>[0] {
   const architectOutput = toReviewerArchitectOutput(content, undefined)
   return {
     storyFrame: architectOutput.storyFrame,

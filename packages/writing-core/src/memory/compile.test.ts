@@ -42,7 +42,7 @@ describe("compileContext L1 long-term", () => {
     expect(out.longTerm.every((i) => i.layer === "long_term" && i.reason.length > 0)).toBe(true);
   });
 
-  it("codexSeeded does not affect compiled context after legacy bookRules retirement", () => {
+  it("keeps legacy bookRules out of compiled context after bookRules retirement", () => {
     const bookBible = {
       storyFrame: "少年逆袭",
       volumeMap: "",
@@ -50,23 +50,15 @@ describe("compileContext L1 long-term", () => {
       bookRules: "LEGACY_RULE_MUST_NOT_REACH_WRITER",
       rawPendingHooks: "",
     };
-    const unseededState = stateWith({ codexSeeded: false, bookBible });
-    const seededState = stateWith({ codexSeeded: true, bookBible });
-    const unseeded = compileContext(input({
-      state: unseededState,
-      readModel: buildNarrativeReadModel({ state: unseededState, codexEntries: [] }),
-    }));
-    const seeded = compileContext(input({
-      state: seededState,
-      readModel: buildNarrativeReadModel({ state: seededState, codexEntries: [] }),
+    const state = stateWith({ bookBible });
+    const out = compileContext(input({
+      state,
+      readModel: buildNarrativeReadModel({ state, codexEntries: [] }),
     }));
 
-    expect(unseeded).toEqual(seeded);
-    for (const out of [unseeded, seeded]) {
-      expect(out.longTerm.map((item) => item.sourceId)).toContain("bible/storyFrame");
-      expect(out.longTerm.map((item) => item.sourceId)).not.toContain("bible/bookRules");
-      expect(JSON.stringify(out)).not.toContain("LEGACY_RULE_MUST_NOT_REACH_WRITER");
-    }
+    expect(out.longTerm.map((item) => item.sourceId)).toContain("bible/storyFrame");
+    expect(out.longTerm.map((item) => item.sourceId)).not.toContain("bible/bookRules");
+    expect(JSON.stringify(out)).not.toContain("LEGACY_RULE_MUST_NOT_REACH_WRITER");
   });
 
   it("includes world_rule / character_core facts via retrieve, reason = explanation", () => {

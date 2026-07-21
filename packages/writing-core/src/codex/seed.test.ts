@@ -21,14 +21,15 @@ import {
 import { CodexStore } from "./fs-codex-store.js";
 import { codexEntryFilename } from "./codex-id.js";
 import { projectCodexToRuntimeState } from "./project.js";
-import {
-  seedCodexFromRuntime,
-  planCodexSeed,
-  deriveCodexSeedStatus,
-  commitCodexSeedFromRuntime,
-  legacyRuntimeId,
-} from "./seed.js";
+import { planCodexSeed, legacyRuntimeId } from "./seed.js";
 import { commitBookTransaction } from "./book-transaction.js";
+
+// P7b B2: the codex-seed status/commit wrappers were retired along with the
+// seed flag. Their focused tests are gone with them. The surviving coverage
+// below exercises the LIVE P5 migration primitives: planCodexSeed (the pure
+// planner still called by legacy-codex-migration), legacyRuntimeId,
+// CodexStore.applyBatchForSeed (the batch commit seam), and commitBookTransaction
+// (the generic UoW helper).
 
 const dirs: string[] = [];
 function tmpStore(): CodexStore {
@@ -83,39 +84,31 @@ function fixture(): RuntimeState {
   return s;
 }
 
-describe("seedCodexFromRuntime", () => {
-  it("seeds characters/world_rule/hooks with deterministic ids", () => {
-    const store = tmpStore();
-    const { seeded } = seedCodexFromRuntime(fixture(), store);
-    expect(seeded).toBe(4);
-    expect(store.get("codex:character:lin")?.kind).toBe("character");
-    expect(store.get("codex:hook:h1")?.kind).toBe("hook");
-    expect(store.get("codex:secret:s1")?.kind).toBe("secret");
-    expect(store.byKind("world_rule")).toHaveLength(1);
-    expect(store.get("codex:character:lin")?.source).toBe("migrated");
-  });
+/** Apply a plan's create + patchMissing inputs through the batch commit seam. */
+function applyPlan(store: CodexStore, plan: ReturnType<typeof planCodexSeed>): void {
+  store.applyBatchForSeed([
+    ...plan.create.map((input) => ({
+      input,
+      expectedVersion: null as number | null,
+      source: "migrated" as const,
+    })),
+    ...plan.patchMissing.map((input) => {
+      const id = input.id!;
+      const cur = store.get(id);
+      return {
+        input,
+        expectedVersion: cur?.version ?? null,
+        source: "migrated" as const,
+      };
+    }),
+  ]);
+}
 
-  it("is idempotent - re-running seeds nothing new", () => {
-    const store = tmpStore();
-    seedCodexFromRuntime(fixture(), store);
-    const second = seedCodexFromRuntime(fixture(), store);
-    expect(second.seeded).toBe(0);
-    expect(store.get("codex:character:lin")?.version).toBe(1);
-    expect(store.get("codex:secret:s1")?.version).toBe(1);
-  });
-
-  it("does not mutate RuntimeState", () => {
+describe("planCodexSeed + legacyRuntimeId + applyBatchForSeed (P9·SEED)", () => {
+  it("EQUIVALENCE GATE: plan->applyBatch->project round-trips characters/hooks", () => {
     const store = tmpStore();
     const s = fixture();
-    const before = JSON.stringify(s);
-    seedCodexFromRuntime(s, store);
-    expect(JSON.stringify(s)).toBe(before);
-  });
-
-  it("EQUIVALENCE GATE: seed->project round-trips characters/hooks", () => {
-    const store = tmpStore();
-    const s = fixture();
-    seedCodexFromRuntime(s, store);
+    applyPlan(store, planCodexSeed(s, store.list()));
     const projected = projectCodexToRuntimeState(store.list(), s);
     expect(projected.characters).toEqual(s.characters);
     expect(projected.hooks).toEqual(s.hooks);
@@ -130,89 +123,6 @@ describe("seedCodexFromRuntime", () => {
     });
   });
 
-  it("seeds secrets with revealChapter, secretKind, and legacy key", () => {
-    const store = tmpStore();
-    const s = fixture();
-    seedCodexFromRuntime(s, store);
-    const entry = store.get("codex:secret:s1");
-    expect(entry).toMatchObject({
-      kind: "secret",
-      legacyKeys: ["secrets/s1"],
-      data: {
-        text: "管家",
-        secretKind: "culprit",
-        status: "hidden",
-        revealChapter: 5,
-        clues: [],
-      },
-    });
-  });
-
-  it("patches missing secret revealChapter on existing entries without overwriting user edits", () => {
-    const store = tmpStore();
-    store.upsert({
-      kind: "secret",
-      id: "codex:secret:s1",
-      name: "用户改名",
-      legacyKeys: ["secrets/s1"],
-      data: { text: "用户编辑文本", secretKind: "culprit", status: "hidden", clues: [] },
-    }, "manual");
-    const before = store.get("codex:secret:s1");
-    seedCodexFromRuntime(fixture(), store);
-    const after = store.get("codex:secret:s1");
-    expect(after?.data).toMatchObject({ text: "用户编辑文本", revealChapter: 5 });
-    expect(after?.name).toBe("用户改名");
-    expect(after?.version).toBe((before?.version ?? 0) + 1);
-  });
-
-  it("throws when existing secret is missing revealChapter and no RuntimeState source exists", () => {
-    const store = tmpStore();
-    store.upsert({
-      kind: "secret",
-      id: "codex:secret:s1",
-      name: "孤儿秘密",
-      legacyKeys: ["secrets/s1"],
-      data: { text: "孤儿", secretKind: "other", status: "hidden", clues: [] },
-    }, "manual");
-    const s = fixture();
-    s.secrets = [];
-    expect(() => seedCodexFromRuntime(s, store)).toThrow(/revealChapter/);
-  });
-
-  it("patches missing character and hook fields from runtime without overwriting user edits", () => {
-    const store = tmpStore();
-    store.upsert({
-      kind: "character",
-      id: "codex:character:lin",
-      name: "用户林",
-      legacyKeys: ["characters/lin"],
-      data: { role: "protagonist", knownInfo: [], unknownInfo: [] },
-    }, "manual");
-    store.upsert({
-      kind: "hook",
-      id: "codex:hook:h1",
-      name: "用户钩子",
-      legacyKeys: ["hooks/h1"],
-      data: { description: "用户描述", type: "mystery", startChapter: 2 },
-    }, "manual");
-    seedCodexFromRuntime(fixture(), store);
-    expect(store.get("codex:character:lin")?.data).toMatchObject({
-      role: "protagonist",
-      currentLocation: "城西",
-      currentState: "警觉",
-      knownInfo: ["A"],
-      unknownInfo: ["B"],
-    });
-    expect(store.get("codex:character:lin")?.name).toBe("用户林");
-    expect(store.get("codex:hook:h1")?.data).toMatchObject({
-      description: "用户描述",
-      hookStatus: "progressing",
-      lastAdvancedChapter: 5,
-    });
-  });
-});
-
-describe("planCodexSeed + commit (P9·SEED)", () => {
   it("plan is pure and classifies create/patch/covered/manual", () => {
     const store = tmpStore();
     store.upsert({
@@ -232,18 +142,7 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
     expect(plan.counts.candidates).toBeGreaterThan(0);
   });
 
-  it("deriveCodexSeedStatus eligible / not-needed / blocked", () => {
-    const empty = deriveCodexSeedStatus(emptyRuntimeState(), []);
-    expect(empty.status).toBe("not-needed");
-
-    const eligible = deriveCodexSeedStatus(fixture(), []);
-    expect(eligible.status).toBe("eligible");
-    expect(eligible.shouldMarkSeeded).toBe(true);
-
-    const seeded = fixture();
-    seeded.codexSeeded = true;
-    expect(deriveCodexSeedStatus(seeded, []).status).toBe("not-needed");
-
+  it("plan blocks on orphan secret missing revealChapter with no runtime source", () => {
     const store = tmpStore();
     store.upsert({
       kind: "secret",
@@ -254,24 +153,8 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
     }, "manual");
     const s = fixture();
     s.secrets = [];
-    expect(deriveCodexSeedStatus(s, store.list()).status).toBe("blocked");
-  });
-
-  it("commit marks seeded when create=0 and candidates already covered", () => {
-    const store = tmpStore();
-    seedCodexFromRuntime(fixture(), store);
-    const mark = { n: 0 };
-    const s = fixture();
-    s.codexSeeded = false;
-    const result = commitCodexSeedFromRuntime(s, store, {
-      markCodexSeeded: () => {
-        mark.n++;
-      },
-    });
-    expect(result.ok).toBe(true);
-    expect(result.seeded).toBe(0);
-    expect(result.markedSeeded).toBe(true);
-    expect(mark.n).toBe(1);
+    const plan = planCodexSeed(s, store.list());
+    expect(plan.blockers.some((b) => b.code === "orphan_secret")).toBe(true);
   });
 
   it("book transaction validate failure never calls apply", () => {
@@ -286,23 +169,6 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.code).toBe("orphan_secret");
     expect(applied).toBe(false);
-  });
-
-  it("orphan secret commit is zero-write", () => {
-    const store = tmpStore();
-    store.upsert({
-      kind: "secret",
-      id: "codex:secret:s1",
-      name: "孤儿",
-      legacyKeys: ["secrets/s1"],
-      data: { text: "x", secretKind: "other", status: "hidden", clues: [] },
-    }, "manual");
-    const s = fixture();
-    s.secrets = [];
-    const before = store.list().map((e) => e.id).sort();
-    const result = commitCodexSeedFromRuntime(s, store);
-    expect(result.ok).toBe(false);
-    expect(store.list().map((e) => e.id).sort()).toEqual(before);
   });
 
   // ── A–G CORE REVIEW closure ────────────────────────────────────────
@@ -331,7 +197,7 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
       sourceChapter: 3,
       data: { text: "用户文本", revealChapter: 5 },
     });
-    seedCodexFromRuntime(fixture(), store);
+    applyPlan(store, plan);
     const after = store.get("codex:secret:s1")!;
     expect(after.description).toBe("envelope-desc");
     expect(after.notes).toBe("envelope-notes");
@@ -378,59 +244,6 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
     const manualCount = p2.preservedManual.filter((id) => id === "codex:character:lin").length;
     expect(manualCount).toBe(1);
     expect(p2.counts.preservedManual).toBe(p2.preservedManual.length);
-  });
-
-  it("D: schema-invalid RuntimeState yields code=schema with zero writes", () => {
-    const store = tmpStore();
-    store.upsert({
-      kind: "glossary",
-      id: "codex:glossary:g",
-      name: "g",
-      data: { fields: {} },
-    }, "manual");
-    const before = store.list().length;
-    const badState = { not: "a runtime state" } as unknown as RuntimeState;
-    const result = commitCodexSeedFromRuntime(badState, store);
-    expect(result.ok).toBe(false);
-    expect(result.code).toBe("schema");
-    expect(store.list()).toHaveLength(before);
-  });
-
-  it("D: schema-invalid existing Codex entry yields code=schema with zero writes", () => {
-    const store = tmpStore();
-    store.upsert({
-      kind: "character",
-      id: "codex:character:lin",
-      name: "林",
-      data: { role: "protagonist", knownInfo: [], unknownInfo: [] },
-    }, "manual");
-    // Inject invalid entry into memory without going through schema parse
-    const invalid = {
-      kind: "character",
-      id: "codex:character:poison",
-      name: "毒",
-      version: 1,
-      aliases: [],
-      tags: [],
-      status: "active",
-      source: "manual",
-      legacyKeys: [],
-      links: [],
-      createdAt: "t",
-      updatedAt: "t",
-      data: { role: "NOT_A_ROLE", knownInfo: [], unknownInfo: [] },
-    } as unknown as CodexEntry;
-    (store as unknown as { entries: Map<string, CodexEntry> }).entries.set(
-      invalid.id,
-      invalid,
-    );
-    const beforeHist = store.history("codex:character:lin").length;
-    const result = commitCodexSeedFromRuntime(fixture(), store);
-    expect(result.ok).toBe(false);
-    expect(result.code).toBe("schema");
-    // original valid entry unchanged (no seed writes)
-    expect(store.get("codex:character:lin")?.version).toBe(1);
-    expect(store.history("codex:character:lin")).toHaveLength(beforeHist);
   });
 
   it("E: applyBatch rolls back disk+memory when a later write fails", () => {
@@ -542,20 +355,6 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
     expect(plan2.alreadyCovered).toContain("codex:secret:s1");
     expect(plan2.create.some((c) => c.id === "codex:character:lin")).toBe(false);
     expect(store.get("codex:secret:s1")?.version).toBe(secretVersion);
-  });
-
-  it("#104257 mark callback throw undoes Codex batch (no committed residue)", () => {
-    const store = tmpStore();
-    const s = fixture();
-    const result = commitCodexSeedFromRuntime(s, store, {
-      markCodexSeeded: () => {
-        throw new Error("mark boom");
-      },
-    });
-    expect(result.ok).toBe(false);
-    expect(result.error).toMatch(/mark boom/);
-    expect(store.list()).toHaveLength(0);
-    expect(store.get("codex:character:lin")).toBeNull();
   });
 
   it("#104497 (b) history restore hits prospective 2.json sentinel (not untouched 1.json)", () => {
@@ -682,50 +481,5 @@ describe("planCodexSeed + commit (P9·SEED)", () => {
     const reloaded = CodexStore.load(root);
     expect(reloaded.get("codex:character:lin")?.name).toBe("林");
     expect(reloaded.get("codex:hook:h1")?.name).toBe("钩");
-  });
-
-  it("G: accept re-plans after store change; patch-only and already-covered mark", () => {
-    const store = tmpStore();
-    // status-time plan would create; then pre-seed so accept sees already-covered
-    const s = fixture();
-    const statusPlan = planCodexSeed(s, store.list());
-    expect(statusPlan.counts.create).toBeGreaterThan(0);
-    seedCodexFromRuntime(s, store);
-    const mark = { n: 0 };
-    s.codexSeeded = false;
-    const accept = commitCodexSeedFromRuntime(s, store, {
-      markCodexSeeded: () => {
-        mark.n++;
-      },
-    });
-    expect(accept.ok).toBe(true);
-    expect(accept.seeded).toBe(0);
-    expect(accept.plan.counts.alreadyCovered).toBeGreaterThan(0);
-    expect(accept.markedSeeded).toBe(true);
-    expect(mark.n).toBe(1);
-
-    // patch-only path
-    const store2 = tmpStore();
-    store2.upsert({
-      kind: "character",
-      id: "codex:character:lin",
-      name: "林",
-      legacyKeys: ["characters/lin"],
-      data: { role: "protagonist", knownInfo: [], unknownInfo: [] },
-    }, "manual");
-    const s2 = emptyRuntimeState();
-    s2.characters = fixture().characters;
-    s2.codexSeeded = false;
-    const mark2 = { n: 0 };
-    const patchOnly = commitCodexSeedFromRuntime(s2, store2, {
-      markCodexSeeded: () => {
-        mark2.n++;
-      },
-    });
-    expect(patchOnly.ok).toBe(true);
-    expect(patchOnly.seeded).toBe(0);
-    expect(patchOnly.patched).toBeGreaterThan(0);
-    expect(patchOnly.markedSeeded).toBe(true);
-    expect(mark2.n).toBe(1);
   });
 });

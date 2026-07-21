@@ -1205,6 +1205,25 @@ describe("Pipeline.createBook Hook projection", () => {
     expect(() => pipe.approveBookBible()).toThrow();
     expect(pipe.pendingBookBibleProposal()).toBeDefined();
   });
+
+  it("RETIRE-b P7 B1: rejects a V2 book fail-loud before emitting any legacy patch", async () => {
+    const h = buildHarness();
+    // No architect handler on purpose: the V2 guard must fire before invoke.
+    const pipe = new Pipeline({ ...h, bookId: "book-v2" ,
+    codexStore: _emptyCodex.store,
+  });
+
+    await expect(
+      pipe.createBook(
+        { bookTitle: "T", genre: "G", platform: "P", targetChapters: 100, chapterWordCount: 2000 },
+        undefined,
+        2,
+      ),
+    ).rejects.toThrow(/V2 books do not use the legacy StatePatchProposal flow/);
+    // No pending proposal produced; runtime stays blank.
+    expect(pipe.pendingBookBibleProposal()).toBeUndefined();
+    expect(isBlankBook(pipe.runtimeState())).toBe(true);
+  });
 });
 
 describe("Pipeline.rejectBookBible archive integration", () => {
@@ -1271,7 +1290,7 @@ describe("Pipeline.rejectBookBible archive integration", () => {
   });
 });
 
-describe("Pipeline.applyBookBibleDraft", () => {
+describe("Pipeline.applyBookBibleDraftTransaction", () => {
   it("applies bookBible to blank state", () => {
     const h = buildHarness();
     const pipe = new Pipeline({ ...h, bookId: "book-1" ,
@@ -1285,7 +1304,7 @@ describe("Pipeline.applyBookBibleDraft", () => {
       pendingHooks: EMPTY_HOOK_TABLE,
     };
 
-    const newState = pipe.applyBookBibleDraft(draft);
+    const newState = pipe.applyBookBibleDraftTransaction(draft).state;
 
     expect(newState.bookBible.storyFrame).toBe("frame");
     expect(isBlankBook(newState)).toBe(false);
@@ -1297,20 +1316,20 @@ describe("Pipeline.applyBookBibleDraft", () => {
     codexStore: _emptyCodex.store,
   });
 
-    pipe.applyBookBibleDraft({
+    pipe.applyBookBibleDraftTransaction({
       storyFrame: "v1",
       volumeMap: "m1",
       roles: "r1",
       bookRules: "br1",
       pendingHooks: EMPTY_HOOK_TABLE,
     });
-    const newState = pipe.applyBookBibleDraft({
+    const newState = pipe.applyBookBibleDraftTransaction({
       storyFrame: "v2",
       volumeMap: "m2",
       roles: "r2",
       bookRules: "br2",
       pendingHooks: EMPTY_HOOK_TABLE,
-    });
+    }).state;
 
     expect(newState.bookBible.storyFrame).toBe("v2");
   });
@@ -1329,16 +1348,42 @@ describe("Pipeline.applyBookBibleDraft", () => {
       pendingHooks: EMPTY_HOOK_TABLE,
     });
 
-    expect(committed.state.codexSeeded).toBe(true);
+    expect(committed.state.bookBible.storyFrame).toBe("final frame");
     expect(h.snapshotStore.get(0)?.truth.bookBible.storyFrame).toBe("final frame");
-    expect(h.snapshotStore.get(0)?.truth.codexSeeded).toBe(true);
     expect(h.bus.historyOf("proposal.lifecycle")).toHaveLength(0);
 
     committed.undo();
     committed.undo();
     expect(isBlankBook(pipe.runtimeState())).toBe(true);
-    expect(pipe.runtimeState().codexSeeded).toBe(false);
     expect(h.snapshotStore.get(0)).toBeUndefined();
+  });
+
+  it("RETIRE-b P7 B1: a V2 finalization never populates the legacy mirror", () => {
+    const h = buildHarness();
+    const pipe = new Pipeline({ ...h, bookId: "book-v2-final" ,
+    codexStore: _emptyCodex.store,
+  });
+
+    const committed = pipe.applyBookBibleDraftTransaction(
+      {
+        storyFrame: "V2 frame",
+        volumeMap: "V2 map",
+        roles: "SHOULD_NOT_PERSIST_ROLES",
+        bookRules: "SHOULD_NOT_PERSIST_RULES",
+        pendingHooks: `${EMPTY_HOOK_TABLE}\n| H001 | 门上的红点 | mystery | planted | 0 | 0 | 查清来源 | mid-arc | true | 起手即埋 |`,
+      },
+      "user",
+      2,
+    );
+
+    expect(committed.state.bookBible.storyFrame).toBe("V2 frame");
+    expect(committed.state.bookBible.roles).toBe("");
+    expect(committed.state.bookBible.bookRules).toBe("");
+    expect(committed.state.bookBible.rawPendingHooks).toBe("");
+    expect(committed.state.hooks).toEqual([]);
+    // The persisted snapshot carries the cleared mirror too.
+    expect(h.snapshotStore.get(0)?.truth.bookBible.roles).toBe("");
+    expect(h.snapshotStore.get(0)?.truth.bookBible.rawPendingHooks).toBe("");
   });
 
   it("defers the Chapter 0 lifecycle event until the outer transaction commits", () => {
@@ -1396,7 +1441,7 @@ describe("Pipeline.applyBookBibleDraft", () => {
   });
 
     expect(() =>
-      pipe.applyBookBibleDraft({
+      pipe.applyBookBibleDraftTransaction({
         storyFrame: "x",
         volumeMap: "x",
         roles: "x",
@@ -1406,7 +1451,7 @@ describe("Pipeline.applyBookBibleDraft", () => {
     ).toThrow(/locked after chapter/);
   });
 
-  it("applyLiveBibleEdit updates bookBible after chapter 1 while applyBookBibleDraft remains locked", () => {
+  it("applyLiveBibleEdit updates bookBible after chapter 1 while the draft transaction remains locked", () => {
     const h = buildHarness();
     const pipe = new Pipeline({ ...h, bookId: "book-1", initialChapter: 2 ,
     codexStore: _emptyCodex.store,
@@ -1419,7 +1464,7 @@ describe("Pipeline.applyBookBibleDraft", () => {
       pendingHooks: EMPTY_HOOK_TABLE,
     };
 
-    expect(() => pipe.applyBookBibleDraft(live)).toThrow(/locked after chapter/);
+    expect(() => pipe.applyBookBibleDraftTransaction(live)).toThrow(/locked after chapter/);
 
     const newState = pipe.applyLiveBibleEdit(live);
 
@@ -1437,13 +1482,13 @@ describe("Pipeline.applyBookBibleDraft", () => {
   });
     const pendingHooks = `${EMPTY_HOOK_TABLE}\n| H001 | 门上的红点 | mystery | planted | 0 | 0 | 查清来源 | mid-arc | true | 起手即埋 |`;
 
-    const newState = pipe.applyBookBibleDraft({
+    const newState = pipe.applyBookBibleDraftTransaction({
       storyFrame: "frame",
       volumeMap: "map",
       roles: "roles",
       bookRules: "rules",
       pendingHooks,
-    });
+    }).state;
 
     expect(newState.hooks).toEqual([
       expect.objectContaining({
@@ -1461,7 +1506,7 @@ describe("Pipeline.applyBookBibleDraft", () => {
     codexStore: _emptyCodex.store,
   });
 
-    expect(() => pipe.applyBookBibleDraft({
+    expect(() => pipe.applyBookBibleDraftTransaction({
       storyFrame: "frame",
       volumeMap: "map",
       roles: "roles",

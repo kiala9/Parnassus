@@ -67,7 +67,14 @@ export function commitLiveBibleEdit(input: CommitLiveBibleEditInput): { revision
     input.label.trim() || '实时编辑',
     'user-live-edit',
   )
-  input.pipeline.applyLiveBibleEdit(projectToRuntimeBible(input.edited))
+  // Foundation version derived canonically from the edited draft content — a V2
+  // live edit must not repopulate the legacy roles/bookRules/rawPendingHooks
+  // mirror or re-seed hooks.
+  input.pipeline.applyLiveBibleEdit(
+    projectToRuntimeBible(input.edited),
+    'user',
+    isFoundationV2Content(input.edited) ? 2 : 1,
+  )
   return { revision }
 }
 

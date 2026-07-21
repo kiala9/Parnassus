@@ -174,14 +174,11 @@ describe("AuditorAgent readModel routing", () => {
     expect(bundle).not.toContain("旧人[old]");
   });
 
-  it("buildSharedBundle fails loud when readModel is missing regardless of codexSeeded", () => {
-    for (const seeded of [true, false]) {
-      const currentTruth = emptyRuntimeState();
-      currentTruth.codexSeeded = seeded;
-      expect(() => buildSharedBundle(buildInput({ currentTruth, readModel: undefined }))).toThrow(
-        /readModel not provided/,
-      );
-    }
+  it("buildSharedBundle fails loud when readModel is missing", () => {
+    const currentTruth = emptyRuntimeState();
+    expect(() => buildSharedBundle(buildInput({ currentTruth, readModel: undefined }))).toThrow(
+      /readModel not provided/,
+    );
   });
 });
 

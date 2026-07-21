@@ -602,7 +602,7 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     // Subproject F: the auditor used to be one LLM call; the orchestrator
     // now fans out to 5 sub-modules at the default "full" profile.
     // RETIRE-b P2: the Writer now receives Codex read tools whenever a
-    // populated store is present (the old codexSeeded gate is gone), so it
+    // populated store is present (the old seed-flag gate is gone), so it
     // makes one extra Codex-read round. Total 10 = planner + writer(2: draft
     // + codex-read) + extractor + reconciler + 5 auditor-* modules.
     expect(bus.historyOf("llm.call").length).toBe(10);

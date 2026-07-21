@@ -123,7 +123,6 @@ function worldRule(id: string): CodexEntry {
 function stateWithCharacter(): RuntimeState {
   return {
     ...emptyRuntimeState(),
-    codexSeeded: true,
     characters: [
       {
         id: "lin",
@@ -312,11 +311,11 @@ describe("Pipeline codex read-path wiring", () => {
     );
   });
 
-  // RETIRE-b: the codexSeeded half of this guard is gone. It existed to stop a
+  // RETIRE-b: the seed-flag half of this guard is gone. It existed to stop a
   // partial Codex competing with the legacy compatibility context; that context
   // no longer exists, and the readiness gate already blocks generation until the
   // migration commits. The store alone now gates the tool host.
-  it("exposes the Codex tool host whenever a store is present, regardless of codexSeeded", async () => {
+  it("exposes the Codex tool host whenever a store is present", async () => {
     const withStore = storeWithEntries([
       charEntry("codex:character:lin", "lin"),
     ]);
@@ -331,7 +330,7 @@ describe("Pipeline codex read-path wiring", () => {
     h.registry.register(planner.handler);
     h.registry.register(composer.handler);
     h.registry.register(writer.handler);
-    const legacyState = { ...stateWithCharacter(), codexSeeded: false };
+    const legacyState = stateWithCharacter();
     const pipe = new Pipeline({
       ...h,
       bookId: "legacy-with-store",
@@ -379,7 +378,7 @@ describe("Pipeline codex read-path wiring", () => {
     const pipe = new Pipeline({
       ...h,
       bookId: "future-filter",
-      initialState: { ...emptyRuntimeState(), codexSeeded: true },
+      initialState: { ...emptyRuntimeState() },
       codexStore: withStore.store,
     });
 
@@ -521,7 +520,7 @@ describe("Pipeline codex read-path wiring", () => {
       chapterText: "正文",
     }).handler);
 
-    const seeded = { ...stateWithCharacter(), codexSeeded: true };
+    const seeded = stateWithCharacter();
     const pipe = new Pipeline({
       ...h,
       bookId: "book-with-store",
@@ -616,7 +615,7 @@ describe("Pipeline codex read-path wiring", () => {
     h.registry.register(makeCapturingHandler("planner", { memo: "ok" }).handler);
     h.registry.register(composer.handler);
 
-    const seeded = { ...stateWithCharacter(), codexSeeded: true };
+    const seeded = stateWithCharacter();
     const pipe = new Pipeline({
       ...h,
       bookId: "book-stale-readmodel",
@@ -745,7 +744,7 @@ describe("Pipeline codex read-path wiring", () => {
     const pipe = new Pipeline({
       ...h,
       bookId: "book-unseeded-planner-reveal",
-      initialState: { ...emptyRuntimeState(), codexSeeded: false },
+      initialState: { ...emptyRuntimeState() },
       codexStore: withStore.store,
     });
     pipe.beginChapter(5);

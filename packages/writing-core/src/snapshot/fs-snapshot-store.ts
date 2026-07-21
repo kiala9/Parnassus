@@ -136,7 +136,7 @@ export class FileSystemSnapshotStore implements SnapshotStore {
   }
 
   /**
-   * Truth-only re-persist for markCodexSeeded / persistRuntimeState (#104783 / #104796).
+   * Truth-only re-persist for persistRuntimeState re-persist paths (#104783 / #104796).
    * - Existing chapter: sole durable write is truth.json via sibling .tmp + rename.
    * - Missing chapter: stage minimal complete dir then rename (does not use chapterSeam).
    * Memory updated only after success; temps cleaned on failure.
@@ -342,7 +342,9 @@ export class FileSystemSnapshotStore implements SnapshotStore {
       try {
         const text = readFileSync(path.join(dir, "text.md"), "utf-8");
         // P9·SEED: schema-parse so old snapshots restore missing defaults
-        // (e.g. codexSeeded) instead of raw cast leaving them undefined.
+        // (e.g. cheatProgress) instead of raw cast leaving them undefined.
+        // Zod's object strip also drops retired keys (e.g. the removed
+        // codex-seed flag) from pre-P7 snapshots without rejecting them.
         const truth = RuntimeStateSchema.parse(
           JSON.parse(readFileSync(path.join(dir, "truth.json"), "utf-8")),
         );

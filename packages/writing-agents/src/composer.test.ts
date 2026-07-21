@@ -168,6 +168,9 @@ describe("ComposerAgent — Subproject G output", () => {
     const base: ComposerInput = {
       plan: buildPlan(),
       runtimeState: state,
+      // Codex is required by the Composer; these style/rule tests do not depend
+      // on entry content, so an empty (but present) Codex satisfies the guard.
+      codex: [],
       readModel: {
         characters: state.characters ?? [],
         hooks: state.hooks ?? [],
@@ -267,52 +270,19 @@ describe("ComposerAgent — Subproject G output", () => {
     expect(result.ruleStack.diagnostic.length).toBeGreaterThan(0);
   });
 
-  it("injects 本格保密令 for hidden secrets before reveal chapter", async () => {
-    const composer = new ComposerAgent();
-    const ctx = buildCtx();
-    const state: RuntimeState = {
-      ...emptyRuntimeState(),
-      worldClock: { currentChapter: 5 },
-      secrets: [{
-        id: "secret_1",
-        text: "凶手是管家老周",
-        kind: "culprit",
-        revealChapter: 20,
-        status: "hidden",
-        clues: [],
-        createdAt: "t",
-      }],
-    };
-    const result = (await composer.invoke(
-      buildInput({ runtimeState: state }),
-      ctx,
-    )) as ComposerOutput;
-    const joined = result.ruleStack.hard.join("\n");
-    expect(joined).toContain("[本格·保密]");
-  });
+  // RETIRE-b: the no-Codex 本格保密令 injection (renderSecretsForWriter fallback
+  // in ruleStack.hard) is gone. Secrets now reach the Writer only through
+  // writerCodexContext, so the two former tests that asserted on the runtime
+  // secret path in ruleStack.hard were deleted. Reveal-gated secret exposure is
+  // covered by the writer-codex-context suite.
 
-  it("does not inject 本格保密令 once current chapter reaches reveal", async () => {
+  it("fails loud when input.codex is missing", async () => {
     const composer = new ComposerAgent();
     const ctx = buildCtx();
-    const state: RuntimeState = {
-      ...emptyRuntimeState(),
-      worldClock: { currentChapter: 20 },
-      secrets: [{
-        id: "secret_1",
-        text: "凶手是管家老周",
-        kind: "culprit",
-        revealChapter: 20,
-        status: "hidden",
-        clues: [],
-        createdAt: "t",
-      }],
-    };
-    const result = (await composer.invoke(
-      buildInput({ runtimeState: state }),
-      ctx,
-    )) as ComposerOutput;
-    const joined = result.ruleStack.hard.join("\n");
-    expect(joined).not.toContain("[本格·保密]");
+    const { codex: _codex, ...noCodex } = buildInput();
+    await expect(
+      composer.invoke(noCodex as ComposerInput, ctx),
+    ).rejects.toThrow(/input\.codex is required/);
   });
 
   it("can accept both styleBaseline and styleAnchors together", async () => {
@@ -379,7 +349,7 @@ describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
       conflictFact({ id: "tf-b", object: "黑钥匙", status: "candidate" }),
     ]);
     const result = (await composer.invoke(
-      { plan: buildPlan(), runtimeState: state, readModel: rmFromState(state) },
+      { plan: buildPlan(), runtimeState: state, codex: [], readModel: rmFromState(state) },
       buildCtx(),
     )) as ComposerOutput;
     const conflictLines = result.ruleStack.diagnostic.filter((line) =>
@@ -397,7 +367,7 @@ describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
       conflictFact({ id: "tf-a", object: "木剑", status: "contested" }),
     ]);
     const result = (await composer.invoke(
-      { plan: buildPlan(), runtimeState: state, readModel: rmFromState(state) },
+      { plan: buildPlan(), runtimeState: state, codex: [], readModel: rmFromState(state) },
       buildCtx(),
     )) as ComposerOutput;
     expect(
@@ -412,7 +382,7 @@ describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
       conflictFact({ id: "tf-b", object: "黑钥匙", status: "canonical" }),
     ]);
     const result = (await composer.invoke(
-      { plan: buildPlan(), runtimeState: state, readModel: rmFromState(state) },
+      { plan: buildPlan(), runtimeState: state, codex: [], readModel: rmFromState(state) },
       buildCtx(),
     )) as ComposerOutput;
     expect(
@@ -428,7 +398,7 @@ describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
       conflictFact({ id: "tf-a", object: "木剑", status: "candidate", validUntil: 2 }),
     ]);
     const result = (await composer.invoke(
-      { plan: buildPlan(), runtimeState: state, readModel: rmFromState(state) },
+      { plan: buildPlan(), runtimeState: state, codex: [], readModel: rmFromState(state) },
       buildCtx(),
     )) as ComposerOutput;
     expect(
@@ -444,7 +414,7 @@ describe("ComposerAgent — P7-2 Ship 3a open-conflict diagnostics", () => {
       conflictFact({ id: "tf-c", subject: "苏清", predicate: "位于", object: "青阳殿", status: "candidate" }),
     ]);
     const result = (await composer.invoke(
-      { plan: buildPlan(), runtimeState: state, readModel: rmFromState(state) },
+      { plan: buildPlan(), runtimeState: state, codex: [], readModel: rmFromState(state) },
       buildCtx(),
     )) as ComposerOutput;
     const conflictLines = result.ruleStack.diagnostic.filter((l) => l.startsWith("注意："));
@@ -487,6 +457,7 @@ describe("composer delegates to compileContext (PM-3)", () => {
       {
         plan: { frontmatter: { chapter: 5, threadRefs: [] }, body: "林烬" } as never,
         runtimeState: state as never,
+        codex: [],
         readModel: rmFromState(state) as never,
       },
       {} as never,
@@ -529,6 +500,7 @@ describe("composer delegates to compileContext (PM-3)", () => {
           body: "阿青先到。",
         } as never,
         runtimeState: state as never,
+        codex: [],
         readModel: rmFromState(state as RuntimeState) as never,
       },
       {} as never,

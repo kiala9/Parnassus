@@ -904,13 +904,11 @@ describe('session-handlers orchestrator tool-call gate', () => {
       ...emptyRuntimeState(),
       worldClock: { currentChapter: 7 },
     }
-    const applySecretDelta = vi.fn()
     const currentBook = {
       summary: { path: join(tmp, 'book'), bookId: 'b1' },
       pipeline: {
         runtimeState: () => runtimeState,
         dispatchStandalone: async () => ({}),
-        applySecretDelta,
       },
     }
 
@@ -921,7 +919,6 @@ describe('session-handlers orchestrator tool-call gate', () => {
     })
 
     expect(assistantText).toContain('ERROR: recordSecret requires text + revealChapter')
-    expect(applySecretDelta).not.toHaveBeenCalled()
   })
 
   /** Minimal secret entry the clue path can resolve by its runtime id. */
@@ -967,8 +964,6 @@ describe('session-handlers orchestrator tool-call gate', () => {
       pipeline: {
         runtimeState: () => runtimeState,
         dispatchStandalone: async () => ({}),
-        // Present on purpose: the author path must NOT call it any more.
-        applySecretDelta: vi.fn(),
       },
     }
   }
@@ -1001,8 +996,6 @@ describe('session-handlers orchestrator tool-call gate', () => {
     }
     expect(intent.action).toBe('create')
     expect(intent.entry.data.text).toBe('凶手是管家老周')
-    // Sole write: the retired runtime-state path must stay untouched.
-    expect(currentBook.pipeline.applySecretDelta).not.toHaveBeenCalled()
     expect(assistantText).toContain(`id=${intent.entry.id}`)
     expect(broadcast).toHaveBeenCalledWith('event:codex-changed', {
       bookId: 'b1',
@@ -1023,7 +1016,6 @@ describe('session-handlers orchestrator tool-call gate', () => {
 
     expect(assistantText).toContain('recordClue requires secretId + text + plantedChapter')
     expect(commits).toHaveLength(0)
-    expect(currentBook.pipeline.applySecretDelta).not.toHaveBeenCalled()
   })
 
   it('PM-6 recordClue commits an appendUnique intent against the canonical secret', async () => {
@@ -1062,7 +1054,6 @@ describe('session-handlers orchestrator tool-call gate', () => {
     expect(intent.id).toBe('codex:secret:secret-1')
     expect(intent.patch.ops[0]).toMatchObject({ op: 'appendUnique', field: 'data.clues' })
     expect(intent.patch.ops[0]!.value).toMatchObject({ text: '鞋印方向不对', plantedChapter: 3 })
-    expect(currentBook.pipeline.applySecretDelta).not.toHaveBeenCalled()
     // Confirmation quotes canonical Codex text, not the stale runtime copy.
     expect(assistantText).toContain('Codex 秘密文本')
     expect(assistantText).not.toContain('旧秘密文本')
@@ -1091,7 +1082,6 @@ describe('session-handlers orchestrator tool-call gate', () => {
     })
 
     expect(assistantText).toContain('author Codex write requires BookManager transaction seam')
-    expect(currentBook.pipeline.applySecretDelta).not.toHaveBeenCalled()
   })
 
   // Determinism/stability of the id formula itself is unit-tested in
@@ -1223,7 +1213,6 @@ describe('session-handlers orchestrator tool-call gate', () => {
           pipeline: {
             runtimeState: () => runtimeState,
             dispatchStandalone: async () => ({}),
-            applySecretDelta: vi.fn(),
           },
         }),
         commitAuthorCodexTransaction: (input: AuthorCodexCommitInput) =>

@@ -40,10 +40,8 @@ import {
   classifyPredicateFamily,
   compileWriterCodexContext,
   compileContext,
-  effectiveSecrets,
   effectiveTasteRules,
   filterNarrativeReadModelForCodexChapter,
-  renderSecretsForWriter,
   renderTasteSpec,
   type AgentContext,
   type AgentHandler,
@@ -125,8 +123,10 @@ export interface ComposerOutput {
   readonly styleAnchors: ReadonlyArray<StyleAnchor>;
   readonly compiled: CompiledContext;
   /**
-   * P9 Writer's sole Codex injection package. Optional only so persisted
-   * pre-P9 composer checkpoints can take the one legacy rendering path.
+   * P9 Writer's sole Codex injection package. RETIRE-b/P7: the Composer now
+   * fail-louds when `input.codex` is absent, so live composes always produce
+   * this. It stays optional only so persisted pre-P9 composer checkpoints
+   * (serialized before this field existed) still deserialize.
    */
   readonly writerCodexContext?: WriterCodexContext;
 }
@@ -211,12 +211,18 @@ export class ComposerAgent
     input: ComposerInput,
     ctx: AgentContext,
   ): Promise<ComposerOutput> {
+    // RETIRE-b: Codex is required. A book cannot reach generation until its
+    // Codex migration has committed, so a missing `codex` is a programming
+    // error, not a legacy-compatibility case — fail loud instead of silently
+    // resurrecting the retired runtime/Bible fallbacks.
+    if (input.codex === undefined) {
+      throw new Error(
+        "ComposerAgent: input.codex is required — generation cannot run before the Codex migration commits",
+      );
+    }
+    const codex = input.codex;
     const plannedChapter = input.plan.frontmatter.chapter;
-    if (
-      input.codex !== undefined
-      && ctx.chapter > 0
-      && plannedChapter !== ctx.chapter
-    ) {
+    if (ctx.chapter > 0 && plannedChapter !== ctx.chapter) {
       throw new Error(
         `ComposerAgent: plan chapter ${plannedChapter} does not match runtime chapter ${ctx.chapter}`,
       );
@@ -229,13 +235,11 @@ export class ComposerAgent
     // remain represented only by chapter summaries/facts.
     const readModel = input.readModel === undefined
       ? undefined
-      : input.codex !== undefined
-        ? filterNarrativeReadModelForCodexChapter(
-            input.readModel,
-            input.codex,
-            atChapter,
-          )
-        : input.readModel;
+      : filterNarrativeReadModelForCodexChapter(
+          input.readModel,
+          codex,
+          atChapter,
+        );
     const compiled = compileContext({
       state,
       plan: input.plan,
@@ -252,19 +256,17 @@ export class ComposerAgent
     // Compile the canonical Writer package exactly once. Codex is deliberately
     // absent from compileContext above: longTerm/ruleStack/relevantRoles must
     // not become parallel truth channels.
-    const writerCodexContext = input.codex === undefined
-      ? undefined
-      : compileWriterCodexContext({
-          entries: input.codex,
-          planText: [input.plan.frontmatter.goal, input.plan.body]
-            .filter((part): part is string => typeof part === "string" && part.length > 0)
-            .join("\n"),
-          atChapter,
-          totalBudgetTokens: compiled.trace.budgetTokens,
-          ...(input.outlineCodexEntryIds !== undefined
-            ? { outlineLinkedEntryIds: input.outlineCodexEntryIds }
-            : {}),
-        });
+    const writerCodexContext = compileWriterCodexContext({
+      entries: codex,
+      planText: [input.plan.frontmatter.goal, input.plan.body]
+        .filter((part): part is string => typeof part === "string" && part.length > 0)
+        .join("\n"),
+      atChapter,
+      totalBudgetTokens: compiled.trace.budgetTokens,
+      ...(input.outlineCodexEntryIds !== undefined
+        ? { outlineLinkedEntryIds: input.outlineCodexEntryIds }
+        : {}),
+    });
 
     // Map compiled layers back to the Writer-facing shapes (selection now
     // comes from the three-layer compiler instead of threadRefs/substring).
@@ -316,12 +318,8 @@ export class ComposerAgent
           "不在背后修改 state — 任何 state mutation 必须走 proposal pattern",
           "Writer 写完正文立即停止，不追加 settler/observer/normalizer",
           "advance/resolve 的 hook 必须在正文里有 ≥60 字可定位兑现段",
-          ...(writerCodexContext === undefined
-            ? renderSecretsForWriter(
-                effectiveSecrets(state, input.readModel),
-                state.worldClock.currentChapter,
-              )
-            : []),
+          // Secrets reach the Writer only through writerCodexContext (always
+          // present now that Codex is required).
         ],
         soft: [
           "段落 3-5 行手机阅读节奏",
@@ -336,7 +334,7 @@ export class ComposerAgent
       },
       styleAnchors,
       compiled,
-      ...(writerCodexContext !== undefined ? { writerCodexContext } : {}),
+      writerCodexContext,
     };
   }
 }

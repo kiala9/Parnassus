@@ -443,7 +443,6 @@ describe("Pipeline approve codexOps", () => {
 
     const state = await driveToApprove(pipe);
 
-    expect(state.codexSeeded).toBe(false);
     expect(state.characters).toEqual([
       expect.objectContaining({ id: "partial", name: "半成品条目" }),
     ]);
@@ -507,7 +506,6 @@ describe("Pipeline approve codexOps", () => {
     h.registry.register(makeHandler("reconciler", proposal));
     h.registry.register(makeHandler("auditor", makeAuditReport(3)));
     const seeded = emptyRuntimeState();
-    seeded.codexSeeded = true;
     const pipe = new Pipeline({
       ...h,
       bookId: "book",
@@ -551,7 +549,6 @@ describe("Pipeline approve codexOps", () => {
     h.registry.register(makeHandler("reconciler", makePolicyProposal(existing.id, existing.version)));
     h.registry.register(makeHandler("auditor", makeAuditReport(3)));
     const seeded = emptyRuntimeState();
-    seeded.codexSeeded = true;
     const pipe = new Pipeline({
       ...h,
       bookId: "book",
@@ -844,7 +841,6 @@ describe("Pipeline approve codexOps", () => {
     const reconciler = makeCapturingHandler("reconciler", makeProposal(3));
     h.registry.register(reconciler.handler);
     const seeded = emptyRuntimeState();
-    seeded.codexSeeded = true;
     const pipe = new Pipeline({
       ...h,
       bookId: "book",
@@ -898,7 +894,7 @@ describe("Pipeline approve codexOps", () => {
     });
   });
 
-  it("re-projects codexStore entries into newState upon approve even when codexSeeded is false", async () => {
+  it("re-projects codexStore entries into newState upon approve", async () => {
     const store = tmpStore();
     store.create({
       kind: "character",
@@ -932,13 +928,12 @@ describe("Pipeline approve codexOps", () => {
     const pipe = new Pipeline({
       ...h,
       bookId: "book-unseeded-approve-reproject",
-      initialState: { ...emptyRuntimeState(), codexSeeded: false },
+      initialState: { ...emptyRuntimeState() },
       codexStore: store,
     });
 
     const newState = await driveToApprove(pipe);
 
-    expect(newState.codexSeeded).toBe(false);
     expect(newState.characters).toEqual([
       expect.objectContaining({ id: "lin", name: "林秋", currentLocation: "文书房窗外" }),
     ]);
@@ -961,7 +956,6 @@ describe("Pipeline approve codexOps", () => {
       bookId: "book-empty-store-reproject",
       initialState: {
         ...emptyRuntimeState(),
-        codexSeeded: false,
         characters: [{ id: "stale-char", name: "旧角色", role: "ally", tags: [], currentLocation: "旧地", currentState: "旧态", knownInfo: [], unknownInfo: [] }],
       },
       codexStore: store,
@@ -969,7 +963,6 @@ describe("Pipeline approve codexOps", () => {
 
     const newState = await driveToApprove(pipe);
 
-    expect(newState.codexSeeded).toBe(false);
     expect(newState.characters).toEqual([]);
     expect(store.list()).toEqual([]);
   });

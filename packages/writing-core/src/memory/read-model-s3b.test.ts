@@ -123,7 +123,6 @@ describe("buildNarrativeReadModel S3b summaries source", () => {
 
   it("prefers outline summaries even when RuntimeState still has legacy summaries", () => {
     const state = stateWithSummary();
-    expect(state.codexSeeded).toBe(false);
     const outlineDocument = outlineWithSummaries();
 
     const readModel = buildNarrativeReadModel({ state, codexEntries: codexEntries(), outlineDocument });

@@ -34,6 +34,7 @@ import type {
   StagedAction,
   StoryConflictWarning,
 } from '@muses/writing-contracts'
+import { isFoundationV2Content } from '../../shared/bookbible-draft-content'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
   BookBibleDraft,
@@ -295,9 +296,19 @@ function registerWithBook(
     broadcast: fakeBroadcast,
     finalizeArchitectDraft: (input) => {
       const target = pipeline as unknown as {
-        applyBookBibleDraft?: (projection: unknown, decidedBy: string) => void
+        applyBookBibleDraftTransaction?: (
+          projection: unknown,
+          decidedBy: string,
+          foundationVersion: 1 | 2,
+        ) => void
       }
-      target.applyBookBibleDraft?.(input.runtimeProjection, 'user')
+      // Mirror production finalizeArchitectDraft: project through the
+      // transactional apply, tagged with the derived foundation version.
+      target.applyBookBibleDraftTransaction?.(
+        input.runtimeProjection,
+        'user',
+        isFoundationV2Content(input.content) ? 2 : 1,
+      )
       bookBibleDraftStore.markRevisionFinalTransaction(
         input.bookRoot,
         input.draftIndex,
@@ -1639,7 +1650,7 @@ describe('revision-aware BookBible draft IPC handlers', () => {
 
     const pipeline = {
       ...makeFakePipeline({}),
-      applyBookBibleDraft: vi.fn(),
+      applyBookBibleDraftTransaction: vi.fn(),
     }
     registerWithBook(bookId, tmpRoot, pipeline)
     const handler = handlers.get('pipeline:set-bookbible-final')!
@@ -1647,12 +1658,13 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     await expect(handler({}, { bookId, draftIndex: 1, revision: 2 }))
       .rejects.toThrow(/working sidecar/)
     // Sidecar precheck runs before runtime apply — no mutation on reject.
-    expect(pipeline.applyBookBibleDraft).not.toHaveBeenCalled()
+    expect(pipeline.applyBookBibleDraftTransaction).not.toHaveBeenCalled()
 
     bookBibleDraftStore.deleteWorkingSidecar(tmpRoot, 1)
     await handler({}, { bookId, draftIndex: 1, revision: 2 })
 
-    expect(pipeline.applyBookBibleDraft).toHaveBeenCalledWith(revisionTwo, 'user')
+    // V1 content ⇒ foundationVersion 1.
+    expect(pipeline.applyBookBibleDraftTransaction).toHaveBeenCalledWith(revisionTwo, 'user', 1)
     expect(bookBibleDraftStore.read(tmpRoot, 1)?.finalRevision).toBe(2)
   })
 
@@ -1675,7 +1687,7 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     })
     const pipeline = {
       ...makeFakePipeline({}),
-      applyBookBibleDraft: vi.fn(),
+      applyBookBibleDraftTransaction: vi.fn(),
     }
     registerWithBook(bookId, tmpRoot, pipeline)
 
@@ -1685,13 +1697,17 @@ describe('revision-aware BookBible draft IPC handlers', () => {
       revision: 1,
     })
 
-    expect(pipeline.applyBookBibleDraft).toHaveBeenCalledWith({
+    // The runtimeProjection still carries the Codex-projected roles/bookRules
+    // (the version gating that clears the mirror lives INSIDE
+    // applyBookBibleDraftTransaction); the boundary is reached with
+    // foundationVersion=2.
+    expect(pipeline.applyBookBibleDraftTransaction).toHaveBeenCalledWith({
       storyFrame: content.story_frame,
       volumeMap: content.volume_map,
       roles: expect.stringContaining('### 林岚 (char-minor)'),
       bookRules: expect.stringContaining('题材契约 (rule-contract)'),
       pendingHooks: content.pending_hooks,
-    }, 'user')
+    }, 'user', 2)
     expect(bookBibleDraftStore.read(tmpRoot, 1)?.architectOutput).toEqual(content)
   })
 
@@ -1778,7 +1794,14 @@ describe('revision-aware BookBible draft IPC handlers', () => {
       content: original,
     })
     expect(draft.activeRevision).toBe(4)
-    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(original)
+    // RETIRE-b P7 B1: restore projects the target draft content into a runtime
+    // bible, marks the edit decidedBy='user', and passes the foundation version
+    // (V1 content ⇒ 1) so a V2 restore never repopulates the legacy mirror.
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(
+      expect.objectContaining({ roles: '初始角色' }),
+      'user',
+      1,
+    )
     expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:bookbible-live-edited', {
       bookId,
       revision: 4,
@@ -4419,7 +4442,6 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     let plannerInputSeen: any = null
     const runtimeState = {
       ...nonBlankRuntimeState(),
-      codexSeeded: true,
       worldClock: { currentChapter: 7 },
       secrets: [],
       summaries: [

@@ -50,7 +50,6 @@ function summary(chapter: number, title: string): ChapterSummary {
 
 function stateWithSummary(title = "legacy summary"): RuntimeState {
   const state = emptyRuntimeState();
-  state.codexSeeded = true;
   state.summaries = [summary(1, title)];
   return state;
 }
@@ -137,7 +136,7 @@ describe("Pipeline S3b outline summary read model injection", () => {
     for (const dispose of disposers.splice(0)) dispose();
   });
 
-  it("passes outline summaries into planner context when codexSeeded=true", async () => {
+  it("passes outline summaries into planner context", async () => {
     const { store, dispose } = storeWithEntry();
     disposers.push(dispose);
     const h = buildHarness();
@@ -161,12 +160,11 @@ describe("Pipeline S3b outline summary read model injection", () => {
     expect(input.recentSummaries).toContain("legacy summary events");
   });
 
-  it("prefers outline summaries over RuntimeState even when codexSeeded=false", async () => {
+  it("prefers outline summaries over RuntimeState summaries", async () => {
     const { store, dispose } = storeWithEntry();
     disposers.push(dispose);
     const h = buildHarness();
     const state = stateWithSummary();
-    state.codexSeeded = false;
     const pipe = new Pipeline({ ...h, bookId: "book", initialState: state, codexStore: store });
     pipe.setOutlineDocument(outlineWithSummary("outline summary"));
 

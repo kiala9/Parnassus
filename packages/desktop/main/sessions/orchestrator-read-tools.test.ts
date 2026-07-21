@@ -115,9 +115,8 @@ function outlineDocWithSummary(item: ChapterSummary): OutlineDocument {
 }
 
 describe('executeReadTool readModel routing', () => {
-  it('uses Codex entries for hooks/secrets even when RuntimeState is stale and unseeded', () => {
+  it('uses Codex entries for hooks/secrets even when RuntimeState is stale', () => {
     const s = state({
-      codexSeeded: false,
       hooks: [{ id: 'old', description: '旧伏笔', status: 'progressing', type: 'mystery', startChapter: 1, lastAdvancedChapter: 1, expectedPayoff: 'x', payoffTiming: 'near-term', promoted: false, coreHook: false, dependsOn: [] }],
       secrets: [{ id: 'old-secret', text: '旧秘密', revealChapter: 9, status: 'hidden', clues: [], createdAt: 't' }],
     })
@@ -129,11 +128,9 @@ describe('executeReadTool readModel routing', () => {
     expect(secrets.text).not.toContain('旧秘密')
   })
 
-  it('fails loud when codexEntries are missing regardless of codexSeeded', () => {
-    const seeded = state({ codexSeeded: true })
-    const unseeded = state({ codexSeeded: false })
-    expect(() => executeReadTool('getSecrets', {}, { state: seeded, currentChapter: 9 })).toThrow(/codexEntries required/)
-    expect(() => executeReadTool('getSecrets', {}, { state: unseeded, currentChapter: 9 })).toThrow(/codexEntries required/)
+  it('fails loud when codexEntries are missing', () => {
+    const s = state({})
+    expect(() => executeReadTool('getSecrets', {}, { state: s, currentChapter: 9 })).toThrow(/codexEntries required/)
   })
 
   it('uses outline summaries for project context', () => {

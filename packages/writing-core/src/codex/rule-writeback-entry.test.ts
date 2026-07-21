@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodexStore } from "./fs-codex-store.js";
-import { commitCodexSeedFromRuntime } from "./seed.js";
 import { emptyRuntimeState, type CodexEntry, type RuleWritebackPatch } from "@muses/writing-contracts";
 import {
   buildMigratedRuleWritebackDesired,
@@ -349,13 +348,34 @@ describe("seed backfill persisted round-trip", () => {
     return { ...emptyRuntimeState(), ruleWritebackPatches: patches } as never;
   }
 
+  /** Apply a plan's create + patchMissing inputs through the batch commit seam. */
+  function applyPlan(store: CodexStore, plan: ReturnType<typeof planCodexSeed>): void {
+    store.applyBatchForSeed([
+      ...plan.create.map((input) => ({
+        input,
+        expectedVersion: null as number | null,
+        source: "migrated" as const,
+      })),
+      ...plan.patchMissing.map((input) => {
+        const id = input.id!;
+        const cur = store.get(id);
+        return {
+          input,
+          expectedVersion: cur?.version ?? null,
+          source: "migrated" as const,
+        };
+      }),
+    ]);
+  }
+
   // The pure-plan test proves intent; this proves the entry it actually writes
   // is one the classifier will still accept on the NEXT run — the shape bug
   // (missing sourceChapter) was invisible to the plan-only test.
   it("writes a canonical entry, and a rerun is idempotent with zero writes", () => {
     const { store } = freshStore();
-    const first = commitCodexSeedFromRuntime(stateWith([patch()]), store);
-    expect(first.ok).toBe(true);
+    const plan1 = planCodexSeed(stateWith([patch()]), store.list());
+    expect(plan1.blockers).toHaveLength(0);
+    applyPlan(store, plan1);
 
     const persisted = store.list().find((e) => e.id === ruleWritebackEntryId("rwp-1"));
     expect(persisted).toBeDefined();
@@ -363,9 +383,10 @@ describe("seed backfill persisted round-trip", () => {
       classifyRuleWritebackEntry(persisted, "rwp-1", ruleWritebackRuleLine(patch())),
     ).toEqual({ kind: "canonical", provenance: "migrated" });
 
-    const second = commitCodexSeedFromRuntime(stateWith([patch()]), store);
-    expect(second.ok).toBe(true);
-    expect(second.seeded).toBe(0);
+    const plan2 = planCodexSeed(stateWith([patch()]), store.list());
+    expect(plan2.blockers).toHaveLength(0);
+    expect(plan2.create.some((c) => c.id === ruleWritebackEntryId("rwp-1"))).toBe(false);
+    applyPlan(store, plan2);
     expect(store.list().filter((e) => e.id === ruleWritebackEntryId("rwp-1"))).toHaveLength(1);
     // Re-read from the store: `persisted` above is a pre-rerun snapshot, so
     // asserting on it could not detect a version bump caused by the rerun.
@@ -399,9 +420,11 @@ describe("seed backfill persisted round-trip", () => {
     );
     const before = store.list().length;
 
-    const result = commitCodexSeedFromRuntime(stateWith([patch()]), store);
+    // The planner surfaces the id collision as a blocker; the migration caller
+    // must refuse to apply, so nothing is written.
+    const plan = planCodexSeed(stateWith([patch()]), store.list());
 
-    expect(result.ok).toBe(false);
+    expect(plan.blockers.length).toBeGreaterThan(0);
     expect(store.list()).toHaveLength(before);
     expect(store.list().find((e) => e.id === ruleWritebackEntryId("rwp-1"))?.kind).toBe("hook");
   });

@@ -99,13 +99,12 @@ describe("FileSystemSnapshotStore", () => {
     expect(b.get(2)?.title).toBeUndefined();
   });
 
-  it("F: hydrates old truth.json missing codexSeeded/cheatProgress with schema defaults", () => {
+  it("F: hydrates old truth.json missing cheatProgress with schema defaults", () => {
     const dir = path.join(tmp, ".swarm", "chapters", "0001");
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "text.md"), "legacy body", "utf-8");
-    // Pre-P8-2 snapshot: omit codexSeeded + cheatProgress entirely
+    // Pre-P8-2 snapshot: omit cheatProgress entirely
     const legacyTruth = emptyRuntimeState() as Record<string, unknown>;
-    delete legacyTruth.codexSeeded;
     delete legacyTruth.cheatProgress;
     writeFileSync(path.join(dir, "truth.json"), JSON.stringify(legacyTruth), "utf-8");
     writeFileSync(path.join(dir, "extractor.json"), "null", "utf-8");
@@ -117,8 +116,49 @@ describe("FileSystemSnapshotStore", () => {
     const store = new FileSystemSnapshotStore({ rootDir: tmp });
     const truth = store.get(1)?.truth;
     expect(truth).toBeDefined();
-    expect(truth!.codexSeeded).toBe(false);
     expect(truth!.cheatProgress).toEqual([]);
+  });
+
+  it("P7b: strips the retired codex-seed flag from a pre-P7 truth.json (parse, don't reject)", () => {
+    const dir = path.join(tmp, ".swarm", "chapters", "0001");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "text.md"), "legacy body", "utf-8");
+    // Pre-P7 snapshot carried the now-deleted seed flag; Zod's object strip must
+    // drop it on hydrate rather than reject the whole snapshot.
+    const legacyTruth = { ...emptyRuntimeState(), codexSeeded: true } as Record<string, unknown>;
+    writeFileSync(path.join(dir, "truth.json"), JSON.stringify(legacyTruth), "utf-8");
+    writeFileSync(path.join(dir, "extractor.json"), "null", "utf-8");
+    writeFileSync(
+      path.join(dir, "meta.json"),
+      JSON.stringify({ committedAt: "2026-01-01T00:00:00.000Z", promptVersions: {} }),
+      "utf-8",
+    );
+    const store = new FileSystemSnapshotStore({ rootDir: tmp });
+    const truth = store.get(1)?.truth;
+    expect(truth).toBeDefined();
+    // The stray key is gone after hydrate; nothing throws.
+    expect((truth as Record<string, unknown>).codexSeeded).toBeUndefined();
+    expect(truth!.cheatProgress).toEqual([]);
+
+    // open -> hydrate -> re-emit: committing the hydrated truth back through the
+    // ordinary write path must serialize truth.json WITHOUT the retired key.
+    store.commit({
+      chapter: 2,
+      text: "next chapter body",
+      truth: truth!,
+      candidates: undefined,
+      traces: [],
+      committedAt: "2026-01-02T00:00:00.000Z",
+      promptVersions: { writer: "0.0.1" },
+    });
+    const reEmitted = readFileSync(
+      path.join(tmp, ".swarm", "chapters", "0002", "truth.json"),
+      "utf-8",
+    );
+    expect(reEmitted).not.toContain("codexSeeded");
+    // And a fresh store re-hydrates the re-emitted snapshot without the key.
+    const reloaded = new FileSystemSnapshotStore({ rootDir: tmp });
+    expect((reloaded.get(2)?.truth as Record<string, unknown>).codexSeeded).toBeUndefined();
   });
 
   it("rewind drops chapter folders above target on disk", () => {

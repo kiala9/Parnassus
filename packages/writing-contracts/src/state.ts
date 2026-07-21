@@ -387,11 +387,11 @@ export const RuntimeStateSchema = z.object({
     bookRules: "",
     rawPendingHooks: "",
   }),
-  /** @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true. */
+  /** @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; agent paths read from the Codex projection, never this field. */
   characters: z.array(CharacterSchema),
-  /** @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true. */
+  /** @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; agent paths read from the Codex projection, never this field. */
   hooks: z.array(HookSchema),
-  /** @deprecated P8-5: migrated to OutlineDocument. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true. */
+  /** @deprecated P8-5: migrated to OutlineDocument. Kept for serialization + applyDelta compat; agent paths read from the outline projection, never this field. */
   summaries: z.array(ChapterSummarySchema),
 
   // Reserved for P2+ expansion. Kept as opaque records so they can be
@@ -435,7 +435,7 @@ export const RuntimeStateSchema = z.object({
   /**
    * PM-6: knowledge_state — secret & clue ledger (本格 fair-play). Optional/
    * default-[] so pre-PM-6 truth.json (incl. raw-cast hydrate) loads unchanged.
-   * @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; not read by agent paths when codexSeeded=true.
+   * @deprecated P8-5: migrated to Codex. Kept for serialization + applyDelta compat; agent paths read from the Codex projection, never this field.
    */
   secrets: z.array(SecretSchema).default([]),
 
@@ -522,15 +522,12 @@ export const RuntimeStateSchema = z.object({
    */
   cheatProgress: z.array(CheatProgressSchema).default([]),
 
-  /**
-   * P8-2 (HR5): set true the first time the user opens the Codex panel and the
-   * book is seeded from RuntimeState. While false, the Writer/Planner role
-   * source stays the legacy bookBible.roles prose (zero behaviour change for
-   * un-migrated books). Optional/default-false so pre-P8-2 truth.json (incl.
-   * raw-cast hydrate) loads unchanged.
-   */
-  codexSeeded: z.boolean().default(false),
 });
+// RETIRE-b/P7: the retired Codex-seed control flag was removed. It was written
+// by finalization but read only by dead seed machinery; the durable migration
+// marker is CodexMigrationMeta. RuntimeStateSchema strips unknown keys (not
+// `.strict()`), so an old snapshot still carrying the retired flag parses — the
+// key is dropped and never re-emitted.
 
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
 export type Character = z.infer<typeof CharacterSchema>;
@@ -745,7 +742,6 @@ export function emptyRuntimeState(): RuntimeState {
     cpfSuppressionMasks: [],
     ruleWritebackPatches: [],
     cheatProgress: [],
-    codexSeeded: false,
   };
 }
 

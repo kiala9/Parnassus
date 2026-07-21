@@ -1340,7 +1340,7 @@ export class Pipeline {
     this.assertNoFrozenTransaction("persistRuntimeState");
     const chapterNumber = this.chapter();
     const existing = this.snapshotStore.get(chapterNumber);
-    // Truth-only re-persist (interval accept / markCodexSeeded / pass counter).
+    // Truth-only re-persist (interval accept / pass counter / taste re-persist).
     // Prefer optional atomic commitTruthOnly when the store implements it
     // (FileSystemSnapshotStore). Legacy / test stores without the method fall
     // back to the previous carry-forward full commit payload (#104961).
@@ -1492,23 +1492,6 @@ export class Pipeline {
       });
     }
     return next;
-  }
-
-  /**
-   * P8-2 S4: flip RuntimeState.codexSeeded to true and persist. Idempotent —
-   * no-op when already seeded. Called by the codex:seed IPC handler after a
-   * successful seed so the Composer/Planner role source switches from legacy
-   * bookBible.roles to the Codex (HR5 gate).
-   *
-   * This is a truth-only re-persist (one bool flip), NOT a fresh chapter
-   * authoring — so it goes through persistRuntimeState's carry-forward mode
-   * (preserves the existing snapshot's title/promptVersions/committedAt)
-   * rather than applyDecisionDelta's clobber mode (which writes empty
-   * promptVersions + a fresh timestamp). tuna B.
-   */
-  markCodexSeeded(): void {
-    if (this.state.codexSeeded) return;
-    this.persistRuntimeState({ ...this.state, codexSeeded: true });
   }
 
   /**
@@ -2081,7 +2064,7 @@ export class Pipeline {
       this.state,
       planAtChapter,
       // CodexStore present ⇒ always project; reveal filtering is chapter-based
-      // (not gated on codexSeeded).
+      // (no generation-style gate on the retired seed flag).
       this.codexEntries(),
       readModel,
     );
@@ -2446,7 +2429,7 @@ export class Pipeline {
 
   private writerCodexReadToolHost(): AgentToolHost | undefined {
     // Codex is the only role/character source the Writer sees, so the store
-    // alone gates these tools. The old codexSeeded check guarded against a
+    // alone gates these tools. The old seed-flag check guarded against a
     // partial Codex competing with the legacy compatibility context; that
     // context is gone, and generation cannot start before the migration has
     // committed anyway.
@@ -4185,8 +4168,20 @@ export class Pipeline {
   async createBook(
     input: unknown,
     signal?: AbortSignal,
+    foundationVersion: 1 | 2 = 1,
   ): Promise<StatePatchProposal> {
     this.assertNoFrozenTransaction("createBook");
+    // RETIRE-b/P7: this is the legacy StatePatchProposal flow whose jsonDelta
+    // carries a full roles/bookRules/rawPendingHooks bookBiblePatch. V2 books
+    // seed Codex directly through their own finalization and must never obtain a
+    // legacy patch here — fail loud BEFORE emitting one rather than let the
+    // caller's downstream roles/bookRules read fail further along.
+    if (foundationVersion === 2) {
+      throw new Error(
+        "Pipeline.createBook: V2 books do not use the legacy StatePatchProposal flow "
+          + "(roles/bookRules/rawPendingHooks are Codex-owned; use the V2 finalization path)",
+      );
+    }
     // Phase validation first (read-only) — preserves invalid-phase precedence.
     const phase = this.sm.phase();
     if (phase !== "idle" && phase !== "completed") {
@@ -4496,31 +4491,15 @@ export class Pipeline {
    * Throws if chapter() > 0 (Chapter 1 has started — bookBible locked).
    * On re-apply (state already has bookBible), overwrites the bookBible slice.
    */
-  applyBookBibleDraft(
-    architectOutput: {
-      storyFrame: string;
-      volumeMap: string;
-      roles: string;
-      bookRules: string;
-      pendingHooks: string;
-    },
-    decidedBy = "user",
-  ): RuntimeState {
-    this.assertNoFrozenTransaction("applyBookBibleDraft");
-    if (this.chapter() > 0) {
-      throw new Error(
-        `Pipeline.applyBookBibleDraft: bookBible is locked after chapter 1 starts (current chapter: ${this.chapter()})`,
-      );
-    }
-
-    return this.applyBookBibleContent(architectOutput, decidedBy);
-  }
-
   /**
    * Chapter 0 finalization seam: persist runtime truth and expose an exact
    * semantic undo for the surrounding book transaction. The finalization
    * coordinator owns cross-store ordering; this method owns only Pipeline
    * memory + SnapshotStore truth.
+   *
+   * (The former non-transactional bible-draft apply was retired in
+   * RETIRE-b/P7 — it had no production caller; its Parameters<> type-refs now
+   * point at this method, whose first parameter is identical.)
    */
   applyBookBibleDraftTransaction(
     architectOutput: {
@@ -4531,6 +4510,7 @@ export class Pipeline {
       pendingHooks: string;
     },
     decidedBy = "user",
+    foundationVersion: 1 | 2 = 1,
   ): { state: RuntimeState; commit: () => void; undo: () => void } {
     this.assertNoFrozenTransaction("applyBookBibleDraftTransaction");
     if (this.chapter() > 0) {
@@ -4544,7 +4524,7 @@ export class Pipeline {
     const previousSnapshot = this.snapshotStore.get(snapshotChapter);
     const state = this.applyBookBibleContent(architectOutput, decidedBy, {
       persist: true,
-      codexSeeded: true,
+      foundationVersion,
       emitLifecycle: false,
     });
     let committed = false;
@@ -4603,9 +4583,10 @@ export class Pipeline {
       pendingHooks: string;
     },
     decidedBy = "user",
+    foundationVersion: 1 | 2 = 1,
   ): RuntimeState {
     this.assertNoFrozenTransaction("applyLiveBibleEdit");
-    return this.applyBookBibleContent(architectOutput, decidedBy);
+    return this.applyBookBibleContent(architectOutput, decidedBy, { foundationVersion });
   }
 
   private applyBookBibleContent(
@@ -4619,19 +4600,27 @@ export class Pipeline {
     decidedBy: string,
     options: {
       readonly persist?: boolean;
-      readonly codexSeeded?: boolean;
+      /**
+       * RETIRE-b/P7: a V2 book's canonical sources are the typed story frame +
+       * Codex, so V2 never writes the legacy roles/bookRules/rawPendingHooks
+       * prose and never seeds runtime hooks from pendingHooks. Absent → V1.
+       */
+      readonly foundationVersion?: 1 | 2;
       readonly emitLifecycle?: boolean;
     } = {},
   ): RuntimeState {
-    const seedHooks = parsePendingHooksTable(architectOutput.pendingHooks);
+    const isV2 = options.foundationVersion === 2;
+    const seedHooks = isV2 ? [] : parsePendingHooksTable(architectOutput.pendingHooks);
     const delta: RuntimeStateDelta = {
       chapter: 0,
       bookBiblePatch: {
         storyFrame: architectOutput.storyFrame,
         volumeMap: architectOutput.volumeMap,
-        roles: architectOutput.roles,
-        bookRules: architectOutput.bookRules,
-        rawPendingHooks: architectOutput.pendingHooks,
+        // V2: story frame + Codex only. The legacy prose stays empty rather than
+        // being persisted as a fork of the Codex entries seeded alongside it.
+        roles: isV2 ? "" : architectOutput.roles,
+        bookRules: isV2 ? "" : architectOutput.bookRules,
+        rawPendingHooks: isV2 ? "" : architectOutput.pendingHooks,
         createdAt: nowIso(),
       },
       hookOps: {
@@ -4654,10 +4643,7 @@ export class Pipeline {
       chapter: 0,
     };
 
-    const appliedState = applyDelta(this.state, delta, { generatedBy: provenance });
-    const newState = options.codexSeeded
-      ? { ...appliedState, codexSeeded: true }
-      : appliedState;
+    const newState = applyDelta(this.state, delta, { generatedBy: provenance });
     if (options.persist) {
       this.persistRuntimeState(newState);
     } else {
@@ -4819,11 +4805,16 @@ export class Pipeline {
     };
     /** Durable final-draft envelope timestamp; defaults to now for legacy callers. */
     readonly bookBibleCreatedAt?: string;
+    /** Book foundation version; absent → V1. Gates V2 legacy-mirror clearing. */
+    readonly foundationVersion?: 1 | 2;
   }): RuntimeState {
     this.assertCanRefreshAfterBookDiskReload();
     const finalTruth = hydrateRuntimeState({
       truth: input.truth,
       chapter: input.chapter,
+      ...(input.foundationVersion !== undefined
+        ? { foundationVersion: input.foundationVersion }
+        : {}),
       ...(input.bookBibleDraft !== undefined
         ? {
             bookBibleDraft: input.bookBibleDraft,
@@ -6828,6 +6819,5 @@ function emptyState(): RuntimeState {
     cpfSuppressionMasks: [],
     ruleWritebackPatches: [],
     cheatProgress: [],
-    codexSeeded: false,
   };
 }

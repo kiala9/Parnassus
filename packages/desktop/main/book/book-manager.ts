@@ -518,6 +518,7 @@ class DefaultBookManager implements BookManager {
     const effective = hydrateRuntimeState({
       truth: snapshotTruth,
       chapter,
+      foundationVersion: options.foundationVersion,
       ...(finalDraft !== undefined
         ? {
             bookBibleDraft: finalDraft.content,
@@ -540,6 +541,7 @@ class DefaultBookManager implements BookManager {
     instance.pipeline.refreshAfterBookDiskReload({
       truth: effective,
       chapter,
+      foundationVersion: options.foundationVersion,
     })
     this.applyHostReadinessFromEnsure(options.bookId, ensureResult)
   }
@@ -725,6 +727,7 @@ class DefaultBookManager implements BookManager {
     const effective = hydrateRuntimeState({
       truth: snapshotTruth,
       chapter,
+      foundationVersion: metadata.foundationVersion,
       ...(finalDraft !== undefined
         ? {
             bookBibleDraft: finalDraft.content,

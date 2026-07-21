@@ -4,9 +4,9 @@
 // lock-step with CharacterSchema / HookSchema (the tests assert exact key
 // coverage).
 //
-// `routeDelta` (writing-core) used to split a delta by this same partition; it
-// was retired in RETIRE-b T9, and approve now asserts those buckets are absent
-// rather than translating them.
+// The legacy delta-routing bridge (writing-core) used to split a delta by this
+// same partition; it was retired in RETIRE-b T9, and approve now asserts those
+// buckets are absent rather than translating them.
 
 export type FieldOwner = "codex" | "runtime";
 

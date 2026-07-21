@@ -13,15 +13,16 @@ export const SECRET_LEGACY_PREFIX = "secrets/";
 /**
  * Resolve the runtime-facing id for a codex entry. Authoritative key is the
  * migration legacyKey (`characters/<id>` / `hooks/<id>` = deltaSliceKeys
- * output) written by seedCodexFromRuntime. Codex-native entries (no migration
- * mapping) fall back to their logical id so the projected record stays unique.
+ * output) written by the P5 migration seed path. Codex-native entries (no
+ * migration mapping) fall back to their logical id so the projected record
+ * stays unique.
  *
  * Exported as the SINGLE id contract (bela-B2 round-2): projection maps
  * entry->runtimeId through THIS function, so any entry projection can surface
  * (incl. codex-native entries without legacyKeys).
  *
  * The reverse mapping (runtimeId->entry) used to be the other half of this
- * contract, consumed by `routeDelta`. That bridge was retired in RETIRE-b T9 —
+ * contract, consumed by the retired legacy delta-routing bridge (RETIRE-b T9) —
  * runtime deltas no longer carry Codex-owned buckets — so this is now
  * projection-only.
  */

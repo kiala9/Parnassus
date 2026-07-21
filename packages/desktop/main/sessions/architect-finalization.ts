@@ -33,7 +33,7 @@ export interface FinalizeArchitectDraftInput {
   readonly expectedFoundationVersion?: 1 | 2
   readonly content: FoundationDraft
   readonly formatReport: BookBibleFormatReport
-  readonly runtimeProjection: Parameters<Pipeline['applyBookBibleDraft']>[0]
+  readonly runtimeProjection: Parameters<Pipeline['applyBookBibleDraftTransaction']>[0]
   /** Required only for chapter >= 1 Bible proposals. */
   readonly baseBibleRevision?: number
 }
@@ -121,6 +121,7 @@ export function finalizeArchitectDraft(
     const runtime = deps.pipeline.applyBookBibleDraftTransaction(
       input.runtimeProjection,
       'user',
+      foundationVersion,
     )
     undos.push(runtime.undo)
     emitLifecycle = runtime.commit

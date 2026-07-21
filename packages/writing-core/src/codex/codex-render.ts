@@ -64,7 +64,8 @@ export function renderCodexConstraintsForPlanner(entries: readonly CodexEntry[])
 }
 
 /**
- * Render the book-rules prose that used to come from `state.bookBible.bookRules`.
+ * Render the book-rules prose that used to come from the legacy bookBible
+ * rules mirror.
  *
  * Distinct from `renderCodexConstraintsForPlanner`, which reads only the
  * structured `constraints` / `forbiddenAbilities` fields. The legacy→Codex

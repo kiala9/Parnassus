@@ -118,8 +118,8 @@ export function buildContinuityAuditorInput(
     readonly recalledFacts: ReadonlyArray<{ readonly chapter: number; readonly text: string }>;
     /**
      * Canonical Codex entries. Book rules are read from the world_rule entry
-     * here rather than from `state.bookBible.bookRules`; omitting them yields an
-     * empty rules block rather than silently falling back to the legacy prose.
+     * here rather than from the legacy bookBible rules prose; omitting them
+     * yields an empty rules block rather than silently falling back to it.
      */
     readonly codex?: readonly CodexEntry[];
   },

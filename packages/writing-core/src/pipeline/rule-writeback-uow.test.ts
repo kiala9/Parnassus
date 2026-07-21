@@ -84,7 +84,6 @@ function initialState(): RuntimeState {
   const base = emptyRuntimeState();
   return {
     ...base,
-    codexSeeded: true,
     worldClock: { currentChapter: CHAPTER },
     ruleWritebackPatches: [patch()],
     cpfSuppressionMasks: [mask()],

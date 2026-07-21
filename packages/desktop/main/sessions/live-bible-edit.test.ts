@@ -111,7 +111,54 @@ describe('commitLiveBibleEdit', () => {
     })
     expect(updated.committedSeq).toBe(42)
     expect(bookBibleDraftStore.readWorkingSidecar(tmp, 1)).toBeNull()
-    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(edited)
+    // RETIRE-b P7 B1: the runtime edit is projected, marked decidedBy='user',
+    // and tagged with the foundation version (V1 content ⇒ 1). For V1 the
+    // projection is an identity map over the five fields, so it deep-equals the
+    // edited content.
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(edited, 'user', 1)
+  })
+
+  it('projects a V2 edit from Codex and tags foundationVersion=2 (never repopulates the mirror)', () => {
+    const v2Content = (overrides: Record<string, unknown> = {}) => ({
+      schemaVersion: 2 as const,
+      story_frame: '故事 v2',
+      volume_map: '卷纲 v2',
+      codex_entries: [
+        {
+          id: 'codex:character:lin',
+          kind: 'character' as const,
+          name: '林',
+          data: { role: 'protagonist', knownInfo: [], unknownInfo: [] },
+        },
+      ],
+      pending_hooks: '伏笔 v2',
+      ...overrides,
+    })
+    const base = v2Content() as unknown as BookBibleDraft['architectOutput']
+    // draft()'s param is typed V1 (from its default); this suite exercises a V2
+    // fixture, so cast past the V1 param like the rest of this test (137/146).
+    bookBibleDraftStore.write(tmp, draft(base as never))
+    bookBibleDraftStore.markRevisionFinal(tmp, 1, 1)
+    const pipeline = { applyLiveBibleEdit: vi.fn() }
+    const edited = v2Content({ story_frame: '故事 v2 改' })
+
+    const result = commitLiveBibleEdit({
+      bookRoot: tmp,
+      pipeline,
+      edited: edited as never,
+      label: 'v2 编辑',
+      baseRevision: 1,
+      nextSaveSeq: () => 7,
+    })
+
+    expect(result).toEqual({ revision: 2 })
+    // 3rd arg = 2 (V2); the projected runtime bible carries story_frame/volume_map
+    // but the legacy roles/bookRules prose is NOT taken from any mirror field.
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(
+      expect.objectContaining({ storyFrame: '故事 v2 改', volumeMap: '卷纲 v2' }),
+      'user',
+      2,
+    )
   })
 
   it('allocates above existing sidecar floor before delete when candidate is stale', () => {

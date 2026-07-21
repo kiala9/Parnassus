@@ -85,7 +85,6 @@ function pipelineHarness(initial = emptyRuntimeState()): {
     const previous = structuredClone(state)
     state = {
       ...state,
-      codexSeeded: true,
       bookBible: {
         ...state.bookBible,
         storyFrame: projection.storyFrame,
@@ -185,7 +184,6 @@ describe('finalizeArchitectDraft', () => {
     expect(codexStore.list().map((entry) => entry.kind)).toEqual(
       expect.arrayContaining(['character', 'world_rule', 'hook']),
     )
-    expect(runtime.state().codexSeeded).toBe(true)
     expect(draftStore.list(root).finalIndex).toBe(1)
     expect(draftStore.read(root, 1)?.finalRevision).toBe(1)
     const receipt = new ArchitectFinalizationReceiptStore(root).read()

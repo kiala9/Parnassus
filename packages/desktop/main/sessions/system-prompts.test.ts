@@ -21,9 +21,8 @@ describe('PM-4 project header', () => {
   it('blank state degrades without throwing', () => {
     expect(() => buildProjectHeader(st())).not.toThrow()
   })
-  it('uses read-model summaries for codex-seeded progress when provided', () => {
+  it('uses read-model summaries for progress when provided', () => {
     const s = st({
-      codexSeeded: true,
       worldClock: { currentChapter: 6 },
       summaries: [{ chapter: 3, title: 'Legacy stale', characters: [], events: 'legacy', kind: 'chapter' }],
     })
@@ -42,7 +41,6 @@ describe('PM-4 project header', () => {
   })
   it('falls back to RuntimeState summaries when no read model is provided', () => {
     const s = st({
-      codexSeeded: true,
       worldClock: { currentChapter: 6 },
       summaries: [{ chapter: 3, title: 'Legacy fallback', characters: [], events: 'legacy', kind: 'chapter' }],
     })
