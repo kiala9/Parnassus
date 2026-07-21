@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
   AgentRegistry,
+  CodexStore,
   EventBus,
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
@@ -61,6 +62,15 @@ interface SentEvent {
 interface CurrentBook {
   summary: BookSummary
   pipeline: Pipeline
+  /** Production BookView always exposes a disk-backed CodexStore. */
+  codexStore: CodexStore
+}
+
+/** Open / materialize fixtures may omit codexStore; harness loads from summary.path. */
+type BookFixtureParts = {
+  summary: BookSummary
+  pipeline: Pipeline
+  codexStore?: CodexStore
 }
 
 interface PipelineBookOptions {
@@ -85,13 +95,13 @@ const testState = vi.hoisted(() => ({
    * call this handler (set by tests via setTestOpenHandler). When null, open
    * is a no-op (the pre-round-3 behavior).
    */
-  openHandler: null as null | ((bookRoot: string) => { summary: BookSummary; pipeline: Pipeline } | null),
+  openHandler: null as null | ((bookRoot: string) => BookFixtureParts | null),
   /**
    * SP-K T4: background materialization support. `bookManager.
    * materializeBackground` is mocked to call this handler — it returns the
    * target book's view WITHOUT touching currentBook (no focus switch).
    */
-  materializeHandler: null as null | ((bookRoot: string) => { summary: BookSummary; pipeline: Pipeline } | null),
+  materializeHandler: null as null | ((bookRoot: string) => BookFixtureParts | null),
   ipcMain: {
     handle: vi.fn((channel: string, handler: IpcHandler) => {
       testState.ipcHandlers.set(channel, handler)
@@ -123,7 +133,7 @@ vi.mock('./book/book-manager', () => ({
       if (testState.openHandler) {
         const result = testState.openHandler(bookRoot)
         if (result) {
-          testState.currentBook = { summary: result.summary, pipeline: result.pipeline }
+          testState.currentBook = resolveBookFixture(result)
           return result.summary
         }
       }
@@ -147,7 +157,7 @@ vi.mock('./book/book-manager', () => ({
         const result = testState.materializeHandler(bookRoot)
         if (result) {
           // Deliberately does NOT touch testState.currentBook — background.
-          return { summary: result.summary, pipeline: result.pipeline }
+          return resolveBookFixture(result)
         }
       }
       throw new Error(`no materialize handler for ${bookRoot}`)
@@ -214,7 +224,7 @@ export async function cleanupPipelineHarness(): Promise<void> {
  * simulate an open failure). Cleared on `resetPipelineHarness`.
  */
 export function setTestOpenHandler(
-  handler: ((bookRoot: string) => { summary: BookSummary; pipeline: Pipeline } | null) | null,
+  handler: ((bookRoot: string) => BookFixtureParts | null) | null,
 ): void {
   testState.openHandler = handler
 }
@@ -225,9 +235,18 @@ export function setTestOpenHandler(
  * asserting it stays on the original book is exactly the new invariant.
  */
 export function setTestMaterializeHandler(
-  handler: ((bookRoot: string) => { summary: BookSummary; pipeline: Pipeline } | null) | null,
+  handler: ((bookRoot: string) => BookFixtureParts | null) | null,
 ): void {
   testState.materializeHandler = handler
+}
+
+/** Resolve optional fixture codexStore → production-shaped CurrentBook. */
+function resolveBookFixture(parts: BookFixtureParts): CurrentBook {
+  return {
+    summary: parts.summary,
+    pipeline: parts.pipeline,
+    codexStore: parts.codexStore ?? CodexStore.load(parts.summary.path),
+  }
 }
 
 export async function createCurrentPipelineBook(
@@ -237,6 +256,7 @@ export async function createCurrentPipelineBook(
   await mkdir(path.join(rootDir, '.swarm', 'chapters'), { recursive: true })
   await mkdir(path.join(rootDir, '.swarm', 'archive'), { recursive: true })
   await mkdir(path.join(rootDir, '.swarm', 'truth'), { recursive: true })
+  await mkdir(path.join(rootDir, '.swarm', 'codex'), { recursive: true })
 
   const bookId = options.bookId ?? 'book-1'
   await writeFile(
@@ -263,6 +283,8 @@ export async function createCurrentPipelineBook(
     hydrate: false,
   })
   const archiveStore = new FileSystemArchiveStore({ rootDir })
+  // Empty disk-backed store — same load path as BookManager.constructInstance.
+  const codexStore = CodexStore.load(rootDir)
   const router = new Router({
     schemaVersion: 2,
     agents: {},
@@ -285,6 +307,7 @@ export async function createCurrentPipelineBook(
     bookId,
     archiveStore,
     runtime,
+    codexStore,
     continuityAuditIntervalChapters:
       options.continuityAuditIntervalChapters ?? 9999,
     ...(options.initialState !== undefined
@@ -314,8 +337,8 @@ export async function createCurrentPipelineBook(
         : false,
   }
 
-  testState.currentBook = { summary, pipeline }
-  return { summary, pipeline, rootDir, runtime }
+  testState.currentBook = { summary, pipeline, codexStore }
+  return { summary, pipeline, codexStore, rootDir, runtime }
 }
 
 export async function beginFullRun(

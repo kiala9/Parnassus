@@ -22,10 +22,12 @@ describe('pipeline host continuity audit gate', () => {
   })
 
   it('completes the coexisting run when a blocked continuity gate is accepted then revise-approved', async () => {
-    const { runtime } = await createCurrentPipelineBook({
+    const { runtime, codexStore } = await createCurrentPipelineBook({
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 1,
     })
+    // beginFullRun reads book.codexStore.list() for planner NarrativeReadModel.
+    expect(codexStore.list()).toEqual([])
     runtime.onAgent('auditor-consistency', () => ({
       content: JSON.stringify({
         issues: [makeBlockingContinuityIssue()],
