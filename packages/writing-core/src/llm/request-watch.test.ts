@@ -330,6 +330,31 @@ describe('defaults', () => {
   })
 })
 
+describe('architect hard-cap contract wiring', () => {
+  it('uses 20min hard cap; stream events do not expire at the old 5min default', () => {
+    const DEFAULT_5_MIN = 300_000
+    expect(hardCapForAgent('architect')).toBe(1_200_000)
+    expect(hardCapForAgent('architect')).toBeGreaterThan(DEFAULT_5_MIN)
+
+    let t = 0
+    const watch = createRequestWatch(
+      { ...DEFAULT_WATCH_CONFIG, hardCapMs: hardCapForAgent('architect') },
+      () => t,
+    )
+    watch.start()
+    watch.firstByte()
+    // Past the former default 5min wall, with content still flowing.
+    t = DEFAULT_5_MIN + 1
+    watch.event()
+    watch.event()
+    const deadline = watch.nextDeadline()
+    expect(deadline).toEqual({ atMs: 1_200_000, reason: 'hard-cap' })
+    expect(deadline!.atMs).toBeGreaterThan(t)
+    // TTFB is no longer active after firstByte; idle/TTFB defaults unchanged.
+    expect(deadline!.reason).not.toBe('ttfb')
+  })
+})
+
 describe('WatchTimeoutError', () => {
   it('carries the deadline reason for typed rejection into dispatch catch', () => {
     const err = new WatchTimeoutError('settle-cap')

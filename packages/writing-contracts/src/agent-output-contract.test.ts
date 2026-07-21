@@ -35,6 +35,10 @@ describe("agentOutputContract", () => {
     }
   });
 
+  it("architect: long-task 20min hard cap (not default 5min), no sentinel", () => {
+    expect(agentOutputContract("architect")).toEqual({ hardCapMs: 1_200_000 });
+  });
+
   it("unknown agent: default 5min hard cap, no sentinel", () => {
     expect(agentOutputContract("composer")).toEqual({ hardCapMs: 300_000 });
     expect(agentOutputContract("nonexistent-agent")).toEqual({

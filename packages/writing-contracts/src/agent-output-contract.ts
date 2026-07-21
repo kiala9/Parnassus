@@ -30,6 +30,7 @@ const HARD_CAP_10_MIN = 600_000;
 const HARD_CAP_DEFAULT_5_MIN = 300_000;
 
 const AGENT_OUTPUT_CONTRACTS: Record<string, AgentOutputContract> = {
+  architect: { hardCapMs: HARD_CAP_20_MIN },
   writer: { sentinel: "CHAPTER_END", settleMs: 0, hardCapMs: HARD_CAP_20_MIN },
   planner: { sentinel: "PLAN_END", settleMs: 0, hardCapMs: HARD_CAP_20_MIN },
   reviser: {
