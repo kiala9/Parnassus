@@ -24,6 +24,7 @@ import type {
   EditableField,
   MarkerIssue,
   MarkerResult,
+  WorkshopSectionId,
 } from '../../../../../shared/ipc-contract'
 import {
   WorkshopAuditTabProvider,
@@ -1800,7 +1801,7 @@ describe('ArchitectWorkshop resolved-abort does not open audit', () => {
 
   async function fireSectionCompleteAfterViewerReady(
     container: HTMLElement,
-    payload: { field: string; content: string },
+    payload: { field: WorkshopSectionId; content: string },
     beforeFire?: () => void,
   ) {
     await waitFor(() => {
