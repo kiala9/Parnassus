@@ -105,9 +105,39 @@ describe("CodexStore adversarial OCC/readiness surface", () => {
     const store = CodexStore.load(root);
     expect(store.list()).toEqual([]);
     expect(store.isReadyForGeneration()).toBe(false);
+    const blockers = store.listReadinessBlockers();
+    expect(blockers.some((blocker) => blocker.code === "generation_blocked")).toBe(true);
+    // Misfiled valid JSON still exposes payload id on readiness blockers.
     expect(
-      store.listReadinessBlockers().some((blocker) => blocker.code === "generation_blocked"),
-    ).toBe(true);
+      blockers.filter((b) => b.code === "forensic_retained" || b.code === "generation_blocked"),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "forensic_retained",
+          entryId: "codex:glossary:different-id",
+        }),
+        expect.objectContaining({
+          code: "generation_blocked",
+          entryId: "codex:glossary:different-id",
+        }),
+      ]),
+    );
+  });
+
+  it("omits entryId on readiness blockers when forensic bytes are not JSON", () => {
+    const root = makeRoot("codex-forensic-noid-");
+    const codexDir = join(root, ".swarm", "codex");
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(
+      join(codexDir, codexEntryFilename("codex:glossary:opaque")),
+      "{broken",
+      "utf8",
+    );
+    const retained = CodexStore.load(root)
+      .listReadinessBlockers()
+      .find((b) => b.code === "forensic_retained");
+    expect(retained?.forensicPath).toBeTruthy();
+    expect(retained?.entryId).toBeUndefined();
   });
 
   it("returns changed ids from applyOps itself and reports semantic no-ops directly", () => {

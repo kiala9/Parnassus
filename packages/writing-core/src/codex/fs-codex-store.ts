@@ -1411,21 +1411,42 @@ export class CodexStore {
   }
 
   /**
+   * Best-effort id from a retained forensic artifact (valid-but-misfiled JSON,
+   * or schema-invalid JSON that still carries `id`). Broken bytes → undefined.
+   */
+  private tryReadForensicEntryId(forensicPath: string): string | undefined {
+    try {
+      if (!existsSync(forensicPath)) return undefined;
+      const raw = JSON.parse(readFileSync(forensicPath, "utf8")) as unknown;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+      const id = (raw as { id?: unknown }).id;
+      return typeof id === "string" && id.trim().length > 0 ? id : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Active forensic blockers persist across restarts until the same canonical
    * filename is successfully rewritten with a valid entry.
+   * When the forensic artifact still carries a parseable `id`, populate entryId
+   * (consumers already prefer entryId over forensicPath).
    */
   listReadinessBlockers(): CodexReadinessBlocker[] {
     const blockers: CodexReadinessBlocker[] = [];
     for (const [name, forensicPath] of this.activeForensics) {
+      const entryId = this.tryReadForensicEntryId(forensicPath);
       blockers.push({
         code: "forensic_retained",
         message: `corrupt canonical entry retained until repaired: ${name}`,
         forensicPath,
+        ...(entryId ? { entryId } : {}),
       });
       blockers.push({
         code: "generation_blocked",
         message: `generation blocked: unrepaired forensic corrupt (${name})`,
         forensicPath,
+        ...(entryId ? { entryId } : {}),
       });
     }
     return blockers;
