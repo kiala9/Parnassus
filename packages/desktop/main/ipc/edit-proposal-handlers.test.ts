@@ -465,7 +465,7 @@ describe('EditProposalHandlers', () => {
       pendingHooks: '伏笔',
     })
     expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledOnce()
-    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(active.content)
+    expect(pipeline.applyLiveBibleEdit).toHaveBeenCalledWith(active.content, 'user', 1)
     expect(applied).toMatchObject({
       latestBibleRevision: 3,
       lastAppliedHash: hashString('旧人物'),
