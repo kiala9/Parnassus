@@ -546,7 +546,7 @@ export type BookBibleDraftEditableContent =
   | BookBibleDraftEditableContentV1
   | BookBibleDraftEditableContentV2
 
-/** Permanent V1 five-string UI axis. */
+/** Permanent V1 five-string UI axis (progress / deck). AI-revise IPC uses WorkshopSectionId for codexEntries. */
 export type EditableField =
   | 'storyFrame'
   | 'volumeMap'
