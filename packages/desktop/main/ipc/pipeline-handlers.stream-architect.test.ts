@@ -248,6 +248,9 @@ function makePipeline(
       return output
     }),
     invokeFoundationReviewer: vi.fn(async () => mockReview()),
+    // runWithActiveRun wires BookBible live stream hooks for quiet-timer UI.
+    setStreamSink: vi.fn(),
+    setActiveRunId: vi.fn(),
     router: {
       resolve: vi.fn(() => ({
         matched: false,
