@@ -447,6 +447,31 @@ const codexDescriptionNavigationIssue: MarkerIssue = {
   semanticSourceHash: stableContentHash(CODEX_NAV_RAW),
 }
 
+/** Valid description anchor+hash, but claimed field is corrupt (data.role). */
+const codexCorruptFieldNavigationIssue: MarkerIssue = {
+  id: 'codex-corrupt-field-navigation-target',
+  dimension: '核心冲突',
+  severity: 'warn',
+  section: 'codexEntries',
+  evidence: '外冷内热的仵作',
+  description: 'Codex 错配语义字段应 fail-closed',
+  suggestion: '不得定位或 AI 改',
+  anchor: {
+    matchQuality: 'exact',
+    line: CODEX_NAV_DESCRIPTION_RANGE.line,
+    charStart: CODEX_NAV_DESCRIPTION_RANGE.from,
+    charEnd: CODEX_NAV_DESCRIPTION_RANGE.to,
+  },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'codex_entries',
+    entryId: 'codex:character:shen',
+    kind: 'character',
+    field: 'data.role',
+  },
+  semanticSourceHash: stableContentHash(CODEX_NAV_RAW),
+}
+
 function makeV2DraftWithCodexMarker(
   issue: MarkerIssue = codexNavigationIssue,
 ): BookBibleDraftWithDiff {
@@ -1781,6 +1806,86 @@ describe('ArchitectWorkshop audit navigation', () => {
       '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
     )
     expect(descriptionHost).toHaveClass('is-semantic-target')
+  })
+
+  it('fail-closes Codex locate and AI revise when description anchor claims a mismatched field', async () => {
+    installMusesMocks(makeV2DraftWithCodexMarker(codexCorruptFieldNavigationIssue))
+    const pipeline = window.muses!.pipeline
+    vi.mocked(pipeline.startBookBibleRevisionStream).mockResolvedValue({
+      sessionId: 'sess-codex-corrupt',
+      baselineRevision: 'baseline-codex-corrupt',
+      issueId: 'codex-corrupt-field-navigation-target',
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
+    })
+
+    const { container } = renderWorkshop()
+
+    await within(container).findByTestId('architect-codex-draft-panel')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+
+    const corruptCard = await within(host).findByRole('button', {
+      name: /Codex 错配语义字段应 fail-closed/,
+    })
+    expect(corruptCard).toHaveTextContent('位置不可用')
+    await userEvent.click(corruptCard)
+
+    await userEvent.click(within(container).getByRole('tab', { name: /Codex 草稿/ }))
+    const codexSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="codexEntries"]',
+    )
+    if (!codexSlide) throw new Error('Missing codexEntries slide')
+
+    await waitFor(() => {
+      expect(codexSlide).not.toHaveAttribute('inert')
+      expect(codexSlide.querySelector('.is-semantic-target')).toBeNull()
+    })
+
+    const annotBtn = within(codexSlide).getByRole('button', {
+      name: /打开批注模式|关闭批注模式/,
+    })
+    fireEvent.pointerEnter(annotBtn)
+    const rail = within(codexSlide).getByRole('complementary', { name: /codexEntries 评论/ })
+    await waitFor(() => {
+      expect(rail).toHaveAttribute('data-open', 'true')
+    })
+
+    expect(within(rail).getByText('位置不可用')).toBeInTheDocument()
+    const aiButton = within(rail).getByRole('button', { name: 'AI 改' })
+    expect(aiButton).toBeDisabled()
+    await userEvent.click(aiButton)
+
+    expect(pipeline.startBookBibleRevisionStream).not.toHaveBeenCalled()
+
+    const entryRow = within(codexSlide).getByTestId('acd-row-codex:character:shen')
+    await userEvent.click(entryRow)
+    await waitFor(() => {
+      expect(
+        codexSlide.querySelector(
+          '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
+        ),
+      ).not.toBeNull()
+    })
+    expect(codexSlide.querySelector('.is-semantic-target')).toBeNull()
+    expect(
+      codexSlide.querySelector(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
+      ),
+    ).not.toHaveClass('is-semantic-target')
+    expect(
+      codexSlide.querySelector(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="data.role"]',
+      ),
+    ).not.toHaveClass('is-semantic-target')
+    expect(
+      codexSlide.querySelector(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="name"]',
+      ),
+    ).not.toHaveClass('is-semantic-target')
   })
 
   it('opens the owning volume and target block from an Audit issue without ancestor scrolling', async () => {
