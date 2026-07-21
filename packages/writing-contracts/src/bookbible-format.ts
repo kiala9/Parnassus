@@ -83,12 +83,39 @@ export interface PacingPrincipleSemanticTarget {
 export type { StoryFrameSemanticTarget as StoryFrameCardSemanticTarget } from "./story-frame.js";
 import type { StoryFrameSemanticTarget } from "./story-frame.js";
 
+/**
+ * Writable scalar/string fields on a V2 Architect character codex entry.
+ * Nested CharacterCodexData fields use a `data.` prefix. Array fields and
+ * whole-entry create/delete are out of scope for the semantic Reviser tools.
+ */
+export const CODEX_CHARACTER_SEMANTIC_FIELDS = [
+  "name",
+  "description",
+  "notes",
+  "data.role",
+  "data.currentLocation",
+  "data.currentState",
+  "data.contrastDetail",
+  "data.legacyRoleContent",
+] as const;
+export type CodexCharacterSemanticField =
+  (typeof CODEX_CHARACTER_SEMANTIC_FIELDS)[number];
+
+/** First-class target for an individual V2 character entry field (draft only). */
+export interface CodexCharacterSemanticTarget {
+  readonly section: "codex_entries";
+  readonly entryId: string;
+  readonly kind: "character";
+  readonly field: CodexCharacterSemanticField;
+}
+
 export type BookBibleSemanticTarget =
   | HookSemanticTarget
   | VolumeFieldSemanticTarget
   | VolumeListSemanticTarget
   | PacingPrincipleSemanticTarget
-  | StoryFrameSemanticTarget;
+  | StoryFrameSemanticTarget
+  | CodexCharacterSemanticTarget;
 
 export interface FormatSourceRange {
   readonly from: number;

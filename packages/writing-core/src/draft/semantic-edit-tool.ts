@@ -1,24 +1,32 @@
 /**
- * Semantic apply path for BookBible Hook / volume_map section revisers.
+ * Semantic apply path for BookBible Hook / volume_map / story_frame /
+ * codex_entries (character field) section revisers. Draft-only — never
+ * mutates the runtime CodexStore.
  */
 
 import type { ToolCall } from "@earendil-works/pi-ai";
 import { z } from "zod";
-import type {
-  BookBibleSemanticTarget,
-  HookDocumentField,
-  HookDocumentStatus,
-  HookDocumentV1,
-  HookPayoffTiming,
-  StoryFrameDocumentV2,
-  StoryFrameSemanticTarget,
-  VolumeMapDocumentV1,
+import {
+  ArchitectCodexEntriesSchema,
+  CODEX_CHARACTER_SEMANTIC_FIELDS,
+  type ArchitectCodexEntries,
+  type BookBibleSemanticTarget,
+  type CodexCharacterSemanticTarget,
+  type HookDocumentField,
+  type HookDocumentStatus,
+  type HookDocumentV1,
+  type HookPayoffTiming,
+  type StoryFrameDocumentV2,
+  type StoryFrameSemanticTarget,
+  type VolumeMapDocumentV1,
 } from "@muses/writing-contracts";
 import {
   encodeStoryFrameDocumentV2,
+  parseArchitectCodexEntries,
   parseHookDocument,
   parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
+  serializeArchitectCodexEntries,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
@@ -91,6 +99,12 @@ const SemanticTargetSchema: z.ZodType<BookBibleSemanticTarget> = z.union([
     cardId: z.literal("ending_objective"),
     field: z.enum(["finalImage", "objective"]),
   }).strict(),
+  z.object({
+    section: z.literal("codex_entries"),
+    entryId: z.string().min(1),
+    kind: z.literal("character"),
+    field: z.enum(CODEX_CHARACTER_SEMANTIC_FIELDS),
+  }).strict(),
 ]);
 
 const WriteFieldArgsSchema = z.object({
@@ -145,7 +159,11 @@ const DeleteListItemArgsSchema = z.object({
   summary: z.string(),
 });
 
-export type SemanticBookBibleSection = "pendingHooks" | "volumeMap" | "storyFrame";
+export type SemanticBookBibleSection =
+  | "pendingHooks"
+  | "volumeMap"
+  | "storyFrame"
+  | "codexEntries";
 
 function parseArgs<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
@@ -201,6 +219,13 @@ function targetsEqual(
   }
   if (left.section === "story_frame" && right.section === "story_frame") {
     return left.cardId === right.cardId && left.field === right.field;
+  }
+  if (left.section === "codex_entries" && right.section === "codex_entries") {
+    return (
+      left.kind === right.kind
+      && left.entryId === right.entryId
+      && left.field === right.field
+    );
   }
   if (left.section !== "volume_map" || right.section !== "volume_map") return false;
   // volume_map: field | keyResults | pacingPrinciples
@@ -337,6 +362,104 @@ function roundTripStoryFrame(document: StoryFrameDocumentV2): string {
     );
   }
   return canonical;
+}
+
+function roundTripCodexEntries(document: ArchitectCodexEntries): string {
+  const canonical = serializeArchitectCodexEntries(document);
+  const reparsed = parseArchitectCodexEntries(canonical);
+  if (serializeArchitectCodexEntries(reparsed.document) !== canonical) {
+    throw new DraftEditValidationError(
+      "round_trip_failed",
+      "codex_entries serialize/parse round-trip failed",
+      false,
+    );
+  }
+  return canonical;
+}
+
+function mutateCodexCharacterField(
+  document: ArchitectCodexEntries,
+  target: CodexCharacterSemanticTarget,
+  value: string,
+): ArchitectCodexEntries {
+  const matches = document.filter((entry) => entry.id === target.entryId);
+  if (matches.length === 0) {
+    throw new DraftEditValidationError(
+      "target_deleted",
+      `codex entry ${target.entryId} not found`,
+      false,
+    );
+  }
+  if (matches.length > 1) {
+    throw new DraftEditValidationError(
+      "invalid_semantic_target",
+      `codex entry id ${target.entryId} is ambiguous (duplicate)`,
+      false,
+    );
+  }
+  const entry = matches[0]!;
+  if (entry.kind !== "character" || target.kind !== "character") {
+    throw new DraftEditValidationError(
+      "invalid_semantic_target",
+      "only character codex entries are writable in this slice",
+      false,
+    );
+  }
+
+  let nextEntry: unknown = entry;
+  if (target.field === "name") {
+    if (value.trim().length === 0) {
+      throw new DraftEditValidationError("invalid_arguments", "name must not be blank", true);
+    }
+    nextEntry = { ...entry, name: value };
+  } else if (target.field === "description") {
+    nextEntry = { ...entry, description: value };
+  } else if (target.field === "notes") {
+    nextEntry = { ...entry, notes: value };
+  } else if (target.field === "data.role") {
+    nextEntry = {
+      ...entry,
+      data: { ...entry.data, role: value },
+    };
+  } else if (target.field === "data.currentLocation") {
+    nextEntry = {
+      ...entry,
+      data: { ...entry.data, currentLocation: value },
+    };
+  } else if (target.field === "data.currentState") {
+    nextEntry = {
+      ...entry,
+      data: { ...entry.data, currentState: value },
+    };
+  } else if (target.field === "data.contrastDetail") {
+    nextEntry = {
+      ...entry,
+      data: { ...entry.data, contrastDetail: value },
+    };
+  } else if (target.field === "data.legacyRoleContent") {
+    nextEntry = {
+      ...entry,
+      data: { ...entry.data, legacyRoleContent: value },
+    };
+  } else {
+    throw new DraftEditValidationError(
+      "invalid_semantic_target",
+      `unsupported character field ${target.field}`,
+      false,
+    );
+  }
+
+  const validated = ArchitectCodexEntriesSchema.safeParse(
+    document.map((item) => (item.id === target.entryId ? nextEntry : item)),
+  );
+  if (!validated.success) {
+    throw new DraftEditValidationError(
+      "invalid_arguments",
+      `character field write failed schema validation: ${validated.error.issues[0]?.message ?? "invalid"}`,
+      true,
+    );
+  }
+  return validated.data;
 }
 
 function mutateStoryFrame(
@@ -820,6 +943,31 @@ export function applySemanticBookBibleTool(
     }
     const nextDoc = mutateStoryFrame(parsed.document as StoryFrameDocumentV2, call.name, args);
     nextText = roundTripStoryFrame(nextDoc);
+  } else if (section === "codexEntries") {
+    if (call.name !== "write_field") {
+      throw new DraftEditValidationError(
+        "invalid_tool",
+        "codex_entries section only supports write_field + finish_revision",
+        false,
+      );
+    }
+    const parsedArgs = parseArgs(WriteFieldArgsSchema, args);
+    summary = parsedArgs.summary;
+    if (!authz) issueIds = parsedArgs.issueIds;
+    if (parsedArgs.target.section !== "codex_entries") {
+      throw new DraftEditValidationError(
+        "invalid_semantic_target",
+        "target is not a codex_entries character field",
+        false,
+      );
+    }
+    const parsed = parseArchitectCodexEntries(scratch.text);
+    const nextDoc = mutateCodexCharacterField(
+      parsed.document,
+      parsedArgs.target,
+      parsedArgs.value,
+    );
+    nextText = roundTripCodexEntries(nextDoc);
   } else {
     const parsed = parseVolumeMapDocument(scratch.text);
     if (call.name === "write_field") {

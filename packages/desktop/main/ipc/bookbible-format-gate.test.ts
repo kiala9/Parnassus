@@ -206,6 +206,54 @@ describe('gateArchitectBookBible', () => {
     expect('bookRules' in result.content).toBe(false)
   })
 
+  it('fills codexEntries sourceMap with character field targets (not empty)', () => {
+    const result = gateArchitectBookBible(v2Content({
+      codex_entries: [
+        {
+          id: 'codex:character:shen',
+          kind: 'character',
+          name: '沈砚',
+          data: {
+            role: 'protagonist',
+            behavioralConstraints: [],
+            knownInfo: [],
+            unknownInfo: [],
+          },
+        },
+        {
+          id: 'codex:glossary:lingmai',
+          kind: 'glossary',
+          name: '灵脉',
+          data: { fields: { definition: '天地灵气运行的通道' } },
+        },
+      ],
+    }))
+    const map = result.formatReport.codexEntries?.sourceMap
+    expect(map).toBeDefined()
+    expect(map!.entries.length).toBeGreaterThan(0)
+    expect(
+      map!.entries.every(
+        (e) => e.target.section === 'codex_entries' && e.target.kind === 'character',
+      ),
+    ).toBe(true)
+    expect(
+      map!.entries.some(
+        (e) =>
+          e.target.section === 'codex_entries'
+          && e.target.entryId === 'codex:character:shen'
+          && e.target.field === 'name',
+      ),
+    ).toBe(true)
+    // glossary must not appear as character semantic targets
+    expect(
+      map!.entries.some(
+        (e) =>
+          e.target.section === 'codex_entries'
+          && e.target.entryId === 'codex:glossary:lingmai',
+      ),
+    ).toBe(false)
+  })
+
   it('fails closed when V2 codex_entries contains a hook', () => {
     const invalid = {
       ...v2Content(),

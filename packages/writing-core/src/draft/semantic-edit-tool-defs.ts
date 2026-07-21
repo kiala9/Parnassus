@@ -31,7 +31,7 @@ const contentHashProperty = {
 const semanticTargetProperty = {
   type: "object",
   description:
-    "语义目标（来自 issue.semanticTarget）。Hook: {section:'pending_hooks', recordId, field}；卷字段: {section:'volume_map', volumeId, field}；KR: {section:'volume_map', volumeId, list:'keyResults', index}；节奏: {section:'volume_map', list:'pacingPrinciples', index}。",
+    "语义目标（来自 issue.semanticTarget）。Hook: {section:'pending_hooks', recordId, field}；卷字段: {section:'volume_map', volumeId, field}；KR: {section:'volume_map', volumeId, list:'keyResults', index}；节奏: {section:'volume_map', list:'pacingPrinciples', index}；V2 角色词条: {section:'codex_entries', entryId, kind:'character', field}（field 含 name|description|notes|data.role|data.currentLocation|…）。",
   additionalProperties: true,
 } as const;
 
@@ -51,7 +51,7 @@ export const SEMANTIC_BOOK_BIBLE_TOOLS: Tool[] = [
   {
     name: "write_field",
     description:
-      "写入 Hook/卷纲字段，或原地改写已有列表项（keyResults[index] / pacingPrinciples[index]）。target 必须精确等于 issue.semanticTarget。列表项原地改写不是结构变更；增删列表项请用 insert_list_item / delete_list_item。禁止创建/删除整条 Hook 或整卷。",
+      "写入 Hook/卷纲/StoryFrame 字段、V2 角色词条标量字段，或原地改写已有列表项（keyResults[index] / pacingPrinciples[index]）。target 必须精确等于 issue.semanticTarget。列表项原地改写不是结构变更；增删列表项请用 insert_list_item / delete_list_item。禁止创建/删除整条 Hook、整卷或整条 codex 词条。",
     parameters: objectSchema(
       {
         baselineRevision: baselineRevisionProperty,

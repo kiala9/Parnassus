@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vitest";
+import type { ArchitectCodexEntries } from "@muses/writing-contracts";
+import {
+  buildCodexEntriesSourceMap,
+  parseArchitectCodexEntries,
+  serializeArchitectCodexEntries,
+} from "./codex-entries-codec.js";
+import {
+  resolveBookBibleSemanticTarget,
+  resolveSemanticTargetFromSourceMap,
+} from "./semantic-map.js";
+import { stableContentHash } from "./common.js";
+
+function sampleEntries(): ArchitectCodexEntries {
+  return [
+    {
+      id: "codex:character:shen",
+      kind: "character",
+      name: "沈砚",
+      description: "观风者",
+      notes: "冷静",
+      data: {
+        role: "protagonist",
+        behavioralConstraints: ["不与王长老正面冲突"],
+        knownInfo: [],
+        unknownInfo: [],
+        currentLocation: "山门",
+        currentState: "稳",
+      },
+    },
+    {
+      id: "codex:world_rule:qi",
+      kind: "world_rule",
+      name: "气息上限",
+      data: { ruleType: "general", scope: "universal", constraints: [] },
+    },
+  ];
+}
+
+describe("codex-entries-codec", () => {
+  it("serializes stable canonical JSON and builds character field sourceMap", () => {
+    const entries = sampleEntries();
+    const text = serializeArchitectCodexEntries(entries);
+    const map = buildCodexEntriesSourceMap(entries);
+
+    expect(map.contentHash).toBe(stableContentHash(text));
+    expect(map.entries.length).toBeGreaterThan(0);
+    expect(
+      map.entries.every((e) => e.target.section === "codex_entries"),
+    ).toBe(true);
+    expect(
+      map.entries.every(
+        (e) => e.target.section === "codex_entries" && e.target.kind === "character",
+      ),
+    ).toBe(true);
+    // world_rule must not produce character targets
+    expect(
+      map.entries.some(
+        (e) =>
+          e.target.section === "codex_entries" && e.target.entryId === "codex:world_rule:qi",
+      ),
+    ).toBe(false);
+
+    const nameEntry = map.entries.find(
+      (e) =>
+        e.target.section === "codex_entries"
+        && e.target.entryId === "codex:character:shen"
+        && e.target.field === "name",
+    );
+    expect(nameEntry).toBeDefined();
+    expect(text.slice(nameEntry!.range.from, nameEntry!.range.to)).toBe(
+      JSON.stringify("沈砚"),
+    );
+  });
+
+  it("fail-closed: duplicate entry ids produce no targets for that id", () => {
+    const dup = [
+      ...sampleEntries(),
+      {
+        id: "codex:character:shen",
+        kind: "character" as const,
+        name: "沈砚·影",
+        data: {
+          role: "minor" as const,
+          behavioralConstraints: [],
+          knownInfo: [],
+          unknownInfo: [],
+        },
+      },
+    ];
+    // Schema may still accept duplicates at array level — map must fail closed.
+    const map = buildCodexEntriesSourceMap(dup as ArchitectCodexEntries);
+    expect(
+      map.entries.some(
+        (e) =>
+          e.target.section === "codex_entries"
+          && e.target.entryId === "codex:character:shen",
+      ),
+    ).toBe(false);
+  });
+
+  it("resolveBookBibleSemanticTarget maps unique name range; ambiguous/missing fail closed", () => {
+    const entries = sampleEntries();
+    const text = serializeArchitectCodexEntries(entries);
+    const map = buildCodexEntriesSourceMap(entries);
+    const name = map.entries.find(
+      (e) =>
+        e.target.section === "codex_entries" && e.target.field === "name",
+    )!;
+
+    const hit = resolveSemanticTargetFromSourceMap(map, {
+      charStart: name.range.from + 1,
+      charEnd: name.range.to - 1,
+      matchQuality: "exact",
+    });
+    expect(hit.available).toBe(true);
+    expect(hit.target).toEqual({
+      section: "codex_entries",
+      entryId: "codex:character:shen",
+      kind: "character",
+      field: "name",
+    });
+
+    const miss = resolveBookBibleSemanticTarget({
+      section: "codexEntries",
+      sectionText: text,
+      anchor: { charStart: 0, charEnd: 0, matchQuality: "none" },
+      knownMap: map,
+    });
+    expect(miss.available).toBe(false);
+
+    const viaParse = resolveBookBibleSemanticTarget({
+      section: "codexEntries",
+      sectionText: text,
+      anchor: {
+        charStart: name.range.from,
+        charEnd: name.range.to,
+        matchQuality: "exact",
+      },
+    });
+    expect(viaParse.available).toBe(true);
+    expect(viaParse.target).toEqual(name.target);
+  });
+
+  it("parseArchitectCodexEntries round-trips document", () => {
+    const text = serializeArchitectCodexEntries(sampleEntries());
+    const parsed = parseArchitectCodexEntries(text);
+    expect(parsed.document[0]?.id).toBe("codex:character:shen");
+    expect(serializeArchitectCodexEntries(parsed.document)).toBe(text);
+  });
+});

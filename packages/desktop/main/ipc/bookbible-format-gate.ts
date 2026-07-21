@@ -1,4 +1,5 @@
 import {
+  buildCodexEntriesSourceMap,
   repairHookDocument,
   repairStoryFrameSection,
   repairVolumeMapDocument,
@@ -296,7 +297,7 @@ function codexEntriesResult(
   return {
     status: 'valid',
     diagnostics: [],
-    sourceMap: { contentHash: stableContentHash(canonical), entries: [] },
+    sourceMap: buildCodexEntriesSourceMap(parsed.data),
     operations: [],
     beforeHash: hash,
     afterHash: stableContentHash(canonical),

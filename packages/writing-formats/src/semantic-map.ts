@@ -6,9 +6,14 @@ import type {
 import { parseHookDocument } from "./hook-codec.js";
 import { parseVolumeMapDocument } from "./volume-map-codec.js";
 import { parseStoryFrameDocumentV2 } from "./story-frame-codec.js";
+import { parseArchitectCodexEntries } from "./codex-entries-codec.js";
 import { stableContentHash } from "./common.js";
 
-export type SemanticSection = "pendingHooks" | "volumeMap" | "storyFrame";
+export type SemanticSection =
+  | "pendingHooks"
+  | "volumeMap"
+  | "storyFrame"
+  | "codexEntries";
 
 export interface SemanticResolveResult {
   readonly available: boolean;
@@ -71,7 +76,12 @@ export function resolveBookBibleSemanticTarget(input: {
   readonly knownMap?: BookBibleFormatSourceMap;
 }): SemanticResolveResult {
   const { section, sectionText, anchor, knownMap } = input;
-  if (section !== "pendingHooks" && section !== "volumeMap" && section !== "storyFrame") {
+  if (
+    section !== "pendingHooks"
+    && section !== "volumeMap"
+    && section !== "storyFrame"
+    && section !== "codexEntries"
+  ) {
     return { available: false, reason: "section_unsupported" };
   }
 
@@ -83,8 +93,10 @@ export function resolveBookBibleSemanticTarget(input: {
         sourceMap = parseHookDocument(sectionText).sourceMap;
       } else if (section === "volumeMap") {
         sourceMap = parseVolumeMapDocument(sectionText).sourceMap;
-      } else {
+      } else if (section === "storyFrame") {
         sourceMap = parseStoryFrameDocumentV2(sectionText).sourceMap;
+      } else {
+        sourceMap = parseArchitectCodexEntries(sectionText).sourceMap;
       }
     } catch {
       return { available: false, reason: "no_source_map" };

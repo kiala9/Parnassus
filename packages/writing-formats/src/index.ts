@@ -33,6 +33,12 @@ export {
   unescapeStoryFrameNarrative,
   type ParsedStoryFrame,
 } from "./story-frame-codec.js";
+export {
+  buildCodexEntriesSourceMap,
+  isCodexCharacterSemanticTarget,
+  parseArchitectCodexEntries,
+  serializeArchitectCodexEntries,
+} from "./codex-entries-codec.js";
 
 export type {
   BookBibleFormatReport,

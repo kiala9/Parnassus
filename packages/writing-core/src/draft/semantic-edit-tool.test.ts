@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import type { BookBibleSemanticTarget } from "@muses/writing-contracts";
 import {
+  parseArchitectCodexEntries,
   parseHookDocument,
   parseVolumeMapDocument,
+  serializeArchitectCodexEntries,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
@@ -853,5 +855,130 @@ describe("semantic-edit-tool", () => {
     );
     expect(oob.ok).toBe(false);
     expect(oob.error?.code).toBe("target_deleted");
+  });
+});
+
+describe("semantic-edit-tool codex_entries character fields", () => {
+  function codexText(): string {
+    return serializeArchitectCodexEntries([
+      {
+        id: "codex:character:shen",
+        kind: "character",
+        name: "沈砚",
+        description: "观风者",
+        data: {
+          role: "protagonist",
+          behavioralConstraints: ["不与王长老正面冲突"],
+          knownInfo: [],
+          unknownInfo: [],
+          currentLocation: "山门",
+        },
+      },
+    ]);
+  }
+
+  const nameTarget = {
+    section: "codex_entries" as const,
+    entryId: "codex:character:shen",
+    kind: "character" as const,
+    field: "name" as const,
+  };
+
+  it("writes a character name on the draft codex_entries JSON", () => {
+    const text = codexText();
+    const scratch = createDraftEditScratch({ attemptId: "cx1", text });
+    const applied = applySemanticBookBibleTool(
+      scratch,
+      "codexEntries",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: nameTarget,
+        value: "沈砚·改",
+        issueIds: ["mk-cx"],
+        summary: "改名",
+      }),
+    );
+    expect(applied.operation.tool).toBe("replace_range");
+    const next = parseArchitectCodexEntries(scratch.text).document;
+    expect(next[0]).toMatchObject({ id: "codex:character:shen", name: "沈砚·改" });
+    expect(serializeArchitectCodexEntries(next)).toBe(scratch.text);
+  });
+
+  it("writes data.role and rejects invalid role via schema fail-closed", async () => {
+    const text = codexText();
+    const scratch = createDraftEditScratch({ attemptId: "cx2", text });
+    const roleTarget = {
+      section: "codex_entries" as const,
+      entryId: "codex:character:shen",
+      kind: "character" as const,
+      field: "data.role" as const,
+    };
+    applySemanticBookBibleTool(
+      scratch,
+      "codexEntries",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: roleTarget,
+        value: "ally",
+        summary: "改角色位",
+      }),
+    );
+    expect(parseArchitectCodexEntries(scratch.text).document[0]?.data).toMatchObject({
+      role: "ally",
+    });
+
+    const bad = await executeSemanticBookBibleToolCall(
+      createDraftEditScratch({ attemptId: "cx2b", text: scratch.text }),
+      "codexEntries",
+      call("write_field", {
+        baselineRevision: draftRevision(scratch.text),
+        contentHash: stableContentHash(scratch.text),
+        target: roleTarget,
+        value: "not-a-role",
+        summary: "坏 role",
+      }),
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.error?.code).toBe("invalid_arguments");
+  });
+
+  it("rejects unauthorized character target and missing entryId fail-closed", async () => {
+    const text = codexText();
+    const scratch = createDraftEditScratch({ attemptId: "cx3", text });
+    const other = {
+      ...nameTarget,
+      entryId: "codex:character:other",
+    };
+    const unauthorized = await executeSemanticBookBibleToolCall(
+      scratch,
+      "codexEntries",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: other,
+        value: "X",
+        summary: "越权",
+      }),
+      { issueId: "mk-auth", authorizedTarget: nameTarget },
+    );
+    expect(unauthorized.ok).toBe(false);
+    expect(unauthorized.error?.code).toBe("unauthorized_target");
+
+    const missing = await executeSemanticBookBibleToolCall(
+      scratch,
+      "codexEntries",
+      call("write_field", {
+        baselineRevision: scratch.revision,
+        contentHash: stableContentHash(text),
+        target: other,
+        value: "X",
+        summary: "失踪",
+      }),
+      { issueId: "mk-miss", authorizedTarget: other },
+    );
+    expect(missing.ok).toBe(false);
+    expect(missing.error?.code).toBe("target_deleted");
   });
 });
