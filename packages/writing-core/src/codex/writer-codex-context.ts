@@ -35,6 +35,12 @@ export interface CompileWriterCodexContextArgs {
   readonly totalBudgetTokens: number;
   /** Outline-linked Codex entry ids (already resolved to entry ids). */
   readonly outlineLinkedEntryIds?: readonly string[];
+  /**
+   * Live cast / chapter-selected character ids (from Pipeline selectCodexForChapter).
+   * Must be honored so in-play allies get deep fields even when the plan text
+   * does not re-mention their names.
+   */
+  readonly selectedEntryIds?: readonly string[];
 }
 
 /** Budget formula from P9 Writer compiler brief. */
@@ -52,10 +58,16 @@ export function compileWriterCodexContext(
   const atChapter = args.atChapter;
   const planText = args.planText ?? "";
   const outlineLinked = new Set(args.outlineLinkedEntryIds ?? []);
+  const selectedIds = new Set(args.selectedEntryIds ?? []);
 
   const visible = args.entries.filter((e) => isEntryVisible(e, atChapter));
 
-  const selectedChars = selectCharacters(visible, planText, outlineLinked);
+  const selectedChars = selectCharacters(
+    visible,
+    planText,
+    outlineLinked,
+    selectedIds,
+  );
   const selectedCheats = selectCheats(
     visible,
     planText,
@@ -206,6 +218,7 @@ function selectCharacters(
   visible: readonly CodexEntry[],
   planText: string,
   outlineLinked: ReadonlySet<string>,
+  selectedIds: ReadonlySet<string>,
 ): CharacterCodexEntry[] {
   const out: CharacterCodexEntry[] = [];
   for (const e of visible) {
@@ -213,7 +226,8 @@ function selectCharacters(
     const byRole = e.data.role === "protagonist";
     const byPlan = planMentions(planText, e.name, e.aliases);
     const byOutline = outlineLinked.has(e.id);
-    if (byRole || byPlan || byOutline) out.push(e);
+    const byCast = selectedIds.has(e.id);
+    if (byRole || byPlan || byOutline || byCast) out.push(e);
   }
   return out.sort((a, b) => a.id.localeCompare(b.id));
 }

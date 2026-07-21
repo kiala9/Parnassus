@@ -266,6 +266,9 @@ export class ComposerAgent
       ...(input.outlineCodexEntryIds !== undefined
         ? { outlineLinkedEntryIds: input.outlineCodexEntryIds }
         : {}),
+      ...(input.codexSelectIds !== undefined
+        ? { selectedEntryIds: input.codexSelectIds }
+        : {}),
     });
 
     // Map compiled layers back to the Writer-facing shapes (selection now

@@ -197,6 +197,52 @@ describe("ComposerAgent codex consumption", () => {
     expect(JSON.stringify(out.writerCodexContext)).not.toContain("临时同伴");
   });
 
+  it("honors codexSelectIds for in-cast allies not named in the plan", async () => {
+    const codex: CodexEntry[] = [
+      character("codex:character:protag", "林烬", {
+        role: "protagonist",
+        motivation: { surface: "求生", hidden: "复仇" },
+        weaknesses: ["心急"],
+        knownInfo: [],
+        unknownInfo: [],
+        behavioralConstraints: [],
+      }),
+      character("codex:character:ally", "柳如烟", {
+        role: "ally",
+        motivation: { surface: "护人", hidden: "旧债" },
+        weaknesses: ["心软"],
+        knownInfo: [],
+        unknownInfo: [],
+        behavioralConstraints: ["不弃同伴"],
+      }),
+    ];
+    const state = buildState();
+    const out = await new ComposerAgent().invoke(
+      {
+        plan: {
+          ...buildPlan(),
+          // Plan text deliberately omits 柳如烟 — selection must come from cast ids.
+          frontmatter: { ...buildPlan().frontmatter, goal: "推进主线" },
+          body: "林烬独自入夜",
+        },
+        runtimeState: state,
+        codex,
+        codexSelectIds: ["codex:character:ally"],
+        readModel: buildNarrativeReadModel({ state, codexEntries: codex }),
+      } as ComposerInput,
+      buildCtx(),
+    );
+
+    expect(out.writerCodexContext?.selectedCharacters.map((c) => c.id).sort()).toEqual(
+      ["codex:character:ally", "codex:character:protag"].sort(),
+    );
+    const ally = out.writerCodexContext?.selectedCharacters.find(
+      (c) => c.id === "codex:character:ally",
+    );
+    expect(ally?.weaknesses).toEqual(["心软"]);
+    expect(out.compiled.longTerm.some((item) => item.sourceKind === "codex")).toBe(false);
+  });
+
   it("fails loud without readModel even when the book is unseeded", async () => {
     const state = buildState();
     await expect(

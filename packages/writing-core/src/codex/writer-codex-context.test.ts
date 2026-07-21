@@ -238,6 +238,20 @@ describe("compileWriterCodexContext", () => {
     expect(byOutline.selectedCharacters.map((c) => c.id).sort()).toEqual(
       ["codex:character:linked", "codex:character:protag"].sort(),
     );
+
+    const byCast = compileWriterCodexContext({
+      entries: [protagonist(), ally, linked, ignored],
+      planText: "无匹配名字",
+      atChapter: 3,
+      totalBudgetTokens: 9000,
+      selectedEntryIds: ["codex:character:ally"],
+    });
+    expect(byCast.selectedCharacters.map((c) => c.id).sort()).toEqual(
+      ["codex:character:ally", "codex:character:protag"].sort(),
+    );
+    expect(byCast.selectedCharacters.find((c) => c.id === "codex:character:ally")?.name).toBe(
+      "柳如烟",
+    );
   });
 
   it("filters archived, future revealChapter, and out-of-range visibility", () => {
