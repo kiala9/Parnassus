@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BookBibleDraftStore, type BookBibleDraft } from './bookbible-draft-store'
+import { BookBibleDraftStore, type BookBibleDraft, normalizeBookBibleDraft } from './bookbible-draft-store'
 
 const makeDraft = (i: number, overrides: Partial<BookBibleDraft> = {}): BookBibleDraft => ({
   index: i,
@@ -96,6 +96,118 @@ describe('BookBibleDraftStore', () => {
     expect(idx.drafts).toHaveLength(1)
     expect(idx.drafts[0]!.index).toBe(1)
     expect(idx.nextIndex).toBe(2)
+  })
+
+  it('reads audited multi-revision V1 drafts when an older revision embeds rawResponse', () => {
+    // Real draft-6 shape: only revisions[0].content carried legacy rawResponse;
+    // strict FoundationDraft parse used to null the whole draft on open.
+    const dir = join(tmp, '.swarm', 'bookbible-drafts')
+    mkdirSync(dir, { recursive: true })
+    const legacyBody = {
+      storyFrame: 'legacy-frame',
+      volumeMap: 'legacy-map',
+      roles: 'legacy-roles',
+      bookRules: 'legacy-rules',
+      pendingHooks: 'legacy-hooks',
+    }
+    const activeBody = {
+      storyFrame: 'active-frame',
+      volumeMap: 'active-map',
+      roles: 'active-roles',
+      bookRules: 'active-rules',
+      pendingHooks: 'active-hooks',
+    }
+    const auditReport = {
+      passed: true,
+      totalScore: 80,
+      dimensions: [{ name: '核心冲突', score: 80, feedback: 'ok' }],
+      overallFeedback: 'ok',
+    }
+    const middle = Array.from({ length: 4 }, (_, offset) => ({
+      version: offset + 2,
+      label: `r${offset + 2}`,
+      content: legacyBody,
+      createdAt: '2026-05-25T00:10:00.000Z',
+      source: 'manual' as const,
+    }))
+    writeFileSync(
+      join(dir, 'draft-6.json'),
+      `${JSON.stringify({
+        index: 6,
+        status: 'audited',
+        createdAt: '2026-05-25T00:00:00.000Z',
+        activeRevision: 6,
+        architectOutput: activeBody,
+        auditReport,
+        revisions: [
+          {
+            version: 1,
+            label: '初稿',
+            content: {
+              ...legacyBody,
+              rawResponse: '=== SECTION: story_frame ===\nlegacy raw',
+            },
+            createdAt: '2026-05-25T00:00:00.000Z',
+            source: 'architect',
+          },
+          ...middle,
+          {
+            version: 6,
+            label: '当前',
+            content: activeBody,
+            createdAt: '2026-05-25T01:00:00.000Z',
+            source: 'manual',
+            auditReport,
+          },
+        ],
+      }, null, 2)}\n`,
+      'utf8',
+    )
+
+    const draft = store.read(tmp, 6)
+    expect(draft).not.toBeNull()
+    expect(draft!.status).toBe('audited')
+    expect(draft!.activeRevision).toBe(6)
+    expect(draft!.revisions).toHaveLength(6)
+    expect(draft!.architectOutput).toMatchObject(activeBody)
+    expect(draft!.revisions![5]).toMatchObject({
+      version: 6,
+      content: activeBody,
+    })
+    const first = draft!.revisions!.find((revision) => revision.version === 1)!
+    expect(first.content).toEqual(legacyBody)
+    expect(first.content).not.toHaveProperty('rawResponse')
+  })
+
+  it('still rejects non-string rawResponse on a V1 revision', () => {
+    expect(() => normalizeBookBibleDraft({
+      index: 1,
+      status: 'pending',
+      createdAt: '2026-05-25T00:00:00.000Z',
+      architectOutput: {
+        storyFrame: 'f',
+        volumeMap: 'm',
+        roles: 'r',
+        bookRules: 'br',
+        pendingHooks: 'h',
+      },
+      auditReport: null,
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: {
+          storyFrame: 'f',
+          volumeMap: 'm',
+          roles: 'r',
+          bookRules: 'br',
+          pendingHooks: 'h',
+          rawResponse: 123,
+        },
+        createdAt: '2026-05-25T00:00:00.000Z',
+        source: 'architect',
+      }],
+    })).toThrow(/rawResponse must be a string/)
   })
 
   it('write multiple drafts increments nextIndex monotonically', () => {

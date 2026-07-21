@@ -191,7 +191,11 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
     ?? (!isFoundationV2Content(architectOutput) ? architectOutput.rawResponse : undefined)
   const revisions = Array.isArray(candidate.revisions)
     ? candidate.revisions.map((revision) => {
-        const content = parseFoundationContent(revision.content)
+        // Legacy V1 revisions may embed rawResponse inside content (same shape
+        // as top-level architectOutput). Strip/validate via parseDraftContent
+        // rather than strict FoundationDraft parse, which rejects rawResponse.
+        const parsed = parseDraftContent(revision.content)
+        const content = editableContent(parsed)
         assertSameFoundationVersion(baseContent, content)
         return { ...revision, content }
       })
