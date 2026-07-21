@@ -331,6 +331,7 @@ const CODEX_NAV_ENTRIES = [
     id: 'codex:character:shen',
     name: '沈白',
     kind: 'character' as const,
+    description: '外冷内热的仵作',
     data: {
       role: 'protagonist' as const,
       knownInfo: ['已知'],
@@ -356,7 +357,7 @@ const CODEX_NAV_ENTRIES = [
   },
 ]
 const CODEX_NAV_RAW = serializeArchitectCodexEntries(CODEX_NAV_ENTRIES)
-function codexNavFieldRange(field: 'name' | 'data.role') {
+function codexNavFieldRange(field: 'name' | 'data.role' | 'description') {
   const range = parseArchitectCodexEntries(CODEX_NAV_RAW).sourceMap.entries.find(
     (entry) => (
       entry.target.section === 'codex_entries'
@@ -372,6 +373,7 @@ function codexNavFieldRange(field: 'name' | 'data.role') {
 }
 const CODEX_NAV_NAME_RANGE = codexNavFieldRange('name')
 const CODEX_NAV_ROLE_RANGE = codexNavFieldRange('data.role')
+const CODEX_NAV_DESCRIPTION_RANGE = codexNavFieldRange('description')
 
 const codexNavigationIssue: MarkerIssue = {
   id: 'codex-navigation-target',
@@ -417,6 +419,30 @@ const codexRoleNavigationIssue: MarkerIssue = {
     entryId: 'codex:character:shen',
     kind: 'character',
     field: 'data.role',
+  },
+  semanticSourceHash: stableContentHash(CODEX_NAV_RAW),
+}
+
+const codexDescriptionNavigationIssue: MarkerIssue = {
+  id: 'codex-description-navigation-target',
+  dimension: '核心冲突',
+  severity: 'warn',
+  section: 'codexEntries',
+  evidence: '外冷内热的仵作',
+  description: 'Codex 角色描述字段定位',
+  suggestion: '聚焦角色描述',
+  anchor: {
+    matchQuality: 'exact',
+    line: CODEX_NAV_DESCRIPTION_RANGE.line,
+    charStart: CODEX_NAV_DESCRIPTION_RANGE.from,
+    charEnd: CODEX_NAV_DESCRIPTION_RANGE.to,
+  },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'codex_entries',
+    entryId: 'codex:character:shen',
+    kind: 'character',
+    field: 'description',
   },
   semanticSourceHash: stableContentHash(CODEX_NAV_RAW),
 }
@@ -1646,6 +1672,49 @@ describe('ArchitectWorkshop audit navigation', () => {
       expect(roleHost).toHaveClass('is-semantic-target')
       expect(nameHost).not.toBeNull()
       expect(nameHost).not.toHaveClass('is-semantic-target')
+    })
+  })
+
+  it('highlights character description from Codex audit locate without selecting name or role', async () => {
+    installMusesMocks(makeV2DraftWithCodexMarker(codexDescriptionNavigationIssue))
+    const { container } = renderWorkshop()
+
+    await within(container).findByTestId('architect-codex-draft-panel')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    await userEvent.click(
+      await within(host).findByRole('button', { name: /Codex 角色描述字段定位/ }),
+    )
+
+    const codexSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="codexEntries"]',
+    )
+    if (!codexSlide) throw new Error('Missing codexEntries slide')
+
+    await waitFor(() => {
+      expect(codexSlide).not.toHaveAttribute('inert')
+      expect(
+        codexSlide.querySelector('[data-testid="acd-row-codex:character:shen"]'),
+      ).toHaveAttribute('aria-current', 'true')
+      const descriptionHost = codexSlide.querySelector<HTMLElement>(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
+      )
+      const nameHost = codexSlide.querySelector<HTMLElement>(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="name"]',
+      )
+      const roleHost = codexSlide.querySelector<HTMLElement>(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="data.role"]',
+      )
+      expect(descriptionHost).not.toBeNull()
+      expect(descriptionHost).toHaveClass('is-semantic-target')
+      expect(
+        within(descriptionHost!).getByTestId('acd-description-input'),
+      ).toBeVisible()
+      expect(nameHost).not.toBeNull()
+      expect(nameHost).not.toHaveClass('is-semantic-target')
+      expect(roleHost).not.toBeNull()
+      expect(roleHost).not.toHaveClass('is-semantic-target')
     })
   })
 
