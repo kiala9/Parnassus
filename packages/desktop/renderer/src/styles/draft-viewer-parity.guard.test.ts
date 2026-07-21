@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -22,7 +23,34 @@ const mockup = readFileSync(
   'utf8',
 )
 
-const MOCKUP_SHA = '890d58733f75ea467ff296aa9c1434b2f97595cdb5c8200013b31d4b04601d09'
+const MOCKUP_REPO_PATH =
+  'designs/picker-codesign/cards/codex-draftstrip-focus-window-v4-audit-glass.html'
+
+/**
+ * Frozen contract = the COMMITTED design asset. Uncommitted worktree buffers
+ * (an in-flight design iteration) intentionally do not move the pin — when the
+ * owner commits, the pin breaks and must be re-pinned consciously. Selector
+ * assertions still read the worktree copy so local damage is caught. Fails
+ * hard when the checkout is not a git repo — never falls back to the worktree.
+ */
+function readCommittedMockup(): string {
+  try {
+    return execFileSync('git', ['show', `HEAD:${MOCKUP_REPO_PATH}`], {
+      encoding: 'utf8',
+      cwd: repoRoot,
+    })
+  } catch (error) {
+    throw new Error(
+      'draft-viewer-parity guard requires a git checkout (.git present) ' +
+        `to read the committed mockup HEAD:${MOCKUP_REPO_PATH}; ` +
+        'refusing to fall back to the worktree copy. ' +
+        `Cause: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
+const committedMockup = readCommittedMockup()
+
+const MOCKUP_SHA = 'f270de9778bed6317229494b9858c2b6b7088cd779372fa484a104627f1432a5'
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -47,7 +75,7 @@ function expectDeclarations(selector: string, declarations: readonly string[]): 
 
 describe('G1R Draft Viewer frozen source', () => {
   it('pins the selected mockup and its required source selectors', () => {
-    expect(createHash('sha256').update(mockup.replace(/\r\n/g, '\n')).digest('hex')).toBe(MOCKUP_SHA)
+    expect(createHash('sha256').update(committedMockup.replace(/\r\n/g, '\n')).digest('hex')).toBe(MOCKUP_SHA)
     for (const selector of [
       '.cvo-workshop-body',
       '.cvo-viewer',
