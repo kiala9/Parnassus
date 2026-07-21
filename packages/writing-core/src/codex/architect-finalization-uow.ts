@@ -241,4 +241,3 @@ export function planArchitectFinalizationUnitOfWork(
 
   return { prepareInput, txId };
 }
-
