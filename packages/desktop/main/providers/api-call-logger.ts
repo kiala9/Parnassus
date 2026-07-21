@@ -22,7 +22,9 @@ export const broadcastApiCallLog: ApiCallLogHandler = (info) => {
     info.reasoningEffort !== undefined
       ? `effort=${info.reasoningEffort}`
       : `reasoning=${info.reasoning}`
-  const text = `→ ${info.provider}/${info.modelSlug} @ ${info.baseURL} (api=${info.api}, ${reasoningCol}, temp=${info.temperature}${max})`
+  const wireTemp =
+    info.wireTemperature === null ? 'omitted' : String(info.wireTemperature)
+  const text = `→ ${info.provider}/${info.modelSlug} @ ${info.baseURL} (api=${info.api}, ${reasoningCol}, temp=${info.temperature}/wire=${wireTemp}${max})`
   const time = new Date().toISOString().slice(11, 19)
   broadcastLog({
     kind: 'text',

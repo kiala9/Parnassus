@@ -152,7 +152,13 @@ export interface ApiCallLogInfo {
   readonly reasoning: boolean
   /** Effective reasoning effort sent upstream (or undefined when not set). */
   readonly reasoningEffort?: AgentReasoningEffort
+  /** Route-configured temperature (requested), before provider normalize. */
   readonly temperature: number
+  /**
+   * Temperature placed on pi-ai call options after `buildLlmCallOptions`.
+   * `null` means the field was omitted on the wire (Codex / Anthropic+thinking).
+   */
+  readonly wireTemperature: number | null
   readonly maxTokens?: number
 }
 

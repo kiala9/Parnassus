@@ -7,8 +7,13 @@ import {
   executeWithInstrumentation,
   injectAnthropicCacheBoundary,
   STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS,
+  wireTemperatureFromCallOptions,
 } from './pi-runner.js'
-import { PiAiAgentRuntime, type AgentRuntimeRequest } from './agent-runtime.js'
+import {
+  PiAiAgentRuntime,
+  type AgentRuntimeRequest,
+  type ApiCallLogInfo,
+} from './agent-runtime.js'
 import type {
   ModelHandle,
   PresetConfig,
@@ -256,6 +261,12 @@ describe('buildLlmCallOptions', () => {
     expect(opts.effort).toBeUndefined()
   })
 
+  it('wireTemperatureFromCallOptions: number stays, omitted becomes null', () => {
+    expect(wireTemperatureFromCallOptions({ temperature: 1.0 })).toBe(1.0)
+    expect(wireTemperatureFromCallOptions({})).toBeNull()
+    expect(wireTemperatureFromCallOptions({ temperature: undefined })).toBeNull()
+  })
+
   it('no route maxTokens → defaults to the model metadata ceiling (always on the wire)', () => {
     // pi-ai only sends max_tokens when options.maxTokens is set; omitting it
     // hands the provider its server default (Volcano Ark: 4096 — burned
@@ -399,6 +410,116 @@ describe('buildLlmCallOptions', () => {
     expect(opts.temperature).toBe(0.7)
     expect(opts.maxTokens).toBe(8192)
     expect(opts.reasoningEffort).toBe('high')
+  })
+})
+
+describe('ApiCallLogInfo route vs wire temperature', () => {
+  const opusModel = {
+    id: 'claude-opus-4-6',
+    name: 'claude-opus-4-6',
+    api: 'anthropic-messages',
+    provider: 'anthropic',
+    baseUrl: 'https://api.anthropic.com',
+    reasoning: true,
+    input: ['text'],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 200000,
+    maxTokens: 32000,
+    thinkingLevelMap: { minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'max' },
+  }
+
+  function anthropicStore(): ProviderStoreReadable {
+    const anthropicProfile: ProviderConfig = {
+      id: 'anthropic',
+      kind: 'preset',
+      presetId: 'anthropic',
+      baseURL: 'https://api.anthropic.com',
+      apiKeySource: 'manual',
+      apiKey: 'sk-ant-test',
+    }
+    return {
+      get: (id) => (id === 'anthropic' ? anthropicProfile : undefined),
+      getActive: () => anthropicProfile,
+      getPreset: (id) => (id === 'anthropic' ? { id: 'anthropic' } : undefined),
+      resolveRuntimeModel: () => ({
+        api: 'anthropic-messages',
+        provider: 'anthropic',
+        transport: 'anthropic-messages',
+        metadataStatus: 'complete',
+        source: 'registry',
+        reasoning: true,
+        maxOutput: 32000,
+        auth: { apiKey: 'sk-ant-test', baseUrl: 'https://api.anthropic.com' },
+      }),
+    }
+  }
+
+  function architectReq(
+    overrides: Partial<AgentRuntimeRequest> = {},
+  ): AgentRuntimeRequest {
+    return baseReq({
+      agent: 'architect',
+      stage: 'architecting',
+      chapter: 0,
+      route: {
+        matched: true,
+        provider: 'anthropic',
+        model: 'claude-opus-4-6',
+        temperature: 1.2,
+      },
+      ...overrides,
+    })
+  }
+
+  it('Anthropic xhigh: log keeps route 1.2 and wireTemperature null (omitted)', async () => {
+    piAiMocks.getModel.mockReturnValue(opusModel)
+    piAiMocks.complete.mockResolvedValue(responseWithText('ok'))
+    const logs: ApiCallLogInfo[] = []
+    const { bus } = makeBus()
+    await executeWithInstrumentation(
+      anthropicStore(),
+      bus,
+      undefined,
+      architectReq({ reasoningEffort: 'xhigh' }),
+      (info) => {
+        logs.push(info)
+      },
+    )
+    expect(logs).toHaveLength(1)
+    expect(logs[0]!.temperature).toBe(1.2)
+    expect(logs[0]!.wireTemperature).toBeNull()
+    expect(logs[0]!.reasoningEffort).toBe('xhigh')
+    const opts = piAiMocks.complete.mock.calls[0]?.[2] as Record<string, unknown>
+    expect(opts.temperature).toBeUndefined()
+  })
+
+  it('Anthropic no-thinking 1.2: log keeps route 1.2 and wireTemperature 1.0', async () => {
+    piAiMocks.getModel.mockReturnValue(opusModel)
+    piAiMocks.complete.mockResolvedValue(responseWithText('ok'))
+    const logs: ApiCallLogInfo[] = []
+    const { bus } = makeBus()
+    await executeWithInstrumentation(
+      anthropicStore(),
+      bus,
+      undefined,
+      architectReq({
+        route: {
+          matched: true,
+          provider: 'anthropic',
+          model: 'claude-opus-4-6',
+          temperature: 1.2,
+          reasoningEffort: 'none',
+        },
+      }),
+      (info) => {
+        logs.push(info)
+      },
+    )
+    expect(logs).toHaveLength(1)
+    expect(logs[0]!.temperature).toBe(1.2)
+    expect(logs[0]!.wireTemperature).toBe(1.0)
+    const opts = piAiMocks.complete.mock.calls[0]?.[2] as Record<string, unknown>
+    expect(opts.temperature).toBe(1.0)
   })
 })
 

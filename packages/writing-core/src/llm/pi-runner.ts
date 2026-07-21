@@ -318,6 +318,43 @@ function clampAnthropicTemperature(temperature: number): number {
   return Math.min(1, Math.max(0, temperature))
 }
 
+/** Derive loggable wire temperature from buildLlmCallOptions output. */
+export function wireTemperatureFromCallOptions(
+  opts: Readonly<Record<string, unknown>>,
+): number | null {
+  const value = opts.temperature
+  return typeof value === 'number' ? value : null
+}
+
+function emitApiCallLog(
+  handler: ApiCallLogHandler | undefined,
+  req: AgentRuntimeRequest,
+  modelHandle: ModelHandle,
+  effectiveReasoning: ReturnType<typeof resolveEffectiveReasoning>,
+  apiKey: string,
+): void {
+  if (!handler) return
+  try {
+    const callOptions = buildLlmCallOptions(modelHandle, req, apiKey)
+    handler({
+      agent: String(req.agent),
+      stage: String(req.stage),
+      provider: req.route.provider,
+      modelSlug: modelHandle.model.id,
+      baseURL: modelHandle.model.baseUrl ?? '',
+      api: modelHandle.model.api,
+      reasoning: Boolean((modelHandle.model as { reasoning?: boolean }).reasoning),
+      ...(effectiveReasoning !== undefined ? { reasoningEffort: effectiveReasoning } : {}),
+      temperature: req.route.temperature,
+      wireTemperature: wireTemperatureFromCallOptions(callOptions),
+      ...(req.route.maxTokens !== undefined ? { maxTokens: req.route.maxTokens } : {}),
+    })
+  } catch {
+    // allow-silent-fallback: API-call telemetry is observability-only and
+    // must never break the LLM call itself.
+  }
+}
+
 interface AnthropicThinkingModel {
   readonly reasoning?: boolean
   readonly thinkingLevelMap?: Record<string, string | null>
@@ -607,26 +644,13 @@ export async function executeWithInstrumentation(
 
   const sessionId = req.sessionId ?? genId('session')
 
-  if (apiCallLogHandler) {
-    try {
-      apiCallLogHandler({
-        agent: String(req.agent),
-        stage: String(req.stage),
-        provider: req.route.provider,
-        modelSlug: modelHandle.model.id,
-        baseURL: modelHandle.model.baseUrl ?? '',
-        api: modelHandle.model.api,
-        reasoning: Boolean((modelHandle.model as { reasoning?: boolean }).reasoning),
-        ...(effectiveReasoning !== undefined ? { reasoningEffort: effectiveReasoning } : {}),
-        temperature: req.route.temperature,
-        ...(req.route.maxTokens !== undefined ? { maxTokens: req.route.maxTokens } : {}),
-      })
-    } catch {
-      // allow-silent-fallback: API-call telemetry is observability-only and
-      // must never break the LLM call itself.
-      // never let a logging hook break the LLM call
-    }
-  }
+  emitApiCallLog(
+    apiCallLogHandler,
+    req,
+    modelHandle,
+    effectiveReasoning,
+    modelHandle.apiKey,
+  )
 
   try {
     // LLM hardening T4: watch loop with classified auto-retry. The former
@@ -847,32 +871,13 @@ export async function executeStreamWithInstrumentation(
 
   const sessionId = req.sessionId ?? genId('session')
 
-  if (apiCallLogHandler) {
-    try {
-      apiCallLogHandler({
-        agent: String(req.agent),
-        stage: String(req.stage),
-        provider: req.route.provider,
-        modelSlug: modelHandle.model.id,
-        baseURL: modelHandle.model.baseUrl ?? '',
-        api: modelHandle.model.api,
-        reasoning: Boolean(
-          (modelHandle.model as { reasoning?: boolean }).reasoning,
-        ),
-        ...(effectiveReasoning !== undefined
-          ? { reasoningEffort: effectiveReasoning }
-          : {}),
-        temperature: req.route.temperature,
-        ...(req.route.maxTokens !== undefined
-          ? { maxTokens: req.route.maxTokens }
-          : {}),
-      })
-    } catch {
-      // allow-silent-fallback: API-call telemetry is observability-only and
-      // must never break the streaming LLM call itself.
-      // never let a logging hook break the LLM call
-    }
-  }
+  emitApiCallLog(
+    apiCallLogHandler,
+    req,
+    modelHandle,
+    effectiveReasoning,
+    modelHandle.apiKey,
+  )
 
   let text = ''
   let thinking = ''
