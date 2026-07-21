@@ -7,12 +7,22 @@ import type { RunIndexEntry } from '@muses/writing-contracts'
 import { RunTabsProvider, useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { TranscriptDivision } from './TranscriptDivision.js'
 import { RunGateStoreProvider } from '../../../contexts/run-gate-store.js'
+import { RightSidebarProvider } from '../../../hooks/use-right-sidebar.js'
+import { WorkshopAuditTabProvider } from '../../../hooks/useWorkshopAuditTab.js'
 
 // SP-D: the boards transcript shell renders ReviewBoardGates, which reads the
 // per-runId gate store. None of these runs are live, so an empty store provider
-// is sufficient (no slice → no gate rendered).
+// is sufficient (no slice → no gate rendered). TranscriptDivision also reads
+// the workshop-audit-tab context (audit peer tab, 05e553f7), which itself needs
+// the right-sidebar context — mirror the App.tsx/sibling-test provider stack.
 function render(ui: React.ReactElement) {
-  return rtlRender(<RunGateStoreProvider>{ui}</RunGateStoreProvider>)
+  return rtlRender(
+    <RightSidebarProvider>
+      <RunGateStoreProvider>
+        <WorkshopAuditTabProvider>{ui}</WorkshopAuditTabProvider>
+      </RunGateStoreProvider>
+    </RightSidebarProvider>,
+  )
 }
 
 const historyRun: RunIndexEntry = { runId: 'rH', bookId: 'book-1', chapter: 9, startedAt: 1, status: 'completed' }
