@@ -103,9 +103,19 @@ const fakeBroadcast = vi.fn()
 function makeFakePipeline(opts: {
   mainResult?: BookBibleReviewResult | Error
   relevanceResult?: { passed: boolean; rationale: string } | Error
-}): Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer' | 'chapter'> {
+}): Pick<
+  Pipeline,
+  | 'invokeFoundationReviewer'
+  | 'invokeRevisionRelevanceReviewer'
+  | 'chapter'
+  | 'setStreamSink'
+  | 'setActiveRunId'
+> {
   return {
     chapter: vi.fn(() => 0),
+    // runWithActiveRun always wires these for BookBible quiet-timer streaming.
+    setStreamSink: vi.fn(),
+    setActiveRunId: vi.fn(),
     invokeFoundationReviewer: vi.fn(async () => {
       if (opts.mainResult instanceof Error) throw opts.mainResult
       return opts.mainResult ?? mockMainResult()
@@ -281,7 +291,13 @@ function writeFinalBibleDraft(root: string, content = editedContent()): void {
 function registerWithBook(
   bookId: string,
   root: string,
-  pipeline: Pick<Pipeline, 'invokeFoundationReviewer' | 'invokeRevisionRelevanceReviewer'>,
+  pipeline: Pick<
+    Pipeline,
+    | 'invokeFoundationReviewer'
+    | 'invokeRevisionRelevanceReviewer'
+    | 'setStreamSink'
+    | 'setActiveRunId'
+  >,
 ): void {
   registerPipelineHandlers(fakeIpcMain, {
     requireActiveBook: () => ({
@@ -911,6 +927,11 @@ describe('pipeline:request-revision-reaudit handler', () => {
 
     const handler = handlers.get('pipeline:request-revision-reaudit')!
     await handler({}, { bookId, childDraftIndex: 2 })
+
+    expect(pipeline.setActiveRunId).toHaveBeenCalledWith(expect.any(String))
+    expect(pipeline.setStreamSink).toHaveBeenCalled()
+    expect(pipeline.setActiveRunId).toHaveBeenCalledWith(null)
+    expect(pipeline.setStreamSink).toHaveBeenCalledWith(null)
 
     const updated = bookBibleDraftStore.read(tmpRoot, 2)!
     expect(updated.status).toBe('audited')
@@ -7985,7 +8006,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
 type BookBibleCyclePipeline = Pick<
   Pipeline,
-  'createBook' | 'rejectBookBible' | 'invokeFoundationReviewer' | 'phase'
+  | 'createBook'
+  | 'rejectBookBible'
+  | 'invokeFoundationReviewer'
+  | 'phase'
+  | 'setStreamSink'
+  | 'setActiveRunId'
 >
 
 function mockArchitectProposal(): Awaited<ReturnType<Pipeline['createBook']>> {
@@ -8265,6 +8291,7 @@ describe('AbortController hard abort (P3-2-1.5)', () => {
     receivedSignal = undefined
 
     const pipeline: BookBibleCyclePipeline = {
+      ...makeBookBibleCyclePipeline(),
       createBook: vi.fn(
         (
           _input: unknown,
@@ -8290,9 +8317,6 @@ describe('AbortController hard abort (P3-2-1.5)', () => {
           )
         },
       ),
-      rejectBookBible: vi.fn((_reason: string, _decidedBy?: string): void => {}),
-      invokeFoundationReviewer: vi.fn(async () => mockMainResult()),
-      phase: vi.fn((): ReturnType<Pipeline['phase']> => 'idle'),
     }
 
     const { bookManager } = await import('../book/book-manager')
