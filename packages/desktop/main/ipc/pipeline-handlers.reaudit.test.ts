@@ -52,7 +52,14 @@ type RegisteredHandler = (
   input: unknown,
 ) => Promise<unknown> | unknown
 
-const fakeCodexStore = {} as CodexStore
+type FullChapterCodexStore = Pick<CodexStore, 'list'>
+
+/** Empty CodexStore stand-in — beginFullRun calls book.codexStore.list(). */
+const emptyCodexStore: FullChapterCodexStore = {
+  list: () => [],
+}
+
+const fakeCodexStore = emptyCodexStore as CodexStore
 const fakeCodexProposalStore = {} as CodexProposalStore
 const fakeOutlineSnapshotStore = {} as OutlineSnapshotStore
 const fakeChapterContentVersionStore = {} as ChapterContentVersionStore
@@ -116,12 +123,15 @@ function makeFakePipeline(opts: {
   | 'chapter'
   | 'setStreamSink'
   | 'setActiveRunId'
+  | 'resetAfterAbort'
 > {
   return {
     chapter: vi.fn(() => 0),
     // runWithActiveRun always wires these for BookBible quiet-timer streaming.
     setStreamSink: vi.fn(),
     setActiveRunId: vi.fn(),
+    // Production Pipeline always exposes this; abort cleanup calls it.
+    resetAfterAbort: vi.fn(),
     invokeFoundationReviewer: vi.fn(async () => {
       if (opts.mainResult instanceof Error) throw opts.mainResult
       return opts.mainResult ?? mockMainResult()
@@ -2284,6 +2294,8 @@ function nonBlankRuntimeState() {
     },
     characters: [],
     hooks: [],
+    // Required by projectCodexToRuntimeState (beginFullRun NarrativeReadModel).
+    secrets: [],
     summaries: [],
     particleLedger: {},
     subplotBoard: {},
@@ -3096,6 +3108,41 @@ function codexCharacterEntry(): CodexEntry {
   }
 }
 
+function codexHookEntry(input: {
+  legacyId: string
+  description: string
+  status: 'planted' | 'progressing' | 'pressured' | 'near_payoff' | 'resolved' | 'abandoned'
+  lastAdvancedChapter: number
+  startChapter?: number
+}): CodexEntry {
+  return {
+    id: `codex:hook:${input.legacyId}`,
+    kind: 'hook',
+    name: input.legacyId,
+    version: 1,
+    aliases: [],
+    tags: [],
+    status: 'active',
+    links: [],
+    source: 'manual',
+    legacyKeys: [`hooks/${input.legacyId}`],
+    createdAt: '2026-06-19T00:00:00.000Z',
+    updatedAt: '2026-06-19T00:00:00.000Z',
+    data: {
+      description: input.description,
+      type: 'mystery',
+      startChapter: input.startChapter ?? 1,
+      expectedPayoff: '揭示',
+      payoffTiming: 'mid-arc',
+      promoted: false,
+      coreHook: false,
+      dependsOn: [],
+      hookStatus: input.status,
+      lastAdvancedChapter: input.lastAdvancedChapter,
+    },
+  }
+}
+
 async function registerFullChapterBook(
   bookId: string,
   root: string,
@@ -3105,7 +3152,7 @@ async function registerFullChapterBook(
     getLoadedDoc(bookId: string): OutlineDocument | undefined
     persistBridgeUpdate(bookId: string, doc: OutlineDocument, sender?: unknown): Promise<void>
   },
-  codexStore?: { list(): readonly CodexEntry[] },
+  codexStore?: FullChapterCodexStore,
 ): Promise<void> {
   registerPipelineHandlers(fakeIpcMain, {
     broadcast: fakeBroadcast,
@@ -3123,7 +3170,8 @@ async function registerFullChapterBook(
   vi.mocked(bookManager.getCurrent).mockReturnValue({
     summary: makeBookSummary(bookId, root),
     pipeline,
-    ...(codexStore ? { codexStore } : {}),
+    // Default empty list(); callers may seed (e.g. outline+codex PlannerInput case).
+    codexStore: codexStore ?? emptyCodexStore,
   } as never)
   vi.mocked(bookManager.isRunInFlight).mockReturnValue(false)
   vi.mocked(bookManager.markRunInFlight).mockReset()
@@ -4519,7 +4567,29 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
         return { body: 'memo' }
       },
     })
-    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+    // Codex is authority for char/hook projection — seed entries that map to
+    // the runtime ids above (empty default store would drop them).
+    const bibleCodexStore = {
+      list: () => [
+        {
+          ...codexCharacterEntry(),
+          legacyKeys: ['characters/c_proto'],
+        },
+        codexHookEntry({
+          legacyId: 'H-active',
+          description: '旧矿路有人盯梢',
+          status: 'progressing',
+          lastAdvancedChapter: 7,
+        }),
+        codexHookEntry({
+          legacyId: 'H-stale',
+          description: '铜牌背面的裂纹',
+          status: 'pressured',
+          lastAdvancedChapter: 1,
+        }),
+      ],
+    }
+    await registerFullChapterBook(bookId, tmpRoot, pipeline, undefined, bibleCodexStore)
 
     const begin = handlers.get('pipeline:begin-chapter-full-run')!
     const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
@@ -4532,8 +4602,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       chapterNumber: 8,
       arcFocus: '第一卷：柴山铜牌与旧矿路',
     })
-    expect(plannerInputSeen.protagonistState).toContain('铜牌第7天')
+    // Production planner-context: Codex role render + projected currentState/location.
+    // Legacy bookBible.roles prose (铜牌第7天) must not leak.
     expect(plannerInputSeen.protagonistState).toContain('刚拿到铜牌')
+    expect(plannerInputSeen.protagonistState).toContain('位置：柴山')
+    expect(plannerInputSeen.protagonistState).not.toContain('铜牌第7天')
     expect(plannerInputSeen.recentSummaries).toContain('第7章：第7章事件')
     expect(plannerInputSeen.recentSummaries).toContain('第5章：第5章事件')
     expect(plannerInputSeen.recentSummaries).not.toContain('第4章：第4章事件')
@@ -8020,6 +8093,7 @@ type BookBibleCyclePipeline = Pick<
   | 'phase'
   | 'setStreamSink'
   | 'setActiveRunId'
+  | 'resetAfterAbort'
 >
 
 function mockArchitectProposal(): Awaited<ReturnType<Pipeline['createBook']>> {
@@ -8073,6 +8147,7 @@ function makeBookBibleCyclePipeline(): BookBibleCyclePipeline {
     phase: vi.fn((): ReturnType<Pipeline['phase']> => 'idle'),
     setStreamSink: vi.fn(),
     setActiveRunId: vi.fn(),
+    resetAfterAbort: vi.fn(),
   } as unknown as BookBibleCyclePipeline
 }
 
