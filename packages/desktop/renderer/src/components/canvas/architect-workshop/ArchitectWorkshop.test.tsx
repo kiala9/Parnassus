@@ -8,6 +8,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { EditorView } from '@codemirror/view'
 import {
   encodeStoryFrameDocumentV2,
+  parseArchitectCodexEntries,
+  serializeArchitectCodexEntries,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
@@ -320,6 +322,103 @@ function makeV2DraftWithStoryMarker(): BookBibleDraftWithDiff {
     })),
     revisionStates: {
       2: { markerIssueStates: { [storyFrameNavigationIssue.id]: 'open' } },
+    },
+  }
+}
+
+const CODEX_NAV_ENTRIES = [
+  {
+    id: 'codex:character:shen',
+    name: '沈白',
+    kind: 'character' as const,
+    data: {
+      role: 'protagonist' as const,
+      knownInfo: ['已知'],
+      unknownInfo: [] as string[],
+      behavioralConstraints: [] as string[],
+      motivation: { surface: '表层', hidden: '里层' },
+      weaknesses: [] as string[],
+      blindSpots: [] as string[],
+      quirkAllowlist: [] as string[],
+      signatureTics: [] as string[],
+      voice: {
+        forbiddenWords: [] as string[],
+        catchphrases: [] as string[],
+        sentenceLength: 'medium' as const,
+        formalityLevel: 3 as const,
+      },
+      growthArc: {
+        initialFlaw: 'flaw',
+        currentStage: 'stage',
+        milestoneChapters: [] as number[],
+      },
+    },
+  },
+]
+const CODEX_NAV_RAW = serializeArchitectCodexEntries(CODEX_NAV_ENTRIES)
+const CODEX_NAV_NAME_RANGE = parseArchitectCodexEntries(CODEX_NAV_RAW).sourceMap.entries.find(
+  (entry) => (
+    entry.target.section === 'codex_entries'
+    && entry.target.entryId === 'codex:character:shen'
+    && entry.target.kind === 'character'
+    && entry.target.field === 'name'
+  ),
+)?.range
+if (!CODEX_NAV_NAME_RANGE) {
+  throw new Error('expected codex name source-map entry for navigation fixture')
+}
+
+const codexNavigationIssue: MarkerIssue = {
+  id: 'codex-navigation-target',
+  dimension: '核心冲突',
+  severity: 'warn',
+  section: 'codexEntries',
+  evidence: '沈白',
+  description: 'Codex 角色名称字段定位',
+  suggestion: '聚焦角色名',
+  anchor: {
+    matchQuality: 'exact',
+    line: CODEX_NAV_NAME_RANGE.line,
+    charStart: CODEX_NAV_NAME_RANGE.from,
+    charEnd: CODEX_NAV_NAME_RANGE.to,
+  },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'codex_entries',
+    entryId: 'codex:character:shen',
+    kind: 'character',
+    field: 'name',
+  },
+  semanticSourceHash: stableContentHash(CODEX_NAV_RAW),
+}
+
+function makeV2DraftWithCodexMarker(): BookBibleDraftWithDiff {
+  const draft = makeV2Draft()
+  const revisions = draft.revisions
+  if (!revisions) throw new Error('Expected V2 revision fixture')
+  const content: BookBibleDraftEditableContentV2 = {
+    ...v2EditableContent(),
+    codex_entries: CODEX_NAV_ENTRIES,
+  }
+  const markerResult: MarkerResult = {
+    issues: [codexNavigationIssue],
+    runId: 'codex-navigation-run',
+    generatedAt: '2026-06-15T00:03:00.000Z',
+    model: 'gpt-5.5',
+    provider: 'test',
+    promptRef: 'test-prompt',
+    markerStatus: 'complete',
+  }
+  return {
+    ...draft,
+    revisions: revisions.map((revision) => ({
+      ...revision,
+      content,
+      markerResult,
+    })),
+    architectOutput: content,
+    revisionStates: {
+      2: { markerIssueStates: { [codexNavigationIssue.id]: 'open' } },
     },
   }
 }
@@ -1410,6 +1509,34 @@ describe('ArchitectWorkshop audit navigation', () => {
       expect(
         within(container).getByTestId('story-frame-v2-board'),
       ).toHaveAttribute('data-active-field', 'theme_tone:theme')
+    })
+  })
+
+  it('passes Codex character semanticHighlight from SCROLL_TO_ISSUE into ArchitectCodexDraftPanel', async () => {
+    installMusesMocks(makeV2DraftWithCodexMarker())
+    const { container } = renderWorkshop()
+
+    await within(container).findByTestId('architect-codex-draft-panel')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    await userEvent.click(
+      await within(host).findByRole('button', { name: /Codex 角色名称字段定位/ }),
+    )
+
+    const codexSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="codexEntries"]',
+    )
+    if (!codexSlide) throw new Error('Missing codexEntries slide')
+
+    await waitFor(() => {
+      expect(codexSlide).not.toHaveAttribute('inert')
+      const nameHost = codexSlide.querySelector<HTMLElement>(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="name"]',
+      )
+      expect(nameHost).not.toBeNull()
+      expect(nameHost).toHaveClass('is-semantic-target')
+      expect(nameHost).toHaveAttribute('data-testid', 'acd-name-input')
     })
   })
 

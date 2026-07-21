@@ -47,6 +47,7 @@ import {
   ArchitectCodexDraftPanel,
   parseArchitectCodexEntries,
   type ArchitectCodexEntriesParseResult,
+  type ArchitectCodexSemanticHighlight,
 } from './ArchitectCodexDraftPanel'
 import { AuditPanel } from './AuditPanel'
 import { AuditPreviewIsland } from './AuditPreviewIsland'
@@ -172,6 +173,26 @@ function storyFrameFocusRequest(
   const storyTarget: StoryFrameSemanticTarget = target
   return {
     target: storyTarget,
+    nonce: context.scrollRequest.nonce,
+  }
+}
+
+/** Codex character locate — only when scrollIssue resolves to codex_entries. */
+function codexSemanticHighlight(
+  context: SectionPanelCustomBodyContext,
+): ArchitectCodexSemanticHighlight | null {
+  if (!context.scrollRequest || !context.scrollIssue) return null
+  const target = readSemanticTarget(context.scrollIssue)
+  if (
+    !target
+    || target.section !== 'codex_entries'
+    || target.kind !== 'character'
+  ) {
+    return null
+  }
+  return {
+    entryId: target.entryId,
+    field: target.field,
     nonce: context.scrollRequest.nonce,
   }
 }
@@ -1931,11 +1952,12 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                         partialBuffer,
                         viewedEditable.codex_entries,
                       )
-                      customBody = (
+                      customBody = (context) => (
                         <ArchitectCodexDraftPanel
                           entries={codexEntries}
                           selectedId={selectedCodexEntryId}
                           readOnly={!fieldEditing || sectionDisabled}
+                          semanticHighlight={codexSemanticHighlight(context)}
                           onSelect={setSelectedCodexEntryId}
                           onLocalEditorStateChange={(localState) => {
                             handleStructuredLocalStateChange('codexEntries', localState)
