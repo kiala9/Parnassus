@@ -198,6 +198,27 @@ describe('buildLlmCallOptions', () => {
     expect(opts.maxTokens).toBe(32000)
   })
 
+  it('reasoning-capable Anthropic model with NO thinkingLevelMap still enables thinking via pi-ai fallback (high -> effort high, temp omitted)', () => {
+    // e.g. claude-3-7-sonnet: reasoning:true but no explicit map. pi-ai's
+    // getSupportedThinkingLevels treats absent map as supporting high, so the
+    // native fallback maps high -> 'high' and thinking must turn on (previously
+    // it silently ran without thinking because no string map entry existed).
+    const legacyClaude = { id: 'claude-3-7-sonnet-20250219', reasoning: true, maxTokens: 8192 }
+    const h = { api: 'anthropic-messages', model: legacyClaude, oauth: { providerKey: 'anthropic', tokenRef: 'r' } } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({
+        reasoningEffort: 'high',
+        route: { matched: true, provider: 'anthropic', model: 'claude-3-7-sonnet-20250219', temperature: 1.2 },
+      }),
+      'tok',
+    )
+    expect(opts.thinkingEnabled).toBe(true)
+    expect(opts.effort).toBe('high')
+    expect(opts.temperature).toBeUndefined()
+    expect(opts.reasoningEffort).toBeUndefined()
+  })
+
   it('Anthropic no-thinking (effort none) with persisted 1.2 clamps temperature to the provider ceiling 1.0', () => {
     const opusModel = {
       id: 'claude-opus-4-6',

@@ -312,6 +312,52 @@ function clampAnthropicTemperature(temperature: number): number {
   return Math.min(1, Math.max(0, temperature))
 }
 
+interface AnthropicThinkingModel {
+  readonly reasoning?: boolean
+  readonly thinkingLevelMap?: Record<string, string | null>
+}
+
+const looseSupportedThinkingLevels =
+  piAi.getSupportedThinkingLevels as unknown as (model: unknown) => string[]
+
+/**
+ * Map our reasoning-effort vocab to Anthropic's native thinking effort, matching
+ * pi-ai's own behavior so reasoning-capable models WITHOUT an explicit
+ * thinkingLevelMap (e.g. claude-3-7-sonnet) still enable thinking rather than
+ * silently running without it:
+ *   - an explicit string map entry wins verbatim (e.g. opus-4-6 xhigh -> 'max');
+ *   - an explicit `null` entry marks that level unsupported -> no thinking;
+ *   - otherwise, only when pi-ai's getSupportedThinkingLevels reports the level
+ *     supported for this model, fall back to the native default
+ *     (minimal/low -> 'low', medium -> 'medium', high/xhigh -> 'high'). Adaptive
+ *     models that need xhigh -> 'max' carry that in their explicit map, so the
+ *     conservative non-adaptive fallback is 'high'.
+ * Returns undefined whenever thinking must NOT be enabled (no model, explicit
+ * null, or an unsupported level).
+ */
+function resolveAnthropicNativeEffort(
+  model: AnthropicThinkingModel | undefined,
+  effective: string,
+): string | undefined {
+  if (!model) return undefined
+  const entry = model.thinkingLevelMap?.[effective]
+  if (entry === null) return undefined
+  if (typeof entry === 'string' && entry.length > 0) return entry
+  if (!looseSupportedThinkingLevels(model).includes(effective)) return undefined
+  switch (effective) {
+    case 'minimal':
+    case 'low':
+      return 'low'
+    case 'medium':
+      return 'medium'
+    case 'high':
+    case 'xhigh':
+      return 'high'
+    default:
+      return undefined
+  }
+}
+
 export function buildLlmCallOptions(
   modelHandle: ModelHandle,
   req: AgentRuntimeRequest,
@@ -349,15 +395,15 @@ export function buildLlmCallOptions(
   // Anthropic-messages needs PROVIDER-NATIVE reasoning: pi-ai's streamAnthropic
   // only enables adaptive thinking (and suppresses temperature) when it sees
   // `thinkingEnabled` + `effort` — it ignores `reasoningEffort`. Map our vocab
-  // effort through the model's thinkingLevelMap to the native wire level (e.g.
-  // xhigh -> 'max' on opus-4-6). Only enable thinking when that native level is
-  // usable (a null/absent map entry means the level is unsupported).
+  // effort to the native wire level the same way pi-ai does (see
+  // resolveAnthropicNativeEffort), so reasoning-capable models WITHOUT an
+  // explicit thinkingLevelMap (e.g. claude-3-7-sonnet) still think.
   const anthropicNativeEffort =
     isAnthropic && reasoningEffort !== undefined
-      ? (modelHandle.model as
-          | { thinkingLevelMap?: Record<string, string | null> }
-          | undefined)
-          ?.thinkingLevelMap?.[reasoningEffort]
+      ? resolveAnthropicNativeEffort(
+          modelHandle.model as AnthropicThinkingModel | undefined,
+          reasoningEffort,
+        )
       : undefined
   const anthropicThinking =
     typeof anthropicNativeEffort === 'string' && anthropicNativeEffort.length > 0
