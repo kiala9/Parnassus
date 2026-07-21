@@ -4492,14 +4492,72 @@ export class Pipeline {
    * On re-apply (state already has bookBible), overwrites the bookBible slice.
    */
   /**
-   * Chapter 0 finalization seam: persist runtime truth and expose an exact
-   * semantic undo for the surrounding book transaction. The finalization
-   * coordinator owns cross-store ordering; this method owns only Pipeline
-   * memory + SnapshotStore truth.
-   *
-   * (The former non-transactional bible-draft apply was retired in
-   * RETIRE-b/P7 — it had no production caller; its Parameters<> type-refs now
-   * point at this method, whose first parameter is identical.)
+   * Read-only peek at a chapter snapshot (for UoW planners). No disk write.
+   */
+  getChapterSnapshot(chapter: number): ChapterSnapshot | undefined {
+    return this.snapshotStore.get(chapter);
+  }
+
+  /**
+   * Pure Chapter-0 bookBible projection for durable Architect finalization.
+   * Does **not** mutate pipeline memory or SnapshotStore — callers must commit
+   * truth bytes via BookTransactionManifest before calling
+   * {@link acceptBookBibleDraftAfterDurableCommit}.
+   */
+  previewBookBibleDraftState(
+    architectOutput: {
+      storyFrame: string;
+      volumeMap: string;
+      roles: string;
+      bookRules: string;
+      pendingHooks: string;
+    },
+    foundationVersion: 1 | 2 = 1,
+    options: { readonly createdAt?: string } = {},
+  ): RuntimeState {
+    this.assertNoFrozenTransaction("previewBookBibleDraftState");
+    if (this.chapter() > 0) {
+      throw new Error(
+        `Pipeline.previewBookBibleDraftState: bookBible is locked after chapter 1 starts (current chapter: ${this.chapter()})`,
+      );
+    }
+    return this.computeBookBibleDraftState(
+      this.state,
+      architectOutput,
+      foundationVersion,
+      options.createdAt ?? nowIso(),
+    );
+  }
+
+  /**
+   * Post-durable-commit memory adoption for Chapter-0 bible finalization.
+   * Snapshot/Codex files must already be on disk; this only updates pipeline
+   * memory and emits lifecycle. Never writes SnapshotStore.
+   */
+  acceptBookBibleDraftAfterDurableCommit(
+    truth: RuntimeState,
+    decidedBy = "user",
+  ): void {
+    this.assertNoFrozenTransaction("acceptBookBibleDraftAfterDurableCommit");
+    if (this.chapter() > 0) {
+      throw new Error(
+        `Pipeline.acceptBookBibleDraftAfterDurableCommit: bookBible is locked after chapter 1 starts (current chapter: ${this.chapter()})`,
+      );
+    }
+    this.state = structuredClone(truth);
+    try {
+      this.emitBookBibleAppliedLifecycle(decidedBy);
+    } catch (error) {
+      console.error(
+        "[pipeline] post-commit bookBible lifecycle listener failed:",
+        error,
+      );
+    }
+  }
+
+  /**
+   * @deprecated Soft-undo Chapter-0 path kept for transitional tests only.
+   * Production Architect finalization uses BookTransactionManifest UoW.
    */
   applyBookBibleDraftTransaction(
     architectOutput: {
@@ -4537,9 +4595,6 @@ export class Pipeline {
         try {
           this.emitBookBibleAppliedLifecycle(decidedBy);
         } catch (error) {
-          // The enclosing book transaction is already durably committed.
-          // A post-commit observer failure must not make callers retry the
-          // canonical writes or report a false transaction failure.
           console.error(
             "[pipeline] post-commit bookBible lifecycle listener failed:",
             error,
@@ -4589,7 +4644,12 @@ export class Pipeline {
     return this.applyBookBibleContent(architectOutput, decidedBy, { foundationVersion });
   }
 
-  private applyBookBibleContent(
+  /**
+   * Pure bookBible draft application against an arbitrary base state.
+   * Does not touch `this.state` or disk.
+   */
+  private computeBookBibleDraftState(
+    base: RuntimeState,
     architectOutput: {
       storyFrame: string;
       volumeMap: string;
@@ -4597,19 +4657,10 @@ export class Pipeline {
       bookRules: string;
       pendingHooks: string;
     },
-    decidedBy: string,
-    options: {
-      readonly persist?: boolean;
-      /**
-       * RETIRE-b/P7: a V2 book's canonical sources are the typed story frame +
-       * Codex, so V2 never writes the legacy roles/bookRules/rawPendingHooks
-       * prose and never seeds runtime hooks from pendingHooks. Absent → V1.
-       */
-      readonly foundationVersion?: 1 | 2;
-      readonly emitLifecycle?: boolean;
-    } = {},
+    foundationVersion: 1 | 2,
+    createdAt: string,
   ): RuntimeState {
-    const isV2 = options.foundationVersion === 2;
+    const isV2 = foundationVersion === 2;
     const seedHooks = isV2 ? [] : parsePendingHooksTable(architectOutput.pendingHooks);
     const delta: RuntimeStateDelta = {
       chapter: 0,
@@ -4621,7 +4672,7 @@ export class Pipeline {
         roles: isV2 ? "" : architectOutput.roles,
         bookRules: isV2 ? "" : architectOutput.bookRules,
         rawPendingHooks: isV2 ? "" : architectOutput.pendingHooks,
-        createdAt: nowIso(),
+        createdAt,
       },
       hookOps: {
         upsert: seedHooks,
@@ -4643,7 +4694,36 @@ export class Pipeline {
       chapter: 0,
     };
 
-    const newState = applyDelta(this.state, delta, { generatedBy: provenance });
+    return applyDelta(base, delta, { generatedBy: provenance });
+  }
+
+  private applyBookBibleContent(
+    architectOutput: {
+      storyFrame: string;
+      volumeMap: string;
+      roles: string;
+      bookRules: string;
+      pendingHooks: string;
+    },
+    decidedBy: string,
+    options: {
+      readonly persist?: boolean;
+      /**
+       * RETIRE-b/P7: a V2 book's canonical sources are the typed story frame +
+       * Codex, so V2 never writes the legacy roles/bookRules/rawPendingHooks
+       * prose and never seeds runtime hooks from pendingHooks. Absent → V1.
+       */
+      readonly foundationVersion?: 1 | 2;
+      readonly emitLifecycle?: boolean;
+    } = {},
+  ): RuntimeState {
+    const foundationVersion = options.foundationVersion ?? 1;
+    const newState = this.computeBookBibleDraftState(
+      this.state,
+      architectOutput,
+      foundationVersion,
+      nowIso(),
+    );
     if (options.persist) {
       this.persistRuntimeState(newState);
     } else {

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join, dirname } from 'node:path'
+import { join, dirname, relative, sep } from 'node:path'
 import type {
   BookBibleFormatReport,
   FoundationDraft,
@@ -792,9 +792,102 @@ export class BookBibleDraftStore {
   }
 
   /**
+   * Pure plan of draft-store final-marker file payloads (book-root-relative).
+   * Zero writes — used by Chapter-0 Architect BookTransaction UoW.
+   */
+  planMarkRevisionFinalFileRecords(
+    bookRoot: string,
+    index: number,
+    revision: number,
+    patch?: {
+      readonly content?: BookBibleDraftEditableContent
+      readonly formatReport?: BookBibleFormatReport
+    },
+  ): Array<{ path: string; content: string }> {
+    if (this.readWorkingSidecar(bookRoot, index)) {
+      throw new Error('Cannot finalize while working sidecar exists')
+    }
+    const tracker = this.list(bookRoot)
+    const target = this.readStoredDraft(bookRoot, index)
+    if (!target) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
+    if (!target.revisions?.some((candidate) => candidate.version === revision)) {
+      throw new Error(`Revision ${revision} not found`)
+    }
+
+    let nextTarget: BookBibleDraft = target
+    if (patch) {
+      nextTarget = {
+        ...target,
+        revisions: (target.revisions ?? []).map((rev) =>
+          rev.version === revision
+            ? {
+                ...rev,
+                ...(patch.content ? { content: patch.content } : {}),
+                ...(patch.formatReport ? { formatReport: patch.formatReport } : {}),
+              }
+            : rev,
+        ),
+      }
+    }
+
+    const files: Array<{ path: string; content: string }> = []
+    const rel = (abs: string): string =>
+      relative(bookRoot, abs).split(sep).join('/')
+
+    if (tracker.finalIndex !== null && tracker.finalIndex !== index) {
+      const prior = this.readStoredDraft(bookRoot, tracker.finalIndex)
+      if (prior) {
+        const superseded = { ...prior, status: 'superseded' as DraftStatus }
+        delete superseded.finalRevision
+        files.push({
+          path: rel(this.draftPathFor(bookRoot, tracker.finalIndex)),
+          content: `${JSON.stringify(superseded, null, 2)}\n`,
+        })
+      }
+    }
+
+    const finalized: BookBibleDraft = {
+      ...nextTarget,
+      finalRevision: revision,
+      status: 'final',
+    }
+    files.push({
+      path: rel(this.draftPathFor(bookRoot, index)),
+      content: `${JSON.stringify(finalized, null, 2)}\n`,
+    })
+
+    const updatedDrafts = tracker.drafts.map((d) => ({
+      ...d,
+      status:
+        d.index === index
+          ? ('final' as DraftStatus)
+          : d.index === tracker.finalIndex && tracker.finalIndex !== index
+            ? ('superseded' as DraftStatus)
+            : d.status,
+    }))
+    files.push({
+      path: rel(this.indexPathFor(bookRoot)),
+      content: `${JSON.stringify(
+        {
+          drafts: updatedDrafts,
+          finalIndex: index,
+          nextIndex: tracker.nextIndex,
+        } satisfies BookBibleDraftIndex,
+        null,
+        2,
+      )}\n`,
+    })
+
+    return files
+  }
+
+  /**
    * Reversible final-marker write for the Architect Chapter 0 transaction.
    * Captures the tracker, target, and prior-final bytes before the first
    * mutation; partial promote failures restore every captured file.
+   *
+   * @deprecated Prefer durable BookTransaction file records via
+   * {@link planMarkRevisionFinalFileRecords} for Chapter-0 finalization.
    */
   markRevisionFinalTransaction(
     bookRoot: string,

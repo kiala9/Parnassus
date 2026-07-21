@@ -3538,6 +3538,13 @@ export function registerPipelineHandlers(
           codexProposalStore: current.codexProposalStore,
           editProposalStore: current.editProposalStore,
           draftStore: bookBibleDraftStore,
+          // Chapter 0 only — retained coordinator/manifest (not BookView).
+          ...(chapter === 0
+            ? {
+                transaction:
+                  bookManager.architectFinalizationTransaction(input.bookId),
+              }
+            : {}),
         },
       )
 

@@ -1,12 +1,15 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ArchitectFinalizationReceiptStore,
+  BookTransactionCoordinator,
+  BookTransactionManifestStore,
   CodexProposalStore,
   CodexStore,
   EditProposalStore,
+  FileSystemSnapshotStore,
   type Pipeline,
 } from '@muses/writing-core'
 import {
@@ -69,59 +72,84 @@ genreLock:
   }
 }
 
-function pipelineHarness(initial = emptyRuntimeState()): {
+/** Lightweight pipeline stub with real FileSystemSnapshotStore + pure bible methods. */
+function realPipelineHarness(bookRoot: string, bookId: string, initial = emptyRuntimeState()): {
   pipeline: Pipeline
+  snapshotStore: FileSystemSnapshotStore
   state: () => RuntimeState
-  apply: ReturnType<typeof vi.fn>
 } {
-  let state = structuredClone(initial)
-  const apply = vi.fn((projection: {
-    storyFrame: string
-    volumeMap: string
-    roles: string
-    bookRules: string
-    pendingHooks: string
-  }) => {
-    const previous = structuredClone(state)
-    state = {
-      ...state,
-      bookBible: {
-        ...state.bookBible,
-        storyFrame: projection.storyFrame,
-        volumeMap: projection.volumeMap,
-        roles: projection.roles,
-        bookRules: projection.bookRules,
-        rawPendingHooks: projection.pendingHooks,
-      },
-    }
-    let undone = false
-    let committed = false
-    return {
-      state,
-      commit: () => {
-        committed = true
-      },
-      undo: () => {
-        if (undone) return
-        state = previous
-        undone = true
-      },
-      get committed() {
-        return committed
-      },
-    }
+  // Dynamic import of a minimal stub: re-use FileSystemSnapshotStore + a thin
+  // object that implements the methods finalizeArchitectDraft needs.
+  const snapshotStore = new FileSystemSnapshotStore({
+    rootDir: bookRoot,
+    hydrate: true,
   })
+  let state = structuredClone(initial)
+  if (snapshotStore.get(0)) {
+    state = structuredClone(snapshotStore.get(0)!.truth)
+  }
+
+  const pipeline = {
+    chapter: () => state.worldClock.currentChapter,
+    runtimeState: () => structuredClone(state),
+    getChapterSnapshot: (ch: number) => snapshotStore.get(ch),
+    previewBookBibleDraftState: (
+      architectOutput: {
+        storyFrame: string
+        volumeMap: string
+        roles: string
+        bookRules: string
+        pendingHooks: string
+      },
+      foundationVersion: 1 | 2 = 1,
+      options: { createdAt?: string } = {},
+    ) => {
+      const isV2 = foundationVersion === 2
+      const next: RuntimeState = {
+        ...structuredClone(state),
+        bookBible: {
+          ...state.bookBible,
+          storyFrame: architectOutput.storyFrame,
+          volumeMap: architectOutput.volumeMap,
+          roles: isV2 ? '' : architectOutput.roles,
+          bookRules: isV2 ? '' : architectOutput.bookRules,
+          rawPendingHooks: isV2 ? '' : architectOutput.pendingHooks,
+          createdAt: options.createdAt ?? CREATED_AT,
+        },
+        // V1 seeds hooks from pendingHooks via real pipeline; for V1 tests we
+        // only need bible fields for truth durability assertions.
+        hooks: isV2 ? [] : state.hooks,
+      }
+      return next
+    },
+    acceptBookBibleDraftAfterDurableCommit: (truth: RuntimeState) => {
+      state = structuredClone(truth)
+    },
+  } as unknown as Pipeline
+
   return {
-    pipeline: {
-      runtimeState: () => state,
-      applyBookBibleDraftTransaction: apply,
-    } as unknown as Pipeline,
+    pipeline,
+    snapshotStore,
     state: () => structuredClone(state),
-    apply,
   }
 }
 
-describe('finalizeArchitectDraft', () => {
+function makeTransaction(bookRoot: string, bookId: string, snapshotStore: FileSystemSnapshotStore) {
+  const manifestStore = new BookTransactionManifestStore({
+    bookRoot,
+    expectedBookId: bookId,
+  })
+  const coordinator = new BookTransactionCoordinator(manifestStore)
+  return {
+    coordinator,
+    manifestStore,
+    reloadSnapshotFromDisk: () => {
+      snapshotStore.reloadFromDisk()
+    },
+  }
+}
+
+describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
   let root: string
   let draftStore: BookBibleDraftStore
   let codexStore: CodexStore
@@ -158,7 +186,8 @@ describe('finalizeArchitectDraft', () => {
   it('commits Chapter 0 Codex, runtime truth, final marker, and ownership receipt', () => {
     const candidate = foundation()
     const gate = writeCandidate(candidate)
-    const runtime = pipelineHarness()
+    const runtime = realPipelineHarness(root, 'book-1')
+    const transaction = makeTransaction(root, 'book-1', runtime.snapshotStore)
 
     const result = finalizeArchitectDraft({
       bookId: 'book-1',
@@ -177,6 +206,7 @@ describe('finalizeArchitectDraft', () => {
       codexProposalStore,
       editProposalStore,
       draftStore,
+      transaction,
       now: () => CREATED_AT,
     })
 
@@ -191,13 +221,19 @@ describe('finalizeArchitectDraft', () => {
     expect(Object.keys(receipt?.entryVersions ?? {})).toEqual(
       expect.arrayContaining(codexStore.list().map((entry) => entry.id)),
     )
-    expect(runtime.apply.mock.results[0]?.value.committed).toBe(true)
+    expect(existsSync(join(root, '.swarm', 'chapters', '0000', 'truth.json'))).toBe(true)
+    const truth = JSON.parse(
+      readFileSync(join(root, '.swarm', 'chapters', '0000', 'truth.json'), 'utf8'),
+    ) as RuntimeState
+    expect(truth.bookBible.storyFrame).toContain('沈砚')
+    expect(runtime.state().bookBible.storyFrame).toContain('沈砚')
   })
 
   it('treats an exact Chapter 0 finalization retry as a durable no-op', () => {
     const candidate = foundation()
     const gate = writeCandidate(candidate)
-    const runtime = pipelineHarness()
+    const runtime = realPipelineHarness(root, 'book-1')
+    const transaction = makeTransaction(root, 'book-1', runtime.snapshotStore)
     const args = {
       bookId: 'book-1',
       bookRoot: root,
@@ -216,10 +252,13 @@ describe('finalizeArchitectDraft', () => {
       codexProposalStore,
       editProposalStore,
       draftStore,
+      transaction,
       now: () => CREATED_AT,
     }
 
+    const executeSpy = vi.spyOn(transaction.coordinator, 'execute')
     finalizeArchitectDraft(args, deps)
+    expect(executeSpy).toHaveBeenCalledTimes(1)
     const receiptBefore = new ArchitectFinalizationReceiptStore(root).read()
     const codexBefore = codexStore.list()
     const runtimeBefore = runtime.state()
@@ -231,19 +270,20 @@ describe('finalizeArchitectDraft', () => {
     })
 
     expect(retry).toEqual({ mode: 'applied', changedIds: [], conflicts: [] })
-    expect(runtime.apply).toHaveBeenCalledTimes(1)
+    expect(executeSpy).toHaveBeenCalledTimes(1)
     expect(new ArchitectFinalizationReceiptStore(root).read()).toEqual(receiptBefore)
     expect(codexStore.list()).toEqual(codexBefore)
     expect(runtime.state()).toEqual(runtimeBefore)
     expect(draftStore.read(root, 1)).toEqual(finalBefore)
   })
 
-  it('rolls Codex and runtime back when the durable final marker fails', () => {
+  it('fault before commit leaves Codex/runtime/draft/receipt untouched and is retryable', () => {
     const candidate = foundation()
     const gate = writeCandidate(candidate)
-    const runtime = pipelineHarness()
-    vi.spyOn(draftStore, 'markRevisionFinalTransaction').mockImplementation(() => {
-      throw new Error('injected final marker failure')
+    const runtime = realPipelineHarness(root, 'book-1')
+    const transaction = makeTransaction(root, 'book-1', runtime.snapshotStore)
+    const failOnce = vi.spyOn(transaction.coordinator, 'execute').mockImplementationOnce(() => {
+      throw new Error('injected coordinator failure')
     })
 
     expect(() => finalizeArchitectDraft({
@@ -262,12 +302,117 @@ describe('finalizeArchitectDraft', () => {
       codexProposalStore,
       editProposalStore,
       draftStore,
-    })).toThrow(/injected final marker failure/)
+      transaction,
+      now: () => CREATED_AT,
+    })).toThrow(/injected coordinator failure/)
 
     expect(codexStore.list()).toEqual([])
     expect(runtime.state()).toEqual(emptyRuntimeState())
     expect(draftStore.list(root).finalIndex).toBeNull()
     expect(new ArchitectFinalizationReceiptStore(root).read()).toBeNull()
+    expect(existsSync(join(root, '.swarm', 'chapters', '0000', 'truth.json'))).toBe(false)
+
+    failOnce.mockRestore()
+    const result = finalizeArchitectDraft({
+      bookId: 'book-1',
+      bookRoot: root,
+      draftIndex: 1,
+      revision: 1,
+      revisionCreatedAt: CREATED_AT,
+      chapter: 0,
+      content: gate.content,
+      formatReport: gate.formatReport,
+      runtimeProjection: candidate,
+    }, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => CREATED_AT,
+    })
+    expect(result.mode).toBe('applied')
+    expect(codexStore.list().length).toBeGreaterThan(0)
+    expect(new ArchitectFinalizationReceiptStore(root).read()).not.toBeNull()
+  })
+
+  it('mid-commit fault + cold recoverAll yields no mixed Codex/runtime/draft/receipt', () => {
+    const candidate = foundation()
+    const gate = writeCandidate(candidate)
+    const runtime = realPipelineHarness(root, 'book-1')
+    let phaseHits = 0
+    const manifestStore = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: 'book-1',
+      onFault: ({ phase }) => {
+        // Fail once on first target so staged work is incomplete mid-commit.
+        if (phase === 'before_target' && phaseHits === 0) {
+          phaseHits += 1
+          throw new Error('injected target apply fault')
+        }
+      },
+    })
+    const coordinator = new BookTransactionCoordinator(manifestStore)
+    const transaction = {
+      coordinator,
+      manifestStore,
+      reloadSnapshotFromDisk: () => runtime.snapshotStore.reloadFromDisk(),
+    }
+
+    expect(() => finalizeArchitectDraft({
+      bookId: 'book-1',
+      bookRoot: root,
+      draftIndex: 1,
+      revision: 1,
+      revisionCreatedAt: CREATED_AT,
+      chapter: 0,
+      content: gate.content,
+      formatReport: gate.formatReport,
+      runtimeProjection: candidate,
+    }, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => CREATED_AT,
+    })).toThrow(/injected target apply fault/)
+
+    // In-memory must be unchanged (no mixed half-state).
+    expect(codexStore.list()).toEqual([])
+    expect(runtime.state().bookBible.storyFrame).toBe('')
+    expect(draftStore.list(root).finalIndex).toBeNull()
+    expect(new ArchitectFinalizationReceiptStore(root).read()).toBeNull()
+
+    // Cold recover: complete or roll back the interrupted tx.
+    const recoveredStore = new BookTransactionManifestStore({
+      bookRoot: root,
+      expectedBookId: 'book-1',
+    })
+    recoveredStore.recoverAll()
+
+    // After recover, either fully applied or fully absent — not mixed.
+    const hasReceipt = new ArchitectFinalizationReceiptStore(root).read() !== null
+    const hasTruth = existsSync(join(root, '.swarm', 'chapters', '0000', 'truth.json'))
+    const reloadedCodex = CodexStore.load(root)
+    const hasCodex = reloadedCodex.list().length > 0
+    const finalIndex = draftStore.list(root).finalIndex
+
+    if (hasReceipt || hasTruth || hasCodex || finalIndex !== null) {
+      // All durable faces present together
+      expect(hasReceipt).toBe(true)
+      expect(hasTruth).toBe(true)
+      expect(hasCodex).toBe(true)
+      expect(finalIndex).toBe(1)
+    } else {
+      // Fully rolled back
+      expect(hasReceipt).toBe(false)
+      expect(hasTruth).toBe(false)
+      expect(hasCodex).toBe(false)
+      expect(finalIndex).toBeNull()
+    }
   })
 
   it('rejects an unapproved V2 secret before any Chapter 0 store is mutated', () => {
@@ -300,7 +445,9 @@ describe('finalizeArchitectDraft', () => {
       status: 'pending',
       createdAt: CREATED_AT,
     })
-    const runtime = pipelineHarness()
+    const runtime = realPipelineHarness(root, 'book-1')
+    const transaction = makeTransaction(root, 'book-1', runtime.snapshotStore)
+    const executeSpy = vi.spyOn(transaction.coordinator, 'execute')
 
     expect(() => finalizeArchitectDraft({
       bookId: 'book-1',
@@ -325,10 +472,11 @@ describe('finalizeArchitectDraft', () => {
       codexProposalStore,
       editProposalStore,
       draftStore,
+      transaction,
     })).toThrow(/secret|authorApproved|revealSchedule/i)
 
+    expect(executeSpy).not.toHaveBeenCalled()
     expect(codexStore.list()).toEqual([])
-    expect(runtime.apply).not.toHaveBeenCalled()
     expect(draftStore.list(root).finalIndex).toBeNull()
     expect(new ArchitectFinalizationReceiptStore(root).read()).toBeNull()
   })
@@ -345,7 +493,7 @@ describe('finalizeArchitectDraft', () => {
     initial.bookBible.roles = '旧角色投影'
     initial.bookBible.bookRules = '旧规则投影'
     initial.bookBible.rawPendingHooks = foundation().pendingHooks
-    const runtime = pipelineHarness(initial)
+    const runtime = realPipelineHarness(root, 'book-1', initial)
     const before = runtime.state()
 
     const result = finalizeArchitectDraft({
@@ -381,5 +529,41 @@ describe('finalizeArchitectDraft', () => {
       { kind: 'bible', section: 'storyFrame' },
       { kind: 'bible', section: 'volumeMap' },
     ])
+  })
+
+  it('preview does not mutate pipeline memory before coordinator success', () => {
+    const candidate = foundation()
+    const gate = writeCandidate(candidate)
+    const runtime = realPipelineHarness(root, 'book-1')
+    const before = runtime.state()
+    const transaction = makeTransaction(root, 'book-1', runtime.snapshotStore)
+    vi.spyOn(transaction.coordinator, 'execute').mockImplementation(() => {
+      // Memory must still match pre-commit at the moment of execute.
+      expect(runtime.state()).toEqual(before)
+      throw new Error('stop-before-commit')
+    })
+
+    expect(() => finalizeArchitectDraft({
+      bookId: 'book-1',
+      bookRoot: root,
+      draftIndex: 1,
+      revision: 1,
+      revisionCreatedAt: CREATED_AT,
+      chapter: 0,
+      content: gate.content,
+      formatReport: gate.formatReport,
+      runtimeProjection: candidate,
+    }, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => CREATED_AT,
+    })).toThrow(/stop-before-commit/)
+
+    expect(runtime.state()).toEqual(before)
+    expect(codexStore.list()).toEqual([])
   })
 })

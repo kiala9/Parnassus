@@ -141,6 +141,17 @@ export interface BookManager {
    */
   commitAuthorCodexTransaction(input: AuthorCodexCommitInput): ExecuteAuthorCodexTransactionResult
   /**
+   * Manager-owned retained BookTransaction handles for Chapter-0 Architect
+   * finalization. Same ManifestStore/Coordinator as cold recoverAll. Not on
+   * BookView — handlers must request this seam rather than constructing a
+   * second coordinator.
+   */
+  architectFinalizationTransaction(bookId: string): {
+    readonly coordinator: BookTransactionCoordinator
+    readonly manifestStore: BookTransactionManifestStore
+    readonly reloadSnapshotFromDisk: () => void
+  }
+  /**
    * SP-K T2: inject the live-run registry probe. On switching away from a
    * book, its instance is retained iff the probe reports live pipeline
    * bindings for it (chapter/recovery runs bind synchronously in the same
@@ -923,6 +934,25 @@ class DefaultBookManager implements BookManager {
       throw new AuthorCodexBookMismatchError(input.bookId, currentBookId)
     }
     return commitAuthorCodexTransactionWith(this.authorCodexStores(current), input)
+  }
+
+  architectFinalizationTransaction(bookId: string): {
+    readonly coordinator: BookTransactionCoordinator
+    readonly manifestStore: BookTransactionManifestStore
+    readonly reloadSnapshotFromDisk: () => void
+  } {
+    const current = this.current
+    const currentBookId = current?.metadata.bookId ?? null
+    if (current === null || currentBookId !== bookId) {
+      throw new AuthorCodexBookMismatchError(bookId, currentBookId)
+    }
+    return {
+      coordinator: current.transactionCoordinator,
+      manifestStore: current.transactionManifestStore,
+      reloadSnapshotFromDisk: () => {
+        current.snapshotStore.reloadFromDisk()
+      },
+    }
   }
 
   /** The retained per-book identities every Codex commit must run against. */

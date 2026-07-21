@@ -7,8 +7,12 @@ import {
   buildArchitectV2DesiredEntries,
   buildArchitectV2ProposalEntries,
   hashString,
+  materializeArchitectFinalizationTransitions,
   planArchitectDesiredEntries,
+  planArchitectFinalizationUnitOfWork,
   type ArchitectFinalizationConflict,
+  type BookTransactionCoordinator,
+  type BookTransactionManifestStore,
   type CodexStore,
   type EditProposalStore,
   type Pipeline,
@@ -33,9 +37,20 @@ export interface FinalizeArchitectDraftInput {
   readonly expectedFoundationVersion?: 1 | 2
   readonly content: FoundationDraft
   readonly formatReport: BookBibleFormatReport
-  readonly runtimeProjection: Parameters<Pipeline['applyBookBibleDraftTransaction']>[0]
+  readonly runtimeProjection: Parameters<Pipeline['previewBookBibleDraftState']>[0]
   /** Required only for chapter >= 1 Bible proposals. */
   readonly baseBibleRevision?: number
+}
+
+/**
+ * Retained per-book BookTransaction identities for Chapter-0 durable commit.
+ * Must be the same ManifestStore/Coordinator used for cold recoverAll.
+ */
+export interface ArchitectFinalizationTransactionDeps {
+  readonly coordinator: Pick<BookTransactionCoordinator, 'execute'>
+  readonly manifestStore: Pick<BookTransactionManifestStore, 'readManifest'>
+  /** Optional: reload chapter snapshots into memory after durable commit. */
+  readonly reloadSnapshotFromDisk?: () => void
 }
 
 export interface FinalizeArchitectDraftDependencies {
@@ -45,11 +60,17 @@ export interface FinalizeArchitectDraftDependencies {
   readonly draftStore: BookBibleDraftStore
   readonly codexProposalStore?: CodexProposalStore
   readonly now?: () => string
+  /**
+   * Required for Chapter 0 production path. Chapter >= 1 proposals do not use it.
+   * Supplied by BookManager from the retained coordinator (not via BookView).
+   */
+  readonly transaction?: ArchitectFinalizationTransactionDeps
 }
 
 /**
- * Chapter 0 commits the entire foundation boundary with reverse-order undo.
- * Later chapters persist proposals only and never mutate canonical truth.
+ * Chapter 0 commits the entire foundation boundary via BookTransactionManifest
+ * (prepare ALL file records, then coordinator.execute). Later chapters persist
+ * proposals only and never mutate canonical truth.
  */
 export function finalizeArchitectDraft(
   input: FinalizeArchitectDraftInput,
@@ -102,6 +123,12 @@ export function finalizeArchitectDraft(
     return { mode: 'applied', changedIds: [], conflicts: [] }
   }
 
+  if (!deps.transaction) {
+    throw new Error(
+      'finalizeArchitectDraft: Chapter 0 requires retained BookTransaction coordinator/manifest',
+    )
+  }
+
   const desired = isFoundationV2Content(input.content)
     ? buildArchitectV2DesiredEntries(input.content)
     : buildArchitectV1DesiredEntries(input.content)
@@ -110,69 +137,75 @@ export function finalizeArchitectDraft(
     deps.codexStore.list(),
     previousReceipt?.entryVersions,
   )
-  const undos: Array<() => void> = []
-  let emitLifecycle: (() => void) | undefined
-  let result: BookBibleFinalizationResult | undefined
 
-  try {
-    const codex = deps.codexStore.applyBatchForSeed(plan.ops)
-    undos.push(codex.undo)
+  const createdAt = (deps.now ?? (() => new Date().toISOString()))()
+  const material = materializeArchitectFinalizationTransitions({
+    ops: plan.ops,
+    current: deps.codexStore.list(),
+    now: createdAt,
+  })
 
-    const runtime = deps.pipeline.applyBookBibleDraftTransaction(
-      input.runtimeProjection,
-      'user',
-      foundationVersion,
-    )
-    undos.push(runtime.undo)
-    emitLifecycle = runtime.commit
+  // Pure runtime truth — no snapshot write, no pipeline memory mutation.
+  const nextTruth = deps.pipeline.previewBookBibleDraftState(
+    input.runtimeProjection,
+    foundationVersion,
+    { createdAt },
+  )
 
-    const draft = deps.draftStore.markRevisionFinalTransaction(
-      input.bookRoot,
-      input.draftIndex,
-      input.revision,
-      {
-        content: input.content,
-        formatReport: input.formatReport,
-      },
-    )
-    undos.push(draft.undo)
+  const existingChapterSnapshot = deps.pipeline.getChapterSnapshot(0) ?? null
 
-    const entryVersions = {
-      ...(previousReceipt?.entryVersions ?? {}),
-    }
-    for (const op of plan.ops) {
-      const id = op.input.id
-      if (!id) continue
-      const committed = deps.codexStore.get(id)
-      if (committed?.source === 'architect') {
-        entryVersions[id] = committed.version
-      }
-    }
+  const draftFiles = deps.draftStore.planMarkRevisionFinalFileRecords(
+    input.bookRoot,
+    input.draftIndex,
+    input.revision,
+    {
+      content: input.content,
+      formatReport: input.formatReport,
+    },
+  )
 
-    receiptStore.write({
-      schemaVersion: 1,
-      bookId: input.bookId,
-      draftIndex: input.draftIndex,
-      revision: input.revision,
-      foundationVersion,
-      contentHash,
-      entryVersions,
-      committedAt: (deps.now ?? (() => new Date().toISOString()))(),
-    })
-
-    result = {
-      mode: 'applied',
-      changedIds: codex.changedIds,
-      conflicts: plan.conflicts.map(toSharedConflict),
-    }
-  } catch (error) {
-    rollbackAndThrow(error, undos)
+  const entryVersions = {
+    ...(previousReceipt?.entryVersions ?? {}),
+    ...material.entryVersions,
   }
 
-  // Pipeline/DecisionsLog consumers observe success only after every durable
-  // store (including the ownership receipt) has committed.
-  emitLifecycle?.()
-  return result!
+  const receipt = {
+    schemaVersion: 1 as const,
+    bookId: input.bookId,
+    draftIndex: input.draftIndex,
+    revision: input.revision,
+    foundationVersion: foundationVersion as 1 | 2,
+    contentHash,
+    entryVersions,
+    committedAt: createdAt,
+  }
+
+  const { prepareInput } = planArchitectFinalizationUnitOfWork({
+    bookId: input.bookId,
+    draftIndex: input.draftIndex,
+    revision: input.revision,
+    contentHash,
+    createdAt,
+    transitions: material.transitions,
+    nextTruth,
+    existingSnapshot: existingChapterSnapshot,
+    draftFiles,
+    receipt,
+  })
+
+  // Durable commit only. On fault: leave in-memory state unchanged for retry.
+  deps.transaction.coordinator.execute(prepareInput)
+
+  // Post-commit: reload disk truth into memory, then lifecycle.
+  deps.codexStore.reloadFromDisk()
+  deps.transaction.reloadSnapshotFromDisk?.()
+  deps.pipeline.acceptBookBibleDraftAfterDurableCommit(nextTruth, 'user')
+
+  return {
+    mode: 'applied',
+    changedIds: [...material.changedIds],
+    conflicts: plan.conflicts.map(toSharedConflict),
+  }
 }
 
 function persistArchitectProposals(

@@ -20,6 +20,8 @@ export * from "./codex/codex-proposal-store.js";
 export * from "./codex/architect-finalization-v1.js";
 export * from "./codex/architect-finalization-v2.js";
 export * from "./codex/architect-finalization-receipt.js";
+export * from "./codex/architect-finalization-transaction-id.js";
+export * from "./codex/architect-finalization-uow.js";
 export * from "./codex/architect-change-proposal.js";
 export * from "./codex/architect-bible-proposal.js";
 export * from "./codex/codex-id.js";
