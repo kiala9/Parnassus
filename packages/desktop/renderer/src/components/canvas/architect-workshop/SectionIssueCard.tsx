@@ -19,7 +19,7 @@ export interface SectionIssueCardProps {
   field: WorkshopSectionId
   disabled?: boolean
   bookId?: string
-  /** Live section raw used to resolve V2 Story Frame/Hook/volume targets. */
+  /** Live section raw used to resolve V2 Story Frame/Hook/volume/Codex targets. */
   sectionRaw?: string
   /**
    * Marker-time / base-revision section text (SectionPanel `value`).
@@ -30,6 +30,14 @@ export interface SectionIssueCardProps {
   onEnsureInline?: () => void
   /** Explicit floating-panel trigger for the Rail entry only. */
   onLocatePresentation?: () => void
+}
+
+/**
+ * Marker revision reducer still keys sessions by EditableField (no codexEntries).
+ * Stream IPC already accepts WorkshopSectionId — cast only at reducer boundaries.
+ */
+function asRevisionEditable(section: WorkshopSectionId): EditableField {
+  return section as EditableField
 }
 
 export function SectionIssueCard({
@@ -55,10 +63,13 @@ export function SectionIssueCard({
   const selected = markerState?.mode === 'loaded' && markerState.selectedIssueId === issue.id
   const draftIndex = markerState?.mode === 'loaded' ? markerState.draftIndex : null
   const baseRevision = markerState?.mode === 'loaded' ? markerState.revision : null
-  const revisionSection: EditableField | null =
-    field !== 'codexEntries' && issue.section === field ? field : null
-  const sectionSession = markerState?.mode === 'loaded' && revisionSection
-    ? markerState.revisions[revisionSection]
+  const revisionSection: WorkshopSectionId | null =
+    issue.section === field ? field : null
+  const revisionEditable = revisionSection
+    ? asRevisionEditable(revisionSection)
+    : null
+  const sectionSession = markerState?.mode === 'loaded' && revisionEditable
+    ? markerState.revisions[revisionEditable]
     : undefined
 
   const structuredSemantic = isStructuredSemanticIssue(issue)
@@ -71,15 +82,15 @@ export function SectionIssueCard({
       ? semanticResolution.reason
       : undefined
 
-  // V1 Story Frame keeps range tools; V2 Story Frame, Hook, and volume require
-  // a resolvable semantic target. Codex is deliberately manual-only in V2.
+  // V1 Story Frame keeps range tools; V2 Story Frame / Hook / volume / Codex
+  // require a resolvable semantic target before AI revise or range jump.
   const rangeAiSection = field === 'storyFrame' && !structuredSemantic
   const semanticAiSection = structuredSemantic && semanticLocationAvailable
-  const adaptationPending =
-    field === 'codexEntries' || (!rangeAiSection && !structuredSemantic)
+  const adaptationPending = !rangeAiSection && !structuredSemantic
   const canDriveSession =
     (rangeAiSection || semanticAiSection) &&
     revisionSection !== null &&
+    revisionEditable !== null &&
     bookId !== undefined &&
     draftIndex !== null &&
     baseRevision !== null &&
@@ -140,6 +151,7 @@ export function SectionIssueCard({
     if (
       !canDriveSession
       || !revisionSection
+      || !revisionEditable
       || !bookId
       || draftIndex === null
       || baseRevision === null
@@ -166,7 +178,7 @@ export function SectionIssueCard({
       if (!started) throw new Error('改写未能启动')
       const latest = markerStateRef.current
       const latestSectionSession = latest?.mode === 'loaded'
-        ? latest.revisions[revisionSection]
+        ? latest.revisions[revisionEditable]
         : undefined
       if (
         latestSectionSession &&
@@ -215,7 +227,7 @@ export function SectionIssueCard({
       dispatch({
         type: 'START_AI_REVISE',
         issueId: started.issueId,
-        section: revisionSection,
+        section: revisionEditable,
         sessionId: started.sessionId,
         baselineRevision: started.baselineRevision,
         status: started.status,
@@ -228,7 +240,7 @@ export function SectionIssueCard({
       dispatch({
         type: 'START_AI_REVISE',
         issueId: issue.id,
-        section: revisionSection,
+        section: revisionEditable,
         sessionId,
         baselineRevision: '',
       })
@@ -297,9 +309,7 @@ export function SectionIssueCard({
     // Body shows location reason once; AI button title falls back to it in MarkerIssueCard.
     optionalProps.locationUnavailableReason = locationUnavailableReason
   } else if (adaptationPending) {
-    optionalProps.aiUnavailableReason = field === 'codexEntries'
-      ? 'Codex 草稿仅支持手动编辑'
-      : '该板块改写适配中'
+    optionalProps.aiUnavailableReason = '该板块改写适配中'
   }
   if (session && session.status !== 'running' && session.status !== 'reviewing') {
     optionalProps.revisionStatus = {

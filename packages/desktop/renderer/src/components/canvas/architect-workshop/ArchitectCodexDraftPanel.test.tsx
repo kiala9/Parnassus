@@ -529,4 +529,46 @@ describe("ArchitectCodexDraftPanel", () => {
       /\.(architect-codex-draft-panel|acd-list|acd-detail)\s*\{[^}]*overflow\s*:\s*(auto|scroll)/s,
     );
   });
+
+  it("locates entryId+field hosts and applies is-semantic-target", () => {
+    const onSelect = vi.fn();
+    const { rerender } = render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId={null}
+        onSelect={onSelect}
+        onChange={() => {}}
+        semanticHighlight={{
+          entryId: "codex:character:shen",
+          field: "name",
+        }}
+      />,
+    );
+    expect(onSelect).toHaveBeenCalledWith("codex:character:shen");
+
+    rerender(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={onSelect}
+        onChange={() => {}}
+        semanticHighlight={{
+          entryId: "codex:character:shen",
+          field: "name",
+        }}
+      />,
+    );
+
+    const nameHost = screen.getByTestId("acd-name-input");
+    expect(nameHost).toHaveAttribute("data-semantic-field", "name");
+    expect(nameHost).toHaveClass("is-semantic-target");
+    expect(screen.getByTestId("acd-detail-fieldset")).toHaveAttribute(
+      "data-codex-entry-id",
+      "codex:character:shen",
+    );
+    expect(screen.getByTestId("acd-semantic-data.role")).toHaveAttribute(
+      "data-semantic-field",
+      "data.role",
+    );
+  });
 });

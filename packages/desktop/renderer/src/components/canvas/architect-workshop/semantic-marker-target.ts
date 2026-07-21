@@ -3,6 +3,8 @@
  * Optional contract fields may lag shared typings — read them here fail-closed.
  */
 import {
+  isCodexCharacterSemanticTarget,
+  parseArchitectCodexEntries,
   parseHookDocument,
   parseStoryFrameDocumentV2,
   repairHookDocument,
@@ -70,14 +72,19 @@ const VOLUME_FIELD_SET: ReadonlySet<string> = new Set(VOLUME_FIELDS)
 
 export function isStructuredSemanticSection(
   section: MarkerIssue['section'],
-): section is 'pendingHooks' | 'volumeMap' {
-  return section === 'pendingHooks' || section === 'volumeMap'
+): section is 'pendingHooks' | 'volumeMap' | 'codexEntries' {
+  return (
+    section === 'pendingHooks'
+    || section === 'volumeMap'
+    || section === 'codexEntries'
+  )
 }
 
 /**
  * V1 Story Frame remains range-anchored. A Story Frame issue is semantic only
  * when the V2 enrichment fields are present (including an explicit
  * semanticTargetAvailable=false fail-closed result).
+ * Codex / Hook / volume are always structured (fail-closed without provenance).
  */
 export function isStructuredSemanticIssue(issue: MarkerIssue): boolean {
   if (isStructuredSemanticSection(issue.section)) return true
@@ -124,6 +131,10 @@ export function parseSemanticTarget(
   if (raw.section === 'story_frame') {
     const parsed = StoryFrameSemanticTargetSchema.safeParse(raw)
     return parsed.success ? parsed.data : null
+  }
+
+  if (raw.section === 'codex_entries') {
+    return isCodexCharacterSemanticTarget(raw) ? raw : null
   }
 
   if (raw.section !== 'volume_map') return null
@@ -219,6 +230,21 @@ function targetResolvesInDocument(
     }
   }
 
+  if (target.section === 'codex_entries') {
+    if (!isCodexCharacterSemanticTarget(target)) return false
+    try {
+      const parsed = parseArchitectCodexEntries(raw)
+      return parsed.sourceMap.entries.some((entry) => (
+        entry.target.section === 'codex_entries'
+        && entry.target.entryId === target.entryId
+        && entry.target.kind === target.kind
+        && entry.target.field === target.field
+      ))
+    } catch {
+      return false
+    }
+  }
+
   const document = projectVolumeMap(raw)
   if (!document) return false
 
@@ -274,6 +300,9 @@ export function resolveSemanticIssueLocation(
   if (issue.section === 'storyFrame' && live.target.section !== 'story_frame') {
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
   }
+  if (issue.section === 'codexEntries' && live.target.section !== 'codex_entries') {
+    return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
+  }
 
   if (!targetResolvesInDocument(live.target, sectionRaw)) {
     return { status: 'unavailable', reason: SEMANTIC_LOCATION_UNAVAILABLE }
@@ -295,6 +324,11 @@ export function semanticTargetSelector(
     const cardId = cssEscape(target.cardId)
     const field = cssEscape(target.field)
     return `[data-sf-card="${cardId}"][data-sf-field="${field}"]`
+  }
+  if (target.section === 'codex_entries') {
+    const id = cssEscape(target.entryId)
+    const field = cssEscape(target.field)
+    return `[data-codex-entry-id="${id}"] [data-semantic-field="${field}"]`
   }
   if ('list' in target && target.list === 'pacingPrinciples') {
     return `[data-semantic-list="pacingPrinciples"][data-semantic-index="${target.index}"]`

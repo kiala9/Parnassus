@@ -14,6 +14,9 @@ import { describeAcceptFormatFailure } from './format-report-ui'
 import type { BookBibleFormatReport } from '@muses/writing-formats'
 import { isStructuredSemanticIssue } from './semantic-marker-target'
 
+/** Stream sections include V2 Codex; reducer keys lag EditableField. */
+export type SectionRewriteField = EditableField | 'codexEntries'
+
 export interface SectionRewriteSlot {
   issueId: string
   sessionId: string
@@ -60,7 +63,7 @@ type AcceptSurfaceError = {
 }
 
 export function useSectionRewrite(args: {
-  field: EditableField
+  field: SectionRewriteField
   issues: readonly MarkerIssue[]
   bookId?: string
   onContentAccepted?: (content: string, saveSeq: number) => void
@@ -74,8 +77,9 @@ export function useSectionRewrite(args: {
   const [view, setView] = useState<RxView>('new')
   const [acceptError, setAcceptError] = useState<AcceptSurfaceError | null>(null)
   const busyRef = useRef<string | null>(null)
+  const revisionKey = args.field as EditableField
   const current = markerState?.mode === 'loaded'
-    ? markerState.revisions[args.field] ?? null
+    ? markerState.revisions[revisionKey] ?? null
     : null
   const issue = useMemo(
     () => args.issues.find((candidate) => candidate.id === current?.issueId),

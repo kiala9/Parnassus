@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchitectCodexEntriesSchema,
+  CODEX_CHARACTER_SEMANTIC_FIELDS,
   type ArchitectCodexEntries,
   type ArchitectCodexKind,
   type CharacterCodexEntry,
@@ -22,6 +23,11 @@ import { SecretDraftForm } from "./SecretDraftForm.js";
 import "../outline-workshop/CodexDetail.css";
 import "./codex-draft-panel.css";
 
+export interface ArchitectCodexSemanticHighlight {
+  readonly entryId: string;
+  readonly field: string;
+}
+
 export interface ArchitectCodexDraftPanelProps {
   /** Raw draft payload — validated with ArchitectCodexEntriesSchema (fail-closed). */
   readonly entries: unknown;
@@ -31,6 +37,11 @@ export interface ArchitectCodexDraftPanelProps {
   /** When true, forms/inputs are locked and onChange never fires. */
   readonly readOnly?: boolean;
   readonly disabled?: boolean;
+  /**
+   * Locate/highlight a character semantic field host (`entryId` + `field`).
+   * Applies existing `is-semantic-target` class; does not own CSS tokens.
+   */
+  readonly semanticHighlight?: ArchitectCodexSemanticHighlight | null;
   /**
    * Local editor gate for Workshop save/audit.
    * Blank/invalid local name → `{ unpersisted: true, serializable: false }`.
@@ -154,9 +165,11 @@ export function ArchitectCodexDraftPanel({
   onChange,
   readOnly = false,
   disabled = false,
+  semanticHighlight = null,
   onLocalEditorStateChange,
 }: ArchitectCodexDraftPanelProps) {
   const locked = readOnly || disabled;
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const parsed = useMemo(() => parseArchitectCodexEntries(entries), [entries]);
   const validEntries = parsed.ok ? parsed.entries : null;
 
@@ -216,6 +229,31 @@ export function ArchitectCodexDraftPanel({
       reportLocalEditorState({ unpersisted: false, serializable: true });
     }
   }, [locked, nameDraftActive, nameError, localName, reportLocalEditorState]);
+
+  // Select owning entry, then latch `is-semantic-target` on entryId+field host.
+  useEffect(() => {
+    if (!semanticHighlight) return;
+    const { entryId, field } = semanticHighlight;
+    if (selectedId !== entryId) {
+      onSelect(entryId);
+      return;
+    }
+    const root = rootRef.current;
+    if (!root) return;
+    const escape =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape
+        : (value: string) => value.replace(/["\\]/gu, "\\$&");
+    const selector =
+      `[data-codex-entry-id="${escape(entryId)}"]` +
+      ` [data-semantic-field="${escape(field)}"]`;
+    const el = root.querySelector<HTMLElement>(selector);
+    if (!el) return;
+    el.classList.add("is-semantic-target");
+    return () => {
+      el.classList.remove("is-semantic-target");
+    };
+  }, [semanticHighlight, selectedId, onSelect]);
 
   const emitValid = useCallback(
     (next: ArchitectCodexEntries) => {
@@ -288,6 +326,7 @@ export function ArchitectCodexDraftPanel({
 
   return (
     <div
+      ref={rootRef}
       className="architect-codex-draft-panel"
       data-testid="architect-codex-draft-panel"
       data-valid="true"
@@ -311,6 +350,7 @@ export function ArchitectCodexDraftPanel({
                     aria-current={active ? "true" : undefined}
                     data-testid={`acd-row-${entry.id}`}
                     data-kind={entry.kind}
+                    data-codex-entry-id={entry.id}
                     onClick={() => onSelect(entry.id)}
                   >
                     <span className="acd-row-ic" aria-hidden="true">
@@ -342,12 +382,14 @@ export function ArchitectCodexDraftPanel({
             className="acd-detail-fieldset"
             disabled={locked}
             data-testid="acd-detail-fieldset"
+            data-codex-entry-id={selected.id}
           >
             <header className="acd-detail-head">
               <input
                 className="acd-name-input"
                 aria-label="词条名称"
                 data-testid="acd-name-input"
+                data-semantic-field="name"
                 aria-invalid={nameError ? true : undefined}
                 value={localName}
                 readOnly={locked}
@@ -373,10 +415,27 @@ export function ArchitectCodexDraftPanel({
             ) : null}
 
             {selected.kind === "character" ? (
-              <CharacterDraftAdapter
-                data={selected.data}
-                onChange={formOnChange}
-              />
+              <>
+                <div
+                  className="acd-semantic-hosts"
+                  aria-hidden="true"
+                  data-testid="acd-semantic-hosts"
+                >
+                  {CODEX_CHARACTER_SEMANTIC_FIELDS.filter(
+                    (field) => field !== "name",
+                  ).map((field) => (
+                    <span
+                      key={field}
+                      data-semantic-field={field}
+                      data-testid={`acd-semantic-${field}`}
+                    />
+                  ))}
+                </div>
+                <CharacterDraftAdapter
+                  data={selected.data}
+                  onChange={formOnChange}
+                />
+              </>
             ) : null}
             {selected.kind === "world_rule" ? (
               <WorldRuleForm data={selected.data} onChange={formOnChange} />

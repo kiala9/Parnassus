@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 
 import type { DraftAppliedEdit } from '@muses/writing-core'
-import { serializeHookDocument, serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
+import { serializeArchitectCodexEntries, serializeHookDocument, serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
 import {
   act,
   cleanup,
@@ -64,6 +64,55 @@ const codexIssue: MarkerIssue = {
   description: '补充角色深层字段',
   suggestion: '手工补全动机与弱点',
   anchor: { matchQuality: 'none' },
+}
+
+const codexRaw = serializeArchitectCodexEntries([
+  {
+    id: 'codex:character:shen',
+    name: '沈白',
+    kind: 'character',
+    data: {
+      role: 'protagonist',
+      knownInfo: ['已知'],
+      unknownInfo: [],
+      behavioralConstraints: [],
+      motivation: { surface: '表层', hidden: '里层' },
+      weaknesses: [],
+      blindSpots: [],
+      quirkAllowlist: [],
+      signatureTics: [],
+      voice: {
+        forbiddenWords: [],
+        catchphrases: [],
+        sentenceLength: 'medium',
+        formalityLevel: 3,
+      },
+      growthArc: {
+        initialFlaw: 'flaw',
+        currentStage: 'stage',
+        milestoneChapters: [],
+      },
+    },
+  },
+])
+
+const usableCodexIssue: MarkerIssue = {
+  id: 'codex-usable',
+  dimension: '角色深度',
+  severity: 'warn',
+  section: 'codexEntries',
+  evidence: '沈白',
+  description: '名称需更鲜明',
+  suggestion: '收束命名',
+  anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'codex_entries',
+    entryId: 'codex:character:shen',
+    kind: 'character',
+    field: 'name',
+  },
+  semanticSourceHash: stableContentHash(codexRaw),
 }
 
 const hookRaw = serializeHookDocument([
@@ -320,9 +369,10 @@ describe('SectionIssueCard shared controller', () => {
     expect(start.mock.calls.length).toBe(callsBefore)
   })
 
-  it('keeps V2 Codex issues visible and manual-only', async () => {
+  it('fail-closes V2 Codex without provenance: no range jump and no AI start', async () => {
     const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
     const onManualEdit = vi.fn()
+    const onEnsureInline = vi.fn()
     render(
       withMarkers(
         <SectionIssueCard
@@ -331,19 +381,56 @@ describe('SectionIssueCard shared controller', () => {
           variant="rail"
           field="codexEntries"
           bookId="book-1"
+          sectionRaw={codexRaw}
           onManualEdit={onManualEdit}
+          onEnsureInline={onEnsureInline}
         />,
         { issues: [codexIssue] },
       ),
     )
 
-    expect(screen.getByText('Codex 草稿仅支持手动编辑')).toBeInTheDocument()
+    const card = screen.getByRole('article')
+    expect(within(card).queryByText('Codex 草稿仅支持手动编辑')).toBeNull()
+    expect(card.querySelector('.aw-marker-location-unavailable')).not.toBeNull()
     const aiButton = screen.getByRole('button', { name: 'AI 改' })
     expect(aiButton).toBeDisabled()
     await userEvent.click(aiButton)
     expect(start).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: '手动改' }))
+    expect(onEnsureInline).toHaveBeenCalled()
     expect(onManualEdit).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts Codex AI revise with section:codexEntries when semantic target is hash-aligned', async () => {
+    const start = vi.mocked(window.muses!.pipeline.startBookBibleRevisionStream)
+    render(
+      withMarkers(
+        <SectionIssueCard
+          issue={usableCodexIssue}
+          status="open"
+          variant="rail"
+          field="codexEntries"
+          bookId="book-1"
+          sectionRaw={codexRaw}
+          onManualEdit={vi.fn()}
+        />,
+        { issues: [usableCodexIssue] },
+      ),
+    )
+
+    const aiButton = screen.getByRole('button', { name: 'AI 改' })
+    await waitFor(() => expect(aiButton).toBeEnabled())
+    await userEvent.click(aiButton)
+
+    await waitFor(() => {
+      expect(start).toHaveBeenCalledWith({
+        bookId: 'book-1',
+        draftIndex: 0,
+        baseRevision: 1,
+        section: 'codexEntries',
+        issueId: 'codex-usable',
+      })
+    })
   })
 
   it('keeps floating pointer actions live without adding controls to Tab order', async () => {

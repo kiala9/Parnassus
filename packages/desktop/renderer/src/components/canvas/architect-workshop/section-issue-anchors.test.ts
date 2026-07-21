@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
+import { serializeArchitectCodexEntries, serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import { reanchorSectionIssues } from './section-issue-anchors'
 
@@ -142,5 +142,66 @@ describe('reanchorSectionIssues', () => {
       list: 'keyResults',
       index: 1,
     })
+  })
+
+  it('projects reminted Codex character field when live hash matches', () => {
+    const raw = serializeArchitectCodexEntries([
+      {
+        id: 'codex:character:shen',
+        name: '沈白',
+        kind: 'character',
+        data: {
+          role: 'protagonist',
+          knownInfo: ['已知'],
+          unknownInfo: [],
+          behavioralConstraints: [],
+          motivation: { surface: '表层', hidden: '里层' },
+          weaknesses: [],
+          blindSpots: [],
+          quirkAllowlist: [],
+          signatureTics: [],
+          voice: {
+            forbiddenWords: [],
+            catchphrases: [],
+            sentenceLength: 'medium',
+            formalityLevel: 3,
+          },
+          growthArc: {
+            initialFlaw: 'flaw',
+            currentStage: 'stage',
+            milestoneChapters: [],
+          },
+        },
+      },
+    ])
+    const codexIssue: MarkerIssue = {
+      id: 'codex-1',
+      section: 'codexEntries',
+      dimension: '角色',
+      severity: 'warn',
+      evidence: '沈白',
+      description: 'name',
+      suggestion: 'fix',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'codex_entries',
+        entryId: 'codex:character:shen',
+        kind: 'character',
+        field: 'name',
+      },
+      semanticSourceHash: stableContentHash(raw),
+    }
+
+    const [projected] = reanchorSectionIssues([codexIssue], raw, 'codexEntries')
+
+    expect(projected?.semanticTargetAvailable).toBe(true)
+    expect(projected?.semanticTarget).toEqual({
+      section: 'codex_entries',
+      entryId: 'codex:character:shen',
+      kind: 'character',
+      field: 'name',
+    })
+    expect(projected?.semanticSourceHash).toBe(stableContentHash(raw))
   })
 })

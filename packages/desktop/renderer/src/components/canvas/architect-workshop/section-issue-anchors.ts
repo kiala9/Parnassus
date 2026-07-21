@@ -6,17 +6,21 @@ import type { EditableField } from './draft-edit-reducer'
 /**
  * Live-align section issues for rendering.
  * - storyFrame / roles / bookRules: range evidence reanchor
- * - pendingHooks / volumeMap: shared semantic remint (project reminted issue
- *   so rail / hover / VolumeWorkshopEditor all see the same provenance)
+ * - pendingHooks / volumeMap / codexEntries: shared semantic remint (project
+ *   reminted issue so rail / hover / Codex panel all see the same provenance)
  */
 export function reanchorSectionIssues(
   issues: readonly MarkerIssue[],
   sectionText: string,
-  field: EditableField,
+  field: EditableField | 'codexEntries',
   markerSourceText: string = sectionText,
 ): readonly MarkerIssue[] {
   return issues.map((issue) => {
-    if (field === 'pendingHooks' || field === 'volumeMap') {
+    if (
+      field === 'pendingHooks'
+      || field === 'volumeMap'
+      || field === 'codexEntries'
+    ) {
       const live = reanchorSemanticMarkerIssue({
         issue,
         sectionText,

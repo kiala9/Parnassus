@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   encodeStoryFrameDocumentV2,
+  serializeArchitectCodexEntries,
   serializeHookDocument,
   stableContentHash,
 } from '@muses/writing-formats'
@@ -57,6 +58,36 @@ const STORY_DOCUMENT: StoryFrameDocumentV2 = {
   ],
 }
 const STORY_RAW = encodeStoryFrameDocumentV2(STORY_DOCUMENT)
+
+const CODEX_RAW = serializeArchitectCodexEntries([
+  {
+    id: 'codex:character:shen',
+    name: '沈白',
+    kind: 'character',
+    data: {
+      role: 'protagonist',
+      knownInfo: ['已知'],
+      unknownInfo: [],
+      behavioralConstraints: [],
+      motivation: { surface: '表层', hidden: '里层' },
+      weaknesses: [],
+      blindSpots: [],
+      quirkAllowlist: [],
+      signatureTics: [],
+      voice: {
+        forbiddenWords: [],
+        catchphrases: [],
+        sentenceLength: 'medium',
+        formalityLevel: 3,
+      },
+      growthArc: {
+        initialFlaw: 'flaw',
+        currentStage: 'stage',
+        milestoneChapters: [],
+      },
+    },
+  },
+])
 
 function hookIssue(over: Partial<MarkerIssueWithSemantic> = {}): MarkerIssue {
   const issue: MarkerIssueWithSemantic = {
@@ -143,6 +174,26 @@ describe('parseSemanticTarget', () => {
       section: 'story_frame',
       cardId: 'theme_tone',
       field: 'objective',
+    })).toBeNull()
+  })
+
+  it('accepts Codex character field targets and rejects unknown fields', () => {
+    expect(parseSemanticTarget({
+      section: 'codex_entries',
+      entryId: 'codex:character:shen',
+      kind: 'character',
+      field: 'name',
+    })).toEqual({
+      section: 'codex_entries',
+      entryId: 'codex:character:shen',
+      kind: 'character',
+      field: 'name',
+    })
+    expect(parseSemanticTarget({
+      section: 'codex_entries',
+      entryId: 'codex:character:shen',
+      kind: 'character',
+      field: 'motivation',
     })).toBeNull()
   })
 })
@@ -307,5 +358,55 @@ describe('resolveSemanticIssueLocation provenance', () => {
     delete v1Issue.semanticTargetAvailable
     delete v1Issue.semanticSourceHash
     expect(isStructuredSemanticIssue(v1Issue)).toBe(false)
+  })
+
+  it('resolves V2 Codex character fields when hash-aligned; fail-closes without provenance', () => {
+    const codexIssue: MarkerIssue = {
+      id: 'codex-1',
+      dimension: '角色深度',
+      severity: 'warn',
+      section: 'codexEntries',
+      evidence: '沈白',
+      description: '名称需更鲜明',
+      suggestion: '收束命名',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'codex_entries',
+        entryId: 'codex:character:shen',
+        kind: 'character',
+        field: 'name',
+      },
+      semanticSourceHash: stableContentHash(CODEX_RAW),
+    }
+    expect(isStructuredSemanticIssue(codexIssue)).toBe(true)
+    expect(resolveSemanticIssueLocation(codexIssue, CODEX_RAW)).toEqual({
+      status: 'available',
+      target: {
+        section: 'codex_entries',
+        entryId: 'codex:character:shen',
+        kind: 'character',
+        field: 'name',
+      },
+    })
+    expect(semanticTargetSelector(codexIssue.semanticTarget!)).toBe(
+      '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="name"]',
+    )
+
+    const bare: MarkerIssue = {
+      id: 'codex-bare',
+      dimension: '角色深度',
+      severity: 'warn',
+      section: 'codexEntries',
+      evidence: '角色动机过浅',
+      description: '补充角色深层字段',
+      suggestion: '手工补全动机与弱点',
+      anchor: { matchQuality: 'none' },
+    }
+    expect(isStructuredSemanticIssue(bare)).toBe(true)
+    expect(resolveSemanticIssueLocation(bare, CODEX_RAW)).toEqual({
+      status: 'unavailable',
+      reason: SEMANTIC_LOCATION_UNAVAILABLE,
+    })
   })
 })

@@ -154,15 +154,12 @@ function startSession(
   markerIssue: MarkerIssue = issue,
   sessionId = 'session-1',
 ): void {
-  if (markerIssue.section === 'codexEntries') {
-    throw new Error('Codex entries do not support AI revision sessions')
-  }
-  const section = markerIssue.section
+  const section = markerIssue.section as 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks' | 'codexEntries'
   act(() => {
     harness.result.current.marker.dispatch({
       type: 'START_AI_REVISE',
       issueId: markerIssue.id,
-      section,
+      section: section as 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks',
       sessionId,
       baselineRevision: 'baseline-1',
     })
@@ -260,6 +257,42 @@ describe('useSectionRewrite', () => {
     startSession(harness)
 
     expect(harness.result.current.rewrite.slot).toBeNull()
+  })
+
+  it('exposes a reviewing Codex semantic slot without projected changes', () => {
+    const codexIssue: MarkerIssue = {
+      id: 'codex-1',
+      dimension: '角色',
+      severity: 'warn',
+      section: 'codexEntries',
+      evidence: '沈白',
+      description: '名称需更鲜明',
+      suggestion: '收束命名',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+      semanticTargetAvailable: true,
+      semanticTarget: {
+        section: 'codex_entries',
+        entryId: 'codex:character:shen',
+        kind: 'character',
+        field: 'name',
+      },
+      semanticSourceHash: 'hash',
+    }
+    const harness = renderAdapter({
+      field: 'codexEntries',
+      issues: [codexIssue],
+      bookId: 'book-1',
+    })
+    loadMarkers(harness, [codexIssue])
+    startSession(harness, codexIssue)
+    finishSession(harness, 'reviewing')
+
+    expect(harness.result.current.rewrite.slot).toMatchObject({
+      issueId: 'codex-1',
+      phase: 'done',
+      terminalStatus: 'complete',
+      changes: [],
+    })
   })
 
   it('projects a streaming slot for an issue in this field once changes arrive', () => {
