@@ -46,6 +46,11 @@ export function modelHasImage(option: ComposerModelOption): boolean {
 }
 
 export function modelIsPartialMetadata(option: ComposerModelOption): boolean {
+  // Explicit backend honesty (stamped on provider:add-model) wins; the
+  // profile-absence heuristic is only the legacy fallback.
+  if (option.model.metadataStatus !== undefined) {
+    return option.model.metadataStatus === 'partial'
+  }
   return option.model.profile === undefined
 }
 

@@ -102,6 +102,36 @@ describe('filterModelPickerOptions', () => {
     expect(modelHasImage(models[0]!)).toBe(true)
   })
 
+  it('explicit metadataStatus overrides the legacy profile heuristic', () => {
+    // Explicit partial wins even with a full profile present.
+    const explicitPartial = opt({
+      providerId: 'openai',
+      slug: 'gpt-5',
+      model: {
+        name: 'GPT-5',
+        metadataStatus: 'partial',
+        profile: { reasoningEfforts: ['high'], inputModalities: ['text'] },
+      },
+    })
+    expect(modelIsPartialMetadata(explicitPartial)).toBe(true)
+
+    // Explicit complete wins even with the profile absent.
+    const explicitComplete = opt({
+      providerId: 'openai',
+      slug: 'gpt-mini',
+      model: { name: 'GPT Mini', metadataStatus: 'complete' },
+    })
+    expect(modelIsPartialMetadata(explicitComplete)).toBe(false)
+
+    // Legacy fallback applies only when metadataStatus is undefined.
+    const legacyNoProfile = opt({
+      providerId: 'openai',
+      slug: 'gpt-mini',
+      model: { name: 'GPT Mini' },
+    })
+    expect(modelIsPartialMetadata(legacyNoProfile)).toBe(true)
+  })
+
   it('filters 300 items under 100ms', () => {
     const big: ComposerModelOption[] = []
     for (let i = 0; i < 300; i++) {

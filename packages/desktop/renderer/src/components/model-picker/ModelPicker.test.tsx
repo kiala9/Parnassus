@@ -182,6 +182,42 @@ describe('ModelPicker keyboard/focus', () => {
     expect(screen.getAllByText('部分元数据')).toHaveLength(1)
     expect(screen.getByText('当前默认')).toBeInTheDocument()
   })
+
+  it('badge follows explicit metadataStatus over the profile heuristic', () => {
+    const explicitComplete = {
+      ...opt('openai', 'bare', 'Bare Model', 'OpenAI'),
+      model: {
+        slug: 'bare',
+        name: 'Bare Model',
+        enabled: true,
+        metadataStatus: 'complete' as const,
+      },
+    }
+    const explicitPartial = {
+      ...opt('anthropic', 'claude', 'Claude', 'Anthropic'),
+      model: {
+        slug: 'claude',
+        name: 'Claude',
+        enabled: true,
+        metadataStatus: 'partial' as const,
+        profile: { reasoningEfforts: ['high' as const], inputModalities: ['text' as const] },
+      },
+    }
+    render(
+      <ModelPicker
+        models={[explicitComplete, explicitPartial]}
+        open
+        onOpenChange={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    )
+    // Only the explicit-partial entry earns the badge — explicit complete
+    // suppresses it despite the absent profile.
+    const partialItems = document.querySelectorAll('.model-picker-item.is-partial')
+    expect(partialItems).toHaveLength(1)
+    expect(partialItems[0]).toHaveTextContent('Claude')
+    expect(screen.getAllByText('部分元数据')).toHaveLength(1)
+  })
 })
 
 describe('ModelPicker document Escape', () => {
