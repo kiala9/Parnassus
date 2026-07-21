@@ -566,9 +566,167 @@ describe("ArchitectCodexDraftPanel", () => {
       "data-codex-entry-id",
       "codex:character:shen",
     );
-    expect(screen.getByTestId("acd-semantic-data.role")).toHaveAttribute(
-      "data-semantic-field",
+    // data.role now lives on the real 定位 .field wrapper, not a hidden span.
+    const roleHost = document.querySelector(
+      '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="data.role"]',
+    );
+    expect(roleHost).not.toBeNull();
+    expect(roleHost).toHaveClass("field");
+    expect(roleHost!.closest('[aria-hidden="true"]')).toBeNull();
+  });
+});
+
+describe("ArchitectCodexDraftPanel visible semantic fields", () => {
+  const entriesWithMeta = ArchitectCodexEntriesSchema.parse([
+    {
+      id: "codex:character:shen",
+      name: "沈白",
+      kind: "character",
+      description: "外冷内热的仵作",
+      notes: "第三章揭示身世",
+      data: characterData,
+    },
+  ]);
+
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    delete (window as { matchMedia?: unknown }).matchMedia;
+  });
+
+  it("renders description/notes as real editable controls and emits top-level patches", () => {
+    const onChange = vi.fn();
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entriesWithMeta}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={onChange}
+      />,
+    );
+
+    const description = screen.getByTestId("acd-description-input");
+    const notes = screen.getByTestId("acd-notes-input");
+    expect(description).toHaveValue("外冷内热的仵作");
+    expect(notes).toHaveValue("第三章揭示身世");
+
+    fireEvent.change(description, { target: { value: "新描述" } });
+    let next = onChange.mock.calls.at(-1)![0] as ArchitectCodexEntries;
+    let shen = next.find((e) => e.id === "codex:character:shen")!;
+    expect(shen.description).toBe("新描述");
+    expect(shen.notes).toBe("第三章揭示身世");
+    expect(shen.name).toBe("沈白");
+    expect(shen.kind).toBe("character");
+
+    // Controlled flow: props unchanged, so the second patch lands on the
+    // original envelope — notes updates, description stays canonical.
+    fireEvent.change(notes, { target: { value: "新备注" } });
+    next = onChange.mock.calls.at(-1)![0] as ArchitectCodexEntries;
+    shen = next.find((e) => e.id === "codex:character:shen")!;
+    expect(shen.notes).toBe("新备注");
+    expect(shen.description).toBe("外冷内热的仵作");
+    expect(ArchitectCodexEntriesSchema.safeParse(next).success).toBe(true);
+  });
+
+  it("locks description/notes under readOnly and never fires onChange", () => {
+    const onChange = vi.fn();
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entriesWithMeta}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={onChange}
+        readOnly
+      />,
+    );
+
+    expect(screen.getByTestId("acd-description-input")).toBeDisabled();
+    expect(screen.getByTestId("acd-notes-input")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("acd-description-input"), {
+      target: { value: "只读不改" },
+    });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("exposes every character semantic field on a visible host — hidden host block is gone", () => {
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+
+    expect(document.querySelector(".acd-semantic-hosts")).toBeNull();
+    const fieldset = screen.getByTestId("acd-detail-fieldset");
+    for (const field of [
+      "name",
+      "description",
+      "notes",
       "data.role",
+      "data.currentLocation",
+      "data.currentState",
+      "data.contrastDetail",
+      "data.legacyRoleContent",
+    ]) {
+      const host = fieldset.querySelector(`[data-semantic-field="${field}"]`);
+      expect(host, field).not.toBeNull();
+      expect(host!.closest('[aria-hidden="true"]'), field).toBeNull();
+    }
+  });
+
+  it("scrolls the located host into view (nearest; smooth by default)", () => {
+    const scrollSpy = vi.fn();
+    (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = scrollSpy;
+
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+        semanticHighlight={{
+          entryId: "codex:character:shen",
+          field: "data.currentState",
+        }}
+      />,
+    );
+
+    const host = document.querySelector('[data-semantic-field="data.currentState"]');
+    expect(host).toHaveClass("is-semantic-target");
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    expect(scrollSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        block: "nearest",
+        inline: "nearest",
+        behavior: "smooth",
+      }),
+    );
+    expect(scrollSpy.mock.instances[0]).toBe(host);
+  });
+
+  it("falls back to auto scroll behavior under prefers-reduced-motion", () => {
+    const scrollSpy = vi.fn();
+    (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = scrollSpy;
+    (window as { matchMedia?: unknown }).matchMedia = vi.fn(
+      () => ({ matches: true }) as MediaQueryList,
+    );
+
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+        semanticHighlight={{
+          entryId: "codex:character:shen",
+          field: "data.contrastDetail",
+        }}
+      />,
+    );
+
+    expect(scrollSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ behavior: "auto" }),
     );
   });
 });

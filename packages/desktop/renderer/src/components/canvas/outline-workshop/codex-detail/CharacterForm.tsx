@@ -49,7 +49,7 @@ export function CharacterForm({ data, onChange }: CharacterFormProps) {
           
         </div>
         <div className="block-b">
-          <div className="field">
+          <div className="field" data-semantic-field="data.role">
             <div className="label">
               定位
               
@@ -205,7 +205,7 @@ export function CharacterForm({ data, onChange }: CharacterFormProps) {
           />
 
           <div className="row-2">
-            <div className="field">
+            <div className="field" data-semantic-field="data.currentLocation">
               <label className="label" htmlFor="character-current-location">
                 当前位置
                 
@@ -219,7 +219,7 @@ export function CharacterForm({ data, onChange }: CharacterFormProps) {
                 onChange={(event) => patch({ currentLocation: event.currentTarget.value })}
               />
             </div>
-            <div className="field">
+            <div className="field" data-semantic-field="data.currentState">
               <label className="label" htmlFor="character-current-state">
                 当前状态
                 
@@ -235,7 +235,7 @@ export function CharacterForm({ data, onChange }: CharacterFormProps) {
             </div>
           </div>
 
-          <div className="field">
+          <div className="field" data-semantic-field="data.contrastDetail">
             <label className="label" htmlFor="character-contrast-detail">
               对照细节
               
@@ -250,7 +250,7 @@ export function CharacterForm({ data, onChange }: CharacterFormProps) {
             />
           </div>
 
-          <div className="field">
+          <div className="field" data-semantic-field="data.legacyRoleContent">
             <label className="label" htmlFor="character-legacy-role-content">
               迁移遗留
               

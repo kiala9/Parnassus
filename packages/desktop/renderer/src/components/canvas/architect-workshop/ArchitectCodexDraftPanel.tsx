@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchitectCodexEntriesSchema,
-  CODEX_CHARACTER_SEMANTIC_FIELDS,
   type ArchitectCodexEntries,
   type ArchitectCodexKind,
   type CharacterCodexEntry,
@@ -39,7 +38,8 @@ export interface ArchitectCodexDraftPanelProps {
   readonly disabled?: boolean;
   /**
    * Locate/highlight a character semantic field host (`entryId` + `field`).
-   * Applies existing `is-semantic-target` class; does not own CSS tokens.
+   * Applies existing `is-semantic-target` class (does not own CSS tokens)
+   * and nearest-scrolls the host into view via the outer Workshop canvas.
    */
   readonly semanticHighlight?: ArchitectCodexSemanticHighlight | null;
   /**
@@ -126,6 +126,17 @@ function replaceEntryName(
   );
 }
 
+/** Top-level scalar patch (description/notes) — envelope keys preserved. */
+function replaceEntryTopLevel(
+  entries: ArchitectCodexEntries,
+  id: string,
+  partial: { description?: string; notes?: string },
+): ArchitectCodexEntries {
+  return entries.map((entry) =>
+    entry.id === id ? ({ ...entry, ...partial } as DraftEntry) : entry,
+  );
+}
+
 /** Local adapter — CharacterForm does not expose behavioralConstraints. */
 function CharacterDraftAdapter({
   data,
@@ -155,6 +166,59 @@ function CharacterDraftAdapter({
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * Visible top-level description/notes editors. Their `.field` wrappers are
+ * the real semantic hosts for marker locate — no hidden spans anywhere.
+ */
+function CharacterTopLevelFields({
+  description,
+  notes,
+  onPatch,
+}: {
+  readonly description: string;
+  readonly notes: string;
+  readonly onPatch: (partial: { description?: string; notes?: string }) => void;
+}) {
+  return (
+    <div className="block" data-testid="acd-top-level-fields">
+      <div className="block-h">
+        <span className="ic" aria-hidden="true">
+          <IconFileText size={15} />
+        </span>
+        <h5>描述 · 备注</h5>
+      </div>
+      <div className="block-b">
+        <div className="field" data-semantic-field="description">
+          <label className="label" htmlFor="acd-entry-description">
+            描述
+          </label>
+          <textarea
+            id="acd-entry-description"
+            className="inp"
+            aria-label="词条描述"
+            data-testid="acd-description-input"
+            value={description}
+            onChange={(event) => onPatch({ description: event.currentTarget.value })}
+          />
+        </div>
+        <div className="field" data-semantic-field="notes">
+          <label className="label" htmlFor="acd-entry-notes">
+            备注
+          </label>
+          <textarea
+            id="acd-entry-notes"
+            className="inp"
+            aria-label="词条备注"
+            data-testid="acd-notes-input"
+            value={notes}
+            onChange={(event) => onPatch({ notes: event.currentTarget.value })}
+          />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -230,7 +294,10 @@ export function ArchitectCodexDraftPanel({
     }
   }, [locked, nameDraftActive, nameError, localName, reportLocalEditorState]);
 
-  // Select owning entry, then latch `is-semantic-target` on entryId+field host.
+  // Select owning entry, latch `is-semantic-target` on the entryId+field
+  // host, then scroll it into view. The panel owns no nested scroll
+  // (`data-scroll-contract="none"`), so a nearest scroll only moves the
+  // outer Workshop canvas.
   useEffect(() => {
     if (!semanticHighlight) return;
     const { entryId, field } = semanticHighlight;
@@ -250,6 +317,15 @@ export function ArchitectCodexDraftPanel({
     const el = root.querySelector<HTMLElement>(selector);
     if (!el) return;
     el.classList.add("is-semantic-target");
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
     return () => {
       el.classList.remove("is-semantic-target");
     };
@@ -269,6 +345,14 @@ export function ArchitectCodexDraftPanel({
     (data: DraftEntry["data"]) => {
       if (locked || !validEntries || !selected) return;
       emitValid(replaceEntryData(validEntries, selected.id, data));
+    },
+    [locked, validEntries, selected, emitValid],
+  );
+
+  const patchTopLevel = useCallback(
+    (partial: { description?: string; notes?: string }) => {
+      if (locked || !validEntries || !selected) return;
+      emitValid(replaceEntryTopLevel(validEntries, selected.id, partial));
     },
     [locked, validEntries, selected, emitValid],
   );
@@ -416,21 +500,11 @@ export function ArchitectCodexDraftPanel({
 
             {selected.kind === "character" ? (
               <>
-                <div
-                  className="acd-semantic-hosts"
-                  aria-hidden="true"
-                  data-testid="acd-semantic-hosts"
-                >
-                  {CODEX_CHARACTER_SEMANTIC_FIELDS.filter(
-                    (field) => field !== "name",
-                  ).map((field) => (
-                    <span
-                      key={field}
-                      data-semantic-field={field}
-                      data-testid={`acd-semantic-${field}`}
-                    />
-                  ))}
-                </div>
+                <CharacterTopLevelFields
+                  description={selected.description ?? ""}
+                  notes={selected.notes ?? ""}
+                  onPatch={patchTopLevel}
+                />
                 <CharacterDraftAdapter
                   data={selected.data}
                   onChange={formOnChange}
