@@ -448,4 +448,77 @@ describe("ComposerAgent codex consumption", () => {
     expect(request).toContain("V1_RAW_RULE_REQUEST_MARKER");
     expect(request).not.toContain("旧角色内容");
   });
+
+  it("golden: Composer→Writer prompt reflects Codex voice.forbiddenWords changes (no legacy role duplicate)", async () => {
+    const state = buildState({
+      bookBible: {
+        storyFrame: "",
+        volumeMap: "",
+        roles: [
+          "---ROLE---",
+          "tier: major",
+          "name: LEGACY",
+          "---CONTENT---",
+          "旧角色内容_MUST_NOT_APPEAR",
+        ].join("\n"),
+        bookRules: "",
+        rawPendingHooks: "",
+      },
+    });
+
+    const baseCharData = {
+      role: "protagonist" as const,
+      motivation: { surface: "守城", hidden: "寻亲" },
+      voice: {
+        catchphrases: ["罢了"],
+        dialectHints: [],
+        forbiddenWords: ["旧禁用词_OLD_FORBIDDEN"],
+        sentenceLength: "short" as const,
+        formalityLevel: 3,
+      },
+    };
+
+    async function promptForForbiddenWords(
+      forbiddenWords: string[],
+    ): Promise<string> {
+      const codex: CodexEntry[] = [
+        character("codex:character:lin", "林烬", {
+          ...baseCharData,
+          voice: { ...baseCharData.voice, forbiddenWords },
+        }),
+      ];
+      const composed = await new ComposerAgent().invoke(
+        {
+          plan: buildPlan(),
+          runtimeState: state,
+          codex,
+          readModel: buildNarrativeReadModel({ state, codexEntries: codex }),
+          totalContextBudgetTokens: 6000,
+        } as ComposerInput,
+        buildCtx(),
+      );
+      expect(composed.contextPackage.relevantRoles).toEqual([]);
+      expect(composed.contextPackage.relevantCharacters).toEqual([]);
+      return (
+        new WriterAgent() as unknown as {
+          buildUserMessage(input: WriterInput): string;
+        }
+      ).buildUserMessage({
+        context: composed,
+        memo: "林烬入城",
+        targetWords: 3000,
+      });
+    }
+
+    const before = await promptForForbiddenWords(["旧禁用词_OLD_FORBIDDEN"]);
+    expect(before).toContain("旧禁用词_OLD_FORBIDDEN");
+    expect(before).toContain("禁用词");
+    expect(before).not.toContain("新禁用词_NEW_FORBIDDEN");
+    expect(before).not.toContain("旧角色内容_MUST_NOT_APPEAR");
+
+    const after = await promptForForbiddenWords(["新禁用词_NEW_FORBIDDEN"]);
+    expect(after).toContain("新禁用词_NEW_FORBIDDEN");
+    expect(after).not.toContain("旧禁用词_OLD_FORBIDDEN");
+    expect(after).not.toContain("旧角色内容_MUST_NOT_APPEAR");
+  });
 });
