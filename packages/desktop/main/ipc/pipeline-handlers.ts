@@ -86,6 +86,7 @@ import type {
   StagedOutline,
   StoryConflictWarning,
   FoundationDraft,
+  FoundationDraftV1,
   FoundationDraftV2,
 } from '@muses/writing-contracts'
 import type {
@@ -4977,10 +4978,27 @@ function persistedFoundationContent(content: BookBibleDraftContent): FoundationD
 }
 
 /**
+ * V1 checkpoint vs final-draft compare: per-field `.trim()` only.
+ * Durable complete bytes can retain trailing padding while final
+ * `extractSection` trims — avoid that narrow false-positive without
+ * accepting body rewrites.
+ */
+function canonicalizeV1FoundationForCheckpointCompare(
+  draft: FoundationDraftV1,
+): FoundationDraftV1 {
+  return FoundationDraftV1Schema.parse({
+    storyFrame: draft.storyFrame.trim(),
+    volumeMap: draft.volumeMap.trim(),
+    roles: draft.roles.trim(),
+    bookRules: draft.bookRules.trim(),
+    pendingHooks: draft.pendingHooks.trim(),
+  })
+}
+
+/**
  * V2 checkpoint vs final-draft compare: reuse detector canonicalizers so
  * trailing whitespace / codec-equivalent forms do not false-positive.
  * If a section cannot canonicalize, keep the raw value (real drift stays fail-closed).
- * V1 comparison is intentionally unchanged.
  */
 function canonicalizeV2FoundationForCheckpointCompare(
   draft: FoundationDraftV2,
@@ -5063,6 +5081,19 @@ function assertArchitectCheckpointCandidateMatches(
     const normalizedReturned = canonicalizeV2FoundationForCheckpointCompare(returnedContent)
     if (JSON.stringify(normalizedCheckpoint) !== JSON.stringify(normalizedReturned)) {
       throw new Error('Architect checkpoints disagree with the final returned draft')
+    }
+    return
+  }
+  if (!isFoundationV2Content(checkpointContent) && !isFoundationV2Content(returnedContent)) {
+    const normalizedCheckpoint = canonicalizeV1FoundationForCheckpointCompare(checkpointContent)
+    const normalizedReturned = canonicalizeV1FoundationForCheckpointCompare(returnedContent)
+    const differing = (
+      ['storyFrame', 'volumeMap', 'roles', 'bookRules', 'pendingHooks'] as const
+    ).filter((field) => normalizedCheckpoint[field] !== normalizedReturned[field])
+    if (differing.length > 0) {
+      throw new Error(
+        `Architect checkpoints disagree with the final returned draft (${differing.join(', ')})`,
+      )
     }
     return
   }

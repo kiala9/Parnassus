@@ -685,6 +685,149 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(pipeline.invokeFoundationReviewer).toHaveBeenCalled()
   })
 
+  it('resume-architect: durable padded storyFrame matches trim-equal V1 return (no false disagree)', async () => {
+    const output = completeOutput()
+    const paddedStoryFrame = `${output.storyFrame.trimEnd()}\n\n`
+    expect(paddedStoryFrame).not.toBe(output.storyFrame)
+
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: {
+        ...output,
+        storyFrame: paddedStoryFrame,
+        pendingHooks: '',
+      },
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.createProgress(tmp, 1, 'run-old')
+    bookBibleDraftStore.updateProgress(tmp, 1, {
+      activeField: 'pendingHooks',
+      rawPartial: '',
+      trimmedPartial: '',
+      sections: {
+        storyFrame: {
+          status: 'complete',
+          content: paddedStoryFrame,
+          completedAt: '2026-06-14T00:00:00Z',
+        },
+        volumeMap: {
+          status: 'complete',
+          content: output.volumeMap,
+          completedAt: '2026-06-14T00:00:01Z',
+        },
+        roles: {
+          status: 'complete',
+          content: output.roles,
+          completedAt: '2026-06-14T00:00:02Z',
+        },
+        bookRules: {
+          status: 'complete',
+          content: output.bookRules,
+          completedAt: '2026-06-14T00:00:03Z',
+        },
+        pendingHooks: { status: 'empty', content: '' },
+      },
+      stalled: true,
+    })
+    const pipeline = makePipeline(async (_input, callbacks, resume) => {
+      expect(resume).toEqual(expect.objectContaining({
+        resumeState: expect.objectContaining({
+          alreadyComplete: ['storyFrame', 'volumeMap', 'roles', 'bookRules'],
+        }),
+      }))
+      // storyFrame stays durable (skipFields) — padded bytes are not re-emitted.
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+      return output
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
+    const result = await handlers.get('pipeline:resume-architect')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+    })
+
+    expect(result).toEqual({ draftIndex: 1 })
+    const draft = bookBibleDraftStore.read(tmp, 1)
+    expect(draft?.status).toBe('audited')
+    expect(
+      draft && 'storyFrame' in draft.architectOutput
+        ? draft.architectOutput.storyFrame.trim()
+        : undefined,
+    ).toBe(output.storyFrame)
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalled()
+  })
+
+  it('resume-architect: V1 rewritten durable storyFrame still stalls with disagree', async () => {
+    const output = completeOutput()
+    const rewritten = { ...output, storyFrame: 'Frame rewritten' }
+    expect(rewritten.storyFrame).not.toBe(output.storyFrame)
+
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: {
+        ...output,
+        pendingHooks: '',
+      },
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.createProgress(tmp, 1, 'run-old')
+    bookBibleDraftStore.updateProgress(tmp, 1, {
+      activeField: 'pendingHooks',
+      rawPartial: '',
+      trimmedPartial: '',
+      sections: {
+        storyFrame: {
+          status: 'complete',
+          content: output.storyFrame,
+          completedAt: '2026-06-14T00:00:00Z',
+        },
+        volumeMap: {
+          status: 'complete',
+          content: output.volumeMap,
+          completedAt: '2026-06-14T00:00:01Z',
+        },
+        roles: {
+          status: 'complete',
+          content: output.roles,
+          completedAt: '2026-06-14T00:00:02Z',
+        },
+        bookRules: {
+          status: 'complete',
+          content: output.bookRules,
+          completedAt: '2026-06-14T00:00:03Z',
+        },
+        pendingHooks: { status: 'empty', content: '' },
+      },
+      stalled: true,
+    })
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+      return rewritten
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
+    await expect(
+      handlers.get('pipeline:resume-architect')!(null, {
+        bookId: 'book-1',
+        draftIndex: 1,
+      }),
+    ).rejects.toThrow(/checkpoints disagree/)
+
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toEqual(expect.objectContaining({
+      stalled: true,
+    }))
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      status: 'generating',
+      stalled: true,
+    }))
+    expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
+  })
+
   it('resume-architect builds explicit resume input and completes the draft', async () => {
     bookBibleDraftStore.write(tmp, {
       index: 1,
