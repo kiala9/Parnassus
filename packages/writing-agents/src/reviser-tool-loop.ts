@@ -358,17 +358,52 @@ function describeToolCalls(calls: readonly ToolCall[]): string {
     .join("\n\n");
 }
 
-type ReviserToolMode = "range" | "semantic";
+type ReviserToolMode = "range" | "semantic" | "semantic_codex_entries";
 
-function detectReviserToolMode(toolHost: AgentToolHost): ReviserToolMode {
+/** Scalar character fields writable via write_field (mirrors contracts whitelist). */
+const CODEX_CHARACTER_FIELD_LIST =
+  "name | description | notes | data.role | data.currentLocation | data.currentState | data.contrastDetail | data.legacyRoleContent";
+
+function detectReviserToolMode(
+  toolHost: AgentToolHost,
+): ReviserToolMode {
   const names = new Set((toolHost.tools ?? []).map((tool) => tool.name));
   if (names.has("write_field") || names.has("insert_list_item") || names.has("delete_list_item")) {
+    // Draft text is the native codex_entries JSON section when the host
+    // opened a character-card semantic session (Phase 1 foundation).
+    if (isCodexEntriesDraftText(toolHost.draft.text)) {
+      return "semantic_codex_entries";
+    }
     return "semantic";
   }
   return "range";
 }
 
+/**
+ * True when draft is a JSON array of {id, kind, …} Architect codex entries
+ * (including empty []). Hook/volume/story sentinel docs are never JSON arrays
+ * of entry objects, so V1 structured semantic sessions stay on "semantic".
+ */
+export function isCodexEntriesDraftText(text: string): boolean {
+  try {
+    const raw: unknown = JSON.parse(text);
+    if (!Array.isArray(raw)) return false;
+    return raw.every(
+      (entry) =>
+        entry !== null
+        && typeof entry === "object"
+        && typeof (entry as { id?: unknown }).id === "string"
+        && typeof (entry as { kind?: unknown }).kind === "string",
+    );
+  } catch {
+    return false;
+  }
+}
+
 function textOnlyNudgeMessage(mode: ReviserToolMode): string {
+  if (mode === "semantic_codex_entries") {
+    return "你刚才的回复没有调用任何工具，纯文本会被丢弃。请继续用 write_field 修改 draft 内角色词条字段（target 必须精确等于 issue.semanticTarget）；每次调用必须同时回传最新 baselineRevision 与 contentHash；禁止 insert_list_item / delete_list_item / 创建删除词条；如果修改已全部完成，调用 finish_revision 收尾。不要输出说明文字。";
+  }
   if (mode === "semantic") {
     return "你刚才的回复没有调用任何工具，纯文本会被丢弃。请继续用语义编辑工具（write_field / insert_list_item / delete_list_item）修改草稿；每次调用必须同时回传最新 baselineRevision（= 上一次成功结果的 revision）与 contentHash（= 上一次成功结果的 contentHash）；如果修改已全部完成，调用 finish_revision 收尾。不要输出说明文字。";
   }
@@ -382,6 +417,27 @@ function buildToolLoopSystemPrompt(hostNeutral: boolean, mode: ReviserToolMode):
   const wholeDocument = hostNeutral ? "全文" : "全章";
   const rewriteScope = hostNeutral ? "整份文稿" : "整章";
   const bodyNoun = hostNeutral ? "全文正文" : "整章正文";
+  if (mode === "semantic_codex_entries") {
+    return [
+      "你是一名中文网文改稿编辑，通过语义编辑工具对设定稿 draft 内的 V2 codex_entries（角色词条 JSON）做定点修改。",
+      "",
+      "规则：",
+      "1. **只改 draft**：write_field 只更新当前会话草稿中的词条字段；不得假设已写入 runtime CodexStore / 正典秘典。",
+      "2. 只允许工具：write_field + finish_revision。**禁止** insert_list_item / delete_list_item；**禁止** 创建/删除整条词条；**禁止** 修改 kind≠character 的词条（world_rule / cheat / glossary / secret 一律拒绝）；禁止 replace_range / insert / delete 范围工具。",
+      "3. **两段 CAS**：每次 mutation 必须同时携带 baselineRevision 与 contentHash。首次用任务给出的 currentBaselineRevision / currentContentHash；之后必须用上一次成功工具结果返回的 revision / contentHash。任一过期 → stale_content/conflict。",
+      "4. write_field 的 target 必须**精确等于** issue.semanticTarget，形状：",
+      "   {\"section\":\"codex_entries\",\"entryId\":\"…\",\"kind\":\"character\",\"field\":…}",
+      `   field 仅允许：${CODEX_CHARACTER_FIELD_LIST}。`,
+      "   禁止编造 entryId、禁止改 field 白名单外字段、禁止把 target 改到其他词条。",
+      "5. **每轮助手消息只允许一次** write_field。finish_revision 仅在全部修改完成、且已消费最后一次 mutation 结果后单独调用。",
+      "6. 每个编辑操作在 issueIds 里标注它服务的 issue id（来自给定子集，不得扩展）。",
+      "7. 只处理给定的 issue 子集；做最小必要修改，不要重写整份 codex_entries 数组。",
+      "8. 全部修改完成后必须调用 finish_revision 收尾，列出已修复的 issue id。",
+      "9. 不要输出修改说明、issue 清单、词条 JSON 全文或任何解释性文字——一切信息通过工具参数表达。",
+      "10. 工具结果的 applied 字段列出你已应用的全部修改。每个 issue 修复一次就够了。",
+      "11. 如果判断无需修改，调用 finish_revision，fixedIssueIds 留空，并在 summary 中给出非空原因。",
+    ].join("\n");
+  }
   if (mode === "semantic") {
     return [
       `你是一名中文网文改稿编辑，通过语义编辑工具对结构化${documentNoun}做定点修改。`,
@@ -433,6 +489,16 @@ function buildToolLoopUserMessage(
     "## 待处理 issue 子集（只处理这些，不许扩展）",
     formatIssues(input.issues),
   ];
+  if (mode === "semantic_codex_entries") {
+    lines.push(
+      "",
+      "## codex_entries 约束（本 session）",
+      "- 草稿是 V2 codex_entries JSON（draft only，非 runtime CodexStore）",
+      "- target 必须精确等于 issue.semanticTarget（section=codex_entries, kind=character）",
+      `- 可写 field：${CODEX_CHARACTER_FIELD_LIST}`,
+      "- 禁止创建/删除词条；禁止改非 character 词条；禁止 insert_list_item / delete_list_item",
+    );
+  }
   if (input.chapterMemo) {
     lines.push("", "## 章节备忘（参考，不得改写它）", input.chapterMemo);
   }
@@ -448,7 +514,7 @@ function buildToolLoopUserMessage(
     "## 草稿正文",
     toolHost.draft.text,
     "",
-    mode === "semantic"
+    mode === "semantic" || mode === "semantic_codex_entries"
       ? "通过语义工具完成修改（每次回传 contentHash），最后调用 finish_revision。不要输出任何正文或解释。"
       : "通过工具完成修改，最后调用 finish_revision。不要输出任何正文或解释。",
   );

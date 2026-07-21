@@ -41,6 +41,7 @@ function buildHarness(replies: ScriptedReply[], opts: {
   readonly continuationFrom?: string;
   readonly hangUntilAbort?: boolean;
   readonly tools?: readonly Tool[];
+  readonly draftText?: string;
 } = {}): {
   ctx: AgentContext;
   requests: AgentRuntimeRequest[];
@@ -76,14 +77,15 @@ function buildHarness(replies: ScriptedReply[], opts: {
       sessionId: "session-mock",
     };
   };
-  const scratch = createDraftEditScratch({ attemptId: "attempt-rev-1", text: DRAFT_TEXT });
+  const draftText = opts.draftText ?? DRAFT_TEXT;
+  const scratch = createDraftEditScratch({ attemptId: "attempt-rev-1", text: draftText });
   const toolHost: AgentToolHost = {
     attemptId: "attempt-rev-1",
     draft: {
       chapter: 7,
       attemptId: "attempt-base-1",
-      revision: draftRevision(DRAFT_TEXT),
-      text: DRAFT_TEXT,
+      revision: draftRevision(draftText),
+      text: draftText,
       path: ".swarm/drafts/0007/draft.md",
     },
     tools: opts.tools ?? DRAFT_EDIT_TOOLS,
@@ -565,5 +567,102 @@ describe("runReviserToolLoop — conversation fidelity (anti duplicate-insert)",
     )).toBe(true);
     expect(allUser.some((c) => c.includes("replace_range / insert / delete"))).toBe(false);
     expect(nudge.length).toBeGreaterThanOrEqual(0);
+  });
+
+  it("codexEntries character draft session gets draft-only exact-target constraints", async () => {
+    const codexDraft = JSON.stringify(
+      [
+        {
+          id: "codex:character:shen",
+          kind: "character",
+          name: "沈砚",
+          data: {
+            role: "protagonist",
+            behavioralConstraints: [],
+            knownInfo: [],
+            unknownInfo: [],
+          },
+        },
+        {
+          id: "codex:world_rule:qi",
+          kind: "world_rule",
+          name: "气息上限",
+          data: { ruleType: "general", scope: "universal", constraints: [] },
+        },
+      ],
+      null,
+      2,
+    );
+    const { ctx, requests } = buildHarness(
+      [
+        { content: "想一下" },
+        { toolCalls: [finishCall("f-codex")] },
+      ],
+      { tools: SEMANTIC_BOOK_BIBLE_TOOLS, draftText: codexDraft },
+    );
+    await runReviserToolLoop(
+      {
+        ...buildInput(),
+        documentLabel: "设定稿 · 秘典词条",
+        issues: [{
+          id: "mk-char-name",
+          severity: "warn",
+          dimension: "character",
+          description: "角色名含糊",
+          suggestion: "写清本名",
+        }],
+      },
+      ctx,
+    );
+
+    const system = requests[0]?.messages.find((m) => m.role === "system")?.content ?? "";
+    const firstUser = requests[0]?.messages.find((m) => m.role === "user")?.content ?? "";
+    expect(system).toContain("codex_entries");
+    expect(system).toContain("只改 draft");
+    expect(system).toContain("CodexStore");
+    expect(system).toContain("issue.semanticTarget");
+    expect(system).toContain('kind":"character"');
+    expect(system).toContain("data.role");
+    expect(system).toContain("data.currentLocation");
+    expect(system).toContain("insert_list_item");
+    expect(system).toContain("delete_list_item");
+    expect(system).toMatch(/\*\*禁止\*\* insert_list_item|\*\*禁止\*\*.*insert_list_item/);
+    expect(system).toMatch(/禁止.*创建|创建\/删除整条词条/);
+    expect(system).toMatch(/world_rule|非 character|kind≠character/);
+    // Must not use the generic Hook/volume list mutation framing as the primary path
+    expect(system).not.toContain("keyResults[index] / pacingPrinciples[index]");
+
+    expect(firstUser).toContain("toolMode: semantic_codex_entries");
+    expect(firstUser).toContain("codex_entries 约束");
+    expect(firstUser).toContain("draft only");
+    expect(firstUser).toContain("data.role");
+    expect(firstUser).toContain(codexDraft);
+
+    const allUser = requests.flatMap((r) =>
+      r.messages.filter((m) => m.role === "user").map((m) => m.content),
+    );
+    // Text-only nudge for codex: write_field + exact target; forbids list tools
+    expect(allUser.some((c) =>
+      c.includes("write_field")
+      && c.includes("issue.semanticTarget")
+      && c.includes("insert_list_item")
+      && c.includes("禁止"),
+    )).toBe(true);
+  });
+
+  it("Hook/volume semantic sessions keep list-mutation prompt (not codex character rules)", async () => {
+    const { ctx, requests } = buildHarness(
+      [{ toolCalls: [finishCall("f-vol")] }],
+      { tools: SEMANTIC_BOOK_BIBLE_TOOLS },
+    );
+    await runReviserToolLoop(
+      { ...buildInput(), documentLabel: "设定稿 · 卷纲" },
+      ctx,
+    );
+    const system = requests[0]?.messages.find((m) => m.role === "system")?.content ?? "";
+    expect(system).toContain("insert_list_item");
+    expect(system).toContain("keyResults");
+    expect(system).not.toContain("semantic_codex_entries");
+    expect(system).not.toContain("data.currentLocation");
   });
 });
