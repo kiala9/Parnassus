@@ -1718,6 +1718,71 @@ describe('ArchitectWorkshop audit navigation', () => {
     })
   })
 
+  it('launches Codex AI revise from the portal description issue card with native section route', async () => {
+    installMusesMocks(makeV2DraftWithCodexMarker(codexDescriptionNavigationIssue))
+    const pipeline = window.muses!.pipeline
+    vi.mocked(pipeline.startBookBibleRevisionStream).mockResolvedValue({
+      sessionId: 'sess-codex-description',
+      baselineRevision: 'baseline-codex-description',
+      issueId: 'codex-description-navigation-target',
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
+    })
+
+    const { container } = renderWorkshop()
+
+    await within(container).findByTestId('architect-codex-draft-panel')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    await userEvent.click(
+      await within(host).findByRole('button', { name: /Codex 角色描述字段定位/ }),
+    )
+
+    const codexSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="codexEntries"]',
+    )
+    if (!codexSlide) throw new Error('Missing codexEntries slide')
+
+    await waitFor(() => {
+      expect(codexSlide).not.toHaveAttribute('inert')
+      const descriptionHost = codexSlide.querySelector<HTMLElement>(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
+      )
+      expect(descriptionHost).toHaveClass('is-semantic-target')
+    })
+
+    const annotBtn = within(codexSlide).getByRole('button', {
+      name: /打开批注模式|关闭批注模式/,
+    })
+    fireEvent.pointerEnter(annotBtn)
+    const rail = within(codexSlide).getByRole('complementary', { name: /codexEntries 评论/ })
+    await waitFor(() => {
+      expect(rail).toHaveAttribute('data-open', 'true')
+    })
+
+    const aiButton = within(rail).getByRole('button', { name: 'AI 改' })
+    await waitFor(() => expect(aiButton).toBeEnabled())
+    await userEvent.click(aiButton)
+
+    await waitFor(() => {
+      expect(pipeline.startBookBibleRevisionStream).toHaveBeenCalledWith({
+        bookId: 'book-1',
+        draftIndex: 1,
+        baseRevision: 2,
+        section: 'codexEntries',
+        issueId: 'codex-description-navigation-target',
+      })
+    })
+
+    const descriptionHost = codexSlide.querySelector<HTMLElement>(
+      '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
+    )
+    expect(descriptionHost).toHaveClass('is-semantic-target')
+  })
+
   it('opens the owning volume and target block from an Audit issue without ancestor scrolling', async () => {
     installMusesMocks(makeDraftWithVolumeMarker())
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView')
