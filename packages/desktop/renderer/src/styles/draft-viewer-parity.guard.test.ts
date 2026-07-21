@@ -22,7 +22,7 @@ const mockup = readFileSync(
   'utf8',
 )
 
-const MOCKUP_SHA = '5a29e459a3ba48f1d7ae0f5fce81e54b9d657493ca1451f2a7e208ea96c73287'
+const MOCKUP_SHA = '890d58733f75ea467ff296aa9c1434b2f97595cdb5c8200013b31d4b04601d09'
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -47,7 +47,7 @@ function expectDeclarations(selector: string, declarations: readonly string[]): 
 
 describe('G1R Draft Viewer frozen source', () => {
   it('pins the selected mockup and its required source selectors', () => {
-    expect(createHash('sha256').update(mockup).digest('hex')).toBe(MOCKUP_SHA)
+    expect(createHash('sha256').update(mockup.replace(/\r\n/g, '\n')).digest('hex')).toBe(MOCKUP_SHA)
     for (const selector of [
       '.cvo-workshop-body',
       '.cvo-viewer',
