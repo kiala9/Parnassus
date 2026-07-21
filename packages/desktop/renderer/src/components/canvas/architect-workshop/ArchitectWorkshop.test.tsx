@@ -390,6 +390,14 @@ const CODEX_DRIFT_ENTRIES = [
   ...CODEX_NAV_ENTRIES,
 ]
 const CODEX_DRIFT_RAW = serializeArchitectCodexEntries(CODEX_DRIFT_ENTRIES)
+/** Same entryId+field; description value changed so evidence/trusted remint must fail. */
+const CODEX_VALUE_DRIFT_ENTRIES = [
+  {
+    ...CODEX_NAV_ENTRIES[0]!,
+    description: '改写后的新描述',
+  },
+]
+const CODEX_VALUE_DRIFT_RAW = serializeArchitectCodexEntries(CODEX_VALUE_DRIFT_ENTRIES)
 function codexNavFieldRange(field: 'name' | 'data.role' | 'description') {
   const range = parseArchitectCodexEntries(CODEX_NAV_RAW).sourceMap.entries.find(
     (entry) => (
@@ -2029,6 +2037,107 @@ describe('ArchitectWorkshop audit navigation', () => {
     expect(
       codexSlide.querySelector(
         '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="name"]',
+      ),
+    ).not.toHaveClass('is-semantic-target')
+  })
+
+  it('fail-closes Codex description locate when the target description value drifts', async () => {
+    expect(stableContentHash(CODEX_VALUE_DRIFT_RAW)).not.toBe(stableContentHash(CODEX_NAV_RAW))
+    expect(codexDescriptionNavigationIssue.semanticTarget).toEqual({
+      section: 'codex_entries',
+      entryId: 'codex:character:shen',
+      kind: 'character',
+      field: 'description',
+    })
+    expect(codexDescriptionNavigationIssue.semanticTargetAvailable).not.toBe(false)
+
+    installMusesMocks(makeV2DraftWithCodexMarker(codexDescriptionNavigationIssue))
+    const pipeline = window.muses!.pipeline
+    vi.mocked(pipeline.startBookBibleRevisionStream).mockResolvedValue({
+      sessionId: 'sess-codex-value-drift',
+      baselineRevision: 'baseline-codex-value-drift',
+      issueId: 'codex-description-navigation-target',
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
+    })
+
+    const { container } = renderWorkshop()
+    await within(container).findByTestId('architect-codex-draft-panel')
+
+    // Working edit: live description changes; editState.original keeps marker provenance
+    // so evidence migration fails and trusted Codex remint rejects the new token.
+    await userEvent.click(within(container).getByRole('tab', { name: /Codex 草稿/ }))
+    await userEvent.click(within(container).getByRole('button', { name: '编辑 codexEntries' }))
+    await userEvent.click(within(container).getByTestId('acd-row-codex:character:shen'))
+    const descriptionInput = await within(container).findByTestId('acd-description-input')
+    expect(descriptionInput).toHaveValue('外冷内热的仵作')
+    fireEvent.change(descriptionInput, {
+      target: { value: CODEX_VALUE_DRIFT_ENTRIES[0]!.description },
+    })
+    expect(descriptionInput).toHaveValue('改写后的新描述')
+    await userEvent.click(within(container).getByRole('button', { name: '结束编辑 codexEntries' }))
+
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+
+    const driftedCard = await within(host).findByRole('button', {
+      name: /Codex 角色描述字段定位/,
+    })
+    expect(driftedCard).toHaveTextContent('内容已变更')
+    await userEvent.click(driftedCard)
+
+    const codexSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="codexEntries"]',
+    )
+    if (!codexSlide) throw new Error('Missing codexEntries slide')
+
+    await waitFor(() => {
+      expect(codexSlide).not.toHaveAttribute('inert')
+      expect(codexSlide.querySelector('.is-semantic-target')).toBeNull()
+    })
+
+    const annotBtn = within(codexSlide).getByRole('button', {
+      name: /打开批注模式|关闭批注模式/,
+    })
+    fireEvent.pointerEnter(annotBtn)
+    const rail = within(codexSlide).getByRole('complementary', { name: /codexEntries 评论/ })
+    await waitFor(() => {
+      expect(rail).toHaveAttribute('data-open', 'true')
+    })
+
+    expect(within(rail).getByText('内容已变更，请保存并重审后重新定位')).toBeInTheDocument()
+    const aiButton = within(rail).getByRole('button', { name: 'AI 改' })
+    expect(aiButton).toBeDisabled()
+    await userEvent.click(aiButton)
+
+    expect(pipeline.startBookBibleRevisionStream).not.toHaveBeenCalled()
+
+    const entryRow = within(codexSlide).getByTestId('acd-row-codex:character:shen')
+    await userEvent.click(entryRow)
+    await waitFor(() => {
+      expect(
+        codexSlide.querySelector(
+          '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
+        ),
+      ).not.toBeNull()
+    })
+    expect(codexSlide.querySelector('.is-semantic-target')).toBeNull()
+    expect(
+      codexSlide.querySelector(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
+      ),
+    ).not.toHaveClass('is-semantic-target')
+    expect(
+      codexSlide.querySelector(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="name"]',
+      ),
+    ).not.toHaveClass('is-semantic-target')
+    expect(
+      codexSlide.querySelector(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="data.role"]',
       ),
     ).not.toHaveClass('is-semantic-target')
   })
