@@ -154,12 +154,11 @@ function startSession(
   markerIssue: MarkerIssue = issue,
   sessionId = 'session-1',
 ): void {
-  const section = markerIssue.section as 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks' | 'codexEntries'
   act(() => {
     harness.result.current.marker.dispatch({
       type: 'START_AI_REVISE',
       issueId: markerIssue.id,
-      section: section as 'storyFrame' | 'volumeMap' | 'roles' | 'bookRules' | 'pendingHooks',
+      section: markerIssue.section,
       sessionId,
       baselineRevision: 'baseline-1',
     })
@@ -289,6 +288,7 @@ describe('useSectionRewrite', () => {
 
     expect(harness.result.current.rewrite.slot).toMatchObject({
       issueId: 'codex-1',
+      section: 'codexEntries',
       phase: 'done',
       terminalStatus: 'complete',
       changes: [],

@@ -1,8 +1,5 @@
 import { useRef } from 'react'
-import type {
-  EditableField,
-  MarkerIssue,
-} from '../../../../../shared/ipc-contract'
+import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import type { WorkshopSectionId } from '../../../../../shared/bookbible-draft-content'
 import { MarkerIssueCard, type IssueStatus } from './MarkerIssueCard'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
@@ -32,14 +29,6 @@ export interface SectionIssueCardProps {
   onLocatePresentation?: () => void
 }
 
-/**
- * Marker revision reducer still keys sessions by EditableField (no codexEntries).
- * Stream IPC already accepts WorkshopSectionId — cast only at reducer boundaries.
- */
-function asRevisionEditable(section: WorkshopSectionId): EditableField {
-  return section as EditableField
-}
-
 export function SectionIssueCard({
   issue,
   status,
@@ -65,11 +54,8 @@ export function SectionIssueCard({
   const baseRevision = markerState?.mode === 'loaded' ? markerState.revision : null
   const revisionSection: WorkshopSectionId | null =
     issue.section === field ? field : null
-  const revisionEditable = revisionSection
-    ? asRevisionEditable(revisionSection)
-    : null
-  const sectionSession = markerState?.mode === 'loaded' && revisionEditable
-    ? markerState.revisions[revisionEditable]
+  const sectionSession = markerState?.mode === 'loaded' && revisionSection
+    ? markerState.revisions[revisionSection]
     : undefined
 
   const structuredSemantic = isStructuredSemanticIssue(issue)
@@ -90,7 +76,6 @@ export function SectionIssueCard({
   const canDriveSession =
     (rangeAiSection || semanticAiSection) &&
     revisionSection !== null &&
-    revisionEditable !== null &&
     bookId !== undefined &&
     draftIndex !== null &&
     baseRevision !== null &&
@@ -151,7 +136,6 @@ export function SectionIssueCard({
     if (
       !canDriveSession
       || !revisionSection
-      || !revisionEditable
       || !bookId
       || draftIndex === null
       || baseRevision === null
@@ -178,7 +162,7 @@ export function SectionIssueCard({
       if (!started) throw new Error('改写未能启动')
       const latest = markerStateRef.current
       const latestSectionSession = latest?.mode === 'loaded'
-        ? latest.revisions[revisionEditable]
+        ? latest.revisions[revisionSection]
         : undefined
       if (
         latestSectionSession &&
@@ -227,7 +211,7 @@ export function SectionIssueCard({
       dispatch({
         type: 'START_AI_REVISE',
         issueId: started.issueId,
-        section: revisionEditable,
+        section: revisionSection,
         sessionId: started.sessionId,
         baselineRevision: started.baselineRevision,
         status: started.status,
@@ -240,7 +224,7 @@ export function SectionIssueCard({
       dispatch({
         type: 'START_AI_REVISE',
         issueId: issue.id,
-        section: revisionEditable,
+        section: revisionSection,
         sessionId,
         baselineRevision: '',
       })

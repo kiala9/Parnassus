@@ -1,7 +1,7 @@
 import { computeStructuredSectionAnchor } from '@muses/writing-contracts'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import { reanchorSemanticMarkerIssue } from '../../../../../shared/semantic-marker-live-reanchor'
-import type { EditableField } from './draft-edit-reducer'
+import type { WorkshopSectionId } from '../../../../../shared/bookbible-draft-content'
 
 /**
  * Live-align section issues for rendering.
@@ -12,7 +12,7 @@ import type { EditableField } from './draft-edit-reducer'
 export function reanchorSectionIssues(
   issues: readonly MarkerIssue[],
   sectionText: string,
-  field: EditableField | 'codexEntries',
+  field: WorkshopSectionId,
   markerSourceText: string = sectionText,
 ): readonly MarkerIssue[] {
   return issues.map((issue) => {

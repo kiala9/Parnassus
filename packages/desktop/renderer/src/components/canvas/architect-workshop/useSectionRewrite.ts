@@ -9,20 +9,17 @@ import type {
   RxView,
 } from '../../right-sidebar/transcript/boards/redaction-lifecycle'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
-import type { EditableField } from './marker-revision-reducer'
+import type { WorkshopSectionId } from '../../../../../shared/bookbible-draft-content'
 import { describeAcceptFormatFailure } from './format-report-ui'
 import type { BookBibleFormatReport } from '@muses/writing-formats'
 import { isStructuredSemanticIssue } from './semantic-marker-target'
-
-/** Stream sections include V2 Codex; reducer keys lag EditableField. */
-export type SectionRewriteField = EditableField | 'codexEntries'
 
 export interface SectionRewriteSlot {
   issueId: string
   sessionId: string
   /** Compatibility identity for the shared Rx presentation. */
   streamId: string
-  section: EditableField
+  section: WorkshopSectionId
   phase: 'streaming' | 'done' | 'error'
   terminalStatus: 'complete' | 'error' | 'aborted' | null
   changes: readonly SectionRevisionChange[]
@@ -63,7 +60,7 @@ type AcceptSurfaceError = {
 }
 
 export function useSectionRewrite(args: {
-  field: SectionRewriteField
+  field: WorkshopSectionId
   issues: readonly MarkerIssue[]
   bookId?: string
   onContentAccepted?: (content: string, saveSeq: number) => void
@@ -77,9 +74,8 @@ export function useSectionRewrite(args: {
   const [view, setView] = useState<RxView>('new')
   const [acceptError, setAcceptError] = useState<AcceptSurfaceError | null>(null)
   const busyRef = useRef<string | null>(null)
-  const revisionKey = args.field as EditableField
   const current = markerState?.mode === 'loaded'
-    ? markerState.revisions[revisionKey] ?? null
+    ? markerState.revisions[args.field] ?? null
     : null
   const issue = useMemo(
     () => args.issues.find((candidate) => candidate.id === current?.issueId),

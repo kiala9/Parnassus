@@ -7,12 +7,20 @@ import type {
   SectionRevisionChange,
   EditableField,
 } from '../../../../../shared/ipc-contract'
+import type { WorkshopSectionId } from '../../../../../shared/bookbible-draft-content'
 
 export type { EditableField } from '../../../../../shared/ipc-contract'
+export type { WorkshopSectionId } from '../../../../../shared/bookbible-draft-content'
+
+/**
+ * Batch revise is V1 five-axis only — never includes `codexEntries`.
+ * Single-issue AI revise sessions use WorkshopSectionId (incl. Codex).
+ */
+export type BatchRevisionSectionId = EditableField
 
 export interface RevisionSessionState {
   issueId: string
-  section: EditableField
+  section: WorkshopSectionId
   sessionId: string
   baselineRevision: string
   startedAt: number
@@ -24,7 +32,7 @@ export interface RevisionSessionState {
 }
 
 export interface BatchSectionProgress {
-  section: EditableField
+  section: BatchRevisionSectionId
   status: 'pending' | 'in-flight' | 'complete' | 'error' | 'aborted'
   completedIssueIds: readonly string[]
 }
@@ -41,7 +49,7 @@ export interface CheckedIssues {
   ids: readonly string[]
 }
 
-export type RevisionSessionsBySection = Partial<Record<EditableField, RevisionSessionState>>
+export type RevisionSessionsBySection = Partial<Record<WorkshopSectionId, RevisionSessionState>>
 
 type PendingRevisionEvent =
   | {
@@ -102,7 +110,7 @@ export type MarkerRevisionAction =
   | {
       type: 'START_AI_REVISE'
       issueId: string
-      section: EditableField
+      section: WorkshopSectionId
       sessionId: string
       baselineRevision: string
       status?: BookBibleRevisionPhase
@@ -114,7 +122,7 @@ export type MarkerRevisionAction =
   | {
       type: 'AI_REVISE_FAILED'
       issueId: string
-      section: EditableField
+      section: WorkshopSectionId
       sessionId: string
       baselineRevision: string
       reason: string
@@ -126,19 +134,20 @@ export type MarkerRevisionAction =
       type: 'START_BATCH'
       batchId: string
       issueIds: readonly string[]
-      sections: readonly EditableField[]
+      /** V1-only; Codex is single-issue revise, not batch. */
+      sections: readonly BatchRevisionSectionId[]
     }
   | {
       type: 'BATCH_PROGRESS'
       batchId: string
-      section: EditableField
+      section: BatchRevisionSectionId
       issueId: string
       delta?: string
     }
   | {
       type: 'BATCH_SECTION_DONE'
       batchId: string
-      section: EditableField
+      section: BatchRevisionSectionId
       status: 'complete' | 'error' | 'aborted'
     }
   | { type: 'BATCH_DONE'; batchId: string; status: 'complete' | 'aborted' | 'error' }
@@ -157,11 +166,12 @@ export function isLocked(state: MarkerRevisionState): boolean {
 
 export function isLockedForSection(
   state: MarkerRevisionState,
-  section: EditableField,
+  section: WorkshopSectionId,
 ): boolean {
   if (state.mode !== 'loaded') return false
   const status = state.revisions[section]?.status
   if (status === 'running' || status === 'reviewing') return true
+  // Batch lock is V1-only; codexEntries never appears in batch.sections.
   return state.batch?.sections.some((sec) => sec.section === section) ?? false
 }
 
@@ -439,9 +449,9 @@ export function markerRevisionReducer(
 function locateSession(
   sessions: RevisionSessionsBySection,
   sessionId: string,
-): { section: EditableField; session: RevisionSessionState } | null {
+): { section: WorkshopSectionId; session: RevisionSessionState } | null {
   for (const [section, session] of Object.entries(sessions) as Array<[
-    EditableField,
+    WorkshopSectionId,
     RevisionSessionState | undefined,
   ]>) {
     if (session?.sessionId === sessionId) return { section, session }
@@ -451,7 +461,7 @@ function locateSession(
 
 function withoutSection(
   sessions: RevisionSessionsBySection,
-  section: EditableField,
+  section: WorkshopSectionId,
 ): RevisionSessionsBySection {
   const next = { ...sessions }
   delete next[section]

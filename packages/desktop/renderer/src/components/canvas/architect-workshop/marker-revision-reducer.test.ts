@@ -214,6 +214,63 @@ describe('markerRevisionReducer locks', () => {
     expect(isLockedForSection(batched, 'roles')).toBe(true)
     expect(isLockedForSection(batched, 'bookRules')).toBe(true)
     expect(isLockedForSection(batched, 'storyFrame')).toBe(false)
+    // Batch is V1-only — Codex never participates in batch lock.
+    expect(isLockedForSection(batched, 'codexEntries')).toBe(false)
+  })
+
+  it('stores a codexEntries single-issue revise session without EditableField cast', () => {
+    const codexIssue: MarkerIssue = {
+      id: 'codex-1',
+      dimension: '角色',
+      severity: 'warn',
+      section: 'codexEntries',
+      evidence: '沈白',
+      description: '名称需更鲜明',
+      suggestion: '收束命名',
+      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+    }
+    const withCodex = reduce(
+      { mode: 'idle' },
+      {
+        type: 'MARKERS_LOADED',
+        draftIndex: 0,
+        revision: 1,
+        markerResult: { ...markerResult, issues: [codexIssue] },
+        issueStates: { 'codex-1': 'open' },
+      },
+    )
+    const started = reduce(withCodex, {
+      type: 'START_AI_REVISE',
+      issueId: 'codex-1',
+      section: 'codexEntries',
+      sessionId: 'session-codex',
+      baselineRevision: 'baseline-1',
+    })
+    expect(started.mode).toBe('loaded')
+    if (started.mode !== 'loaded') return
+    expect(started.revisions.codexEntries).toMatchObject({
+      issueId: 'codex-1',
+      section: 'codexEntries',
+      sessionId: 'session-codex',
+      status: 'running',
+    })
+    expect(isLockedForSection(started, 'codexEntries')).toBe(true)
+    expect(isLockedForSection(started, 'roles')).toBe(false)
+
+    const failed = reduce(started, {
+      type: 'AI_REVISE_FAILED',
+      issueId: 'codex-1',
+      section: 'codexEntries',
+      sessionId: 'session-codex',
+      baselineRevision: 'baseline-1',
+      reason: 'boom',
+    })
+    expect(failed.mode).toBe('loaded')
+    if (failed.mode !== 'loaded') return
+    expect(failed.revisions.codexEntries).toMatchObject({
+      status: 'failed',
+      reason: 'boom',
+    })
   })
 })
 
