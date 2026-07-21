@@ -425,6 +425,32 @@ function canTrustedStoryFrameFieldRemint(
   return JSON.stringify(omitTargetField(markerCard)) === JSON.stringify(omitTargetField(liveCard))
 }
 
+/**
+ * Trusted remint for V2 character field targets when JSON key order/spacing
+ * drifts but the same entryId+field value token is unchanged.
+ */
+function canTrustedCodexCharacterFieldRemint(
+  previousTarget: BookBibleSemanticTarget,
+  markerSourceText: string,
+  sectionText: string,
+): boolean {
+  if (previousTarget.section !== 'codex_entries' || previousTarget.kind !== 'character') {
+    return false
+  }
+  try {
+    const markerMap = parseArchitectCodexEntries(markerSourceText).sourceMap
+    const liveMap = parseArchitectCodexEntries(sectionText).sourceMap
+    const markerEntry = findSourceMapEntry(markerMap, previousTarget)
+    const liveEntry = findSourceMapEntry(liveMap, previousTarget)
+    if (!markerEntry || !liveEntry) return false
+    const markerVal = markerSourceText.slice(markerEntry.range.from, markerEntry.range.to)
+    const liveVal = sectionText.slice(liveEntry.range.from, liveEntry.range.to)
+    return markerVal === liveVal
+  } catch {
+    return false
+  }
+}
+
 function findSourceMapEntry(
   sourceMap: BookBibleFormatSourceMap,
   target: BookBibleSemanticTarget,
@@ -563,7 +589,7 @@ function tryExactEvidenceMigration(
     && stableContentHash(markerSourceText) === issue.semanticSourceHash
   ) {
     const markerSourceMap = parseLiveSourceMap(
-      issue.section as 'pendingHooks' | 'volumeMap' | 'storyFrame',
+      issue.section as 'pendingHooks' | 'volumeMap' | 'storyFrame' | 'codexEntries',
       markerSourceText,
     )
     if (!markerSourceMap) return null
@@ -653,7 +679,9 @@ function tryTrustedMarkerSourceRemint(
       ? canTrustedHookFieldRemint(previousTarget, markerSourceText, sectionText)
       : previousTarget.section === 'story_frame'
         ? canTrustedStoryFrameFieldRemint(previousTarget, markerSourceText, sectionText)
-        : canTrustedVolumeFieldRemint(previousTarget, markerSourceText, sectionText)
+        : previousTarget.section === 'codex_entries'
+          ? canTrustedCodexCharacterFieldRemint(previousTarget, markerSourceText, sectionText)
+          : canTrustedVolumeFieldRemint(previousTarget, markerSourceText, sectionText)
     if (!identitySupported) return null
     return remintIssue(issue, sectionText, liveHash, previousTarget, liveSourceMap)
   }

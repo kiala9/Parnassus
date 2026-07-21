@@ -12,12 +12,15 @@ import {
 } from '@muses/writing-core'
 import {
   encodeStoryFrameDocumentV2,
+  parseArchitectCodexEntries,
   parseHookDocument,
   parseVolumeMapDocument,
+  serializeArchitectCodexEntries,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
 } from '@muses/writing-formats'
+import { readWorkshopSection } from '../../shared/bookbible-draft-content.js'
 import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
@@ -2534,5 +2537,157 @@ describe('bookbible native reviser coordinator', () => {
     expect(reused.lastOpIndex).toBe(0)
     expect(reused.done).toBeInstanceOf(Promise)
     await reused.done
+  })
+
+  it('V2 codexEntries e2e: exact native JSON target write_field → reviewing → accept only that character field', async () => {
+    const codexJson = serializeArchitectCodexEntries([
+      {
+        id: 'codex:character:shen',
+        kind: 'character',
+        name: '沈砚',
+        data: {
+          role: 'protagonist',
+          behavioralConstraints: ['不与王长老正面冲突'],
+          knownInfo: [],
+          unknownInfo: [],
+          currentLocation: '山门',
+        },
+      },
+      {
+        id: 'codex:glossary:lingmai',
+        kind: 'glossary',
+        name: '灵脉',
+        data: { fields: { definition: '天地灵气运行的通道' } },
+      },
+    ])
+    const base = v2Content({ codex_entries: parseArchitectCodexEntries(codexJson).document })
+    const sectionText = readWorkshopSection(base, 'codexEntries')
+    const liveHash = stableContentHash(sectionText)
+    const map = parseArchitectCodexEntries(sectionText).sourceMap
+    const nameEntry = map.entries.find((row) => (
+      row.target.section === 'codex_entries'
+      && row.target.kind === 'character'
+      && row.target.field === 'name'
+    ))!
+    const codexIssue: MarkerIssue = {
+      id: 'mk-codex-name',
+      dimension: '角色',
+      severity: 'warn',
+      section: 'codexEntries',
+      evidence: '沈砚',
+      description: '角色名可强化',
+      suggestion: '加称号',
+      anchor: {
+        matchQuality: 'exact',
+        charStart: nameEntry.range.from,
+        charEnd: nameEntry.range.to,
+      },
+      semanticTargetAvailable: true,
+      semanticTarget: nameEntry.target,
+      semanticSourceHash: liveHash,
+    }
+
+    bookBibleDraftStore.write(tmpRoot, {
+      index: 1,
+      architectOutput: base,
+      auditReport: null,
+      status: 'pending',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      revisions: [{
+        version: 1,
+        label: 'V2',
+        content: base,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+        markerResult: {
+          issues: [codexIssue],
+          runId: 'marker-codex',
+          generatedAt: '2026-06-14T00:00:00.000Z',
+          model: 'marker',
+          provider: 'test',
+          promptRef: 'marker',
+          markerStatus: 'complete',
+        },
+      }],
+      activeRevision: 1,
+    })
+
+    const { runtime, requests } = runtimeWithScript([
+      {
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'call-1',
+          name: 'write_field',
+          arguments: {
+            baselineRevision: draftRevision(sectionText),
+            contentHash: liveHash,
+            target: codexIssue.semanticTarget,
+            value: '沈砚·观风',
+            issueIds: ['mk-codex-name'],
+            summary: '改角色名',
+          },
+        } as ToolCall],
+      },
+      {
+        toolCalls: [finishCall('call-2', ['mk-codex-name'], '完成秘典词条定点修改')],
+      },
+    ])
+    const deps = makeDeps(tmpRoot, runtime, requests)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'codexEntries',
+      issueId: 'mk-codex-name',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(requests.length).toBeGreaterThan(0)
+    const system = requests[0]?.messages.find((m) => m.role === 'system')?.content ?? ''
+    expect(system).toMatch(/codex_entries|write_field/)
+    expect(deps.calls).toContainEqual(expect.arrayContaining([
+      'event:bookbible-revision-done',
+      expect.objectContaining({
+        status: 'reviewing',
+        section: 'codexEntries',
+        issueId: 'mk-codex-name',
+      }),
+    ]))
+
+    const accepted = await acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: started.sessionId,
+    }, deps)
+    expect(accepted.content).toContain('沈砚·观风')
+    expect(accepted.rebased).toBe(false)
+
+    const sidecar = bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)
+    expect(sidecar).toBeTruthy()
+    expect(sidecar!.content).toMatchObject({ schemaVersion: 2 })
+    const nextEntries = (sidecar!.content as BookBibleDraftContentV2).codex_entries
+    const shen = nextEntries.find((e) => e.id === 'codex:character:shen')
+    expect(shen).toMatchObject({
+      kind: 'character',
+      name: '沈砚·观风',
+      data: expect.objectContaining({
+        role: 'protagonist',
+        currentLocation: '山门',
+        behavioralConstraints: ['不与王长老正面冲突'],
+      }),
+    })
+    const glossary = nextEntries.find((e) => e.id === 'codex:glossary:lingmai')
+    expect(glossary).toMatchObject({ kind: 'glossary', name: '灵脉' })
+
+    // Cross-section: codex issue cannot start a V1 roles session
+    expect(() => startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'mk-codex-name',
+      prompt: '',
+    }, deps)).toThrow(/belongs to codexEntries|not found/)
   })
 })

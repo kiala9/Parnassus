@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   encodeStoryFrameDocumentV2,
+  parseArchitectCodexEntries,
   parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
+  serializeArchitectCodexEntries,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
@@ -69,6 +71,53 @@ function storyFrameRaw(theme = '身份与代价'): string {
       { id: 'ending_objective', finalImage: '黎明后的空城', objective: '主角公开真相' },
     ],
   })
+}
+
+function serializeCodex(entries: Parameters<typeof serializeArchitectCodexEntries>[0]): string {
+  return serializeArchitectCodexEntries(entries)
+}
+
+function codexEntriesRaw(name = '沈砚'): string {
+  return serializeCodex([
+    {
+      id: 'codex:character:shen',
+      kind: 'character',
+      name,
+      data: {
+        role: 'protagonist',
+        behavioralConstraints: [],
+        knownInfo: [],
+        unknownInfo: [],
+      },
+    },
+  ])
+}
+
+function codexNameIssue(raw: string, over: Partial<MarkerIssue> = {}): MarkerIssue {
+  const map = parseArchitectCodexEntries(raw).sourceMap
+  const entry = map.entries.find((row) => (
+    row.target.section === 'codex_entries'
+    && row.target.kind === 'character'
+    && row.target.field === 'name'
+  ))!
+  return {
+    id: 'i-codex-name',
+    dimension: '角色',
+    severity: 'warn',
+    section: 'codexEntries',
+    evidence: '沈砚',
+    description: '角色名可强化',
+    suggestion: '补称号',
+    anchor: {
+      matchQuality: 'exact',
+      charStart: entry.range.from,
+      charEnd: entry.range.to,
+    },
+    semanticTargetAvailable: true,
+    semanticTarget: entry.target,
+    semanticSourceHash: stableContentHash(raw),
+    ...over,
+  }
 }
 
 function storyIssue(raw: string): MarkerIssue {
@@ -624,5 +673,95 @@ describe('reanchorSemanticMarkerIssue', () => {
       status: 'unavailable',
       reason: LIVE_REANCHOR_CONTENT_CHANGED,
     })
+  })
+
+  it('keeps aligned codex_character_field when live hash matches', () => {
+    const raw = codexEntriesRaw()
+    const issue = codexNameIssue(raw)
+    expect(reanchorSemanticMarkerIssue(issue, raw)).toMatchObject({
+      status: 'aligned',
+      target: {
+        section: 'codex_entries',
+        entryId: 'codex:character:shen',
+        kind: 'character',
+        field: 'name',
+      },
+    })
+  })
+
+  it('reanchors codex_character_field on JSON key-order drift when value token is unchanged', () => {
+    const original = codexEntriesRaw()
+    // Same semantic entries, non-canonical key order / spacing
+    const drifted = `[
+  {
+    "name": "沈砚",
+    "kind": "character",
+    "id": "codex:character:shen",
+    "data": {
+      "role": "protagonist",
+      "behavioralConstraints": [],
+      "knownInfo": [],
+      "unknownInfo": []
+    }
+  }
+]`
+    expect(stableContentHash(drifted)).not.toBe(stableContentHash(original))
+    const issue = codexNameIssue(original)
+    const result = reanchorSemanticMarkerIssue({
+      issue,
+      sectionText: drifted,
+      markerSourceText: original,
+    })
+    expect(result.status).toBe('reanchored')
+    if (result.status === 'unavailable') return
+    expect(result.target).toEqual({
+      section: 'codex_entries',
+      entryId: 'codex:character:shen',
+      kind: 'character',
+      field: 'name',
+    })
+    expect(result.issue.semanticSourceHash).toBe(stableContentHash(drifted))
+  })
+
+  it('fail-closes codex reanchor when entryId or field owner changes', () => {
+    const original = codexEntriesRaw()
+    const issue = codexNameIssue(original)
+    const otherEntry = serializeCodex([
+      {
+        id: 'codex:character:other',
+        kind: 'character',
+        name: '沈砚',
+        data: {
+          role: 'ally',
+          behavioralConstraints: [],
+          knownInfo: [],
+          unknownInfo: [],
+        },
+      },
+    ])
+    expect(reanchorSemanticMarkerIssue({
+      issue,
+      sectionText: otherEntry,
+      markerSourceText: original,
+    })).toMatchObject({
+      status: 'unavailable',
+      reason: LIVE_REANCHOR_CONTENT_CHANGED,
+    })
+
+    const wrongField: MarkerIssue = {
+      ...issue,
+      semanticTarget: {
+        section: 'codex_entries',
+        entryId: 'codex:character:shen',
+        kind: 'character',
+        field: 'data.role',
+      },
+      // Keep name-range anchor so only field identity differs
+    }
+    expect(reanchorSemanticMarkerIssue({
+      issue: wrongField,
+      sectionText: otherEntry,
+      markerSourceText: original,
+    }).status).toBe('unavailable')
   })
 })
