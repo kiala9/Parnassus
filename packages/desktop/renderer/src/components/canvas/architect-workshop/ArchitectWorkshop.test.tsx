@@ -357,6 +357,39 @@ const CODEX_NAV_ENTRIES = [
   },
 ]
 const CODEX_NAV_RAW = serializeArchitectCodexEntries(CODEX_NAV_ENTRIES)
+/** Unrelated preceding entry — shifts hash + description char offsets without rewriting the marker. */
+const CODEX_DRIFT_ENTRIES = [
+  {
+    id: 'codex:character:li',
+    name: '李寒',
+    kind: 'character' as const,
+    description: '无关前序角色',
+    data: {
+      role: 'ally' as const,
+      knownInfo: [] as string[],
+      unknownInfo: [] as string[],
+      behavioralConstraints: [] as string[],
+      motivation: { surface: '表层', hidden: '里层' },
+      weaknesses: [] as string[],
+      blindSpots: [] as string[],
+      quirkAllowlist: [] as string[],
+      signatureTics: [] as string[],
+      voice: {
+        forbiddenWords: [] as string[],
+        catchphrases: [] as string[],
+        sentenceLength: 'medium' as const,
+        formalityLevel: 3 as const,
+      },
+      growthArc: {
+        initialFlaw: 'flaw',
+        currentStage: 'stage',
+        milestoneChapters: [] as number[],
+      },
+    },
+  },
+  ...CODEX_NAV_ENTRIES,
+]
+const CODEX_DRIFT_RAW = serializeArchitectCodexEntries(CODEX_DRIFT_ENTRIES)
 function codexNavFieldRange(field: 'name' | 'data.role' | 'description') {
   const range = parseArchitectCodexEntries(CODEX_NAV_RAW).sourceMap.entries.find(
     (entry) => (
@@ -502,6 +535,25 @@ function makeV2DraftWithCodexMarker(
     revisionStates: {
       2: { markerIssueStates: { [issue.id]: 'open' } },
     },
+  }
+}
+
+/** Active content drifted (preceding entry); marker provenance stays on original CODEX_NAV. */
+function makeV2DraftWithDriftedCodexMarker(
+  issue: MarkerIssue = codexDescriptionNavigationIssue,
+): BookBibleDraftWithDiff {
+  const draft = makeV2DraftWithCodexMarker(issue)
+  const content: BookBibleDraftEditableContentV2 = {
+    ...v2EditableContent(),
+    codex_entries: CODEX_DRIFT_ENTRIES,
+  }
+  return {
+    ...draft,
+    revisions: draft.revisions!.map((revision) => ({
+      ...revision,
+      content,
+    })),
+    architectOutput: content,
   }
 }
 
@@ -1806,6 +1858,99 @@ describe('ArchitectWorkshop audit navigation', () => {
       '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
     )
     expect(descriptionHost).toHaveClass('is-semantic-target')
+  })
+
+  it('reanchors a Codex description locate after preceding-entry hash/range drift', async () => {
+    const driftedDescriptionRange = parseArchitectCodexEntries(CODEX_DRIFT_RAW).sourceMap.entries.find(
+      (entry) => (
+        entry.target.section === 'codex_entries'
+        && entry.target.entryId === 'codex:character:shen'
+        && entry.target.kind === 'character'
+        && entry.target.field === 'description'
+      ),
+    )?.range
+    if (!driftedDescriptionRange) {
+      throw new Error('expected drifted description source-map entry')
+    }
+    expect(stableContentHash(CODEX_DRIFT_RAW)).not.toBe(stableContentHash(CODEX_NAV_RAW))
+    expect(driftedDescriptionRange.from).not.toBe(CODEX_NAV_DESCRIPTION_RANGE.from)
+    // Marker stays on original CODEX_NAV provenance — do not rewrite anchors/hash.
+    expect(codexDescriptionNavigationIssue.semanticSourceHash).toBe(
+      stableContentHash(CODEX_NAV_RAW),
+    )
+    expect(codexDescriptionNavigationIssue.anchor.charStart).toBe(CODEX_NAV_DESCRIPTION_RANGE.from)
+
+    installMusesMocks(makeV2DraftWithDriftedCodexMarker(codexDescriptionNavigationIssue))
+    const pipeline = window.muses!.pipeline
+    vi.mocked(pipeline.startBookBibleRevisionStream).mockResolvedValue({
+      sessionId: 'sess-codex-description-drift',
+      baselineRevision: 'baseline-codex-description-drift',
+      issueId: 'codex-description-navigation-target',
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
+    })
+
+    const { container } = renderWorkshop()
+
+    await within(container).findByTestId('architect-codex-draft-panel')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+
+    const issueCard = await within(host).findByRole('button', {
+      name: /Codex 角色描述字段定位/,
+    })
+    expect(issueCard).not.toHaveTextContent('位置不可用')
+    await userEvent.click(issueCard)
+
+    const codexSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="codexEntries"]',
+    )
+    if (!codexSlide) throw new Error('Missing codexEntries slide')
+
+    await waitFor(() => {
+      expect(codexSlide).not.toHaveAttribute('inert')
+      expect(
+        codexSlide.querySelector('[data-testid="acd-row-codex:character:shen"]'),
+      ).toHaveAttribute('aria-current', 'true')
+      const descriptionHost = codexSlide.querySelector<HTMLElement>(
+        '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
+      )
+      expect(descriptionHost).toHaveClass('is-semantic-target')
+      expect(
+        within(descriptionHost!).getByTestId('acd-description-input'),
+      ).toBeVisible()
+      expect(
+        codexSlide.querySelector(
+          '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="name"]',
+        ),
+      ).not.toHaveClass('is-semantic-target')
+    })
+
+    const annotBtn = within(codexSlide).getByRole('button', {
+      name: /打开批注模式|关闭批注模式/,
+    })
+    fireEvent.pointerEnter(annotBtn)
+    const rail = within(codexSlide).getByRole('complementary', { name: /codexEntries 评论/ })
+    await waitFor(() => {
+      expect(rail).toHaveAttribute('data-open', 'true')
+    })
+
+    const aiButton = within(rail).getByRole('button', { name: 'AI 改' })
+    await waitFor(() => expect(aiButton).toBeEnabled())
+    await userEvent.click(aiButton)
+
+    await waitFor(() => {
+      expect(pipeline.startBookBibleRevisionStream).toHaveBeenCalledWith({
+        bookId: 'book-1',
+        draftIndex: 1,
+        baseRevision: 2,
+        section: 'codexEntries',
+        issueId: 'codex-description-navigation-target',
+      })
+    })
   })
 
   it('fail-closes Codex locate and AI revise when description anchor claims a mismatched field', async () => {
