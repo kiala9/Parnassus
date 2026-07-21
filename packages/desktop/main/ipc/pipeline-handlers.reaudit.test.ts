@@ -124,6 +124,8 @@ function makeFakePipeline(opts: {
   | 'setStreamSink'
   | 'setActiveRunId'
   | 'resetAfterAbort'
+  | 'dispatchStandalone'
+  | 'router'
 > {
   return {
     chapter: vi.fn(() => 0),
@@ -132,6 +134,16 @@ function makeFakePipeline(opts: {
     setActiveRunId: vi.fn(),
     // Production Pipeline always exposes this; abort cleanup calls it.
     resetAfterAbort: vi.fn(),
+    // triggerMarkerAfterAudit → router.resolve then dispatchStandalone.
+    router: {
+      resolve: vi.fn(() => ({
+        matched: true,
+        provider: 'test-provider',
+        model: 'test-model',
+        temperature: 0.2,
+      })),
+    } as Pipeline['router'],
+    dispatchStandalone: vi.fn(async () => []),
     invokeFoundationReviewer: vi.fn(async () => {
       if (opts.mainResult instanceof Error) throw opts.mainResult
       return opts.mainResult ?? mockMainResult()
@@ -310,6 +322,9 @@ type BookBibleReauditPipelineFixture = Pick<
   | 'invokeRevisionRelevanceReviewer'
   | 'setStreamSink'
   | 'setActiveRunId'
+  | 'resetAfterAbort'
+  | 'dispatchStandalone'
+  | 'router'
 >
 
 function registerWithBook(
@@ -969,6 +984,25 @@ describe('pipeline:request-revision-reaudit handler', () => {
         passed: true,
         totalScore: 85,
         revisionRelevancePassed: true,
+      }),
+    )
+
+    // Post-audit marker is fire-and-forget; wait until dispatch actually runs
+    // so harness gaps (missing router/dispatchStandalone) cannot hide as stderr.
+    await vi.waitFor(() => {
+      expect(pipeline.dispatchStandalone).toHaveBeenCalledWith(
+        expect.objectContaining({ agent: 'marker', stage: 'idle' }),
+      )
+    })
+    expect(pipeline.router.resolve).toHaveBeenCalledWith({ agent: 'marker' })
+    expect(fakeBroadcast).toHaveBeenCalledWith(
+      null,
+      'event:bookbible-marker-updated',
+      expect.objectContaining({
+        bookId,
+        draftIndex: 2,
+        status: 'complete',
+        issueCount: 0,
       }),
     )
   })
@@ -8094,6 +8128,8 @@ type BookBibleCyclePipeline = Pick<
   | 'setStreamSink'
   | 'setActiveRunId'
   | 'resetAfterAbort'
+  | 'dispatchStandalone'
+  | 'router'
 >
 
 function mockArchitectProposal(): Awaited<ReturnType<Pipeline['createBook']>> {
@@ -8148,6 +8184,15 @@ function makeBookBibleCyclePipeline(): BookBibleCyclePipeline {
     setStreamSink: vi.fn(),
     setActiveRunId: vi.fn(),
     resetAfterAbort: vi.fn(),
+    router: {
+      resolve: vi.fn(() => ({
+        matched: true,
+        provider: 'test-provider',
+        model: 'test-model',
+        temperature: 0.2,
+      })),
+    } as Pipeline['router'],
+    dispatchStandalone: vi.fn(async () => []),
   } as unknown as BookBibleCyclePipeline
 }
 
