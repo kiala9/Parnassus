@@ -153,7 +153,7 @@ export function OracleCard({ segment }: { segment: ToolCallSegment }) {
           title="Oracle 失败"
           subtitle={segment.summary}
           badge="运行失败"
-          badgeWarn
+          badgeClassName="card-badge--warn"
           summary={errText}
           actions={<span className="pf-act" aria-hidden="true" />}
         />
@@ -170,7 +170,7 @@ export function OracleCard({ segment }: { segment: ToolCallSegment }) {
         title="Oracle 报告"
         subtitle={headline}
         badge={badge.label}
-        badgeWarn={badge.warn}
+        badgeClassName={badge.warn ? 'card-badge--warn' : 'card-badge--neutral'}
         summary={report?.headline ?? segment.resultText?.slice(0, 160) ?? headline}
         actions={
           <button

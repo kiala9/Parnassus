@@ -69,7 +69,7 @@ export function PlannerFilmCard({ segment }: { segment: ToolCallSegment }) {
       title="批量细纲"
       subtitle={segment.summary}
       badge={allDone ? '已存档' : '部分完成'}
-      badgeWarn={!allDone}
+      badgeClassName={allDone ? 'card-badge--neutral' : 'card-badge--warn'}
       summary={tallyParts.join(' · ')}
       actions={
         <>

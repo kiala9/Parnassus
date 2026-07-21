@@ -154,7 +154,7 @@ export function FilmArchiveShell({
   title,
   subtitle,
   badge,
-  badgeWarn,
+  badgeClassName,
   summary,
   actions,
   expandedBody,
@@ -162,7 +162,7 @@ export function FilmArchiveShell({
   title: string
   subtitle?: string
   badge: string
-  badgeWarn?: boolean
+  badgeClassName: 'card-badge--neutral' | 'card-badge--warn'
   summary: string
   actions: ReactNode
   expandedBody?: ReactNode
@@ -175,7 +175,7 @@ export function FilmArchiveShell({
           {title}
           {subtitle ? <small>{subtitle}</small> : null}
         </span>
-        <span className={`card-badge ${badgeWarn ? 'card-badge--warn' : 'card-badge--neutral'}`}>
+        <span className={`card-badge ${badgeClassName}`}>
           {badge}
         </span>
       </div>
