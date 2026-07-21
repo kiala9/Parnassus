@@ -61,4 +61,22 @@ describe('provider adapter registry', () => {
     const auth = xai.toRequestAuth({ mode: 'api_key', apiKey: 'sk-test' })
     expect(auth.baseUrl).toBe('https://api.x.ai/v1')
   })
+
+  it('OpenAI OAuth toRequestAuth pins ChatGPT backend; api_key omits baseUrl', () => {
+    const openai = getProviderAdapter('openai')
+    const apiKeyAuth = openai.toRequestAuth({ mode: 'api_key', apiKey: 'sk-test' })
+    expect(apiKeyAuth).toEqual({ apiKey: 'sk-test' })
+    expect(apiKeyAuth.baseUrl).toBeUndefined()
+
+    const oauthAuth = openai.toRequestAuth({
+      mode: 'oauth',
+      credentials: {
+        refresh: 'r',
+        access: 'tok',
+        expires: Date.now() + 3600_000,
+      },
+    })
+    expect(oauthAuth.apiKey).toBe('tok')
+    expect(oauthAuth.baseUrl).toBe('https://chatgpt.com/backend-api')
+  })
 })

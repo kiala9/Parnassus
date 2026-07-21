@@ -139,6 +139,13 @@ function piOauthRefresh(
   return getOAuthProvider(key).refresh(credentials)
 }
 
+/**
+ * ChatGPT backend for openai-codex OAuth (pi `openai-codex-responses`).
+ * Must not fall through to the api_key-mode Platform host
+ * (`https://api.openai.com/v1`) — that POSTs `/v1/codex/responses` → 404.
+ */
+export const OPENAI_CODEX_CHATGPT_BACKEND_URL = 'https://chatgpt.com/backend-api'
+
 export function createOpenaiAdapter(): ProviderAdapter {
   const transport = 'openai-responses' as const
   return {
@@ -150,7 +157,12 @@ export function createOpenaiAdapter(): ProviderAdapter {
     refresh: (credentials) => piOauthRefresh('openai-codex', credentials),
     toRequestAuth(input): RequestAuth {
       if (input.mode === 'api_key') return { apiKey: input.apiKey }
-      return { apiKey: input.credentials.access }
+      // OAuth Codex: pin ChatGPT backend so partial/unknown slugs never inherit
+      // profile.baseURL (Platform API) when building ModelHandle.baseUrl.
+      return {
+        apiKey: input.credentials.access,
+        baseUrl: OPENAI_CODEX_CHATGPT_BACKEND_URL,
+      }
     },
     async fetchCatalog(profile, auth) {
       // OAuth: registry + versioned manifest (no live assumption).

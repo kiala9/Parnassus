@@ -192,6 +192,9 @@ describe('ProviderStoreAdapter / SingleProfileStore resolveRuntimeModel (F2)', (
       providerKey: 'openai-codex',
       tokenRef: 'ref-oa',
     })
+    // Partial/unknown slug must still carry ChatGPT backend — never Platform API.
+    expect(resolution.auth.baseUrl).toBe('https://chatgpt.com/backend-api')
+    expect(resolution.auth.baseUrl).not.toBe(profile.baseURL)
     // Formatter lock: OAuth resolution must expose adapter.formatRequestAuth.
     expect(typeof resolution.formatRequestAuth).toBe('function')
     const reformatted = resolution.formatRequestAuth!({
@@ -200,6 +203,7 @@ describe('ProviderStoreAdapter / SingleProfileStore resolveRuntimeModel (F2)', (
       expires: Date.now() + 3600_000,
     })
     expect(reformatted.apiKey).toBe('fresh-after-401')
+    expect(reformatted.baseUrl).toBe('https://chatgpt.com/backend-api')
   })
 
   it('API-key OpenAI unknown slug: openai-responses NOT openai-codex-responses (#94463)', () => {
@@ -313,6 +317,12 @@ describe('ProviderStoreAdapter / SingleProfileStore resolveRuntimeModel (F2)', (
     expect(handle.oauth).toEqual({ providerKey: 'openai-codex', tokenRef: 'ref-e2e' })
     expect(handle.apiKey).toBe('tok')
     expect(handle.api).toBe('openai-codex-responses')
+    // Proves partial OAuth path no longer inherits profile.baseURL (404 regression).
+    expect(resolution.auth.baseUrl).toBe('https://chatgpt.com/backend-api')
+    expect((handle.model as { baseUrl?: string }).baseUrl).toBe(
+      'https://chatgpt.com/backend-api',
+    )
+    expect((handle.model as { baseUrl?: string }).baseUrl).not.toBe(profile.baseURL)
   })
 
   it('headers/baseUrl from toRequestAuth appear on resolution.auth when adapter provides them', () => {
