@@ -4757,6 +4757,7 @@ function buildArchitectProgressCallbacks(
         bookId,
         index: draftIndex,
         field: checkpoint.field,
+        content: checkpoint.content,
       })
     },
     onPartialUpdate: (field, buffer, options) => {

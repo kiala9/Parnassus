@@ -569,7 +569,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     setWorkingFormatReport(undefined)
     clearFormatRepairLifecycle()
     clearCodexRepair()
-    void openDraft(activeIndex).then((d) => { if (!cancelled) setActiveDraft(d) })
+    void openDraft(activeIndex).then((d) => {
+      // Never replace a live draft with null — section-complete + hydration
+      // races used to wipe event-merged sectionBuffers this way.
+      if (!cancelled && d) setActiveDraft(d)
+    })
     return () => { cancelled = true }
   }, [activeIndex, activeStatus, activeScore, openDraft, clearCodexRepair, clearFormatRepairLifecycle])
 
@@ -758,15 +762,50 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     })
     const offSection = window.muses?.events.onBookBibleSectionCompleted((p) => {
       if (p.bookId !== bookId) return
+      // Merge event content by draft index first so openDraft null/races cannot
+      // leave Draft Viewer on empty sectionBuffers after the badge flips complete.
+      setActiveDraft((prev) => {
+        if (!prev || prev.index !== p.index) return prev
+        return {
+          ...prev,
+          sectionBuffers: {
+            ...(prev.sectionBuffers ?? {}),
+            [p.field]: p.content,
+          },
+          sectionProgress: {
+            ...(prev.sectionProgress ?? {}),
+            [p.field]: 'complete',
+          },
+        }
+      })
       setSectionProgress((prev) => ({
         ...(prev ?? {}),
         [p.field]: 'complete',
       }))
       invalidateDraft(p.index)
       if (p.index === activeIndex) {
-        void openDraft(p.index).then((draft) => {
-          if (draft) setActiveDraft(draft)
-        })
+        void openDraft(p.index).then(
+          (draft) => {
+            if (draft) {
+              setActiveDraft(draft)
+              return
+            }
+            if (!p.content) {
+              dispatch({
+                type: 'RUN_FAIL',
+                error: `设定稿 #${p.index} 刷新失败：章节完成后未能读回内容`,
+              })
+            }
+          },
+          (err: unknown) => {
+            if (p.content) return
+            const msg = err instanceof Error ? err.message : String(err)
+            dispatch({
+              type: 'RUN_FAIL',
+              error: `设定稿 #${p.index} 刷新失败：${msg}`,
+            })
+          },
+        )
       }
     })
     const offOperation = window.muses?.events.onBookBibleRevisionOperation((p) => {
@@ -1436,10 +1475,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   }, [workingFormatReport, editState])
   const viewerCharacterCount = viewedEditable === null
     ? 0
-    : workshopFields.reduce(
-        (total, field) => total + readWorkshopSection(viewedEditable, field).length,
-        0,
-      )
+    : workshopFields.reduce((total, field) => {
+        const canonical = readWorkshopSection(viewedEditable, field).length
+        const buffered = activeDraft?.status === 'generating'
+          ? (activeDraft.sectionBuffers?.[field]?.length ?? 0)
+          : 0
+        return total + Math.max(canonical, buffered)
+      }, 0)
   const viewerAuditReport =
     activeDraft?.revisions?.find((revision) => revision.version === viewerRevision)?.auditReport
       ?? activeDraft?.auditReport

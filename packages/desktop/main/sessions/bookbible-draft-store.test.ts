@@ -357,6 +357,27 @@ describe('BookBibleDraftStore', () => {
       expect(store.readProgress(tmp, 1)).toBeNull()
     })
 
+    it('fails loud on generating V2/V1 progress mismatch instead of returning null', () => {
+      store.write(tmp, makeDraft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-mismatch', 2)
+      store.updateProgress(tmp, 1, {
+        sections: {
+          storyFrame: { status: 'complete', content: 'Frame V2' },
+          volumeMap: { status: 'empty', content: '' },
+          codexEntries: { status: 'empty', content: '' },
+          pendingHooks: { status: 'empty', content: '' },
+        },
+      })
+
+      expect(() => store.read(tmp, 1)).toThrow(
+        /progress hydration failed for generating draft 1/,
+      )
+    })
+
+    it('still returns null for missing drafts', () => {
+      expect(store.read(tmp, 99)).toBeNull()
+    })
+
     it('validates V2 semantic checkpoints instead of trusting persisted casts', () => {
       store.write(tmp, makeV2Draft(1, { status: 'generating' }))
       store.createProgress(tmp, 1, 'run-v2', 2)

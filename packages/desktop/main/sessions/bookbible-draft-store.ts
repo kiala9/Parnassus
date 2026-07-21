@@ -580,7 +580,16 @@ export class BookBibleDraftStore {
         }
       }
       return draft
-    } catch {
+    } catch (error) {
+      // Never disguise a live generating draft as "missing": openDraft(null) leaves
+      // the renderer on a stale empty activeDraft while section badges already show
+      // complete (ArchitectWorkshop section-completed handler).
+      if (draft.status === 'generating') {
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new Error(
+          `BookBibleDraftStore.read: progress hydration failed for generating draft ${index}: ${detail}`,
+        )
+      }
       return null
     }
   }

@@ -324,6 +324,7 @@ describe('pipeline:stream-architect-cycle', () => {
       bookId: 'book-1',
       index: 1,
       field: 'storyFrame',
+      content: 'Frame',
     })
     const draft = bookBibleDraftStore.read(tmp, 1)
     expect(draft?.status).toBe('audited')

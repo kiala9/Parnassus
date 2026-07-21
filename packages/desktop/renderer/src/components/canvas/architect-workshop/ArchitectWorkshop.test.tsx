@@ -1732,6 +1732,81 @@ describe('ArchitectWorkshop resolved-abort does not open audit', () => {
     return draft
   }
 
+  function makeEmptyGeneratingV2Draft(): BookBibleDraftWithDiff {
+    return {
+      index: 1,
+      status: 'generating',
+      createdAt: '2026-06-15T00:00:00.000Z',
+      activeRevision: 1,
+      architectOutput: {
+        schemaVersion: 2,
+        story_frame: '',
+        volume_map: '',
+        codex_entries: [],
+        pending_hooks: '',
+      },
+      auditReport: null,
+      sectionProgress: {
+        storyFrame: 'empty',
+        volumeMap: 'empty',
+        codexEntries: 'empty',
+        pendingHooks: 'empty',
+      },
+      sectionBuffers: {},
+    }
+  }
+
+  it('merges section-completed content even when openDraft returns null', async () => {
+    const empty = makeEmptyGeneratingV2Draft()
+    installMusesMocks(empty)
+    window.muses!.pipeline.listBookBibleDrafts = vi.fn(async () => ({
+      drafts: [{
+        index: 1,
+        status: 'generating' as const,
+        createdAt: empty.createdAt,
+        activeRevision: 1,
+        revisionCount: 0,
+      }],
+      finalIndex: null,
+      nextIndex: 2,
+    }))
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => empty)
+
+    let sectionCb:
+      | ((p: { bookId: string; index: number; field: string; content: string }) => void)
+      | undefined
+    window.muses!.events.onBookBibleSectionCompleted = vi.fn((cb) => {
+      sectionCb = cb
+      return unsubscribe
+    })
+
+    const { container } = renderWorkshop()
+    await waitFor(() => expect(sectionCb).toBeDefined())
+    // Wait until viewing mode has selected the generating draft.
+    await waitFor(() => {
+      expect(container.querySelector('.aw-draft-viewer')).not.toBeNull()
+    })
+    const latestSectionCb = vi.mocked(window.muses!.events.onBookBibleSectionCompleted)
+      .mock.calls.at(-1)?.[0] as typeof sectionCb
+    expect(latestSectionCb).toBeTypeOf('function')
+
+    // Simulate the race: section badge completes but read returns null.
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => null)
+    const storyContent = encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT)
+    await act(async () => {
+      latestSectionCb?.({
+        bookId: 'book-1',
+        index: 1,
+        field: 'storyFrame',
+        content: storyContent,
+      })
+    })
+
+    await within(container).findByTestId('story-frame-v2-board')
+    expect(within(container).getByText(/成长/)).toBeInTheDocument()
+    expect(within(container).queryByText(/v1 · 0 字/)).toBeNull()
+  })
+
   it('bootstrap resolved-abort (preserved generating) does not open Audit', async () => {
     installMusesMocksBootstrap()
     // Override: streamArchitectCycle resolves (abort-like), but the draft is

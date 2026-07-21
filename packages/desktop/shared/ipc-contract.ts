@@ -1943,6 +1943,8 @@ export interface RendererEvents {
     bookId: string
     index: number
     field: WorkshopSectionId
+    /** Canonical section text at complete time — renderer merges before openDraft refresh. */
+    content: string
   }
   'event:bookbible-marker-updated': {
     bookId: string
