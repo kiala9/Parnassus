@@ -454,7 +454,14 @@ export class BookTransactionManifestStore {
   private fsyncOpenPath(absPath: string, tag: string): void {
     this.emitDurability({ op: "fsync_file", path: absPath, tag });
     if (this.skipNativeFsync) return;
-    const fd = openSync(absPath, "r");
+    // Windows: fsync maps to FlushFileBuffers, which requires a handle opened
+    // with WRITE (GENERIC_WRITE) access. A read-only ("r") handle makes
+    // fsyncSync throw EPERM, so flushing a just-written transaction/manifest
+    // file (e.g. package.json) fails and book-open aborts. "r+" is read-write
+    // and flushes cleanly; POSIX fsync accepts it identically. (Directory
+    // fsync below keeps "r": dirs cannot be opened "r+", and its own
+    // Windows-unsupported path already tolerates the platform difference.)
+    const fd = openSync(absPath, "r+");
     try {
       fsyncSync(fd);
     } finally {

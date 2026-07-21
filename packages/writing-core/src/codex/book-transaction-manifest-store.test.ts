@@ -206,6 +206,37 @@ describe("BookTransactionManifestStore", () => {
     expect(hooks.some((h) => h.phase === "after_prepared")).toBe(true);
   });
 
+  // Regression: on Windows, fsync -> FlushFileBuffers requires a WRITE handle;
+  // opening a just-written file "r" (read-only) threw EPERM and aborted
+  // book-open. This exercises the REAL native fsync path (skipNativeFsync
+  // intentionally unset) so the "r" regression fails here and the "r+" fix
+  // passes. Skipped off win32 because POSIX fsync accepts a read-only fd, so
+  // WSL/Linux cannot reproduce the platform-specific EPERM.
+  const itWin32 = process.platform === "win32" ? it : it.skip;
+  itWin32(
+    "prepare runs real native fsync on Windows without EPERM (r+ writable handle)",
+    () => {
+      const durability: BookTransactionDurabilityEvent[] = [];
+      const win = new BookTransactionManifestStore({
+        bookRoot: root,
+        now: () => "2026-07-20T00:00:00.000Z",
+        onDurability: (event) => durability.push(event),
+      });
+
+      expect(() =>
+        win.prepare({
+          id: "tx-win-fsync",
+          bookId: "book-a",
+          files: [{ path: "codex/win.json", content: '{"id":"w"}' }],
+        }),
+      ).not.toThrow();
+
+      // Prove real fsync actually ran on written files (not the skip path).
+      expect(durability.some((e) => e.op === "fsync_file")).toBe(true);
+      expect(existsSync(win.stagedPayloadPath("tx-win-fsync", "codex/win.json"))).toBe(true);
+    },
+  );
+
   it("prepare rejects absolute/traversal/duplicate/tx-internal with zero durable state", () => {
     for (const bad of [
       { path: "/etc/passwd", content: "x" },
