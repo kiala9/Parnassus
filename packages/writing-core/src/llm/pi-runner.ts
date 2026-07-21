@@ -295,6 +295,23 @@ function isStreamingUnsupportedError(err: unknown): boolean {
  * of the Codex API, not a per-request surprise, so omitting up front
  * avoids a guaranteed-failed first attempt on every Codex call.
  */
+/**
+ * Anthropic Messages accepts temperature in the closed range [0, 1]; a
+ * persisted value above 1.0 (e.g. the Architect route's 1.2) returns HTTP 400.
+ *
+ * We CLAMP to the provider ceiling rather than reject or rescale: clamping is
+ * the smallest correct normalization at this core dispatch boundary — it
+ * preserves the caller's high-sampling intent, only touches out-of-range
+ * values, and leaves every in-range temperature byte-identical (so OpenAI-range
+ * callers are unaffected because this is applied on the Anthropic path only).
+ * Rejecting would turn a recoverable config drift into a hard failure; a linear
+ * rescale would silently move in-range values the user deliberately set.
+ */
+function clampAnthropicTemperature(temperature: number): number {
+  if (!Number.isFinite(temperature)) return temperature
+  return Math.min(1, Math.max(0, temperature))
+}
+
 export function buildLlmCallOptions(
   modelHandle: ModelHandle,
   req: AgentRuntimeRequest,
@@ -314,22 +331,52 @@ export function buildLlmCallOptions(
     }
   }
   // Codex Responses (openai-codex-responses) rejects temperature + maxTokens.
-  // Anthropic (anthropic-messages) accepts maxTokens and drops temperature
-  // internally when thinking is on — so only gate on the Codex transport.
+  // Anthropic (anthropic-messages) accepts maxTokens; its temperature + thinking
+  // are handled natively below (pi-ai's streamAnthropic reads native options,
+  // NOT the OpenAI-style reasoningEffort).
   const isCodexResponses = modelHandle.api === 'openai-codex-responses'
-  // pi-ai's low-level complete()/stream() (which we call) read the effort from
-  // `options.reasoningEffort`. The `reasoning` key is only honoured by the
-  // *Simple variants; passing it to the low-level API silently dropped the
-  // effort (buildBaseOptions strips it), so deepseek-format models received
+  const isAnthropic = modelHandle.api === 'anthropic-messages'
+  // pi-ai's low-level complete()/stream() (which we call) read the OpenAI-style
+  // effort from `options.reasoningEffort`. The `reasoning` key is only honoured
+  // by the *Simple variants; passing it to the low-level API silently dropped
+  // the effort (buildBaseOptions strips it), so deepseek-format models received
   // thinking:{type:"disabled"} and never thought. Send reasoningEffort.
   const reasoningEffort = resolveEffectiveReasoning(
     req.reasoningEffort,
     req.route.reasoningEffort,
     (modelHandle as { model?: Model<string> }).model,
   )
+  // Anthropic-messages needs PROVIDER-NATIVE reasoning: pi-ai's streamAnthropic
+  // only enables adaptive thinking (and suppresses temperature) when it sees
+  // `thinkingEnabled` + `effort` — it ignores `reasoningEffort`. Map our vocab
+  // effort through the model's thinkingLevelMap to the native wire level (e.g.
+  // xhigh -> 'max' on opus-4-6). Only enable thinking when that native level is
+  // usable (a null/absent map entry means the level is unsupported).
+  const anthropicNativeEffort =
+    isAnthropic && reasoningEffort !== undefined
+      ? (modelHandle.model as
+          | { thinkingLevelMap?: Record<string, string | null> }
+          | undefined)
+          ?.thinkingLevelMap?.[reasoningEffort]
+      : undefined
+  const anthropicThinking =
+    typeof anthropicNativeEffort === 'string' && anthropicNativeEffort.length > 0
   return {
     apiKey,
-    ...(isCodexResponses ? {} : { temperature: req.route.temperature }),
+    // temperature:
+    //  - Codex: omit (rejects it).
+    //  - Anthropic + thinking on: omit — Anthropic requires temperature unset
+    //    under extended thinking, and pi-ai suppresses it once thinkingEnabled.
+    //  - Anthropic no-thinking: clamp to the provider range [0,1]. Anthropic's
+    //    max is 1.0, so a persisted 1.2 (the Architect route) returns HTTP 400.
+    //  - all other transports: pass the route temperature through unchanged.
+    ...(isCodexResponses || (isAnthropic && anthropicThinking)
+      ? {}
+      : {
+          temperature: isAnthropic
+            ? clampAnthropicTemperature(req.route.temperature)
+            : req.route.temperature,
+        }),
     // ALWAYS send an explicit max_tokens (route override first, then the
     // model's metadata ceiling): pi-ai only puts max_tokens on the wire when
     // options.maxTokens is set — model.maxTokens alone is metadata. Omitting
@@ -341,7 +388,15 @@ export function buildLlmCallOptions(
       && (req.route.maxTokens ?? modelHandle.model?.maxTokens) !== undefined
       ? { maxTokens: req.route.maxTokens ?? modelHandle.model?.maxTokens }
       : {}),
-    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+    // reasoning: Anthropic uses native thinkingEnabled + mapped effort; every
+    // other transport keeps the OpenAI-style reasoningEffort (unchanged). A
+    // reasoning Anthropic model whose level is unsupported (native undefined)
+    // sends neither — it simply runs without thinking.
+    ...(anthropicThinking
+      ? { thinkingEnabled: true, effort: anthropicNativeEffort }
+      : !isAnthropic && reasoningEffort !== undefined
+        ? { reasoningEffort }
+        : {}),
     ...(req.signal ? { signal: req.signal } : {}),
     ...(modelHandle.headers ? { headers: modelHandle.headers } : {}),
     // Audit Token Economy v1 (spec §4.2): pi-ai's Anthropic auto-breakpoints

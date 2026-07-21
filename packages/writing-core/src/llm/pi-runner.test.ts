@@ -150,7 +150,10 @@ describe('buildLlmCallOptions', () => {
     expect(opts.reasoningEffort).toBe('high')
   })
 
-  it('Anthropic handle keeps maxTokens (and temperature)', () => {
+  it('Anthropic handle without model metadata keeps in-range temperature + maxTokens, emits no OpenAI-style reasoningEffort', () => {
+    // No model => no thinkingLevelMap => cannot map to a native effort, so no
+    // thinking is enabled. streamAnthropic ignores reasoningEffort, so it is not
+    // emitted (the old behavior sent an ignored key). In-range temp is unchanged.
     const h = { api: 'anthropic-messages', oauth: { providerKey: 'anthropic', tokenRef: 'r' } } as unknown as ModelHandle
     const opts = buildLlmCallOptions(
       h,
@@ -159,7 +162,77 @@ describe('buildLlmCallOptions', () => {
     )
     expect(opts.temperature).toBe(0.7)
     expect(opts.maxTokens).toBe(4096)
-    expect(opts.reasoningEffort).toBe('high')
+    expect(opts.reasoningEffort).toBeUndefined()
+    expect(opts.thinkingEnabled).toBeUndefined()
+  })
+
+  it('EXACT Architect shape: anthropic claude-opus-4-6 + temp 1.2 + xhigh -> native thinking (effort max), temperature OMITTED (400 fix)', () => {
+    const opusModel = {
+      id: 'claude-opus-4-6',
+      reasoning: true,
+      maxTokens: 32000,
+      thinkingLevelMap: { minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'max' },
+    }
+    const h = {
+      api: 'anthropic-messages',
+      model: opusModel,
+      oauth: { providerKey: 'anthropic', tokenRef: 'r' },
+    } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({
+        reasoningEffort: 'xhigh',
+        route: { matched: true, provider: 'anthropic', model: 'claude-opus-4-6', temperature: 1.2 },
+      }),
+      'tok',
+    )
+    // 400 fix: Anthropic rejects temperature > 1.0 and requires it unset under
+    // extended thinking -> omitted entirely.
+    expect(opts.temperature).toBeUndefined()
+    // Native reasoning: xhigh maps through thinkingLevelMap to the wire 'max'.
+    expect(opts.thinkingEnabled).toBe(true)
+    expect(opts.effort).toBe('max')
+    // The OpenAI-style key must NOT be sent to Anthropic.
+    expect(opts.reasoningEffort).toBeUndefined()
+    // maxTokens still flows from the model ceiling.
+    expect(opts.maxTokens).toBe(32000)
+  })
+
+  it('Anthropic no-thinking (effort none) with persisted 1.2 clamps temperature to the provider ceiling 1.0', () => {
+    const opusModel = {
+      id: 'claude-opus-4-6',
+      reasoning: true,
+      thinkingLevelMap: { high: 'high', xhigh: 'max' },
+    }
+    const h = { api: 'anthropic-messages', model: opusModel, oauth: { providerKey: 'anthropic', tokenRef: 'r' } } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({
+        route: { matched: true, provider: 'anthropic', model: 'claude-opus-4-6', temperature: 1.2, reasoningEffort: 'none' },
+      }),
+      'tok',
+    )
+    expect(opts.thinkingEnabled).toBeUndefined()
+    expect(opts.effort).toBeUndefined()
+    expect(opts.temperature).toBe(1.0)
+  })
+
+  it('preserves OpenAI behavior: openai-responses passes temperature 1.2 through UNCLAMPED and keeps reasoningEffort', () => {
+    const gpt5 = { id: 'gpt-5', reasoning: true, maxTokens: 16384, thinkingLevelMap: { high: 'high', xhigh: 'max' } }
+    const h = { api: 'openai-responses', model: gpt5 } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({
+        reasoningEffort: 'xhigh',
+        route: { matched: true, provider: 'openai', model: 'gpt-5', temperature: 1.2 },
+      }),
+      'tok',
+    )
+    // OpenAI accepts >1.0 temperature; the Anthropic clamp must not touch it.
+    expect(opts.temperature).toBe(1.2)
+    expect(opts.reasoningEffort).toBe('xhigh')
+    expect(opts.thinkingEnabled).toBeUndefined()
+    expect(opts.effort).toBeUndefined()
   })
 
   it('no route maxTokens → defaults to the model metadata ceiling (always on the wire)', () => {
