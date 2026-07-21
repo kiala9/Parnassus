@@ -315,7 +315,15 @@ export function getModelHandle(
       ? ({
           ...piHit,
           api,
-          baseUrl: resolution.auth.baseUrl ?? profile.baseURL ?? (piHit as { baseUrl?: string }).baseUrl,
+          // An OAuth resolution's backend comes from the adapter (auth.baseUrl)
+          // or the pi registry hit (piHit.baseUrl) — NOT the api_key-mode
+          // profile.baseURL. OpenAI OAuth Codex would otherwise inherit the
+          // profile's https://api.openai.com/v1 and POST /v1/codex/responses ->
+          // 404 instead of the registry ChatGPT backend (chatgpt.com/backend-api).
+          // api_key keeps the original profile.baseURL precedence.
+          baseUrl: resolution.oauth
+            ? (resolution.auth.baseUrl ?? (piHit as { baseUrl?: string }).baseUrl)
+            : (resolution.auth.baseUrl ?? profile.baseURL ?? (piHit as { baseUrl?: string }).baseUrl),
         } as AnyModelHandleModel)
       : ({
           id: modelSlug,

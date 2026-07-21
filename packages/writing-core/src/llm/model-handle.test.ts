@@ -610,4 +610,62 @@ describe('getModelHandle', () => {
     })
     expect(formatRequestAuth).toHaveBeenCalledOnce()
   })
+
+  it('17d. full RuntimeModelResolution OAuth openai-codex keeps the pi ChatGPT backend, not the api_key-mode profile baseURL (404 regression)', () => {
+    const profile: ProviderConfig = {
+      id: 'oa-codex',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      authMode: 'oauth',
+      activeOauthAccountRef: 'ref-codex',
+    }
+    const store = { get: vi.fn(), refresh: vi.fn() }
+    // Adapter does NOT supply auth.baseUrl for OAuth Codex; before the fix the
+    // full-resolution branch fell through to profile.baseURL (api.openai.com/v1)
+    // and POSTed /v1/codex/responses -> 404 instead of chatgpt.com/backend-api.
+    const resolution = {
+      api: 'openai-codex-responses' as const,
+      provider: 'openai-codex',
+      transport: 'openai-responses' as const,
+      metadataStatus: 'complete' as const,
+      source: 'live' as const,
+      auth: { apiKey: 'oauth-access-token' },
+      oauth: { providerKey: 'openai-codex' as const, tokenRef: 'ref-codex' },
+    }
+
+    const result = getModelHandle(profile, 'gpt-5', presetLookup, store, resolution)
+
+    expect(result.api).toBe('openai-codex-responses')
+    expect((result.model as { baseUrl?: string }).baseUrl).toBe('https://chatgpt.com/backend-api')
+    expect((result.model as { baseUrl?: string }).baseUrl).not.toBe('https://api.openai.com/v1')
+  })
+
+  it('17e. full RuntimeModelResolution OAuth openai-codex still honors an explicit adapter auth.baseUrl', () => {
+    const profile: ProviderConfig = {
+      id: 'oa-codex-2',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      authMode: 'oauth',
+      activeOauthAccountRef: 'ref-codex-2',
+    }
+    const store = { get: vi.fn(), refresh: vi.fn() }
+    const resolution = {
+      api: 'openai-codex-responses' as const,
+      provider: 'openai-codex',
+      transport: 'openai-responses' as const,
+      metadataStatus: 'complete' as const,
+      source: 'live' as const,
+      auth: { apiKey: 'oauth-access-token', baseUrl: 'https://explicit-adapter.example/backend' },
+      oauth: { providerKey: 'openai-codex' as const, tokenRef: 'ref-codex-2' },
+    }
+
+    const result = getModelHandle(profile, 'gpt-5', presetLookup, store, resolution)
+    expect((result.model as { baseUrl?: string }).baseUrl).toBe('https://explicit-adapter.example/backend')
+  })
 })
