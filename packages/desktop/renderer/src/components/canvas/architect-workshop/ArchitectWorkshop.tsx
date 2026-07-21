@@ -31,7 +31,7 @@ import {
 import { ArchitectRunControl } from './ArchitectRunControl'
 
 import { DraftStrip } from './DraftStrip'
-import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
+import { SectionDeck, generatingSectionStatus, type SectionDeckMeta } from './SectionDeck'
 
 import {
   SectionPanel,
@@ -1398,8 +1398,21 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     const issueStates = markerState.mode === 'loaded'
       ? markerState.issueStates
       : {}
+    // While generating, project per-section state for the deck: the first
+    // not-yet-complete section (display order) is actively streaming, later
+    // ones are future/empty. Merge the draft DTO with the event-accumulated
+    // local map so a stalled-then-hydrated draft keeps its completes.
+    const generating = activeDraft?.status === 'generating'
+    const mergedProgress = generating
+      ? {
+          ...(activeDraft.sectionProgress ?? {}),
+          ...(sectionProgress ?? {}),
+        }
+      : null
     const makeMeta = (field: WorkshopSectionId): SectionDeckMeta => {
-      const sectionStatus = sectionProgress?.[field]
+      const sectionStatus = mergedProgress !== null
+        ? generatingSectionStatus(field, workshopFields, mergedProgress)
+        : sectionProgress?.[field]
       return {
         label: SECTION_LABELS[field],
         issueCount: issues.filter(
@@ -1417,7 +1430,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       codexEntries: makeMeta('codexEntries'),
       pendingHooks: makeMeta('pendingHooks'),
     }
-  }, [markerState, sectionProgress])
+  }, [markerState, sectionProgress, activeDraft, workshopFields])
 
   // Compute a sidecar-vs-baseRevision diff + harness result. Used in two
   // places: WorkshopFooter gates 申请重审 by passed/!passed; AuditPanel

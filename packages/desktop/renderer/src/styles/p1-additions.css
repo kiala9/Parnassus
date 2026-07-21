@@ -115,14 +115,58 @@
   font:500 11px/1 var(--font-mono);color:var(--text-3);
   letter-spacing:.02em;
 }
-.aw-run-elapsed{color:var(--text-2)}
-.aw-run-quiet{color:var(--text-4)}
+.aw-run-live{
+  display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;
+}
+.aw-run-spinner{flex:0 0 auto}
+.aw-run-elapsed{
+  color:var(--text-2);
+  padding:3px 7px;
+  border:1px solid var(--border-subtle);border-radius:999px;
+}
+.aw-run-quiet{
+  position:relative;flex:0 0 auto;
+  width:22px;height:22px;color:var(--text-4);
+}
+.aw-run-quiet-ring{width:22px;height:22px;display:block}
+.aw-run-quiet-track{fill:none;stroke:var(--border-subtle);stroke-width:2}
+.aw-run-quiet-progress{
+  fill:none;stroke:var(--accent-amber);stroke-width:2;stroke-linecap:round;
+  transition:stroke-dashoffset .3s linear;
+}
+.aw-run-quiet-num{
+  position:absolute;inset:0;
+  display:flex;align-items:center;justify-content:center;
+  font:600 7.5px/1 var(--font-mono);color:var(--text-3);
+}
+/* Progressive-disclosure abort: collapsed until the spinner group is
+   hovered/focused; the X then morphs into 取消 on its own hover/focus. */
 .aw-run-abort{
-  width:22px;height:22px;min-width:22px;padding:0;
+  height:18px;min-width:0;padding:0;gap:0;
   display:inline-flex;align-items:center;justify-content:center;
   font:500 10px var(--font-sans);color:var(--text-3);
+  max-width:0;opacity:0;overflow:hidden;pointer-events:none;
+  border-color:transparent;
+  transition:max-width .18s ease,opacity .15s ease,padding .18s ease,border-color .18s ease;
 }
-.aw-run-abort:disabled{opacity:.55;cursor:wait;min-width:auto;padding:0 6px;width:auto}
+.aw-run-live:hover .aw-run-abort,
+.aw-run-live:focus-within .aw-run-abort,
+.aw-run-abort:disabled{
+  max-width:52px;opacity:1;padding:0 5px;pointer-events:auto;
+  border-color:var(--border);
+}
+.aw-run-abort .aw-run-abort-text{display:none;white-space:nowrap}
+.aw-run-abort:hover .aw-run-abort-x,
+.aw-run-abort:focus-visible .aw-run-abort-x{display:none}
+.aw-run-abort:hover .aw-run-abort-text,
+.aw-run-abort:focus-visible .aw-run-abort-text,
+.aw-run-abort:disabled .aw-run-abort-text{display:inline}
+.aw-run-abort:disabled{opacity:.65;cursor:wait}
+@media (prefers-reduced-motion: reduce){
+  .aw-run-spinner{animation:none}
+  .aw-run-abort{transition:none}
+  .aw-run-quiet-progress{transition:none}
+}
 
 .aw-drafts-wrap{
   position:relative;flex-shrink:0;
@@ -674,6 +718,28 @@
   box-shadow:0 0 8px color-mix(in srgb,var(--brand) 42%,transparent);
 }
 .aw-section-progress .aw-progress-step.is-partial .aw-progress-line{background:var(--accent-amber)}
+/* Generation states: actively streaming section gets a local spinner plus a
+   restrained pulse; future empty sections are genuinely unavailable. */
+.aw-section-progress .aw-progress-step.is-generating{
+  border-color:var(--brand-border);
+  animation:aw-step-gen-pulse 2.4s ease-in-out infinite;
+}
+.aw-section-progress .aw-progress-step .aw-progress-spinner{
+  position:absolute;top:3px;left:4px;
+}
+.aw-section-progress .aw-progress-step.is-unavailable{
+  opacity:.45;cursor:not-allowed;
+}
+.aw-section-progress .aw-progress-step.is-unavailable:hover{
+  color:var(--text-4);background:transparent;
+}
+@keyframes aw-step-gen-pulse{
+  0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--brand) 26%,transparent)}
+  50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 0%,transparent)}
+}
+@media (prefers-reduced-motion: reduce){
+  .aw-section-progress .aw-progress-step.is-generating{animation:none}
+}
 .aw-progress-badge{
   position:absolute;top:3px;right:4px;
   opacity:.58;pointer-events:none;

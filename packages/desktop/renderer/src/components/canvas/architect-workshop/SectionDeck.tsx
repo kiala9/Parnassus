@@ -49,6 +49,21 @@ function padIndex(i: number): string {
   return String(i + 1).padStart(2, '0')
 }
 
+/**
+ * Sequential-generation projection: the first not-yet-complete section in
+ * display order is the one actively streaming ('partial'); everything after
+ * it is a future section ('empty'). Complete sections stay complete.
+ */
+export function generatingSectionStatus(
+  field: string,
+  fields: readonly string[],
+  sectionProgress: Readonly<Partial<Record<string, 'empty' | 'partial' | 'complete'>>> | null,
+): 'empty' | 'partial' | 'complete' {
+  if (sectionProgress?.[field] === 'complete') return 'complete'
+  const firstIncomplete = fields.find((f) => sectionProgress?.[f] !== 'complete')
+  return field === firstIncomplete ? 'partial' : 'empty'
+}
+
 function viewerStatus(
   status: BookBibleDraftWithDiff['status'],
   reviewRunning = false,
@@ -93,16 +108,24 @@ function EdgeButton<TField extends WorkshopSectionField>(props: {
   index: number | null
   meta: SectionDeckMeta | null
   onGo: (field: TField) => void
+  /** Generation gating: target section has no content yet. */
+  unavailable?: boolean
 }): JSX.Element {
-  const disabled = props.field === null || props.meta === null || props.index === null
+  const disabled =
+    props.field === null ||
+    props.meta === null ||
+    props.index === null ||
+    props.unavailable === true
   const status = props.meta?.sectionStatus
   const sideLabel = props.side === 'left' ? '上一节' : '下一节'
   const boundaryLabel = props.side === 'left'
     ? '上一节（已是第一节）'
     : '下一节（已是最后一节）'
-  const accessibleLabel = disabled || props.meta === null
+  const accessibleLabel = props.field === null || props.meta === null
     ? boundaryLabel
-    : `${sideLabel}：${props.meta.label}`
+    : props.unavailable === true
+      ? `${sideLabel}：${props.meta.label}（尚未生成）`
+      : `${sideLabel}：${props.meta.label}`
   return (
     <button
       type="button"
@@ -185,20 +208,52 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
     [props],
   )
 
+  // Generation gating: while the draft is being generated, the actively
+  // streaming section shows a local spinner + restrained pulse (live motion
+  // only — a stalled draft freezes the chrome), and future empty sections
+  // are genuinely unavailable to pointer and keyboard with an accessible
+  // explanation. Complete sections stay usable throughout.
+  const generating = props.viewerMeta.status === 'generating'
+  const liveGenerating = generating && props.viewerMeta.stalled !== true
+  const isUnavailable = useCallback(
+    (field: TField): boolean =>
+      generating && props.sectionMeta[field]?.sectionStatus === 'empty',
+    [generating, props.sectionMeta],
+  )
+  const isInProgress = useCallback(
+    (field: TField): boolean =>
+      liveGenerating && props.sectionMeta[field]?.sectionStatus === 'partial',
+    [liveGenerating, props.sectionMeta],
+  )
+
+  // Roving tabindex must never land on a disabled chip — fall back to the
+  // first available one so the nav stays keyboard-reachable.
+  const tabbableIndex = (() => {
+    const focused = fields[focusIndex]
+    if (focused !== undefined && !isUnavailable(focused)) return focusIndex
+    const firstAvailable = fields.findIndex((f) => !isUnavailable(f))
+    return firstAvailable === -1 ? focusIndex : firstAvailable
+  })()
+
   const onChipKeyDown = useCallback(
     (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
       e.preventDefault()
-      // No wrap — first Left / last Right are no-ops (unlike DraftStrip modulo).
-      const next =
-        e.key === 'ArrowRight'
-          ? Math.min(index + 1, fields.length - 1)
-          : Math.max(index - 1, 0)
+      // No wrap — first Left / last Right are no-ops (unlike DraftStrip
+      // modulo). Skip generation-gated (disabled) chips in both directions.
+      const step = e.key === 'ArrowRight' ? 1 : -1
+      let next = index
+      for (;;) {
+        next += step
+        if (next < 0 || next >= fields.length) return
+        const candidate = fields[next]
+        if (candidate !== undefined && !isUnavailable(candidate)) break
+      }
       if (next === index) return
       setFocusIndex(next)
       chipRefs.current[next]?.focus()
     },
-    [fields.length],
+    [fields, isUnavailable],
   )
 
   const prevField = activeIndex > 0 ? fields[activeIndex - 1] ?? null : null
@@ -251,6 +306,16 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
             const meta = props.sectionMeta[field]
             const isActive = field === props.activeSection
             const sectionStatus = meta.sectionStatus
+            const unavailable = isUnavailable(field)
+            const inProgress = isInProgress(field)
+            const baseLabel = meta.issueCount > 0
+              ? `${meta.label}，${meta.issueCount} 条待处理建议`
+              : meta.label
+            const accessibleLabel = unavailable
+              ? `${baseLabel}（尚未生成）`
+              : inProgress
+                ? `${baseLabel}（生成中）`
+                : baseLabel
             return (
               <button
                 key={field}
@@ -264,20 +329,27 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
                   (isActive ? ' is-active' : '') +
                   (sectionStatus === 'complete' ? ' is-complete' : '') +
                   (sectionStatus === 'partial' ? ' is-partial' : '') +
-                  (sectionStatus === 'empty' ? ' is-empty' : '')
+                  (sectionStatus === 'empty' ? ' is-empty' : '') +
+                  (inProgress ? ' is-generating' : '') +
+                  (unavailable ? ' is-unavailable' : '')
                 }
                 aria-selected={isActive}
                 aria-current={isActive ? 'step' : undefined}
-                aria-label={
-                  meta.issueCount > 0
-                    ? `${meta.label}，${meta.issueCount} 条待处理建议`
-                    : meta.label
-                }
-                tabIndex={focusIndex === index ? 0 : -1}
+                aria-label={accessibleLabel}
+                {...(unavailable
+                  ? { disabled: true, 'aria-disabled': true as const }
+                  : {})}
+                tabIndex={tabbableIndex === index ? 0 : -1}
                 onClick={() => goTo(field)}
                 onKeyDown={(event) => onChipKeyDown(event, index)}
                 onFocus={() => setFocusIndex(index)}
               >
+                {inProgress ? (
+                  <span
+                    className="aw-spinner aw-spinner-chip aw-progress-spinner"
+                    aria-hidden
+                  />
+                ) : null}
                 <span className="aw-progress-label">{meta.label}</span>
                 {meta.issueCount > 0 && (
                   <span className="aw-progress-badge" aria-hidden="true">
@@ -315,6 +387,9 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
           index={prevField === null ? null : activeIndex - 1}
           meta={prevField === null ? null : props.sectionMeta[prevField]}
           onGo={goTo}
+          {...(prevField !== null && isUnavailable(prevField)
+            ? { unavailable: true }
+            : {})}
         />
 
         <div
@@ -347,6 +422,9 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
           index={nextField === null ? null : activeIndex + 1}
           meta={nextField === null ? null : props.sectionMeta[nextField]}
           onGo={goTo}
+          {...(nextField !== null && isUnavailable(nextField)
+            ? { unavailable: true }
+            : {})}
         />
       </div>
       </CommentOverlayProvider>

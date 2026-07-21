@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useRef, useState } from 'react'
@@ -11,7 +14,7 @@ import {
   MarkerRevisionProvider,
   useMarkerRevision,
 } from './MarkerRevisionContext'
-import { SectionDeck, type SectionDeckMeta } from './SectionDeck'
+import { SectionDeck, generatingSectionStatus, type SectionDeckMeta } from './SectionDeck'
 import { SectionPanel } from './SectionPanel'
 import {
   V2_WORKSHOP_SECTIONS,
@@ -583,5 +586,159 @@ describe('SectionDeck canvas scroll retention', () => {
     expect(again).toBe(storyCanvas)
     expect(again!.isConnected).toBe(true)
     expect(again!.scrollTop).toBe(137)
+  })
+})
+
+describe('SectionDeck generation gating', () => {
+  const GENERATING_VIEWER = {
+    ...VIEWER_META,
+    status: 'generating' as const,
+    score: null,
+  }
+  const GENERATING_META: Readonly<Record<EditableField, SectionDeckMeta>> = {
+    storyFrame: { label: '世界设定', issueCount: 0, sectionStatus: 'complete' },
+    volumeMap: { label: '卷纲', issueCount: 0, sectionStatus: 'partial' },
+    roles: { label: '角色', issueCount: 0, sectionStatus: 'empty' },
+    bookRules: { label: '规则', issueCount: 0, sectionStatus: 'empty' },
+    pendingHooks: { label: '初始伏笔', issueCount: 0, sectionStatus: 'empty' },
+  }
+
+  function generatingDeck(
+    activeSection: EditableField,
+    onSectionChange = vi.fn(),
+    viewerMeta: typeof GENERATING_VIEWER & { stalled?: boolean } = GENERATING_VIEWER,
+  ) {
+    return (
+      <SectionDeck
+        viewerMeta={viewerMeta}
+        activeSection={activeSection}
+        onSectionChange={onSectionChange}
+        sectionMeta={GENERATING_META}
+        renderSection={(field) => <div>{field}</div>}
+      />
+    )
+  }
+
+  it('marks the in-progress section with a local spinner and the pulse hook', () => {
+    render(generatingDeck('volumeMap'))
+    const tab = screen.getByRole('tab', { name: '卷纲（生成中）' })
+    expect(tab).toHaveClass('is-partial', 'is-generating')
+    expect(tab.querySelector('.aw-spinner')).not.toBeNull()
+    expect(tab).not.toBeDisabled()
+  })
+
+  it('makes future empty sections genuinely unavailable with an accessible explanation', async () => {
+    const onChange = vi.fn()
+    render(generatingDeck('volumeMap', onChange))
+
+    for (const label of ['角色（尚未生成）', '规则（尚未生成）', '初始伏笔（尚未生成）']) {
+      const tab = screen.getByRole('tab', { name: label })
+      expect(tab).toBeDisabled()
+      expect(tab).toHaveAttribute('aria-disabled', 'true')
+      expect(tab).toHaveClass('is-unavailable')
+      expect(tab).toHaveAttribute('tabindex', '-1')
+    }
+
+    await userEvent.click(screen.getByRole('tab', { name: '角色（尚未生成）' }))
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('keeps complete sections usable during generation', async () => {
+    const onChange = vi.fn()
+    render(generatingDeck('volumeMap', onChange))
+
+    const done = screen.getByRole('tab', { name: '世界设定' })
+    expect(done).not.toBeDisabled()
+    expect(done).toHaveClass('is-complete')
+    await userEvent.click(done)
+    expect(onChange).toHaveBeenCalledWith('storyFrame')
+  })
+
+  it('disables the edge control whose target is not yet generated', () => {
+    render(generatingDeck('volumeMap'))
+
+    const next = screen.getByRole('button', { name: '下一节：角色（尚未生成）' })
+    expect(next).toBeDisabled()
+    expect(next).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('button', { name: '上一节：世界设定' })).not.toBeDisabled()
+  })
+
+  it('arrow navigation skips unavailable chips and never lands on them', async () => {
+    render(generatingDeck('volumeMap'))
+    const tabs = within(progressNav()).getAllByRole('tab')
+
+    tabs[1]!.focus()
+    expect(tabs[1]).toHaveFocus()
+
+    // Every chip to the right is generation-gated — focus must not move.
+    await userEvent.keyboard('{ArrowRight}')
+    expect(tabs[1]).toHaveFocus()
+
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(tabs[0]).toHaveFocus()
+    expect(tabs[0]).toHaveAttribute('tabindex', '0')
+  })
+
+  it('stalled generation freezes the spinner/pulse but keeps future sections unavailable', () => {
+    render(generatingDeck('volumeMap', vi.fn(), { ...GENERATING_VIEWER, stalled: true }))
+
+    const tab = screen.getByRole('tab', { name: '卷纲' })
+    expect(tab).toHaveClass('is-partial')
+    expect(tab).not.toHaveClass('is-generating')
+    expect(tab.querySelector('.aw-spinner')).toBeNull()
+    expect(screen.getByRole('tab', { name: '角色（尚未生成）' })).toBeDisabled()
+  })
+
+  it('CSS contract: restrained pulse with a reduced-motion off-switch', () => {
+    const css = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        '../../../styles/p1-additions.css',
+      ),
+      'utf8',
+    )
+    expect(css).toMatch(
+      /\.aw-progress-step\.is-generating\s*\{[^}]*animation:\s*aw-step-gen-pulse/,
+    )
+    expect(css).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.aw-progress-step\.is-generating\s*\{animation:\s*none\}/,
+    )
+    expect(css).toMatch(/\.aw-progress-step\.is-unavailable\s*\{[^}]*cursor:\s*not-allowed/)
+  })
+})
+
+describe('generatingSectionStatus', () => {
+  const FIELDS = ['storyFrame', 'volumeMap', 'roles'] as const
+
+  it('projects the first incomplete section as partial and later ones as empty', () => {
+    const progress = { storyFrame: 'complete' as const }
+    expect(generatingSectionStatus('storyFrame', FIELDS, progress)).toBe('complete')
+    expect(generatingSectionStatus('volumeMap', FIELDS, progress)).toBe('partial')
+    expect(generatingSectionStatus('roles', FIELDS, progress)).toBe('empty')
+  })
+
+  it('treats missing progress as generation just starting', () => {
+    expect(generatingSectionStatus('storyFrame', FIELDS, null)).toBe('partial')
+    expect(generatingSectionStatus('volumeMap', FIELDS, null)).toBe('empty')
+  })
+
+  it('keeps every section complete when all are done', () => {
+    const progress = {
+      storyFrame: 'complete' as const,
+      volumeMap: 'complete' as const,
+      roles: 'complete' as const,
+    }
+    for (const field of FIELDS) {
+      expect(generatingSectionStatus(field, FIELDS, progress)).toBe('complete')
+    }
+  })
+
+  it('honours an explicit partial marker from the draft DTO', () => {
+    const progress = {
+      storyFrame: 'complete' as const,
+      volumeMap: 'partial' as const,
+    }
+    expect(generatingSectionStatus('volumeMap', FIELDS, progress)).toBe('partial')
+    expect(generatingSectionStatus('roles', FIELDS, progress)).toBe('empty')
   })
 })
