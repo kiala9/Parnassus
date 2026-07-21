@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   CodexEntrySchema,
   CodexMutationIntentSchema,
@@ -1411,13 +1411,33 @@ export class CodexStore {
   }
 
   /**
+   * True when `candidate` (already resolve()'d) is a file path strictly inside
+   * this store's `.corrupt` directory. Uses relative() (not string prefix) so
+   * `/…/.corrupt-evil` and `/…/.corrupt/../outside` cannot pass.
+   */
+  private isResolvedPathInsideCorruptDir(candidate: string): boolean {
+    const root = resolve(this.corruptDir());
+    const rel = relative(root, candidate);
+    if (rel === "" || isAbsolute(rel)) return false;
+    const parts = rel.split(sep);
+    return parts[0] !== ".." && !parts.includes("..");
+  }
+
+  /**
    * Best-effort id from a retained forensic artifact (valid-but-misfiled JSON,
    * or schema-invalid JSON that still carries `id`). Broken bytes → undefined.
+   * Reads only when the path is canonically inside this book's corruptDir —
+   * legacy meta may point at absolute paths outside; blockers still report
+   * those paths, but entryId extraction must not follow them.
    */
   private tryReadForensicEntryId(forensicPath: string): string | undefined {
     try {
-      if (!existsSync(forensicPath)) return undefined;
-      const raw = JSON.parse(readFileSync(forensicPath, "utf8")) as unknown;
+      // Absolute dest wins (Node resolve discards prior segments); relative
+      // dest is interpreted under corruptDir.
+      const candidate = resolve(this.corruptDir(), forensicPath);
+      if (!this.isResolvedPathInsideCorruptDir(candidate)) return undefined;
+      if (!existsSync(candidate)) return undefined;
+      const raw = JSON.parse(readFileSync(candidate, "utf8")) as unknown;
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
       const id = (raw as { id?: unknown }).id;
       return typeof id === "string" && id.trim().length > 0 ? id : undefined;

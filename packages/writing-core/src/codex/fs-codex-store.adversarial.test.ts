@@ -140,6 +140,46 @@ describe("CodexStore adversarial OCC/readiness surface", () => {
     expect(retained?.entryId).toBeUndefined();
   });
 
+  it("does not read entryId from forensic meta paths outside this book's corruptDir", () => {
+    const root = makeRoot("codex-forensic-escape-");
+    const outside = makeRoot("codex-forensic-outside-");
+    const codexDir = join(root, ".swarm", "codex");
+    mkdirSync(codexDir, { recursive: true });
+    const externalPath = join(outside, "leaked-entry.json");
+    writeFileSync(
+      externalPath,
+      JSON.stringify({
+        id: "codex:glossary:must-not-leak",
+        kind: "glossary",
+        name: "leaked",
+        version: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        data: { fields: {} },
+      }),
+      "utf8",
+    );
+    // Hand-edited legacy absolute path pointing outside .swarm/codex/.corrupt
+    writeFileSync(
+      join(codexDir, ".forensic-active.json"),
+      JSON.stringify({
+        [codexEntryFilename("codex:glossary:claimed")]: externalPath,
+      }),
+      "utf8",
+    );
+
+    const retained = CodexStore.load(root)
+      .listReadinessBlockers()
+      .find((b) => b.code === "forensic_retained");
+    expect(retained?.forensicPath).toBe(externalPath);
+    expect(retained?.entryId).toBeUndefined();
+    expect(
+      CodexStore.load(root)
+        .listReadinessBlockers()
+        .some((b) => b.entryId === "codex:glossary:must-not-leak"),
+    ).toBe(false);
+  });
+
   it("returns changed ids from applyOps itself and reports semantic no-ops directly", () => {
     const root = makeRoot("codex-changed-result-");
     const store = CodexStore.load(root);
