@@ -158,6 +158,27 @@ describe('complete() path with watch', () => {
     expect(llmCall).toMatchObject({ status: 'success' })
   })
 
+  it('Architect complete() must not inherit streaming output-idle (6min still under hard cap)', async () => {
+    vi.useFakeTimers()
+    piAiMocks.complete.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(responseWithText('architect complete body')), 6 * 60_000)
+        }),
+    )
+    const { bus } = makeBus()
+    const promise = executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ agent: 'architect', stage: 'architecting', chapter: 0 }),
+    )
+    await vi.advanceTimersByTimeAsync(6 * 60_000 + 1)
+    const result = await promise
+    expect(result.content).toBe('architect complete body')
+    expect(piAiMocks.complete).toHaveBeenCalledTimes(1)
+  })
+
   it('429 with Retry-After: 7 delays the next attempt ~7s', async () => {
     vi.useFakeTimers()
     piAiMocks.complete
@@ -304,6 +325,66 @@ describe('stream path with watch', () => {
     const result = await promise
     expect(result.content).toContain('迟到但完整的正文')
     expect(piAiMocks.stream).toHaveBeenCalledTimes(1)
+  })
+
+  it('Architect: thinking/text refresh the 5min output-idle; silence past 5min would kill', async () => {
+    vi.useFakeTimers()
+    piAiMocks.stream.mockImplementation(() =>
+      (async function* () {
+        yield { type: 'start', partial: {} } as const
+        // Refresh just before the 5min quiet ceiling twice, then finish.
+        await new Promise((resolve) => setTimeout(resolve, 299_000))
+        yield { type: 'thinking_delta', delta: '仍在推演…' } as const
+        await new Promise((resolve) => setTimeout(resolve, 299_000))
+        yield { type: 'text_delta', delta: '=== SECTION: story_frame ===\nFrame.\n' } as const
+        yield {
+          type: 'done',
+          reason: 'stop',
+          message: responseWithText('=== SECTION: story_frame ===\nFrame.\n'),
+        } as const
+      })(),
+    )
+    const { bus } = makeBus()
+    const promise = executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ agent: 'architect', stage: 'architecting', chapter: 0 }),
+      {},
+    )
+    await vi.advanceTimersByTimeAsync(299_000 + 299_000 + 1)
+    const result = await promise
+    expect(result.content).toContain('story_frame')
+    expect(piAiMocks.stream).toHaveBeenCalledTimes(1)
+  })
+
+  it('Architect: no text/thinking for 5min after start → output-idle expensive timeout', async () => {
+    vi.useFakeTimers()
+    piAiMocks.stream.mockImplementation(() =>
+      (async function* () {
+        yield { type: 'start', partial: {} } as const
+        await new Promise<never>(() => {}) // hang forever — only the watch may end it
+      })(),
+    )
+    const { bus, events } = makeBus()
+    const promise = executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({ agent: 'architect', stage: 'architecting', chapter: 0 }),
+      {},
+    )
+    const expectation = expect(promise).rejects.toSatisfy((err: unknown) => {
+      return err instanceof WatchTimeoutError && err.reason === 'output-idle'
+    })
+    // First output-idle → one expensive retry → second output-idle → fail.
+    await vi.advanceTimersByTimeAsync(300_001)
+    await vi.advanceTimersByTimeAsync(2_001)
+    await vi.advanceTimersByTimeAsync(300_001)
+    await expectation
+    expect(piAiMocks.stream).toHaveBeenCalledTimes(2)
+    const failed = healthEvents(events).find((e) => e.state === 'failed')
+    expect(failed).toMatchObject({ classification: 'expensive-timeout' })
   })
 
   it('post-sentinel thinking flood: writer settles immediately (settleMs 0, 卡 CHAPTER END regression)', async () => {

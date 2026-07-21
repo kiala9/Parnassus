@@ -35,8 +35,15 @@ describe("agentOutputContract", () => {
     }
   });
 
-  it("architect: long-task 20min hard cap (not default 5min), no sentinel", () => {
-    expect(agentOutputContract("architect")).toEqual({ hardCapMs: 1_200_000 });
+  it("architect: 20min hard cap + 5min streaming output-idle (no sentinel)", () => {
+    expect(agentOutputContract("architect")).toEqual({
+      hardCapMs: 1_200_000,
+      outputIdleMs: 300_000,
+    });
+  });
+
+  it("writer: no outputIdleMs (pre-sentinel silence must not inherit Architect idle)", () => {
+    expect(agentOutputContract("writer").outputIdleMs).toBeUndefined();
   });
 
   it("unknown agent: default 5min hard cap, no sentinel", () => {

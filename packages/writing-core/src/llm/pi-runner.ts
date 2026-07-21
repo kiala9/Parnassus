@@ -75,12 +75,18 @@ const STREAM_TERMINAL_SENTINEL_STOP_REASON =
 // LLM hardening T4: RequestWatch wiring shared by both dispatch paths
 // ---------------------------------------------------------------------------
 
-function watchConfigForAgent(agent: AgentRuntimeRequest['agent']): WatchConfig {
+function watchConfigForAgent(
+  agent: AgentRuntimeRequest['agent'],
+  opts?: { readonly enableOutputIdle?: boolean },
+): WatchConfig {
   const contract = agentOutputContract(String(agent))
   return {
     ...DEFAULT_WATCH_CONFIG,
     hardCapMs: contract.hardCapMs,
     settleMs: contract.settleMs ?? DEFAULT_WATCH_CONFIG.settleMs,
+    ...(opts?.enableOutputIdle && contract.outputIdleMs !== undefined
+      ? { outputIdleMs: contract.outputIdleMs }
+      : {}),
   }
 }
 
@@ -878,10 +884,12 @@ export async function executeStreamWithInstrumentation(
   try {
     throwIfAborted(req.signal)
     // LLM hardening T4: watch loop with classified auto-retry. Deadlines are
-    // wall-clock ceilings only (TTFB before the first stream event, per-agent
-    // hard cap, sentinel-anchored settle cap) — never idle detection.
-    const watch = createRequestWatch(watchConfigForAgent(req.agent), () =>
-      Date.now(),
+    // wall-clock ceilings (TTFB, per-agent hard cap, optional Architect
+    // output-idle refreshed by non-empty text/thinking, sentinel settle) —
+    // Writer still has no generic pre-sentinel idle kill.
+    const watch = createRequestWatch(
+      watchConfigForAgent(req.agent, { enableOutputIdle: true }),
+      () => Date.now(),
     )
     let apiKey = modelHandle.apiKey
     let finalMessage: AssistantMessage | undefined
@@ -911,10 +919,10 @@ export async function executeStreamWithInstrumentation(
 
         for (;;) {
           // Remaining time to the watch's active deadline: TTFB while
-          // connecting, hard cap while streaming, settle cap while settling.
-          // Recomputed per event so it only ever SHRINKS — an incoming frame
-          // never extends any window (the per-event 30s idle this replaces
-          // was reset by every trailing thinking delta).
+          // connecting, min(hard cap, output-idle) while streaming, settle
+          // cap while settling. Recomputed per event so Architect
+          // output-idle can refresh on real text/thinking; settle-cap and
+          // hard-cap still never extend from trailing frames.
           const deadline = watch.nextDeadline()
           const idleMs = deadline
             ? Math.max(0, deadline.atMs - Date.now())
@@ -933,7 +941,7 @@ export async function executeStreamWithInstrumentation(
               settledAfterTerminalSentinel = true
               break attempts
             }
-            // TTFB / hard cap expiry → typed failure into classification.
+            // TTFB / hard cap / output-idle expiry → typed failure into classification.
             throw new WatchTimeoutError(deadline!.reason)
           }
           if (nextResult.done) break attempts
@@ -951,6 +959,9 @@ export async function executeStreamWithInstrumentation(
 
           switch (event.type) {
             case 'text_delta': {
+              if (event.delta.length > 0) {
+                watch.outputActivity()
+              }
               text += event.delta
               callbacks.onTextDelta?.(event.delta)
               outputDelivered = true
@@ -967,6 +978,9 @@ export async function executeStreamWithInstrumentation(
               break
             }
             case 'thinking_delta': {
+              if (event.delta.length > 0) {
+                watch.outputActivity()
+              }
               thinking += event.delta
               callbacks.onThinkingDelta?.(event.delta)
               outputDelivered = true

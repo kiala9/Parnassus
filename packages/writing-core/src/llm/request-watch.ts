@@ -5,12 +5,12 @@
 // deadline?" and "given this failure, retry or fail?". Injected `now`
 // makes every path testable with a fake clock.
 //
-// IRON RULE: there is no mid-stream idle detection anywhere in here.
-// The only deadlines are TTFB (pre-first-byte — queueing/connection time,
-// never model thinking), the per-agent wall-clock hard cap, and the
-// post-sentinel settle cap anchored to the FIRST sentinel sighting
-// (never extended by later frames — that per-event reset was the
-// "Writer 卡 CHAPTER END" bug, luga RCA #1).
+// IRON RULE: there is no *generic* mid-stream idle kill. Writer / planner /
+// reviser pre-sentinel silence is bounded only by the hard cap (+ TTFB /
+// settle). The sole exception is an opt-in per-agent `outputIdleMs`
+// (Architect today): non-empty text/thinking deltas refresh that quiet
+// ceiling during the streaming phase only; settle-phase tokens never move
+// any deadline; non-stream complete() must omit outputIdleMs from config.
 
 import { agentOutputContract } from '@muses/writing-contracts'
 
@@ -34,6 +34,8 @@ export interface WatchConfig {
   readonly ttfbMs: number
   readonly hardCapMs: number
   readonly settleMs: number
+  /** Streaming-only quiet ceiling; omit for agents without output-idle. */
+  readonly outputIdleMs?: number
   readonly maxTransient: number
   readonly maxExpensive: number
   readonly backoffBaseMs: number
@@ -44,7 +46,7 @@ export type WatchDecision =
   | { kind: 'retry'; class: FailureClass; attempt: number; delayMs: number }
   | { kind: 'fail'; class: FailureClass; reason: string }
 
-export type DeadlineReason = 'ttfb' | 'hard-cap' | 'settle-cap'
+export type DeadlineReason = 'ttfb' | 'hard-cap' | 'settle-cap' | 'output-idle'
 
 export interface WatchDeadline {
   readonly atMs: number
@@ -61,6 +63,11 @@ export interface RequestWatch {
   sentinelSeen(): void
   /** Any stream frame — bookkeeping only, never moves a deadline. */
   event(): void
+  /**
+   * Non-empty text/thinking delta during streaming. Refreshes output-idle
+   * when configured; no-op in settle / when outputIdleMs is absent.
+   */
+  outputActivity(): void
   /** Terminal success — clears deadlines. */
   succeed(): void
   nextDeadline(): WatchDeadline | null
@@ -91,6 +98,10 @@ export function hardCapForAgent(agent: string): number {
   return agentOutputContract(agent).hardCapMs
 }
 
+export function outputIdleMsForAgent(agent: string): number | undefined {
+  return agentOutputContract(agent).outputIdleMs
+}
+
 export function isAbortError(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError'
 }
@@ -112,7 +123,7 @@ export function classifyFailure(e: unknown): FailureClass {
   if (isAbortError(e)) return 'permanent' // user abort — never retried (T4 rethrows before health emission)
   if (e instanceof WatchTimeoutError) {
     // Pre-first-byte is queueing/connection time — cheap to retry.
-    // Hard-cap / settle-cap expiry means tokens were likely consumed.
+    // Hard-cap / settle-cap / output-idle expiry means tokens were likely consumed.
     return e.reason === 'ttfb' ? 'transient' : 'expensive-timeout'
   }
   const message = e instanceof Error ? e.message : String(e)
@@ -167,6 +178,7 @@ export function createRequestWatch(
   let attempt = 1
   let attemptStartedAt = 0
   let settleAnchorAt: number | undefined
+  let lastOutputAt: number | undefined
   let transientFailures = 0
   let expensiveFailures = 0
   let authFailures = 0
@@ -179,9 +191,13 @@ export function createRequestWatch(
       phase = 'connecting'
       attemptStartedAt = now()
       settleAnchorAt = undefined
+      lastOutputAt = undefined
     },
     firstByte(): void {
       phase = 'streaming'
+      if (cfg.outputIdleMs !== undefined) {
+        lastOutputAt = now()
+      }
     },
     sentinelSeen(): void {
       if (settleAnchorAt !== undefined) return // anchored to the FIRST sighting
@@ -190,8 +206,13 @@ export function createRequestWatch(
     },
     event(): void {
       // Bookkeeping only. Deliberately does NOT touch any deadline — a
-      // trailing thinking frame must never extend the settle cap, and there
-      // is no idle detection to feed.
+      // trailing thinking frame must never extend the settle cap, and
+      // `start` / tool frames must not refresh output-idle.
+    },
+    outputActivity(): void {
+      if (phase !== 'streaming') return
+      if (cfg.outputIdleMs === undefined) return
+      lastOutputAt = now()
     },
     succeed(): void {
       phase = 'done'
@@ -200,8 +221,23 @@ export function createRequestWatch(
       switch (phase) {
         case 'connecting':
           return { atMs: attemptStartedAt + cfg.ttfbMs, reason: 'ttfb' }
-        case 'streaming':
-          return { atMs: attemptStartedAt + cfg.hardCapMs, reason: 'hard-cap' }
+        case 'streaming': {
+          const hardCap: WatchDeadline = {
+            atMs: attemptStartedAt + cfg.hardCapMs,
+            reason: 'hard-cap',
+          }
+          if (
+            cfg.outputIdleMs !== undefined
+            && lastOutputAt !== undefined
+          ) {
+            const outputIdle: WatchDeadline = {
+              atMs: lastOutputAt + cfg.outputIdleMs,
+              reason: 'output-idle',
+            }
+            return outputIdle.atMs <= hardCap.atMs ? outputIdle : hardCap
+          }
+          return hardCap
+        }
         case 'settling':
           return { atMs: (settleAnchorAt ?? now()) + cfg.settleMs, reason: 'settle-cap' }
         default:

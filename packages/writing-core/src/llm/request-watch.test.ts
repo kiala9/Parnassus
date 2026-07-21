@@ -156,10 +156,11 @@ describe('classification', () => {
     expect(classifyFailure(new Error('Internal Server Error (500)'))).toBe('transient')
   })
 
-  it('TTFB watch timeout is transient; hard-cap and settle-cap are expensive-timeout', () => {
+  it('TTFB watch timeout is transient; hard-cap, settle-cap, and output-idle are expensive-timeout', () => {
     expect(classifyFailure(new WatchTimeoutError('ttfb'))).toBe('transient')
     expect(classifyFailure(new WatchTimeoutError('hard-cap'))).toBe('expensive-timeout')
     expect(classifyFailure(new WatchTimeoutError('settle-cap'))).toBe('expensive-timeout')
+    expect(classifyFailure(new WatchTimeoutError('output-idle'))).toBe('expensive-timeout')
   })
 
   it('401 / unauthorized / invalid_token are auth', () => {
@@ -352,6 +353,80 @@ describe('architect hard-cap contract wiring', () => {
     expect(deadline!.atMs).toBeGreaterThan(t)
     // TTFB is no longer active after firstByte; idle/TTFB defaults unchanged.
     expect(deadline!.reason).not.toBe('ttfb')
+  })
+})
+
+describe('architect output-idle deadline', () => {
+  const ARCHITECT_CFG: WatchConfig = {
+    ...DEFAULT_WATCH_CONFIG,
+    hardCapMs: 1_200_000,
+    outputIdleMs: 300_000,
+  }
+
+  it('streaming nextDeadline is the earlier of hard-cap and output-idle', () => {
+    let t = 0
+    const watch = createRequestWatch(ARCHITECT_CFG, () => t)
+    watch.start()
+    watch.firstByte()
+    expect(watch.nextDeadline()).toEqual({ atMs: 300_000, reason: 'output-idle' })
+  })
+
+  it('thinking outputActivity at 4:59 refreshes a fresh 5min output-idle window', () => {
+    let t = 0
+    const watch = createRequestWatch(ARCHITECT_CFG, () => t)
+    watch.start()
+    watch.firstByte()
+    t = 299_000 // 4:59
+    watch.outputActivity()
+    expect(watch.nextDeadline()).toEqual({
+      atMs: 299_000 + 300_000,
+      reason: 'output-idle',
+    })
+  })
+
+  it('without outputActivity, output-idle expires while hard-cap is still open', () => {
+    let t = 0
+    const watch = createRequestWatch(ARCHITECT_CFG, () => t)
+    watch.start()
+    watch.firstByte()
+    t = 300_000
+    const deadline = watch.nextDeadline()
+    expect(deadline).toEqual({ atMs: 300_000, reason: 'output-idle' })
+    expect(deadline!.atMs).toBeLessThan(1_200_000)
+  })
+
+  it('event() and settle-phase tokens do not refresh output-idle; settle uses settle-cap only', () => {
+    let t = 0
+    const watch = createRequestWatch(
+      { ...ARCHITECT_CFG, settleMs: 15_000 },
+      () => t,
+    )
+    watch.start()
+    watch.firstByte()
+    t = 100_000
+    watch.event() // must not refresh
+    expect(watch.nextDeadline()).toEqual({ atMs: 300_000, reason: 'output-idle' })
+
+    watch.sentinelSeen()
+    t = 100_000
+    expect(watch.nextDeadline()).toEqual({ atMs: 115_000, reason: 'settle-cap' })
+    t = 110_000
+    watch.outputActivity() // settle phase — must not extend settle-cap
+    watch.event()
+    expect(watch.nextDeadline()).toEqual({ atMs: 115_000, reason: 'settle-cap' })
+  })
+
+  it('config without outputIdleMs never surfaces an output-idle deadline (Writer path)', () => {
+    let t = 0
+    const watch = createRequestWatch(
+      { ...DEFAULT_WATCH_CONFIG, hardCapMs: 1_200_000 },
+      () => t,
+    )
+    watch.start()
+    watch.firstByte()
+    t = 300_001
+    watch.outputActivity()
+    expect(watch.nextDeadline()).toEqual({ atMs: 1_200_000, reason: 'hard-cap' })
   })
 })
 

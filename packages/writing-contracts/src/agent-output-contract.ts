@@ -18,19 +18,26 @@
  *   REVISION_END (pinned by pi-runner tests) — do not lower it.
  * - `hardCapMs`: per-agent request ceiling (chapter-length generations get
  *   20min, mid-weight stages 10min, everything else 5min).
+ * - `outputIdleMs`: optional streaming-only quiet ceiling. Non-empty
+ *   `text_delta` / `thinking_delta` refresh it; `start` / tool events do
+ *   not. Architect-only today — Writer and other agents must NOT inherit
+ *   a generic pre-sentinel idle kill.
  */
 export interface AgentOutputContract {
   readonly sentinel?: string;
   readonly settleMs?: number;
   readonly hardCapMs: number;
+  /** Streaming-only; omitted agents have no output-idle deadline. */
+  readonly outputIdleMs?: number;
 }
 
 const HARD_CAP_20_MIN = 1_200_000;
 const HARD_CAP_10_MIN = 600_000;
 const HARD_CAP_DEFAULT_5_MIN = 300_000;
+const OUTPUT_IDLE_5_MIN = 300_000;
 
 const AGENT_OUTPUT_CONTRACTS: Record<string, AgentOutputContract> = {
-  architect: { hardCapMs: HARD_CAP_20_MIN },
+  architect: { hardCapMs: HARD_CAP_20_MIN, outputIdleMs: OUTPUT_IDLE_5_MIN },
   writer: { sentinel: "CHAPTER_END", settleMs: 0, hardCapMs: HARD_CAP_20_MIN },
   planner: { sentinel: "PLAN_END", settleMs: 0, hardCapMs: HARD_CAP_20_MIN },
   reviser: {
