@@ -587,6 +587,34 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
   })
 
+  it('V2 padded volumeMap checkpoint matches canonical returned draft (no false disagree)', async () => {
+    const checkpointed = completeV2Output()
+    const paddedVolumeMap = `${checkpointed.volumeMap.trimEnd()}\n\n`
+    expect(paddedVolumeMap).not.toBe(checkpointed.volumeMap)
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      callbacks.onSectionComplete({ field: 'storyFrame', content: checkpointed.storyFrame })
+      callbacks.onSectionComplete({ field: 'volumeMap', content: paddedVolumeMap })
+      callbacks.onSectionComplete({
+        field: 'codexEntries',
+        content: JSON.stringify(checkpointed.codexEntries, null, 2),
+      })
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: checkpointed.pendingHooks })
+      return checkpointed
+    })
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+    const draft = bookBibleDraftStore.read(tmp, 1)
+    expect(draft?.status).toBe('audited')
+    expect(draft?.architectOutput).toEqual(expect.objectContaining({
+      schemaVersion: 2,
+      volume_map: checkpointed.volumeMap,
+    }))
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalled()
+  })
+
   it('resume-architect builds explicit resume input and completes the draft', async () => {
     bookBibleDraftStore.write(tmp, {
       index: 1,

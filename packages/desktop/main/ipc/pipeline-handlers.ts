@@ -86,6 +86,7 @@ import type {
   StagedOutline,
   StoryConflictWarning,
   FoundationDraft,
+  FoundationDraftV2,
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
@@ -112,6 +113,10 @@ import {
   deriveV2ResumeState,
   isReviseMode,
   trimSectionForResume,
+  tryCompleteCodexEntriesSection,
+  tryCompletePendingHooksSection,
+  tryCompleteStoryFrameSection,
+  tryCompleteVolumeMapSection,
 } from '@muses/writing-agents'
 import { parseStoryFrameDocumentV2 } from '@muses/writing-formats'
 import { bookManager } from '../book/book-manager'
@@ -4971,6 +4976,38 @@ function persistedFoundationContent(content: BookBibleDraftContent): FoundationD
   return parseFoundationContent(v1)
 }
 
+/**
+ * V2 checkpoint vs final-draft compare: reuse detector canonicalizers so
+ * trailing whitespace / codec-equivalent forms do not false-positive.
+ * If a section cannot canonicalize, keep the raw value (real drift stays fail-closed).
+ * V1 comparison is intentionally unchanged.
+ */
+function canonicalizeV2FoundationForCheckpointCompare(
+  draft: FoundationDraftV2,
+): FoundationDraftV2 {
+  const story = tryCompleteStoryFrameSection(draft.story_frame)
+  const volume = tryCompleteVolumeMapSection(draft.volume_map)
+  const hooks = tryCompletePendingHooksSection(draft.pending_hooks)
+  const codex = tryCompleteCodexEntriesSection(
+    JSON.stringify(draft.codex_entries, null, 2),
+  )
+  let codexEntries = draft.codex_entries
+  if (codex.complete) {
+    try {
+      codexEntries = JSON.parse(codex.canonical) as FoundationDraftV2['codex_entries']
+    } catch {
+      // retain raw object when pretty-canonical is not re-parsable
+    }
+  }
+  return FoundationDraftV2Schema.parse({
+    schemaVersion: 2,
+    story_frame: story.complete ? story.canonical : draft.story_frame,
+    volume_map: volume.complete ? volume.canonical : draft.volume_map,
+    pending_hooks: hooks.complete ? hooks.canonical : draft.pending_hooks,
+    codex_entries: codexEntries,
+  })
+}
+
 function requireCompleteArchitectCheckpointCandidate(
   progress: DraftProgress,
 ): BookBibleDraftContent {
@@ -5021,6 +5058,14 @@ function assertArchitectCheckpointCandidateMatches(
 ): void {
   const checkpointContent = persistedFoundationContent(checkpointCandidate)
   const returnedContent = persistedFoundationContent(returned)
+  if (isFoundationV2Content(checkpointContent) && isFoundationV2Content(returnedContent)) {
+    const normalizedCheckpoint = canonicalizeV2FoundationForCheckpointCompare(checkpointContent)
+    const normalizedReturned = canonicalizeV2FoundationForCheckpointCompare(returnedContent)
+    if (JSON.stringify(normalizedCheckpoint) !== JSON.stringify(normalizedReturned)) {
+      throw new Error('Architect checkpoints disagree with the final returned draft')
+    }
+    return
+  }
   if (JSON.stringify(checkpointContent) !== JSON.stringify(returnedContent)) {
     throw new Error('Architect checkpoints disagree with the final returned draft')
   }
