@@ -426,10 +426,46 @@ function canTrustedStoryFrameFieldRemint(
 }
 
 /**
+ * Fail closed for corrupt persisted codex issues: the marked exact anchor must
+ * resolve to `target` on the given section text (via source map), not merely
+ * share an entryId while pointing at another field (e.g. name anchor + data.role).
+ */
+function codexIssueAnchorResolvesToTarget(
+  issue: MarkerIssue,
+  sectionText: string,
+  target: BookBibleSemanticTarget,
+  knownMap?: BookBibleFormatSourceMap,
+): boolean {
+  if (target.section !== 'codex_entries' || target.kind !== 'character') return false
+  const { anchor } = issue
+  if (
+    anchor.matchQuality !== 'exact'
+    || typeof anchor.charStart !== 'number'
+    || typeof anchor.charEnd !== 'number'
+    || anchor.charEnd < anchor.charStart
+  ) {
+    return false
+  }
+  const resolved = resolveBookBibleSemanticTarget({
+    section: 'codexEntries',
+    sectionText,
+    anchor,
+    ...(knownMap ? { knownMap } : {}),
+  })
+  return !!(
+    resolved.available
+    && resolved.target
+    && semanticTargetsEqual(resolved.target, target)
+  )
+}
+
+/**
  * Trusted remint for V2 character field targets when JSON key order/spacing
- * drifts but the same entryId+field value token is unchanged.
+ * drifts but the same entryId+field value token is unchanged — and only when
+ * the issue's exact anchor still resolves to previousTarget on the marker text.
  */
 function canTrustedCodexCharacterFieldRemint(
+  issue: MarkerIssue,
   previousTarget: BookBibleSemanticTarget,
   markerSourceText: string,
   sectionText: string,
@@ -439,6 +475,11 @@ function canTrustedCodexCharacterFieldRemint(
   }
   try {
     const markerMap = parseArchitectCodexEntries(markerSourceText).sourceMap
+    // Persist boundary: corrupt JSON may claim data.role while the marked
+    // range is still the name token. Token equality alone is insufficient.
+    if (!codexIssueAnchorResolvesToTarget(issue, markerSourceText, previousTarget, markerMap)) {
+      return false
+    }
     const liveMap = parseArchitectCodexEntries(sectionText).sourceMap
     const markerEntry = findSourceMapEntry(markerMap, previousTarget)
     const liveEntry = findSourceMapEntry(liveMap, previousTarget)
@@ -680,7 +721,12 @@ function tryTrustedMarkerSourceRemint(
       : previousTarget.section === 'story_frame'
         ? canTrustedStoryFrameFieldRemint(previousTarget, markerSourceText, sectionText)
         : previousTarget.section === 'codex_entries'
-          ? canTrustedCodexCharacterFieldRemint(previousTarget, markerSourceText, sectionText)
+          ? canTrustedCodexCharacterFieldRemint(
+            issue,
+            previousTarget,
+            markerSourceText,
+            sectionText,
+          )
           : canTrustedVolumeFieldRemint(previousTarget, markerSourceText, sectionText)
     if (!identitySupported) return null
     return remintIssue(issue, sectionText, liveHash, previousTarget, liveSourceMap)
@@ -750,6 +796,14 @@ export function reanchorSemanticMarkerIssue(
 
   if (issue.semanticSourceHash === liveHash) {
     if (!targetStillPresent(liveSourceMap, previousTarget)) {
+      return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
+    }
+    // codex_entries: also fail closed when anchor range is not the claimed field
+    // (persisted corruption: name span + data.role target).
+    if (
+      issue.section === 'codexEntries'
+      && !codexIssueAnchorResolvesToTarget(issue, sectionText, previousTarget, liveSourceMap)
+    ) {
       return { status: 'unavailable', reason: LIVE_REANCHOR_UNAVAILABLE, issue }
     }
     return { status: 'aligned', issue, target: previousTarget }

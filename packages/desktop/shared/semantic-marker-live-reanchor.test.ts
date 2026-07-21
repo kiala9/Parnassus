@@ -723,7 +723,7 @@ describe('reanchorSemanticMarkerIssue', () => {
     expect(result.issue.semanticSourceHash).toBe(stableContentHash(drifted))
   })
 
-  it('fail-closes codex reanchor when entryId or field owner changes', () => {
+  it('fail-closes codex reanchor when entryId changes', () => {
     const original = codexEntriesRaw()
     const issue = codexNameIssue(original)
     const otherEntry = serializeCodex([
@@ -747,21 +747,52 @@ describe('reanchorSemanticMarkerIssue', () => {
       status: 'unavailable',
       reason: LIVE_REANCHOR_CONTENT_CHANGED,
     })
+  })
 
-    const wrongField: MarkerIssue = {
-      ...issue,
+  it('fail-closes codex trusted remint when target field disagrees with name anchor (same entry, JSON drift)', () => {
+    const original = codexEntriesRaw()
+    // Same entry/values; only key order / spacing drifts so hash changes and
+    // trusted remint is attempted (not the aligned short-circuit).
+    const drifted = `[
+  {
+    "name": "沈砚",
+    "kind": "character",
+    "id":"codex:character:shen",
+    "data": {
+      "currentLocation": "山门",
+      "role": "protagonist",
+      "behavioralConstraints": [],
+      "knownInfo": [],
+      "unknownInfo": []
+    }
+  }
+]`
+    expect(stableContentHash(drifted)).not.toBe(stableContentHash(original))
+    const nameIssue = codexNameIssue(original)
+    // Corrupt persist: still the name exact anchor/evidence, but claims data.role.
+    // role token is unchanged — old remint only checked target token equality.
+    const corruptField: MarkerIssue = {
+      ...nameIssue,
       semanticTarget: {
         section: 'codex_entries',
         entryId: 'codex:character:shen',
         kind: 'character',
         field: 'data.role',
       },
-      // Keep name-range anchor so only field identity differs
     }
     expect(reanchorSemanticMarkerIssue({
-      issue: wrongField,
-      sectionText: otherEntry,
+      issue: corruptField,
+      sectionText: drifted,
       markerSourceText: original,
-    }).status).toBe('unavailable')
+    })).toMatchObject({
+      status: 'unavailable',
+      reason: LIVE_REANCHOR_CONTENT_CHANGED,
+    })
+
+    // Same corruption with matching hash (aligned path) must also fail closed.
+    expect(reanchorSemanticMarkerIssue(corruptField, original)).toMatchObject({
+      status: 'unavailable',
+      reason: LIVE_REANCHOR_UNAVAILABLE,
+    })
   })
 })
