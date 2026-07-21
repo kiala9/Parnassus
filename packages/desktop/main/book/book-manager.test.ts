@@ -1751,30 +1751,25 @@ describe('bookManager', () => {
 
     it('relative open path: BookTransactionManifestStore receives resolved absolute root', async () => {
       const { bookManager } = await loadBookManager()
-      const rootDir = await makeTempRoot()
+      // Stay under cwd so the open input can be a basename (no `..`). Avoid
+      // process.chdir — forks/threads pool + shared cwd are unsafe.
+      const rootDir = await mkdtemp(path.join(process.cwd(), 'book-manager-rel-'))
+      tempRoots.push(rootDir)
       await writeBookJson(rootDir)
       const resolved = path.resolve(rootDir)
-      // Temp roots often sit outside cwd; relative(cwd, root) would include `..`
-      // which resolveSafeBookPath rejects. chdir into the parent so the open
-      // input is a real relative basename (no `..`).
-      const prevCwd = process.cwd()
-      try {
-        process.chdir(path.dirname(resolved))
-        const relativeInput = path.basename(resolved)
-        expect(path.isAbsolute(relativeInput)).toBe(false)
-        expect(relativeInput.includes('..')).toBe(false)
+      const relativeInput = path.basename(rootDir)
+      expect(path.isAbsolute(relativeInput)).toBe(false)
+      expect(relativeInput.includes('..')).toBe(false)
+      expect(path.resolve(relativeInput)).toBe(resolved)
 
-        await bookManager.open(relativeInput)
+      await bookManager.open(relativeInput)
 
-        expect(testState.constructOrder).toContain(
-          `BookTransactionManifestStore:${resolved}`,
-        )
-        expect(testState.constructOrder).toContain(`recoverAll:${resolved}`)
-        expect(bookManager.getCurrent()?.summary.path).toBe(resolved)
-        expect(bookManager.instanceForRoot(resolved)).not.toBeNull()
-      } finally {
-        process.chdir(prevCwd)
-      }
+      expect(testState.constructOrder).toContain(
+        `BookTransactionManifestStore:${resolved}`,
+      )
+      expect(testState.constructOrder).toContain(`recoverAll:${resolved}`)
+      expect(bookManager.getCurrent()?.summary.path).toBe(resolved)
+      expect(bookManager.instanceForRoot(resolved)).not.toBeNull()
     })
 
     it('cold materializeBackground is recovery-first; failure stays out of cache and focus', async () => {
