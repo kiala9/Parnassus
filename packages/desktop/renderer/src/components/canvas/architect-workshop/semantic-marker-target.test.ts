@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   encodeStoryFrameDocumentV2,
+  parseArchitectCodexEntries,
   serializeArchitectCodexEntries,
   serializeHookDocument,
   stableContentHash,
@@ -88,6 +89,18 @@ const CODEX_RAW = serializeArchitectCodexEntries([
     },
   },
 ])
+
+const CODEX_NAME_RANGE = parseArchitectCodexEntries(CODEX_RAW).sourceMap.entries.find(
+  (entry) => (
+    entry.target.section === 'codex_entries'
+    && entry.target.entryId === 'codex:character:shen'
+    && entry.target.kind === 'character'
+    && entry.target.field === 'name'
+  ),
+)?.range
+if (!CODEX_NAME_RANGE) {
+  throw new Error('expected codex name source-map entry for fixture')
+}
 
 function hookIssue(over: Partial<MarkerIssueWithSemantic> = {}): MarkerIssue {
   const issue: MarkerIssueWithSemantic = {
@@ -369,7 +382,12 @@ describe('resolveSemanticIssueLocation provenance', () => {
       evidence: '沈白',
       description: '名称需更鲜明',
       suggestion: '收束命名',
-      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+      anchor: {
+        matchQuality: 'exact',
+        line: CODEX_NAME_RANGE.line,
+        charStart: CODEX_NAME_RANGE.from,
+        charEnd: CODEX_NAME_RANGE.to,
+      },
       semanticTargetAvailable: true,
       semanticTarget: {
         section: 'codex_entries',

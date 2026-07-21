@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 
 import type { DraftAppliedEdit } from '@muses/writing-core'
-import { serializeArchitectCodexEntries, serializeHookDocument, serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
+import { parseArchitectCodexEntries, serializeArchitectCodexEntries, serializeHookDocument, serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
 import {
   act,
   cleanup,
@@ -96,6 +96,18 @@ const codexRaw = serializeArchitectCodexEntries([
   },
 ])
 
+const codexNameRange = parseArchitectCodexEntries(codexRaw).sourceMap.entries.find(
+  (entry) => (
+    entry.target.section === 'codex_entries'
+    && entry.target.entryId === 'codex:character:shen'
+    && entry.target.kind === 'character'
+    && entry.target.field === 'name'
+  ),
+)?.range
+if (!codexNameRange) {
+  throw new Error('expected codex name source-map entry for fixture')
+}
+
 const usableCodexIssue: MarkerIssue = {
   id: 'codex-usable',
   dimension: '角色深度',
@@ -104,7 +116,12 @@ const usableCodexIssue: MarkerIssue = {
   evidence: '沈白',
   description: '名称需更鲜明',
   suggestion: '收束命名',
-  anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+  anchor: {
+    matchQuality: 'exact',
+    line: codexNameRange.line,
+    charStart: codexNameRange.from,
+    charEnd: codexNameRange.to,
+  },
   semanticTargetAvailable: true,
   semanticTarget: {
     section: 'codex_entries',

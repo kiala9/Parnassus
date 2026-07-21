@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { serializeArchitectCodexEntries, serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
+import { parseArchitectCodexEntries, serializeArchitectCodexEntries, serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
 import type { MarkerIssue } from '../../../../../shared/ipc-contract'
 import { reanchorSectionIssues } from './section-issue-anchors'
 
@@ -174,6 +174,17 @@ describe('reanchorSectionIssues', () => {
         },
       },
     ])
+    const nameRange = parseArchitectCodexEntries(raw).sourceMap.entries.find(
+      (entry) => (
+        entry.target.section === 'codex_entries'
+        && entry.target.entryId === 'codex:character:shen'
+        && entry.target.kind === 'character'
+        && entry.target.field === 'name'
+      ),
+    )?.range
+    if (!nameRange) {
+      throw new Error('expected codex name source-map entry for fixture')
+    }
     const codexIssue: MarkerIssue = {
       id: 'codex-1',
       section: 'codexEntries',
@@ -182,7 +193,12 @@ describe('reanchorSectionIssues', () => {
       evidence: '沈白',
       description: 'name',
       suggestion: 'fix',
-      anchor: { matchQuality: 'exact', charStart: 0, charEnd: 2 },
+      anchor: {
+        matchQuality: 'exact',
+        line: nameRange.line,
+        charStart: nameRange.from,
+        charEnd: nameRange.to,
+      },
       semanticTargetAvailable: true,
       semanticTarget: {
         section: 'codex_entries',
