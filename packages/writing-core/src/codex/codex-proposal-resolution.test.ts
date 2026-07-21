@@ -372,6 +372,73 @@ describe("planCodexProposalFieldResolution", () => {
     expect(r.status).toBe("noop");
   });
 
+  it("appendUnique conflicts when current deleted a base element (not sibling append)", () => {
+    const base = char(1, "旧京", {
+      data: {
+        ...char(1, "旧京").data,
+        knownInfo: ["A", "B"],
+      },
+    });
+    const current = char(2, "旧京", {
+      data: {
+        ...char(2, "旧京").data,
+        knownInfo: ["A"],
+      },
+    });
+    const intent: Extract<CodexMutationIntent, { action: "update" }> = {
+      ...updateIntent(1, 1, "皇城"),
+      patch: {
+        kind: "character",
+        ops: [{ op: "appendUnique", field: "data.knownInfo", value: "C" }],
+      },
+      evidence: {
+        note: "learned C",
+        refs: ["characterActions/0"],
+        field: "data.knownInfo",
+      },
+    };
+    const r = planCodexProposalFieldResolution({ current, base, intent });
+    expect(r.status).toBe("conflict");
+    if (r.status === "conflict") {
+      expect(r.reason).toBe("divergent_path_edit");
+      expect(r.base).toEqual(["A", "B"]);
+      expect(r.current).toEqual(["A"]);
+      expect(r.proposed).toEqual(["A", "B", "C"]);
+    }
+  });
+
+  it("appendUnique conflicts when current reordered base elements", () => {
+    const base = char(1, "旧京", {
+      data: {
+        ...char(1, "旧京").data,
+        knownInfo: ["A", "B"],
+      },
+    });
+    const current = char(2, "旧京", {
+      data: {
+        ...char(2, "旧京").data,
+        knownInfo: ["B", "A"],
+      },
+    });
+    const intent: Extract<CodexMutationIntent, { action: "update" }> = {
+      ...updateIntent(1, 1, "皇城"),
+      patch: {
+        kind: "character",
+        ops: [{ op: "appendUnique", field: "data.knownInfo", value: "C" }],
+      },
+      evidence: {
+        note: "learned C",
+        refs: ["characterActions/0"],
+        field: "data.knownInfo",
+      },
+    };
+    const r = planCodexProposalFieldResolution({ current, base, intent });
+    expect(r.status).toBe("conflict");
+    if (r.status === "conflict") {
+      expect(r.reason).toBe("divergent_path_edit");
+    }
+  });
+
   it("applies without rebase flag when expectedVersion already matches current", () => {
     const base = char(2, "旧京");
     const current = char(2, "旧京");
