@@ -234,4 +234,35 @@ describe('AuditPanel V2 anomalous roles/bookRules gates', () => {
       }
     })
   })
+
+  it('prefers live V1 over a later V2 architectOutput (does not false-positive anomalous)', async () => {
+    // draft.architectOutput is V2 but liveEditable is V1 — first-available must be V1.
+    const draft = makeDraft(v2Content, [rolesIssue])
+    draft.architectOutput = v2Content
+    draft.revisions = draft.revisions?.map((revision) => ({
+      ...revision,
+      content: v1Content,
+    }))
+
+    render(
+      <MarkerRevisionProvider>
+        <LoadMarkers issues={[rolesIssue]}>
+          <AuditPanel
+            draft={draft}
+            activeRevision={1}
+            running={false}
+            runningLabel={null}
+            bookId="book-1"
+            liveEditable={v1Content}
+          />
+        </LoadMarkers>
+      </MarkerRevisionProvider>,
+    )
+
+    await expandRolesDimension()
+    expect(screen.queryByText('异常审计段 · 不可定位')).toBeNull()
+    const card = await screen.findByRole('button', { name: /角色区分不足/i })
+    expect(card).not.toBeDisabled()
+    expect(screen.getByRole('checkbox')).toBeInTheDocument()
+  })
 })

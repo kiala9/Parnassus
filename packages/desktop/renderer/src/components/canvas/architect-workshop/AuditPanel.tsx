@@ -174,21 +174,21 @@ export function AuditPanel({
     return map
   }, [markerState])
 
-  // Live / viewed foundation version for anomalous roles/bookRules gating.
-  // Prefer live working draft, then the active revision snapshot, then architectOutput.
+  // First-available foundation version for anomalous roles/bookRules gating.
+  // Prefer live working draft, then active revision, then architectOutput.
+  // If liveEditable is present and V1, do NOT fall through to a later V2 snapshot
+  // (that would break V1 roles locate while the user is editing a V1 draft).
   const isV2Draft = useMemo(() => {
     const candidates: Array<
       BookBibleDraftContent | BookBibleDraftEditableContent | null | undefined
     > = [liveEditable, viewedRevision?.content, draft.architectOutput]
     for (const content of candidates) {
-      if (
-        content
-        && typeof content === 'object'
-        && 'schemaVersion' in content
-        && content.schemaVersion === 2
-      ) {
-        return true
+      if (!content || typeof content !== 'object') continue
+      if ('schemaVersion' in content) {
+        return content.schemaVersion === 2
       }
+      // Parsed V1 editable has no schemaVersion discriminator — treat as V1.
+      return false
     }
     return false
   }, [liveEditable, viewedRevision?.content, draft.architectOutput])
