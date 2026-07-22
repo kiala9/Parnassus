@@ -3864,7 +3864,7 @@ describe('ArchitectWorkshop accept → format repair entry', () => {
 })
 
 describe('ArchitectWorkshop live run control mounting', () => {
-  it('mounts the header run control when a bookbible run starts after the workshop is open', async () => {
+  it('mounts the run control in the deck-head right slot from a post-mount stream delta', async () => {
     installMusesMocks(makeDraft())
     const idleStatus = {
       bookId: 'book-1',
@@ -3892,7 +3892,7 @@ describe('ArchitectWorkshop live run control mounting', () => {
 
     const { container } = renderWorkshop()
     await waitFor(() => {
-      expect(container.querySelector('.aw-header')).not.toBeNull()
+      expect(container.querySelector('.aw-deck-head')).not.toBeNull()
     })
     // Live bug reproduction: workshop open before the run starts → no control.
     expect(container.querySelector('.aw-run-control')).toBeNull()
@@ -3914,8 +3914,71 @@ describe('ArchitectWorkshop live run control mounting', () => {
     await waitFor(() => {
       expect(container.querySelector('.aw-run-control')).not.toBeNull()
     })
-    expect(container.querySelector('.aw-run-spinner')).not.toBeNull()
-    expect(container.querySelector('.aw-run-elapsed')?.textContent).toMatch(/^\d+s$/)
-    expect(container.querySelector('.aw-run-quiet')).not.toBeNull()
+    // Placement contract: the control lives in the Draft Viewer right slot,
+    // not the workshop header.
+    const slot = container.querySelector('.aw-deck-head .aw-viewer-state')
+    expect(slot?.querySelector('.aw-run-control')).not.toBeNull()
+    expect(container.querySelector('.aw-header .aw-run-control')).toBeNull()
+    expect(slot?.querySelector('.aw-run-spinner')).not.toBeNull()
+    expect(slot?.querySelector('.aw-run-elapsed')?.textContent).toMatch(/^\d+s$/)
+    expect(slot?.querySelector('.aw-run-quiet')).not.toBeNull()
+  })
+
+  it('shows the control with start-based elapsed/ring on draft-created alone (no output delta)', async () => {
+    installMusesMocks(makeDraft())
+    const idleStatus = {
+      bookId: 'book-1',
+      phase: 'idle',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+    }
+    const runningStatus = {
+      bookId: 'book-1',
+      phase: 'bookbible:drafting',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+      kind: 'bookbible-bootstrap',
+      runId: 'run-live-2',
+      startedAt: Date.now() - 30_000,
+      lastOutputAt: Date.now() - 30_000,
+    }
+    const statusMock = vi.fn()
+      .mockResolvedValueOnce(idleStatus)
+      .mockResolvedValue(runningStatus)
+    window.muses!.pipeline.status = statusMock
+    const streamMock = vi.fn(() => unsubscribe)
+    window.muses!.events.onPipelineStream = streamMock
+
+    const { container } = renderWorkshop()
+    await waitFor(() => {
+      expect(container.querySelector('.aw-deck-head')).not.toBeNull()
+    })
+    expect(container.querySelector('.aw-run-control')).toBeNull()
+
+    // The earliest reliable start signal: fresh cycles broadcast
+    // bookbible-draft-created at run start with activeRun already registered.
+    // No text/thinking delta has arrived (initial model wait).
+    const createdCalls = vi.mocked(window.muses!.events.onBookBibleDraftCreated)
+      .mock.calls
+    expect(createdCalls.length).toBeGreaterThan(0)
+    await act(async () => {
+      for (const call of createdCalls) {
+        call[0]?.({ bookId: 'book-1', index: 1 })
+      }
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('.aw-deck-head .aw-viewer-state .aw-run-control'))
+        .not.toBeNull()
+    })
+    const slot = container.querySelector('.aw-deck-head .aw-viewer-state')!
+    expect(slot.querySelector('.aw-run-elapsed')?.textContent).toMatch(/^\d+s$/)
+    // Architect stage at run start → the idle countdown ring is visible.
+    expect(slot.querySelector('.aw-run-quiet')).not.toBeNull()
+    expect(slot.querySelector('.aw-run-quiet-num')?.textContent).toMatch(/^\d+$/)
+    // Exactly one acquisition fetch beyond the mount fetch.
+    expect(statusMock).toHaveBeenCalledTimes(2)
   })
 })

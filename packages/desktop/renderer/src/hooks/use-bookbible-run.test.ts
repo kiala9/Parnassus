@@ -305,3 +305,36 @@ describe('useBookBibleRun late-start acquisition (live path)', () => {
     expect(statusMock.mock.calls.length).toBe(2)
   })
 })
+
+describe('useBookBibleRun draft-created acquisition (no output yet)', () => {
+  afterEach(() => {
+    delete (globalThis.window as { muses?: unknown }).muses
+    vi.useRealTimers()
+  })
+
+  it('acquires state on bookbible-draft-created before any output delta', async () => {
+    const idle = {
+      bookId: 'bk1',
+      phase: 'idle',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+    }
+    const { handlers } = installMocks([idle, RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current).toBeNull())
+
+    // Fresh cycles broadcast draft-created at run start (placeholder write)
+    // with activeRun already registered — the UI must not wait for output.
+    act(() => {
+      handlers.created?.({ bookId: 'bk1', index: 1 })
+    })
+
+    await waitFor(() => expect(result.current?.runId).toBe('run-bb-1'))
+    expect(result.current?.status).toBe('running')
+    // Run start is the architect stage, not the reviewer transition that an
+    // established state applies on draft-created.
+    expect(result.current?.stage).toBe('architect')
+    expect(result.current?.quietRemainingMs).toBeLessThanOrEqual(ARCHITECT_OUTPUT_IDLE_MS)
+  })
+})

@@ -742,3 +742,39 @@ describe('generatingSectionStatus', () => {
     expect(generatingSectionStatus('roles', FIELDS, progress)).toBe('empty')
   })
 })
+
+describe('SectionDeck run control slot', () => {
+  it('mounts runControl in the deck-head .aw-viewer-state slot before the status chip', () => {
+    const { container } = render(
+      <SectionDeck
+        viewerMeta={VIEWER_META}
+        activeSection="roles"
+        onSectionChange={vi.fn()}
+        sectionMeta={SECTION_META}
+        renderSection={() => null}
+        runControl={<span data-testid="run-control-slot">rc</span>}
+      />,
+    )
+
+    const slot = container.querySelector('.aw-deck-head .aw-viewer-state')
+    expect(slot).not.toBeNull()
+    expect(within(slot as HTMLElement).getByTestId('run-control-slot')).toBeInTheDocument()
+    // The control precedes the draft status chip in the right slot.
+    expect(slot!.firstElementChild).toHaveTextContent('rc')
+    expect(slot!.querySelector('.aw-viewer-status-chip')).not.toBeNull()
+  })
+
+  it('renders the right slot without runControl (unchanged default)', () => {
+    const { container } = render(
+      <SectionDeck
+        viewerMeta={VIEWER_META}
+        activeSection="roles"
+        onSectionChange={vi.fn()}
+        sectionMeta={SECTION_META}
+        renderSection={() => null}
+      />,
+    )
+    const slot = container.querySelector('.aw-deck-head .aw-viewer-state')
+    expect(slot!.firstElementChild).toHaveClass('aw-viewer-status-chip')
+  })
+})

@@ -1679,7 +1679,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             <span>查看评审</span>
           </button>
         )}
-        {activeBookBibleRun ? <ArchitectRunControl state={activeBookBibleRun} /> : null}
       </header>
 
       {drafts.length > 0 && (
@@ -1832,6 +1831,11 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                     ? { stalled: true }
                     : {}),
                 }}
+                runControl={
+                  activeBookBibleRun
+                    ? <ArchitectRunControl state={activeBookBibleRun} />
+                    : null
+                }
                 activeSection={displayedActiveSection}
                 onSectionChange={setActiveSection}
                 sectionMeta={sectionMeta}

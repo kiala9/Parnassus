@@ -118,6 +118,16 @@ export function useBookBibleRun(): BookBibleRunState | null {
       })
     })
     const offCreated = window.muses?.events.onBookBibleDraftCreated((p) => {
+      if (stateRef.current === null) {
+        // Earliest BookBible-start signal: fresh cycles broadcast
+        // draft-created at run start (placeholder write) with activeRun
+        // already registered, so status() answers with full timestamps
+        // immediately — no waiting for the first output delta. Resume and
+        // reaudit emit no such event; the stream-delta acquisition below
+        // remains the fallback there.
+        void refreshFromStatus()
+        return
+      }
       setState((prev) => {
         if (prev === null || prev.bookId !== p.bookId) return prev
         return { ...prev, draftIndex: p.index, stage: 'reviewer' }

@@ -43,6 +43,11 @@ export interface SectionDeckProps<
   renderSection: (field: TField) => ReactNode
   /** Defaults to the byte-for-byte V1 five-section order. */
   fields?: readonly TField[]
+  /**
+   * Live run control (ArchitectRunControl) mounted in the deck-head right
+   * slot, before the draft status chip. Null/absent when no run is active.
+   */
+  runControl?: ReactNode
 }
 
 function padIndex(i: number): string {
@@ -366,6 +371,7 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
           })}
         </nav>
         <div className="aw-viewer-state">
+          {props.runControl ?? null}
           <span
             className="aw-viewer-status-chip"
             data-status={viewerStatusKey}
