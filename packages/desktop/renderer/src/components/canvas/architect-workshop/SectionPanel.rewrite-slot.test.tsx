@@ -21,6 +21,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DraftAppliedEdit } from '@muses/writing-core'
 import {
+  serializeArchitectCodexEntries,
   serializeHookDocument,
   serializeVolumeMapDocument,
   stableContentHash,
@@ -31,6 +32,7 @@ import type {
   MarkerResult,
   SectionRevisionChange,
 } from '../../../../../shared/ipc-contract'
+import type { WorkshopSectionId } from '../../../../../shared/bookbible-draft-content'
 import {
   MarkerRevisionProvider,
   useMarkerRevision,
@@ -253,10 +255,7 @@ const storySemanticIssue: MarkerIssue = {
   semanticSourceHash: stableContentHash(STORY_TEXT),
 }
 
-function revisionFieldFor(issue: MarkerIssue): EditableField {
-  if (issue.section === 'codexEntries') {
-    throw new Error('Codex entries are manual-only and have no AI rewrite session')
-  }
+function revisionFieldFor(issue: MarkerIssue): WorkshopSectionId {
   return issue.section
 }
 
@@ -519,12 +518,12 @@ function StreamDriver({
 }
 
 function harness(opts: {
-  field: EditableField
+  field: WorkshopSectionId
   value: string
   issues: readonly MarkerIssue[]
   startStream?: boolean
   isEditing?: boolean
-  onAcceptRevision?: (field: EditableField, merged: string, saveSeq: number) => void
+  onAcceptRevision?: (field: WorkshopSectionId, merged: string, saveSeq: number) => void
   annotationOff?: boolean
 }) {
   const issues = opts.issues
@@ -586,11 +585,11 @@ function harness(opts: {
 }
 
 function harnessWithDriver(opts: {
-  field: EditableField
+  field: WorkshopSectionId
   value: string
   issues: readonly MarkerIssue[]
   issueStates?: MarkerIssueStates
-  onAcceptRevision?: (field: EditableField, merged: string, saveSeq: number) => void
+  onAcceptRevision?: (field: WorkshopSectionId, merged: string, saveSeq: number) => void
   annotationOff?: boolean
   withCommentOverlay?: boolean
   customBody?: SectionPanelProps['customBody']
@@ -2166,5 +2165,148 @@ describe('D2 Task5 rewrite lifecycle integration lock', () => {
     expect(container.querySelector('.aw-marker-card-rail')?.getAttribute('data-ai-active')).not.toBe(
       'true',
     )
+  })
+})
+
+// ── V2 codexEntries SectionPanel wiring (lock / toolbar / accept) ────────
+
+const CODEX_RAW = serializeArchitectCodexEntries([
+  {
+    id: 'codex:character:shen',
+    name: '沈白',
+    kind: 'character',
+    data: {
+      role: 'protagonist',
+      knownInfo: ['已知'],
+      unknownInfo: [],
+      behavioralConstraints: [],
+      motivation: { surface: '表层', hidden: '里层' },
+      weaknesses: [],
+      blindSpots: [],
+      quirkAllowlist: [],
+      signatureTics: [],
+      voice: {
+        forbiddenWords: [],
+        catchphrases: [],
+        sentenceLength: 'medium',
+        formalityLevel: 3,
+      },
+      growthArc: {
+        initialFlaw: 'flaw',
+        currentStage: 'stage',
+        milestoneChapters: [],
+      },
+    },
+  },
+])
+
+const codexNameStart = CODEX_RAW.indexOf('"沈白"')
+const codexIssue: MarkerIssue = {
+  id: 'codex-1',
+  section: 'codexEntries',
+  dimension: '角色',
+  severity: 'warn',
+  evidence: '沈白',
+  description: 'name too terse',
+  suggestion: 'use fuller name',
+  anchor: {
+    matchQuality: 'exact',
+    line: 1,
+    charStart: codexNameStart,
+    charEnd: codexNameStart + '"沈白"'.length,
+  },
+  semanticTargetAvailable: true,
+  semanticTarget: {
+    section: 'codex_entries',
+    entryId: 'codex:character:shen',
+    kind: 'character',
+    field: 'name',
+  },
+  semanticSourceHash: stableContentHash(CODEX_RAW),
+}
+
+const codexCustomBody: SectionPanelCustomBodyRenderer = () => (
+  <div data-testid="codex-stub-body">Codex body stub</div>
+)
+
+describe('SectionPanel codexEntries reviser wiring', () => {
+  it('locks edit controls while codexEntries AI revise is running', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'codexEntries',
+      value: CODEX_RAW,
+      issues: [codexIssue],
+      customBody: codexCustomBody,
+    })
+    const { container } = render(ui)
+    const editBtn = () =>
+      container.querySelector<HTMLButtonElement>('.aw-section-edit-btn')
+        ?? screen.queryByRole('button', { name: /编辑/ })
+    expect(editBtn()?.disabled).not.toBe(true)
+    act(() => {
+      getDriver().start(codexIssue)
+    })
+    await waitFor(() => {
+      expect(editBtn()?.disabled).toBe(true)
+    })
+  })
+
+  it('mounts reviewing toolbar for codexEntries like hook/volume', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'codexEntries',
+      value: CODEX_RAW,
+      issues: [codexIssue],
+      customBody: codexCustomBody,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(codexIssue)
+      getDriver().delta('沈砚', 'session-1', codexIssue)
+      getDriver().done('reviewing')
+    })
+    const toolbar = await waitFor(() => {
+      const el = container.querySelector('.rx-toolbar')
+      if (!el) throw new Error('missing toolbar')
+      return el as HTMLElement
+    })
+    expect(within(toolbar).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
+    expect(container.querySelector('.aw-cm-host')).toBeNull()
+  })
+
+  it('accept routes codexEntries content to onAcceptRevision with section id', async () => {
+    const acceptedJson = CODEX_RAW.replace('沈白', '沈砚')
+    const acceptFn = window.muses!.pipeline.acceptBookBibleRevision as ReturnType<typeof vi.fn>
+    acceptFn.mockResolvedValueOnce({
+      ok: true as const,
+      content: acceptedJson,
+      rebased: false,
+      saveSeq: 99,
+    })
+    const onAcceptRevision = vi.fn()
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'codexEntries',
+      value: CODEX_RAW,
+      issues: [codexIssue],
+      customBody: codexCustomBody,
+      onAcceptRevision,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(codexIssue)
+      getDriver().delta('沈砚', 'session-1', codexIssue)
+      getDriver().done('reviewing')
+    })
+    const toolbar = await waitFor(() => {
+      const el = container.querySelector('.rx-toolbar')
+      if (!el) throw new Error('missing toolbar')
+      return el as HTMLElement
+    })
+    await userEvent.click(within(toolbar).getByRole('button', { name: '接受修改' }))
+    await waitFor(() => {
+      expect(onAcceptRevision).toHaveBeenCalledTimes(1)
+    })
+    expect(onAcceptRevision.mock.calls[0]![0]).toBe('codexEntries')
+    expect(onAcceptRevision.mock.calls[0]![1]).toBe(acceptedJson)
+    expect(onAcceptRevision.mock.calls[0]![2]).toBe(99)
   })
 })

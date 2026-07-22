@@ -6,7 +6,11 @@ import {
   type DraftEditAction,
   type DraftEditState,
 } from './draft-edit-reducer'
-import type { BookBibleDraftEditableContentV1 } from '../../../../../shared/ipc-contract'
+import type {
+  BookBibleDraftEditableContentV1,
+  BookBibleDraftEditableContentV2,
+} from '../../../../../shared/ipc-contract'
+import { readWorkshopSection } from '../../../../../shared/bookbible-draft-content'
 
 function reduce(state: DraftEditState, action: DraftEditAction): DraftEditState {
   return draftEditReducer(state, action)
@@ -229,6 +233,98 @@ describe('draftEditReducer autosave sequence reservation', () => {
     expect(reserved.mode).toBe('working')
     if (reserved.mode === 'working') {
       expect(reserved.saveSeq).toBe(1)
+    }
+  })
+})
+
+function v2Content(
+  entries: BookBibleDraftEditableContentV2['codex_entries'] = [],
+): BookBibleDraftEditableContentV2 {
+  return {
+    schemaVersion: 2,
+    story_frame: 'story v2',
+    volume_map: 'volume v2',
+    codex_entries: entries,
+    pending_hooks: 'hooks v2',
+  }
+}
+
+const characterEntry = {
+  id: 'codex:character:shen',
+  name: '沈白',
+  kind: 'character' as const,
+  data: {
+    role: 'protagonist',
+    knownInfo: [] as string[],
+    unknownInfo: [] as string[],
+    behavioralConstraints: [] as string[],
+    motivation: { surface: 's', hidden: 'h' },
+    weaknesses: [] as string[],
+    blindSpots: [] as string[],
+    quirkAllowlist: [] as string[],
+    signatureTics: [] as string[],
+    voice: {
+      forbiddenWords: [] as string[],
+      catchphrases: [] as string[],
+      sentenceLength: 'medium' as const,
+      formalityLevel: 3,
+    },
+    growthArc: {
+      initialFlaw: 'f',
+      currentStage: 's',
+      milestoneChapters: [] as number[],
+    },
+  },
+}
+
+describe('draftEditReducer APPLY_AI_CODEX_REVISION', () => {
+  it('applies accepted codex JSON via array replace, not APPLY_AI_REVISION', () => {
+    const original = v2Content([characterEntry])
+    const viewing = reduce(initialDraftEditState, {
+      type: 'INIT',
+      draftIndex: 0,
+      activeRevision: 1,
+      original,
+    })
+    const nextEntries = [{ ...characterEntry, name: '沈砚' }]
+    const next = reduce(viewing, {
+      type: 'APPLY_AI_CODEX_REVISION',
+      entries: nextEntries,
+      saveSeq: 55,
+    })
+    expect(next.mode).toBe('working')
+    if (next.mode === 'working') {
+      expect(next.editingFields).toEqual(['codexEntries'])
+      expect(next.saveSeq).toBe(55)
+      expect(readWorkshopSection(next.editDraft, 'codexEntries')).toContain('沈砚')
+      expect(readWorkshopSection(next.original, 'codexEntries')).toContain('沈白')
+      expect(hasDirtyFields(next)).toBe(true)
+    }
+  })
+
+  it('merges codex accept into an existing working draft', () => {
+    const original = v2Content([characterEntry])
+    const viewing = reduce(initialDraftEditState, {
+      type: 'INIT',
+      draftIndex: 0,
+      activeRevision: 1,
+      original,
+    })
+    const working = reduce(viewing, {
+      type: 'START_EDIT',
+      field: 'storyFrame',
+      original,
+    })
+    const next = reduce(working, {
+      type: 'APPLY_AI_CODEX_REVISION',
+      entries: [{ ...characterEntry, name: '沈砚' }],
+      saveSeq: 8,
+    })
+    expect(next.mode).toBe('working')
+    if (next.mode === 'working') {
+      expect(next.editingFields).toEqual(['storyFrame', 'codexEntries'])
+      expect(next.saveSeq).toBe(8)
+      expect(readWorkshopSection(next.editDraft, 'codexEntries')).toContain('沈砚')
     }
   })
 })

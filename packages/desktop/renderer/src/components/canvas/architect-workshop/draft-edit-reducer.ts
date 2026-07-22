@@ -70,6 +70,8 @@ export type DraftEditAction =
   | { type: 'UPDATE_CODEX_ENTRIES'; entries: unknown }
   | { type: 'RESERVE_SAVE_SEQ'; saveSeq: number }
   | { type: 'APPLY_AI_REVISION'; field: WorkshopTextSectionId; value: string; saveSeq: number }
+  /** Semantic reviser accept for V2 codexEntries — never via APPLY_AI_REVISION. */
+  | { type: 'APPLY_AI_CODEX_REVISION'; entries: unknown; saveSeq: number }
   | { type: 'CANCEL_EDIT' }
   | { type: 'START_COMMIT'; label?: string }
   | { type: 'START_FORK'; label: string }
@@ -225,6 +227,37 @@ export function draftEditReducer(
             action.value,
           ),
           editingFields: addEditingField(state.editingFields, action.field),
+          saveSeq: action.saveSeq,
+        }
+      }
+      return state
+    }
+
+    case 'APPLY_AI_CODEX_REVISION': {
+      if (state.mode === 'viewing') {
+        return {
+          mode: 'working',
+          draftIndex: state.draftIndex,
+          baseRevision: state.activeRevision,
+          editDraft: replaceArchitectCodexEntries(
+            state.original,
+            action.entries,
+          ),
+          original: state.original,
+          editingFields: ['codexEntries'],
+          saveSeq: action.saveSeq,
+          restoredFromSidecar: false,
+          error: null,
+        }
+      }
+      if (state.mode === 'working') {
+        return {
+          ...state,
+          editDraft: replaceArchitectCodexEntries(
+            state.editDraft,
+            action.entries,
+          ),
+          editingFields: addEditingField(state.editingFields, 'codexEntries'),
           saveSeq: action.saveSeq,
         }
       }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useReducer } from 'r
 import { createPortal } from 'react-dom'
 import {
   encodeStoryFrameDocumentV2,
+  parseArchitectCodexEntries as parseCodexSectionJson,
   parseStoryFrameDocumentV2,
   type BookBibleFormatReport,
 } from '@muses/writing-formats'
@@ -961,8 +962,28 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     }
   }, [activeDraft, codexRepairRaw, codexRepairResolved, editDispatch, editState, startCodexRepair, workingFormatReport])
 
-  const handleAcceptRevision = useCallback((field: EditableField, mergedContent: string, saveSeq: number) => {
-    editDispatch({ type: 'APPLY_AI_REVISION', field, value: mergedContent, saveSeq })
+  const handleAcceptRevision = useCallback((
+    field: WorkshopSectionId,
+    mergedContent: string,
+    saveSeq: number,
+  ) => {
+    // V2 codexEntries accept returns canonical section JSON — never APPLY_AI_REVISION
+    // (that path is V1 text-section only and would mis-type / corrupt the array body).
+    if (field === 'codexEntries') {
+      const { document } = parseCodexSectionJson(mergedContent)
+      editDispatch({
+        type: 'APPLY_AI_CODEX_REVISION',
+        entries: document,
+        saveSeq,
+      })
+      return
+    }
+    editDispatch({
+      type: 'APPLY_AI_REVISION',
+      field: field as EditableField,
+      value: mergedContent,
+      saveSeq,
+    })
   }, [editDispatch])
 
   /**

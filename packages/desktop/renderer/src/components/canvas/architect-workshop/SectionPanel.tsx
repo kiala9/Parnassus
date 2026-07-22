@@ -117,7 +117,8 @@ export interface SectionPanelProps {
   markerSourceText?: string
   /** Required when marker AI-revise IPC needs to be triggered. */
   bookId?: string
-  onAcceptRevision?: (field: EditableField, mergedContent: string, saveSeq: number) => void
+  /** Accept callback — WorkshopSectionId so V2 codexEntries can route outside APPLY_AI_REVISION. */
+  onAcceptRevision?: (field: WorkshopSectionId, mergedContent: string, saveSeq: number) => void
   /**
    * Typed accept format-gate failure — ArchitectWorkshop latches repair UI.
    * Pass the complete BookBibleFormatReport (do not reconstruct from copy).
@@ -165,11 +166,14 @@ export function SectionPanel({
     || field === 'bookRules'
     || field === 'pendingHooks'
     || field === 'volumeMap'
+  // floatingComments intentionally excludes codexEntries (batch/floating not expanded).
   const markerSelectedIssueId =
     markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
+  // V1 text body path only — codexEntries always uses customBody + semantic hosts.
   const textField: EditableField | null = field === 'codexEntries' ? null : field
-  const markerLocked = markerCtx && textField
-    ? isLockedForSection(markerCtx.state, textField)
+  // Marker session axis uses full WorkshopSectionId (incl. codexEntries).
+  const markerLocked = markerCtx
+    ? isLockedForSection(markerCtx.state, field)
     : false
   // Effective disable: workshop running OR batch/AI-revise lock from
   // markerRevisionReducer. Propagates to edit/mutation controls and issue-card
@@ -179,10 +183,13 @@ export function SectionPanel({
   // Prefer explicit base text; fall back to value (viewing / tests).
   const remintSourceText = markerSourceText ?? value
   const issues = useMemo(
-    () => textField
-      ? reanchorSectionIssues(markerIssues ?? [], liveSource, textField, remintSourceText)
-      : (markerIssues ?? []),
-    [liveSource, markerIssues, remintSourceText, textField],
+    () => reanchorSectionIssues(
+      markerIssues ?? [],
+      liveSource,
+      field,
+      remintSourceText,
+    ),
+    [liveSource, markerIssues, remintSourceText, field],
   )
   const states = markerIssueStates ?? {}
   const previousIssueStatesRef = useRef<MarkerIssueStates>(states)
@@ -314,8 +321,8 @@ export function SectionPanel({
     : SECTION_PRESENTATION[field]
 
   const activeRevision =
-    markerCtx?.state.mode === 'loaded' && textField
-      ? markerCtx.state.revisions[textField] ?? null
+    markerCtx?.state.mode === 'loaded'
+      ? markerCtx.state.revisions[field] ?? null
       : null
   const railFocusIssueId =
     isActive &&
@@ -375,13 +382,15 @@ export function SectionPanel({
 
   // Single rewrite adapter for this section (component scope — not inside
   // renderBody, which is a plain function and must not call hooks).
+  // codexEntries uses WorkshopSectionId so reviewing toolbar + accept wire up.
   const rewrite = useSectionRewrite({
-    field: textField ?? 'storyFrame',
-    issues: textField ? issues : [],
+    field,
+    issues,
     ...(bookId !== undefined ? { bookId } : {}),
-    ...(onAcceptRevision && textField
+    ...(onAcceptRevision
       ? {
-          onContentAccepted: (merged: string, saveSeq: number) => onAcceptRevision(textField, merged, saveSeq),
+          onContentAccepted: (merged: string, saveSeq: number) =>
+            onAcceptRevision(field, merged, saveSeq),
         }
       : {}),
     ...(onAcceptFormatFailure
@@ -427,12 +436,13 @@ export function SectionPanel({
     runRewriteLifecycle,
   ])
 
-  // storyFrame → CM6 rewrite covers; Hook/volumeMap → toolbar-only + body
-  // projection inside their structured workshop editors.
-  const surfaceRewriteTarget = textField !== null && (
+  // storyFrame → CM6 rewrite covers; Hook/volumeMap/codexEntries → toolbar-only
+  // (+ structured body projection). roles/bookRules stay form-path without rewrite surface.
+  const surfaceRewriteTarget =
     field === 'storyFrame'
     || field === 'pendingHooks'
-    || field === 'volumeMap')
+    || field === 'volumeMap'
+    || field === 'codexEntries'
       ? rewriteTarget ?? undefined
       : undefined
   const customBodyContent = typeof customBody === 'function'
