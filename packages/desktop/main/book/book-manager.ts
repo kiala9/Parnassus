@@ -152,6 +152,18 @@ export interface BookManager {
     readonly reloadSnapshotFromDisk: () => void
   }
   /**
+   * Explicitly move a pre-chapter legacy book onto the strict V2 Architect
+   * foundation. The selected V1 draft is preserved as superseded history and
+   * a stalled V2 checkpoint is created for an intentional fresh Architect run.
+   */
+  upgradeFoundationToV2(input: {
+    readonly bookId: string
+    readonly sourceDraftIndex: number
+  }): Promise<{
+    readonly draftIndex: number
+    readonly summary: BookSummary
+  }>
+  /**
    * SP-K T2: inject the live-run registry probe. On switching away from a
    * book, its instance is retained iff the probe reports live pipeline
    * bindings for it (chapter/recovery runs bind synchronously in the same
@@ -952,6 +964,93 @@ class DefaultBookManager implements BookManager {
       reloadSnapshotFromDisk: () => {
         current.snapshotStore.reloadFromDisk()
       },
+    }
+  }
+
+  async upgradeFoundationToV2(input: {
+    readonly bookId: string
+    readonly sourceDraftIndex: number
+  }): Promise<{
+    readonly draftIndex: number
+    readonly summary: BookSummary
+  }> {
+    const current = this.current
+    const currentBookId = current?.metadata.bookId ?? null
+    if (current === null || currentBookId !== input.bookId) {
+      throw new AuthorCodexBookMismatchError(input.bookId, currentBookId)
+    }
+    if (this.runInFlight || this.runBindingsProbe(input.bookId)) {
+      throw new RunInFlightError('BookManager: cannot upgrade foundation while a run is active')
+    }
+    if (current.metadata.foundationVersion === 2) {
+      throw new Error('BookManager: book foundation is already V2')
+    }
+    if (
+      current.snapshotStore.list().some(
+        (snapshot) => (snapshot.text ?? '').trim().length > 0,
+      )
+    ) {
+      throw new Error(
+        'BookManager: foundation upgrade is only allowed before Chapter 1 has authored text',
+      )
+    }
+
+    const bookJsonPath = path.join(current.rootDir, '.swarm', 'book.json')
+    const rawBookJson = await readFile(bookJsonPath, 'utf-8')
+    const persistedBookJson = parseJsonRecord(rawBookJson, bookJsonPath)
+    // Re-validate against the currently materialized identity before preparing
+    // any durable mutation. A replaced book.json must not be upgraded by id.
+    const persistedMetadata = parseBookMetadata(rawBookJson, bookJsonPath)
+    if (persistedMetadata.bookId !== current.metadata.bookId) {
+      throw new Error(
+        `BookManager: bookId identity mismatch under ${current.rootDir}: `
+          + `retained=${current.metadata.bookId} fresh=${persistedMetadata.bookId}`,
+      )
+    }
+    if (persistedMetadata.foundationVersion !== 1) {
+      throw new Error('BookManager: persisted foundation is not V1')
+    }
+
+    const now = new Date().toISOString()
+    const draftPlan = bookBibleDraftStore.planFoundationV2Upgrade(
+      current.rootDir,
+      input.sourceDraftIndex,
+      {
+        createdAt: now,
+        runId: `foundation-v2-upgrade-${randomUUID()}`,
+      },
+    )
+    const nextBookJson = {
+      ...persistedBookJson,
+      foundationVersion: 2,
+    }
+    current.transactionCoordinator.execute({
+      id: `foundation-v2-upgrade-${randomUUID()}`,
+      bookId: input.bookId,
+      createdAt: now,
+      files: [
+        {
+          path: '.swarm/book.json',
+          content: `${JSON.stringify(nextBookJson, null, 2)}\n`,
+        },
+        ...draftPlan.files,
+      ],
+    })
+
+    // Only replace in-memory metadata after the durable transaction has
+    // completed and the new V2 truth can be hydrated in the retained Pipeline.
+    this.reloadCachedInstance(current, {
+      bookId: input.bookId,
+      foundationVersion: 2,
+    })
+    current.metadata = {
+      ...current.metadata,
+      foundationVersion: 2,
+    }
+    current.lastOpenedAt = now
+    return {
+      draftIndex: draftPlan.draftIndex,
+      summary: this.viewOf(current).summary,
     }
   }
 

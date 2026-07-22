@@ -7,6 +7,7 @@ import { recordOpenedBook } from '../book/book-open-recorder'
 import type {
   BookSummary,
   IpcRequest,
+  IpcResponse,
   RendererEvents,
 } from '../../shared/ipc-contract'
 
@@ -103,4 +104,21 @@ export function wireBookHandlers(opts: WireOptions): void {
     bookStore.setActivePath(null)
     broadcastBookChanged()
   })
+
+  ipcMain.handle(
+    'book:upgrade-foundation-v2',
+    async (_e, input: IpcRequest['book:upgrade-foundation-v2']): Promise<
+      IpcResponse['book:upgrade-foundation-v2']
+    > => {
+      const result = await bookManager.upgradeFoundationToV2(input)
+      bookStore.upsertRecent(result.summary)
+      bookStore.setActivePath(result.summary.path)
+      broadcastBookChanged()
+      broadcaster()('event:bookbible-draft-created', {
+        bookId: input.bookId,
+        index: result.draftIndex,
+      })
+      return result
+    },
+  )
 }

@@ -334,6 +334,10 @@ declare global {
         create: (input: IpcRequest['book:create']) => Promise<BookSummary>
         getCurrent: () => Promise<BookSummary | null>
         close: () => Promise<void>
+        upgradeFoundationV2: (
+          bookId: string,
+          sourceDraftIndex: number,
+        ) => Promise<IpcResponse['book:upgrade-foundation-v2']>
       }
       session: {
         listScratch: () => Promise<SessionRef[]>

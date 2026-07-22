@@ -87,6 +87,23 @@ export interface DraftProgressV2 extends DraftProgressBase {
 
 export type DraftProgress = DraftProgressV1 | DraftProgressV2
 
+/**
+ * Durable file plan for an explicit V1 → V2 Architect upgrade.
+ *
+ * The source V1 draft stays readable as a superseded historical draft. The
+ * new V2 draft deliberately starts as a stalled blank checkpoint: resuming it
+ * asks Architect for a fresh strict V2 foundation instead of pretending that
+ * five free-form V1 strings were losslessly converted to typed Codex entries.
+ */
+export interface FoundationV2UpgradeDraftPlan {
+  readonly sourceDraftIndex: number
+  readonly draftIndex: number
+  readonly files: ReadonlyArray<{
+    readonly path: string
+    readonly content: string
+  }>
+}
+
 type DraftProgressPatch = Partial<Omit<DraftProgressBase, 'runId' | 'draftIndex'>> & {
   sections?: DraftProgressV1['sections'] | DraftProgressV2['sections']
   activeField?: WorkshopSectionId | null
@@ -665,6 +682,132 @@ export class BookBibleDraftStore {
     if (!existing) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
     const updated: BookBibleDraft = this.withActiveRevisionPatch({ ...existing, ...patch, index }, patch)
     return this.write(bookRoot, updated)
+  }
+
+  /**
+   * Plan, but do not write, the draft-side half of an explicit foundation
+   * upgrade. The caller must put these records in the same BookTransaction as
+   * the book.json foundationVersion update.
+   */
+  planFoundationV2Upgrade(
+    bookRoot: string,
+    sourceDraftIndex: number,
+    options: {
+      readonly createdAt: string
+      readonly runId: string
+    },
+  ): FoundationV2UpgradeDraftPlan {
+    const tracker = this.listStrict(bookRoot)
+    const source = this.readStoredDraft(bookRoot, sourceDraftIndex)
+    if (!source) {
+      throw new Error(
+        `BookBibleDraftStore.planFoundationV2Upgrade: draft ${sourceDraftIndex} not found`,
+      )
+    }
+    if (!tracker.drafts.some((draft) => draft.index === sourceDraftIndex)) {
+      throw new Error(
+        `BookBibleDraftStore.planFoundationV2Upgrade: draft ${sourceDraftIndex} is not indexed`,
+      )
+    }
+    if (isFoundationV2Content(source.architectOutput)) {
+      throw new Error(
+        `BookBibleDraftStore.planFoundationV2Upgrade: draft ${sourceDraftIndex} is already V2`,
+      )
+    }
+    const sourceProgress = this.readProgress(bookRoot, sourceDraftIndex)
+    if (source.status === 'generating' && sourceProgress?.stalled !== true) {
+      throw new Error(
+        'BookBibleDraftStore.planFoundationV2Upgrade: discard or finish the generating V1 draft first',
+      )
+    }
+    if (source.status === 'final' || source.finalRevision !== undefined) {
+      throw new Error(
+        'BookBibleDraftStore.planFoundationV2Upgrade: cannot archive the current final draft',
+      )
+    }
+    if (source.status === 'superseded') {
+      throw new Error(
+        `BookBibleDraftStore.planFoundationV2Upgrade: draft ${sourceDraftIndex} is already superseded`,
+      )
+    }
+    if (this.readWorkingSidecar(bookRoot, sourceDraftIndex)) {
+      throw new Error(
+        'BookBibleDraftStore.planFoundationV2Upgrade: save or discard the working sidecar first',
+      )
+    }
+
+    const draftIndex = tracker.nextIndex
+    const v2Draft: BookBibleDraft = {
+      index: draftIndex,
+      architectOutput: {
+        schemaVersion: 2,
+        story_frame: '',
+        volume_map: '',
+        codex_entries: [],
+        pending_hooks: '',
+      },
+      auditReport: null,
+      status: 'generating',
+      createdAt: options.createdAt,
+    }
+    const progress: DraftProgressV2 = {
+      schemaVersion: 2,
+      runId: options.runId,
+      draftIndex,
+      startedAt: options.createdAt,
+      updatedAt: options.createdAt,
+      sections: emptyProgressSectionsV2(),
+      activeField: null,
+      rawPartial: '',
+      trimmedPartial: '',
+      stalled: true,
+    }
+    const superseded: BookBibleDraft = {
+      ...source,
+      status: 'superseded',
+    }
+    delete superseded.finalRevision
+    const drafts = tracker.drafts
+      .map((draft) => (
+        draft.index === sourceDraftIndex
+          ? { ...draft, status: 'superseded' as DraftStatus }
+          : draft
+      ))
+      .concat({
+        index: draftIndex,
+        status: 'generating' as DraftStatus,
+        createdAt: options.createdAt,
+      })
+      .sort((left, right) => left.index - right.index)
+    const rel = (absolutePath: string): string =>
+      relative(bookRoot, absolutePath).split(sep).join('/')
+
+    return {
+      sourceDraftIndex,
+      draftIndex,
+      files: [
+        {
+          path: rel(this.draftPathFor(bookRoot, sourceDraftIndex)),
+          content: `${JSON.stringify(superseded, null, 2)}\n`,
+        },
+        {
+          path: rel(this.draftPathFor(bookRoot, draftIndex)),
+          content: `${JSON.stringify(v2Draft, null, 2)}\n`,
+        },
+        {
+          path: rel(this.progressPathFor(bookRoot, draftIndex)),
+          content: `${JSON.stringify(progress, null, 2)}\n`,
+        },
+        {
+          path: rel(this.indexPathFor(bookRoot)),
+          content: `${JSON.stringify({
+            drafts,
+            finalIndex: tracker.finalIndex,
+            nextIndex: draftIndex + 1,
+          } satisfies BookBibleDraftIndex, null, 2)}\n`,
+        },
+      ],
+    }
   }
 
   appendRevision(bookRoot: string, index: number, revision: DraftRevision): void {

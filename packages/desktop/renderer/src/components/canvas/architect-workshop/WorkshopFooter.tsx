@@ -46,6 +46,10 @@ export interface WorkshopFooterProps {
    * the form valid (current formatBlocked may already be false).
    */
   formatRepairSession?: boolean
+  /** Explicit V1 → V2 upgrade; archives the source draft and creates a blank V2 checkpoint. */
+  onUpgradeFoundation?: () => void
+  /** True while the durable V1 → V2 transaction is in flight. */
+  isUpgradingFoundation?: boolean
 }
 
 export function WorkshopFooter({
@@ -70,6 +74,8 @@ export function WorkshopFooter({
   workingHarnessResult,
   formatBlocked,
   formatRepairSession,
+  onUpgradeFoundation,
+  isUpgradingFoundation,
 }: WorkshopFooterProps) {
   const showCompleteAndAudit = Boolean(
     onCompleteAndAudit && (formatBlocked || formatRepairSession),
@@ -216,6 +222,17 @@ export function WorkshopFooter({
         <IconRetry size={13} />
         {showCompleteAndAudit ? 'Retry 整稿' : 'Retry'}
       </button>
+      {onUpgradeFoundation ? (
+        <button
+          className="aw-btn"
+          onClick={onUpgradeFoundation}
+          disabled={running || revisionLocked || isSaving || isUpgradingFoundation}
+          title="保留当前 V1 草稿为历史，创建可继续生成的 V2 Codex 草稿；不会自动发起模型请求"
+        >
+          <IconSparkle size={13} />
+          {isUpgradingFoundation ? '升级中…' : '升级 V2 Codex'}
+        </button>
+      ) : null}
       {showCompleteAndAudit ? (
         <button
           className="aw-btn aw-btn-primary"

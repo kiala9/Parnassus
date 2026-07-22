@@ -985,6 +985,9 @@ function installMusesMocks(draft: BookBibleDraftWithDiff) {
       stopBookBibleRevisionStream: vi.fn(),
       acceptBookBibleRevision: vi.fn(),
     },
+    book: {
+      upgradeFoundationV2: vi.fn(),
+    },
     events: new Proxy(
       {
         onRunEnded: vi.fn(() => unsubscribe),
@@ -1097,6 +1100,50 @@ afterEach(() => {
   cleanup()
   window.muses = originalMuses
   vi.restoreAllMocks()
+})
+
+describe('ArchitectWorkshop explicit V1 → V2 upgrade', () => {
+  it('archives only after confirmation and does not automatically start an Architect run', async () => {
+    installMusesMocks(makeDraft())
+    const upgradeFoundationV2 = vi.fn().mockResolvedValue({
+      draftIndex: 2,
+      summary: {
+        path: '/books/book-1',
+        bookId: 'book-1',
+        bookTitle: 'Test Book',
+        foundationVersion: 2,
+        genre: '',
+        platform: 'qidian',
+        targetChapters: 100,
+        chapterWordCount: 3000,
+        lastOpenedAt: '2026-07-23T00:00:00.000Z',
+        currentChapter: null,
+        currentPhase: 'idle',
+        totalChapters: 0,
+        hasBookBible: false,
+      },
+    })
+    window.muses!.book.upgradeFoundationV2 = upgradeFoundationV2
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={1}
+        canUpgradeFoundation
+      />,
+    ))
+
+    await screen.findByText('V2 story active')
+    await userEvent.click(screen.getByRole('button', { name: '升级 V2 Codex' }))
+
+    await waitFor(() => {
+      expect(upgradeFoundationV2).toHaveBeenCalledWith('book-1', 1)
+    })
+    expect(window.muses!.pipeline.streamArchitectCycle).not.toHaveBeenCalled()
+    expect(window.muses!.pipeline.resumeArchitect).not.toHaveBeenCalled()
+  })
 })
 
 describe('ArchitectWorkshop revision switching', () => {

@@ -399,6 +399,8 @@ export function CanvasView({
           key={current.bookId}
           bookId={current.bookId}
           bookTitle={current.bookTitle}
+          foundationVersion={current.foundationVersion ?? 1}
+          canUpgradeFoundation={!chapter1Started}
           {...(workshopReopened
             ? { onClose: () => setWorkshopReopened(false) }
             : {})}

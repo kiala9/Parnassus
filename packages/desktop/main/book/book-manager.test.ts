@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -219,6 +219,11 @@ const testState = vi.hoisted(() => ({
   }>,
   /** All BookTransactionCoordinator instances (hold .store identity). */
   coordinators: [] as Array<{ readonly store: { readonly bookRoot: string } }>,
+  /** Durable file plans passed through the retained transaction coordinator. */
+  transactionExecutions: [] as Array<{
+    readonly bookRoot: string
+    readonly files: ReadonlyArray<{ readonly path: string; readonly content: string }>
+  }>,
   /** All CodexAutoJournalStore instances for rewind seam ordering. */
   journalStores: [] as Array<{
     readonly bookRoot: string
@@ -381,6 +386,20 @@ vi.mock('@muses/writing-core', () => {
       this.store = store
       testState.constructOrder.push(`BookTransactionCoordinator:${store.bookRoot}`)
       testState.coordinators.push(this)
+    }
+
+    execute(input: {
+      files: ReadonlyArray<{ readonly path: string; readonly content: string }>
+    }): void {
+      testState.transactionExecutions.push({
+        bookRoot: this.store.bookRoot,
+        files: input.files,
+      })
+      for (const file of input.files) {
+        const target = path.join(this.store.bookRoot, file.path)
+        mkdirSync(path.dirname(target), { recursive: true })
+        writeFileSync(target, file.content, 'utf-8')
+      }
     }
   }
 
@@ -1005,6 +1024,7 @@ describe('bookManager', () => {
     testState.busBridgeUnsubCount = 0
     testState.manifestStores.length = 0
     testState.coordinators.length = 0
+    testState.transactionExecutions.length = 0
     testState.journalStores.length = 0
     testState.transactionRecover.recovered = []
     testState.transactionRecover.failed = []
@@ -1120,6 +1140,54 @@ describe('bookManager', () => {
 
     expect(opened.foundationVersion).toBe(1)
     expect(bookManager.getCurrent()?.summary.foundationVersion).toBe(1)
+  })
+
+  it('upgrades an explicit V1 source draft through one durable transaction without starting Architect', async () => {
+    const { BookBibleDraftStore } = await import('../sessions/bookbible-draft-store')
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir, makeBookJson({ foundationVersion: 1 }))
+    const draftStore = new BookBibleDraftStore()
+    draftStore.write(rootDir, {
+      index: 1,
+      architectOutput: {
+        storyFrame: 'legacy frame',
+        volumeMap: 'legacy map',
+        roles: 'legacy roles',
+        bookRules: 'legacy rules',
+        pendingHooks: 'legacy hooks',
+      },
+      auditReport: null,
+      status: 'audited',
+      createdAt: '2026-07-23T00:00:00.000Z',
+    })
+    await bookManager.open(rootDir)
+
+    const result = await bookManager.upgradeFoundationToV2({
+      bookId: 'book-1',
+      sourceDraftIndex: 1,
+    })
+
+    expect(result.summary.foundationVersion).toBe(2)
+    expect(result.draftIndex).toBe(2)
+    expect(testState.transactionExecutions).toHaveLength(1)
+    expect(testState.transactionExecutions[0]?.files.map((file) => file.path)).toEqual([
+      '.swarm/book.json',
+      '.swarm/bookbible-drafts/draft-1.json',
+      '.swarm/bookbible-drafts/draft-2.json',
+      '.swarm/bookbible-drafts/draft-2.progress.json',
+      '.swarm/bookbible-drafts/index.json',
+    ])
+    expect(JSON.parse(await readFile(path.join(rootDir, '.swarm', 'book.json'), 'utf-8')))
+      .toMatchObject({ foundationVersion: 2 })
+    expect(draftStore.read(rootDir, 1)?.status).toBe('superseded')
+    expect(draftStore.read(rootDir, 2)).toMatchObject({
+      status: 'generating',
+      stalled: true,
+      architectOutput: { schemaVersion: 2 },
+    })
+    expect(testState.pipelineInstances.at(-1)?.refreshAfterBookDiskReload)
+      .toHaveBeenCalledWith(expect.objectContaining({ foundationVersion: 2 }))
   })
 
   it('rejects an explicit unsupported foundationVersion', async () => {

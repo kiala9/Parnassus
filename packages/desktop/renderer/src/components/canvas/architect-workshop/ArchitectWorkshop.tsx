@@ -96,6 +96,10 @@ export interface ArchitectWorkshopProps {
   onClose?: () => void
   bookId: string
   bookTitle: string
+  /** Missing on old renderer fixtures; live BookSummary is always normalized. */
+  foundationVersion?: 1 | 2
+  /** Chapter prose makes a foundation migration unsafe. */
+  canUpgradeFoundation?: boolean
 }
 
 const SECTION_LABELS: Readonly<Record<WorkshopSectionId, string>> = {
@@ -248,7 +252,13 @@ export function ArchitectWorkshop(props: ArchitectWorkshopProps) {
   )
 }
 
-function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshopProps) {
+function ArchitectWorkshopBody({
+  bookId,
+  bookTitle,
+  onClose,
+  foundationVersion = 1,
+  canUpgradeFoundation = false,
+}: ArchitectWorkshopProps) {
   const {
     drafts,
     finalIndex,
@@ -391,6 +401,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const { state: markerState, dispatch: markerDispatch } = useMarkerRevision()
   const clientSaveSeqRef = useRef(0)
   const [autoSaveError, setAutoSaveError] = useState<string | null>(null)
+  const [foundationUpgradeError, setFoundationUpgradeError] = useState<string | null>(null)
+  const [isUpgradingFoundation, setIsUpgradingFoundation] = useState(false)
   const reserveClientSaveSeq = useCallback((floor: number): number => {
     const next = Math.max(clientSaveSeqRef.current, floor) + 1
     clientSaveSeqRef.current = next
@@ -1360,6 +1372,43 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     await window.muses?.pipeline.discardGeneratingDraft(bookId, activeIndex)
   }
 
+  const handleUpgradeFoundation = async () => {
+    if (!activeDraft || foundationVersion !== 1 || !canUpgradeFoundation) return
+    const source = extractEditable(activeDraft)
+    if (isFoundationV2Content(source)) return
+    if (
+      activeDraft.status === 'final'
+      || activeDraft.status === 'superseded'
+      || (activeDraft.status === 'generating' && activeDraft.stalled !== true)
+    ) {
+      setFoundationUpgradeError('当前草稿仍在运行、已定稿或已归档，不能直接升级。')
+      return
+    }
+    const confirmed = window.confirm(
+      `将草稿 ${activeDraft.index} 归档为 V1 历史，并创建一个空白的 V2 Codex checkpoint。\n\n不会自动发起模型请求；你可以在新稿中确认后再继续生成。`,
+    )
+    if (!confirmed) return
+
+    setFoundationUpgradeError(null)
+    setIsUpgradingFoundation(true)
+    try {
+      const result = await window.muses?.book?.upgradeFoundationV2(bookId, activeDraft.index)
+      if (!result) throw new Error('V2 foundation upgrade did not return a checkpoint')
+      invalidateDraft(activeDraft.index)
+      invalidateDraft(result.draftIndex)
+      await refresh()
+      setActiveDraft(null)
+      setActiveSection('storyFrame')
+      dispatch({ type: 'SELECT_DRAFT', index: result.draftIndex })
+    } catch (error) {
+      setFoundationUpgradeError(
+        error instanceof Error ? error.message : String(error),
+      )
+    } finally {
+      if (mountedRef.current) setIsUpgradingFoundation(false)
+    }
+  }
+
   const isSaving = editState.mode === 'saving'
   const isRunning =
     state.mode === 'running' ||
@@ -1368,7 +1417,8 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     isSaving
   const isReauditing = state.mode === 'running' && state.submode === 'reaudit'
   const isEditing = editState.mode === 'working'
-  const errorMsg = (state.mode === 'viewing' ? state.error : null)
+  const errorMsg = foundationUpgradeError
+    ?? (state.mode === 'viewing' ? state.error : null)
     ?? (state.mode === 'idle-error' ? state.error : null)
     ?? (editState.mode === 'working' ? editState.error : null)
     ?? autoSaveError
@@ -1395,6 +1445,16 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     || isStructuredLocalBlocking(structuredLocalState.codexEntries)
     || unresolvedCodexRepairSource !== null
   const hasWorkingSidecar = activeSummary?.hasWorkingDraft ?? false
+  const canOfferFoundationUpgrade =
+    foundationVersion === 1
+    && canUpgradeFoundation
+    && activeDraft !== null
+    && !isFoundationV2Content(extractEditable(activeDraft))
+    && activeDraft.status !== 'final'
+    && activeDraft.status !== 'superseded'
+    && (activeDraft.status !== 'generating' || activeDraft.stalled === true)
+    && !hasWorkingSidecar
+    && activeBookBibleRun === null
   const editStateMatchesViewer =
     activeDraft !== null &&
     (editState.mode === 'idle' || editState.draftIndex === activeDraft.index)
@@ -1853,6 +1913,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
               dispatch({ type: 'CLEAR_ERROR' })
               editDispatch({ type: 'CLEAR_ERROR' })
               setAutoSaveError(null)
+              setFoundationUpgradeError(null)
             }}
             aria-label="关闭错误提示"
           >
@@ -2164,8 +2225,12 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
           onRequestReaudit={handleRequestReaudit}
           onCompleteAndAudit={handleCompleteAndAudit}
           onSetFinal={handleSetFinal}
+          {...(canOfferFoundationUpgrade
+            ? { onUpgradeFoundation: () => { void handleUpgradeFoundation() } }
+            : {})}
           hasDirtyFields={hasDirtyFields}
           isSaving={isSaving}
+          isUpgradingFoundation={isUpgradingFoundation}
           revisionLocked={markerLocked}
           hasWorkingSidecar={hasWorkingSidecar}
           formatBlocked={formatBlocked}

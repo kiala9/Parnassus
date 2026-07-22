@@ -291,6 +291,69 @@ describe('BookBibleDraftStore', () => {
     expect(updated.parentIndex).toBe(1)
   })
 
+  describe('explicit V1 → V2 foundation upgrade planning', () => {
+    it('preserves the V1 source as superseded and creates a blank stalled V2 checkpoint without writing', () => {
+      store.write(tmp, makeDraft(1, { status: 'audited' }))
+
+      const plan = store.planFoundationV2Upgrade(tmp, 1, {
+        createdAt: '2026-07-23T00:00:00.000Z',
+        runId: 'foundation-v2-upgrade',
+      })
+
+      expect(plan.sourceDraftIndex).toBe(1)
+      expect(plan.draftIndex).toBe(2)
+      // Planning is deliberately pure: the enclosing BookTransaction owns the write.
+      expect(store.read(tmp, 1)?.status).toBe('audited')
+
+      const file = (suffix: string): unknown => {
+        const record = plan.files.find((candidate) => candidate.path.endsWith(suffix))
+        expect(record).toBeDefined()
+        return JSON.parse(record!.content)
+      }
+      expect(file('draft-1.json')).toMatchObject({ index: 1, status: 'superseded' })
+      expect(file('draft-2.json')).toMatchObject({
+        index: 2,
+        status: 'generating',
+        architectOutput: {
+          schemaVersion: 2,
+          story_frame: '',
+          volume_map: '',
+          codex_entries: [],
+          pending_hooks: '',
+        },
+      })
+      expect(file('draft-2.progress.json')).toMatchObject({
+        schemaVersion: 2,
+        draftIndex: 2,
+        activeField: null,
+        stalled: true,
+      })
+      expect(file('index.json')).toMatchObject({
+        finalIndex: null,
+        nextIndex: 3,
+        drafts: [
+          { index: 1, status: 'superseded' },
+          { index: 2, status: 'generating' },
+        ],
+      })
+    })
+
+    it('accepts a stalled V1 checkpoint but refuses an actively generating source', () => {
+      store.write(tmp, makeDraft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'live-run')
+      expect(() => store.planFoundationV2Upgrade(tmp, 1, {
+        createdAt: '2026-07-23T00:00:00.000Z',
+        runId: 'foundation-v2-upgrade',
+      })).toThrow(/discard or finish the generating V1 draft first/)
+
+      store.updateProgress(tmp, 1, { stalled: true })
+      expect(() => store.planFoundationV2Upgrade(tmp, 1, {
+        createdAt: '2026-07-23T00:00:00.000Z',
+        runId: 'foundation-v2-upgrade',
+      })).not.toThrow()
+    })
+  })
+
   describe('BookBibleDraftStore.deletePending (B10)', () => {
     let tmp: string
     let store: BookBibleDraftStore

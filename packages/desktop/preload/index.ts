@@ -627,6 +627,14 @@ const api = {
     getCurrent: (): Promise<BookSummary | null> =>
       ipcRenderer.invoke('book:get-current'),
     close: (): Promise<void> => ipcRenderer.invoke('book:close'),
+    upgradeFoundationV2: (
+      bookId: string,
+      sourceDraftIndex: number,
+    ): Promise<IpcResponse['book:upgrade-foundation-v2']> =>
+      ipcRenderer.invoke('book:upgrade-foundation-v2', {
+        bookId,
+        sourceDraftIndex,
+      } satisfies IpcRequest['book:upgrade-foundation-v2']),
   },
   session: {
     listScratch: (): Promise<SessionRef[]> =>

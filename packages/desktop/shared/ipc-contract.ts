@@ -1097,6 +1097,8 @@ export interface IpcRequest {
   }
   'book:get-current': void
   'book:close': void
+  /** Explicit pre-Chapter-1 V1 → V2 foundation upgrade; archives one V1 draft. */
+  'book:upgrade-foundation-v2': { bookId: string; sourceDraftIndex: number }
 
   // P8-4 S1: bookshelf
   'bookshelf:list': void
@@ -1518,6 +1520,7 @@ export interface IpcResponse {
   'book:create': BookSummary
   'book:get-current': BookSummary | null
   'book:close': void
+  'book:upgrade-foundation-v2': { draftIndex: number; summary: BookSummary }
 
   // P8-4 S1: bookshelf
   'bookshelf:list': BookshelfEntry[]
