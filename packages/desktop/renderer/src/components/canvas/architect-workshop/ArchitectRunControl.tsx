@@ -13,12 +13,12 @@ export interface ArchitectRunControlProps {
 }
 
 /**
- * Compact inline run control for the Architect Workshop header —
- * live spinner, elapsed seconds pill, Architect-only quiet countdown ring,
- * and a progressive-disclosure abort (hover the spinner group to reveal the
- * X; hover the X to spell 取消). The countdown purely consumes
- * state.quietRemainingMs — the hook already resets it on text/thinking
- * deltas, so no timer logic lives here.
+ * Compact inline run control for the Architect Workshop header. The live
+ * spinner and elapsed seconds deliberately form one activity capsule; its
+ * abort affordance progressively appears at the capsule's trailing edge.
+ * The Architect-only quiet countdown purely consumes state.quietRemainingMs
+ * — the hook already resets it on text/thinking deltas, so no timer logic
+ * lives here.
  */
 export function ArchitectRunControl({ state }: ArchitectRunControlProps) {
   const [aborting, setAborting] = useState(false)
@@ -46,15 +46,27 @@ export function ArchitectRunControl({ state }: ArchitectRunControlProps) {
   }
 
   return (
-    <div className="aw-run-control">
-      <span className="aw-run-live">
+    <div className="aw-run-control" aria-label="生成运行控制">
+      <span
+        className="aw-run-live"
+        role="group"
+        aria-label={`任务运行中，已运行 ${elapsedSec} 秒`}
+        data-aborting={aborting ? 'true' : 'false'}
+      >
         <span className="aw-spinner aw-spinner-sm aw-run-spinner" aria-hidden />
+        <span
+          className="aw-run-elapsed"
+          title="已运行"
+          aria-label={`已运行 ${elapsedSec} 秒`}
+        >
+          {elapsedSec}s
+        </span>
         <button
           type="button"
-          className="util-btn aw-run-abort"
+          className="aw-run-abort"
           disabled={aborting}
-          title={aborting ? '取消中' : '取消'}
-          aria-label={aborting ? '取消中' : '取消'}
+          title={aborting ? '正在取消生成' : '取消生成'}
+          aria-label={aborting ? '正在取消生成' : '取消生成'}
           onClick={() => {
             void onAbort()
           }}
@@ -69,19 +81,12 @@ export function ArchitectRunControl({ state }: ArchitectRunControlProps) {
           )}
         </button>
       </span>
-      <span
-        className="aw-run-elapsed"
-        title="已运行"
-        aria-label={`已运行 ${elapsedSec} 秒`}
-      >
-        {elapsedSec}s
-      </span>
       {showQuiet ? (
         <span
           className="aw-run-quiet"
           role="timer"
-          title="距 Architect 静默超时"
-          aria-label={`静默超时剩余 ${quietSec} 秒`}
+          title={`距静默超时还剩 ${quietSec} 秒，收到输出后会重置`}
+          aria-label={`静默超时剩余 ${quietSec} 秒，收到输出后重置`}
         >
           <svg className="aw-run-quiet-ring" viewBox="0 0 20 20" aria-hidden="true">
             <circle

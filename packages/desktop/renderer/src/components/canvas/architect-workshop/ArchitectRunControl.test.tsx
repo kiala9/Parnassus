@@ -58,7 +58,7 @@ describe('ArchitectRunControl', () => {
     expect(container.querySelector('.aw-run-control')).toBeNull()
   })
 
-  it('shows the live spinner and a plain-seconds elapsed pill', () => {
+  it('groups the live spinner and elapsed seconds inside one activity capsule', () => {
     const { container } = render(
       <ArchitectRunControl state={runningState({ durationMs: 123_400 })} />,
     )
@@ -70,6 +70,11 @@ describe('ArchitectRunControl', () => {
     const elapsed = container.querySelector('.aw-run-elapsed')
     expect(elapsed).toHaveTextContent('123s')
     expect(elapsed).toHaveAttribute('aria-label', '已运行 123 秒')
+    expect(elapsed?.closest('.aw-run-live')).not.toBeNull()
+    expect(elapsed?.closest('.aw-run-live')).toHaveAttribute(
+      'aria-label',
+      '任务运行中，已运行 123 秒',
+    )
   })
 
   it('renders the quiet countdown as a radial ring synced to quietRemainingMs', () => {
@@ -77,7 +82,9 @@ describe('ArchitectRunControl', () => {
       <ArchitectRunControl state={runningState({ quietRemainingMs: 123_456 })} />,
     )
 
-    const timer = screen.getByRole('timer', { name: '静默超时剩余 124 秒' })
+    const timer = screen.getByRole('timer', {
+      name: '静默超时剩余 124 秒，收到输出后重置',
+    })
     expect(timer.querySelector('.aw-run-quiet-num')).toHaveTextContent('124')
 
     const progress = container.querySelector('.aw-run-quiet-progress')
@@ -102,7 +109,7 @@ describe('ArchitectRunControl', () => {
     rerender(<ArchitectRunControl state={runningState({ quietRemainingMs: 60_000 })} />)
 
     expect(
-      screen.getByRole('timer', { name: '静默超时剩余 60 秒' }),
+      screen.getByRole('timer', { name: '静默超时剩余 60 秒，收到输出后重置' }),
     ).toBeInTheDocument()
     expect(container.querySelector('.aw-run-quiet-num')).toHaveTextContent('60')
     const progress = container.querySelector('.aw-run-quiet-progress')!
@@ -124,13 +131,15 @@ describe('ArchitectRunControl', () => {
     expect(container.querySelector('.aw-run-elapsed')).toHaveTextContent('65s')
   })
 
-  it('keeps progressive-disclosure abort markup: icon + 取消 label with an accessible name', () => {
+  it('keeps progressive-disclosure abort markup inside the activity capsule', () => {
     installAbortMock()
-    render(<ArchitectRunControl state={runningState()} />)
+    const { container } = render(<ArchitectRunControl state={runningState()} />)
 
-    const button = screen.getByRole('button', { name: '取消' })
+    const button = screen.getByRole('button', { name: '取消生成' })
     expect(button.querySelector('svg.aw-run-abort-x')).not.toBeNull()
     expect(button.querySelector('.aw-run-abort-text')).toHaveTextContent('取消')
+    expect(button.closest('.aw-run-live')).not.toBeNull()
+    expect(container.querySelector('.aw-run-control > .aw-run-elapsed')).toBeNull()
   })
 
   it('aborts with the exact runId and shows 取消中… while in flight', async () => {
@@ -140,16 +149,16 @@ describe('ArchitectRunControl', () => {
     )
     render(<ArchitectRunControl state={runningState()} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: '取消生成' }))
 
-    const pending = screen.getByRole('button', { name: '取消中' }) as HTMLButtonElement
+    const pending = screen.getByRole('button', { name: '正在取消生成' }) as HTMLButtonElement
     expect(pending.disabled).toBe(true)
     expect(pending).toHaveTextContent('取消中…')
     expect(abortMock).toHaveBeenCalledWith({ runId: 'run-bb-42' })
 
     resolveAbort()
     await waitFor(() => {
-      const restored = screen.getByRole('button', { name: '取消' }) as HTMLButtonElement
+      const restored = screen.getByRole('button', { name: '取消生成' }) as HTMLButtonElement
       expect(restored.disabled).toBe(false)
     })
   })
@@ -161,20 +170,20 @@ describe('ArchitectRunControl', () => {
     )
     render(<ArchitectRunControl state={runningState()} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: '取消生成' }))
     expect(
-      (screen.getByRole('button', { name: '取消中' }) as HTMLButtonElement).disabled,
+      (screen.getByRole('button', { name: '正在取消生成' }) as HTMLButtonElement).disabled,
     ).toBe(true)
     expect(abortMock).toHaveBeenCalledWith({ runId: 'run-bb-42' })
 
     rejectAbort(new Error('abort failed'))
     await waitFor(() => {
-      const restored = screen.getByRole('button', { name: '取消' }) as HTMLButtonElement
+      const restored = screen.getByRole('button', { name: '取消生成' }) as HTMLButtonElement
       expect(restored.disabled).toBe(false)
     })
   })
 
-  it('CSS contract: hover/focus reveal, X→取消 swap, and reduced-motion fallbacks', () => {
+  it('CSS contract: integrated hover/focus reveal, X→取消 swap, touch fallback, and reduced-motion fallbacks', () => {
     // Group hover and keyboard focus both reveal the abort control.
     expect(p1Css).toMatch(/\.aw-run-live:hover\s+\.aw-run-abort/)
     expect(p1Css).toMatch(/\.aw-run-live:focus-within\s+\.aw-run-abort/)
@@ -182,13 +191,15 @@ describe('ArchitectRunControl', () => {
     expect(p1Css).toMatch(/\.aw-run-abort:hover\s+\.aw-run-abort-x/)
     expect(p1Css).toMatch(/\.aw-run-abort:hover\s+\.aw-run-abort-text/)
     // The in-flight disabled button stays expanded with its text label.
-    expect(p1Css).toMatch(/\.aw-run-abort:disabled\s+\.aw-run-abort-text/)
+    expect(p1Css).toMatch(/\.aw-run-live\[data-aborting="true"\]\s+\.aw-run-abort-text/)
+    // Coarse pointers do not depend on hover to discover a destructive action.
+    expect(p1Css).toMatch(/@media\s*\(hover:none\),\(pointer:coarse\)/)
     // Reduced motion: static spinner, no disclosure transition, no ring tween.
     expect(p1Css).toMatch(
       /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.aw-run-spinner\s*\{animation:\s*none\}/,
     )
     expect(p1Css).toMatch(
-      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.aw-run-abort\s*\{transition:\s*none\}/,
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.aw-run-live,[^}]*\.aw-run-abort[^}]*\{transition:\s*none\}/,
     )
     expect(p1Css).toMatch(
       /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.aw-run-quiet-progress\s*\{transition:\s*none\}/,
@@ -197,7 +208,7 @@ describe('ArchitectRunControl', () => {
 })
 
 describe('ArchitectRunControl cluster layout', () => {
-  it('lays out one flat cluster: spinner group, elapsed pill, quiet ring in order', () => {
+  it('lays out one compact cluster: activity capsule, then quiet countdown ring', () => {
     const { container } = render(
       <ArchitectRunControl state={runningState()} />,
     )
@@ -205,15 +216,14 @@ describe('ArchitectRunControl cluster layout', () => {
     expect(cluster).not.toBeNull()
     expect(Array.from(cluster!.children).map((el) => (el as HTMLElement).className)).toEqual([
       expect.stringContaining('aw-run-live'),
-      expect.stringContaining('aw-run-elapsed'),
       expect.stringContaining('aw-run-quiet'),
     ])
   })
 
-  it('CSS contract: tight single-level cluster with aligned heights', () => {
-    expect(p1Css).toMatch(/\.aw-run-control\{[^}]*display:\s*inline-flex[^}]*gap:\s*5px/)
-    expect(p1Css).toMatch(/\.aw-run-elapsed\{[^}]*height:\s*20px/)
-    expect(p1Css).toMatch(/\.aw-run-elapsed\{[^}]*border-radius:\s*999px/)
-    expect(p1Css).toMatch(/\.aw-run-quiet\{[^}]*width:\s*20px[^}]*height:\s*20px/)
+  it('CSS contract: one 28px activity capsule and a matching countdown ring', () => {
+    expect(p1Css).toMatch(/\.aw-run-control\{[^}]*display:\s*inline-flex[^}]*gap:\s*10px/)
+    expect(p1Css).toMatch(/\.aw-run-live\{[^}]*min-height:\s*28px[^}]*border-radius:\s*var\(--r-pill\)/)
+    expect(p1Css).toMatch(/\.aw-run-elapsed\{[^}]*font-variant-numeric:\s*tabular-nums/)
+    expect(p1Css).toMatch(/\.aw-run-quiet\{[^}]*width:\s*28px[^}]*height:\s*28px/)
   })
 })
