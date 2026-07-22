@@ -254,7 +254,7 @@ const characterEntry = {
   name: '沈白',
   kind: 'character' as const,
   data: {
-    role: 'protagonist',
+    role: 'protagonist' as const,
     knownInfo: [] as string[],
     unknownInfo: [] as string[],
     behavioralConstraints: [] as string[],
@@ -275,7 +275,7 @@ const characterEntry = {
       milestoneChapters: [] as number[],
     },
   },
-}
+} satisfies BookBibleDraftEditableContentV2['codex_entries'][number]
 
 describe('draftEditReducer APPLY_AI_CODEX_REVISION', () => {
   it('applies accepted codex JSON via array replace, not APPLY_AI_REVISION', () => {
