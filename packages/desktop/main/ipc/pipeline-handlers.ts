@@ -4350,6 +4350,11 @@ const ARCHITECT_FIELDS_V1 = [
   'pendingHooks',
 ] as const satisfies readonly ArchitectField[]
 
+/** Pre-stream snapshot of V1 already-complete section contents (exact bytes). */
+type ImmutableV1CheckpointSnapshot = Readonly<
+  Partial<Record<(typeof ARCHITECT_FIELDS_V1)[number], string>>
+>
+
 const ARCHITECT_FIELDS_V2 = [
   'storyFrame',
   'volumeMap',
@@ -4567,8 +4572,12 @@ async function runResumingArchitectCycle(
       foundationVersion,
     }
     let architectOutput: RequiredArchitectOutput
-    /** V1 sections already complete before this resume — durable SSOT (detector skipFields). */
-    let immutableV1CompleteAtResumeStart: readonly ArchitectField[] = []
+    /**
+     * V1 only: field→content snapshot taken **before** streamArchitect.
+     * These exact checkpoint bytes are SSOT for already-complete sections
+     * (detector skipFields). Must not re-read post-stream durableProgress.
+     */
+    let immutableV1CheckpointSnapshot: ImmutableV1CheckpointSnapshot = {}
     try {
       const architectFields = foundationVersion === 2
         ? ARCHITECT_FIELDS_V2
@@ -4581,7 +4590,10 @@ async function runResumingArchitectCycle(
         (field) => progressSections[field].status === 'complete',
       )
       if (foundationVersion === 1) {
-        immutableV1CompleteAtResumeStart = alreadyComplete
+        immutableV1CheckpointSnapshot = captureImmutableV1CheckpointSnapshot(
+          progressSections,
+          alreadyComplete,
+        )
       }
       const partialField = architectFields.find(
         (field) => progressSections[field].status === 'partial',
@@ -4636,13 +4648,12 @@ async function runResumingArchitectCycle(
       if (!durableProgress) {
         throw new Error(`Draft ${draftIndex} progress disappeared before folding`)
       }
-      // Provider full-replay may tweak skipFields sections; re-bind returned
-      // content to durable checkpoint bytes for those fields only, then keep
-      // assertArchitectCheckpointCandidateMatches fail-closed for the rest.
+      // Re-bind returned content to pre-stream snapshot bytes for immutable
+      // fields only; still compare against post-stream durableProgress so any
+      // mid-resume drift of old complete fields fail-closes.
       const contentForCheckpoint = applyImmutableResumeV1Checkpoints(
         architectOutput.content,
-        durableProgress,
-        immutableV1CompleteAtResumeStart,
+        immutableV1CheckpointSnapshot,
       )
       assertArchitectCheckpointCandidateMatches(
         requireCompleteArchitectCheckpointCandidate(durableProgress),
@@ -5015,43 +5026,43 @@ function canonicalizeV1FoundationForCheckpointCompare(
   })
 }
 
+function captureImmutableV1CheckpointSnapshot(
+  progressSections: Record<
+    ArchitectField,
+    { status: 'empty' | 'partial' | 'complete'; content: string }
+  >,
+  alreadyComplete: readonly ArchitectField[],
+): ImmutableV1CheckpointSnapshot {
+  const snapshot: Partial<Record<(typeof ARCHITECT_FIELDS_V1)[number], string>> = {}
+  for (const field of alreadyComplete) {
+    if (!(ARCHITECT_FIELDS_V1 as readonly string[]).includes(field)) continue
+    const section = progressSections[field]
+    if (section?.status !== 'complete') continue
+    // Exact durable bytes at resume start — not re-read after stream.
+    snapshot[field as (typeof ARCHITECT_FIELDS_V1)[number]] = section.content
+  }
+  return snapshot
+}
+
 /**
- * V1 resume only: sections already complete before this resume started are
- * immutable durable truth (SectionBoundaryDetector skipFields freezes them).
- * A provider full-replay may rewrite those fields in the returned draft;
- * re-bind returned content to the original checkpoint bytes for those fields
- * only so assert/fold stay SSOT-aligned. Fields completed during this resume
- * are not listed in alreadyCompleteAtResumeStart and stay fail-closed.
- * Fresh runs never call this. rawResponse is left on the returned object for forensics.
+ * V1 resume only: re-bind returned draft fields that were already complete
+ * before this resume to the pre-stream checkpoint snapshot. Fields completed
+ * during this resume are absent from the snapshot and stay under
+ * assertArchitectCheckpointCandidateMatches fail-closed. Fresh runs never call.
+ * rawResponse is preserved for provider forensics.
  */
 function applyImmutableResumeV1Checkpoints(
   returned: BookBibleDraftContent,
-  durableProgress: DraftProgress,
-  alreadyCompleteAtResumeStart: readonly ArchitectField[],
+  snapshot: ImmutableV1CheckpointSnapshot,
 ): BookBibleDraftContent {
-  if (isFoundationV2Content(returned) || 'schemaVersion' in durableProgress) {
-    return returned
-  }
-  if (alreadyCompleteAtResumeStart.length === 0) return returned
-
-  const sections = durableProgress.sections as Record<
-    ArchitectField,
-    { status: 'empty' | 'partial' | 'complete'; content: string }
-  >
-  const overlay: Partial<Record<(typeof ARCHITECT_FIELDS_V1)[number], string>> = {}
-  for (const field of alreadyCompleteAtResumeStart) {
-    if (!(ARCHITECT_FIELDS_V1 as readonly string[]).includes(field)) continue
-    const section = sections[field]
-    if (section?.status !== 'complete') continue
-    overlay[field as (typeof ARCHITECT_FIELDS_V1)[number]] = section.content
-  }
-  if (Object.keys(overlay).length === 0) return returned
+  if (isFoundationV2Content(returned)) return returned
+  if (Object.keys(snapshot).length === 0) return returned
 
   const base = persistedFoundationContent(returned)
   if (isFoundationV2Content(base)) return returned
   const merged = FoundationDraftV1Schema.parse({
     ...base,
-    ...overlay,
+    ...snapshot,
   })
   return typeof (returned as { rawResponse?: unknown }).rawResponse === 'string'
     ? { ...merged, rawResponse: (returned as { rawResponse: string }).rawResponse }

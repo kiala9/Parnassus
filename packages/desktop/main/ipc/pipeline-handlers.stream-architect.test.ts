@@ -878,6 +878,92 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
   })
 
+  it('resume-architect: field completed this resume still fail-closes when callback ≠ returned', async () => {
+    // Immutable prefix (storyFrame) + this-resume field (volumeMap): callback
+    // writes one volumeMap checkpoint, provider returns a different body.
+    // Overlay must NOT relax the newly completed field — assert stalls.
+    const output = completeOutput()
+    const checkpointVolume = output.volumeMap
+    const returnedVolume = serializeVolumeMapDocument({
+      volumes: Array.from({ length: 5 }, (_, index) => ({
+        id: `V${String(index + 1).padStart(3, '0')}`,
+        title: `改写卷 ${index + 1}`,
+        theme: `改写主题 ${index + 1}`,
+        emotionalArc: `弧 ${index + 1}`,
+        objective: `目标 ${index + 1}`,
+        keyResults: [1, 2, 3].map((item) => `KR ${index + 1}-${item}`),
+        bridgePromise: `桥 ${index + 1}`,
+        irreversibleEvent: `不可逆 ${index + 1}`,
+      })),
+      pacingPrinciples: [1, 2, 3, 4, 5, 6].map((item) => `节奏改 ${item}`),
+    })
+    expect(returnedVolume).not.toBe(checkpointVolume)
+
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: {
+        ...output,
+        volumeMap: '',
+        roles: '',
+        bookRules: '',
+        pendingHooks: '',
+      },
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.createProgress(tmp, 1, 'run-old')
+    bookBibleDraftStore.updateProgress(tmp, 1, {
+      activeField: 'volumeMap',
+      rawPartial: '',
+      trimmedPartial: '',
+      sections: {
+        storyFrame: {
+          status: 'complete',
+          content: output.storyFrame,
+          completedAt: '2026-06-14T00:00:00Z',
+        },
+        volumeMap: { status: 'empty', content: '' },
+        roles: { status: 'empty', content: '' },
+        bookRules: { status: 'empty', content: '' },
+        pendingHooks: { status: 'empty', content: '' },
+      },
+      stalled: true,
+    })
+    const pipeline = makePipeline(async (_input, callbacks, resume) => {
+      expect(resume).toEqual(expect.objectContaining({
+        resumeState: expect.objectContaining({
+          alreadyComplete: ['storyFrame'],
+        }),
+      }))
+      callbacks.onSectionComplete({ field: 'volumeMap', content: checkpointVolume })
+      callbacks.onSectionComplete({ field: 'roles', content: output.roles })
+      callbacks.onSectionComplete({ field: 'bookRules', content: output.bookRules })
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+      return {
+        ...output,
+        volumeMap: returnedVolume,
+      }
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
+    await expect(
+      handlers.get('pipeline:resume-architect')!(null, {
+        bookId: 'book-1',
+        draftIndex: 1,
+      }),
+    ).rejects.toThrow(/checkpoints disagree/)
+
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toEqual(expect.objectContaining({
+      stalled: true,
+    }))
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      status: 'generating',
+      stalled: true,
+    }))
+    expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
+  })
+
   it('resume-architect builds explicit resume input and completes the draft', async () => {
     bookBibleDraftStore.write(tmp, {
       index: 1,
