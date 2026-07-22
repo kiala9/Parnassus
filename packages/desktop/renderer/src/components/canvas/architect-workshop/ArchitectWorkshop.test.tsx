@@ -3982,3 +3982,70 @@ describe('ArchitectWorkshop live run control mounting', () => {
     expect(statusMock).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('ArchitectWorkshop live-runs run control acquisition', () => {
+  it('mounts the deck-head control from a live-runs upsert with zero output and no draft-created', async () => {
+    installMusesMocks(makeDraft())
+    const idleStatus = {
+      bookId: 'book-1',
+      phase: 'idle',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+    }
+    const runningStatus = {
+      bookId: 'book-1',
+      phase: 'bookbible:drafting',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+      kind: 'bookbible-bootstrap',
+      runId: 'run-live-3',
+      startedAt: Date.now() - 30_000,
+      lastOutputAt: Date.now() - 30_000,
+    }
+    const statusMock = vi.fn()
+      .mockResolvedValueOnce(idleStatus)
+      .mockResolvedValue(runningStatus)
+    window.muses!.pipeline.status = statusMock
+    const liveRunsMock = vi.fn((_cb: (payload: unknown) => void) => unsubscribe)
+    ;(window.muses as { liveRuns?: unknown }).liveRuns = {
+      onChanged: liveRunsMock,
+    }
+
+    const { container } = renderWorkshop()
+    await waitFor(() => {
+      expect(container.querySelector('.aw-deck-head')).not.toBeNull()
+    })
+    expect(container.querySelector('.aw-run-control')).toBeNull()
+
+    // The universal start bridge: main upserts the live-run card immediately
+    // after activeRun install — no stream delta, no draft-created.
+    const liveRunsCb = liveRunsMock.mock.calls.at(-1)?.[0]
+    expect(liveRunsCb).toBeTypeOf('function')
+    await act(async () => {
+      liveRunsCb?.({
+        version: 1,
+        kind: 'upsert',
+        run: {
+          type: 'bookbible',
+          id: 'run-live-3',
+          bookId: 'book-1',
+          kind: 'bookbible-bootstrap',
+          status: 'running',
+          startedAt: Date.now() - 30_000,
+        },
+      })
+    })
+
+    await waitFor(() => {
+      expect(
+        container.querySelector('.aw-deck-head .aw-viewer-state .aw-run-control'),
+      ).not.toBeNull()
+    })
+    const slot = container.querySelector('.aw-deck-head .aw-viewer-state')!
+    expect(slot.querySelector('.aw-run-elapsed')?.textContent).toMatch(/^\d+s$/)
+    expect(slot.querySelector('.aw-run-quiet')).not.toBeNull()
+    expect(statusMock).toHaveBeenCalledTimes(2)
+  })
+})

@@ -14,6 +14,7 @@ interface Handlers {
   audited?: ((p: any) => void) | undefined
   error?: ((p: any) => void) | undefined
   stream?: ((p: any) => void) | undefined
+  liveRuns?: ((p: any) => void) | undefined
 }
 
 function installMocks(statusSequence: any[]): {
@@ -65,6 +66,14 @@ function installMocks(statusSequence: any[]): {
         handlers.stream = cb
         return () => {
           handlers.stream = undefined
+        }
+      },
+    },
+    liveRuns: {
+      onChanged: (cb: any) => {
+        handlers.liveRuns = cb
+        return () => {
+          handlers.liveRuns = undefined
         }
       },
     },
@@ -336,5 +345,130 @@ describe('useBookBibleRun draft-created acquisition (no output yet)', () => {
     // established state applies on draft-created.
     expect(result.current?.stage).toBe('architect')
     expect(result.current?.quietRemainingMs).toBeLessThanOrEqual(ARCHITECT_OUTPUT_IDLE_MS)
+  })
+})
+
+describe('useBookBibleRun live-runs acquisition (earliest universal signal)', () => {
+  afterEach(() => {
+    delete (globalThis.window as { muses?: unknown }).muses
+    vi.useRealTimers()
+  })
+
+  function bookbibleUpsert(runId: string, version: number, overrides: Record<string, unknown> = {}) {
+    return {
+      version,
+      kind: 'upsert',
+      run: {
+        type: 'bookbible',
+        id: runId,
+        bookId: 'bk1',
+        kind: 'bookbible-bootstrap',
+        status: 'running',
+        startedAt: 1_000_000,
+        ...overrides,
+      },
+    }
+  }
+
+  it('fresh cycle: acquires on a bookbible running upsert with zero output and no draft-created', async () => {
+    const idle = {
+      bookId: 'bk1',
+      phase: 'idle',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+    }
+    const { handlers, statusMock } = installMocks([idle, RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current).toBeNull())
+
+    act(() => {
+      handlers.liveRuns?.(bookbibleUpsert('run-bb-1', 1))
+    })
+
+    await waitFor(() => expect(result.current?.runId).toBe('run-bb-1'))
+    expect(result.current?.status).toBe('running')
+    expect(result.current?.stage).toBe('architect')
+    expect(statusMock).toHaveBeenCalledTimes(2) // mount + one keyed acquisition
+  })
+
+  it('resume path: re-acquires for a new runId after the previous run ended', async () => {
+    const resumedStatus = { ...RUNNING_STATUS, runId: 'run-bb-2' }
+    const { handlers } = installMocks([RUNNING_STATUS, resumedStatus])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current?.runId).toBe('run-bb-1'))
+
+    act(() => {
+      handlers.ended?.({ runId: 'run-bb-1', kind: 'bookbible-bootstrap', terminated: 'errored' })
+    })
+    await waitFor(() => expect(result.current).toBeNull())
+
+    // Resume start: main upserts the new live-run card immediately — no
+    // draft-created on this path, and no output has streamed yet.
+    act(() => {
+      handlers.liveRuns?.(bookbibleUpsert('run-bb-2', 7))
+    })
+
+    await waitFor(() => expect(result.current?.runId).toBe('run-bb-2'))
+    expect(result.current?.status).toBe('running')
+  })
+
+  it('does not storm status(): repeated upserts are one attempt per runId, non-bookbible/non-running ignored', async () => {
+    const idle = {
+      bookId: 'bk1',
+      phase: 'idle',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+    }
+    const { handlers, statusMock } = installMocks([idle, RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current).toBeNull())
+    expect(statusMock).toHaveBeenCalledTimes(1)
+
+    // Non-bookbible upsert: never an acquisition trigger.
+    act(() => {
+      handlers.liveRuns?.({
+        version: 1,
+        kind: 'upsert',
+        run: {
+          type: 'chapter-write',
+          id: 'run-ch-1',
+          bookId: 'bk1',
+          chapter: 3,
+          status: 'running',
+          startedAt: 1_000_000,
+        },
+      })
+    })
+    // Bookbible but not running (blocked/done/failed): no trigger.
+    act(() => {
+      handlers.liveRuns?.(bookbibleUpsert('run-bb-x', 2, { status: 'blocked' }))
+    })
+    // remove-kind payload: no trigger.
+    act(() => {
+      handlers.liveRuns?.({ version: 3, kind: 'remove', id: 'run-ch-1' })
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(statusMock).toHaveBeenCalledTimes(1)
+
+    // First bookbible running upsert acquires once; repeats do not re-fetch.
+    act(() => {
+      handlers.liveRuns?.(bookbibleUpsert('run-bb-1', 4))
+    })
+    await waitFor(() => expect(result.current?.runId).toBe('run-bb-1'))
+    expect(statusMock).toHaveBeenCalledTimes(2)
+
+    for (const version of [5, 6, 7]) {
+      act(() => {
+        handlers.liveRuns?.(bookbibleUpsert('run-bb-1', version))
+      })
+    }
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(statusMock).toHaveBeenCalledTimes(2)
   })
 })

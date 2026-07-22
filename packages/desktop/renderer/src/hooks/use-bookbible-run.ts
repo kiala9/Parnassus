@@ -68,8 +68,12 @@ export function useBookBibleRun(): BookBibleRunState | null {
     let cancelled = false
     /** One status() re-acquisition per runId — never a per-delta storm. */
     let lastAcquireAttemptRunId: string | null = null
+    /** Coalesces concurrent pre-commit triggers (live-runs/draft-created/stream). */
+    let refreshInFlight = false
 
     const refreshFromStatus = async () => {
+      if (refreshInFlight) return
+      refreshInFlight = true
       try {
         const s: PipelineStatus | undefined = await window.muses?.pipeline.status()
         if (cancelled || !s) return
@@ -101,13 +105,32 @@ export function useBookBibleRun(): BookBibleRunState | null {
         })
       } catch {
         // ignore
+      } finally {
+        refreshInFlight = false
       }
+    }
+
+    /** One status() re-acquisition per runId — shared by every start signal. */
+    const acquire = (runId: string) => {
+      if (lastAcquireAttemptRunId === runId) return
+      lastAcquireAttemptRunId = runId
+      void refreshFromStatus()
     }
 
     void refreshFromStatus()
 
     const offPhase = window.muses?.events.onPipelinePhase(() => {
       void refreshFromStatus()
+    })
+    // Earliest universal BookBible-start signal: main upserts the live-run
+    // card immediately after activeRun install — fresh cycles, resume, and
+    // reaudit alike, before any output or draft lifecycle event.
+    const offLiveRuns = window.muses?.liveRuns?.onChanged?.((payload) => {
+      if (payload.kind !== 'upsert') return
+      const run = payload.run
+      if (run.type !== 'bookbible' || run.status !== 'running') return
+      if (stateRef.current !== null) return
+      acquire(run.id)
     })
     const offEnded = window.muses?.events.onRunEnded((p) => {
       setState((prev) => {
@@ -119,12 +142,10 @@ export function useBookBibleRun(): BookBibleRunState | null {
     })
     const offCreated = window.muses?.events.onBookBibleDraftCreated((p) => {
       if (stateRef.current === null) {
-        // Earliest BookBible-start signal: fresh cycles broadcast
-        // draft-created at run start (placeholder write) with activeRun
-        // already registered, so status() answers with full timestamps
-        // immediately — no waiting for the first output delta. Resume and
-        // reaudit emit no such event; the stream-delta acquisition below
-        // remains the fallback there.
+        // Optional secondary trigger: fresh cycles broadcast draft-created at
+        // run start (placeholder write) with activeRun already registered.
+        // The live-runs upsert above covers this path earlier and every
+        // path universally; resume/reaudit rely on the stream fallback.
         void refreshFromStatus()
         return
       }
@@ -151,14 +172,9 @@ export function useBookBibleRun(): BookBibleRunState | null {
       if (p.delta.length === 0) return
       if (p.kind !== 'text' && p.kind !== 'thinking') return
       if (stateRef.current === null) {
-        // Late-starting run: bookbible runs never emit event:pipeline-phase,
-        // so a run that begins after mount leaves no signal but its stream
-        // deltas. Re-acquire once per runId through the canonical status()
-        // contract — same timestamps source, no second timer.
-        if (lastAcquireAttemptRunId !== p.runId) {
-          lastAcquireAttemptRunId = p.runId
-          void refreshFromStatus()
-        }
+        // Stream-delta fallback: resume/reaudit emit no draft-created, and
+        // this also covers any live-runs event the bridge might miss.
+        acquire(p.runId)
         return
       }
       const now = Date.now()
@@ -190,6 +206,7 @@ export function useBookBibleRun(): BookBibleRunState | null {
     return () => {
       cancelled = true
       offPhase?.()
+      offLiveRuns?.()
       offEnded?.()
       offCreated?.()
       offAudited?.()
