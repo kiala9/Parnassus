@@ -157,9 +157,9 @@ describe('useBookBibleRun', () => {
     expect(result.current?.lastOutputAt).toBe(1_120_000)
   })
 
-  it('F3 — draft-created keeps architect stage; draft-audited flips to reviewer', async () => {
+  it('F3 — draft-created keeps architect stage and binds draftIndex only', async () => {
     // Fresh stream emits draft-created at placeholder write (before streamArchitect).
-    // That must not hide the Architect quiet ring. Reviewer stage starts on audited.
+    // Must not hide the Architect quiet ring (showQuiet = stage === 'architect').
     const { handlers } = installMocks([RUNNING_STATUS])
     const { result } = renderHook(() => useBookBibleRun())
     await waitFor(() => expect(result.current?.stage).toBe('architect'))
@@ -170,17 +170,6 @@ describe('useBookBibleRun', () => {
     await waitFor(() => expect(result.current?.draftIndex).toBe(1))
     expect(result.current?.stage).toBe('architect')
     expect(result.current?.quietRemainingMs).toBeLessThanOrEqual(ARCHITECT_OUTPUT_IDLE_MS)
-
-    act(() => {
-      handlers.audited?.({
-        bookId: 'bk1',
-        index: 1,
-        passed: true,
-        totalScore: 88,
-      })
-    })
-    await waitFor(() => expect(result.current?.stage).toBe('reviewer'))
-    expect(result.current?.draftIndex).toBe(1)
   })
 
   it('running state + draft-created keeps architect stage (quiet ring eligible)', async () => {
@@ -189,19 +178,63 @@ describe('useBookBibleRun', () => {
     const { handlers } = installMocks([RUNNING_STATUS])
     const { result } = renderHook(() => useBookBibleRun())
     await waitFor(() => expect(result.current?.stage).toBe('architect'))
-    const quietBefore = result.current!.quietRemainingMs
 
     act(() => {
       handlers.created?.({ bookId: 'bk1', index: 7 })
     })
     await waitFor(() => expect(result.current?.draftIndex).toBe(7))
     expect(result.current?.stage).toBe('architect')
-    // ArchitectRunControl: showQuiet = stage === 'architect'
-    expect(result.current!.quietRemainingMs).toBeLessThanOrEqual(ARCHITECT_OUTPUT_IDLE_MS)
-    // Stage flip to reviewer would keep quietRemainingMs numeric but hide ring;
-    // assert stage is the gate, and quiet did not jump to a reviewer-only path.
     expect(result.current!.stage).not.toBe('reviewer')
-    expect(quietBefore).toBeLessThanOrEqual(ARCHITECT_OUTPUT_IDLE_MS)
+    expect(result.current!.quietRemainingMs).toBeLessThanOrEqual(ARCHITECT_OUTPUT_IDLE_MS)
+  })
+
+  it('draft-audited never flips stage or steals draftIndex on active bootstrap run', async () => {
+    // audited has no runId and fires after await review — not a safe stage signal.
+    const { handlers } = installMocks([RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current?.stage).toBe('architect'))
+    expect(result.current?.draftIndex).toBeNull()
+
+    // Unscoped audited (draftIndex still null) must not bind or change stage.
+    act(() => {
+      handlers.audited?.({
+        bookId: 'bk1',
+        index: 99,
+        passed: true,
+        totalScore: 90,
+      })
+    })
+    expect(result.current?.stage).toBe('architect')
+    expect(result.current?.draftIndex).toBeNull()
+
+    act(() => {
+      handlers.created?.({ bookId: 'bk1', index: 3 })
+    })
+    await waitFor(() => expect(result.current?.draftIndex).toBe(3))
+
+    // Audited for a different draft must not rebind or flip stage.
+    act(() => {
+      handlers.audited?.({
+        bookId: 'bk1',
+        index: 99,
+        passed: false,
+        totalScore: 10,
+      })
+    })
+    expect(result.current?.stage).toBe('architect')
+    expect(result.current?.draftIndex).toBe(3)
+
+    // Even matching index: still no stage mutation (contract lacks runId).
+    act(() => {
+      handlers.audited?.({
+        bookId: 'bk1',
+        index: 3,
+        passed: true,
+        totalScore: 88,
+      })
+    })
+    expect(result.current?.stage).toBe('architect')
+    expect(result.current?.draftIndex).toBe(3)
   })
 
   it('F4 — returns null after matching event:run-ended', async () => {

@@ -165,26 +165,19 @@ export function useBookBibleRun(): BookBibleRunState | null {
       }
       // draft-created is emitted at Architect run start (generating placeholder)
       // and on stall refresh — NOT when foundation review begins. Only bind
-      // draftIndex; keep stage='architect' so the quiet ring stays visible.
-      // Reviewer transition is on bookbible-draft-audited (see offAudited).
+      // draftIndex; keep stage from status/kind (architect for bootstrap/retry).
+      // Do not invent a reviewer transition here: draft-audited has no runId and
+      // fires after await invokeFoundationReviewer (not at reviewer start).
       setState((prev) => {
         if (prev === null || prev.bookId !== p.bookId) return prev
         if (prev.draftIndex === p.index) return prev
         return { ...prev, draftIndex: p.index }
       })
     })
-    const offAudited = window.muses?.events.onBookBibleDraftAudited((p) => {
-      // True post-architect signal: foundation reviewer finished for this draft.
-      setState((prev) => {
-        if (prev === null || prev.status !== 'running') return prev
-        if (p.bookId !== prev.bookId) return prev
-        if (prev.draftIndex !== null && prev.draftIndex !== p.index) return prev
-        return {
-          ...prev,
-          draftIndex: p.index,
-          stage: 'reviewer',
-        }
-      })
+    const offAudited = window.muses?.events.onBookBibleDraftAudited(() => {
+      // No stage mutation: event has no runId and means audit finished, not
+      // "reviewer phase started". Stage stays until event:run-ended clears state
+      // (reaudit still starts as stage='reviewer' via runningStateFromStatus).
     })
     const offError = window.muses?.events.onRunError((p) => {
       setState((prev) => {
