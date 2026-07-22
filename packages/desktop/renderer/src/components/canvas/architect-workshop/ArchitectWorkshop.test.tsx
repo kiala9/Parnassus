@@ -4051,3 +4051,129 @@ describe('ArchitectWorkshop live-runs run control acquisition', () => {
     expect(statusMock).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('ArchitectWorkshop live-over-stalled priority', () => {
+  const IDLE_STATUS = {
+    bookId: 'book-1',
+    phase: 'idle',
+    chapter: null,
+    chapterTag: null,
+    hasPipeline: true,
+  }
+
+  function makeStalledGeneratingDraft(): BookBibleDraftWithDiff {
+    const draft = makeDraft()
+    draft.status = 'generating'
+    draft.stalled = true
+    draft.auditReport = null
+    for (const rev of draft.revisions!) {
+      delete (rev as { auditReport?: unknown }).auditReport
+    }
+    return draft
+  }
+
+  function installStalledDraftMocks(draft: BookBibleDraftWithDiff) {
+    installMusesMocks(draft)
+    window.muses!.pipeline.listBookBibleDrafts = vi.fn(async () => ({
+      drafts: [{
+        index: 1,
+        status: 'generating' as const,
+        createdAt: draft.createdAt,
+        activeRevision: 1,
+        revisionCount: 0,
+      }],
+      finalIndex: null,
+      nextIndex: 2,
+    }))
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => draft)
+  }
+
+  function runningStatus(runId: string) {
+    return {
+      bookId: 'book-1',
+      phase: 'bookbible:drafting',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+      kind: 'bookbible-bootstrap',
+      runId,
+      startedAt: Date.now() - 30_000,
+      lastOutputAt: Date.now() - 30_000,
+    }
+  }
+
+  it('live run wins over a stale stalled sidecar: strip/deck show 生成中 and the cluster stays', async () => {
+    const draft = makeStalledGeneratingDraft()
+    installStalledDraftMocks(draft)
+    window.muses!.pipeline.status = vi.fn()
+      .mockResolvedValueOnce(IDLE_STATUS)
+      .mockResolvedValue(runningStatus('run-live-9'))
+    const liveRunsMock = vi.fn((_cb: (payload: unknown) => void) => unsubscribe)
+    ;(window.muses as { liveRuns?: unknown }).liveRuns = {
+      onChanged: liveRunsMock,
+    }
+
+    const { container } = renderWorkshop()
+    await waitFor(() => {
+      expect(container.querySelector('.aw-deck-head')).not.toBeNull()
+    })
+    // Before the run registers, the stale sidecar drives recovery presentation.
+    expect(container.querySelector('.aw-viewer-status-chip')).toHaveTextContent('待继续')
+
+    const cb = liveRunsMock.mock.calls.at(-1)?.[0]
+    expect(cb).toBeTypeOf('function')
+    await act(async () => {
+      cb?.({
+        version: 1,
+        kind: 'upsert',
+        run: {
+          type: 'bookbible',
+          id: 'run-live-9',
+          bookId: 'book-1',
+          kind: 'bookbible-bootstrap',
+          status: 'running',
+          startedAt: Date.now() - 30_000,
+        },
+      })
+    })
+
+    await waitFor(() => {
+      expect(
+        container.querySelector('.aw-deck-head .aw-viewer-state .aw-run-control'),
+      ).not.toBeNull()
+    })
+    const chip = container.querySelector('.aw-viewer-status-chip')!
+    expect(chip).toHaveTextContent('生成中')
+    expect(chip).not.toHaveTextContent('待继续')
+    expect(chip.querySelector('.aw-spinner')).not.toBeNull()
+
+    const card = container.querySelector('.aw-draft-card.is-active')!
+    expect(card.querySelector('.aw-draft-status-chip')).not.toBeNull()
+    expect(card.querySelector('.aw-draft-status-chip')).toHaveTextContent('生成中')
+    expect(card.querySelector('.aw-spinner')).not.toBeNull()
+
+    // And the stalled recovery card must not stand next to a live run.
+    expect(container.querySelector('.aw-stalled-card')).toBeNull()
+  })
+
+  it('keeps 待继续 recovery presentation with no live run — no timer, no live control', async () => {
+    const draft = makeStalledGeneratingDraft()
+    installStalledDraftMocks(draft)
+    window.muses!.pipeline.status = vi.fn().mockResolvedValue(IDLE_STATUS)
+
+    const { container } = renderWorkshop()
+    await waitFor(() => {
+      expect(container.querySelector('.aw-deck-head')).not.toBeNull()
+    })
+    expect(container.querySelector('.aw-viewer-status-chip')).toHaveTextContent('待继续')
+    expect(container.querySelector('.aw-viewer-status-chip .aw-spinner')).toBeNull()
+    expect(container.querySelector('.aw-run-control')).toBeNull()
+    expect(
+      container.querySelector('.aw-draft-card.is-active .aw-draft-status-chip'),
+    ).toBeNull()
+    const recovery = container.querySelector('.aw-stalled-card')
+    expect(recovery).not.toBeNull()
+    expect(recovery).toHaveTextContent('待继续')
+    expect(recovery).not.toHaveTextContent('生成中断')
+  })
+})

@@ -1478,7 +1478,21 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     onError: (reason) => setAutoSaveError(`自动保存失败：${reason}`),
   })
 
+  // Live-over-stalled priority: a running run for THIS draft outranks a
+  // stale sidecar stalled:true (resume can keep the flag until progress
+  // persists). The hook's draftIndex stays null on paths without a
+  // draft-created event (resume), so the null case falls back narrowly to
+  // the active generating draft only.
+  const liveForActiveDraft = activeBookBibleRun !== null
+    && activeDraft !== null
+    && (
+      activeBookBibleRun.draftIndex !== null
+        ? activeBookBibleRun.draftIndex === activeDraft.index
+        : activeDraft.status === 'generating'
+    )
+
   const stalledDraft = activeDraft?.status === 'generating' && activeDraft.stalled && state.mode === 'viewing'
+    && !liveForActiveDraft
     ? activeDraft
     : null
 
@@ -1695,6 +1709,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
             dispatch({ type: 'SELECT_DRAFT', index })
           }}
           activeDraft={activeDraft}
+          liveGeneratingForActive={liveForActiveDraft}
           {...(draftStripActiveRevision === undefined
             ? {}
             : { activeRevision: draftStripActiveRevision })}
@@ -1828,6 +1843,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                   score: viewerAuditReport?.totalScore ?? null,
                   reviewRunning: isReauditing,
                   ...(activeDraft.status === 'generating' && activeDraft.stalled
+                    && !liveForActiveDraft
                     ? { stalled: true }
                     : {}),
                 }}

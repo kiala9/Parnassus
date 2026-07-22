@@ -98,6 +98,11 @@ export interface DraftStripProps {
   onSelect: (index: number) => void
   /** Active draft body used by the embedded version drawer. */
   activeDraft?: BookBibleDraftWithDiff | null
+  /**
+   * Live-over-stalled: a running run for the active draft — suppresses the
+   * stalled no-pill presentation so the card shows 生成中 + spinner again.
+   */
+  liveGeneratingForActive?: boolean
   activeRevision?: number
   finalRevisionForActive?: number | undefined
   hasWorkingDraftForActive?: boolean
@@ -116,6 +121,7 @@ export function DraftStrip({
   finalIndex,
   onSelect,
   activeDraft,
+  liveGeneratingForActive = false,
   activeRevision,
   finalRevisionForActive,
   hasWorkingDraftForActive,
@@ -363,7 +369,8 @@ export function DraftStrip({
         {drafts.map((d) => {
           const isActive = activeIndex === d.index
           const isFinalChip = finalIndex !== null && finalIndex === d.index
-          const presentStalled = isActive
+          const presentStalled = !liveGeneratingForActive
+            && isActive
             && activeDraft?.index === d.index
             && activeDraft.status === 'generating'
             && activeDraft.stalled === true
