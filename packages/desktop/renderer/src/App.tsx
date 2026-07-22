@@ -4,7 +4,6 @@ import { ProviderBadge } from './components/titlebar/ProviderBadge'
 import { SidebarContent } from './components/sidebar/SidebarContent'
 import { SidebarPeekPortal } from './components/sidebar/SidebarPeekPortal'
 import { CanvasView } from './components/canvas/CanvasView'
-import { PipelineRunDrawer } from './components/canvas/PipelineRunDrawer'
 import { useGateListenerRepoint } from './hooks/use-gate-listener-repoint'
 import { usePipelineSurfaces } from './hooks/use-pipeline-surfaces'
 import { ConsolePanel } from './components/canvas/ConsolePanel'
@@ -27,7 +26,6 @@ import { shouldResetOnDismiss } from './utils/dismiss-policy'
 import { routeStagedResume } from './utils/staged-takeover-router'
 import { useLiveRunAutoOpen } from './hooks/use-live-run-auto-open'
 import { useLiveRuns } from './hooks/use-live-runs'
-import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useRuns } from './hooks/use-runs'
 import { selectResumableStagedRuns } from './utils/staged-run-selection'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
@@ -91,10 +89,10 @@ function AppContent() {
   >(null)
   const [activeView, setActiveView] = useState<'workshop' | 'bookshelf'>('workshop')
   const [adoptingSession, setAdoptingSession] = useState<Session | null>(null)
-  // Ship 3: chapter-run drawer retired → the console is the chapter-run surface;
-  // the drawer is kept ONLY for BookBible run status (§3d). consoleOpen /
-  // bookBibleDrawerOpen + their auto-open arbitration live in usePipelineSurfaces
-  // (declared below, after the run-in-flight booleans it depends on).
+  // Chapter Console is the sole global pipeline surface (auto-open + manual).
+  // BookBible runs surface only inside ArchitectWorkshop — no global drawer.
+  // consoleOpen lives in usePipelineSurfaces (declared below, after chapter
+  // run-in-flight booleans it depends on).
   const [consoleView, setConsoleView] = useState<'status' | 'routing'>('status')
   // outlineWorkshopOpen hoisted from CanvasView so App can trigger it from the
   // parnassus:open-workshop-proposal listener (opens the workshop to review).
@@ -136,7 +134,6 @@ function AppContent() {
     revokeStoryConflict,
   }), [runState, rewrittenConflicts, begin, resolveRevise, abort, takeover, reset,
        resolveStoryConflict, dismissStoryConflict, revokeStoryConflict])
-  const bookbibleState = useBookBibleRun()
   const { runs, refresh: refreshRuns } = useRuns()
   // SP-K field bug: superseded staged runs (a later completed run exists for
   // the same chapter) must not drive the begin-chapter default — see
@@ -160,9 +157,9 @@ function AppContent() {
     runState.status === 'awaiting-revise-decision' ||
     runState.status === 'aborting' ||
     liveChapterRunning
-  const bookbibleRunInFlight = bookbibleState?.status === 'running'
-  const runInFlight =
-    chapterRunInFlight || bookbibleRunInFlight
+  // Canvas / utility-bar run chrome tracks chapter runs only. BookBible
+  // in-flight state is owned inside ArchitectWorkshop, not App.
+  const runInFlight = chapterRunInFlight
 
   // Ship 3 follow-up — the console reads useBeginChapter's runState, but after
   // abort+resume the resumed run lives only in the LiveRunRegistry (this hook's
@@ -180,12 +177,8 @@ function AppContent() {
       ? chapterLiveRunToRunState(liveChapterRun, Date.now())
       : runState
 
-  // Ship 3 §3b/§3d — the console (chapter-run surface) and the retained BookBible
-  // drawer, with deterministic single-owner arbitration (chapter wins; drawer only
-  // when no chapter run; opening the console closes the drawer). Exactly one
-  // surface open while a run is in flight — never both, never zero.
-  const { consoleOpen, setConsoleOpen, bookBibleDrawerOpen, setBookBibleDrawerOpen } =
-    usePipelineSurfaces(chapterRunInFlight, bookbibleRunInFlight)
+  // Chapter Console auto-open only. BookBible must never open a global surface.
+  const { consoleOpen, setConsoleOpen } = usePipelineSurfaces(chapterRunInFlight)
 
   const handleTogglePipeline = () => {
     setConsoleOpen((open) => {
@@ -466,7 +459,7 @@ function AppContent() {
             onToggleRightSidebar={() => setRightOpen((o) => !o)}
             isRightSidebarVisible={rightOpen}
             onTogglePipeline={handleTogglePipeline}
-            isPipelineOpen={consoleOpen || bookBibleDrawerOpen}
+            isPipelineOpen={consoleOpen}
             isRoutingOpen={consoleOpen && consoleView === 'routing'}
             onToggleRouting={() => {
               if (consoleOpen && consoleView === 'routing') {
@@ -546,17 +539,6 @@ function AppContent() {
           session={adoptingSession}
           onClose={() => setAdoptingSession(null)}
           onBookRefresh={useBookHook.refresh}
-        />
-      )}
-      {/* Ship 3 §3d — drawer retired for chapter runs (now the console); kept
-          ONLY as the BookBible run-status surface. chapterState is forced null
-          so the chapter ticket never renders here. */}
-      {bookBibleDrawerOpen && (
-        <PipelineRunDrawer
-          chapterState={null}
-          bookbibleState={bookbibleState}
-          onAbort={() => void abort()}
-          onDismiss={() => setBookBibleDrawerOpen(false)}
         />
       )}
     </div>

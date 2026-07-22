@@ -161,17 +161,19 @@ describe('App console reachability', () => {
     window.removeEventListener('parnassus:open-run', spy)
   })
 
-  it('Ship 3 cutover — NC popover retired, chapter-run drawer retired (BookBible drawer kept), gate listeners repointed', () => {
+  it('Ship 3 cutover — NC popover retired, global BookBible drawer retired, gate listeners repointed', () => {
     const here = dirname(fileURLToPath(import.meta.url))
     const appSrc = readFileSync(join(here, 'App.tsx'), 'utf8')
     // NC popover fully retired — the console replaces it.
     expect(appSrc).not.toContain('NotificationCenterPanel')
-    // Chapter-run drawer retired: the drawer is BookBible-only (chapterState forced
-    // null), gated by bookBibleDrawerOpen — the console is the chapter-run surface.
-    expect(appSrc).toContain('bookBibleDrawerOpen')
-    expect(appSrc).toContain('chapterState={null}')
-    // PipelineRunDrawer kept ONLY for BookBible run status (§3d).
-    expect(appSrc).toContain('PipelineRunDrawer')
+    // BookBible global PipelineRunDrawer path fully retired — Workshop-only surface.
+    expect(appSrc).not.toContain('bookBibleDrawerOpen')
+    expect(appSrc).not.toContain('PipelineRunDrawer')
+    expect(appSrc).not.toContain("from './hooks/use-bookbible-run'")
+    expect(appSrc).not.toContain('bookbibleRunInFlight')
+    expect(appSrc).not.toContain('bookbibleState')
+    // Chapter Console remains the sole global auto-open surface.
+    expect(appSrc).toContain('usePipelineSurfaces(chapterRunInFlight)')
     // Gate listeners repointed onto the run-tab, not the removed drawer (§3c).
     expect(appSrc).toContain('useGateListenerRepoint')
     // Console mounted inside the OutlinerRunProvider boundary.
