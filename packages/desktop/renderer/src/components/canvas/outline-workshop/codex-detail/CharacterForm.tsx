@@ -261,7 +261,7 @@ export function CharacterForm({ data, onChange, showLegacyRoleContent = true }: 
               <label className="label" htmlFor="character-legacy-role-content">
                 迁移遗留
                 
-                <span className="muted">· 只读兜底 · 仅迁移条目</span>
+                <span className="muted">· 只读兜底</span>
               </label>
               <textarea
                 id="character-legacy-role-content"
