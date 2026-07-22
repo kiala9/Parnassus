@@ -4289,6 +4289,16 @@ describe('ArchitectWorkshop V2 anomalous diagnostics', () => {
     }
     return {
       ...draft,
+      // Discriminator probe: the base architectOutput is V2 while the live
+      // viewed revision stays V1 — first-available V1 must win, so roles
+      // navigation works and no diagnostics surface.
+      architectOutput: {
+        schemaVersion: 2,
+        story_frame: 'V2 base frame',
+        volume_map: 'V2 base map',
+        codex_entries: [],
+        pending_hooks: '',
+      },
       revisions: draft.revisions!.map((revision) => ({
         ...revision,
         markerResult,
@@ -4377,5 +4387,7 @@ describe('ArchitectWorkshop V2 anomalous diagnostics', () => {
       '.aw-section-slide[data-section="roles"]',
     )!
     await waitFor(() => expect(rolesSlide).not.toHaveAttribute('inert'))
+    // First-available V1 wins over the V2 architectOutput: no diagnostics.
+    expect(container.querySelector('.aw-rail-diagnostics')).toBeNull()
   })
 })

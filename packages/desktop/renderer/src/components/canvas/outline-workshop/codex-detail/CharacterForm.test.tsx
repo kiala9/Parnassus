@@ -129,18 +129,30 @@ describe('CharacterForm', () => {
 })
 
 describe('CharacterForm legacy fallback block', () => {
-  it('renders 迁移遗留 only when legacyRoleContent is non-empty', () => {
-    const { rerender } = render(<CharacterForm data={baseData} onChange={() => {}} />)
+  it('keeps the global default: block rendered even when legacy content is empty', () => {
+    render(
+      <CharacterForm
+        data={{ ...baseData, legacyRoleContent: '' }}
+        onChange={() => {}}
+      />,
+    )
     expect(screen.getByText('迁移遗留', { exact: false })).toBeInTheDocument()
+    expect(
+      document.querySelector('[data-semantic-field="data.legacyRoleContent"]'),
+    ).not.toBeNull()
+  })
 
-    const withoutLegacy = { ...baseData, legacyRoleContent: '' }
-    rerender(<CharacterForm data={withoutLegacy} onChange={() => {}} />)
+  it('hides the block only when showLegacyRoleContent is explicitly false', () => {
+    render(
+      <CharacterForm
+        data={baseData}
+        onChange={() => {}}
+        showLegacyRoleContent={false}
+      />,
+    )
     expect(screen.queryByText('迁移遗留', { exact: false })).toBeNull()
-    expect(document.querySelector('[data-semantic-field="data.legacyRoleContent"]')).toBeNull()
-
-    const noLegacyKey = { ...baseData }
-    delete (noLegacyKey as { legacyRoleContent?: string }).legacyRoleContent
-    rerender(<CharacterForm data={noLegacyKey} onChange={() => {}} />)
-    expect(screen.queryByText('迁移遗留', { exact: false })).toBeNull()
+    expect(
+      document.querySelector('[data-semantic-field="data.legacyRoleContent"]'),
+    ).toBeNull()
   })
 })

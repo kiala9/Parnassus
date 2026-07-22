@@ -16,6 +16,12 @@ import { VoiceFingerprint } from './fields/VoiceFingerprint.js'
 export interface CharacterFormProps {
   readonly data: CharacterCodexEntry['data']
   readonly onChange: (data: CharacterCodexEntry['data']) => void
+  /**
+   * Whether the 迁移遗留 fallback block renders at all. Defaults to true so
+   * existing consumers keep the previous global behavior; the V2 roles home
+   * passes true only for migrated entries with non-empty legacy content.
+   */
+  readonly showLegacyRoleContent?: boolean
 }
 
 type CharacterRole = CharacterCodexEntry['data']['role']
@@ -28,7 +34,7 @@ const ROLE_OPTIONS: readonly { value: CharacterRole; label: string }[] = [
   { value: 'mentioned', label: '提及' },
 ]
 
-export function CharacterForm({ data, onChange }: CharacterFormProps) {
+export function CharacterForm({ data, onChange, showLegacyRoleContent = true }: CharacterFormProps) {
   const patch = useCallback(
     (next: Partial<CharacterCodexEntry['data']>) => {
       onChange({ ...data, ...next })
@@ -250,7 +256,7 @@ export function CharacterForm({ data, onChange }: CharacterFormProps) {
             />
           </div>
 
-          {(data.legacyRoleContent ?? '').length > 0 && (
+          {showLegacyRoleContent && (
             <div className="field" data-semantic-field="data.legacyRoleContent">
               <label className="label" htmlFor="character-legacy-role-content">
                 迁移遗留

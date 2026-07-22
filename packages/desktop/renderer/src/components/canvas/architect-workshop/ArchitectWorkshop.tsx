@@ -795,32 +795,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
     : null
   const markerScrollTargetSection = markerScrollRequestIssue?.section ?? null
 
-  // V2 anomaly axis: roles/bookRules have no slide on V2 drafts. They are
-  // bypass-selected into the Codex rail diagnostics slot (never railIssues),
-  // and every scroll/locate path must fail closed on them.
-  const isV2Foundation = activeDraft !== null
-    && isFoundationV2Content(activeDraft.architectOutput)
-  const diagnosticIssues = useMemo<readonly MarkerIssue[]>(() => {
-    if (markerState.mode !== 'loaded') return []
-    return markerState.markerResult.issues.filter((issue) =>
-      isV2AnomalousMarkerIssue(issue, isV2Foundation),
-    )
-  }, [markerState, isV2Foundation])
-
-  useEffect(() => {
-    if (markerScrollRequestNonce === null || markerScrollTargetSection === null) return
-    // Fail closed: an anomalous roles/bookRules target has no slide to open.
-    if (
-      markerScrollRequestIssue
-      && isV2AnomalousMarkerIssue(markerScrollRequestIssue, isV2Foundation)
-    ) {
-      return
-    }
-    setActiveSection((current) => (
-      current === markerScrollTargetSection ? current : markerScrollTargetSection
-    ))
-  }, [markerScrollRequestNonce, markerScrollRequestIssueId, markerScrollTargetSection, markerScrollRequestIssue, isV2Foundation])
-
   useEffect(() => {
     const offEnded = window.muses?.events.onRunEnded((e) => {
       if (
@@ -1437,6 +1411,45 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       : editState.mode === 'viewing' && editStateMatchesViewer
         ? editState.original
         : extractEditable(activeDraft)
+  // V2 anomaly axis: roles/bookRules have no slide on V2 drafts. They are
+  // bypass-selected into the Codex rail diagnostics slot (never railIssues),
+  // and every scroll/locate path must fail closed on them.
+  //
+  // Mirror AuditPanel's first-available discriminator: viewedEditable already
+  // prefers the live working/current edit, then the viewed revision; the
+  // base architectOutput is only the final fallback. The FIRST present
+  // content decides — a V1 shape (no schemaVersion) yields false and is
+  // never overridden by a later V2 snapshot.
+  const isV2Foundation = useMemo(() => {
+    const candidates = [viewedEditable, activeDraft?.architectOutput]
+    for (const content of candidates) {
+      if (!content || typeof content !== 'object') continue
+      if ('schemaVersion' in content) return content.schemaVersion === 2
+      return false
+    }
+    return false
+  }, [viewedEditable, activeDraft?.architectOutput])
+  const diagnosticIssues = useMemo<readonly MarkerIssue[]>(() => {
+    if (markerState.mode !== 'loaded') return []
+    return markerState.markerResult.issues.filter((issue) =>
+      isV2AnomalousMarkerIssue(issue, isV2Foundation),
+    )
+  }, [markerState, isV2Foundation])
+
+  useEffect(() => {
+    if (markerScrollRequestNonce === null || markerScrollTargetSection === null) return
+    // Fail closed: an anomalous roles/bookRules target has no slide to open.
+    if (
+      markerScrollRequestIssue
+      && isV2AnomalousMarkerIssue(markerScrollRequestIssue, isV2Foundation)
+    ) {
+      return
+    }
+    setActiveSection((current) => (
+      current === markerScrollTargetSection ? current : markerScrollTargetSection
+    ))
+  }, [markerScrollRequestNonce, markerScrollRequestIssueId, markerScrollTargetSection, markerScrollRequestIssue, isV2Foundation])
+
   const workshopFields = useMemo<readonly WorkshopSectionId[]>(
     () => viewedEditable ? workshopSectionsFor(viewedEditable) : [],
     [viewedEditable],

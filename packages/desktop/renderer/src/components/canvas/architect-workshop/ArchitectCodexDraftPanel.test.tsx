@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ArchitectCodexEntriesSchema,
@@ -682,6 +682,7 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
         id: "codex:character:shen",
         name: "沈白",
         kind: "character",
+        source: "migrated",
         data: { ...characterData, legacyRoleContent: "迁移原文" },
       },
     ]);
@@ -972,5 +973,71 @@ describe("ArchitectCodexDraftPanel kind grouping + roles home", () => {
     );
     expect(css).toMatch(/\.acd-revise-active\s+\[data-semantic-field\]\.is-semantic-target\s*\{\s*position:\s*relative/);
     expect(css).toMatch(/\.acd-revise-active\s+\[data-semantic-field\]\.is-semantic-target::after\s*\{[^}]*content:\s*['"]修订中['"]/);
+  });
+});
+
+describe("ArchitectCodexDraftPanel legacy fallback gating", () => {
+  function entriesWith(
+    source: string | undefined,
+    legacyRoleContent: string,
+  ) {
+    return ArchitectCodexEntriesSchema.parse([
+      {
+        id: "codex:character:shen",
+        name: "沈白",
+        kind: "character",
+        ...(source !== undefined ? { source } : {}),
+        data: { ...characterData, legacyRoleContent },
+      },
+    ]);
+  }
+
+  it("architect/non-migrated entry never shows the legacy block, even with content", () => {
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entriesWith("architect", "迁移原文")}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+    expect(
+      screen
+        .getByTestId("acd-detail-fieldset")
+        .querySelector('[data-semantic-field="data.legacyRoleContent"]'),
+    ).toBeNull();
+  });
+
+  it("migrated entry with empty legacy content does not show the block", () => {
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entriesWith("migrated", "")}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+    expect(
+      screen
+        .getByTestId("acd-detail-fieldset")
+        .querySelector('[data-semantic-field="data.legacyRoleContent"]'),
+    ).toBeNull();
+  });
+
+  it("migrated entry with non-empty legacy content shows the read-only block", () => {
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entriesWith("migrated", "迁移原文")}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+    const host = screen
+      .getByTestId("acd-detail-fieldset")
+      .querySelector('[data-semantic-field="data.legacyRoleContent"]');
+    expect(host).not.toBeNull();
+    expect(host!.closest('[aria-hidden="true"]')).toBeNull();
+    expect(within(host as HTMLElement).getByLabelText("迁移遗留")).toHaveValue("迁移原文");
   });
 });

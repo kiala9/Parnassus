@@ -187,13 +187,19 @@ function replaceEntryTopLevel(
 function CharacterDraftAdapter({
   data,
   onChange,
+  showLegacyRoleContent = true,
 }: {
   readonly data: CharacterData;
   readonly onChange: (data: CharacterData) => void;
+  readonly showLegacyRoleContent?: boolean;
 }) {
   return (
     <>
-      <CharacterForm data={data} onChange={onChange} />
+      <CharacterForm
+        data={data}
+        onChange={onChange}
+        showLegacyRoleContent={showLegacyRoleContent}
+      />
       <div className="block" data-testid="acd-behavioral-constraints">
         <div className="block-h">
           <span className="ic" aria-hidden="true">
@@ -603,6 +609,12 @@ export function ArchitectCodexDraftPanel({
                 <CharacterDraftAdapter
                   data={selected.data}
                   onChange={formOnChange}
+                  showLegacyRoleContent={
+                    // 迁移遗留块只属于迁移来源且确有遗留内容的条目；
+                    // architect 生成或 migrated-but-empty 一律不渲染。
+                    selected.source === "migrated"
+                    && (selected.data.legacyRoleContent ?? "").trim().length > 0
+                  }
                 />
               </>
             ) : null}
