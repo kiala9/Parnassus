@@ -4122,7 +4122,7 @@ describe('ArchitectWorkshop live-over-stalled priority', () => {
     }
   }
 
-  it('live run wins over a stale stalled sidecar: strip/deck show 生成中 and the cluster stays', async () => {
+  it('live run wins over a stale stalled sidecar: the strip shows 生成中 and the header keeps only the run cluster', async () => {
     const draft = makeStalledGeneratingDraft()
     installStalledDraftMocks(draft)
     window.muses!.pipeline.status = vi.fn()
@@ -4162,10 +4162,7 @@ describe('ArchitectWorkshop live-over-stalled priority', () => {
         container.querySelector('.aw-deck-head .aw-viewer-state .aw-run-control'),
       ).not.toBeNull()
     })
-    const chip = container.querySelector('.aw-viewer-status-chip')!
-    expect(chip).toHaveTextContent('生成中')
-    expect(chip).not.toHaveTextContent('待继续')
-    expect(chip.querySelector('.aw-spinner')).not.toBeNull()
+    expect(container.querySelector('.aw-viewer-status-chip')).toBeNull()
 
     const card = container.querySelector('.aw-draft-card.is-active')!
     expect(card.querySelector('.aw-draft-status-chip')).not.toBeNull()

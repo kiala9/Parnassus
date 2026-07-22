@@ -281,6 +281,13 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
     : props.viewerMeta.status === 'generating' && props.viewerMeta.stalled
       ? 'stalled'
       : props.viewerMeta.status
+  // The live run-control already owns Architect's running affordance. Keeping
+  // a second "生成中" chip beside it duplicates state and competes with the
+  // elapsed/watchdog cluster. Recovery and review chips remain visible.
+  const suppressLiveGeneratingChip =
+    props.viewerMeta.reviewRunning !== true &&
+    props.viewerMeta.status === 'generating' &&
+    props.viewerMeta.stalled !== true
 
   return (
     <div ref={deckRef} className="aw-deck">
@@ -374,14 +381,16 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
         </nav>
         <div className="aw-viewer-state">
           {props.runControl ?? null}
-          <span
-            className="aw-viewer-status-chip"
-            data-status={viewerStatusKey}
-            aria-live="polite"
-          >
-            {status.icon}
-            <span>{status.label}</span>
-          </span>
+          {!suppressLiveGeneratingChip ? (
+            <span
+              className="aw-viewer-status-chip"
+              data-status={viewerStatusKey}
+              aria-live="polite"
+            >
+              {status.icon}
+              <span>{status.label}</span>
+            </span>
+          ) : null}
           {props.viewerMeta.score !== null && (
             <span className="aw-viewer-score">{props.viewerMeta.score}</span>
           )}

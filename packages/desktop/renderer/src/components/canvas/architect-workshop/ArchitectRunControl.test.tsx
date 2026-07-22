@@ -190,6 +190,15 @@ describe('ArchitectRunControl', () => {
     // Hovering/focusing the X swaps in the 取消 text.
     expect(p1Css).toMatch(/\.aw-run-abort:hover\s+\.aw-run-abort-x/)
     expect(p1Css).toMatch(/\.aw-run-abort:hover\s+\.aw-run-abort-text/)
+    // The expanding track has one deterministic width. The label itself is
+    // never separately max-clipped, which previously exposed only part of it.
+    expect(p1Css).toMatch(/\.aw-run-abort\{[^}]*inline-size:\s*0/)
+    expect(p1Css).toMatch(
+      /\.aw-run-abort:hover,[\s\S]*?\{[^}]*inline-size:\s*64px/,
+    )
+    expect(p1Css).not.toMatch(
+      /\.aw-run-abort\s+\.aw-run-abort-text\{[^}]*max-inline-size/,
+    )
     // The in-flight disabled button stays expanded with its text label.
     expect(p1Css).toMatch(/\.aw-run-live\[data-aborting="true"\]\s+\.aw-run-abort-text/)
     // Coarse pointers do not depend on hover to discover a destructive action.

@@ -621,11 +621,14 @@ describe('SectionDeck generation gating', () => {
   }
 
   it('marks the in-progress section with a local spinner and the pulse hook', () => {
-    render(generatingDeck('volumeMap'))
+    const { container } = render(generatingDeck('volumeMap'))
     const tab = screen.getByRole('tab', { name: '卷纲（生成中）' })
     expect(tab).toHaveClass('is-partial', 'is-generating')
     expect(tab.querySelector('.aw-spinner')).not.toBeNull()
     expect(tab).not.toBeDisabled()
+    // The active section spinner is the local state signal. The header must
+    // not duplicate it with an extra 「生成中」 pill.
+    expect(container.querySelector('.aw-viewer-status-chip')).toBeNull()
   })
 
   it('makes future empty sections genuinely unavailable with an accessible explanation', async () => {
