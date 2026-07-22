@@ -94,7 +94,7 @@ const KNOWN_VIOLATIONS: readonly AllowedHit[] = [];
 // unexplained hit fails the guard.
 
 // Scan A — any access (read OR direct write) of a bookBible mirror field.
-// Also covers local aliases `bible.` / `b.` used after
+// Also covers local aliases `bible.` / `b.` / `bible?.` / `b?.` used after
 // `const bible = state.bookBible` / `const b = base.bookBible` (the bare
 // `.bookBible.field` pattern misses those).
 const BOOKBIBLE_READ_ALLOWED: readonly AllowedHit[] = [
@@ -106,7 +106,7 @@ const BOOKBIBLE_READ_ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 648, reason: "RETIRE-a legacy(V1) migration: reads legacy roles to migrate into Codex" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 649, reason: "RETIRE-a legacy(V1) migration: reads legacy bookRules to migrate into Codex" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 650, reason: "RETIRE-a legacy(V1) migration: reads legacy rawPendingHooks to migrate into Codex" },
-  // Alias reads (bible. / b.) — previously invisible to the .bookBible.field scan.
+  // Alias reads (bible. / b. / bible?. / b?.) — previously invisible to the .bookBible.field scan.
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 319, reason: "alias bible.roles: RETIRE-a fingerprint corpus includes legacy mirror" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 320, reason: "alias bible.bookRules: RETIRE-a fingerprint corpus includes legacy mirror" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 321, reason: "alias bible.rawPendingHooks: RETIRE-a fingerprint corpus includes legacy mirror" },
@@ -199,9 +199,10 @@ function runRg(
 
 function scanBookBibleMirrorReads(): AuditHit[] {
   // Direct `.bookBible.field` plus local aliases `bible.field` / `b.field`
-  // after `const bible|b = …bookBible`.
+  // (and optional-chaining `bible?.field` / `b?.field`) after
+  // `const bible|b = …bookBible`.
   const direct = runRg(String.raw`\.bookBible\??\.(roles|bookRules|rawPendingHooks)\b`);
-  const aliases = runRg(String.raw`\b(?:bible|b)\.(roles|bookRules|rawPendingHooks)\b`);
+  const aliases = runRg(String.raw`\b(?:bible|b)\??\.(roles|bookRules|rawPendingHooks)\b`);
   const seen = new Set<string>();
   const out: AuditHit[] = [];
   for (const hit of [...direct, ...aliases]) {
@@ -379,19 +380,24 @@ describe("RETIRE-b P7 B1 legacy bookBible mirror audit", () => {
     // flags a synthetic hit in each direction rather than silently passing.
     const syntheticRead: AuditHit = { file: "packages/writing-core/src/x.ts", line: 1, match: "state.bookBible.roles" };
     const syntheticAliasRead: AuditHit = { file: "packages/writing-core/src/x.ts", line: 4, match: "bible.roles" };
+    const syntheticOptionalAliasRead: AuditHit = { file: "packages/writing-core/src/x.ts", line: 5, match: "bible?.roles" };
     // A roles/bookRules-ONLY producer (no rawPendingHooks) must still be caught
     // by the producer sub-scan — the exact gap bozo flagged.
     const syntheticRolesOnlyProducer: AuditHit = { file: "packages/writing-core/src/y.ts", line: 2, match: "bookBiblePatch: {" };
     const syntheticDirectWrite: AuditHit = { file: "packages/writing-core/src/z.ts", line: 3, match: "next.bookBible.bookRules = someUngatedValue" };
     expect(isListed(syntheticRead, BOOKBIBLE_READ_ALLOWED)).toBe(false);
     expect(isListed(syntheticAliasRead, BOOKBIBLE_READ_ALLOWED)).toBe(false);
+    expect(isListed(syntheticOptionalAliasRead, BOOKBIBLE_READ_ALLOWED)).toBe(false);
     expect(isListed(syntheticRolesOnlyProducer, BOOKBIBLE_WRITE_ALLOWED)).toBe(false);
     expect(isListed(syntheticDirectWrite, BOOKBIBLE_WRITE_ALLOWED)).toBe(false);
     // The producer sub-scan pattern matches a roles/bookRules-only literal.
     expect(/bookBiblePatch:\s*\{/.test("  bookBiblePatch: {\n roles: x, bookRules: y")).toBe(true);
-    // Alias scan must catch `bible.` / `b.` mirror fields (previously invisible).
-    expect(/\b(?:bible|b)\.(roles|bookRules|rawPendingHooks)\b/.test("  if (bible.roles === \"\")")).toBe(true);
-    expect(/\b(?:bible|b)\.(roles|bookRules|rawPendingHooks)\b/.test("  if (b.bookRules !== \"\")")).toBe(true);
+    // Alias scan must catch `bible.` / `b.` and optional-chaining `bible?.` / `b?.`.
+    const aliasPattern = /\b(?:bible|b)\??\.(roles|bookRules|rawPendingHooks)\b/;
+    expect(aliasPattern.test("  if (bible.roles === \"\")")).toBe(true);
+    expect(aliasPattern.test("  if (b.bookRules !== \"\")")).toBe(true);
+    expect(aliasPattern.test("  if (bible?.roles === \"\")")).toBe(true);
+    expect(aliasPattern.test("  if (b?.rawPendingHooks !== \"\")")).toBe(true);
     // The deleted-symbol pattern matches a raw occurrence of each token.
     const pattern = new RegExp(String.raw`\b(?:${DELETED_SYMBOLS.join("|")})\b`);
     for (const symbol of DELETED_SYMBOLS) {

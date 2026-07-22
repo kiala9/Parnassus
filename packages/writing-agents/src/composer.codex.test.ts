@@ -243,7 +243,7 @@ describe("ComposerAgent codex consumption", () => {
     expect(out.compiled.longTerm.some((item) => item.sourceKind === "codex")).toBe(false);
   });
 
-  it("fails loud without readModel even when the book is unseeded", async () => {
+  it("fails loud at Composer boundary when readModel is missing (even if unseeded)", async () => {
     const state = buildState();
     await expect(
       new ComposerAgent().invoke(
@@ -254,7 +254,7 @@ describe("ComposerAgent codex consumption", () => {
         } as ComposerInput,
         buildCtx(),
       ),
-    ).rejects.toThrow(/resolveChars: readModel not provided/);
+    ).rejects.toThrow(/input\.readModel is required/);
   });
 
   it("empty CodexStore projection wins over stale RuntimeState secrets for unseeded books", async () => {
