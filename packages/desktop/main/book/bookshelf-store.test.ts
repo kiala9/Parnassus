@@ -12,6 +12,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { BookshelfCachedStats } from '@muses/writing-contracts'
+import {
+  createBookshelfStore,
+  discoverBooks,
+  importBooks,
+  scanBookshelfStats,
+} from './bookshelf-store'
 
 let tmpRoot: string
 
@@ -61,19 +67,16 @@ function makeStats(overrides: Partial<BookshelfCachedStats> = {}): BookshelfCach
 }
 
 async function createStore(storePath = path.join(tmpRoot, 'bookshelf.json')) {
-  const { createBookshelfStore } = await import('./bookshelf-store')
   return createBookshelfStore({ storePath })
 }
 
 describe('scanBookshelfStats', () => {
   it('returns null when .swarm does not exist', async () => {
-    const { scanBookshelfStats } = await import('./bookshelf-store')
 
     expect(scanBookshelfStats(tmpRoot)).toBeNull()
   })
 
   it('counts padded chapter directories and currentChapter without text files', async () => {
-    const { scanBookshelfStats } = await import('./bookshelf-store')
     mkdirp('.swarm', 'chapters', '0001')
     mkdirp('.swarm', 'chapters', '0003')
 
@@ -87,7 +90,6 @@ describe('scanBookshelfStats', () => {
   })
 
   it('sums text.md character counts', async () => {
-    const { scanBookshelfStats } = await import('./bookshelf-store')
     const ch1 = mkdirp('.swarm', 'chapters', '0001')
     const ch2 = mkdirp('.swarm', 'chapters', '0002')
     writeFileSync(path.join(ch1, 'text.md'), 'abc', 'utf-8')
@@ -97,7 +99,6 @@ describe('scanBookshelfStats', () => {
   })
 
   it('detects non-empty bookbible drafts and ignores empty or missing dirs', async () => {
-    const { scanBookshelfStats } = await import('./bookshelf-store')
     mkdirp('.swarm')
 
     expect(scanBookshelfStats(tmpRoot)?.hasBookBible).toBe(false)
@@ -114,7 +115,6 @@ describe('scanBookshelfStats', () => {
   })
 
   it('detects codex JSON files only', async () => {
-    const { scanBookshelfStats } = await import('./bookshelf-store')
     mkdirp('.swarm')
 
     expect(scanBookshelfStats(tmpRoot)?.hasCodex).toBe(false)
@@ -128,14 +128,12 @@ describe('scanBookshelfStats', () => {
   })
 
   it('uses null currentChapter when no valid chapter directories exist', async () => {
-    const { scanBookshelfStats } = await import('./bookshelf-store')
     mkdirp('.swarm', 'chapters')
 
     expect(scanBookshelfStats(tmpRoot)?.currentChapter).toBeNull()
   })
 
   it('ignores non-padded chapter directory names', async () => {
-    const { scanBookshelfStats } = await import('./bookshelf-store')
     mkdirp('.swarm', 'chapters', 'foo')
     mkdirp('.swarm', 'chapters', '12')
     mkdirp('.swarm', 'chapters', '0004')
@@ -147,7 +145,6 @@ describe('scanBookshelfStats', () => {
   })
 
   it('treats malformed codex and bookbible paths as absent', async () => {
-    const { scanBookshelfStats } = await import('./bookshelf-store')
     mkdirp('.swarm')
     writeFileSync(path.join(tmpRoot, '.swarm', 'codex'), 'not a dir', 'utf-8')
     writeFileSync(
@@ -163,7 +160,6 @@ describe('scanBookshelfStats', () => {
   })
 
   it('does not include currentPhase', async () => {
-    const { scanBookshelfStats } = await import('./bookshelf-store')
     mkdirp('.swarm')
 
     const stats = scanBookshelfStats(tmpRoot)
@@ -175,7 +171,6 @@ describe('scanBookshelfStats', () => {
 
 describe('discoverBooks and importBooks', () => {
   it('discovers book.json files recursively without mutating the store', async () => {
-    const { discoverBooks } = await import('./bookshelf-store')
     const store = await createStore()
     const bookA = makeBookRoot('bookA', { bookId: 'book-a', bookTitle: 'A' })
     const bookBParent = mkdirp('sub')
@@ -209,7 +204,6 @@ describe('discoverBooks and importBooks', () => {
   })
 
   it('respects maxDepth while discovering', async () => {
-    const { discoverBooks } = await import('./bookshelf-store')
     const store = await createStore()
     makeBookRoot('bookA', { bookId: 'book-a' })
     const nested = path.join(mkdirp('sub'), 'bookB')
@@ -233,7 +227,6 @@ describe('discoverBooks and importBooks', () => {
   })
 
   it('reports parse errors without metadata', async () => {
-    const { discoverBooks } = await import('./bookshelf-store')
     const store = await createStore()
     const badRoot = mkdirp('bad', '.swarm')
     writeFileSync(path.join(badRoot, 'book.json'), '{bad', 'utf-8')
@@ -250,7 +243,6 @@ describe('discoverBooks and importBooks', () => {
   })
 
   it('marks indexed candidates by path and duplicate bookId by different path', async () => {
-    const { discoverBooks } = await import('./bookshelf-store')
     const store = await createStore()
     const indexedRoot = makeBookRoot('indexed', { bookId: 'book-1' })
     const duplicateRoot = makeBookRoot('duplicate', { bookId: 'book-1' })
@@ -281,7 +273,6 @@ describe('discoverBooks and importBooks', () => {
   })
 
   it('skips symlink directories by default and follows them when requested', async () => {
-    const { discoverBooks } = await import('./bookshelf-store')
     const store = await createStore()
     const targetRoot = makeBookRoot('target', { bookId: 'book-target' })
     const linkRoot = path.join(tmpRoot, 'linked')
@@ -301,7 +292,6 @@ describe('discoverBooks and importBooks', () => {
   })
 
   it('returns partial results when the signal is already aborted', async () => {
-    const { discoverBooks } = await import('./bookshelf-store')
     const store = await createStore()
     makeBookRoot('bookA', { bookId: 'book-a' })
     const controller = new AbortController()
@@ -317,7 +307,6 @@ describe('discoverBooks and importBooks', () => {
   })
 
   it('imports from book root path and stores cached stats', async () => {
-    const { importBooks } = await import('./bookshelf-store')
     const store = await createStore()
     const bookRoot = makeBookRoot('one', {
       bookId: 'book-1',
@@ -341,7 +330,6 @@ describe('discoverBooks and importBooks', () => {
   })
 
   it('imports directly from a book.json file path', async () => {
-    const { importBooks } = await import('./bookshelf-store')
     const store = await createStore()
     const bookRoot = makeBookRoot('one', { bookId: 'book-1' })
     const bookJsonPath = path.join(bookRoot, '.swarm', 'book.json')
@@ -353,7 +341,6 @@ describe('discoverBooks and importBooks', () => {
   })
 
   it('skips missing paths, missing book.json, and parse errors during import', async () => {
-    const { importBooks } = await import('./bookshelf-store')
     const store = await createStore()
     const emptyDir = mkdirp('empty')
     const badRoot = mkdirp('bad', '.swarm')
@@ -374,7 +361,6 @@ describe('discoverBooks and importBooks', () => {
   })
 
   it('does not mark imported books as opened on repeated import', async () => {
-    const { importBooks } = await import('./bookshelf-store')
     const store = await createStore()
     const bookRoot = makeBookRoot('one', {
       bookId: 'book-1',
