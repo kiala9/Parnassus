@@ -81,6 +81,20 @@ export function isStructuredSemanticSection(
 }
 
 /**
+ * V2 foundation drafts have no roles/bookRules workshop slides. Marker issues
+ * that still claim those sections are anomalous orphans (must not locate /
+ * batch-check / revise from AuditPanel compact cards). V1 always returns false
+ * so roles/bookRules keep their normal locate path.
+ */
+export function isV2AnomalousMarkerIssue(
+  issue: Pick<MarkerIssue, 'section'>,
+  isV2: boolean,
+): boolean {
+  if (!isV2) return false
+  return issue.section === 'roles' || issue.section === 'bookRules'
+}
+
+/**
  * V1 Story Frame remains range-anchored. A Story Frame issue is semantic only
  * when the V2 enrichment fields are present (including an explicit
  * semanticTargetAvailable=false fail-closed result).

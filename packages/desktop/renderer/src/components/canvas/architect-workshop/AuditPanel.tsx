@@ -36,6 +36,7 @@ import { useOptionalMarkerRevision } from './MarkerRevisionContext'
 import { isLocked as computeIsLocked } from './marker-revision-reducer'
 import {
   isStructuredSemanticIssue,
+  isV2AnomalousMarkerIssue,
   resolveSemanticIssueLocation,
 } from './semantic-marker-target'
 
@@ -173,6 +174,25 @@ export function AuditPanel({
     return map
   }, [markerState])
 
+  // Live / viewed foundation version for anomalous roles/bookRules gating.
+  // Prefer live working draft, then the active revision snapshot, then architectOutput.
+  const isV2Draft = useMemo(() => {
+    const candidates: Array<
+      BookBibleDraftContent | BookBibleDraftEditableContent | null | undefined
+    > = [liveEditable, viewedRevision?.content, draft.architectOutput]
+    for (const content of candidates) {
+      if (
+        content
+        && typeof content === 'object'
+        && 'schemaVersion' in content
+        && content.schemaVersion === 2
+      ) {
+        return true
+      }
+    }
+    return false
+  }, [liveEditable, viewedRevision?.content, draft.architectOutput])
+
   const issueStates = markerState?.mode === 'loaded' ? markerState.issueStates : {}
   const checkedIds = markerState?.mode === 'loaded' ? markerState.checked.ids : []
   const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds])
@@ -204,7 +224,10 @@ export function AuditPanel({
   }
 
   const handleToggleChecked = (issueId: string) => {
-    if (!markerDispatch) return
+    if (!markerDispatch || markerState?.mode !== 'loaded') return
+    const issue = markerState.markerResult.issues.find((entry) => entry.id === issueId)
+    // V2 orphan roles/bookRules must never enter batch staging.
+    if (issue && isV2AnomalousMarkerIssue(issue, isV2Draft)) return
     markerDispatch({ type: 'TOGGLE_CHECKED', issueId })
   }
   const liveSectionRaw = (section: MarkerIssue['section']): string => (
@@ -223,6 +246,8 @@ export function AuditPanel({
   const handleSelect = (issueId: string) => {
     if (!markerDispatch || markerState?.mode !== 'loaded') return
     const issue = markerState.markerResult.issues.find((entry) => entry.id === issueId)
+    // V2 has no roles/bookRules slides — compact locate must fail closed.
+    if (issue && isV2AnomalousMarkerIssue(issue, isV2Draft)) return
     if (issue && isStructuredSemanticIssue(issue)) {
       const resolved = resolveSemanticIssueLocation(
         issue,
@@ -362,6 +387,7 @@ export function AuditPanel({
                                         : undefined
                                     })()
                                     : undefined
+                                const anomalousV2 = isV2AnomalousMarkerIssue(issue, isV2Draft)
                                 const optionalProps: {
                                   checked?: boolean
                                   onToggleChecked?: () => void
@@ -369,12 +395,21 @@ export function AuditPanel({
                                   disabled?: boolean
                                   locationUnavailableReason?: string
                                 } = {}
-                                // Preview is read-only for batch staging; keep location onSelect.
-                                if (!isPreview && markerDispatch && status === 'open') {
+                                // Preview is read-only for batch staging; keep location onSelect
+                                // except V2 anomalous roles/bookRules (no slide to jump to).
+                                if (
+                                  !isPreview
+                                  && markerDispatch
+                                  && status === 'open'
+                                  && !anomalousV2
+                                ) {
                                   optionalProps.checked = checked
                                   optionalProps.onToggleChecked = () => handleToggleChecked(issue.id)
                                 }
-                                if (!locationUnavailableReason) {
+                                if (anomalousV2) {
+                                  optionalProps.locationUnavailableReason =
+                                    '异常审计段 · 不可定位'
+                                } else if (!locationUnavailableReason) {
                                   optionalProps.onSelect = () => handleSelect(issue.id)
                                 } else {
                                   optionalProps.locationUnavailableReason =

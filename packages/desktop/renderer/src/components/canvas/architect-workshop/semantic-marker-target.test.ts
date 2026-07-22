@@ -15,6 +15,7 @@ import {
   SEMANTIC_LOCATION_UNAVAILABLE,
   semanticTargetSelector,
   isStructuredSemanticIssue,
+  isV2AnomalousMarkerIssue,
   type MarkerIssueWithSemantic,
 } from './semantic-marker-target'
 
@@ -426,5 +427,19 @@ describe('resolveSemanticIssueLocation provenance', () => {
       status: 'unavailable',
       reason: SEMANTIC_LOCATION_UNAVAILABLE,
     })
+  })
+})
+
+describe('isV2AnomalousMarkerIssue', () => {
+  it('is true only for V2 roles/bookRules', () => {
+    expect(isV2AnomalousMarkerIssue({ section: 'roles' }, true)).toBe(true)
+    expect(isV2AnomalousMarkerIssue({ section: 'bookRules' }, true)).toBe(true)
+    expect(isV2AnomalousMarkerIssue({ section: 'codexEntries' }, true)).toBe(false)
+    expect(isV2AnomalousMarkerIssue({ section: 'storyFrame' }, true)).toBe(false)
+  })
+
+  it('is always false on V1 even for roles/bookRules', () => {
+    expect(isV2AnomalousMarkerIssue({ section: 'roles' }, false)).toBe(false)
+    expect(isV2AnomalousMarkerIssue({ section: 'bookRules' }, false)).toBe(false)
   })
 })
