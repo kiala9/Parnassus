@@ -1936,34 +1936,53 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                   } else if (isV2 && field === 'codexEntries') {
                     if (visibleCodexRepairRaw !== null) {
                       const repairResult = parseCodexRepairRaw(visibleCodexRepairRaw)
-                      customBody = fieldEditing && !sectionDisabled
-                        ? (
+                      // Context renderer so revisionLocked freezes raw repair
+                      // the same way it freezes ArchitectCodexDraftPanel.
+                      customBody = (context) => {
+                        const repairEditing = fieldEditing && !sectionDisabled
+                        if (!repairEditing) {
+                          return (
                             <div
-                              className="aw-structured-invalid aw-structured-repair"
-                              role="group"
-                              data-testid="codex-raw-repair"
-                              data-save-blocked={repairResult.ok ? 'false' : 'true'}
+                              className="aw-structured-invalid"
+                              role="alert"
+                              data-testid="codex-raw-invalid-preview"
                             >
-                              <strong>修复 Codex 原始 JSON</strong>
-                              <textarea
-                                className="aw-structured-raw-editor"
-                                aria-label="修复 Codex 原始 JSON"
-                                value={visibleCodexRepairRaw}
-                                onChange={(event) => handleCodexRepairRawChange(event.currentTarget.value)}
-                              />
-                              {!repairResult.ok ? (
-                                <pre className="aw-structured-repair-error" role="alert">
-                                  {repairResult.error}
-                                </pre>
-                              ) : null}
-                            </div>
-                          )
-                        : (
-                            <div className="aw-structured-invalid" role="alert" data-testid="codex-raw-invalid-preview">
                               <strong>Codex 原始 JSON 尚未通过严格校验</strong>
                               <pre>{visibleCodexRepairRaw}</pre>
                             </div>
                           )
+                        }
+                        const repairLocked = context.revisionLocked
+                        return (
+                          <div
+                            className="aw-structured-invalid aw-structured-repair"
+                            role="group"
+                            data-testid="codex-raw-repair"
+                            data-save-blocked={
+                              repairLocked || !repairResult.ok ? 'true' : 'false'
+                            }
+                            data-revision-locked={repairLocked ? 'true' : 'false'}
+                          >
+                            <strong>修复 Codex 原始 JSON</strong>
+                            <textarea
+                              className="aw-structured-raw-editor"
+                              aria-label="修复 Codex 原始 JSON"
+                              value={visibleCodexRepairRaw}
+                              readOnly={repairLocked}
+                              disabled={repairLocked}
+                              onChange={(event) => {
+                                if (context.revisionLocked) return
+                                handleCodexRepairRawChange(event.currentTarget.value)
+                              }}
+                            />
+                            {!repairResult.ok ? (
+                              <pre className="aw-structured-repair-error" role="alert">
+                                {repairResult.error}
+                              </pre>
+                            ) : null}
+                          </div>
+                        )
+                      }
                     } else {
                       const codexEntries = parseCodexPanelEntries(
                         partialBuffer,

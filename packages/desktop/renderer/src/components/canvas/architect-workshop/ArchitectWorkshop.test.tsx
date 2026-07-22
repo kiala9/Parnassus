@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { useEffect, useState } from 'react'
 import type { ReactNode, WheelEvent as ReactWheelEvent } from 'react'
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -1445,6 +1448,23 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
         }),
       )
     })
+  })
+
+  it('codex raw-repair customBody is a context renderer that freezes on revisionLocked', () => {
+    // Source contract: visibleCodexRepairRaw must not stay a static JSX branch
+    // that ignores SectionPanelCustomBodyContext.revisionLocked.
+    const here = dirname(fileURLToPath(import.meta.url))
+    const src = readFileSync(join(here, 'ArchitectWorkshop.tsx'), 'utf8')
+    const repairIdx = src.indexOf('data-testid="codex-raw-repair"')
+    expect(repairIdx).toBeGreaterThan(-1)
+    // Include both the context.revisionLocked assignment above and the
+    // textarea readOnly/disabled gates below the testid.
+    const slice = src.slice(Math.max(0, repairIdx - 500), repairIdx + 900)
+    expect(slice).toContain('const repairLocked = context.revisionLocked')
+    expect(slice).toContain('data-revision-locked')
+    expect(slice).toMatch(/readOnly=\{repairLocked\}/)
+    expect(slice).toMatch(/disabled=\{repairLocked\}/)
+    expect(slice).toContain('if (context.revisionLocked) return')
   })
 
   it('resets local Codex repair raw on cancel and revision switches', async () => {

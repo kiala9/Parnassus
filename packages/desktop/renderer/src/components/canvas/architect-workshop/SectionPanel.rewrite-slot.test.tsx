@@ -2310,6 +2310,66 @@ describe('SectionPanel codexEntries reviser wiring', () => {
     expect(onAcceptRevision.mock.calls[0]![2]).toBe(99)
   })
 
+  it('freezes raw-repair textarea under revisionLocked (same change surface as form)', async () => {
+    const onRepairChange = vi.fn()
+    const repairBody: SectionPanelCustomBodyRenderer = (context) => (
+      <div
+        data-testid="codex-raw-repair"
+        data-revision-locked={context.revisionLocked ? 'true' : 'false'}
+      >
+        <textarea
+          className="aw-structured-raw-editor"
+          aria-label="修复 Codex 原始 JSON"
+          defaultValue={CODEX_RAW}
+          readOnly={context.revisionLocked}
+          disabled={context.revisionLocked}
+          onChange={(event) => {
+            if (context.revisionLocked) return
+            onRepairChange(event.currentTarget.value)
+          }}
+        />
+      </div>
+    )
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'codexEntries',
+      value: CODEX_RAW,
+      issues: [codexIssue],
+      customBody: repairBody,
+    })
+    const { container } = render(ui)
+    const textarea = await waitFor(() => {
+      const el = container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="修复 Codex 原始 JSON"]',
+      )
+      if (!el) throw new Error('missing raw-repair textarea')
+      return el
+    })
+    expect(textarea.disabled).toBe(false)
+    expect(
+      container.querySelector('[data-testid="codex-raw-repair"]')
+        ?.getAttribute('data-revision-locked'),
+    ).toBe('false')
+
+    act(() => {
+      getDriver().start(codexIssue)
+    })
+
+    await waitFor(() => {
+      const locked = container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="修复 Codex 原始 JSON"]',
+      )
+      expect(locked?.disabled).toBe(true)
+      expect(locked?.readOnly).toBe(true)
+      expect(
+        container.querySelector('[data-testid="codex-raw-repair"]')
+          ?.getAttribute('data-revision-locked'),
+      ).toBe('true')
+    })
+
+    fireEvent.change(textarea, { target: { value: '[]' } })
+    expect(onRepairChange).not.toHaveBeenCalled()
+  })
+
   it('propagates revisionLocked into Codex panel so fieldset freezes while editing', async () => {
     const { ArchitectCodexDraftPanel, parseArchitectCodexEntries } = await import(
       './ArchitectCodexDraftPanel.js'
