@@ -147,6 +147,12 @@ export interface SectionPanelProps {
 export interface SectionPanelCustomBodyContext {
   readonly scrollRequest: { readonly issueId: string; readonly nonce: number } | null
   readonly scrollIssue: MarkerIssue | null
+  /**
+   * True while this section has an active AI revise session (running/reviewing)
+   * or is batch-locked. V2 structured custom bodies (e.g. Codex) must freeze
+   * mutation so the reviser baseline cannot drift under the candidate.
+   */
+  readonly revisionLocked: boolean
 }
 
 export type SectionPanelCustomBodyRenderer = (
@@ -446,7 +452,11 @@ export function SectionPanel({
       ? rewriteTarget ?? undefined
       : undefined
   const customBodyContent = typeof customBody === 'function'
-    ? customBody({ scrollRequest, scrollIssue })
+    ? customBody({
+        scrollRequest,
+        scrollIssue,
+        revisionLocked: markerLocked,
+      })
     : customBody
   const renderedBody = hasCustomBody ? (
     <div className="aw-section-annotation aw-section-custom-body">

@@ -2309,4 +2309,74 @@ describe('SectionPanel codexEntries reviser wiring', () => {
     expect(onAcceptRevision.mock.calls[0]![1]).toBe(acceptedJson)
     expect(onAcceptRevision.mock.calls[0]![2]).toBe(99)
   })
+
+  it('propagates revisionLocked into Codex panel so fieldset freezes while editing', async () => {
+    const { ArchitectCodexDraftPanel, parseArchitectCodexEntries } = await import(
+      './ArchitectCodexDraftPanel.js'
+    )
+    const parsed = parseArchitectCodexEntries(
+      JSON.parse(CODEX_RAW) as unknown,
+    )
+    if (!parsed.ok) throw new Error(parsed.error)
+    const onChange = vi.fn()
+    const liveCustomBody: SectionPanelCustomBodyRenderer = (context) => (
+      <ArchitectCodexDraftPanel
+        entries={parsed.entries}
+        selectedId="codex:character:shen"
+        readOnly={context.revisionLocked}
+        onSelect={() => undefined}
+        onChange={onChange}
+      />
+    )
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'codexEntries',
+      value: CODEX_RAW,
+      issues: [codexIssue],
+      customBody: liveCustomBody,
+    })
+    const { container } = render(ui)
+
+    // Editing-mode: panel fieldset enabled before revision.
+    const fieldsetBefore = await waitFor(() => {
+      const el = container.querySelector<HTMLFieldSetElement>(
+        '[data-testid="acd-detail-fieldset"]',
+      )
+      if (!el) throw new Error('missing codex fieldset')
+      return el
+    })
+    expect(fieldsetBefore.disabled).toBe(false)
+
+    act(() => {
+      getDriver().start(codexIssue)
+    })
+
+    await waitFor(() => {
+      const fieldset = container.querySelector<HTMLFieldSetElement>(
+        '[data-testid="acd-detail-fieldset"]',
+      )
+      expect(fieldset?.disabled).toBe(true)
+    })
+
+    // Native change attempt must not reach onChange while revision-locked.
+    const nameInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="名称"], input[name="name"], .acd-detail-fieldset input',
+    )
+    if (nameInput && !nameInput.disabled) {
+      fireEvent.change(nameInput, { target: { value: '偷改' } })
+    }
+    expect(onChange).not.toHaveBeenCalled()
+
+    act(() => {
+      getDriver().delta('沈砚', 'session-1', codexIssue)
+      getDriver().done('reviewing')
+    })
+    // Still locked during reviewing.
+    await waitFor(() => {
+      expect(
+        container.querySelector<HTMLFieldSetElement>(
+          '[data-testid="acd-detail-fieldset"]',
+        )?.disabled,
+      ).toBe(true)
+    })
+  })
 })

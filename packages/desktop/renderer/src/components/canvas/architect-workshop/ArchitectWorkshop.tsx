@@ -1973,14 +1973,24 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                         <ArchitectCodexDraftPanel
                           entries={codexEntries}
                           selectedId={selectedCodexEntryId}
-                          readOnly={!fieldEditing || sectionDisabled}
+                          readOnly={
+                            !fieldEditing
+                            || sectionDisabled
+                            || context.revisionLocked
+                          }
                           semanticHighlight={codexSemanticHighlight(context)}
                           onSelect={setSelectedCodexEntryId}
                           onLocalEditorStateChange={(localState) => {
                             handleStructuredLocalStateChange('codexEntries', localState)
                           }}
                           onChange={(entries) => {
-                            if (editState.mode !== 'working' || sectionDisabled) return
+                            if (
+                              editState.mode !== 'working'
+                              || sectionDisabled
+                              || context.revisionLocked
+                            ) {
+                              return
+                            }
                             if (repairAuditTarget) setRepairAuditTarget(null)
                             editDispatch({ type: 'UPDATE_CODEX_ENTRIES', entries })
                           }}
