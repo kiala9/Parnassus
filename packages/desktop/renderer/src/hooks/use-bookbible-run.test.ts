@@ -157,7 +157,9 @@ describe('useBookBibleRun', () => {
     expect(result.current?.lastOutputAt).toBe(1_120_000)
   })
 
-  it('F3 — transitions stage from architect to reviewer on event:bookbible-draft-created', async () => {
+  it('F3 — draft-created keeps architect stage; draft-audited flips to reviewer', async () => {
+    // Fresh stream emits draft-created at placeholder write (before streamArchitect).
+    // That must not hide the Architect quiet ring. Reviewer stage starts on audited.
     const { handlers } = installMocks([RUNNING_STATUS])
     const { result } = renderHook(() => useBookBibleRun())
     await waitFor(() => expect(result.current?.stage).toBe('architect'))
@@ -165,7 +167,41 @@ describe('useBookBibleRun', () => {
     act(() => {
       handlers.created?.({ bookId: 'bk1', index: 1 })
     })
+    await waitFor(() => expect(result.current?.draftIndex).toBe(1))
+    expect(result.current?.stage).toBe('architect')
+    expect(result.current?.quietRemainingMs).toBeLessThanOrEqual(ARCHITECT_OUTPUT_IDLE_MS)
+
+    act(() => {
+      handlers.audited?.({
+        bookId: 'bk1',
+        index: 1,
+        passed: true,
+        totalScore: 88,
+      })
+    })
     await waitFor(() => expect(result.current?.stage).toBe('reviewer'))
+    expect(result.current?.draftIndex).toBe(1)
+  })
+
+  it('running state + draft-created keeps architect stage (quiet ring eligible)', async () => {
+    // Race: live-runs already set stage=architect; draft-created at placeholder
+    // write must not flip to reviewer (that hid the quiet ring).
+    const { handlers } = installMocks([RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current?.stage).toBe('architect'))
+    const quietBefore = result.current!.quietRemainingMs
+
+    act(() => {
+      handlers.created?.({ bookId: 'bk1', index: 7 })
+    })
+    await waitFor(() => expect(result.current?.draftIndex).toBe(7))
+    expect(result.current?.stage).toBe('architect')
+    // ArchitectRunControl: showQuiet = stage === 'architect'
+    expect(result.current!.quietRemainingMs).toBeLessThanOrEqual(ARCHITECT_OUTPUT_IDLE_MS)
+    // Stage flip to reviewer would keep quietRemainingMs numeric but hide ring;
+    // assert stage is the gate, and quiet did not jump to a reviewer-only path.
+    expect(result.current!.stage).not.toBe('reviewer')
+    expect(quietBefore).toBeLessThanOrEqual(ARCHITECT_OUTPUT_IDLE_MS)
   })
 
   it('F4 — returns null after matching event:run-ended', async () => {
