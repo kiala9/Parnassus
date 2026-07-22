@@ -328,3 +328,54 @@
   width: 100%;
   resize: vertical;
 }
+
+/* ── roles home: kind grouping + character rows ── */
+.acd-kind-group{
+  list-style:none;
+}
+.acd-kind-items{
+  list-style:none;margin:0 0 6px;padding:0;
+  display:flex;flex-direction:column;gap:4px;
+}
+.acd-kind-head{
+  display:flex;align-items:center;gap:6px;
+  padding:7px 6px 4px;
+  color:var(--text-4);font:600 9px/1 var(--font-mono);
+  letter-spacing:.08em;
+}
+.acd-kind-head::after{
+  content:'';flex:1;height:1px;background:var(--border-subtle);
+}
+.acd-kind-head[data-kind="character"]{
+  color:var(--gold, #e3b341);
+}
+.acd-avatar{
+  flex:0 0 auto;width:22px;height:22px;
+  display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--border-default);border-radius:50%;
+  color:var(--gold, #e3b341);background:rgba(227,179,65,.07);
+  font:650 9px/1 var(--font-serif, serif);
+  margin-top:1px;
+}
+.acd-row-summary{
+  overflow:hidden;color:var(--text-4);
+  font:400 10px/1.35 var(--font-sans);
+  white-space:nowrap;text-overflow:ellipsis;
+}
+
+/* ── revise-active: 修订中 tag on the highlighted semantic host ── */
+.acd-revise-active [data-semantic-field].is-semantic-target{
+  position:relative;
+}
+.acd-revise-active [data-semantic-field].is-semantic-target::after{
+  content:'修订中';
+  position:absolute;top:-8px;right:8px;
+  padding:1px 6px;
+  border:1px solid var(--brand-border);border-radius:999px;
+  background:var(--color-panel);color:var(--brand-hover);
+  font:600 8px/1.6 var(--font-sans);
+  pointer-events:none;
+}
+@media (prefers-reduced-motion: reduce){
+  .acd-revise-active [data-semantic-field].is-semantic-target::after{transition:none}
+}

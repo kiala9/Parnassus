@@ -250,21 +250,23 @@ export function CharacterForm({ data, onChange }: CharacterFormProps) {
             />
           </div>
 
-          <div className="field" data-semantic-field="data.legacyRoleContent">
-            <label className="label" htmlFor="character-legacy-role-content">
-              迁移遗留
-              
-              <span className="muted">· 只读兜底</span>
-            </label>
-            <textarea
-              id="character-legacy-role-content"
-              className="inp"
-              aria-label="迁移遗留"
-              value={data.legacyRoleContent ?? ''}
-              readOnly
-              aria-readonly="true"
-            />
-          </div>
+          {(data.legacyRoleContent ?? '').length > 0 && (
+            <div className="field" data-semantic-field="data.legacyRoleContent">
+              <label className="label" htmlFor="character-legacy-role-content">
+                迁移遗留
+                
+                <span className="muted">· 只读兜底 · 仅迁移条目</span>
+              </label>
+              <textarea
+                id="character-legacy-role-content"
+                className="inp"
+                aria-label="迁移遗留"
+                value={data.legacyRoleContent ?? ''}
+                readOnly
+                aria-readonly="true"
+              />
+            </div>
+          )}
         </div>
       </div>
     </>

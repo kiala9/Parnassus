@@ -43,6 +43,12 @@ export interface ArchitectCodexDraftPanelProps {
   readonly readOnly?: boolean;
   readonly disabled?: boolean;
   /**
+   * Whole-surface freeze while a revise session is active on this section
+   * (passthrough of SectionPanelCustomBodyContext.revisionLocked — never a
+   * locally rebuilt session state).
+   */
+  readonly revisionLocked?: boolean;
+  /**
    * Locate/highlight a character semantic field host (`entryId` + `field`).
    * Applies existing `is-semantic-target` class (does not own CSS tokens)
    * and nearest-scrolls the host into view via the outer Workshop canvas.
@@ -65,6 +71,7 @@ export interface ArchitectCodexLocalEditorState {
 }
 
 type DraftEntry = ArchitectCodexEntries[number];
+type DraftCharacterEntry = Extract<DraftEntry, { kind: "character" }>;
 type CharacterData = CharacterCodexEntry["data"];
 
 export type ArchitectCodexEntriesParseResult =
@@ -86,6 +93,39 @@ const KIND_ICON = {
   glossary: IconFileText,
   secret: IconLock,
 } as const;
+
+/** Roles home: characters always first; empty groups hidden. */
+const KIND_GROUP_ORDER: readonly ArchitectCodexKind[] = [
+  "character",
+  "world_rule",
+  "cheat",
+  "glossary",
+  "secret",
+];
+
+const ROLE_LABEL: Record<CharacterCodexEntry["data"]["role"], string> = {
+  protagonist: "主角",
+  antagonist: "反派",
+  ally: "盟友",
+  minor: "配角",
+  mentioned: "提及",
+};
+
+/**
+ * Character row summary — derived ONLY from data.role / currentState /
+ * currentLocation (never a persisted tier). Falls back to the first stable
+ * tag, then 待补充; separators only ever join non-empty parts.
+ */
+function characterRowSummary(entry: DraftCharacterEntry): string {
+  const parts = [
+    ROLE_LABEL[entry.data.role] ?? "",
+    entry.data.currentState ?? "",
+    entry.data.currentLocation ?? "",
+  ].filter((part) => part.trim().length > 0);
+  if (parts.length > 0) return parts.join(" · ");
+  const tag = entry.tags?.find((t) => t.trim().length > 0);
+  return tag ?? "待补充";
+}
 
 /**
  * Strict Architect draft validation — hook / unknown kinds fail closed
@@ -235,10 +275,11 @@ export function ArchitectCodexDraftPanel({
   onChange,
   readOnly = false,
   disabled = false,
+  revisionLocked = false,
   semanticHighlight = null,
   onLocalEditorStateChange,
 }: ArchitectCodexDraftPanelProps) {
-  const locked = readOnly || disabled;
+  const locked = readOnly || disabled || revisionLocked;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const parsed = useMemo(() => parseArchitectCodexEntries(entries), [entries]);
   const validEntries = parsed.ok ? parsed.entries : null;
@@ -426,14 +467,21 @@ export function ArchitectCodexDraftPanel({
     );
   }
 
+  const reviseActive = revisionLocked && semanticHighlight !== null;
+
   return (
     <div
       ref={rootRef}
-      className="architect-codex-draft-panel"
+      className={
+        reviseActive
+          ? "architect-codex-draft-panel acd-revise-active"
+          : "architect-codex-draft-panel"
+      }
       data-testid="architect-codex-draft-panel"
       data-valid="true"
       data-save-blocked="false"
       data-readonly={locked ? "true" : "false"}
+      data-revision-locked={revisionLocked ? "true" : "false"}
       data-scroll-contract="none"
     >
       <aside className="acd-list" aria-label="Codex 草稿列表">
@@ -441,30 +489,59 @@ export function ArchitectCodexDraftPanel({
           <div className="acd-empty">暂无 Codex 草稿条目</div>
         ) : (
           <ul className="acd-list-ul">
-            {parsed.entries.map((entry) => {
-              const Icon = KIND_ICON[entry.kind];
-              const active = entry.id === selectedId;
+            {KIND_GROUP_ORDER.map((kind) => {
+              const group = parsed.entries.filter((entry) => entry.kind === kind);
+              if (group.length === 0) return null;
               return (
-                <li key={entry.id}>
-                  <button
-                    type="button"
-                    className={active ? "acd-row on" : "acd-row"}
-                    aria-current={active ? "true" : undefined}
-                    data-testid={`acd-row-${entry.id}`}
-                    data-kind={entry.kind}
-                    data-codex-entry-id={entry.id}
-                    onClick={() => onSelect(entry.id)}
+                <li key={kind} className="acd-kind-group">
+                  <div
+                    className="acd-kind-head"
+                    data-kind={kind}
+                    role="presentation"
                   >
-                    <span className="acd-row-ic" aria-hidden="true">
-                      <Icon size={14} />
-                    </span>
-                    <span className="acd-row-body">
-                      <span className="acd-row-name">{entry.name}</span>
-                      <span className="acd-row-kind">
-                        {KIND_LABEL[entry.kind]} · {entry.kind}
-                      </span>
-                    </span>
-                  </button>
+                    {KIND_LABEL[kind]} {kind} · {group.length}
+                  </div>
+                  <ul className="acd-kind-items">
+                    {group.map((entry) => {
+                      const Icon = KIND_ICON[entry.kind];
+                      const active = entry.id === selectedId;
+                      return (
+                        <li key={entry.id}>
+                          <button
+                            type="button"
+                            className={active ? "acd-row on" : "acd-row"}
+                            aria-current={active ? "true" : undefined}
+                            data-testid={`acd-row-${entry.id}`}
+                            data-kind={entry.kind}
+                            data-codex-entry-id={entry.id}
+                            onClick={() => onSelect(entry.id)}
+                          >
+                            {entry.kind === "character" ? (
+                              <span className="acd-avatar" aria-hidden>
+                                {entry.name.trim().charAt(0) || "?"}
+                              </span>
+                            ) : (
+                              <span className="acd-row-ic" aria-hidden="true">
+                                <Icon size={14} />
+                              </span>
+                            )}
+                            <span className="acd-row-body">
+                              <span className="acd-row-name">{entry.name}</span>
+                              {entry.kind === "character" ? (
+                                <span className="acd-row-summary">
+                                  {characterRowSummary(entry)}
+                                </span>
+                              ) : (
+                                <span className="acd-row-kind">
+                                  {KIND_LABEL[entry.kind]} · {entry.kind}
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </li>
               );
             })}

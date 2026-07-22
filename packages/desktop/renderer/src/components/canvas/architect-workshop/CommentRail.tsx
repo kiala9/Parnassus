@@ -25,6 +25,12 @@ export interface CommentRailProps {
   onFocusCapture: () => void
   onBlurCapture: (event: FocusEvent<HTMLElement>) => void
   renderIssueCard: (issue: MarkerIssue) => ReactNode
+  /**
+   * Optional rail-diagnostics slot (e.g. V2 anomalous-section fail-loud card).
+   * Rendered between the history tabs and the issue list; never counted as
+   * an issue, and supplied only while the rail is open/pinned.
+   */
+  diagnostics?: ReactNode
   /** Controlled history tab. When set with counts + callback, compact tabs render. */
   historyView?: CommentRailHistoryView
   openCount?: number
@@ -115,6 +121,7 @@ export const CommentRail = forwardRef<HTMLElement, CommentRailProps>(
             </button>
           </div>
         )}
+        {props.diagnostics ?? null}
         {props.issues.length === 0 ? (
           <div className="aw-comment-rail-empty">{emptyLabel}</div>
         ) : (

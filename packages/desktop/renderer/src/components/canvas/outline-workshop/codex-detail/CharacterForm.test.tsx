@@ -127,3 +127,20 @@ describe('CharacterForm', () => {
     CharacterCodexDataSchema.parse(onChange.mock.calls.at(-1)?.[0])
   })
 })
+
+describe('CharacterForm legacy fallback block', () => {
+  it('renders 迁移遗留 only when legacyRoleContent is non-empty', () => {
+    const { rerender } = render(<CharacterForm data={baseData} onChange={() => {}} />)
+    expect(screen.getByText('迁移遗留', { exact: false })).toBeInTheDocument()
+
+    const withoutLegacy = { ...baseData, legacyRoleContent: '' }
+    rerender(<CharacterForm data={withoutLegacy} onChange={() => {}} />)
+    expect(screen.queryByText('迁移遗留', { exact: false })).toBeNull()
+    expect(document.querySelector('[data-semantic-field="data.legacyRoleContent"]')).toBeNull()
+
+    const noLegacyKey = { ...baseData }
+    delete (noLegacyKey as { legacyRoleContent?: string }).legacyRoleContent
+    rerender(<CharacterForm data={noLegacyKey} onChange={() => {}} />)
+    expect(screen.queryByText('迁移遗留', { exact: false })).toBeNull()
+  })
+})

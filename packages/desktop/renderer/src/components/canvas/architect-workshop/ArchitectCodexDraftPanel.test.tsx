@@ -669,12 +669,36 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
       "data.currentLocation",
       "data.currentState",
       "data.contrastDetail",
-      "data.legacyRoleContent",
     ]) {
       const host = fieldset.querySelector(`[data-semantic-field="${field}"]`);
       expect(host, field).not.toBeNull();
       expect(host!.closest('[aria-hidden="true"]'), field).toBeNull();
     }
+    // legacyRoleContent host renders only when the migrated content is non-empty.
+    expect(fieldset.querySelector('[data-semantic-field="data.legacyRoleContent"]')).toBeNull()
+
+    const withLegacy = ArchitectCodexEntriesSchema.parse([
+      {
+        id: "codex:character:shen",
+        name: "沈白",
+        kind: "character",
+        data: { ...characterData, legacyRoleContent: "迁移原文" },
+      },
+    ]);
+    cleanup();
+    render(
+      <ArchitectCodexDraftPanel
+        entries={withLegacy}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+    const legacyHost = screen
+      .getByTestId("acd-detail-fieldset")
+      .querySelector('[data-semantic-field="data.legacyRoleContent"]');
+    expect(legacyHost).not.toBeNull();
+    expect(legacyHost!.closest('[aria-hidden="true"]')).toBeNull();
   });
 
   it("scrolls the located host into view (nearest; smooth by default)", () => {
@@ -815,5 +839,138 @@ describe("ArchitectCodexDraftPanel semantic highlight nonce", () => {
     expect(
       document.querySelector('[data-semantic-field="data.currentState"]'),
     ).toHaveClass("is-semantic-target");
+  });
+});
+
+describe("ArchitectCodexDraftPanel kind grouping + roles home", () => {
+  function renderPanel(props: Partial<Parameters<typeof ArchitectCodexDraftPanel>[0]> = {}) {
+    return render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+        {...props}
+      />,
+    );
+  }
+
+  it("groups the entry list by kind in fixed order with headers and counts", () => {
+    const { container } = renderPanel();
+    const headers = Array.from(
+      container.querySelectorAll(".acd-kind-head"),
+    ).map((el) => el.textContent);
+    expect(headers).toEqual([
+      "角色 character · 1",
+      "世界规则 world_rule · 1",
+      "金手指 cheat · 1",
+      "术语 glossary · 1",
+      "秘密 secret · 1",
+    ]);
+  });
+
+  it("character rows show avatar + name + role/state/location summary", () => {
+    const rich = ArchitectCodexEntriesSchema.parse([
+      {
+        id: "codex:character:shen",
+        name: "沈照川",
+        kind: "character",
+        data: {
+          ...characterData,
+          currentLocation: "沧澜城",
+          currentState: "灵根被封",
+        },
+      },
+    ]);
+    const { container } = render(
+      <ArchitectCodexDraftPanel
+        entries={rich}
+        selectedId={null}
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+    const row = screen.getByTestId("acd-row-codex:character:shen");
+    expect(row.querySelector(".acd-avatar")).toHaveTextContent("沈");
+    expect(row.querySelector(".acd-row-summary")).toHaveTextContent(
+      "主角 · 灵根被封 · 沧澜城",
+    );
+    expect(container.querySelector(".acd-kind-head")).toHaveTextContent(
+      "角色 character · 1",
+    );
+  });
+
+  it("summary degrades gracefully without dangling separators (role is schema-required)", () => {
+    const mk = (dataOverrides: Record<string, unknown>) =>
+      ArchitectCodexEntriesSchema.parse([
+        { id: "codex:character:shen", name: "阿苇", kind: "character", data: { ...characterData, ...dataOverrides } },
+      ]);
+    const { rerender } = render(
+      <ArchitectCodexDraftPanel entries={mk({ currentState: "失踪" })} selectedId={null} onSelect={() => {}} onChange={() => {}} />,
+    );
+    expect(screen.getByTestId("acd-row-codex:character:shen").querySelector(".acd-row-summary"))
+      .toHaveTextContent("主角 · 失踪");
+
+    // role only (tag must NOT be appended alongside role) — no dangling separator.
+    rerender(
+      <ArchitectCodexDraftPanel entries={mk({})} selectedId={null} onSelect={() => {}} onChange={() => {}} />,
+    );
+    const summary = screen.getByTestId("acd-row-codex:character:shen").querySelector(".acd-row-summary");
+    expect(summary).toHaveTextContent("主角");
+    expect(summary!.textContent).not.toContain("·");
+  });
+
+  it("non-character rows stay compact (icon + name + kind line, no avatar/summary)", () => {
+    renderPanel();
+    const row = screen.getByTestId("acd-row-codex:world_rule:ceiling");
+    expect(row.querySelector(".acd-avatar")).toBeNull();
+    expect(row.querySelector(".acd-row-summary")).toBeNull();
+    expect(row.querySelector(".acd-row-kind")).toHaveTextContent("世界规则 · world_rule");
+  });
+
+  it("revisionLocked freezes the whole mutation surface (fieldset disabled)", () => {
+    renderPanel({ revisionLocked: true });
+    expect(screen.getByTestId("acd-detail-fieldset")).toBeDisabled();
+    expect(screen.getByTestId("architect-codex-draft-panel")).toHaveAttribute(
+      "data-revision-locked",
+      "true",
+    );
+  });
+
+  it("marks the panel revise-active only when locked AND a semantic target is present", () => {
+    const { container, rerender } = render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+        revisionLocked
+      />,
+    );
+    expect(container.querySelector(".architect-codex-draft-panel")).not.toHaveClass("acd-revise-active");
+
+    rerender(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+        revisionLocked
+        semanticHighlight={{ entryId: "codex:character:shen", field: "name", nonce: 7 }}
+      />,
+    );
+    expect(container.querySelector(".architect-codex-draft-panel")).toHaveClass("acd-revise-active");
+  });
+
+  it("CSS contract: 修订中 tag renders on the highlighted semantic host while revise-active", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { dirname, join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const css = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "codex-draft-panel.css"),
+      "utf8",
+    );
+    expect(css).toMatch(/\.acd-revise-active\s+\[data-semantic-field\]\.is-semantic-target\s*\{\s*position:\s*relative/);
+    expect(css).toMatch(/\.acd-revise-active\s+\[data-semantic-field\]\.is-semantic-target::after\s*\{[^}]*content:\s*['"]修订中['"]/);
   });
 });

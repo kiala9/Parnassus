@@ -15,6 +15,7 @@ import type {
 import type {
   BookBibleDraftEditableContent,
   BookBibleDraftWithDiff,
+  MarkerIssue,
   WorkingSidecar,
 } from '../../../../../shared/ipc-contract'
 import {
@@ -89,7 +90,7 @@ import {
   sectionOriginalSource,
   type StructuredLocalEditorState,
 } from './format-report-ui'
-import { readSemanticTarget } from './semantic-marker-target'
+import { isV2AnomalousMarkerIssue, readSemanticTarget } from './semantic-marker-target'
 
 export interface ArchitectWorkshopProps {
   onClose?: () => void
@@ -787,18 +788,38 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
   const markerScrollRequestIssueId = markerState.mode === 'loaded'
     ? markerState.scrollRequest?.issueId ?? null
     : null
-  const markerScrollTargetSection = markerState.mode === 'loaded' && markerScrollRequestIssueId
+  const markerScrollRequestIssue = markerState.mode === 'loaded' && markerScrollRequestIssueId
     ? markerState.markerResult.issues.find(
         (issue) => issue.id === markerScrollRequestIssueId,
-      )?.section ?? null
+      ) ?? null
     : null
+  const markerScrollTargetSection = markerScrollRequestIssue?.section ?? null
+
+  // V2 anomaly axis: roles/bookRules have no slide on V2 drafts. They are
+  // bypass-selected into the Codex rail diagnostics slot (never railIssues),
+  // and every scroll/locate path must fail closed on them.
+  const isV2Foundation = activeDraft !== null
+    && isFoundationV2Content(activeDraft.architectOutput)
+  const diagnosticIssues = useMemo<readonly MarkerIssue[]>(() => {
+    if (markerState.mode !== 'loaded') return []
+    return markerState.markerResult.issues.filter((issue) =>
+      isV2AnomalousMarkerIssue(issue, isV2Foundation),
+    )
+  }, [markerState, isV2Foundation])
 
   useEffect(() => {
     if (markerScrollRequestNonce === null || markerScrollTargetSection === null) return
+    // Fail closed: an anomalous roles/bookRules target has no slide to open.
+    if (
+      markerScrollRequestIssue
+      && isV2AnomalousMarkerIssue(markerScrollRequestIssue, isV2Foundation)
+    ) {
+      return
+    }
     setActiveSection((current) => (
       current === markerScrollTargetSection ? current : markerScrollTargetSection
     ))
-  }, [markerScrollRequestNonce, markerScrollRequestIssueId, markerScrollTargetSection])
+  }, [markerScrollRequestNonce, markerScrollRequestIssueId, markerScrollTargetSection, markerScrollRequestIssue, isV2Foundation])
 
   useEffect(() => {
     const offEnded = window.muses?.events.onRunEnded((e) => {
@@ -1998,6 +2019,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                             || context.revisionLocked
                           }
                           semanticHighlight={codexSemanticHighlight(context)}
+                          revisionLocked={context.revisionLocked}
                           onSelect={setSelectedCodexEntryId}
                           onLocalEditorStateChange={(localState) => {
                             handleStructuredLocalStateChange('codexEntries', localState)
@@ -2058,6 +2080,14 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                         : {})}
                       {...(field === 'volumeMap' && volumeFormatSection
                         ? { formatSection: volumeFormatSection }
+                        : {})}
+                      {...(field === 'codexEntries' && diagnosticIssues.length > 0
+                        ? {
+                            diagnosticIssues,
+                            onReauditDraft: () => {
+                              void handleReauditDraft()
+                            },
+                          }
                         : {})}
                     />
                   )

@@ -26,6 +26,7 @@ import {
   parseBookRulesContent,
 } from './workshop-parsers'
 import {
+  IconAlertTriangle,
   IconChevronDown,
   IconChevronRight,
   IconEdit,
@@ -142,6 +143,14 @@ export interface SectionPanelProps {
   /** Override static V1 header numbering for the four-section V2 deck. */
   sectionIndex?: number
   sectionCount?: number
+  /**
+   * V2 anomalous-section diagnostics (roles/bookRules issues on a V2 draft).
+   * Shown only in the rail-diagnostics slot while the rail is open/pinned —
+   * never enters railIssues, counts, locate, or revise.
+   */
+  diagnosticIssues?: readonly MarkerIssue[]
+  /** Wired to the existing re-audit action for the diagnostics card. */
+  onReauditDraft?: () => void
 }
 
 export interface SectionPanelCustomBodyContext {
@@ -164,6 +173,7 @@ export function SectionPanel({
   onToggleEdit, collapsed = false, onToggleCollapse, collapsible = true, disabled, sectionStatus,
   markerIssues, markerIssueStates, markerSourceText, bookId, onAcceptRevision, onAcceptFormatFailure, formatSection,
   onLocalEditorStateChange, customBody, sectionIndex, sectionCount,
+  diagnosticIssues, onReauditDraft,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
   const commentOverlay = useOptionalCommentOverlay()
@@ -238,6 +248,34 @@ export function SectionPanel({
   const [railPreviewOpen, setRailPreviewOpen] = useState(false)
   const [railPinned, setRailPinned] = useState(false)
   const railOpen = railPinned || railPreviewOpen
+
+  // V2 anomalous-section diagnostics — a rail-only, non-actionable surface.
+  // Rendered only while the rail is open/pinned; the issues themselves never
+  // enter railIssues, counts, locate, or revise.
+  const anomalousSectionLabel = Array.from(
+    new Set((diagnosticIssues ?? []).map((issue) => issue.section)),
+  ).join(' / ')
+  const railDiagnostics = railOpen && (diagnosticIssues?.length ?? 0) > 0 ? (
+    <div className="aw-rail-diagnostics" role="note" aria-label="异常审计段诊断">
+      <div className="aw-rail-diagnostics-head">
+        <IconAlertTriangle size={11} aria-hidden />
+        <span>异常审计段 · 不可操作</span>
+      </div>
+      <p className="aw-rail-diagnostics-text">
+        {diagnosticIssues!.length} 条 issue 的 section 为 <code>{anomalousSectionLabel}</code>
+        （V2 不接受）——不会被猜测或映射到 Codex 草稿；不计数、不可定位、不可修订。
+      </p>
+      {onReauditDraft ? (
+        <button
+          type="button"
+          className="aw-rail-diagnostics-reaudit"
+          onClick={onReauditDraft}
+        >
+          重新审计
+        </button>
+      ) : null}
+    </div>
+  ) : null
 
   const cancelRailClose = useCallback(() => {
     if (closeTimerRef.current === null) return
@@ -316,7 +354,7 @@ export function SectionPanel({
   const annotationMode =
     annotationOverride ?? (openIssueCount > 0)
 
-  const showAnnotationToggle = hasAnnotatable && !isEditing
+  const showAnnotationToggle = (hasAnnotatable || (diagnosticIssues?.length ?? 0) > 0) && !isEditing
   const hasCustomBody = customBody !== undefined
   const presentation = field === 'storyFrame' && hasCustomBody
     ? {
@@ -614,6 +652,7 @@ export function SectionPanel({
           issues={railIssues}
           open={railOpen}
           pinned={railPinned}
+          diagnostics={railDiagnostics}
           historyView={railView}
           openCount={openIssueCount}
           closedCount={closedIssueCount}

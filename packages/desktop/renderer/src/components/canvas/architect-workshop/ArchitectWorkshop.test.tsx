@@ -4259,3 +4259,123 @@ describe('ArchitectWorkshop live-over-stalled priority', () => {
     }
   })
 })
+
+describe('ArchitectWorkshop V2 anomalous diagnostics', () => {
+  const rolesAnomalyIssue: MarkerIssue = {
+    id: 'roles-anomaly-1',
+    dimension: '核心冲突',
+    severity: 'warn',
+    section: 'roles',
+    evidence: '沈白与卷三行为矛盾',
+    description: 'V2 不应出现的 roles 审计段',
+    suggestion: '该条不可定位不可修订',
+    anchor: { matchQuality: 'none' },
+  }
+
+  function makeV2DraftWithRolesAnomaly(): BookBibleDraftWithDiff {
+    return makeV2DraftWithCodexMarker(rolesAnomalyIssue)
+  }
+
+  function makeV1DraftWithRolesMarker(): BookBibleDraftWithDiff {
+    const draft = makeDraft()
+    const markerResult: MarkerResult = {
+      issues: [rolesAnomalyIssue],
+      runId: 'roles-nav-run',
+      generatedAt: '2026-06-15T00:02:00.000Z',
+      model: 'gpt-5.5',
+      provider: 'test',
+      promptRef: 'test-prompt',
+      markerStatus: 'complete',
+    }
+    return {
+      ...draft,
+      revisions: draft.revisions!.map((revision) => ({
+        ...revision,
+        markerResult,
+      })),
+      revisionStates: {
+        2: { markerIssueStates: { [rolesAnomalyIssue.id]: 'open' } },
+      },
+    }
+  }
+
+  it('keeps anomalous diagnostics out of rail lists/counts, visible only in the opened rail slot, with re-audit wired', async () => {
+    installMusesMocks(makeV2DraftWithRolesAnomaly())
+    const { container } = renderWorkshop()
+    await within(container).findByTestId('architect-codex-draft-panel')
+
+    // Rail closed → diagnostics render nowhere.
+    expect(container.querySelector('.aw-rail-diagnostics')).toBeNull()
+    // And the anomalous issue never becomes a normal section count.
+    const codexSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="codexEntries"]',
+    )!
+    expect(codexSlide.querySelector('.aw-section-issue-count')).toBeNull()
+
+    await userEvent.click(
+      within(container).getByRole('tab', { name: 'Codex 草稿' }),
+    )
+    const annotBtn = within(codexSlide).getByRole('button', {
+      name: /打开批注模式|关闭批注模式|切换为/,
+    })
+    fireEvent.pointerEnter(annotBtn)
+
+    const diagCard = (await within(codexSlide).findByText('异常审计段 · 不可操作'))
+      .closest('.aw-rail-diagnostics') as HTMLElement
+    expect(diagCard).toHaveTextContent('roles')
+    expect(diagCard).toHaveTextContent('不计数、不可定位、不可修订')
+
+    fireEvent.click(
+      within(diagCard).getByRole('button', { name: '重新审计' }),
+    )
+    await waitFor(() => {
+      expect(window.muses!.pipeline.reauditDraft).toHaveBeenCalledWith(
+        'book-1',
+        1,
+        2,
+        undefined,
+      )
+    })
+  })
+
+  it('fail-closes AuditPanel compact navigation for anomalous roles issues on V2', async () => {
+    installMusesMocks(makeV2DraftWithRolesAnomaly())
+    const { container } = renderWorkshop()
+    await within(container).findByTestId('architect-codex-draft-panel')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+
+    // The anomalous compact card is visibly gated: diagnostic badge, disabled.
+    expect(await within(host).findByText('异常审计段 · 不可定位')).toBeInTheDocument()
+    const card = within(host).getByRole('button', {
+      name: /V2 不应出现的 roles 审计段/,
+    })
+    expect(card).toBeDisabled()
+    await userEvent.click(card)
+
+    // No jump: storyFrame stays the active slide; V2 has no roles slide at all.
+    const storySlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="storyFrame"]',
+    )!
+    expect(storySlide).not.toHaveAttribute('inert')
+    expect(container.querySelector('.aw-section-slide[data-section="roles"]')).toBeNull()
+  })
+
+  it('keeps the normal locate jump for roles issues on V1 drafts', async () => {
+    installMusesMocks(makeV1DraftWithRolesMarker())
+    const { container } = renderWorkshop()
+    await screen.findByText('V2 story active')
+    fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
+    const host = screen.getByTestId('audit-host') as HTMLElement
+    await userEvent.click(await within(host).findByRole('button', { name: /核心冲突/ }))
+    await userEvent.click(
+      await within(host).findByRole('button', { name: /V2 不应出现的 roles 审计段/ }),
+    )
+
+    const rolesSlide = container.querySelector<HTMLElement>(
+      '.aw-section-slide[data-section="roles"]',
+    )!
+    await waitFor(() => expect(rolesSlide).not.toHaveAttribute('inert'))
+  })
+})
