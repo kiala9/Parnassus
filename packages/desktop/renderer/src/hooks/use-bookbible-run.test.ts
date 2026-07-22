@@ -201,3 +201,107 @@ describe('useBookBibleRun', () => {
     expect(result.current?.error).toEqual({ message: 'ours', phase: 'architecting' })
   })
 })
+
+describe('useBookBibleRun late-start acquisition (live path)', () => {
+  afterEach(() => {
+    delete (globalThis.window as { muses?: unknown }).muses
+    vi.useRealTimers()
+  })
+
+  it('acquires a run that started after mount from the first stream delta', async () => {
+    const idle = {
+      bookId: 'bk1',
+      phase: 'idle',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+    }
+    const { handlers, statusMock } = installMocks([idle, RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current).toBeNull())
+
+    // Bookbible runs never emit event:pipeline-phase — the first observable
+    // signal of a late-starting run is its stream delta.
+    act(() => {
+      handlers.stream?.({
+        runId: 'run-bb-1',
+        stage: 'architecting',
+        agent: 'architect',
+        kind: 'text',
+        delta: '设定草稿正文',
+        seq: 1,
+      })
+    })
+
+    await waitFor(() => expect(result.current?.runId).toBe('run-bb-1'))
+    expect(result.current?.status).toBe('running')
+    expect(result.current?.bookId).toBe('bk1')
+    expect(result.current?.startedAt).toBe(1_000_000)
+
+    // Already acquired — steady-state deltas must not re-fetch status.
+    const callsAfterAcquire = statusMock.mock.calls.length
+    act(() => {
+      handlers.stream?.({
+        runId: 'run-bb-1',
+        stage: 'architecting',
+        agent: 'architect',
+        kind: 'thinking',
+        delta: '继续推演',
+        seq: 2,
+      })
+    })
+    expect(statusMock.mock.calls.length).toBe(callsAfterAcquire)
+  })
+
+  it('attempts acquisition at most once per runId (no status storm for chapter runs)', async () => {
+    const idle = {
+      bookId: 'bk1',
+      phase: 'idle',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+    }
+    const chapterStatus = {
+      bookId: 'bk1',
+      phase: 'composing',
+      chapter: 3,
+      chapterTag: null,
+      hasPipeline: true,
+      kind: 'chapter',
+      runId: 'run-ch-1',
+      startedAt: 1_000_000,
+      lastOutputAt: 1_000_000,
+    }
+    const { handlers, statusMock } = installMocks([idle, chapterStatus])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current).toBeNull())
+    expect(statusMock.mock.calls.length).toBe(1)
+
+    act(() => {
+      handlers.stream?.({
+        runId: 'run-ch-1',
+        stage: 'composing',
+        agent: 'writer',
+        kind: 'text',
+        delta: '正文片段',
+        seq: 1,
+      })
+    })
+    await waitFor(() => expect(statusMock.mock.calls.length).toBe(2))
+    expect(result.current).toBeNull() // chapter runs never produce bookbible state
+
+    for (const seq of [2, 3, 4]) {
+      act(() => {
+        handlers.stream?.({
+          runId: 'run-ch-1',
+          stage: 'composing',
+          agent: 'writer',
+          kind: 'text',
+          delta: `片段${seq}`,
+          seq,
+        })
+      })
+    }
+    expect(statusMock.mock.calls.length).toBe(2)
+  })
+})

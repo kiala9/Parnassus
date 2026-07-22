@@ -58,9 +58,16 @@ function runningStateFromStatus(s: PipelineStatus): BookBibleRunState | null {
 export function useBookBibleRun(): BookBibleRunState | null {
   const [state, setState] = useState<BookBibleRunState | null>(null)
   const tickRef = useRef<number | null>(null)
+  const stateRef = useRef<BookBibleRunState | null>(null)
+
+  useEffect(() => {
+    stateRef.current = state
+  }, [state])
 
   useEffect(() => {
     let cancelled = false
+    /** One status() re-acquisition per runId — never a per-delta storm. */
+    let lastAcquireAttemptRunId: string | null = null
 
     const refreshFromStatus = async () => {
       try {
@@ -133,6 +140,17 @@ export function useBookBibleRun(): BookBibleRunState | null {
     const offStream = window.muses?.events.onPipelineStream((p) => {
       if (p.delta.length === 0) return
       if (p.kind !== 'text' && p.kind !== 'thinking') return
+      if (stateRef.current === null) {
+        // Late-starting run: bookbible runs never emit event:pipeline-phase,
+        // so a run that begins after mount leaves no signal but its stream
+        // deltas. Re-acquire once per runId through the canonical status()
+        // contract — same timestamps source, no second timer.
+        if (lastAcquireAttemptRunId !== p.runId) {
+          lastAcquireAttemptRunId = p.runId
+          void refreshFromStatus()
+        }
+        return
+      }
       const now = Date.now()
       setState((prev) => {
         if (prev === null || prev.status !== 'running') return prev

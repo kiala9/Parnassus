@@ -3862,3 +3862,60 @@ describe('ArchitectWorkshop accept → format repair entry', () => {
     expect(container.textContent).toMatch(/表头无法识别|伏笔格式待补全|not a real hook/)
   })
 })
+
+describe('ArchitectWorkshop live run control mounting', () => {
+  it('mounts the header run control when a bookbible run starts after the workshop is open', async () => {
+    installMusesMocks(makeDraft())
+    const idleStatus = {
+      bookId: 'book-1',
+      phase: 'idle',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+    }
+    const runningStatus = {
+      bookId: 'book-1',
+      phase: 'bookbible:drafting',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+      kind: 'bookbible-retry',
+      runId: 'run-live-1',
+      startedAt: Date.now() - 65_000,
+      lastOutputAt: Date.now() - 1_000,
+    }
+    window.muses!.pipeline.status = vi.fn()
+      .mockResolvedValueOnce(idleStatus)
+      .mockResolvedValue(runningStatus)
+    const streamMock = vi.fn(() => unsubscribe)
+    window.muses!.events.onPipelineStream = streamMock
+
+    const { container } = renderWorkshop()
+    await waitFor(() => {
+      expect(container.querySelector('.aw-header')).not.toBeNull()
+    })
+    // Live bug reproduction: workshop open before the run starts → no control.
+    expect(container.querySelector('.aw-run-control')).toBeNull()
+
+    const streamCb = vi.mocked(window.muses!.events.onPipelineStream)
+      .mock.calls.at(-1)?.[0]
+    expect(streamCb).toBeTypeOf('function')
+    await act(async () => {
+      streamCb?.({
+        runId: 'run-live-1',
+        stage: 'architecting',
+        agent: 'architect',
+        kind: 'text',
+        delta: '设定草稿正文片段',
+        seq: 1,
+      })
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('.aw-run-control')).not.toBeNull()
+    })
+    expect(container.querySelector('.aw-run-spinner')).not.toBeNull()
+    expect(container.querySelector('.aw-run-elapsed')?.textContent).toMatch(/^\d+s$/)
+    expect(container.querySelector('.aw-run-quiet')).not.toBeNull()
+  })
+})
