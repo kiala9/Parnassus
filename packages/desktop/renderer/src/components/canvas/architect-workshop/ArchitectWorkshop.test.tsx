@@ -4152,8 +4152,8 @@ describe('ArchitectWorkshop live-over-stalled priority', () => {
     expect(card.querySelector('.aw-draft-status-chip')).toHaveTextContent('生成中')
     expect(card.querySelector('.aw-spinner')).not.toBeNull()
 
-    // And the stalled recovery card must not stand next to a live run.
-    expect(container.querySelector('.aw-stalled-card')).toBeNull()
+    // And the stalled recovery overlay must not stand next to a live run.
+    expect(container.querySelector('.aw-stalled-overlay')).toBeNull()
   })
 
   it('keeps 待继续 recovery presentation with no live run — no timer, no live control', async () => {
@@ -4171,9 +4171,60 @@ describe('ArchitectWorkshop live-over-stalled priority', () => {
     expect(
       container.querySelector('.aw-draft-card.is-active .aw-draft-status-chip'),
     ).toBeNull()
-    const recovery = container.querySelector('.aw-stalled-card')
+    const recovery = container.querySelector('.aw-stalled-overlay')
     expect(recovery).not.toBeNull()
     expect(recovery).toHaveTextContent('待继续')
     expect(recovery).not.toHaveTextContent('生成中断')
+  })
+
+  it('presents stalled recovery as a focus overlay: dialog semantics, 继续生成 focused, no legacy banner', async () => {
+    const draft = makeStalledGeneratingDraft()
+    installStalledDraftMocks(draft)
+    window.muses!.pipeline.status = vi.fn().mockResolvedValue(IDLE_STATUS)
+
+    const { container } = renderWorkshop()
+    const overlay = await screen.findByRole('dialog', { name: '草稿 1 待继续' })
+    expect(overlay).toHaveAttribute('aria-modal', 'true')
+    expect(overlay).toHaveClass('aw-stalled-overlay')
+    expect(container.querySelector('.aw-stalled-card')).toBeNull()
+    expect(overlay).toHaveTextContent('待继续')
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '继续生成' })).toHaveFocus()
+    })
+  })
+
+  it('keeps 继续生成 / 放弃此稿 behaviors on the overlay', async () => {
+    const draft = makeStalledGeneratingDraft()
+    installStalledDraftMocks(draft)
+    window.muses!.pipeline.status = vi.fn().mockResolvedValue(IDLE_STATUS)
+    const resumeMock = vi.fn(async () => ({ draftIndex: 1 }))
+    window.muses!.pipeline.resumeArchitect = resumeMock
+
+    renderWorkshop()
+    fireEvent.click(await screen.findByRole('button', { name: '继续生成' }))
+    await waitFor(() => {
+      expect(resumeMock).toHaveBeenCalledWith('book-1', 1)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '放弃此稿' }))
+    await waitFor(() => {
+      expect(window.muses!.pipeline.discardGeneratingDraft).toHaveBeenCalledWith('book-1', 1)
+    })
+  })
+
+  it('Escape on the overlay never discards the draft', async () => {
+    const draft = makeStalledGeneratingDraft()
+    installStalledDraftMocks(draft)
+    window.muses!.pipeline.status = vi.fn().mockResolvedValue(IDLE_STATUS)
+
+    renderWorkshop()
+    const overlay = await screen.findByRole('dialog', { name: '草稿 1 待继续' })
+    fireEvent.keyDown(overlay, { key: 'Escape' })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(window.muses!.pipeline.discardGeneratingDraft).not.toHaveBeenCalled()
+    expect(window.muses!.pipeline.resumeArchitect).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: '草稿 1 待继续' })).toBeInTheDocument()
   })
 })

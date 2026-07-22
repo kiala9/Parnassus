@@ -1813,23 +1813,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         </div>
       )}
 
-      {stalledDraft && (
-        <div className="aw-stalled-card">
-          <p>
-            草稿 {stalledDraft.index} 待继续（已完成 {countCompleteSections(stalledDraft)}/
-            {workshopSectionsFor(extractEditable(stalledDraft)).length} section）
-          </p>
-          <div className="aw-stalled-actions">
-            <button className="aw-btn aw-btn-primary" onClick={handleResume}>
-              继续生成
-            </button>
-            <button className="aw-btn" onClick={handleDiscard}>
-              放弃此稿
-            </button>
-          </div>
-        </div>
-      )}
-
       {activeDraft && (
         <div className="aw-body">
           <div className="aw-draft-viewer">
@@ -2038,6 +2021,35 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                 }}
               />
             </div>
+            {stalledDraft && (
+              <div
+                className="aw-stalled-overlay"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`草稿 ${stalledDraft.index} 待继续`}
+              >
+                <div className="aw-stalled-focus">
+                  <p>
+                    草稿 {stalledDraft.index} 待继续（已完成 {countCompleteSections(stalledDraft)}/
+                    {workshopSectionsFor(extractEditable(stalledDraft)).length} section）
+                  </p>
+                  <div className="aw-stalled-actions">
+                    {/* Escape is intentionally unhandled — dismissing must
+                        never read as discarding the draft. */}
+                    <button
+                      className="aw-btn aw-btn-primary"
+                      onClick={handleResume}
+                      autoFocus
+                    >
+                      继续生成
+                    </button>
+                    <button className="aw-btn" onClick={handleDiscard}>
+                      放弃此稿
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
         </div>
