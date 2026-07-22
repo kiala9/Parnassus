@@ -4212,19 +4212,30 @@ describe('ArchitectWorkshop live-over-stalled priority', () => {
     })
   })
 
-  it('Escape on the overlay never discards the draft', async () => {
+  it('Escape on the overlay is swallowed: defaultPrevented, no leak, no discard', async () => {
     const draft = makeStalledGeneratingDraft()
     installStalledDraftMocks(draft)
     window.muses!.pipeline.status = vi.fn().mockResolvedValue(IDLE_STATUS)
 
     renderWorkshop()
     const overlay = await screen.findByRole('dialog', { name: '草稿 1 待继续' })
-    fireEvent.keyDown(overlay, { key: 'Escape' })
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(window.muses!.pipeline.discardGeneratingDraft).not.toHaveBeenCalled()
-    expect(window.muses!.pipeline.resumeArchitect).not.toHaveBeenCalled()
-    expect(screen.getByRole('dialog', { name: '草稿 1 待继续' })).toBeInTheDocument()
+    const outerSpy = vi.fn()
+    document.addEventListener('keydown', outerSpy)
+    try {
+      const escapeEvent = createEvent.keyDown(overlay, { key: 'Escape' })
+      fireEvent(overlay, escapeEvent)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      // Swallowed at capture: default prevented, nothing leaks outward, and
+      // neither recovery action fires — the draft can never be lost to Escape.
+      expect(escapeEvent.defaultPrevented).toBe(true)
+      expect(outerSpy).not.toHaveBeenCalled()
+      expect(window.muses!.pipeline.discardGeneratingDraft).not.toHaveBeenCalled()
+      expect(window.muses!.pipeline.resumeArchitect).not.toHaveBeenCalled()
+      expect(screen.getByRole('dialog', { name: '草稿 1 待继续' })).toBeInTheDocument()
+    } finally {
+      document.removeEventListener('keydown', outerSpy)
+    }
   })
 })

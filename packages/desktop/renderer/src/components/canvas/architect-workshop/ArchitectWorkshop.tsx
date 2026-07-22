@@ -1782,13 +1782,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
         </div>
       )}
 
-      {state.mode === 'running' && state.submode !== 'retry' && state.submode !== 'reaudit' && (
-        <div className="aw-status">
-          <span className="aw-spinner" aria-hidden />
-          {runningLabel ?? '处理中...'}
-        </div>
-      )}
-
       {isSaving && state.mode !== 'running' && (
         <div className="aw-status">
           <span className="aw-spinner" aria-hidden />
@@ -2027,6 +2020,13 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                 role="dialog"
                 aria-modal="true"
                 aria-label={`草稿 ${stalledDraft.index} 待继续`}
+                onKeyDownCapture={(event) => {
+                  // Swallow dismissal at capture: Escape must never read as
+                  // discarding the draft, nor leak to outer close handlers.
+                  if (event.key !== 'Escape') return
+                  event.preventDefault()
+                  event.stopPropagation()
+                }}
               >
                 <div className="aw-stalled-focus">
                   <p>
@@ -2034,8 +2034,6 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
                     {workshopSectionsFor(extractEditable(stalledDraft)).length} section）
                   </p>
                   <div className="aw-stalled-actions">
-                    {/* Escape is intentionally unhandled — dismissing must
-                        never read as discarding the draft. */}
                     <button
                       className="aw-btn aw-btn-primary"
                       onClick={handleResume}
