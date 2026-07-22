@@ -222,7 +222,7 @@ describe('DraftStrip card rail', () => {
     expect(within(card(6)).getByLabelText('有未保存编辑')).toBeInTheDocument()
   })
 
-  it('presents the active generating+stalled card as 生成中断 without spinner', () => {
+  it('shows no live pill on the active generating+stalled card — recovery stays in the viewer', () => {
     const stalledBody: BookBibleDraftWithDiff = {
       ...makeActiveDraft(),
       index: 1,
@@ -241,7 +241,11 @@ describe('DraftStrip card rail', () => {
     })
     const active = container.querySelector<HTMLElement>('.aw-draft-card[data-index="1"]')!
     expect(active).toHaveAttribute('data-status', 'stalled')
-    expect(within(active).getByText('生成中断')).toHaveClass('aw-draft-status-chip')
+    // Cards express active state or nothing — never the terminal 生成中断
+    // label, and never recovery copy (that lives in the Draft Viewer).
+    expect(active.querySelector('.aw-draft-status-chip')).toBeNull()
+    expect(active.textContent).not.toContain('生成中断')
+    expect(active.textContent).not.toContain('待继续')
     expect(active.querySelector('.aw-spinner')).toBeNull()
   })
 

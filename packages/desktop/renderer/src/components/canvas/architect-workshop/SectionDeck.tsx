@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { BookBibleDraftWithDiff } from '../../../../../shared/ipc-contract'
-import { IconCheck, IconEdit, IconX } from '../../icons'
+import { IconCheck, IconEdit, IconRetry, IconX } from '../../icons'
 import type { EditableField } from './draft-edit-reducer'
 import { CommentOverlayProvider } from './CommentOverlayContext'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
@@ -84,9 +84,11 @@ function viewerStatus(
     }
   }
   if (status === 'generating' && stalled) {
+    // Persisted stalled draft — recovery state, never the terminal
+    // 生成中断 label, and never live chrome (spinner/timer/abort shape).
     return {
-      label: '生成中断',
-      icon: <IconX size={10} />,
+      label: '待继续',
+      icon: <IconRetry size={10} />,
     }
   }
   switch (status) {

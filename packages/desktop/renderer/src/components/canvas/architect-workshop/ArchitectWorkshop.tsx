@@ -1801,7 +1801,7 @@ function ArchitectWorkshopBody({ bookId, bookTitle, onClose }: ArchitectWorkshop
       {stalledDraft && (
         <div className="aw-stalled-card">
           <p>
-            草稿 {stalledDraft.index} 生成中断（{countCompleteSections(stalledDraft)}/
+            草稿 {stalledDraft.index} 待继续（已完成 {countCompleteSections(stalledDraft)}/
             {workshopSectionsFor(extractEditable(stalledDraft)).length} section）
           </p>
           <div className="aw-stalled-actions">

@@ -313,7 +313,7 @@ describe('SectionDeck progress + edges (T2)', () => {
     expect(chip?.querySelector('.aw-spinner')).not.toBeNull()
   })
 
-  it('presents generating+stalled as 生成中断 without a spinner', () => {
+  it('presents generating+stalled as 待继续 recovery state without live chrome', () => {
     const stalledViewerMeta = {
       ...VIEWER_META,
       status: 'generating' as const,
@@ -332,7 +332,8 @@ describe('SectionDeck progress + edges (T2)', () => {
 
     const chip = container.querySelector<HTMLElement>('.aw-viewer-status-chip')
     expect(chip).toHaveAttribute('data-status', 'stalled')
-    expect(chip).toHaveTextContent('生成中断')
+    expect(chip).toHaveTextContent('待继续')
+    expect(chip).not.toHaveTextContent('生成中断')
     expect(chip?.querySelector('.aw-spinner')).toBeNull()
   })
 

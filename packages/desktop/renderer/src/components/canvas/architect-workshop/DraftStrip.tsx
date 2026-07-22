@@ -367,10 +367,10 @@ export function DraftStrip({
             && activeDraft?.index === d.index
             && activeDraft.status === 'generating'
             && activeDraft.stalled === true
-          const badge = presentStalled
-            ? <IconX size={10} />
-            : statusBadge(d.status)
-          const label = presentStalled ? '生成中断' : statusLabel(d.status)
+          // Stalled drafts show no live pill on the card — recovery
+          // semantics live in the Draft Viewer's 待继续 area, not on the strip.
+          const badge = statusBadge(d.status)
+          const label = statusLabel(d.status)
           const displayStatus = presentStalled ? 'stalled' : d.status
           const isWorking = d.hasWorkingDraft === true
           const summaryVersion = d.activeRevision ?? 1
@@ -416,15 +416,17 @@ export function DraftStrip({
                 className="aw-draft-face"
                 onClick={() => handleChipClick(d.index)}
                 onKeyDown={(e) => handleChipKeyDown(e, d.index)}
-                title={`${presentStalled ? '生成中断' : d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}${showFormatBadge ? ' · 格式问题' : ''}`}
+                title={`${presentStalled ? '待继续' : d.status} · ${d.createdAt.slice(0, 16).replace('T', ' ')}${showFormatBadge ? ' · 格式问题' : ''}`}
               >
                 {isWorking && (
                   <span className="aw-draft-working-dot" aria-label="有未保存编辑" />
                 )}
-                <span className="aw-draft-status-chip" aria-hidden>
-                  <span className="aw-draft-status-icon">{badge}</span>
-                  {label}
-                </span>
+                {!presentStalled && (
+                  <span className="aw-draft-status-chip" aria-hidden>
+                    <span className="aw-draft-status-icon">{badge}</span>
+                    {label}
+                  </span>
+                )}
                 {showFormatBadge && (
                   <span className="aw-draft-format-badge">格式问题</span>
                 )}

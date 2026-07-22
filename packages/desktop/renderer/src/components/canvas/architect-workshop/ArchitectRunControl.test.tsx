@@ -195,3 +195,25 @@ describe('ArchitectRunControl', () => {
     )
   })
 })
+
+describe('ArchitectRunControl cluster layout', () => {
+  it('lays out one flat cluster: spinner group, elapsed pill, quiet ring in order', () => {
+    const { container } = render(
+      <ArchitectRunControl state={runningState()} />,
+    )
+    const cluster = container.querySelector('.aw-run-control')
+    expect(cluster).not.toBeNull()
+    expect(Array.from(cluster!.children).map((el) => (el as HTMLElement).className)).toEqual([
+      expect.stringContaining('aw-run-live'),
+      expect.stringContaining('aw-run-elapsed'),
+      expect.stringContaining('aw-run-quiet'),
+    ])
+  })
+
+  it('CSS contract: tight single-level cluster with aligned heights', () => {
+    expect(p1Css).toMatch(/\.aw-run-control\{[^}]*display:\s*inline-flex[^}]*gap:\s*5px/)
+    expect(p1Css).toMatch(/\.aw-run-elapsed\{[^}]*height:\s*20px/)
+    expect(p1Css).toMatch(/\.aw-run-elapsed\{[^}]*border-radius:\s*999px/)
+    expect(p1Css).toMatch(/\.aw-run-quiet\{[^}]*width:\s*20px[^}]*height:\s*20px/)
+  })
+})
