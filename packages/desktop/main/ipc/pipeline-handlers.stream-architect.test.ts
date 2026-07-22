@@ -760,10 +760,22 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(pipeline.invokeFoundationReviewer).toHaveBeenCalled()
   })
 
-  it('resume-architect: V1 rewritten durable storyFrame still stalls with disagree', async () => {
+  it('resume-architect: V1 alreadyComplete fields keep durable checkpoint under provider full-replay rewrites', async () => {
+    // Resume started with storyFrame/volumeMap/roles/bookRules already complete.
+    // Provider full-replays the whole draft and rewrites roles + storyFrame;
+    // durable checkpoint bytes must win (immutable SSOT). pendingHooks is new
+    // this resume and still fail-closed via onSectionComplete + compare.
     const output = completeOutput()
-    const rewritten = { ...output, storyFrame: 'Frame rewritten' }
-    expect(rewritten.storyFrame).not.toBe(output.storyFrame)
+    const durableRoles = output.roles
+    const durableStoryFrame = output.storyFrame
+    const rewritten = {
+      ...output,
+      storyFrame: 'Frame rewritten by provider full-replay',
+      roles: 'Roles rewritten by provider full-replay',
+      rawResponse: 'provider-raw-full-replay-with-tweaked-roles',
+    }
+    expect(rewritten.roles).not.toBe(durableRoles)
+    expect(rewritten.storyFrame).not.toBe(durableStoryFrame)
 
     bookBibleDraftStore.write(tmp, {
       index: 1,
@@ -783,7 +795,7 @@ describe('pipeline:stream-architect-cycle', () => {
       sections: {
         storyFrame: {
           status: 'complete',
-          content: output.storyFrame,
+          content: durableStoryFrame,
           completedAt: '2026-06-14T00:00:00Z',
         },
         volumeMap: {
@@ -793,7 +805,7 @@ describe('pipeline:stream-architect-cycle', () => {
         },
         roles: {
           status: 'complete',
-          content: output.roles,
+          content: durableRoles,
           completedAt: '2026-06-14T00:00:02Z',
         },
         bookRules: {
@@ -805,26 +817,64 @@ describe('pipeline:stream-architect-cycle', () => {
       },
       stalled: true,
     })
-    const pipeline = makePipeline(async (_input, callbacks) => {
+    const pipeline = makePipeline(async (_input, callbacks, resume) => {
+      expect(resume).toEqual(expect.objectContaining({
+        resumeState: expect.objectContaining({
+          alreadyComplete: ['storyFrame', 'volumeMap', 'roles', 'bookRules'],
+        }),
+      }))
       callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
       return rewritten
     })
     registerWithBook('book-1', tmp, pipeline)
 
+    const result = await handlers.get('pipeline:resume-architect')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+    })
+
+    expect(result).toEqual({ draftIndex: 1 })
+    const draft = bookBibleDraftStore.read(tmp, 1)
+    expect(draft?.status).toBe('audited')
+    expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalled()
+    expect(
+      draft && 'roles' in draft.architectOutput
+        ? draft.architectOutput.roles
+        : undefined,
+    ).toBe(durableRoles)
+    expect(
+      draft && 'storyFrame' in draft.architectOutput
+        ? draft.architectOutput.storyFrame
+        : undefined,
+    ).toBe(durableStoryFrame)
+    // rawResponse may keep provider forensics
+    expect(
+      draft && 'rawResponse' in draft.architectOutput
+        ? draft.architectOutput.rawResponse
+        : draft?.rawResponse,
+    ).toBe('provider-raw-full-replay-with-tweaked-roles')
+  })
+
+  it('fresh stream-architect still fail-closes when durable storyFrame disagrees with final return', async () => {
+    // Immutable overlay is resume-only; fresh cycle keeps assert fail-closed.
+    const output = completeOutput()
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
+      callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
+      callbacks.onSectionComplete({ field: 'roles', content: output.roles })
+      callbacks.onSectionComplete({ field: 'bookRules', content: output.bookRules })
+      callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+      return { ...output, storyFrame: 'Frame rewritten after checkpoint' }
+    })
+    registerWithBook('book-1', tmp, pipeline)
+
     await expect(
-      handlers.get('pipeline:resume-architect')!(null, {
+      handlers.get('pipeline:stream-architect-cycle')!(null, {
         bookId: 'book-1',
-        draftIndex: 1,
       }),
     ).rejects.toThrow(/checkpoints disagree/)
 
-    expect(bookBibleDraftStore.readProgress(tmp, 1)).toEqual(expect.objectContaining({
-      stalled: true,
-    }))
-    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
-      status: 'generating',
-      stalled: true,
-    }))
     expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
   })
 

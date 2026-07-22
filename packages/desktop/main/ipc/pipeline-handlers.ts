@@ -4567,6 +4567,8 @@ async function runResumingArchitectCycle(
       foundationVersion,
     }
     let architectOutput: RequiredArchitectOutput
+    /** V1 sections already complete before this resume — durable SSOT (detector skipFields). */
+    let immutableV1CompleteAtResumeStart: readonly ArchitectField[] = []
     try {
       const architectFields = foundationVersion === 2
         ? ARCHITECT_FIELDS_V2
@@ -4578,6 +4580,9 @@ async function runResumingArchitectCycle(
       const alreadyComplete = architectFields.filter(
         (field) => progressSections[field].status === 'complete',
       )
+      if (foundationVersion === 1) {
+        immutableV1CompleteAtResumeStart = alreadyComplete
+      }
       const partialField = architectFields.find(
         (field) => progressSections[field].status === 'partial',
       ) ?? null
@@ -4631,9 +4636,17 @@ async function runResumingArchitectCycle(
       if (!durableProgress) {
         throw new Error(`Draft ${draftIndex} progress disappeared before folding`)
       }
+      // Provider full-replay may tweak skipFields sections; re-bind returned
+      // content to durable checkpoint bytes for those fields only, then keep
+      // assertArchitectCheckpointCandidateMatches fail-closed for the rest.
+      const contentForCheckpoint = applyImmutableResumeV1Checkpoints(
+        architectOutput.content,
+        durableProgress,
+        immutableV1CompleteAtResumeStart,
+      )
       assertArchitectCheckpointCandidateMatches(
         requireCompleteArchitectCheckpointCandidate(durableProgress),
-        architectOutput.content,
+        contentForCheckpoint,
       )
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
@@ -5000,6 +5013,49 @@ function canonicalizeV1FoundationForCheckpointCompare(
     bookRules: draft.bookRules.trim(),
     pendingHooks: draft.pendingHooks.trim(),
   })
+}
+
+/**
+ * V1 resume only: sections already complete before this resume started are
+ * immutable durable truth (SectionBoundaryDetector skipFields freezes them).
+ * A provider full-replay may rewrite those fields in the returned draft;
+ * re-bind returned content to the original checkpoint bytes for those fields
+ * only so assert/fold stay SSOT-aligned. Fields completed during this resume
+ * are not listed in alreadyCompleteAtResumeStart and stay fail-closed.
+ * Fresh runs never call this. rawResponse is left on the returned object for forensics.
+ */
+function applyImmutableResumeV1Checkpoints(
+  returned: BookBibleDraftContent,
+  durableProgress: DraftProgress,
+  alreadyCompleteAtResumeStart: readonly ArchitectField[],
+): BookBibleDraftContent {
+  if (isFoundationV2Content(returned) || 'schemaVersion' in durableProgress) {
+    return returned
+  }
+  if (alreadyCompleteAtResumeStart.length === 0) return returned
+
+  const sections = durableProgress.sections as Record<
+    ArchitectField,
+    { status: 'empty' | 'partial' | 'complete'; content: string }
+  >
+  const overlay: Partial<Record<(typeof ARCHITECT_FIELDS_V1)[number], string>> = {}
+  for (const field of alreadyCompleteAtResumeStart) {
+    if (!(ARCHITECT_FIELDS_V1 as readonly string[]).includes(field)) continue
+    const section = sections[field]
+    if (section?.status !== 'complete') continue
+    overlay[field as (typeof ARCHITECT_FIELDS_V1)[number]] = section.content
+  }
+  if (Object.keys(overlay).length === 0) return returned
+
+  const base = persistedFoundationContent(returned)
+  if (isFoundationV2Content(base)) return returned
+  const merged = FoundationDraftV1Schema.parse({
+    ...base,
+    ...overlay,
+  })
+  return typeof (returned as { rawResponse?: unknown }).rawResponse === 'string'
+    ? { ...merged, rawResponse: (returned as { rawResponse: string }).rawResponse }
+    : merged
 }
 
 /**
