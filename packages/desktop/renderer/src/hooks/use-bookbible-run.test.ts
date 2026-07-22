@@ -472,3 +472,77 @@ describe('useBookBibleRun live-runs acquisition (earliest universal signal)', ()
     expect(statusMock).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('useBookBibleRun mount-fetch race', () => {
+  afterEach(() => {
+    delete (globalThis.window as { muses?: unknown }).muses
+    vi.useRealTimers()
+  })
+
+  it('queues one follow-up fetch when a live-runs upsert races the pending mount fetch', async () => {
+    const idle = {
+      bookId: 'bk1',
+      phase: 'idle',
+      chapter: null,
+      chapterTag: null,
+      hasPipeline: true,
+    }
+    const { handlers, statusMock } = installMocks([idle])
+    statusMock.mockReset()
+    let resolveMount!: (value: unknown) => void
+    statusMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveMount = resolve }),
+      )
+      .mockResolvedValue(RUNNING_STATUS)
+
+    const { result } = renderHook(() => useBookBibleRun())
+    // Mount fetch is still pending when the run starts.
+    act(() => {
+      handlers.liveRuns?.({
+        version: 1,
+        kind: 'upsert',
+        run: {
+          type: 'bookbible',
+          id: 'run-bb-1',
+          bookId: 'bk1',
+          kind: 'bookbible-bootstrap',
+          status: 'running',
+          startedAt: 1_000_000,
+        },
+      })
+    })
+    // Acquisition is queued, not fired alongside the in-flight mount fetch.
+    expect(statusMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveMount(idle)
+    })
+
+    // Exactly one follow-up fetch hydrates the live run — the acquisition is
+    // not dropped with its dedup key.
+    await waitFor(() => expect(result.current?.runId).toBe('run-bb-1'))
+    expect(result.current?.status).toBe('running')
+    expect(statusMock).toHaveBeenCalledTimes(2)
+
+    // Same-runId repeats stay deduped afterwards.
+    act(() => {
+      handlers.liveRuns?.({
+        version: 2,
+        kind: 'upsert',
+        run: {
+          type: 'bookbible',
+          id: 'run-bb-1',
+          bookId: 'bk1',
+          kind: 'bookbible-bootstrap',
+          status: 'running',
+          startedAt: 1_000_000,
+        },
+      })
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(statusMock).toHaveBeenCalledTimes(2)
+  })
+})

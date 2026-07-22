@@ -68,8 +68,10 @@ export function useBookBibleRun(): BookBibleRunState | null {
     let cancelled = false
     /** One status() re-acquisition per runId — never a per-delta storm. */
     let lastAcquireAttemptRunId: string | null = null
-    /** Coalesces concurrent pre-commit triggers (live-runs/draft-created/stream). */
+    /** True while a status() fetch is in flight. */
     let refreshInFlight = false
+    /** Acquire that arrived mid-fetch — drains to exactly one follow-up fetch. */
+    let pendingAcquireRunId: string | null = null
 
     const refreshFromStatus = async () => {
       if (refreshInFlight) return
@@ -107,6 +109,14 @@ export function useBookBibleRun(): BookBibleRunState | null {
         // ignore
       } finally {
         refreshInFlight = false
+        // An acquire raced this fetch — its snapshot may predate the run
+        // registration. Drain exactly one follow-up fetch for the queued
+        // runId instead of dropping the acquisition (and the runId's dedup
+        // key with it).
+        if (pendingAcquireRunId !== null && !cancelled) {
+          pendingAcquireRunId = null
+          void refreshFromStatus()
+        }
       }
     }
 
@@ -114,6 +124,10 @@ export function useBookBibleRun(): BookBibleRunState | null {
     const acquire = (runId: string) => {
       if (lastAcquireAttemptRunId === runId) return
       lastAcquireAttemptRunId = runId
+      if (refreshInFlight) {
+        pendingAcquireRunId = runId
+        return
+      }
       void refreshFromStatus()
     }
 
