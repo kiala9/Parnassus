@@ -511,4 +511,67 @@ describe("composer delegates to compileContext (PM-3)", () => {
     expect(out.contextPackage.relevantRoles).toEqual([]);
     expect(out.contextPackage.relevantCharacters).toEqual([]);
   });
+
+  it("fails loud when readModel is missing", async () => {
+    const state = emptyRuntimeState();
+    await expect(
+      new ComposerAgent().invoke(
+        {
+          plan: buildPlan(),
+          runtimeState: state,
+          codex: [],
+          readModel: undefined,
+        },
+        buildCtx(),
+      ),
+    ).rejects.toThrow(/input\.readModel is required/);
+  });
+
+  it("never leaks runtime hooks when readModel.hooks is empty", async () => {
+    const state: RuntimeState = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 4 },
+      hooks: [
+        {
+          id: "H-runtime-only",
+          description: "RUNTIME_HOOK_MUST_NOT_LEAK",
+          status: "progressing",
+          type: "mystery",
+          startChapter: 1,
+          lastAdvancedChapter: 4,
+          expectedPayoff: "x",
+          payoffTiming: "mid-arc",
+          promoted: false,
+          coreHook: false,
+          dependsOn: [],
+        },
+      ],
+      summaries: [
+        {
+          chapter: 4,
+          title: "第4章",
+          characters: [],
+          events: "events",
+          kind: "chapter",
+        },
+      ],
+    };
+    const emptyHooksReadModel = {
+      characters: [],
+      hooks: [],
+      secrets: [],
+      summaries: state.summaries,
+    };
+    const out = await new ComposerAgent().invoke(
+      {
+        plan: buildPlan(["H-runtime-only"]),
+        runtimeState: state,
+        codex: [],
+        readModel: emptyHooksReadModel,
+      },
+      buildCtx(),
+    );
+    expect(out.contextPackage.relevantHooks).toEqual([]);
+    expect(JSON.stringify(out.contextPackage)).not.toContain("RUNTIME_HOOK_MUST_NOT_LEAK");
+  });
 });

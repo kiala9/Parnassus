@@ -62,16 +62,14 @@ const ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1095, reason: "migration/backfill: typed archive hooks" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1096, reason: "migration/backfill: typed archive secrets" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1295, reason: "migration/backfill: global secret winner map from runtime secrets" },
-  { file: "packages/desktop/main/pipeline-host.test-utils.ts", line: 417, reason: "test util: state.summaries assignment" },
+  { file: "packages/desktop/main/pipeline-host.test-utils.ts", line: 440, reason: "test util: state.summaries assignment" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 70, reason: "read-model legacy fallback when outline summaries are missing" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 119, reason: "resolveSummaries outline/runtime fallback (summaries are not Codex)" },
   { file: "packages/writing-core/src/outline/summary-backfill.ts", line: 80, reason: "backfill: migrate RuntimeState.summaries into outline" },
   { file: "packages/desktop/main/sessions/system-prompts.ts", line: 71, reason: "system prompt legacy/scratch fallback when readModel is unavailable" },
-  // RETIRE-b removed the third composer residual (state.characters filter when
-  // writerCodexContext is missing); the remaining two shifted up as the legacy
-  // imports went away.
-  { file: "packages/writing-agents/src/composer.ts", line: 281, reason: "legacy fallback: readModel?.summaries ?? state.summaries when readModel is missing" },
-  { file: "packages/writing-agents/src/composer.ts", line: 290, reason: "legacy fallback: readModel?.hooks ?? state.hooks when readModel is missing" },
+  // RETIRE-b: Composer hooks no longer fall back to state.hooks (fail-loud
+  // without readModel). Summaries remain non-Codex with RuntimeState fallback.
+  { file: "packages/writing-agents/src/composer.ts", line: 286, reason: "legacy fallback: readModel.summaries ?? state.summaries (summaries are not Codex)" },
   { file: "packages/desktop/main/prompts/assembler.ts", line: 122, reason: "read-model legacy fallback when outline summaries are missing" },
   // RETIRE-b Package 4 resolved these two. The reads remain syntactically —
   // the assembler reads its OWN input fields — but editor-prompt-handlers now
@@ -96,6 +94,9 @@ const KNOWN_VIOLATIONS: readonly AllowedHit[] = [];
 // unexplained hit fails the guard.
 
 // Scan A — any access (read OR direct write) of a bookBible mirror field.
+// Also covers local aliases `bible.` / `b.` used after
+// `const bible = state.bookBible` / `const b = base.bookBible` (the bare
+// `.bookBible.field` pattern misses those).
 const BOOKBIBLE_READ_ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/codex/seed.ts", line: 141, reason: "migration/backfill: planCodexSeed reads legacy bookRules to seed the Codex world_rule" },
   { file: "packages/writing-core/src/diff/apply-delta.ts", line: 118, reason: "delta applier: writes patch.roles verbatim; version gating lives at the producers (scan B)" },
@@ -105,6 +106,16 @@ const BOOKBIBLE_READ_ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 648, reason: "RETIRE-a legacy(V1) migration: reads legacy roles to migrate into Codex" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 649, reason: "RETIRE-a legacy(V1) migration: reads legacy bookRules to migrate into Codex" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 650, reason: "RETIRE-a legacy(V1) migration: reads legacy rawPendingHooks to migrate into Codex" },
+  // Alias reads (bible. / b.) — previously invisible to the .bookBible.field scan.
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 319, reason: "alias bible.roles: RETIRE-a fingerprint corpus includes legacy mirror" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 320, reason: "alias bible.bookRules: RETIRE-a fingerprint corpus includes legacy mirror" },
+  { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 321, reason: "alias bible.rawPendingHooks: RETIRE-a fingerprint corpus includes legacy mirror" },
+  { file: "packages/writing-core/src/pipeline/hydrate-runtime-state.ts", line: 54, reason: "alias bible.*: V2 match check requires empty mirror before skipping hydrate" },
+  { file: "packages/writing-core/src/pipeline/hydrate-runtime-state.ts", line: 58, reason: "alias bible.roles: V1 draft↔truth equality check" },
+  { file: "packages/writing-core/src/pipeline/hydrate-runtime-state.ts", line: 59, reason: "alias bible.bookRules: V1 draft↔truth equality check" },
+  { file: "packages/writing-core/src/pipeline/hydrate-runtime-state.ts", line: 60, reason: "alias bible.rawPendingHooks: V1 draft↔truth equality check" },
+  { file: "packages/writing-core/src/pipeline/hydrate-runtime-state.ts", line: 118, reason: "alias b.*: V2 reopen clears stale mirror fields on disk" },
+  { file: "packages/desktop/main/ipc/outline-handlers.ts", line: 91, reason: "alias bible.bookRules: composeBibleSummary param (caller injects Codex-rendered rules, not RuntimeState.bookBible)" },
 ];
 
 // Scan B — mirror WRITES. Two independent sub-scans so a producer that omits
@@ -187,7 +198,19 @@ function runRg(
 }
 
 function scanBookBibleMirrorReads(): AuditHit[] {
-  return runRg(String.raw`\.bookBible\??\.(roles|bookRules|rawPendingHooks)\b`);
+  // Direct `.bookBible.field` plus local aliases `bible.field` / `b.field`
+  // after `const bible|b = …bookBible`.
+  const direct = runRg(String.raw`\.bookBible\??\.(roles|bookRules|rawPendingHooks)\b`);
+  const aliases = runRg(String.raw`\b(?:bible|b)\.(roles|bookRules|rawPendingHooks)\b`);
+  const seen = new Set<string>();
+  const out: AuditHit[] = [];
+  for (const hit of [...direct, ...aliases]) {
+    const key = `${hit.file}:${hit.line}:${hit.match}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(hit);
+  }
+  return out;
 }
 
 function scanBookBibleMirrorWrites(): AuditHit[] {
@@ -355,15 +378,20 @@ describe("RETIRE-b P7 B1 legacy bookBible mirror audit", () => {
     // The scans must not be vacuously green. Prove the classification logic
     // flags a synthetic hit in each direction rather than silently passing.
     const syntheticRead: AuditHit = { file: "packages/writing-core/src/x.ts", line: 1, match: "state.bookBible.roles" };
+    const syntheticAliasRead: AuditHit = { file: "packages/writing-core/src/x.ts", line: 4, match: "bible.roles" };
     // A roles/bookRules-ONLY producer (no rawPendingHooks) must still be caught
     // by the producer sub-scan — the exact gap bozo flagged.
     const syntheticRolesOnlyProducer: AuditHit = { file: "packages/writing-core/src/y.ts", line: 2, match: "bookBiblePatch: {" };
     const syntheticDirectWrite: AuditHit = { file: "packages/writing-core/src/z.ts", line: 3, match: "next.bookBible.bookRules = someUngatedValue" };
     expect(isListed(syntheticRead, BOOKBIBLE_READ_ALLOWED)).toBe(false);
+    expect(isListed(syntheticAliasRead, BOOKBIBLE_READ_ALLOWED)).toBe(false);
     expect(isListed(syntheticRolesOnlyProducer, BOOKBIBLE_WRITE_ALLOWED)).toBe(false);
     expect(isListed(syntheticDirectWrite, BOOKBIBLE_WRITE_ALLOWED)).toBe(false);
     // The producer sub-scan pattern matches a roles/bookRules-only literal.
     expect(/bookBiblePatch:\s*\{/.test("  bookBiblePatch: {\n roles: x, bookRules: y")).toBe(true);
+    // Alias scan must catch `bible.` / `b.` mirror fields (previously invisible).
+    expect(/\b(?:bible|b)\.(roles|bookRules|rawPendingHooks)\b/.test("  if (bible.roles === \"\")")).toBe(true);
+    expect(/\b(?:bible|b)\.(roles|bookRules|rawPendingHooks)\b/.test("  if (b.bookRules !== \"\")")).toBe(true);
     // The deleted-symbol pattern matches a raw occurrence of each token.
     const pattern = new RegExp(String.raw`\b(?:${DELETED_SYMBOLS.join("|")})\b`);
     for (const symbol of DELETED_SYMBOLS) {

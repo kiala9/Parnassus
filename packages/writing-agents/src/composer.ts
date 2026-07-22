@@ -85,9 +85,10 @@ export interface ComposerInput {
   /** Full Composer context budget; Writer Codex receives at most one third. */
   readonly totalContextBudgetTokens?: number;
   /**
-   * Narrative read model for the three-layer compiler. Optional on the type for
-   * API compatibility, but resolvers fail loud without it (Codex projection is
-   * unconditional). Pipeline.compose always supplies it from CodexStore.list().
+   * Narrative read model for the three-layer compiler. Required at invoke time
+   * (Codex projection is unconditional). Optional on the type only so older
+   * call sites typecheck until they pass Pipeline.compose's always-supplied
+   * readModel; missing values fail loud below.
    */
   readonly readModel?: NarrativeReadModel;
 }
@@ -220,6 +221,11 @@ export class ComposerAgent
         "ComposerAgent: input.codex is required — generation cannot run before the Codex migration commits",
       );
     }
+    if (input.readModel === undefined) {
+      throw new Error(
+        "ComposerAgent: input.readModel is required — hooks/characters must come from the Codex narrative read model",
+      );
+    }
     const codex = input.codex;
     const plannedChapter = input.plan.frontmatter.chapter;
     if (ctx.chapter > 0 && plannedChapter !== ctx.chapter) {
@@ -233,13 +239,11 @@ export class ComposerAgent
     // envelope before compileContext consumes projected characters/hooks.
     // Runtime-only proposal drafts are not Writer truth: until accepted they
     // remain represented only by chapter summaries/facts.
-    const readModel = input.readModel === undefined
-      ? undefined
-      : filterNarrativeReadModelForCodexChapter(
-          input.readModel,
-          codex,
-          atChapter,
-        );
+    const readModel = filterNarrativeReadModelForCodexChapter(
+      input.readModel,
+      codex,
+      atChapter,
+    );
     const compiled = compileContext({
       state,
       plan: input.plan,
@@ -250,7 +254,7 @@ export class ComposerAgent
       ...(input.totalContextBudgetTokens !== undefined
         ? { budgetTokens: input.totalContextBudgetTokens }
         : {}),
-      ...(readModel !== undefined ? { readModel } : {}),
+      readModel,
     });
 
     // Compile the canonical Writer package exactly once. Codex is deliberately
@@ -278,7 +282,8 @@ export class ComposerAgent
         .filter((i) => i.sourceKind === "summary")
         .map((i) => Number(i.sourceId.split("/")[1])),
     );
-    const effectiveSummaries = readModel?.summaries ?? state.summaries;
+    // Summaries are not Codex — keep readModel-first with RuntimeState fallback.
+    const effectiveSummaries = readModel.summaries ?? state.summaries;
     const recentSummaries = effectiveSummaries.filter((s) =>
       summaryChapters.has(s.chapter),
     );
@@ -287,10 +292,8 @@ export class ComposerAgent
         .filter((i) => i.sourceKind === "hook")
         .map((i) => i.sourceId.split("/")[1]),
     );
-    const effectiveHooks = readModel?.hooks ?? state.hooks;
-    const relevantHooks = effectiveHooks.filter((h) =>
-      hookIds.has(h.id),
-    );
+    // Hooks are Codex-projected via readModel only — never fall back to runtime.
+    const relevantHooks = readModel.hooks.filter((h) => hookIds.has(h.id));
     const relevantFacts = [...compiled.longTerm, ...compiled.query].filter(
       (i) => i.sourceKind === "fact",
     );
