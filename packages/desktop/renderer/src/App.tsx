@@ -26,6 +26,7 @@ import { shouldResetOnDismiss } from './utils/dismiss-policy'
 import { routeStagedResume } from './utils/staged-takeover-router'
 import { useLiveRunAutoOpen } from './hooks/use-live-run-auto-open'
 import { useLiveRuns } from './hooks/use-live-runs'
+import { useBookBibleRun } from './hooks/use-bookbible-run'
 import { useRuns } from './hooks/use-runs'
 import { selectResumableStagedRuns } from './utils/staged-run-selection'
 import { useScratchSessions } from './hooks/use-scratch-sessions'
@@ -157,9 +158,11 @@ function AppContent() {
     runState.status === 'awaiting-revise-decision' ||
     runState.status === 'aborting' ||
     liveChapterRunning
-  // Canvas / utility-bar run chrome tracks chapter runs only. BookBible
-  // in-flight state is owned inside ArchitectWorkshop, not App.
-  const runInFlight = chapterRunInFlight
+  // BookBible active only for concurrency guard (Canvas chapter-start / runInFlight).
+  // No global drawer or isPipelineOpen crowding — Workshop owns the run surface.
+  const bookbibleState = useBookBibleRun()
+  const bookbibleRunInFlight = bookbibleState?.status === 'running'
+  const runInFlight = chapterRunInFlight || bookbibleRunInFlight
 
   // Ship 3 follow-up — the console reads useBeginChapter's runState, but after
   // abort+resume the resumed run lives only in the LiveRunRegistry (this hook's
@@ -177,7 +180,8 @@ function AppContent() {
       ? chapterLiveRunToRunState(liveChapterRun, Date.now())
       : runState
 
-  // Chapter Console auto-open only. BookBible must never open a global surface.
+  // Chapter Console auto-open only (chapterRunInFlight). BookBible never drives
+  // global surfaces — not drawer, not isPipelineOpen.
   const { consoleOpen, setConsoleOpen } = usePipelineSurfaces(chapterRunInFlight)
 
   const handleTogglePipeline = () => {

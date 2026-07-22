@@ -169,14 +169,30 @@ describe('App console reachability', () => {
     // BookBible global PipelineRunDrawer path fully retired — Workshop-only surface.
     expect(appSrc).not.toContain('bookBibleDrawerOpen')
     expect(appSrc).not.toContain('PipelineRunDrawer')
-    expect(appSrc).not.toContain("from './hooks/use-bookbible-run'")
-    expect(appSrc).not.toContain('bookbibleRunInFlight')
-    expect(appSrc).not.toContain('bookbibleState')
-    // Chapter Console remains the sole global auto-open surface.
+    // Chapter Console remains the sole global auto-open surface (chapter only).
     expect(appSrc).toContain('usePipelineSurfaces(chapterRunInFlight)')
+    expect(appSrc).toContain('isPipelineOpen={consoleOpen}')
+    expect(appSrc).not.toMatch(/isPipelineOpen=\{[^}]*bookbible/i)
     // Gate listeners repointed onto the run-tab, not the removed drawer (§3c).
     expect(appSrc).toContain('useGateListenerRepoint')
     // Console mounted inside the OutlinerRunProvider boundary.
     expect(appSrc).toContain('<ConsolePanel')
+  })
+
+  it('BookBible active keeps runInFlight true without global PipelineRunDrawer', () => {
+    const here = dirname(fileURLToPath(import.meta.url))
+    const appSrc = readFileSync(join(here, 'App.tsx'), 'utf8')
+    // Concurrency guard: BookBible running still blocks chapter-start via runInFlight.
+    expect(appSrc).toContain("from './hooks/use-bookbible-run'")
+    expect(appSrc).toContain('const bookbibleState = useBookBibleRun()')
+    expect(appSrc).toContain("const bookbibleRunInFlight = bookbibleState?.status === 'running'")
+    expect(appSrc).toMatch(
+      /const runInFlight =\s*chapterRunInFlight\s*\|\|\s*bookbibleRunInFlight/,
+    )
+    // Visual retirement stays: no drawer mount, no BookBible-driven layout yield.
+    expect(appSrc).not.toContain('PipelineRunDrawer')
+    expect(appSrc).not.toContain('bookBibleDrawerOpen')
+    expect(appSrc).toContain('isPipelineOpen={consoleOpen}')
+    expect(appSrc).toContain('runInFlight={runInFlight}')
   })
 })
