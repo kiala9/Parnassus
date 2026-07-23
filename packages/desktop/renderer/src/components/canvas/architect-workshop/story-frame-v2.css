@@ -419,3 +419,440 @@
     display: flex;
   }
 }
+
+/* --------------------------------------------------------------------------
+ * Approved Draft Viewer V2 surface.
+ *
+ * The original V2 pass established the data and semantic contracts but left
+ * the board looking like a generic form.  The reading board below is the
+ * actual workshop surface: one outer canvas scroll chain, a field locator on
+ * wide screens, and four narrative cards that grow with their content.
+ * -------------------------------------------------------------------------- */
+
+.sf-v2-board {
+  gap: 0;
+  margin: -12px -13px;
+  min-height: 100%;
+  color: var(--text-1);
+  background:
+    radial-gradient(460px 210px at 88% 0%, color-mix(in srgb, var(--brand) 8%, transparent), transparent 72%),
+    linear-gradient(135deg, rgba(255, 255, 255, .012), transparent 38%);
+}
+
+.sf-v2-layout {
+  gap: 0;
+  min-height: 100%;
+}
+
+.sf-v2-main {
+  padding: 22px clamp(18px, 3vw, 42px) 36px;
+  background:
+    repeating-linear-gradient(115deg, rgba(255, 255, 255, .012) 0 1px, transparent 1px 9px),
+    rgba(20, 16, 14, .26);
+}
+
+.sf-v2-reading-topline {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 18px;
+  padding: 0 0 13px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sf-v2-reading-topline h2 {
+  margin: 0;
+  color: var(--text-2);
+  font: 650 16px/1.2 var(--font-serif);
+}
+
+.sf-v2-reading-topline p {
+  margin: 4px 0 0;
+  color: var(--text-4);
+  font: 500 10px/1.35 var(--font-mono);
+  letter-spacing: .025em;
+}
+
+.sf-v2-reading-mode {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  min-height: 25px;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+  color: var(--text-3);
+  font: 600 10px/1 var(--font-mono);
+}
+
+.sf-v2-reading-mode::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-green);
+  content: '';
+}
+
+.sf-v2-cards {
+  gap: 14px;
+}
+
+.sf-v2-card {
+  padding: 21px 24px 23px;
+  border-color: var(--border-subtle);
+  border-radius: var(--r-md);
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--brand) 5%, transparent), transparent 28%),
+    rgba(42, 34, 32, .45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .025);
+}
+
+.sf-v2-card[data-card-id='conflict_stakes'] {
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--accent-amber) 7%, transparent), transparent 28%),
+    rgba(42, 34, 32, .45);
+}
+
+.sf-v2-card[data-card-id='stage_layers'] {
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--accent-green) 5%, transparent), transparent 28%),
+    rgba(42, 34, 32, .45);
+}
+
+.sf-v2-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin: 0 0 17px;
+}
+
+.sf-v2-card-index {
+  flex: 0 0 auto;
+  min-width: 34px;
+  color: var(--brand-hover);
+  font: 700 18px/1 var(--font-mono);
+  letter-spacing: -.07em;
+}
+
+.sf-v2-card[data-card-id='conflict_stakes'] .sf-v2-card-index {
+  color: var(--accent-amber);
+}
+
+.sf-v2-card[data-card-id='stage_layers'] .sf-v2-card-index {
+  color: var(--accent-green);
+}
+
+.sf-v2-card-title {
+  margin: 0;
+  color: var(--text-1);
+  font: 650 19px/1.2 var(--font-serif);
+}
+
+.sf-v2-card-eyebrow {
+  display: block;
+  margin: 4px 0 0;
+  color: var(--text-4);
+  font: 500 9px/1.2 var(--font-mono);
+  letter-spacing: .06em;
+}
+
+.sf-v2-fields {
+  gap: 16px 24px;
+}
+
+.sf-v2-card[data-card-id='theme_tone'] .sf-v2-fields,
+.sf-v2-card[data-card-id='conflict_stakes'] .sf-v2-fields,
+.sf-v2-card[data-card-id='stage_layers'] .sf-v2-fields,
+.sf-v2-card[data-card-id='ending_objective'] .sf-v2-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sf-v2-card[data-card-id='theme_tone'] [data-sf-field='theme'],
+.sf-v2-card[data-card-id='theme_tone'] [data-sf-field='protagonistDirection'],
+.sf-v2-card[data-card-id='conflict_stakes'] [data-sf-field='protagonistEntryId'],
+.sf-v2-card[data-card-id='conflict_stakes'] [data-sf-field='opponentEntryIds'],
+.sf-v2-card[data-card-id='ending_objective'] [data-sf-field='finalImage'] {
+  grid-column: 1 / -1;
+}
+
+/* The four cards share a schema, but not a generic-form composition.  Keep
+ * the contract fields intact while giving the reading surface the same visual
+ * grammar as the approved V2 board. */
+.sf-v2-card[data-card-id='theme_tone'] [data-sf-field='theme'] {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sf-v2-card[data-card-id='conflict_stakes'] .sf-v2-fields {
+  grid-template-columns: minmax(0, 1.2fr) minmax(220px, .8fr);
+  gap: 18px;
+}
+
+.sf-v2-card[data-card-id='conflict_stakes'] [data-sf-field='stakes'] {
+  align-self: stretch;
+  padding: 14px 15px;
+  border: 1px solid color-mix(in srgb, var(--accent-amber) 27%, transparent);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent-amber) 8%, transparent);
+}
+
+.sf-v2-card[data-card-id='conflict_stakes'] [data-sf-field='stakes'] .sf-v2-field-label {
+  color: var(--accent-amber);
+}
+
+.sf-v2-card[data-card-id='stage_layers'] [data-sf-field] {
+  padding: 14px 15px;
+  border-top: 2px solid var(--brand);
+  border-radius: var(--r-sm);
+  background: rgba(20, 16, 14, .28);
+}
+
+.sf-v2-card[data-card-id='stage_layers'] [data-sf-field='backstage'] {
+  border-top-color: var(--accent-green);
+}
+
+.sf-v2-card[data-card-id='stage_layers'] [data-sf-field='frontstage'] .sf-v2-field-label {
+  color: var(--brand-hover);
+}
+
+.sf-v2-card[data-card-id='stage_layers'] [data-sf-field='backstage'] .sf-v2-field-label {
+  color: var(--accent-green);
+}
+
+.sf-v2-field {
+  gap: 6px;
+  min-width: 0;
+}
+
+.sf-v2-field-label {
+  color: var(--text-4);
+  font: 600 10px/1.2 var(--font-mono);
+  letter-spacing: .065em;
+}
+
+.sf-v2-card[data-card-id='theme_tone'] [data-sf-field='theme'] .sf-v2-readonly-value,
+.sf-v2-card[data-card-id='conflict_stakes'] [data-sf-field='coreConflict'] .sf-v2-readonly-value,
+.sf-v2-card[data-card-id='ending_objective'] [data-sf-field='finalImage'] .sf-v2-readonly-value {
+  color: var(--text-1);
+  font: 500 17px/1.68 var(--font-serif);
+}
+
+.sf-v2-readonly-value {
+  min-block-size: 0;
+  padding: 0;
+  color: var(--text-2);
+  font: 400 13px/1.78 var(--font-sans);
+  text-wrap: pretty;
+}
+
+.sf-v2-readonly-empty {
+  color: var(--text-4);
+}
+
+.sf-v2-input,
+.sf-v2-textarea {
+  padding: 3px 0 6px;
+  border-bottom-color: color-mix(in srgb, var(--brand) 36%, var(--border-subtle));
+  color: var(--text-1);
+  background: transparent;
+  font: 400 13px/1.76 var(--font-sans);
+}
+
+.sf-v2-textarea {
+  min-height: 58px;
+}
+
+.sf-v2-card[data-card-id='theme_tone'] [data-sf-field='theme'] .sf-v2-textarea,
+.sf-v2-card[data-card-id='conflict_stakes'] [data-sf-field='coreConflict'] .sf-v2-textarea,
+.sf-v2-card[data-card-id='ending_objective'] [data-sf-field='finalImage'] .sf-v2-textarea {
+  font: 500 17px/1.62 var(--font-serif);
+}
+
+.sf-v2-entry-id-list {
+  gap: 7px;
+  min-block-size: 0;
+  padding: 0;
+}
+
+.sf-v2-entry-id-pill {
+  min-height: 25px;
+  padding: 3px 8px;
+  border-color: var(--brand-border);
+  background: color-mix(in srgb, var(--brand) 8%, transparent);
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.sf-v2-field-active {
+  padding: 7px 8px;
+  margin: -7px -8px;
+  border-radius: var(--r-sm);
+}
+
+.sf-v2-field-marker {
+  padding: 10px;
+  margin: -10px;
+  border-radius: var(--r-sm);
+}
+
+.sf-v2-field-marker::after {
+  top: -9px;
+  right: 9px;
+  color: var(--brand-hover);
+}
+
+.sf-v2-marker-card-slot .aw-marker-card {
+  width: min(100%, 460px);
+}
+
+.sf-v2-progress {
+  gap: 4px;
+  margin: 0;
+  padding: 9px 12px;
+  border-bottom-color: var(--border-subtle);
+  background: rgba(20, 16, 14, .34);
+}
+
+.sf-v2-progress-step {
+  min-height: 29px;
+  flex: 1 1 126px;
+  justify-content: center;
+  border: 0;
+  border-bottom: 2px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  font-size: 10px;
+}
+
+.sf-v2-progress-step[data-status='active'] {
+  color: var(--brand-hover);
+  border-color: var(--brand);
+  background: transparent;
+}
+
+.sf-v2-progress-step[data-status='complete'] {
+  border-color: var(--accent-green);
+}
+
+@container draft-viewer (min-width: 760px) {
+  .sf-v2-board {
+    min-height: 100%;
+  }
+
+  .sf-v2-layout {
+    display: grid;
+    grid-template-columns: minmax(205px, 250px) minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .sf-v2-locator-rail {
+    display: flex;
+    width: auto;
+    min-height: 100%;
+    gap: 4px;
+    padding: 18px 12px 28px;
+    border-right: 1px solid var(--border-subtle);
+    background: linear-gradient(180deg, rgba(52, 45, 42, .78), rgba(31, 25, 23, .48));
+  }
+
+  .sf-v2-locator-kicker {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0 0 9px;
+    color: var(--text-4);
+    font: 600 9px/1 var(--font-mono);
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+
+  .sf-v2-locator-kicker::after {
+    flex: 1;
+    height: 1px;
+    background: var(--border-subtle);
+    content: '';
+  }
+
+  .sf-v2-rail-group {
+    gap: 0;
+  }
+
+  .sf-v2-rail-card {
+    gap: 9px;
+    padding: 10px 9px;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-3);
+  }
+
+  .sf-v2-rail-card[data-active='true'] {
+    border-color: var(--brand-border);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--brand) 14%, transparent), transparent);
+    color: var(--text-1);
+  }
+
+  .sf-v2-rail-index {
+    flex: 0 0 auto;
+    color: var(--brand-hover);
+    font: 700 12px/1 var(--font-mono);
+  }
+
+  .sf-v2-rail-copy {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .sf-v2-rail-title {
+    color: inherit;
+    font: 600 12px/1.25 var(--font-sans);
+  }
+
+  .sf-v2-rail-summary {
+    color: var(--text-4);
+    font: 400 10px/1.42 var(--font-sans);
+    text-align: left;
+  }
+
+  .sf-v2-rail-fields {
+    gap: 0;
+    margin: -1px 0 7px 35px;
+    padding: 0;
+  }
+
+  .sf-v2-rail-field {
+    padding: 2px 3px;
+    color: var(--text-4);
+    font-size: 9px;
+  }
+}
+
+@container draft-viewer (max-width: 759px) {
+  .sf-v2-board {
+    margin: -12px -13px;
+  }
+
+  .sf-v2-main {
+    padding: 16px;
+  }
+
+  .sf-v2-card {
+    padding: 17px 16px;
+  }
+
+  .sf-v2-card[data-card-id='theme_tone'] .sf-v2-fields,
+  .sf-v2-card[data-card-id='conflict_stakes'] .sf-v2-fields,
+  .sf-v2-card[data-card-id='stage_layers'] .sf-v2-fields,
+  .sf-v2-card[data-card-id='ending_objective'] .sf-v2-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sf-v2-card[data-card-id] [data-sf-field] {
+    grid-column: auto;
+  }
+}

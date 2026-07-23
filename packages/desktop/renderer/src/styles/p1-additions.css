@@ -1976,6 +1976,89 @@
 .aw-section-collapse-btn:hover{color:var(--text-2)}
 .aw-section-edit-btn:disabled{opacity:.3;cursor:not-allowed}
 
+/* V2 structured surfaces retain the Draft Viewer's editorial title bar.  The
+ * compact 39px header remains the V1/default treatment; Story Frame and Codex
+ * deliberately opt into this 66px framing through SectionPanel classes. */
+.aw-section-header.aw-section-header-structured{
+  height:66px;
+  flex:0 0 66px;
+  gap:14px;
+  padding:9px 16px;
+  border-color:var(--border);
+  border-bottom-color:var(--border-subtle);
+  background:linear-gradient(90deg,rgba(52,45,42,.82),rgba(28,23,21,.56));
+}
+.aw-section-header-structured .aw-section-index{
+  color:var(--text-4);
+  font:600 11px/1 var(--font-mono);
+  letter-spacing:-.03em;
+}
+.aw-section-header-structured .aw-section-title-block strong{
+  margin-bottom:4px;
+  font:650 17px/1.15 var(--font-serif);
+}
+.aw-section-header-structured .aw-section-title-block span{
+  font:500 10px/1 var(--font-mono);
+  letter-spacing:0;
+}
+.aw-section-header-structured .aw-section-annot-btn-labeled{
+  min-height:27px;
+  gap:6px;
+  padding:3px 9px;
+  border-color:var(--border-subtle);
+  color:var(--text-3);
+  font:600 10px/1 var(--font-mono);
+}
+.aw-section-header-structured .aw-section-annot-btn-labeled::before{
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:var(--brand);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 12%,transparent);
+  content:'';
+}
+.aw-section-header-structured .aw-section-mode-toggle{
+  border-radius:var(--r-sm);
+  background:transparent;
+}
+.aw-section-header-structured .aw-section-mode-toggle button{
+  min-height:27px;
+  min-width:42px;
+  padding:3px 8px;
+  font:600 10px/1 var(--font-sans);
+}
+.aw-section-header-structured .aw-section-mode-toggle button.is-active{
+  color:var(--brand-hover);
+  background:var(--brand-soft);
+}
+
+@container draft-viewer (max-width:759px){
+  .aw-section-header.aw-section-header-structured{
+    height:auto;
+    min-height:58px;
+    flex-basis:auto;
+    align-items:flex-start;
+    gap:9px;
+    padding:10px 11px;
+  }
+  .aw-section-header-structured .aw-section-index{padding-top:4px;font-size:10px}
+  .aw-section-header-structured .aw-section-title-block strong{font-size:15px}
+  .aw-section-header-structured .aw-section-title-block span{
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+  .aw-section-header-structured .aw-section-annot-btn-labeled{
+    min-width:27px;
+    padding-inline:7px;
+  }
+  .aw-section-header-structured .aw-section-annot-btn-labeled span{display:none}
+  .aw-section-header-structured .aw-section-mode-toggle button{
+    min-width:36px;
+    padding-inline:6px;
+  }
+}
+
 /* ── Phase 2: Staged progress (top WorkshopProgress bar removed) ── */
 .aw-spinner-sm{width:12px;height:12px;border-width:1.5px}
 .aw-spinner-xs{width:9px;height:9px;border-width:1.2px}
@@ -5970,6 +6053,15 @@
 }
 .aw-structured-revise-toolbar .rx-toolbar .rx-btn{
   min-height:23px;
+}
+
+/* The V2 Story Frame/Codex boards deliberately bleed to the section canvas
+ * edges.  Once Reviser is active, that negative top margin must not pull the
+ * board underneath the shared toolbar: the toolbar is part of the same local
+ * surface, not a transient overlay or a second pipeline panel. */
+.aw-section-custom-body-with-revise .sf-v2-board,
+.aw-section-custom-body-with-revise .architect-codex-draft-panel{
+  margin:0 -13px -12px;
 }
 
 /* Architect V2 fail-closed repair surfaces. Raw text stays local until the

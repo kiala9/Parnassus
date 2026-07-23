@@ -75,6 +75,25 @@ describe('StoryFrameV2Board', () => {
     }
   })
 
+  it('renders the approved V2 reading-board hierarchy instead of a generic form shell', () => {
+    render(<StoryFrameV2Board document={sampleDoc} onChange={() => {}} readOnly />)
+
+    const board = screen.getByTestId('story-frame-v2-board')
+    expect(within(board).getByText('Story Frame · V2')).toBeInTheDocument()
+    expect(within(board).getByRole('heading', { name: '故事骨架' })).toBeInTheDocument()
+    expect(within(board).getByText('阅读态')).toBeInTheDocument()
+
+    expect(within(board).getByRole('heading', { name: '主题与情绪承诺' })).toBeInTheDocument()
+    expect(within(board).getByRole('heading', { name: '核心冲突与代价' })).toBeInTheDocument()
+    expect(within(board).getByRole('heading', { name: '前台 / 后台暗线' })).toBeInTheDocument()
+    expect(within(board).getByRole('heading', { name: '终局与可验证目标' })).toBeInTheDocument()
+
+    // Canonical links remain compact metadata, never a disabled black input.
+    expect(screen.getByTestId('sf-entry-id-conflict_stakes-protagonistEntryId')).toHaveClass(
+      'sf-v2-entry-id-pill',
+    )
+  })
+
   it('edits fields and emits updated document + semantic focus target', () => {
     const onChange = vi.fn()
     const onFieldFocus = vi.fn()
@@ -573,6 +592,9 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).toContain('.sf-v2-marker-card-slot')
     expect(cssText).toContain('.sf-v2-entry-id-pill')
     expect(cssText).toContain('.sf-v2-readonly-value')
+    expect(cssText).toContain('.sf-v2-reading-topline')
+    expect(cssText).toContain("[data-sf-field='stakes']")
+    expect(cssText).toContain("[data-card-id='stage_layers'] [data-sf-field]")
   })
 
   it('anchors markerPresentation MarkerIssueCard on the precise semantic field only', () => {

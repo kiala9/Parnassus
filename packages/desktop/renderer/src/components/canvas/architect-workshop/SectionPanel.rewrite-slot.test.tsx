@@ -2321,6 +2321,9 @@ describe('SectionPanel codexEntries reviser wiring', () => {
     expect(within(toolbar).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
     expect(within(toolbar).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
     expect(container.querySelector('.aw-cm-host')).toBeNull()
+    expect(container.querySelector('.aw-section-custom-body')).toHaveClass(
+      'aw-section-custom-body-with-revise',
+    )
   })
 
   it('accept routes codexEntries content to onAcceptRevision with section id', async () => {

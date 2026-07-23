@@ -49,10 +49,24 @@ export function scrollStoryFrameTargetIntoCanvas(target: HTMLElement): void {
 }
 
 const CARD_TITLES: Record<StoryFrameCardId, string> = {
-  theme_tone: '主题与基调',
-  conflict_stakes: '冲突与赌注',
-  stage_layers: '前台 / 后台',
-  ending_objective: '终局目标',
+  theme_tone: '主题与情绪承诺',
+  conflict_stakes: '核心冲突与代价',
+  stage_layers: '前台 / 后台暗线',
+  ending_objective: '终局与可验证目标',
+}
+
+const CARD_SUBTITLES: Record<StoryFrameCardId, string> = {
+  theme_tone: 'theme_tone · narrative card',
+  conflict_stakes: 'conflict_stakes · character-linked',
+  stage_layers: 'stage_layers · two narrative planes',
+  ending_objective: 'ending_objective · end state',
+}
+
+const CARD_FIELD_SUMMARIES: Record<StoryFrameCardId, string> = {
+  theme_tone: '主题 · 基调 · 情感承诺',
+  conflict_stakes: '冲突 · 赌注 · 角色关联',
+  stage_layers: '可见推进 · 隐藏真相',
+  ending_objective: '最终画面 · 目标条件',
 }
 
 const FIELD_LABELS: Record<string, string> = {
@@ -661,6 +675,7 @@ export function StoryFrameV2Board({
             data-testid="sf-v2-locator-rail"
             aria-label="Story Frame 字段定位轨（宽屏）"
           >
+          <p className="sf-v2-locator-kicker">Story Frame · V2</p>
           {STORY_FRAME_CARD_ORDER.map((id, index) => {
             const card = resolveViewCard(document, id)
             const filled = isCardFilled(card)
@@ -680,8 +695,11 @@ export function StoryFrameV2Board({
                   data-testid={`sf-rail-card-${id}`}
                   onClick={() => locateCard(id)}
                 >
-                  <span className="sf-v2-progress-idx">{index + 1}</span>
-                  {CARD_TITLES[id]}
+                  <span className="sf-v2-rail-index">{String(index + 1).padStart(2, '0')}</span>
+                  <span className="sf-v2-rail-copy">
+                    <span className="sf-v2-rail-title">{CARD_TITLES[id]}</span>
+                    <span className="sf-v2-rail-summary">{CARD_FIELD_SUMMARIES[id]}</span>
+                  </span>
                 </button>
                 <ul className="sf-v2-rail-fields">
                   {fields.map((field) => (
@@ -703,6 +721,15 @@ export function StoryFrameV2Board({
           </nav>
 
           <div className="sf-v2-main">
+            <header className="sf-v2-reading-topline">
+              <div>
+                <h2>故事骨架</h2>
+                <p>结构化叙事板 · 内容自然生长，不以输入框裁切正文</p>
+              </div>
+              <span className="sf-v2-reading-mode">
+                {locked ? '阅读态' : '编辑态'}
+              </span>
+            </header>
             <div className="sf-v2-cards">
               {orderedCards.map((card) => (
           <section
@@ -713,10 +740,17 @@ export function StoryFrameV2Board({
             id={`${idPrefix}-sf-card-anchor-${card.id}`}
             aria-labelledby={cardTitleId(idPrefix, card.id)}
           >
-            <h3 className="sf-v2-card-title" id={cardTitleId(idPrefix, card.id)}>
-              <span className="sf-v2-card-eyebrow">{card.id}</span>
-              {CARD_TITLES[card.id]}
-            </h3>
+            <header className="sf-v2-card-head">
+              <span className="sf-v2-card-index">
+                {String(STORY_FRAME_CARD_ORDER.indexOf(card.id) + 1).padStart(2, '0')}
+              </span>
+              <div>
+                <h3 className="sf-v2-card-title" id={cardTitleId(idPrefix, card.id)}>
+                  {CARD_TITLES[card.id]}
+                </h3>
+                <p className="sf-v2-card-eyebrow">{CARD_SUBTITLES[card.id]}</p>
+              </div>
+            </header>
             <div className="sf-v2-fields">
               {card.id === 'theme_tone' && (
                 <>

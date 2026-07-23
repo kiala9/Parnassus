@@ -184,6 +184,32 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(onSelect).toHaveBeenCalledWith("codex:glossary:ling");
   });
 
+  it("renders the approved V2 catalogue/detail workspace and filters the real entries", () => {
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+        readOnly
+      />,
+    );
+
+    const panel = screen.getByTestId("architect-codex-draft-panel");
+    expect(panel).toHaveAttribute("data-scroll-contract", "wide-split");
+    expect(screen.getByText("Codex 草稿 · 5")).toBeInTheDocument();
+    expect(screen.getByTestId("acd-filter-all")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("acd-row-codex:character:shen")).toHaveTextContent("沈白");
+    expect(screen.getByText(/主角 · major character · .* source/)).toBeInTheDocument();
+    expect(screen.getByText("MAJOR")).toBeInTheDocument();
+    expect(screen.getByTestId("acd-entry-id")).toHaveTextContent("codex:character:shen");
+
+    fireEvent.click(screen.getByTestId("acd-filter-world-rule"));
+    expect(screen.getByTestId("acd-filter-world-rule")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("acd-row-codex:character:shen")).not.toBeInTheDocument();
+    expect(screen.getByTestId("acd-row-codex:world_rule:ceiling")).toBeInTheDocument();
+  });
+
   it("shows fail-closed invalid state for hook input (does not disappear)", () => {
     const mixed = [
       ...entries,
@@ -576,6 +602,31 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(screen.getByTestId("own-name-marker")).toBeInTheDocument();
   });
 
+  it("keeps the real name marker card attached in edit mode", () => {
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+        markerPresentation={{
+          entryId: "codex:character:shen",
+          field: "name",
+          issueId: "issue-edit-name",
+          card: <div data-testid="edit-name-marker">edit marker</div>,
+        }}
+      />,
+    );
+
+    const input = screen.getByTestId("acd-name-input");
+    expect(input).toHaveAttribute("data-semantic-field", "name");
+    const host = input.closest<HTMLElement>(".acd-entry-name");
+    if (!host) throw new Error("expected editable name marker host");
+    expect(host).toHaveClass("acd-read-field-marker");
+    expect(host).toHaveAttribute("data-marker-issue-id", "issue-edit-name");
+    expect(within(host).getByTestId("edit-name-marker")).toBeInTheDocument();
+  });
+
   it("readOnly character board hosts every CODEX_CHARACTER_SEMANTIC_FIELDS target", () => {
     // Contract: marker/reviser may only target these scalars — each needs a
     // visible host. Array fields must not invent data-semantic-field markers.
@@ -635,6 +686,9 @@ describe("ArchitectCodexDraftPanel", () => {
       "codex-draft-panel.css",
     );
     const cssText = readFileSync(cssPath, "utf8");
+    const approvedStart = cssText.indexOf("Approved V2 Codex draft workspace");
+    expect(approvedStart).toBeGreaterThanOrEqual(0);
+    const approvedCss = cssText.slice(approvedStart);
 
     // Standard draft-viewer container contract bands
     expect(cssText).toContain("@container draft-viewer (max-width: 519px)");
@@ -648,9 +702,9 @@ describe("ArchitectCodexDraftPanel", () => {
       /\.architect-codex-draft-panel\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s,
     );
 
-    // Wide (>=760cqi): list | detail two columns
-    expect(cssText).toMatch(
-      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?grid-template-columns:\s*minmax\(180px,\s*240px\)\s+minmax\(0,\s*1fr\)/,
+    // Wide (>=760cqi): mockup-faithful catalog | detail proportions.
+    expect(approvedCss).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?grid-template-columns:\s*minmax\(235px,\s*285px\)\s+minmax\(0,\s*1fr\)/,
     );
 
     // Must not use viewport media for the layout switch
@@ -661,8 +715,8 @@ describe("ArchitectCodexDraftPanel", () => {
 
     // Wide list/detail panes are independent scroll owners; narrow layouts
     // remain a single natural-height flow owned by the Workshop canvas.
-    expect(cssText).toMatch(
-      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.architect-codex-draft-panel\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)[^}]*height:\s*100%[\s\S]*?\.acd-list,\s*\.acd-detail\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/s,
+    expect(approvedCss).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.architect-codex-draft-panel\s*\{[^}]*height:\s*100%[\s\S]*?\.acd-list\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto[\s\S]*?\.acd-detail\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/s,
     );
 
     const p1Path = join(
@@ -675,7 +729,7 @@ describe("ArchitectCodexDraftPanel", () => {
     );
   });
 
-  it("keeps the Codex sidebar and detail board as separate surfaces", async () => {
+  it("keeps the Codex sidebar and detail board independently scrollable inside one V2 frame", async () => {
     const { readFileSync } = await import("node:fs");
     const { dirname, join } = await import("node:path");
     const { fileURLToPath } = await import("node:url");
@@ -685,18 +739,22 @@ describe("ArchitectCodexDraftPanel", () => {
     );
     const cssText = readFileSync(cssPath, "utf8");
 
-    // The grid only arranges its children. Each child owns its own surface,
-    // rather than sharing a single outer frame with an internal divider.
-    expect(cssText).toMatch(
-      /\.architect-codex-draft-panel\s*\{[^}]*gap:\s*12px[^}]*background:\s*transparent[^}]*border:\s*0/s,
+    // The approved V2 mockup is a single Draft Viewer frame: it has a real
+    // vertical catalogue/detail divider, while the two panes retain distinct
+    // scroll ownership. Do not regress to two unrelated rounded default cards
+    // or remove the divider that gives the catalogue a stable boundary.
+    const approvedStart = cssText.indexOf("Approved V2 Codex draft workspace");
+    expect(approvedStart).toBeGreaterThanOrEqual(0);
+    const approvedCss = cssText.slice(approvedStart);
+    expect(approvedCss).toMatch(
+      /\.architect-codex-draft-panel\s*\{[^}]*gap:\s*0[^}]*margin:\s*-12px -13px/s,
     );
-    expect(cssText).toMatch(
-      /\.acd-list\s*\{[^}]*border:\s*1px solid var\(--border-subtle\)[^}]*border-radius:/s,
+    expect(approvedCss).toMatch(
+      /\.acd-list,\s*\.acd-detail\s*\{[^}]*border:\s*0[^}]*border-radius:\s*0/s,
     );
-    expect(cssText).toMatch(
-      /\.acd-detail\s*\{[^}]*background:\s*var\(--color-panel\)[^}]*border:\s*1px solid var\(--border-subtle\)[^}]*border-radius:/s,
+    expect(approvedCss).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.acd-list\s*\{[^}]*overflow-y:\s*auto[^}]*border-right:\s*1px solid var\(--border-subtle\)/s,
     );
-    expect(cssText).not.toContain("border-right: 1px solid var(--border-subtle)");
   });
 
   it("locates entryId+field hosts and applies is-semantic-target", () => {

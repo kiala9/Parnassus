@@ -125,6 +125,23 @@ const ROLE_LABEL: Record<CharacterCodexEntry["data"]["role"], string> = {
   mentioned: "提及",
 };
 
+type CatalogFilter = "all" | "character" | "world_rule";
+
+function isMajorCharacter(entry: DraftEntry): entry is DraftCharacterEntry {
+  return entry.kind === "character"
+    && (entry.data.role === "protagonist"
+      || entry.data.role === "antagonist"
+      || entry.data.role === "ally");
+}
+
+function entrySubtitle(entry: DraftEntry): string {
+  if (entry.kind !== "character") {
+    return `${KIND_LABEL[entry.kind]} · ${entry.kind} · ${entry.source} source`;
+  }
+  const tier = isMajorCharacter(entry) ? "major character" : "character";
+  return `${ROLE_LABEL[entry.data.role]} · ${tier} · ${entry.source} source`;
+}
+
 /**
  * Character row summary — derived ONLY from data.role / currentState /
  * currentLocation (never a persisted tier). Falls back to the first stable
@@ -572,6 +589,7 @@ export function ArchitectCodexDraftPanel({
 
   const [localName, setLocalName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
+  const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>("all");
   /** True only while the user is mid-edit with a divergent/invalid local name. */
   const [nameDraftActive, setNameDraftActive] = useState(false);
 
@@ -729,6 +747,12 @@ export function ArchitectCodexDraftPanel({
 
   const formOnChange = locked ? () => {} : patchData;
 
+  const catalogEntries = useMemo(() => {
+    if (!validEntries) return [];
+    if (catalogFilter === "all") return validEntries;
+    return validEntries.filter((entry) => entry.kind === catalogFilter);
+  }, [catalogFilter, validEntries]);
+
   if (!parsed.ok) {
     return (
       <div
@@ -781,12 +805,44 @@ export function ArchitectCodexDraftPanel({
       data-scroll-contract="wide-split"
     >
       <aside className="acd-list" aria-label="Codex 草稿列表">
-        {parsed.entries.length === 0 ? (
+        <div className="acd-list-head">
+          <p className="acd-list-kicker">Codex 草稿 · {parsed.entries.length}</p>
+          <div className="acd-filter-row" aria-label="Codex 草稿筛选">
+            <button
+              type="button"
+              className={catalogFilter === "all" ? "is-active" : undefined}
+              aria-pressed={catalogFilter === "all"}
+              data-testid="acd-filter-all"
+              onClick={() => setCatalogFilter("all")}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              className={catalogFilter === "character" ? "is-active" : undefined}
+              aria-pressed={catalogFilter === "character"}
+              data-testid="acd-filter-character"
+              onClick={() => setCatalogFilter("character")}
+            >
+              角色
+            </button>
+            <button
+              type="button"
+              className={catalogFilter === "world_rule" ? "is-active" : undefined}
+              aria-pressed={catalogFilter === "world_rule"}
+              data-testid="acd-filter-world-rule"
+              onClick={() => setCatalogFilter("world_rule")}
+            >
+              规则
+            </button>
+          </div>
+        </div>
+        {catalogEntries.length === 0 ? (
           <div className="acd-empty">暂无 Codex 草稿条目</div>
         ) : (
           <ul className="acd-list-ul">
             {KIND_GROUP_ORDER.map((kind) => {
-              const group = parsed.entries.filter((entry) => entry.kind === kind);
+              const group = catalogEntries.filter((entry) => entry.kind === kind);
               if (group.length === 0) return null;
               return (
                 <li key={kind} className="acd-kind-group">
@@ -833,6 +889,9 @@ export function ArchitectCodexDraftPanel({
                                 </span>
                               )}
                             </span>
+                            {isMajorCharacter(entry) ? (
+                              <span className="acd-row-major" aria-label="主要角色">M</span>
+                            ) : null}
                           </button>
                         </li>
                       );
@@ -860,46 +919,65 @@ export function ArchitectCodexDraftPanel({
             data-codex-entry-id={selected.id}
           >
             <header className="acd-detail-head">
-              {locked ? (
-                <div
-                  className={[
-                    "acd-entry-name",
-                    nameMarkerActive ? "is-semantic-target acd-read-field-marker" : "",
-                  ].filter(Boolean).join(" ")}
-                  data-testid="acd-name-output"
-                  data-semantic-field="name"
-                  {...(nameMarkerActive
-                    ? { "data-marker-issue-id": markerPresentation!.issueId }
-                    : {})}
+              <div className="acd-detail-identity">
+                {locked ? (
+                  <div
+                    className={[
+                      "acd-entry-name",
+                      nameMarkerActive ? "is-semantic-target acd-read-field-marker" : "",
+                    ].filter(Boolean).join(" ")}
+                    data-testid="acd-name-output"
+                    data-semantic-field="name"
+                    {...(nameMarkerActive
+                      ? { "data-marker-issue-id": markerPresentation!.issueId }
+                      : {})}
+                  >
+                    <h2>{selected.name}</h2>
+                    {nameMarkerActive ? (
+                      <div className="acd-marker-card-slot">{markerPresentation!.card}</div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div
+                    className={[
+                      "acd-entry-name",
+                      nameMarkerActive ? "acd-read-field-marker" : "",
+                    ].filter(Boolean).join(" ")}
+                    {...(nameMarkerActive
+                      ? { "data-marker-issue-id": markerPresentation!.issueId }
+                      : {})}
+                  >
+                    <input
+                      className="acd-name-input"
+                      aria-label="词条名称"
+                      data-testid="acd-name-input"
+                      data-semantic-field="name"
+                      aria-invalid={nameError ? true : undefined}
+                      value={localName}
+                      readOnly={locked}
+                      disabled={locked}
+                      onChange={(e) => onNameInput(e.currentTarget.value)}
+                    />
+                    {nameMarkerActive ? (
+                      <div className="acd-marker-card-slot">{markerPresentation!.card}</div>
+                    ) : null}
+                  </div>
+                )}
+                <p className="acd-entry-subtitle">{entrySubtitle(selected)}</p>
+                <span
+                  className="acd-id acd-entry-id-pill"
+                  data-testid="acd-entry-id"
+                  title={selected.id}
                 >
-                  <h2>{selected.name}</h2>
-                  {nameMarkerActive ? (
-                    <div className="acd-marker-card-slot">{markerPresentation!.card}</div>
-                  ) : null}
-                </div>
-              ) : (
-                <input
-                  className="acd-name-input"
-                  aria-label="词条名称"
-                  data-testid="acd-name-input"
-                  data-semantic-field="name"
-                  aria-invalid={nameError ? true : undefined}
-                  value={localName}
-                  readOnly={locked}
-                  disabled={locked}
-                  onChange={(e) => onNameInput(e.currentTarget.value)}
-                />
-              )}
+                  {selected.id}
+                </span>
+              </div>
               <span className="acd-kind-badge" data-testid="acd-kind-badge">
                 {selected.kind}
               </span>
-              <span
-                className="acd-id acd-entry-id-pill"
-                data-testid="acd-entry-id"
-                title={selected.id}
-              >
-                {selected.id}
-              </span>
+              {isMajorCharacter(selected) ? (
+                <span className="acd-major-badge">MAJOR</span>
+              ) : null}
             </header>
             {nameError ? (
               <p

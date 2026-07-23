@@ -376,6 +376,12 @@ export function SectionPanel({
         label: 'Story Frame',
         surface: 'storyFrame · 四卡结构化看板',
       }
+    : field === 'codexEntries' && hasCustomBody
+      ? {
+          index: '03',
+          label: 'Codex 草稿',
+          surface: 'codex_entries · 结构化事实与 writer hard rules',
+        }
     : SECTION_PRESENTATION[field]
 
   const activeRevision =
@@ -561,8 +567,25 @@ export function SectionPanel({
         revisionLocked: markerLocked,
       })
     : customBody
+  // The V2 Story Frame and Codex are full Draft Viewer surfaces, not CM6
+  // section bodies with a decorative wrapper.  Keep this class boundary
+  // explicit so their title bar can follow the approved surface without
+  // changing the V1 sections that still use the compact header.
+  const structuredSurface = hasCustomBody && (
+    field === 'storyFrame' || field === 'codexEntries'
+  )
+  const structuredSurfaceClass = structuredSurface
+    ? ` aw-section-header-structured aw-section-header-${field}`
+    : ''
+  const structuredCanvasClass = structuredSurface
+    ? ` aw-section-canvas-structured aw-section-canvas-${field}`
+    : ''
   const renderedBody = hasCustomBody ? (
-    <div className="aw-section-annotation aw-section-custom-body">
+    <div className={[
+      'aw-section-annotation',
+      'aw-section-custom-body',
+      surfaceRewriteTarget ? 'aw-section-custom-body-with-revise' : '',
+    ].filter(Boolean).join(' ')}>
       {surfaceRewriteTarget
         ? <WorkshopRewriteSurface
             target={surfaceRewriteTarget}
@@ -604,7 +627,7 @@ export function SectionPanel({
 
   return (
     <>
-      <header className="aw-section-header" role="group">
+      <header className={`aw-section-header${structuredSurfaceClass}`} role="group">
         <span className="aw-section-index">
           {String(sectionIndex ?? Number(presentation.index)).padStart(2, '0')} / {String(sectionCount ?? 5).padStart(2, '0')}
         </span>
@@ -745,7 +768,7 @@ export function SectionPanel({
         )}
       </header>
       <div className="aw-slide-grid">
-        <div className="aw-section-canvas">
+        <div className={`aw-section-canvas${structuredCanvasClass}`}>
           {!collapsed && renderedBody}
         </div>
         <CommentRail
