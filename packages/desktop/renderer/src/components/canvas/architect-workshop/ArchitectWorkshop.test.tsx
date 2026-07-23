@@ -1325,6 +1325,8 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 
     expect(storyBoard).toHaveAttribute('data-readonly', 'true')
     expect(within(storyBoard).getByTestId('sf-input-theme_tone-theme')).toBeDisabled()
+    const draftViewer = container.querySelector<HTMLElement>('.aw-draft-viewer')!
+    expect(draftViewer).toHaveAttribute('data-active-section', 'storyFrame')
     const codexPanel = within(container).getByTestId('architect-codex-draft-panel')
     expect(codexPanel).toHaveAttribute('data-readonly', 'true')
     expect(codexPanel).toHaveAttribute('data-scroll-contract', 'none')
@@ -1334,6 +1336,26 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     expect(
       container.querySelector('[data-section="codexEntries"] .aw-cm-host'),
     ).toBeNull()
+
+    await userEvent.click(within(tablist).getByRole('tab', { name: 'Codex 草稿' }))
+    await waitFor(() => {
+      expect(draftViewer).toHaveAttribute('data-active-section', 'codexEntries')
+    })
+  })
+
+  it('lets the active V2 Codex workspace own its two surfaces instead of the Draft Viewer card', () => {
+    const here = dirname(fileURLToPath(import.meta.url))
+    const css = readFileSync(
+      join(here, '../../../styles/p1-additions.css'),
+      'utf8',
+    )
+
+    expect(css).toMatch(
+      /\.aw-draft-viewer\[data-active-section="codexEntries"\]\s*\{[^}]*border-color:\s*transparent[^}]*background:\s*transparent[^}]*box-shadow:\s*none/s,
+    )
+    expect(css).toMatch(
+      /\.aw-draft-viewer\[data-active-section="codexEntries"\]\s+\.aw-deck-head\s*\{[^}]*background:\s*transparent/s,
+    )
   })
 
   it('keeps invalid V2 Story raw fail-closed in view mode and exposes UPDATE_FIELD repair in edit mode', async () => {

@@ -555,6 +555,24 @@
   padding:0;
   overflow:hidden;
 }
+/* Codex is a two-surface workspace, not a prose sheet. The list and detail
+ * board carry their own boundaries, so the active Codex view must not inherit
+ * the all-section Draft Viewer card behind them. */
+.aw-draft-viewer[data-active-section="codexEntries"]{
+  border-color:transparent;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
+}
+.aw-draft-viewer[data-active-section="codexEntries"] .aw-deck-head{
+  background:transparent;
+}
+.aw-draft-viewer[data-active-section="codexEntries"]
+  .aw-section-slide[data-section="codexEntries"] .aw-section-header{
+  border-color:transparent;
+  border-radius:0;
+  background:transparent;
+}
 .aw-deck{
   position:relative;
   isolation:isolate;
