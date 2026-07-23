@@ -183,55 +183,60 @@
       transition: max-width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
     }
     
-    /* Titlebar */
-    .titlebar {
-      height: 40px;
-      background: rgba(20, 16, 14, 0.7);
+    /* Top App Header (Muses Titlebar Style) */
+    .app-header {
+      height: 48px;
+      background: #15110f;
       border-bottom: 1px solid var(--line);
       display: flex;
       align-items: center;
       justify-content: space-between;
       padding: 0 16px;
-      color: var(--text-3);
-      font-size: 12px;
-    }
-    .titlebar-logo {
-      font-weight: 600;
-      color: var(--brand-hot);
-      font-family: var(--serif);
-    }
-    .titlebar-path {
       color: var(--text-2);
-      font-weight: 500;
     }
-    .titlebar-meta {
+    .app-header-left {
       display: flex;
       align-items: center;
-      gap: 12px;
-    }
-    .status-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 2px 8px;
-      border: 1px solid rgba(16, 185, 129, 0.2);
-      border-radius: var(--r-pill);
-      background: var(--green-soft);
-      color: var(--green);
-      font-size: 10px;
-      font-family: var(--mono);
+      gap: 10px;
       font-weight: 600;
+      color: var(--text-1);
+      font-size: 14px;
     }
-    .status-dot {
-      width: 6px;
-      height: 6px;
+    .app-header-logo {
+      width: 16px;
+      height: 16px;
+      background: var(--brand);
+      border-radius: var(--r-xs);
+      display: inline-block;
+    }
+    .app-header-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      color: var(--text-3);
+    }
+    .app-header-icon {
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .app-header-icon:hover {
+      color: var(--text-1);
+    }
+    .profile-avatar {
+      width: 24px;
+      height: 24px;
       border-radius: 50%;
-      background: currentColor;
-    }
-    .meta-version {
-      font-family: var(--mono);
-      font-size: 10px;
-      color: var(--text-4);
+      border: 1px solid var(--line-strong);
+      background: var(--panel-2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--serif);
+      font-weight: 700;
+      font-size: 11px;
+      color: var(--brand-hot);
     }
 
     /* Workspace Main Area */
@@ -244,7 +249,7 @@
 
     /* Sidebar Wrapper (Left) */
     .sidebar-wrapper {
-      width: 220px;
+      width: 200px;
       border-right: 1px solid var(--line);
       background: rgba(42, 34, 32, 0.4);
       padding: 16px;
@@ -545,7 +550,7 @@
     /* Narrative Content Layout */
     .narrative-content {
       font-family: var(--serif);
-      font-size: 14.5px;
+      font-size: 14px;
       line-height: 1.8;
       color: var(--text-2);
     }
@@ -789,6 +794,36 @@
       align-self: flex-start;
       margin: 2px 0;
     }
+
+    /* Core Cost Grid Layout (Mocking generated image exactly) */
+    .cost-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .cost-cell {
+      background: rgba(0, 0, 0, 0.15);
+      border: 1px solid rgba(245, 158, 11, 0.15);
+      border-radius: var(--r-sm);
+      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .cost-cell-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-4);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .cost-cell-val {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--amber);
+    }
     .cost-amber {
       border-color: rgba(245, 158, 11, 0.25);
       background: var(--amber-soft);
@@ -875,160 +910,99 @@
       gap: 12px;
     }
 
-    /* Diagnostics Slot */
-    .rail-diag {
-      border: 1px dashed rgba(239, 68, 68, 0.4);
-      background: rgba(239, 68, 68, 0.05);
-      border-radius: var(--r-sm);
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .rail-diag-title {
+    /* Diagnostics Slot & Cards */
+    .rail-diag-header {
       font-family: var(--mono);
       font-size: 10px;
-      font-weight: 600;
-      color: #ef4444;
-      display: flex;
-      align-items: center;
-      gap: 6px;
+      color: var(--text-4);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 4px;
     }
-    .rail-diag-desc {
+    .diag-card {
+      border-radius: var(--r-sm);
+      padding: 12px;
       font-size: 11.5px;
-      font-weight: 600;
-      color: var(--text-1);
-      line-height: 1.4;
-    }
-    .rail-diag-detail {
-      font-size: 10.5px;
-      color: var(--text-3);
-      line-height: 1.4;
-    }
-    .rail-diag-btn {
-      align-self: flex-start;
-      margin-top: 4px;
-      font-size: 10px;
-      font-family: var(--sans);
-      padding: 3px 8px;
-      border: 1px solid rgba(225, 112, 104, 0.3);
-      color: var(--brand-hot);
-      background: transparent;
-      border-radius: var(--r-xs);
-      cursor: pointer;
-      transition: background 0.15s;
-    }
-    .rail-diag-btn:hover {
-      background: var(--brand-soft);
-    }
-
-    /* Comment Card */
-    .comment-card {
-      border: 1px solid var(--line);
-      background: rgba(42, 34, 32, 0.3);
-      border-radius: var(--r-sm);
-      padding: 12px;
-      cursor: pointer;
+      line-height: 1.45;
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+      gap: 6px;
     }
-    .comment-card:hover {
-      border-color: var(--brand-line);
-      background: rgba(42, 34, 32, 0.5);
+    .diag-card.error {
+      background: rgba(239, 68, 68, 0.05);
+      border: 1px solid rgba(239, 68, 68, 0.2);
     }
-    .comment-card.active-session {
-      border-color: var(--brand-line);
-      background: color-mix(in srgb, var(--brand) 7%, rgba(42, 34, 32, 0.3));
-      box-shadow: 0 4px 16px rgba(225, 112, 104, 0.08);
-    }
-    .comment-card.highlighted {
-      border-color: var(--amber);
+    .diag-card.warn {
       background: rgba(245, 158, 11, 0.05);
-      box-shadow: 0 0 8px rgba(245, 158, 11, 0.2);
+      border: 1px solid rgba(245, 158, 11, 0.2);
     }
-    .card-meta {
+    .diag-card.info {
+      background: rgba(59, 130, 246, 0.05);
+      border: 1px solid rgba(59, 130, 246, 0.2);
+    }
+    .diag-card-title {
+      font-weight: 600;
+      color: var(--text-1);
       display: flex;
       align-items: center;
       gap: 6px;
     }
-    .badge-warn {
-      font-family: var(--mono);
-      font-size: 9px;
-      font-weight: 600;
-      color: var(--amber);
-      background: var(--amber-soft);
-      padding: 1px 4px;
-      border-radius: 2px;
-    }
-    .badge-info {
-      font-family: var(--mono);
-      font-size: 9px;
-      font-weight: 600;
-      color: #3b82f6;
-      background: rgba(59, 130, 246, 0.1);
-      padding: 1px 4px;
-      border-radius: 2px;
-    }
-    .card-scope {
-      font-size: 10px;
-      color: var(--text-4);
-    }
-    .card-title {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-1);
-      margin: 0;
-    }
-    .card-desc {
-      font-size: 11px;
+    .diag-card-desc {
       color: var(--text-3);
-      margin: 0;
-      line-height: 1.4;
     }
-    .card-target {
-      font-family: var(--mono);
-      font-size: 9px;
-      color: var(--text-4);
-    }
-    .card-actions {
+    .diag-card-actions {
       display: flex;
-      justify-content: space-between;
-      align-items: center;
+      gap: 6px;
       margin-top: 4px;
-      border-top: 1px solid var(--line-faint);
-      padding-top: 8px;
     }
-    .card-btn {
-      font-size: 10px;
+    .diag-btn {
+      font-size: 9.5px;
       font-family: var(--sans);
+      padding: 2px 6px;
       border: 1px solid var(--line-strong);
+      border-radius: var(--r-xs);
       background: transparent;
       color: var(--text-3);
-      padding: 2px 8px;
-      border-radius: var(--r-xs);
       cursor: pointer;
-      transition: all 0.15s;
     }
-    .card-btn:hover {
+    .diag-btn:hover {
       color: var(--text-1);
       border-color: var(--text-3);
     }
-    .card-btn.primary {
-      border-color: var(--brand-line);
-      color: var(--brand-hot);
+
+    /* Diagnostics Card styled from Mockup Image */
+    .mockup-diag-card {
+      background: rgba(42, 34, 32, 0.3);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      cursor: pointer;
     }
-    .reviewing-tag {
-      display: inline-flex;
+    .mockup-diag-card:hover {
+      border-color: var(--brand-line);
+    }
+    .mockup-diag-card-header {
+      display: flex;
       align-items: center;
       gap: 6px;
-      color: var(--brand-hot);
+      font-family: var(--mono);
+      font-size: 9.5px;
+    }
+    .mockup-diag-card-title {
+      font-size: 11.5px;
       font-weight: 600;
-      font-size: 10px;
+      color: var(--text-1);
+    }
+    .mockup-diag-card-body {
+      font-size: 11px;
+      color: var(--text-3);
+      line-height: 1.4;
     }
 
-    /* Scrim Backdrop */
+    /* Scrim backdrop */
     .scrim {
       position: absolute;
       inset: 0;
@@ -1129,13 +1103,17 @@
   <div class="sandbox-container">
     <div class="app-frame" id="app-frame">
       
-      <!-- Titlebar -->
-      <div class="titlebar">
-        <div class="titlebar-logo">✦ Parnassus Workspace</div>
-        <div class="titlebar-path">《听潮录》 / Story Frame / 核心冲突与代价</div>
-        <div class="titlebar-meta">
-          <span class="status-pill"><span class="status-dot"></span>已审计</span>
-          <span class="meta-version">v2.0</span>
+      <!-- Top App Header -->
+      <div class="app-header">
+        <div class="app-header-left">
+          <span class="app-header-logo"></span>
+          <span>Muses</span>
+        </div>
+        <div class="app-header-right">
+          <div class="app-header-icon" title="通知">
+            <svg viewBox="0 0 16 16" fill="currentColor" style="width: 14px; height: 14px;"><path d="M8 16a2 2 0 0 0 2-2H6a2 2 0 0 0 2 2zM8 1.918l-.797.161A4.002 4.002 0 0 0 4 6c0 .628-.134 2.197-.459 3.742-.16.767-.376 1.566-.663 2.258h10.244c-.287-.692-.502-1.49-.663-2.258C12.134 8.197 12 6.628 12 6a4.002 4.002 0 0 0-3.203-3.92L8 1.917zM14.22 12c.223.447.481.801.78 1H1c.299-.199.557-.553.78-1C2.68 10.24 3 6.88 3 6c0-2.42 1.72-4.44 4.005-4.901a1 1 0 1 1 1.99 0A5.002 5.002 0 0 1 13 6c0 .88.32 4.24 1.22 6z"/></svg>
+          </div>
+          <div class="profile-avatar" title="kiala9">K</div>
         </div>
       </div>
 
@@ -1180,7 +1158,7 @@
           <!-- View Titlebar -->
           <div class="view-titlebar">
             <div class="breadcrumbs">
-              <span>Story Frame</span> &gt; <span class="active">核心冲突与代价</span>
+              <span>Codex</span> &gt; <span>Characters</span> &gt; <span class="active">Shen Zhaochuan & Wen Chaosheng</span>
             </div>
             <div class="view-mode-toggle">
               <button class="mode-btn active" id="btn-read-mode" onclick="setMode('read')">阅读</button>
@@ -1219,7 +1197,7 @@
                     沈照川全身大穴已被锁死，气海一片死寂。要想穿透血印大阵取走《溯光诀》，他必须暗中咬碎‘碎灵丹’，强行剥离禁锢，以经脉尽碎的代价点燃气海。
                   </div>
                   
-                  <p class="editable-paragraph">闻潮生以神识覆满阁楼。然而沈照川所过之处，灵气丝毫不变，守卫皆未生疑。沈照川深吸一口气，推开了尘封三载的藏卷阁重门。留给他的时间，只有雷云散去前的十五分钟。</p>
+                  <p class="editable-paragraph">闻潮生以神识覆满阁楼。然而沈照川所过之处，灵气丝丝毫未变，守卫皆未生疑。沈照川深吸一口气，推开了尘封三载的藏卷阁重门。留给他的时间，只有雷云散去前的十五分钟。</p>
                   
                   <div class="cost-container">
                     <div class="cost-title">核心代价 (Story Costs)</div>
@@ -1264,7 +1242,7 @@
                   <div class="stage-card">
                     <div class="stage-num">04 / 合</div>
                     <div class="stage-title">崩毁：残躯突围</div>
-                    <p class="stage-text">气海在破阵刹那狂暴爆发，冲散血印。沈照川怀揣残卷破窗而逃。阁内燃起熊熊烈火，闻潮生的怒吼声在风雷中炸响。沈照川遁入荒山，全身经脉已寸寸焦黑。</p>
+                    <p class="stage-text">气海在破阵刹那狂暴爆发，冲散血印。沈照川怀揣残卷破窗而逃。阁内燃起熊熊烈火，闻潮生的怒吼声在风雷中炸响。沈照川已携秘卷遁入黑夜，但他知道，自己仅剩最后一线生机。</p>
                   </div>
                 </div>
               </div>
@@ -1275,15 +1253,14 @@
               <div class="split-layout-container">
                 <!-- Left 70% Column -->
                 <div class="split-main">
-                  <h2 class="section-heading">方案 3 — 70/30 主次非等宽布局</h2>
-                  <p class="section-desc">推荐方案：主叙事流占据 70% 宽幅，具备舒适的视线焦点；30% 辅助栏呈现结构化数据与核心代价卡。右栏固定时，阅读面仍极其开阔。</p>
+                  <h2 class="section-heading">Character Outline: The Silent Scholar & The Tempest's Song</h2>
                   
                   <div class="narrative-content">
                     <p class="lead-prose">“若无法在惊蛰雷雨停息前带走《溯光诀》，听潮阁的万千怨魂将永沉海底。”</p>
                     
                     <div class="prose-section">
                       <h3>【核心博弈】 藏经阁暗夜之行</h3>
-                      <p class="editable-paragraph">大典之夜，暴雨倾盆。沈照川 <span class="char-tag">codex:character:shen</span> 潜入早已被闻潮生 <span class="char-tag">codex:character:wen</span> 神识彻底封锁的藏经阁。四周静立的三十六尊石像傀儡，皆连通了闻潮生的本命心灯。</p>
+                      <p class="editable-paragraph">大典之夜，暴雨倾盆。沈照川 <span class="char-tag">codex:character:shen</span> 潜入已被闻潮生 <span class="char-tag">codex:character:wen</span> 神识彻底封锁的藏经阁。四周静立的三十六尊石像傀儡，皆连通了闻潮生的本命心灯。</p>
                       
                       <div class="marker-highlight" id="marker-v3-1" data-comment-id="1" data-comment-label="世界一致性 · 冲突" data-comment-short="灵根问题" onclick="clickMarker(1)">
                         沈照川的气海灵根早已半废，若要解开阁中雷印，他必须逆行经脉，强行引动残留的一丝灵气。这意味着他在触碰法阵的瞬间，就会在闻潮生神识中暴露。
@@ -1297,30 +1274,54 @@
                 <!-- Right 30% Column -->
                 <div class="split-side">
                   <div class="side-block">
-                    <div class="side-block-header">参战实体 (Roles)</div>
+                    <div class="side-block-header">Featured Characters</div>
                     <div class="side-block-body">
-                      <div class="role-entry">
-                        <strong>对局发起人 (Protagonist)</strong>
-                        <span class="char-tag">codex:character:shen</span>
-                        <p>沈照川。灵根半废，隐藏身份重返宗门寻找灭门线索。</p>
+                      <div class="char-pill active" onclick="highlightCharacter('shen')">
+                        <span class="char-avatar">沈</span>
+                        <div class="role-entry">
+                          <span class="char-name">Shen Zhaochuan</span>
+                          <span class="char-id">codex:character:shen</span>
+                        </div>
                       </div>
-                      <div class="role-entry">
-                        <strong>拦截者 (Opponent)</strong>
-                        <span class="char-tag">codex:character:wen</span>
-                        <p>闻潮生。代理阁主，用铁腕手段监控听潮阁的一草一木。</p>
+                      <div class="char-pill" onclick="highlightCharacter('wen')">
+                        <span class="char-avatar">闻</span>
+                        <div class="role-entry">
+                          <span class="char-name">Wen Chaosheng</span>
+                          <span class="char-id">codex:character:wen</span>
+                        </div>
                       </div>
                     </div>
                   </div>
 
                   <div class="side-block cost-amber">
-                    <div class="side-block-header text-amber">核心代价 (Conflict Cost)</div>
+                    <div class="side-block-header text-amber">Core Cost</div>
                     <div class="side-block-body">
-                      <p>逆引经脉、强行突破血印大阵将造成以下不可逆损害：</p>
-                      <ul class="side-list">
-                        <li>残留气海彻底崩解，彻底绝后路</li>
-                        <li>经脉逆流导致肉身寿元缩减至百日</li>
-                        <li>石像连带心灯反噬，引来闻潮生全力一击</li>
-                      </ul>
+                      <div class="cost-grid">
+                        <div class="cost-cell">
+                          <span class="cost-cell-label">💰 气运</span>
+                          <span class="cost-cell-val">20</span>
+                        </div>
+                        <div class="cost-cell">
+                          <span class="cost-cell-label">⚡ 燃魂</span>
+                          <span class="cost-cell-val">15</span>
+                        </div>
+                        <div class="cost-cell">
+                          <span class="cost-cell-label">⚔️ 锋芒</span>
+                          <span class="cost-cell-val">10</span>
+                        </div>
+                        <div class="cost-cell">
+                          <span class="cost-cell-label">📖 秘传</span>
+                          <span class="cost-cell-val">15</span>
+                        </div>
+                        <div class="cost-cell">
+                          <span class="cost-cell-label">🛡️ 御敌</span>
+                          <span class="cost-cell-val">5</span>
+                        </div>
+                        <div class="cost-cell">
+                          <span class="cost-cell-label">❤️ 寿元</span>
+                          <span class="cost-cell-val">3m</span>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1330,10 +1331,10 @@
           </div>
         </div>
 
-        <!-- Right Comment Rail -->
+        <!-- Right Comment Rail (Diagnostics Style) -->
         <div class="comment-rail" id="comment-rail">
           <div class="rail-header">
-            <span>评论 (2)</span>
+            <span>Diagnostics</span>
             <button class="pin-btn pinned" id="btn-pin-rail" onclick="togglePinState()">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" style="width:11px; height:11px; transform: rotate(45deg);"><path d="M9.5 2.5l4 4-2 1-1.5 4.5-2-1L5 14l-1-1 3-3-1-2L10.5 6z"/></svg>
               <span id="pin-text">已固定</span>
@@ -1341,29 +1342,29 @@
           </div>
 
           <div class="rail-body">
-            <!-- Diagnostics Slot -->
-            <div class="rail-diag" id="rail-diag">
-              <div class="rail-diag-title">
+            
+            <!-- Diagnostics Error 1 -->
+            <div class="diag-card error" id="rail-diag">
+              <div class="diag-card-title" style="color: #ef4444;">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" style="width:12px; height:12px;"><path d="M8 1.8L14.5 13H1.5z M8 6v3.4 M8 11.4v.2"/></svg>
-                <span>rail-diagnostics · 异常审计段</span>
+                <span>Warning: State Conflict - Line 45</span>
               </div>
-              <div class="rail-diag-desc">
-                1 条 issue 的 section 为 <code>roles</code>（V2 规范拒绝接收）
+              <div class="diag-card-desc">
+                State vs Warning: State Conflict - Line 45. V2 只接受 <code>storyFrame</code>/<code>volumeMap</code>/<code>codexEntries</code> 原生审计段，<code>roles</code> 段落配置不接受。
               </div>
-              <div class="rail-diag-detail">
-                V2 仅允许 <code>storyFrame</code>、<code>volumeMap</code>、<code>codexEntries</code> 和 <code>pendingHooks</code>。该条已自动挂载至临时槽，不计入侧栏汇总。
+              <div class="diag-card-actions">
+                <button class="diag-btn" onclick="reAudit()">重新审计 ↻</button>
               </div>
-              <button class="rail-diag-btn" onclick="reAudit()">重新审计 ↻</button>
             </div>
 
-            <!-- Comment Card 1 (Related to active AI session) -->
-            <div class="comment-card active-session" id="comment-card-1" onclick="focusMarker(1)">
-              <div class="card-meta">
+            <!-- Diagnostics Card 1 (Related to active AI session) -->
+            <div class="mockup-diag-card active-session" id="comment-card-1" onclick="focusMarker(1)">
+              <div class="mockup-diag-card-header">
                 <span class="badge-warn">WARN</span>
-                <span class="card-scope">世界一致性</span>
+                <span class="card-scope">State Conflict</span>
               </div>
-              <h4 class="card-title">「气海完全碎裂」将导致卷五逻辑链断裂</h4>
-              <p class="card-desc">沈照川在卷五灵泉关需要借助残存气海微弱感应《溯光诀》。此处如果写“彻底碎裂”，后续逻辑无法合龙，建议改为“半废/濒临崩解”。</p>
+              <h4 class="mockup-diag-card-title">「气海完全碎裂」将导致卷五逻辑链断裂</h4>
+              <p class="mockup-diag-card-body">沈照川在卷五灵泉关需要感应《溯光诀》。此处如果写“彻底碎裂”，后续感知伏笔将失效。</p>
               <div class="card-target">codex:character:shen · data.currentState</div>
               <div class="card-actions">
                 <span class="reviewing-tag" id="card-1-status">
@@ -1374,14 +1375,14 @@
               </div>
             </div>
 
-            <!-- Comment Card 2 -->
-            <div class="comment-card" id="comment-card-2" onclick="focusMarker(2)">
-              <div class="card-meta">
+            <!-- Diagnostics Card 2 -->
+            <div class="mockup-diag-card" id="comment-card-2" onclick="focusMarker(2)">
+              <div class="mockup-diag-card-header">
                 <span class="badge-info">INFO</span>
-                <span class="card-scope">张力强化</span>
+                <span class="card-scope">Timeline Gap</span>
               </div>
-              <h4 class="card-title">闻潮生神识扫过的反应描述略平淡</h4>
-              <p class="card-desc">建议在沈照川倒茶时，增加一两句“热茶倒至杯沿、指关节泛白、水汽掩护眼神”的动作细节，强化心理战张力。</p>
+              <h4 class="mockup-diag-card-title">闻潮生神识扫过的反应描述略平淡</h4>
+              <p class="mockup-diag-card-body">建议在此处增加对巡逻队伍、照妖镜光影的描写，以烘托紧张气氛。</p>
               <div class="card-target">storyFrame · chapter3.conflict</div>
               <div class="card-actions">
                 <button class="card-btn primary" onclick="startMockRevision(2); event.stopPropagation();">AI 修订</button>
@@ -1570,7 +1571,7 @@
       activeCommentId = commentId;
       
       // Highlight the comment card
-      document.querySelectorAll('.comment-card').forEach(card => {
+      document.querySelectorAll('.mockup-diag-card').forEach(card => {
         card.classList.remove('highlighted');
       });
       const card = document.getElementById(`comment-card-${commentId}`);
@@ -1697,11 +1698,11 @@
     function reAudit() {
       const diag = document.getElementById('rail-diag');
       diag.innerHTML = `
-        <div class="rail-diag-title" style="color:var(--green)">
+        <div class="diag-card-title" style="color:var(--green)">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" style="width:12px; height:12px;"><path d="M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0zm-3.97-3.03a.75.75 0 0 0-1.08.022L7.477 9.417 5.384 7.323a.75.75 0 0 0-1.06 1.06L6.97 11.03a.75.75 0 0 0 1.079-.02l3.992-4.99a.75.75 0 0 0-.01-1.05z"/></svg>
           <span>审计通过</span>
         </div>
-        <div class="rail-diag-desc" style="font-size:11px;">
+        <div class="diag-card-desc" style="font-size:11px;">
           无异常格式审计段。结构化数据已完全对齐 V2 约束。
         </div>
       `;
