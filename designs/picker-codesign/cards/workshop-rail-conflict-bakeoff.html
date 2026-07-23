@@ -1,0 +1,1720 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Story Frame 核心冲突与代价 • 三方案高保真 Bakeoff</title>
+  <style>
+    /* Google Fonts import */
+    @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Serif:ital,wght@0,500;0,600;1,500&family=Noto+Serif+SC:wght@500;700&display=swap");
+
+    :root {
+      /* Base design tokens from Draft Viewer */
+      --app: #1c1917;
+      --film: #171311;
+      --panel: #2a2220;
+      --panel-2: #342d2a;
+      --panel-3: #211b19;
+      --text-1: #f5f5f4;
+      --text-2: #d6d3d1;
+      --text-3: #a8a29e;
+      --text-4: #78716c;
+      --line-faint: rgba(231, 229, 228, .07);
+      --line: rgba(231, 229, 228, .13);
+      --line-strong: rgba(231, 229, 228, .22);
+      --brand: #e17068;
+      --brand-hot: #fca5a5;
+      --brand-soft: rgba(225, 112, 104, .13);
+      --brand-line: rgba(225, 112, 104, .28);
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, .10);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, .10);
+      --gold: #e3b341;
+      --r-xs: 3px;
+      --r-sm: 5px;
+      --r-md: 8px;
+      --r-lg: 12px;
+      --r-pill: 999px;
+      --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      --serif: "IBM Plex Serif", "Noto Serif SC", "Songti SC", STSong, serif;
+      --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, "PingFang SC", monospace;
+      --shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.52);
+    }
+    
+    /* Global Reset & Body */
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--app);
+      color: var(--text-2);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.55;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+    
+    /* HUD Control Panel */
+    .sandbox-hud {
+      background: var(--panel-3);
+      border-bottom: 1px solid var(--line-strong);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+    }
+    .hud-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .hud-logo {
+      width: 28px;
+      height: 28px;
+      background: var(--brand);
+      color: var(--app);
+      font-family: var(--serif);
+      font-weight: 700;
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--r-sm);
+    }
+    .hud-title {
+      font-weight: 600;
+      font-size: 14px;
+      color: var(--text-1);
+    }
+    .hud-subtitle {
+      font-size: 11px;
+      color: var(--text-3);
+      margin-top: 2px;
+    }
+    .hud-subtitle code {
+      font-family: var(--mono);
+      color: var(--brand-hot);
+    }
+    .hud-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .control-group label {
+      font-size: 10px;
+      font-family: var(--mono);
+      color: var(--text-4);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .control-buttons {
+      display: flex;
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      overflow: hidden;
+      background: var(--film);
+    }
+    .hud-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-3);
+      padding: 5px 10px;
+      font-size: 11px;
+      cursor: pointer;
+      font-weight: 500;
+      transition: background 0.15s, color 0.15s;
+    }
+    .hud-btn:hover {
+      color: var(--text-1);
+      background: var(--surface-hover-subtle);
+    }
+    .hud-btn.active {
+      background: var(--brand-soft);
+      color: var(--brand-hot);
+      font-weight: 600;
+    }
+    .hud-badge {
+      font-family: var(--mono);
+      font-size: 10px;
+      background: var(--green-soft);
+      color: var(--green);
+      border: 1px solid rgba(16, 185, 129, 0.2);
+      padding: 3px 8px;
+      border-radius: var(--r-pill);
+    }
+
+    /* Sandbox Container & App Frame */
+    .sandbox-container {
+      flex: 1;
+      padding: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, rgba(225, 112, 104, 0.02) 0%, transparent 80%);
+    }
+    .app-frame {
+      width: 100%;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-lg);
+      background: 
+        repeating-linear-gradient(115deg, rgba(255,255,255,.01) 0 2px, transparent 2px 8px),
+        linear-gradient(160deg, #2a201c 0%, var(--film) 58%);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      height: 780px;
+      position: relative;
+      transition: max-width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    
+    /* Titlebar */
+    .titlebar {
+      height: 40px;
+      background: rgba(20, 16, 14, 0.7);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      color: var(--text-3);
+      font-size: 12px;
+    }
+    .titlebar-logo {
+      font-weight: 600;
+      color: var(--brand-hot);
+      font-family: var(--serif);
+    }
+    .titlebar-path {
+      color: var(--text-2);
+      font-weight: 500;
+    }
+    .titlebar-meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border: 1px solid rgba(16, 185, 129, 0.2);
+      border-radius: var(--r-pill);
+      background: var(--green-soft);
+      color: var(--green);
+      font-size: 10px;
+      font-family: var(--mono);
+      font-weight: 600;
+    }
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .meta-version {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-4);
+    }
+
+    /* Workspace Main Area */
+    .workspace-main {
+      flex: 1;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Sidebar Wrapper (Left) */
+    .sidebar-wrapper {
+      width: 220px;
+      border-right: 1px solid var(--line);
+      background: rgba(42, 34, 32, 0.4);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex-shrink: 0;
+      overflow-y: auto;
+      transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1), padding 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s;
+    }
+    .sidebar-wrapper.compact {
+      width: 56px;
+      padding: 12px 6px;
+      align-items: center;
+    }
+    .sidebar-wrapper.hidden {
+      width: 0px;
+      padding: 0;
+      border-right: none;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .sidebar-kicker {
+      font-size: 10px;
+      font-family: var(--mono);
+      color: var(--text-4);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 4px;
+    }
+    .compact .sidebar-kicker,
+    .compact .sidebar-section-title {
+      display: none;
+    }
+
+    .sidebar-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      width: 100%;
+    }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 10px;
+      border-radius: var(--r-sm);
+      color: var(--text-3);
+      text-decoration: none;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav-item:hover {
+      background: var(--brand-soft);
+      color: var(--text-1);
+    }
+    .nav-item.active {
+      background: var(--brand-soft);
+      color: var(--brand-hot);
+      border: 1px solid var(--brand-line);
+    }
+    .nav-icon {
+      font-family: var(--mono);
+      font-weight: 600;
+      font-size: 11px;
+      color: var(--brand);
+      width: 20px;
+      height: 20px;
+      background: rgba(225, 112, 104, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .nav-text {
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .compact .nav-text {
+      display: none;
+    }
+
+    .sidebar-section-title {
+      font-size: 10px;
+      font-family: var(--mono);
+      color: var(--text-4);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-top: 12px;
+      border-top: 1px solid var(--line-faint);
+      padding-top: 12px;
+    }
+    
+    .sidebar-characters {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 100%;
+    }
+    .char-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px;
+      border-radius: var(--r-sm);
+      background: rgba(255, 255, 255, 0.02);
+      border: 1px solid var(--line);
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      width: 100%;
+    }
+    .char-pill:hover, .char-pill.active {
+      background: rgba(227, 179, 65, 0.05);
+      border-color: rgba(227, 179, 65, 0.25);
+    }
+    .char-avatar {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: rgba(227, 179, 65, 0.1);
+      border: 1px solid rgba(227, 179, 65, 0.3);
+      color: var(--gold);
+      font-family: var(--serif);
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+    .char-name {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-2);
+      white-space: nowrap;
+    }
+    .compact .char-name, .compact .char-id {
+      display: none;
+    }
+    .char-id {
+      font-family: var(--mono);
+      font-size: 9px;
+      color: var(--text-4);
+      margin-left: auto;
+    }
+
+    /* View Board (Center Workspace) */
+    .view-board {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      background: var(--panel-3);
+      position: relative;
+    }
+    
+    /* View Titlebar */
+    .view-titlebar {
+      height: 48px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      background: linear-gradient(90deg, rgba(52, 45, 42, 0.3), rgba(28, 23, 21, 0.3));
+    }
+    .breadcrumbs {
+      font-size: 12px;
+      color: var(--text-3);
+    }
+    .breadcrumbs span.active {
+      color: var(--text-1);
+      font-weight: 600;
+    }
+    .view-mode-toggle {
+      display: flex;
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      overflow: hidden;
+    }
+    .mode-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-4);
+      padding: 4px 12px;
+      font-size: 11px;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    .mode-btn.active {
+      background: var(--line-strong);
+      color: var(--text-1);
+    }
+
+    /* Revise Toolbar (AI Revision Anchor Banner) */
+    .revise-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 20px;
+      border-bottom: 1px solid var(--brand-line);
+      background: linear-gradient(90deg, rgba(225, 112, 104, 0.14), rgba(42, 34, 32, 0.7));
+      animation: fadeIn 0.3s ease;
+    }
+    .revise-status-spin {
+      width: 10px;
+      height: 10px;
+      border: 1.5px solid rgba(255,255,255,.2);
+      border-top-color: var(--brand-hot);
+      border-radius: 50%;
+      animation: spin 0.85s linear infinite;
+      flex-shrink: 0;
+    }
+    .revise-desc {
+      font-size: 11px;
+      color: var(--text-2);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .revise-desc strong {
+      color: var(--brand-hot);
+      font-weight: 600;
+    }
+    .revise-desc code {
+      font-family: var(--mono);
+      color: var(--text-4);
+      background: rgba(0,0,0,0.2);
+      padding: 2px 4px;
+      border-radius: var(--r-xs);
+    }
+    .revise-actions {
+      display: flex;
+      gap: 6px;
+    }
+    .revise-btn {
+      font-size: 10.5px;
+      font-family: var(--sans);
+      font-weight: 600;
+      padding: 3px 8px;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-xs);
+      background: transparent;
+      color: var(--text-2);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .revise-btn:hover {
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-1);
+    }
+    .revise-btn.accept {
+      border-color: rgba(16, 185, 129, 0.4);
+      color: var(--green);
+      background: var(--green-soft);
+    }
+    .revise-btn.accept:hover {
+      background: rgba(16, 185, 129, 0.2);
+    }
+    .revise-btn.reject {
+      border-color: var(--brand-line);
+      color: var(--brand-hot);
+    }
+
+    /* Variant Panel Views */
+    .variant-content-wrapper {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px;
+    }
+    .variant-panel {
+      height: 100%;
+    }
+    
+    .story-doc-container {
+      max-width: 800px;
+      margin: 0 auto;
+    }
+    
+    .section-heading {
+      font-family: var(--serif);
+      font-size: 20px;
+      color: var(--text-1);
+      margin: 0 0 6px 0;
+      font-weight: 600;
+    }
+    .section-desc {
+      font-size: 12px;
+      color: var(--text-3);
+      margin: 0 0 24px 0;
+      line-height: 1.4;
+    }
+
+    /* Narrative Content Layout */
+    .narrative-content {
+      font-family: var(--serif);
+      font-size: 14.5px;
+      line-height: 1.8;
+      color: var(--text-2);
+    }
+    .narrative-content p {
+      margin: 0 0 16px 0;
+      text-indent: 2em;
+    }
+    
+    .char-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-line);
+      color: var(--brand-hot);
+      padding: 1px 6px;
+      border-radius: var(--r-pill);
+      vertical-align: middle;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      margin: 0 2px;
+    }
+
+    /* Marker Highlight Component */
+    .marker-highlight {
+      position: relative;
+      background: rgba(225, 112, 104, 0.07);
+      border-left: 3px solid var(--brand);
+      padding: 12px 16px;
+      margin: 20px 0;
+      border-radius: 0 var(--r-md) var(--r-md) 0;
+      font-style: italic;
+      color: var(--text-1);
+      cursor: pointer;
+      transition: background 0.2s, box-shadow 0.2s;
+    }
+    .marker-highlight:hover {
+      background: rgba(225, 112, 104, 0.12);
+      box-shadow: inset 0 0 0 1px var(--brand-line);
+    }
+    .marker-highlight.active {
+      background: rgba(225, 112, 104, 0.15);
+      box-shadow: 0 0 0 2px var(--brand);
+    }
+    .marker-highlight::after {
+      content: attr(data-comment-label);
+      position: absolute;
+      top: -8px;
+      right: 12px;
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 600;
+      background: var(--panel);
+      color: var(--brand-hot);
+      border: 1px solid var(--brand-line);
+      padding: 1px 6px;
+      border-radius: var(--r-pill);
+      font-style: normal;
+    }
+    
+    .editable-paragraph {
+      transition: border 0.2s, background 0.2s;
+    }
+    body[data-mode="edit"] .editable-paragraph {
+      border: 1px dashed rgba(225, 112, 104, 0.3);
+      padding: 4px;
+      border-radius: var(--r-sm);
+      cursor: text;
+      background: rgba(225, 112, 104, 0.02);
+    }
+    body[data-mode="edit"] .editable-paragraph:hover {
+      background: rgba(225, 112, 104, 0.05);
+      border-color: var(--brand);
+    }
+
+    /* Cost Box */
+    .cost-container {
+      margin: 24px 0;
+      border: 1px solid rgba(245, 158, 11, 0.25);
+      background: var(--amber-soft);
+      border-radius: var(--r-md);
+      padding: 16px;
+    }
+    .cost-title {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--amber);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .cost-title::before {
+      content: "✦";
+      color: var(--amber);
+    }
+    .cost-body {
+      font-family: var(--serif);
+      font-size: 13.5px;
+      line-height: 1.7;
+      color: var(--text-2);
+    }
+
+    /* Variant 2: Horizontal Stage Card Layout */
+    .stage-scroll-container {
+      display: flex;
+      gap: 16px;
+      overflow-x: auto;
+      padding: 8px 4px 16px 4px;
+      scroll-snap-type: x mandatory;
+      scrollbar-width: thin;
+      scrollbar-color: var(--line-strong) transparent;
+      flex: 1;
+      min-height: 400px;
+    }
+    .stage-card {
+      flex: 0 0 300px;
+      border: 1px solid var(--line);
+      background: rgba(42, 34, 32, 0.3);
+      border-radius: var(--r-lg);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      scroll-snap-align: start;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+      transition: border-color 0.2s, transform 0.2s;
+    }
+    .stage-card:hover {
+      border-color: var(--brand-line);
+      transform: translateY(-2px);
+    }
+    .stage-num {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--brand-hot);
+      margin-bottom: 8px;
+    }
+    .stage-title {
+      font-family: var(--serif);
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-1);
+      margin-bottom: 12px;
+    }
+    .stage-text {
+      font-family: var(--serif);
+      font-size: 13px;
+      line-height: 1.7;
+      color: var(--text-2);
+      flex: 1;
+      margin: 0 0 16px 0;
+    }
+    .stage-cost-pill {
+      font-size: 11px;
+      background: var(--amber-soft);
+      border: 1px dashed rgba(245, 158, 11, 0.3);
+      color: var(--amber);
+      padding: 8px;
+      border-radius: var(--r-sm);
+      line-height: 1.4;
+    }
+
+    /* Variant 3: 70/30 Split Layout */
+    .split-layout-container {
+      display: flex;
+      gap: 24px;
+      height: 100%;
+    }
+    .split-main {
+      flex: 7;
+      min-width: 0;
+    }
+    .split-side {
+      flex: 3;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 220px;
+    }
+    
+    .prose-section h3 {
+      font-family: var(--serif);
+      font-size: 16px;
+      color: var(--text-1);
+      margin: 24px 0 12px 0;
+    }
+    .lead-prose {
+      font-size: 14px;
+      line-height: 1.7;
+      color: var(--text-3);
+      font-style: italic;
+      border-left: 2px solid var(--line-strong);
+      padding-left: 12px;
+      margin-bottom: 20px;
+      text-indent: 0 !important;
+    }
+
+    .side-block {
+      background: rgba(42, 34, 32, 0.3);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      overflow: hidden;
+    }
+    .side-block-header {
+      background: rgba(20, 16, 14, 0.4);
+      padding: 8px 12px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--text-3);
+      border-bottom: 1px solid var(--line);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .side-block-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .role-entry {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .role-entry strong {
+      font-size: 11px;
+      color: var(--text-3);
+    }
+    .role-entry p {
+      margin: 2px 0 0 0;
+      font-size: 11px;
+      color: var(--text-4);
+      line-height: 1.4;
+    }
+    .role-entry .char-tag {
+      align-self: flex-start;
+      margin: 2px 0;
+    }
+    .cost-amber {
+      border-color: rgba(245, 158, 11, 0.25);
+      background: var(--amber-soft);
+    }
+    .text-amber {
+      color: var(--amber) !important;
+    }
+    .side-list {
+      margin: 0;
+      padding-left: 16px;
+      font-size: 11.5px;
+      color: var(--text-2);
+      line-height: 1.6;
+    }
+    .side-list li {
+      margin-bottom: 4px;
+    }
+
+    /* Comment Rail Wrapper (Right) */
+    .comment-rail {
+      width: 280px;
+      border-left: 1px solid var(--line);
+      background: rgba(24, 19, 17, 0.85);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      overflow-y: auto;
+      z-index: 10;
+      transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1), border-left 0.3s, opacity 0.2s;
+    }
+    .comment-rail.overlay {
+      position: absolute;
+      right: 0;
+      top: 48px;
+      bottom: 0;
+      box-shadow: -8px 0 32px rgba(0,0,0,0.5);
+      background: rgba(24, 19, 17, 0.96);
+      z-index: 100;
+    }
+    .comment-rail.closed {
+      width: 0px;
+      border-left: none;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .rail-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--text-2);
+      font-weight: 600;
+    }
+    .pin-btn {
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: var(--r-xs);
+      color: var(--text-3);
+      font-size: 10px;
+      font-family: var(--sans);
+      padding: 3px 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .pin-btn:hover {
+      color: var(--text-1);
+      border-color: var(--line-strong);
+    }
+    .pin-btn.pinned {
+      border-color: var(--brand-line);
+      color: var(--brand-hot);
+      background: var(--brand-soft);
+    }
+
+    .rail-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Diagnostics Slot */
+    .rail-diag {
+      border: 1px dashed rgba(239, 68, 68, 0.4);
+      background: rgba(239, 68, 68, 0.05);
+      border-radius: var(--r-sm);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .rail-diag-title {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 600;
+      color: #ef4444;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .rail-diag-desc {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-1);
+      line-height: 1.4;
+    }
+    .rail-diag-detail {
+      font-size: 10.5px;
+      color: var(--text-3);
+      line-height: 1.4;
+    }
+    .rail-diag-btn {
+      align-self: flex-start;
+      margin-top: 4px;
+      font-size: 10px;
+      font-family: var(--sans);
+      padding: 3px 8px;
+      border: 1px solid rgba(225, 112, 104, 0.3);
+      color: var(--brand-hot);
+      background: transparent;
+      border-radius: var(--r-xs);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .rail-diag-btn:hover {
+      background: var(--brand-soft);
+    }
+
+    /* Comment Card */
+    .comment-card {
+      border: 1px solid var(--line);
+      background: rgba(42, 34, 32, 0.3);
+      border-radius: var(--r-sm);
+      padding: 12px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+    }
+    .comment-card:hover {
+      border-color: var(--brand-line);
+      background: rgba(42, 34, 32, 0.5);
+    }
+    .comment-card.active-session {
+      border-color: var(--brand-line);
+      background: color-mix(in srgb, var(--brand) 7%, rgba(42, 34, 32, 0.3));
+      box-shadow: 0 4px 16px rgba(225, 112, 104, 0.08);
+    }
+    .comment-card.highlighted {
+      border-color: var(--amber);
+      background: rgba(245, 158, 11, 0.05);
+      box-shadow: 0 0 8px rgba(245, 158, 11, 0.2);
+    }
+    .card-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .badge-warn {
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 600;
+      color: var(--amber);
+      background: var(--amber-soft);
+      padding: 1px 4px;
+      border-radius: 2px;
+    }
+    .badge-info {
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 600;
+      color: #3b82f6;
+      background: rgba(59, 130, 246, 0.1);
+      padding: 1px 4px;
+      border-radius: 2px;
+    }
+    .card-scope {
+      font-size: 10px;
+      color: var(--text-4);
+    }
+    .card-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-1);
+      margin: 0;
+    }
+    .card-desc {
+      font-size: 11px;
+      color: var(--text-3);
+      margin: 0;
+      line-height: 1.4;
+    }
+    .card-target {
+      font-family: var(--mono);
+      font-size: 9px;
+      color: var(--text-4);
+    }
+    .card-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 4px;
+      border-top: 1px solid var(--line-faint);
+      padding-top: 8px;
+    }
+    .card-btn {
+      font-size: 10px;
+      font-family: var(--sans);
+      border: 1px solid var(--line-strong);
+      background: transparent;
+      color: var(--text-3);
+      padding: 2px 8px;
+      border-radius: var(--r-xs);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .card-btn:hover {
+      color: var(--text-1);
+      border-color: var(--text-3);
+    }
+    .card-btn.primary {
+      border-color: var(--brand-line);
+      color: var(--brand-hot);
+    }
+    .reviewing-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--brand-hot);
+      font-weight: 600;
+      font-size: 10px;
+    }
+
+    /* Scrim Backdrop */
+    .scrim {
+      position: absolute;
+      inset: 0;
+      background: rgba(0,0,0,0.5);
+      z-index: 90;
+      display: none;
+      animation: fadeIn 0.2s ease;
+    }
+    
+    /* Animations */
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    .spinner {
+      width: 9px;
+      height: 9px;
+      border: 1.2px solid rgba(225, 112, 104, 0.2);
+      border-top-color: var(--brand);
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+
+    /* Viewport Simulator sizing classes */
+    .app-frame.pc-view {
+      max-width: 1440px;
+    }
+    .app-frame.tablet-view {
+      max-width: 1024px;
+    }
+    .app-frame.mobile-view {
+      max-width: 768px;
+    }
+
+    /* Responsive fallbacks built in CSS */
+    @media (max-width: 1000px) {
+      .split-layout-container {
+        flex-direction: column;
+      }
+      .split-side {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body data-mode="read">
+
+  <!-- HUD Dashboard (Bakeoff Controls) -->
+  <div class="sandbox-hud">
+    <div class="hud-left">
+      <div class="hud-logo">M</div>
+      <div>
+        <div class="hud-title">Story Frame 核心冲突与代价 • UI 方案评测 (Bakeoff)</div>
+        <div class="hud-subtitle">当前方案: <code id="active-variant-indicator">方案 3: 70/30 主次 Layout</code></div>
+      </div>
+    </div>
+    <div class="hud-controls">
+      <div class="control-group">
+        <label>评测方案</label>
+        <div class="control-buttons" id="btn-variants">
+          <button class="hud-btn" data-val="1">方案 1: 纵向 Narrative</button>
+          <button class="hud-btn" data-val="2">方案 2: 横滑 Boards</button>
+          <button class="hud-btn active" data-val="3">方案 3: 70/30 主次</button>
+        </div>
+      </div>
+      <div class="control-group">
+        <label>左侧栏模式</label>
+        <div class="control-buttons" id="btn-sidebar">
+          <button class="hud-btn active" data-val="expanded">展开</button>
+          <button class="hud-btn" data-val="compact">紧凑</button>
+          <button class="hud-btn" data-val="hidden">收起</button>
+        </div>
+      </div>
+      <div class="control-group">
+        <label>评论栏状态</label>
+        <div class="control-buttons" id="btn-rail">
+          <button class="hud-btn active" data-val="pinned">已固定</button>
+          <button class="hud-btn" data-val="overlay">悬浮</button>
+          <button class="hud-btn" data-val="closed">关闭</button>
+        </div>
+      </div>
+      <div class="control-group">
+        <label>模拟视口</label>
+        <div class="control-buttons" id="btn-viewport">
+          <button class="hud-btn active" data-val="1440">1440px</button>
+          <button class="hud-btn" data-val="1024">1024px</button>
+          <button class="hud-btn" data-val="768">768px</button>
+        </div>
+      </div>
+    </div>
+    <div class="hud-badge">Interactive Live</div>
+  </div>
+
+  <!-- Sandbox Wrapper -->
+  <div class="sandbox-container">
+    <div class="app-frame" id="app-frame">
+      
+      <!-- Titlebar -->
+      <div class="titlebar">
+        <div class="titlebar-logo">✦ Parnassus Workspace</div>
+        <div class="titlebar-path">《听潮录》 / Story Frame / 核心冲突与代价</div>
+        <div class="titlebar-meta">
+          <span class="status-pill"><span class="status-dot"></span>已审计</span>
+          <span class="meta-version">v2.0</span>
+        </div>
+      </div>
+
+      <!-- Workspace Main -->
+      <div class="workspace-main">
+        
+        <!-- Left Sidebar -->
+        <div class="sidebar-wrapper" id="sidebar-wrapper">
+          <div class="sidebar-kicker">Codex 树</div>
+          <div class="sidebar-nav">
+            <a class="nav-item active">
+              <span class="nav-icon">SF</span>
+              <span class="nav-text">Story Frame</span>
+            </a>
+            <a class="nav-item">
+              <span class="nav-icon">VM</span>
+              <span class="nav-text">卷纲 (Volume Map)</span>
+            </a>
+            <a class="nav-item">
+              <span class="nav-icon">CE</span>
+              <span class="nav-text">Codex 草稿</span>
+            </a>
+          </div>
+          
+          <div class="sidebar-section-title">本幕角色</div>
+          <div class="sidebar-characters">
+            <div class="char-pill active" onclick="highlightCharacter('shen')">
+              <span class="char-avatar">沈</span>
+              <span class="char-name">沈照川</span>
+              <span class="char-id">codex:character:shen</span>
+            </div>
+            <div class="char-pill" onclick="highlightCharacter('wen')">
+              <span class="char-avatar">闻</span>
+              <span class="char-name">闻潮生</span>
+              <span class="char-id">codex:character:wen</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Center View Board -->
+        <div class="view-board" id="view-board">
+          <!-- View Titlebar -->
+          <div class="view-titlebar">
+            <div class="breadcrumbs">
+              <span>Story Frame</span> &gt; <span class="active">核心冲突与代价</span>
+            </div>
+            <div class="view-mode-toggle">
+              <button class="mode-btn active" id="btn-read-mode" onclick="setMode('read')">阅读</button>
+              <button class="mode-btn" id="btn-edit-mode" onclick="setMode('edit')">编辑</button>
+            </div>
+          </div>
+
+          <!-- AI Revise Toolbar / Anchor Banner -->
+          <div class="revise-toolbar" id="revise-toolbar">
+            <div class="revise-status-spin"></div>
+            <div class="revise-desc">
+              <strong>AI 修订建议已就绪</strong>
+              <code>codex:character:shen · data.currentState</code>
+            </div>
+            <div class="revise-actions">
+              <button class="revise-btn accept" onclick="acceptRevision()">接受修改</button>
+              <button class="revise-btn reject" onclick="rejectRevision()">放弃并还原</button>
+              <button class="revise-btn retry" onclick="simulateAIRetry()">重试生成</button>
+              <button class="revise-btn diff" onclick="toggleOriginalText()">看原文</button>
+            </div>
+          </div>
+
+          <!-- Dynamic Variant Contents -->
+          <div class="variant-content-wrapper">
+            
+            <!-- Variant 1: Continuous Vertical Narrative -->
+            <div class="variant-panel" id="variant-1" style="display:none;">
+              <div class="story-doc-container">
+                <h2 class="section-heading">方案 1 — 连续纵向 Narrative 布局</h2>
+                <p class="section-desc">叙事流自上而下，将人物行动、气海阵法博弈融为一体。大面积段落配合关键冲突的标志高亮，突出故事连续性。</p>
+                
+                <div class="narrative-content">
+                  <p class="editable-paragraph">听潮阁大典当夜，暴雨倾盆。沈照川 <span class="char-tag">codex:character:shen</span> 以验尸役夫的哑巴身份摸回内门。他的宿敌闻潮生 <span class="char-tag">codex:character:wen</span>，此时正端坐在试剑高台上，冷酷注视着底下往来的人群。阁主早已暗下密令：封死藏经阁，暗中张开雷火‘血印大阵’，有触碰秘笈者，杀无赦。</p>
+                  
+                  <div class="marker-highlight" id="marker-v1-1" data-comment-id="1" data-comment-label="世界一致性 · 冲突" data-comment-short="灵根问题" onclick="clickMarker(1)">
+                    沈照川全身大穴已被锁死，气海一片死寂。要想穿透血印大阵取走《溯光诀》，他必须暗中咬碎‘碎灵丹’，强行剥离禁锢，以经脉尽碎的代价点燃气海。
+                  </div>
+                  
+                  <p class="editable-paragraph">闻潮生以神识覆满阁楼。然而沈照川所过之处，灵气丝毫不变，守卫皆未生疑。沈照川深吸一口气，推开了尘封三载的藏卷阁重门。留给他的时间，只有雷云散去前的十五分钟。</p>
+                  
+                  <div class="cost-container">
+                    <div class="cost-title">核心代价 (Story Costs)</div>
+                    <div class="cost-body">
+                      强行以残碎经脉开启气海，狂暴的灵力将在突围后瞬间反噬。沈照川虽能保住《溯光诀》，但其气海灵根将终生不可逆碎裂，寿元折半，此后再无法动用本命灵剑。
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Variant 2: Horizontal Scrolling Stage Boards -->
+            <div class="variant-panel" id="variant-2" style="display:none;">
+              <div class="story-doc-container" style="height: 100%; display: flex; flex-direction: column;">
+                <h2 class="section-heading">方案 2 — 横滑 Stage Boards 布局</h2>
+                <p class="section-desc">将核心冲突的四个关键节奏（起承转合）以卡片形式横向排开。支持平滑滚屏，适合分幕式剧场设定对照。</p>
+                
+                <div class="stage-scroll-container">
+                  <div class="stage-card">
+                    <div class="stage-num">01 / 起</div>
+                    <div class="stage-title">潜山：绝灵藏息</div>
+                    <p class="stage-text">沈照川 <span class="char-tag">codex:character:shen</span> 躲在死人棺中混入山门。闻潮生 <span class="char-tag">codex:character:wen</span> 手下的戒律长老手执‘破妄镜’逐一照验。沈照川强压经脉，伪装出凡人尸臭，顺利过关。</p>
+                    <div class="stage-cost-pill">代价: 提前吞服腐髓粉，体内灵气完全寂灭。</div>
+                  </div>
+                  
+                  <div class="stage-card">
+                    <div class="stage-num">02 / 承</div>
+                    <div class="stage-title">试探：侧厅惊魂</div>
+                    <p class="stage-text">闻潮生突然现身侧厅，神识威压犹如万钧重担压向沈照川。沈照川低头倒茶，手腕稳健，任凭内腑被震出暗伤，面部肌肉无丝毫抽动。</p>
+                    <div class="marker-highlight" id="marker-v2-1" data-comment-id="1" data-comment-label="世界一致性" data-comment-short="灵根问题" onclick="clickMarker(1)">
+                      沈照川在此处展现的惊人定力引起了闻潮生的暗中怀疑，后者随即调遣暗哨密探藏经阁。
+                    </div>
+                  </div>
+
+                  <div class="stage-card">
+                    <div class="stage-num">03 / 转</div>
+                    <div class="stage-title">夺卷：血印大阵</div>
+                    <p class="stage-text">雷暴降临，沈照川孤身入阁。血印阵法红光流转，极难解开。他掏出本命长生锁，以秘法将其逆炼为破阵符，强行插向锁扣。</p>
+                    <div class="stage-cost-pill">代价: 捏碎长生锁，放弃仅剩的仙道气运。</div>
+                  </div>
+
+                  <div class="stage-card">
+                    <div class="stage-num">04 / 合</div>
+                    <div class="stage-title">崩毁：残躯突围</div>
+                    <p class="stage-text">气海在破阵刹那狂暴爆发，冲散血印。沈照川怀揣残卷破窗而逃。阁内燃起熊熊烈火，闻潮生的怒吼声在风雷中炸响。沈照川遁入荒山，全身经脉已寸寸焦黑。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Variant 3: 70/30 Primary-Secondary Layout -->
+            <div class="variant-panel" id="variant-3">
+              <div class="split-layout-container">
+                <!-- Left 70% Column -->
+                <div class="split-main">
+                  <h2 class="section-heading">方案 3 — 70/30 主次非等宽布局</h2>
+                  <p class="section-desc">推荐方案：主叙事流占据 70% 宽幅，具备舒适的视线焦点；30% 辅助栏呈现结构化数据与核心代价卡。右栏固定时，阅读面仍极其开阔。</p>
+                  
+                  <div class="narrative-content">
+                    <p class="lead-prose">“若无法在惊蛰雷雨停息前带走《溯光诀》，听潮阁的万千怨魂将永沉海底。”</p>
+                    
+                    <div class="prose-section">
+                      <h3>【核心博弈】 藏经阁暗夜之行</h3>
+                      <p class="editable-paragraph">大典之夜，暴雨倾盆。沈照川 <span class="char-tag">codex:character:shen</span> 潜入早已被闻潮生 <span class="char-tag">codex:character:wen</span> 神识彻底封锁的藏经阁。四周静立的三十六尊石像傀儡，皆连通了闻潮生的本命心灯。</p>
+                      
+                      <div class="marker-highlight" id="marker-v3-1" data-comment-id="1" data-comment-label="世界一致性 · 冲突" data-comment-short="灵根问题" onclick="clickMarker(1)">
+                        沈照川的气海灵根早已半废，若要解开阁中雷印，他必须逆行经脉，强行引动残留的一丝灵气。这意味着他在触碰法阵的瞬间，就会在闻潮生神识中暴露。
+                      </div>
+                      
+                      <p class="editable-paragraph">他只有不到一刻钟的破阵时间。雷鸣掩盖了法阵崩溃的声响，但石像双眸的红光已然亮起。沈照川面色惨白，手指飞速变幻结印。</p>
+                    </div>
+                  </div>
+                </div>
+                
+                <!-- Right 30% Column -->
+                <div class="split-side">
+                  <div class="side-block">
+                    <div class="side-block-header">参战实体 (Roles)</div>
+                    <div class="side-block-body">
+                      <div class="role-entry">
+                        <strong>对局发起人 (Protagonist)</strong>
+                        <span class="char-tag">codex:character:shen</span>
+                        <p>沈照川。灵根半废，隐藏身份重返宗门寻找灭门线索。</p>
+                      </div>
+                      <div class="role-entry">
+                        <strong>拦截者 (Opponent)</strong>
+                        <span class="char-tag">codex:character:wen</span>
+                        <p>闻潮生。代理阁主，用铁腕手段监控听潮阁的一草一木。</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="side-block cost-amber">
+                    <div class="side-block-header text-amber">核心代价 (Conflict Cost)</div>
+                    <div class="side-block-body">
+                      <p>逆引经脉、强行突破血印大阵将造成以下不可逆损害：</p>
+                      <ul class="side-list">
+                        <li>残留气海彻底崩解，彻底绝后路</li>
+                        <li>经脉逆流导致肉身寿元缩减至百日</li>
+                        <li>石像连带心灯反噬，引来闻潮生全力一击</li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Right Comment Rail -->
+        <div class="comment-rail" id="comment-rail">
+          <div class="rail-header">
+            <span>评论 (2)</span>
+            <button class="pin-btn pinned" id="btn-pin-rail" onclick="togglePinState()">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" style="width:11px; height:11px; transform: rotate(45deg);"><path d="M9.5 2.5l4 4-2 1-1.5 4.5-2-1L5 14l-1-1 3-3-1-2L10.5 6z"/></svg>
+              <span id="pin-text">已固定</span>
+            </button>
+          </div>
+
+          <div class="rail-body">
+            <!-- Diagnostics Slot -->
+            <div class="rail-diag" id="rail-diag">
+              <div class="rail-diag-title">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" style="width:12px; height:12px;"><path d="M8 1.8L14.5 13H1.5z M8 6v3.4 M8 11.4v.2"/></svg>
+                <span>rail-diagnostics · 异常审计段</span>
+              </div>
+              <div class="rail-diag-desc">
+                1 条 issue 的 section 为 <code>roles</code>（V2 规范拒绝接收）
+              </div>
+              <div class="rail-diag-detail">
+                V2 仅允许 <code>storyFrame</code>、<code>volumeMap</code>、<code>codexEntries</code> 和 <code>pendingHooks</code>。该条已自动挂载至临时槽，不计入侧栏汇总。
+              </div>
+              <button class="rail-diag-btn" onclick="reAudit()">重新审计 ↻</button>
+            </div>
+
+            <!-- Comment Card 1 (Related to active AI session) -->
+            <div class="comment-card active-session" id="comment-card-1" onclick="focusMarker(1)">
+              <div class="card-meta">
+                <span class="badge-warn">WARN</span>
+                <span class="card-scope">世界一致性</span>
+              </div>
+              <h4 class="card-title">「气海完全碎裂」将导致卷五逻辑链断裂</h4>
+              <p class="card-desc">沈照川在卷五灵泉关需要借助残存气海微弱感应《溯光诀》。此处如果写“彻底碎裂”，后续逻辑无法合龙，建议改为“半废/濒临崩解”。</p>
+              <div class="card-target">codex:character:shen · data.currentState</div>
+              <div class="card-actions">
+                <span class="reviewing-tag" id="card-1-status">
+                  <span class="spinner"></span>
+                  <span>修订中</span>
+                </span>
+                <button class="card-btn" onclick="focusMarker(1); event.stopPropagation();">定位</button>
+              </div>
+            </div>
+
+            <!-- Comment Card 2 -->
+            <div class="comment-card" id="comment-card-2" onclick="focusMarker(2)">
+              <div class="card-meta">
+                <span class="badge-info">INFO</span>
+                <span class="card-scope">张力强化</span>
+              </div>
+              <h4 class="card-title">闻潮生神识扫过的反应描述略平淡</h4>
+              <p class="card-desc">建议在沈照川倒茶时，增加一两句“热茶倒至杯沿、指关节泛白、水汽掩护眼神”的动作细节，强化心理战张力。</p>
+              <div class="card-target">storyFrame · chapter3.conflict</div>
+              <div class="card-actions">
+                <button class="card-btn primary" onclick="startMockRevision(2); event.stopPropagation();">AI 修订</button>
+                <button class="card-btn" onclick="focusMarker(2); event.stopPropagation();">定位</button>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Scrim backdrop -->
+      <div class="scrim" id="scrim" onclick="closeOverlayRail()"></div>
+    </div>
+  </div>
+
+  <script>
+    // State management
+    let activeVariant = 3;
+    let sidebarState = 'expanded'; // expanded, compact, hidden
+    let railState = 'pinned'; // pinned, overlay, closed
+    let viewportWidth = '1440'; // 1440, 1024, 768
+    let currentMode = 'read'; // read, edit
+    
+    // Original Text Backup
+    const originalTexts = {
+      1: "沈照川全身大穴已被锁死，气海一片死寂。要想穿透血印大阵取走《溯光诀》，他必须暗中咬碎‘碎灵丹’，强行剥离禁锢，以经脉尽碎的代价点燃气海。",
+      3: "沈照川的气海灵根早已半废，若要解开阁中雷印，他必须逆行经脉，强行引动残留的一丝灵气。这意味着他在触碰法阵的瞬间，就会在闻潮生神识中暴露。"
+    };
+
+    const revisedTexts = {
+      1: "沈照川全身大穴已被锁死，气海虽濒临崩溃，却仍有微弱火种暗藏。要想穿透血印大阵取走《溯光诀》，他必须强行剥离禁锢，以经脉重创的残躯短暂引动残留气海。",
+      3: "沈照川的气海灵根濒临崩解（但仍留有微弱气机以契合卷五感知之用），若要解开阁中雷印，他必须逆引经脉，强行引动这缕残留灵气。这意味着他在触碰法阵的瞬间，就会在闻潮生神识中暴露。"
+    };
+
+    let isShowingOriginal = false;
+    let activeCommentId = 1;
+
+    // HUD Variant buttons
+    document.querySelectorAll('#btn-variants button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#btn-variants button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        switchVariant(parseInt(btn.getAttribute('data-val')));
+      });
+    });
+
+    // HUD Sidebar buttons
+    document.querySelectorAll('#btn-sidebar button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#btn-sidebar button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        setSidebarState(btn.getAttribute('data-val'));
+      });
+    });
+
+    // HUD Rail buttons
+    document.querySelectorAll('#btn-rail button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#btn-rail button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        setRailState(btn.getAttribute('data-val'));
+      });
+    });
+
+    // HUD Viewport buttons
+    document.querySelectorAll('#btn-viewport button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#btn-viewport button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        setViewport(btn.getAttribute('data-val'));
+      });
+    });
+
+    // Toggle view mode
+    function setMode(mode) {
+      currentMode = mode;
+      document.body.setAttribute('data-mode', mode);
+      document.getElementById('btn-read-mode').classList.toggle('active', mode === 'read');
+      document.getElementById('btn-edit-mode').classList.toggle('active', mode === 'edit');
+    }
+
+    // Switch active variant
+    function switchVariant(v) {
+      activeVariant = v;
+      document.getElementById('active-variant-indicator').textContent = `方案 ${v}: ` + 
+        (v === 1 ? "纵向 Narrative" : v === 2 ? "横滑 Boards" : "70/30 主次 Layout");
+      
+      document.querySelectorAll('.variant-panel').forEach(panel => {
+        panel.style.display = 'none';
+      });
+      document.getElementById(`variant-${v}`).style.display = 'block';
+
+      // Update HUD buttons state to match
+      document.querySelectorAll('#btn-variants button').forEach(btn => {
+        btn.classList.toggle('active', parseInt(btn.getAttribute('data-val')) === v);
+      });
+      
+      // Auto adjust rail/sidebar presets if mobile is simulated
+      if (viewportWidth === '768') {
+        forceMobileLayout();
+      }
+    }
+
+    // Sidebar state
+    function setSidebarState(state) {
+      sidebarState = state;
+      const sidebar = document.getElementById('sidebar-wrapper');
+      sidebar.className = 'sidebar-wrapper ' + (state === 'compact' ? 'compact' : state === 'hidden' ? 'hidden' : '');
+      
+      document.querySelectorAll('#btn-sidebar button').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-val') === state);
+      });
+    }
+
+    // Comment Rail state
+    function setRailState(state) {
+      railState = state;
+      const rail = document.getElementById('comment-rail');
+      const scrim = document.getElementById('scrim');
+      
+      rail.className = 'comment-rail ' + (state === 'overlay' ? 'overlay' : state === 'closed' ? 'closed' : '');
+      scrim.style.display = (state === 'overlay' ? 'block' : 'none');
+
+      document.querySelectorAll('#btn-rail button').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-val') === state);
+      });
+
+      // Update Pin Button text/state
+      const pinBtn = document.getElementById('btn-pin-rail');
+      const pinText = document.getElementById('pin-text');
+      if (state === 'pinned') {
+        pinBtn.classList.add('pinned');
+        pinText.textContent = "已固定";
+      } else {
+        pinBtn.classList.remove('pinned');
+        pinText.textContent = "固定";
+      }
+    }
+
+    // Toggle Pin State from comment rail header
+    function togglePinState() {
+      if (railState === 'pinned') {
+        setRailState('overlay');
+      } else {
+        setRailState('pinned');
+      }
+    }
+
+    // Close Overlay Comment Rail when clicking scrim background
+    function closeOverlayRail() {
+      setRailState('closed');
+    }
+
+    // Set Viewport simulator size
+    function setViewport(w) {
+      viewportWidth = w;
+      const frame = document.getElementById('app-frame');
+      frame.className = 'app-frame';
+      
+      if (w === '1024') {
+        frame.classList.add('tablet-view');
+        setSidebarState('compact');
+      } else if (w === '768') {
+        frame.classList.add('mobile-view');
+        forceMobileLayout();
+      } else {
+        frame.classList.add('pc-view');
+        setSidebarState('expanded');
+        setRailState('pinned');
+      }
+
+      document.querySelectorAll('#btn-viewport button').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-val') === w);
+      });
+    }
+
+    function forceMobileLayout() {
+      setSidebarState('hidden');
+      setRailState('closed');
+    }
+
+    // Marker clicking simulation
+    function clickMarker(commentId) {
+      activeCommentId = commentId;
+      
+      // Highlight the comment card
+      document.querySelectorAll('.comment-card').forEach(card => {
+        card.classList.remove('highlighted');
+      });
+      const card = document.getElementById(`comment-card-${commentId}`);
+      if (card) {
+        card.classList.add('highlighted');
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+
+      // If comment rail is closed or overlay, show it as overlay
+      if (railState === 'closed') {
+        setRailState('overlay');
+      }
+
+      // Highlight the marker in the UI
+      document.querySelectorAll('.marker-highlight').forEach(marker => {
+        marker.classList.remove('active');
+      });
+      const marker1 = document.getElementById(`marker-v1-${commentId}`);
+      const marker2 = document.getElementById(`marker-v2-${commentId}`);
+      const marker3 = document.getElementById(`marker-v3-${commentId}`);
+      if (marker1) marker1.classList.add('active');
+      if (marker2) marker2.classList.add('active');
+      if (marker3) marker3.classList.add('active');
+
+      // Trigger revise toolbar if it's comment 1
+      if (commentId === 1) {
+        document.getElementById('revise-toolbar').style.display = 'flex';
+      } else {
+        document.getElementById('revise-toolbar').style.display = 'none';
+      }
+    }
+
+    function focusMarker(commentId) {
+      clickMarker(commentId);
+    }
+
+    // AI Revision Simulation Actions
+    function acceptRevision() {
+      // Replace text content
+      const m1 = document.getElementById('marker-v1-1');
+      const m3 = document.getElementById('marker-v3-1');
+      if (m1) m1.textContent = revisedTexts[1];
+      if (m3) m3.textContent = revisedTexts[3];
+
+      // Reset toolbar
+      document.getElementById('revise-toolbar').style.display = 'none';
+
+      // Remove "reviewing" state in comment card
+      const badge = document.getElementById('card-1-status');
+      if (badge) {
+        badge.innerHTML = '<span style="color:var(--green)">✓ 已采纳</span>';
+      }
+      document.getElementById('comment-card-1').classList.remove('active-session');
+    }
+
+    function rejectRevision() {
+      // Revert text content
+      const m1 = document.getElementById('marker-v1-1');
+      const m3 = document.getElementById('marker-v3-1');
+      if (m1) m1.textContent = originalTexts[1];
+      if (m3) m3.textContent = originalTexts[3];
+
+      // Hide toolbar
+      document.getElementById('revise-toolbar').style.display = 'none';
+
+      // Remove reviewing state
+      const badge = document.getElementById('card-1-status');
+      if (badge) {
+        badge.innerHTML = '<span style="color:var(--text-4)">已撤销</span>';
+      }
+      document.getElementById('comment-card-1').classList.remove('active-session');
+    }
+
+    function simulateAIRetry() {
+      const desc = document.querySelector('.revise-desc strong');
+      desc.textContent = "正在重试重新生成候选...";
+      setTimeout(() => {
+        desc.textContent = "AI 修订建议已就绪 (候选 #2)";
+        const m1 = document.getElementById('marker-v1-1');
+        const m3 = document.getElementById('marker-v3-1');
+        if (m1) m1.textContent = "沈照川微闭双目，默默运转残存的一缕气机以备后续感知之需，强行破开血印禁制...";
+        if (m3) m3.textContent = "沈照川微闭双目，默默运转残存的一缕气机以备后续感知之需，强行破开血印禁制...";
+      }, 1000);
+    }
+
+    function toggleOriginalText() {
+      isShowingOriginal = !isShowingOriginal;
+      const btn = document.querySelector('.revise-btn.diff');
+      const m1 = document.getElementById('marker-v1-1');
+      const m3 = document.getElementById('marker-v3-1');
+      
+      if (isShowingOriginal) {
+        btn.textContent = "看修改";
+        if (m1) m1.textContent = originalTexts[1];
+        if (m3) m3.textContent = originalTexts[3];
+      } else {
+        btn.textContent = "看原文";
+        if (m1) m1.textContent = revisedTexts[1];
+        if (m3) m3.textContent = revisedTexts[3];
+      }
+    }
+
+    // Start revision on comment card 2
+    function startMockRevision(id) {
+      clickMarker(id);
+      const card = document.getElementById(`comment-card-${id}`);
+      const action = card.querySelector('.card-actions');
+      action.innerHTML = `
+        <span class="reviewing-tag">
+          <span class="spinner"></span>
+          <span>正在生成修订...</span>
+        </span>
+      `;
+      setTimeout(() => {
+        action.innerHTML = `
+          <span class="reviewing-tag">
+            <span style="color:var(--green)">✓ 修订完成</span>
+          </span>
+        `;
+      }, 1500);
+    }
+
+    // Re-run audits (diagnostics route)
+    function reAudit() {
+      const diag = document.getElementById('rail-diag');
+      diag.innerHTML = `
+        <div class="rail-diag-title" style="color:var(--green)">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" style="width:12px; height:12px;"><path d="M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0zm-3.97-3.03a.75.75 0 0 0-1.08.022L7.477 9.417 5.384 7.323a.75.75 0 0 0-1.06 1.06L6.97 11.03a.75.75 0 0 0 1.079-.02l3.992-4.99a.75.75 0 0 0-.01-1.05z"/></svg>
+          <span>审计通过</span>
+        </div>
+        <div class="rail-diag-desc" style="font-size:11px;">
+          无异常格式审计段。结构化数据已完全对齐 V2 约束。
+        </div>
+      `;
+      setTimeout(() => {
+        diag.style.display = 'none';
+      }, 2000);
+    }
+
+    // Click character handler
+    function highlightCharacter(char) {
+      document.querySelectorAll('.char-pill').forEach(p => p.classList.remove('active'));
+      event.currentTarget.classList.add('active');
+    }
+  </script>
+</body>
+</html>
