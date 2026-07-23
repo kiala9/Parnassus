@@ -858,6 +858,13 @@
   overflow:hidden;
   background:rgba(21,17,15,.58);
 }
+/* V2 Codex is a dual-surface workspace: its list and detail board own the
+ * visible boundaries. Do not wrap both in the generic Draft Viewer card. */
+.aw-section-slide[data-section="codexEntries"] .aw-slide-grid{
+  border:0;
+  border-radius:0;
+  background:transparent;
+}
 .aw-section-canvas{
   min-width:0;
   min-height:0;
