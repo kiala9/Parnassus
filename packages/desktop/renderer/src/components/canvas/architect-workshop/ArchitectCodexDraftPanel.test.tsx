@@ -551,6 +551,30 @@ describe("ArchitectCodexDraftPanel", () => {
     );
   });
 
+  it("keeps the Codex sidebar and detail board as separate surfaces", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { dirname, join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const cssPath = join(
+      dirname(fileURLToPath(import.meta.url)),
+      "codex-draft-panel.css",
+    );
+    const cssText = readFileSync(cssPath, "utf8");
+
+    // The grid only arranges its children. Each child owns its own surface,
+    // rather than sharing a single outer frame with an internal divider.
+    expect(cssText).toMatch(
+      /\.architect-codex-draft-panel\s*\{[^}]*gap:\s*12px[^}]*background:\s*transparent[^}]*border:\s*0/s,
+    );
+    expect(cssText).toMatch(
+      /\.acd-list\s*\{[^}]*border:\s*1px solid var\(--border-subtle\)[^}]*border-radius:/s,
+    );
+    expect(cssText).toMatch(
+      /\.acd-detail\s*\{[^}]*background:\s*var\(--color-panel\)[^}]*border:\s*1px solid var\(--border-subtle\)[^}]*border-radius:/s,
+    );
+    expect(cssText).not.toContain("border-right: 1px solid var(--border-subtle)");
+  });
+
   it("locates entryId+field hosts and applies is-semantic-target", () => {
     const onSelect = vi.fn();
     const { rerender } = render(
