@@ -559,7 +559,7 @@
  * board carry their own boundaries, so the active Codex view must not inherit
  * the all-section Draft Viewer card behind them. */
 .aw-draft-viewer[data-active-section="codexEntries"]{
-  border-color:transparent;
+  border:0;
   border-radius:0;
   background:transparent;
   box-shadow:none;
@@ -569,7 +569,7 @@
 }
 .aw-draft-viewer[data-active-section="codexEntries"]
   .aw-section-slide[data-section="codexEntries"] .aw-section-header{
-  border-color:transparent;
+  border:0;
   border-radius:0;
   background:transparent;
 }

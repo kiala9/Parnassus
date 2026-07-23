@@ -1351,7 +1351,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     )
 
     expect(css).toMatch(
-      /\.aw-draft-viewer\[data-active-section="codexEntries"\]\s*\{[^}]*border-color:\s*transparent[^}]*background:\s*transparent[^}]*box-shadow:\s*none/s,
+      /\.aw-draft-viewer\[data-active-section="codexEntries"\]\s*\{[^}]*border:\s*0[^}]*background:\s*transparent[^}]*box-shadow:\s*none/s,
     )
     expect(css).toMatch(
       /\.aw-draft-viewer\[data-active-section="codexEntries"\]\s+\.aw-deck-head\s*\{[^}]*background:\s*transparent/s,
