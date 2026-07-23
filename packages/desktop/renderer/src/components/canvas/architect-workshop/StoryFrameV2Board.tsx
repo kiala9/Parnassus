@@ -4,7 +4,9 @@
  * vertical flow; no inner scroll. Missing card/field → deterministic empty.
  */
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -78,6 +80,19 @@ export interface StoryFrameFocusRequest {
   readonly nonce: number
 }
 
+/**
+ * Structured marker presentation supplied by SectionPanel. The card itself is
+ * still the canonical MarkerIssueCard, so the board only owns semantic
+ * placement and visual emphasis — not comment or Reviser state.
+ */
+export interface StoryFrameMarkerPresentation {
+  readonly target: StoryFrameSemanticTarget
+  readonly issueId: string
+  readonly card: ReactNode
+}
+
+const StoryFrameMarkerContext = createContext<StoryFrameMarkerPresentation | null>(null)
+
 export interface StoryFrameV2BoardProps {
   readonly document: StoryFrameBoardDocument
   /** Only fired for complete documents when not readOnly/disabled. */
@@ -93,6 +108,8 @@ export interface StoryFrameV2BoardProps {
    * Handled root-scoped; same target with a new nonce re-applies.
    */
   readonly focusRequest?: StoryFrameFocusRequest | null
+  /** Inline comment card anchored to one semantic field. */
+  readonly markerPresentation?: StoryFrameMarkerPresentation | null
 }
 
 export function isStoryFramePartialDocument(
@@ -199,6 +216,10 @@ function FieldShell(props: {
   active: boolean
   onFieldFocus?: ((target: StoryFrameSemanticTarget) => void) | undefined
 }) {
+  const markerPresentation = useContext(StoryFrameMarkerContext)
+  const ownsMarker =
+    markerPresentation?.target.cardId === props.cardId
+    && markerPresentation.target.field === props.field
   const target = {
     section: 'story_frame' as const,
     cardId: props.cardId,
@@ -207,10 +228,15 @@ function FieldShell(props: {
 
   return (
     <div
-      className={props.active ? 'sf-v2-field sf-v2-field-active' : 'sf-v2-field'}
+      className={[
+        'sf-v2-field',
+        props.active ? 'sf-v2-field-active' : '',
+        ownsMarker ? 'sf-v2-field-marker' : '',
+      ].filter(Boolean).join(' ')}
       data-sf-card={props.cardId}
       data-sf-field={props.field}
       data-active={props.active ? 'true' : 'false'}
+      data-marker-issue-id={ownsMarker ? markerPresentation?.issueId : undefined}
       data-testid={`sf-field-${props.cardId}-${props.field}`}
     >
       <label className="sf-v2-field-label" htmlFor={props.controlId}>
@@ -224,6 +250,11 @@ function FieldShell(props: {
       >
         {props.children}
       </div>
+      {ownsMarker ? (
+        <div className="sf-v2-marker-card-slot">
+          {markerPresentation?.card}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -498,6 +529,7 @@ export function StoryFrameV2Board({
   readOnly = false,
   disabled = false,
   focusRequest = null,
+  markerPresentation = null,
 }: StoryFrameV2BoardProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   // React useId → instance-unique IDREF prefix (multi-board safe)
@@ -583,21 +615,23 @@ export function StoryFrameV2Board({
     activeFieldKey === fieldActiveKey(cardId, field)
 
   return (
-    <div
-      ref={rootRef}
-      className="sf-v2-board"
-      data-testid="story-frame-v2-board"
-      data-scroll-contract="none"
-      data-readonly={locked ? 'true' : 'false'}
-      data-partial={partial ? 'true' : 'false'}
-      data-active-field={activeFieldKey ?? ''}
-    >
-      {/* Narrow: top four-step progress (CSS shows only below wide breakpoint) */}
-      <nav
-        className="sf-v2-progress"
-        data-testid="sf-v2-progress"
-        aria-label="Story Frame 四段进度（窄屏）"
+    <StoryFrameMarkerContext.Provider value={markerPresentation}>
+      <div
+        ref={rootRef}
+        className="sf-v2-board"
+        data-testid="story-frame-v2-board"
+        data-scroll-contract="none"
+        data-readonly={locked ? 'true' : 'false'}
+        data-partial={partial ? 'true' : 'false'}
+        data-active-field={activeFieldKey ?? ''}
+        data-marker-active={markerPresentation ? 'true' : 'false'}
       >
+        {/* Narrow: top four-step progress (CSS shows only below wide breakpoint) */}
+        <nav
+          className="sf-v2-progress"
+          data-testid="sf-v2-progress"
+          aria-label="Story Frame 四段进度（窄屏）"
+        >
         {STORY_FRAME_CARD_ORDER.map((id, index) => {
           const card = resolveViewCard(document, id)
           const filled = isCardFilled(card)
@@ -618,15 +652,15 @@ export function StoryFrameV2Board({
             </button>
           )
         })}
-      </nav>
+        </nav>
 
-      <div className="sf-v2-layout">
-        {/* Wide: vertical locator rail (CSS shows only at wide breakpoint) */}
-        <nav
-          className="sf-v2-locator-rail"
-          data-testid="sf-v2-locator-rail"
-          aria-label="Story Frame 字段定位轨（宽屏）"
-        >
+        <div className="sf-v2-layout">
+          {/* Wide: vertical locator rail (CSS shows only at wide breakpoint) */}
+          <nav
+            className="sf-v2-locator-rail"
+            data-testid="sf-v2-locator-rail"
+            aria-label="Story Frame 字段定位轨（宽屏）"
+          >
           {STORY_FRAME_CARD_ORDER.map((id, index) => {
             const card = resolveViewCard(document, id)
             const filled = isCardFilled(card)
@@ -666,11 +700,11 @@ export function StoryFrameV2Board({
               </div>
             )
           })}
-        </nav>
+          </nav>
 
-        <div className="sf-v2-main">
-      <div className="sf-v2-cards">
-        {orderedCards.map((card) => (
+          <div className="sf-v2-main">
+            <div className="sf-v2-cards">
+              {orderedCards.map((card) => (
           <section
             key={card.id}
             className="sf-v2-card"
@@ -829,10 +863,11 @@ export function StoryFrameV2Board({
               )}
             </div>
           </section>
-        ))}
-      </div>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
-    </div>
+    </StoryFrameMarkerContext.Provider>
   )
 }

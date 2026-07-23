@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArchitectCodexEntriesSchema,
   type ArchitectCodexEntries,
@@ -19,6 +19,7 @@ import { GlossaryForm } from "../outline-workshop/codex-detail/GlossaryForm.js";
 import { WorldRuleForm } from "../outline-workshop/codex-detail/WorldRuleForm.js";
 import { ChipList } from "../outline-workshop/codex-detail/fields/ChipList.js";
 import { SecretDraftForm } from "./SecretDraftForm.js";
+import { centerElementLocally } from "./local-scroll.js";
 import "../outline-workshop/CodexDetail.css";
 import "./codex-draft-panel.css";
 
@@ -31,6 +32,18 @@ export interface ArchitectCodexSemanticHighlight {
    * with the same nonce is a no-op.
    */
   readonly nonce: number;
+}
+
+/**
+ * One visible MarkerIssueCard placed beside a real Character Codex field.
+ * The panel receives this from SectionPanel so it does not reproduce marker
+ * state or Reviser actions locally.
+ */
+export interface ArchitectCodexMarkerPresentation {
+  readonly entryId: string;
+  readonly field: string;
+  readonly issueId: string;
+  readonly card: ReactNode;
 }
 
 export interface ArchitectCodexDraftPanelProps {
@@ -54,6 +67,7 @@ export interface ArchitectCodexDraftPanelProps {
    * and nearest-scrolls the host into view via the outer Workshop canvas.
    */
   readonly semanticHighlight?: ArchitectCodexSemanticHighlight | null;
+  readonly markerPresentation?: ArchitectCodexMarkerPresentation | null | undefined;
   /**
    * Local editor gate for Workshop save/audit.
    * Blank/invalid local name → `{ unpersisted: true, serializable: false }`.
@@ -274,6 +288,266 @@ function CharacterTopLevelFields({
   );
 }
 
+function displayValue(value: string | undefined, fallback = "未填写"): string {
+  const trimmed = value?.trim() ?? "";
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function ReadOnlyTagRow({
+  values,
+  empty = "未填写",
+  tone = "default",
+}: {
+  readonly values: readonly string[];
+  readonly empty?: string;
+  readonly tone?: "default" | "hard" | "muted";
+}) {
+  const visible = values.filter((value) => value.trim().length > 0);
+  if (visible.length === 0) {
+    return <span className="acd-read-empty">{empty}</span>;
+  }
+  return (
+    <div className={`acd-read-tags acd-read-tags-${tone}`}>
+      {visible.map((value, index) => (
+        <span key={`${value}-${index}`} className="acd-read-tag">{value}</span>
+      ))}
+    </div>
+  );
+}
+
+function ReadOnlyField({
+  label,
+  value,
+  semanticField,
+  markerPresentation,
+  className = "",
+}: {
+  readonly label: string;
+  readonly value: string | undefined;
+  readonly semanticField?: string;
+  readonly markerPresentation?: ArchitectCodexMarkerPresentation | null | undefined;
+  readonly className?: string;
+}) {
+  const hasMarker = semanticField !== undefined
+    && markerPresentation?.field === semanticField;
+  return (
+    <section
+      className={[
+        "acd-read-field",
+        className,
+        hasMarker ? "is-semantic-target acd-read-field-marker" : "",
+      ].filter(Boolean).join(" ")}
+      {...(semanticField ? { "data-semantic-field": semanticField } : {})}
+      {...(hasMarker ? { "data-marker-issue-id": markerPresentation?.issueId } : {})}
+    >
+      <span className="acd-read-label">{label}</span>
+      <p>{displayValue(value)}</p>
+      {hasMarker ? (
+        <div className="acd-marker-card-slot">{markerPresentation?.card}</div>
+      ) : null}
+    </section>
+  );
+}
+
+function ReadOnlyCharacterEntry({
+  entry,
+  markerPresentation,
+}: {
+  readonly entry: DraftCharacterEntry;
+  readonly markerPresentation?: ArchitectCodexMarkerPresentation | null | undefined;
+}) {
+  const { data } = entry;
+  const motivation = data.motivation;
+  const voice = data.voice;
+  const growth = data.growthArc;
+  return (
+    <div className="acd-read-entry acd-read-character">
+      <section className="acd-read-block">
+        <div className="acd-read-block-head">
+          <h3>叙事锚点</h3>
+          <span>canonical facts</span>
+        </div>
+        <div className="acd-anchor-grid">
+          <ReadOnlyField
+            label="角色"
+            value={ROLE_LABEL[data.role]}
+            semanticField="data.role"
+            markerPresentation={markerPresentation}
+          />
+          <ReadOnlyField
+            label="当前位置"
+            value={data.currentLocation}
+            semanticField="data.currentLocation"
+            markerPresentation={markerPresentation}
+          />
+          <ReadOnlyField
+            label="当前状态"
+            value={data.currentState}
+            semanticField="data.currentState"
+            markerPresentation={markerPresentation}
+            className="acd-current-state"
+          />
+        </div>
+      </section>
+
+      <section className="acd-read-block">
+        <div className="acd-read-block-head">
+          <h3>角色核心</h3>
+          <span>contrast / motivation</span>
+        </div>
+        <ReadOnlyField
+          label="反差细节"
+          value={data.contrastDetail}
+          semanticField="data.contrastDetail"
+          markerPresentation={markerPresentation}
+          className="acd-read-prose"
+        />
+        <div className="acd-voice-grid">
+          <ReadOnlyField
+            label="表层动机"
+            value={motivation?.surface}
+            className="acd-read-prose"
+          />
+          <ReadOnlyField
+            label="隐藏动机"
+            value={motivation?.hidden}
+            className="acd-read-prose"
+          />
+        </div>
+      </section>
+
+      <section className="acd-read-block">
+        <div className="acd-read-block-head">
+          <h3>行为硬约束</h3>
+          <span>writer hard rules</span>
+        </div>
+        {/* Display only — array fields are not CODEX_CHARACTER_SEMANTIC_FIELDS. */}
+        <div className="acd-read-field">
+          <ReadOnlyTagRow values={data.behavioralConstraints} tone="hard" />
+        </div>
+      </section>
+
+      <section className="acd-read-block">
+        <div className="acd-read-block-head">
+          <h3>声线与成长</h3>
+          <span>voice / arc</span>
+        </div>
+        <div className="acd-voice-grid">
+          <div className="acd-read-field">
+            <span className="acd-read-label">语音指纹</span>
+            <ReadOnlyTagRow
+              values={[
+                ...(voice?.catchphrases ?? []),
+                ...(voice?.dialectHints ?? []),
+              ]}
+              empty="未填写语音指纹"
+            />
+          </div>
+          <div className="acd-read-field">
+            <span className="acd-read-label">盲点 / 允许的小动作</span>
+            <ReadOnlyTagRow
+              values={[
+                ...(data.blindSpots ?? []),
+                ...(data.quirkAllowlist ?? []),
+                ...(data.signatureTics ?? []),
+              ]}
+              empty="未填写行为边界"
+              tone="muted"
+            />
+          </div>
+        </div>
+        <div className="acd-growth-stage">
+          <span className="acd-growth-stage-label">当前阶段</span>
+          <p>{displayValue(growth?.currentStage, "未填写成长阶段")}</p>
+        </div>
+        {growth?.initialFlaw ? (
+          <p className="acd-growth-note">起点缺陷 · {growth.initialFlaw}</p>
+        ) : null}
+      </section>
+
+      <section className="acd-read-block acd-read-meta-block">
+        <div className="acd-read-block-head">
+          <h3>描述 · 备注</h3>
+          <span>entry metadata</span>
+        </div>
+        <ReadOnlyField
+          label="描述"
+          value={entry.description}
+          semanticField="description"
+          markerPresentation={markerPresentation}
+          className="acd-read-prose"
+        />
+        <ReadOnlyField
+          label="备注"
+          value={entry.notes}
+          semanticField="notes"
+          markerPresentation={markerPresentation}
+          className="acd-read-prose"
+        />
+        {/* Always host legacyRoleContent so marker/reviser can land when present. */}
+        <ReadOnlyField
+          label="迁移遗留 · 只读兜底"
+          value={data.legacyRoleContent}
+          semanticField="data.legacyRoleContent"
+          markerPresentation={markerPresentation}
+          className="acd-read-prose"
+        />
+      </section>
+    </div>
+  );
+}
+
+function ReadOnlyGenericEntry({ entry }: { readonly entry: Exclude<DraftEntry, { kind: "character" }> }) {
+  const data = entry.data as Record<string, unknown>;
+  const rows = Object.entries(data).filter(([, value]) => value !== undefined);
+  return (
+    <div className="acd-read-entry acd-read-generic">
+      <section className="acd-read-block">
+        <div className="acd-read-block-head">
+          <h3>定义</h3>
+          <span>canonical entry</span>
+        </div>
+        <div className="acd-generic-grid">
+          {rows.map(([key, value]) => (
+            <div key={key} className="acd-read-field">
+              <span className="acd-read-label">{key}</span>
+              {Array.isArray(value) ? (
+                <ReadOnlyTagRow values={value.filter((item): item is string => typeof item === "string")} />
+              ) : (
+                <p>{typeof value === "string" || typeof value === "number"
+                  ? String(value)
+                  : JSON.stringify(value)}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className="acd-read-block acd-read-meta-block">
+        <div className="acd-read-block-head">
+          <h3>描述 · 备注</h3>
+          <span>entry metadata</span>
+        </div>
+        <ReadOnlyField label="描述" value={entry.description} className="acd-read-prose" />
+        <ReadOnlyField label="备注" value={entry.notes} className="acd-read-prose" />
+      </section>
+    </div>
+  );
+}
+
+function ReadOnlyEntryBoard({
+  entry,
+  markerPresentation,
+}: {
+  readonly entry: DraftEntry;
+  readonly markerPresentation?: ArchitectCodexMarkerPresentation | null | undefined;
+}) {
+  return entry.kind === "character" ? (
+    <ReadOnlyCharacterEntry entry={entry} markerPresentation={markerPresentation} />
+  ) : (
+    <ReadOnlyGenericEntry entry={entry} />
+  );
+}
+
 export function ArchitectCodexDraftPanel({
   entries,
   selectedId,
@@ -283,6 +557,7 @@ export function ArchitectCodexDraftPanel({
   disabled = false,
   revisionLocked = false,
   semanticHighlight = null,
+  markerPresentation = null,
   onLocalEditorStateChange,
 }: ArchitectCodexDraftPanelProps) {
   const locked = readOnly || disabled || revisionLocked;
@@ -386,11 +661,19 @@ export function ArchitectCodexDraftPanel({
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollIntoView?.({
-      block: "nearest",
-      inline: "nearest",
-      behavior: reduceMotion ? "auto" : "smooth",
-    });
+    const detailScrollOwner = el.closest<HTMLElement>(".acd-detail");
+    if (detailScrollOwner) {
+      // Do not call Element.scrollIntoView here: it can pull the outer
+      // SectionDeck as well as the Codex detail pane, recreating the old
+      // sidebar/board coupled-scroll regression.
+      centerElementLocally(detailScrollOwner, el, "vertical");
+    } else {
+      el.scrollIntoView?.({
+        block: "nearest",
+        inline: "nearest",
+        behavior: reduceMotion ? "auto" : "smooth",
+      });
+    }
     return () => {
       el.classList.remove("is-semantic-target");
     };
@@ -474,6 +757,12 @@ export function ArchitectCodexDraftPanel({
   }
 
   const reviseActive = revisionLocked && semanticHighlight !== null;
+  // Name marker must match both field and selected entry — a foreign entryId
+  // must never decorate the current header.
+  const nameMarkerActive =
+    selected !== null
+    && markerPresentation?.field === "name"
+    && markerPresentation.entryId === selected.id;
 
   return (
     <div
@@ -487,6 +776,7 @@ export function ArchitectCodexDraftPanel({
       data-valid="true"
       data-save-blocked="false"
       data-readonly={locked ? "true" : "false"}
+      data-mode={locked ? "view" : "edit"}
       data-revision-locked={revisionLocked ? "true" : "false"}
       data-scroll-contract="wide-split"
     >
@@ -570,17 +860,36 @@ export function ArchitectCodexDraftPanel({
             data-codex-entry-id={selected.id}
           >
             <header className="acd-detail-head">
-              <input
-                className="acd-name-input"
-                aria-label="词条名称"
-                data-testid="acd-name-input"
-                data-semantic-field="name"
-                aria-invalid={nameError ? true : undefined}
-                value={localName}
-                readOnly={locked}
-                disabled={locked}
-                onChange={(e) => onNameInput(e.currentTarget.value)}
-              />
+              {locked ? (
+                <div
+                  className={[
+                    "acd-entry-name",
+                    nameMarkerActive ? "is-semantic-target acd-read-field-marker" : "",
+                  ].filter(Boolean).join(" ")}
+                  data-testid="acd-name-output"
+                  data-semantic-field="name"
+                  {...(nameMarkerActive
+                    ? { "data-marker-issue-id": markerPresentation!.issueId }
+                    : {})}
+                >
+                  <h2>{selected.name}</h2>
+                  {nameMarkerActive ? (
+                    <div className="acd-marker-card-slot">{markerPresentation!.card}</div>
+                  ) : null}
+                </div>
+              ) : (
+                <input
+                  className="acd-name-input"
+                  aria-label="词条名称"
+                  data-testid="acd-name-input"
+                  data-semantic-field="name"
+                  aria-invalid={nameError ? true : undefined}
+                  value={localName}
+                  readOnly={locked}
+                  disabled={locked}
+                  onChange={(e) => onNameInput(e.currentTarget.value)}
+                />
+              )}
               <span className="acd-kind-badge" data-testid="acd-kind-badge">
                 {selected.kind}
               </span>
@@ -603,7 +912,14 @@ export function ArchitectCodexDraftPanel({
               </p>
             ) : null}
 
-            {selected.kind === "character" ? (
+            {locked ? (
+              <ReadOnlyEntryBoard
+                entry={selected}
+                markerPresentation={markerPresentation?.entryId === selected.id
+                  ? markerPresentation
+                  : null}
+              />
+            ) : selected.kind === "character" ? (
               <>
                 <CharacterDraftAdapter
                   data={selected.data}
@@ -624,22 +940,18 @@ export function ArchitectCodexDraftPanel({
                   onPatch={patchTopLevel}
                 />
               </>
-            ) : null}
-            {selected.kind === "world_rule" ? (
+            ) : selected.kind === "world_rule" ? (
               <WorldRuleForm data={selected.data} onChange={formOnChange} />
-            ) : null}
-            {selected.kind === "cheat" ? (
+            ) : selected.kind === "cheat" ? (
               <CheatForm data={selected.data} onChange={formOnChange} />
-            ) : null}
-            {selected.kind === "glossary" ? (
+            ) : selected.kind === "glossary" ? (
               <GlossaryForm data={selected.data} onChange={formOnChange} />
-            ) : null}
-            {selected.kind === "secret" ? (
+            ) : selected.kind === "secret" ? (
               <SecretDraftForm
                 data={selected.data}
                 onChange={formOnChange}
-                readOnly={locked}
-                disabled={locked}
+                readOnly={false}
+                disabled={false}
               />
             ) : null}
           </fieldset>

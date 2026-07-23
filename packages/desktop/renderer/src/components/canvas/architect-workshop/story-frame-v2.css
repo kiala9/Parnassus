@@ -178,7 +178,9 @@
   padding: 14px 16px 16px;
   border: 1px solid var(--border-default, var(--border));
   border-radius: var(--card-radius, var(--r-lg));
-  background: var(--card-bg, var(--color-panel));
+  background:
+    linear-gradient(118deg, rgba(255,255,255,.018) 0 1px, transparent 1px 9px),
+    var(--card-bg, var(--color-panel));
   box-shadow: var(--card-shadow, none);
   /* natural height — never a fixed viewport / scrollport */
   height: auto;
@@ -224,6 +226,46 @@
   outline-offset: 2px;
   border-radius: var(--r-sm, 5px);
   background: color-mix(in srgb, var(--brand) 6%, transparent);
+}
+
+/* A Marker owns one card field, never a generic dark input block. The
+ * underlying value retains its normal reading/editing geometry; the durable
+ * MarkerIssueCard is simply anchored directly below that semantic host. */
+.sf-v2-field-marker {
+  position: relative;
+  margin: 3px -8px;
+  padding: 8px;
+  border-radius: var(--r-md, 8px);
+  background: color-mix(in srgb, var(--brand) 6%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--brand) 58%, transparent);
+  outline-offset: 1px;
+}
+
+.sf-v2-field-marker::after {
+  position: absolute;
+  top: -8px;
+  right: 8px;
+  padding: 2px 6px;
+  border: 1px solid var(--brand-border, var(--border));
+  border-radius: var(--r-pill, 999px);
+  background: var(--color-panel);
+  color: var(--brand-hover, var(--brand));
+  content: '审阅标记';
+  font: 600 9px/1.25 var(--font-sans);
+  letter-spacing: .03em;
+}
+
+.sf-v2-marker-card-slot {
+  margin: 10px 0 2px;
+}
+
+.sf-v2-marker-card-slot .aw-marker-card {
+  width: min(100%, 440px);
+  margin: 0;
+}
+
+.sf-v2-board[data-readonly='false'] .sf-v2-field-marker :is(input, textarea) {
+  background: color-mix(in srgb, var(--color-panel) 56%, transparent);
 }
 
 .sf-v2-field-label {
@@ -272,7 +314,7 @@
   display: block;
   min-block-size: 1.65em;
   padding: 2px 0 4px;
-  color: var(--text-1);
+  color: var(--text-2);
   font-size: 14px;
   line-height: 1.65;
   white-space: pre-wrap;

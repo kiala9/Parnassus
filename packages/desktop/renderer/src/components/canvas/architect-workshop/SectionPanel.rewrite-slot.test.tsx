@@ -21,6 +21,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DraftAppliedEdit } from '@muses/writing-core'
 import {
+  encodeStoryFrameDocumentV2,
+  parseStoryFrameDocumentV2,
   serializeArchitectCodexEntries,
   serializeHookDocument,
   serializeVolumeMapDocument,
@@ -243,16 +245,52 @@ function markerResultFor(issues: readonly MarkerIssue[]): MarkerResult {
   }
 }
 
+const STRUCTURED_STORY_RAW = encodeStoryFrameDocumentV2({
+  schemaVersion: 2,
+  cards: [
+    {
+      id: 'theme_tone',
+      theme: '可验证的主题',
+      tone: '冷峻',
+      emotionalPromise: '承诺',
+      protagonistDirection: '前进',
+    },
+    {
+      id: 'conflict_stakes',
+      coreConflict: '冲突',
+      stakes: '代价',
+      protagonistEntryId: 'codex:character:lead',
+      opponentEntryIds: ['codex:character:rival-a', 'codex:character:rival-b'],
+    },
+    { id: 'stage_layers', frontstage: '前台', backstage: '后台' },
+    { id: 'ending_objective', finalImage: '终局', objective: '目标' },
+  ],
+})
+const storySemanticRange = parseStoryFrameDocumentV2(STRUCTURED_STORY_RAW).sourceMap.entries.find(
+  (entry) => (
+    entry.target.section === 'story_frame'
+    && entry.target.cardId === 'theme_tone'
+    && entry.target.field === 'theme'
+  ),
+)?.range
+if (!storySemanticRange) throw new Error('Expected Story Frame theme source-map range')
 const storySemanticIssue: MarkerIssue = {
   ...storyIssue,
   id: 'story-semantic-1',
+  evidence: '可验证的主题',
+  anchor: {
+    matchQuality: 'exact',
+    charStart: storySemanticRange.from,
+    charEnd: storySemanticRange.to,
+    line: storySemanticRange.line,
+  },
   semanticTargetAvailable: true,
   semanticTarget: {
     section: 'story_frame',
     cardId: 'theme_tone',
     field: 'theme',
   },
-  semanticSourceHash: stableContentHash(STORY_TEXT),
+  semanticSourceHash: stableContentHash(STRUCTURED_STORY_RAW),
 }
 
 function revisionFieldFor(issue: MarkerIssue): WorkshopSectionId {
@@ -1007,13 +1045,20 @@ describe('useWorkshopRewriteTrace lifecycle', () => {
 describe('SectionPanel rewrite slot renderer', () => {
   it('keeps custom structured bodies inside the rewrite surface and exposes scoped locate context', async () => {
     const customBody: SectionPanelCustomBodyRenderer = (context) => (
-      <output data-testid="custom-story-context">
-        {context.scrollRequest?.issueId ?? 'none'}:{context.scrollIssue?.id ?? 'none'}
-      </output>
+      <div data-testid="custom-story-context">
+        <output>
+          {context.scrollRequest?.issueId ?? 'none'}:{context.scrollIssue?.id ?? 'none'}
+        </output>
+        {context.markerIssue && context.renderMarkerIssueCard
+          ? <div data-testid="custom-inline-marker">
+              {context.renderMarkerIssueCard(context.markerIssue)}
+            </div>
+          : null}
+      </div>
     )
     const { ui, getDriver } = harnessWithDriver({
       field: 'storyFrame',
-      value: STORY_TEXT,
+      value: STRUCTURED_STORY_RAW,
       issues: [storySemanticIssue],
       customBody,
       requestIssueId: storySemanticIssue.id,
@@ -1025,6 +1070,10 @@ describe('SectionPanel rewrite slot renderer', () => {
         `${storySemanticIssue.id}:${storySemanticIssue.id}`,
       )
     })
+    expect(screen.getByTestId('custom-inline-marker')).toHaveTextContent(
+      storySemanticIssue.description,
+    )
+    expect(container.querySelector('.aw-comment-overlay')).toBeNull()
 
     act(() => {
       getDriver().start(storySemanticIssue)
@@ -1036,6 +1085,7 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(within(toolbar).getByRole('button', { name: '接受修改' })).toBeInTheDocument()
     expect(within(toolbar).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
     expect(container.querySelector('.aw-section-custom-body')).not.toBeNull()
+    expect(container.querySelector('.aw-structured-revise-toolbar')).not.toBeNull()
   })
 
   it('keeps the existing JSX-node customBody API backward compatible', () => {

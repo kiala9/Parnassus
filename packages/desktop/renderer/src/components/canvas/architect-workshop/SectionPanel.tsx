@@ -54,6 +54,7 @@ import {
 } from './useSectionRewrite'
 import { WorkshopRewriteSurface } from './SectionAnnotationEditor'
 import { reanchorSectionIssues } from './section-issue-anchors'
+import { resolveSemanticIssueLocation } from './semantic-marker-target'
 import {
   useOptionalCommentOverlay,
   type FloatingCommentSection,
@@ -157,6 +158,15 @@ export interface SectionPanelCustomBodyContext {
   readonly scrollRequest: { readonly issueId: string; readonly nonce: number } | null
   readonly scrollIssue: MarkerIssue | null
   /**
+   * The custom structured surface is responsible for drawing this card next to
+   * its semantic field. It is intentionally sourced from the same issue /
+   * status / Reviser adapters as the comment rail, never a duplicate local
+   * comment model.
+   */
+  readonly markerIssue: MarkerIssue | null
+  readonly annotationMode: boolean
+  readonly renderMarkerIssueCard: ((issue: MarkerIssue) => ReactNode) | null
+  /**
    * True while this section has an active AI revise session (running/reviewing)
    * or is batch-locked. V2 structured custom bodies (e.g. Codex) must freeze
    * mutation so the reviser baseline cannot drift under the candidate.
@@ -177,12 +187,17 @@ export function SectionPanel({
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
   const commentOverlay = useOptionalCommentOverlay()
+  const hasCustomBody = customBody !== undefined
   const floatingComments =
-    field === 'storyFrame'
-    || field === 'bookRules'
-    || field === 'pendingHooks'
-    || field === 'volumeMap'
-  // floatingComments intentionally excludes codexEntries (batch/floating not expanded).
+    !hasCustomBody && (
+      field === 'storyFrame'
+      || field === 'bookRules'
+      || field === 'pendingHooks'
+      || field === 'volumeMap'
+    )
+  // Structured V2 surfaces own their local semantic card. This avoids an
+  // unregistered floating overlay drifting away from Story Frame / Codex
+  // fields, while the shared comment rail remains the single source of truth.
   const markerSelectedIssueId =
     markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
   // V1 text body path only — codexEntries always uses customBody + semantic hosts.
@@ -355,7 +370,6 @@ export function SectionPanel({
     annotationOverride ?? (openIssueCount > 0)
 
   const showAnnotationToggle = (hasAnnotatable || (diagnosticIssues?.length ?? 0) > 0) && !isEditing
-  const hasCustomBody = customBody !== undefined
   const presentation = field === 'storyFrame' && hasCustomBody
     ? {
         index: '01',
@@ -423,6 +437,52 @@ export function SectionPanel({
       : null,
     [openIssues, scrollRequest],
   )
+  const selectedOpenIssue = useMemo(() => (
+    typeof markerSelectedIssueId === 'string'
+      ? openIssues.find((issue) => issue.id === markerSelectedIssueId) ?? null
+      : null
+  ), [markerSelectedIssueId, openIssues])
+  const customMarkerIssue = annotationMode
+    ? scrollIssue ?? selectedOpenIssue ?? openIssues[0] ?? null
+    : null
+  // Inline structured cards are allowed only when the same live semantic
+  // resolver that gates rail locate / AI revise can still prove the target.
+  // Keeping an unavailable issue out of the field host avoids visually
+  // re-attaching a stale marker to a now-unrelated Story Frame / Codex field.
+  const customMarkerPresentationIssue = useMemo(() => {
+    if (!customMarkerIssue) return null
+    return resolveSemanticIssueLocation(
+      customMarkerIssue,
+      liveSource,
+      remintSourceText,
+    ).status === 'available'
+      ? customMarkerIssue
+      : null
+  }, [customMarkerIssue, liveSource, remintSourceText])
+
+  const renderCustomMarkerIssueCard = useCallback((issue: MarkerIssue): ReactNode => (
+    <SectionIssueCard
+      issue={issue}
+      status={states[issue.id] ?? 'open'}
+      variant="inline"
+      field={field}
+      sectionRaw={liveSource}
+      markerSourceText={remintSourceText}
+      disabled={effDisabled}
+      onManualEdit={() => onToggleEdit(field)}
+      onEnsureInline={ensureInline}
+      {...(bookId !== undefined ? { bookId } : {})}
+    />
+  ), [
+    bookId,
+    effDisabled,
+    ensureInline,
+    field,
+    liveSource,
+    onToggleEdit,
+    remintSourceText,
+    states,
+  ])
 
   // Single rewrite adapter for this section (component scope — not inside
   // renderBody, which is a plain function and must not call hooks).
@@ -490,16 +550,24 @@ export function SectionPanel({
       ? rewriteTarget ?? undefined
       : undefined
   const customBodyContent = typeof customBody === 'function'
-    ? customBody({
+      ? customBody({
         scrollRequest,
         scrollIssue,
+        markerIssue: customMarkerPresentationIssue,
+        annotationMode,
+        renderMarkerIssueCard: customMarkerPresentationIssue
+          ? renderCustomMarkerIssueCard
+          : null,
         revisionLocked: markerLocked,
       })
     : customBody
   const renderedBody = hasCustomBody ? (
     <div className="aw-section-annotation aw-section-custom-body">
       {surfaceRewriteTarget
-        ? <WorkshopRewriteSurface target={surfaceRewriteTarget} />
+        ? <WorkshopRewriteSurface
+            target={surfaceRewriteTarget}
+            className="aw-structured-revise-toolbar"
+          />
         : null}
       {customBodyContent}
       {sectionStatus === 'partial' && (
@@ -567,9 +635,12 @@ export function SectionPanel({
           </span>
         )}
         {showAnnotationToggle && (
-          <button
-            ref={annotationButtonRef}
+            <button
+              type="button"
+              ref={annotationButtonRef}
             className={`aw-section-action aw-section-annot-btn${
+              hasCustomBody ? ' aw-section-annot-btn-labeled' : ''
+            }${
               historyOnly ? (railPinned ? ' is-on' : '') : (annotationMode ? ' is-on' : '')
             }`}
             onClick={() => {
@@ -630,17 +701,48 @@ export function SectionPanel({
             {historyOnly
               ? <IconHistory size={11} />
               : (annotationMode ? <IconSparkle size={11} /> : <IconEye size={11} />)}
+            {hasCustomBody ? (
+              <span>{historyOnly ? '历史' : `标记 ${openIssueCount}`}</span>
+            ) : null}
           </button>
         )}
-        <button
-          className="aw-section-action aw-section-edit-btn"
-          onClick={() => onToggleEdit(field)}
-          disabled={effDisabled}
-          title={isEditing ? '结束编辑此段' : '编辑此段'}
-          aria-label={isEditing ? `结束编辑 ${field}` : `编辑 ${field}`}
-        >
-          {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
-        </button>
+        {hasCustomBody && (field === 'storyFrame' || field === 'codexEntries') ? (
+          <div className="aw-section-mode-toggle" aria-label="段落模式">
+            <button
+              type="button"
+              className={!isEditing ? 'is-active' : undefined}
+              onClick={() => {
+                if (isEditing) onToggleEdit(field)
+              }}
+              disabled={effDisabled || !isEditing}
+              aria-pressed={!isEditing}
+            >
+              查看
+            </button>
+            <button
+              type="button"
+              className={isEditing ? 'is-active' : undefined}
+              onClick={() => {
+                if (!isEditing) onToggleEdit(field)
+              }}
+              disabled={effDisabled || isEditing}
+              aria-pressed={isEditing}
+            >
+              编辑
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="aw-section-action aw-section-edit-btn"
+            onClick={() => onToggleEdit(field)}
+            disabled={effDisabled}
+            title={isEditing ? '结束编辑此段' : '编辑此段'}
+            aria-label={isEditing ? `结束编辑 ${field}` : `编辑 ${field}`}
+          >
+            {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
+          </button>
+        )}
       </header>
       <div className="aw-slide-grid">
         <div className="aw-section-canvas">

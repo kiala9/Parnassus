@@ -568,5 +568,138 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).not.toMatch(
       /\.sf-v2-(board|locator-rail|cards|layout)\s*\{[^}]*overflow\s*:\s*(auto|scroll)/s,
     )
+    // Approved surface: field-anchored MarkerIssueCard + Codex id pills (no black RO inputs)
+    expect(cssText).toContain('.sf-v2-field-marker')
+    expect(cssText).toContain('.sf-v2-marker-card-slot')
+    expect(cssText).toContain('.sf-v2-entry-id-pill')
+    expect(cssText).toContain('.sf-v2-readonly-value')
+  })
+
+  it('anchors markerPresentation MarkerIssueCard on the precise semantic field only', () => {
+    const target: StoryFrameSemanticTarget = {
+      section: 'story_frame',
+      cardId: 'theme_tone',
+      field: 'emotionalPromise',
+    }
+    const { rerender } = render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={{
+          target,
+          issueId: 'sf-marker-emotional',
+          card: <div data-testid="mock-marker-issue-card">主题承诺偏弱</div>,
+        }}
+      />,
+    )
+
+    const board = screen.getByTestId('story-frame-v2-board')
+    expect(board).toHaveAttribute('data-marker-active', 'true')
+
+    const host = screen.getByTestId('sf-field-theme_tone-emotionalPromise')
+    expect(host).toHaveClass('sf-v2-field-marker')
+    expect(host).toHaveAttribute('data-marker-issue-id', 'sf-marker-emotional')
+    expect(host).toHaveAttribute('data-sf-field', 'emotionalPromise')
+    expect(
+      within(host).getByTestId('mock-marker-issue-card'),
+    ).toHaveTextContent('主题承诺偏弱')
+    expect(host.querySelector('.sf-v2-marker-card-slot')).not.toBeNull()
+
+    // Sibling fields must not own the inline card or marker chrome.
+    const themeHost = screen.getByTestId('sf-field-theme_tone-theme')
+    expect(themeHost).not.toHaveClass('sf-v2-field-marker')
+    expect(themeHost).not.toHaveAttribute('data-marker-issue-id')
+    expect(within(themeHost).queryByTestId('mock-marker-issue-card')).toBeNull()
+    expect(screen.getAllByTestId('mock-marker-issue-card')).toHaveLength(1)
+
+    // Relocate to another card/field — card moves with the semantic target.
+    const nextTarget: StoryFrameSemanticTarget = {
+      section: 'story_frame',
+      cardId: 'ending_objective',
+      field: 'objective',
+    }
+    rerender(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={{
+          target: nextTarget,
+          issueId: 'sf-marker-objective',
+          card: <div data-testid="mock-marker-issue-card">终局目标不清</div>,
+        }}
+      />,
+    )
+    const nextHost = screen.getByTestId('sf-field-ending_objective-objective')
+    expect(nextHost).toHaveClass('sf-v2-field-marker')
+    expect(nextHost).toHaveAttribute('data-marker-issue-id', 'sf-marker-objective')
+    expect(within(nextHost).getByTestId('mock-marker-issue-card')).toHaveTextContent(
+      '终局目标不清',
+    )
+    expect(host).not.toHaveClass('sf-v2-field-marker')
+    expect(within(host).queryByTestId('mock-marker-issue-card')).toBeNull()
+
+    // Clear presentation — board returns to unmarked reading surface.
+    rerender(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={null}
+      />,
+    )
+    expect(screen.getByTestId('story-frame-v2-board')).toHaveAttribute(
+      'data-marker-active',
+      'false',
+    )
+    expect(screen.queryByTestId('mock-marker-issue-card')).toBeNull()
+    expect(
+      screen.getByTestId('sf-field-ending_objective-objective'),
+    ).not.toHaveClass('sf-v2-field-marker')
+  })
+
+  it('focusRequest local-scroll still centers the field when markerPresentation is also set', async () => {
+    const centerSpy = vi
+      .spyOn(localScroll, 'centerElementLocally')
+      .mockImplementation(() => {})
+    const target: StoryFrameSemanticTarget = {
+      section: 'story_frame',
+      cardId: 'conflict_stakes',
+      field: 'stakes',
+    }
+
+    render(
+      <div className="aw-section-canvas" data-testid="marker-focus-canvas">
+        <StoryFrameV2Board
+          document={sampleDoc}
+          onChange={() => {}}
+          readOnly
+          focusRequest={{ target, nonce: 3 }}
+          markerPresentation={{
+            target,
+            issueId: 'sf-marker-stakes',
+            card: <div data-testid="mock-marker-issue-card">赌注空洞</div>,
+          }}
+        />
+      </div>,
+    )
+
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+
+    const field = screen.getByTestId('sf-field-conflict_stakes-stakes')
+    expect(field).toHaveAttribute('data-active', 'true')
+    expect(field).toHaveClass('sf-v2-field-marker')
+    expect(field).toHaveAttribute('data-marker-issue-id', 'sf-marker-stakes')
+    expect(within(field).getByTestId('mock-marker-issue-card')).toBeInTheDocument()
+    expect(centerSpy).toHaveBeenCalled()
+    expect(centerSpy.mock.calls.at(-1)![0]).toBe(
+      screen.getByTestId('marker-focus-canvas'),
+    )
+    expect(centerSpy.mock.calls.at(-1)![1]).toBe(field)
+    expect(centerSpy.mock.calls.at(-1)![2]).toBe('vertical')
+
+    centerSpy.mockRestore()
   })
 })

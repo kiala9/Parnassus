@@ -866,19 +866,6 @@
   scrollbar-width:thin;
   scrollbar-color:var(--border-default) transparent;
 }
-/* On a wide Codex workspace, the list and detail board each own their own
- * scrollport. Keeping this ancestor scrollable would join both wheel chains. */
-@container draft-viewer (min-width:760px){
-  .aw-section-slide[data-section="codexEntries"] .aw-section-canvas{
-    display:flex;
-    overflow:hidden;
-  }
-  .aw-section-slide[data-section="codexEntries"] .aw-section-custom-body,
-  .aw-section-slide[data-section="codexEntries"] .architect-codex-draft-panel{
-    flex:1 1 auto;
-    min-height:0;
-  }
-}
 /* volumeMap reel needs a real height chain — otherwise 58px spines collapse to content */
 .aw-section-slide[data-section="volumeMap"] .aw-section-canvas{
   display:flex;
@@ -1188,6 +1175,17 @@
     -webkit-backdrop-filter:none;
     backdrop-filter:none;
     background:rgba(28,25,23,.72);
+  }
+  /* On a wide Codex workspace, the list and detail board each own their own
+   * scrollport. Keeping this ancestor scrollable would join both wheel chains. */
+  .aw-section-slide[data-section="codexEntries"] .aw-section-canvas{
+    display:flex;
+    overflow:hidden;
+  }
+  .aw-section-slide[data-section="codexEntries"] .aw-section-custom-body,
+  .aw-section-slide[data-section="codexEntries"] .architect-codex-draft-panel{
+    flex:1 1 auto;
+    min-height:0;
   }
 }
 @media (prefers-reduced-motion:reduce){
@@ -1918,6 +1916,57 @@
 }
 .aw-section-action:hover:not(:disabled){color:var(--text-1);background:var(--surface-hover)}
 .aw-section-action.is-on{color:var(--brand-hover);background:var(--brand-soft)}
+.aw-section-annot-btn-labeled{
+  width:auto;
+  min-width:0;
+  height:25px;
+  gap:5px;
+  padding:0 8px;
+  border:1px solid var(--border-subtle);
+  border-radius:var(--r-pill);
+  color:var(--text-3);
+  font:600 9px/1 var(--font-mono);
+  letter-spacing:.03em;
+}
+.aw-section-annot-btn-labeled:hover:not(:disabled){
+  border-color:var(--brand-border);
+  color:var(--text-1);
+  background:color-mix(in srgb,var(--brand) 8%,transparent);
+}
+.aw-section-annot-btn-labeled.is-on{
+  border-color:var(--brand-border);
+  color:var(--brand-hover);
+  background:color-mix(in srgb,var(--brand) 10%,transparent);
+}
+.aw-section-mode-toggle{
+  display:inline-grid;
+  grid-auto-flow:column;
+  grid-auto-columns:minmax(36px,1fr);
+  overflow:hidden;
+  border:1px solid var(--border-subtle);
+  border-radius:var(--r-pill);
+  background:color-mix(in srgb,var(--color-panel) 72%,transparent);
+}
+.aw-section-mode-toggle button{
+  min-height:23px;
+  padding:0 8px;
+  border:0;
+  border-left:1px solid var(--border-subtle);
+  background:transparent;
+  color:var(--text-4);
+  font:600 9px/1 var(--font-sans);
+  cursor:pointer;
+}
+.aw-section-mode-toggle button:first-child{border-left:0}
+.aw-section-mode-toggle button:hover:not(:disabled){
+  color:var(--text-2);
+  background:var(--surface-hover);
+}
+.aw-section-mode-toggle button.is-active{
+  color:var(--brand-hover);
+  background:color-mix(in srgb,var(--brand) 13%,transparent);
+}
+.aw-section-mode-toggle button:disabled{cursor:default}
 .aw-section-collapse-btn{
   min-width:0;display:flex;align-items:center;gap:6px;flex:1;
   padding:0;background:transparent;border:0;
@@ -5899,6 +5948,28 @@
 .aw-rewrite-slot .rx-toolbar{
   position:relative;
   margin-top:6px;
+}
+
+/* Structured V2 surfaces use the same Reviser state machine as CM6, but the
+ * toolbar lives directly under the shared section titlebar. Keep it an
+ * operation strip rather than resurrecting the old standalone pipeline panel. */
+.aw-structured-revise-toolbar{
+  display:flex;
+  justify-content:flex-end;
+  min-width:0;
+  padding:7px 10px 0;
+}
+.aw-structured-revise-toolbar .rx-toolbar{
+  max-width:100%;
+  min-height:30px;
+  margin:0;
+  box-shadow:none;
+}
+.aw-structured-revise-toolbar .rx-toolbar .stat{
+  color:var(--text-2);
+}
+.aw-structured-revise-toolbar .rx-toolbar .rx-btn{
+  min-height:23px;
 }
 
 /* Architect V2 fail-closed repair surfaces. Raw text stays local until the

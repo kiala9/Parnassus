@@ -44,11 +44,13 @@ import {
   isStoryFramePartialDocument,
   StoryFrameV2Board,
   type StoryFrameFocusRequest,
+  type StoryFrameMarkerPresentation,
 } from './StoryFrameV2Board'
 import {
   ArchitectCodexDraftPanel,
   parseArchitectCodexEntries,
   type ArchitectCodexEntriesParseResult,
+  type ArchitectCodexMarkerPresentation,
   type ArchitectCodexSemanticHighlight,
 } from './ArchitectCodexDraftPanel'
 import { AuditPanel } from './AuditPanel'
@@ -183,6 +185,20 @@ function storyFrameFocusRequest(
   }
 }
 
+function storyFrameMarkerPresentation(
+  context: SectionPanelCustomBodyContext,
+): StoryFrameMarkerPresentation | null {
+  const issue = context.markerIssue
+  if (!issue || !context.renderMarkerIssueCard) return null
+  const target = readSemanticTarget(issue)
+  if (!target || target.section !== 'story_frame') return null
+  return {
+    target,
+    issueId: issue.id,
+    card: context.renderMarkerIssueCard(issue),
+  }
+}
+
 /** Codex character locate — only when scrollIssue resolves to codex_entries. */
 function codexSemanticHighlight(
   context: SectionPanelCustomBodyContext,
@@ -200,6 +216,27 @@ function codexSemanticHighlight(
     entryId: target.entryId,
     field: target.field,
     nonce: context.scrollRequest.nonce,
+  }
+}
+
+function codexMarkerPresentation(
+  context: SectionPanelCustomBodyContext,
+): ArchitectCodexMarkerPresentation | null {
+  const issue = context.markerIssue
+  if (!issue || !context.renderMarkerIssueCard) return null
+  const target = readSemanticTarget(issue)
+  if (
+    !target
+    || target.section !== 'codex_entries'
+    || target.kind !== 'character'
+  ) {
+    return null
+  }
+  return {
+    entryId: target.entryId,
+    field: target.field,
+    issueId: issue.id,
+    card: context.renderMarkerIssueCard(issue),
   }
 }
 
@@ -1983,6 +2020,7 @@ function ArchitectWorkshopBody({
                             document={storyDocument}
                             readOnly={!fieldEditing || sectionDisabled}
                             focusRequest={storyFrameFocusRequest(context)}
+                            markerPresentation={storyFrameMarkerPresentation(context)}
                             onChange={(next) => {
                               if (editState.mode !== 'working' || sectionDisabled) return
                               if (repairAuditTarget) setRepairAuditTarget(null)
@@ -2093,6 +2131,7 @@ function ArchitectWorkshopBody({
                             || context.revisionLocked
                           }
                           semanticHighlight={codexSemanticHighlight(context)}
+                          markerPresentation={codexMarkerPresentation(context)}
                           revisionLocked={context.revisionLocked}
                           onSelect={setSelectedCodexEntryId}
                           onLocalEditorStateChange={(localState) => {

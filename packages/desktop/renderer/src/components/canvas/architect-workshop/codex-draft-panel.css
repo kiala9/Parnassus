@@ -408,3 +408,370 @@
 @media (prefers-reduced-motion: reduce){
   .acd-revise-active [data-semantic-field].is-semantic-target::after{transition:none}
 }
+
+/* ── V2 structured reading board ───────────────────────────────────────
+ * Read mode is a Draft Viewer surface, not a disabled copy of the generic
+ * Codex editor. Edit mode retains the canonical form controls directly below
+ * this boundary, so both modes share the same catalog, title, identity pills,
+ * hierarchy, and scroll ownership. */
+.architect-codex-draft-panel{
+  /* Keep the catalogue and detail board as two actual surfaces. The root is
+   * only the grid: a shared background or enclosing border makes them look
+   * like the old connected default panel and couples their visual ownership. */
+  background:transparent;
+  border:0;
+  border-radius:0;
+  overflow:visible;
+}
+
+.acd-list{
+  border:1px solid var(--border-subtle);
+  border-radius:var(--r-lg);
+  background:
+    linear-gradient(115deg, rgba(255,255,255,.012) 0 1px, transparent 1px 9px),
+    rgba(32,26,23,.56);
+}
+
+.acd-detail{
+  border:1px solid var(--border-subtle);
+  border-radius:var(--r-lg);
+  background:
+    linear-gradient(118deg, rgba(255,255,255,.014) 0 1px, transparent 1px 9px),
+    rgba(24,19,17,.72);
+}
+
+.acd-kind-head{
+  padding:12px 8px 6px;
+  color:var(--text-4);
+  font:600 9px/1 var(--font-mono);
+  letter-spacing:.09em;
+}
+
+.acd-row{
+  gap:10px;
+  padding:9px 10px;
+  border-radius:var(--r-sm);
+}
+
+.acd-row.on{
+  background:linear-gradient(90deg, color-mix(in srgb,var(--brand) 17%,transparent), transparent);
+  box-shadow:inset 2px 0 0 var(--brand);
+}
+
+.acd-avatar{
+  width:27px;
+  height:27px;
+  font-size:10px;
+}
+
+.acd-row-name{
+  font:650 13px/1.15 var(--font-serif);
+}
+
+.acd-row-summary{
+  font-size:10px;
+  line-height:1.45;
+}
+
+.acd-detail-head{
+  align-items:flex-start;
+  gap:9px;
+  margin-bottom:16px;
+  padding-bottom:13px;
+}
+
+.acd-entry-name{
+  min-width:0;
+  flex:1 1 190px;
+}
+
+.acd-entry-name h2{
+  margin:0;
+  color:var(--text-1);
+  font:650 20px/1.2 var(--font-serif);
+  overflow-wrap:anywhere;
+}
+
+.acd-kind-badge{
+  margin-top:2px;
+  background:color-mix(in srgb,var(--brand) 10%,transparent);
+}
+
+.acd-read-entry{
+  display:flex;
+  flex-direction:column;
+  gap:0;
+}
+
+.acd-read-block{
+  margin:0;
+  padding:16px 0;
+  border-top:1px solid var(--border-subtle);
+}
+
+.acd-read-block:first-of-type{
+  padding-top:2px;
+  border-top:0;
+}
+
+.acd-read-block-head{
+  display:flex;
+  align-items:baseline;
+  gap:8px;
+  margin:0 0 10px;
+}
+
+.acd-read-block-head h3{
+  margin:0;
+  color:var(--text-1);
+  font:650 15px/1.2 var(--font-serif);
+}
+
+.acd-read-block-head span{
+  color:var(--text-4);
+  font:500 9px/1 var(--font-mono);
+  letter-spacing:.05em;
+}
+
+.acd-anchor-grid,
+.acd-voice-grid,
+.acd-generic-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+}
+
+.acd-anchor-grid .acd-current-state{
+  grid-column:1 / -1;
+}
+
+.acd-read-field{
+  min-width:0;
+}
+
+.acd-anchor-grid > .acd-read-field{
+  padding:10px 11px;
+  border:1px solid var(--border-subtle);
+  border-radius:var(--r-sm);
+  background:rgba(255,255,255,.015);
+}
+
+.acd-read-field > p{
+  margin:5px 0 0;
+  color:var(--text-2);
+  font:400 12.5px/1.72 var(--font-sans);
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
+
+.acd-read-label{
+  display:block;
+  color:var(--text-4);
+  font:600 9px/1 var(--font-mono);
+  letter-spacing:.07em;
+}
+
+.acd-current-state{
+  position:relative;
+  border-color:color-mix(in srgb,var(--brand) 38%,var(--border-subtle)) !important;
+  background:linear-gradient(90deg, color-mix(in srgb,var(--brand) 11%,transparent), transparent) !important;
+}
+
+.acd-current-state::before{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:16px;
+  height:16px;
+  margin-right:6px;
+  border:1px solid color-mix(in srgb,var(--brand) 48%,transparent);
+  border-radius:50%;
+  color:var(--brand-hover);
+  content:'•';
+  font-size:15px;
+  line-height:1;
+  vertical-align:middle;
+}
+
+.acd-current-state .acd-read-label{
+  display:inline;
+}
+
+.acd-read-prose{
+  padding:10px 0 0;
+}
+
+.acd-read-prose + .acd-read-prose{
+  margin-top:10px;
+  padding-top:12px;
+  border-top:1px dashed var(--border-subtle);
+}
+
+.acd-read-tags{
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  margin-top:7px;
+}
+
+.acd-read-tag{
+  display:inline-flex;
+  align-items:center;
+  min-height:21px;
+  padding:2px 7px;
+  border:1px solid var(--border-subtle);
+  border-radius:var(--r-pill,999px);
+  color:var(--text-2);
+  background:rgba(255,255,255,.018);
+  font:500 10px/1.3 var(--font-sans);
+}
+
+.acd-read-tags-hard .acd-read-tag{
+  border-color:color-mix(in srgb,var(--brand) 46%,var(--border-subtle));
+  color:var(--brand-hover);
+  background:color-mix(in srgb,var(--brand) 8%,transparent);
+}
+
+.acd-read-tags-muted .acd-read-tag{
+  color:var(--text-3);
+}
+
+.acd-read-empty{
+  display:block;
+  margin-top:7px;
+  color:var(--text-4);
+  font:italic 12px/1.5 var(--font-sans);
+}
+
+.acd-growth-stage{
+  display:grid;
+  grid-template-columns:max-content minmax(0,1fr);
+  gap:10px;
+  align-items:start;
+  margin-top:12px;
+  padding:10px 11px;
+  border:1px solid color-mix(in srgb,var(--brand) 32%,var(--border-subtle));
+  border-radius:var(--r-sm);
+  background:color-mix(in srgb,var(--brand) 6%,transparent);
+}
+
+.acd-growth-stage-label{
+  display:inline-flex;
+  align-items:center;
+  min-height:21px;
+  padding:1px 7px;
+  border:1px solid var(--brand-border);
+  border-radius:var(--r-pill,999px);
+  color:var(--brand-hover);
+  font:600 9px/1 var(--font-mono);
+  letter-spacing:.06em;
+}
+
+.acd-growth-stage p{
+  margin:0;
+  color:var(--text-2);
+  font:400 12.5px/1.72 var(--font-sans);
+}
+
+.acd-growth-note{
+  margin:8px 0 0;
+  color:var(--text-4);
+  font:400 10px/1.5 var(--font-sans);
+}
+
+.acd-read-meta-block{
+  margin-top:4px;
+}
+
+.acd-marker-card-slot{
+  margin:10px 0 2px;
+}
+
+.acd-marker-card-slot .aw-marker-card{
+  width:min(100%,440px);
+  margin:0;
+}
+
+.acd-read-field-marker,
+.acd-entry-name.is-semantic-target{
+  position:relative;
+  outline:1px solid color-mix(in srgb,var(--brand) 62%,transparent);
+  outline-offset:3px;
+  border-radius:var(--r-sm);
+  background:color-mix(in srgb,var(--brand) 6%,transparent);
+}
+
+.acd-read-field-marker::after,
+.acd-entry-name.is-semantic-target::after{
+  position:absolute;
+  top:-9px;
+  right:8px;
+  padding:2px 6px;
+  border:1px solid var(--brand-border);
+  border-radius:var(--r-pill,999px);
+  background:var(--color-panel);
+  color:var(--brand-hover);
+  content:'审阅标记';
+  font:600 9px/1.25 var(--font-sans);
+  pointer-events:none;
+}
+
+/* Edit mode reuses validated form controls, but they are visually a sibling
+ * of the board rather than the old generic-outline form. */
+.architect-codex-draft-panel[data-mode="edit"] .codex-detail-panel .block{
+  margin:0;
+  padding:15px 0;
+  border-top:1px solid var(--border-subtle);
+  background:transparent;
+}
+
+.architect-codex-draft-panel[data-mode="edit"] .codex-detail-panel .block:first-of-type{
+  padding-top:2px;
+  border-top:0;
+}
+
+.architect-codex-draft-panel[data-mode="edit"] .codex-detail-panel .block-h{
+  margin:0 0 10px;
+  padding:0;
+  background:transparent;
+  border:0;
+}
+
+.architect-codex-draft-panel[data-mode="edit"] .codex-detail-panel .block-h h5{
+  color:var(--text-1);
+  font:650 15px/1.2 var(--font-serif);
+}
+
+.architect-codex-draft-panel[data-mode="edit"] .codex-detail-panel .block-b{
+  padding:0;
+  background:transparent;
+}
+
+.architect-codex-draft-panel[data-mode="edit"] .codex-detail-panel .field{
+  padding:9px 0;
+  border-top:1px dashed var(--border-subtle);
+}
+
+.architect-codex-draft-panel[data-mode="edit"] .codex-detail-panel .field:first-child{
+  padding-top:0;
+  border-top:0;
+}
+
+.architect-codex-draft-panel[data-mode="edit"] .codex-detail-panel :is(.inp, textarea, input){
+  background:color-mix(in srgb,var(--color-panel) 50%,transparent);
+}
+
+@container draft-viewer (max-width:759px){
+  .architect-codex-draft-panel{
+    border-radius:var(--r-md);
+  }
+  .acd-anchor-grid,
+  .acd-voice-grid,
+  .acd-generic-grid{
+    grid-template-columns:1fr;
+  }
+  .acd-growth-stage{
+    grid-template-columns:1fr;
+    gap:7px;
+  }
+}

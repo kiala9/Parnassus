@@ -116,6 +116,27 @@ function withAuditProviders(node: ReactNode) {
   )
 }
 
+function requireSectionSlide(
+  container: HTMLElement,
+  section: WorkshopSectionId,
+): HTMLElement {
+  const slide = container.querySelector<HTMLElement>(
+    `.aw-section-slide[data-section="${section}"]`,
+  )
+  if (!slide) throw new Error(`Missing ${section} section slide`)
+  return slide
+}
+
+function getV2SectionModeButton(
+  container: HTMLElement,
+  section: 'storyFrame' | 'codexEntries',
+  mode: '查看' | '编辑',
+): HTMLButtonElement {
+  return within(requireSectionSlide(container, section)).getByRole('button', {
+    name: mode,
+  })
+}
+
 const originalMuses = window.muses
 
 class MockIntersectionObserver implements IntersectionObserver {
@@ -1324,7 +1345,8 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     ).toBeInTheDocument()
 
     expect(storyBoard).toHaveAttribute('data-readonly', 'true')
-    expect(within(storyBoard).getByTestId('sf-input-theme_tone-theme')).toBeDisabled()
+    expect(within(storyBoard).queryByTestId('sf-input-theme_tone-theme')).toBeNull()
+    expect(within(storyBoard).getByTestId('sf-value-theme_tone-theme')).toHaveTextContent('成长')
     const codexPanel = within(container).getByTestId('architect-codex-draft-panel')
     expect(codexPanel).toHaveAttribute('data-readonly', 'true')
     expect(codexPanel).toHaveAttribute('data-scroll-contract', 'wide-split')
@@ -1361,7 +1383,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
       name: '修复 Story Frame 原始文本',
     })).toBeNull()
 
-    await userEvent.click(within(container).getByRole('button', { name: '编辑 storyFrame' }))
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '编辑'))
     const rawEditor = await within(container).findByRole('textbox', {
       name: '修复 Story Frame 原始文本',
     })
@@ -1406,7 +1428,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
       name: '修复 Story Frame 原始文本',
     })).toBeNull()
 
-    await userEvent.click(within(container).getByRole('button', { name: '编辑 storyFrame' }))
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '编辑'))
     const rawEditor = await within(container).findByRole('textbox', {
       name: '修复 Story Frame 原始文本',
     })
@@ -1442,7 +1464,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     })).toBeNull()
 
     await userEvent.click(within(container).getByRole('tab', { name: 'Codex 草稿' }))
-    await userEvent.click(within(container).getByRole('button', { name: '编辑 codexEntries' }))
+    await userEvent.click(getV2SectionModeButton(container, 'codexEntries', '编辑'))
     const rawEditor = await within(container).findByRole('textbox', {
       name: '修复 Codex 原始 JSON',
     })
@@ -1452,7 +1474,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     // A separate canonical edit must not let Save persist stale parent Codex
     // while the invalid raw repair buffer is still unresolved.
     await userEvent.click(within(container).getByRole('tab', { name: 'Story Frame' }))
-    await userEvent.click(within(container).getByRole('button', { name: '编辑 storyFrame' }))
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '编辑'))
     fireEvent.change(within(container).getByTestId('sf-input-theme_tone-theme'), {
       target: { value: '成长（已编辑）' },
     })
@@ -1522,7 +1544,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 
     await within(container).findByTestId('codex-raw-invalid-preview')
     await userEvent.click(within(container).getByRole('tab', { name: 'Codex 草稿' }))
-    await userEvent.click(within(container).getByRole('button', { name: '编辑 codexEntries' }))
+    await userEvent.click(getV2SectionModeButton(container, 'codexEntries', '编辑'))
     const rawEditor = await within(container).findByRole('textbox', {
       name: '修复 Codex 原始 JSON',
     })
@@ -1543,7 +1565,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 
     await userEvent.click(within(drawer).getByRole('option', { name: /v2/ }))
     await within(container).findByTestId('codex-raw-invalid-preview')
-    await userEvent.click(within(container).getByRole('button', { name: '编辑 codexEntries' }))
+    await userEvent.click(getV2SectionModeButton(container, 'codexEntries', '编辑'))
     expect(await within(container).findByRole('textbox', {
       name: '修复 Codex 原始 JSON',
     })).toHaveValue(INVALID_CODEX_ORIGINAL_SOURCE)
@@ -1745,12 +1767,11 @@ describe('ArchitectWorkshop audit navigation', () => {
       )
       expect(nameHost).not.toBeNull()
       expect(nameHost).toHaveClass('is-semantic-target')
-      expect(nameHost).toHaveAttribute('data-testid', 'acd-name-input')
+      expect(nameHost).toHaveAttribute('data-testid', 'acd-name-output')
     })
   })
 
-  it('re-scrolls the same Codex name host when the audit issue is clicked again', async () => {
-    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+  it('re-centers the same Codex name host in the detail scrollport when the audit issue is clicked again', async () => {
     installMusesMocks(makeV2DraftWithCodexMarker())
     const { container } = renderWorkshop()
 
@@ -1776,19 +1797,44 @@ describe('ArchitectWorkshop audit navigation', () => {
       expect(nameHost).toHaveClass('is-semantic-target')
     })
 
-    const callsOnNameHost = () =>
-      (scrollSpy.mock.instances as unknown as readonly unknown[])
-        .filter((instance) => instance === nameHost).length
-
-    await waitFor(() => {
-      expect(callsOnNameHost()).toBeGreaterThanOrEqual(1)
+    const detail = codexSlide.querySelector<HTMLElement>('.acd-detail')
+    if (!detail || !nameHost) throw new Error('Missing Codex detail scroll owner')
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this === detail) {
+        return {
+          x: 0, y: 0, top: 0, left: 0, right: 320, bottom: 100,
+          width: 320, height: 100, toJSON: () => ({}),
+        }
+      }
+      if (this === nameHost) {
+        return {
+          x: 0, y: 220, top: 220, left: 0, right: 300, bottom: 244,
+          width: 300, height: 24, toJSON: () => ({}),
+        }
+      }
+      return {
+        x: 0, y: 0, top: 0, left: 0, right: 300, bottom: 20,
+        width: 300, height: 20, toJSON: () => ({}),
+      }
     })
-    const afterFirstLocate = callsOnNameHost()
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this === detail ? 100 : 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this === detail ? 800 : 0
+    })
+    detail.scrollTop = 0
 
     await userEvent.click(issueCard)
 
     await waitFor(() => {
-      expect(callsOnNameHost()).toBe(afterFirstLocate + 1)
+      expect(detail.scrollTop).toBeGreaterThan(0)
     })
   })
 
@@ -1860,9 +1906,7 @@ describe('ArchitectWorkshop audit navigation', () => {
       )
       expect(descriptionHost).not.toBeNull()
       expect(descriptionHost).toHaveClass('is-semantic-target')
-      expect(
-        within(descriptionHost!).getByTestId('acd-description-input'),
-      ).toBeVisible()
+      expect(descriptionHost).toHaveTextContent('外冷内热的仵作')
       expect(nameHost).not.toBeNull()
       expect(nameHost).not.toHaveClass('is-semantic-target')
       expect(roleHost).not.toBeNull()
@@ -1994,9 +2038,7 @@ describe('ArchitectWorkshop audit navigation', () => {
         '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="description"]',
       )
       expect(descriptionHost).toHaveClass('is-semantic-target')
-      expect(
-        within(descriptionHost!).getByTestId('acd-description-input'),
-      ).toBeVisible()
+      expect(descriptionHost).toHaveTextContent('外冷内热的仵作')
       expect(
         codexSlide.querySelector(
           '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="name"]',
@@ -2136,7 +2178,7 @@ describe('ArchitectWorkshop audit navigation', () => {
     // Working edit: live description changes; editState.original keeps marker provenance
     // so evidence migration fails and trusted Codex remint rejects the new token.
     await userEvent.click(within(container).getByRole('tab', { name: /Codex 草稿/ }))
-    await userEvent.click(within(container).getByRole('button', { name: '编辑 codexEntries' }))
+    await userEvent.click(getV2SectionModeButton(container, 'codexEntries', '编辑'))
     await userEvent.click(within(container).getByTestId('acd-row-codex:character:shen'))
     const descriptionInput = await within(container).findByTestId('acd-description-input')
     expect(descriptionInput).toHaveValue('外冷内热的仵作')
@@ -2144,7 +2186,7 @@ describe('ArchitectWorkshop audit navigation', () => {
       target: { value: CODEX_VALUE_DRIFT_ENTRIES[0]!.description },
     })
     expect(descriptionInput).toHaveValue('改写后的新描述')
-    await userEvent.click(within(container).getByRole('button', { name: '结束编辑 codexEntries' }))
+    await userEvent.click(getV2SectionModeButton(container, 'codexEntries', '查看'))
 
     fireEvent.click(screen.getByRole('button', { name: /查看评审/ }))
     const host = screen.getByTestId('audit-host') as HTMLElement

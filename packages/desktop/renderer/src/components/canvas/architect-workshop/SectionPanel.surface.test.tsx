@@ -121,6 +121,41 @@ describe('SectionPanel surface modes', () => {
     expect(host).toHaveAttribute('data-editable', 'true')
   })
 
+  it('keeps V2 查看 / 编辑 controls in the shared section titlebar', () => {
+    const onToggleEdit = vi.fn()
+    const { rerender } = render(
+      <SectionPanel
+        {...baseProps({
+          onToggleEdit,
+          customBody: <div data-testid="v2-custom-body">structured surface</div>,
+        })}
+      />,
+    )
+
+    const view = screen.getByRole('button', { name: '查看' })
+    const edit = screen.getByRole('button', { name: '编辑' })
+    expect(view).toBeDisabled()
+    expect(edit).toBeEnabled()
+    fireEvent.click(edit)
+    expect(onToggleEdit).toHaveBeenCalledWith('storyFrame')
+    expect(screen.getByTestId('v2-custom-body')).toBeInTheDocument()
+
+    rerender(
+      <SectionPanel
+        {...baseProps({
+          onToggleEdit,
+          isEditing: true,
+          editValue: 'working',
+          customBody: <div data-testid="v2-custom-body">structured surface</div>,
+        })}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '查看' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '编辑' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '查看' }))
+    expect(onToggleEdit).toHaveBeenLastCalledWith('storyFrame')
+  })
+
   it('renders pendingHooks as structured cards without exposing the GFM source', () => {
     const table = [
       '| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |',

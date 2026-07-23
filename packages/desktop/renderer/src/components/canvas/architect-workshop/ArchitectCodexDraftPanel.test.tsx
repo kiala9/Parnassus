@@ -86,6 +86,40 @@ const entries = ArchitectCodexEntriesSchema.parse([
   },
 ]);
 
+function rect(top: number, height: number, width = 600): DOMRect {
+  return {
+    x: 0,
+    y: top,
+    width,
+    height,
+    top,
+    right: width,
+    bottom: top + height,
+    left: 0,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+/** Give jsdom a real independent detail scrollport for semantic-locate tests. */
+function installDetailScrollGeometry(
+  container: HTMLElement,
+  semanticField: string,
+): { readonly detail: HTMLElement; readonly host: HTMLElement } {
+  const detail = container.querySelector<HTMLElement>(".acd-detail");
+  const host = container.querySelector<HTMLElement>(
+    `[data-semantic-field="${semanticField}"]`,
+  );
+  if (!detail || !host) throw new Error(`missing Codex detail target: ${semanticField}`);
+  Object.defineProperties(detail, {
+    clientHeight: { configurable: true, value: 200 },
+    scrollHeight: { configurable: true, value: 1000 },
+    scrollTop: { configurable: true, writable: true, value: 0 },
+  });
+  vi.spyOn(detail, "getBoundingClientRect").mockReturnValue(rect(0, 200));
+  vi.spyOn(host, "getBoundingClientRect").mockReturnValue(rect(630, 40));
+  return { detail, host };
+}
+
 afterEach(() => cleanup());
 
 describe("parseArchitectCodexEntries", () => {
@@ -469,7 +503,7 @@ describe("ArchitectCodexDraftPanel", () => {
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it("readOnly locks name/forms and never fires onChange", () => {
+  it("readOnly renders the structured character board and never fires onChange", () => {
     const onChange = vi.fn();
     render(
       <ArchitectCodexDraftPanel
@@ -485,17 +519,97 @@ describe("ArchitectCodexDraftPanel", () => {
       "data-readonly",
       "true",
     );
-    expect(screen.getByTestId("acd-name-input")).toBeDisabled();
+    expect(screen.getByTestId("architect-codex-draft-panel")).toHaveAttribute(
+      "data-mode",
+      "view",
+    );
+    expect(screen.getByTestId("acd-name-output")).toHaveTextContent("沈白");
+    expect(screen.queryByTestId("acd-name-input")).not.toBeInTheDocument();
     expect(screen.getByTestId("acd-detail-fieldset")).toBeDisabled();
-
-    fireEvent.change(screen.getByTestId("acd-name-input"), {
-      target: { value: "只读不改" },
-    });
-    fireEvent.click(screen.getByRole("radio", { name: "反派" }));
+    expect(screen.getByText("叙事锚点")).toBeInTheDocument();
+    expect(document.querySelector(".acd-current-state")).toBeInTheDocument();
+    expect(document.querySelector(".acd-growth-stage")).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("readOnly SecretDraftForm path never fires onChange", () => {
+  it("locked name marker requires matching entryId (foreign name marker ignored)", () => {
+    const foreignCard = <div data-testid="foreign-name-marker">foreign</div>;
+    const ownCard = <div data-testid="own-name-marker">own</div>;
+    const { rerender } = render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={{
+          entryId: "codex:character:other",
+          field: "name",
+          issueId: "issue-foreign",
+          card: foreignCard,
+        }}
+      />,
+    );
+    const nameOut = screen.getByTestId("acd-name-output");
+    expect(nameOut).not.toHaveClass("is-semantic-target");
+    expect(nameOut).not.toHaveAttribute("data-marker-issue-id");
+    expect(screen.queryByTestId("foreign-name-marker")).not.toBeInTheDocument();
+
+    rerender(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={{
+          entryId: "codex:character:shen",
+          field: "name",
+          issueId: "issue-own",
+          card: ownCard,
+        }}
+      />,
+    );
+    const nameOwn = screen.getByTestId("acd-name-output");
+    expect(nameOwn).toHaveClass("is-semantic-target");
+    expect(nameOwn).toHaveAttribute("data-marker-issue-id", "issue-own");
+    expect(screen.getByTestId("own-name-marker")).toBeInTheDocument();
+  });
+
+  it("readOnly character board hosts every CODEX_CHARACTER_SEMANTIC_FIELDS target", () => {
+    // Contract: marker/reviser may only target these scalars — each needs a
+    // visible host. Array fields must not invent data-semantic-field markers.
+    const required = [
+      "name",
+      "description",
+      "notes",
+      "data.role",
+      "data.currentLocation",
+      "data.currentState",
+      "data.contrastDetail",
+      "data.legacyRoleContent",
+    ] as const;
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+        readOnly
+      />,
+    );
+    const detail = screen.getByTestId("acd-detail-fieldset");
+    for (const field of required) {
+      expect(
+        detail.querySelector(`[data-semantic-field="${field}"]`),
+      ).not.toBeNull();
+    }
+    expect(
+      detail.querySelector('[data-semantic-field="data.behavioralConstraints"]'),
+    ).toBeNull();
+  });
+
+  it("readOnly generic entries render a structured definition board", () => {
     const onChange = vi.fn();
     render(
       <ArchitectCodexDraftPanel
@@ -506,9 +620,9 @@ describe("ArchitectCodexDraftPanel", () => {
         readOnly
       />,
     );
-    fireEvent.change(screen.getByTestId("secret-reveal-schedule"), {
-      target: { value: "第 99 章" },
-    });
+    expect(screen.getByText("定义")).toBeInTheDocument();
+    expect(screen.queryByTestId("secret-reveal-schedule")).not.toBeInTheDocument();
+    expect(screen.getByText("真凶是内应")).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -684,7 +798,7 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
     expect(ArchitectCodexEntriesSchema.safeParse(next).success).toBe(true);
   });
 
-  it("locks description/notes under readOnly and never fires onChange", () => {
+  it("puts description/notes last on the read-only board without editable controls", () => {
     const onChange = vi.fn();
     render(
       <ArchitectCodexDraftPanel
@@ -696,11 +810,17 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
       />,
     );
 
-    expect(screen.getByTestId("acd-description-input")).toBeDisabled();
-    expect(screen.getByTestId("acd-notes-input")).toBeDisabled();
-    fireEvent.change(screen.getByTestId("acd-description-input"), {
-      target: { value: "只读不改" },
-    });
+    expect(screen.queryByTestId("acd-description-input")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("acd-notes-input")).not.toBeInTheDocument();
+    const metadata = screen.getByText("描述 · 备注").closest("section");
+    const growth = document.querySelector(".acd-growth-stage");
+    expect(metadata).not.toBeNull();
+    expect(growth).not.toBeNull();
+    expect(
+      growth!.compareDocumentPosition(metadata!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText("外冷内热的仵作")).toBeInTheDocument();
+    expect(screen.getByText("第三章揭示身世")).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -757,11 +877,24 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
     expect(legacyHost!.closest('[aria-hidden="true"]')).toBeNull();
   });
 
-  it("scrolls the located host into view (nearest; smooth by default)", () => {
+  it("centers the located host in the independent detail scrollport", () => {
     const scrollSpy = vi.fn();
     (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = scrollSpy;
 
-    render(
+    const { container, rerender } = render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+    const { detail, host } = installDetailScrollGeometry(
+      container,
+      "data.currentState",
+    );
+
+    rerender(
       <ArchitectCodexDraftPanel
         entries={entries}
         selectedId="codex:character:shen"
@@ -775,27 +908,32 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
       />,
     );
 
-    const host = document.querySelector('[data-semantic-field="data.currentState"]');
     expect(host).toHaveClass("is-semantic-target");
-    expect(scrollSpy).toHaveBeenCalledTimes(1);
-    expect(scrollSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        block: "nearest",
-        inline: "nearest",
-        behavior: "smooth",
-      }),
-    );
-    expect(scrollSpy.mock.instances[0]).toBe(host);
+    expect(detail.scrollTop).toBe(550);
+    expect(scrollSpy).not.toHaveBeenCalled();
   });
 
-  it("falls back to auto scroll behavior under prefers-reduced-motion", () => {
+  it("keeps locate local even when reduced motion is preferred", () => {
     const scrollSpy = vi.fn();
     (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = scrollSpy;
     (window as { matchMedia?: unknown }).matchMedia = vi.fn(
       () => ({ matches: true }) as MediaQueryList,
     );
 
-    render(
+    const { container, rerender } = render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+    const { detail } = installDetailScrollGeometry(
+      container,
+      "data.contrastDetail",
+    );
+
+    rerender(
       <ArchitectCodexDraftPanel
         entries={entries}
         selectedId="codex:character:shen"
@@ -809,9 +947,8 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
       />,
     );
 
-    expect(scrollSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ behavior: "auto" }),
-    );
+    expect(detail.scrollTop).toBe(550);
+    expect(scrollSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -826,7 +963,20 @@ describe("ArchitectCodexDraftPanel semantic highlight nonce", () => {
     (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = scrollSpy;
     const onSelect = vi.fn();
 
-    const { rerender } = render(
+    const { container, rerender } = render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={onSelect}
+        onChange={() => {}}
+      />,
+    );
+    const { detail } = installDetailScrollGeometry(
+      container,
+      "data.currentState",
+    );
+
+    rerender(
       <ArchitectCodexDraftPanel
         entries={entries}
         selectedId="codex:character:shen"
@@ -839,7 +989,8 @@ describe("ArchitectCodexDraftPanel semantic highlight nonce", () => {
         }}
       />,
     );
-    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    expect(detail.scrollTop).toBe(550);
+    detail.scrollTop = 0;
 
     // Parent rerender creating an inline object with identical primitives.
     rerender(
@@ -855,7 +1006,8 @@ describe("ArchitectCodexDraftPanel semantic highlight nonce", () => {
         }}
       />,
     );
-    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    expect(detail.scrollTop).toBe(0);
+    expect(scrollSpy).not.toHaveBeenCalled();
   });
 
   it("re-scrolls and re-latches when the nonce increments (repeat click)", () => {
@@ -863,7 +1015,20 @@ describe("ArchitectCodexDraftPanel semantic highlight nonce", () => {
     (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = scrollSpy;
     const onSelect = vi.fn();
 
-    const { rerender } = render(
+    const { container, rerender } = render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={onSelect}
+        onChange={() => {}}
+      />,
+    );
+    const { detail } = installDetailScrollGeometry(
+      container,
+      "data.currentState",
+    );
+
+    rerender(
       <ArchitectCodexDraftPanel
         entries={entries}
         selectedId="codex:character:shen"
@@ -876,7 +1041,8 @@ describe("ArchitectCodexDraftPanel semantic highlight nonce", () => {
         }}
       />,
     );
-    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    expect(detail.scrollTop).toBe(550);
+    detail.scrollTop = 0;
 
     rerender(
       <ArchitectCodexDraftPanel
@@ -891,7 +1057,8 @@ describe("ArchitectCodexDraftPanel semantic highlight nonce", () => {
         }}
       />,
     );
-    expect(scrollSpy).toHaveBeenCalledTimes(2);
+    expect(detail.scrollTop).toBe(550);
+    expect(scrollSpy).not.toHaveBeenCalled();
     expect(
       document.querySelector('[data-semantic-field="data.currentState"]'),
     ).toHaveClass("is-semantic-target");
