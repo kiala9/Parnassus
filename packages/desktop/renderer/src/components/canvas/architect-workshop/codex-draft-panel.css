@@ -187,13 +187,27 @@
 }
 
 .acd-id {
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  max-width: min(100%, 30rem);
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill, 999px);
+  background: color-mix(in srgb, var(--color-panel-muted) 62%, transparent);
   color: var(--text-4);
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-  max-width: 100%;
+  font-family: var(--font-mono, "IBM Plex Mono", ui-monospace, monospace);
+  font-size: 10px;
+  line-height: 1.35;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.acd-entry-id-pill:hover {
+  border-color: var(--border-default);
+  color: var(--text-3);
 }
 
 .acd-empty {

@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -227,6 +228,70 @@ function FieldShell(props: {
   )
 }
 
+/**
+ * Keep editable prose fields sized to their actual text instead of turning a
+ * Story Frame card into a fixed-height mini editor. The outer section canvas
+ * remains the only scroll owner.
+ */
+function useAutosizeTextArea(value: string) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+
+  const resize = useCallback(() => {
+    const textarea = ref.current
+    if (!textarea) return
+    textarea.style.height = '0px'
+    textarea.style.height = `${Math.max(textarea.scrollHeight, 72)}px`
+  }, [])
+
+  useLayoutEffect(() => {
+    resize()
+  }, [resize, value])
+
+  return { ref, resize }
+}
+
+function ReadOnlyTextValue(props: {
+  controlId: string
+  value: string
+  testId: string
+}) {
+  const empty = props.value.trim().length === 0
+  return (
+    <output
+      id={props.controlId}
+      className={
+        empty ? 'sf-v2-readonly-value sf-v2-readonly-empty' : 'sf-v2-readonly-value'
+      }
+      data-testid={props.testId}
+      data-empty={empty ? 'true' : 'false'}
+    >
+      {empty ? '未填写' : props.value}
+    </output>
+  )
+}
+
+/** A visible but low-noise reference to an existing canonical Codex entry. */
+function CodexEntryIdPill(props: {
+  controlId?: string
+  value: string
+  testId?: string
+}) {
+  const empty = props.value.trim().length === 0
+  return (
+    <output
+      id={props.controlId}
+      className={
+        empty ? 'sf-v2-entry-id-pill sf-v2-entry-id-pill-empty' : 'sf-v2-entry-id-pill'
+      }
+      data-testid={props.testId}
+      data-empty={empty ? 'true' : 'false'}
+      title={empty ? undefined : props.value}
+    >
+      {empty ? '未关联 Codex 条目' : props.value}
+    </output>
+  )
+}
+
 function TextAreaField(props: {
   cardId: StoryFrameCardId
   field: StoryFrameSemanticTarget['field']
@@ -239,6 +304,7 @@ function TextAreaField(props: {
   rows?: number
 }) {
   const id = fieldControlId(props.idPrefix, props.cardId, props.field)
+  const { ref, resize } = useAutosizeTextArea(props.value)
   return (
     <FieldShell
       cardId={props.cardId}
@@ -248,19 +314,24 @@ function TextAreaField(props: {
       active={props.active}
       onFieldFocus={props.onFieldFocus}
     >
-      <textarea
-        id={id}
-        className="sf-v2-textarea"
-        rows={props.rows ?? 3}
-        value={props.value}
-        readOnly={props.locked}
-        disabled={props.locked}
-        onChange={(e) => {
-          if (props.locked) return
-          props.onValue(e.target.value)
-        }}
-        data-testid={`sf-input-${props.cardId}-${props.field}`}
-      />
+      {props.locked ? (
+        <ReadOnlyTextValue
+          controlId={id}
+          value={props.value}
+          testId={`sf-value-${props.cardId}-${props.field}`}
+        />
+      ) : (
+        <textarea
+          ref={ref}
+          id={id}
+          className="sf-v2-textarea"
+          rows={props.rows ?? 3}
+          value={props.value}
+          onInput={resize}
+          onChange={(e) => props.onValue(e.target.value)}
+          data-testid={`sf-input-${props.cardId}-${props.field}`}
+        />
+      )}
     </FieldShell>
   )
 }
@@ -274,6 +345,7 @@ function TextInputField(props: {
   locked: boolean
   idPrefix: string
   active: boolean
+  readOnlyPresentation?: 'entry-id'
 }) {
   const id = fieldControlId(props.idPrefix, props.cardId, props.field)
   return (
@@ -285,19 +357,30 @@ function TextInputField(props: {
       active={props.active}
       onFieldFocus={props.onFieldFocus}
     >
-      <input
-        id={id}
-        className="sf-v2-input"
-        type="text"
-        value={props.value}
-        readOnly={props.locked}
-        disabled={props.locked}
-        onChange={(e) => {
-          if (props.locked) return
-          props.onValue(e.target.value)
-        }}
-        data-testid={`sf-input-${props.cardId}-${props.field}`}
-      />
+      {props.locked ? (
+        props.readOnlyPresentation === 'entry-id' ? (
+          <CodexEntryIdPill
+            controlId={id}
+            value={props.value}
+            testId={`sf-entry-id-${props.cardId}-${props.field}`}
+          />
+        ) : (
+          <ReadOnlyTextValue
+            controlId={id}
+            value={props.value}
+            testId={`sf-value-${props.cardId}-${props.field}`}
+          />
+        )
+      ) : (
+        <input
+          id={id}
+          className="sf-v2-input"
+          type="text"
+          value={props.value}
+          onChange={(e) => props.onValue(e.target.value)}
+          data-testid={`sf-input-${props.cardId}-${props.field}`}
+        />
+      )}
     </FieldShell>
   )
 }
@@ -314,17 +397,49 @@ function OpponentListEditor(props: {
   const field = 'opponentEntryIds' as const
   const controlId = fieldControlId(props.idPrefix, cardId, field)
 
+  if (props.locked) {
+    const entryIds = props.value.filter((id) => id.trim().length > 0)
+    return (
+      <FieldShell
+        cardId={cardId}
+        field={field}
+        label={FIELD_LABELS.opponentEntryIds!}
+        controlId={controlId}
+        active={props.active}
+        onFieldFocus={props.onFieldFocus}
+      >
+        <output
+          id={controlId}
+          className="sf-v2-entry-id-list"
+          data-testid="sf-opponent-entry-id-list"
+          data-empty={entryIds.length === 0 ? 'true' : 'false'}
+        >
+          {entryIds.length > 0 ? (
+            entryIds.map((entryId, index) => (
+              <CodexEntryIdPill
+                key={`${entryId}-${index}`}
+                value={entryId}
+                testId={`sf-opponent-entry-id-${index}`}
+              />
+            ))
+          ) : (
+            <span className="sf-v2-readonly-value sf-v2-readonly-empty">
+              未关联 Codex 条目
+            </span>
+          )}
+        </output>
+      </FieldShell>
+    )
+  }
+
   const updateAt = (index: number, text: string) => {
-    if (props.locked) return
     const next = props.value.map((v, i) => (i === index ? text : v))
     props.onChange(next)
   }
   const removeAt = (index: number) => {
-    if (props.locked) return
     props.onChange(props.value.filter((_, i) => i !== index))
   }
   const add = () => {
-    if (props.locked) return
     props.onChange([...props.value, ''])
   }
 
@@ -348,15 +463,12 @@ function OpponentListEditor(props: {
               id={index === 0 ? controlId : undefined}
               aria-label={`对手 ${index + 1}`}
               data-testid={`sf-opponent-${index}`}
-              readOnly={props.locked}
-              disabled={props.locked}
               onChange={(e) => updateAt(index, e.target.value)}
             />
             <button
               type="button"
               className="sf-v2-btn sf-v2-btn-danger"
               aria-label={`移除对手 ${index + 1}`}
-              disabled={props.locked}
               onClick={() => removeAt(index)}
             >
               移除
@@ -369,7 +481,6 @@ function OpponentListEditor(props: {
           data-testid="sf-opponent-add"
           // Empty list: label htmlFor targets the add button (still labelable).
           id={props.value.length === 0 ? controlId : undefined}
-          disabled={props.locked}
           onClick={add}
         >
           添加对手
@@ -650,6 +761,7 @@ export function StoryFrameV2Board({
                     locked={locked}
                     idPrefix={idPrefix}
                     active={isFieldActive('conflict_stakes', 'protagonistEntryId')}
+                    readOnlyPresentation="entry-id"
                     onValue={(protagonistEntryId) =>
                       patchCard({ ...card, protagonistEntryId })
                     }

@@ -448,6 +448,27 @@ describe("ArchitectCodexDraftPanel", () => {
     ).toBeTruthy();
   });
 
+  it("shows the entry id as a pill and places description/notes after character data", () => {
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:character:shen"
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+
+    const entryId = screen.getByTestId("acd-entry-id");
+    expect(entryId).toHaveClass("acd-entry-id-pill");
+    expect(entryId).toHaveTextContent("codex:character:shen");
+
+    const constraints = screen.getByTestId("acd-behavioral-constraints");
+    const metadata = screen.getByTestId("acd-top-level-fields");
+    expect(
+      constraints.compareDocumentPosition(metadata) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it("readOnly locks name/forms and never fires onChange", () => {
     const onChange = vi.fn();
     render(

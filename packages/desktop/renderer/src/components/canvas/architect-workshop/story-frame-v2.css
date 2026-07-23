@@ -230,21 +230,24 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--text-3);
+  letter-spacing: 0.01em;
 }
 
 .sf-v2-input,
 .sf-v2-textarea {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid var(--border-default, var(--border));
-  border-radius: var(--r-sm, 5px);
-  background: var(--color-app, transparent);
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle, var(--border));
+  border-radius: 0;
+  background: transparent;
   color: var(--text-1);
   font-family: var(--font-sans);
   font-size: 14px;
-  line-height: 1.45;
-  padding: 8px 10px;
-  resize: vertical;
+  line-height: 1.65;
+  padding: 3px 0 6px;
+  resize: none;
+  overflow: hidden;
   min-height: 0;
 }
 
@@ -252,11 +255,65 @@
   min-height: 72px;
 }
 
+.sf-v2-input:hover,
+.sf-v2-textarea:hover {
+  border-bottom-color: var(--border-default, var(--border));
+}
+
 .sf-v2-input:focus,
 .sf-v2-textarea:focus {
   outline: none;
   border-color: var(--brand);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 35%, transparent);
+  box-shadow: 0 1px 0 var(--brand);
+}
+
+/* Read mode is prose, not a disabled black form control. */
+.sf-v2-readonly-value {
+  display: block;
+  min-block-size: 1.65em;
+  padding: 2px 0 4px;
+  color: var(--text-1);
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sf-v2-readonly-empty {
+  color: var(--text-4);
+  font-style: italic;
+}
+
+/* Canonical entry references are intentionally compact metadata, not prose. */
+.sf-v2-entry-id-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-block-size: 1.65em;
+  padding: 2px 0 4px;
+}
+
+.sf-v2-entry-id-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--brand-border, var(--border));
+  border-radius: var(--r-pill, 999px);
+  background: color-mix(in srgb, var(--brand) 8%, transparent);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.sf-v2-entry-id-pill-empty {
+  border-style: dashed;
+  border-color: var(--border-subtle, var(--border));
+  background: transparent;
+  color: var(--text-4);
 }
 
 .sf-v2-opponents {

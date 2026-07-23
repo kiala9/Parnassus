@@ -584,7 +584,11 @@ export function ArchitectCodexDraftPanel({
               <span className="acd-kind-badge" data-testid="acd-kind-badge">
                 {selected.kind}
               </span>
-              <span className="acd-id" title={selected.id}>
+              <span
+                className="acd-id acd-entry-id-pill"
+                data-testid="acd-entry-id"
+                title={selected.id}
+              >
                 {selected.id}
               </span>
             </header>
@@ -601,11 +605,6 @@ export function ArchitectCodexDraftPanel({
 
             {selected.kind === "character" ? (
               <>
-                <CharacterTopLevelFields
-                  description={selected.description ?? ""}
-                  notes={selected.notes ?? ""}
-                  onPatch={patchTopLevel}
-                />
                 <CharacterDraftAdapter
                   data={selected.data}
                   onChange={formOnChange}
@@ -615,6 +614,14 @@ export function ArchitectCodexDraftPanel({
                     selected.source === "migrated"
                     && (selected.data.legacyRoleContent ?? "").trim().length > 0
                   }
+                />
+                {/* Secondary entry metadata follows the generated character
+                 * structure, so the first viewport proves the character data
+                 * actually arrived before showing editorial notes. */}
+                <CharacterTopLevelFields
+                  description={selected.description ?? ""}
+                  notes={selected.notes ?? ""}
+                  onPatch={patchTopLevel}
                 />
               </>
             ) : null}

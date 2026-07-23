@@ -172,18 +172,17 @@ describe('StoryFrameV2Board', () => {
 
     // All four cards still present
     expect(screen.getAllByTestId(/^sf-card-/)).toHaveLength(4)
-    // Present partial field shows value; missing field is empty string
-    expect(screen.getByTestId('sf-input-theme_tone-theme')).toHaveValue('半成主题')
-    expect(screen.getByTestId('sf-input-theme_tone-tone')).toHaveValue('')
-    expect(screen.getByTestId('sf-input-stage_layers-frontstage')).toHaveValue('')
-
-    fireEvent.change(screen.getByTestId('sf-input-theme_tone-theme'), {
-      target: { value: '不应写入' },
-    })
+    // Partial drafts read as content instead of disabled black form controls.
+    expect(screen.getByTestId('sf-value-theme_tone-theme')).toHaveTextContent('半成主题')
+    expect(screen.getByTestId('sf-value-theme_tone-tone')).toHaveTextContent('未填写')
+    expect(screen.getByTestId('sf-value-stage_layers-frontstage')).toHaveTextContent(
+      '未填写',
+    )
+    expect(screen.queryByTestId('sf-input-theme_tone-theme')).not.toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('readOnly / disabled never fire onChange on complete documents', () => {
+  it('readOnly / disabled show natural prose and never expose mutable controls', () => {
     const onChange = vi.fn()
     const { rerender } = render(
       <StoryFrameV2Board document={sampleDoc} onChange={onChange} readOnly />,
@@ -192,19 +191,36 @@ describe('StoryFrameV2Board', () => {
       'data-readonly',
       'true',
     )
-    fireEvent.change(screen.getByTestId('sf-input-theme_tone-theme'), {
-      target: { value: '只读改动' },
-    })
-    fireEvent.click(screen.getByTestId('sf-opponent-add'))
+    expect(screen.getByTestId('sf-value-theme_tone-theme')).toHaveTextContent('成长')
+    expect(screen.queryByTestId('sf-input-theme_tone-theme')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('sf-opponent-add')).not.toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
 
     rerender(
       <StoryFrameV2Board document={sampleDoc} onChange={onChange} disabled />,
     )
-    fireEvent.change(screen.getByTestId('sf-input-theme_tone-theme'), {
-      target: { value: 'disabled 改动' },
-    })
+    expect(screen.getByTestId('sf-value-theme_tone-theme')).toHaveTextContent('成长')
+    expect(screen.queryByTestId('sf-input-theme_tone-theme')).not.toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('renders canonical Codex references as pills in locked Story Frames', () => {
+    render(<StoryFrameV2Board document={sampleDoc} onChange={() => {}} readOnly />)
+
+    const protagonist = screen.getByTestId(
+      'sf-entry-id-conflict_stakes-protagonistEntryId',
+    )
+    expect(protagonist).toHaveClass('sf-v2-entry-id-pill')
+    expect(protagonist).toHaveTextContent('codex:character:shen')
+
+    const opponents = screen.getByTestId('sf-opponent-entry-id-list')
+    expect(opponents).toHaveClass('sf-v2-entry-id-list')
+    expect(screen.getByTestId('sf-opponent-entry-id-0')).toHaveTextContent(
+      'codex:character:wang',
+    )
+    expect(screen.getByTestId('sf-opponent-entry-id-1')).toHaveTextContent(
+      'codex:character:li',
+    )
   })
 
   it('locator rail / progress scroll nearest .aw-section-canvas (no nested board scroll)', () => {
