@@ -2,8 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { serializeVolumeMapDocument, stableContentHash } from '@muses/writing-formats'
 import { BookBibleDraftStore, type BookBibleDraft } from '../bookbible-draft-store.js'
-import type { DraftRevision, MarkerResult, WorkingSidecar } from '../../../shared/ipc-contract.js'
+import type {
+  DraftRevision,
+  MarkerIssue,
+  MarkerResult,
+  WorkingSidecar,
+} from '../../../shared/ipc-contract.js'
 import type { BookBibleFormatReport } from '@muses/writing-contracts'
 
 const sampleContent = {
@@ -55,6 +61,69 @@ const sampleFormatReport: BookBibleFormatReport = {
     afterHash: 'volume-hash',
     originalSource: 'volumes',
   },
+}
+
+const V2_VOLUME_MAP = serializeVolumeMapDocument({
+  volumes: [{
+    id: 'V001',
+    title: '开篇之卷',
+    theme: '重生后的理工推演',
+    emotionalArc: '从自证到承担',
+    objective: '建立主角的第一阶段目标。',
+    keyResults: ['完成实验室的第一次验证。'],
+    bridgePromise: '父亲留下的线索指向新城。',
+    irreversibleEvent: '实验事故迫使主角离开村庄。',
+  }],
+  pacingPrinciples: ['每卷都要推进父亲线索。'],
+})
+
+function makeV2Content(storyFrame = '原始 Story Frame') {
+  return {
+    schemaVersion: 2 as const,
+    story_frame: storyFrame,
+    volume_map: V2_VOLUME_MAP,
+    codex_entries: [],
+    pending_hooks: '',
+  }
+}
+
+function makeVolumeMarkerIssue(volumeMap = V2_VOLUME_MAP): MarkerIssue {
+  const evidence = '建立主角的第一阶段目标。'
+  const charStart = volumeMap.indexOf(evidence)
+  return {
+    id: 'mk-opening-pace',
+    dimension: '开篇节奏',
+    severity: 'warn',
+    section: 'volumeMap',
+    evidence,
+    description: '开篇承担的信息过多。',
+    suggestion: '先聚焦一个明确冲突循环。',
+    anchor: {
+      matchQuality: 'exact',
+      line: 1,
+      charStart,
+      charEnd: charStart + evidence.length,
+    },
+    semanticTarget: {
+      section: 'volume_map',
+      volumeId: 'V001',
+      field: 'objective',
+    },
+    semanticTargetAvailable: true,
+    semanticSourceHash: stableContentHash(volumeMap),
+  }
+}
+
+function makeVolumeMarkerResult(volumeMap = V2_VOLUME_MAP): MarkerResult {
+  return {
+    issues: [makeVolumeMarkerIssue(volumeMap)],
+    runId: 'marker-run-volume',
+    generatedAt: '2026-06-14T01:00:00Z',
+    model: 'flash',
+    provider: 'test',
+    promptRef: 'marker-v2',
+    markerStatus: 'complete',
+  }
 }
 
 describe('BookBibleDraftStore revision operations', () => {
@@ -143,6 +212,115 @@ describe('BookBibleDraftStore revision operations', () => {
     expect(draft?.revisions?.[1]?.diffStats).toEqual({ added: 8, removed: 0 })
     expect(draft?.committedSeq).toBe(1)
     expect(store.readWorkingSidecar(tmp, 1)).toBeNull()
+  })
+
+  it('carries a safely re-anchored Volume Map marker into a new manual revision', () => {
+    const base = makeV2Content()
+    store.write(tmp, makeDraft(1, {
+      architectOutput: base,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00Z',
+        source: 'architect',
+        markerResult: makeVolumeMarkerResult(),
+      }],
+      activeRevision: 1,
+      revisionStates: {
+        1: { markerIssueStates: { 'mk-opening-pace': 'open' } },
+      },
+    }))
+    store.writeWorkingSidecar(tmp, 1, {
+      baseRevision: 1,
+      content: makeV2Content('仅修改 Story Frame，不触碰卷纲。'),
+      dirtyFields: ['storyFrame'],
+      updatedAt: '2026-06-14T01:00:00Z',
+      clientSessionId: 'v2-client',
+      saveSeq: 1,
+    })
+
+    store.commitSidecar(tmp, 1, '手动修改', 'manual')
+
+    const active = store.read(tmp, 1)?.revisions?.find((revision) => revision.version === 2)
+    expect(active?.markerResult?.issues).toEqual([
+      expect.objectContaining({
+        id: 'mk-opening-pace',
+        semanticTarget: {
+          section: 'volume_map',
+          volumeId: 'V001',
+          field: 'objective',
+        },
+      }),
+    ])
+    expect(store.read(tmp, 1)?.revisionStates?.[2]?.markerIssueStates).toEqual({
+      'mk-opening-pace': 'open',
+    })
+  })
+
+  it('hydrates a stranded marker for an existing active revision without re-enabling unsafe targets', () => {
+    const base = makeV2Content()
+    const safeRevision = {
+      version: 2,
+      label: '仅改 Story Frame',
+      content: makeV2Content('修改后的 Story Frame'),
+      createdAt: '2026-06-14T01:00:00Z',
+      source: 'manual' as const,
+      baseRevision: 1,
+    }
+    store.write(tmp, makeDraft(1, {
+      architectOutput: safeRevision.content,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00Z',
+        source: 'architect',
+        markerResult: makeVolumeMarkerResult(),
+      }, safeRevision],
+      activeRevision: 2,
+      revisionStates: {
+        1: { markerIssueStates: { 'mk-opening-pace': 'open' } },
+      },
+    }))
+
+    const active = store.read(tmp, 1)?.revisions?.find((revision) => revision.version === 2)
+    expect(active?.markerResult?.issues.map((issue) => issue.id)).toEqual(['mk-opening-pace'])
+    expect(store.read(tmp, 1)?.revisionStates?.[2]?.markerIssueStates).toEqual({
+      'mk-opening-pace': 'open',
+    })
+
+    const removedTarget = serializeVolumeMapDocument({
+      volumes: [{
+        id: 'V002',
+        title: '替代卷',
+        theme: '替代主题',
+        emotionalArc: '替代情绪',
+        objective: '替代目标。',
+        keyResults: ['替代结果。'],
+        bridgePromise: '替代承诺。',
+        irreversibleEvent: '替代事件。',
+      }],
+      pacingPrinciples: ['替代节奏。'],
+    })
+    store.write(tmp, makeDraft(1, {
+      architectOutput: { ...makeV2Content(), volume_map: removedTarget },
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: base,
+        createdAt: '2026-06-14T00:00:00Z',
+        source: 'architect',
+        markerResult: makeVolumeMarkerResult(),
+      }, {
+        ...safeRevision,
+        content: { ...makeV2Content(), volume_map: removedTarget },
+      }],
+      activeRevision: 2,
+    }))
+
+    const unsafeActive = store.read(tmp, 1)?.revisions?.find((revision) => revision.version === 2)
+    expect(unsafeActive?.markerResult).toBeUndefined()
   })
 
   it('commitSidecar accepts user-live-edit source and persists it', () => {

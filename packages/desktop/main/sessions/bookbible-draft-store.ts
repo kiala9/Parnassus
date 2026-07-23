@@ -31,9 +31,11 @@ import {
   canonicalSectionCharLength,
   isFoundationV2Content,
   parseFoundationContent,
+  readWorkshopSection,
   workshopSectionsFor,
 } from '../../shared/bookbible-draft-content.js'
 import { filterActionableMarkerResult } from '../../shared/actionable-marker-issues.js'
+import { reanchorSemanticMarkerIssue } from '../../shared/semantic-marker-live-reanchor.js'
 
 export type {
   BookBibleDraft,
@@ -183,6 +185,113 @@ function computeCharDiffStats(
     added: Math.max(0, nextLength - baseLength),
     removed: Math.max(0, baseLength - nextLength),
   }
+}
+
+interface InheritedMarkerState {
+  markerResult: MarkerResult
+  markerIssueStates: MarkerIssueStates
+}
+
+/**
+ * Carry only marker issues that still have an unambiguous semantic owner in
+ * `nextContent`. This is deliberately stricter than a range/text fallback:
+ * old comments must disappear rather than become actionable against the wrong
+ * field after a manual revision.
+ */
+function carryForwardMarkerResult(
+  sourceRevision: DraftRevision,
+  nextContent: BookBibleDraftEditableContent,
+  sourceStates: MarkerIssueStates,
+  nextStates: MarkerIssueStates,
+): InheritedMarkerState | null {
+  const markerResult = sourceRevision.markerResult
+  if (!markerResult || markerResult.markerStatus !== 'complete') return null
+
+  const issues = markerResult.issues.flatMap((issue) => {
+    try {
+      const result = reanchorSemanticMarkerIssue({
+        issue,
+        sectionText: readWorkshopSection(nextContent, issue.section),
+        markerSourceText: readWorkshopSection(sourceRevision.content, issue.section),
+      })
+      return result.status === 'unavailable' ? [] : [result.issue]
+    } catch {
+      // A legacy/malformed section has no trustworthy structured owner. Never
+      // revive it by falling back to a textual nearest match.
+      return []
+    }
+  })
+  if (issues.length === 0) return null
+
+  const issueIds = new Set(issues.map((issue) => issue.id))
+  const markerIssueStates: MarkerIssueStates = {}
+  for (const [issueId, state] of Object.entries({ ...sourceStates, ...nextStates })) {
+    if (issueIds.has(issueId)) markerIssueStates[issueId] = state
+  }
+
+  return {
+    markerResult: { ...markerResult, issues },
+    markerIssueStates,
+  }
+}
+
+/**
+ * Historic drafts created before marker inheritance was introduced can leave
+ * a perfectly valid comment stranded on their base revision. Project safe
+ * carries on read so the active revision becomes actionable immediately; the
+ * next normal state write persists that projection. No write occurs merely by
+ * opening a book.
+ */
+function hydrateInheritedMarkerResults(draft: BookBibleDraft): BookBibleDraft {
+  const revisions = draft.revisions
+  if (!revisions || revisions.length === 0) return draft
+
+  const byVersion = new Map(revisions.map((revision) => [revision.version, revision]))
+  const effective = new Map<number, InheritedMarkerState | null>()
+  let changed = false
+  let revisionStates = draft.revisionStates
+  const hydratedRevisions = revisions.map((revision) => {
+    const ownStates = draft.revisionStates?.[revision.version]?.markerIssueStates ?? {}
+    let current = revision
+    let effectiveState: InheritedMarkerState | null = current.markerResult
+      ? { markerResult: current.markerResult, markerIssueStates: ownStates }
+      : null
+
+    if (!current.markerResult && current.baseRevision !== undefined) {
+      const baseRevision = byVersion.get(current.baseRevision)
+      const baseState = effective.get(current.baseRevision)
+      if (baseRevision && baseState) {
+        const carried = carryForwardMarkerResult(
+          { ...baseRevision, markerResult: baseState.markerResult },
+          current.content,
+          baseState.markerIssueStates,
+          ownStates,
+        )
+        if (carried) {
+          current = { ...current, markerResult: carried.markerResult }
+          effectiveState = carried
+          changed = true
+          if (Object.keys(carried.markerIssueStates).length > 0) {
+            revisionStates = {
+              ...(revisionStates ?? {}),
+              [current.version]: { markerIssueStates: carried.markerIssueStates },
+            }
+          }
+        }
+      }
+    }
+
+    effective.set(current.version, effectiveState)
+    return current
+  })
+
+  return changed
+    ? {
+      ...draft,
+      revisions: hydratedRevisions,
+      ...(revisionStates ? { revisionStates } : {}),
+    }
+    : draft
 }
 
 const EMPTY_INDEX: BookBibleDraftIndex = {
@@ -569,8 +678,9 @@ export class BookBibleDraftStore {
   }
 
   read(bookRoot: string, index: number): BookBibleDraft | null {
-    const draft = this.readStoredDraft(bookRoot, index)
+    let draft = this.readStoredDraft(bookRoot, index)
     if (!draft) return null
+    draft = hydrateInheritedMarkerResults(draft)
     try {
       const progress = this.readProgress(bookRoot, index)
       if (progress && draft.status === 'generating') {
@@ -912,6 +1022,14 @@ export class BookBibleDraftStore {
     const diffStats = baseRevision
       ? computeCharDiffStats(baseRevision.content, sidecar.content)
       : undefined
+    const inheritedMarkers = baseRevision
+      ? carryForwardMarkerResult(
+        baseRevision,
+        sidecar.content,
+        draft.revisionStates?.[baseRevision.version]?.markerIssueStates ?? {},
+        {},
+      )
+      : null
     this.appendRevision(bookRoot, index, {
       version: newVersion,
       label,
@@ -921,8 +1039,19 @@ export class BookBibleDraftStore {
       baseRevision: sidecar.baseRevision,
       ...(diffStats ? { diffStats } : {}),
       ...(sidecar.formatReport ? { formatReport: sidecar.formatReport } : {}),
+      ...(inheritedMarkers ? { markerResult: inheritedMarkers.markerResult } : {}),
     })
-    this.update(bookRoot, index, { committedSeq: sidecar.saveSeq })
+    this.update(bookRoot, index, {
+      committedSeq: sidecar.saveSeq,
+      ...(inheritedMarkers && Object.keys(inheritedMarkers.markerIssueStates).length > 0
+        ? {
+          revisionStates: {
+            ...(this.read(bookRoot, index)?.revisionStates ?? {}),
+            [newVersion]: { markerIssueStates: inheritedMarkers.markerIssueStates },
+          },
+        }
+        : {}),
+    })
     this.deleteWorkingSidecar(bookRoot, index)
     return newVersion
   }
