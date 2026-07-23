@@ -1924,10 +1924,7 @@ function ArchitectWorkshopBody({
 
       {activeDraft && (
         <div className="aw-body">
-          <div
-            className="aw-draft-viewer"
-            data-active-section={displayedActiveSection}
-          >
+          <div className="aw-draft-viewer">
             <div className="aw-draft-viewer-scroll">
               <SectionDeck
                 viewerMeta={{

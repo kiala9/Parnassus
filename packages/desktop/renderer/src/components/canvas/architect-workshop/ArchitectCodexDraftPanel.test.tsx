@@ -545,9 +545,19 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(cssText).not.toMatch(/@media\s*\(\s*max-width:\s*519px\s*\)/);
     expect(cssText).not.toMatch(/@media\s*\(\s*min-width:\s*520px\s*\)/);
 
-    // No nested scroll owners on panel/list/detail
-    expect(cssText).not.toMatch(
-      /\.(architect-codex-draft-panel|acd-list|acd-detail)\s*\{[^}]*overflow\s*:\s*(auto|scroll)/s,
+    // Wide list/detail panes are independent scroll owners; narrow layouts
+    // remain a single natural-height flow owned by the Workshop canvas.
+    expect(cssText).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.architect-codex-draft-panel\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)[^}]*height:\s*100%[\s\S]*?\.acd-list,\s*\.acd-detail\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/s,
+    );
+
+    const p1Path = join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../styles/p1-additions.css",
+    );
+    const p1Css = readFileSync(p1Path, "utf8");
+    expect(p1Css).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.aw-section-slide\[data-section="codexEntries"\]\s+\.aw-section-canvas\s*\{[^}]*display:\s*flex[^}]*overflow:\s*hidden/s,
     );
   });
 
@@ -573,23 +583,6 @@ describe("ArchitectCodexDraftPanel", () => {
       /\.acd-detail\s*\{[^}]*background:\s*var\(--color-panel\)[^}]*border:\s*1px solid var\(--border-subtle\)[^}]*border-radius:/s,
     );
     expect(cssText).not.toContain("border-right: 1px solid var(--border-subtle)");
-  });
-
-  it("removes the generic Draft Viewer card around the V2 Codex workspace", async () => {
-    const { readFileSync } = await import("node:fs");
-    const { dirname, join } = await import("node:path");
-    const { fileURLToPath } = await import("node:url");
-    const cssPath = join(
-      dirname(fileURLToPath(import.meta.url)),
-      "../../../styles/p1-additions.css",
-    );
-    const cssText = readFileSync(cssPath, "utf8");
-
-    // The generic slide grid remains available for prose sections. V2 Codex
-    // deliberately opts out so the list/detail surfaces are not re-wrapped.
-    expect(cssText).toMatch(
-      /\.aw-section-slide\[data-section="codexEntries"\]\s+\.aw-slide-grid\s*\{[^}]*border:\s*0[^}]*border-radius:\s*0[^}]*background:\s*transparent/s,
-    );
   });
 
   it("locates entryId+field hosts and applies is-semantic-target", () => {

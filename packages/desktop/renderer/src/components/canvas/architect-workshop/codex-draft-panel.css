@@ -1,9 +1,9 @@
 /* Architect Codex draft panel — list + detail; reuses CodexDetail form tokens.
  *
  * Layout contract (Workshop `.aw-draft-viewer` container — NOT viewport):
- *   <=519cqi / 520–759cqi → single column (list above, detail below)
- *   >=760cqi               → list | detail two columns
- * Always natural height; no nested overflow scroll.
+ *   <=519cqi / 520–759cqi → single column (list above, detail below), one
+ *                             Workshop canvas scroll owner
+ *   >=760cqi               → list | detail two columns, independent panes
  */
 
 .architect-codex-draft-panel {
@@ -12,7 +12,7 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto;
   gap: 12px;
-  /* Natural height — Workshop section-canvas is the only scroll owner */
+  /* Narrow default: natural height — Workshop canvas owns the scroll chain. */
   min-height: 0;
   height: auto;
   max-height: none;
@@ -28,7 +28,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-lg);
   background: var(--color-panel-muted);
-  /* No local scroll — Workshop section-canvas owns the scroll chain. */
+  /* Narrow default has no local scroll; wide mode overrides this below. */
   overflow: visible;
 }
 
@@ -137,6 +137,21 @@
 @container draft-viewer (min-width: 760px) {
   .architect-codex-draft-panel {
     grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    height: 100%;
+  }
+
+  /* The Workshop canvas stops at this boundary. Each content surface owns a
+   * separate wheel/keyboard scroll chain, so browsing characters never moves
+   * the selected entry's detail board (or vice versa). */
+  .acd-list,
+  .acd-detail {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-default) transparent;
   }
 }
 

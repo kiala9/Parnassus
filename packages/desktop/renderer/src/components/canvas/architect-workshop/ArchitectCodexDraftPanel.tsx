@@ -348,10 +348,10 @@ export function ArchitectCodexDraftPanel({
   }, [locked, nameDraftActive, nameError, localName, reportLocalEditorState]);
 
   // Select owning entry, latch `is-semantic-target` on the entryId+field
-  // host, then scroll it into view. The panel owns no nested scroll
-  // (`data-scroll-contract="none"`), so a nearest scroll only moves the
-  // outer Workshop canvas. Effect keys on primitives — parent may build the
-  // highlight object inline; only a nonce bump re-triggers the locate.
+  // host, then scroll it into view. On wide layouts the detail board is its
+  // own scrollport; on narrow layouts the Workshop canvas remains the owner.
+  // Effect keys on primitives — parent may build the highlight object inline;
+  // only a nonce bump re-triggers the locate.
   const highlightEntryId = semanticHighlight?.entryId ?? null;
   const highlightField = semanticHighlight?.field ?? null;
   const highlightNonce = semanticHighlight?.nonce ?? null;
@@ -488,7 +488,7 @@ export function ArchitectCodexDraftPanel({
       data-save-blocked="false"
       data-readonly={locked ? "true" : "false"}
       data-revision-locked={revisionLocked ? "true" : "false"}
-      data-scroll-contract="none"
+      data-scroll-contract="wide-split"
     >
       <aside className="acd-list" aria-label="Codex 草稿列表">
         {parsed.entries.length === 0 ? (
