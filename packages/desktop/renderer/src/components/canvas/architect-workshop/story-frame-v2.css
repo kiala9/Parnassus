@@ -39,6 +39,25 @@
  * Two-section locator window
  * -------------------------------------------------------------------------- */
 
+.aw-section-slide[data-section='storyFrame'] .aw-section-header {
+  position: relative;
+  overflow: hidden;
+}
+
+.aw-section-slide[data-section='storyFrame'] .aw-section-header::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 56px;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse 82% 150% at 58% 118%,
+      color-mix(in srgb, var(--brand) 7%, transparent),
+      transparent 72%
+    );
+  content: '';
+}
+
 .sf-v2-locator-rail {
   --sf-v2-rail-glow: var(--brand);
   --sf-v2-rail-glow-y: 25%;

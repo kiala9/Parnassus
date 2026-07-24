@@ -607,6 +607,9 @@ describe('StoryFrameV2Board', () => {
       /\.sf-v2-locator-rail\s*\{[^}]*position:\s*sticky[^}]*height:\s*calc\(var\(--sf-v2-rail-height, 420px\) \+ 16px\)[^}]*margin-top:\s*-16px/s,
     )
     expect(cssText).toMatch(
+      /\.aw-section-slide\[data-section='storyFrame'\] \.aw-section-header::before\s*\{[^}]*width:\s*56px[^}]*color-mix\(in srgb, var\(--brand\) 7%, transparent\)/s,
+    )
+    expect(cssText).toMatch(
       /\[data-window-start='1'\] \.sf-v2-rail-track\s*\{[^}]*translate3d\(0,\s*-25%,\s*0\)/s,
     )
     expect(cssText).toMatch(
