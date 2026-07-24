@@ -791,45 +791,16 @@ export function StoryFrameV2Board({
                       onValue={(coreConflict) => patchCard({ ...card, coreConflict })}
                       onFieldFocus={onFieldFocus}
                     />
-                    <div
-                      className="sf-v2-conflict-links-inline"
-                      data-testid="sf-conflict-links"
-                      aria-label="角色关联"
-                    >
-                      <TextInputField
-                        cardId="conflict_stakes"
-                        field="protagonistEntryId"
-                        value={card.protagonistEntryId}
-                        locked={locked}
-                        idPrefix={idPrefix}
-                        active={isFieldActive('conflict_stakes', 'protagonistEntryId')}
-                        readOnlyPresentation="entry-id"
-                        onValue={(protagonistEntryId) =>
-                          patchCard({ ...card, protagonistEntryId })
-                        }
-                        onFieldFocus={onFieldFocus}
-                      />
-                      <OpponentListEditor
-                        value={card.opponentEntryIds}
-                        locked={locked}
-                        idPrefix={idPrefix}
-                        active={isFieldActive('conflict_stakes', 'opponentEntryIds')}
-                        onChange={(opponentEntryIds) =>
-                          patchCard({ ...card, opponentEntryIds })
-                        }
-                        onFieldFocus={onFieldFocus}
-                      />
-                    </div>
                   </div>
                   <aside
                     className="sf-v2-conflict-stakes"
                     data-testid="sf-conflict-stakes-companion"
-                    aria-label="代价"
+                    aria-label="代价与关联"
                   >
-                    <section className="sf-v2-conflict-side-panel sf-v2-conflict-side-panel-stakes">
+                    <section className="sf-v2-conflict-ledger">
                       <header className="sf-v2-conflict-side-head">
-                        <span>代价 / stakes</span>
-                        <span>string</span>
+                        <span>代价与关联</span>
+                        <span>stakes / entries</span>
                       </header>
                       <div className="sf-v2-conflict-side-body">
                         <TextAreaField
@@ -842,6 +813,35 @@ export function StoryFrameV2Board({
                           onValue={(stakes) => patchCard({ ...card, stakes })}
                           onFieldFocus={onFieldFocus}
                         />
+                        <div
+                          className="sf-v2-conflict-links"
+                          data-testid="sf-conflict-links"
+                          aria-label="角色关联"
+                        >
+                          <TextInputField
+                            cardId="conflict_stakes"
+                            field="protagonistEntryId"
+                            value={card.protagonistEntryId}
+                            locked={locked}
+                            idPrefix={idPrefix}
+                            active={isFieldActive('conflict_stakes', 'protagonistEntryId')}
+                            readOnlyPresentation="entry-id"
+                            onValue={(protagonistEntryId) =>
+                              patchCard({ ...card, protagonistEntryId })
+                            }
+                            onFieldFocus={onFieldFocus}
+                          />
+                          <OpponentListEditor
+                            value={card.opponentEntryIds}
+                            locked={locked}
+                            idPrefix={idPrefix}
+                            active={isFieldActive('conflict_stakes', 'opponentEntryIds')}
+                            onChange={(opponentEntryIds) =>
+                              patchCard({ ...card, opponentEntryIds })
+                            }
+                            onFieldFocus={onFieldFocus}
+                          />
+                        </div>
                       </div>
                     </section>
                   </aside>

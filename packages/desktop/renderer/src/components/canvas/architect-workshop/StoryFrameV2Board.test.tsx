@@ -97,14 +97,13 @@ describe('StoryFrameV2Board', () => {
 
     expect(layout).toHaveAttribute('data-layout', 'variant-c')
     expect(within(main).getByTestId('sf-field-conflict_stakes-coreConflict')).toBeInTheDocument()
-    expect(within(main).getByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeInTheDocument()
-    expect(within(main).getByTestId('sf-field-conflict_stakes-opponentEntryIds')).toBeInTheDocument()
     expect(within(links).getByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeInTheDocument()
     expect(within(links).getByTestId('sf-field-conflict_stakes-opponentEntryIds')).toBeInTheDocument()
     expect(within(main).queryByTestId('sf-field-conflict_stakes-stakes')).toBeNull()
     expect(within(companion).getByTestId('sf-field-conflict_stakes-stakes')).toBeInTheDocument()
     expect(within(companion).queryByTestId('sf-field-conflict_stakes-coreConflict')).toBeNull()
-    expect(within(companion).queryByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeNull()
+    expect(within(companion).getByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeInTheDocument()
+    expect(within(companion).getByTestId('sf-field-conflict_stakes-opponentEntryIds')).toBeInTheDocument()
     expect(screen.getAllByTestId('sf-value-conflict_stakes-stakes')).toHaveLength(1)
   })
 
@@ -633,7 +632,11 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).toContain('.sf-v2-conflict-layout')
     expect(cssText).toMatch(/grid-template-columns:\s*minmax\(0, 7fr\) minmax\(226px, 3fr\)/)
     expect(cssText).toMatch(/\.sf-v2-conflict-stakes\s*\{[^}]*position:\s*sticky/s)
-    expect(cssText).toContain('.sf-v2-conflict-side-panel-stakes')
+    expect(cssText).toContain('.sf-v2-conflict-ledger')
+    expect(cssText).not.toContain('.sf-v2-conflict-links-inline')
+    expect(cssText).toMatch(
+      /\[data-card-id='ending_objective'\] \[data-sf-field='objective'\][^{]*\{[^}]*grid-template-columns:/s,
+    )
     expect(cssText).toMatch(
       /\.sf-v2-layout\s*\{[^}]*grid-template-columns:\s*52px minmax\(0,\s*1fr\)/s,
     )
