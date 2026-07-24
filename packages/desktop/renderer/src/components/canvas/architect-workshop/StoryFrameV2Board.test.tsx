@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StoryFrameDocumentV2, StoryFrameSemanticTarget } from '@muses/writing-contracts'
-import { STORY_FRAME_CARD_FIELDS, STORY_FRAME_CARD_ORDER } from '@muses/writing-contracts'
+import { STORY_FRAME_CARD_ORDER } from '@muses/writing-contracts'
 import {
   StoryFrameV2Board,
   findNearestSectionCanvas,
@@ -54,27 +54,24 @@ describe('StoryFrameV2Board', () => {
       ...STORY_FRAME_CARD_ORDER,
     ])
 
-    // One fixed vertical locator rail; no duplicate top outline.
+    // One manuscript-linked locator rail; no duplicate top outline.
     expect(screen.queryByTestId('sf-v2-progress')).toBeNull()
     const rail = screen.getByTestId('sf-v2-locator-rail')
-    expect(within(rail).getAllByTestId(/^sf-rail-group-/)).toHaveLength(4)
-    // All fields listed under rail groups
-    for (const cardId of STORY_FRAME_CARD_ORDER) {
-      for (const field of STORY_FRAME_CARD_FIELDS[cardId]) {
-        expect(
-          screen.getByTestId(`sf-rail-field-${cardId}-${field}`),
-        ).toBeInTheDocument()
-      }
-    }
+    expect(within(rail).getAllByTestId(/^sf-rail-group-/)).toHaveLength(3)
+    expect(within(rail).getAllByRole('button')).toHaveLength(4)
+    expect(within(rail).queryByTestId(/^sf-rail-field-/)).toBeNull()
+    const conflictStage = within(rail).getByTestId('sf-rail-group-conflict-stage')
+    expect(within(conflictStage).getAllByRole('button')).toHaveLength(2)
+    expect(within(conflictStage).getByTestId('sf-rail-card-conflict_stakes')).toBeVisible()
+    expect(within(conflictStage).getByTestId('sf-rail-card-stage_layers')).toBeVisible()
   })
 
   it('renders the approved V2 reading-board hierarchy instead of a generic form shell', () => {
     render(<StoryFrameV2Board document={sampleDoc} onChange={() => {}} readOnly />)
 
     const board = screen.getByTestId('story-frame-v2-board')
-    expect(within(board).getByText('Story Frame · V2')).toBeInTheDocument()
-    expect(within(board).getByRole('heading', { name: '故事骨架' })).toBeInTheDocument()
-    expect(within(board).getByText('阅读态')).toBeInTheDocument()
+    expect(within(board).queryByRole('heading', { name: '故事骨架' })).toBeNull()
+    expect(within(board).queryByText('阅读态')).toBeNull()
 
     expect(within(board).getByRole('heading', { name: '主题与情绪承诺' })).toBeInTheDocument()
     expect(within(board).getByRole('heading', { name: '核心冲突与代价' })).toBeInTheDocument()
@@ -87,7 +84,7 @@ describe('StoryFrameV2Board', () => {
     )
   })
 
-  it('uses Variant C for one conflict reading axis and one canonical stakes companion', () => {
+  it('uses Variant C as a shared 02—03 causal cluster with one bridging companion', () => {
     render(<StoryFrameV2Board document={sampleDoc} onChange={() => {}} readOnly />)
 
     const layout = screen.getByTestId('sf-conflict-layout')
@@ -96,6 +93,12 @@ describe('StoryFrameV2Board', () => {
     const links = screen.getByTestId('sf-conflict-links')
 
     expect(layout).toHaveAttribute('data-layout', 'variant-c')
+    expect(layout).toHaveAttribute('data-section-bridge', '02-03')
+    expect(within(layout).getByTestId('sf-card-stage_layers')).toBeInTheDocument()
+    expect(within(companion).getByText('Canonical Links')).toBeInTheDocument()
+    expect(within(companion).getByText('3 Entries')).toBeInTheDocument()
+    expect(within(companion).getByText('代价 / Stakes')).toBeInTheDocument()
+    expect(within(companion).getByText('Section 02—03')).toBeInTheDocument()
     expect(within(main).getByTestId('sf-field-conflict_stakes-coreConflict')).toBeInTheDocument()
     expect(within(links).getByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeInTheDocument()
     expect(within(links).getByTestId('sf-field-conflict_stakes-opponentEntryIds')).toBeInTheDocument()
@@ -272,7 +275,7 @@ describe('StoryFrameV2Board', () => {
     )
   })
 
-  it('locator rail / progress scroll nearest .aw-section-canvas (no nested board scroll)', () => {
+  it('compact section rail scrolls nearest .aw-section-canvas (no nested board scroll)', () => {
     const centerSpy = vi
       .spyOn(localScroll, 'centerElementLocally')
       .mockImplementation(() => {})
@@ -287,18 +290,8 @@ describe('StoryFrameV2Board', () => {
     const field = screen.getByTestId('sf-field-ending_objective-objective')
     expect(findNearestSectionCanvas(field)).toBe(canvas)
 
-    fireEvent.click(screen.getByTestId('sf-rail-field-ending_objective-objective'))
-    expect(centerSpy).toHaveBeenCalled()
-    const [owner, target, axis] = centerSpy.mock.calls.at(-1)!
-    expect(owner).toBe(canvas)
-    expect(target).toBe(field)
-    expect(axis).toBe('vertical')
-
-    centerSpy.mockClear()
     fireEvent.click(screen.getByTestId('sf-rail-card-stage_layers'))
-    expect(centerSpy).toHaveBeenCalled()
-    expect(centerSpy.mock.calls.at(-1)![0]).toBe(canvas)
-    expect(centerSpy.mock.calls.at(-1)![2]).toBe('vertical')
+    expect(centerSpy).not.toHaveBeenCalled()
     expect(screen.getByTestId('sf-rail-card-stage_layers')).toHaveAttribute(
       'data-active',
       'true',
@@ -320,7 +313,7 @@ describe('StoryFrameV2Board', () => {
     centerSpy.mockRestore()
   })
 
-  it('rail field locate also emits onFieldFocus semantic target', () => {
+  it('section rail changes the active coordinate without pretending to be a field outline', () => {
     const onFieldFocus = vi.fn()
     render(
       <div className="aw-section-canvas">
@@ -331,12 +324,12 @@ describe('StoryFrameV2Board', () => {
         />
       </div>,
     )
-    fireEvent.click(screen.getByTestId('sf-rail-field-theme_tone-tone'))
-    expect(onFieldFocus).toHaveBeenCalledWith({
-      section: 'story_frame',
-      cardId: 'theme_tone',
-      field: 'tone',
-    })
+    fireEvent.click(screen.getByTestId('sf-rail-card-conflict_stakes'))
+    expect(screen.getByTestId('sf-rail-card-conflict_stakes')).toHaveAttribute(
+      'aria-current',
+      'step',
+    )
+    expect(onFieldFocus).not.toHaveBeenCalled()
   })
 
   it('dual boards: label htmlFor and aria-labelledby resolve only inside own board', () => {
@@ -374,7 +367,7 @@ describe('StoryFrameV2Board', () => {
     assertAllLabelIdrefs(boardB, boardA)
 
     // Explicit opponentEntryIds coverage (was missing previously)
-    const oppLabelA = within(boardA).getByText('对手 entry ids', { selector: 'label' })
+    const oppLabelA = within(boardA).getByText('对手', { selector: 'label' })
     const oppForA = oppLabelA.getAttribute('for')!
     expect(within(boardA).getByTestId('sf-opponent-0')).toHaveAttribute('id', oppForA)
     expect(document.getElementById(oppForA)).toBe(
@@ -425,18 +418,14 @@ describe('StoryFrameV2Board', () => {
       expect(document.getElementById(htmlFor)).not.toBeNull()
     }
     // empty opponents: label targets add button
-    const oppLabel = within(board).getByText('对手 entry ids', { selector: 'label' })
+    const oppLabel = within(board).getByText('对手', { selector: 'label' })
     expect(within(board).getByTestId('sf-opponent-add')).toHaveAttribute(
       'id',
       oppLabel.getAttribute('for')!,
     )
   })
 
-  it('dual boards: click on second only scrolls its nearest .aw-section-canvas', () => {
-    const centerSpy = vi
-      .spyOn(localScroll, 'centerElementLocally')
-      .mockImplementation(() => {})
-
+  it('dual boards: a section-coordinate click activates only its own rail', () => {
     render(
       <>
         <div className="aw-section-canvas" data-testid="canvas-a">
@@ -448,35 +437,25 @@ describe('StoryFrameV2Board', () => {
       </>,
     )
 
-    const canvasA = screen.getByTestId('canvas-a')
-    const canvasB = screen.getByTestId('canvas-b')
     const boards = screen.getAllByTestId('story-frame-v2-board')
     expect(boards).toHaveLength(2)
 
-    // Click field rail on board B only
+    // Click a compact section coordinate on board B only
     const railB = within(boards[1]!).getByTestId(
-      'sf-rail-field-ending_objective-objective',
-    )
-    const fieldB = within(boards[1]!).getByTestId(
-      'sf-field-ending_objective-objective',
+      'sf-rail-card-ending_objective',
     )
     fireEvent.click(railB)
 
-    expect(centerSpy).toHaveBeenCalledTimes(1)
-    const [owner, target, axis] = centerSpy.mock.calls[0]!
-    expect(owner).toBe(canvasB)
-    expect(owner).not.toBe(canvasA)
-    expect(target).toBe(fieldB)
-    expect(axis).toBe('vertical')
+    expect(railB).toHaveAttribute('data-active', 'true')
+    expect(
+      within(boards[0]!).getByTestId('sf-rail-card-ending_objective'),
+    ).toHaveAttribute('data-active', 'false')
 
-    // Locator on board A only hits canvas A
-    centerSpy.mockClear()
     fireEvent.click(within(boards[0]!).getByTestId('sf-rail-card-stage_layers'))
-    expect(centerSpy).toHaveBeenCalledTimes(1)
-    expect(centerSpy.mock.calls[0]![0]).toBe(canvasA)
-    expect(centerSpy.mock.calls[0]![0]).not.toBe(canvasB)
-
-    centerSpy.mockRestore()
+    expect(
+      within(boards[0]!).getByTestId('sf-rail-card-stage_layers'),
+    ).toHaveAttribute('data-active', 'true')
+    expect(railB).toHaveAttribute('data-active', 'true')
   })
 
   it('focusRequest scrolls root-scoped and marks active field; repeated nonce re-fires', async () => {
@@ -614,9 +593,15 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).not.toMatch(
       /@media\s*\(\s*min-width:\s*760px\s*\)/,
     )
-    // A single fixed vertical rail remains; the rejected top outline is gone.
+    // A single manuscript-linked vertical rail remains; the rejected top outline is gone.
     expect(cssText).not.toContain('.sf-v2-progress')
     expect(cssText).toContain('.sf-v2-locator-rail')
+    expect(cssText).toContain('.sf-v2-rail-group-bridge')
+    expect(cssText).toContain('var(--sf-v2-rail-span-conflict')
+    expect(cssText).toContain('var(--sf-v2-rail-span-stage')
+    expect(cssText).not.toMatch(
+      /\.sf-v2-locator-rail\s*\{[^}]*position:\s*sticky/s,
+    )
     // Nested scroll still forbidden on board/rail
     expect(cssText).not.toMatch(
       /\.sf-v2-(board|locator-rail|cards|layout)\s*\{[^}]*overflow\s*:\s*(auto|scroll)/s,
@@ -626,24 +611,28 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).toContain('.sf-v2-marker-card-slot')
     expect(cssText).toContain('.sf-v2-entry-id-pill')
     expect(cssText).toContain('.sf-v2-readonly-value')
-    expect(cssText).toContain('.sf-v2-reading-topline')
+    expect(cssText).not.toContain('.sf-v2-reading-topline')
     expect(cssText).toContain("[data-sf-field='stakes']")
-    expect(cssText).toContain("[data-card-id='stage_layers'] [data-sf-field]")
+    expect(cssText).toContain('.sf-v2-stage-track [data-sf-field]')
     expect(cssText).toContain('.sf-v2-conflict-layout')
-    expect(cssText).toMatch(/grid-template-columns:\s*minmax\(0, 7fr\) minmax\(226px, 3fr\)/)
-    expect(cssText).toMatch(/\.sf-v2-conflict-stakes\s*\{[^}]*position:\s*sticky/s)
+    expect(cssText).toMatch(/grid-template-columns:\s*minmax\(0, 7fr\) minmax\(246px, 3fr\)/)
+    expect(cssText).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)[\s\S]*?\.sf-v2-conflict-stakes\s*\{[^}]*position:\s*sticky/s,
+    )
+    expect(cssText).toMatch(
+      /grid-template-areas:\s*'conflict companion'\s*'stage companion'/s,
+    )
+    expect(cssText).toContain('.sf-v2-canonical-panel')
+    expect(cssText).toContain('.sf-v2-canonical-row')
     expect(cssText).toContain('.sf-v2-conflict-ledger')
     expect(cssText).not.toContain('.sf-v2-conflict-links-inline')
     expect(cssText).toMatch(
       /\[data-card-id='ending_objective'\] \[data-sf-field='objective'\][^{]*\{[^}]*grid-template-columns:/s,
     )
     expect(cssText).toMatch(
-      /\.sf-v2-layout\s*\{[^}]*grid-template-columns:\s*52px minmax\(0,\s*1fr\)/s,
+      /\.sf-v2-layout\s*\{[^}]*grid-template-columns:\s*56px minmax\(0,\s*1fr\)/s,
     )
-    expect(cssText).toMatch(
-      /@container\s+draft-viewer\s*\(\s*min-width:\s*1080px\s*\)\s*\{[\s\S]*?\.sf-v2-layout\s*\{[^}]*grid-template-columns:\s*218px minmax\(0,\s*1fr\)/s,
-    )
-    expect(cssText).toContain('@container draft-viewer (min-width: 1080px)')
+    expect(cssText).not.toContain('grid-template-columns: 218px')
   })
 
   it('anchors markerPresentation MarkerIssueCard on the precise semantic field only', () => {

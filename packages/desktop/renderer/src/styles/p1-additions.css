@@ -894,23 +894,45 @@
   min-height:0;
   overflow-y:auto;
   padding:8px;
-  border-left:1px solid var(--border);
-  background:color-mix(in srgb, var(--color-panel) 88%, transparent);
+  border-left:1px solid color-mix(in srgb, var(--text-3) 26%, transparent);
+  background:
+    linear-gradient(145deg,rgba(255,255,255,.045),transparent 34%),
+    color-mix(in srgb, var(--color-panel) 72%, transparent);
   -webkit-backdrop-filter:var(--glass-filter-panel);
   backdrop-filter:var(--glass-filter-panel);
   opacity:0;
   visibility:hidden;
-  transform:translateX(calc(100% + 8px));
-  transition:opacity var(--t-base) var(--ease),
-             transform var(--t-base) var(--ease),
-             visibility 0s linear var(--t-base);
-  box-shadow:var(--shadow-md);
+  transform:translate3d(22px,0,0);
+  backface-visibility:hidden;
+  will-change:transform,opacity;
+  contain:paint;
+  transition:
+    opacity 180ms cubic-bezier(.2,.7,.2,1),
+    transform 260ms cubic-bezier(.16,1,.3,1),
+    visibility 0s linear 260ms;
+  box-shadow:-18px 0 40px -28px rgba(0,0,0,.82),inset 1px 0 rgba(255,255,255,.035);
 }
 .aw-comment-rail[data-open="true"]{
   opacity:1;
   visibility:visible;
-  transform:translateX(0);
+  transform:translate3d(0,0,0);
   transition-delay:0s;
+}
+
+.aw-section-slide[data-section="storyFrame"] .aw-comment-rail{
+  inset:7px 7px 7px auto;
+  height:auto;
+  border:1px solid color-mix(in srgb, var(--text-3) 24%, transparent);
+  border-radius:var(--r-md);
+  background:
+    radial-gradient(140% 90% at 0 0,color-mix(in srgb,var(--brand) 8%,transparent),transparent 52%),
+    linear-gradient(145deg,rgba(255,255,255,.05),transparent 38%),
+    color-mix(in srgb,var(--color-panel) 70%,transparent);
+  -webkit-backdrop-filter:var(--glass-filter-panel);
+  backdrop-filter:var(--glass-filter-panel);
+  box-shadow:
+    -22px 0 46px -32px rgba(0,0,0,.9),
+    inset 0 1px rgba(255,255,255,.05);
 }
 .aw-comment-rail-head{
   display:flex;align-items:center;justify-content:space-between;gap:6px;

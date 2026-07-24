@@ -1,7 +1,7 @@
 /**
  * Architect-b Story Frame V2 view — controlled board for StoryFrameDocumentV2
- * or StoryFramePartialDocument. Four fixed cards, full-width natural-height
- * vertical flow; no inner scroll. Missing card/field → deterministic empty.
+ * or StoryFramePartialDocument. Four fixed narrative sections, full-width
+ * natural-height flow; no inner scroll. Missing card/field → deterministic empty.
  */
 import {
   createContext,
@@ -24,7 +24,6 @@ import type {
   StoryFrameSemanticTarget,
 } from '@muses/writing-contracts'
 import {
-  STORY_FRAME_CARD_FIELDS,
   STORY_FRAME_CARD_ORDER,
 } from '@muses/writing-contracts'
 import { centerElementLocally } from './local-scroll.js'
@@ -48,6 +47,16 @@ export function scrollStoryFrameTargetIntoCanvas(target: HTMLElement): void {
   centerElementLocally(canvas, target, 'vertical')
 }
 
+/** Align a section heading with the rail's reading line instead of centering it. */
+export function scrollStoryFrameSectionIntoCanvas(target: HTMLElement): void {
+  const canvas = findNearestSectionCanvas(target)
+  if (!canvas) return
+  const canvasRect = canvas.getBoundingClientRect()
+  const targetRect = target.getBoundingClientRect()
+  const readingInset = Math.min(Math.max(canvas.clientHeight * 0.18, 24), 72)
+  canvas.scrollTop += targetRect.top - canvasRect.top - readingInset
+}
+
 const CARD_TITLES: Record<StoryFrameCardId, string> = {
   theme_tone: '主题与情绪承诺',
   conflict_stakes: '核心冲突与代价',
@@ -62,12 +71,18 @@ const CARD_SUBTITLES: Record<StoryFrameCardId, string> = {
   ending_objective: 'ending_objective · end state',
 }
 
-const CARD_FIELD_SUMMARIES: Record<StoryFrameCardId, string> = {
-  theme_tone: '主题 · 基调 · 情感承诺',
-  conflict_stakes: '冲突 · 赌注 · 角色关联',
-  stage_layers: '可见推进 · 隐藏真相',
-  ending_objective: '最终画面 · 目标条件',
+const CARD_RAIL_TITLES: Record<StoryFrameCardId, readonly [string, string]> = {
+  theme_tone: ['主题', '承诺'],
+  conflict_stakes: ['冲突', '代价'],
+  stage_layers: ['前台', '暗线'],
+  ending_objective: ['终局', '目标'],
 }
+
+const CARD_RAIL_GROUPS: readonly (readonly StoryFrameCardId[])[] = [
+  ['theme_tone'],
+  ['conflict_stakes', 'stage_layers'],
+  ['ending_objective'],
+]
 
 const FIELD_LABELS: Record<string, string> = {
   theme: '主题',
@@ -76,8 +91,8 @@ const FIELD_LABELS: Record<string, string> = {
   protagonistDirection: '主角方向',
   coreConflict: '核心冲突',
   stakes: '赌注',
-  protagonistEntryId: '主角 entry id',
-  opponentEntryIds: '对手 entry ids',
+  protagonistEntryId: '主角',
+  opponentEntryIds: '对手',
   frontstage: '前台',
   backstage: '后台',
   finalImage: '终局画面',
@@ -217,6 +232,29 @@ export function cardTitleId(idPrefix: string, cardId: string): string {
   return `${idPrefix}-sf-title-${cardId}`
 }
 
+function StorySectionHead(props: {
+  cardId: StoryFrameCardId
+  idPrefix: string
+}) {
+  const index = STORY_FRAME_CARD_ORDER.indexOf(props.cardId) + 1
+  return (
+    <header className="sf-v2-card-head">
+      <span className="sf-v2-card-index">
+        {String(index).padStart(2, '0')}
+      </span>
+      <div>
+        <h3
+          className="sf-v2-card-title"
+          id={cardTitleId(props.idPrefix, props.cardId)}
+        >
+          {CARD_TITLES[props.cardId]}
+        </h3>
+        <p className="sf-v2-card-eyebrow">{CARD_SUBTITLES[props.cardId]}</p>
+      </div>
+    </header>
+  )
+}
+
 function fieldActiveKey(cardId: string, field: string): string {
   return `${cardId}:${field}`
 }
@@ -337,6 +375,36 @@ function CodexEntryIdPill(props: {
   )
 }
 
+function canonicalEntryMonogram(value: string, fallback: string): string {
+  const slug = value.trim().split(':').at(-1) ?? ''
+  const initials = slug
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase()
+  return initials || fallback
+}
+
+function CanonicalEntryRow(props: {
+  value: string
+  role: '主角' | '对手'
+  tone: 'protagonist' | 'opponent'
+  fallback: string
+  children: ReactNode
+}) {
+  return (
+    <div className="sf-v2-canonical-row" data-tone={props.tone}>
+      <span className="sf-v2-canonical-monogram" aria-hidden="true">
+        {canonicalEntryMonogram(props.value, props.fallback)}
+      </span>
+      <strong className="sf-v2-canonical-role">{props.role}</strong>
+      <span className="sf-v2-canonical-value">{props.children}</span>
+    </div>
+  )
+}
+
 function TextAreaField(props: {
   cardId: StoryFrameCardId
   field: StoryFrameSemanticTarget['field']
@@ -381,50 +449,55 @@ function TextAreaField(props: {
   )
 }
 
-function TextInputField(props: {
-  cardId: StoryFrameCardId
-  field: StoryFrameSemanticTarget['field']
+function ProtagonistEntryEditor(props: {
   value: string
   onValue: (v: string) => void
   onFieldFocus?: ((target: StoryFrameSemanticTarget) => void) | undefined
   locked: boolean
   idPrefix: string
   active: boolean
-  readOnlyPresentation?: 'entry-id'
 }) {
-  const id = fieldControlId(props.idPrefix, props.cardId, props.field)
+  const cardId = 'conflict_stakes' as const
+  const field = 'protagonistEntryId' as const
+  const id = fieldControlId(props.idPrefix, cardId, field)
   return (
     <FieldShell
-      cardId={props.cardId}
-      field={props.field}
-      label={FIELD_LABELS[props.field] ?? props.field}
+      cardId={cardId}
+      field={field}
+      label={FIELD_LABELS[field]!}
       controlId={id}
       active={props.active}
       onFieldFocus={props.onFieldFocus}
     >
       {props.locked ? (
-        props.readOnlyPresentation === 'entry-id' ? (
+        <CanonicalEntryRow
+          value={props.value}
+          role="主角"
+          tone="protagonist"
+          fallback="主"
+        >
           <CodexEntryIdPill
             controlId={id}
             value={props.value}
-            testId={`sf-entry-id-${props.cardId}-${props.field}`}
+            testId="sf-entry-id-conflict_stakes-protagonistEntryId"
           />
-        ) : (
-          <ReadOnlyTextValue
-            controlId={id}
-            value={props.value}
-            testId={`sf-value-${props.cardId}-${props.field}`}
-          />
-        )
+        </CanonicalEntryRow>
       ) : (
-        <input
-          id={id}
-          className="sf-v2-input"
-          type="text"
+        <CanonicalEntryRow
           value={props.value}
-          onChange={(e) => props.onValue(e.target.value)}
-          data-testid={`sf-input-${props.cardId}-${props.field}`}
-        />
+          role="主角"
+          tone="protagonist"
+          fallback="主"
+        >
+          <input
+            id={id}
+            className="sf-v2-input"
+            type="text"
+            value={props.value}
+            onChange={(e) => props.onValue(e.target.value)}
+            data-testid="sf-input-conflict_stakes-protagonistEntryId"
+          />
+        </CanonicalEntryRow>
       )}
     </FieldShell>
   )
@@ -461,11 +534,18 @@ function OpponentListEditor(props: {
         >
           {entryIds.length > 0 ? (
             entryIds.map((entryId, index) => (
-              <CodexEntryIdPill
+              <CanonicalEntryRow
                 key={`${entryId}-${index}`}
                 value={entryId}
-                testId={`sf-opponent-entry-id-${index}`}
-              />
+                role="对手"
+                tone="opponent"
+                fallback={String(index + 1).padStart(2, '0')}
+              >
+                <CodexEntryIdPill
+                  value={entryId}
+                  testId={`sf-opponent-entry-id-${index}`}
+                />
+              </CanonicalEntryRow>
             ))
           ) : (
             <span className="sf-v2-readonly-value sf-v2-readonly-empty">
@@ -499,26 +579,34 @@ function OpponentListEditor(props: {
     >
       <div className="sf-v2-opponents" data-testid="sf-opponents">
         {props.value.map((id, index) => (
-          <div className="sf-v2-opponent-row" key={`opp-${index}`}>
-            <input
-              className="sf-v2-input"
-              type="text"
-              value={id}
-              // First input receives the group label's htmlFor (labelable control).
-              id={index === 0 ? controlId : undefined}
-              aria-label={`对手 ${index + 1}`}
-              data-testid={`sf-opponent-${index}`}
-              onChange={(e) => updateAt(index, e.target.value)}
-            />
-            <button
-              type="button"
-              className="sf-v2-btn sf-v2-btn-danger"
-              aria-label={`移除对手 ${index + 1}`}
-              onClick={() => removeAt(index)}
-            >
-              移除
-            </button>
-          </div>
+          <CanonicalEntryRow
+            key={`opp-${index}`}
+            value={id}
+            role="对手"
+            tone="opponent"
+            fallback={String(index + 1).padStart(2, '0')}
+          >
+            <span className="sf-v2-opponent-row">
+              <input
+                className="sf-v2-input"
+                type="text"
+                value={id}
+                // First input receives the group label's htmlFor (labelable control).
+                id={index === 0 ? controlId : undefined}
+                aria-label={`对手 ${index + 1}`}
+                data-testid={`sf-opponent-${index}`}
+                onChange={(e) => updateAt(index, e.target.value)}
+              />
+              <button
+                type="button"
+                className="sf-v2-btn sf-v2-btn-danger"
+                aria-label={`移除对手 ${index + 1}`}
+                onClick={() => removeAt(index)}
+              >
+                移除
+              </button>
+            </span>
+          </CanonicalEntryRow>
         ))}
         <button
           type="button"
@@ -552,6 +640,7 @@ export function StoryFrameV2Board({
   const partial = isStoryFramePartialDocument(document)
   const locked = readOnly || disabled || partial
   const [activeFieldKey, setActiveFieldKey] = useState<string | null>(null)
+  const [viewportCardId, setViewportCardId] = useState<StoryFrameCardId>('theme_tone')
   const handledFocusNonce = useRef<number | null>(null)
 
   const orderedCards = useMemo(
@@ -597,19 +686,15 @@ export function StoryFrameV2Board({
 
   const locateCard = useCallback(
     (cardId: StoryFrameCardId) => {
-      const firstField = STORY_FRAME_CARD_FIELDS[cardId][0]
-      if (firstField && applyFieldFocus(cardId, firstField, false)) return
-      const el = queryInBoard(`[data-testid="sf-card-${cardId}"]`)
-      if (el) scrollStoryFrameTargetIntoCanvas(el)
+      const section = queryInBoard(`[data-testid="sf-card-${cardId}"]`)
+      const heading = section?.querySelector<HTMLElement>('.sf-v2-card-head') ?? null
+      const target = heading ?? section
+      if (!target) return
+      setActiveFieldKey(null)
+      setViewportCardId(cardId)
+      scrollStoryFrameSectionIntoCanvas(target)
     },
-    [applyFieldFocus, queryInBoard],
-  )
-
-  const locateField = useCallback(
-    (cardId: StoryFrameCardId, field: string) => {
-      applyFieldFocus(cardId, field, true)
-    },
-    [applyFieldFocus],
+    [queryInBoard],
   )
 
   // External focus request seam — root-scoped; re-run when nonce changes
@@ -625,10 +710,81 @@ export function StoryFrameV2Board({
     return () => cancelAnimationFrame(raf)
   }, [focusRequest, applyFieldFocus])
 
+  /*
+   * The focus rail is a manuscript-scale coordinate strip: it scrolls with the
+   * prose instead of squeezing every section into the viewport. Match each rail
+   * span to the corresponding content interval, while keeping the active light
+   * synced to the section nearest the reading line.
+   */
+  useLayoutEffect(() => {
+    const root = rootRef.current
+    const canvas = findNearestSectionCanvas(root)
+    if (!root || !canvas) return
+
+    const syncViewportRail = () => {
+      const readingLine = canvas.getBoundingClientRect().top
+        + Math.min(Math.max(canvas.clientHeight * 0.18, 24), 72)
+      const sections = Array.from(
+        root.querySelectorAll<HTMLElement>('[data-card-id]'),
+      )
+      let nearest: { id: StoryFrameCardId; distance: number } | null = null
+      for (const section of sections) {
+        const id = section.dataset.cardId as StoryFrameCardId | undefined
+        if (!id) continue
+        const rect = section.getBoundingClientRect()
+        const distance = readingLine < rect.top
+          ? rect.top - readingLine
+          : readingLine > rect.bottom
+            ? readingLine - rect.bottom
+            : 0
+        if (!nearest || distance < nearest.distance) nearest = { id, distance }
+      }
+      if (nearest) {
+        setViewportCardId((current) => current === nearest.id ? current : nearest.id)
+      }
+
+      const sectionById = new Map(
+        sections.map((section) => [section.dataset.cardId, section] as const),
+      )
+      const rootRect = root.getBoundingClientRect()
+      const conflictTop = sectionById.get('conflict_stakes')?.getBoundingClientRect().top
+      const stageTop = sectionById.get('stage_layers')?.getBoundingClientRect().top
+      const endingTop = sectionById.get('ending_objective')?.getBoundingClientRect().top
+      if (
+        conflictTop !== undefined
+        && stageTop !== undefined
+        && endingTop !== undefined
+        && conflictTop > rootRect.top
+        && stageTop > conflictTop
+        && endingTop > stageTop
+      ) {
+        root.style.setProperty('--sf-v2-rail-span-theme', `${conflictTop - rootRect.top}px`)
+        root.style.setProperty('--sf-v2-rail-span-conflict', `${stageTop - conflictTop}px`)
+        root.style.setProperty('--sf-v2-rail-span-stage', `${endingTop - stageTop}px`)
+      }
+    }
+
+    syncViewportRail()
+    canvas.addEventListener('scroll', syncViewportRail, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(syncViewportRail)
+    observer?.observe(canvas)
+    observer?.observe(root)
+    for (const section of root.querySelectorAll<HTMLElement>('[data-card-id]')) {
+      observer?.observe(section)
+    }
+
+    return () => {
+      canvas.removeEventListener('scroll', syncViewportRail)
+      observer?.disconnect()
+    }
+  }, [])
+
   const isFieldActive = (cardId: string, field: string) =>
     activeFieldKey === fieldActiveKey(cardId, field)
   const highlightedCardId = activeCardId
-    ?? (activeFieldKey?.split(':', 1)[0] as StoryFrameCardId | undefined)
+    ?? viewportCardId
 
   return (
     <StoryFrameMarkerContext.Provider value={markerPresentation}>
@@ -643,261 +799,300 @@ export function StoryFrameV2Board({
         data-marker-active={markerPresentation ? 'true' : 'false'}
       >
         <div className="sf-v2-layout">
-          {/* One fixed vertical outline at every supported width. */}
+          {/* Manuscript-linked focus rail: 02–03 form one continuous visual span. */}
           <nav
             className="sf-v2-locator-rail"
             data-testid="sf-v2-locator-rail"
-            aria-label="Story Frame 固定目录"
+            aria-label="Story Frame 段落坐标"
           >
-          <p className="sf-v2-locator-kicker">Story Frame · V2</p>
-          {STORY_FRAME_CARD_ORDER.map((id, index) => {
-            const card = resolveViewCard(document, id)
-            const filled = isCardFilled(card)
-            const fields = STORY_FRAME_CARD_FIELDS[id]
+          {CARD_RAIL_GROUPS.map((group) => {
+            const bridge = group.length > 1
+            const groupKey = bridge ? 'conflict-stage' : group[0]!
+            const groupActive = group.includes(highlightedCardId)
             return (
               <div
-                key={id}
-                className="sf-v2-rail-group"
-                data-card={id}
-                data-testid={`sf-rail-group-${id}`}
+                key={groupKey}
+                className={[
+                  'sf-v2-rail-group',
+                  bridge ? 'sf-v2-rail-group-bridge' : '',
+                ].filter(Boolean).join(' ')}
+                data-card={groupKey}
+                data-active={groupActive ? 'true' : 'false'}
+                data-active-card={groupActive ? highlightedCardId : undefined}
+                data-testid={`sf-rail-group-${groupKey}`}
               >
-                <button
-                  type="button"
-                  className="sf-v2-rail-card"
-                  data-status={filled ? 'complete' : 'pending'}
-                  data-active={highlightedCardId === id ? 'true' : 'false'}
-                  data-testid={`sf-rail-card-${id}`}
-                  onClick={() => locateCard(id)}
-                >
-                  <span className="sf-v2-rail-index">{String(index + 1).padStart(2, '0')}</span>
-                  <span className="sf-v2-rail-copy">
-                    <span className="sf-v2-rail-title">{CARD_TITLES[id]}</span>
-                    <span className="sf-v2-rail-summary">{CARD_FIELD_SUMMARIES[id]}</span>
-                  </span>
-                </button>
-                <ul className="sf-v2-rail-fields">
-                  {fields.map((field) => (
-                    <li key={field}>
-                      <button
-                        type="button"
-                        className="sf-v2-rail-field"
-                        data-testid={`sf-rail-field-${id}-${field}`}
-                        onClick={() => locateField(id, field)}
-                      >
-                        {FIELD_LABELS[field] ?? field}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                {group.map((id) => {
+                  const card = resolveViewCard(document, id)
+                  const filled = isCardFilled(card)
+                  const index = STORY_FRAME_CARD_ORDER.indexOf(id)
+                  const [railTitle, railSubtitle] = CARD_RAIL_TITLES[id]
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className="sf-v2-rail-card"
+                      data-status={filled ? 'complete' : 'pending'}
+                      data-active={highlightedCardId === id ? 'true' : 'false'}
+                      data-testid={`sf-rail-card-${id}`}
+                      onClick={() => locateCard(id)}
+                      aria-current={highlightedCardId === id ? 'step' : undefined}
+                    >
+                      <span className="sf-v2-rail-index">{String(index + 1).padStart(2, '0')}</span>
+                      <span className="sf-v2-rail-state" aria-hidden="true" />
+                      <span className="sf-v2-rail-copy">
+                        <span className="sf-v2-rail-title">{CARD_TITLES[id]}</span>
+                        <span className="sf-v2-rail-short-title" aria-hidden="true">
+                          <span>{railTitle}</span>
+                          <span>{railSubtitle}</span>
+                        </span>
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
             )
           })}
           </nav>
 
           <div className="sf-v2-main">
-            <header className="sf-v2-reading-topline">
-              <div>
-                <h2>故事骨架</h2>
-                <p>结构化叙事板 · 内容自然生长，不以输入框裁切正文</p>
-              </div>
-              <span className="sf-v2-reading-mode">
-                {locked ? '阅读态' : '编辑态'}
-              </span>
-            </header>
             <div className="sf-v2-cards">
-              {orderedCards.map((card) => (
-          <section
-            key={card.id}
-            className="sf-v2-card"
-            data-testid={`sf-card-${card.id}`}
-            data-card-id={card.id}
-            id={`${idPrefix}-sf-card-anchor-${card.id}`}
-            aria-labelledby={cardTitleId(idPrefix, card.id)}
-          >
-            <header className="sf-v2-card-head">
-              <span className="sf-v2-card-index">
-                {String(STORY_FRAME_CARD_ORDER.indexOf(card.id) + 1).padStart(2, '0')}
-              </span>
-              <div>
-                <h3 className="sf-v2-card-title" id={cardTitleId(idPrefix, card.id)}>
-                  {CARD_TITLES[card.id]}
-                </h3>
-                <p className="sf-v2-card-eyebrow">{CARD_SUBTITLES[card.id]}</p>
-              </div>
-            </header>
-            <div className="sf-v2-fields">
-              {card.id === 'theme_tone' && (
-                <>
-                  <TextAreaField
-                    cardId="theme_tone"
-                    field="theme"
-                    value={card.theme}
-                    locked={locked}
-                    idPrefix={idPrefix}
-                    active={isFieldActive('theme_tone', 'theme')}
-                    onValue={(theme) => patchCard({ ...card, theme })}
-                    onFieldFocus={onFieldFocus}
-                  />
-                  <TextAreaField
-                    cardId="theme_tone"
-                    field="tone"
-                    value={card.tone}
-                    locked={locked}
-                    idPrefix={idPrefix}
-                    active={isFieldActive('theme_tone', 'tone')}
-                    onValue={(tone) => patchCard({ ...card, tone })}
-                    onFieldFocus={onFieldFocus}
-                  />
-                  <TextAreaField
-                    cardId="theme_tone"
-                    field="emotionalPromise"
-                    value={card.emotionalPromise}
-                    locked={locked}
-                    idPrefix={idPrefix}
-                    active={isFieldActive('theme_tone', 'emotionalPromise')}
-                    onValue={(emotionalPromise) =>
-                      patchCard({ ...card, emotionalPromise })
-                    }
-                    onFieldFocus={onFieldFocus}
-                  />
-                  <TextAreaField
-                    cardId="theme_tone"
-                    field="protagonistDirection"
-                    value={card.protagonistDirection}
-                    locked={locked}
-                    idPrefix={idPrefix}
-                    active={isFieldActive('theme_tone', 'protagonistDirection')}
-                    onValue={(protagonistDirection) =>
-                      patchCard({ ...card, protagonistDirection })
-                    }
-                    onFieldFocus={onFieldFocus}
-                  />
-                </>
-              )}
-              {card.id === 'conflict_stakes' && (
-                <div
-                  className="sf-v2-conflict-layout"
-                  data-testid="sf-conflict-layout"
-                  data-layout="variant-c"
-                >
-                  <div className="sf-v2-conflict-main" data-testid="sf-conflict-main">
-                    <TextAreaField
-                      cardId="conflict_stakes"
-                      field="coreConflict"
-                      value={card.coreConflict}
-                      locked={locked}
-                      idPrefix={idPrefix}
-                      active={isFieldActive('conflict_stakes', 'coreConflict')}
-                      onValue={(coreConflict) => patchCard({ ...card, coreConflict })}
-                      onFieldFocus={onFieldFocus}
-                    />
-                  </div>
-                  <aside
-                    className="sf-v2-conflict-stakes"
-                    data-testid="sf-conflict-stakes-companion"
-                    aria-label="代价与关联"
-                  >
-                    <section className="sf-v2-conflict-ledger">
-                      <header className="sf-v2-conflict-side-head">
-                        <span>代价与关联</span>
-                        <span>stakes / entries</span>
-                      </header>
-                      <div className="sf-v2-conflict-side-body">
-                        <TextAreaField
-                          cardId="conflict_stakes"
-                          field="stakes"
-                          value={card.stakes}
-                          locked={locked}
-                          idPrefix={idPrefix}
-                          active={isFieldActive('conflict_stakes', 'stakes')}
-                          onValue={(stakes) => patchCard({ ...card, stakes })}
-                          onFieldFocus={onFieldFocus}
-                        />
-                        <div
-                          className="sf-v2-conflict-links"
-                          data-testid="sf-conflict-links"
-                          aria-label="角色关联"
-                        >
-                          <TextInputField
+              {orderedCards.map((card) => {
+                if (card.id === 'stage_layers') return null
+
+                if (card.id === 'conflict_stakes') {
+                  const stageCard = resolveViewCard(document, 'stage_layers')
+                  if (stageCard.id !== 'stage_layers') return null
+                  const canonicalEntryCount = [
+                    card.protagonistEntryId,
+                    ...card.opponentEntryIds,
+                  ].filter((entryId) => entryId.trim().length > 0).length
+
+                  return (
+                    <div
+                      key="conflict-stage-cluster"
+                      className="sf-v2-conflict-layout"
+                      data-testid="sf-conflict-layout"
+                      data-layout="variant-c"
+                      data-section-bridge="02-03"
+                    >
+                      <section
+                        className="sf-v2-card sf-v2-conflict-main"
+                        data-testid="sf-card-conflict_stakes"
+                        data-card-id="conflict_stakes"
+                        id={`${idPrefix}-sf-card-anchor-conflict_stakes`}
+                        aria-labelledby={cardTitleId(idPrefix, 'conflict_stakes')}
+                      >
+                        <StorySectionHead cardId="conflict_stakes" idPrefix={idPrefix} />
+                        <div className="sf-v2-fields" data-testid="sf-conflict-main">
+                          <TextAreaField
                             cardId="conflict_stakes"
-                            field="protagonistEntryId"
-                            value={card.protagonistEntryId}
+                            field="coreConflict"
+                            value={card.coreConflict}
                             locked={locked}
                             idPrefix={idPrefix}
-                            active={isFieldActive('conflict_stakes', 'protagonistEntryId')}
-                            readOnlyPresentation="entry-id"
-                            onValue={(protagonistEntryId) =>
-                              patchCard({ ...card, protagonistEntryId })
+                            active={isFieldActive('conflict_stakes', 'coreConflict')}
+                            onValue={(coreConflict) => patchCard({ ...card, coreConflict })}
+                            onFieldFocus={onFieldFocus}
+                          />
+                        </div>
+                      </section>
+
+                      <aside
+                        className="sf-v2-conflict-stakes"
+                        data-testid="sf-conflict-stakes-companion"
+                        aria-label="Canonical Links 与跨区代价"
+                      >
+                        <section
+                          className="sf-v2-canonical-panel"
+                          aria-label="Canonical Links"
+                        >
+                          <header className="sf-v2-conflict-side-head">
+                            <span>Canonical Links</span>
+                            <span>{canonicalEntryCount} Entries</span>
+                          </header>
+                          <div
+                            className="sf-v2-conflict-links"
+                            data-testid="sf-conflict-links"
+                            aria-label="角色关联"
+                          >
+                            <ProtagonistEntryEditor
+                              value={card.protagonistEntryId}
+                              locked={locked}
+                              idPrefix={idPrefix}
+                              active={isFieldActive(
+                                'conflict_stakes',
+                                'protagonistEntryId',
+                              )}
+                              onValue={(protagonistEntryId) =>
+                                patchCard({ ...card, protagonistEntryId })
+                              }
+                              onFieldFocus={onFieldFocus}
+                            />
+                            <OpponentListEditor
+                              value={card.opponentEntryIds}
+                              locked={locked}
+                              idPrefix={idPrefix}
+                              active={isFieldActive(
+                                'conflict_stakes',
+                                'opponentEntryIds',
+                              )}
+                              onChange={(opponentEntryIds) =>
+                                patchCard({ ...card, opponentEntryIds })
+                              }
+                              onFieldFocus={onFieldFocus}
+                            />
+                          </div>
+                        </section>
+
+                        <section className="sf-v2-conflict-ledger">
+                          <header className="sf-v2-conflict-side-head">
+                            <span>代价 / Stakes</span>
+                            <span>Section 02—03</span>
+                          </header>
+                          <div className="sf-v2-conflict-side-body">
+                            <TextAreaField
+                              cardId="conflict_stakes"
+                              field="stakes"
+                              value={card.stakes}
+                              locked={locked}
+                              idPrefix={idPrefix}
+                              active={isFieldActive('conflict_stakes', 'stakes')}
+                              onValue={(stakes) => patchCard({ ...card, stakes })}
+                              onFieldFocus={onFieldFocus}
+                            />
+                          </div>
+                        </section>
+                      </aside>
+
+                      <section
+                        className="sf-v2-card sf-v2-stage-main"
+                        data-testid="sf-card-stage_layers"
+                        data-card-id="stage_layers"
+                        id={`${idPrefix}-sf-card-anchor-stage_layers`}
+                        aria-labelledby={cardTitleId(idPrefix, 'stage_layers')}
+                      >
+                        <StorySectionHead cardId="stage_layers" idPrefix={idPrefix} />
+                        <div className="sf-v2-fields sf-v2-stage-track">
+                          <TextAreaField
+                            cardId="stage_layers"
+                            field="frontstage"
+                            value={stageCard.frontstage}
+                            locked={locked}
+                            idPrefix={idPrefix}
+                            active={isFieldActive('stage_layers', 'frontstage')}
+                            onValue={(frontstage) =>
+                              patchCard({ ...stageCard, frontstage })
                             }
                             onFieldFocus={onFieldFocus}
                           />
-                          <OpponentListEditor
-                            value={card.opponentEntryIds}
+                          <TextAreaField
+                            cardId="stage_layers"
+                            field="backstage"
+                            value={stageCard.backstage}
                             locked={locked}
                             idPrefix={idPrefix}
-                            active={isFieldActive('conflict_stakes', 'opponentEntryIds')}
-                            onChange={(opponentEntryIds) =>
-                              patchCard({ ...card, opponentEntryIds })
+                            active={isFieldActive('stage_layers', 'backstage')}
+                            onValue={(backstage) =>
+                              patchCard({ ...stageCard, backstage })
                             }
                             onFieldFocus={onFieldFocus}
                           />
                         </div>
-                      </div>
-                    </section>
-                  </aside>
-                </div>
-              )}
-              {card.id === 'stage_layers' && (
-                <>
-                  <TextAreaField
-                    cardId="stage_layers"
-                    field="frontstage"
-                    value={card.frontstage}
-                    locked={locked}
-                    idPrefix={idPrefix}
-                    active={isFieldActive('stage_layers', 'frontstage')}
-                    onValue={(frontstage) => patchCard({ ...card, frontstage })}
-                    onFieldFocus={onFieldFocus}
-                  />
-                  <TextAreaField
-                    cardId="stage_layers"
-                    field="backstage"
-                    value={card.backstage}
-                    locked={locked}
-                    idPrefix={idPrefix}
-                    active={isFieldActive('stage_layers', 'backstage')}
-                    onValue={(backstage) => patchCard({ ...card, backstage })}
-                    onFieldFocus={onFieldFocus}
-                  />
-                </>
-              )}
-              {card.id === 'ending_objective' && (
-                <>
-                  <TextAreaField
-                    cardId="ending_objective"
-                    field="finalImage"
-                    value={card.finalImage}
-                    locked={locked}
-                    idPrefix={idPrefix}
-                    active={isFieldActive('ending_objective', 'finalImage')}
-                    onValue={(finalImage) => patchCard({ ...card, finalImage })}
-                    onFieldFocus={onFieldFocus}
-                  />
-                  <TextAreaField
-                    cardId="ending_objective"
-                    field="objective"
-                    value={card.objective}
-                    locked={locked}
-                    idPrefix={idPrefix}
-                    active={isFieldActive('ending_objective', 'objective')}
-                    onValue={(objective) => patchCard({ ...card, objective })}
-                    onFieldFocus={onFieldFocus}
-                  />
-                </>
-              )}
-            </div>
-          </section>
-              ))}
+                      </section>
+                    </div>
+                  )
+                }
+
+                return (
+                  <section
+                    key={card.id}
+                    className="sf-v2-card"
+                    data-testid={`sf-card-${card.id}`}
+                    data-card-id={card.id}
+                    id={`${idPrefix}-sf-card-anchor-${card.id}`}
+                    aria-labelledby={cardTitleId(idPrefix, card.id)}
+                  >
+                    <StorySectionHead cardId={card.id} idPrefix={idPrefix} />
+                    <div className="sf-v2-fields">
+                      {card.id === 'theme_tone' && (
+                        <>
+                          <TextAreaField
+                            cardId="theme_tone"
+                            field="theme"
+                            value={card.theme}
+                            locked={locked}
+                            idPrefix={idPrefix}
+                            active={isFieldActive('theme_tone', 'theme')}
+                            onValue={(theme) => patchCard({ ...card, theme })}
+                            onFieldFocus={onFieldFocus}
+                          />
+                          <TextAreaField
+                            cardId="theme_tone"
+                            field="tone"
+                            value={card.tone}
+                            locked={locked}
+                            idPrefix={idPrefix}
+                            active={isFieldActive('theme_tone', 'tone')}
+                            onValue={(tone) => patchCard({ ...card, tone })}
+                            onFieldFocus={onFieldFocus}
+                          />
+                          <TextAreaField
+                            cardId="theme_tone"
+                            field="emotionalPromise"
+                            value={card.emotionalPromise}
+                            locked={locked}
+                            idPrefix={idPrefix}
+                            active={isFieldActive('theme_tone', 'emotionalPromise')}
+                            onValue={(emotionalPromise) =>
+                              patchCard({ ...card, emotionalPromise })
+                            }
+                            onFieldFocus={onFieldFocus}
+                          />
+                          <TextAreaField
+                            cardId="theme_tone"
+                            field="protagonistDirection"
+                            value={card.protagonistDirection}
+                            locked={locked}
+                            idPrefix={idPrefix}
+                            active={isFieldActive(
+                              'theme_tone',
+                              'protagonistDirection',
+                            )}
+                            onValue={(protagonistDirection) =>
+                              patchCard({ ...card, protagonistDirection })
+                            }
+                            onFieldFocus={onFieldFocus}
+                          />
+                        </>
+                      )}
+                      {card.id === 'ending_objective' && (
+                        <>
+                          <TextAreaField
+                            cardId="ending_objective"
+                            field="finalImage"
+                            value={card.finalImage}
+                            locked={locked}
+                            idPrefix={idPrefix}
+                            active={isFieldActive('ending_objective', 'finalImage')}
+                            onValue={(finalImage) => patchCard({ ...card, finalImage })}
+                            onFieldFocus={onFieldFocus}
+                          />
+                          <TextAreaField
+                            cardId="ending_objective"
+                            field="objective"
+                            value={card.objective}
+                            locked={locked}
+                            idPrefix={idPrefix}
+                            active={isFieldActive('ending_objective', 'objective')}
+                            onValue={(objective) => patchCard({ ...card, objective })}
+                            onFieldFocus={onFieldFocus}
+                          />
+                        </>
+                      )}
+                    </div>
+                  </section>
+                )
+              })}
             </div>
           </div>
         </div>

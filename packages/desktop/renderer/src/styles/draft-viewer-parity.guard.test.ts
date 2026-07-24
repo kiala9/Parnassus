@@ -273,6 +273,25 @@ describe('G1 adaptive comment rail bands', () => {
     )
   })
 
+  it('opens the overlay with a short composited glide and respects reduced motion', () => {
+    expectDeclarations('.aw-comment-rail', [
+      'transform:translate3d(22px,0,0)',
+      'backface-visibility:hidden',
+      'will-change:transform,opacity',
+      'contain:paint',
+      'opacity 180ms cubic-bezier(.2,.7,.2,1)',
+      'transform 260ms cubic-bezier(.16,1,.3,1)',
+      'visibility 0s linear 260ms',
+    ])
+    expectDeclarations('.aw-comment-rail[data-open="true"]', [
+      'transform:translate3d(0,0,0)',
+      'transition-delay:0s',
+    ])
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion:reduce\)\{[^}]*\.aw-comment-rail\{[^}]*transition:none/s,
+    )
+  })
+
   it('hides section edges and reclaims their 49px gutters below 760cqi', () => {
     expect(css).toMatch(
       /@container draft-viewer \(max-width:759px\)[\s\S]*?\.aw-section-slide\{[^}]*padding-inline:0/,
@@ -282,13 +301,21 @@ describe('G1 adaptive comment rail bands', () => {
     )
   })
 
-  it('C1: overlay blur vs immersive solid film', () => {
-    // overlay base (the .aw-comment-rail base rule) gains blur + mixed backing:
+  it('C1: overlay blur vs immersive solid film, with Story Frame glass override', () => {
+    // overlay base uses a translucent gradient backing:
     expectDeclarations('.aw-comment-rail', [
-      'background:color-mix(in srgb, var(--color-panel) 88%, transparent)',
+      'color-mix(in srgb, var(--color-panel) 72%, transparent)',
       '-webkit-backdrop-filter:var(--glass-filter-panel)',
       'backdrop-filter:var(--glass-filter-panel)',
     ])
+    expectDeclarations(
+      '.aw-section-slide[data-section="storyFrame"] .aw-comment-rail',
+      [
+        'color-mix(in srgb,var(--color-panel) 70%,transparent)',
+        '-webkit-backdrop-filter:var(--glass-filter-panel)',
+        'backdrop-filter:var(--glass-filter-panel)',
+      ],
+    )
     // immersive band kills blur and restores the mockup solid:
     // Match the full min-width:760px container (single-level nested braces).
     const immersive = css.match(
