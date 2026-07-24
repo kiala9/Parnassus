@@ -78,12 +78,6 @@ const CARD_RAIL_TITLES: Record<StoryFrameCardId, readonly [string, string]> = {
   ending_objective: ['终局', '目标'],
 }
 
-const CARD_RAIL_GROUPS: readonly (readonly StoryFrameCardId[])[] = [
-  ['theme_tone'],
-  ['conflict_stakes', 'stage_layers'],
-  ['ending_objective'],
-]
-
 const FIELD_LABELS: Record<string, string> = {
   theme: '主题',
   tone: '基调',
@@ -711,10 +705,9 @@ export function StoryFrameV2Board({
   }, [focusRequest, applyFieldFocus])
 
   /*
-   * The focus rail is a manuscript-scale coordinate strip: it scrolls with the
-   * prose instead of squeezing every section into the viewport. Match each rail
-   * span to the corresponding content interval, while keeping the active light
-   * synced to the section nearest the reading line.
+   * Keep a two-section window in the focus rail: the current coordinate and a
+   * preview of the next one. The window advances with the manuscript reading
+   * line without squeezing all four sections into the viewport.
    */
   useLayoutEffect(() => {
     const root = rootRef.current
@@ -722,6 +715,11 @@ export function StoryFrameV2Board({
     if (!root || !canvas) return
 
     const syncViewportRail = () => {
+      root.style.setProperty(
+        '--sf-v2-rail-height',
+        `${Math.max(220, canvas.clientHeight)}px`,
+      )
+
       const readingLine = canvas.getBoundingClientRect().top
         + Math.min(Math.max(canvas.clientHeight * 0.18, 24), 72)
       const sections = Array.from(
@@ -742,26 +740,6 @@ export function StoryFrameV2Board({
       if (nearest) {
         setViewportCardId((current) => current === nearest.id ? current : nearest.id)
       }
-
-      const sectionById = new Map(
-        sections.map((section) => [section.dataset.cardId, section] as const),
-      )
-      const rootRect = root.getBoundingClientRect()
-      const conflictTop = sectionById.get('conflict_stakes')?.getBoundingClientRect().top
-      const stageTop = sectionById.get('stage_layers')?.getBoundingClientRect().top
-      const endingTop = sectionById.get('ending_objective')?.getBoundingClientRect().top
-      if (
-        conflictTop !== undefined
-        && stageTop !== undefined
-        && endingTop !== undefined
-        && conflictTop > rootRect.top
-        && stageTop > conflictTop
-        && endingTop > stageTop
-      ) {
-        root.style.setProperty('--sf-v2-rail-span-theme', `${conflictTop - rootRect.top}px`)
-        root.style.setProperty('--sf-v2-rail-span-conflict', `${stageTop - conflictTop}px`)
-        root.style.setProperty('--sf-v2-rail-span-stage', `${endingTop - stageTop}px`)
-      }
     }
 
     syncViewportRail()
@@ -770,10 +748,6 @@ export function StoryFrameV2Board({
       ? null
       : new ResizeObserver(syncViewportRail)
     observer?.observe(canvas)
-    observer?.observe(root)
-    for (const section of root.querySelectorAll<HTMLElement>('[data-card-id]')) {
-      observer?.observe(section)
-    }
 
     return () => {
       canvas.removeEventListener('scroll', syncViewportRail)
@@ -785,6 +759,8 @@ export function StoryFrameV2Board({
     activeFieldKey === fieldActiveKey(cardId, field)
   const highlightedCardId = activeCardId
     ?? viewportCardId
+  const highlightedCardIndex = STORY_FRAME_CARD_ORDER.indexOf(highlightedCardId)
+  const railWindowStart = Math.min(Math.max(highlightedCardIndex, 0), 2)
 
   return (
     <StoryFrameMarkerContext.Provider value={markerPresentation}>
@@ -799,59 +775,50 @@ export function StoryFrameV2Board({
         data-marker-active={markerPresentation ? 'true' : 'false'}
       >
         <div className="sf-v2-layout">
-          {/* Manuscript-linked focus rail: 02–03 form one continuous visual span. */}
+          {/* Two-section focus window: current coordinate plus the next preview. */}
           <nav
             className="sf-v2-locator-rail"
             data-testid="sf-v2-locator-rail"
+            data-window-start={railWindowStart}
+            data-active-card={highlightedCardId}
             aria-label="Story Frame 段落坐标"
           >
-          {CARD_RAIL_GROUPS.map((group) => {
-            const bridge = group.length > 1
-            const groupKey = bridge ? 'conflict-stage' : group[0]!
-            const groupActive = group.includes(highlightedCardId)
-            return (
+            <div className="sf-v2-rail-track">
+            {STORY_FRAME_CARD_ORDER.map((id, index) => {
+              const card = resolveViewCard(document, id)
+              const filled = isCardFilled(card)
+              const [railTitle, railSubtitle] = CARD_RAIL_TITLES[id]
+              return (
               <div
-                key={groupKey}
-                className={[
-                  'sf-v2-rail-group',
-                  bridge ? 'sf-v2-rail-group-bridge' : '',
-                ].filter(Boolean).join(' ')}
-                data-card={groupKey}
-                data-active={groupActive ? 'true' : 'false'}
-                data-active-card={groupActive ? highlightedCardId : undefined}
-                data-testid={`sf-rail-group-${groupKey}`}
+                key={id}
+                className="sf-v2-rail-group"
+                data-card={id}
+                data-active={highlightedCardId === id ? 'true' : 'false'}
+                data-testid={`sf-rail-group-${id}`}
               >
-                {group.map((id) => {
-                  const card = resolveViewCard(document, id)
-                  const filled = isCardFilled(card)
-                  const index = STORY_FRAME_CARD_ORDER.indexOf(id)
-                  const [railTitle, railSubtitle] = CARD_RAIL_TITLES[id]
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      className="sf-v2-rail-card"
-                      data-status={filled ? 'complete' : 'pending'}
-                      data-active={highlightedCardId === id ? 'true' : 'false'}
-                      data-testid={`sf-rail-card-${id}`}
-                      onClick={() => locateCard(id)}
-                      aria-current={highlightedCardId === id ? 'step' : undefined}
-                    >
-                      <span className="sf-v2-rail-index">{String(index + 1).padStart(2, '0')}</span>
-                      <span className="sf-v2-rail-state" aria-hidden="true" />
-                      <span className="sf-v2-rail-copy">
-                        <span className="sf-v2-rail-title">{CARD_TITLES[id]}</span>
-                        <span className="sf-v2-rail-short-title" aria-hidden="true">
-                          <span>{railTitle}</span>
-                          <span>{railSubtitle}</span>
-                        </span>
-                      </span>
-                    </button>
-                  )
-                })}
+                <button
+                  type="button"
+                  className="sf-v2-rail-card"
+                  data-status={filled ? 'complete' : 'pending'}
+                  data-active={highlightedCardId === id ? 'true' : 'false'}
+                  data-testid={`sf-rail-card-${id}`}
+                  onClick={() => locateCard(id)}
+                  aria-current={highlightedCardId === id ? 'step' : undefined}
+                >
+                  <span className="sf-v2-rail-index">{String(index + 1).padStart(2, '0')}</span>
+                  <span className="sf-v2-rail-state" aria-hidden="true" />
+                  <span className="sf-v2-rail-copy">
+                    <span className="sf-v2-rail-title">{CARD_TITLES[id]}</span>
+                    <span className="sf-v2-rail-short-title" aria-hidden="true">
+                      <span>{railTitle}</span>
+                      <span>{railSubtitle}</span>
+                    </span>
+                  </span>
+                </button>
               </div>
-            )
-          })}
+              )
+            })}
+            </div>
           </nav>
 
           <div className="sf-v2-main">

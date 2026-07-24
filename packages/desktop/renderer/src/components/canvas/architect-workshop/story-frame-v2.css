@@ -36,29 +36,85 @@
 }
 
 /* --------------------------------------------------------------------------
- * Manuscript-linked locator rail
+ * Two-section locator window
  * -------------------------------------------------------------------------- */
 
 .sf-v2-locator-rail {
-  position: relative;
+  --sf-v2-rail-glow: var(--brand);
+  --sf-v2-rail-glow-y: 25%;
+  position: sticky;
   z-index: 2;
-  display: grid;
+  top: 0;
+  display: block;
   width: auto;
   min-width: 0;
-  height: auto;
+  height: var(--sf-v2-rail-height, 420px);
   max-height: none;
-  align-self: stretch;
-  grid-template-rows:
-    var(--sf-v2-rail-span-theme, 320px)
-    auto
-    minmax(240px, 1fr);
-  gap: 0;
+  align-self: start;
   padding: 0;
-  overflow: visible;
-  border-right: 2px solid color-mix(in srgb, var(--text-3) 28%, transparent);
+  overflow: hidden;
   background:
     linear-gradient(90deg, rgba(255, 255, 255, .012), transparent 72%),
     color-mix(in srgb, var(--color-sidebar) 72%, black);
+}
+
+.sf-v2-locator-rail[data-active-card='stage_layers'] {
+  --sf-v2-rail-glow: var(--accent-green);
+}
+
+.sf-v2-locator-rail[data-active-card='ending_objective'] {
+  --sf-v2-rail-glow-y: 75%;
+}
+
+.sf-v2-locator-rail::before {
+  position: absolute;
+  z-index: 0;
+  inset: -18px 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse 86% 82% at 58% var(--sf-v2-rail-glow-y),
+      color-mix(in srgb, var(--sf-v2-rail-glow) 24%, transparent) 0%,
+      color-mix(in srgb, var(--sf-v2-rail-glow) 11%, transparent) 42%,
+      transparent 100%
+    );
+  content: '';
+  filter: blur(7px);
+  transition:
+    background 220ms var(--ease),
+    filter 220ms var(--ease);
+}
+
+.sf-v2-locator-rail::after {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 2px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--text-3) 28%, transparent);
+  content: '';
+}
+
+.sf-v2-rail-track {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  height: 200%;
+  min-height: 0;
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  transform: translate3d(0, 0, 0);
+  transition: transform 280ms cubic-bezier(.16, 1, .3, 1);
+  will-change: transform;
+}
+
+.sf-v2-locator-rail[data-window-start='1'] .sf-v2-rail-track {
+  transform: translate3d(0, -25%, 0);
+}
+
+.sf-v2-locator-rail[data-window-start='2'] .sf-v2-rail-track {
+  transform: translate3d(0, -50%, 0);
 }
 
 .sf-v2-rail-group {
@@ -67,48 +123,10 @@
   min-width: 0;
   min-height: 0;
   border-bottom: 1px solid var(--border-subtle);
-  transition:
-    background var(--t-fast) var(--ease),
-    box-shadow var(--t-fast) var(--ease);
 }
 
 .sf-v2-rail-group:last-child {
   border-bottom: 0;
-}
-
-.sf-v2-rail-group-bridge {
-  grid-template-rows:
-    var(--sf-v2-rail-span-conflict, 360px)
-    var(--sf-v2-rail-span-stage, 300px);
-}
-
-.sf-v2-rail-group-bridge[data-active='true'] {
-  background:
-    radial-gradient(circle at 100% 42%, color-mix(in srgb, var(--brand) 18%, transparent), transparent 36%),
-    linear-gradient(90deg, color-mix(in srgb, var(--brand) 8%, transparent), transparent 86%);
-  box-shadow:
-    inset 1px 0 0 color-mix(in srgb, var(--brand) 72%, transparent),
-    10px 0 34px -24px color-mix(in srgb, var(--brand) 78%, transparent);
-}
-
-.sf-v2-rail-group-bridge[data-active-card='stage_layers'] {
-  background:
-    radial-gradient(circle at 100% 72%, color-mix(in srgb, var(--accent-green) 16%, transparent), transparent 34%),
-    linear-gradient(90deg, color-mix(in srgb, var(--accent-green) 7%, transparent), transparent 86%);
-  box-shadow:
-    inset 1px 0 0 color-mix(in srgb, var(--accent-green) 62%, transparent),
-    10px 0 34px -24px color-mix(in srgb, var(--accent-green) 68%, transparent);
-}
-
-.sf-v2-rail-group-bridge .sf-v2-rail-card + .sf-v2-rail-card::before {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  width: 12px;
-  height: 1px;
-  background: color-mix(in srgb, var(--text-3) 26%, transparent);
-  content: '';
-  transform: translateX(-50%);
 }
 
 .sf-v2-rail-card {
@@ -143,14 +161,13 @@
 .sf-v2-rail-card[data-active='true'] {
   border-left-color: color-mix(in srgb, var(--brand) 72%, transparent);
   color: var(--brand-hover);
-  background:
-    radial-gradient(circle at 100% 50%, color-mix(in srgb, var(--brand) 16%, transparent), transparent 48%);
+  background: transparent;
 }
 
 .sf-v2-rail-card[data-active='true']::after {
   position: absolute;
   top: 50%;
-  right: -7px;
+  right: 5px;
   width: 9px;
   height: 9px;
   border: 2px solid color-mix(in srgb, var(--brand-hover) 74%, transparent);
@@ -190,10 +207,23 @@
   box-shadow: 0 0 10px color-mix(in srgb, var(--brand) 62%, transparent);
 }
 
-.sf-v2-rail-group[data-active-card='stage_layers'] .sf-v2-rail-card[data-active='true'] .sf-v2-rail-state {
+.sf-v2-rail-group[data-card='stage_layers'] .sf-v2-rail-card[data-active='true'] .sf-v2-rail-state {
   border-color: var(--accent-green);
   background: var(--accent-green);
   box-shadow: 0 0 10px color-mix(in srgb, var(--accent-green) 58%, transparent);
+}
+
+.sf-v2-rail-group[data-card='stage_layers'] .sf-v2-rail-card[data-active='true']::after {
+  border-color: color-mix(in srgb, var(--accent-green) 70%, transparent);
+  background: var(--accent-green);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent-green) 72%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-v2-rail-track,
+  .sf-v2-locator-rail::before {
+    transition: none;
+  }
 }
 
 .sf-v2-rail-copy {

@@ -54,16 +54,14 @@ describe('StoryFrameV2Board', () => {
       ...STORY_FRAME_CARD_ORDER,
     ])
 
-    // One manuscript-linked locator rail; no duplicate top outline.
+    // One two-section locator window; no duplicate top outline.
     expect(screen.queryByTestId('sf-v2-progress')).toBeNull()
     const rail = screen.getByTestId('sf-v2-locator-rail')
-    expect(within(rail).getAllByTestId(/^sf-rail-group-/)).toHaveLength(3)
+    expect(within(rail).getAllByTestId(/^sf-rail-group-/)).toHaveLength(4)
     expect(within(rail).getAllByRole('button')).toHaveLength(4)
     expect(within(rail).queryByTestId(/^sf-rail-field-/)).toBeNull()
-    const conflictStage = within(rail).getByTestId('sf-rail-group-conflict-stage')
-    expect(within(conflictStage).getAllByRole('button')).toHaveLength(2)
-    expect(within(conflictStage).getByTestId('sf-rail-card-conflict_stakes')).toBeVisible()
-    expect(within(conflictStage).getByTestId('sf-rail-card-stage_layers')).toBeVisible()
+    expect(rail).toHaveAttribute('data-window-start', '0')
+    expect(rail.querySelector('.sf-v2-rail-track')).toBeInTheDocument()
   })
 
   it('renders the approved V2 reading-board hierarchy instead of a generic form shell', () => {
@@ -295,6 +293,10 @@ describe('StoryFrameV2Board', () => {
     expect(screen.getByTestId('sf-rail-card-stage_layers')).toHaveAttribute(
       'data-active',
       'true',
+    )
+    expect(screen.getByTestId('sf-v2-locator-rail')).toHaveAttribute(
+      'data-window-start',
+      '2',
     )
 
     // Board itself has no overflow scrollport
@@ -593,14 +595,35 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).not.toMatch(
       /@media\s*\(\s*min-width:\s*760px\s*\)/,
     )
-    // A single manuscript-linked vertical rail remains; the rejected top outline is gone.
+    // A single two-section vertical window remains; the rejected top outline is gone.
     expect(cssText).not.toContain('.sf-v2-progress')
     expect(cssText).toContain('.sf-v2-locator-rail')
-    expect(cssText).toContain('.sf-v2-rail-group-bridge')
-    expect(cssText).toContain('var(--sf-v2-rail-span-conflict')
-    expect(cssText).toContain('var(--sf-v2-rail-span-stage')
-    expect(cssText).not.toMatch(
+    expect(cssText).toContain('.sf-v2-rail-track')
+    expect(cssText).toMatch(
+      /\.sf-v2-rail-track\s*\{[^}]*height:\s*200%[^}]*grid-template-rows:\s*repeat\(4,/s,
+    )
+    expect(cssText).toMatch(
       /\.sf-v2-locator-rail\s*\{[^}]*position:\s*sticky/s,
+    )
+    expect(cssText).toMatch(
+      /\[data-window-start='1'\] \.sf-v2-rail-track\s*\{[^}]*translate3d\(0,\s*-25%,\s*0\)/s,
+    )
+    expect(cssText).toMatch(
+      /\[data-window-start='2'\] \.sf-v2-rail-track\s*\{[^}]*translate3d\(0,\s*-50%,\s*0\)/s,
+    )
+    // Active light belongs to the rail plane, not a section box, so it can
+    // decay through the divider instead of ending on a hard rectangle.
+    expect(cssText).toMatch(
+      /\.sf-v2-locator-rail::before\s*\{[^}]*inset:\s*-18px 0[^}]*ellipse 86% 82% at 58%[^}]*filter:\s*blur\(7px\)/s,
+    )
+    expect(cssText).toMatch(
+      /\.sf-v2-locator-rail\s*\{[^}]*overflow:\s*hidden/s,
+    )
+    expect(cssText).toMatch(
+      /\.sf-v2-locator-rail::after\s*\{[^}]*right:\s*0[^}]*width:\s*2px[^}]*background:\s*color-mix\(in srgb, var\(--text-3\) 28%, transparent\)/s,
+    )
+    expect(cssText).toMatch(
+      /\.sf-v2-rail-card\[data-active='true'\]\s*\{[^}]*background:\s*transparent/s,
     )
     // Nested scroll still forbidden on board/rail
     expect(cssText).not.toMatch(
