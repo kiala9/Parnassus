@@ -572,8 +572,6 @@
 
 .sf-v2-card[data-card-id='theme_tone'] [data-sf-field='theme'],
 .sf-v2-card[data-card-id='theme_tone'] [data-sf-field='protagonistDirection'],
-.sf-v2-card[data-card-id='conflict_stakes'] [data-sf-field='protagonistEntryId'],
-.sf-v2-card[data-card-id='conflict_stakes'] [data-sf-field='opponentEntryIds'],
 .sf-v2-card[data-card-id='ending_objective'] [data-sf-field='finalImage'] {
   grid-column: 1 / -1;
 }
@@ -587,11 +585,43 @@
 }
 
 .sf-v2-card[data-card-id='conflict_stakes'] .sf-v2-fields {
-  grid-template-columns: minmax(0, 1.2fr) minmax(220px, .8fr);
-  gap: 18px;
+  display: block;
 }
 
-.sf-v2-card[data-card-id='conflict_stakes'] [data-sf-field='stakes'] {
+/* Variant C — one readable conflict axis with a single companion for the
+ * canonical `stakes` string.  The narrative stays in a normal reading column;
+ * `stakes` is deliberately not split into invented tiers or duplicated in the
+ * main column.  All semantic FieldShell hosts remain intact for markers. */
+.sf-v2-conflict-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(220px, 3fr);
+  align-items: start;
+  gap: 22px;
+}
+
+.sf-v2-conflict-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 19px;
+}
+
+.sf-v2-conflict-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px 16px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sf-v2-conflict-stakes {
+  position: sticky;
+  top: 14px;
+  align-self: start;
+  min-width: 0;
+}
+
+.sf-v2-conflict-stakes [data-sf-field='stakes'] {
   align-self: stretch;
   padding: 14px 15px;
   border: 1px solid color-mix(in srgb, var(--accent-amber) 27%, transparent);
@@ -599,7 +629,7 @@
   background: color-mix(in srgb, var(--accent-amber) 8%, transparent);
 }
 
-.sf-v2-card[data-card-id='conflict_stakes'] [data-sf-field='stakes'] .sf-v2-field-label {
+.sf-v2-conflict-stakes [data-sf-field='stakes'] .sf-v2-field-label {
   color: var(--accent-amber);
 }
 
@@ -832,6 +862,62 @@
   }
 }
 
+/* The left locator must yield space before the reading board does.  When a
+ * comment rail narrows the Draft Viewer, keep the same four semantic targets
+ * but collapse this locator to its ordinal glyphs; the main canvas keeps a
+ * useful line length. */
+@container draft-viewer (min-width: 760px) {
+  .sf-v2-layout {
+    grid-template-columns: 78px minmax(0, 1fr);
+  }
+
+  .sf-v2-locator-rail {
+    align-items: center;
+    padding: 15px 7px 24px;
+  }
+
+  .sf-v2-locator-kicker,
+  .sf-v2-rail-copy,
+  .sf-v2-rail-fields {
+    display: none;
+  }
+
+  .sf-v2-rail-card {
+    justify-content: center;
+    padding: 10px 6px;
+  }
+}
+
+@container draft-viewer (min-width: 1080px) {
+  .sf-v2-layout {
+    grid-template-columns: minmax(168px, 204px) minmax(0, 1fr);
+  }
+
+  .sf-v2-locator-rail {
+    align-items: stretch;
+    padding: 18px 12px 28px;
+  }
+
+  .sf-v2-locator-kicker,
+  .sf-v2-rail-copy,
+  .sf-v2-rail-fields {
+    display: flex;
+  }
+
+  .sf-v2-rail-copy {
+    flex-direction: column;
+  }
+
+  .sf-v2-rail-fields {
+    flex-direction: column;
+  }
+
+  .sf-v2-rail-card {
+    justify-content: flex-start;
+    padding: 10px 9px;
+  }
+}
+
 @container draft-viewer (max-width: 759px) {
   .sf-v2-board {
     margin: -12px -13px;
@@ -854,5 +940,14 @@
 
   .sf-v2-card[data-card-id] [data-sf-field] {
     grid-column: auto;
+  }
+
+  .sf-v2-conflict-layout,
+  .sf-v2-conflict-links {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sf-v2-conflict-stakes {
+    position: static;
   }
 }

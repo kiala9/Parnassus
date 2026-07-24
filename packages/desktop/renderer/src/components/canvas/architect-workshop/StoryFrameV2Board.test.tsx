@@ -94,6 +94,40 @@ describe('StoryFrameV2Board', () => {
     )
   })
 
+  it('uses Variant C for one conflict reading axis and one canonical stakes companion', () => {
+    render(<StoryFrameV2Board document={sampleDoc} onChange={() => {}} readOnly />)
+
+    const layout = screen.getByTestId('sf-conflict-layout')
+    const main = screen.getByTestId('sf-conflict-main')
+    const companion = screen.getByTestId('sf-conflict-stakes-companion')
+
+    expect(layout).toHaveAttribute('data-layout', 'variant-c')
+    expect(within(main).getByTestId('sf-field-conflict_stakes-coreConflict')).toBeInTheDocument()
+    expect(within(main).getByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeInTheDocument()
+    expect(within(main).getByTestId('sf-field-conflict_stakes-opponentEntryIds')).toBeInTheDocument()
+    expect(within(main).queryByTestId('sf-field-conflict_stakes-stakes')).toBeNull()
+    expect(within(companion).getByTestId('sf-field-conflict_stakes-stakes')).toBeInTheDocument()
+    expect(within(companion).queryByTestId('sf-field-conflict_stakes-coreConflict')).toBeNull()
+    expect(screen.getAllByTestId('sf-value-conflict_stakes-stakes')).toHaveLength(1)
+  })
+
+  it('keeps Variant C field placement and the canonical stakes input in edit mode', () => {
+    const onChange = vi.fn()
+    render(<StoryFrameV2Board document={sampleDoc} onChange={onChange} />)
+
+    const main = screen.getByTestId('sf-conflict-main')
+    const companion = screen.getByTestId('sf-conflict-stakes-companion')
+    expect(within(main).getByTestId('sf-input-conflict_stakes-coreConflict')).toBeInTheDocument()
+    expect(within(companion).getByTestId('sf-input-conflict_stakes-stakes')).toBeInTheDocument()
+
+    fireEvent.change(within(companion).getByTestId('sf-input-conflict_stakes-stakes'), {
+      target: { value: '新的单一赌注文本' },
+    })
+    const next = onChange.mock.calls.at(-1)![0] as StoryFrameDocumentV2
+    const conflict = next.cards.find((card) => card.id === 'conflict_stakes')
+    expect(conflict && 'stakes' in conflict && conflict.stakes).toBe('新的单一赌注文本')
+  })
+
   it('edits fields and emits updated document + semantic focus target', () => {
     const onChange = vi.fn()
     const onFieldFocus = vi.fn()
@@ -595,6 +629,10 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).toContain('.sf-v2-reading-topline')
     expect(cssText).toContain("[data-sf-field='stakes']")
     expect(cssText).toContain("[data-card-id='stage_layers'] [data-sf-field]")
+    expect(cssText).toContain('.sf-v2-conflict-layout')
+    expect(cssText).toMatch(/grid-template-columns:\s*minmax\(0, 7fr\) minmax\(220px, 3fr\)/)
+    expect(cssText).toMatch(/\.sf-v2-conflict-stakes\s*\{[^}]*position:\s*sticky/s)
+    expect(cssText).toContain('@container draft-viewer (min-width: 1080px)')
   })
 
   it('anchors markerPresentation MarkerIssueCard on the precise semantic field only', () => {

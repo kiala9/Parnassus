@@ -567,13 +567,11 @@ export function SectionPanel({
         revisionLocked: markerLocked,
       })
     : customBody
-  // The V2 Story Frame and Codex are full Draft Viewer surfaces, not CM6
-  // section bodies with a decorative wrapper.  Keep this class boundary
-  // explicit so their title bar can follow the approved surface without
-  // changing the V1 sections that still use the compact header.
-  const structuredSurface = hasCustomBody && (
-    field === 'storyFrame' || field === 'codexEntries'
-  )
+  // Story Frame V2 is a full custom surface, but its section titlebar follows
+  // the compact Volume Map baseline so the four-card board keeps maximum room
+  // beside a Comment Rail. Codex retains its separately-approved editorial
+  // header treatment.
+  const structuredSurface = hasCustomBody && field === 'codexEntries'
   const structuredSurfaceClass = structuredSurface
     ? ` aw-section-header-structured aw-section-header-${field}`
     : ''

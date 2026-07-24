@@ -1976,9 +1976,9 @@
 .aw-section-collapse-btn:hover{color:var(--text-2)}
 .aw-section-edit-btn:disabled{opacity:.3;cursor:not-allowed}
 
-/* V2 structured surfaces retain the Draft Viewer's editorial title bar.  The
- * compact 39px header remains the V1/default treatment; Story Frame and Codex
- * deliberately opt into this 66px framing through SectionPanel classes. */
+/* Codex retains the Draft Viewer's editorial title bar. Story Frame V2 uses
+ * the compact 39px Volume Map baseline so its reading board keeps room when a
+ * Comment Rail is pinned. */
 .aw-section-header.aw-section-header-structured{
   height:66px;
   flex:0 0 66px;

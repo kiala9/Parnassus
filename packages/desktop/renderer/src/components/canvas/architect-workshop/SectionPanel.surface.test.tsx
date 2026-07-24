@@ -156,7 +156,7 @@ describe('SectionPanel surface modes', () => {
     expect(onToggleEdit).toHaveBeenLastCalledWith('storyFrame')
   })
 
-  it('gives structured V2 sections the approved titlebar rather than the compact V1 header', () => {
+  it('keeps Story Frame V2 on the compact Volume Map titlebar baseline', () => {
     const { container } = render(
       <SectionPanel
         {...baseProps({
@@ -166,13 +166,13 @@ describe('SectionPanel surface modes', () => {
     )
 
     const header = container.querySelector('.aw-section-header')
-    expect(header).toHaveClass('aw-section-header-structured')
-    expect(header).toHaveClass('aw-section-header-storyFrame')
+    expect(header).toHaveClass('aw-section-header')
+    expect(header).not.toHaveClass('aw-section-header-structured')
+    expect(header).not.toHaveClass('aw-section-header-storyFrame')
     expect(header).toHaveTextContent('Story Frame')
     expect(header).toHaveTextContent('storyFrame · 四卡结构化看板')
-    expect(container.querySelector('.aw-section-canvas')).toHaveClass(
+    expect(container.querySelector('.aw-section-canvas')).not.toHaveClass(
       'aw-section-canvas-structured',
-      'aw-section-canvas-storyFrame',
     )
   })
 
