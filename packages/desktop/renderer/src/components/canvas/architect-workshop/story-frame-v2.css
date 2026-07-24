@@ -87,18 +87,6 @@
     filter 220ms var(--ease);
 }
 
-.sf-v2-locator-rail::after {
-  position: absolute;
-  z-index: 3;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 2px;
-  pointer-events: none;
-  background: color-mix(in srgb, var(--text-3) 28%, transparent);
-  content: '';
-}
-
 .sf-v2-rail-viewport {
   position: absolute;
   z-index: 1;

@@ -623,9 +623,7 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).toMatch(
       /\.sf-v2-rail-viewport\s*\{[^}]*overflow:\s*hidden/s,
     )
-    expect(cssText).toMatch(
-      /\.sf-v2-locator-rail::after\s*\{[^}]*right:\s*0[^}]*width:\s*2px[^}]*background:\s*color-mix\(in srgb, var\(--text-3\) 28%, transparent\)/s,
-    )
+    expect(cssText).not.toContain('.sf-v2-locator-rail::after')
     expect(cssText).toMatch(
       /\.sf-v2-rail-card\[data-active='true'\]\s*\{[^}]*background:\s*transparent/s,
     )
