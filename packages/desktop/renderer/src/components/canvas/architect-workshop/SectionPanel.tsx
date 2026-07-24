@@ -720,30 +720,17 @@ export function SectionPanel({
           </button>
         )}
         {hasCustomBody && (field === 'storyFrame' || field === 'codexEntries') ? (
-          <div className="aw-section-mode-toggle" aria-label="段落模式">
-            <button
-              type="button"
-              className={!isEditing ? 'is-active' : undefined}
-              onClick={() => {
-                if (isEditing) onToggleEdit(field)
-              }}
-              disabled={effDisabled || !isEditing}
-              aria-pressed={!isEditing}
-            >
-              查看
-            </button>
-            <button
-              type="button"
-              className={isEditing ? 'is-active' : undefined}
-              onClick={() => {
-                if (!isEditing) onToggleEdit(field)
-              }}
-              disabled={effDisabled || isEditing}
-              aria-pressed={isEditing}
-            >
-              编辑
-            </button>
-          </div>
+          <button
+            type="button"
+            className="aw-section-action aw-section-edit-btn"
+            onClick={() => onToggleEdit(field)}
+            disabled={effDisabled}
+            title={isEditing ? '返回查看态' : '编辑此段'}
+            aria-label={isEditing ? '查看' : '编辑'}
+            aria-pressed={isEditing}
+          >
+            {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
+          </button>
         ) : (
           <button
             type="button"

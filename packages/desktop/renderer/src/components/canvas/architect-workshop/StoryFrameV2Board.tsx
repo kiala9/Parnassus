@@ -627,6 +627,8 @@ export function StoryFrameV2Board({
 
   const isFieldActive = (cardId: string, field: string) =>
     activeFieldKey === fieldActiveKey(cardId, field)
+  const highlightedCardId = activeCardId
+    ?? (activeFieldKey?.split(':', 1)[0] as StoryFrameCardId | undefined)
 
   return (
     <StoryFrameMarkerContext.Provider value={markerPresentation}>
@@ -640,40 +642,12 @@ export function StoryFrameV2Board({
         data-active-field={activeFieldKey ?? ''}
         data-marker-active={markerPresentation ? 'true' : 'false'}
       >
-        {/* Narrow: top four-step progress (CSS shows only below wide breakpoint) */}
-        <nav
-          className="sf-v2-progress"
-          data-testid="sf-v2-progress"
-          aria-label="Story Frame 四段进度（窄屏）"
-        >
-        {STORY_FRAME_CARD_ORDER.map((id, index) => {
-          const card = resolveViewCard(document, id)
-          const filled = isCardFilled(card)
-          const active = activeCardId === id
-          const status = active ? 'active' : filled ? 'complete' : 'pending'
-          return (
-            <button
-              key={id}
-              type="button"
-              className="sf-v2-progress-step"
-              data-status={status}
-              data-card={id}
-              data-testid={`sf-progress-${id}`}
-              onClick={() => locateCard(id)}
-            >
-              <span className="sf-v2-progress-idx">{index + 1}</span>
-              {CARD_TITLES[id]}
-            </button>
-          )
-        })}
-        </nav>
-
         <div className="sf-v2-layout">
-          {/* Wide: vertical locator rail (CSS shows only at wide breakpoint) */}
+          {/* One fixed vertical outline at every supported width. */}
           <nav
             className="sf-v2-locator-rail"
             data-testid="sf-v2-locator-rail"
-            aria-label="Story Frame 字段定位轨（宽屏）"
+            aria-label="Story Frame 固定目录"
           >
           <p className="sf-v2-locator-kicker">Story Frame · V2</p>
           {STORY_FRAME_CARD_ORDER.map((id, index) => {
@@ -691,7 +665,7 @@ export function StoryFrameV2Board({
                   type="button"
                   className="sf-v2-rail-card"
                   data-status={filled ? 'complete' : 'pending'}
-                  data-active={activeCardId === id ? 'true' : 'false'}
+                  data-active={highlightedCardId === id ? 'true' : 'false'}
                   data-testid={`sf-rail-card-${id}`}
                   onClick={() => locateCard(id)}
                 >
@@ -817,50 +791,41 @@ export function StoryFrameV2Board({
                       onValue={(coreConflict) => patchCard({ ...card, coreConflict })}
                       onFieldFocus={onFieldFocus}
                     />
+                    <div
+                      className="sf-v2-conflict-links-inline"
+                      data-testid="sf-conflict-links"
+                      aria-label="角色关联"
+                    >
+                      <TextInputField
+                        cardId="conflict_stakes"
+                        field="protagonistEntryId"
+                        value={card.protagonistEntryId}
+                        locked={locked}
+                        idPrefix={idPrefix}
+                        active={isFieldActive('conflict_stakes', 'protagonistEntryId')}
+                        readOnlyPresentation="entry-id"
+                        onValue={(protagonistEntryId) =>
+                          patchCard({ ...card, protagonistEntryId })
+                        }
+                        onFieldFocus={onFieldFocus}
+                      />
+                      <OpponentListEditor
+                        value={card.opponentEntryIds}
+                        locked={locked}
+                        idPrefix={idPrefix}
+                        active={isFieldActive('conflict_stakes', 'opponentEntryIds')}
+                        onChange={(opponentEntryIds) =>
+                          patchCard({ ...card, opponentEntryIds })
+                        }
+                        onFieldFocus={onFieldFocus}
+                      />
+                    </div>
                   </div>
                   <aside
                     className="sf-v2-conflict-stakes"
                     data-testid="sf-conflict-stakes-companion"
-                    aria-label="角色关联与赌注"
+                    aria-label="代价"
                   >
-                    <section className="sf-v2-conflict-side-panel">
-                      <header className="sf-v2-conflict-side-head">
-                        <span>Canonical links</span>
-                        <span>
-                          {card.opponentEntryIds.filter((id) => id.trim()).length +
-                            (card.protagonistEntryId.trim() ? 1 : 0)}{' '}
-                          entries
-                        </span>
-                      </header>
-                      <div
-                        className="sf-v2-conflict-side-body sf-v2-conflict-links"
-                        data-testid="sf-conflict-links"
-                      >
-                        <TextInputField
-                          cardId="conflict_stakes"
-                          field="protagonistEntryId"
-                          value={card.protagonistEntryId}
-                          locked={locked}
-                          idPrefix={idPrefix}
-                          active={isFieldActive('conflict_stakes', 'protagonistEntryId')}
-                          readOnlyPresentation="entry-id"
-                          onValue={(protagonistEntryId) =>
-                            patchCard({ ...card, protagonistEntryId })
-                          }
-                          onFieldFocus={onFieldFocus}
-                        />
-                        <OpponentListEditor
-                          value={card.opponentEntryIds}
-                          locked={locked}
-                          idPrefix={idPrefix}
-                          active={isFieldActive('conflict_stakes', 'opponentEntryIds')}
-                          onChange={(opponentEntryIds) =>
-                            patchCard({ ...card, opponentEntryIds })
-                          }
-                          onFieldFocus={onFieldFocus}
-                        />
-                      </div>
-                    </section>
                     <section className="sf-v2-conflict-side-panel sf-v2-conflict-side-panel-stakes">
                       <header className="sf-v2-conflict-side-head">
                         <span>代价 / stakes</span>

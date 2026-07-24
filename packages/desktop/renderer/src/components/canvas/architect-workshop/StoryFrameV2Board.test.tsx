@@ -54,15 +54,8 @@ describe('StoryFrameV2Board', () => {
       ...STORY_FRAME_CARD_ORDER,
     ])
 
-    // Narrow top progress: four clickable steps
-    const progress = screen.getByTestId('sf-v2-progress')
-    const steps = within(progress).getAllByRole('button')
-    expect(steps).toHaveLength(4)
-    expect(steps.map((el) => el.getAttribute('data-card'))).toEqual([
-      ...STORY_FRAME_CARD_ORDER,
-    ])
-
-    // Wide locator rail present in DOM (visibility is CSS breakpoint)
+    // One fixed vertical locator rail; no duplicate top outline.
+    expect(screen.queryByTestId('sf-v2-progress')).toBeNull()
     const rail = screen.getByTestId('sf-v2-locator-rail')
     expect(within(rail).getAllByTestId(/^sf-rail-group-/)).toHaveLength(4)
     // All fields listed under rail groups
@@ -104,11 +97,14 @@ describe('StoryFrameV2Board', () => {
 
     expect(layout).toHaveAttribute('data-layout', 'variant-c')
     expect(within(main).getByTestId('sf-field-conflict_stakes-coreConflict')).toBeInTheDocument()
+    expect(within(main).getByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeInTheDocument()
+    expect(within(main).getByTestId('sf-field-conflict_stakes-opponentEntryIds')).toBeInTheDocument()
     expect(within(links).getByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeInTheDocument()
     expect(within(links).getByTestId('sf-field-conflict_stakes-opponentEntryIds')).toBeInTheDocument()
     expect(within(main).queryByTestId('sf-field-conflict_stakes-stakes')).toBeNull()
     expect(within(companion).getByTestId('sf-field-conflict_stakes-stakes')).toBeInTheDocument()
     expect(within(companion).queryByTestId('sf-field-conflict_stakes-coreConflict')).toBeNull()
+    expect(within(companion).queryByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeNull()
     expect(screen.getAllByTestId('sf-value-conflict_stakes-stakes')).toHaveLength(1)
   })
 
@@ -300,10 +296,14 @@ describe('StoryFrameV2Board', () => {
     expect(axis).toBe('vertical')
 
     centerSpy.mockClear()
-    fireEvent.click(screen.getByTestId('sf-progress-stage_layers'))
+    fireEvent.click(screen.getByTestId('sf-rail-card-stage_layers'))
     expect(centerSpy).toHaveBeenCalled()
     expect(centerSpy.mock.calls.at(-1)![0]).toBe(canvas)
     expect(centerSpy.mock.calls.at(-1)![2]).toBe('vertical')
+    expect(screen.getByTestId('sf-rail-card-stage_layers')).toHaveAttribute(
+      'data-active',
+      'true',
+    )
 
     // Board itself has no overflow scrollport
     const board = screen.getByTestId('story-frame-v2-board')
@@ -470,9 +470,9 @@ describe('StoryFrameV2Board', () => {
     expect(target).toBe(fieldB)
     expect(axis).toBe('vertical')
 
-    // Progress on board A only hits canvas A
+    // Locator on board A only hits canvas A
     centerSpy.mockClear()
-    fireEvent.click(within(boards[0]!).getByTestId('sf-progress-stage_layers'))
+    fireEvent.click(within(boards[0]!).getByTestId('sf-rail-card-stage_layers'))
     expect(centerSpy).toHaveBeenCalledTimes(1)
     expect(centerSpy.mock.calls[0]![0]).toBe(canvasA)
     expect(centerSpy.mock.calls[0]![0]).not.toBe(canvasB)
@@ -615,8 +615,8 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).not.toMatch(
       /@media\s*\(\s*min-width:\s*760px\s*\)/,
     )
-    // Both chrome modes remain in the stylesheet
-    expect(cssText).toContain('.sf-v2-progress')
+    // A single fixed vertical rail remains; the rejected top outline is gone.
+    expect(cssText).not.toContain('.sf-v2-progress')
     expect(cssText).toContain('.sf-v2-locator-rail')
     // Nested scroll still forbidden on board/rail
     expect(cssText).not.toMatch(
@@ -635,7 +635,10 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).toMatch(/\.sf-v2-conflict-stakes\s*\{[^}]*position:\s*sticky/s)
     expect(cssText).toContain('.sf-v2-conflict-side-panel-stakes')
     expect(cssText).toMatch(
-      /\.sf-v2-locator-rail\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/s,
+      /\.sf-v2-layout\s*\{[^}]*grid-template-columns:\s*52px minmax\(0,\s*1fr\)/s,
+    )
+    expect(cssText).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*1080px\s*\)\s*\{[\s\S]*?\.sf-v2-layout\s*\{[^}]*grid-template-columns:\s*218px minmax\(0,\s*1fr\)/s,
     )
     expect(cssText).toContain('@container draft-viewer (min-width: 1080px)')
   })

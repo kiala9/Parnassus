@@ -1938,35 +1938,6 @@
   color:var(--brand-hover);
   background:color-mix(in srgb,var(--brand) 10%,transparent);
 }
-.aw-section-mode-toggle{
-  display:inline-grid;
-  grid-auto-flow:column;
-  grid-auto-columns:minmax(36px,1fr);
-  overflow:hidden;
-  border:1px solid var(--border-subtle);
-  border-radius:var(--r-pill);
-  background:color-mix(in srgb,var(--color-panel) 72%,transparent);
-}
-.aw-section-mode-toggle button{
-  min-height:23px;
-  padding:0 8px;
-  border:0;
-  border-left:1px solid var(--border-subtle);
-  background:transparent;
-  color:var(--text-4);
-  font:600 9px/1 var(--font-sans);
-  cursor:pointer;
-}
-.aw-section-mode-toggle button:first-child{border-left:0}
-.aw-section-mode-toggle button:hover:not(:disabled){
-  color:var(--text-2);
-  background:var(--surface-hover);
-}
-.aw-section-mode-toggle button.is-active{
-  color:var(--brand-hover);
-  background:color-mix(in srgb,var(--brand) 13%,transparent);
-}
-.aw-section-mode-toggle button:disabled{cursor:default}
 .aw-section-collapse-btn{
   min-width:0;display:flex;align-items:center;gap:6px;flex:1;
   padding:0;background:transparent;border:0;

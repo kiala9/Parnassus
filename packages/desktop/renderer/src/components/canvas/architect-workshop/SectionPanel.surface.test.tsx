@@ -121,7 +121,7 @@ describe('SectionPanel surface modes', () => {
     expect(host).toHaveAttribute('data-editable', 'true')
   })
 
-  it('keeps V2 查看 / 编辑 controls in the shared section titlebar', () => {
+  it('uses the same single 27px edit action as Volume Map for V2 surfaces', () => {
     const onToggleEdit = vi.fn()
     const { rerender } = render(
       <SectionPanel
@@ -132,10 +132,10 @@ describe('SectionPanel surface modes', () => {
       />,
     )
 
-    const view = screen.getByRole('button', { name: '查看' })
     const edit = screen.getByRole('button', { name: '编辑' })
-    expect(view).toBeDisabled()
     expect(edit).toBeEnabled()
+    expect(edit).toHaveClass('aw-section-action', 'aw-section-edit-btn')
+    expect(screen.queryByRole('button', { name: '查看' })).toBeNull()
     fireEvent.click(edit)
     expect(onToggleEdit).toHaveBeenCalledWith('storyFrame')
     expect(screen.getByTestId('v2-custom-body')).toBeInTheDocument()
@@ -151,7 +151,7 @@ describe('SectionPanel surface modes', () => {
       />,
     )
     expect(screen.getByRole('button', { name: '查看' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '编辑' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '查看' }))
     expect(onToggleEdit).toHaveBeenLastCalledWith('storyFrame')
   })

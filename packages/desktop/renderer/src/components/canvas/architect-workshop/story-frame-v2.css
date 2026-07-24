@@ -1,5 +1,5 @@
 /* StoryFrame V2 board — full-width vertical flow, no inner scroll / snap.
- * Wide: vertical locator rail. Narrow: top four-step progress.
+ * The outline is always a fixed left rail; it never becomes a top card row.
  * Scroll owner is always nearest .aw-section-canvas (Workshop), never this board. */
 
 .sf-v2-board {
@@ -18,72 +18,22 @@
   box-sizing: border-box;
 }
 
-/* ---- Narrow: top four-step progress (default) ---- */
-.sf-v2-progress {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0 8px;
-  border-bottom: 1px solid var(--border-subtle, var(--border));
-  flex-shrink: 0;
-  overflow: visible;
-}
-
-.sf-v2-progress-step {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-radius: var(--r-pill, 999px);
-  border: 1px solid var(--border-default, var(--border));
-  background: var(--color-panel-muted, transparent);
-  color: var(--text-3);
-  font-size: 12px;
-  line-height: 1.3;
-  cursor: pointer;
-  font-family: var(--font-sans);
-}
-
-.sf-v2-progress-step:hover {
-  color: var(--text-1);
-  border-color: var(--brand);
-}
-
-.sf-v2-progress-step[data-status='complete'] {
-  color: var(--status-success, var(--brand));
-  border-color: color-mix(in srgb, var(--status-success, var(--brand)) 40%, transparent);
-}
-
-.sf-v2-progress-step[data-status='active'] {
-  color: var(--text-1);
-  border-color: var(--brand);
-  background: color-mix(in srgb, var(--brand) 12%, transparent);
-}
-
-.sf-v2-progress-idx {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-4);
-}
-
 /* ---- Layout: rail + main ---- */
 .sf-v2-layout {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 0;
   width: 100%;
   min-width: 0;
   overflow: visible;
 }
 
-/* Wide rail hidden on narrow */
 .sf-v2-locator-rail {
-  display: none;
+  display: flex;
   flex-direction: column;
   gap: 10px;
   flex-shrink: 0;
-  width: 148px;
+  width: auto;
   overflow: visible;
   max-height: none;
   /* sticky within section-canvas scroll — does not create nested scrollport */
@@ -400,23 +350,11 @@
   color: var(--status-fail, var(--accent-red, #ef4444));
 }
 
-/* ---- Container breakpoint (Workshop .aw-draft-viewer width, NOT viewport) ----
- * <760cqi  → narrow: top four-step progress, rail hidden
- * >=760cqi → wide: vertical locator rail, progress hidden
- */
+/* ---- Container breakpoint (Workshop .aw-draft-viewer width, NOT viewport) ---- */
 @container draft-viewer (min-width: 760px) {
-  .sf-v2-progress {
-    display: none;
-  }
-
   .sf-v2-layout {
-    flex-direction: row;
+    grid-template-columns: 72px minmax(0, 1fr);
     align-items: flex-start;
-    gap: 14px;
-  }
-
-  .sf-v2-locator-rail {
-    display: flex;
   }
 }
 
@@ -496,29 +434,23 @@
 }
 
 .sf-v2-cards {
-  gap: 12px;
+  gap: 26px;
 }
 
 .sf-v2-card {
-  padding: 16px 18px 18px;
-  border-color: var(--border-subtle);
-  border-radius: var(--r-sm);
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--brand) 5%, transparent), transparent 28%),
-    rgba(42, 34, 32, .34);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .025);
+  width: min(100%, 980px);
+  margin-inline: auto;
+  padding: 0 0 26px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
-.sf-v2-card[data-card-id='conflict_stakes'] {
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--accent-amber) 7%, transparent), transparent 28%),
-    rgba(42, 34, 32, .45);
-}
-
-.sf-v2-card[data-card-id='stage_layers'] {
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--accent-green) 5%, transparent), transparent 28%),
-    rgba(42, 34, 32, .45);
+.sf-v2-card:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .sf-v2-card-head {
@@ -592,12 +524,8 @@
  * Keep a single canonical `stakes` field while matching the approved HTML's
  * editorial main column and its two quiet side panels. */
 .sf-v2-card[data-card-id='conflict_stakes'] {
-  width: min(100%, 980px);
-  margin-inline: auto;
   padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .sf-v2-card[data-card-id='conflict_stakes'] .sf-v2-card-head {
@@ -635,9 +563,13 @@
   font: italic 500 12.5px/1.7 var(--font-serif);
 }
 
-.sf-v2-conflict-links {
+.sf-v2-conflict-links-inline {
   display: grid;
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  margin: 17px 0 0 48px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .sf-v2-conflict-stakes {
@@ -818,33 +750,63 @@
   width: min(100%, 460px);
 }
 
-.sf-v2-progress {
+.sf-v2-layout {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.sf-v2-locator-rail {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: flex;
+  width: auto;
+  min-width: 0;
+  align-self: start;
   gap: 4px;
-  margin: 0;
-  padding: 9px 12px;
-  border-bottom-color: var(--border-subtle);
-  background: rgba(20, 16, 14, .34);
+  padding: 12px 6px 20px;
+  border-right: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, rgba(52, 45, 42, .78), rgba(31, 25, 23, .5));
 }
 
-.sf-v2-progress-step {
-  min-height: 29px;
-  flex: 1 1 126px;
+.sf-v2-locator-kicker,
+.sf-v2-rail-copy,
+.sf-v2-rail-fields {
+  display: none;
+}
+
+.sf-v2-rail-group {
+  min-width: 0;
+  gap: 4px;
+}
+
+.sf-v2-rail-card {
   justify-content: center;
-  border: 0;
-  border-bottom: 2px solid var(--border);
-  border-radius: 0;
+  min-height: 43px;
+  gap: 7px;
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
   background: transparent;
-  font-size: 10px;
+  color: var(--text-3);
 }
 
-.sf-v2-progress-step[data-status='active'] {
+.sf-v2-rail-card:hover {
+  border-color: var(--border-default);
+  background: rgba(255, 255, 255, .035);
+}
+
+.sf-v2-rail-card[data-active='true'] {
+  border-color: var(--brand-border);
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  color: var(--text-1);
+}
+
+.sf-v2-rail-index {
+  flex: 0 0 auto;
   color: var(--brand-hover);
-  border-color: var(--brand);
-  background: transparent;
-}
-
-.sf-v2-progress-step[data-status='complete'] {
-  border-color: var(--accent-green);
+  font: 700 10px/1 var(--font-mono);
 }
 
 @container draft-viewer (min-width: 760px) {
@@ -853,65 +815,42 @@
   }
 
   .sf-v2-layout {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
+    grid-template-columns: 72px minmax(0, 1fr);
   }
 
   .sf-v2-locator-rail {
-    position: static;
-    display: grid;
-    width: 100%;
-    min-height: 0;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
-    padding: 10px 12px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border-subtle);
-    background: rgba(20, 16, 14, .34);
-  }
-
-  .sf-v2-rail-group {
-    min-width: 0;
-    gap: 0;
-  }
-
-  .sf-v2-rail-card {
-    justify-content: center;
-    min-height: 36px;
-    gap: 7px;
-    padding: 7px 9px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--r-sm);
-    background: rgba(255, 255, 255, .014);
-    color: var(--text-3);
-  }
-
-  .sf-v2-rail-card:hover {
-    border-color: var(--border-default);
-    background: rgba(255, 255, 255, .035);
-  }
-
-  .sf-v2-rail-card[data-active='true'] {
-    border-color: var(--brand-border);
-    background: color-mix(in srgb, var(--brand) 12%, transparent);
-    color: var(--text-1);
-  }
-
-  .sf-v2-rail-index {
-    flex: 0 0 auto;
-    color: var(--brand-hover);
-    font: 700 11px/1 var(--font-mono);
-  }
-
-  .sf-v2-locator-kicker,
-  .sf-v2-rail-copy,
-  .sf-v2-rail-fields {
-    display: none;
+    padding-inline: 12px;
   }
 }
 
 @container draft-viewer (min-width: 1080px) {
+  .sf-v2-layout {
+    grid-template-columns: 218px minmax(0, 1fr);
+  }
+
+  .sf-v2-locator-rail {
+    gap: 4px;
+    padding: 18px 12px 24px;
+  }
+
+  .sf-v2-locator-kicker {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0 0 9px;
+    color: var(--text-4);
+    font: 600 9px/1 var(--font-mono);
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+
+  .sf-v2-locator-kicker::after {
+    height: 1px;
+    flex: 1;
+    background: var(--border-subtle);
+    content: '';
+  }
+
   .sf-v2-rail-copy {
     display: flex;
     min-width: 0;
@@ -920,19 +859,41 @@
   }
 
   .sf-v2-rail-card {
-    justify-content: center;
+    justify-content: flex-start;
+    padding: 5px 7px;
   }
 
-  .sf-v2-rail-title {
+  .sf-v2-rail-index {
+    display: grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-sm);
+    background: rgba(255, 255, 255, .025);
+  }
+
+  .sf-v2-rail-card[data-active='true'] .sf-v2-rail-index {
+    border-color: var(--brand-border);
+    background: color-mix(in srgb, var(--brand) 9%, transparent);
+  }
+
+  .sf-v2-rail-title,
+  .sf-v2-rail-summary {
     overflow: hidden;
-    color: inherit;
-    font: 600 10px/1.2 var(--font-sans);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .sf-v2-rail-title {
+    color: inherit;
+    font: 600 10.5px/1.2 var(--font-sans);
+  }
+
   .sf-v2-rail-summary {
-    display: none;
+    display: block;
+    color: var(--text-4);
+    font: 500 8.5px/1.2 var(--font-sans);
   }
 }
 
@@ -940,7 +901,7 @@
   .sf-v2-board { margin: -12px -13px; }
   .sf-v2-main { padding: 16px; }
   .sf-v2-card {
-    padding: 17px 16px;
+    padding: 0 0 22px;
   }
 
   .sf-v2-card[data-card-id='theme_tone'] .sf-v2-fields,
@@ -955,7 +916,7 @@
   }
 
   .sf-v2-conflict-layout,
-  .sf-v2-conflict-links {
+  .sf-v2-conflict-links-inline {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -965,5 +926,15 @@
 
   .sf-v2-conflict-main [data-sf-field='coreConflict'] {
     margin-left: 0;
+  }
+
+  .sf-v2-conflict-links-inline {
+    margin-left: 0;
+  }
+}
+
+@container draft-viewer (min-width: 760px) and (max-width: 1079px) {
+  .sf-v2-conflict-links-inline {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
