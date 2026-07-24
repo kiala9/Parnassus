@@ -607,8 +607,11 @@ describe('StoryFrameV2Board', () => {
       /\.sf-v2-locator-rail\s*\{[^}]*position:\s*sticky[^}]*height:\s*calc\(var\(--sf-v2-rail-height, 420px\) \+ 16px\)[^}]*margin-top:\s*-16px/s,
     )
     expect(cssText).toMatch(
-      /\.aw-section-slide\[data-section='storyFrame'\] \.aw-section-header::before\s*\{[^}]*width:\s*56px[^}]*color-mix\(in srgb, var\(--brand\) 7%, transparent\)/s,
+      /\.sf-v2-locator-rail\s*\{[^}]*background:[^}]*linear-gradient\(\s*to bottom,\s*transparent 0,\s*color-mix\(in srgb, var\(--color-sidebar\) 72%, black\) 36px/s,
     )
+    expect(cssText).not.toContain("[data-section='storyFrame'] .aw-section-header::before")
+    expect(cssText).not.toContain("[data-section='storyFrame'] .aw-section-header::after")
+    expect(cssText).not.toContain('mask-image')
     expect(cssText).toMatch(
       /\[data-window-start='1'\] \.sf-v2-rail-track\s*\{[^}]*translate3d\(0,\s*-25%,\s*0\)/s,
     )
