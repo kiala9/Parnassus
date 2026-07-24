@@ -179,6 +179,7 @@ describe("ArchitectCodexDraftPanel", () => {
     );
     expect(screen.getByTestId("acd-row-codex:character:shen")).toBeInTheDocument();
     expect(screen.getByTestId("acd-row-codex:secret:ash")).toBeInTheDocument();
+    expect(onSelect).toHaveBeenCalledWith("codex:character:shen");
 
     fireEvent.click(screen.getByTestId("acd-row-codex:glossary:ling"));
     expect(onSelect).toHaveBeenCalledWith("codex:glossary:ling");
@@ -200,9 +201,11 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(screen.getByText("Codex 草稿 · 5")).toBeInTheDocument();
     expect(screen.getByTestId("acd-filter-all")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("acd-row-codex:character:shen")).toHaveTextContent("沈白");
-    expect(screen.getByText(/主角 · major character · .* source/)).toBeInTheDocument();
+    expect(screen.getByText(/主角 · DRAFT/)).toBeInTheDocument();
     expect(screen.getByText("MAJOR")).toBeInTheDocument();
     expect(screen.getByTestId("acd-entry-id")).toHaveTextContent("codex:character:shen");
+    expect(screen.getByTestId("acd-facts")).toHaveTextContent("基本信息");
+    expect(screen.getByTestId("acd-facts")).toHaveTextContent("角色定位");
 
     fireEvent.click(screen.getByTestId("acd-filter-world-rule"));
     expect(screen.getByTestId("acd-filter-world-rule")).toHaveAttribute("aria-pressed", "true");
@@ -250,7 +253,7 @@ describe("ArchitectCodexDraftPanel", () => {
       />,
     );
 
-    expect(screen.getByTestId("acd-kind-badge")).toHaveTextContent("character");
+    expect(screen.getByTestId("acd-kind-badge")).toHaveTextContent("CHARACTER");
     fireEvent.click(screen.getByRole("radio", { name: "反派" }));
 
     expect(onChange).toHaveBeenCalled();
@@ -508,7 +511,7 @@ describe("ArchitectCodexDraftPanel", () => {
     ).toBeTruthy();
   });
 
-  it("shows the entry id as a pill and places description/notes after character data", () => {
+  it("shows the entry id in the facts column and places description/notes after character data", () => {
     render(
       <ArchitectCodexDraftPanel
         entries={entries}
@@ -519,8 +522,9 @@ describe("ArchitectCodexDraftPanel", () => {
     );
 
     const entryId = screen.getByTestId("acd-entry-id");
-    expect(entryId).toHaveClass("acd-entry-id-pill");
+    expect(entryId).toHaveClass("acd-entry-id-value");
     expect(entryId).toHaveTextContent("codex:character:shen");
+    expect(entryId.closest(".acd-facts")).not.toBeNull();
 
     const constraints = screen.getByTestId("acd-behavioral-constraints");
     const metadata = screen.getByTestId("acd-top-level-fields");
@@ -702,9 +706,9 @@ describe("ArchitectCodexDraftPanel", () => {
       /\.architect-codex-draft-panel\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s,
     );
 
-    // Wide (>=760cqi): restrained catalog | detail proportions.
+    // Wide (>=760cqi): catalogue ledger | open document proportions.
     expect(workspaceCss).toMatch(
-      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?grid-template-columns:\s*minmax\(190px,\s*240px\)\s+minmax\(0,\s*1fr\)/,
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?grid-template-columns:\s*minmax\(240px,\s*31%\)\s+minmax\(0,\s*1fr\)/,
     );
 
     // Must not use viewport media for the layout switch
@@ -716,7 +720,7 @@ describe("ArchitectCodexDraftPanel", () => {
     // Wide list/detail panes are independent scroll owners; narrow layouts
     // remain a single natural-height flow owned by the Workshop canvas.
     expect(workspaceCss).toMatch(
-      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.architect-codex-draft-panel\s*\{[^}]*height:\s*100%[\s\S]*?\.acd-list\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto[\s\S]*?\.acd-detail\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/s,
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.architect-codex-draft-panel\s*\{[^}]*height:\s*100%[\s\S]*?\.acd-list,\s*\.acd-detail\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/s,
     );
 
     const p1Path = join(
@@ -729,7 +733,7 @@ describe("ArchitectCodexDraftPanel", () => {
     );
   });
 
-  it("keeps the Codex sidebar and detail board independently scrollable in a restrained split", async () => {
+  it("keeps the Codex ledger and open document independently scrollable without card shells", async () => {
     const { readFileSync } = await import("node:fs");
     const { dirname, join } = await import("node:path");
     const { fileURLToPath } = await import("node:url");
@@ -739,20 +743,28 @@ describe("ArchitectCodexDraftPanel", () => {
     );
     const cssText = readFileSync(cssPath, "utf8");
 
-    // Codex has no approved replacement body in the Story Frame bakeoff.
-    // Keep the established bounded panes and independent scroll ownership,
-    // without the rejected oversized negative-margin canvas.
+    // The Workshop frame is the only card. Codex is a continuous ledger /
+    // document surface with independent scroll ownership at wide widths.
     const workspaceStart = cssText.indexOf("Codex draft workspace");
     expect(workspaceStart).toBeGreaterThanOrEqual(0);
     const workspaceCss = cssText.slice(workspaceStart);
     expect(workspaceCss).toMatch(
-      /\.architect-codex-draft-panel\s*\{[^}]*gap:\s*12px[^}]*margin:\s*0/s,
+      /\.architect-codex-draft-panel\s*\{[^}]*gap:\s*0[^}]*margin:\s*0/s,
     );
     expect(workspaceCss).toMatch(
-      /\.acd-list,\s*\.acd-detail\s*\{[^}]*border:\s*1px solid var\(--border-subtle\)[^}]*border-radius:\s*var\(--r-lg\)/s,
+      /\.acd-list,\s*\.acd-detail\s*\{[^}]*border:\s*0[^}]*border-radius:\s*0[^}]*background:\s*transparent[^}]*box-shadow:\s*none/s,
     );
     expect(workspaceCss).toMatch(
-      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.acd-list\s*\{[^}]*overflow-y:\s*auto[\s\S]*?\.acd-detail\s*\{[^}]*overflow-y:\s*auto/s,
+      /\.acd-list\s*\{[^}]*border-right:\s*1px solid var\(--border-subtle\)/s,
+    );
+    expect(workspaceCss).toMatch(
+      /\.acd-detail-layout\s*\{[^}]*display:\s*block[\s\S]*?@container\s+draft-viewer\s*\(\s*min-width:\s*1040px\s*\)\s*\{[\s\S]*?\.acd-detail-layout\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(150px,\s*190px\)/s,
+    );
+    expect(workspaceCss).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.acd-list,\s*\.acd-detail\s*\{[^}]*overflow-y:\s*auto/s,
+    );
+    expect(workspaceCss).toMatch(
+      /\[data-mode='edit'\]\s+\.codex-detail-panel\s+\.block\s*\{[^}]*border:\s*0[^}]*border-top:\s*1px solid var\(--border-subtle\)[^}]*border-radius:\s*0[^}]*background:\s*transparent/s,
     );
   });
 

@@ -7,6 +7,7 @@ import {
 } from "@muses/writing-contracts";
 import {
   IconAlertTriangle,
+  IconCheck,
   IconFileText,
   IconHexagon,
   IconLock,
@@ -135,11 +136,11 @@ function isMajorCharacter(entry: DraftEntry): entry is DraftCharacterEntry {
 }
 
 function entrySubtitle(entry: DraftEntry): string {
+  const source = entry.source?.toUpperCase() ?? "DRAFT";
   if (entry.kind !== "character") {
-    return `${KIND_LABEL[entry.kind]} · ${entry.kind} · ${entry.source} source`;
+    return `${KIND_LABEL[entry.kind]} · ${source}`;
   }
-  const tier = isMajorCharacter(entry) ? "major character" : "character";
-  return `${ROLE_LABEL[entry.data.role]} · ${tier} · ${entry.source} source`;
+  return `${ROLE_LABEL[entry.data.role]} · ${source}`;
 }
 
 /**
@@ -565,6 +566,71 @@ function ReadOnlyEntryBoard({
   );
 }
 
+function EntryFacts({ entry }: { readonly entry: DraftEntry }) {
+  const facts = [
+    { label: "ENTRY ID", value: entry.id, mono: true },
+    { label: "类型", value: entry.kind.toUpperCase(), mono: true },
+    ...(entry.kind === "character"
+      ? [
+          { label: "角色定位", value: ROLE_LABEL[entry.data.role], mono: false },
+          {
+            label: "当前位置",
+            value: displayValue(entry.data.currentLocation),
+            mono: false,
+          },
+          {
+            label: "当前状态",
+            value: displayValue(entry.data.currentState),
+            mono: false,
+          },
+        ]
+      : []),
+    { label: "来源", value: entry.source?.toUpperCase() ?? "DRAFT", mono: true },
+  ];
+  const tags = entry.tags?.filter((tag) => tag.trim().length > 0) ?? [];
+
+  return (
+    <aside className="acd-facts" aria-label="条目基本信息" data-testid="acd-facts">
+      <h3>基本信息</h3>
+      <dl className="acd-fact-list">
+        {facts.map((fact) => (
+          <div key={fact.label} className="acd-fact-row">
+            <dt>{fact.label}</dt>
+            <dd
+              className={[
+                fact.mono ? "is-mono" : "",
+                fact.label === "ENTRY ID" ? "acd-entry-id-value" : "",
+              ].filter(Boolean).join(" ")}
+              data-testid={fact.label === "ENTRY ID" ? "acd-entry-id" : undefined}
+              title={fact.label === "ENTRY ID" ? entry.id : undefined}
+            >
+              {fact.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <section className="acd-fact-section">
+        <h4>标签</h4>
+        {tags.length > 0 ? (
+          <div className="acd-fact-tags">
+            {tags.map((tag) => (
+              <span key={tag}>{tag}</span>
+            ))}
+          </div>
+        ) : (
+          <p className="acd-fact-empty">暂无标签</p>
+        )}
+      </section>
+      <section className="acd-fact-section">
+        <h4>备注</h4>
+        <p className="acd-fact-note">
+          {(entry.notes?.trim().length ?? 0) > 0 ? "已记录" : "—"}
+        </p>
+      </section>
+    </aside>
+  );
+}
+
 export function ArchitectCodexDraftPanel({
   entries,
   selectedId,
@@ -752,6 +818,18 @@ export function ArchitectCodexDraftPanel({
     if (catalogFilter === "all") return validEntries;
     return validEntries.filter((entry) => entry.kind === catalogFilter);
   }, [catalogFilter, validEntries]);
+
+  useEffect(() => {
+    if (
+      semanticHighlight !== null
+      || selectedId !== null
+      || !validEntries
+      || validEntries.length === 0
+    ) {
+      return;
+    }
+    onSelect(validEntries[0]!.id);
+  }, [onSelect, selectedId, semanticHighlight, validEntries]);
 
   if (!parsed.ok) {
     return (
@@ -963,21 +1041,22 @@ export function ArchitectCodexDraftPanel({
                     ) : null}
                   </div>
                 )}
-                <p className="acd-entry-subtitle">{entrySubtitle(selected)}</p>
-                <span
-                  className="acd-id acd-entry-id-pill"
-                  data-testid="acd-entry-id"
-                  title={selected.id}
-                >
-                  {selected.id}
-                </span>
+                <p className="acd-entry-subtitle">
+                  <span data-testid="acd-kind-badge">{selected.kind.toUpperCase()}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{entrySubtitle(selected)}</span>
+                  {isMajorCharacter(selected) ? (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="acd-major-badge">MAJOR</span>
+                    </>
+                  ) : null}
+                </p>
               </div>
-              <span className="acd-kind-badge" data-testid="acd-kind-badge">
-                {selected.kind}
-              </span>
-              {isMajorCharacter(selected) ? (
-                <span className="acd-major-badge">MAJOR</span>
-              ) : null}
+              <div className="acd-detail-status" aria-label={locked ? "阅读态" : "编辑态"}>
+                <IconCheck size={14} aria-hidden="true" />
+                <span>{locked ? "阅读态" : "编辑态"}</span>
+              </div>
             </header>
             {nameError ? (
               <p
@@ -990,48 +1069,53 @@ export function ArchitectCodexDraftPanel({
               </p>
             ) : null}
 
-            {locked ? (
-              <ReadOnlyEntryBoard
-                entry={selected}
-                markerPresentation={markerPresentation?.entryId === selected.id
-                  ? markerPresentation
-                  : null}
-              />
-            ) : selected.kind === "character" ? (
-              <>
-                <CharacterDraftAdapter
-                  data={selected.data}
-                  onChange={formOnChange}
-                  showLegacyRoleContent={
-                    // 迁移遗留块只属于迁移来源且确有遗留内容的条目；
-                    // architect 生成或 migrated-but-empty 一律不渲染。
-                    selected.source === "migrated"
-                    && (selected.data.legacyRoleContent ?? "").trim().length > 0
-                  }
-                />
-                {/* Secondary entry metadata follows the generated character
-                 * structure, so the first viewport proves the character data
-                 * actually arrived before showing editorial notes. */}
-                <CharacterTopLevelFields
-                  description={selected.description ?? ""}
-                  notes={selected.notes ?? ""}
-                  onPatch={patchTopLevel}
-                />
-              </>
-            ) : selected.kind === "world_rule" ? (
-              <WorldRuleForm data={selected.data} onChange={formOnChange} />
-            ) : selected.kind === "cheat" ? (
-              <CheatForm data={selected.data} onChange={formOnChange} />
-            ) : selected.kind === "glossary" ? (
-              <GlossaryForm data={selected.data} onChange={formOnChange} />
-            ) : selected.kind === "secret" ? (
-              <SecretDraftForm
-                data={selected.data}
-                onChange={formOnChange}
-                readOnly={false}
-                disabled={false}
-              />
-            ) : null}
+            <div className="acd-detail-layout">
+              <div className="acd-detail-document">
+                {locked ? (
+                  <ReadOnlyEntryBoard
+                    entry={selected}
+                    markerPresentation={markerPresentation?.entryId === selected.id
+                      ? markerPresentation
+                      : null}
+                  />
+                ) : selected.kind === "character" ? (
+                  <>
+                    <CharacterDraftAdapter
+                      data={selected.data}
+                      onChange={formOnChange}
+                      showLegacyRoleContent={
+                        // 迁移遗留块只属于迁移来源且确有遗留内容的条目；
+                        // architect 生成或 migrated-but-empty 一律不渲染。
+                        selected.source === "migrated"
+                        && (selected.data.legacyRoleContent ?? "").trim().length > 0
+                      }
+                    />
+                    {/* Secondary entry metadata follows the generated character
+                     * structure, so the first viewport proves the character data
+                     * actually arrived before showing editorial notes. */}
+                    <CharacterTopLevelFields
+                      description={selected.description ?? ""}
+                      notes={selected.notes ?? ""}
+                      onPatch={patchTopLevel}
+                    />
+                  </>
+                ) : selected.kind === "world_rule" ? (
+                  <WorldRuleForm data={selected.data} onChange={formOnChange} />
+                ) : selected.kind === "cheat" ? (
+                  <CheatForm data={selected.data} onChange={formOnChange} />
+                ) : selected.kind === "glossary" ? (
+                  <GlossaryForm data={selected.data} onChange={formOnChange} />
+                ) : selected.kind === "secret" ? (
+                  <SecretDraftForm
+                    data={selected.data}
+                    onChange={formOnChange}
+                    readOnly={false}
+                    disabled={false}
+                  />
+                ) : null}
+              </div>
+              <EntryFacts entry={selected} />
+            </div>
           </fieldset>
         )}
       </section>

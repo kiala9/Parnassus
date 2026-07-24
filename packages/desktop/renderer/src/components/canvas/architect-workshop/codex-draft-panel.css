@@ -777,15 +777,15 @@
 }
 
 /* --------------------------------------------------------------------------
- * Codex draft workspace.
+ * Codex draft workspace — ledger + open document.
  *
- * No Codex body replacement was approved with the Story Frame bakeoff. Keep
- * the established split-pane interaction, but return to the restrained
- * pre-experiment geometry instead of presenting an oversized nested canvas.
+ * The Workshop frame is the only card. Codex itself is one continuous work
+ * surface: a catalogue ledger on the left, an open document in the middle,
+ * and a quiet fact column inside the document when width allows.
  * -------------------------------------------------------------------------- */
 
 .architect-codex-draft-panel {
-  gap: 12px;
+  gap: 0;
   margin: 0;
   min-height: 0;
   background: transparent;
@@ -793,33 +793,31 @@
 
 .acd-list,
 .acd-detail {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-lg);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .acd-list {
   padding: 0;
-  background: var(--color-panel-muted);
-}
-
-.acd-detail {
-  padding: 14px 16px 20px;
-  background: var(--color-panel);
+  border-right: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--color-sidebar) 42%, transparent);
 }
 
 .acd-list-head {
   margin: 0;
-  padding: 14px 12px 8px;
+  padding: 17px 17px 12px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .acd-list-kicker {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin: 0 0 10px;
+  gap: 9px;
+  margin: 0 0 12px;
   color: var(--gold);
-  font: 650 11px/1 var(--font-mono);
+  font: 700 12px/1 var(--font-mono);
   letter-spacing: .08em;
   text-transform: uppercase;
 }
@@ -834,12 +832,12 @@
 .acd-filter-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 7px;
 }
 
 .acd-filter-row button {
-  min-height: 25px;
-  padding: 3px 9px;
+  min-height: 27px;
+  padding: 4px 10px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-pill);
   background: transparent;
@@ -861,21 +859,25 @@
 }
 
 .acd-list-ul {
-  gap: 6px;
-  padding: 8px 10px 12px;
+  gap: 0;
+  padding: 8px 0 20px;
 }
 
 .acd-kind-items {
-  margin-bottom: 9px;
-  gap: 5px;
+  margin: 0;
+  gap: 0;
 }
 
 .acd-kind-head {
-  padding: 8px 0 6px;
+  padding: 12px 17px 8px;
   color: var(--text-4);
-  font: 600 10px/1 var(--font-mono);
+  font: 650 10px/1 var(--font-mono);
   letter-spacing: .07em;
   text-transform: uppercase;
+}
+
+.acd-kind-head::after {
+  margin-left: 8px;
 }
 
 .acd-kind-head[data-kind='character'] {
@@ -884,55 +886,75 @@
 
 .acd-row {
   position: relative;
-  gap: 9px;
-  padding: 8px 9px;
-  border-radius: var(--r-sm);
+  gap: 11px;
+  padding: 11px 17px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.acd-row::after {
+  position: absolute;
+  right: 17px;
+  bottom: 0;
+  left: 55px;
+  height: 1px;
+  background: var(--border-subtle);
+  content: '';
+  opacity: .68;
 }
 
 .acd-row:hover {
-  background: rgba(255, 255, 255, .035);
+  background: rgba(255, 255, 255, .025);
 }
 
 .acd-row.on {
-  border-color: var(--brand-border);
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--brand) 16%, transparent), transparent),
-    rgba(225, 112, 104, .035);
+  border: 0;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--brand) 17%, transparent),
+    color-mix(in srgb, var(--brand) 3%, transparent) 72%,
+    transparent
+  );
   box-shadow: inset 2px 0 0 var(--brand);
 }
 
 .acd-avatar {
-  width: 27px;
-  height: 27px;
+  width: 32px;
+  height: 32px;
   margin-top: 0;
-  border-color: color-mix(in srgb, var(--gold) 34%, var(--border-subtle));
+  border-color: color-mix(in srgb, var(--gold) 38%, var(--border-subtle));
   color: var(--gold);
-  background: color-mix(in srgb, var(--gold) 8%, transparent);
-  font-size: 11px;
+  background: color-mix(in srgb, var(--gold) 7%, transparent);
+  font-size: 12px;
 }
 
 .acd-row-body {
-  gap: 3px;
-  padding-right: 18px;
+  gap: 4px;
+  padding-right: 26px;
 }
 
 .acd-row-name {
   color: var(--text-1);
-  font: 650 13px/1.18 var(--font-serif);
+  font: 650 14px/1.2 var(--font-serif);
 }
 
 .acd-row-summary,
 .acd-row-kind {
   color: var(--text-4);
-  font: 400 10px/1.42 var(--font-sans);
+  font: 400 10.5px/1.42 var(--font-sans);
 }
 
 .acd-row-major {
   position: absolute;
-  top: 12px;
-  right: 10px;
+  top: 16px;
+  right: 18px;
   color: var(--gold);
   font: 700 10px/1 var(--font-mono);
+}
+
+.acd-detail {
+  padding: 24px 28px 36px;
 }
 
 .acd-detail-fieldset {
@@ -941,76 +963,163 @@
 
 .acd-detail-head {
   align-items: flex-start;
-  gap: 9px;
-  margin: 0 0 21px;
-  padding: 0 0 16px;
-  border-bottom-color: var(--border-subtle);
+  flex-wrap: nowrap;
+  gap: 18px;
+  margin: 0 0 23px;
+  padding: 0 0 17px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .acd-detail-identity {
   min-width: 0;
-  flex: 1 1 260px;
+  flex: 1 1 auto;
 }
 
 .acd-entry-name h2 {
   color: var(--text-1);
-  font: 650 20px/1.2 var(--font-serif);
-}
-
-.acd-entry-subtitle {
-  margin: 6px 0 0;
-  color: var(--text-4);
-  font: 500 10px/1.35 var(--font-mono);
-  letter-spacing: .045em;
+  font: 650 clamp(21px, 2.1cqi, 30px)/1.18 var(--font-serif);
+  text-wrap: balance;
 }
 
 .acd-name-input {
   width: 100%;
-  min-height: 32px;
-  font: 650 20px/1.2 var(--font-serif);
-  border-bottom-color: var(--brand-border);
+  min-height: 38px;
+  padding: 0 0 5px;
+  border: 0;
+  border-bottom: 1px solid var(--brand-border);
+  border-radius: 0;
+  background: transparent;
+  font: 650 clamp(21px, 2.1cqi, 30px)/1.18 var(--font-serif);
 }
 
-.acd-kind-badge,
-.acd-major-badge {
-  display: inline-flex;
+.acd-entry-subtitle {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  min-height: 26px;
-  margin-top: 2px;
-  padding: 3px 9px;
-  border-radius: var(--r-pill);
-  font: 650 10px/1 var(--font-mono);
+  gap: 7px;
+  margin: 8px 0 0;
+  color: var(--text-4);
+  font: 600 10px/1.3 var(--font-mono);
+  letter-spacing: .05em;
+}
+
+.acd-entry-subtitle [data-testid='acd-kind-badge'] {
+  color: var(--text-3);
+}
+
+.acd-major-badge {
+  color: var(--brand-hover);
+}
+
+.acd-detail-status {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 0;
+  color: var(--text-3);
+  font: 550 11px/1 var(--font-sans);
   white-space: nowrap;
 }
 
-.acd-kind-badge {
-  border-color: var(--brand-border);
-  background: color-mix(in srgb, var(--brand) 9%, transparent);
-  color: var(--brand-hover);
+.acd-detail-status svg {
+  color: var(--accent-green);
 }
 
-.acd-major-badge {
-  border: 1px solid color-mix(in srgb, var(--brand) 42%, transparent);
-  background: color-mix(in srgb, var(--brand) 7%, transparent);
-  color: var(--brand-hover);
+.acd-detail-layout {
+  display: block;
+  min-width: 0;
 }
 
-.acd-id {
-  display: inline-flex;
-  align-self: flex-start;
-  max-width: 100%;
-  margin-top: 12px;
+.acd-detail-document {
+  min-width: 0;
+}
+
+.acd-facts {
+  min-width: 0;
+  margin-top: 24px;
+  padding: 21px 0 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.acd-facts h3,
+.acd-facts h4 {
+  margin: 0;
+  color: var(--gold);
+  font: 650 12px/1.2 var(--font-serif);
+}
+
+.acd-fact-list {
+  margin: 10px 0 0;
+}
+
+.acd-fact-row {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.acd-fact-row dt {
+  margin: 0 0 5px;
   color: var(--text-4);
-  background: rgba(255, 255, 255, .015);
+  font: 550 9px/1 var(--font-mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.acd-fact-row dd {
+  margin: 0;
+  color: var(--text-2);
+  font: 400 11.5px/1.48 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.acd-fact-row dd.is-mono {
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.acd-entry-id-value {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.acd-fact-section {
+  padding: 15px 0 0;
+}
+
+.acd-fact-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.acd-fact-tags span {
+  display: inline-flex;
+  padding: 3px 7px;
+  border: 1px solid var(--brand-border);
+  border-radius: 3px;
+  color: var(--brand-hover);
+  background: color-mix(in srgb, var(--brand) 5%, transparent);
+  font: 500 9.5px/1.25 var(--font-sans);
+}
+
+.acd-fact-empty,
+.acd-fact-note {
+  margin: 8px 0 0;
+  color: var(--text-4);
+  font: 400 10.5px/1.55 var(--font-sans);
 }
 
 .acd-read-block {
-  padding: 16px 0;
-  border-top-color: var(--border-subtle);
+  padding: 18px 0;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .acd-read-block:first-of-type {
   padding-top: 0;
+  border-top: 0;
 }
 
 .acd-read-block-head {
@@ -1019,24 +1128,27 @@
 }
 
 .acd-read-block-head h3 {
+  color: var(--gold);
   font: 650 15px/1.2 var(--font-serif);
 }
 
 .acd-read-block-head span {
+  color: var(--text-4);
   font-size: 9px;
 }
 
 .acd-anchor-grid,
 .acd-voice-grid,
 .acd-generic-grid {
-  gap: 11px;
+  gap: 0;
 }
 
 .acd-anchor-grid > .acd-read-field {
-  padding: 12px 13px;
-  border-color: var(--border-subtle);
-  border-radius: var(--r-sm);
-  background: rgba(255, 255, 255, .014);
+  padding: 8px 13px;
+  border: 0;
+  border-left: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
 }
 
 .acd-read-label {
@@ -1051,13 +1163,14 @@
 }
 
 .acd-current-state {
-  border-color: color-mix(in srgb, var(--accent-green) 42%, var(--border-subtle)) !important;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent-green) 11%, transparent), transparent) !important;
+  border: 0 !important;
+  border-left: 2px solid var(--accent-green) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
 }
 
 .acd-current-state::before {
-  border-color: color-mix(in srgb, var(--accent-green) 48%, transparent);
-  color: var(--accent-green);
+  display: none;
 }
 
 .acd-read-prose {
@@ -1066,6 +1179,7 @@
 
 .acd-read-prose + .acd-read-prose {
   margin-top: 12px;
+  border-top-style: solid;
 }
 
 .acd-read-tags {
@@ -1074,21 +1188,28 @@
 }
 
 .acd-read-tag {
-  min-height: 23px;
+  min-height: 22px;
   padding: 3px 8px;
   border-color: var(--border-subtle);
+  border-radius: 3px;
+  background: transparent;
 }
 
 .acd-growth-stage {
   grid-template-columns: max-content minmax(0, 1fr);
-  margin-top: 13px;
-  padding: 12px 13px;
-  border-color: color-mix(in srgb, var(--accent-green) 32%, var(--border-subtle));
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent-green) 8%, transparent), transparent);
+  margin-top: 14px;
+  padding: 10px 0 10px 13px;
+  border: 0;
+  border-left: 2px solid var(--accent-green);
+  border-radius: 0;
+  background: transparent;
 }
 
 .acd-growth-stage-label {
-  border-color: color-mix(in srgb, var(--accent-green) 38%, transparent);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
   color: var(--accent-green);
 }
 
@@ -1101,50 +1222,79 @@
 .acd-read-field-marker,
 .acd-entry-name.is-semantic-target {
   outline-color: color-mix(in srgb, var(--brand) 72%, transparent);
-  background: color-mix(in srgb, var(--brand) 7%, transparent);
+  background: color-mix(in srgb, var(--brand) 6%, transparent);
 }
 
 .acd-marker-card-slot .aw-marker-card {
   width: min(100%, 470px);
 }
 
-/* Edit mode keeps the same document board hierarchy. Existing canonical form
- * controls remain the edit implementation, but no longer regain the old
- * boxed-outline surface. */
+/* Reused canonical forms inherit the same open-document hierarchy. */
 .architect-codex-draft-panel[data-mode='edit'] .codex-detail-panel .block {
+  margin: 0;
   padding: 19px 0;
-  border-top-color: var(--border-subtle);
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.architect-codex-draft-panel[data-mode='edit'] .codex-detail-panel .block:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.architect-codex-draft-panel[data-mode='edit'] .codex-detail-panel .block-h {
+  margin: 0 0 11px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .architect-codex-draft-panel[data-mode='edit'] .codex-detail-panel .block-h h5 {
-  font: 650 17px/1.2 var(--font-serif);
+  color: var(--gold);
+  font: 650 15px/1.2 var(--font-serif);
+}
+
+.architect-codex-draft-panel[data-mode='edit'] .codex-detail-panel .block-b {
+  padding: 0;
+  background: transparent;
 }
 
 .architect-codex-draft-panel[data-mode='edit'] .codex-detail-panel .field {
   padding: 11px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.architect-codex-draft-panel[data-mode='edit'] .codex-detail-panel .field:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .architect-codex-draft-panel[data-mode='edit'] .codex-detail-panel :is(.inp, textarea, input) {
-  border-radius: var(--r-xs);
-  background: color-mix(in srgb, var(--color-panel) 42%, transparent);
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+}
+
+.architect-codex-draft-panel[data-mode='edit'] .codex-detail-panel :is(.inp, textarea, input):focus {
+  border-bottom-color: var(--brand);
+  outline: 1px solid color-mix(in srgb, var(--brand) 54%, transparent);
+  outline-offset: 3px;
+  background: color-mix(in srgb, var(--brand) 4%, transparent);
 }
 
 @container draft-viewer (min-width: 760px) {
   .architect-codex-draft-panel {
-    grid-template-columns: minmax(190px, 240px) minmax(0, 1fr);
-    gap: 12px;
+    grid-template-columns: minmax(240px, 31%) minmax(0, 1fr);
+    gap: 0;
     height: 100%;
   }
 
-  .acd-list {
-    min-height: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-color: var(--border-default) transparent;
-    scrollbar-width: thin;
-  }
-
+  .acd-list,
   .acd-detail {
     min-height: 0;
     overflow-x: hidden;
@@ -1152,6 +1302,24 @@
     overscroll-behavior: contain;
     scrollbar-color: var(--border-default) transparent;
     scrollbar-width: thin;
+  }
+}
+
+@container draft-viewer (min-width: 1040px) {
+  .acd-detail-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(150px, 190px);
+    gap: 29px;
+    align-items: start;
+  }
+
+  .acd-facts {
+    position: sticky;
+    top: 0;
+    margin: 0;
+    padding: 2px 0 0 22px;
+    border-top: 0;
+    border-left: 1px solid var(--border-subtle);
   }
 }
 
@@ -1161,16 +1329,19 @@
   }
 
   .acd-list {
+    border-right: 0;
     border-bottom: 1px solid var(--border-subtle);
   }
 
   .acd-detail {
-    padding: 18px 16px 28px;
+    padding: 21px 17px 30px;
   }
 
   .acd-detail-head {
-    gap: 7px;
+    gap: 11px;
   }
 
-  .acd-id { margin-top: 10px; }
+  .acd-detail-status {
+    font-size: 10px;
+  }
 }
