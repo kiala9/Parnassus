@@ -783,41 +783,43 @@ export function StoryFrameV2Board({
             data-active-card={highlightedCardId}
             aria-label="Story Frame 段落坐标"
           >
-            <div className="sf-v2-rail-track">
-            {STORY_FRAME_CARD_ORDER.map((id, index) => {
-              const card = resolveViewCard(document, id)
-              const filled = isCardFilled(card)
-              const [railTitle, railSubtitle] = CARD_RAIL_TITLES[id]
-              return (
-              <div
-                key={id}
-                className="sf-v2-rail-group"
-                data-card={id}
-                data-active={highlightedCardId === id ? 'true' : 'false'}
-                data-testid={`sf-rail-group-${id}`}
-              >
-                <button
-                  type="button"
-                  className="sf-v2-rail-card"
-                  data-status={filled ? 'complete' : 'pending'}
-                  data-active={highlightedCardId === id ? 'true' : 'false'}
-                  data-testid={`sf-rail-card-${id}`}
-                  onClick={() => locateCard(id)}
-                  aria-current={highlightedCardId === id ? 'step' : undefined}
-                >
-                  <span className="sf-v2-rail-index">{String(index + 1).padStart(2, '0')}</span>
-                  <span className="sf-v2-rail-state" aria-hidden="true" />
-                  <span className="sf-v2-rail-copy">
-                    <span className="sf-v2-rail-title">{CARD_TITLES[id]}</span>
-                    <span className="sf-v2-rail-short-title" aria-hidden="true">
-                      <span>{railTitle}</span>
-                      <span>{railSubtitle}</span>
-                    </span>
-                  </span>
-                </button>
+            <div className="sf-v2-rail-viewport">
+              <div className="sf-v2-rail-track">
+                {STORY_FRAME_CARD_ORDER.map((id, index) => {
+                  const card = resolveViewCard(document, id)
+                  const filled = isCardFilled(card)
+                  const [railTitle, railSubtitle] = CARD_RAIL_TITLES[id]
+                  return (
+                    <div
+                      key={id}
+                      className="sf-v2-rail-group"
+                      data-card={id}
+                      data-active={highlightedCardId === id ? 'true' : 'false'}
+                      data-testid={`sf-rail-group-${id}`}
+                    >
+                      <button
+                        type="button"
+                        className="sf-v2-rail-card"
+                        data-status={filled ? 'complete' : 'pending'}
+                        data-active={highlightedCardId === id ? 'true' : 'false'}
+                        data-testid={`sf-rail-card-${id}`}
+                        onClick={() => locateCard(id)}
+                        aria-current={highlightedCardId === id ? 'step' : undefined}
+                      >
+                        <span className="sf-v2-rail-index">{String(index + 1).padStart(2, '0')}</span>
+                        <span className="sf-v2-rail-state" aria-hidden="true" />
+                        <span className="sf-v2-rail-copy">
+                          <span className="sf-v2-rail-title">{CARD_TITLES[id]}</span>
+                          <span className="sf-v2-rail-short-title" aria-hidden="true">
+                            <span>{railTitle}</span>
+                            <span>{railSubtitle}</span>
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
-              )
-            })}
             </div>
           </nav>
 

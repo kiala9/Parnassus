@@ -61,6 +61,7 @@ describe('StoryFrameV2Board', () => {
     expect(within(rail).getAllByRole('button')).toHaveLength(4)
     expect(within(rail).queryByTestId(/^sf-rail-field-/)).toBeNull()
     expect(rail).toHaveAttribute('data-window-start', '0')
+    expect(rail.querySelector('.sf-v2-rail-viewport')).toBeInTheDocument()
     expect(rail.querySelector('.sf-v2-rail-track')).toBeInTheDocument()
   })
 
@@ -603,7 +604,7 @@ describe('StoryFrameV2Board', () => {
       /\.sf-v2-rail-track\s*\{[^}]*height:\s*200%[^}]*grid-template-rows:\s*repeat\(4,/s,
     )
     expect(cssText).toMatch(
-      /\.sf-v2-locator-rail\s*\{[^}]*position:\s*sticky/s,
+      /\.sf-v2-locator-rail\s*\{[^}]*position:\s*sticky[^}]*height:\s*calc\(var\(--sf-v2-rail-height, 420px\) \+ 16px\)[^}]*margin-top:\s*-16px/s,
     )
     expect(cssText).toMatch(
       /\[data-window-start='1'\] \.sf-v2-rail-track\s*\{[^}]*translate3d\(0,\s*-25%,\s*0\)/s,
@@ -617,7 +618,10 @@ describe('StoryFrameV2Board', () => {
       /\.sf-v2-locator-rail::before\s*\{[^}]*inset:\s*-18px 0[^}]*ellipse 86% 82% at 58%[^}]*filter:\s*blur\(7px\)/s,
     )
     expect(cssText).toMatch(
-      /\.sf-v2-locator-rail\s*\{[^}]*overflow:\s*hidden/s,
+      /\.sf-v2-locator-rail\s*\{[^}]*overflow:\s*visible[^}]*clip-path:\s*inset\(-28px 0\)/s,
+    )
+    expect(cssText).toMatch(
+      /\.sf-v2-rail-viewport\s*\{[^}]*overflow:\s*hidden/s,
     )
     expect(cssText).toMatch(
       /\.sf-v2-locator-rail::after\s*\{[^}]*right:\s*0[^}]*width:\s*2px[^}]*background:\s*color-mix\(in srgb, var\(--text-3\) 28%, transparent\)/s,
@@ -625,6 +629,7 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).toMatch(
       /\.sf-v2-rail-card\[data-active='true'\]\s*\{[^}]*background:\s*transparent/s,
     )
+    expect(cssText).not.toContain(".sf-v2-rail-card[data-active='true']::after")
     // Nested scroll still forbidden on board/rail
     expect(cssText).not.toMatch(
       /\.sf-v2-(board|locator-rail|cards|layout)\s*\{[^}]*overflow\s*:\s*(auto|scroll)/s,
