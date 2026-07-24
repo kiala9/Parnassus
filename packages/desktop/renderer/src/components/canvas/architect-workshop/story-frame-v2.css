@@ -445,7 +445,7 @@
 }
 
 .sf-v2-main {
-  padding: 22px clamp(18px, 3vw, 42px) 36px;
+  padding: 18px clamp(16px, 2.2vw, 28px) 30px;
   background:
     repeating-linear-gradient(115deg, rgba(255, 255, 255, .012) 0 1px, transparent 1px 9px),
     rgba(20, 16, 14, .26);
@@ -496,16 +496,16 @@
 }
 
 .sf-v2-cards {
-  gap: 14px;
+  gap: 12px;
 }
 
 .sf-v2-card {
-  padding: 21px 24px 23px;
+  padding: 16px 18px 18px;
   border-color: var(--border-subtle);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   background:
     linear-gradient(90deg, color-mix(in srgb, var(--brand) 5%, transparent), transparent 28%),
-    rgba(42, 34, 32, .45);
+    rgba(42, 34, 32, .34);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .025);
 }
 
@@ -547,7 +547,7 @@
 .sf-v2-card-title {
   margin: 0;
   color: var(--text-1);
-  font: 650 19px/1.2 var(--font-serif);
+  font: 650 17px/1.2 var(--font-serif);
 }
 
 .sf-v2-card-eyebrow {
@@ -559,7 +559,7 @@
 }
 
 .sf-v2-fields {
-  gap: 16px 24px;
+  gap: 14px 20px;
 }
 
 .sf-v2-card[data-card-id='theme_tone'] .sf-v2-fields,
@@ -588,49 +588,129 @@
   display: block;
 }
 
-/* Variant C — one readable conflict axis with a single companion for the
- * canonical `stakes` string.  The narrative stays in a normal reading column;
- * `stakes` is deliberately not split into invented tiers or duplicated in the
- * main column.  All semantic FieldShell hosts remain intact for markers. */
+/* Approved Variant C — one readable conflict axis with a 70 / 30 companion.
+ * Keep a single canonical `stakes` field while matching the approved HTML's
+ * editorial main column and its two quiet side panels. */
+.sf-v2-card[data-card-id='conflict_stakes'] {
+  width: min(100%, 980px);
+  margin-inline: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.sf-v2-card[data-card-id='conflict_stakes'] .sf-v2-card-head {
+  margin-bottom: 13px;
+}
+
+.sf-v2-card[data-card-id='conflict_stakes'] .sf-v2-card-title {
+  font-size: 22px;
+}
+
 .sf-v2-conflict-layout {
   display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(220px, 3fr);
+  grid-template-columns: minmax(0, 7fr) minmax(226px, 3fr);
   align-items: start;
-  gap: 22px;
+  gap: clamp(18px, 2.4vw, 30px);
 }
 
 .sf-v2-conflict-main {
-  display: flex;
   min-width: 0;
-  flex-direction: column;
-  gap: 19px;
+}
+
+.sf-v2-conflict-main [data-sf-field='coreConflict'] {
+  margin-left: 48px;
+  padding: 10px 13px;
+  border-left: 2px solid var(--brand);
+  background: color-mix(in srgb, var(--brand) 5%, transparent);
+}
+
+.sf-v2-conflict-main [data-sf-field='coreConflict'] .sf-v2-field-label {
+  color: var(--brand-hover);
+}
+
+.sf-v2-conflict-main [data-sf-field='coreConflict'] .sf-v2-readonly-value {
+  color: var(--text-2);
+  font: italic 500 12.5px/1.7 var(--font-serif);
 }
 
 .sf-v2-conflict-links {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 13px 16px;
-  padding-top: 13px;
-  border-top: 1px solid var(--border-subtle);
+  gap: 10px;
 }
 
 .sf-v2-conflict-stakes {
   position: sticky;
   top: 14px;
+  display: grid;
+  gap: 10px;
   align-self: start;
   min-width: 0;
 }
 
-.sf-v2-conflict-stakes [data-sf-field='stakes'] {
-  align-self: stretch;
-  padding: 14px 15px;
-  border: 1px solid color-mix(in srgb, var(--accent-amber) 27%, transparent);
+.sf-v2-conflict-side-panel {
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--accent-amber) 8%, transparent);
+  background: rgba(42, 34, 32, .46);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .018);
 }
 
-.sf-v2-conflict-stakes [data-sf-field='stakes'] .sf-v2-field-label {
+.sf-v2-conflict-side-panel-stakes {
+  border-color: color-mix(in srgb, var(--accent-amber) 30%, transparent);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--accent-amber) 10%, transparent), rgba(30, 24, 22, .56));
+}
+
+.sf-v2-conflict-side-head {
+  display: flex;
+  min-height: 35px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-3);
+  background: rgba(18, 14, 13, .27);
+  font: 600 8px/1 var(--font-mono);
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+
+.sf-v2-conflict-side-head span:last-child {
+  color: var(--text-4);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.sf-v2-conflict-side-panel-stakes .sf-v2-conflict-side-head {
   color: var(--accent-amber);
+  border-bottom-color: color-mix(in srgb, var(--accent-amber) 16%, transparent);
+}
+
+.sf-v2-conflict-side-body {
+  display: grid;
+  gap: 10px;
+  padding: 11px;
+}
+
+.sf-v2-conflict-side-body .sf-v2-entry-id-pill {
+  width: 100%;
+  border-radius: var(--r-sm);
+}
+
+.sf-v2-conflict-side-panel-stakes [data-sf-field='stakes'] {
+  align-self: stretch;
+}
+
+.sf-v2-conflict-side-panel-stakes [data-sf-field='stakes'] .sf-v2-field-label {
+  color: var(--accent-amber);
+}
+
+.sf-v2-conflict-side-panel-stakes [data-sf-field='stakes'] .sf-v2-readonly-value {
+  color: var(--text-2);
+  font: 500 10.5px/1.62 var(--font-serif);
 }
 
 .sf-v2-card[data-card-id='stage_layers'] [data-sf-field] {
@@ -773,107 +853,55 @@
   }
 
   .sf-v2-layout {
-    display: grid;
-    grid-template-columns: minmax(205px, 250px) minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     align-items: stretch;
   }
 
   .sf-v2-locator-rail {
-    display: flex;
-    width: auto;
-    min-height: 100%;
-    gap: 4px;
-    padding: 18px 12px 28px;
-    border-right: 1px solid var(--border-subtle);
-    background: linear-gradient(180deg, rgba(52, 45, 42, .78), rgba(31, 25, 23, .48));
-  }
-
-  .sf-v2-locator-kicker {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    margin: 0 0 9px;
-    color: var(--text-4);
-    font: 600 9px/1 var(--font-mono);
-    letter-spacing: .08em;
-    text-transform: uppercase;
-  }
-
-  .sf-v2-locator-kicker::after {
-    flex: 1;
-    height: 1px;
-    background: var(--border-subtle);
-    content: '';
+    position: static;
+    display: grid;
+    width: 100%;
+    min-height: 0;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    background: rgba(20, 16, 14, .34);
   }
 
   .sf-v2-rail-group {
+    min-width: 0;
     gap: 0;
   }
 
   .sf-v2-rail-card {
-    gap: 9px;
-    padding: 10px 9px;
-    border: 1px solid transparent;
+    justify-content: center;
+    min-height: 36px;
+    gap: 7px;
+    padding: 7px 9px;
+    border: 1px solid var(--border-subtle);
     border-radius: var(--r-sm);
-    background: transparent;
+    background: rgba(255, 255, 255, .014);
     color: var(--text-3);
+  }
+
+  .sf-v2-rail-card:hover {
+    border-color: var(--border-default);
+    background: rgba(255, 255, 255, .035);
   }
 
   .sf-v2-rail-card[data-active='true'] {
     border-color: var(--brand-border);
-    background: linear-gradient(90deg, color-mix(in srgb, var(--brand) 14%, transparent), transparent);
+    background: color-mix(in srgb, var(--brand) 12%, transparent);
     color: var(--text-1);
   }
 
   .sf-v2-rail-index {
     flex: 0 0 auto;
     color: var(--brand-hover);
-    font: 700 12px/1 var(--font-mono);
-  }
-
-  .sf-v2-rail-copy {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    gap: 3px;
-  }
-
-  .sf-v2-rail-title {
-    color: inherit;
-    font: 600 12px/1.25 var(--font-sans);
-  }
-
-  .sf-v2-rail-summary {
-    color: var(--text-4);
-    font: 400 10px/1.42 var(--font-sans);
-    text-align: left;
-  }
-
-  .sf-v2-rail-fields {
-    gap: 0;
-    margin: -1px 0 7px 35px;
-    padding: 0;
-  }
-
-  .sf-v2-rail-field {
-    padding: 2px 3px;
-    color: var(--text-4);
-    font-size: 9px;
-  }
-}
-
-/* The left locator must yield space before the reading board does.  When a
- * comment rail narrows the Draft Viewer, keep the same four semantic targets
- * but collapse this locator to its ordinal glyphs; the main canvas keeps a
- * useful line length. */
-@container draft-viewer (min-width: 760px) {
-  .sf-v2-layout {
-    grid-template-columns: 78px minmax(0, 1fr);
-  }
-
-  .sf-v2-locator-rail {
-    align-items: center;
-    padding: 15px 7px 24px;
+    font: 700 11px/1 var(--font-mono);
   }
 
   .sf-v2-locator-kicker,
@@ -881,52 +909,36 @@
   .sf-v2-rail-fields {
     display: none;
   }
-
-  .sf-v2-rail-card {
-    justify-content: center;
-    padding: 10px 6px;
-  }
 }
 
 @container draft-viewer (min-width: 1080px) {
-  .sf-v2-layout {
-    grid-template-columns: minmax(168px, 204px) minmax(0, 1fr);
-  }
-
-  .sf-v2-locator-rail {
-    align-items: stretch;
-    padding: 18px 12px 28px;
-  }
-
-  .sf-v2-locator-kicker,
-  .sf-v2-rail-copy,
-  .sf-v2-rail-fields {
-    display: flex;
-  }
-
   .sf-v2-rail-copy {
+    display: flex;
+    min-width: 0;
     flex-direction: column;
-  }
-
-  .sf-v2-rail-fields {
-    flex-direction: column;
+    gap: 2px;
   }
 
   .sf-v2-rail-card {
-    justify-content: flex-start;
-    padding: 10px 9px;
+    justify-content: center;
+  }
+
+  .sf-v2-rail-title {
+    overflow: hidden;
+    color: inherit;
+    font: 600 10px/1.2 var(--font-sans);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sf-v2-rail-summary {
+    display: none;
   }
 }
 
 @container draft-viewer (max-width: 759px) {
-  .sf-v2-board {
-    margin: -12px -13px;
-  }
-
-  .sf-v2-main {
-    padding: 16px;
-  }
-
+  .sf-v2-board { margin: -12px -13px; }
+  .sf-v2-main { padding: 16px; }
   .sf-v2-card {
     padding: 17px 16px;
   }
@@ -949,5 +961,9 @@
 
   .sf-v2-conflict-stakes {
     position: static;
+  }
+
+  .sf-v2-conflict-main [data-sf-field='coreConflict'] {
+    margin-left: 0;
   }
 }

@@ -176,6 +176,26 @@ describe('SectionPanel surface modes', () => {
     )
   })
 
+  it('keeps Codex draft on the same compact 39px titlebar baseline', () => {
+    const { container } = render(
+      <SectionPanel
+        {...baseProps({
+          field: 'codexEntries',
+          customBody: <div data-testid="codex-custom-body">Codex surface</div>,
+        })}
+      />,
+    )
+
+    const header = container.querySelector('.aw-section-header')
+    expect(header).toHaveClass('aw-section-header')
+    expect(header).not.toHaveClass('aw-section-header-structured')
+    expect(header).not.toHaveClass('aw-section-header-codexEntries')
+    expect(header).toHaveTextContent('Codex 草稿')
+    expect(container.querySelector('.aw-section-canvas')).not.toHaveClass(
+      'aw-section-canvas-structured',
+    )
+  })
+
   it('renders pendingHooks as structured cards without exposing the GFM source', () => {
     const table = [
       '| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |',

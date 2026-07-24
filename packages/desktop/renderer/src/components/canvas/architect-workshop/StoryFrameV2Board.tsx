@@ -817,47 +817,68 @@ export function StoryFrameV2Board({
                       onValue={(coreConflict) => patchCard({ ...card, coreConflict })}
                       onFieldFocus={onFieldFocus}
                     />
-                    <div className="sf-v2-conflict-links" data-testid="sf-conflict-links">
-                      <TextInputField
-                        cardId="conflict_stakes"
-                        field="protagonistEntryId"
-                        value={card.protagonistEntryId}
-                        locked={locked}
-                        idPrefix={idPrefix}
-                        active={isFieldActive('conflict_stakes', 'protagonistEntryId')}
-                        readOnlyPresentation="entry-id"
-                        onValue={(protagonistEntryId) =>
-                          patchCard({ ...card, protagonistEntryId })
-                        }
-                        onFieldFocus={onFieldFocus}
-                      />
-                      <OpponentListEditor
-                        value={card.opponentEntryIds}
-                        locked={locked}
-                        idPrefix={idPrefix}
-                        active={isFieldActive('conflict_stakes', 'opponentEntryIds')}
-                        onChange={(opponentEntryIds) =>
-                          patchCard({ ...card, opponentEntryIds })
-                        }
-                        onFieldFocus={onFieldFocus}
-                      />
-                    </div>
                   </div>
                   <aside
                     className="sf-v2-conflict-stakes"
                     data-testid="sf-conflict-stakes-companion"
-                    aria-label="赌注"
+                    aria-label="角色关联与赌注"
                   >
-                    <TextAreaField
-                      cardId="conflict_stakes"
-                      field="stakes"
-                      value={card.stakes}
-                      locked={locked}
-                      idPrefix={idPrefix}
-                      active={isFieldActive('conflict_stakes', 'stakes')}
-                      onValue={(stakes) => patchCard({ ...card, stakes })}
-                      onFieldFocus={onFieldFocus}
-                    />
+                    <section className="sf-v2-conflict-side-panel">
+                      <header className="sf-v2-conflict-side-head">
+                        <span>Canonical links</span>
+                        <span>
+                          {card.opponentEntryIds.filter((id) => id.trim()).length +
+                            (card.protagonistEntryId.trim() ? 1 : 0)}{' '}
+                          entries
+                        </span>
+                      </header>
+                      <div
+                        className="sf-v2-conflict-side-body sf-v2-conflict-links"
+                        data-testid="sf-conflict-links"
+                      >
+                        <TextInputField
+                          cardId="conflict_stakes"
+                          field="protagonistEntryId"
+                          value={card.protagonistEntryId}
+                          locked={locked}
+                          idPrefix={idPrefix}
+                          active={isFieldActive('conflict_stakes', 'protagonistEntryId')}
+                          readOnlyPresentation="entry-id"
+                          onValue={(protagonistEntryId) =>
+                            patchCard({ ...card, protagonistEntryId })
+                          }
+                          onFieldFocus={onFieldFocus}
+                        />
+                        <OpponentListEditor
+                          value={card.opponentEntryIds}
+                          locked={locked}
+                          idPrefix={idPrefix}
+                          active={isFieldActive('conflict_stakes', 'opponentEntryIds')}
+                          onChange={(opponentEntryIds) =>
+                            patchCard({ ...card, opponentEntryIds })
+                          }
+                          onFieldFocus={onFieldFocus}
+                        />
+                      </div>
+                    </section>
+                    <section className="sf-v2-conflict-side-panel sf-v2-conflict-side-panel-stakes">
+                      <header className="sf-v2-conflict-side-head">
+                        <span>代价 / stakes</span>
+                        <span>string</span>
+                      </header>
+                      <div className="sf-v2-conflict-side-body">
+                        <TextAreaField
+                          cardId="conflict_stakes"
+                          field="stakes"
+                          value={card.stakes}
+                          locked={locked}
+                          idPrefix={idPrefix}
+                          active={isFieldActive('conflict_stakes', 'stakes')}
+                          onValue={(stakes) => patchCard({ ...card, stakes })}
+                          onFieldFocus={onFieldFocus}
+                        />
+                      </div>
+                    </section>
                   </aside>
                 </div>
               )}

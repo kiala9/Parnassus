@@ -567,17 +567,9 @@ export function SectionPanel({
         revisionLocked: markerLocked,
       })
     : customBody
-  // Story Frame V2 is a full custom surface, but its section titlebar follows
-  // the compact Volume Map baseline so the four-card board keeps maximum room
-  // beside a Comment Rail. Codex retains its separately-approved editorial
-  // header treatment.
-  const structuredSurface = hasCustomBody && field === 'codexEntries'
-  const structuredSurfaceClass = structuredSurface
-    ? ` aw-section-header-structured aw-section-header-${field}`
-    : ''
-  const structuredCanvasClass = structuredSurface
-    ? ` aw-section-canvas-structured aw-section-canvas-${field}`
-    : ''
+  // All Draft Viewer sections share the compact 39px Volume Map titlebar.
+  // Story Frame and Codex may change their body composition, but never the
+  // surrounding header geometry.
   const renderedBody = hasCustomBody ? (
     <div className={[
       'aw-section-annotation',
@@ -625,7 +617,7 @@ export function SectionPanel({
 
   return (
     <>
-      <header className={`aw-section-header${structuredSurfaceClass}`} role="group">
+      <header className="aw-section-header" role="group">
         <span className="aw-section-index">
           {String(sectionIndex ?? Number(presentation.index)).padStart(2, '0')} / {String(sectionCount ?? 5).padStart(2, '0')}
         </span>
@@ -766,7 +758,7 @@ export function SectionPanel({
         )}
       </header>
       <div className="aw-slide-grid">
-        <div className={`aw-section-canvas${structuredCanvasClass}`}>
+        <div className="aw-section-canvas">
           {!collapsed && renderedBody}
         </div>
         <CommentRail

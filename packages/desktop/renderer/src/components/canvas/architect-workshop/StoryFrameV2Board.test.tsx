@@ -100,11 +100,12 @@ describe('StoryFrameV2Board', () => {
     const layout = screen.getByTestId('sf-conflict-layout')
     const main = screen.getByTestId('sf-conflict-main')
     const companion = screen.getByTestId('sf-conflict-stakes-companion')
+    const links = screen.getByTestId('sf-conflict-links')
 
     expect(layout).toHaveAttribute('data-layout', 'variant-c')
     expect(within(main).getByTestId('sf-field-conflict_stakes-coreConflict')).toBeInTheDocument()
-    expect(within(main).getByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeInTheDocument()
-    expect(within(main).getByTestId('sf-field-conflict_stakes-opponentEntryIds')).toBeInTheDocument()
+    expect(within(links).getByTestId('sf-field-conflict_stakes-protagonistEntryId')).toBeInTheDocument()
+    expect(within(links).getByTestId('sf-field-conflict_stakes-opponentEntryIds')).toBeInTheDocument()
     expect(within(main).queryByTestId('sf-field-conflict_stakes-stakes')).toBeNull()
     expect(within(companion).getByTestId('sf-field-conflict_stakes-stakes')).toBeInTheDocument()
     expect(within(companion).queryByTestId('sf-field-conflict_stakes-coreConflict')).toBeNull()
@@ -630,8 +631,12 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).toContain("[data-sf-field='stakes']")
     expect(cssText).toContain("[data-card-id='stage_layers'] [data-sf-field]")
     expect(cssText).toContain('.sf-v2-conflict-layout')
-    expect(cssText).toMatch(/grid-template-columns:\s*minmax\(0, 7fr\) minmax\(220px, 3fr\)/)
+    expect(cssText).toMatch(/grid-template-columns:\s*minmax\(0, 7fr\) minmax\(226px, 3fr\)/)
     expect(cssText).toMatch(/\.sf-v2-conflict-stakes\s*\{[^}]*position:\s*sticky/s)
+    expect(cssText).toContain('.sf-v2-conflict-side-panel-stakes')
+    expect(cssText).toMatch(
+      /\.sf-v2-locator-rail\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/s,
+    )
     expect(cssText).toContain('@container draft-viewer (min-width: 1080px)')
   })
 

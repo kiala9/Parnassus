@@ -686,9 +686,9 @@ describe("ArchitectCodexDraftPanel", () => {
       "codex-draft-panel.css",
     );
     const cssText = readFileSync(cssPath, "utf8");
-    const approvedStart = cssText.indexOf("Approved V2 Codex draft workspace");
-    expect(approvedStart).toBeGreaterThanOrEqual(0);
-    const approvedCss = cssText.slice(approvedStart);
+    const workspaceStart = cssText.indexOf("Codex draft workspace");
+    expect(workspaceStart).toBeGreaterThanOrEqual(0);
+    const workspaceCss = cssText.slice(workspaceStart);
 
     // Standard draft-viewer container contract bands
     expect(cssText).toContain("@container draft-viewer (max-width: 519px)");
@@ -702,9 +702,9 @@ describe("ArchitectCodexDraftPanel", () => {
       /\.architect-codex-draft-panel\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s,
     );
 
-    // Wide (>=760cqi): mockup-faithful catalog | detail proportions.
-    expect(approvedCss).toMatch(
-      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?grid-template-columns:\s*minmax\(235px,\s*285px\)\s+minmax\(0,\s*1fr\)/,
+    // Wide (>=760cqi): restrained catalog | detail proportions.
+    expect(workspaceCss).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?grid-template-columns:\s*minmax\(190px,\s*240px\)\s+minmax\(0,\s*1fr\)/,
     );
 
     // Must not use viewport media for the layout switch
@@ -715,7 +715,7 @@ describe("ArchitectCodexDraftPanel", () => {
 
     // Wide list/detail panes are independent scroll owners; narrow layouts
     // remain a single natural-height flow owned by the Workshop canvas.
-    expect(approvedCss).toMatch(
+    expect(workspaceCss).toMatch(
       /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.architect-codex-draft-panel\s*\{[^}]*height:\s*100%[\s\S]*?\.acd-list\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto[\s\S]*?\.acd-detail\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/s,
     );
 
@@ -729,7 +729,7 @@ describe("ArchitectCodexDraftPanel", () => {
     );
   });
 
-  it("keeps the Codex sidebar and detail board independently scrollable inside one V2 frame", async () => {
+  it("keeps the Codex sidebar and detail board independently scrollable in a restrained split", async () => {
     const { readFileSync } = await import("node:fs");
     const { dirname, join } = await import("node:path");
     const { fileURLToPath } = await import("node:url");
@@ -739,21 +739,20 @@ describe("ArchitectCodexDraftPanel", () => {
     );
     const cssText = readFileSync(cssPath, "utf8");
 
-    // The approved V2 mockup is a single Draft Viewer frame: it has a real
-    // vertical catalogue/detail divider, while the two panes retain distinct
-    // scroll ownership. Do not regress to two unrelated rounded default cards
-    // or remove the divider that gives the catalogue a stable boundary.
-    const approvedStart = cssText.indexOf("Approved V2 Codex draft workspace");
-    expect(approvedStart).toBeGreaterThanOrEqual(0);
-    const approvedCss = cssText.slice(approvedStart);
-    expect(approvedCss).toMatch(
-      /\.architect-codex-draft-panel\s*\{[^}]*gap:\s*0[^}]*margin:\s*-12px -13px/s,
+    // Codex has no approved replacement body in the Story Frame bakeoff.
+    // Keep the established bounded panes and independent scroll ownership,
+    // without the rejected oversized negative-margin canvas.
+    const workspaceStart = cssText.indexOf("Codex draft workspace");
+    expect(workspaceStart).toBeGreaterThanOrEqual(0);
+    const workspaceCss = cssText.slice(workspaceStart);
+    expect(workspaceCss).toMatch(
+      /\.architect-codex-draft-panel\s*\{[^}]*gap:\s*12px[^}]*margin:\s*0/s,
     );
-    expect(approvedCss).toMatch(
-      /\.acd-list,\s*\.acd-detail\s*\{[^}]*border:\s*0[^}]*border-radius:\s*0/s,
+    expect(workspaceCss).toMatch(
+      /\.acd-list,\s*\.acd-detail\s*\{[^}]*border:\s*1px solid var\(--border-subtle\)[^}]*border-radius:\s*var\(--r-lg\)/s,
     );
-    expect(approvedCss).toMatch(
-      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.acd-list\s*\{[^}]*overflow-y:\s*auto[^}]*border-right:\s*1px solid var\(--border-subtle\)/s,
+    expect(workspaceCss).toMatch(
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.acd-list\s*\{[^}]*overflow-y:\s*auto[\s\S]*?\.acd-detail\s*\{[^}]*overflow-y:\s*auto/s,
     );
   });
 
