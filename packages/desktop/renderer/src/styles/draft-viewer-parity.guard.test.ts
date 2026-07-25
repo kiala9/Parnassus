@@ -426,14 +426,18 @@ describe('Task 7 volume map selector geometry', () => {
       /\.aw-volume-panel-body,\.aw-volume-card-body\{[^}]*gap:12px;[^}]*overflow:auto;[^}]*padding:12px11px/,
     )
     expectDeclarations('.aw-volume-panel-body .aw-volume-context-value', [
-      'font:500 9px/1.56 var(--font-sans)',
+      'font:500 9.2px/1.56 var(--font-sans)',
+    ])
+    expectDeclarations('.aw-volume-panel-body .aw-volume-label', [
+      'margin-bottom:6px',
+      'font:700 9.8px/1.1 var(--font-mono)',
     ])
     expectDeclarations('.aw-volume-objective', [
-      'font:550 9.4px/1.58 var(--font-sans)',
+      'font:550 9.6px/1.58 var(--font-sans)',
     ])
     expectDeclarations('.aw-volume-kr', [
       'gap:7px',
-      'font:400 8.6px/1.52 var(--font-sans)',
+      'font:400 8.8px/1.52 var(--font-sans)',
     ])
   })
 
