@@ -236,8 +236,14 @@
 }
 
 .architect-codex-draft-panel fieldset[disabled] .chip .x,
-.architect-codex-draft-panel fieldset[disabled] .chip.add {
+.architect-codex-draft-panel fieldset[disabled] .chip.add,
+.architect-codex-draft-panel fieldset[disabled] .remove-milestone,
+.architect-codex-draft-panel fieldset[disabled] .arctrack-add {
   display: none;
+}
+
+.architect-codex-draft-panel fieldset[disabled] .arcdot-slider {
+  cursor: default;
 }
 
 .architect-codex-draft-panel fieldset[disabled] .seg span {
@@ -435,7 +441,8 @@
 .secret-draft-form textarea.inp {
   min-height: 72px;
   width: 100%;
-  resize: vertical;
+  resize: none;
+  field-sizing: content;
 }
 
 /* ── draft-viewer container bands (NOT viewport @media) ── */

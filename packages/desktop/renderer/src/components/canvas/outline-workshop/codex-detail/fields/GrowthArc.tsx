@@ -200,6 +200,7 @@ export function GrowthArc({ value, onChange }: GrowthArcProps) {
                   onPointerDown={beginDrag(originalIndex)}
                   onKeyDown={onSliderKeyDown(originalIndex, ch)}
                 />
+                <span className="arcmile-tick" aria-hidden="true" />
                 <div className="ch-row">
                   <span className="ch-prefix" aria-hidden="true">CH.</span>
                   <input
