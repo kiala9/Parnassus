@@ -51,8 +51,9 @@ interface PanelPlacement {
   left: number
   top: number
   width: number
+  maxHeight: number
   notchX: number
-  side: 'below' | 'above'
+  side: 'below' | 'above' | 'floating'
 }
 
 const PANEL_LIFETIME_MS = 3000
@@ -423,26 +424,26 @@ export function CommentOverlayProvider({
       invalidateAll()
       return
     }
-    // Placement bounds must be the section canvas (StoryFrame parity). Local
-    // scroll owners like `.aw-volume-panel-body` are often shorter than the
-    // floating card, which previously fail-closed hover with
-    // "insufficient vertical space" / clipped header-field fragments.
+    // Anchor visibility stays scoped to its section canvas, but the portal is
+    // positioned against the whole deck viewport. A floating card must not
+    // inherit the layout constraints of the prose or form that supplied its
+    // anchor.
     const boundsSource =
       owner.closest<HTMLElement>('.aw-section-canvas') ?? owner
     const ownerRect = boundsSource.getBoundingClientRect()
     const viewportRect = viewport.getBoundingClientRect()
-    const visibleBounds = {
+    const anchorBounds = {
       left: Math.max(ownerRect.left, viewportRect.left),
       right: Math.min(ownerRect.right, viewportRect.right),
       top: Math.max(ownerRect.top, viewportRect.top),
       bottom: Math.min(ownerRect.bottom, viewportRect.bottom),
     }
     const boundsRect = {
-      ...visibleBounds,
-      width: Math.max(0, visibleBounds.right - visibleBounds.left),
-      height: Math.max(0, visibleBounds.bottom - visibleBounds.top),
-      x: visibleBounds.left,
-      y: visibleBounds.top,
+      ...anchorBounds,
+      width: Math.max(0, anchorBounds.right - anchorBounds.left),
+      height: Math.max(0, anchorBounds.bottom - anchorBounds.top),
+      x: anchorBounds.left,
+      y: anchorBounds.top,
       toJSON: () => ({}),
     } as DOMRect
     const fragment = chooseFragment(
@@ -456,34 +457,49 @@ export function CommentOverlayProvider({
       invalidateAll()
       return
     }
-    let leftBound = visibleBounds.left + PANEL_INSET
-    let rightBound = visibleBounds.right - PANEL_INSET
+    const leftBound = viewportRect.left + PANEL_INSET
+    let rightBound = viewportRect.right - PANEL_INSET
     const railLeft = visibleRailRightBoundary(owner)
-    if (railLeft !== null && railLeft < rightBound) {
-      rightBound = railLeft - PANEL_INSET
+    const railSafeRight = railLeft === null ? null : railLeft - PANEL_INSET
+    if (
+      railSafeRight !== null
+      && railSafeRight < rightBound
+      && railSafeRight - leftBound >= PANEL_MIN_WIDTH
+    ) {
+      rightBound = railSafeRight
     }
-    const topBound = visibleBounds.top + PANEL_INSET
-    const bottomBound = visibleBounds.bottom - PANEL_INSET
+    const topBound = viewportRect.top + PANEL_INSET
+    const bottomBound = viewportRect.bottom - PANEL_INSET
     const availableWidth = rightBound - leftBound
-    if (availableWidth < PANEL_MIN_WIDTH || bottomBound <= topBound) {
-      reportPlacementFailure(current.issueId, 'insufficient horizontal space')
+    const availableHeight = bottomBound - topBound
+    if (availableWidth <= 0 || availableHeight <= 0) {
+      reportPlacementFailure(current.issueId, 'missing overlay viewport space')
       invalidateAll()
       return
     }
     const width = Math.min(PANEL_MAX_WIDTH, availableWidth)
     panel.style.width = `${width}px`
-    const height = panel.getBoundingClientRect().height
+    panel.style.maxHeight = `${availableHeight}px`
+    const height = Math.min(panel.getBoundingClientRect().height, availableHeight)
     const below = fragment.bottom + PANEL_GAP
     const above = fragment.top - PANEL_GAP - height
     const fitsBelow = below + height <= bottomBound
     const fitsAbove = above >= topBound
-    if (!fitsBelow && !fitsAbove) {
-      reportPlacementFailure(current.issueId, 'insufficient vertical space')
-      invalidateAll()
-      return
+    let side: PanelPlacement['side']
+    let top: number
+    if (fitsBelow) {
+      side = 'below'
+      top = below
+    } else if (fitsAbove) {
+      side = 'above'
+      top = above
+    } else {
+      const roomBelow = bottomBound - below
+      const roomAbove = fragment.top - PANEL_GAP - topBound
+      const preferredTop = roomBelow >= roomAbove ? below : above
+      top = Math.max(topBound, Math.min(preferredTop, bottomBound - height))
+      side = 'floating'
     }
-    const side: PanelPlacement['side'] = fitsBelow ? 'below' : 'above'
-    const top = side === 'below' ? below : above
     const desiredLeft = fragment.left
     const left = Math.max(leftBound, Math.min(desiredLeft, rightBound - width))
     const anchorX = Math.max(fragment.left, Math.min(fragment.right, fragment.left + fragment.width / 2))
@@ -493,6 +509,7 @@ export function CommentOverlayProvider({
       left: left - deckRect.left,
       top: top - deckRect.top,
       width,
+      maxHeight: availableHeight,
       notchX,
       side,
     })
@@ -612,6 +629,18 @@ export function CommentOverlayProvider({
   const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
     const current = visibleRef.current
     if (!current) return
+    const panel =
+      event.currentTarget.querySelector<HTMLElement>('.aw-floating-comment-scroll')
+      ?? event.currentTarget
+    const canScrollPanelY =
+      event.deltaY < 0
+        ? panel.scrollTop > 0
+        : event.deltaY > 0 && panel.scrollTop + panel.clientHeight < panel.scrollHeight
+    const canScrollPanelX =
+      event.deltaX < 0
+        ? panel.scrollLeft > 0
+        : event.deltaX > 0 && panel.scrollLeft + panel.clientWidth < panel.scrollWidth
+    if (canScrollPanelY || canScrollPanelX) return
     const owner = registrationsRef.current.get(current.issueId)?.getScrollOwner()
     if (!owner) return
     event.preventDefault()
@@ -626,6 +655,7 @@ export function CommentOverlayProvider({
     left: placement?.left ?? 0,
     top: placement?.top ?? 0,
     width: placement?.width ?? PANEL_MAX_WIDTH,
+    maxHeight: placement?.maxHeight,
     visibility: placement ? 'visible' : 'hidden',
     '--aw-comment-notch-x': `${placement?.notchX ?? 56}px`,
   } as CSSProperties
@@ -652,7 +682,9 @@ export function CommentOverlayProvider({
             onPointerLeave={resumeLifetime}
             onWheel={handleWheel}
           >
-            {registration.renderCard()}
+            <div className="aw-floating-comment-scroll">
+              {registration.renderCard()}
+            </div>
           </div>,
           portalNode,
           `comment-overlay:${visible.generation}`,

@@ -497,7 +497,7 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(document.querySelector('.aw-floating-comment-panel')?.textContent).toContain('hover-card')
   })
 
-  it('retries the same hovered target after placement space becomes available', () => {
+  it('opens the same hovered target even when its section has little vertical space', () => {
     vi.useFakeTimers()
     vi.stubGlobal(
       'requestAnimationFrame',
@@ -505,13 +505,12 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
         window.setTimeout(() => callback(Date.now()), 16),
     )
     vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
-    let hasVerticalSpace = false
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
       function getTestRect(this: HTMLElement) {
         if (this.classList.contains('aw-deck')) return new DOMRect(0, 0, 800, 600)
         if (this.classList.contains('aw-deck-viewport')) return new DOMRect(0, 0, 800, 600)
         if (this.classList.contains('aw-section-canvas')) {
-          return new DOMRect(20, 80, 620, hasVerticalSpace ? 480 : 100)
+          return new DOMRect(20, 80, 620, 100)
         }
         if (this.classList.contains('aw-volume-panel-body')) return new DOMRect(40, 120, 360, 80)
         if (this.classList.contains('aw-floating-comment-panel')) {
@@ -583,16 +582,9 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     act(() => {
       vi.advanceTimersByTime(32)
     })
-    expect(document.querySelector('.aw-floating-comment-panel')).toBeNull()
-
-    hasVerticalSpace = true
-    fireEvent.pointerMove(target, { clientX: 61, clientY: 151 })
-    act(() => {
-      vi.advanceTimersByTime(32)
-    })
-    const recoveredPanel = document.querySelector('.aw-floating-comment-panel')
-    expect(recoveredPanel).not.toBeNull()
-    expect(recoveredPanel).toHaveTextContent('recovered-hover-card')
+    const floatingPanel = document.querySelector('.aw-floating-comment-panel')
+    expect(floatingPanel).not.toBeNull()
+    expect(floatingPanel).toHaveTextContent('recovered-hover-card')
   })
 
   it('Sequence A: stay open while hovered; leave empty then expire then re-enter', () => {

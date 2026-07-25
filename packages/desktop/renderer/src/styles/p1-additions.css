@@ -585,12 +585,20 @@
   box-shadow:var(--shadow-modal),var(--inset-highlight);
   container-name:floating-comment;
   container-type:inline-size;
+  overflow:visible;
   animation:aw-floating-comment-in var(--t-base) var(--ease-out);
   will-change:opacity,transform;
+}
+.aw-floating-comment-scroll{
+  max-height:inherit;
+  overflow:auto;
+  overscroll-behavior:contain;
+  border-radius:inherit;
 }
 .aw-floating-comment-panel[data-placement="above"]{
   --aw-comment-enter-y:4px;
 }
+.aw-floating-comment-panel[data-placement="floating"]::before{display:none}
 .aw-floating-comment-panel[data-closing="true"]{
   pointer-events:none;
   animation:aw-floating-comment-out 160ms var(--ease) forwards;

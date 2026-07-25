@@ -343,6 +343,29 @@ describe('CommentOverlayProvider lifetime and replacement', () => {
     expect(visiblePanel!.scrollTop).toBe(0)
   })
 
+  it('keeps the floating panel open when neither vertical side of the anchor can fit it', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function getConstrainedRect(this: HTMLElement) {
+        if (this.classList.contains('aw-deck')) return domRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-deck-viewport')) return domRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-section-canvas')) return domRect(20, 250, 620, 100)
+        if (this.classList.contains('aw-comment-rail')) return domRect(640, 0, 160, 600)
+        if (this.classList.contains('aw-floating-comment-panel')) {
+          return domRect(0, 0, Number.parseFloat(this.style.width) || 365, 400)
+        }
+        return domRect(0, 0, 0, 0)
+      },
+    )
+    const anchors = [anchor('A', [domRect(100, 280, 120, 20)])]
+    render(<Harness anchors={anchors} />)
+
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 290 })
+
+    expect(panel()).not.toBeNull()
+    expect(panel()).toHaveAttribute('data-placement', 'floating')
+    expect(panel()).toHaveStyle({ top: '188px' })
+  })
+
   it('invalidates the transient panel when the draft revision scope changes', () => {
     const anchors = [anchor('A', [domRect(100, 120, 120, 20)])]
     const { rerender } = render(<Harness anchors={anchors} scopeKey="4:3" />)

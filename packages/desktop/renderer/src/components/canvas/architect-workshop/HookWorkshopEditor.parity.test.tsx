@@ -423,20 +423,19 @@ describe('HookWorkshopEditor semantic parity', () => {
     expect(scrollIntoView).not.toHaveBeenCalled()
   })
 
-  it('retries a continuing delegated hover after placement space becomes available', () => {
+  it('opens a continuing delegated hover even when its section has little vertical space', () => {
     vi.useFakeTimers()
     vi.stubGlobal(
       'requestAnimationFrame',
       (callback: FrameRequestCallback) => window.setTimeout(() => callback(Date.now()), 16),
     )
     vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
-    let hasVerticalSpace = false
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
       function getTestRect(this: HTMLElement) {
         if (this.classList.contains('aw-deck')) return new DOMRect(0, 0, 800, 600)
         if (this.classList.contains('aw-deck-viewport')) return new DOMRect(0, 0, 800, 600)
         if (this.classList.contains('aw-section-canvas')) {
-          return new DOMRect(20, 80, 620, hasVerticalSpace ? 480 : 100)
+          return new DOMRect(20, 80, 620, 100)
         }
         if (this.classList.contains('aw-floating-comment-panel')) {
           return new DOMRect(0, 0, Number.parseFloat(this.style.width) || 365, 180)
@@ -489,13 +488,6 @@ describe('HookWorkshopEditor semantic parity', () => {
     })
 
     fireEvent.pointerMove(target, { clientX: 60, clientY: 150 })
-    act(() => {
-      vi.advanceTimersByTime(32)
-    })
-    expect(document.querySelector('.aw-floating-comment-panel')).toBeNull()
-
-    hasVerticalSpace = true
-    fireEvent.pointerMove(target, { clientX: 61, clientY: 151 })
     act(() => {
       vi.advanceTimersByTime(32)
     })
