@@ -866,7 +866,19 @@
 
 .codex-detail-panel .grow .gk.new,
 .codex-detail-panel .grow .gv.new {
+  border: 0;
+  border-bottom: 1px dashed var(--border-default);
+  border-radius: 0;
+  background: transparent;
   color: var(--text-4);
+  padding: 5px 1px 6px;
+  outline: none;
+}
+
+.codex-detail-panel .grow .gk.new:focus,
+.codex-detail-panel .grow .gv.new:focus {
+  border-bottom-color: var(--brand);
+  color: var(--text-1);
 }
 
 .codex-detail-panel .stub {

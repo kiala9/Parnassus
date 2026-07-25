@@ -63,7 +63,7 @@ export function GlossaryForm({ data, onChange }: GlossaryFormProps) {
               </button>
             </div>
           ))}
-          <div className="grow">
+          <div className="grow gloss-add-row">
             <input
               className="gk new"
               aria-label="新键"

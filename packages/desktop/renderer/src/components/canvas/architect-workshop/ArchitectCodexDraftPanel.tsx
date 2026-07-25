@@ -830,12 +830,22 @@ export function ArchitectCodexDraftPanel({
               </>
             ) : selected.kind === "secret" ? (
               <>
-                <SecretDraftForm
-                  data={selected.data}
-                  onChange={formOnChange}
-                  readOnly={false}
-                  disabled={false}
-                />
+                <div className="block">
+                  <div className="block-h">
+                    <span className="ic" aria-hidden="true">
+                      <IconLock size={15} />
+                    </span>
+                    <h5>秘密草稿</h5>
+                  </div>
+                  <div className="block-b">
+                    <SecretDraftForm
+                      data={selected.data}
+                      onChange={formOnChange}
+                      readOnly={false}
+                      disabled={false}
+                    />
+                  </div>
+                </div>
                 <EntryEnvelopeFields
                   tags={selected.tags ?? []}
                   description={selected.description ?? ""}

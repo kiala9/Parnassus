@@ -238,7 +238,11 @@
 .architect-codex-draft-panel fieldset[disabled] .chip .x,
 .architect-codex-draft-panel fieldset[disabled] .chip.add,
 .architect-codex-draft-panel fieldset[disabled] .remove-milestone,
-.architect-codex-draft-panel fieldset[disabled] .arctrack-add {
+.architect-codex-draft-panel fieldset[disabled] .arctrack-add,
+.architect-codex-draft-panel fieldset[disabled] .grow .iconbtn,
+.architect-codex-draft-panel fieldset[disabled] .gloss-add-row,
+.architect-codex-draft-panel fieldset[disabled] .constraint-remove,
+.architect-codex-draft-panel fieldset[disabled] .addline {
   display: none;
 }
 
@@ -360,7 +364,7 @@
   word-break: break-word;
 }
 
-/* ── Secret draft form ── */
+/* ── Secret draft form（统一皮，与 .field/.inp 同源） ── */
 
 .secret-draft-fieldset {
   border: none;
@@ -369,89 +373,90 @@
   min-width: 0;
 }
 
-.secret-draft-form .secret-draft-validation {
+.secret-draft-form .acd-field {
+  padding: 11px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.secret-draft-form .acd-field:first-child {
+  padding-top: 6px;
+  border-top: 0;
+}
+
+.secret-draft-form .acd-label {
+  display: block;
+  margin-bottom: 7px;
+  font: 600 9px var(--font-mono);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-4);
+}
+
+.secret-draft-form :is(.acd-textarea, .acd-input) {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  color: var(--text-1);
+  padding: 5px 1px 7px;
+  font: 400 13px var(--font-sans);
+  line-height: 1.55;
+  outline: none;
+}
+
+.secret-draft-form .acd-textarea {
+  resize: none;
+  field-sizing: content;
+  min-height: 60px;
+}
+
+.secret-draft-form :is(.acd-textarea, .acd-input):focus {
+  border-bottom-color: var(--brand);
+}
+
+.secret-draft-form .acd-select {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  color: var(--text-1);
+  padding: 5px 1px 7px;
+  font: 400 12.5px var(--font-sans);
+  outline: none;
+}
+
+.secret-draft-form .acd-select:focus {
+  border-bottom-color: var(--brand);
+}
+
+.secret-draft-form .acd-select option {
+  background: var(--color-panel);
+  color: var(--text-1);
+}
+
+.secret-draft-form .acd-check-row {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin-bottom: 12px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.4;
-  background: color-mix(in srgb, var(--brand) 12%, transparent);
-  border: 1px solid var(--brand-border);
-  color: var(--text-2);
-}
-
-.secret-draft-form .secret-draft-validation.ok,
-.secret-draft-form .secret-draft-validation[data-severity="ok"] {
-  background: color-mix(in srgb, var(--accent-green) 10%, transparent);
-  border-color: color-mix(in srgb, var(--accent-green) 35%, transparent);
-  color: var(--text-2);
-}
-
-.secret-draft-form .secret-draft-validation[data-severity="error"] {
-  background: color-mix(in srgb, var(--brand) 16%, transparent);
-}
-
-.secret-draft-approve {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.secret-draft-approve-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  font: 400 12.5px var(--font-sans);
   color: var(--text-2);
   cursor: pointer;
 }
 
-.secret-draft-approve-hint {
-  font-size: 11px;
+.secret-draft-form .acd-check-row input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--brand);
+}
+
+.secret-draft-form .acd-validation {
+  margin: 8px 0 0;
+  font: 400 11.5px/1.55 var(--font-sans);
   color: var(--text-4);
-  margin-left: 22px;
 }
 
-.secret-draft-clues {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.secret-draft-clue {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.secret-draft-add-clue {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  margin-top: 4px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  border: 1px dashed var(--border);
-  background: transparent;
-  color: var(--text-3);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.secret-draft-add-clue:hover {
-  border-color: var(--brand-border);
-  color: var(--brand-hover);
-}
-
-.secret-draft-form textarea.inp {
-  min-height: 72px;
-  width: 100%;
-  resize: none;
-  field-sizing: content;
+.secret-draft-form .acd-validation[data-ok="false"] {
+  color: var(--status-warn);
 }
 
 /* ── draft-viewer container bands (NOT viewport @media) ── */
