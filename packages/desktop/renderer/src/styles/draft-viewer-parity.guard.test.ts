@@ -252,7 +252,7 @@ describe('G1 adaptive comment rail bands', () => {
   it('keeps overlay base and docks the wide rail only while explicitly pinned', () => {
     const overlay = ruleBody(css, '.aw-comment-rail')
     expect(overlay).toContain(normalize('position:absolute'))
-    expect(overlay).toContain(normalize('inset:0 0 0 auto'))
+    expect(overlay).toContain(normalize('inset:7px 7px 7px auto'))
     expect(overlay).toContain(normalize('visibility:hidden'))
     expect(overlay).toMatch(/opacity|transform/)
 
@@ -301,20 +301,18 @@ describe('G1 adaptive comment rail bands', () => {
     )
   })
 
-  it('C1: overlay blur vs immersive solid film, with Story Frame glass override', () => {
-    // overlay base uses a translucent gradient backing:
+  it('C1: every section shares one glass overlay shell before immersive pinning', () => {
     expectDeclarations('.aw-comment-rail', [
-      'color-mix(in srgb, var(--color-panel) 72%, transparent)',
+      'inset:7px 7px 7px auto',
+      'height:auto',
+      'border:1px solid color-mix(in srgb, var(--text-3) 24%, transparent)',
+      'border-radius:var(--r-md)',
+      'color-mix(in srgb,var(--color-panel) 70%,transparent)',
       '-webkit-backdrop-filter:var(--glass-filter-panel)',
       'backdrop-filter:var(--glass-filter-panel)',
     ])
-    expectDeclarations(
-      '.aw-section-slide[data-section="storyFrame"] .aw-comment-rail',
-      [
-        'color-mix(in srgb,var(--color-panel) 70%,transparent)',
-        '-webkit-backdrop-filter:var(--glass-filter-panel)',
-        'backdrop-filter:var(--glass-filter-panel)',
-      ],
+    expect(css).not.toMatch(
+      /\.aw-section-slide\[data-section="[^"]+"\] \.aw-comment-rail\{/,
     )
     // immersive band kills blur and restores the mockup solid:
     // Match the full min-width:760px container (single-level nested braces).
