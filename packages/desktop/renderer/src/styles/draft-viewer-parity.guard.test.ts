@@ -371,6 +371,34 @@ describe('Task 7 version drawer row geometry', () => {
 })
 
 describe('Task 7 volume map selector geometry', () => {
+  it('turns the reel controls into split corner HUDs over a full-height deck', () => {
+    expect(normalize(css)).toMatch(
+      /(?:^|\})\.aw-volume-deck\{[^}]*position:relative;[^}]*grid-template-rows:minmax\(0,1fr\);gap:0/,
+    )
+    expectDeclarations('.aw-volume-reel-head', [
+      'position:absolute',
+      'z-index:3',
+      'inset:0 0 auto',
+      'grid-template-columns:max-content minmax(40px,1fr) max-content max-content max-content',
+      'pointer-events:none',
+    ])
+    expectDeclarations('.aw-volume-reel-head::before', [
+      'left:-13px',
+      'transparent 76%',
+    ])
+    expect(normalize(css)).toMatch(
+      /\}\.aw-volume-reel-head::after\{[^}]*right:-13px;[^}]*transparent76%/,
+    )
+    expectDeclarations('.aw-volume-reel-head > *', [
+      'position:relative',
+    ])
+    expectDeclarations('.aw-volume-reel-nav', ['pointer-events:auto'])
+    expectDeclarations('.aw-volume-reel-head .aw-volume-add', ['pointer-events:auto'])
+    expectDeclarations('.aw-volume-card:not(.is-active) .aw-volume-selector', [
+      'padding-top:39px',
+    ])
+  })
+
   it('ports the v4 focus-window reel geometry', () => {
     expectDeclarations('.aw-volume-reel', [
       'display:flex',

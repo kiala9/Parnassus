@@ -1211,25 +1211,71 @@
    58px collapsed spines; active card expands to focus panel; principles as
    final § reel card. Geometry transitions match the reference. */
 .aw-volume-map{display:grid;gap:7px;min-width:0;min-height:0}
-.aw-volume-deck{min-width:0;min-height:0;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);gap:7px}
+.aw-volume-deck{
+  position:relative;
+  min-width:0;min-height:0;height:100%;
+  display:grid;grid-template-rows:minmax(0,1fr);gap:0;
+}
 .aw-volume-leading{color:var(--text-2)}
-.aw-volume-reel-head{display:flex;align-items:center;gap:8px}
-.aw-volume-reel-kicker{min-width:0;flex:1;margin:0;color:var(--text-4);font:600 7.5px/1 var(--font-mono);letter-spacing:.08em;text-transform:uppercase}
-.aw-volume-reel-state{display:flex;align-items:center;gap:6px;color:var(--text-4);font:600 7px/1 var(--font-mono);white-space:nowrap}
+.aw-volume-reel-head{
+  position:absolute;z-index:3;inset:0 0 auto;
+  min-height:38px;
+  display:grid;
+  grid-template-columns:max-content minmax(40px,1fr) max-content max-content max-content;
+  align-items:start;gap:4px;
+  padding:6px 7px 0;
+  pointer-events:none;
+}
+.aw-volume-reel-head::before,
+.aw-volume-reel-head::after{
+  position:absolute;z-index:-1;top:-11px;
+  width:min(290px,42%);height:82px;
+  content:'';pointer-events:none;
+}
+.aw-volume-reel-head::before{
+  left:-13px;
+  background:
+    radial-gradient(ellipse 46% 34% at 18% 18%,color-mix(in srgb,var(--brand) 11%,transparent),transparent 76%),
+    radial-gradient(ellipse 112% 98% at 0 0,rgba(14,11,10,.94),rgba(17,13,12,.58) 43%,transparent 76%);
+}
+.aw-volume-reel-head::after{
+  right:-13px;
+  background:
+    radial-gradient(ellipse 46% 34% at 82% 18%,color-mix(in srgb,var(--gold) 8%,transparent),transparent 76%),
+    radial-gradient(ellipse 112% 98% at 100% 0,rgba(14,11,10,.94),rgba(17,13,12,.58) 43%,transparent 76%);
+}
+.aw-volume-reel-head > *{position:relative;z-index:1}
+.aw-volume-reel-kicker{
+  grid-column:1;min-width:0;margin:0;
+  color:var(--text-4);font:600 7.5px/1 var(--font-mono);
+  letter-spacing:.08em;text-transform:uppercase;
+  text-shadow:0 1px 9px rgba(0,0,0,.95);
+}
+.aw-volume-reel-state{
+  grid-column:3;
+  display:flex;align-items:center;gap:6px;
+  color:var(--text-4);font:600 7px/1 var(--font-mono);white-space:nowrap;
+  text-shadow:0 1px 9px rgba(0,0,0,.95);
+}
 .aw-volume-reel-state b{color:var(--gold);font-weight:700}
-.aw-volume-reel-nav{display:flex;gap:3px}
+.aw-volume-reel-nav{grid-column:4;display:flex;gap:3px;margin-top:-6px;pointer-events:auto}
 .aw-volume-reel-nav button{
   width:24px;height:24px;display:flex;align-items:center;justify-content:center;
   padding:0;border:1px solid var(--border-subtle);border-radius:var(--r-xs);
-  color:var(--text-4);background:var(--surface-hover-subtle);cursor:pointer;
+  color:var(--text-4);
+  background:color-mix(in srgb,var(--color-panel) 64%,transparent);
+  -webkit-backdrop-filter:var(--glass-filter-control);
+  backdrop-filter:var(--glass-filter-control);
+  cursor:pointer;
 }
 .aw-volume-reel-nav button:hover:not(:disabled){color:var(--text-1);border-color:var(--border-default);background:var(--surface-hover)}
 .aw-volume-reel-nav button:disabled{opacity:.34;cursor:default}
 .aw-volume-reel-nav svg{width:10px;height:10px}
 .aw-volume-reel-nav .aw-volume-nav-prev svg{transform:scaleX(-1)}
 .aw-volume-reel-head .aw-volume-add{
-  flex:0 0 auto;align-self:center;margin:0;
+  grid-column:5;align-self:start;margin:-6px 0 0;
   padding:4px 7px;font:600 9.5px var(--font-sans);
+  pointer-events:auto;
 }
 .aw-volume-sequence,
 .aw-volume-reel{
@@ -1300,7 +1346,11 @@
   color:inherit;
   background:linear-gradient(90deg,rgba(225,112,104,.035),transparent);
   text-align:center;cursor:pointer;
+  transition:
+    padding-top var(--t-slow,280ms) var(--ease-out,cubic-bezier(.22,1,.36,1)),
+    color var(--t-fast) var(--ease);
 }
+.aw-volume-card:not(.is-active) .aw-volume-selector{padding-top:39px}
 .aw-volume-selector:hover{color:var(--text-2)}
 .aw-volume-card.is-active .aw-volume-selector{
   color:var(--text-1);
