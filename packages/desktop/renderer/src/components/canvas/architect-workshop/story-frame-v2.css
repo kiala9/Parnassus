@@ -68,6 +68,10 @@
   --sf-v2-rail-glow: var(--accent-green);
 }
 
+.sf-v2-locator-rail[data-active-card='conflict_stakes'] {
+  --sf-v2-rail-glow: var(--accent-amber);
+}
+
 .sf-v2-locator-rail[data-active-card='ending_objective'] {
   --sf-v2-rail-glow-y: 75%;
 }
@@ -368,7 +372,7 @@
 
 .sf-v2-conflict-main [data-sf-field='coreConflict'] {
   padding: 2px 0 3px 12px;
-  border-left: 2px solid var(--brand);
+  border-left: 2px solid var(--accent-amber);
 }
 
 .sf-v2-conflict-main [data-sf-field='coreConflict'] .sf-v2-field-label {

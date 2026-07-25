@@ -624,6 +624,12 @@ describe('StoryFrameV2Board', () => {
       /\.sf-v2-locator-rail::before\s*\{[^}]*inset:\s*-18px 0[^}]*ellipse 86% 82% at 58%[^}]*filter:\s*blur\(7px\)/s,
     )
     expect(cssText).toMatch(
+      /\.sf-v2-locator-rail\[data-active-card='conflict_stakes'\]\s*\{[^}]*--sf-v2-rail-glow:\s*var\(--accent-amber\)/s,
+    )
+    expect(cssText).toMatch(
+      /\.sf-v2-conflict-main \[data-sf-field='coreConflict'\]\s*\{[^}]*border-left:\s*2px solid var\(--accent-amber\)/s,
+    )
+    expect(cssText).toMatch(
       /\.sf-v2-locator-rail\s*\{[^}]*overflow:\s*visible[^}]*clip-path:\s*inset\(-28px 0\)/s,
     )
     expect(cssText).toMatch(
