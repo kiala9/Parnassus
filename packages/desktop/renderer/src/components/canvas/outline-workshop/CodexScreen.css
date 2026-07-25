@@ -1,7 +1,10 @@
 .codex-screen.app {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
+  /* Bounded by `main.canvas` (overflow:hidden): the shell fills the canvas and
+   * never grows with content, so rail/detail own their scroll chains. */
+  flex: 1 1 auto;
+  min-height: 0;
   border: 1px solid var(--brand-border);
   border-radius: var(--r-lg);
   overflow: hidden;
@@ -45,9 +48,9 @@
 
 .codex-two {
   display: grid;
-  grid-template-columns: 248px 1fr;
-  min-height: 620px;
+  grid-template-columns: 248px minmax(0, 1fr);
   flex: 1;
+  min-height: 0;
 }
 
 .codex-rail {
@@ -55,6 +58,13 @@
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
+  /* Independent scroll owner — a long entry list never pushes the detail. */
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-default) transparent;
 }
 
 .codex-rail .rail-top {
@@ -246,7 +256,11 @@
 
 .codex-detail {
   padding: 22px 26px 34px;
+  min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-default) transparent;
 }
 
 .codex-detail-empty {
