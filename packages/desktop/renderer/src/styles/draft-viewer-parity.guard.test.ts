@@ -423,8 +423,18 @@ describe('Task 7 volume map selector geometry', () => {
       'padding:10px 6px 9px',
     ])
     expect(normalize(css)).toMatch(
-      /\.aw-volume-panel-body,\.aw-volume-card-body\{[^}]*overflow:auto;[^}]*padding:9px/,
+      /\.aw-volume-panel-body,\.aw-volume-card-body\{[^}]*gap:12px;[^}]*overflow:auto;[^}]*padding:12px11px/,
     )
+    expectDeclarations('.aw-volume-panel-body .aw-volume-context-value', [
+      'font:500 9px/1.56 var(--font-sans)',
+    ])
+    expectDeclarations('.aw-volume-objective', [
+      'font:550 9.4px/1.58 var(--font-sans)',
+    ])
+    expectDeclarations('.aw-volume-kr', [
+      'gap:7px',
+      'font:400 8.6px/1.52 var(--font-sans)',
+    ])
   })
 
   it('pins cascade-sensitive volume vocabulary against generic content rules', () => {

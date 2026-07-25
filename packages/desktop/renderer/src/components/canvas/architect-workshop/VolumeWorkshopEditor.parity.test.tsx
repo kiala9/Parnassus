@@ -55,7 +55,7 @@ afterEach(() => {
 })
 
 describe('VolumeWorkshopEditor v4 reel parity', () => {
-  it('keeps the title bar identity-only and moves narrative metadata into the body', () => {
+  it('uses the reel spine as read-mode identity and keeps narrative metadata in the body', () => {
     const { container } = render(
       <VolumeWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled />,
     )
@@ -70,11 +70,11 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(volumeCard.querySelector('.aw-volume-selector-meta')).toHaveTextContent('V001')
     expect(volumeCard.querySelector('.aw-volume-selector-meter')).not.toBeNull()
     expect(volumeCard.querySelector('.aw-volume-panel-body')).not.toBeNull()
-    expect(volumeCard.querySelector('.aw-volume-panel-head .aw-volume-tone')).toHaveTextContent('V001')
+    expect(volumeCard.querySelector('.aw-volume-panel-head')).toBeNull()
     expect(volumeCard.querySelector('.aw-volume-subtitle')).toBeNull()
-    expect(volumeCard.querySelector('.aw-volume-panel-head [data-semantic-field="theme"]')).toBeNull()
-    expect(volumeCard.querySelector('.aw-volume-panel-head [data-semantic-field="emotionalArc"]')).toBeNull()
-    expect(volumeCard.querySelector('[data-semantic-field="title"]')).toHaveTextContent('潮起')
+    expect(volumeCard.querySelector('.aw-volume-selector-title[data-semantic-field="title"]'))
+      .toHaveTextContent('潮起')
+    expect(volumeCard.querySelectorAll('[data-semantic-field="title"]')).toHaveLength(1)
     expect(volumeCard.querySelector('.aw-volume-panel-body [data-semantic-field="theme"]'))
       .toHaveTextContent('名与遗忘。')
     expect(volumeCard.querySelector('.aw-volume-panel-body [data-semantic-field="emotionalArc"]'))

@@ -572,9 +572,9 @@ function VolumeDraftFields({
 }
 
 /** Shared read/edit volume panel — same visual hierarchy (inline WYSIWYG).
- *  Header is identity-only (title + stable id). Narrative metadata lives in
- *  the scrollable body so long theme / emotional-arc values can wrap instead
- *  of competing with the title. Each semantic field has exactly one anchor. */
+ *  Read mode takes its identity from the reel spine; edit mode retains the
+ *  title/id header because the title still needs a writable field. Narrative
+ *  metadata lives in the scrollable body and every semantic field has one anchor. */
 function VolumeInlinePanel({
   volume,
   index,
@@ -619,9 +619,9 @@ function VolumeInlinePanel({
 
   return (
     <>
-      <header className="aw-volume-panel-head">
-        <span className="aw-volume-heading">
-          {editing ? (
+      {editing ? (
+        <header className="aw-volume-panel-head">
+          <span className="aw-volume-heading">
             <input
               className="aw-volume-inline-title"
               aria-label={`${volume.id} 标题`}
@@ -630,18 +630,10 @@ function VolumeInlinePanel({
               required
               onChange={(event) => onUpdateField('title', event.target.value)}
             />
-          ) : (
-            <strong data-semantic-field="title">
-              {paintVolumeValue(
-                paint,
-                Boolean(paint && semanticTargetMatchesField(paint.semanticTarget, volume.id, 'title')),
-                volume.title || '未命名卷',
-              )}
-            </strong>
-          )}
-        </span>
-        <span className="aw-volume-tone">{volume.id}</span>
-      </header>
+          </span>
+          <span className="aw-volume-tone">{volume.id}</span>
+        </header>
+      ) : null}
       <div className="aw-volume-panel-body">
         <div className="aw-volume-context">
           <div className="aw-volume-block-group" data-kind="theme">
@@ -2043,7 +2035,10 @@ export function VolumeWorkshopEditor({
                   >
                     <span className="aw-volume-selector-index">{padOrdinal(index)}</span>
                     <span className="aw-volume-selector-rule" />
-                    <strong className="aw-volume-selector-title">
+                    <strong
+                      className="aw-volume-selector-title"
+                      data-semantic-field={disabled ? 'title' : undefined}
+                    >
                       {volume.title || '未命名卷'}
                     </strong>
                     <span className="aw-volume-selector-meta">{volume.id}</span>
