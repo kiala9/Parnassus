@@ -4,10 +4,10 @@ import { IconSparkle, IconActivity } from "../../../icons.js";
 import { ChipList } from "./fields/ChipList.js";
 
 const CHEAT_TYPES = [
-  { value: "system", label: "system · 系统" },
-  { value: "innate", label: "innate · 先天" },
-  { value: "acquired", label: "acquired · 后天" },
-  { value: "bestowed", label: "bestowed · 赐福" },
+  { value: "system", label: "系统 system" },
+  { value: "innate", label: "先天 innate" },
+  { value: "acquired", label: "后天 acquired" },
+  { value: "bestowed", label: "赐福 bestowed" },
 ] as const;
 
 export interface CheatFormProps {
@@ -28,7 +28,7 @@ export function CheatForm({ data, onChange }: CheatFormProps) {
       <div className="row-2" style={{ marginBottom: 13 }}>
         <div className="field" style={{ marginTop: 0 }}>
           <label className="label">
-            类型 
+            类型
           </label>
           <select
             className="inp sel"
@@ -46,7 +46,7 @@ export function CheatForm({ data, onChange }: CheatFormProps) {
         </div>
         <div className="field" style={{ marginTop: 0 }}>
           <label className="label">
-            上限等级 
+            上限等级
           </label>
           <input
             className="inp"
@@ -62,46 +62,44 @@ export function CheatForm({ data, onChange }: CheatFormProps) {
         </div>
       </div>
 
-      <div className="splitwrap">
-        <div className="splitcard def">
-          <div className="sc-h">
-            <IconSparkle size={14} /> 定义（蓝图）· Codex
-          </div>
-          <ChipList
-            label="abilities[]"
-            values={data.abilities}
-            onChange={(v) => set({ abilities: v })}
-          />
-          <ChipList
-            label="usageConstraints[]"
-            values={data.usageConstraints}
-            onChange={(v) => set({ usageConstraints: v })}
-          />
-          <ChipList
-            label="sideEffects[]"
-            values={data.sideEffects ?? []}
-            onChange={(v) => set({ sideEffects: v })}
-          />
+      {/* 进度提升为独立一栏（不与定义并列）：随章变的只读运行时状态 */}
+      <div className="cheat-progress">
+        <div className="sc-h">
+          <IconActivity size={14} aria-hidden="true" /> 进度（随章变）· 只读
         </div>
+        <div className="kv">
+          <span className="k">当前等级</span>
+          <span className="v">—</span>
+        </div>
+        <div className="kv">
+          <span className="k">最近使用章节</span>
+          <span className="v">—</span>
+        </div>
+        <p className="readnote">
+          由 pipeline / reconciler 每章写入；进度不进 book-level Codex（决策③）。
+        </p>
+      </div>
 
-        <div className="splitcard progress">
-          <div className="sc-h">
-            <IconActivity size={14} /> 进度（随章变）· RuntimeState
-          </div>
-          <div className="kv">
-            <span className="k">currentLevel</span>
-            <span className="v">—</span>
-          </div>
-          <div className="kv">
-            <span className="k">lastUsedChapter</span>
-            <span className="v">—</span>
-          </div>
-          <p className="readnote">
-            只读 · 由 pipeline / reconciler 每章写入。
-            <br />
-            <b>决策③</b>：进度不进 book-level Codex。
-          </p>
+      {/* 定义（蓝图）：能力/使用约束/副作用，中文组标签 */}
+      <div className="cheat-def">
+        <div className="sc-h">
+          <IconSparkle size={14} aria-hidden="true" /> 定义（蓝图）
         </div>
+        <ChipList
+          label="能力"
+          values={data.abilities}
+          onChange={(v) => set({ abilities: v })}
+        />
+        <ChipList
+          label="使用约束"
+          values={data.usageConstraints}
+          onChange={(v) => set({ usageConstraints: v })}
+        />
+        <ChipList
+          label="副作用"
+          values={data.sideEffects ?? []}
+          onChange={(v) => set({ sideEffects: v })}
+        />
       </div>
     </div>
   );

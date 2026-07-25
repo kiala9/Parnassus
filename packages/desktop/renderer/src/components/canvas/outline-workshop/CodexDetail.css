@@ -750,46 +750,34 @@
   background: transparent;
 }
 
-.codex-detail-panel .splitwrap {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 26px;
-  align-items: stretch;
-}
-
-.codex-detail-panel .splitcard {
-  border-radius: 0;
-  padding: 10px 0;
-  border: 0;
+/* 金手指：进度独立一栏 + 定义（蓝图）中文组标签 */
+.codex-detail-panel .cheat-progress,
+.codex-detail-panel .cheat-def {
+  padding: 14px 0;
   border-top: 1px solid var(--border-subtle);
-  background: transparent;
 }
 
-.codex-detail-panel .splitcard.def {
-  background: transparent;
-  border-top-color: var(--brand-border);
-}
-
-.codex-detail-panel .splitcard.progress {
-  background: transparent;
-  border-top-style: dashed;
-  border-top-color: var(--border-default);
-}
-
-.codex-detail-panel .splitcard .sc-h {
+.codex-detail-panel .cheat-progress .sc-h,
+.codex-detail-panel .cheat-def .sc-h {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
+  font: 650 13px/1.2 var(--font-serif, var(--font-sans));
+  color: var(--gold);
+}
+
+.codex-detail-panel .cheat-progress .sc-h svg,
+.codex-detail-panel .cheat-def .sc-h svg {
+  color: var(--gold);
+}
+
+/* 能力 / 使用约束 / 副作用：中文醒目组标签，不再用英文字段名 */
+.codex-detail-panel .cheat-def .label {
   font: 600 12px var(--font-sans);
-}
-
-.codex-detail-panel .splitcard.def .sc-h {
-  color: var(--brand-hover);
-}
-
-.codex-detail-panel .splitcard.progress .sc-h {
-  color: var(--text-3);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-1);
 }
 
 .codex-detail-panel .kv {
@@ -945,7 +933,6 @@
 
 @media (max-width: 900px) {
   .codex-detail-panel .motiv,
-  .codex-detail-panel .splitwrap,
   .codex-detail-panel .row-2,
   .codex-detail-panel .row-3 {
     grid-template-columns: 1fr;

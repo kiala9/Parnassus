@@ -48,7 +48,7 @@ describe("CheatForm", () => {
   it("fires onChange when sideEffects chip added", () => {
     const onChange = vi.fn();
     render(<CheatForm data={data} onChange={onChange} />);
-    const input = screen.getByRole("textbox", { name: /sideEffects/i });
+    const input = screen.getByRole("textbox", { name: /副作用/i });
     fireEvent.change(input, { target: { value: "失忆" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onChange).toHaveBeenCalledOnce();
@@ -66,8 +66,8 @@ describe("CheatForm", () => {
 
   it("renders progress read-only placeholders", () => {
     render(<CheatForm data={data} onChange={() => {}} />);
-    expect(screen.getByText("currentLevel")).toBeDefined();
-    expect(screen.getByText("lastUsedChapter")).toBeDefined();
+    expect(screen.getByText("当前等级")).toBeDefined();
+    expect(screen.getByText("最近使用章节")).toBeDefined();
     expect(screen.getByText(/决策③/)).toBeDefined();
     // progress values are not editable inputs
     expect(screen.queryByDisplayValue("3")).toBeNull();
