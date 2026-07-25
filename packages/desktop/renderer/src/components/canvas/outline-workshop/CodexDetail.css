@@ -471,21 +471,38 @@
   border-bottom-color: var(--brand);
 }
 
-.codex-detail-panel .arc {
+/* 里程碑轨道：圆点位置 ∝ 章节，可拖动（role=slider）；章节号 CH.+数字 一行居中 */
+.codex-detail-panel .arctrack-wrap {
   display: flex;
   align-items: flex-start;
-  gap: 0;
-  margin-top: 6px;
-  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
 }
 
-.codex-detail-panel .arcnode {
+.codex-detail-panel .arctrack {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 64px;
+}
+
+.codex-detail-panel .arctrack-line {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--brand), var(--border));
+}
+
+.codex-detail-panel .arcmile {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  text-align: center;
-  flex: 0 0 auto;
 }
 
 .codex-detail-panel .arcdot {
@@ -500,60 +517,97 @@
   background: var(--brand);
 }
 
+.codex-detail-panel .arcdot-slider {
+  padding: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.codex-detail-panel .arcdot-slider:active {
+  cursor: grabbing;
+}
+
+.codex-detail-panel .arcdot-slider:focus-visible {
+  outline: 1px solid var(--brand-hover);
+  outline-offset: 2px;
+}
+
 .codex-detail-panel .arcdot.add-dot {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
-  cursor: pointer;
-  background: transparent;
   border-style: dashed;
   border-color: var(--border-default);
   color: var(--text-4);
 }
 
-.codex-detail-panel .arcline {
-  height: 1px;
-  flex: 1;
-  background: linear-gradient(90deg, var(--brand), var(--border));
-  min-width: 34px;
-  margin-top: 6px;
+.codex-detail-panel .ch-row {
+  display: flex;
+  align-items: baseline;
+  gap: 1px;
 }
 
-.codex-detail-panel .arcnode .ch,
-.codex-detail-panel .arcnode .chapter-label {
-  font: 600 10px var(--font-mono);
-  color: var(--brand-hover);
+.codex-detail-panel .ch-prefix {
+  font: 600 9px var(--font-mono);
+  letter-spacing: 0.04em;
+  color: var(--text-4);
 }
 
-.codex-detail-panel .arcnode .chapter-input {
-  width: 48px;
+.codex-detail-panel .chapter-input {
+  min-width: 3ch;
+  width: auto;
+  field-sizing: content;
   font: 600 10px var(--font-mono);
   color: var(--brand-hover);
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--border-subtle);
   border-radius: 0;
-  padding: 2px 4px;
-  text-align: center;
+  padding: 1px 0 2px;
+  outline: none;
 }
 
-.codex-detail-panel .arcnode .lb {
-  font-size: 11px;
-  color: var(--text-3);
-  max-width: 120px;
+.codex-detail-panel .chapter-input:focus {
+  border-bottom-color: var(--brand);
 }
 
-.codex-detail-panel .arcnode .remove-milestone {
+.codex-detail-panel .remove-milestone {
   border: none;
   background: transparent;
   padding: 0;
   cursor: pointer;
   color: var(--text-4);
+  display: flex;
 }
 
-.codex-detail-panel .arcnode .addch {
+.codex-detail-panel .remove-milestone:hover {
+  color: var(--accent-red);
+}
+
+.codex-detail-panel .arctrack-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-4);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.codex-detail-panel .arctrack-add:hover {
+  color: var(--brand-hover);
+}
+
+.codex-detail-panel .arctrack-add:hover .add-dot {
+  border-color: var(--brand-border);
+  color: var(--brand-hover);
+}
+
+.codex-detail-panel .arctrack-add .add-label {
+  font: 500 10px var(--font-sans);
 }
 
 .codex-detail-panel .constraint {

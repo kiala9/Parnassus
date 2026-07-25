@@ -105,4 +105,45 @@ describe("GrowthArc", () => {
     expect(next!.milestoneChapters).toEqual([1]);
     CharacterGrowthArcSchema.parse(next);
   });
+
+  it("lays out the chapter number inline with the CH. prefix under each dot", () => {
+    const { container } = render(<GrowthArc value={arc} onChange={() => {}} />);
+    const rows = container.querySelectorAll(".ch-row");
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.querySelector(".ch-prefix")?.textContent).toBe("CH.");
+      expect(row.querySelector(".chapter-input")).not.toBeNull();
+    }
+  });
+
+  it("positions milestone dots proportionally along the track", () => {
+    const { container } = render(<GrowthArc value={arc} onChange={() => {}} />);
+    const miles = [...container.querySelectorAll<HTMLElement>(".arcmile")];
+    const lefts = miles.map((el) => parseFloat(el.style.left));
+    expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
+    expect(lefts[0]).toBe(0);
+    expect(lefts[lefts.length - 1]!).toBeLessThan(100);
+  });
+
+  it("milestone dots are sliders adjustable via keyboard", () => {
+    const onChange = vi.fn();
+    render(<GrowthArc value={arc} onChange={onChange} />);
+    const slider = screen.getByRole("slider", { name: "拖动调整 CH.14" });
+    expect(slider.getAttribute("aria-valuenow")).toBe("14");
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(onChange).toHaveBeenCalledOnce();
+    const next = onChange.mock.calls[0]?.[0];
+    expect(next).toBeDefined();
+    expect(next!.milestoneChapters).toContain(15);
+    expect(next!.milestoneChapters).not.toContain(14);
+    CharacterGrowthArcSchema.parse(next);
+  });
+
+  it("clamps keyboard adjustment at chapter 1", () => {
+    const onChange = vi.fn();
+    render(<GrowthArc value={arc} onChange={onChange} />);
+    const slider = screen.getByRole("slider", { name: "拖动调整 CH.1" });
+    fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });
