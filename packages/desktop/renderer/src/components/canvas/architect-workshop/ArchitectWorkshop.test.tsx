@@ -127,12 +127,26 @@ function requireSectionSlide(
   return slide
 }
 
+function requireActiveSectionToolbar(container: HTMLElement): HTMLElement {
+  const toolbar = container.querySelector<HTMLElement>(
+    '.aw-section-toolbar-host .aw-section-toolbar',
+  )
+  if (!toolbar) throw new Error('Missing active section toolbar')
+  return toolbar
+}
+
+function getFocusWindowSaveButton(container: HTMLElement): HTMLButtonElement {
+  return within(container).getByRole('button', {
+    name: '保存当前编辑为新版本',
+  })
+}
+
 function getV2SectionModeButton(
   container: HTMLElement,
-  section: 'storyFrame' | 'codexEntries',
+  _section: 'storyFrame' | 'codexEntries',
   mode: '查看' | '编辑',
 ): HTMLButtonElement {
-  return within(requireSectionSlide(container, section)).getByRole('button', {
+  return within(requireActiveSectionToolbar(container)).getByRole('button', {
     name: mode,
   })
 }
@@ -1311,10 +1325,8 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     expect(within(container).queryByTestId('architect-codex-draft-panel')).toBeNull()
 
     const storySlide = container.querySelector<HTMLElement>('[data-section="storyFrame"]')!
-    expect(within(storySlide).getByText('世界设定', { selector: 'strong' })).toBeInTheDocument()
-    expect(
-      within(storySlide).getByText('storyFrame · Markdown / CM6', { selector: 'span' }),
-    ).toBeInTheDocument()
+    expect(storySlide.querySelector('.aw-section-header')).toBeNull()
+    expect(requireActiveSectionToolbar(container)).toHaveAccessibleName(/世界设定 控件/)
   })
 
   it('renders V2 as exactly four ordered tabs with read-only Story/Codex structured surfaces', async () => {
@@ -1339,10 +1351,8 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     expect(container.querySelector('[data-section="bookRules"]')).toBeNull()
 
     const storySlide = container.querySelector<HTMLElement>('[data-section="storyFrame"]')!
-    expect(within(storySlide).getByText('Story Frame', { selector: 'strong' })).toBeInTheDocument()
-    expect(
-      within(storySlide).getByText('storyFrame · 四卡结构化看板', { selector: 'span' }),
-    ).toBeInTheDocument()
+    expect(storySlide.querySelector('.aw-section-header')).toBeNull()
+    expect(requireActiveSectionToolbar(container)).toHaveAccessibleName(/Story Frame 控件/)
 
     expect(storyBoard).toHaveAttribute('data-readonly', 'true')
     expect(within(storyBoard).queryByTestId('sf-input-theme_tone-theme')).toBeNull()
@@ -1469,7 +1479,7 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
       name: '修复 Codex 原始 JSON',
     })
     expect(rawEditor).toHaveValue(INVALID_CODEX_ORIGINAL_SOURCE)
-    expect(within(container).getByRole('button', { name: '保存' })).toBeDisabled()
+    expect(getFocusWindowSaveButton(container)).toBeDisabled()
 
     // A separate canonical edit must not let Save persist stale parent Codex
     // while the invalid raw repair buffer is still unresolved.
@@ -1478,13 +1488,11 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     fireEvent.change(within(container).getByTestId('sf-input-theme_tone-theme'), {
       target: { value: '成长（已编辑）' },
     })
-    const blockedSave = within(container).getByRole('button', { name: '保存' })
-    expect(blockedSave).toBeEnabled()
-    await userEvent.click(blockedSave)
+    const blockedSave = getFocusWindowSaveButton(container)
+    expect(blockedSave).toBeDisabled()
+    expect(blockedSave).toHaveTextContent('保存已暂停')
+    expect(blockedSave).toHaveAttribute('title', '结构化内容尚未可保存')
     expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
-    expect(await within(container).findByText(
-      /结构化编辑尚未可序列化写入，请先修复当前原始内容/,
-    )).toBeInTheDocument()
 
     await userEvent.click(within(container).getByRole('tab', { name: 'Codex 草稿' }))
 
@@ -1500,7 +1508,8 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
       expect(within(container).getByText('术语甲')).toBeInTheDocument()
     })
 
-    const save = within(container).getByRole('button', { name: '保存' })
+    vi.spyOn(window, 'prompt').mockReturnValue('严格修复版')
+    const save = getFocusWindowSaveButton(container)
     expect(save).toBeEnabled()
     await userEvent.click(save)
     await waitFor(() => {
@@ -1614,11 +1623,14 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
       '.aw-section-slide[data-section="storyFrame"]',
     )
     if (!storySlide) throw new Error('Missing storyFrame slide')
-    // Read mode has no textbox; focus an interactive control inside the slide
-    // (same inert-escape guarantee as plan §T2 soul test).
-    const focusable = within(storySlide).getByRole('button', { name: /编辑 storyFrame/ })
+    // Section controls now live in the Draft Viewer header. Switching sections
+    // must still restore focus away from the outgoing content surface.
+    const focusable = within(requireActiveSectionToolbar(container)).getByRole(
+      'button',
+      { name: /编辑 storyFrame/ },
+    )
     focusable.focus()
-    expect(storySlide.contains(document.activeElement)).toBe(true)
+    expect(requireActiveSectionToolbar(container).contains(document.activeElement)).toBe(true)
 
     const progress = within(container).getByRole('tablist', { name: /正文五节|节导航|section/i })
     await userEvent.click(within(progress).getByRole('tab', { name: /角色/ }))
@@ -1663,9 +1675,8 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 
     expect(await within(container).findByText(acceptedText)).toBeInTheDocument()
     expect(within(container).getByRole('button', { name: '编辑 storyFrame' })).toBeInTheDocument()
-    const footer = container.querySelector<HTMLElement>('footer.aw-actions')
-    if (!footer) throw new Error('Missing workshop footer')
-    const saveButton = within(footer).getByRole('button', { name: '保存' })
+    vi.spyOn(window, 'prompt').mockReturnValue('修改版')
+    const saveButton = getFocusWindowSaveButton(container)
     expect(saveButton).toBeEnabled()
 
     await userEvent.click(saveButton)
@@ -1710,12 +1721,12 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     })
 
     vi.stubGlobal('muses', undefined)
-    const footer = container.querySelector<HTMLElement>('footer.aw-actions')
-    if (!footer) throw new Error('Missing workshop footer')
-    await userEvent.click(within(footer).getByRole('button', { name: '保存' }))
+    vi.spyOn(window, 'prompt').mockReturnValue('修改版')
+    const saveButton = getFocusWindowSaveButton(container)
+    await userEvent.click(saveButton)
 
     expect(await within(container).findByRole('alert')).toHaveTextContent('保存通道不可用')
-    expect(within(footer).getByRole('button', { name: '保存' })).toBeEnabled()
+    expect(saveButton).toBeEnabled()
   })
 })
 
@@ -1950,7 +1961,7 @@ describe('ArchitectWorkshop audit navigation', () => {
       expect(descriptionHost).toHaveClass('is-semantic-target')
     })
 
-    const annotBtn = within(codexSlide).getByRole('button', {
+    const annotBtn = within(requireActiveSectionToolbar(container)).getByRole('button', {
       name: /打开批注模式|关闭批注模式/,
     })
     fireEvent.pointerEnter(annotBtn)
@@ -2046,7 +2057,7 @@ describe('ArchitectWorkshop audit navigation', () => {
       ).not.toHaveClass('is-semantic-target')
     })
 
-    const annotBtn = within(codexSlide).getByRole('button', {
+    const annotBtn = within(requireActiveSectionToolbar(container)).getByRole('button', {
       name: /打开批注模式|关闭批注模式/,
     })
     fireEvent.pointerEnter(annotBtn)
@@ -2107,7 +2118,7 @@ describe('ArchitectWorkshop audit navigation', () => {
       expect(codexSlide.querySelector('.is-semantic-target')).toBeNull()
     })
 
-    const annotBtn = within(codexSlide).getByRole('button', {
+    const annotBtn = within(requireActiveSectionToolbar(container)).getByRole('button', {
       name: /打开批注模式|关闭批注模式/,
     })
     fireEvent.pointerEnter(annotBtn)
@@ -2208,7 +2219,7 @@ describe('ArchitectWorkshop audit navigation', () => {
       expect(codexSlide.querySelector('.is-semantic-target')).toBeNull()
     })
 
-    const annotBtn = within(codexSlide).getByRole('button', {
+    const annotBtn = within(requireActiveSectionToolbar(container)).getByRole('button', {
       name: /打开批注模式|关闭批注模式/,
     })
     fireEvent.pointerEnter(annotBtn)
@@ -4411,7 +4422,7 @@ describe('ArchitectWorkshop V2 anomalous diagnostics', () => {
     await userEvent.click(
       within(container).getByRole('tab', { name: 'Codex 草稿' }),
     )
-    const annotBtn = within(codexSlide).getByRole('button', {
+    const annotBtn = within(requireActiveSectionToolbar(container)).getByRole('button', {
       name: /打开批注模式|关闭批注模式|切换为/,
     })
     fireEvent.pointerEnter(annotBtn)

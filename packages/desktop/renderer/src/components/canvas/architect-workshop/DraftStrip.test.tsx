@@ -126,33 +126,7 @@ function rect(left: number, right: number): DOMRect {
   }
 }
 
-class MockIntersectionObserver implements IntersectionObserver {
-  static instances: MockIntersectionObserver[] = []
-
-  readonly root: Element | Document | null
-  readonly rootMargin = ''
-  readonly thresholds: ReadonlyArray<number> = [0]
-  readonly observe = vi.fn<(target: Element) => void>()
-  readonly disconnect = vi.fn<() => void>()
-  readonly unobserve = vi.fn<(target: Element) => void>()
-  readonly takeRecords = vi.fn<() => IntersectionObserverEntry[]>(() => [])
-
-  constructor(
-    readonly callback: IntersectionObserverCallback,
-    options?: IntersectionObserverInit,
-  ) {
-    this.root = options?.root ?? null
-    MockIntersectionObserver.instances.push(this)
-  }
-
-  trigger(entry: Partial<IntersectionObserverEntry>): void {
-    this.callback([entry as IntersectionObserverEntry], this)
-  }
-}
-
 beforeEach(() => {
-  MockIntersectionObserver.instances = []
-  window.IntersectionObserver = MockIntersectionObserver
   Element.prototype.scrollIntoView = vi.fn()
   Element.prototype.scrollBy = vi.fn()
   Element.prototype.scrollTo = vi.fn()
@@ -249,48 +223,15 @@ describe('DraftStrip card rail', () => {
     expect(active.querySelector('.aw-spinner')).toBeNull()
   })
 
-  it('observes the active tab and exposes the matching left or right return anchor', () => {
+  it('retires the old off-screen return indicators in focus-window mode', () => {
     const { container } = renderStrip({ activeIndex: 6 })
-    const strip = container.querySelector<HTMLElement>('.aw-drafts-strip')!
-    const activeCard = container.querySelector<HTMLElement>('.aw-draft-card[data-index="6"]')!
-    const activeFace = screen.getByRole('tab', { name: '草稿 6' })
-    const observer = MockIntersectionObserver.instances.at(-1)!
-    const leftAnchor = container.querySelector<HTMLButtonElement>('.aw-drafts-anchor-left')!
-    const rightAnchor = container.querySelector<HTMLButtonElement>('.aw-drafts-anchor-right')!
 
-    expect(observer.root).toBe(strip)
-    expect(observer.observe).toHaveBeenCalledWith(activeFace)
-    expect(activeFace).toHaveAttribute('aria-selected', 'true')
-
-    vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue(rect(200, 600))
-    vi.spyOn(activeFace, 'getBoundingClientRect')
-      .mockReturnValueOnce(rect(40, 144))
-      .mockReturnValueOnce(rect(700, 804))
-    Object.defineProperties(strip, {
-      clientWidth: { configurable: true, value: 400 },
-      scrollWidth: { configurable: true, value: 1000 },
-    })
-    Object.defineProperties(activeCard, {
-      offsetLeft: { configurable: true, value: 480 },
-      offsetWidth: { configurable: true, value: 376 },
-    })
-
-    act(() => observer.trigger({ isIntersecting: false }))
-    expect(leftAnchor).toHaveClass('is-visible')
-    expect(leftAnchor).toHaveAttribute('tabindex', '0')
-    expect(rightAnchor).not.toHaveClass('is-visible')
-
-    fireEvent.click(leftAnchor)
-    expect(strip.scrollTo).toHaveBeenCalledWith({
-      left: 468,
-      behavior: 'smooth',
-    })
-    expect(activeFace.scrollIntoView).not.toHaveBeenCalled()
-
-    act(() => observer.trigger({ isIntersecting: false }))
-    expect(rightAnchor).toHaveClass('is-visible')
-    expect(rightAnchor).toHaveAttribute('tabindex', '0')
-    expect(leftAnchor).not.toHaveClass('is-visible')
+    expect(screen.getByRole('tab', { name: '草稿 6' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(container.querySelector('.aw-drafts-anchor')).toBeNull()
+    expect(screen.queryByRole('button', { name: '回到草稿 6' })).toBeNull()
   })
 })
 
@@ -361,6 +302,36 @@ describe('DraftStrip active version drawer', () => {
     expect(onCommitFork).toHaveBeenCalledWith('角色声口再修')
   })
 
+  it('suggests a unique manual revision label instead of repeating 修改版', () => {
+    const baseDraft = makeActiveDraft()
+    const activeDraft: BookBibleDraftWithDiff = {
+      ...baseDraft,
+      revisions: [
+        ...(baseDraft.revisions ?? []),
+        {
+          version: 4,
+          label: '修改版',
+          content: editableContent('v4'),
+          createdAt: '2026-07-11T10:00:00.000Z',
+          source: 'manual',
+        },
+        {
+          version: 5,
+          label: '修改版 2',
+          content: editableContent('v5'),
+          createdAt: '2026-07-11T11:00:00.000Z',
+          source: 'manual',
+        },
+      ],
+    }
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue(null)
+    renderDrawer({ activeDraft })
+
+    fireEvent.click(screen.getByRole('button', { name: '保存当前编辑为新版本' }))
+
+    expect(prompt).toHaveBeenCalledWith('版本名称', '修改版 3')
+  })
+
   it('keeps the save control visible but disabled when there is no forkable edit', () => {
     renderDrawer({ canFork: false })
 
@@ -368,6 +339,24 @@ describe('DraftStrip active version drawer', () => {
     const save = screen.getByRole('button', { name: /保存.*新版本/ })
     expect(save).toBeDisabled()
     expect(save).toHaveAttribute('title', '当前没有可保存的编辑')
+  })
+
+  it('surfaces the save pause reason on the single focus-window control', () => {
+    renderDrawer({ savePausedReason: 'AI 修改进行中，保存已暂停' })
+
+    const save = screen.getByRole('button', { name: '保存当前编辑为新版本' })
+    expect(save).toBeDisabled()
+    expect(save).toHaveTextContent('保存已暂停')
+    expect(save).toHaveAttribute('title', 'AI 修改进行中，保存已暂停')
+  })
+
+  it('shows the in-flight state on the single focus-window save control', () => {
+    renderDrawer({ saveInFlight: true })
+
+    const save = screen.getByRole('button', { name: '保存当前编辑为新版本' })
+    expect(save).toBeDisabled()
+    expect(save).toHaveTextContent('保存中…')
+    expect(save).toHaveAttribute('title', '正在保存新版本')
   })
 
   it('shows the UI-selected revision on the active card face', () => {

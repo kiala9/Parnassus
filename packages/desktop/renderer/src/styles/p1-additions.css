@@ -100,14 +100,31 @@
   background:var(--color-app);overflow:hidden;min-height:0;
 }
 .aw-header{
-  display:flex;align-items:center;gap:10px;
-  padding:14px 28px;
+  height:48px;
+  display:flex;align-items:center;
+  padding:0;
   border-bottom:1px solid var(--border-subtle);
-  font:500 14px var(--font-sans);color:var(--text-1);
+  color:var(--text-1);
   flex-shrink:0;
 }
-.aw-icon{font-size:18px;line-height:1}
-.aw-title{flex:1}
+.aw-header-identity{min-width:0;display:flex;align-items:center;gap:10px}
+.aw-title{
+  max-width:34ch;
+  overflow:hidden;
+  color:var(--text-1);
+  font:600 17px/1 var(--font-serif);
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.aw-header-kind{
+  flex:0 0 auto;
+  padding:3px 9px;
+  border:1px solid var(--brand-border);
+  border-radius:var(--r-pill);
+  color:var(--brand-hover);
+  background:var(--brand-soft);
+  font:600 10px/1 var(--font-sans);
+}
 .aw-retry-hint{font:400 11px var(--font-sans);color:var(--text-4)}
 .aw-run-control{
   display:inline-flex;align-items:center;gap:10px;
@@ -295,39 +312,6 @@
   scrollbar-width:none;
 }
 .aw-drafts-strip::-webkit-scrollbar{display:none}
-.aw-drafts-anchor{
-  position:absolute;top:50%;z-index:2;
-  transform:translateY(-50%);
-  display:inline-flex;align-items:center;gap:5px;
-  height:30px;padding:0 10px;
-  border:1px solid var(--brand);border-radius:var(--r-pill);
-  background:color-mix(in srgb,var(--color-panel) 90%,transparent);
-  -webkit-backdrop-filter:var(--glass-filter-control);backdrop-filter:var(--glass-filter-control);
-  cursor:pointer;box-shadow:var(--shadow-sm);
-  color:var(--brand-hover);font:600 9px/1 var(--font-sans);
-  opacity:0;pointer-events:none;
-  transition:opacity .2s var(--ease),transform .2s var(--ease);
-}
-.aw-drafts-anchor.is-visible{opacity:1;pointer-events:auto}
-.aw-drafts-anchor-left{
-  left:8px;transform:translateY(-50%) translateX(-12px);
-}
-.aw-drafts-anchor-left.is-visible{transform:translateY(-50%) translateX(0)}
-.aw-drafts-anchor-right{
-  right:8px;transform:translateY(-50%) translateX(12px);
-}
-.aw-drafts-anchor-right.is-visible{transform:translateY(-50%) translateX(0)}
-.aw-drafts-anchor:hover{background:color-mix(in srgb,var(--color-panel) 96%,var(--brand-soft))}
-.aw-drafts-anchor strong{color:inherit;font:700 9px/1 var(--font-mono)}
-.aw-drafts-anchor::before{
-  content:'';position:absolute;top:-4px;bottom:-4px;z-index:-1;
-  width:48px;
-  -webkit-backdrop-filter:var(--glass-filter-panel);backdrop-filter:var(--glass-filter-panel);
-  mask-image:linear-gradient(to var(--anchor-dir),rgba(0,0,0,.8),transparent);
-  -webkit-mask-image:linear-gradient(to var(--anchor-dir),rgba(0,0,0,.8),transparent);
-}
-.aw-drafts-anchor-left::before{--anchor-dir:right;right:100%;left:auto}
-.aw-drafts-anchor-right::before{--anchor-dir:left;left:100%;right:auto}
 .aw-draft-card{
   position:relative;flex:0 0 104px;width:104px;height:184px;
   display:flex;overflow:hidden;contain:layout;
@@ -719,7 +703,7 @@
   height:58px;
   flex:0 0 58px;
   display:grid;
-  grid-template-columns:152px minmax(0,1fr) minmax(96px,max-content);
+  grid-template-columns:152px minmax(280px,1fr) minmax(54px,max-content) minmax(96px,max-content);
   align-items:center;
   gap:8px;
   padding:7px 11px;
@@ -747,7 +731,7 @@
 .aw-section-progress{
   width:min(100%,480px);
   min-width:0;
-  justify-self:start;
+  justify-self:center;
   display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;
   margin:0;
 }
@@ -802,6 +786,26 @@
   opacity:.58;pointer-events:none;
 }
 .aw-section-progress .aw-progress-step.is-active .aw-progress-badge{opacity:1}
+.aw-section-toolbar-host{
+  min-width:0;
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+}
+.aw-deck-head[data-live-generating="true"] .aw-section-toolbar-host{display:none}
+.aw-section-toolbar{
+  min-width:0;
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:4px;
+}
+.aw-section-toolbar-fallback{
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  padding:4px 6px;
+}
 .aw-viewer-state{
   min-width:96px;
   display:flex;align-items:center;justify-content:flex-end;gap:7px;
@@ -832,6 +836,24 @@
   border-color:var(--border-default);
   background:var(--surface-hover);
 }
+@container draft-viewer (max-width:900px){
+  .aw-deck-head{
+    grid-template-columns:112px minmax(0,1fr) auto minmax(88px,max-content);
+  }
+  .aw-section-annot-btn-labeled{
+    width:27px;
+    padding:0;
+    border-color:transparent;
+  }
+  .aw-section-annot-btn-labeled span{display:none}
+}
+@container draft-viewer (max-width:680px){
+  .aw-deck-head{
+    grid-template-columns:34px minmax(0,1fr) auto minmax(80px,max-content);
+  }
+  .aw-viewer-heading{display:none}
+  .aw-deck-document{gap:0}
+}
 
 .aw-deck-viewport{
   position:relative;flex:1;min-height:0;overflow:hidden;
@@ -861,8 +883,7 @@
   display:grid;
   grid-template-columns:minmax(0,1fr);
   border:1px solid var(--border);
-  border-top:0;
-  border-radius:0 0 var(--r-md) var(--r-md);
+  border-radius:var(--r-md);
   overflow:hidden;
   background:rgba(21,17,15,.58);
 }
@@ -1931,6 +1952,26 @@
   padding:12px 28px;border-top:1px solid var(--border-subtle);
   flex-shrink:0;
 }
+.aw-actions-header{
+  width:100%;
+  min-width:0;
+  height:100%;
+  padding:0 20px;
+  border-top:0;
+  gap:10px;
+}
+.aw-actions-header .aw-btn{
+  height:24px;
+  padding:0 8px;
+  border-color:var(--border);
+  font:500 11.5px/1 var(--font-sans);
+}
+.aw-actions-header .aw-btn-primary{
+  height:28px;
+  padding:0 12px;
+  font-weight:600;
+}
+.aw-actions-header .aw-header-audit-btn{flex:0 0 auto}
 .aw-actions-spacer{flex:1}
 .aw-btn{
   height:30px;padding:0 14px;border-radius:var(--r-sm);
@@ -1948,34 +1989,8 @@
 }
 .aw-btn-primary:hover:not(:disabled){background:var(--brand-hover);border-color:var(--brand-hover)}
 
-/* ── Phase 2: Section header with collapse + per-section edit ── */
-.aw-section-header{
-  height:39px;
-  flex:0 0 39px;
-  display:flex;
-  align-items:center;
-  gap:8px;
-  margin:0;
-  padding:0 10px;
-  border:1px solid var(--border);
-  border-bottom-color:var(--border-subtle);
-  border-radius:var(--r-md) var(--r-md) 0 0;
-  background:color-mix(in srgb,var(--color-panel-muted) 63%,transparent);
-}
-.aw-section-index{color:var(--text-4);font:600 8px/1 var(--font-mono)}
-.aw-section-title-block{min-width:0;flex:1}
-.aw-section-title-block strong{
-  display:block;
-  margin-bottom:3px;
-  color:var(--text-1);
-  font:650 11px/1 var(--font-serif);
-}
-.aw-section-title-block span{
-  display:block;
-  color:var(--text-4);
-  font:500 7px/1 var(--font-mono);
-  letter-spacing:.04em;
-}
+/* Section titles already live in the deck progress bar. Only the active
+   section's controls are projected into the deck-head toolbar slot. */
 .aw-section-action{
   width:27px;
   height:27px;
@@ -2013,13 +2028,6 @@
   color:var(--brand-hover);
   background:color-mix(in srgb,var(--brand) 10%,transparent);
 }
-.aw-section-collapse-btn{
-  min-width:0;display:flex;align-items:center;gap:6px;flex:1;
-  padding:0;background:transparent;border:0;
-  cursor:pointer;color:inherit;
-  text-align:left;
-}
-.aw-section-collapse-btn:hover{color:var(--text-2)}
 .aw-section-edit-btn:disabled{opacity:.3;cursor:not-allowed}
 
 /* ── Phase 2: Staged progress (top WorkshopProgress bar removed) ── */
@@ -4246,7 +4254,7 @@
 /* ── SectionPanel annotation mode (Task 10) ──────────────────── */
 .aw-section-issue-count{
   display:inline-flex;align-items:center;justify-content:center;
-  min-width:18px;height:18px;padding:0 6px;margin-left:6px;
+  min-width:18px;height:18px;padding:0 6px;margin-left:0;
   background:var(--brand-soft);color:var(--brand);
   border-radius:var(--r-pill);
   font:600 10.5px var(--font-sans);

@@ -111,6 +111,14 @@ function getSlide(container: HTMLElement, field: EditableField): HTMLElement {
   return slide
 }
 
+function getSectionToolbar(container: HTMLElement): HTMLElement {
+  const toolbar = container.querySelector<HTMLElement>(
+    '.aw-section-toolbar-host .aw-section-toolbar',
+  )
+  if (!toolbar) throw new Error('Missing active section toolbar')
+  return toolbar
+}
+
 function progressNav(): HTMLElement {
   return screen.getByRole('tablist', { name: /正文五节|节导航|section/i })
 }
@@ -229,7 +237,7 @@ describe('SectionDeck', () => {
   it('moves focus out of an outgoing slide without stealing outside focus', () => {
     const { container, rerender } = render(deck('storyFrame'))
     const outgoingSlide = getSlide(container, 'storyFrame')
-    const outgoingButton = within(outgoingSlide).getByRole('button', {
+    const outgoingButton = within(getSectionToolbar(container)).getByRole('button', {
       name: /编辑 storyFrame/,
     })
     outgoingButton.focus()
@@ -266,13 +274,14 @@ describe('SectionDeck', () => {
 })
 
 describe('SectionDeck progress + edges (T2)', () => {
-  it('renders the fixed document header around a simple five-tab selector', () => {
+  it('renders the document, section selector, active controls, and draft state in one header', () => {
     const { container } = render(deck('roles'))
     const header = container.querySelector<HTMLElement>('.aw-deck-head')!
-    expect(header.children).toHaveLength(3)
+    expect(header.children).toHaveLength(4)
     expect(Array.from(header.children).map((child) => child.className)).toEqual([
       'aw-deck-document',
       'aw-section-progress',
+      'aw-section-toolbar-host',
       'aw-viewer-state',
     ])
     expect(within(header).getByText('Draft Viewer')).toBeInTheDocument()
@@ -475,7 +484,7 @@ describe('SectionDeck comment rail (T4)', () => {
     }
   })
 
-  it('ports every mounted slide to direct header plus canvas and rail siblings', () => {
+  it('keeps every mounted slide content-only while the active controls live in the deck header', () => {
     const { container } = render(deck('roles'))
     const slides = Array.from(
       container.querySelectorAll<HTMLElement>('article.aw-section-slide.aw-section'),
@@ -483,7 +492,6 @@ describe('SectionDeck comment rail (T4)', () => {
     expect(slides).toHaveLength(5)
     for (const slide of slides) {
       expect(Array.from(slide.children).map((child) => child.className)).toEqual([
-        'aw-section-header',
         'aw-slide-grid',
       ])
       const grid = slide.querySelector<HTMLElement>(':scope > .aw-slide-grid')!
@@ -492,6 +500,8 @@ describe('SectionDeck comment rail (T4)', () => {
         'aw-comment-rail',
       ])
     }
+    expect(getSectionToolbar(container)).toHaveAccessibleName(/角色 控件/)
+    expect(container.querySelectorAll('.aw-section-toolbar')).toHaveLength(1)
     expect(container.querySelector('.aw-slide-main')).toBeNull()
   })
 
@@ -518,8 +528,8 @@ describe('SectionDeck comment rail (T4)', () => {
 })
 
 describe('SectionPanel', () => {
-  it('keeps the section label while omitting the collapse control', () => {
-    render(
+  it('keeps standalone controls without recreating the retired section titlebar', () => {
+    const { container } = render(
       <SectionPanel
         field="storyFrame"
         value="测试内容"
@@ -538,8 +548,10 @@ describe('SectionPanel', () => {
     )
 
     expect(screen.queryByRole('button', { name: '折叠 storyFrame' })).not.toBeInTheDocument()
-    expect(screen.getByText('世界设定')).toBeInTheDocument()
-    expect(screen.getByText('storyFrame · Markdown / CM6')).toBeInTheDocument()
+    expect(container.querySelector('.aw-section-header')).toBeNull()
+    expect(container.querySelector('.aw-section-toolbar-fallback')).not.toBeNull()
+    expect(screen.getByRole('toolbar', { name: /世界设定 控件/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /编辑 storyFrame/ })).toBeInTheDocument()
   })
 })
 

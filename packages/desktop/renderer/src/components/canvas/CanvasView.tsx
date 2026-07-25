@@ -384,6 +384,15 @@ export function CanvasView({
           runInFlight={runInFlight}
           runningChapter={runningChapter}
           hasBookBible={hasBookBible}
+          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onOpenOutlineWorkshop={() => {
+            setWorkshopReopened(false)
+            onOpenOutlineWorkshop()
+          }}
+          onOpenCodex={() => {
+            setWorkshopReopened(false)
+            openCodex()
+          }}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
             ? { onResumeStagedRun: handleTakeoverStagedRun }

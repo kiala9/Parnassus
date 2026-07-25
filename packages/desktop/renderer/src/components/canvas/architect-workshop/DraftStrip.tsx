@@ -91,6 +91,16 @@ function isFormatBlockedStatus(
   return status === 'needs_input' || status === 'invalid'
 }
 
+export function nextManualRevisionLabel(
+  revisions: readonly { readonly label: string }[],
+): string {
+  const labels = new Set(revisions.map((revision) => revision.label.trim()))
+  if (!labels.has('修改版')) return '修改版'
+  let suffix = 2
+  while (labels.has(`修改版 ${suffix}`)) suffix += 1
+  return `修改版 ${suffix}`
+}
+
 export interface DraftStripProps {
   drafts: readonly DraftSummary[]
   activeIndex: number | null
@@ -111,6 +121,10 @@ export interface DraftStripProps {
   /** Whether forking is currently possible (user has working changes). */
   canFork?: boolean
   actionsDisabled?: boolean
+  /** Save is temporarily unavailable while a local editor/revision owns the content. */
+  savePausedReason?: string | null
+  /** Explicit revision commit currently in flight. */
+  saveInFlight?: boolean
   /** Active revision/sidecar is format-blocked (needs_input / invalid). */
   formatBlockedForActive?: boolean
 }
@@ -129,6 +143,8 @@ export function DraftStrip({
   onCommitFork,
   canFork,
   actionsDisabled,
+  savePausedReason,
+  saveInFlight,
   formatBlockedForActive,
 }: DraftStripProps) {
   const stripRef = useRef<HTMLDivElement>(null)
@@ -140,21 +156,12 @@ export function DraftStrip({
   const flipFrameRef = useRef<number | null>(null)
   const flipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flipReducedMotionRef = useRef(false)
-  const [anchor, setAnchor] = useState<'left' | 'right' | null>(null)
 
   const onWheel = useCallback((e: React.WheelEvent) => {
     if (!stripRef.current || e.deltaY === 0) return
     e.preventDefault()
     stripRef.current.scrollLeft += e.deltaY
   }, [])
-
-  const scrollToActive = useCallback(() => {
-    if (activeIndex === null) return
-    const strip = stripRef.current
-    const card = cardRefs.current.get(activeIndex)
-    if (!strip || !card) return
-    centerCardInStrip(strip, card, 'smooth')
-  }, [activeIndex])
 
   const scrollStrip = useCallback((direction: -1 | 1) => {
     stripRef.current?.scrollBy({ left: direction * 320, behavior: 'smooth' })
@@ -187,24 +194,6 @@ export function DraftStrip({
   }, [])
 
   useEffect(() => () => finishFlip(false), [finishFlip])
-
-  useEffect(() => {
-    const strip = stripRef.current
-    if (activeIndex === null || !strip) { setAnchor(null); return }
-    const chip = chipRefs.current.get(activeIndex)
-    if (!chip) { setAnchor(null); return }
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry || entry.isIntersecting) { setAnchor(null); return }
-        const chipRect = chip.getBoundingClientRect()
-        const stripRect = strip.getBoundingClientRect()
-        setAnchor(chipRect.right < stripRect.left + stripRect.width / 2 ? 'left' : 'right')
-      },
-      { root: strip, threshold: 0 },
-    )
-    observer.observe(chip)
-    return () => observer.disconnect()
-  }, [activeIndex, drafts])
 
   const handleChipClick = useCallback(
     (index: number) => {
@@ -313,23 +302,52 @@ export function DraftStrip({
     [],
   )
 
+  const suggestedRevisionLabel = nextManualRevisionLabel(
+    activeDraft?.revisions ?? [],
+  )
   const handleDrawerFork = useCallback(() => {
-    if (!canFork || actionsDisabled || !onCommitFork) return
-    const label = window.prompt('版本名称', '修改版')
+    if (
+      !canFork ||
+      actionsDisabled ||
+      saveInFlight ||
+      savePausedReason ||
+      !onCommitFork
+    ) return
+    const label = window.prompt(
+      '版本名称',
+      suggestedRevisionLabel,
+    )
     if (label === null) return
     const trimmed = label.trim()
     if (trimmed.length === 0) return
     onCommitFork(trimmed)
-  }, [actionsDisabled, canFork, onCommitFork])
+  }, [
+    actionsDisabled,
+    canFork,
+    onCommitFork,
+    saveInFlight,
+    savePausedReason,
+    suggestedRevisionLabel,
+  ])
 
-  const saveDisabled = Boolean(actionsDisabled || !canFork || !onCommitFork)
-  const saveTitle = actionsDisabled
-    ? '工作室运行中，暂时无法保存新版本'
-    : !onCommitFork
-      ? '当前环境不支持保存新版本'
-      : !canFork
-        ? '当前没有可保存的编辑'
-        : '保存当前编辑为新版本'
+  const saveDisabled = Boolean(
+    actionsDisabled ||
+    saveInFlight ||
+    savePausedReason ||
+    !canFork ||
+    !onCommitFork,
+  )
+  const saveTitle = saveInFlight
+    ? '正在保存新版本'
+    : savePausedReason
+      ? savePausedReason
+      : actionsDisabled
+        ? '工作室运行中，暂时无法保存新版本'
+        : !onCommitFork
+          ? '当前环境不支持保存新版本'
+          : !canFork
+            ? '当前没有可保存的编辑'
+            : '保存当前编辑为新版本'
 
   return (
     <section className="aw-drafts-wrap aw-strip-shell" aria-label="稿件导航">
@@ -356,16 +374,7 @@ export function DraftStrip({
         </button>
       </div>
       <div className="aw-strip-viewport">
-      <button
-        className={`aw-drafts-anchor aw-drafts-anchor-left${anchor === 'left' ? ' is-visible' : ''}`}
-        onClick={scrollToActive}
-        tabIndex={anchor === 'left' ? 0 : -1}
-        aria-label={activeIndex === null ? '回到当前草稿' : `回到草稿 ${activeIndex}`}
-      >
-        <IconChevronRight size={11} className="aw-scroll-icon-left" />
-        <span>回到 <strong>{activeIndex ?? '—'}</strong></span>
-      </button>
-      <div className="aw-drafts-strip" role="tablist" aria-label="设定稿草稿" ref={stripRef} onWheel={onWheel}>
+        <div className="aw-drafts-strip" role="tablist" aria-label="设定稿草稿" ref={stripRef} onWheel={onWheel}>
         {drafts.map((d) => {
           const isActive = activeIndex === d.index
           const isFinalChip = finalIndex !== null && finalIndex === d.index
@@ -459,94 +468,94 @@ export function DraftStrip({
                   aria-busy={!drawerDraft}
                 >
                   <div className={`aw-version-content${drawerDraft ? ' is-ready' : ''}`}>
-                  <header className="aw-version-head">
-                    <strong>当前稿子版本</strong>
-                    {hasWorkingDraftForActive && (
-                      <span className="aw-version-working" aria-label="有未保存编辑" />
-                    )}
-                    <span>{drawerRevisions.length} 个</span>
-                  </header>
-                  <div
-                    ref={drawerListRef}
-                    className="aw-version-list"
-                    role="listbox"
-                    aria-label="子版本列表"
-                  >
-                    {!drawerDraft ? (
-                      <span className="aw-version-empty">载入版本…</span>
-                    ) : drawerRevisions.length === 0 ? (
-                      <span className="aw-version-empty">无版本信息</span>
-                    ) : null}
-                    {drawerDraft && drawerRevisions.map((revision, revisionIndex) => {
-                      const isCurrent = revision.version === drawerActiveRevision
-                      const isFinal = revision.version === drawerFinalRevision
-                      const revisionScore = revision.auditReport?.totalScore
-                      const added = revision.diffStats?.added ?? 0
-                      const removed = revision.diffStats?.removed ?? 0
-                      const diffText = added + removed > 0 ? ` · +${added} −${removed}` : ''
-                      const revisionFormatBlocked = isFormatBlockedStatus(
-                        revision.formatReport?.status,
-                      )
-                      return (
-                        <button
-                          key={revision.version}
-                          type="button"
-                          role="option"
-                          aria-selected={isCurrent}
-                          className={`aw-version-row${isCurrent ? ' is-current' : ''}${isFinal ? ' is-final' : ''}${revisionFormatBlocked ? ' has-format-issue' : ''}`}
-                          onKeyDown={(e) => handleRowKeyDown(e, revisionIndex)}
-                          onClick={() => {
-                            if (actionsDisabled || isCurrent) return
-                            onSwitchRevision?.(revision.version)
-                          }}
-                          disabled={actionsDisabled}
-                        >
-                          <span className="aw-version-tag">v{revision.version}</span>
-                          <span className="aw-version-name">{revision.label}</span>
-                          <span className="aw-version-time">
-                            {formatTime(revision.createdAt)}{diffText}
-                          </span>
-                          {revisionFormatBlocked ? (
-                            <span className="aw-version-format-badge">格式问题</span>
-                          ) : isFinal ? (
-                            <span className="aw-version-final-mark">
-                              <IconCheck size={8} /> 终
-                            </span>
-                          ) : revisionScore !== undefined ? (
-                            <span className="aw-version-row-score">{revisionScore}</span>
-                          ) : null}
-                        </button>
-                      )
-                    })}
-                  </div>
-                  <footer className="aw-version-foot">
-                    <button
-                      type="button"
-                      className="aw-version-save"
-                      onClick={handleDrawerFork}
-                      disabled={saveDisabled}
-                      title={saveTitle}
+                    <header className="aw-version-head">
+                      <strong>当前稿子版本</strong>
+                      {hasWorkingDraftForActive && (
+                        <span className="aw-version-working" aria-label="有未保存编辑" />
+                      )}
+                      <span>{drawerRevisions.length} 个</span>
+                    </header>
+                    <div
+                      ref={drawerListRef}
+                      className="aw-version-list"
+                      role="listbox"
+                      aria-label="子版本列表"
                     >
-                      + 保存当前编辑为新版本
-                    </button>
-                  </footer>
+                      {!drawerDraft ? (
+                        <span className="aw-version-empty">载入版本…</span>
+                      ) : drawerRevisions.length === 0 ? (
+                        <span className="aw-version-empty">无版本信息</span>
+                      ) : null}
+                      {drawerDraft && drawerRevisions.map((revision, revisionIndex) => {
+                        const isCurrent = revision.version === drawerActiveRevision
+                        const isFinal = revision.version === drawerFinalRevision
+                        const revisionScore = revision.auditReport?.totalScore
+                        const added = revision.diffStats?.added ?? 0
+                        const removed = revision.diffStats?.removed ?? 0
+                        const diffText = added + removed > 0
+                          ? ` · +${added} −${removed}`
+                          : ''
+                        const revisionFormatBlocked = isFormatBlockedStatus(
+                          revision.formatReport?.status,
+                        )
+                        return (
+                          <button
+                            key={revision.version}
+                            type="button"
+                            role="option"
+                            aria-selected={isCurrent}
+                            className={`aw-version-row${isCurrent ? ' is-current' : ''}${isFinal ? ' is-final' : ''}${revisionFormatBlocked ? ' has-format-issue' : ''}`}
+                            onKeyDown={(e) => handleRowKeyDown(e, revisionIndex)}
+                            onClick={() => {
+                              if (actionsDisabled || isCurrent) return
+                              onSwitchRevision?.(revision.version)
+                            }}
+                            disabled={actionsDisabled}
+                          >
+                            <span className="aw-version-tag">v{revision.version}</span>
+                            <span className="aw-version-name">{revision.label}</span>
+                            <span className="aw-version-time">
+                              {formatTime(revision.createdAt)}{diffText}
+                            </span>
+                            {revisionFormatBlocked ? (
+                              <span className="aw-version-format-badge">格式问题</span>
+                            ) : isFinal ? (
+                              <span className="aw-version-final-mark">
+                                <IconCheck size={8} /> 终
+                              </span>
+                            ) : revisionScore !== undefined ? (
+                              <span className="aw-version-row-score">
+                                {revisionScore}
+                              </span>
+                            ) : null}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <footer className="aw-version-foot">
+                      <button
+                        type="button"
+                        className="aw-version-save"
+                        onClick={handleDrawerFork}
+                        disabled={saveDisabled}
+                        title={saveTitle}
+                        aria-label="保存当前编辑为新版本"
+                      >
+                        {saveInFlight
+                          ? '保存中…'
+                          : savePausedReason
+                            ? '保存已暂停'
+                            : '+ 保存当前编辑为新版本'}
+                      </button>
+                    </footer>
                   </div>
                 </section>
               )}
             </article>
           )
         })}
+        </div>
       </div>
-      <button
-        className={`aw-drafts-anchor aw-drafts-anchor-right${anchor === 'right' ? ' is-visible' : ''}`}
-        onClick={scrollToActive}
-        tabIndex={anchor === 'right' ? 0 : -1}
-        aria-label={activeIndex === null ? '回到当前草稿' : `回到草稿 ${activeIndex}`}
-      >
-        <span>回到 <strong>{activeIndex ?? '—'}</strong></span>
-        <IconChevronRight size={11} />
-      </button>
-      </div>
-      </section>
+    </section>
   )
 }

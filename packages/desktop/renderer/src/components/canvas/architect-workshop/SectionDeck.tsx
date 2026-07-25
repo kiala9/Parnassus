@@ -11,6 +11,7 @@ import { IconCheck, IconEdit, IconRetry, IconX } from '../../icons'
 import type { EditableField } from './draft-edit-reducer'
 import { CommentOverlayProvider } from './CommentOverlayContext'
 import { useOptionalMarkerRevision } from './MarkerRevisionContext'
+import { SectionDeckToolbarContext } from './SectionDeckToolbarContext'
 import {
   V1_WORKSHOP_SECTIONS,
   type WorkshopSectionField,
@@ -173,10 +174,15 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
   const markerCtx = useOptionalMarkerRevision()
   const slideRefs = useRef(new Map<TField, HTMLElement>())
   const chipRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const sectionToolbarOwnsFocus = useRef(false)
   const previousActiveSection = useRef(props.activeSection)
   const activeIndex = fields.indexOf(props.activeSection)
   // Roving tabindex focus index — independent of activeSection until Arrow moves it.
   const [focusIndex, setFocusIndex] = useState(activeIndex)
+  const [sectionToolbarHost, setSectionToolbarHost] = useState<HTMLDivElement | null>(null)
+  const sectionToolbarHadFocusBeforeRender =
+    previousActiveSection.current !== props.activeSection &&
+    sectionToolbarHost?.contains(document.activeElement) === true
 
   useEffect(() => {
     setFocusIndex(activeIndex)
@@ -188,7 +194,14 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
 
     const outgoingSlide = slideRefs.current.get(outgoingField)
     const activeElement = document.activeElement
-    if (activeElement && outgoingSlide?.contains(activeElement)) {
+    if (
+      activeElement &&
+      (outgoingSlide?.contains(activeElement) ||
+        sectionToolbarHost?.contains(activeElement) ||
+        sectionToolbarHadFocusBeforeRender ||
+        sectionToolbarOwnsFocus.current)
+    ) {
+      sectionToolbarOwnsFocus.current = false
       slideRefs.current.get(props.activeSection)?.focus()
     }
     const navigationRequest =
@@ -206,7 +219,12 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
       markerCtx?.dispatch({ type: 'CLEAR_SELECTION' })
     }
     previousActiveSection.current = props.activeSection
-  }, [markerCtx, props.activeSection])
+  }, [
+    markerCtx,
+    props.activeSection,
+    sectionToolbarHadFocusBeforeRender,
+    sectionToolbarHost,
+  ])
 
   const goTo = useCallback(
     (field: TField) => {
@@ -296,154 +314,172 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
         scopeKey={`${props.viewerMeta.draftIndex}:${props.viewerMeta.revision}`}
         deckRef={deckRef}
       >
-      <header className="aw-deck-head">
-        <div className="aw-deck-document">
-          <div className="aw-viewer-number">{props.viewerMeta.draftIndex}</div>
-          <div className="aw-viewer-heading">
-            <h2>Draft Viewer</h2>
-            <p>
-              v{props.viewerMeta.revision} ·{' '}
-              {props.viewerMeta.characterCount.toLocaleString('zh-CN')} 字
-            </p>
-          </div>
-        </div>
-        <nav
-          className="aw-section-progress"
-          role="tablist"
-          aria-label={sectionNavigationLabel}
-          data-section-count={fields.length}
-          style={{
-            gridTemplateColumns: `repeat(${fields.length}, minmax(0, 1fr))`,
-          }}
-        >
-          {fields.map((field, index) => {
-            const meta = props.sectionMeta[field]
-            const isActive = field === props.activeSection
-            const sectionStatus = meta.sectionStatus
-            const unavailable = isUnavailable(field)
-            const inProgress = isInProgress(field)
-            const baseLabel = meta.issueCount > 0
-              ? `${meta.label}，${meta.issueCount} 条待处理建议`
-              : meta.label
-            const accessibleLabel = unavailable
-              ? `${baseLabel}（尚未生成）`
-              : inProgress
-                ? `${baseLabel}（生成中）`
-                : baseLabel
-            return (
-              <button
-                key={field}
-                ref={(node) => {
-                  chipRefs.current[index] = node
-                }}
-                type="button"
-                role="tab"
-                className={
-                  'aw-progress-step' +
-                  (isActive ? ' is-active' : '') +
-                  (sectionStatus === 'complete' ? ' is-complete' : '') +
-                  (sectionStatus === 'partial' ? ' is-partial' : '') +
-                  (sectionStatus === 'empty' ? ' is-empty' : '') +
-                  (inProgress ? ' is-generating' : '') +
-                  (unavailable ? ' is-unavailable' : '')
-                }
-                aria-selected={isActive}
-                aria-current={isActive ? 'step' : undefined}
-                aria-label={accessibleLabel}
-                {...(unavailable
-                  ? { disabled: true, 'aria-disabled': true as const }
-                  : {})}
-                tabIndex={tabbableIndex === index ? 0 : -1}
-                onClick={() => goTo(field)}
-                onKeyDown={(event) => onChipKeyDown(event, index)}
-                onFocus={() => setFocusIndex(index)}
-              >
-                {inProgress ? (
-                  <span
-                    className="aw-spinner aw-spinner-chip aw-progress-spinner"
-                    aria-hidden
-                  />
-                ) : null}
-                <span className="aw-progress-label">{meta.label}</span>
-                {meta.issueCount > 0 && (
-                  <span className="aw-progress-badge" aria-hidden="true">
-                    {meta.issueCount > 9 ? '9+' : meta.issueCount}
-                  </span>
-                )}
-                <i
-                  className="aw-progress-line"
-                  data-status={sectionStatus ?? 'none'}
-                  aria-hidden="true"
-                />
-              </button>
-            )
-          })}
-        </nav>
-        <div className="aw-viewer-state">
-          {props.runControl ?? null}
-          {!suppressLiveGeneratingChip ? (
-            <span
-              className="aw-viewer-status-chip"
-              data-status={viewerStatusKey}
-              aria-live="polite"
+        <SectionDeckToolbarContext.Provider value={sectionToolbarHost}>
+          <header
+            className="aw-deck-head"
+            data-live-generating={liveGenerating ? 'true' : 'false'}
+          >
+            <div className="aw-deck-document">
+              <div className="aw-viewer-number">{props.viewerMeta.draftIndex}</div>
+              <div className="aw-viewer-heading">
+                <h2>Draft Viewer</h2>
+                <p>
+                  v{props.viewerMeta.revision} ·{' '}
+                  {props.viewerMeta.characterCount.toLocaleString('zh-CN')} 字
+                </p>
+              </div>
+            </div>
+            <nav
+              className="aw-section-progress"
+              role="tablist"
+              aria-label={sectionNavigationLabel}
+              data-section-count={fields.length}
+              style={{
+                gridTemplateColumns: `repeat(${fields.length}, minmax(0, 1fr))`,
+              }}
             >
-              {status.icon}
-              <span>{status.label}</span>
-            </span>
-          ) : null}
-          {props.viewerMeta.score !== null && (
-            <span className="aw-viewer-score">{props.viewerMeta.score}</span>
-          )}
-        </div>
-      </header>
+              {fields.map((field, index) => {
+                const meta = props.sectionMeta[field]
+                const isActive = field === props.activeSection
+                const sectionStatus = meta.sectionStatus
+                const unavailable = isUnavailable(field)
+                const inProgress = isInProgress(field)
+                const baseLabel = meta.issueCount > 0
+                  ? `${meta.label}，${meta.issueCount} 条待处理建议`
+                  : meta.label
+                const accessibleLabel = unavailable
+                  ? `${baseLabel}（尚未生成）`
+                  : inProgress
+                    ? `${baseLabel}（生成中）`
+                    : baseLabel
+                return (
+                  <button
+                    key={field}
+                    ref={(node) => {
+                      chipRefs.current[index] = node
+                    }}
+                    type="button"
+                    role="tab"
+                    className={
+                      'aw-progress-step' +
+                      (isActive ? ' is-active' : '') +
+                      (sectionStatus === 'complete' ? ' is-complete' : '') +
+                      (sectionStatus === 'partial' ? ' is-partial' : '') +
+                      (sectionStatus === 'empty' ? ' is-empty' : '') +
+                      (inProgress ? ' is-generating' : '') +
+                      (unavailable ? ' is-unavailable' : '')
+                    }
+                    aria-selected={isActive}
+                    aria-current={isActive ? 'step' : undefined}
+                    aria-label={accessibleLabel}
+                    {...(unavailable
+                      ? { disabled: true, 'aria-disabled': true as const }
+                      : {})}
+                    tabIndex={tabbableIndex === index ? 0 : -1}
+                    onClick={() => goTo(field)}
+                    onKeyDown={(event) => onChipKeyDown(event, index)}
+                    onFocus={() => setFocusIndex(index)}
+                  >
+                    {inProgress ? (
+                      <span
+                        className="aw-spinner aw-spinner-chip aw-progress-spinner"
+                        aria-hidden
+                      />
+                    ) : null}
+                    <span className="aw-progress-label">{meta.label}</span>
+                    {meta.issueCount > 0 && (
+                      <span className="aw-progress-badge" aria-hidden="true">
+                        {meta.issueCount > 9 ? '9+' : meta.issueCount}
+                      </span>
+                    )}
+                    <i
+                      className="aw-progress-line"
+                      data-status={sectionStatus ?? 'none'}
+                      aria-hidden="true"
+                    />
+                  </button>
+                )
+              })}
+            </nav>
+            <div
+              ref={setSectionToolbarHost}
+              className="aw-section-toolbar-host"
+              aria-label="当前板块控件"
+              onFocusCapture={() => {
+                sectionToolbarOwnsFocus.current = true
+              }}
+              onBlurCapture={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) {
+                  sectionToolbarOwnsFocus.current = false
+                }
+              }}
+            />
+            <div className="aw-viewer-state">
+              {props.runControl ?? null}
+              {!suppressLiveGeneratingChip ? (
+                <span
+                  className="aw-viewer-status-chip"
+                  data-status={viewerStatusKey}
+                  aria-live="polite"
+                >
+                  {status.icon}
+                  <span>{status.label}</span>
+                </span>
+              ) : null}
+              {props.viewerMeta.score !== null && (
+                <span className="aw-viewer-score">{props.viewerMeta.score}</span>
+              )}
+            </div>
+          </header>
 
-      <div className="aw-deck-viewport">
-        <EdgeButton
-          side="left"
-          field={prevField}
-          index={prevField === null ? null : activeIndex - 1}
-          meta={prevField === null ? null : props.sectionMeta[prevField]}
-          onGo={goTo}
-          {...(prevField !== null && isUnavailable(prevField)
-            ? { unavailable: true }
-            : {})}
-        />
+          <div className="aw-deck-viewport">
+            <EdgeButton
+              side="left"
+              field={prevField}
+              index={prevField === null ? null : activeIndex - 1}
+              meta={prevField === null ? null : props.sectionMeta[prevField]}
+              onGo={goTo}
+              {...(prevField !== null && isUnavailable(prevField)
+                ? { unavailable: true }
+                : {})}
+            />
 
-        <div
-          className="aw-section-track"
-          style={{ transform: `translateX(-${activeIndex * 100}%)` }}
-        >
-          {fields.map((field) => {
-            const isActive = field === props.activeSection
-            return (
-              <article
-                key={field}
-                ref={(node) => {
-                  if (node) slideRefs.current.set(field, node)
-                  else slideRefs.current.delete(field)
-                }}
-                className="aw-section-slide aw-section"
-                data-section={field}
-                tabIndex={-1}
-                {...(isActive ? {} : { inert: '' as const, 'aria-hidden': true })}
-              >
-                {props.renderSection(field)}
-              </article>
-            )
-          })}
-        </div>
+            <div
+              className="aw-section-track"
+              style={{ transform: `translateX(-${activeIndex * 100}%)` }}
+            >
+              {fields.map((field) => {
+                const isActive = field === props.activeSection
+                return (
+                  <article
+                    key={field}
+                    ref={(node) => {
+                      if (node) slideRefs.current.set(field, node)
+                      else slideRefs.current.delete(field)
+                    }}
+                    className="aw-section-slide aw-section"
+                    data-section={field}
+                    tabIndex={-1}
+                    {...(isActive ? {} : { inert: '' as const, 'aria-hidden': true })}
+                  >
+                    {props.renderSection(field)}
+                  </article>
+                )
+              })}
+            </div>
 
-        <EdgeButton
-          side="right"
-          field={nextField}
-          index={nextField === null ? null : activeIndex + 1}
-          meta={nextField === null ? null : props.sectionMeta[nextField]}
-          onGo={goTo}
-          {...(nextField !== null && isUnavailable(nextField)
-            ? { unavailable: true }
-            : {})}
-        />
-      </div>
+            <EdgeButton
+              side="right"
+              field={nextField}
+              index={nextField === null ? null : activeIndex + 1}
+              meta={nextField === null ? null : props.sectionMeta[nextField]}
+              onGo={goTo}
+              {...(nextField !== null && isUnavailable(nextField)
+                ? { unavailable: true }
+                : {})}
+            />
+          </div>
+        </SectionDeckToolbarContext.Provider>
       </CommentOverlayProvider>
     </div>
   )

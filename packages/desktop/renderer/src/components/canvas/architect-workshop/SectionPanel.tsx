@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { createPortal } from 'react-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
@@ -59,6 +60,7 @@ import {
   useOptionalCommentOverlay,
   type FloatingCommentSection,
 } from './CommentOverlayContext'
+import { useSectionDeckToolbarHost } from './SectionDeckToolbarContext'
 
 /**
  * Annotation toggle wears two semantics now:
@@ -187,6 +189,7 @@ export function SectionPanel({
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
   const commentOverlay = useOptionalCommentOverlay()
+  const deckToolbarHost = useSectionDeckToolbarHost()
   const hasCustomBody = customBody !== undefined
   const floatingComments =
     !hasCustomBody && (
@@ -567,9 +570,6 @@ export function SectionPanel({
         revisionLocked: markerLocked,
       })
     : customBody
-  // All Draft Viewer sections share the compact 39px Volume Map titlebar.
-  // Story Frame and Codex may change their body composition, but never the
-  // surrounding header geometry.
   const renderedBody = hasCustomBody ? (
     <div className={[
       'aw-section-annotation',
@@ -615,33 +615,25 @@ export function SectionPanel({
     ...(onLocalEditorStateChange ? { onLocalEditorStateChange } : {}),
   }) : null
 
-  return (
-    <>
-      <header className="aw-section-header" role="group">
-        <span className="aw-section-index">
-          {String(sectionIndex ?? Number(presentation.index)).padStart(2, '0')} / {String(sectionCount ?? 5).padStart(2, '0')}
-        </span>
-        {collapsible && onToggleCollapse ? (
-          <button
-            className="aw-section-collapse-btn"
-            onClick={() => onToggleCollapse(field)}
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? `展开 ${field}` : `折叠 ${field}`}
-          >
-            {collapsed
-              ? <IconChevronRight size={12} />
-              : <IconChevronDown size={12} />}
-            <span className="aw-section-title-block">
-              <strong>{presentation.label}</strong>
-              <span>{presentation.surface}</span>
-            </span>
-          </button>
-        ) : (
-          <span className="aw-section-title-block">
-            <strong>{presentation.label}</strong>
-            <span>{presentation.surface}</span>
-          </span>
-        )}
+  const controls = (
+    <div
+      className="aw-section-toolbar"
+      role="toolbar"
+      aria-label={`${String(sectionIndex ?? Number(presentation.index)).padStart(2, '0')} / ${String(sectionCount ?? 5).padStart(2, '0')} ${presentation.label} 控件`}
+    >
+      {collapsible && onToggleCollapse ? (
+        <button
+          type="button"
+          className="aw-section-action aw-section-collapse-btn"
+          onClick={() => onToggleCollapse(field)}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? `展开 ${field}` : `折叠 ${field}`}
+        >
+          {collapsed
+            ? <IconChevronRight size={12} />
+            : <IconChevronDown size={12} />}
+        </button>
+      ) : null}
         {openIssueCount > 0 && (
           <span className="aw-section-issue-count" title={`${openIssueCount} 条待处理建议`}>
             {openIssueCount}
@@ -743,7 +735,16 @@ export function SectionPanel({
             {isEditing ? <IconX size={11} /> : <IconEdit size={11} />}
           </button>
         )}
-      </header>
+    </div>
+  )
+
+  return (
+    <>
+      {deckToolbarHost === undefined ? (
+        <div className="aw-section-toolbar-fallback">{controls}</div>
+      ) : deckToolbarHost !== null && isActive ? (
+        createPortal(controls, deckToolbarHost)
+      ) : null}
       <div className="aw-slide-grid">
         <div className="aw-section-canvas">
           {!collapsed && renderedBody}

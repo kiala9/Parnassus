@@ -32,7 +32,7 @@ import {
 } from '../../icons'
 import { ArchitectRunControl } from './ArchitectRunControl'
 
-import { DraftStrip } from './DraftStrip'
+import { DraftStrip, nextManualRevisionLabel } from './DraftStrip'
 import { SectionDeck, generatingSectionStatus, type SectionDeckMeta } from './SectionDeck'
 
 import {
@@ -437,6 +437,7 @@ function ArchitectWorkshopBody({
   const { state: editState, dispatch: editDispatch } = useDraftEdit()
   const { state: markerState, dispatch: markerDispatch } = useMarkerRevision()
   const clientSaveSeqRef = useRef(0)
+  const manualSaveInFlightRef = useRef(false)
   const [autoSaveError, setAutoSaveError] = useState<string | null>(null)
   const [foundationUpgradeError, setFoundationUpgradeError] = useState<string | null>(null)
   const [isUpgradingFoundation, setIsUpgradingFoundation] = useState(false)
@@ -1117,6 +1118,8 @@ function ArchitectWorkshopBody({
       setRepairAuditTarget(null)
       return null
     }
+    if (manualSaveInFlightRef.current) return null
+    manualSaveInFlightRef.current = true
     const payload: BookBibleDraftEditableContent = { ...editState.editDraft }
     const draftIndex = activeDraft.index
     const saveSeq = reserveClientSaveSeq(Math.max(
@@ -1163,21 +1166,17 @@ function ArchitectWorkshopBody({
       editDispatch({ type: 'SAVE_FAIL', error: msg })
       await refreshWorkingFormatReport(draftIndex)
       return null
+    } finally {
+      manualSaveInFlightRef.current = false
     }
   }
 
   const handleSaveEdit = async () => {
     if (editState.mode !== 'working' || !activeDraft) return
-    await commitManualEdit('修改版', 'commit')
-  }
-
-  const handleForkEdit = async () => {
-    if (editState.mode !== 'working' || !activeDraft) return
-    const label = window.prompt('版本名称', '修改版')
-    if (label === null) return
-    const trimmed = label.trim()
-    if (trimmed.length === 0) return
-    await commitManualEdit(trimmed, 'fork')
+    await commitManualEdit(
+      nextManualRevisionLabel(activeDraft.revisions ?? []),
+      'commit',
+    )
   }
 
   /**
@@ -1795,98 +1794,135 @@ function ArchitectWorkshopBody({
       {auditPanel}
     </AuditPreviewIsland>
   ) : auditPanel && auditHostElement ? createPortal(auditPanel, auditHostElement) : null
+  const auditTrigger = activeDraft ? (
+    <button
+      ref={auditTriggerRef}
+      type="button"
+      className="util-btn aw-header-audit-btn"
+      title={auditTabActive
+        ? '关闭右侧 Transcript 架构评审'
+        : '在右侧 Transcript 打开架构评审'}
+      aria-haspopup="dialog"
+      aria-pressed={auditTabActive}
+      aria-expanded={previewAnchor !== null}
+      {...(previewAnchor ? { 'aria-controls': 'aw-audit-preview' } : {})}
+      onPointerEnter={openPreview}
+      onPointerLeave={schedulePreviewClose}
+      onFocus={openPreview}
+      onBlur={(event) => {
+        const next = event.relatedTarget
+        if (
+          next instanceof Node
+          && (
+            auditIslandRef.current?.contains(next)
+            || auditTriggerRef.current?.contains(next)
+          )
+        ) {
+          return
+        }
+        schedulePreviewClose()
+      }}
+      onClick={toggleAudit}
+    >
+      <IconEye size={12} />
+      <span>查看评审</span>
+    </button>
+  ) : null
+  const workshopHeading = (
+    <div className="aw-header-identity">
+      <span className="aw-title">{bookTitle}</span>
+      <span className="aw-header-kind">设定稿</span>
+    </div>
+  )
 
   return (
     <div className="aw-workshop">
-      <header className="aw-header">
-        <span className="aw-icon" aria-hidden><IconSparkle size={16} /></span>
-        <span className="aw-title">设定稿工作室 · 《{bookTitle}》</span>
-        {drafts.length > 0 && (
-          <div className="aw-retry-hints">
-            <span className="aw-retry-hint aw-retry-hint-count">
-              已起草 <span className="aw-retry-hint-num">{drafts.length}</span> 次
-            </span>
-            <span className={`aw-retry-hint ${drafts.length > 2 ? 'aw-retry-hint-warn' : ''}`}>
-              推荐 ≤ 2
-            </span>
+      {drafts.length > 0 ? (
+        <WorkshopFooter
+          placement="header"
+          heading={workshopHeading}
+          supplementaryActions={auditTrigger}
+          mode={footerMode}
+          running={isRunning}
+          activeDraft={activeDraft}
+          activeIndex={activeIndex}
+          activeRevision={uiActiveRevision}
+          finalIndex={finalIndex}
+          onRetry={handleRetry}
+          {...(onClose ? { onClose } : {})}
+          onCancelEdit={handleCancelEdit}
+          onSaveEdit={handleSaveEdit}
+          onRequestReaudit={handleRequestReaudit}
+          onCompleteAndAudit={handleCompleteAndAudit}
+          onSetFinal={handleSetFinal}
+          {...(canOfferFoundationUpgrade
+            ? { onUpgradeFoundation: () => { void handleUpgradeFoundation() } }
+            : {})}
+          hasDirtyFields={hasDirtyFields}
+          isSaving={isSaving}
+          isUpgradingFoundation={isUpgradingFoundation}
+          revisionLocked={markerLocked}
+          hasWorkingSidecar={hasWorkingSidecar}
+          formatBlocked={formatBlocked}
+          formatRepairSession={formatRepairSession}
+          {...(workingHarnessResult ? { workingHarnessResult } : {})}
+        />
+      ) : (
+        <header className="aw-header">
+          <div className="aw-actions aw-actions-header">
+            {workshopHeading}
           </div>
-        )}
-        {activeDraft && (
-          <button
-            ref={auditTriggerRef}
-            type="button"
-            className="util-btn aw-header-audit-btn"
-            title={auditTabActive
-              ? '关闭右侧 Transcript 架构评审'
-              : '在右侧 Transcript 打开架构评审'}
-            aria-haspopup="dialog"
-            aria-pressed={auditTabActive}
-            aria-expanded={previewAnchor !== null}
-            {...(previewAnchor ? { 'aria-controls': 'aw-audit-preview' } : {})}
-            onPointerEnter={openPreview}
-            onPointerLeave={schedulePreviewClose}
-            onFocus={openPreview}
-            onBlur={(event) => {
-              const next = event.relatedTarget
-              if (
-                next instanceof Node
-                && (
-                  auditIslandRef.current?.contains(next)
-                  || auditTriggerRef.current?.contains(next)
-                )
-              ) {
-                return
-              }
-              schedulePreviewClose()
-            }}
-            onClick={toggleAudit}
-          >
-            <IconEye size={12} />
-            <span>查看评审</span>
-          </button>
-        )}
-      </header>
+        </header>
+      )}
 
       {drafts.length > 0 && (
         <div className="aw-drafts-restore-anchor">
           <DraftStrip
-          drafts={drafts}
-          activeIndex={activeIndex}
-          finalIndex={finalIndex}
-          onSelect={(index) => {
-            if (isEditing) {
+            drafts={drafts}
+            activeIndex={activeIndex}
+            finalIndex={finalIndex}
+            onSelect={(index) => {
+              if (isEditing) {
+                clearCodexRepair()
+                editDispatch({ type: 'CANCEL_EDIT' })
+              }
+              dispatch({ type: 'SELECT_DRAFT', index })
+            }}
+            activeDraft={activeDraft}
+            liveGeneratingForActive={liveForActiveDraft}
+            {...(draftStripActiveRevision === undefined
+              ? {}
+              : { activeRevision: draftStripActiveRevision })}
+            finalRevisionForActive={activeDraft?.finalRevision}
+            hasWorkingDraftForActive={activeSummary?.hasWorkingDraft ?? false}
+            onSwitchRevision={(version) => {
+              if (!activeDraft) return
+              const target = activeDraft.revisions?.find((r) => r.version === version)
+              if (!target) return
+              setWorkingFormatReport(undefined)
+              clearFormatRepairLifecycle()
               clearCodexRepair()
-              editDispatch({ type: 'CANCEL_EDIT' })
+              editDispatch({
+                type: 'SWITCH_REVISION',
+                activeRevision: version,
+                original: target.content,
+              })
+            }}
+            onCommitFork={(label) => {
+              void commitManualEdit(label, 'fork')
+            }}
+            canFork={editState.mode === 'working' && hasDirtyFields}
+            actionsDisabled={isRunning && !isSaving}
+            saveInFlight={isSaving}
+            savePausedReason={
+              markerLocked
+                ? 'AI 修改进行中，保存已暂停'
+                : structuredLocalBlocking
+                  ? '结构化内容尚未可保存'
+                  : null
             }
-            dispatch({ type: 'SELECT_DRAFT', index })
-          }}
-          activeDraft={activeDraft}
-          liveGeneratingForActive={liveForActiveDraft}
-          {...(draftStripActiveRevision === undefined
-            ? {}
-            : { activeRevision: draftStripActiveRevision })}
-          finalRevisionForActive={activeDraft?.finalRevision}
-          hasWorkingDraftForActive={activeSummary?.hasWorkingDraft ?? false}
-          onSwitchRevision={(version) => {
-            if (!activeDraft) return
-            const target = activeDraft.revisions?.find((r) => r.version === version)
-            if (!target) return
-            setWorkingFormatReport(undefined)
-            clearFormatRepairLifecycle()
-            clearCodexRepair()
-            editDispatch({
-              type: 'SWITCH_REVISION',
-              activeRevision: version,
-              original: target.content,
-            })
-          }}
-          onCommitFork={(label) => {
-            void commitManualEdit(label, 'fork')
-          }}
-          canFork={editState.mode === 'working' && hasDirtyFields}
-          actionsDisabled={isRunning}
-          formatBlockedForActive={formatBlocked}
-        />
+            formatBlockedForActive={formatBlocked}
+          />
           {sidecarPending && sidecarPending.draftIndex === activeIndex && (
             <div
               className="aw-restore-overlay aw-restore-overlay-prompt"
@@ -2247,36 +2283,6 @@ function ArchitectWorkshopBody({
       )}
 
       {auditSurface}
-
-      {drafts.length > 0 && (
-        <WorkshopFooter
-          mode={footerMode}
-          running={isRunning}
-          activeDraft={activeDraft}
-          activeIndex={activeIndex}
-          activeRevision={uiActiveRevision}
-          finalIndex={finalIndex}
-          onRetry={handleRetry}
-          {...(onClose ? { onClose } : {})}
-          onCancelEdit={handleCancelEdit}
-          onSaveEdit={handleSaveEdit}
-          onForkEdit={handleForkEdit}
-          onRequestReaudit={handleRequestReaudit}
-          onCompleteAndAudit={handleCompleteAndAudit}
-          onSetFinal={handleSetFinal}
-          {...(canOfferFoundationUpgrade
-            ? { onUpgradeFoundation: () => { void handleUpgradeFoundation() } }
-            : {})}
-          hasDirtyFields={hasDirtyFields}
-          isSaving={isSaving}
-          isUpgradingFoundation={isUpgradingFoundation}
-          revisionLocked={markerLocked}
-          hasWorkingSidecar={hasWorkingSidecar}
-          formatBlocked={formatBlocked}
-          formatRepairSession={formatRepairSession}
-          {...(workingHarnessResult ? { workingHarnessResult } : {})}
-        />
-      )}
     </div>
   )
 }

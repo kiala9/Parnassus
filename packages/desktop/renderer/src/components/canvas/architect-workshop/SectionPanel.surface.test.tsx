@@ -156,7 +156,7 @@ describe('SectionPanel surface modes', () => {
     expect(onToggleEdit).toHaveBeenLastCalledWith('storyFrame')
   })
 
-  it('keeps Story Frame V2 on the compact Volume Map titlebar baseline', () => {
+  it('keeps Story Frame V2 content-only beneath its standalone toolbar', () => {
     const { container } = render(
       <SectionPanel
         {...baseProps({
@@ -165,18 +165,17 @@ describe('SectionPanel surface modes', () => {
       />,
     )
 
-    const header = container.querySelector('.aw-section-header')
-    expect(header).toHaveClass('aw-section-header')
-    expect(header).not.toHaveClass('aw-section-header-structured')
-    expect(header).not.toHaveClass('aw-section-header-storyFrame')
-    expect(header).toHaveTextContent('Story Frame')
-    expect(header).toHaveTextContent('storyFrame · 四卡结构化看板')
+    expect(container.querySelector('.aw-section-header')).toBeNull()
+    expect(container.querySelector('.aw-section-toolbar-fallback')).not.toBeNull()
+    expect(
+      screen.getByRole('toolbar', { name: /Story Frame 控件/ }),
+    ).toBeInTheDocument()
     expect(container.querySelector('.aw-section-canvas')).not.toHaveClass(
       'aw-section-canvas-structured',
     )
   })
 
-  it('keeps Codex draft on the same compact 39px titlebar baseline', () => {
+  it('keeps Codex draft content-only beneath its standalone toolbar', () => {
     const { container } = render(
       <SectionPanel
         {...baseProps({
@@ -186,11 +185,11 @@ describe('SectionPanel surface modes', () => {
       />,
     )
 
-    const header = container.querySelector('.aw-section-header')
-    expect(header).toHaveClass('aw-section-header')
-    expect(header).not.toHaveClass('aw-section-header-structured')
-    expect(header).not.toHaveClass('aw-section-header-codexEntries')
-    expect(header).toHaveTextContent('Codex 草稿')
+    expect(container.querySelector('.aw-section-header')).toBeNull()
+    expect(container.querySelector('.aw-section-toolbar-fallback')).not.toBeNull()
+    expect(
+      screen.getByRole('toolbar', { name: /Codex 草稿 控件/ }),
+    ).toBeInTheDocument()
     expect(container.querySelector('.aw-section-canvas')).not.toHaveClass(
       'aw-section-canvas-structured',
     )

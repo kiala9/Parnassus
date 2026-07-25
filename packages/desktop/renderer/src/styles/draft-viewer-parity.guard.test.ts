@@ -90,7 +90,7 @@ describe('G1R Draft Viewer frozen source', () => {
 })
 
 describe('G1R Draft Viewer header port', () => {
-  it('ports the shell and fixed three-zone header declarations', () => {
+  it('ports the shell and four-zone header declarations', () => {
     expectDeclarations('.aw-body', [
       'grid-template-columns:minmax(0,1fr)',
       'gap:8px',
@@ -107,14 +107,19 @@ describe('G1R Draft Viewer header port', () => {
     ])
     expectDeclarations('.aw-deck-head', [
       'height:58px',
-      'grid-template-columns:152px minmax(0,1fr) minmax(96px,max-content)',
+      'grid-template-columns:152px minmax(280px,1fr) minmax(54px,max-content) minmax(96px,max-content)',
       'gap:8px',
       'padding:7px 11px',
       'border-bottom:1px solid var(--border)',
     ])
     expectDeclarations('.aw-section-progress', [
       'width:min(100%,480px)',
-      'justify-self:start',
+      'justify-self:center',
+    ])
+    expectDeclarations('.aw-section-toolbar-host', [
+      'min-width:0',
+      'display:flex',
+      'justify-content:flex-end',
     ])
     expectDeclarations('.aw-viewer-state', [
       'min-width:96px',
@@ -127,6 +132,17 @@ describe('G1R Draft Viewer header port', () => {
       'color:var(--gold)',
       'font:700 17px/1 var(--font-mono)',
     ])
+    expectDeclarations('.aw-actions-header .aw-btn', [
+      'height:24px',
+      'padding:0 8px',
+      'border-color:var(--border)',
+      'font:500 11.5px/1 var(--font-sans)',
+    ])
+    expectDeclarations('.aw-actions-header .aw-btn-primary', [
+      'height:28px',
+      'padding:0 12px',
+      'font-weight:600',
+    ])
   })
 
   it('removes the old glass overlay and compensating viewer margin', () => {
@@ -136,23 +152,18 @@ describe('G1R Draft Viewer header port', () => {
 })
 
 describe('G1R Draft Viewer slide and edge port', () => {
-  it('ports the direct slide frame declarations', () => {
+  it('ports the content-only slide frame declarations', () => {
     expectDeclarations('.aw-section-slide', [
       'height:100%',
       'flex:0 0 100%',
       'padding:8px 49px 10px',
     ])
-    expectDeclarations('.aw-section-header', [
-      'height:39px',
-      'padding:0 10px',
-      'border:1px solid var(--border)',
-      'border-radius:var(--r-md) var(--r-md) 0 0',
-    ])
+    expect(css).not.toMatch(/\.aw-section-header\s*\{/)
     expectDeclarations('.aw-slide-grid', [
       'position:relative',
       'grid-template-columns:minmax(0,1fr)',
       'border:1px solid var(--border)',
-      'border-top:0',
+      'border-radius:var(--r-md)',
       'background:rgba(21,17,15,.58)',
     ])
     expectDeclarations('.aw-section-canvas', [

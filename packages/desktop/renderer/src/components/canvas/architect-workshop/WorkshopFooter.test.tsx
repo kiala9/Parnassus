@@ -2,10 +2,12 @@
 
 import '@testing-library/jest-dom/vitest'
 
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkshopFooter } from './WorkshopFooter'
+
+afterEach(() => cleanup())
 
 describe('WorkshopFooter revision lock', () => {
   it('blocks every edit exit while an AI revision owns the persistence boundary', async () => {
@@ -38,5 +40,32 @@ describe('WorkshopFooter revision lock', () => {
     expect(cancel).toBeDisabled()
     await userEvent.click(cancel)
     expect(onCancelEdit).not.toHaveBeenCalled()
+  })
+
+  it('leaves save ownership to the focus window when rendered as the workshop header', () => {
+    render(
+      <WorkshopFooter
+        placement="header"
+        heading={<span>测试设定稿</span>}
+        mode="editing"
+        running={false}
+        activeDraft={null}
+        activeIndex={1}
+        activeRevision={1}
+        finalIndex={null}
+        onRetry={vi.fn()}
+        onCancelEdit={vi.fn()}
+        onSaveEdit={vi.fn()}
+        onForkEdit={vi.fn()}
+        onRequestReaudit={vi.fn()}
+        onSetFinal={vi.fn()}
+        hasDirtyFields
+      />,
+    )
+
+    expect(screen.getByRole('toolbar', { name: '设定稿工作室控件' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '保存' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '保存为新版本' })).toBeNull()
+    expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument()
   })
 })

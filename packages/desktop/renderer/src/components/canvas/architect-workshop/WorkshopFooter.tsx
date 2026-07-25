@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { BookBibleDraftWithDiff } from '../../../../../shared/ipc-contract'
 import { checkHarness, type HarnessResult } from '../../../../../shared/bookbible-diff'
 import {
@@ -12,6 +18,9 @@ import {
 const HOLD_DURATION_MS = 1500
 
 export interface WorkshopFooterProps {
+  placement?: 'footer' | 'header'
+  heading?: ReactNode
+  supplementaryActions?: ReactNode
   mode: 'viewing' | 'editing' | 'running'
   running: boolean
   activeDraft: BookBibleDraftWithDiff | null
@@ -53,6 +62,9 @@ export interface WorkshopFooterProps {
 }
 
 export function WorkshopFooter({
+  placement = 'footer',
+  heading,
+  supplementaryActions,
   mode,
   running,
   activeDraft,
@@ -152,31 +164,59 @@ export function WorkshopFooter({
     onSetFinal()
   }
 
+  const wrapActions = (children: ReactNode): JSX.Element => {
+    if (placement === 'header') {
+      return (
+        <header className="aw-header">
+          <div className="aw-actions aw-actions-header" role="toolbar" aria-label="设定稿工作室控件">
+            {children}
+          </div>
+        </header>
+      )
+    }
+    return <footer className="aw-actions">{children}</footer>
+  }
+
+  if (mode === 'running' && placement === 'header') {
+    return wrapActions(
+      <>
+        {heading}
+        <span className="aw-actions-spacer" />
+      </>,
+    )
+  }
+
   if (mode === 'editing') {
-    return (
-      <footer className="aw-actions">
-        <button
-          className="aw-btn aw-btn-primary"
-          onClick={onSaveEdit}
-          disabled={running || revisionLocked || isSaving || !hasDirtyFields}
-          title="把当前编辑作为新版本保存"
-        >
-          {isSaving ? (
-            <span className="aw-spinner aw-spinner-chip" aria-hidden />
-          ) : (
-            <IconCheck size={13} />
-          )}
-          保存
-        </button>
-        <button
-          className="aw-btn"
-          onClick={onForkEdit ?? onSaveEdit}
-          disabled={running || revisionLocked || isSaving || !hasDirtyFields}
-          title="保存当前编辑为新版本，并指定版本名称"
-        >
-          <IconSparkle size={13} />
-          保存为新版本
-        </button>
+    return wrapActions(
+      <>
+        {heading}
+        {heading ? <span className="aw-actions-spacer" /> : null}
+        {placement === 'footer' ? (
+          <>
+            <button
+              className="aw-btn aw-btn-primary"
+              onClick={onSaveEdit}
+              disabled={running || revisionLocked || isSaving || !hasDirtyFields}
+              title="把当前编辑作为新版本保存"
+            >
+              {isSaving ? (
+                <span className="aw-spinner aw-spinner-chip" aria-hidden />
+              ) : (
+                <IconCheck size={13} />
+              )}
+              保存
+            </button>
+            <button
+              className="aw-btn"
+              onClick={onForkEdit ?? onSaveEdit}
+              disabled={running || revisionLocked || isSaving || !hasDirtyFields}
+              title="保存当前编辑为新版本，并指定版本名称"
+            >
+              <IconSparkle size={13} />
+              保存为新版本
+            </button>
+          </>
+        ) : null}
         {showCompleteAndAudit ? (
           <button
             className="aw-btn"
@@ -188,7 +228,8 @@ export function WorkshopFooter({
             补全并审核
           </button>
         ) : null}
-        <span className="aw-actions-spacer" />
+        {supplementaryActions}
+        {!heading ? <span className="aw-actions-spacer" /> : null}
         <button
           className="aw-btn"
           onClick={onCancelEdit}
@@ -196,12 +237,12 @@ export function WorkshopFooter({
         >
           取消
         </button>
-      </footer>
+      </>,
     )
   }
 
-  return (
-    <footer className="aw-actions">
+  return wrapActions(
+    <>
       {onClose && (
         <button
           className="aw-btn"
@@ -209,10 +250,12 @@ export function WorkshopFooter({
           disabled={running || isGenerating}
           title="返回写作（当前最终稿保持不变）"
         >
-          <IconX size={13} />
+          {placement === 'header' ? <span aria-hidden>←</span> : <IconX size={13} />}
           返回写作
         </button>
       )}
+      {heading}
+      {heading ? <span className="aw-actions-spacer" /> : null}
       <button
         className="aw-btn"
         onClick={onRetry}
@@ -272,7 +315,8 @@ export function WorkshopFooter({
           </button>
         )
       })() : null}
-      <span className="aw-actions-spacer" />
+      {supplementaryActions}
+      {!heading ? <span className="aw-actions-spacer" /> : null}
       <button
         className={`aw-btn${showCompleteAndAudit ? '' : ' aw-btn-primary'}${requiresHold ? ' aw-btn-final-hold' : ''}${formatBlocked ? ' aw-btn-format-blocked' : ''}`}
         onClick={requiresHold ? undefined : handleSetFinal}
@@ -314,6 +358,6 @@ export function WorkshopFooter({
             ? '当前最终稿'
             : '选为最终稿'}
       </button>
-    </footer>
+    </>,
   )
 }
