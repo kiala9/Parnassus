@@ -59,6 +59,25 @@ afterEach(cleanup)
 describe('ModelMenu', () => {
   const focusRef = { current: document.createElement('button') }
 
+  it('uses the Composer upward popup surface', () => {
+    render(
+      <ModelMenu
+        models={models}
+        selectedKey="openai::gpt-5"
+        defaultKey="openai::gpt-5"
+        onSelect={vi.fn()}
+        onDismiss={vi.fn()}
+        returnFocusRef={focusRef}
+      />,
+    )
+
+    expect(screen.getByTestId('model-picker').parentElement).toHaveClass(
+      'chip-menu',
+      'chip-menu-left',
+      'composer-model-menu',
+    )
+  })
+
   it('renders real models with selected and default markers', () => {
     render(
       <ModelMenu

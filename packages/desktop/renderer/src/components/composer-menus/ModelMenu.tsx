@@ -24,18 +24,20 @@ export function ModelMenu({
   returnFocusRef,
 }: ModelMenuProps) {
   return (
-    <ModelPicker
-      embedded
-      models={models}
-      selectedKey={selectedKey}
-      defaultKey={defaultKey}
-      open
-      onOpenChange={() => {
-        /* open owned by Composer; dismissal via onDismiss */
-      }}
-      onDismiss={onDismiss}
-      returnFocusRef={returnFocusRef}
-      onSelect={onSelect}
-    />
+    <div className="chip-menu chip-menu-left composer-model-menu">
+      <ModelPicker
+        embedded
+        models={models}
+        selectedKey={selectedKey}
+        defaultKey={defaultKey}
+        open
+        onOpenChange={() => {
+          /* open owned by Composer; dismissal via onDismiss */
+        }}
+        onDismiss={onDismiss}
+        returnFocusRef={returnFocusRef}
+        onSelect={onSelect}
+      />
+    </div>
   )
 }
