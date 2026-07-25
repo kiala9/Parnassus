@@ -181,4 +181,12 @@ describe("GrowthArc", () => {
     expect(onChange).toHaveBeenCalledOnce();
     expect(onChange.mock.calls[0]?.[0].milestoneChapters).toEqual([1]);
   });
+
+  it("renders a static 暂无里程碑 placeholder alongside the empty add control", () => {
+    const empty = { ...arc, milestoneChapters: [] };
+    render(<GrowthArc value={empty} onChange={() => {}} />);
+    // 编辑态下由 CSS 隐藏、只读禁用态下翻显（display 切换在样式层，jsdom 不断言）
+    expect(screen.getByTestId("growth-arc-empty-readonly")).toBeDefined();
+    expect(screen.getByText("暂无里程碑")).toBeDefined();
+  });
 });

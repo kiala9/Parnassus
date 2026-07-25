@@ -670,6 +670,12 @@
   letter-spacing: 0.03em;
 }
 
+/* 只读占位：默认隐藏，仅 fieldset[disabled] 下由草稿面板样式翻显 */
+.codex-detail-panel .arctrack-empty-static {
+  display: none;
+  cursor: default;
+}
+
 /* 滑块热区外扩（视觉 12px，可点 24px） */
 .codex-detail-panel .arcdot-slider {
   position: relative;

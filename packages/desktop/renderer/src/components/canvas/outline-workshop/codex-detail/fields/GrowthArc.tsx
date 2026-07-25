@@ -206,23 +206,34 @@ export function GrowthArc({ value, onChange, plannedChapters }: GrowthArcProps) 
           <span className="arctrack-range muted">1 — {baseMax}</span>
         </label>
         {sorted.length === 0 ? (
-          <button
-            type="button"
-            className="arctrack-empty"
-            aria-label="加里程碑"
-            title="加里程碑"
-            onClick={addMilestone}
-          >
-            <span className="arcdot add-dot" aria-hidden="true">
-              <IconPlus size={10} />
-            </span>
-            <span className="arctrack-empty-text">添加第一个里程碑</span>
-            <span className="arctrack-empty-hint">
-              {planned !== null
-                ? `全书计划 ${planned} 章 · 点击设置成长弧关键节点`
-                : "点击设置成长弧的关键章节节点"}
-            </span>
-          </button>
+          <>
+            <button
+              type="button"
+              className="arctrack-empty"
+              aria-label="加里程碑"
+              title="加里程碑"
+              onClick={addMilestone}
+            >
+              <span className="arcdot add-dot" aria-hidden="true">
+                <IconPlus size={10} />
+              </span>
+              <span className="arctrack-empty-text">添加第一个里程碑</span>
+              <span className="arctrack-empty-hint">
+                {planned !== null
+                  ? `全书计划 ${planned} 章 · 点击设置成长弧关键节点`
+                  : "点击设置成长弧的关键章节节点"}
+              </span>
+            </button>
+            {/* 只读态（fieldset[disabled]）下按钮被 CSS 隐藏，改显静态占位 —
+             * 禁用的按钮点了没反应，只会迷惑。 */}
+            <div
+              className="arctrack-empty arctrack-empty-static"
+              data-testid="growth-arc-empty-readonly"
+            >
+              <span className="arctrack-empty-text">暂无里程碑</span>
+              <span className="arctrack-empty-hint">编辑态下可添加章节节点</span>
+            </div>
+          </>
         ) : (
           <div className="arctrack-wrap">
             <div className="arctrack" ref={trackRef} role="list" aria-label="里程碑章节">

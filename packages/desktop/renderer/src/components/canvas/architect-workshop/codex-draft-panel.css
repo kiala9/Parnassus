@@ -246,6 +246,15 @@
   cursor: default;
 }
 
+/* 只读态：隐藏空态添加按钮（点了也没反应），改显「暂无里程碑」静态占位 */
+.architect-codex-draft-panel fieldset[disabled] button.arctrack-empty {
+  display: none;
+}
+
+.architect-codex-draft-panel fieldset[disabled] .arctrack-empty-static {
+  display: flex;
+}
+
 .architect-codex-draft-panel fieldset[disabled] .seg span {
   cursor: default;
 }
