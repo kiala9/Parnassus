@@ -1778,7 +1778,7 @@ describe('ArchitectWorkshop audit navigation', () => {
       )
       expect(nameHost).not.toBeNull()
       expect(nameHost).toHaveClass('is-semantic-target')
-      expect(nameHost).toHaveAttribute('data-testid', 'acd-name-output')
+      expect(nameHost).toHaveClass('acd-entry-name')
     })
   })
 

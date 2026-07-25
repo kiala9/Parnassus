@@ -208,9 +208,12 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(screen.getByTestId("acd-row-codex:character:shen")).toHaveTextContent("沈白");
     expect(screen.getByText(/主角 · DRAFT/)).toBeInTheDocument();
     expect(screen.getByText("MAJOR")).toBeInTheDocument();
-    expect(screen.getByTestId("acd-entry-id")).toHaveTextContent("codex:character:shen");
-    expect(screen.getByTestId("acd-facts")).toHaveTextContent("基本信息");
-    expect(screen.getByTestId("acd-facts")).toHaveTextContent("角色定位");
+    // EntryFacts sidebar is gone — identity lives in the CodexDetail dhead.
+    expect(screen.getByTestId("acd-kind-badge")).toHaveTextContent("CHARACTER");
+    expect(screen.queryByTestId("acd-entry-id")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("acd-facts")).not.toBeInTheDocument();
+    expect(document.querySelector(".dhead .davatar")).toHaveTextContent("沈");
+    expect(document.querySelector(".verbadge .acd-major-badge")).toHaveTextContent("MAJOR");
 
     fireEvent.click(screen.getByTestId("acd-filter-world-rule"));
     expect(screen.getByTestId("acd-filter-world-rule")).toHaveAttribute("aria-pressed", "true");
@@ -521,7 +524,7 @@ describe("ArchitectCodexDraftPanel", () => {
     ).toBeTruthy();
   });
 
-  it("shows the entry id in the facts column and places description/notes after character data", () => {
+  it("places the envelope fields after character data (EntryFacts sidebar is gone)", () => {
     render(
       <ArchitectCodexDraftPanel
         entries={entries}
@@ -531,10 +534,12 @@ describe("ArchitectCodexDraftPanel", () => {
       />,
     );
 
-    const entryId = screen.getByTestId("acd-entry-id");
-    expect(entryId).toHaveClass("acd-entry-id-value");
-    expect(entryId).toHaveTextContent("codex:character:shen");
-    expect(entryId.closest(".acd-facts")).not.toBeNull();
+    // EntryFacts sidebar removed — kind/version identity lives in the dhead
+    // badges; envelope tags moved into the 信封字段 block.
+    expect(screen.queryByTestId("acd-entry-id")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("acd-facts")).not.toBeInTheDocument();
+    expect(screen.getByTestId("acd-kind-badge")).toHaveTextContent("CHARACTER");
+    expect(screen.getByTestId("acd-top-level-fields")).toHaveTextContent("信封字段");
 
     const constraints = screen.getByTestId("acd-behavioral-constraints");
     const metadata = screen.getByTestId("acd-top-level-fields");
@@ -543,7 +548,7 @@ describe("ArchitectCodexDraftPanel", () => {
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it("readOnly renders the structured character board and never fires onChange", () => {
+  it("readOnly renders the disabled character form and never fires onChange", () => {
     const onChange = vi.fn();
     render(
       <ArchitectCodexDraftPanel
@@ -563,16 +568,25 @@ describe("ArchitectCodexDraftPanel", () => {
       "data-mode",
       "view",
     );
-    expect(screen.getByTestId("acd-name-output")).toHaveTextContent("沈白");
-    expect(screen.queryByTestId("acd-name-input")).not.toBeInTheDocument();
+    // Same form as edit mode: the name control is always the input, locked
+    // via the disabled fieldset — there is no separate reading board.
+    const nameInput = screen.getByTestId("acd-name-input");
+    expect(nameInput).toHaveValue("沈白");
+    expect(nameInput).toBeDisabled();
+    expect(screen.queryByTestId("acd-name-output")).not.toBeInTheDocument();
     expect(screen.getByTestId("acd-detail-fieldset")).toBeDisabled();
-    expect(screen.getByText("叙事锚点")).toBeInTheDocument();
-    expect(document.querySelector(".acd-current-state")).toBeInTheDocument();
-    expect(document.querySelector(".acd-growth-current-state")).toBeInTheDocument();
+    expect(document.querySelector(".acd-detail-status.locked")).toHaveTextContent("阅读态");
+    const currentState = document.querySelector(
+      '[data-semantic-field="data.currentState"] input',
+    );
+    expect(currentState).not.toBeNull();
+    expect(currentState).toBeDisabled();
+    expect(document.querySelector(".acd-read-field")).toBeNull();
+    fireEvent.change(nameInput, { target: { value: "沈白改名" } });
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("aligns both motivation columns and uses canonical currentState in the growth summary", async () => {
+  it("locked motivation mcards and canonical currentState come from the disabled form", () => {
     const selected = entries[0]!;
     if (selected.kind !== "character") throw new Error("expected character fixture");
     const alignedEntries = ArchitectCodexEntriesSchema.parse([
@@ -587,7 +601,7 @@ describe("ArchitectCodexDraftPanel", () => {
           },
           growthArc: {
             ...selected.data.growthArc,
-            currentStage: "不应继续显示的旧阶段",
+            currentStage: "成长阶段文本",
           },
         },
       },
@@ -602,29 +616,27 @@ describe("ArchitectCodexDraftPanel", () => {
       />,
     );
 
-    const motivationGrid = document.querySelector(".acd-motivation-grid");
-    expect(motivationGrid).not.toBeNull();
-    expect(motivationGrid!.querySelectorAll(".acd-read-prose")).toHaveLength(2);
-    expect(within(motivationGrid as HTMLElement).getByText("表层动机内容")).toBeInTheDocument();
-    expect(within(motivationGrid as HTMLElement).getByText("隐藏动机内容")).toBeInTheDocument();
+    const motiv = document.querySelector(".motiv");
+    expect(motiv).not.toBeNull();
+    const mcards = motiv!.querySelectorAll(".mcard");
+    expect(mcards).toHaveLength(2);
+    const surface = within(mcards[0] as HTMLElement).getByLabelText("表层动机");
+    const hidden = within(mcards[1] as HTMLElement).getByLabelText("里层动机");
+    expect(surface).toHaveValue("表层动机内容");
+    expect(hidden).toHaveValue("隐藏动机内容");
+    expect(surface).toBeDisabled();
+    expect(hidden).toBeDisabled();
 
-    const growth = document.querySelector(".acd-growth-current-state");
-    expect(growth).toHaveClass("acd-current-state");
-    expect(growth).toHaveClass("acd-read-field");
-    expect(within(growth as HTMLElement).getByText("当前状态")).toBeInTheDocument();
-    expect(growth).toHaveTextContent("顶部唯一状态");
-    expect(growth).not.toHaveTextContent("不应继续显示的旧阶段");
-
-    const { readFileSync } = await import("node:fs");
-    const { dirname, join } = await import("node:path");
-    const { fileURLToPath } = await import("node:url");
-    const css = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), "codex-draft-panel.css"),
-      "utf8",
+    const stateHost = document.querySelector(
+      '[data-semantic-field="data.currentState"]',
     );
-    expect(css).toMatch(
-      /\.acd-motivation-grid\s*>\s*\.acd-read-prose\s*\{[^}]*margin-top:\s*12px[^}]*padding-top:\s*12px[^}]*border-top:\s*1px solid var\(--border-subtle\)/s,
+    expect(stateHost).not.toBeNull();
+    expect(within(stateHost as HTMLElement).getByLabelText("当前状态")).toHaveValue(
+      "顶部唯一状态",
     );
+    // growthArc.currentStage stays in its own 当前阶段 control — the canonical
+    // currentState field never borrows the stale stage value.
+    expect(screen.getByLabelText("当前阶段")).toHaveValue("成长阶段文本");
   });
 
   it("locked name marker requires matching entryId (foreign name marker ignored)", () => {
@@ -645,8 +657,12 @@ describe("ArchitectCodexDraftPanel", () => {
         }}
       />,
     );
-    const nameOut = screen.getByTestId("acd-name-output");
+    // Foreign entryId: the name host (the .acd-entry-name wrapper) exists but
+    // never latches the marker classes, and no card is portaled in.
+    const nameOut = document.querySelector(".acd-entry-name");
+    expect(nameOut).not.toBeNull();
     expect(nameOut).not.toHaveClass("is-semantic-target");
+    expect(nameOut).not.toHaveClass("acd-marker-host");
     expect(nameOut).not.toHaveAttribute("data-marker-issue-id");
     expect(screen.queryByTestId("foreign-name-marker")).not.toBeInTheDocument();
 
@@ -665,10 +681,15 @@ describe("ArchitectCodexDraftPanel", () => {
         }}
       />,
     );
-    const nameOwn = screen.getByTestId("acd-name-output");
+    const nameOwn = document.querySelector(".acd-entry-name");
+    expect(nameOwn).not.toBeNull();
     expect(nameOwn).toHaveClass("is-semantic-target");
+    expect(nameOwn).toHaveClass("acd-marker-host");
     expect(nameOwn).toHaveAttribute("data-marker-issue-id", "issue-own");
-    expect(screen.getByTestId("own-name-marker")).toBeInTheDocument();
+    // The card portals into a slot appended to the real field host.
+    const slot = nameOwn!.querySelector(".acd-marker-card-slot");
+    expect(slot).not.toBeNull();
+    expect(within(slot as HTMLElement).getByTestId("own-name-marker")).toBeInTheDocument();
   });
 
   it("keeps the real name marker card attached in edit mode", () => {
@@ -687,18 +708,27 @@ describe("ArchitectCodexDraftPanel", () => {
       />,
     );
 
+    // data-semantic-field lives on the .acd-entry-name wrapper (the host),
+    // not on the input itself.
     const input = screen.getByTestId("acd-name-input");
-    expect(input).toHaveAttribute("data-semantic-field", "name");
     const host = input.closest<HTMLElement>(".acd-entry-name");
     if (!host) throw new Error("expected editable name marker host");
-    expect(host).toHaveClass("acd-read-field-marker");
+    expect(host).toHaveAttribute("data-semantic-field", "name");
+    expect(host).toHaveClass("is-semantic-target");
+    expect(host).toHaveClass("acd-marker-host");
+    expect(host).not.toHaveClass("acd-read-field-marker");
     expect(host).toHaveAttribute("data-marker-issue-id", "issue-edit-name");
-    expect(within(host).getByTestId("edit-name-marker")).toBeInTheDocument();
+    const slot = host.querySelector(".acd-marker-card-slot");
+    expect(slot).not.toBeNull();
+    expect(within(slot as HTMLElement).getByTestId("edit-name-marker")).toBeInTheDocument();
   });
 
-  it("readOnly character board hosts every CODEX_CHARACTER_SEMANTIC_FIELDS target", () => {
+  it("readOnly disabled form hosts every CODEX_CHARACTER_SEMANTIC_FIELDS target", () => {
     // Contract: marker/reviser may only target these scalars — each needs a
     // visible host. Array fields must not invent data-semantic-field markers.
+    // The hosts live in the shared edit form, so they exist identically when
+    // the fieldset is disabled; legacyRoleContent needs a migrated entry with
+    // non-empty legacy content.
     const required = [
       "name",
       "description",
@@ -709,9 +739,18 @@ describe("ArchitectCodexDraftPanel", () => {
       "data.contrastDetail",
       "data.legacyRoleContent",
     ] as const;
+    const migrated = ArchitectCodexEntriesSchema.parse([
+      {
+        id: "codex:character:shen",
+        name: "沈白",
+        kind: "character",
+        source: "migrated",
+        data: { ...characterData, legacyRoleContent: "迁移原文" },
+      },
+    ]);
     render(
       <ArchitectCodexDraftPanel
-        entries={entries}
+        entries={migrated}
         selectedId="codex:character:shen"
         onSelect={() => {}}
         onChange={() => {}}
@@ -719,6 +758,7 @@ describe("ArchitectCodexDraftPanel", () => {
       />,
     );
     const detail = screen.getByTestId("acd-detail-fieldset");
+    expect(detail).toBeDisabled();
     for (const field of required) {
       expect(
         detail.querySelector(`[data-semantic-field="${field}"]`),
@@ -729,7 +769,7 @@ describe("ArchitectCodexDraftPanel", () => {
     ).toBeNull();
   });
 
-  it("readOnly generic entries render a structured definition board", () => {
+  it("readOnly secret entries render the disabled secret form", () => {
     const onChange = vi.fn();
     render(
       <ArchitectCodexDraftPanel
@@ -740,13 +780,20 @@ describe("ArchitectCodexDraftPanel", () => {
         readOnly
       />,
     );
-    expect(screen.getByText("定义")).toBeInTheDocument();
-    expect(screen.queryByTestId("secret-reveal-schedule")).not.toBeInTheDocument();
-    expect(screen.getByText("真凶是内应")).toBeInTheDocument();
+    // Locked = the same SecretDraftForm under a disabled fieldset, not a
+    // separate 定义 reading board.
+    expect(screen.queryByText("定义")).not.toBeInTheDocument();
+    expect(screen.getByTestId("acd-detail-fieldset")).toBeDisabled();
+    expect(screen.getByTestId("secret-draft-form")).toBeInTheDocument();
+    const text = screen.getByTestId("secret-text");
+    expect(text).toHaveValue("真凶是内应");
+    expect(text).toBeDisabled();
+    expect(screen.getByTestId("secret-reveal-schedule")).toBeDisabled();
+    fireEvent.change(text, { target: { value: "改动" } });
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("CSS layout uses draft-viewer container bands 519/520/759/760 (not viewport)", async () => {
+  it("CSS layout uses draft-viewer container bands 759/760 (not viewport)", async () => {
     const { readFileSync } = await import("node:fs");
     const { dirname, join } = await import("node:path");
     const { fileURLToPath } = await import("node:url");
@@ -755,24 +802,23 @@ describe("ArchitectCodexDraftPanel", () => {
       "codex-draft-panel.css",
     );
     const cssText = readFileSync(cssPath, "utf8");
-    const workspaceStart = cssText.indexOf("Codex draft workspace");
-    expect(workspaceStart).toBeGreaterThanOrEqual(0);
-    const workspaceCss = cssText.slice(workspaceStart);
+
+    // The old workspace section and the 519/520 bands are gone.
+    expect(cssText).not.toContain("Codex draft workspace");
+    expect(cssText).not.toContain("@container draft-viewer (max-width: 519px)");
+    expect(cssText).not.toContain("(min-width: 520px)");
 
     // Standard draft-viewer container contract bands
-    expect(cssText).toContain("@container draft-viewer (max-width: 519px)");
-    expect(cssText).toContain(
-      "@container draft-viewer (min-width: 520px) and (max-width: 759px)",
-    );
+    expect(cssText).toContain("@container draft-viewer (max-width: 759px)");
     expect(cssText).toContain("@container draft-viewer (min-width: 760px)");
 
-    // Default + narrow bands: single column
+    // Default (narrow): single column
     expect(cssText).toMatch(
       /\.architect-codex-draft-panel\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s,
     );
 
     // Wide (>=760cqi): catalogue ledger | open document proportions.
-    expect(workspaceCss).toMatch(
+    expect(cssText).toMatch(
       /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?grid-template-columns:\s*minmax\(210px,\s*27%\)\s+minmax\(0,\s*1fr\)/,
     );
 
@@ -784,7 +830,7 @@ describe("ArchitectCodexDraftPanel", () => {
 
     // Wide list/detail panes are independent scroll owners; narrow layouts
     // remain a single natural-height flow owned by the Workshop canvas.
-    expect(workspaceCss).toMatch(
+    expect(cssText).toMatch(
       /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.architect-codex-draft-panel\s*\{[^}]*height:\s*100%[\s\S]*?\.acd-list,\s*\.acd-detail\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/s,
     );
 
@@ -808,29 +854,30 @@ describe("ArchitectCodexDraftPanel", () => {
     );
     const cssText = readFileSync(cssPath, "utf8");
 
-    // The Workshop frame is the only card. Codex is a continuous ledger /
-    // document surface with independent scroll ownership at wide widths.
-    const workspaceStart = cssText.indexOf("Codex draft workspace");
-    expect(workspaceStart).toBeGreaterThanOrEqual(0);
-    const workspaceCss = cssText.slice(workspaceStart);
-    expect(workspaceCss).toMatch(
-      /\.architect-codex-draft-panel\s*\{[^}]*gap:\s*0[^}]*margin:\s*0/s,
+    // The Workshop frame is the only card. The panel is a flat split with no
+    // card shells on either pane; the form skin lives in CodexDetail.css.
+    expect(cssText).toMatch(
+      /\.architect-codex-draft-panel\s*\{[^}]*gap:\s*0[^}]*background:\s*transparent/s,
     );
-    expect(workspaceCss).toMatch(
-      /\.acd-list,\s*\.acd-detail\s*\{[^}]*border:\s*0[^}]*border-radius:\s*0[^}]*background:\s*transparent[^}]*box-shadow:\s*none/s,
-    );
-    expect(workspaceCss).toMatch(
+    // The ledger keeps a hairline divider; neither pane is a radius/background
+    // card shell.
+    expect(cssText).toMatch(
       /\.acd-list\s*\{[^}]*border-right:\s*1px solid var\(--border-subtle\)/s,
     );
-    expect(workspaceCss).toMatch(
-      /\.acd-detail-layout\s*\{[^}]*display:\s*block[\s\S]*?@container\s+draft-viewer\s*\(\s*min-width:\s*1040px\s*\)\s*\{[\s\S]*?\.acd-detail-layout\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(150px,\s*190px\)/s,
-    );
-    expect(workspaceCss).toMatch(
+    expect(cssText).not.toMatch(/\.acd-list\s*\{[^}]*border-radius/s);
+    expect(cssText).not.toMatch(/\.acd-detail\s*\{[^}]*border-radius/s);
+    // Wide band: each pane owns its scrollport.
+    expect(cssText).toMatch(
       /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?\.acd-list,\s*\.acd-detail\s*\{[^}]*overflow-y:\s*auto/s,
     );
-    expect(workspaceCss).toMatch(
-      /\[data-mode='edit'\]\s+\.codex-detail-panel\s+\.block\s*\{[^}]*border:\s*0[^}]*border-top:\s*1px solid var\(--border-subtle\)[^}]*border-radius:\s*0[^}]*background:\s*transparent/s,
+    // Narrow band: the divider moves from the side to the bottom edge.
+    expect(cssText).toMatch(
+      /@container\s+draft-viewer\s*\(\s*max-width:\s*759px\s*\)\s*\{[\s\S]*?\.acd-list\s*\{[^}]*border-right:\s*0[^}]*border-bottom:\s*1px solid var\(--border-subtle\)/s,
     );
+    // The EntryFacts side rail and the draft block overrides are gone — form
+    // blocks are skinned entirely by CodexDetail.css.
+    expect(cssText).not.toContain("acd-detail-layout");
+    expect(cssText).not.toContain(".codex-detail-panel .block");
   });
 
   it("locates entryId+field hosts and applies is-semantic-target", () => {
@@ -864,8 +911,11 @@ describe("ArchitectCodexDraftPanel", () => {
       />,
     );
 
-    const nameHost = screen.getByTestId("acd-name-input");
-    expect(nameHost).toHaveAttribute("data-semantic-field", "name");
+    const nameHost = document.querySelector(
+      '[data-codex-entry-id="codex:character:shen"] [data-semantic-field="name"]',
+    );
+    expect(nameHost).not.toBeNull();
+    expect(nameHost).toHaveClass("acd-entry-name");
     expect(nameHost).toHaveClass("is-semantic-target");
     expect(screen.getByTestId("acd-detail-fieldset")).toHaveAttribute(
       "data-codex-entry-id",
@@ -932,7 +982,7 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
     expect(ArchitectCodexEntriesSchema.safeParse(next).success).toBe(true);
   });
 
-  it("puts description/notes last on the read-only board without editable controls", () => {
+  it("keeps description/notes last as disabled controls on the read-only form", () => {
     const onChange = vi.fn();
     render(
       <ArchitectCodexDraftPanel
@@ -944,17 +994,23 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
       />,
     );
 
-    expect(screen.queryByTestId("acd-description-input")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("acd-notes-input")).not.toBeInTheDocument();
-    const metadata = screen.getByText("描述 · 备注").closest("section");
-    const growth = document.querySelector(".acd-growth-current-state");
-    expect(metadata).not.toBeNull();
-    expect(growth).not.toBeNull();
+    // Locked = same envelope controls under the disabled fieldset, not a
+    // separate read-only metadata section.
+    const description = screen.getByTestId("acd-description-input");
+    const notes = screen.getByTestId("acd-notes-input");
+    expect(description).toHaveValue("外冷内热的仵作");
+    expect(notes).toHaveValue("第三章揭示身世");
+    expect(description).toBeDisabled();
+    expect(notes).toBeDisabled();
+
+    // The 信封字段 block still follows the generated character structure.
+    const metadata = screen.getByTestId("acd-top-level-fields");
+    expect(metadata).toHaveTextContent("信封字段");
+    const constraints = screen.getByTestId("acd-behavioral-constraints");
     expect(
-      growth!.compareDocumentPosition(metadata!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      constraints.compareDocumentPosition(metadata) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.getByText("外冷内热的仵作")).toBeInTheDocument();
-    expect(screen.getByText("第三章揭示身世")).toBeInTheDocument();
+    fireEvent.change(description, { target: { value: "改动" } });
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -1218,15 +1274,19 @@ describe("ArchitectCodexDraftPanel kind grouping + roles home", () => {
       container.querySelectorAll(".acd-kind-head"),
     ).map((el) => el.textContent);
     expect(headers).toEqual([
-      "角色 character · 1",
-      "世界规则 world_rule · 1",
-      "金手指 cheat · 1",
-      "术语 glossary · 1",
-      "秘密 secret · 1",
+      "角色1",
+      "世界规则1",
+      "金手指1",
+      "术语1",
+      "秘密1",
     ]);
+    // Header = kind icon + 中文名 + count pill (no latin kind suffix).
+    const head = container.querySelector(".acd-kind-head");
+    expect(head!.querySelector(".acd-kind-ic svg")).not.toBeNull();
+    expect(head!.querySelector(".acd-ct")).toHaveTextContent("1");
   });
 
-  it("character rows show avatar + name + role/state/location summary", () => {
+  it("character rows show kind icon + name + role/state/location summary", () => {
     const rich = ArchitectCodexEntriesSchema.parse([
       {
         id: "codex:character:shen",
@@ -1248,12 +1308,15 @@ describe("ArchitectCodexDraftPanel kind grouping + roles home", () => {
       />,
     );
     const row = screen.getByTestId("acd-row-codex:character:shen");
-    expect(row.querySelector(".acd-avatar")).toHaveTextContent("沈");
+    // .acd-avatar is gone — every row leads with the kind icon.
+    expect(row.querySelector(".acd-avatar")).toBeNull();
+    expect(row.querySelector(".acd-row-ic svg")).not.toBeNull();
+    expect(row.querySelector(".acd-row-name")).toHaveTextContent("沈照川");
     expect(row.querySelector(".acd-row-summary")).toHaveTextContent(
       "主角 · 灵根被封 · 沧澜城",
     );
     expect(container.querySelector(".acd-kind-head")).toHaveTextContent(
-      "角色 character · 1",
+      "角色1",
     );
   });
 
@@ -1277,12 +1340,14 @@ describe("ArchitectCodexDraftPanel kind grouping + roles home", () => {
     expect(summary!.textContent).not.toContain("·");
   });
 
-  it("non-character rows stay compact (icon + name + kind line, no avatar/summary)", () => {
+  it("non-character rows stay compact (icon + name only, no avatar/summary/kind line)", () => {
     renderPanel();
     const row = screen.getByTestId("acd-row-codex:world_rule:ceiling");
     expect(row.querySelector(".acd-avatar")).toBeNull();
     expect(row.querySelector(".acd-row-summary")).toBeNull();
-    expect(row.querySelector(".acd-row-kind")).toHaveTextContent("世界规则 · world_rule");
+    expect(row.querySelector(".acd-row-kind")).toBeNull();
+    expect(row.querySelector(".acd-row-ic svg")).not.toBeNull();
+    expect(row.querySelector(".acd-row-name")).toHaveTextContent("战力天花板");
   });
 
   it("revisionLocked freezes the whole mutation surface (fieldset disabled)", () => {
