@@ -445,6 +445,7 @@ export function CanvasView({
           key={current.bookId}
           bookId={current.bookId}
           bookTitle={current.bookTitle}
+          targetChapters={current.targetChapters}
           onClose={() => setCodexOpen(false)}
           requestedProposalId={
             requestedCodex && requestedCodex.bookId === current.bookId

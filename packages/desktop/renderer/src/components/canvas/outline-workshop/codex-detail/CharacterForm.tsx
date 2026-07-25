@@ -22,6 +22,8 @@ export interface CharacterFormProps {
    * passes true only for migrated entries with non-empty legacy content.
    */
   readonly showLegacyRoleContent?: boolean
+  /** Planned total chapters (bible) — forwarded to GrowthArc's milestone track. */
+  readonly plannedChapters?: number | undefined
 }
 
 type CharacterRole = CharacterCodexEntry['data']['role']
@@ -34,7 +36,7 @@ const ROLE_OPTIONS: readonly { value: CharacterRole; label: string }[] = [
   { value: 'mentioned', label: '提及' },
 ]
 
-export function CharacterForm({ data, onChange, showLegacyRoleContent = true }: CharacterFormProps) {
+export function CharacterForm({ data, onChange, showLegacyRoleContent = true, plannedChapters }: CharacterFormProps) {
   const patch = useCallback(
     (next: Partial<CharacterCodexEntry['data']>) => {
       onChange({ ...data, ...next })
@@ -185,6 +187,7 @@ export function CharacterForm({ data, onChange, showLegacyRoleContent = true }: 
           <GrowthArc
             value={data.growthArc}
             onChange={(growthArc) => patch({ growthArc })}
+            plannedChapters={plannedChapters}
           />
         </div>
       </div>

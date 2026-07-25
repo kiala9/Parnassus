@@ -32,6 +32,8 @@ export interface CodexDetailProps {
   readonly onClose?: () => void
   /** Reports unsaved-edit state up so the screen can guard navigation. */
   readonly onDirtyChange?: (dirty: boolean) => void
+  /** Planned total chapters (bible) — forwarded to CharacterForm's GrowthArc. */
+  readonly plannedChapters?: number | undefined
 }
 
 const SOURCE_LABELS = {
@@ -97,7 +99,7 @@ function toEnvelopeBase(entry: CodexEntry): EnvelopeBase {
   }
 }
 
-export function CodexDetail({ bookId, entry, onClose, onDirtyChange }: CodexDetailProps) {
+export function CodexDetail({ bookId, entry, onClose, onDirtyChange, plannedChapters }: CodexDetailProps) {
   const { upsert, remove } = useCodex(bookId)
   const [draft, setDraft] = useState<CodexEntry>(entry)
   const [dirty, setDirty] = useState(false)
@@ -188,6 +190,7 @@ export function CodexDetail({ bookId, entry, onClose, onDirtyChange }: CodexDeta
         <CharacterForm
           data={(draft as CharacterCodexEntry).data}
           onChange={(data) => patch({ data } as Partial<CodexEntry>)}
+          plannedChapters={plannedChapters}
         />
       )}
       {draft.kind === 'world_rule' && (

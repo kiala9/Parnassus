@@ -628,6 +628,60 @@
   font: 500 10px var(--font-sans);
 }
 
+/* 量程标注（里程碑章节 label 右侧：1 — N，N = bible 计划章数或启发式上限） */
+.codex-detail-panel .arctrack-range {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0.04em;
+}
+
+/* 空态：不出裸轨道线，给虚线引导框 */
+.codex-detail-panel .arctrack-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 16px 12px;
+  border: 1px dashed var(--border-default);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+}
+
+.codex-detail-panel .arctrack-empty:hover {
+  border-color: var(--brand-border);
+  color: var(--brand-hover);
+}
+
+.codex-detail-panel .arctrack-empty:hover .add-dot {
+  border-color: var(--brand-border);
+  color: var(--brand-hover);
+}
+
+.codex-detail-panel .arctrack-empty-text {
+  font: 500 11.5px var(--font-sans);
+  color: var(--text-3);
+}
+
+.codex-detail-panel .arctrack-empty-hint {
+  font: 400 9.5px var(--font-mono);
+  letter-spacing: 0.03em;
+}
+
+/* 滑块热区外扩（视觉 12px，可点 24px） */
+.codex-detail-panel .arcdot-slider {
+  position: relative;
+}
+
+.codex-detail-panel .arcdot-slider::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+}
+
 .codex-detail-panel .constraint {
   border: 0;
   border-left: 2px solid var(--status-warn);

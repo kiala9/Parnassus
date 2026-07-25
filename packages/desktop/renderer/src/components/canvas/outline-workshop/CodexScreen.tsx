@@ -13,6 +13,8 @@ export interface CodexScreenProps {
   readonly bookId: string
   readonly bookTitle: string
   readonly onClose: () => void
+  /** Planned total chapters from the book binding — drives the GrowthArc milestone track range. */
+  readonly targetChapters?: number
   /**
    * Confirmation prompt shown before discarding unsaved detail edits.
    * Defaults to window.confirm; tests inject a deterministic stub.
@@ -100,6 +102,7 @@ export function CodexScreen({
   bookId,
   bookTitle,
   onClose,
+  targetChapters,
   confirmDiscard,
   requestedProposalId = null,
   requestedProposalToken = null,
@@ -303,7 +306,7 @@ export function CodexScreen({
           ) : proposals.selectedId && (proposals.busy || !proposals.detail) ? (
             <div className="codex-screen-loading">读取待审变更…</div>
           ) : selectedEntry ? (
-            <CodexDetail bookId={bookId} entry={selectedEntry} onDirtyChange={setDetailDirty} />
+            <CodexDetail bookId={bookId} entry={selectedEntry} onDirtyChange={setDetailDirty} plannedChapters={targetChapters} />
           ) : (
             !loading && (entries.length > 0 || proposals.pendingCount > 0) && (
               <div className="codex-detail-empty">

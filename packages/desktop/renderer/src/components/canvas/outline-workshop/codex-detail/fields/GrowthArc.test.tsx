@@ -146,4 +146,39 @@ describe("GrowthArc", () => {
     fireEvent.keyDown(slider, { key: "ArrowLeft" });
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it("uses the bible planned chapter count as the track range", () => {
+    const { container } = render(
+      <GrowthArc value={arc} onChange={() => {}} plannedChapters={300} />,
+    );
+    const slider = screen.getByRole("slider", { name: "拖动调整 CH.30" });
+    expect(slider.getAttribute("aria-valuemax")).toBe("300");
+    expect(screen.getByText("1 — 300")).toBeDefined();
+    const miles = [...container.querySelectorAll<HTMLElement>(".arcmile")];
+    const last = miles[miles.length - 1]!;
+    // CH.30 of 300 → (30-1)/(300-1) ≈ 9.7%
+    expect(parseFloat(last.style.left)).toBeGreaterThan(9.5);
+    expect(parseFloat(last.style.left)).toBeLessThan(9.9);
+  });
+
+  it("never squeezes the range below an out-of-plan milestone", () => {
+    const big = { ...arc, milestoneChapters: [1, 500] };
+    render(<GrowthArc value={big} onChange={() => {}} plannedChapters={300} />);
+    const slider = screen.getByRole("slider", { name: "拖动调整 CH.500" });
+    expect(slider.getAttribute("aria-valuemax")).toBe("500");
+  });
+
+  it("shows a dashed empty-state add control instead of a bare track", () => {
+    const onChange = vi.fn();
+    const empty = { ...arc, milestoneChapters: [] };
+    const { container } = render(
+      <GrowthArc value={empty} onChange={onChange} plannedChapters={300} />,
+    );
+    expect(container.querySelector(".arctrack-empty")).not.toBeNull();
+    expect(container.querySelector(".arctrack-line")).toBeNull();
+    expect(screen.getByText(/全书计划 300 章/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /加里程碑/ }));
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(onChange.mock.calls[0]?.[0].milestoneChapters).toEqual([1]);
+  });
 });
