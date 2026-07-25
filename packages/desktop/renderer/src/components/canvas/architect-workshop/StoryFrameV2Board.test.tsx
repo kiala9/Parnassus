@@ -624,10 +624,13 @@ describe('StoryFrameV2Board', () => {
       /\.sf-v2-locator-rail::before\s*\{[^}]*inset:\s*-18px 0[^}]*ellipse 86% 82% at 58%[^}]*filter:\s*blur\(7px\)/s,
     )
     expect(cssText).toMatch(
-      /\.sf-v2-locator-rail\[data-active-card='conflict_stakes'\]\s*\{[^}]*--sf-v2-rail-glow:\s*var\(--accent-amber\)/s,
+      /\.sf-v2-board\s*\{[^}]*--sf-v2-conflict-accent:\s*color-mix\(in srgb, var\(--brand\) 86%, var\(--accent-red\)\)/s,
     )
     expect(cssText).toMatch(
-      /\.sf-v2-conflict-main \[data-sf-field='coreConflict'\]\s*\{[^}]*border-left:\s*2px solid var\(--accent-amber\)/s,
+      /\.sf-v2-locator-rail\[data-active-card='conflict_stakes'\]\s*\{[^}]*--sf-v2-rail-glow:\s*color-mix\(\s*in srgb,\s*var\(--sf-v2-conflict-accent\) 68%,\s*var\(--color-sidebar\)\s*\)/s,
+    )
+    expect(cssText).toMatch(
+      /\.sf-v2-conflict-main \[data-sf-field='coreConflict'\]\s*\{[^}]*border-left:\s*2px solid var\(--sf-v2-conflict-accent\)/s,
     )
     expect(cssText).toMatch(
       /\.sf-v2-locator-rail\s*\{[^}]*overflow:\s*visible[^}]*clip-path:\s*inset\(-28px 0\)/s,

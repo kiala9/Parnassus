@@ -4,6 +4,7 @@
  * only scroll owner. */
 
 .sf-v2-board {
+  --sf-v2-conflict-accent: color-mix(in srgb, var(--brand) 86%, var(--accent-red));
   display: flex;
   width: calc(100% + 26px);
   min-width: 0;
@@ -69,7 +70,11 @@
 }
 
 .sf-v2-locator-rail[data-active-card='conflict_stakes'] {
-  --sf-v2-rail-glow: var(--accent-amber);
+  --sf-v2-rail-glow: color-mix(
+    in srgb,
+    var(--sf-v2-conflict-accent) 68%,
+    var(--color-sidebar)
+  );
 }
 
 .sf-v2-locator-rail[data-active-card='ending_objective'] {
@@ -372,7 +377,7 @@
 
 .sf-v2-conflict-main [data-sf-field='coreConflict'] {
   padding: 2px 0 3px 12px;
-  border-left: 2px solid var(--accent-amber);
+  border-left: 2px solid var(--sf-v2-conflict-accent);
 }
 
 .sf-v2-conflict-main [data-sf-field='coreConflict'] .sf-v2-field-label {
