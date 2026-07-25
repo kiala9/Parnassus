@@ -643,6 +643,15 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).toContain('.sf-v2-marker-card-slot')
     expect(cssText).toContain('.sf-v2-entry-id-pill')
     expect(cssText).toContain('.sf-v2-readonly-value')
+    expect(cssText).toMatch(
+      /\.sf-v2-textarea\s*\{[^}]*height:\s*auto[^}]*field-sizing:\s*content[^}]*overflow-wrap:\s*anywhere/s,
+    )
+    expect(cssText).toMatch(
+      /\.sf-v2-input,\s*\.sf-v2-textarea\s*\{[^}]*border:\s*0[^}]*background:\s*transparent/s,
+    )
+    expect(cssText).not.toMatch(
+      /\.sf-v2-input,\s*\.sf-v2-textarea\s*\{[^}]*border-bottom:/s,
+    )
     expect(cssText).not.toContain('.sf-v2-reading-topline')
     expect(cssText).toContain("[data-sf-field='stakes']")
     expect(cssText).toContain('.sf-v2-stage-track [data-sf-field]')

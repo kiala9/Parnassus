@@ -1462,12 +1462,10 @@
   padding-right:min(48%,172px);
 }
 .aw-volume-heading{min-width:0;flex:1}
-.aw-volume-heading > strong,
-.aw-volume-inline-title{
+.aw-volume-heading > strong{
   display:block;overflow:hidden;color:var(--text-1);
   font:650 10.5px/1.1 var(--font-serif);white-space:nowrap;text-overflow:ellipsis;
 }
-.aw-volume-inline-title,
 .aw-volume-inline-block{
   box-sizing:border-box;width:100%;min-width:0;
   margin:0;padding:0;border:0;border-radius:0;
@@ -1478,7 +1476,6 @@
   overflow:hidden;resize:none;field-sizing:content;
   overflow-wrap:anywhere;white-space:pre-wrap;
 }
-.aw-volume-inline-title:focus,
 .aw-volume-inline-block:focus{
   box-shadow:inset 0 -1px 0 var(--brand);
 }

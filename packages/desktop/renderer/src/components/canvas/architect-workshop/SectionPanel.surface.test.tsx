@@ -620,7 +620,10 @@ title: 潮起
       />,
     )
     expect(container.querySelector('.aw-volume-workshop')).not.toBeNull()
-    expect(screen.getByLabelText('V001 标题')).toHaveValue('潮起')
+    expect(screen.queryByLabelText('V001 标题')).not.toBeInTheDocument()
+    expect(
+      container.querySelector('[data-volume-id="V001"] .aw-volume-selector-title'),
+    ).toHaveTextContent('潮起')
     expect(container.querySelector('.aw-cm-host')).toBeNull()
     expect(onEditChange).toHaveBeenCalledTimes(1)
     const emitted = onEditChange.mock.calls[0]?.[1] as string

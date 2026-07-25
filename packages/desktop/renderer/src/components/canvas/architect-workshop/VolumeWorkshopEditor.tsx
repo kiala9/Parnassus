@@ -573,9 +573,8 @@ function VolumeDraftFields({
 }
 
 /** Shared read/edit volume panel — same visual hierarchy (inline WYSIWYG).
- *  Read mode takes its identity from the reel spine; edit mode retains the
- *  title/id header because the title still needs a writable field. Narrative
- *  metadata lives in the scrollable body and every semantic field has one anchor. */
+ *  The reel spine owns volume identity in both modes, leaving the focused panel
+ *  entirely to narrative content. Every semantic field still has one anchor. */
 function VolumeInlinePanel({
   volume,
   index,
@@ -620,21 +619,6 @@ function VolumeInlinePanel({
 
   return (
     <>
-      {editing ? (
-        <header className="aw-volume-panel-head">
-          <span className="aw-volume-heading">
-            <input
-              className="aw-volume-inline-title"
-              aria-label={`${volume.id} 标题`}
-              data-semantic-field="title"
-              value={volume.title}
-              required
-              onChange={(event) => onUpdateField('title', event.target.value)}
-            />
-          </span>
-          <span className="aw-volume-tone">{volume.id}</span>
-        </header>
-      ) : null}
       <div className="aw-volume-panel-body">
         <div className="aw-volume-context">
           <div className="aw-volume-block-group" data-kind="theme">
@@ -2094,7 +2078,7 @@ export function VolumeWorkshopEditor({
                     <span className="aw-volume-selector-rule" />
                     <strong
                       className="aw-volume-selector-title"
-                      data-semantic-field={disabled ? 'title' : undefined}
+                      data-semantic-field="title"
                     >
                       {volume.title || '未命名卷'}
                     </strong>

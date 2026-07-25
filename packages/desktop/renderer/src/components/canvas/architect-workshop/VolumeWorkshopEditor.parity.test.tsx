@@ -113,12 +113,13 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     )
 
     const volumeCard = container.querySelector<HTMLElement>('[data-volume-id="V001"]')!
-    expect(volumeCard.querySelector('.aw-volume-panel-head')).not.toBeNull()
+    expect(volumeCard.querySelector('.aw-volume-panel-head')).toBeNull()
     expect(volumeCard.querySelector('.aw-volume-subtitle')).toBeNull()
-    expect(volumeCard.querySelector('.aw-volume-panel-head .aw-volume-tone')).toHaveTextContent('V001')
-    expect(volumeCard.querySelector('.aw-volume-panel-head [data-semantic-field="theme"]')).toBeNull()
+    expect(volumeCard.querySelector('.aw-volume-selector-title[data-semantic-field="title"]'))
+      .toHaveTextContent('潮起')
+    expect(volumeCard.querySelectorAll('[data-semantic-field="title"]')).toHaveLength(1)
     expect(volumeCard.querySelectorAll('[data-semantic-field="emotionalArc"]')).toHaveLength(1)
-    expect(screen.getByLabelText('V001 标题')).toHaveValue('潮起')
+    expect(screen.queryByLabelText('V001 标题')).not.toBeInTheDocument()
     expect(screen.getByLabelText('V001 主题')).toHaveValue('名与遗忘。')
     expect(screen.getByLabelText('V001 情绪弧')).toHaveValue('窒息 → 反抗。')
     expect(screen.getByRole('button', { name: '上移 V001' })).toBeInTheDocument()

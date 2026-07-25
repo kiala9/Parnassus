@@ -305,28 +305,6 @@ function FieldShell(props: {
   )
 }
 
-/**
- * Keep editable prose fields sized to their actual text instead of turning a
- * Story Frame card into a fixed-height mini editor. The outer section canvas
- * remains the only scroll owner.
- */
-function useAutosizeTextArea(value: string) {
-  const ref = useRef<HTMLTextAreaElement>(null)
-
-  const resize = useCallback(() => {
-    const textarea = ref.current
-    if (!textarea) return
-    textarea.style.height = '0px'
-    textarea.style.height = `${Math.max(textarea.scrollHeight, 72)}px`
-  }, [])
-
-  useLayoutEffect(() => {
-    resize()
-  }, [resize, value])
-
-  return { ref, resize }
-}
-
 function ReadOnlyTextValue(props: {
   controlId: string
   value: string
@@ -411,7 +389,6 @@ function TextAreaField(props: {
   rows?: number
 }) {
   const id = fieldControlId(props.idPrefix, props.cardId, props.field)
-  const { ref, resize } = useAutosizeTextArea(props.value)
   return (
     <FieldShell
       cardId={props.cardId}
@@ -429,12 +406,10 @@ function TextAreaField(props: {
         />
       ) : (
         <textarea
-          ref={ref}
           id={id}
           className="sf-v2-textarea"
           rows={props.rows ?? 3}
           value={props.value}
-          onInput={resize}
           onChange={(e) => props.onValue(e.target.value)}
           data-testid={`sf-input-${props.cardId}-${props.field}`}
         />
