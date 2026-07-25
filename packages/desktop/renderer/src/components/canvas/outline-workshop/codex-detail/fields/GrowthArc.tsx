@@ -178,9 +178,8 @@ export function GrowthArc({ value, onChange, plannedChapters }: GrowthArcProps) 
       <div className="row-2">
         <div className="field">
           <label className="label">初始缺陷</label>
-          <input
+          <textarea
             className="inp"
-            type="text"
             value={arc.initialFlaw}
             placeholder="初始缺陷"
             onChange={(e) => patch({ initialFlaw: e.target.value })}
@@ -189,9 +188,8 @@ export function GrowthArc({ value, onChange, plannedChapters }: GrowthArcProps) 
         </div>
         <div className="field">
           <label className="label">当前阶段</label>
-          <input
+          <textarea
             className="inp"
-            type="text"
             value={arc.currentStage}
             placeholder="当前阶段"
             onChange={(e) => patch({ currentStage: e.target.value })}

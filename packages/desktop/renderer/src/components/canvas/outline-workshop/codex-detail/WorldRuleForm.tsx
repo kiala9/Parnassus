@@ -105,8 +105,7 @@ export function WorldRuleForm({ data, onChange }: WorldRuleFormProps) {
             >
               <IconX size={12} />
             </button>
-            <input
-              type="text"
+            <textarea
               value={c}
               aria-label={`约束 ${i + 1}`}
               onChange={(e) => updateConstraint(i, e.target.value)}

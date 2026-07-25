@@ -217,12 +217,11 @@ export function CharacterForm({ data, onChange, showLegacyRoleContent = true, pl
             <div className="field" data-semantic-field="data.currentLocation">
               <label className="label" htmlFor="character-current-location">
                 当前位置
-                
+
               </label>
-              <input
+              <textarea
                 id="character-current-location"
                 className="inp"
-                type="text"
                 aria-label="当前位置"
                 value={data.currentLocation ?? ''}
                 onChange={(event) => patch({ currentLocation: event.currentTarget.value })}
@@ -231,12 +230,11 @@ export function CharacterForm({ data, onChange, showLegacyRoleContent = true, pl
             <div className="field" data-semantic-field="data.currentState">
               <label className="label" htmlFor="character-current-state">
                 当前状态
-                
+
               </label>
-              <input
+              <textarea
                 id="character-current-state"
                 className="inp"
-                type="text"
                 aria-label="当前状态"
                 value={data.currentState ?? ''}
                 onChange={(event) => patch({ currentState: event.currentTarget.value })}

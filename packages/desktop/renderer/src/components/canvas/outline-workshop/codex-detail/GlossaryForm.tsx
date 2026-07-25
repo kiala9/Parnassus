@@ -46,7 +46,7 @@ export function GlossaryForm({ data, onChange }: GlossaryFormProps) {
           {rows.map(([k, v]) => (
             <div className="grow" key={k}>
               <span className="gk">{k}</span>
-              <input
+              <textarea
                 className="gv"
                 aria-label={`${k} 值`}
                 value={v}

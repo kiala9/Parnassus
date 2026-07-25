@@ -577,7 +577,7 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(screen.getByTestId("acd-detail-fieldset")).toBeDisabled();
     expect(document.querySelector(".acd-detail-status.locked")).toHaveTextContent("阅读态");
     const currentState = document.querySelector(
-      '[data-semantic-field="data.currentState"] input',
+      '[data-semantic-field="data.currentState"] :is(input, textarea)',
     );
     expect(currentState).not.toBeNull();
     expect(currentState).toBeDisabled();
