@@ -1,4 +1,4 @@
-import { useState, useCallback, type KeyboardEvent } from "react";
+import { useState, useCallback, type KeyboardEvent, type ReactNode } from "react";
 import { IconPlus, IconX } from "../../../../icons.js";
 
 interface ChipListProps {
@@ -6,9 +6,11 @@ interface ChipListProps {
   readonly values: string[];
   readonly tone?: "default" | "positive" | "danger" | "warn";
   readonly onChange: (next: string[]) => void;
+  /** Optional display renderer for chip content (stored text stays untouched). */
+  readonly renderValue?: (value: string) => ReactNode;
 }
 
-export function ChipList({ label, values, tone = "default", onChange }: ChipListProps) {
+export function ChipList({ label, values, tone = "default", onChange, renderValue }: ChipListProps) {
   const [input, setInput] = useState("");
 
   const addChip = useCallback(() => {
@@ -47,7 +49,7 @@ export function ChipList({ label, values, tone = "default", onChange }: ChipList
       <div className="chiprow">
         {values.map((v, i) => (
           <span key={`${v}-${i}`} className={`chip${tone !== "default" ? ` ${tone}` : ""}`}>
-            {v}
+            {renderValue ? renderValue(v) : v}
             <button
               type="button"
               className="x"

@@ -301,6 +301,24 @@
   color: color-mix(in srgb, var(--accent-green) 82%, var(--text-2));
 }
 
+/* 能力卷段徽章：能力描述（V阶段）→ 描述 + gold 阶段徽章；（当前）绿色高亮 */
+.codex-detail-panel .chip .ability-stage {
+  margin-left: 2px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+  color: var(--gold);
+  font: 600 9px/1.4 var(--font-mono);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.codex-detail-panel .chip .ability-stage-current {
+  border-color: color-mix(in srgb, var(--accent-green) 55%, transparent);
+  background: color-mix(in srgb, var(--accent-green) 16%, transparent);
+  color: color-mix(in srgb, var(--accent-green) 85%, var(--text-1));
+}
+
 .codex-detail-panel .chip.danger {
   background: transparent;
   border-color: color-mix(in srgb, var(--accent-red) 32%, transparent);

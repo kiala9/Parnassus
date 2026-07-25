@@ -91,6 +91,31 @@ describe("CheatForm", () => {
     expect(screen.queryByDisplayValue("3")).toBeNull();
   });
 
+  it("parses volume-stage suffixes on ability chips into badges", () => {
+    const staged = {
+      ...data,
+      abilities: [
+        "用物理/数学模型分析魔法现象（当前）",
+        "构建魔力预警/检测装置（V2）",
+        "制造魔导器（魔力通讯器、医疗辅助器等）（V3-V4）",
+        "无阶段标记能力",
+      ],
+    };
+    const { container } = render(<CheatForm data={staged} onChange={() => {}} />);
+    const stages = [...container.querySelectorAll(".ability-stage")].map(
+      (el) => el.textContent,
+    );
+    expect(stages).toEqual(["当前", "V2", "V3-V4"]);
+    expect(
+      container.querySelector(".ability-stage-current")?.textContent,
+    ).toBe("当前");
+    // 描述与阶段拆分渲染
+    expect(screen.getByText("用物理/数学模型分析魔法现象")).toBeDefined();
+    // 含括号但非阶段的文本保持原样
+    expect(screen.getByText(/魔力通讯器/)).toBeDefined();
+    expect(screen.getByText("无阶段标记能力")).toBeDefined();
+  });
+
   it("emits a value that passes CheatCodexDataSchema.parse", () => {
     const onChange = vi.fn();
     render(<CheatForm data={data} onChange={onChange} />);

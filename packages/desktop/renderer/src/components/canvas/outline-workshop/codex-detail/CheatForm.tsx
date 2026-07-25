@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import type { ReactNode } from "react";
 import type { CheatCodexEntry } from "@muses/writing-contracts";
 import { IconSparkle, IconActivity } from "../../../icons.js";
 import { ChipList } from "./fields/ChipList.js";
@@ -9,6 +10,29 @@ const CHEAT_TYPES = [
   { value: "acquired", label: "后天 acquired" },
   { value: "bestowed", label: "赐福 bestowed" },
 ] as const;
+
+/**
+ * 能力文本约定：`能力描述（V阶段）`，如「构建魔力预警/检测装置（V2）」、
+ * 「…（V3-V4）」；当前已掌握的标「（当前）」。解析仅作用于展示，存储文本不变。
+ */
+function renderAbilityChip(value: string): ReactNode {
+  const match = value.match(/^(.*\S)\s*[（(]([^（）()]+)[）)]\s*$/u);
+  if (match) {
+    const stage = match[2]!.trim();
+    if (stage === "当前" || /^V\d/i.test(stage)) {
+      const isCurrent = stage === "当前";
+      return (
+        <>
+          <span>{match[1]}</span>
+          <span className={isCurrent ? "ability-stage ability-stage-current" : "ability-stage"}>
+            {stage}
+          </span>
+        </>
+      );
+    }
+  }
+  return value;
+}
 
 export interface CheatFormProps {
   readonly data: CheatCodexEntry["data"];
@@ -35,7 +59,11 @@ export function CheatForm({ data, onChange }: CheatFormProps) {
           tone="positive"
           values={data.abilities}
           onChange={(v) => set({ abilities: v })}
+          renderValue={renderAbilityChip}
         />
+        <p className="readnote">
+          随剧情演进的能力：以（V1）（V3-V4）标注解锁卷段，（当前）为已掌握。
+        </p>
         <ChipList
           label="使用约束"
           tone="warn"
