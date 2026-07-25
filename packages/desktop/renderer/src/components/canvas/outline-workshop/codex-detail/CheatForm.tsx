@@ -25,6 +25,31 @@ export function CheatForm({ data, onChange }: CheatFormProps) {
 
   return (
     <div className="cheat-form">
+      {/* 定义（蓝图）置前：能力/使用约束/副作用，中文组标签 + 语义分色 */}
+      <div className="cheat-def">
+        <div className="sc-h">
+          <IconSparkle size={14} aria-hidden="true" /> 定义（蓝图）
+        </div>
+        <ChipList
+          label="能力"
+          tone="positive"
+          values={data.abilities}
+          onChange={(v) => set({ abilities: v })}
+        />
+        <ChipList
+          label="使用约束"
+          tone="warn"
+          values={data.usageConstraints}
+          onChange={(v) => set({ usageConstraints: v })}
+        />
+        <ChipList
+          label="副作用"
+          tone="danger"
+          values={data.sideEffects ?? []}
+          onChange={(v) => set({ sideEffects: v })}
+        />
+      </div>
+
       <div className="row-2" style={{ marginBottom: 13 }}>
         <div className="field" style={{ marginTop: 0 }}>
           <label className="label">
@@ -62,7 +87,7 @@ export function CheatForm({ data, onChange }: CheatFormProps) {
         </div>
       </div>
 
-      {/* 进度提升为独立一栏（不与定义并列）：随章变的只读运行时状态 */}
+      {/* 进度（随章变）：只读运行时状态，置于最后 */}
       <div className="cheat-progress">
         <div className="sc-h">
           <IconActivity size={14} aria-hidden="true" /> 进度（随章变）· 只读
@@ -78,28 +103,6 @@ export function CheatForm({ data, onChange }: CheatFormProps) {
         <p className="readnote">
           由 pipeline / reconciler 每章写入；进度不进 book-level Codex（决策③）。
         </p>
-      </div>
-
-      {/* 定义（蓝图）：能力/使用约束/副作用，中文组标签 */}
-      <div className="cheat-def">
-        <div className="sc-h">
-          <IconSparkle size={14} aria-hidden="true" /> 定义（蓝图）
-        </div>
-        <ChipList
-          label="能力"
-          values={data.abilities}
-          onChange={(v) => set({ abilities: v })}
-        />
-        <ChipList
-          label="使用约束"
-          values={data.usageConstraints}
-          onChange={(v) => set({ usageConstraints: v })}
-        />
-        <ChipList
-          label="副作用"
-          values={data.sideEffects ?? []}
-          onChange={(v) => set({ sideEffects: v })}
-        />
       </div>
     </div>
   );

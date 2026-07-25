@@ -4,7 +4,7 @@ import { IconPlus, IconX } from "../../../../icons.js";
 interface ChipListProps {
   readonly label: string;
   readonly values: string[];
-  readonly tone?: "default" | "danger" | "warn";
+  readonly tone?: "default" | "positive" | "danger" | "warn";
   readonly onChange: (next: string[]) => void;
 }
 

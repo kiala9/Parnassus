@@ -295,6 +295,12 @@
   color: var(--text-3);
 }
 
+.codex-detail-panel .chip.positive {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--accent-green) 34%, transparent);
+  color: color-mix(in srgb, var(--accent-green) 82%, var(--text-2));
+}
+
 .codex-detail-panel .chip.danger {
   background: transparent;
   border-color: color-mix(in srgb, var(--accent-red) 32%, transparent);
@@ -778,6 +784,12 @@
   letter-spacing: 0;
   text-transform: none;
   color: var(--text-1);
+}
+
+/* 定义（蓝图）置前时去掉顶部分隔线（dhead 已有底线） */
+.codex-detail-panel .cheat-form > .cheat-def:first-child {
+  border-top: 0;
+  padding-top: 4px;
 }
 
 .codex-detail-panel .kv {

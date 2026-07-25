@@ -24,6 +24,15 @@ describe("CheatForm", () => {
     expect(screen.getByText("短暂目盲")).toBeDefined();
   });
 
+  it("renders 定义（蓝图）first with semantic chip tones", () => {
+    const { container } = render(<CheatForm data={data} onChange={() => {}} />);
+    const form = container.querySelector(".cheat-form")!;
+    expect(form.firstElementChild!.classList.contains("cheat-def")).toBe(true);
+    expect(container.querySelectorAll(".chip.positive")).toHaveLength(3);
+    expect(container.querySelectorAll(".chip.warn")).toHaveLength(2);
+    expect(container.querySelectorAll(".chip.danger")).toHaveLength(1);
+  });
+
   it("fires onChange with new cheatType", () => {
     const onChange = vi.fn();
     render(<CheatForm data={data} onChange={onChange} />);
