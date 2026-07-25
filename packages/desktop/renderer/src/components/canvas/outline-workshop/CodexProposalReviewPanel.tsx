@@ -252,7 +252,7 @@ export function CodexProposalReviewPanel({
                     <dt>proposed</dt>
                     <dd>
                       {editable && !isUnset ? (
-                        <input
+                        <textarea
                           className="codex-proposal-proposed-input"
                           aria-label={`编辑 ${row.field}`}
                           value={drafts[key] ?? ''}
