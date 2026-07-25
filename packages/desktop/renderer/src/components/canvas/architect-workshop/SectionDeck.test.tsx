@@ -277,13 +277,19 @@ describe('SectionDeck progress + edges (T2)', () => {
   it('renders the document, section selector, active controls, and draft state in one header', () => {
     const { container } = render(deck('roles'))
     const header = container.querySelector<HTMLElement>('.aw-deck-head')!
-    expect(header.children).toHaveLength(4)
+    expect(header.children).toHaveLength(3)
     expect(Array.from(header.children).map((child) => child.className)).toEqual([
       'aw-deck-document',
       'aw-section-progress',
-      'aw-section-toolbar-host',
-      'aw-viewer-state',
+      'aw-deck-controls',
     ])
+    expect(header.querySelector('.aw-deck-controls')?.children).toHaveLength(2)
+    expect(header.querySelector('.aw-deck-controls')?.firstElementChild).toHaveClass(
+      'aw-section-toolbar-host',
+    )
+    expect(header.querySelector('.aw-deck-controls')?.lastElementChild).toHaveClass(
+      'aw-viewer-state',
+    )
     expect(within(header).getByText('Draft Viewer')).toBeInTheDocument()
     expect(within(header).getByText('4')).toHaveClass('aw-viewer-number')
     expect(within(header).getByText('v3 · 1,842 字')).toBeInTheDocument()

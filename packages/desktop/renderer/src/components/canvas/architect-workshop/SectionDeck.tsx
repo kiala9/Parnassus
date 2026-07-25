@@ -401,34 +401,36 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
                 )
               })}
             </nav>
-            <div
-              ref={setSectionToolbarHost}
-              className="aw-section-toolbar-host"
-              aria-label="当前板块控件"
-              onFocusCapture={() => {
-                sectionToolbarOwnsFocus.current = true
-              }}
-              onBlurCapture={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget)) {
-                  sectionToolbarOwnsFocus.current = false
-                }
-              }}
-            />
-            <div className="aw-viewer-state">
-              {props.runControl ?? null}
-              {!suppressLiveGeneratingChip ? (
-                <span
-                  className="aw-viewer-status-chip"
-                  data-status={viewerStatusKey}
-                  aria-live="polite"
-                >
-                  {status.icon}
-                  <span>{status.label}</span>
-                </span>
-              ) : null}
-              {props.viewerMeta.score !== null && (
-                <span className="aw-viewer-score">{props.viewerMeta.score}</span>
-              )}
+            <div className="aw-deck-controls">
+              <div
+                ref={setSectionToolbarHost}
+                className="aw-section-toolbar-host"
+                aria-label="当前板块控件"
+                onFocusCapture={() => {
+                  sectionToolbarOwnsFocus.current = true
+                }}
+                onBlurCapture={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) {
+                    sectionToolbarOwnsFocus.current = false
+                  }
+                }}
+              />
+              <div className="aw-viewer-state">
+                {props.runControl ?? null}
+                {!suppressLiveGeneratingChip ? (
+                  <span
+                    className="aw-viewer-status-chip"
+                    data-status={viewerStatusKey}
+                    aria-live="polite"
+                  >
+                    {status.icon}
+                    <span>{status.label}</span>
+                  </span>
+                ) : null}
+                {props.viewerMeta.score !== null && (
+                  <span className="aw-viewer-score">{props.viewerMeta.score}</span>
+                )}
+              </div>
             </div>
           </header>
 

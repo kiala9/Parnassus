@@ -90,7 +90,7 @@ describe('G1R Draft Viewer frozen source', () => {
 })
 
 describe('G1R Draft Viewer header port', () => {
-  it('ports the shell and four-zone header declarations', () => {
+  it('ports the shell and a centered header with symmetric control budgets', () => {
     expectDeclarations('.aw-body', [
       'grid-template-columns:minmax(0,1fr)',
       'gap:8px',
@@ -107,7 +107,7 @@ describe('G1R Draft Viewer header port', () => {
     ])
     expectDeclarations('.aw-deck-head', [
       'height:58px',
-      'grid-template-columns:152px minmax(280px,1fr) minmax(54px,max-content) minmax(96px,max-content)',
+      'grid-template-columns:minmax(152px,1fr) minmax(280px,480px) minmax(152px,1fr)',
       'gap:8px',
       'padding:7px 11px',
       'border-bottom:1px solid var(--border)',
@@ -115,6 +115,12 @@ describe('G1R Draft Viewer header port', () => {
     expectDeclarations('.aw-section-progress', [
       'width:min(100%,480px)',
       'justify-self:center',
+    ])
+    expectDeclarations('.aw-deck-controls', [
+      'min-width:0',
+      'display:flex',
+      'justify-content:flex-end',
+      'gap:8px',
     ])
     expectDeclarations('.aw-section-toolbar-host', [
       'min-width:0',
@@ -142,6 +148,29 @@ describe('G1R Draft Viewer header port', () => {
       'height:28px',
       'padding:0 12px',
       'font-weight:600',
+    ])
+  })
+
+  it('keeps edit-only reel controls on the right vignette instead of in layout flow', () => {
+    expectDeclarations('.aw-volume-reel-controls', [
+      'position:absolute',
+      'top:6px',
+      'right:7px',
+      'isolation:isolate',
+      'display:flex',
+      'align-items:flex-start',
+      'justify-content:flex-end',
+      'max-width:calc(100% - 68px)',
+    ])
+    expectDeclarations('.aw-volume-reel-controls::before', [
+      'inset:-7px -7px -7px -28px',
+      'background:color-mix(in srgb,var(--color-panel) 48%,transparent)',
+      'backdrop-filter:blur(8px) saturate(112%)',
+      'mask-image:radial-gradient(ellipse 100% 105% at 100% 50%,#000 24%,rgba(0,0,0,.78) 54%,transparent 100%)',
+    ])
+    expectDeclarations('.aw-volume-reel-head .aw-volume-add', [
+      'flex:0 0 auto',
+      'margin:-6px 0 0',
     ])
   })
 
@@ -382,7 +411,7 @@ describe('Task 7 version drawer row geometry', () => {
 })
 
 describe('Task 7 volume map selector geometry', () => {
-  it('turns the reel controls into split corner HUDs over a full-height deck', () => {
+  it('turns the reel controls into anchored corner HUDs over a full-height deck', () => {
     expect(normalize(css)).toMatch(
       /(?:^|\})\.aw-volume-deck\{[^}]*position:relative;[^}]*grid-template-rows:minmax\(0,1fr\);gap:0/,
     )
@@ -390,7 +419,6 @@ describe('Task 7 volume map selector geometry', () => {
       'position:absolute',
       'z-index:3',
       'inset:0 0 auto',
-      'grid-template-columns:max-content minmax(40px,1fr) max-content max-content max-content',
       'pointer-events:none',
     ])
     expectDeclarations('.aw-volume-reel-head::before', [
@@ -402,6 +430,11 @@ describe('Task 7 volume map selector geometry', () => {
     )
     expectDeclarations('.aw-volume-reel-head > *', [
       'position:relative',
+    ])
+    expectDeclarations('.aw-volume-reel-controls', [
+      'position:absolute',
+      'right:7px',
+      'pointer-events:auto',
     ])
     expectDeclarations('.aw-volume-reel-nav', ['pointer-events:auto'])
     expectDeclarations('.aw-volume-reel-head .aw-volume-add', ['pointer-events:auto'])
@@ -417,7 +450,9 @@ describe('Task 7 volume map selector geometry', () => {
       'gap:6px',
       'overflow-x:auto',
       'overflow-y:hidden',
-      'padding:1px 1px 5px',
+      'padding:1px 1px 2px',
+      'cursor:grab',
+      'touch-action:pan-y',
     ])
     expectDeclarations('.aw-volume-card', [
       'flex:0 0 58px',
@@ -425,7 +460,7 @@ describe('Task 7 volume map selector geometry', () => {
       'grid-template-columns:58px 0fr',
     ])
     expectDeclarations('.aw-volume-card.is-active', [
-      'flex-basis:clamp(344px,calc(100% - 178px),410px)',
+      'flex-basis:clamp(344px,calc(100% - 178px),440px)',
       'grid-template-columns:58px minmax(0,1fr)',
     ])
     expectDeclarations('.aw-volume-selector', [

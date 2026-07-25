@@ -135,6 +135,7 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     const addButton = screen.getByRole('button', { name: '添加卷' })
     expect(addButton).toBeEnabled()
     expect(container.querySelector('.aw-volume-reel-head .aw-volume-add')).toBe(addButton)
+    expect(container.querySelector('.aw-volume-reel-controls')).toContainElement(addButton)
     expect(container.querySelector('.aw-volume-workshop > .aw-volume-add')).toBeNull()
   })
 
@@ -270,6 +271,73 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     expect(sequence.scrollLeft).toBe(451)
   })
 
+  it('drags the blank reel canvas horizontally without stealing card controls', () => {
+    const { container } = render(
+      <VolumeWorkshopEditor raw={RAW} onContentChange={vi.fn()} disabled />,
+    )
+    const sequence = container.querySelector<HTMLElement>('.aw-volume-sequence')!
+    Object.defineProperties(sequence, {
+      scrollLeft: { configurable: true, value: 120, writable: true },
+      getBoundingClientRect: {
+        configurable: true,
+        value: () => ({
+          x: 0,
+          y: 0,
+          left: 0,
+          right: 600,
+          top: 0,
+          bottom: 300,
+          width: 600,
+          height: 300,
+          toJSON: () => ({}),
+        }),
+      },
+      setPointerCapture: { configurable: true, value: vi.fn() },
+      hasPointerCapture: { configurable: true, value: vi.fn(() => true) },
+      releasePointerCapture: { configurable: true, value: vi.fn() },
+    })
+
+    fireEvent.pointerDown(sequence, {
+      button: 0,
+      pointerId: 4,
+      pointerType: 'mouse',
+      clientX: 420,
+      clientY: 140,
+    })
+    fireEvent.pointerMove(sequence, {
+      pointerId: 4,
+      pointerType: 'mouse',
+      clientX: 360,
+      clientY: 140,
+    })
+    expect(sequence.scrollLeft).toBe(180)
+    expect(sequence).toHaveClass('is-dragging')
+
+    fireEvent.pointerUp(sequence, {
+      pointerId: 4,
+      pointerType: 'mouse',
+      clientX: 360,
+      clientY: 140,
+    })
+    expect(sequence).not.toHaveClass('is-dragging')
+
+    const tab = screen.getByRole('tab', { name: /潮起/u })
+    fireEvent.pointerDown(tab, {
+      button: 0,
+      pointerId: 5,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 140,
+    })
+    fireEvent.pointerMove(sequence, {
+      pointerId: 5,
+      pointerType: 'mouse',
+      clientX: 240,
+      clientY: 140,
+    })
+    expect(sequence.scrollLeft).toBe(180)
+  })
+
   it('activates the principles card for a pacing semantic locate request', () => {
     const issue = {
       id: 'pacing-issue',
@@ -311,6 +379,7 @@ describe('VolumeWorkshopEditor v4 reel parity', () => {
     )
     const add = screen.getByRole('button', { name: '添加卷' })
     expect(container.querySelector('.aw-volume-reel-head')).toContainElement(add)
+    expect(container.querySelector('.aw-volume-reel-controls')).toContainElement(add)
     expect(container.querySelectorAll('.aw-volume-add')).toHaveLength(1)
   })
 

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
 import {
@@ -946,6 +947,12 @@ export function VolumeWorkshopEditor({
   const canonicalizeSourceRef = useRef<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const sequenceRef = useRef<HTMLDivElement>(null)
+  const reelDragRef = useRef<{
+    pointerId: number
+    startX: number
+    startScrollLeft: number
+    moved: boolean
+  } | null>(null)
   const cardRefs = useRef(new Map<string, HTMLElement>())
   const selectorRefs = useRef(new Map<string, HTMLButtonElement>())
   const handledScrollNonce = useRef<number | null>(null)
@@ -1227,6 +1234,50 @@ export function VolumeWorkshopEditor({
     const index = keys.indexOf(id)
     if (index >= 0) setFocusIndex(index)
   }, [volumes, displayDocument])
+
+  const onReelPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || event.pointerType === 'touch') return
+    const target = event.target as HTMLElement
+    if (
+      target.closest(
+        'button, input, textarea, select, a, [contenteditable="true"], .aw-volume-panel',
+      )
+    ) {
+      return
+    }
+    const reel = event.currentTarget
+    const bounds = reel.getBoundingClientRect()
+    // Preserve the native scrollbar thumb as a first-class control.
+    if (event.clientY >= bounds.bottom - 10) return
+    reelDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startScrollLeft: reel.scrollLeft,
+      moved: false,
+    }
+    reel.setPointerCapture?.(event.pointerId)
+  }, [])
+
+  const onReelPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = reelDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const delta = event.clientX - drag.startX
+    if (!drag.moved && Math.abs(delta) < 4) return
+    drag.moved = true
+    event.currentTarget.classList.add('is-dragging')
+    event.currentTarget.scrollLeft = drag.startScrollLeft - delta
+    event.preventDefault()
+  }, [])
+
+  const finishReelDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = reelDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    event.currentTarget.classList.remove('is-dragging')
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    reelDragRef.current = null
+  }, [])
 
   useEffect(() => {
     if (!rewritePaint) return
@@ -1953,53 +2004,59 @@ export function VolumeWorkshopEditor({
               <div className="aw-volume-reel-kicker">
                 卷轨 · <span>{volumes.length} 卷</span>
               </div>
-              <div className="aw-volume-reel-state" aria-live="polite">
-                <span>ACTIVE</span>
-                <b>
-                  {String(activeReelIndex + 1).padStart(2, '0')} / {String(reelKeys.length).padStart(2, '0')}
-                </b>
+              <div className="aw-volume-reel-controls">
+                <div className="aw-volume-reel-state" aria-live="polite">
+                  <span>ACTIVE</span>
+                  <b>
+                    {String(activeReelIndex + 1).padStart(2, '0')} / {String(reelKeys.length).padStart(2, '0')}
+                  </b>
+                </div>
+                <div className="aw-volume-reel-nav" aria-label="切换卷卡">
+                  <button
+                    type="button"
+                    className="aw-volume-nav-prev"
+                    aria-label="上一张卷卡"
+                    disabled={activeReelIndex === 0}
+                    onClick={() => {
+                      const key = reelKeys[activeReelIndex - 1]
+                      if (key) activate(key)
+                    }}
+                  >
+                    <IconChevronRight size={10} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="下一张卷卡"
+                    disabled={activeReelIndex === reelKeys.length - 1}
+                    onClick={() => {
+                      const key = reelKeys[activeReelIndex + 1]
+                      if (key) activate(key)
+                    }}
+                  >
+                    <IconChevronRight size={10} />
+                  </button>
+                </div>
+                {!disabled ? (
+                  <button
+                    type="button"
+                    className="aw-volume-add"
+                    disabled={newVolumeDraft !== null || wholeDraft !== null}
+                    onClick={startAddVolume}
+                  >
+                    <IconPlus size={11} /> 添加卷
+                  </button>
+                ) : null}
               </div>
-              <div className="aw-volume-reel-nav" aria-label="切换卷卡">
-                <button
-                  type="button"
-                  className="aw-volume-nav-prev"
-                  aria-label="上一张卷卡"
-                  disabled={activeReelIndex === 0}
-                  onClick={() => {
-                    const key = reelKeys[activeReelIndex - 1]
-                    if (key) activate(key)
-                  }}
-                >
-                  <IconChevronRight size={10} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="下一张卷卡"
-                  disabled={activeReelIndex === reelKeys.length - 1}
-                  onClick={() => {
-                    const key = reelKeys[activeReelIndex + 1]
-                    if (key) activate(key)
-                  }}
-                >
-                  <IconChevronRight size={10} />
-                </button>
-              </div>
-              {!disabled ? (
-                <button
-                  type="button"
-                  className="aw-volume-add"
-                  disabled={newVolumeDraft !== null || wholeDraft !== null}
-                  onClick={startAddVolume}
-                >
-                  <IconPlus size={11} /> 添加卷
-                </button>
-              ) : null}
             </div>
             <div
               className="aw-volume-sequence aw-volume-reel"
               role="tablist"
               aria-label="卷纲卷卡"
               ref={sequenceRef}
+              onPointerDown={onReelPointerDown}
+              onPointerMove={onReelPointerMove}
+              onPointerUp={finishReelDrag}
+              onPointerCancel={finishReelDrag}
             >
             {volumes.map((volume, index) => {
               const isActive = volume.id === activeVolume?.id
