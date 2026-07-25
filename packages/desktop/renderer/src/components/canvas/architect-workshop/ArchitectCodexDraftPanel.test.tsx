@@ -568,8 +568,63 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(screen.getByTestId("acd-detail-fieldset")).toBeDisabled();
     expect(screen.getByText("叙事锚点")).toBeInTheDocument();
     expect(document.querySelector(".acd-current-state")).toBeInTheDocument();
-    expect(document.querySelector(".acd-growth-stage")).toBeInTheDocument();
+    expect(document.querySelector(".acd-growth-current-state")).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("aligns both motivation columns and uses canonical currentState in the growth summary", async () => {
+    const selected = entries[0]!;
+    if (selected.kind !== "character") throw new Error("expected character fixture");
+    const alignedEntries = ArchitectCodexEntriesSchema.parse([
+      {
+        ...selected,
+        data: {
+          ...selected.data,
+          currentState: "顶部唯一状态",
+          motivation: {
+            surface: "表层动机内容",
+            hidden: "隐藏动机内容",
+          },
+          growthArc: {
+            ...selected.data.growthArc,
+            currentStage: "不应继续显示的旧阶段",
+          },
+        },
+      },
+    ]);
+    render(
+      <ArchitectCodexDraftPanel
+        entries={alignedEntries}
+        selectedId={selected.id}
+        onSelect={() => {}}
+        onChange={() => {}}
+        readOnly
+      />,
+    );
+
+    const motivationGrid = document.querySelector(".acd-motivation-grid");
+    expect(motivationGrid).not.toBeNull();
+    expect(motivationGrid!.querySelectorAll(".acd-read-prose")).toHaveLength(2);
+    expect(within(motivationGrid as HTMLElement).getByText("表层动机内容")).toBeInTheDocument();
+    expect(within(motivationGrid as HTMLElement).getByText("隐藏动机内容")).toBeInTheDocument();
+
+    const growth = document.querySelector(".acd-growth-current-state");
+    expect(growth).toHaveClass("acd-current-state");
+    expect(growth).toHaveClass("acd-read-field");
+    expect(within(growth as HTMLElement).getByText("当前状态")).toBeInTheDocument();
+    expect(growth).toHaveTextContent("顶部唯一状态");
+    expect(growth).not.toHaveTextContent("不应继续显示的旧阶段");
+
+    const { readFileSync } = await import("node:fs");
+    const { dirname, join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const css = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "codex-draft-panel.css"),
+      "utf8",
+    );
+    expect(css).toMatch(
+      /\.acd-motivation-grid\s*>\s*\.acd-read-prose\s*\{[^}]*margin-top:\s*12px[^}]*padding-top:\s*12px[^}]*border-top:\s*1px solid var\(--border-subtle\)/s,
+    );
   });
 
   it("locked name marker requires matching entryId (foreign name marker ignored)", () => {
@@ -892,7 +947,7 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
     expect(screen.queryByTestId("acd-description-input")).not.toBeInTheDocument();
     expect(screen.queryByTestId("acd-notes-input")).not.toBeInTheDocument();
     const metadata = screen.getByText("描述 · 备注").closest("section");
-    const growth = document.querySelector(".acd-growth-stage");
+    const growth = document.querySelector(".acd-growth-current-state");
     expect(metadata).not.toBeNull();
     expect(growth).not.toBeNull();
     expect(

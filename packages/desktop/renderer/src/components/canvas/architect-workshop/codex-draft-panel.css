@@ -643,36 +643,6 @@
   font:italic 12px/1.5 var(--font-sans);
 }
 
-.acd-growth-stage{
-  display:grid;
-  grid-template-columns:max-content minmax(0,1fr);
-  gap:10px;
-  align-items:start;
-  margin-top:12px;
-  padding:10px 11px;
-  border:1px solid color-mix(in srgb,var(--brand) 32%,var(--border-subtle));
-  border-radius:var(--r-sm);
-  background:color-mix(in srgb,var(--brand) 6%,transparent);
-}
-
-.acd-growth-stage-label{
-  display:inline-flex;
-  align-items:center;
-  min-height:21px;
-  padding:1px 7px;
-  border:1px solid var(--brand-border);
-  border-radius:var(--r-pill,999px);
-  color:var(--brand-hover);
-  font:600 9px/1 var(--font-mono);
-  letter-spacing:.06em;
-}
-
-.acd-growth-stage p{
-  margin:0;
-  color:var(--text-2);
-  font:400 12.5px/1.72 var(--font-sans);
-}
-
 .acd-growth-note{
   margin:8px 0 0;
   color:var(--text-4);
@@ -769,10 +739,6 @@
   .acd-voice-grid,
   .acd-generic-grid{
     grid-template-columns:1fr;
-  }
-  .acd-growth-stage{
-    grid-template-columns:1fr;
-    gap:7px;
   }
 }
 
@@ -1164,6 +1130,12 @@
   border-top-style: solid;
 }
 
+.acd-motivation-grid > .acd-read-prose {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .acd-read-tags {
   gap: 7px;
   margin-top: 8px;
@@ -1177,22 +1149,9 @@
   background: transparent;
 }
 
-.acd-growth-stage {
-  grid-template-columns: max-content minmax(0, 1fr);
+.acd-growth-current-state {
   margin-top: 14px;
-  padding: 10px 0 10px 13px;
-  border: 0;
-  border-left: 2px solid var(--accent-green);
-  border-radius: 0;
-  background: transparent;
-}
-
-.acd-growth-stage-label {
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  color: var(--accent-green);
+  padding: 8px 13px;
 }
 
 .acd-read-meta-block {

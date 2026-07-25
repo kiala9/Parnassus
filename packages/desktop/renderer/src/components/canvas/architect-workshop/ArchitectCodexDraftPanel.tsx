@@ -433,7 +433,7 @@ function ReadOnlyCharacterEntry({
           markerPresentation={markerPresentation}
           className="acd-read-prose"
         />
-        <div className="acd-voice-grid">
+        <div className="acd-voice-grid acd-motivation-grid">
           <ReadOnlyField
             label="表层动机"
             value={motivation?.surface}
@@ -487,10 +487,11 @@ function ReadOnlyCharacterEntry({
             />
           </div>
         </div>
-        <div className="acd-growth-stage">
-          <span className="acd-growth-stage-label">当前阶段</span>
-          <p>{displayValue(growth?.currentStage, "未填写成长阶段")}</p>
-        </div>
+        <ReadOnlyField
+          label="当前状态"
+          value={data.currentState}
+          className="acd-current-state acd-growth-current-state"
+        />
         {growth?.initialFlaw ? (
           <p className="acd-growth-note">起点缺陷 · {growth.initialFlaw}</p>
         ) : null}
