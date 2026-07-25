@@ -2,32 +2,34 @@
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  border: 1px solid var(--border-default);
-  border-radius: var(--r-xl);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-lg);
   overflow: hidden;
-  box-shadow: var(--shadow-lg);
-  background: var(--color-app);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  background:
+    repeating-linear-gradient(115deg, rgba(255, 255, 255, 0.014) 0 2px, transparent 2px 8px),
+    linear-gradient(160deg, #241d1a, var(--film-base));
 }
 
 .codex-titlebar {
   height: 38px;
-  background: var(--color-rail);
+  background: color-mix(in srgb, var(--color-rail) 82%, transparent);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .codex-titlebar .tname {
   margin-left: 0;
-  font: 500 12px var(--font-sans);
-  color: var(--text-3);
+  font: 650 12.5px var(--font-serif, var(--font-sans));
+  color: var(--text-1);
 }
 
 .codex-titlebar .tname b {
-  color: var(--text-2);
-  font-weight: 600;
+  color: var(--text-1);
+  font-weight: 650;
 }
 
 .codex-titlebar .tcrumb {
@@ -49,8 +51,8 @@
 }
 
 .codex-rail {
-  background: var(--color-sidebar);
-  border-right: 1px solid var(--border);
+  background: color-mix(in srgb, var(--color-sidebar) 72%, transparent);
+  border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
 }
@@ -63,8 +65,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  background: var(--surface-hover-subtle);
-  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--color-app) 84%, black);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--r-md);
   padding: 7px 10px;
   color: var(--text-4);
@@ -119,9 +121,9 @@
   width: 22px;
   height: 22px;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--r-sm);
-  background: var(--surface-hover);
+  background: transparent;
   color: var(--text-4);
   display: flex;
   align-items: center;
@@ -131,9 +133,9 @@
 }
 
 .codex-rail-add:hover {
-  background: var(--surface-hover-strong);
-  color: var(--text-3);
-  border-color: var(--border-default);
+  background: var(--surface-hover);
+  color: var(--brand-hover);
+  border-color: var(--brand-border);
 }
 
 .codex-entry {
@@ -220,7 +222,8 @@
 
 .codex-rail .railnew:hover {
   background: var(--surface-hover-subtle);
-  color: var(--text-3);
+  color: var(--brand-hover);
+  border-color: var(--brand-border);
 }
 
 .codex-rail .railfoot {
@@ -242,7 +245,7 @@
 }
 
 .codex-detail {
-  padding: 20px 24px;
+  padding: 22px 26px 34px;
   overflow: auto;
 }
 
@@ -253,7 +256,7 @@
   min-height: 240px;
   border: 1px dashed var(--border-default);
   border-radius: var(--r-md);
-  background: var(--surface-hover-subtle);
+  background: transparent;
   color: var(--text-3);
   font-size: 13px;
 }

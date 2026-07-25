@@ -1,27 +1,29 @@
-/* Codex detail pane — field / envelope / kind-form styles (from locked prototype §01–§02) */
+/* Codex detail pane — 统一 Draft View 皮（gold serif 块题 + 细分隔线 + 底线输入）。
+ * 结构/类名沿用 locked prototype §01–§02；视觉与 Draft Viewer 基线（aw-draft-viewer
+ * film 材质、serif/mono 排版、--gold 强调）同源。草稿面板与真实 Codex 页面共用。 */
 
 .codex-detail-panel .dhead {
   display: flex;
   align-items: flex-start;
-  gap: 13px;
-  margin-bottom: 14px;
+  gap: 15px;
+  margin-bottom: 6px;
+  padding-bottom: 17px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .codex-detail-panel .davatar {
-  width: 46px;
-  height: 46px;
-  border-radius: var(--r-lg);
-  background: linear-gradient(
-    140deg,
-    var(--brand),
-    color-mix(in srgb, var(--brand) 72%, black)
-  );
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--gold) 42%, var(--border-subtle));
+  background: color-mix(in srgb, var(--gold) 7%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-on-accent, var(--text-1));
+  color: var(--gold);
+  font: 650 15px/1 var(--font-serif, serif);
   flex-shrink: 0;
-  box-shadow: var(--shadow-sm);
+  margin-top: 4px;
 }
 
 .codex-detail-panel .dtitle {
@@ -30,41 +32,41 @@
 }
 
 .codex-detail-panel .nameinput {
-  font: 600 21px var(--font-serif, var(--font-sans));
+  font: 650 26px/1.18 var(--font-serif, var(--font-sans));
   color: var(--text-1);
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
-  padding: 1px 5px;
-  margin-left: -5px;
+  border: 0;
+  border-bottom: 1px solid var(--brand-border);
+  border-radius: 0;
+  padding: 0 0 5px;
   width: 100%;
   outline: none;
 }
 
 .codex-detail-panel .nameinput:hover {
-  border-color: var(--border-subtle);
+  border-bottom-color: color-mix(in srgb, var(--brand) 45%, transparent);
 }
 
 .codex-detail-panel .nameinput:focus {
-  border-color: var(--border-default);
+  border-bottom-color: var(--brand);
 }
 
 .codex-detail-panel .row2 {
   display: flex;
   align-items: center;
   gap: 9px;
-  margin-top: 5px;
+  margin-top: 8px;
   flex-wrap: wrap;
 }
 
 .codex-detail-panel .kindbadge {
-  font: 600 10px var(--font-mono);
+  font: 600 9px var(--font-mono);
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  padding: 2px 8px;
+  padding: 3px 8px;
   border-radius: var(--r-pill);
-  background: var(--brand-soft);
-  color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 10%, transparent);
+  color: var(--text-3);
   border: 1px solid var(--brand-border);
 }
 
@@ -75,17 +77,18 @@
 
 .codex-detail-panel .dactions {
   display: flex;
-  gap: 7px;
+  gap: 4px;
   flex-shrink: 0;
+  margin-top: 6px;
 }
 
 .codex-detail-panel .iconbtn {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--border);
-  background: var(--surface-hover);
-  color: var(--text-3);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  border: 0;
+  background: transparent;
+  color: var(--text-4);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -94,18 +97,18 @@
 }
 
 .codex-detail-panel .iconbtn:hover {
-  background: var(--surface-hover-strong);
-  color: var(--text-2);
+  background: var(--surface-hover);
+  color: var(--text-1);
 }
 
-.codex-detail-panel .iconbtn.danger {
-  color: color-mix(in srgb, var(--accent-red) 75%, var(--text-2));
-  border-color: color-mix(in srgb, var(--accent-red) 30%, transparent);
+.codex-detail-panel .iconbtn.danger:hover {
+  color: var(--accent-red);
+  background: color-mix(in srgb, var(--accent-red) 10%, transparent);
 }
 
 .codex-detail-panel .label {
-  font: 600 10.5px var(--font-mono);
-  letter-spacing: 0.04em;
+  font: 600 9px var(--font-mono);
+  letter-spacing: 0.07em;
   text-transform: uppercase;
   color: var(--text-4);
   margin-bottom: 7px;
@@ -126,43 +129,75 @@
 
 .codex-detail-panel .muted {
   color: var(--text-4);
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.codex-detail-panel .field {
+  padding: 11px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.codex-detail-panel .field:first-child {
+  padding-top: 6px;
+  border-top: 0;
 }
 
 .codex-detail-panel .field + .field {
-  margin-top: 13px;
+  margin-top: 0;
 }
 
 .codex-detail-panel .inp {
   width: 100%;
-  background: color-mix(in srgb, var(--color-app) 84%, black);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
   color: var(--text-1);
-  padding: 7px 9px;
+  padding: 5px 1px 7px;
   font: 400 13px var(--font-sans);
   outline: none;
 }
 
+.codex-detail-panel .inp::placeholder {
+  color: var(--text-4);
+}
+
+.codex-detail-panel .inp:focus {
+  border-bottom-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 4%, transparent);
+}
+
+.codex-detail-panel .inp[readonly] {
+  color: var(--text-3);
+  border-bottom-style: dashed;
+}
+
 .codex-detail-panel textarea.inp {
   resize: vertical;
-  min-height: 54px;
+  min-height: 46px;
   line-height: 1.55;
 }
 
 .codex-detail-panel .row-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  gap: 0 26px;
 }
 
 .codex-detail-panel .row-3 {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
-  gap: 12px;
+  gap: 0 22px;
+}
+
+.codex-detail-panel .row-2 .field,
+.codex-detail-panel .row-3 .field {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .codex-detail-panel .envelope-row-status {
-  margin-top: 13px;
+  margin-top: 0;
 }
 
 .codex-detail-panel .envelope-row-status .field {
@@ -181,29 +216,37 @@
 }
 
 .codex-detail-panel .block {
-  margin-top: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--color-panel);
-  overflow: hidden;
+  margin: 0;
+  padding: 19px 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.codex-detail-panel .block:first-of-type {
+  padding-top: 16px;
 }
 
 .codex-detail-panel .block-h {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 9px;
-  padding: 10px 13px;
-  border-bottom: 1px solid var(--border-subtle);
+  margin: 0 0 4px;
+  padding: 0;
+  border-bottom: 0;
 }
 
 .codex-detail-panel .block-h .ic {
-  color: var(--brand);
+  color: var(--gold);
   display: flex;
+  align-self: center;
 }
 
 .codex-detail-panel .block-h h5 {
-  font: 600 13px var(--font-sans);
-  color: var(--text-1);
+  font: 650 15px/1.2 var(--font-serif, var(--font-sans));
+  color: var(--gold);
 }
 
 .codex-detail-panel .block-h .fp {
@@ -211,7 +254,7 @@
 }
 
 .codex-detail-panel .block-b {
-  padding: 13px;
+  padding: 0;
 }
 
 .codex-detail-panel .chiprow {
@@ -222,11 +265,11 @@
 }
 
 .codex-detail-panel .chip {
-  font: 500 11.5px var(--font-sans);
+  font: 500 11px/1.3 var(--font-sans);
   padding: 3px 9px;
   border-radius: var(--r-pill);
-  background: var(--surface-hover);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
   color: var(--text-2);
   display: inline-flex;
   align-items: center;
@@ -242,24 +285,29 @@
   cursor: pointer;
 }
 
+.codex-detail-panel .chip .x:hover {
+  color: var(--text-1);
+}
+
 .codex-detail-panel .chip.alias {
   color: var(--text-3);
 }
 
 .codex-detail-panel .chip.danger {
-  background: color-mix(in srgb, var(--accent-red) 10%, transparent);
-  border-color: color-mix(in srgb, var(--accent-red) 30%, transparent);
-  color: color-mix(in srgb, var(--accent-red) 75%, var(--text-2));
+  background: transparent;
+  border-color: color-mix(in srgb, var(--accent-red) 32%, transparent);
+  color: color-mix(in srgb, var(--accent-red) 78%, var(--text-2));
 }
 
 .codex-detail-panel .chip.warn {
-  background: color-mix(in srgb, var(--status-warn) 10%, transparent);
-  border-color: color-mix(in srgb, var(--status-warn) 30%, transparent);
+  background: transparent;
+  border-color: color-mix(in srgb, var(--status-warn) 32%, transparent);
   color: var(--status-warn);
 }
 
 .codex-detail-panel .chip.add {
   border-style: dashed;
+  border-color: var(--border-default);
   color: var(--text-4);
   background: transparent;
 }
@@ -269,7 +317,7 @@
   background: transparent;
   color: var(--text-1);
   font: inherit;
-  min-width: 72px;
+  min-width: 64px;
   outline: none;
 }
 
@@ -279,7 +327,7 @@
 
 .codex-detail-panel .seg {
   display: inline-flex;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--r-md);
   overflow: hidden;
 }
@@ -297,9 +345,13 @@
   border-right: none;
 }
 
+.codex-detail-panel .seg span:hover {
+  color: var(--text-1);
+}
+
 .codex-detail-panel .seg span.on {
   background: var(--brand-soft);
-  color: var(--brand);
+  color: var(--brand-hover);
   font-weight: 600;
 }
 
@@ -307,11 +359,12 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: color-mix(in srgb, var(--color-app) 84%, black);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
   color: var(--text-1);
-  padding: 6px 10px;
+  padding: 5px 1px 7px;
   font: 400 12.5px var(--font-sans);
 }
 
@@ -321,11 +374,11 @@
 }
 
 .codex-detail-panel .slider {
-  height: 6px;
+  height: 4px;
   border-radius: var(--r-pill);
   background: var(--color-panel-muted);
   position: relative;
-  margin: 13px 4px 8px;
+  margin: 12px 4px 7px;
   cursor: pointer;
 }
 
@@ -342,8 +395,8 @@
   position: absolute;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 15px;
-  height: 15px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: var(--text-1);
   box-shadow: var(--shadow-sm);
@@ -352,14 +405,14 @@
 .codex-detail-panel .scale {
   display: flex;
   justify-content: space-between;
-  font: 500 10px var(--font-mono);
+  font: 500 9px var(--font-mono);
   color: var(--text-4);
   padding: 0 2px;
 }
 
 .codex-detail-panel .voice-fingerprint .row-2,
 .codex-detail-panel .growth-arc .row-2 {
-  margin-top: 13px;
+  margin-top: 0;
 }
 
 .codex-detail-panel .voice-fingerprint .row-2 .field,
@@ -370,36 +423,30 @@
 .codex-detail-panel .motiv {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 0 26px;
 }
 
 .codex-detail-panel .mcard {
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  padding: 11px 12px;
-  background: var(--color-panel-muted);
-}
-
-.codex-detail-panel .mcard.surface {
-  border-left: 3px solid var(--text-4);
+  border: 0;
+  border-left: 2px solid var(--border-default);
+  border-radius: 0;
+  padding: 2px 0 4px 13px;
+  background: transparent;
 }
 
 .codex-detail-panel .mcard.hidden {
-  border-left: 3px solid var(--brand);
+  border-left-color: var(--brand);
 }
 
 .codex-detail-panel .mcard .mtag {
-  font: 600 10px var(--font-mono);
+  font: 600 9px var(--font-mono);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: 7px;
+  letter-spacing: 0.06em;
+  margin-bottom: 6px;
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.codex-detail-panel .mcard.surface .mtag {
-  color: var(--text-3);
+  color: var(--text-4);
 }
 
 .codex-detail-panel .mcard.hidden .mtag {
@@ -409,20 +456,26 @@
 .codex-detail-panel .mcard textarea {
   width: 100%;
   background: transparent;
-  border: none;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
   color: var(--text-2);
-  font: 400 13px var(--font-sans);
-  line-height: 1.55;
+  font: 400 12.5px var(--font-sans);
+  line-height: 1.6;
+  padding: 3px 1px 6px;
   resize: vertical;
-  min-height: 42px;
+  min-height: 38px;
   outline: none;
+}
+
+.codex-detail-panel .mcard textarea:focus {
+  border-bottom-color: var(--brand);
 }
 
 .codex-detail-panel .arc {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0;
-  margin-top: 4px;
+  margin-top: 6px;
   flex-wrap: wrap;
 }
 
@@ -430,17 +483,17 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   text-align: center;
   flex: 0 0 auto;
 }
 
 .codex-detail-panel .arcdot {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   border: 2px solid var(--brand);
-  background: var(--color-panel);
+  background: transparent;
 }
 
 .codex-detail-panel .arcdot.done {
@@ -454,13 +507,17 @@
   padding: 0;
   cursor: pointer;
   background: transparent;
+  border-style: dashed;
+  border-color: var(--border-default);
+  color: var(--text-4);
 }
 
 .codex-detail-panel .arcline {
-  height: 2px;
+  height: 1px;
   flex: 1;
   background: linear-gradient(90deg, var(--brand), var(--border));
   min-width: 34px;
+  margin-top: 6px;
 }
 
 .codex-detail-panel .arcnode .ch,
@@ -473,9 +530,10 @@
   width: 48px;
   font: 600 10px var(--font-mono);
   color: var(--brand-hover);
-  background: color-mix(in srgb, var(--color-app) 84%, black);
-  border: 1px solid var(--border);
-  border-radius: var(--r-xs);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
   padding: 2px 4px;
   text-align: center;
 }
@@ -499,11 +557,11 @@
 }
 
 .codex-detail-panel .constraint {
-  border: 1px solid color-mix(in srgb, var(--status-warn) 32%, transparent);
-  border-left: 3px solid var(--status-warn);
+  border: 0;
+  border-left: 2px solid var(--status-warn);
   background: color-mix(in srgb, var(--status-warn) 6%, transparent);
-  border-radius: var(--r-md);
-  padding: 12px 13px;
+  border-radius: 0;
+  padding: 10px 12px;
 }
 
 .codex-detail-panel .constraint .ch {
@@ -529,12 +587,18 @@
 
 .codex-detail-panel .constraint .cline input {
   flex: 1;
-  background: color-mix(in srgb, var(--color-app) 84%, black);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
   color: var(--text-1);
-  padding: 6px 8px;
+  padding: 5px 1px 6px;
   font: 400 12.5px var(--font-sans);
+  outline: none;
+}
+
+.codex-detail-panel .constraint .cline input:focus {
+  border-bottom-color: var(--brand);
 }
 
 .codex-detail-panel .addline {
@@ -553,25 +617,27 @@
 .codex-detail-panel .splitwrap {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 13px;
+  gap: 0 26px;
   align-items: stretch;
 }
 
 .codex-detail-panel .splitcard {
-  border-radius: var(--r-md);
-  padding: 13px;
-  border: 1px solid var(--border);
+  border-radius: 0;
+  padding: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
 }
 
 .codex-detail-panel .splitcard.def {
-  background: var(--color-panel-muted);
-  border-color: var(--brand-border);
+  background: transparent;
+  border-top-color: var(--brand-border);
 }
 
 .codex-detail-panel .splitcard.progress {
-  background: var(--surface-hover-subtle);
-  border-style: dashed;
-  border-color: var(--border-default);
+  background: transparent;
+  border-top-style: dashed;
+  border-top-color: var(--border-default);
 }
 
 .codex-detail-panel .splitcard .sc-h {
@@ -603,7 +669,8 @@
 }
 
 .codex-detail-panel .kv .k {
-  font: 500 11px var(--font-mono);
+  font: 500 10px var(--font-mono);
+  letter-spacing: 0.04em;
   color: var(--text-4);
   width: 104px;
   flex-shrink: 0;
@@ -621,16 +688,17 @@
 }
 
 .codex-detail-panel .gloss {
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--color-panel-muted);
-  overflow: hidden;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
 }
 
 .codex-detail-panel .grow {
   display: flex;
   gap: 10px;
-  padding: 8px 12px;
+  padding: 8px 0;
   border-bottom: 1px solid var(--border-subtle);
   align-items: center;
 }
@@ -663,7 +731,7 @@
 .codex-detail-panel .stub {
   border: 1px dashed var(--border-default);
   border-radius: var(--r-md);
-  background: var(--surface-hover-subtle);
+  background: transparent;
   padding: 16px;
   text-align: center;
   color: var(--text-3);
@@ -695,16 +763,16 @@
 }
 
 .codex-detail-panel .paneonly {
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--r-lg);
-  background: var(--color-app);
+  background: transparent;
   padding: 18px 20px;
-  box-shadow: var(--shadow-md);
+  box-shadow: none;
 }
 
 .codex-detail-panel .panecap {
-  font: 600 13px var(--font-sans);
-  color: var(--brand-hover);
+  font: 650 13px var(--font-serif, var(--font-sans));
+  color: var(--gold);
   margin-bottom: 12px;
   display: flex;
   align-items: center;
