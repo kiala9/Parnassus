@@ -198,8 +198,13 @@ describe("ArchitectCodexDraftPanel", () => {
 
     const panel = screen.getByTestId("architect-codex-draft-panel");
     expect(panel).toHaveAttribute("data-scroll-contract", "wide-split");
-    expect(screen.getByText("Codex 草稿 · 5")).toBeInTheDocument();
+    expect(screen.queryByText(/Codex 草稿 · 5/)).not.toBeInTheDocument();
     expect(screen.getByTestId("acd-filter-all")).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(screen.getByLabelText("Codex 草稿筛选"))
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["全部", "角色", "规则", "金手指", "术语", "秘密"]);
     expect(screen.getByTestId("acd-row-codex:character:shen")).toHaveTextContent("沈白");
     expect(screen.getByText(/主角 · DRAFT/)).toBeInTheDocument();
     expect(screen.getByText("MAJOR")).toBeInTheDocument();
@@ -211,6 +216,11 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(screen.getByTestId("acd-filter-world-rule")).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByTestId("acd-row-codex:character:shen")).not.toBeInTheDocument();
     expect(screen.getByTestId("acd-row-codex:world_rule:ceiling")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("acd-filter-secret"));
+    expect(screen.getByTestId("acd-filter-secret")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("acd-row-codex:world_rule:ceiling")).not.toBeInTheDocument();
+    expect(screen.getByTestId("acd-row-codex:secret:ash")).toBeInTheDocument();
   });
 
   it("shows fail-closed invalid state for hook input (does not disappear)", () => {
@@ -708,7 +718,7 @@ describe("ArchitectCodexDraftPanel", () => {
 
     // Wide (>=760cqi): catalogue ledger | open document proportions.
     expect(workspaceCss).toMatch(
-      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?grid-template-columns:\s*minmax\(240px,\s*31%\)\s+minmax\(0,\s*1fr\)/,
+      /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)\s*\{[\s\S]*?grid-template-columns:\s*minmax\(210px,\s*27%\)\s+minmax\(0,\s*1fr\)/,
     );
 
     // Must not use viewport media for the layout switch

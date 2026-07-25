@@ -126,7 +126,20 @@ const ROLE_LABEL: Record<CharacterCodexEntry["data"]["role"], string> = {
   mentioned: "提及",
 };
 
-type CatalogFilter = "all" | "character" | "world_rule";
+type CatalogFilter = "all" | ArchitectCodexKind;
+
+const CATALOG_FILTERS: readonly {
+  value: CatalogFilter;
+  label: string;
+  testId: string;
+}[] = [
+  { value: "all", label: "全部", testId: "all" },
+  { value: "character", label: "角色", testId: "character" },
+  { value: "world_rule", label: "规则", testId: "world-rule" },
+  { value: "cheat", label: "金手指", testId: "cheat" },
+  { value: "glossary", label: "术语", testId: "glossary" },
+  { value: "secret", label: "秘密", testId: "secret" },
+];
 
 function isMajorCharacter(entry: DraftEntry): entry is DraftCharacterEntry {
   return entry.kind === "character"
@@ -884,35 +897,19 @@ export function ArchitectCodexDraftPanel({
     >
       <aside className="acd-list" aria-label="Codex 草稿列表">
         <div className="acd-list-head">
-          <p className="acd-list-kicker">Codex 草稿 · {parsed.entries.length}</p>
           <div className="acd-filter-row" aria-label="Codex 草稿筛选">
-            <button
-              type="button"
-              className={catalogFilter === "all" ? "is-active" : undefined}
-              aria-pressed={catalogFilter === "all"}
-              data-testid="acd-filter-all"
-              onClick={() => setCatalogFilter("all")}
-            >
-              全部
-            </button>
-            <button
-              type="button"
-              className={catalogFilter === "character" ? "is-active" : undefined}
-              aria-pressed={catalogFilter === "character"}
-              data-testid="acd-filter-character"
-              onClick={() => setCatalogFilter("character")}
-            >
-              角色
-            </button>
-            <button
-              type="button"
-              className={catalogFilter === "world_rule" ? "is-active" : undefined}
-              aria-pressed={catalogFilter === "world_rule"}
-              data-testid="acd-filter-world-rule"
-              onClick={() => setCatalogFilter("world_rule")}
-            >
-              规则
-            </button>
+            {CATALOG_FILTERS.map((filter) => (
+              <button
+                key={filter.value}
+                type="button"
+                className={catalogFilter === filter.value ? "is-active" : undefined}
+                aria-pressed={catalogFilter === filter.value}
+                data-testid={`acd-filter-${filter.testId}`}
+                onClick={() => setCatalogFilter(filter.value)}
+              >
+                {filter.label}
+              </button>
+            ))}
           </div>
         </div>
         {catalogEntries.length === 0 ? (
