@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   encodeStoryFrameDocumentV2,
+  parseHookDocument,
   parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
   serializeVolumeMapDocument,
 } from "@muses/writing-formats";
 import { runTool } from "../index.js";
-import { submitStoryFrameTool, submitVolumeMapTool } from "./index.js";
+import {
+  submitCodexEntriesTool,
+  submitPendingHooksTool,
+  submitStoryFrameTool,
+  submitVolumeMapTool,
+} from "./index.js";
 
 const volume = (id: string) => ({
   id,
@@ -21,6 +27,47 @@ const volume = (id: string) => ({
 
 const fiveVolumes = ["V001", "V002", "V003", "V004", "V005"].map(volume);
 const sixPrinciples = ["p1", "p2", "p3", "p4", "p5", "p6"];
+
+const major = (
+  id: string,
+  name: string,
+  role: "protagonist" | "antagonist" | "ally",
+) => ({
+  id,
+  kind: "character" as const,
+  name,
+  data: {
+    role,
+    contrastDetail: "反差",
+    motivation: { surface: "面", hidden: "隐" },
+    weaknesses: ["弱"],
+    blindSpots: ["盲"],
+    quirkAllowlist: ["咬唇"],
+    signatureTics: ["轻叩"],
+    voice: { sentenceLength: "short" as const },
+    growthArc: {
+      initialFlaw: "f",
+      currentStage: "denial",
+      milestoneChapters: [] as number[],
+    },
+    behavioralConstraints: ["锁"],
+    knownInfo: [] as string[],
+    unknownInfo: [] as string[],
+  },
+});
+
+const hook = (id: string, coreHook = true) => ({
+  id,
+  description: "描述",
+  type: "identity",
+  status: "planted" as const,
+  startChapter: 0,
+  lastAdvancedChapter: 0,
+  expectedPayoff: "回收",
+  payoffTiming: "mid-arc" as const,
+  coreHook,
+  notes: "",
+});
 
 describe("submit_volume_map", () => {
   it("产出的 canonical 文本能被 codec 逐字节接受，且往返不丢字段", () => {
@@ -130,5 +177,119 @@ describe("submit_story_frame", () => {
   it("缺 schemaVersion 时被 schema 拒收", () => {
     const { schemaVersion: _omitted, ...withoutVersion } = storyFrame;
     expect(runTool(submitStoryFrameTool, withoutVersion).ok).toBe(false);
+  });
+});
+
+describe("submit_pending_hooks", () => {
+  it("产出的表能被 codec 接受", () => {
+    const outcome = runTool(submitPendingHooksTool, {
+      hooks: [hook("H001"), hook("H002", false), hook("H003")],
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(() => parseHookDocument(outcome.value as string)).not.toThrow();
+  });
+
+  it("少于 3 条时报错", () => {
+    const outcome = runTool(submitPendingHooksTool, {
+      hooks: [hook("H001"), hook("H002")],
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors[0]!.path).toBe("hooks");
+  });
+
+  it("计数器非 0 时点名到那一行", () => {
+    const outcome = runTool(submitPendingHooksTool, {
+      hooks: [hook("H001"), hook("H002"), { ...hook("H003"), startChapter: 5 }],
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors[0]!.path).toBe("hooks[2].startChapter");
+  });
+
+  it("id 重复时报错", () => {
+    const outcome = runTool(submitPendingHooksTool, {
+      hooks: [hook("H001"), hook("H001"), hook("H003")],
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors[0]!.path).toBe("hooks[1].id");
+  });
+});
+
+describe("submit_codex_entries", () => {
+  it("拒收带自造字段的 voice（draft-10 的真实失败形态）", () => {
+    const outcome = runTool(submitCodexEntriesTool, {
+      entries: [{
+        id: "codex:character:shen",
+        kind: "character",
+        name: "沈砚",
+        data: {
+          role: "protagonist",
+          contrastDetail: "反差",
+          motivation: { surface: "面", hidden: "隐" },
+          weaknesses: ["弱"],
+          blindSpots: ["盲"],
+          quirkAllowlist: ["咬唇"],
+          signatureTics: ["轻叩"],
+          voice: { sentenceLength: "short", style: "冷" },
+          growthArc: {
+            initialFlaw: "f",
+            currentStage: "denial",
+            milestoneChapters: [],
+          },
+          behavioralConstraints: ["锁"],
+          knownInfo: [],
+          unknownInfo: [],
+        },
+      }],
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors[0]!.path).toContain("voice");
+    expect(outcome.errors[0]!.fix).toContain("voice");
+  });
+
+  it("links[].targetId 悬空时点名到具体下标", () => {
+    const outcome = runTool(submitCodexEntriesTool, {
+      entries: [
+        {
+          ...major("codex:character:shen", "沈砚", "protagonist"),
+          links: [{ targetId: "codex:character:ghost", role: "opposes" }],
+        },
+        major("codex:character:wang", "王长老", "antagonist"),
+      ],
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors[0]!.path).toBe("entries[0].links[0].targetId");
+    expect(outcome.errors[0]!.got).toContain("codex:character:ghost");
+    expect(outcome.errors[0]!.fix.length).toBeGreaterThan(0);
+  });
+
+  it("links 全部指向数组内 id 时通过", () => {
+    const outcome = runTool(submitCodexEntriesTool, {
+      entries: [
+        {
+          ...major("codex:character:shen", "沈砚", "protagonist"),
+          links: [{ targetId: "codex:character:wang", role: "opposes" }],
+        },
+        major("codex:character:wang", "王长老", "antagonist"),
+      ],
+    });
+    expect(outcome.ok).toBe(true);
+  });
+
+  it("数组内 id 重复时报错", () => {
+    const outcome = runTool(submitCodexEntriesTool, {
+      entries: [
+        major("codex:character:shen", "沈砚", "protagonist"),
+        major("codex:character:shen", "另一个沈砚", "ally"),
+      ],
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors[0]!.path).toBe("entries[1].id");
   });
 });
