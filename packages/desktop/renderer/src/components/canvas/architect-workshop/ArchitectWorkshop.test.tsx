@@ -2748,6 +2748,45 @@ describe('ArchitectWorkshop resolved-abort does not open audit', () => {
     await within(container).findByTestId('story-frame-v2-board')
   })
 
+  it('veils the section that is still being generated', async () => {
+    const empty = makeEmptyGeneratingV2Draft()
+    installGeneratingDraftMocks(empty)
+
+    const { container } = renderWorkshop()
+    await fireSectionProgressAfterViewerReady(container, {
+      field: 'storyFrame',
+      buffer: 'theme: 成长\n',
+    })
+
+    const overlay = container.querySelector('.aw-section-generating-overlay')
+    expect(overlay).not.toBeNull()
+    expect(overlay!.querySelector('.aw-spinner')).not.toBeNull()
+    // Decorative: the section text underneath stays the accessible content.
+    expect(overlay!.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('lifts the veil as soon as the section completes', async () => {
+    const empty = makeEmptyGeneratingV2Draft()
+    installGeneratingDraftMocks(empty)
+
+    const { container } = renderWorkshop()
+    await fireSectionProgressAfterViewerReady(container, {
+      field: 'storyFrame',
+      buffer: 'theme: 成长\n',
+    })
+    expect(container.querySelector('.aw-section-generating-overlay')).not.toBeNull()
+
+    await fireSectionCompleteAfterViewerReady(
+      container,
+      { field: 'storyFrame', content: encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT) },
+      () => {
+        window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => null)
+      },
+    )
+
+    expect(container.querySelector('.aw-section-generating-overlay')).toBeNull()
+  })
+
   it('merges section-completed content even when openDraft returns null', async () => {
     const empty = makeEmptyGeneratingV2Draft()
     installGeneratingDraftMocks(empty)
