@@ -1211,6 +1211,42 @@ describe('pipeline:stream-architect-cycle', () => {
       expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(output.draft)
     })
 
+    it('broadcasts mid-section progress so the viewer can grow field by field', async () => {
+      // Before this, partial/semantic checkpoints only hit progress.json and the
+      // renderer had no event to re-read on — content could only appear one whole
+      // section at a time.
+      const output = completeV2Output()
+      registerWithBook('book-1', tmp, toolPathPipeline(output), 2)
+
+      await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+      const progressEvents = fakeBroadcast.mock.calls.filter(
+        (call) => call[1] === 'event:bookbible-section-progress',
+      )
+      expect(progressEvents.length).toBeGreaterThan(0)
+      const payloads = progressEvents.map((call) => call[2] as {
+        bookId: string
+        index: number
+        field: string
+        buffer: string
+        target?: { field: string }
+      })
+      expect(payloads.every((p) => p.bookId === 'book-1' && p.index === 1)).toBe(true)
+      expect(payloads.every((p) => p.field === 'storyFrame')).toBe(true)
+      // Semantic checkpoints carry their target and are not throttled, so the
+      // buffer must be observably growing across events.
+      expect(payloads.some((p) => p.target?.field === 'theme')).toBe(true)
+      expect(payloads.at(-1)!.buffer.length).toBeGreaterThan(payloads[0]!.buffer.length)
+      // Progress always precedes the completed event for the same field.
+      const order = fakeBroadcast.mock.calls
+        .filter((call) =>
+          call[1] === 'event:bookbible-section-progress'
+          || call[1] === 'event:bookbible-section-completed')
+        .map((call) => call[1])
+      expect(order[0]).toBe('event:bookbible-section-progress')
+      expect(order).toContain('event:bookbible-section-completed')
+    })
+
     it('keeps completed sections resumable when the run dies mid-way', async () => {
       const output = completeV2Output()
       const pipeline = makePipeline(async (_input, callbacks) => {
@@ -1283,9 +1319,9 @@ describe('pipeline:stream-architect-cycle', () => {
       ] as never)
       registerWithBook('book-1', tmp, pipeline, 2)
 
-      const error = await handlers
-        .get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
-        .catch((e: unknown) => e)
+      const error = await Promise.resolve(
+        handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' }),
+      ).catch((e: unknown) => e)
 
       expect(error).toBeInstanceOf(ArchitectToolsUnsupportedError)
       const message = (error as Error).message

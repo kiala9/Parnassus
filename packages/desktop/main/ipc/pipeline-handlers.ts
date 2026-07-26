@@ -4317,6 +4317,14 @@ async function runBookBibleCycleWithAbort(
       return { draftIndex: draft.index }
     }
 
+    // Foundation review has no start signal of its own: draft-created fires at
+    // architect start and draft-audited only after review finishes, so without
+    // this the renderer keeps showing the architect quiet ring through review.
+    broadcaster(null, 'event:bookbible-run-stage', {
+      runId,
+      bookId,
+      stage: 'reviewing',
+    })
     const auditReport = await invokeFoundationReviewer(
       pipeline,
       toReviewerArchitectOutput(reviewInput, draft.rawResponse),
@@ -4507,6 +4515,14 @@ async function runStreamingArchitectCycle(
     if (!reviewInput) {
       return { draftIndex }
     }
+    // Foundation review has no start signal of its own: draft-created fires at
+    // architect start and draft-audited only after review finishes, so without
+    // this the renderer keeps showing the architect quiet ring through review.
+    broadcaster(null, 'event:bookbible-run-stage', {
+      runId,
+      bookId,
+      stage: 'reviewing',
+    })
     const auditReport = await invokeFoundationReviewer(
       pipeline,
       toReviewerArchitectOutput(reviewInput, architectOutput.rawResponse),
@@ -4691,6 +4707,14 @@ async function runResumingArchitectCycle(
     if (!reviewInput) {
       return { draftIndex }
     }
+    // Foundation review has no start signal of its own: draft-created fires at
+    // architect start and draft-audited only after review finishes, so without
+    // this the renderer keeps showing the architect quiet ring through review.
+    broadcaster(null, 'event:bookbible-run-stage', {
+      runId,
+      bookId,
+      stage: 'reviewing',
+    })
     const auditReport = await invokeFoundationReviewer(
       pipeline,
       toReviewerArchitectOutput(reviewInput, architectOutput.rawResponse),
@@ -4905,6 +4929,15 @@ function buildArchitectProgressCallbacks(
           },
         },
       })
+      // Shares the 5s throttle with the disk write on purpose: the write
+      // frequency is what the throttle was sized for, and the unthrottled
+      // semantic checkpoints below already carry the fine-grained updates.
+      broadcaster(null, 'event:bookbible-section-progress', {
+        bookId,
+        index: draftIndex,
+        field,
+        buffer,
+      })
     },
     onSemanticCheckpoint: (checkpoint) => {
       const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
@@ -4939,6 +4972,15 @@ function buildArchitectProgressCallbacks(
             content: checkpoint.sectionBuffer,
           },
         },
+      })
+      // Unthrottled: one per settled field is exactly the granularity the
+      // Draft Viewer needs to grow field by field.
+      broadcaster(null, 'event:bookbible-section-progress', {
+        bookId,
+        index: draftIndex,
+        field: 'storyFrame',
+        buffer: checkpoint.sectionBuffer,
+        target: checkpoint.target,
       })
     },
   }

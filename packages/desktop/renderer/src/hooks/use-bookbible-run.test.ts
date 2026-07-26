@@ -14,6 +14,7 @@ interface Handlers {
   audited?: ((p: any) => void) | undefined
   error?: ((p: any) => void) | undefined
   stream?: ((p: any) => void) | undefined
+  runStage?: ((p: any) => void) | undefined
   liveRuns?: ((p: any) => void) | undefined
 }
 
@@ -68,6 +69,12 @@ function installMocks(statusSequence: any[]): {
           handlers.stream = undefined
         }
       },
+      onBookBibleRunStage: (cb: any) => {
+        handlers.runStage = cb
+        return () => {
+          handlers.runStage = undefined
+        }
+      },
     },
     liveRuns: {
       onChanged: (cb: any) => {
@@ -97,6 +104,41 @@ describe('useBookBibleRun', () => {
   afterEach(() => {
     delete (globalThis.window as { muses?: unknown }).muses
     vi.useRealTimers()
+  })
+
+  it('flips stage to reviewer when foundation review starts', async () => {
+    // Until this event existed, stage stayed 'architect' for the whole bootstrap
+    // run, so the architect quiet ring kept counting down through review.
+    const { handlers } = installMocks([RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current?.stage).toBe('architect'))
+
+    act(() => {
+      handlers.runStage?.({
+        runId: 'run-bb-1',
+        bookId: 'bk1',
+        stage: 'reviewing',
+      })
+    })
+
+    await waitFor(() => expect(result.current?.stage).toBe('reviewer'))
+    expect(result.current?.status).toBe('running')
+  })
+
+  it('ignores a stage event from a different run', async () => {
+    const { handlers } = installMocks([RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current?.stage).toBe('architect'))
+
+    act(() => {
+      handlers.runStage?.({
+        runId: 'run-other',
+        bookId: 'bk1',
+        stage: 'reviewing',
+      })
+    })
+
+    expect(result.current?.stage).toBe('architect')
   })
 
   it('returns null when no active run', async () => {

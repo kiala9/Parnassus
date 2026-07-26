@@ -1958,6 +1958,38 @@ export interface RendererEvents {
     /** Canonical section text at complete time — renderer merges before openDraft refresh. */
     content: string
   }
+  /**
+   * Mid-section streaming progress. Emitted while a section is still being
+   * generated, so the Draft Viewer can grow field by field instead of jumping
+   * a whole section at a time. Semantic checkpoints (Story Frame fields) are
+   * unthrottled; plain buffer updates ride the same 5s throttle as the disk
+   * write. Always followed by `event:bookbible-section-completed`, whose
+   * canonical content supersedes anything delivered here.
+   */
+  'event:bookbible-section-progress': {
+    bookId: string
+    index: number
+    field: WorkshopSectionId
+    /** Readable partial text accumulated so far — never canonical. */
+    buffer: string
+    /** Present when the update came from a settled Story Frame field. */
+    target?: {
+      section: 'story_frame'
+      cardId: string
+      field: string
+    }
+  }
+  /**
+   * Book-bible run phase transition. Architect start is already implied by the
+   * run itself; this marks the hand-off to foundation review, which otherwise
+   * has no signal of its own (draft-created fires at architect start,
+   * draft-audited fires after review finishes).
+   */
+  'event:bookbible-run-stage': {
+    runId: string
+    bookId: string
+    stage: 'reviewing'
+  }
   'event:bookbible-marker-updated': {
     bookId: string
     draftIndex: number

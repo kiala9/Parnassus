@@ -1047,6 +1047,12 @@ const api = {
     onBookBibleSectionCompleted: (
       cb: (p: RendererEvents['event:bookbible-section-completed']) => void,
     ): (() => void) => subscribe('event:bookbible-section-completed', cb),
+    onBookBibleSectionProgress: (
+      cb: (p: RendererEvents['event:bookbible-section-progress']) => void,
+    ): (() => void) => subscribe('event:bookbible-section-progress', cb),
+    onBookBibleRunStage: (
+      cb: (p: RendererEvents['event:bookbible-run-stage']) => void,
+    ): (() => void) => subscribe('event:bookbible-run-stage', cb),
     onBookBibleMarkerUpdated: (
       cb: (p: RendererEvents['event:bookbible-marker-updated']) => void,
     ): (() => void) => subscribe('event:bookbible-marker-updated', cb),
