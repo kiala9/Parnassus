@@ -1298,8 +1298,8 @@
   position:absolute;z-index:-1;inset:-7px -7px -7px -28px;
   border-radius:50%;
   background:color-mix(in srgb,var(--color-panel) 48%,transparent);
-  -webkit-backdrop-filter:blur(8px) saturate(112%);
-  backdrop-filter:blur(8px) saturate(112%);
+  -webkit-backdrop-filter:var(--glass-filter-control);
+  backdrop-filter:var(--glass-filter-control);
   -webkit-mask-image:radial-gradient(ellipse 100% 105% at 100% 50%,#000 24%,rgba(0,0,0,.78) 54%,transparent 100%);
   mask-image:radial-gradient(ellipse 100% 105% at 100% 50%,#000 24%,rgba(0,0,0,.78) 54%,transparent 100%);
   content:'';
