@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import * as z from "zod";
+import { defineTool, renderToolOutcome, runTool } from "./index.js";
+import { toPiAiTool } from "./pi-ai-adapter.js";
+
+const echo = defineTool({
+  name: "echo",
+  description: "回声",
+  params: z.object({ text: z.string().min(1) }).strict(),
+  handler: (params) => ({ ok: true, value: params.text, accepted: "echo" }),
+});
+
+describe("toPiAiTool", () => {
+  it("emits a JSON Schema object without the $schema key", () => {
+    const tool = toPiAiTool(echo);
+    expect(tool.name).toBe("echo");
+    const params = tool.parameters as unknown as Record<string, unknown>;
+    expect(params["type"]).toBe("object");
+    expect(params["additionalProperties"]).toBe(false);
+    expect(params).not.toHaveProperty("$schema");
+  });
+});
+
+describe("runTool", () => {
+  it("returns structured errors with path/expected/fix on schema failure", () => {
+    const outcome = runTool(echo, { text: "", extra: 1 });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors.length).toBeGreaterThan(0);
+    for (const error of outcome.errors) {
+      expect(error.path.length).toBeGreaterThan(0);
+      expect(error.fix.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("caps errors at five and folds the rest", () => {
+    const wide = defineTool({
+      name: "wide",
+      description: "宽",
+      params: z.object(Object.fromEntries(
+        Array.from({ length: 8 }, (_, index) => [`f${index}`, z.string()]),
+      )).strict(),
+      handler: () => ({ ok: true, value: null, accepted: "wide" }),
+    });
+    const outcome = runTool(wide, {});
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors.length).toBe(5);
+    expect(renderToolOutcome(outcome)).toContain("还有 3 处");
+  });
+
+  it("renders success as JSON the model can read", () => {
+    const outcome = runTool(echo, { text: "hi" });
+    expect(renderToolOutcome(outcome)).toContain('"ok": true');
+  });
+});
