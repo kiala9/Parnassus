@@ -123,11 +123,28 @@ export const CharacterVoiceSchema = z
   })
   .strict();
 
+export const CharacterGrowthMilestoneSchema = z
+  .object({
+    chapter: z.number().int().nonnegative(),
+    /** Growth stage the character should have entered by this chapter. */
+    stage: z.string().optional(),
+    /** One-line contract: what this chapter must deliver. */
+    promise: z.string(),
+    /** Backfilled as writing progresses; absent while unverified. */
+    status: z.enum(["planned", "hit", "slipped"]).optional(),
+  })
+  .strict();
+
 export const CharacterGrowthArcSchema = z
   .object({
     initialFlaw: z.string(),
     currentStage: z.string(),
     milestoneChapters: z.array(z.number().int()).default([]),
+    /**
+     * Verifiable milestone contracts. Optional for backward compatibility —
+     * legacy data carries only bare `milestoneChapters`.
+     */
+    milestones: z.array(CharacterGrowthMilestoneSchema).optional(),
   })
   .strict();
 

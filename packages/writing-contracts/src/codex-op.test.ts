@@ -54,6 +54,44 @@ describe("CodexOpSchema (REOPEN-2)", () => {
     ).toBe(false);
   });
 
+  it("set data.growthArc inherits the milestones contract", () => {
+    expect(
+      CodexEntryPatchSchema.safeParse({
+        kind: "character",
+        ops: [
+          {
+            op: "set",
+            field: "data.growthArc",
+            value: {
+              initialFlaw: "f",
+              currentStage: "s",
+              milestoneChapters: [12],
+              milestones: [
+                { chapter: 12, promise: "首次违抗师命", status: "planned" },
+              ],
+            },
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      CodexEntryPatchSchema.safeParse({
+        kind: "character",
+        ops: [
+          {
+            op: "set",
+            field: "data.growthArc",
+            value: {
+              initialFlaw: "f",
+              currentStage: "s",
+              milestones: [{ chapter: 12, promise: "p", status: "done" }],
+            },
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
   it("parses archive with expectedVersion", () => {
     expect(
       CodexOpSchema.parse({
