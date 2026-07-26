@@ -15,7 +15,10 @@ import {
   serializeHookDocument,
   serializeVolumeMapDocument,
 } from '@muses/writing-formats'
+import { ArchitectToolsUnsupportedError } from '@muses/writing-agents'
 import type { ArchitectOutputV2 } from '@muses/writing-agents'
+import { gateArchitectBookBible } from './bookbible-format-gate'
+import { providerStore } from '../providers/provider-store'
 import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
@@ -1140,6 +1143,157 @@ describe('pipeline:stream-architect-cycle', () => {
 
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(output.draft)
     expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+  })
+
+  /**
+   * Plan C Task 5 — the tool path's desktop wiring. The pipeline is faked, so
+   * these pin the checkpoint -> progress.json contract, not the agent itself.
+   */
+  describe('tool-path progress wiring', () => {
+    function toolPathPipeline(output: ArchitectOutputV2) {
+      return makePipeline(async (_input, callbacks) => {
+        // story_frame streams field by field: readable accumulation, never a
+        // canonical encode (a half-built document cannot be encoded at all).
+        let buffer = ''
+        for (const [field, value] of [
+          ['theme', '选择与代价'],
+          ['tone', '克制而紧张'],
+        ] as const) {
+          buffer += `${field}: ${value}\n`
+          callbacks.onSemanticCheckpoint?.({
+            field: 'storyFrame',
+            target: { section: 'story_frame', cardId: 'theme_tone', field: 'theme' },
+            value,
+            sectionBuffer: buffer,
+          })
+          callbacks.onPartialUpdate('storyFrame', buffer, { force: true })
+        }
+        callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
+        callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
+        callbacks.onSectionComplete({
+          field: 'codexEntries',
+          content: JSON.stringify(output.codexEntries, null, 2),
+        })
+        callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
+        return output
+      })
+    }
+
+    it('lands four complete sections with no active field and an empty trimmedPartial', async () => {
+      const output = completeV2Output()
+      const pipeline = toolPathPipeline(output)
+      registerWithBook('book-1', tmp, pipeline, 2)
+
+      const patches: Array<Record<string, unknown>> = []
+      const originalUpdate = bookBibleDraftStore.updateProgress.bind(bookBibleDraftStore)
+      const spy = vi
+        .spyOn(bookBibleDraftStore, 'updateProgress')
+        .mockImplementation((root, index, patch) => {
+          patches.push(patch as Record<string, unknown>)
+          return originalUpdate(root, index, patch)
+        })
+
+      await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+      spy.mockRestore()
+
+      // trimmedPartial has no reader on the tool path; every write must pin it
+      // to '' rather than leave a prefix nobody validates. Checking only the
+      // final patch would pass even if the partial writes kept computing one.
+      const partialWrites = patches.filter((patch) => patch['activeField'] === 'storyFrame')
+      expect(partialWrites.length).toBeGreaterThan(0)
+      for (const patch of partialWrites) {
+        expect(patch['trimmedPartial']).toBe('')
+      }
+      expect(patches.at(-1)).toEqual(expect.objectContaining({
+        activeField: null,
+        trimmedPartial: '',
+      }))
+      expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(output.draft)
+    })
+
+    it('keeps completed sections resumable when the run dies mid-way', async () => {
+      const output = completeV2Output()
+      const pipeline = makePipeline(async (_input, callbacks) => {
+        callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
+        throw new Error('provider exploded')
+      })
+      registerWithBook('book-1', tmp, pipeline, 2)
+
+      await expect(
+        handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' }),
+      ).rejects.toThrow(/provider exploded/)
+
+      const progress = bookBibleDraftStore.readProgress(tmp, 1)
+      expect(progress).toEqual(expect.objectContaining({ stalled: true }))
+      expect(progress?.sections.storyFrame).toEqual(
+        expect.objectContaining({ status: 'complete', content: output.storyFrame }),
+      )
+    })
+
+    it('produces a draft the format gate accepts with zero repairs', async () => {
+      // The only automated check that the serializers agree with the codecs:
+      // any disagreement shows up here as a repair record.
+      const output = completeV2Output()
+      registerWithBook('book-1', tmp, toolPathPipeline(output), 2)
+
+      await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+      const stored = bookBibleDraftStore.read(tmp, 1)?.architectOutput
+      const gated = gateArchitectBookBible(stored!)
+      expect(gated.status).toBe('valid')
+      expect(gated.content).toEqual(stored)
+      const repaired = Object.values(gated.formatReport).filter(
+        (entry) => typeof entry === 'object' && entry !== null && 'originalSource' in entry,
+      )
+      expect(repaired).toEqual([])
+    })
+
+    it('names the enabled tool-capable models when the model cannot call tools', async () => {
+      const pipeline = makePipeline(async () => {
+        // writing-agents cannot see the provider store, so it throws with an
+        // empty candidate list and desktop fills it in.
+        throw new ArchitectToolsUnsupportedError('some-text-api', [])
+      })
+      vi.mocked(providerStore.listWithKeys).mockReturnValue([
+        {
+          id: 'p1',
+          label: 'Anthropic',
+          kind: 'custom',
+          baseURL: 'https://api.anthropic.com',
+          apiKeySource: 'manual',
+          apiKey: 'k',
+          models: [
+            { slug: 'claude-opus-4-6', name: 'Opus', enabled: true },
+            { slug: 'disabled-model', name: 'Off', enabled: false },
+          ],
+          temperature: 0.7,
+          isEnabled: true,
+        },
+        {
+          id: 'p2',
+          label: 'Disabled Provider',
+          kind: 'custom',
+          baseURL: 'https://example.invalid',
+          apiKeySource: 'manual',
+          apiKey: 'k',
+          models: [{ slug: 'never-listed', name: 'Nope', enabled: true }],
+          temperature: 0.7,
+          isEnabled: false,
+        },
+      ] as never)
+      registerWithBook('book-1', tmp, pipeline, 2)
+
+      const error = await handlers
+        .get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+        .catch((e: unknown) => e)
+
+      expect(error).toBeInstanceOf(ArchitectToolsUnsupportedError)
+      const message = (error as Error).message
+      expect(message).toContain('some-text-api')
+      expect(message).toContain('claude-opus-4-6')
+      expect(message).not.toContain('disabled-model')
+      expect(message).not.toContain('never-listed')
+    })
   })
 
   it('discard-generating-draft removes draft + sidecar and broadcasts deletion', async () => {

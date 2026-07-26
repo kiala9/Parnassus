@@ -108,6 +108,8 @@ import type {
   WriterOutput,
 } from '@muses/writing-agents'
 import {
+  ArchitectToolsUnsupportedError,
+  apiSupportsTools,
   architectBookRulesText,
   architectRolesText,
   buildResumePrefill,
@@ -120,6 +122,7 @@ import {
   tryCompleteVolumeMapSection,
 } from '@muses/writing-agents'
 import { parseStoryFrameDocumentV2 } from '@muses/writing-formats'
+import { buildRuntimeModelResolution } from '../providers/adapter/runtime-resolution'
 import { bookManager } from '../book/book-manager'
 import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 import { PipelineHost } from '../pipeline-host'
@@ -4463,7 +4466,7 @@ async function runStreamingArchitectCycle(
       )
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
-      throw error
+      throw withToolCapableCandidates(error)
     }
 
     if (abortedRunIds.has(runId)) {
@@ -4640,7 +4643,7 @@ async function runResumingArchitectCycle(
       )
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
-      throw error
+      throw withToolCapableCandidates(error)
     }
 
     if (abortedRunIds.has(runId)) {
@@ -4803,6 +4806,38 @@ function markGeneratingDraftStalledAndRefresh(
   })
 }
 
+
+/**
+ * writing-agents throws ArchitectToolsUnsupportedError with an empty candidate
+ * list — it cannot see which models the user enabled. Only here can we name
+ * them, and "switch to a model that supports tools" is useless advice without
+ * the list.
+ */
+function withToolCapableCandidates(error: unknown): unknown {
+  if (!(error instanceof ArchitectToolsUnsupportedError) || error.candidates.length > 0) {
+    return error
+  }
+  const candidates: string[] = []
+  for (const profile of providerStore.listWithKeys()) {
+    if (!profile.isEnabled) continue
+    for (const model of profile.models) {
+      if (!model.enabled) continue
+      let api: string | undefined
+      try {
+        api = buildRuntimeModelResolution(profile, model.slug).api
+      } catch {
+        // allow-silent-fallback: a profile we cannot even resolve is not a
+        // model we should be recommending as the fix.
+        continue
+      }
+      if (apiSupportsTools(api)) {
+        candidates.push(`${profile.label}/${model.slug}`)
+      }
+    }
+  }
+  return new ArchitectToolsUnsupportedError(error.api, candidates)
+}
+
 function buildArchitectProgressCallbacks(
   bookRoot: string,
   bookId: string,
@@ -4851,7 +4886,13 @@ function buildArchitectProgressCallbacks(
       if (!(allowedFields as readonly ArchitectField[]).includes(field)) {
         throw new Error(`Architect partial ${field} is invalid for this draft`)
       }
-      const trimmedPartial = trimSectionForResume(field, buffer, mode)
+      // V2 resumes by replaying accepted sections as tool results, so nothing
+      // reads trimmedPartial there any more. The key stays (disk format is
+      // frozen) but the value is pinned to '' rather than left as a plausible
+      // prefix nobody validates. V1 still resumes from it.
+      const trimmedPartial = mode === 'v1'
+        ? trimSectionForResume(field, buffer, 'v1')
+        : ''
       bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
         activeField: field,
         rawPartial: buffer,
@@ -4886,11 +4927,8 @@ function buildArchitectProgressCallbacks(
       bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
         activeField: 'storyFrame',
         rawPartial: checkpoint.sectionBuffer,
-        trimmedPartial: trimSectionForResume(
-          'storyFrame',
-          checkpoint.sectionBuffer,
-          'v2',
-        ),
+        // V2 only: see onPartialUpdate — no reader left, pin to ''.
+        trimmedPartial: '',
         semanticCheckpoints,
         sections: {
           ...progress.sections,
