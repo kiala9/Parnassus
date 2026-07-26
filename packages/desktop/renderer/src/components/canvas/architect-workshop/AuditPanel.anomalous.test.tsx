@@ -239,7 +239,7 @@ describe('AuditPanel V2 anomalous roles/bookRules gates', () => {
     // draft.architectOutput is V2 but liveEditable is V1 — first-available must be V1.
     const draft = makeDraft(v2Content, [rolesIssue])
     draft.architectOutput = v2Content
-    draft.revisions = draft.revisions?.map((revision) => ({
+    draft.revisions = (draft.revisions ?? []).map((revision) => ({
       ...revision,
       content: v1Content,
     }))

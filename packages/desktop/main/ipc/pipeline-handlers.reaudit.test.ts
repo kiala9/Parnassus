@@ -142,7 +142,7 @@ function makeFakePipeline(opts: {
         model: 'test-model',
         temperature: 0.2,
       })),
-    } as Pipeline['router'],
+    } as unknown as Pipeline['router'],
     dispatchStandalone: vi.fn(async () => []),
     invokeFoundationReviewer: vi.fn(async () => {
       if (opts.mainResult instanceof Error) throw opts.mainResult
@@ -3145,7 +3145,7 @@ function codexCharacterEntry(): CodexEntry {
 function codexHookEntry(input: {
   legacyId: string
   description: string
-  status: 'planted' | 'progressing' | 'pressured' | 'near_payoff' | 'resolved' | 'abandoned'
+  status: 'planted' | 'progressing' | 'pressured' | 'near_payoff' | 'resolved' | 'deferred'
   lastAdvancedChapter: number
   startChapter?: number
 }): CodexEntry {
@@ -8191,7 +8191,7 @@ function makeBookBibleCyclePipeline(): BookBibleCyclePipeline {
         model: 'test-model',
         temperature: 0.2,
       })),
-    } as Pipeline['router'],
+    } as unknown as Pipeline['router'],
     dispatchStandalone: vi.fn(async () => []),
   } as unknown as BookBibleCyclePipeline
 }
