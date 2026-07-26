@@ -6,10 +6,8 @@ import {
 import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
 import {
   ArchitectAgent,
-  deriveV2ResumeState,
   isArchitectOutputV2,
   mergeV1ResumeText,
-  mergeV2ResumeText,
   type ArchitectInput,
 } from './architect'
 import {
