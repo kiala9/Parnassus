@@ -5,6 +5,7 @@ import type {
   AgentRuntimeRequest,
   AgentRuntimeResult,
   AgentRuntimeStreamCallbacks,
+  ToolCallDeltaEvent,
 } from './agent-runtime.js'
 import type {
   FieldCoverage,
@@ -47,6 +48,8 @@ export interface AgentToolLoopConfig {
   readonly maxValidationNudges?: number
   readonly onFinalTextDelta?: (delta: string) => void
   readonly onThinkingDelta?: (delta: string) => void
+  /** Optional: forward tool-call argument increments from each stream round. */
+  readonly onToolCallDelta?: (event: ToolCallDeltaEvent) => void
 }
 
 export interface AgentToolLoopResult {
@@ -119,6 +122,9 @@ export async function runToolLoop(
         }
         if (config.onThinkingDelta) {
           callbacks.onThinkingDelta = config.onThinkingDelta
+        }
+        if (config.onToolCallDelta) {
+          callbacks.onToolCallDelta = config.onToolCallDelta
         }
         result = await config.runtime.stream(
           buildRuntimeRequest(config, messages, signal),

@@ -183,6 +183,7 @@ export {
   type AgentRuntimeRequest,
   type AgentRuntimeResult,
   type AgentRuntimeStreamCallbacks,
+  type ToolCallDeltaEvent,
   type AgentMessage,
   type VerboseCallHandler,
   type ApiCallLogInfo,
@@ -199,6 +200,11 @@ export {
   type AgentToolLoopResult,
   type AgentToolLoopToolResult,
 } from "./llm/agent-tool-loop.js";
+export {
+  createToolFieldTracker,
+  type ToolFieldTracker,
+  type SettledField,
+} from "./llm/tool-field-tracker.js";
 export {
   createBibleReadTools,
   DEFAULT_PAGE_CHARS,

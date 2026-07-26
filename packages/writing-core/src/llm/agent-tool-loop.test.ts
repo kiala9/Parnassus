@@ -329,6 +329,72 @@ describe('runToolLoop text-when-idle termination', () => {
     expect(thinking).toEqual(['think-1', 'think-2'])
   })
 
+  it('forwards tool-call deltas when onToolCallDelta is provided', async () => {
+    const deltas = [
+      {
+        toolName: 'submit_volume_map',
+        partialArgs: { volumes: [] as unknown[] },
+        rawDelta: '{"volumes":[',
+      },
+      {
+        toolName: 'submit_volume_map',
+        partialArgs: { volumes: [{ id: 'V001' }] },
+        rawDelta: '{"id":"V001"}',
+      },
+    ]
+    const queue = [
+      {
+        toolCalls: [readCall('call-1')],
+        toolCallDeltas: deltas,
+      },
+      { content: 'done' },
+    ]
+    const requests: AgentRuntimeRequest[] = []
+    const stream = vi.fn(async (
+      req: AgentRuntimeRequest,
+      callbacks: AgentRuntimeStreamCallbacks,
+    ): Promise<AgentRuntimeResult> => {
+      requests.push(req)
+      const next = queue.shift() as {
+        content?: string
+        toolCalls?: ToolCall[]
+        toolCallDeltas?: typeof deltas
+      } | undefined
+      if (!next) throw new Error('no scripted reply')
+      for (const delta of next.toolCallDeltas ?? []) {
+        callbacks.onToolCallDelta?.(delta)
+      }
+      if (next.content) callbacks.onTextDelta?.(next.content)
+      return {
+        content: next.content ?? '',
+        sessionId: 'session-test',
+        ...(next.toolCalls !== undefined ? { toolCalls: next.toolCalls } : {}),
+      }
+    })
+    const runtime: AgentRuntime = { execute: vi.fn(), stream }
+    const seen: typeof deltas = []
+
+    const result = await runToolLoop({
+      ...baseConfig(runtime),
+      onToolCallDelta: (event) => {
+        seen.push(event as (typeof deltas)[number])
+      },
+    })
+
+    expect(seen).toEqual(deltas)
+    expect(result.content).toBe('done')
+  })
+
+  it('does not require onToolCallDelta (zero behaviour change when absent)', async () => {
+    const { runtime } = mockRuntime([
+      { toolCalls: [readCall('call-1')] },
+      { content: 'final' },
+    ])
+
+    const result = await runToolLoop(baseConfig(runtime))
+    expect(result.content).toBe('final')
+  })
+
   it('uses validateFinal as a bounded nudge feedback loop', async () => {
     const { runtime, requests } = mockRuntime([
       { content: 'summary-only answer' },
