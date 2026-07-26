@@ -1,5 +1,6 @@
 /** Stable data contracts for deterministic BookBible section formats. */
 
+import { z } from 'zod'
 import type { ArchitectCodexEntries } from './foundation-draft.js'
 import type { StoryFrameDocumentV2, StoryFramePartialDocument } from './story-frame.js'
 
@@ -32,6 +33,33 @@ export interface HookDocumentV1 {
   readonly notes: string;
 }
 
+const nonEmpty = z.string().refine((value) => value.trim().length > 0, {
+  message: "不得为空",
+});
+
+/** hook-codec ID_RE = /^H\d{3,}$/ — 序列化器的硬约束，不是建议。 */
+export const HookDocumentV1Schema = z
+  .object({
+    id: z.string().regex(/^H\d{3,}$/, "hook id 必须形如 H001"),
+    description: nonEmpty,
+    type: nonEmpty,
+    status: z.enum([
+      "planted",
+      "progressing",
+      "pressured",
+      "near_payoff",
+      "resolved",
+      "deferred",
+    ]),
+    startChapter: z.number().int().nonnegative(),
+    lastAdvancedChapter: z.number().int().nonnegative(),
+    expectedPayoff: nonEmpty,
+    payoffTiming: z.enum(["immediate", "near-term", "mid-arc", "slow-burn", "endgame"]),
+    coreHook: z.boolean(),
+    notes: z.string(),
+  })
+  .strict();
+
 export interface VolumeMapVolumeV1 {
   readonly id: string;
   readonly title: string;
@@ -47,6 +75,26 @@ export interface VolumeMapDocumentV1 {
   readonly volumes: readonly VolumeMapVolumeV1[];
   readonly pacingPrinciples: readonly string[];
 }
+
+export const VolumeMapVolumeV1Schema = z
+  .object({
+    id: nonEmpty,
+    title: nonEmpty,
+    theme: nonEmpty,
+    emotionalArc: nonEmpty,
+    objective: nonEmpty,
+    keyResults: z.array(nonEmpty),
+    bridgePromise: nonEmpty,
+    irreversibleEvent: nonEmpty,
+  })
+  .strict();
+
+export const VolumeMapDocumentV1Schema = z
+  .object({
+    volumes: z.array(VolumeMapVolumeV1Schema),
+    pacingPrinciples: z.array(nonEmpty),
+  })
+  .strict();
 
 export type HookDocumentField = Exclude<keyof HookDocumentV1, "id">;
 export type VolumeMapField = Exclude<
