@@ -16,7 +16,8 @@ describe("loadPrompt", () => {
   // override below.
   it.each([
     // 0.0.2: Foundation V2 (four SECTION + codex_entries + Story Frame sentinel-v2)
-    ["architect", "0.0.2"],
+    // 0.0.3: codec value contracts spelled out (hook id/status/coreHook, volume blank line, strict voice)
+    ["architect", "0.0.3"],
     ["planner", "0.0.1"],
     ["writer", "0.0.1"],
     // 0.0.2: exclusive-state facts (位于) take chapter-end semantics
@@ -41,15 +42,15 @@ describe("loadPrompt", () => {
     expect(loaded.ref.version).toBe("0.0.1");
   });
 
-  it("pins Architect V2 (0.0.2) to Hook GFM, volume-map sentinel, and codex_entries contracts", () => {
+  it("pins Architect V2 (0.0.3) to Hook GFM, volume-map sentinel, and codex_entries contracts", () => {
     const loaded = loadPrompt({
       agent: "architect",
       language: "zh",
       domain: "webnovel",
-      version: "0.0.2",
+      version: "0.0.3",
     });
 
-    expect(loaded.frontmatter.version).toBe("0.0.2");
+    expect(loaded.frontmatter.version).toBe("0.0.3");
     expect(loaded.systemPrompt).toContain("---VOLUME---");
     expect(loaded.systemPrompt).toContain("---KEY_RESULTS---");
     expect(loaded.systemPrompt).toContain("---PACING_PRINCIPLES---");
@@ -72,6 +73,40 @@ describe("loadPrompt", () => {
     expect(loaded.systemPrompt).not.toContain("=== SECTION: book_rules ===");
     expect(loaded.systemPrompt).toContain("任何字面量 `---` 写成 `\\-\\-\\-`");
     expect(loaded.systemPrompt).toContain("禁止使用 `\"...\"` key");
+  });
+
+  /**
+   * Regression: draft-10 (2026-07-26) streamed all four V2 sections and still
+   * failed `tryComplete*Section` because the prompt never spelled out the codec
+   * value contracts — the model guessed `hook-001` / `status: open` /
+   * `coreHook: yes`, dropped the blank line between volumes, and invented
+   * `voice.style`. Every rule below must stay stated verbatim-enough that the
+   * model cannot guess a rejected variant.
+   */
+  it("states the hook / volume-map / codex value contracts the codecs enforce", () => {
+    const loaded = loadPrompt({
+      agent: "architect",
+      language: "zh",
+      domain: "webnovel",
+      version: "latest",
+    });
+    const prompt = loaded.systemPrompt;
+
+    // hook-codec ID_RE = /^H\d{3,}$/ and STATUS_SET / boolean cell
+    expect(prompt).toContain("H001");
+    expect(prompt).toContain("planted");
+    expect(prompt).toContain("near_payoff");
+    expect(prompt).toMatch(/不接受.*hook-001/);
+    expect(prompt).toMatch(/coreHook[^\n]*true[^\n]*false/);
+
+    // volume-map codec requires byte-exact canonical form (blank line per volume)
+    expect(prompt).toMatch(/---END_VOLUME---[^\n]*空一行/);
+
+    // CharacterVoiceSchema is .strict() — extra keys reject the whole array
+    expect(prompt).toContain("sentenceLength");
+    expect(prompt).toContain("formalityLevel");
+    expect(prompt).toMatch(/`voice` 只允许/);
+    expect(prompt).toMatch(/自造字段/);
   });
 
   it("loads architect-v1 via fileName override (version 0.0.1, five SECTION contract)", () => {

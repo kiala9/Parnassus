@@ -1,6 +1,6 @@
 ---
 agent: architect
-version: 0.0.2
+version: 0.0.3
 language: zh
 domain: webnovel
 summary: 网文建书架构师 V2 — 四 SECTION + 五 kind strict codex_entries + Story Frame sentinel-v2
@@ -135,6 +135,12 @@ title: <卷名>
 ---END_VOLUME_MAP---
 ```
 
+**排版硬约束**（codec 逐字节比对，差一个空行整段判失败）：
+
+- 每个 `---END_VOLUME---` 后面必须**空一行**再写下一个 `---VOLUME---`；最后一卷的 `---END_VOLUME---` 后面同样空一行再写 `---PACING_PRINCIPLES---`。五卷不得连着写。
+- 除上述卷间空行外不得有任何空行；行首行尾不得有空格或缩进。
+- `---KEY_RESULTS---` 与 `---PACING_PRINCIPLES---` 的条目一律 `N. 正文` 编号从 1 连续，单条不得换行。
+
 ---
 
 ### `=== SECTION: codex_entries ===`
@@ -193,6 +199,12 @@ title: <卷名>
 
 - `contrastDetail`（非空）
 - `behavioralConstraints`（≥1 hard lock）
+
+**字段封闭**：schema 为 strict —— 任何自造字段都会让**整个 codex_entries 数组被拒**。
+`voice` 只允许这五个 key：`catchphrases` / `dialectHints` / `forbiddenWords`（字符串数组）、
+`sentenceLength`（`short|medium|long|mixed`）、`formalityLevel`（数字 1–5）。
+禁止写 `style`、`tone`、`register` 等示例外的 key；`growthArc` 同样只允许
+`initialFlaw` / `currentStage` / `milestoneChapters`。
 
 #### 2) world_rule
 
@@ -282,12 +294,24 @@ title: <卷名>
 
 ### `=== SECTION: pending_hooks ===`
 
-Markdown 表，列顺序固定，≥3 行数据：
+Markdown 表，列顺序固定，恰好十列，≥3 行数据：
 
+```text
 | hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| H001 | 梦中白影的预警过于准确，却避开代价说明。 | manipulation | planted | 0 | 0 | 主角识破情报与动机可以分离。 | mid-arc | true | 先用小恩惠建立信任。 |
+| H002 | 主角日志留下异常成熟的符号体系。 | identity | planted | 0 | 0 | 日志成为他被追踪也被理解的证据。 | slow-burn | false | 前期道具，后期风险源。 |
+```
 
-建书时 `startChapter`/`lastAdvanced` 填 0；`payoffTiming`: immediate | near-term | mid-arc | slow-burn | endgame。
+取值硬约束（任一违规整段判失败）：
+
+- `hook_id`：必须是 `H` + 三位以上数字，从 `H001` 起连续编号。**不接受** `hook-001` / `hook_001` / `H1`。
+- `status`：只能是 `planted` | `progressing` | `pressured` | `near_payoff` | `resolved` | `deferred`。**不存在 `open`**，建书时一律填 `planted`。
+- `coreHook`：只能是字面量 `true` 或 `false`。**不接受** `yes` / `no` / `是` / `否`。
+- `startChapter` / `lastAdvanced`：建书时一律填 `0`。
+- `payoffTiming`：`immediate` | `near-term` | `mid-arc` | `slow-burn` | `endgame`。
+- `description` / `type` / `expectedPayoff` 不得为空；`type` 为自由文本（如 manipulation / identity / causality）。
+- 表内不得出现空行或非表格行。
 
 ## 硬完整性
 

@@ -38,6 +38,8 @@ import {
 import {
   assertArchitectPendingHooksInvariants,
   assertArchitectVolumeMapInvariants,
+  describeSectionIncompleteness,
+  type V2CompletableField,
   tryCompleteCodexEntriesSection,
   tryCompletePendingHooksSection,
   tryCompleteStoryFrameSection,
@@ -725,7 +727,23 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
             }),
           )
         : undefined;
-    const detector = new SectionBoundaryDetector(callbacks, detectorResume, {
+    // Last partial body per field: the only place the rejected bytes survive,
+    // and what turns a bare field list into an actionable format diagnostic.
+    const lastPartialByField = new Map<EditableField, string>();
+    const trackedCallbacks: SectionBoundaryDetectorCallbacks = {
+      onSectionComplete: (checkpoint) => callbacks.onSectionComplete(checkpoint),
+      onPartialUpdate: (field, buffer, options) => {
+        lastPartialByField.set(field, buffer);
+        callbacks.onPartialUpdate(field, buffer, options);
+      },
+      ...(callbacks.onSemanticCheckpoint
+        ? {
+            onSemanticCheckpoint: (checkpoint) =>
+              callbacks.onSemanticCheckpoint?.(checkpoint),
+          }
+        : {}),
+    };
+    const detector = new SectionBoundaryDetector(trackedCallbacks, detectorResume, {
       mode: version === 1 ? "v1" : "v2",
       ...(replayCompletedContent ? { replayCompletedContent } : {}),
     });
@@ -776,8 +794,17 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
         (field) => !completed.includes(field),
       );
       if (missing.length > 0) {
+        const details = missing
+          .map(
+            (field) =>
+              `${field}: ${describeSectionIncompleteness(
+                field as V2CompletableField,
+                lastPartialByField.get(field) ?? "",
+              )}`,
+          )
+          .join("; ");
         throw new Error(
-          `ArchitectAgent: V2 stream ended before section completion: ${missing.join(", ")}`,
+          `ArchitectAgent: V2 sections failed the format contract: ${missing.join(", ")} — ${details}`,
         );
       }
     }

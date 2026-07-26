@@ -106,6 +106,102 @@ export function tryCompletePendingHooksSection(
   }
 }
 
+/** Sections the V2 completeness gate can reject. */
+export type V2CompletableField =
+  | "storyFrame"
+  | "volumeMap"
+  | "codexEntries"
+  | "pendingHooks";
+
+const MAX_REASON_LENGTH = 240;
+
+function reasonFromError(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > MAX_REASON_LENGTH
+    ? `${flat.slice(0, MAX_REASON_LENGTH)}…`
+    : flat;
+}
+
+function reasonFromIssues(
+  issues: ReadonlyArray<{ readonly path: ReadonlyArray<PropertyKey>; readonly message: string }>,
+): string {
+  const shown = issues
+    .slice(0, 3)
+    .map((issue) => `${issue.path.map(String).join(".") || "<root>"}: ${issue.message}`)
+    .join("; ");
+  const rest = issues.length > 3 ? ` (+${issues.length - 3} more)` : "";
+  return `${shown}${rest}`;
+}
+
+/**
+ * Why a streamed V2 section body failed its completeness contract.
+ *
+ * The stream abort only knows *which* fields never completed; without the codec
+ * diagnostic the failure reads like a transport drop when the real cause is a
+ * format violation the model can be told about (draft-10, 2026-07-26: hook ids
+ * `hook-001`, `status: open`, missing blank line between volumes).
+ */
+export function describeSectionIncompleteness(
+  field: V2CompletableField,
+  raw: string,
+): string {
+  const normalized = raw.replace(/\r\n?/g, "\n");
+  if (!normalized.trim()) return "no content streamed for this section";
+
+  switch (field) {
+    case "storyFrame": {
+      try {
+        const parsed = parseStoryFrameDocumentV2(normalized);
+        if (!isCompleteStoryFrameDocument(parsed.document)) {
+          return "story frame is parseable but missing required cards/fields";
+        }
+        const checked = StoryFrameDocumentV2Schema.safeParse(parsed.document);
+        if (!checked.success) return reasonFromIssues(checked.error.issues);
+        return "section validates on re-check";
+      } catch (error) {
+        return reasonFromError(error);
+      }
+    }
+    case "volumeMap": {
+      try {
+        const parsed = parseVolumeMapDocument(normalized.trim());
+        assertArchitectVolumeMapInvariants(parsed.document);
+        return "section validates on re-check";
+      } catch (error) {
+        return reasonFromError(error);
+      }
+    }
+    case "codexEntries": {
+      const trimmed = normalized.trim();
+      if (trimmed.includes("```")) {
+        return "markdown code fence is not allowed; body must be a bare JSON array";
+      }
+      if (!trimmed.startsWith("[")) {
+        return "body must start with '[' (bare JSON array)";
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch (error) {
+        return `invalid JSON — ${reasonFromError(error)}`;
+      }
+      const result = ArchitectCodexEntriesSchema.safeParse(parsed);
+      if (!result.success) return reasonFromIssues(result.error.issues);
+      return "section validates on re-check";
+    }
+    case "pendingHooks": {
+      try {
+        const parsed = parseHookDocument(normalized.trim());
+        assertArchitectPendingHooksInvariants(parsed.document);
+        return "section validates on re-check";
+      } catch (error) {
+        return reasonFromError(error);
+      }
+    }
+  }
+}
+
 /** Generation-only volume contract; Workshop edits use the generic codec. */
 export function assertArchitectVolumeMapInvariants(
   document: VolumeMapDocumentV1,

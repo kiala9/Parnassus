@@ -641,7 +641,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
         },
         { prefill, resumeState },
       ),
-    ).rejects.toThrow(/stream ended before section completion/)
+    ).rejects.toThrow(/V2 sections failed the format contract/)
     expect(completed).toEqual([])
     expect(partials).toEqual([])
   })
@@ -685,7 +685,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
         },
         { prefill, resumeState },
       ),
-    ).rejects.toThrow(/stream ended before section completion: codexEntries, pendingHooks/)
+    ).rejects.toThrow(/V2 sections failed the format contract: codexEntries, pendingHooks/)
     expect(completed).toEqual([])
     expect(partials).toEqual([])
     expect(semantics).toEqual([])
@@ -733,7 +733,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
         },
         { prefill, resumeState },
       ),
-    ).rejects.toThrow(/stream ended before section completion: codexEntries, pendingHooks/)
+    ).rejects.toThrow(/V2 sections failed the format contract: codexEntries, pendingHooks/)
     expect(completed).toEqual([])
     expect(partials).toEqual([])
     expect(semantics).toEqual([])
@@ -814,7 +814,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
           },
         },
       ),
-    ).rejects.toThrow(/stream ended before section completion: pendingHooks/)
+    ).rejects.toThrow(/V2 sections failed the format contract: pendingHooks/)
 
     const remainingRows = `\n${hookLines.slice(3).join('\n')}`
     const completed: SectionCheckpoint[] = []
@@ -913,7 +913,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
         },
         { prefill, resumeState },
       ),
-    ).rejects.toThrow(/stream ended before section completion: pendingHooks/)
+    ).rejects.toThrow(/V2 sections failed the format contract: pendingHooks/)
     expect(changedCompleted).toEqual([])
     expect(changedPartials).toEqual([])
 
@@ -945,7 +945,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
         },
         { prefill, resumeState },
       ),
-    ).rejects.toThrow(/stream ended before section completion: pendingHooks/)
+    ).rejects.toThrow(/V2 sections failed the format contract: pendingHooks/)
     expect(spacedCompleted).toEqual([])
     expect(spacedPartials).toEqual([])
 
@@ -999,6 +999,50 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(out.pendingHooks).toBe(hooksOk.canonical)
     expect(out.draft.volume_map).toBe(volumeOk.canonical)
     expect(out.draft.pending_hooks).toBe(hooksOk.canonical)
+  })
+
+  /**
+   * Regression (draft-10, 2026-07-26): every V2 section streamed in full and the
+   * abort still read like a dropped connection. The message must name the codec
+   * violation per field so the failure is actionable instead of looking like a
+   * transport error.
+   */
+  it('V2 abort names the codec violation for each rejected section', async () => {
+    const brokenVolume = volumeMapV2.replaceAll('---END_VOLUME---\n\n', '---END_VOLUME---\n')
+    const brokenHooks = hooksV2
+      .replaceAll('| H00', '| hook-00')
+      .replaceAll(' planted ', ' open ')
+    const full = completeV2Output()
+      .replace(volumeMapV2, brokenVolume)
+      .replace(hooksV2, brokenHooks)
+    const runtime = {
+      async execute() {
+        throw new Error('execute should not be used')
+      },
+      async stream(_req: AgentRuntimeRequest, callbacks: { onTextDelta?: (d: string) => void }) {
+        callbacks.onTextDelta?.(full)
+        return { content: full, sessionId: 'session-v2-format-violations' }
+      },
+    } as unknown as AgentRuntime
+
+    const error = await new ArchitectAgent()
+      .invokeStreaming(ARCHITECT_INPUT_V2, makeContext(runtime), {
+        onSectionComplete: () => {},
+        onPartialUpdate: () => {},
+      })
+      .then(
+        () => null,
+        (thrown: unknown) => thrown as Error,
+      )
+
+    expect(error).toBeInstanceOf(Error)
+    // Field list stays greppable; the diagnostics follow it.
+    expect(error?.message).toMatch(/V2 sections failed the format contract: volumeMap, pendingHooks/)
+    expect(error?.message).toContain('not canonical sentinel v1')
+    expect(error?.message).toContain('hook-001')
+    // story_frame / codex_entries were valid — they must not be blamed.
+    expect(error?.message).not.toContain('storyFrame:')
+    expect(error?.message).not.toContain('codexEntries:')
   })
 
   it('V2 final parse: still rejects repair-only malformed volume/hooks', () => {
