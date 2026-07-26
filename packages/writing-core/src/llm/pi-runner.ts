@@ -992,6 +992,52 @@ export async function executeStreamWithInstrumentation(
               throwIfAborted(req.signal)
               break
             }
+            case 'toolcall_start':
+            case 'toolcall_delta': {
+              // Forward start/delta so upper layers can stream tool args.
+              // All partial/block access is optional — malformed events must
+              // never throw (shared stream loop for every agent).
+              if (callbacks.onToolCallDelta) {
+                const partial = event.partial as
+                  | { content?: readonly unknown[] }
+                  | null
+                  | undefined
+                const content = partial?.content
+                const block =
+                  Array.isArray(content) ? content[event.contentIndex] : undefined
+                const record =
+                  block !== null && typeof block === 'object'
+                    ? (block as Record<string, unknown>)
+                    : undefined
+                const toolName =
+                  record && typeof record.name === 'string'
+                    ? record.name
+                    : undefined
+                const rawArgs = record?.arguments
+                const partialArgs =
+                  rawArgs !== null
+                  && typeof rawArgs === 'object'
+                  && !Array.isArray(rawArgs)
+                    ? (rawArgs as Record<string, unknown>)
+                    : undefined
+                callbacks.onToolCallDelta({
+                  toolName,
+                  partialArgs,
+                  rawDelta:
+                    event.type === 'toolcall_delta' ? (event.delta ?? '') : '',
+                })
+              }
+              // Pure tool-call streams never emit text_delta; refresh
+              // output-idle so the watchdog does not kill long arg generation.
+              if (
+                event.type === 'toolcall_delta'
+                && typeof event.delta === 'string'
+                && event.delta.length > 0
+              ) {
+                watch.outputActivity()
+              }
+              break
+            }
             case 'toolcall_end': {
               callbacks.onToolCall?.(event.toolCall)
               outputDelivered = true
