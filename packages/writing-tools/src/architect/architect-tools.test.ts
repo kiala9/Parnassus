@@ -13,61 +13,14 @@ import {
   submitStoryFrameTool,
   submitVolumeMapTool,
 } from "./index.js";
-
-const volume = (id: string) => ({
-  id,
-  title: "卷名",
-  theme: "主题",
-  emotionalArc: "升",
-  objective: "目标",
-  keyResults: ["a", "b", "c"],
-  bridgePromise: "桥",
-  irreversibleEvent: "不可逆",
-});
-
-const fiveVolumes = ["V001", "V002", "V003", "V004", "V005"].map(volume);
-const sixPrinciples = ["p1", "p2", "p3", "p4", "p5", "p6"];
-
-const major = (
-  id: string,
-  name: string,
-  role: "protagonist" | "antagonist" | "ally",
-) => ({
-  id,
-  kind: "character" as const,
-  name,
-  data: {
-    role,
-    contrastDetail: "反差",
-    motivation: { surface: "面", hidden: "隐" },
-    weaknesses: ["弱"],
-    blindSpots: ["盲"],
-    quirkAllowlist: ["咬唇"],
-    signatureTics: ["轻叩"],
-    voice: { sentenceLength: "short" as const },
-    growthArc: {
-      initialFlaw: "f",
-      currentStage: "denial",
-      milestoneChapters: [] as number[],
-    },
-    behavioralConstraints: ["锁"],
-    knownInfo: [] as string[],
-    unknownInfo: [] as string[],
-  },
-});
-
-const hook = (id: string, coreHook = true) => ({
-  id,
-  description: "描述",
-  type: "identity",
-  status: "planted" as const,
-  startChapter: 0,
-  lastAdvancedChapter: 0,
-  expectedPayoff: "回收",
-  payoffTiming: "mid-arc" as const,
-  coreHook,
-  notes: "",
-});
+import {
+  fiveVolumes,
+  hook,
+  major,
+  sixPrinciples,
+  storyFrame,
+  volume,
+} from "./test-fixtures.js";
 
 describe("submit_volume_map", () => {
   it("产出的 canonical 文本能被 codec 逐字节接受，且往返不丢字段", () => {
@@ -128,28 +81,6 @@ describe("submit_volume_map", () => {
 });
 
 describe("submit_story_frame", () => {
-  const storyFrame = {
-    schemaVersion: 2 as const,
-    cards: [
-      {
-        id: "theme_tone" as const,
-        theme: "成长",
-        tone: "冷峻",
-        emotionalPromise: "破局",
-        protagonistDirection: "直面",
-      },
-      {
-        id: "conflict_stakes" as const,
-        coreConflict: "灭门",
-        stakes: "身家",
-        protagonistEntryId: "codex:character:shen",
-        opponentEntryIds: ["codex:character:wang", "codex:character:li"],
-      },
-      { id: "stage_layers" as const, frontstage: "江湖", backstage: "朝堂" },
-      { id: "ending_objective" as const, finalImage: "雪", objective: "真相公开" },
-    ] as const,
-  };
-
   it("产出的 canonical sentinel-v2 文本往返不丢字段", () => {
     const outcome = runTool(submitStoryFrameTool, storyFrame);
     expect(outcome.ok).toBe(true);
