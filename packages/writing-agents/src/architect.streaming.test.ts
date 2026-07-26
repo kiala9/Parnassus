@@ -507,14 +507,14 @@ describe('ArchitectAgent.invokeStreaming', () => {
    * | retired case | replacement |
    * |---|---|
    * | V2: streams four sections, emits story_frame semantics, loads V2 system prompt | tool-streaming: "delivers all four sections and matches what the text path would parse" (asserts V2 prompt + tool list) + "emits one semantic checkpoint per story frame field, in order" |
-   * | V2 resume: provider replay of the completed prefix is merged without duplicate SECTIONs | tool-resume: "replays accepted sections as tool results" — replay is a message we construct, never provider bytes, so duplicate SECTIONs cannot occur |
+   * | V2 resume: provider replay of the completed prefix is merged without duplicate SECTIONs | tool-resume: "replays accepted sections as tool calls plus tool results" — replay is a message we construct, never provider bytes, so duplicate SECTIONs cannot occur |
    * | V2 resume: rejects replay edits to immutable completed sections before new checkpoints | unreachable by construction: completed sections are our stored canonical text; the provider never restates them |
    * | V2 resume: rejects unmarked bytes after a completed prefix before any checkpoint | unreachable by construction: no prefix-continuation contract; sections arrive only as tool args |
    * | V2 resume: an unknown marker cannot bypass invalid completed-prefix bytes | unreachable by construction: markers no longer carry meaning on the wire |
    * | V2 resume: rejects a resumeState that does not describe the prefill bytes | unreachable by construction: resume carries a section map, not bytes + a parallel state to disagree with |
-   * | V2 resume: keeps a codec-valid pending_hooks row prefix partial until new bytes arrive | tool-resume: "an interrupted section is regenerated whole" — partials are dropped, never resumed mid-row |
-   * | V2 resume: accepts an explicitly complete pending_hooks snapshot | tool-resume: "completed sections survive into the final output unchanged" |
-   * | V2 resume: provider may replay the full prefix while replacing an active partial | tool-resume: "an interrupted section is regenerated whole" |
+   * | V2 resume: keeps a codec-valid pending_hooks row prefix partial until new bytes arrive | tool-resume: "regenerates an interrupted section whole instead of stitching text" — partials are dropped, never resumed mid-row |
+   * | V2 resume: accepts an explicitly complete pending_hooks snapshot | tool-resume: "carries completed sections into the final output unchanged" |
+   * | V2 resume: provider may replay the full prefix while replacing an active partial | tool-resume: "regenerates an interrupted section whole instead of stitching text" |
    * | V2 abort names the codec violation for each rejected section | tool-streaming: "re-asks for a rejected section and only completes it once" (structured errors[].path/fix) + "throws once tool errors exceed maxToolErrors" (last failure detail reaches the message) |
    */
   it.skip('V2: streams four sections, emits story_frame semantics, loads V2 system prompt', async () => {

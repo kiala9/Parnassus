@@ -31,7 +31,11 @@ import type {
   AgentToolLoopToolResult,
   SettledField,
 } from "@muses/writing-core";
-import { createToolFieldTracker, runToolLoop } from "@muses/writing-core";
+import {
+  createToolFieldTracker,
+  describeToolCalls,
+  runToolLoop,
+} from "@muses/writing-core";
 import {
   ARCHITECT_SECTION_ORDER,
   SECTION_BY_TOOL_NAME,
@@ -158,6 +162,25 @@ export function architectBookRulesText(out: ArchitectOutput): string {
 export interface ArchitectResumeInput {
   readonly prefill: string;
   readonly resumeState: ResumeState;
+}
+
+/**
+ * V2 resume input. Keys are the camelCase `EditableField`s used by
+ * `draft-N.progress.json`, so desktop can hand over the completed slice of
+ * `progress.sections` with no renaming; the snake_case section names stay
+ * inside this module.
+ *
+ * Only `status === 'complete'` sections belong here — a half-streamed section
+ * is dropped and regenerated whole, which is why there is no partial buffer.
+ */
+export interface ArchitectResumeInputV2 {
+  readonly completedSections: Readonly<Partial<Record<EditableField, string>>>;
+}
+
+export function isArchitectResumeInputV2(
+  resume: ArchitectResumeInput | ArchitectResumeInputV2,
+): resume is ArchitectResumeInputV2 {
+  return "completedSections" in resume;
 }
 
 export { ArchitectValidationError };
@@ -484,6 +507,85 @@ function storyFrameTargetForPath(path: string): StoryFrameSemanticTarget | undef
   if (!cardId) return undefined;
   if (!STORY_FRAME_CARD_FIELDS[cardId].includes(field)) return undefined;
   return { section: "story_frame", cardId, field } as StoryFrameSemanticTarget;
+}
+
+/**
+ * Rebuild the tool params a completed section was originally submitted with,
+ * by parsing its stored canonical text. Returns undefined when the stored text
+ * no longer parses (old or corrupted draft) — the caller then drops the section
+ * and lets the model regenerate it, which beats bricking the whole resume.
+ */
+function replayArgsForSection(
+  section: ArchitectSectionName,
+  text: string,
+): Record<string, unknown> | undefined {
+  try {
+    switch (section) {
+      case "story_frame": {
+        const document = parseStoryFrameDocumentV2(text).document;
+        if (!isCompleteStoryFrameDocument(document)) return undefined;
+        return document as unknown as Record<string, unknown>;
+      }
+      case "volume_map":
+        return parseVolumeMapDocument(text).document as unknown as Record<string, unknown>;
+      case "pending_hooks":
+        return { hooks: parseHookDocument(text).document };
+      case "codex_entries": {
+        const entries = ArchitectCodexEntriesSchema.parse(JSON.parse(text));
+        return { entries };
+      }
+    }
+  } catch {
+    // allow-silent-fallback: an unparseable stored section is a regeneration
+    // request, not a crash — the model is about to rewrite it anyway.
+    return undefined;
+  }
+}
+
+/**
+ * Turn already-accepted sections into the conversation runToolLoop would have
+ * produced had they been submitted this run: one assistant tool call plus its
+ * tool result, per section, in contract order.
+ *
+ * Format comes from `describeToolCalls` and runToolLoop's own result template —
+ * `AgentMessage` has no tool role, so the loop fakes tool turns in text and the
+ * replay must be byte-identical or the model sees two conventions at once.
+ */
+function replayCompletedSections(
+  resume: ArchitectResumeInputV2,
+  accepted: Map<ArchitectSectionName, AcceptedSection>,
+): AgentMessage[] {
+  const messages: AgentMessage[] = [];
+  for (const section of ARCHITECT_SECTION_ORDER) {
+    const text = resume.completedSections[V2_FIELD_BY_SECTION[section]];
+    if (text === undefined || text.trim().length === 0) continue;
+    const args = replayArgsForSection(section, text);
+    if (!args) continue;
+
+    const toolName = TOOL_NAME_BY_SECTION[section];
+    const value = section === "codex_entries" ? args["entries"] : text;
+    accepted.set(section, acceptedSectionOf(section, value, args));
+    messages.push({
+      role: "assistant",
+      content: describeToolCalls([
+        {
+          type: "toolCall",
+          id: `resume_${section}`,
+          name: toolName,
+          arguments: args,
+        },
+      ]),
+    });
+    messages.push({
+      role: "user",
+      content: `[tool ${toolName} result]\n${renderToolOutcome({
+        ok: true,
+        value: null,
+        accepted: section,
+      })}`,
+    });
+  }
+  return messages;
 }
 
 /** Build the V2 output from accepted tool submissions — no text re-parse. */
@@ -838,7 +940,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     input: ArchitectInput,
     ctx: AgentContext,
     callbacks: SectionBoundaryDetectorCallbacks,
-    resume?: ArchitectResumeInput,
+    resume?: ArchitectResumeInput | ArchitectResumeInputV2,
   ): Promise<ArchitectOutput> {
     const version = resolveFoundationVersion(input);
     if (version === 2) {
@@ -851,6 +953,11 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       { role: "user", content: userMessage },
     ];
     if (resume) {
+      if (isArchitectResumeInputV2(resume)) {
+        throw new Error(
+          "ArchitectAgent: completedSections resume is V2 only",
+        );
+      }
       messages.push(
         { role: "assistant", content: resume.prefill },
         { role: "user", content: this.buildContinuationMessage(input) },
@@ -938,8 +1045,11 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     input: ArchitectInput,
     ctx: AgentContext,
     callbacks: SectionBoundaryDetectorCallbacks,
-    resume?: ArchitectResumeInput,
+    resume?: ArchitectResumeInput | ArchitectResumeInputV2,
   ): Promise<ArchitectOutput> {
+    // Borrowing the pricing probe to learn the transport: ResolvedRoute has no
+    // api field, and this already resolves the model handle. If a second
+    // consumer shows up, promote it to a dedicated AgentRuntime.apiFor(route).
     const api = ctx.runtime.cachePricing?.(ctx.route)?.api;
     // Unknown api (mock runtime, model without price metadata) is not a verdict:
     // fall through and let the runtime probe below catch a non-cooperating model.
@@ -955,11 +1065,12 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
 
     const accepted = new Map<ArchitectSectionName, AcceptedSection>();
     if (resume) {
-      // Task 3 replaces this with tool-result replay. Failing loudly beats
-      // silently regenerating sections the user already paid for.
-      throw new Error(
-        "ArchitectAgent: V2 tool-path resume is not wired yet (plan Task 3)",
-      );
+      if (!isArchitectResumeInputV2(resume)) {
+        throw new Error(
+          "ArchitectAgent: V2 resume requires the completedSections map (prefill resume is V1 only)",
+        );
+      }
+      messages.push(...replayCompletedSections(resume, accepted));
     }
 
     const parts = (): FoundationDraftParts => ({

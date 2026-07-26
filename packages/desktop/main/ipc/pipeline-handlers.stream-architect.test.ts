@@ -661,11 +661,16 @@ describe('pipeline:stream-architect-cycle', () => {
       stalled: true,
     })
     const pipeline = makePipeline(async (_input, callbacks, resume) => {
-      expect(resume).toEqual(expect.objectContaining({
-        resumeState: expect.objectContaining({
-          alreadyComplete: ['storyFrame', 'volumeMap', 'codexEntries'],
-        }),
-      }))
+      // V2 hands over the completed slice of progress.sections verbatim —
+      // no prefill text, no renaming (tool-result replay, plan C Task 3).
+      expect(resume).toEqual({
+        completedSections: {
+          storyFrame: output.storyFrame,
+          volumeMap: paddedVolumeMap,
+          codexEntries: JSON.stringify(output.codexEntries, null, 2),
+        },
+      })
+      expect(resume).not.toHaveProperty('prefill')
       // volumeMap stays durable (skipFields) — padded bytes are not re-emitted.
       callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
       return output
@@ -1108,16 +1113,16 @@ describe('pipeline:stream-architect-cycle', () => {
       stalled: true,
     })
     const pipeline = makePipeline(async (_input, callbacks, resume) => {
+      // Old-format in-flight draft (sentinel text on disk, written by the
+      // pre-tool path): complete sections ride through, the half-JSON partial
+      // is dropped so the section is regenerated whole.
       expect(resume).toEqual({
-        prefill: expect.stringMatching(
-          /=== SECTION: story_frame ===[\s\S]*=== SECTION: volume_map ===/,
-        ),
-        resumeState: {
-          alreadyComplete: ['storyFrame', 'volumeMap'],
-          activeField: null,
-          activeBuffer: '',
+        completedSections: {
+          storyFrame: output.storyFrame,
+          volumeMap: output.volumeMap,
         },
       })
+      expect(resume).not.toHaveProperty('prefill')
       expect(JSON.stringify(resume)).not.toContain('half')
       callbacks.onSectionComplete({
         field: 'codexEntries',

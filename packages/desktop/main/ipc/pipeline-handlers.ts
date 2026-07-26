@@ -4605,18 +4605,23 @@ async function runResumingArchitectCycle(
             || trimSectionForResume(
               snapshotActiveField,
               progressSections[snapshotActiveField].content,
-              foundationVersion === 2 ? 'v2' : 'v1',
+              'v1',
             )
           )
         : ''
 
-      const prefill = buildResumePrefill(progress.sections, {
-        mode: foundationVersion === 2 ? 'v2' : 'v1',
-      })
-      const resume = 'schemaVersion' in progress
-        ? buildV2ArchitectResumeInput(progress, prefill)
+      // V2 resumes by replaying accepted sections as tool results, so it needs
+      // the completed slice of progress.sections verbatim — no prefill text, no
+      // key renaming (architect maps camelCase field -> section name itself).
+      // V1 keeps the prefill + resumeState contract unchanged.
+      const resume = foundationVersion === 2
+        ? {
+            completedSections: Object.fromEntries(
+              alreadyComplete.map((field) => [field, progressSections[field].content]),
+            ),
+          }
         : {
-            prefill,
+            prefill: buildResumePrefill(progress.sections, { mode: 'v1' }),
             resumeState: {
               alreadyComplete,
               activeField: snapshotActiveField,
