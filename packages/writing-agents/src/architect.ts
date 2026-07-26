@@ -1093,6 +1093,9 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     // silently swallow every field of a re-submitted section.
     let tracker = createToolFieldTracker();
     let trackerTool: string | undefined;
+    // Evidence that the provider can emit tool calls at all — distinguishes a
+    // model drafting out loud before submitting from one that only ever talks.
+    let sawToolCallDelta = false;
     let frameBuffer = "";
     const emittedFrameFields = new Set<string>();
 
@@ -1186,9 +1189,12 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     let validateCalls = 0;
     const validateFinal = () => {
       validateCalls += 1;
-      // A model that talks twice without submitting anything is not going to
-      // start now — fail fast instead of burning every nudge on full prompts.
-      if (validateCalls >= 2 && accepted.size === 0) {
+      // A model that talks twice without submitting anything AND without ever
+      // streaming a tool call is not going to start now — fail fast instead of
+      // burning every nudge on full prompts. Drafting rounds before the first
+      // submission are legitimate (the prompt invites them), so the tool-call
+      // evidence is what separates the two.
+      if (validateCalls >= 3 && accepted.size === 0 && !sawToolCallDelta) {
         return { status: "fail" as const, reason: ARCHITECT_TOOLS_UNSUPPORTED_REASON };
       }
       return foundationAssemblyToValidationResult(parts());
@@ -1234,6 +1240,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
           // and never resets, and the run log stays empty for the whole stage.
           // Raw argument fragments are the honest equivalent of the sentinel
           // text the old path streamed.
+          sawToolCallDelta = true;
           if (event.rawDelta.length > 0) {
             ctx.onAgentDelta?.({
               agent: this.name,

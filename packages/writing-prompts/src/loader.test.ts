@@ -73,6 +73,29 @@ describe("loadPrompt", () => {
   });
 
   /**
+   * Regression (7d, boss measurement 2026-07-26): the 0.1.0 rewrite dropped the
+   * "length is a writing target" weight along with the layout rules, and output
+   * shrank 40-60% against the text path (story_frame 2.5k -> 1.4k chars, codex
+   * 26 -> 17 entries, hooks at the 3-entry floor). Depth targets are the only
+   * thing standing between "structurally valid" and "too thin to write from".
+   */
+  it("states the per-field depth targets, not just the structure", () => {
+    const prompt = loadPrompt({
+      agent: "architect",
+      language: "zh",
+      domain: "webnovel",
+      version: "latest",
+    }).systemPrompt;
+
+    expect(prompt).toMatch(/深度目标/);
+    // The sentence that stops the model treating a tool parameter as a summary box.
+    expect(prompt).toMatch(/不要因为是参数就压缩成提要/);
+    expect(prompt).toMatch(/60 字/);
+    expect(prompt).toMatch(/22-28/);
+    expect(prompt).toMatch(/8-12/);
+  });
+
+  /**
    * Regression: 0.0.3 spelled out codec layout (hook id shape, blank line
    * between volumes, GFM header, strict voice keys) because the model kept
    * guessing rejected variants. Under the tool protocol the schema owns all of

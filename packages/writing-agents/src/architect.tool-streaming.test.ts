@@ -167,7 +167,7 @@ describe("architect V2 tool path", () => {
       "ending_objective.finalImage",
       "ending_objective.objective",
     ]);
-    expect(rec.semantic[0]!.value).toBe("成长");
+    expect(rec.semantic[0]!.value).toBe(storyFrameDocV2.cards[0].theme);
 
     // 🔴 第三轮 review 新 1：sectionBuffer 恒空 = Draft Viewer 全程空白。
     // 只数条数抓不到，这两条才是闸。
@@ -256,8 +256,27 @@ describe("architect V2 tool path", () => {
         rec.callbacks,
       ),
     ).rejects.toBeInstanceOf(ArchitectToolsUnsupportedError);
-    // Fast death: two rounds, not the full nudge budget of full-prompt calls.
-    expect(runtime.roundsRun()).toBe(2);
+    // Fast death: three rounds, not the full nudge budget of full-prompt calls.
+    // Two is not enough any more — the prompt invites drafting text before the
+    // first submission, and that must not read as "cannot call tools".
+    expect(runtime.roundsRun()).toBe(3);
+  });
+
+  it("lets the model think out loud before it starts submitting", async () => {
+    // 7d: the prompt now invites short drafting text between tool calls. Those
+    // rounds hit validateFinal with nothing accepted yet, and must not be
+    // mistaken for a model that cannot call tools at all.
+    const rounds: ScriptedRound[] = [
+      { text: "先理一下五卷的推进逻辑……" },
+      { text: "再想想主角的隐藏动机。" },
+      ...happyRounds(),
+    ];
+
+    const { output, rec } = await runTools(rounds);
+
+    expect(rec.sections).toHaveLength(4);
+    if (!isArchitectOutputV2(output)) throw new Error("expected a V2 output");
+    expect(output.volumeMap).toBe(volumeMapText());
   });
 
   it("refuses to call a model whose api cannot do tool calls", async () => {

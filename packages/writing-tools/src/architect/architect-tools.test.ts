@@ -20,6 +20,8 @@ import {
   sixPrinciples,
   storyFrame,
   volume,
+  healthyHooks,
+  healthyEntries,
 } from "./test-fixtures.js";
 
 describe("submit_volume_map", () => {
@@ -153,9 +155,7 @@ describe("submit_story_frame", () => {
 
 describe("submit_pending_hooks", () => {
   it("产出的表能被 codec 接受", () => {
-    const outcome = runTool(submitPendingHooksTool, {
-      hooks: [hook("H001"), hook("H002", false), hook("H003")],
-    });
+    const outcome = runTool(submitPendingHooksTool, { hooks: healthyHooks() });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(() => parseHookDocument(outcome.value as string)).not.toThrow();
@@ -240,13 +240,11 @@ describe("submit_codex_entries", () => {
   });
 
   it("links 全部指向数组内 id 时通过", () => {
+    const [shen, ...rest] = healthyEntries();
     const outcome = runTool(submitCodexEntriesTool, {
       entries: [
-        {
-          ...major("codex:character:shen", "沈砚", "protagonist"),
-          links: [{ targetId: "codex:character:wang", role: "opposes" }],
-        },
-        major("codex:character:wang", "王长老", "antagonist"),
+        { ...shen, links: [{ targetId: "codex:character:wang", role: "opposes" }] },
+        ...rest,
       ],
     });
     expect(outcome.ok).toBe(true);
@@ -262,5 +260,64 @@ describe("submit_codex_entries", () => {
     expect(outcome.ok).toBe(false);
     if (outcome.ok) return;
     expect(outcome.errors[0]!.path).toBe("entries[1].id");
+  });
+});
+
+describe("生成期深度下限（7d：下限即目标，模型会精准贴地板）", () => {
+  it("hooks 恰好 3 条时收下但点名太薄", () => {
+    const outcome = runTool(submitPendingHooksTool, {
+      hooks: [hook("H001"), hook("H002", false), hook("H003", false)],
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    const thin = outcome.errors.find((e) => e.path === "hooks");
+    expect(thin).toBeDefined();
+    expect(thin!.expected).toContain("8");
+    expect(thin!.fix.length).toBeGreaterThan(0);
+  });
+
+  it("hooks 达到 8 条时通过", () => {
+    const hooks = Array.from({ length: 8 }, (_, i) =>
+      hook(`H${String(i + 1).padStart(3, "0")}`, i === 0),
+    );
+    expect(runTool(submitPendingHooksTool, { hooks }).ok).toBe(true);
+  });
+
+  it("codex 条目太少时点名并给出分 kind 的目标", () => {
+    const outcome = runTool(submitCodexEntriesTool, {
+      entries: [
+        major("codex:character:shen", "沈砚", "protagonist"),
+        major("codex:character:wang", "王长老", "antagonist"),
+      ],
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    const thin = outcome.errors.find((e) => e.path === "entries");
+    expect(thin).toBeDefined();
+    expect(thin!.fix).toMatch(/角色|world_rule/);
+  });
+
+  it("story frame 的核心字段太短时逐个点名", () => {
+    const outcome = runTool(submitStoryFrameTool, {
+      schemaVersion: 2,
+      cards: [
+        { id: "theme_tone", theme: "成长", tone: "冷峻", emotionalPromise: "破局", protagonistDirection: "直面" },
+        {
+          id: "conflict_stakes",
+          coreConflict: "灭门",
+          stakes: "身家",
+          protagonistEntryId: "codex:character:shen",
+          opponentEntryIds: ["codex:character:wang", "codex:character:li"],
+        },
+        { id: "stage_layers", frontstage: "江湖", backstage: "朝堂" },
+        { id: "ending_objective", finalImage: "雪", objective: "真相公开" },
+      ],
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    const paths = outcome.errors.map((e) => e.path);
+    expect(paths).toContain("cards[0].theme");
+    expect(paths).toContain("cards[1].coreConflict");
+    expect(outcome.errors[0]!.fix).toMatch(/60/);
   });
 });
