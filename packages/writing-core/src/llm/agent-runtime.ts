@@ -33,11 +33,23 @@ declare module '../pipeline/agent-registry.js' {
   }
 }
 
+/** Incremental tool-call argument frame (pi-ai toolcall_start / toolcall_delta). */
+export interface ToolCallDeltaEvent {
+  /** Tool name. Providers usually set this before the first delta; unknown → undefined. */
+  readonly toolName: string | undefined
+  /** Best-effort partial-json parse of the args so far (may contain half values). */
+  readonly partialArgs: Record<string, unknown> | undefined
+  /** Raw JSON fragment for this delta (empty string on toolcall_start). */
+  readonly rawDelta: string
+}
+
 export interface AgentRuntimeStreamCallbacks {
   onTextDelta?: (delta: string) => void
   onThinkingDelta?: (delta: string) => void
   /** Fires once per completed tool call as it arrives in the stream. */
   onToolCall?: (call: ToolCall) => void
+  /** Tool-argument increments. Only fires when the provider emits toolcall_start/delta. */
+  onToolCallDelta?: (event: ToolCallDeltaEvent) => void
 }
 
 export interface AgentRuntime {
