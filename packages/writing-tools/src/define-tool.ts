@@ -7,9 +7,15 @@ export interface ToolError {
   readonly fix: string;
 }
 
+export type ToolFailure = {
+  readonly ok: false;
+  readonly errors: readonly ToolError[];
+  readonly totalErrors?: number;
+};
+
 export type ToolOutcome<T> =
   | { readonly ok: true; readonly value: T; readonly accepted: string; readonly next?: string }
-  | { readonly ok: false; readonly errors: readonly ToolError[]; readonly totalErrors?: number };
+  | ToolFailure;
 
 export interface MusesTool<TParams, TResult> {
   readonly name: string;
@@ -26,6 +32,29 @@ export function defineTool<TParams, TResult>(
 
 /** 最多回给模型 5 条 error；再多会挤爆上下文且没有额外信息量。 */
 export const MAX_TOOL_ERRORS = 5;
+const MAX_TOOL_ERROR_GOT_LENGTH = 200;
+
+function errorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.length <= MAX_TOOL_ERROR_GOT_LENGTH) return message;
+  return `${message.slice(0, MAX_TOOL_ERROR_GOT_LENGTH - 1)}…`;
+}
+
+/** Serializer/runtime 异常也必须回到 ToolOutcome 通道，不能逃逸到 tool loop。 */
+export function serializerErrorOutcome(
+  section: string,
+  error: unknown,
+): ToolFailure {
+  return {
+    ok: false,
+    errors: [{
+      path: section,
+      expected: "可序列化的文档",
+      got: errorMessage(error),
+      fix: "检查字段内容（如换行）后重新提交",
+    }],
+  };
+}
 
 function zodIssueToToolError(issue: z.core.$ZodIssue): ToolError {
   const path = issue.path.map(String).join(".") || "<root>";

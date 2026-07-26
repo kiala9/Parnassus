@@ -1,7 +1,11 @@
 import { HookDocumentV1Schema } from "@muses/writing-contracts";
 import { serializeHookDocument } from "@muses/writing-formats";
 import * as z from "zod";
-import { defineTool, type ToolError } from "../define-tool.js";
+import {
+  defineTool,
+  serializerErrorOutcome,
+  type ToolError,
+} from "../define-tool.js";
 
 export const submitPendingHooksTool = defineTool({
   name: "submit_pending_hooks",
@@ -54,10 +58,14 @@ export const submitPendingHooksTool = defineTool({
       return { ok: false, errors: errors.slice(0, 5), totalErrors: errors.length };
     }
 
-    return {
-      ok: true,
-      value: serializeHookDocument(hooks),
-      accepted: "pending_hooks",
-    };
+    try {
+      return {
+        ok: true,
+        value: serializeHookDocument(hooks),
+        accepted: "pending_hooks",
+      };
+    } catch (error) {
+      return serializerErrorOutcome("pending_hooks", error);
+    }
   },
 });

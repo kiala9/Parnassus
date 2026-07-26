@@ -1,6 +1,10 @@
 import { VolumeMapDocumentV1Schema } from "@muses/writing-contracts";
 import { serializeVolumeMapDocument } from "@muses/writing-formats";
-import { defineTool, type ToolError } from "../define-tool.js";
+import {
+  defineTool,
+  serializerErrorOutcome,
+  type ToolError,
+} from "../define-tool.js";
 
 const EXPECTED_IDS = ["V001", "V002", "V003", "V004", "V005"] as const;
 
@@ -41,6 +45,24 @@ export const submitVolumeMapTool = defineTool({
           fix: `为 ${volume.id} 调整 Key Results 到 3 条`,
         });
       }
+      if (/[\r\n]/.test(volume.title)) {
+        errors.push({
+          path: `volumes[${index}].title`,
+          expected: "单行文本",
+          got: "包含换行",
+          fix: `把 ${volume.id} 的 title 改成单行文本`,
+        });
+      }
+      volume.keyResults.forEach((result, resultIndex) => {
+        if (/[\r\n]/.test(result)) {
+          errors.push({
+            path: `volumes[${index}].keyResults[${resultIndex}]`,
+            expected: "单行文本",
+            got: "包含换行",
+            fix: `把 ${volume.id} 的第 ${resultIndex + 1} 条 Key Result 改成单行文本`,
+          });
+        }
+      });
     });
 
     if (document.pacingPrinciples.length !== 6) {
@@ -51,16 +73,30 @@ export const submitVolumeMapTool = defineTool({
         fix: "把节奏原则调整到 6 条",
       });
     }
+    document.pacingPrinciples.forEach((principle, index) => {
+      if (/[\r\n]/.test(principle)) {
+        errors.push({
+          path: `pacingPrinciples[${index}]`,
+          expected: "单行文本",
+          got: "包含换行",
+          fix: `把第 ${index + 1} 条节奏原则改成单行文本`,
+        });
+      }
+    });
 
     if (errors.length > 0) {
       return { ok: false, errors: errors.slice(0, 5), totalErrors: errors.length };
     }
 
-    return {
-      ok: true,
-      value: serializeVolumeMapDocument(document),
-      accepted: "volume_map",
-      next: "codex_entries",
-    };
+    try {
+      return {
+        ok: true,
+        value: serializeVolumeMapDocument(document),
+        accepted: "volume_map",
+        next: "codex_entries",
+      };
+    } catch (error) {
+      return serializerErrorOutcome("volume_map", error);
+    }
   },
 });

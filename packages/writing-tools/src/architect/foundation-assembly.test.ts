@@ -96,4 +96,48 @@ describe("foundationAssemblyToValidationResult", () => {
   it("四段齐全且引用完整时返回 pass", () => {
     expect(foundationAssemblyToValidationResult(complete)).toEqual({ status: "pass" });
   });
+
+  it("story_frame 损坏时返回 nudge，不抛出 parser 异常", () => {
+    const result = foundationAssemblyToValidationResult({
+      ...complete,
+      story_frame: "invalid",
+    });
+    expect(result.status).toBe("nudge");
+    if (result.status !== "nudge") return;
+    expect(result.message).toContain("story_frame");
+    expect(result.message).toContain("submit_story_frame");
+  });
+
+  it("volume_map 损坏时返回 nudge，不抛出 parser 异常", () => {
+    const result = foundationAssemblyToValidationResult({
+      ...complete,
+      volume_map: "invalid",
+    });
+    expect(result.status).toBe("nudge");
+    if (result.status !== "nudge") return;
+    expect(result.message).toContain("volume_map");
+    expect(result.message).toContain("submit_volume_map");
+  });
+
+  it("pending_hooks 损坏时返回 nudge，不抛出 parser 异常", () => {
+    const result = foundationAssemblyToValidationResult({
+      ...complete,
+      pending_hooks: "invalid",
+    });
+    expect(result.status).toBe("nudge");
+    if (result.status !== "nudge") return;
+    expect(result.message).toContain("pending_hooks");
+    expect(result.message).toContain("submit_pending_hooks");
+  });
+
+  it("codex_entries 损坏时返回 nudge，不在交叉引用读取时抛异常", () => {
+    const result = foundationAssemblyToValidationResult({
+      ...complete,
+      codex_entries: [null],
+    });
+    expect(result.status).toBe("nudge");
+    if (result.status !== "nudge") return;
+    expect(result.message).toContain("codex_entries");
+    expect(result.message).toContain("submit_codex_entries");
+  });
 });

@@ -1,5 +1,13 @@
-import { StoryFrameDocumentV2Schema } from "@muses/writing-contracts";
-import { parseStoryFrameDocumentV2 } from "@muses/writing-formats";
+import {
+  ArchitectCodexEntriesSchema,
+  StoryFrameDocumentV2Schema,
+  type StoryFrameDocumentV2,
+} from "@muses/writing-contracts";
+import {
+  parseHookDocument,
+  parseStoryFrameDocumentV2,
+  parseVolumeMapDocument,
+} from "@muses/writing-formats";
 import {
   renderToolOutcome,
   type MusesTool,
@@ -50,6 +58,23 @@ export const architectTools: readonly MusesTool<any, any>[] = [
   submitPendingHooksTool,
 ];
 
+function parseFailure(
+  section: ArchitectSectionName,
+  toolName: string,
+  error: unknown,
+): ToolError {
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const got = rawMessage.length <= 200
+    ? rawMessage
+    : `${rawMessage.slice(0, 199)}…`;
+  return {
+    path: section,
+    expected: `可解析的 canonical ${section}`,
+    got,
+    fix: `重新调用 ${toolName} 提交这一段`,
+  };
+}
+
 export function validateFoundationAssembly(
   parts: FoundationDraftParts,
 ): ToolOutcome<null> {
@@ -73,12 +98,43 @@ export function validateFoundationAssembly(
     return { ok: false, errors, totalErrors: errors.length };
   }
 
-  const ids = new Set(
-    (parts.codex_entries ?? []).map((entry) => (entry as { id?: string }).id),
-  );
-  const frame = StoryFrameDocumentV2Schema.parse(
-    parseStoryFrameDocumentV2(parts.story_frame!).document,
-  );
+  let frame: StoryFrameDocumentV2 | undefined;
+  try {
+    frame = StoryFrameDocumentV2Schema.parse(
+      parseStoryFrameDocumentV2(parts.story_frame!).document,
+    );
+  } catch (error) {
+    errors.push(parseFailure("story_frame", submitStoryFrameTool.name, error));
+  }
+
+  try {
+    parseVolumeMapDocument(parts.volume_map!);
+  } catch (error) {
+    errors.push(parseFailure("volume_map", submitVolumeMapTool.name, error));
+  }
+
+  try {
+    parseHookDocument(parts.pending_hooks!);
+  } catch (error) {
+    errors.push(parseFailure("pending_hooks", submitPendingHooksTool.name, error));
+  }
+
+  const parsedEntries = ArchitectCodexEntriesSchema.safeParse(parts.codex_entries);
+  if (!parsedEntries.success) {
+    errors.push(
+      parseFailure("codex_entries", submitCodexEntriesTool.name, parsedEntries.error),
+    );
+  }
+
+  if (frame === undefined || !parsedEntries.success) {
+    return { ok: false, errors: errors.slice(0, 5), totalErrors: errors.length };
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors: errors.slice(0, 5), totalErrors: errors.length };
+  }
+
+  const ids = new Set(parsedEntries.data.map((entry) => entry.id));
   const conflict = frame.cards[1];
 
   if (!ids.has(conflict.protagonistEntryId)) {

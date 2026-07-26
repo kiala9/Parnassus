@@ -3,7 +3,7 @@ import {
   isCompleteStoryFrameDocument,
 } from "@muses/writing-contracts";
 import { encodeStoryFrameDocumentV2 } from "@muses/writing-formats";
-import { defineTool } from "../define-tool.js";
+import { defineTool, serializerErrorOutcome } from "../define-tool.js";
 
 export const submitStoryFrameTool = defineTool({
   name: "submit_story_frame",
@@ -22,11 +22,15 @@ export const submitStoryFrameTool = defineTool({
         }],
       };
     }
-    return {
-      ok: true,
-      value: encodeStoryFrameDocumentV2(document),
-      accepted: "story_frame",
-      next: "volume_map",
-    };
+    try {
+      return {
+        ok: true,
+        value: encodeStoryFrameDocumentV2(document),
+        accepted: "story_frame",
+        next: "volume_map",
+      };
+    } catch (error) {
+      return serializerErrorOutcome("story_frame", error);
+    }
   },
 });

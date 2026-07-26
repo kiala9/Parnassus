@@ -78,6 +78,46 @@ describe("submit_volume_map", () => {
     if (outcome.ok) return;
     expect(outcome.errors[0]!.path).toBe("pacingPrinciples");
   });
+
+  it("卷名包含换行时 preflight 点名到具体字段", () => {
+    const broken = [...fiveVolumes];
+    broken[0] = { ...volume("V001"), title: "上篇\n下篇" };
+    const outcome = runTool(submitVolumeMapTool, {
+      volumes: broken,
+      pacingPrinciples: sixPrinciples,
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors[0]!.path).toBe("volumes[0].title");
+    expect(outcome.errors[0]!.fix).toContain("单行");
+  });
+
+  it("Key Result 包含换行时 preflight 点名到具体下标", () => {
+    const broken = [...fiveVolumes];
+    broken[1] = {
+      ...volume("V002"),
+      keyResults: ["第一行\n第二行", "b", "c"],
+    };
+    const outcome = runTool(submitVolumeMapTool, {
+      volumes: broken,
+      pacingPrinciples: sixPrinciples,
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors[0]!.path).toBe("volumes[1].keyResults[0]");
+    expect(outcome.errors[0]!.fix).toContain("单行");
+  });
+
+  it("节奏原则包含换行时 preflight 点名到具体下标", () => {
+    const outcome = runTool(submitVolumeMapTool, {
+      volumes: fiveVolumes,
+      pacingPrinciples: ["p1", "p2\ncontinued", "p3", "p4", "p5", "p6"],
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors[0]!.path).toBe("pacingPrinciples[1]");
+    expect(outcome.errors[0]!.fix).toContain("单行");
+  });
 });
 
 describe("submit_story_frame", () => {
