@@ -303,6 +303,32 @@ describe("architect V2 tool path", () => {
     expect(output.volumeMap).not.toBe(volumeMapText());
   });
 
+  it("streams agent deltas while tool arguments arrive", async () => {
+    // Regression (smoke 2026-07-26): the tool path emitted no agent deltas at
+    // all, so desktop's stream sink never fired -> activeRun.lastOutputAt froze
+    // at run start and the renderer's 90s quiet ring drained to zero without
+    // ever resetting, while the run log stayed empty for the whole stage.
+    const deltas: Array<{ kind: string; delta: string }> = [];
+    const runtime = scriptedRuntime(happyRounds());
+    const ctx = makeContext(runtime) as unknown as Record<string, unknown>;
+    ctx["onAgentDelta"] = (d: { kind: string; delta: string }) => deltas.push(d);
+    const rec = recorder();
+
+    await new ArchitectAgent().invokeStreaming(
+      ARCHITECT_INPUT_V2,
+      ctx as never,
+      rec.callbacks,
+    );
+
+    const textDeltas = deltas.filter((d) => d.kind === "text");
+    expect(textDeltas.length).toBeGreaterThan(0);
+    // They must arrive as the arguments stream, not in one burst at the end.
+    expect(textDeltas.length).toBeGreaterThanOrEqual(
+      storyFrameDeltaSnapshots().length,
+    );
+    expect(textDeltas.every((d) => d.delta.length > 0)).toBe(true);
+  });
+
   it("keeps streaming checkpoints when a section is submitted twice", async () => {
     // Locks "new tracker per toolcall_start": reusing one tracker would let the
     // emitted-path set swallow every field of the second submission.

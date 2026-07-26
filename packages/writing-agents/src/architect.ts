@@ -1228,6 +1228,20 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
           if (event.rawDelta === "" || (event.toolName && event.toolName !== trackerTool)) {
             startNewToolCall(event.toolName);
           }
+          // The tool path produces no assistant text, so without this the
+          // pipeline stream sink never fires: desktop's activeRun.lastOutputAt
+          // freezes at run start, the renderer's quiet countdown drains to zero
+          // and never resets, and the run log stays empty for the whole stage.
+          // Raw argument fragments are the honest equivalent of the sentinel
+          // text the old path streamed.
+          if (event.rawDelta.length > 0) {
+            ctx.onAgentDelta?.({
+              agent: this.name,
+              stage: ctx.stage,
+              kind: "text",
+              delta: event.rawDelta,
+            });
+          }
           emitSettled(tracker.feed(event.partialArgs));
         },
       });
