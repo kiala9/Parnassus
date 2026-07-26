@@ -23,6 +23,7 @@
     "@muses/writing-core": "workspace:*",
     "@muses/writing-formats": "workspace:*",
     "@muses/writing-prompts": "workspace:*",
+    "@muses/writing-tools": "workspace:*",
     "zod": "^4.4.0"
   },
   "devDependencies": {

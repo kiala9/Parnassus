@@ -496,7 +496,28 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(partials).toEqual([{ field: 'storyFrame', buffer: 'Half frame' }])
   })
 
-  it('V2: streams four sections, emits story_frame semantics, loads V2 system prompt', async () => {
+  /**
+   * ⛔ RETIRED WITH THE V2 TEXT PATH (plan C Task 2). Not deleted until Task 6.
+   *
+   * These exercised the sentinel-stream detector + resume text merger. The tool
+   * path has no stream text to segment and no prefill to merge, so each case is
+   * either re-covered in architect.tool-streaming.test.ts / architect.tool-resume.test.ts,
+   * or describes a failure mode the new design makes unreachable by construction.
+   *
+   * | retired case | replacement |
+   * |---|---|
+   * | V2: streams four sections, emits story_frame semantics, loads V2 system prompt | tool-streaming: "delivers all four sections and matches what the text path would parse" (asserts V2 prompt + tool list) + "emits one semantic checkpoint per story frame field, in order" |
+   * | V2 resume: provider replay of the completed prefix is merged without duplicate SECTIONs | tool-resume: "replays accepted sections as tool results" — replay is a message we construct, never provider bytes, so duplicate SECTIONs cannot occur |
+   * | V2 resume: rejects replay edits to immutable completed sections before new checkpoints | unreachable by construction: completed sections are our stored canonical text; the provider never restates them |
+   * | V2 resume: rejects unmarked bytes after a completed prefix before any checkpoint | unreachable by construction: no prefix-continuation contract; sections arrive only as tool args |
+   * | V2 resume: an unknown marker cannot bypass invalid completed-prefix bytes | unreachable by construction: markers no longer carry meaning on the wire |
+   * | V2 resume: rejects a resumeState that does not describe the prefill bytes | unreachable by construction: resume carries a section map, not bytes + a parallel state to disagree with |
+   * | V2 resume: keeps a codec-valid pending_hooks row prefix partial until new bytes arrive | tool-resume: "an interrupted section is regenerated whole" — partials are dropped, never resumed mid-row |
+   * | V2 resume: accepts an explicitly complete pending_hooks snapshot | tool-resume: "completed sections survive into the final output unchanged" |
+   * | V2 resume: provider may replay the full prefix while replacing an active partial | tool-resume: "an interrupted section is regenerated whole" |
+   * | V2 abort names the codec violation for each rejected section | tool-streaming: "re-asks for a rejected section and only completes it once" (structured errors[].path/fix) + "throws once tool errors exceed maxToolErrors" (last failure detail reaches the message) |
+   */
+  it.skip('V2: streams four sections, emits story_frame semantics, loads V2 system prompt', async () => {
     const completed: SectionCheckpoint[] = []
     const semantics: StoryFrameFieldCheckpoint[] = []
     let capturedReq: AgentRuntimeRequest | undefined
@@ -567,7 +588,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
     }
   })
 
-  it('V2 resume: provider replay of the completed prefix is merged without duplicate SECTIONs', async () => {
+  it.skip('V2 resume: provider replay of the completed prefix is merged without duplicate SECTIONs', async () => {
     const full = completeV2Output()
     const codexStart = full.indexOf('=== SECTION: codex_entries ===')
     const prefill = full.slice(0, codexStart).trimEnd()
@@ -606,7 +627,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(completed.map((cp) => cp.field)).toEqual(['codexEntries', 'pendingHooks'])
   })
 
-  it('V2 resume: rejects replay edits to immutable completed sections before new checkpoints', async () => {
+  it.skip('V2 resume: rejects replay edits to immutable completed sections before new checkpoints', async () => {
     const full = completeV2Output()
     const codexStart = full.indexOf('=== SECTION: codex_entries ===')
     const prefill = full.slice(0, codexStart).trimEnd()
@@ -646,7 +667,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(partials).toEqual([])
   })
 
-  it('V2 resume: rejects unmarked bytes after a completed prefix before any checkpoint', async () => {
+  it.skip('V2 resume: rejects unmarked bytes after a completed prefix before any checkpoint', async () => {
     const full = completeV2Output()
     const codexStart = full.indexOf('=== SECTION: codex_entries ===')
     const prefill = full.slice(0, codexStart).trimEnd()
@@ -691,7 +712,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(semantics).toEqual([])
   })
 
-  it('V2 resume: an unknown marker cannot bypass invalid completed-prefix bytes', async () => {
+  it.skip('V2 resume: an unknown marker cannot bypass invalid completed-prefix bytes', async () => {
     const full = completeV2Output()
     const codexStart = full.indexOf('=== SECTION: codex_entries ===')
     const prefill = full.slice(0, codexStart).trimEnd()
@@ -739,7 +760,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(semantics).toEqual([])
   })
 
-  it('V2 resume: rejects a resumeState that does not describe the prefill bytes', async () => {
+  it.skip('V2 resume: rejects a resumeState that does not describe the prefill bytes', async () => {
     const full = completeV2Output()
     const codexStart = full.indexOf('=== SECTION: codex_entries ===')
     const prefill = full.slice(0, codexStart).trimEnd()
@@ -775,7 +796,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(streamCalled).toBe(false)
   })
 
-  it('V2 resume: keeps a codec-valid pending_hooks row prefix partial until new bytes arrive', async () => {
+  it.skip('V2 resume: keeps a codec-valid pending_hooks row prefix partial until new bytes arrive', async () => {
     const full = completeV2Output()
     const pendingMarker = '=== SECTION: pending_hooks ==='
     const pendingStart = full.indexOf(pendingMarker)
@@ -847,7 +868,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(completed.map((checkpoint) => checkpoint.field)).toEqual(['pendingHooks'])
   })
 
-  it('V2 resume: accepts an explicitly complete pending_hooks snapshot', async () => {
+  it.skip('V2 resume: accepts an explicitly complete pending_hooks snapshot', async () => {
     const prefill = completeV2Output()
     const runtime = {
       async execute() {
@@ -877,7 +898,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
     expect(out.pendingHooks).toContain('H003')
   })
 
-  it('V2 resume: provider may replay the full prefix while replacing an active partial', async () => {
+  it.skip('V2 resume: provider may replay the full prefix while replacing an active partial', async () => {
     const full = completeV2Output()
     const pendingMarker = '=== SECTION: pending_hooks ==='
     const pendingStart = full.indexOf(pendingMarker)
@@ -1007,7 +1028,7 @@ describe('ArchitectAgent.invokeStreaming', () => {
    * violation per field so the failure is actionable instead of looking like a
    * transport error.
    */
-  it('V2 abort names the codec violation for each rejected section', async () => {
+  it.skip('V2 abort names the codec violation for each rejected section', async () => {
     const brokenVolume = volumeMapV2.replaceAll('---END_VOLUME---\n\n', '---END_VOLUME---\n')
     const brokenHooks = hooksV2
       .replaceAll('| H00', '| hook-00')
