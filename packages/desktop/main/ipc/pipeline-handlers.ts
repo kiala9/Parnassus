@@ -113,7 +113,6 @@ import {
   architectBookRulesText,
   architectRolesText,
   buildResumePrefill,
-  deriveV2ResumeState,
   isReviseMode,
   trimSectionForResume,
   tryCompleteCodexEntriesSection,
@@ -5000,44 +4999,6 @@ function attachArchitectRawResponse(
     : { ...content, rawResponse }
 }
 
-function buildV2ArchitectResumeInput(
-  progress: DraftProgressV2,
-  prefill: string,
-): {
-  readonly prefill: string
-  readonly resumeState: ReturnType<typeof deriveV2ResumeState>
-} | undefined {
-  if (!prefill) {
-    const hasDurablePrefix = ARCHITECT_FIELDS_V2.some(
-      (field) => progress.sections[field].status === 'complete',
-    )
-    if (hasDurablePrefix) {
-      throw new Error(
-        'pipeline:resume-architect: V2 progress has complete sections outside a canonical prefix',
-      )
-    }
-    // Nothing canonical can be replayed (for example half JSON in the first
-    // active section). Start a fresh strict V2 stream instead of claiming an
-    // active byte prefix that is absent from the provider prefill.
-    return undefined
-  }
-
-  const derived = deriveV2ResumeState(prefill)
-  if (
-    derived.activeField === 'pendingHooks'
-    && progress.sections.pendingHooks.status === 'complete'
-  ) {
-    return {
-      prefill,
-      resumeState: {
-        alreadyComplete: [...derived.alreadyComplete, 'pendingHooks'],
-        activeField: null,
-        activeBuffer: '',
-      },
-    }
-  }
-  return { prefill, resumeState: derived }
-}
 
 function requireArchitectOutput(
   value: unknown,

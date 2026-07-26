@@ -71,15 +71,10 @@ import {
 import {
   assertArchitectPendingHooksInvariants,
   assertArchitectVolumeMapInvariants,
-  describeSectionIncompleteness,
-  type V2CompletableField,
   tryCompleteCodexEntriesSection,
   tryCompletePendingHooksSection,
   tryCompleteStoryFrameSection,
   tryCompleteVolumeMapSection,
-  trimPendingHooksToCleanPartial,
-  trimStoryFrameToCleanPartial,
-  trimVolumeMapToCleanPartial,
 } from "./architect-section-complete.js";
 import {
   validateArchitectFoundationV2,
@@ -269,13 +264,6 @@ function sectionBodyRange(
   return { start, end, content: raw.slice(start, end).trim() };
 }
 
-function sectionNameForField(field: EditableField | null): string | null {
-  if (field === null) return null;
-  for (const [name, candidate] of Object.entries(V2_FIELD_BY_SECTION)) {
-    if (candidate === field) return name;
-  }
-  return null;
-}
 
 /**
  * V1-compatible SECTION marker discovery (aligned with SectionBoundaryDetector
@@ -351,78 +339,6 @@ export function mergeV1ResumeText(prefill: string, streamed: string): string {
   return `${prefix}\n${suffix}`;
 }
 
-/**
- * Preserve immutable V2 prefill bytes while accepting provider replay.
- * Completed sections must replay with equal bodies; an active clean partial
- * must be an exact prefix of the regenerated section. Only genuinely new
- * suffix bytes are appended to the original prefill.
- */
-export function mergeV2ResumeText(
-  prefill: string,
-  streamed: string,
-  resumeState: ResumeState,
-): string {
-  if (!prefill) return streamed;
-  if (!streamed) return prefill;
-
-  const prefillHits = collectStandaloneSectionHits(prefill);
-  const streamedHits = collectStandaloneSectionHits(streamed);
-  const firstStreamed = streamedHits[0];
-  if (!firstStreamed) {
-    if (resumeState.activeField === null && streamed.trim().length > 0) {
-      throw new Error(
-        "ArchitectAgent: V2 resume continuation after complete sections must start with a SECTION marker",
-      );
-    }
-    return prefill + streamed;
-  }
-
-  // Non-empty text before the first marker is a body continuation, not replay.
-  if (streamed.slice(0, firstStreamed.lineStart).trim().length > 0) {
-    if (resumeState.activeField === null) {
-      throw new Error(
-        "ArchitectAgent: V2 resume continuation after complete sections must start with a SECTION marker",
-      );
-    }
-    return prefill + streamed;
-  }
-
-  const prefillIndexByName = new Map(
-    prefillHits.map((hit, index) => [hit.name, index] as const),
-  );
-  const activeSectionName = sectionNameForField(resumeState.activeField);
-
-  for (let streamIndex = 0; streamIndex < streamedHits.length; streamIndex += 1) {
-    const streamHit = streamedHits[streamIndex]!;
-    const prefillIndex = prefillIndexByName.get(streamHit.name);
-    if (prefillIndex === undefined) {
-      const suffix = streamed.slice(streamHit.lineStart).trimStart();
-      return `${prefill.trimEnd()}\n${suffix}`;
-    }
-
-    const prefillBody = sectionBodyRange(prefill, prefillHits, prefillIndex);
-    const streamBody = sectionBodyRange(streamed, streamedHits, streamIndex);
-    if (streamHit.name === activeSectionName) {
-      const streamRawBody = streamed.slice(streamBody.start, streamBody.end);
-      if (!streamRawBody.startsWith(prefillBody.content)) {
-        throw new Error(
-          `ArchitectAgent: V2 resume replay changed immutable active prefix ${streamHit.name}`,
-        );
-      }
-      const suffixStart = streamBody.start + prefillBody.content.length;
-      return prefill + streamed.slice(suffixStart);
-    }
-
-    if (streamBody.content !== prefillBody.content) {
-      throw new Error(
-        `ArchitectAgent: V2 resume replay changed immutable completed section ${streamHit.name}`,
-      );
-    }
-  }
-
-  // The stream only replayed immutable completed sections and added nothing.
-  return prefill;
-}
 
 /**
  * V2-only section body extract: range between consecutive **standalone** markers.
@@ -646,130 +562,8 @@ const V2_FIELD_BY_SECTION: Readonly<Record<(typeof V2_SECTION_ORDER)[number], Ed
   pending_hooks: "pendingHooks",
 };
 
-function isCompleteV2ResumeSection(
-  field: EditableField,
-  content: string,
-): boolean {
-  if (field === "storyFrame") return tryCompleteStoryFrameSection(content).complete;
-  if (field === "volumeMap") return tryCompleteVolumeMapSection(content).complete;
-  if (field === "codexEntries") return tryCompleteCodexEntriesSection(content).complete;
-  if (field === "pendingHooks") return tryCompletePendingHooksSection(content).complete;
-  return false;
-}
 
-/** Derive the only detector state compatible with a V2 resume prefill. */
-export function deriveV2ResumeState(prefill: string): ResumeState {
-  if (!prefill.trim()) {
-    return { alreadyComplete: [], activeField: null, activeBuffer: "" };
-  }
 
-  const names = collectSectionMarkers(prefill);
-  if (names.length === 0) {
-    throw new Error("ArchitectAgent: V2 resume prefill has no standalone SECTION marker");
-  }
-  for (let index = 0; index < names.length; index += 1) {
-    if (names[index] !== V2_SECTION_ORDER[index]) {
-      throw new Error(
-        `ArchitectAgent: V2 resume prefill must be a contiguous canonical prefix; got ${names.join(" → ")}`,
-      );
-    }
-  }
-
-  const alreadyComplete: EditableField[] = [];
-  let activeField: EditableField | null = null;
-  let activeBuffer = "";
-  for (let index = 0; index < names.length; index += 1) {
-    const name = names[index] as (typeof V2_SECTION_ORDER)[number];
-    const field = V2_FIELD_BY_SECTION[name];
-    const content = extractV2Section(prefill, name);
-    if (!content) {
-      throw new Error(`ArchitectAgent: V2 resume prefill section ${name} is empty`);
-    }
-    if (isCompleteV2ResumeSection(field, content)) {
-      if (activeField !== null) {
-        throw new Error(
-          "ArchitectAgent: V2 resume prefill cannot contain a complete section after a partial section",
-        );
-      }
-      // A Hook GFM table has no document-end sentinel. A codec-valid row prefix
-      // may therefore still be an interrupted `partial` snapshot. Without the
-      // snapshot status, classify the final pending_hooks body conservatively as
-      // active; validateV2ResumeInput may promote it when the supplied snapshot
-      // explicitly says the section was complete.
-      if (field === "pendingHooks" && index === names.length - 1) {
-        activeField = field;
-        activeBuffer = content;
-        continue;
-      }
-      alreadyComplete.push(field);
-      continue;
-    }
-    if (index !== names.length - 1) {
-      throw new Error(
-        `ArchitectAgent: V2 resume prefill partial ${name} must be the final section`,
-      );
-    }
-    const cleanPartial = field === "storyFrame"
-      ? trimStoryFrameToCleanPartial(content)
-      : field === "volumeMap"
-        ? trimVolumeMapToCleanPartial(content)
-        : field === "pendingHooks"
-          ? trimPendingHooksToCleanPartial(content)
-          : "";
-    if (!cleanPartial || cleanPartial !== content) {
-      throw new Error(
-        `ArchitectAgent: V2 resume prefill section ${name} is not a canonical clean partial`,
-      );
-    }
-    activeField = field;
-    activeBuffer = cleanPartial;
-  }
-
-  return { alreadyComplete, activeField, activeBuffer };
-}
-
-function validateV2ResumeInput(resume: ArchitectResumeInput): ResumeState {
-  const derived = deriveV2ResumeState(resume.prefill);
-  const supplied = resume.resumeState;
-  const sameComplete =
-    derived.alreadyComplete.length === supplied.alreadyComplete.length
-    && derived.alreadyComplete.every(
-      (field, index) => field === supplied.alreadyComplete[index],
-    );
-  if (
-    sameComplete
-    && derived.activeField === supplied.activeField
-    && derived.activeBuffer === supplied.activeBuffer
-  ) {
-    return derived;
-  }
-
-  // Only pending_hooks is grammatically ambiguous: it has no end sentinel.
-  // Trust an explicit `complete` snapshot only after proving the exact prefill
-  // body is codec-valid and the supplied order is the conservative derived
-  // prefix plus pendingHooks.
-  if (
-    derived.activeField === "pendingHooks"
-    && supplied.activeField === null
-    && supplied.activeBuffer === ""
-    && supplied.alreadyComplete.length === derived.alreadyComplete.length + 1
-    && derived.alreadyComplete.every(
-      (field, index) => field === supplied.alreadyComplete[index],
-    )
-    && supplied.alreadyComplete.at(-1) === "pendingHooks"
-    && tryCompletePendingHooksSection(derived.activeBuffer).complete
-  ) {
-    return {
-      alreadyComplete: supplied.alreadyComplete,
-      activeField: null,
-      activeBuffer: "",
-    };
-  }
-
-  throw new Error(
-    "ArchitectAgent: V2 resume prefill and resumeState describe different canonical bytes",
-  );
-}
 
 /**
  * V2 only: reject non-empty text before the first **standalone** SECTION marker.
