@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   CharacterCodexDataSchema,
+  CharacterGrowthArcSchema,
   CodexEntrySchema,
   HookCodexDataSchema,
   SecretCodexDataSchema,
@@ -158,5 +159,79 @@ describe("Codex data schema migration fields", () => {
       data: { role: "protagonist" },
     });
     expect(result.success).toBe(true);
+  });
+});
+
+describe("CharacterGrowthArcSchema milestones", () => {
+  it("parses milestones with full contract fields", () => {
+    const parsed = CharacterGrowthArcSchema.parse({
+      initialFlaw: "怯懦",
+      currentStage: "蛰伏",
+      milestoneChapters: [10, 40],
+      milestones: [
+        { chapter: 10, stage: "觉醒", promise: "第一次主动挡刀", status: "hit" },
+        { chapter: 40, promise: "当众承认旧错" },
+      ],
+    });
+    expect(parsed.milestones).toHaveLength(2);
+    expect(parsed.milestones?.[0]?.status).toBe("hit");
+    expect(parsed.milestones?.[1]?.stage).toBeUndefined();
+  });
+
+  it("accepts every milestone status enum value", () => {
+    for (const status of ["planned", "hit", "slipped"] as const) {
+      const res = CharacterGrowthArcSchema.safeParse({
+        initialFlaw: "f",
+        currentStage: "s",
+        milestones: [{ chapter: 1, promise: "p", status }],
+      });
+      expect(res.success, status).toBe(true);
+    }
+  });
+
+  it("rejects an unknown milestone status value", () => {
+    const res = CharacterGrowthArcSchema.safeParse({
+      initialFlaw: "f",
+      currentStage: "s",
+      milestones: [{ chapter: 1, promise: "p", status: "done" }],
+    });
+    expect(res.success).toBe(false);
+  });
+
+  it("rejects unknown keys inside a milestone (strict)", () => {
+    const res = CharacterGrowthArcSchema.safeParse({
+      initialFlaw: "f",
+      currentStage: "s",
+      milestones: [{ chapter: 1, promise: "p", sneaky: true }],
+    });
+    expect(res.success).toBe(false);
+  });
+
+  it("requires chapter to be a non-negative integer and promise to be present", () => {
+    for (const chapter of [-1, 1.5, "3"]) {
+      const res = CharacterGrowthArcSchema.safeParse({
+        initialFlaw: "f",
+        currentStage: "s",
+        milestones: [{ chapter, promise: "p" }],
+      });
+      expect(res.success, String(chapter)).toBe(false);
+    }
+    expect(
+      CharacterGrowthArcSchema.safeParse({
+        initialFlaw: "f",
+        currentStage: "s",
+        milestones: [{ chapter: 3 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("keeps legacy arc data (milestoneChapters only) parsing with milestones undefined", () => {
+    const parsed = CharacterGrowthArcSchema.parse({
+      initialFlaw: "怯懦",
+      currentStage: "蛰伏",
+      milestoneChapters: [10, 40],
+    });
+    expect(parsed.milestoneChapters).toEqual([10, 40]);
+    expect(parsed.milestones).toBeUndefined();
   });
 });
