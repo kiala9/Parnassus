@@ -59,17 +59,15 @@ describe("GrowthArc", () => {
     expect(onChange.mock.calls[0]?.[0].currentStage).toBe("接纳");
   });
 
-  it("appends a milestone chapter on + click", () => {
+  it("creates a focused local draft on + click without persisting", () => {
     const onChange = vi.fn();
     render(<GrowthArc value={arc} onChange={onChange} />);
-    const add = screen.getByRole("button", { name: /加里程碑|add milestone/i });
-    fireEvent.click(add);
-    expect(onChange).toHaveBeenCalledOnce();
-    const next = onChange.mock.calls[0]?.[0];
-    expect(next).toBeDefined();
-    expect(next!.milestoneChapters).toHaveLength(4);
-    expect(next!.milestoneChapters.slice(0, 3)).toEqual([1, 14, 30]);
-    expect(next!.milestoneChapters[3]).toBeGreaterThan(30);
+    fireEvent.click(screen.getByRole("button", { name: /加里程碑|add milestone/i }));
+    // 草稿态：promise 未写前不落盘
+    expect(onChange).not.toHaveBeenCalled();
+    const input = screen.getByLabelText("契约 CH.31");
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByTitle("CH.31 · 未设契约")).toBeDefined();
   });
 
   it("removes a milestone chapter on remove click", () => {
@@ -113,12 +111,18 @@ describe("GrowthArc", () => {
     expect(screen.getByPlaceholderText("当前阶段")).toBeDefined();
     expect(screen.queryByRole("spinbutton")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /加里程碑|add milestone/i }));
+    // 草稿态：写完 promise 才落盘
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("契约 CH.1"), {
+      target: { value: "第一次挺身而出" },
+    });
     expect(onChange).toHaveBeenCalledOnce();
     const next = onChange.mock.calls[0]?.[0];
     expect(next).toBeDefined();
     expect(next!.initialFlaw).toBe("");
     expect(next!.currentStage).toBe("");
     expect(next!.milestoneChapters).toEqual([1]);
+    expect(next!.milestones).toEqual([{ chapter: 1, promise: "第一次挺身而出" }]);
     CharacterGrowthArcSchema.parse(next);
   });
 
@@ -194,8 +198,9 @@ describe("GrowthArc", () => {
     expect(container.querySelector(".arctrack-line")).toBeNull();
     expect(screen.getByText(/全书计划 300 章/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /加里程碑/ }));
-    expect(onChange).toHaveBeenCalledOnce();
-    expect(onChange.mock.calls[0]?.[0].milestoneChapters).toEqual([1]);
+    // 点击只进草稿态，写完 promise 才落盘
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("契约 CH.1")).toBeDefined();
   });
 
   it("renders a static 暂无里程碑 placeholder alongside the empty add control", () => {
@@ -219,16 +224,18 @@ describe("GrowthArc", () => {
     expect(container.querySelector(".arcdot.st-slipped")).not.toBeNull();
   });
 
-  it("upgrades legacy bare chapters into contract rows without touching disk shape", () => {
+  it("upgrades legacy bare chapters into contract rows with amber 未设契约 badges", () => {
     const { container } = render(<GrowthArc value={arc} onChange={() => {}} />);
     const tags = [...container.querySelectorAll(".arcrow .ch-tag")].map(
       (el) => el.textContent,
     );
     expect(tags).toEqual(["CH.1", "CH.14", "CH.30"]);
     expect(screen.getAllByPlaceholderText("这一章要兑现什么…")).toHaveLength(3);
+    expect(container.querySelectorAll(".arc-badge.unset")).toHaveLength(3);
+    expect(screen.getAllByText("未设契约")).toHaveLength(3);
   });
 
-  it("double-writes milestones + milestoneChapters when a promise is edited on legacy data", () => {
+  it("confirms a bare dot into milestones the moment its promise is written", () => {
     const onChange = vi.fn();
     render(<GrowthArc value={arc} onChange={onChange} />);
     fireEvent.change(screen.getByLabelText("契约 CH.1"), {
@@ -237,13 +244,19 @@ describe("GrowthArc", () => {
     expect(onChange).toHaveBeenCalledOnce();
     const next = onChange.mock.calls[0]?.[0];
     expect(next).toBeDefined();
-    expect(next!.milestones).toEqual([
-      { chapter: 1, promise: "查明真相" },
-      { chapter: 14, promise: "" },
-      { chapter: 30, promise: "" },
-    ]);
+    // 只有写了 promise 的点进 milestones；章号列表保留全部点（含未契约）
+    expect(next!.milestones).toEqual([{ chapter: 1, promise: "查明真相" }]);
     expect(next!.milestoneChapters).toEqual([1, 14, 30]);
     CharacterGrowthArcSchema.parse(next);
+  });
+
+  it("rejects blank promise input on a bare dot without persisting", () => {
+    const onChange = vi.fn();
+    render(<GrowthArc value={arc} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText("契约 CH.14"), {
+      target: { value: "   " },
+    });
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("keeps stage and status attached when the promise is edited", () => {
@@ -280,15 +293,68 @@ describe("GrowthArc", () => {
     CharacterGrowthArcSchema.parse(next);
   });
 
-  it("double-writes both shapes when a milestone is added", () => {
+  it("confirms a draft into both shapes once a non-blank promise is typed", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<GrowthArc value={contracted} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /加里程碑/ }));
+    // 草稿态不落盘
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("契约 CH.31"), {
+      target: { value: "为陌生人挡刀" },
+    });
+    expect(onChange).toHaveBeenCalledOnce();
+    const next = onChange.mock.calls[0]?.[0];
+    // 章号进 milestoneChapters，promise 进 milestones（双写）
+    expect(next!.milestoneChapters).toEqual([1, 14, 30, 31]);
+    expect(next!.milestones).toHaveLength(4);
+    expect(next!.milestones?.[3]).toEqual({ chapter: 31, promise: "为陌生人挡刀" });
+    CharacterGrowthArcSchema.parse(next);
+    // 转正后该行由 props 接管，可继续编辑
+    rerender(<GrowthArc value={next} onChange={onChange} />);
+    expect(
+      (screen.getByLabelText("契约 CH.31") as HTMLInputElement).value,
+    ).toBe("为陌生人挡刀");
+  });
+
+  it("discards an untouched draft on Escape without persisting", () => {
+    const onChange = vi.fn();
+    render(<GrowthArc value={arc} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /加里程碑/ }));
+    fireEvent.keyDown(screen.getByLabelText("契约 CH.31"), { key: "Escape" });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("契约 CH.31")).toBeNull();
+  });
+
+  it("discards an untouched draft on blur without persisting", () => {
+    const onChange = vi.fn();
+    render(<GrowthArc value={arc} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /加里程碑/ }));
+    fireEvent.blur(screen.getByLabelText("契约 CH.31"));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("契约 CH.31")).toBeNull();
+  });
+
+  it("keeps whitespace-only draft text local, discarded on blur", () => {
+    const onChange = vi.fn();
+    render(<GrowthArc value={arc} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /加里程碑/ }));
+    const input = screen.getByLabelText("契约 CH.31") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "   " } });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input.value).toBe("   ");
+    fireEvent.blur(input);
+    expect(screen.queryByLabelText("契约 CH.31")).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("rejects clearing a contracted promise back to blank (original value kept)", () => {
     const onChange = vi.fn();
     render(<GrowthArc value={contracted} onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: /加里程碑/ }));
-    const next = onChange.mock.calls[0]?.[0];
-    expect(next!.milestones).toHaveLength(4);
-    expect(next!.milestones?.[3]).toEqual({ chapter: 31, promise: "" });
-    expect(next!.milestoneChapters).toEqual([1, 14, 30, 31]);
-    CharacterGrowthArcSchema.parse(next);
+    const input = screen.getByLabelText("契约 CH.1");
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.change(input, { target: { value: "   " } });
+    // 不允许静默降级：空串/纯空白覆盖一律不落盘
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("shows the promise in the dot tooltip", () => {

@@ -225,6 +225,17 @@ describe("CharacterGrowthArcSchema milestones", () => {
     ).toBe(false);
   });
 
+  it("rejects empty or whitespace-only promise (marker and contract are inseparable)", () => {
+    for (const promise of ["", "   ", "\n\t "]) {
+      const res = CharacterGrowthArcSchema.safeParse({
+        initialFlaw: "f",
+        currentStage: "s",
+        milestones: [{ chapter: 1, promise }],
+      });
+      expect(res.success, JSON.stringify(promise)).toBe(false);
+    }
+  });
+
   it("keeps legacy arc data (milestoneChapters only) parsing with milestones undefined", () => {
     const parsed = CharacterGrowthArcSchema.parse({
       initialFlaw: "怯懦",

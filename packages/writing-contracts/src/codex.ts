@@ -128,8 +128,11 @@ export const CharacterGrowthMilestoneSchema = z
     chapter: z.number().int().nonnegative(),
     /** Growth stage the character should have entered by this chapter. */
     stage: z.string().optional(),
-    /** One-line contract: what this chapter must deliver. */
-    promise: z.string(),
+    /** One-line contract: what this chapter must deliver. Never blank —
+     * a milestone marker may not exist without its contract. */
+    promise: z.string().refine((v) => v.trim().length > 0, {
+      message: "promise must be non-empty",
+    }),
     /** Backfilled as writing progresses; absent while unverified. */
     status: z.enum(["planned", "hit", "slipped"]).optional(),
   })
