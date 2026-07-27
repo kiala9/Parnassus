@@ -165,6 +165,14 @@ export interface SectionPanelCustomBodyContext {
    * value instead of closing over their canonical source.
    */
   readonly displayValue: string
+  /**
+   * Active section rewrite owner. Structured bodies use this to localise the
+   * shared redaction lifecycle onto their exact semantic field instead of
+   * flattening the candidate into an instant whole-body swap.
+   */
+  readonly rewriteTarget: SectionRewriteTarget | null
+  /** Re-anchored issue that owns rewriteTarget. */
+  readonly rewriteIssue: MarkerIssue | null
   readonly scrollRequest: { readonly issueId: string; readonly nonce: number } | null
   readonly scrollIssue: MarkerIssue | null
   /**
@@ -587,6 +595,8 @@ export function SectionPanel({
   const customBodyContent = typeof customBody === 'function'
       ? customBody({
         displayValue: customBodyDisplayValue,
+        rewriteTarget: surfaceRewriteTarget ?? null,
+        rewriteIssue: surfaceRewriteTarget ? rewriteIssue : null,
         scrollRequest,
         scrollIssue,
         markerIssue: customMarkerPresentationIssue,

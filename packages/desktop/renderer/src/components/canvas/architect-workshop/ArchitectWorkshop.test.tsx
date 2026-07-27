@@ -1434,6 +1434,14 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
       expect(themeValue).toHaveTextContent(revisedTheme)
       expect(themeValue).not.toHaveTextContent(/^成长$/)
     })
+    const themeField = within(storyBoard).getByTestId('sf-field-theme_tone-theme')
+    expect(storyBoard).toHaveAttribute('data-rewrite-active', 'true')
+    expect(themeField).toHaveAttribute('data-rewrite-active', 'true')
+    expect(themeValue.querySelector('.rx-host .rx-trace')).toHaveTextContent(revisedTheme)
+    expect(
+      within(storyBoard)
+        .getByTestId('sf-field-theme_tone-tone'),
+    ).toHaveAttribute('data-rewrite-active', 'false')
     expect(pipeline.startBookBibleRevisionStream).toHaveBeenCalledWith({
       bookId: 'book-1',
       draftIndex: 1,
@@ -1452,12 +1460,14 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
       expect(themeValue).toHaveTextContent(/^成长$/)
       expect(themeValue).not.toHaveTextContent(revisedTheme)
     })
+    expect(themeValue.querySelector('.rx-trace')).toHaveClass('showing-old')
 
     await userEvent.click(within(toolbar).getByRole('button', { name: '看改文' }))
     await waitFor(() => {
       expect(themeValue).toHaveTextContent(revisedTheme)
       expect(themeValue).not.toHaveTextContent(/^成长$/)
     })
+    expect(themeValue.querySelector('.rx-trace')).not.toHaveClass('showing-old')
   })
 
   it('keeps invalid V2 Story raw fail-closed in view mode and exposes UPDATE_FIELD repair in edit mode', async () => {

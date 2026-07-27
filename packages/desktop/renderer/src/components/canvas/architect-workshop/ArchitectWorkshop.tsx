@@ -45,6 +45,7 @@ import {
   StoryFrameV2Board,
   type StoryFrameFocusRequest,
   type StoryFrameMarkerPresentation,
+  type StoryFrameRewritePresentation,
 } from './StoryFrameV2Board'
 import {
   ArchitectCodexDraftPanel,
@@ -92,7 +93,12 @@ import {
   sectionOriginalSource,
   type StructuredLocalEditorState,
 } from './format-report-ui'
-import { isV2AnomalousMarkerIssue, readSemanticTarget } from './semantic-marker-target'
+import {
+  isV2AnomalousMarkerIssue,
+  readSemanticTarget,
+  resolveSemanticIssueLocation,
+} from './semantic-marker-target'
+import { applySectionRevisionChanges } from './section-revision-projection'
 
 export interface ArchitectWorkshopProps {
   onClose?: () => void
@@ -198,6 +204,57 @@ function storyFrameMarkerPresentation(
     card: context.renderMarkerIssueCard(issue),
     evidence: issue.evidence,
     severity: issue.severity,
+  }
+}
+
+function storyFrameSemanticValue(
+  document: StoryFrameBoardDocument,
+  target: StoryFrameSemanticTarget,
+): string | null {
+  const card = document.cards.find((candidate) => candidate.id === target.cardId)
+  if (!card) return null
+  const value = (card as unknown as Record<string, unknown>)[target.field]
+  if (Array.isArray(value)) {
+    return value.every((entry) => typeof entry === 'string')
+      ? value.join(' · ')
+      : null
+  }
+  return typeof value === 'string' ? value : null
+}
+
+function storyFrameRewritePresentation(
+  context: SectionPanelCustomBodyContext,
+  source: string,
+  sourceDocument: StoryFrameBoardDocument,
+): StoryFrameRewritePresentation | null {
+  const { rewriteIssue, rewriteTarget } = context
+  if (
+    !rewriteTarget
+    || !rewriteIssue
+    || rewriteIssue.id !== rewriteTarget.slot.issueId
+    || rewriteIssue.section !== 'storyFrame'
+  ) {
+    return null
+  }
+  const resolved = resolveSemanticIssueLocation(rewriteIssue, source)
+  if (resolved.status !== 'available' || resolved.target.section !== 'story_frame') {
+    return null
+  }
+  const candidateSource = applySectionRevisionChanges(
+    source,
+    rewriteTarget.slot.changes,
+  )
+  if (candidateSource === null) return null
+  const candidateDocument = parseStoryFrameBoardDocument(candidateSource)
+  if (!candidateDocument) return null
+  const originalText = storyFrameSemanticValue(sourceDocument, resolved.target)
+  const candidateText = storyFrameSemanticValue(candidateDocument, resolved.target)
+  if (originalText === null || candidateText === null) return null
+  return {
+    target: resolved.target,
+    originalText,
+    candidateText,
+    rewriteTarget,
   }
 }
 
@@ -2148,6 +2205,11 @@ function ArchitectWorkshopBody({
                               }
                               focusRequest={storyFrameFocusRequest(context)}
                               markerPresentation={storyFrameMarkerPresentation(context)}
+                              rewritePresentation={storyFrameRewritePresentation(
+                                context,
+                                viewedValue,
+                                storyDocument,
+                              )}
                               onChange={(next) => {
                                 if (
                                   editState.mode !== 'working'

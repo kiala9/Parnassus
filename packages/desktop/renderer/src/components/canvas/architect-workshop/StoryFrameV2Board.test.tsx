@@ -16,8 +16,12 @@ import {
   useOptionalCommentOverlay,
 } from './CommentOverlayContext.js'
 import * as localScroll from './local-scroll.js'
+import type { SectionRewriteTarget } from './useSectionRewrite.js'
 
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 const sampleDoc: StoryFrameDocumentV2 = {
   schemaVersion: 2,
@@ -50,6 +54,90 @@ const sampleDoc: StoryFrameDocumentV2 = {
 }
 
 describe('StoryFrameV2Board', () => {
+  it('hosts the shared cover, reveal, and settled redaction on the exact semantic field', () => {
+    vi.useFakeTimers()
+    const onToggleView = vi.fn()
+    const rewriteTarget: SectionRewriteTarget = {
+      slot: {
+        issueId: 'story-theme-rewrite',
+        sessionId: 'story-theme-session',
+        streamId: 'story-theme-session',
+        section: 'storyFrame',
+        phase: 'streaming',
+        terminalStatus: null,
+        changes: [],
+        view: 'new',
+        charCount: 8,
+        candidate: 'ignored aggregate',
+        originalText: 'ignored aggregate',
+        anchor: { matchQuality: 'none' },
+        anchorResolved: true,
+      },
+      onToggleView,
+      onAccept: vi.fn(),
+      onRestore: vi.fn(),
+      onStop: vi.fn(),
+      onRetry: vi.fn(),
+    }
+    const presentation = {
+      target: {
+        section: 'story_frame' as const,
+        cardId: 'theme_tone' as const,
+        field: 'theme' as const,
+      },
+      originalText: '成长',
+      candidateText: '断裂中成长',
+      rewriteTarget,
+    }
+    const { rerender } = render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        readOnly
+        rewritePresentation={presentation}
+      />,
+    )
+
+    const board = screen.getByTestId('story-frame-v2-board')
+    const themeField = screen.getByTestId('sf-field-theme_tone-theme')
+    const themeValue = screen.getByTestId('sf-value-theme_tone-theme')
+    expect(board).toHaveAttribute('data-rewrite-active', 'true')
+    expect(themeField).toHaveAttribute('data-rewrite-active', 'true')
+    expect(themeField).toHaveClass('sf-v2-field-rewrite')
+    expect(themeValue.querySelector('.rx-host .rx-bar .rx-ghost')).toHaveTextContent('成长')
+    expect(screen.getByTestId('sf-field-theme_tone-tone')).toHaveAttribute(
+      'data-rewrite-active',
+      'false',
+    )
+
+    act(() => {
+      vi.advanceTimersByTime(45)
+    })
+    expect(themeValue.querySelector('.rx-cursor')).not.toBeNull()
+    expect(themeValue.querySelector('.rx-bar')?.textContent).toContain('断')
+
+    rerender(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        readOnly
+        rewritePresentation={{
+          ...presentation,
+          rewriteTarget: {
+            ...rewriteTarget,
+            slot: {
+              ...rewriteTarget.slot,
+              phase: 'done',
+              terminalStatus: 'complete',
+            },
+          },
+        }}
+      />,
+    )
+    const settled = themeValue.querySelector<HTMLElement>('.rx-trace')
+    expect(settled).toHaveTextContent('断裂中成长')
+    fireEvent.click(settled!)
+    expect(onToggleView).toHaveBeenCalledTimes(1)
+  })
+
   it('renders exactly four fixed cards in canonical order', () => {
     render(<StoryFrameV2Board document={sampleDoc} onChange={() => {}} />)
 

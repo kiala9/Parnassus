@@ -28,6 +28,11 @@ import {
 } from '@muses/writing-contracts'
 import { centerElementLocally } from './local-scroll.js'
 import { useOptionalCommentOverlay } from './CommentOverlayContext.js'
+import {
+  RewriteCoverView,
+  useWorkshopRewriteTrace,
+} from './SectionAnnotationEditor.js'
+import type { SectionRewriteTarget } from './useSectionRewrite.js'
 import './story-frame-v2.css'
 
 /** Locate nearest Workshop section canvas (only allowed scroll owner). */
@@ -120,7 +125,19 @@ export interface StoryFrameMarkerPresentation {
   readonly severity?: 'block' | 'warn' | 'info' | undefined
 }
 
+/**
+ * One semantic Story Frame field painted by the shared Workshop redaction
+ * lifecycle. The parent owns document projection; this surface owns placement.
+ */
+export interface StoryFrameRewritePresentation {
+  readonly target: StoryFrameSemanticTarget
+  readonly originalText: string
+  readonly candidateText: string
+  readonly rewriteTarget: SectionRewriteTarget
+}
+
 const StoryFrameMarkerContext = createContext<StoryFrameMarkerPresentation | null>(null)
+const StoryFrameRewriteContext = createContext<StoryFrameRewritePresentation | null>(null)
 
 /**
  * Narrow hover bridge into CommentOverlay. Provided only when the board lives
@@ -147,6 +164,19 @@ function useOwnFieldMarker(
     : null
 }
 
+/** The rewrite presentation only when it targets exactly this card/field. */
+function useOwnFieldRewrite(
+  cardId: StoryFrameCardId,
+  field: string,
+): StoryFrameRewritePresentation | null {
+  const presentation = useContext(StoryFrameRewriteContext)
+  return presentation !== null
+    && presentation.target.cardId === cardId
+    && presentation.target.field === field
+    ? presentation
+    : null
+}
+
 export interface StoryFrameV2BoardProps {
   readonly document: StoryFrameBoardDocument
   /** Only fired for complete documents when not readOnly/disabled. */
@@ -164,6 +194,8 @@ export interface StoryFrameV2BoardProps {
   readonly focusRequest?: StoryFrameFocusRequest | null
   /** Inline comment card anchored to one semantic field. */
   readonly markerPresentation?: StoryFrameMarkerPresentation | null
+  /** Shared redaction lifecycle anchored to one semantic field. */
+  readonly rewritePresentation?: StoryFrameRewritePresentation | null
 }
 
 export function isStoryFramePartialDocument(
@@ -294,7 +326,9 @@ function FieldShell(props: {
   onFieldFocus?: ((target: StoryFrameSemanticTarget) => void) | undefined
 }) {
   const markerPresentation = useOwnFieldMarker(props.cardId, props.field)
+  const rewritePresentation = useOwnFieldRewrite(props.cardId, props.field)
   const ownsMarker = markerPresentation !== null
+  const ownsRewrite = rewritePresentation !== null
   const markerHandlers = useContext(StoryFrameMarkerHandlersContext)
   // Floating path (provider present): hover the field to float the card.
   // Fallback path (no provider): keep the inline slot so the card never vanishes.
@@ -311,11 +345,13 @@ function FieldShell(props: {
         'sf-v2-field',
         props.active ? 'sf-v2-field-active' : '',
         ownsMarker ? 'sf-v2-field-marker' : '',
+        ownsRewrite ? 'sf-v2-field-rewrite' : '',
       ].filter(Boolean).join(' ')}
       data-sf-card={props.cardId}
       data-sf-field={props.field}
       data-active={props.active ? 'true' : 'false'}
       data-marker-issue-id={ownsMarker ? markerPresentation?.issueId : undefined}
+      data-rewrite-active={ownsRewrite ? 'true' : 'false'}
       data-testid={`sf-field-${props.cardId}-${props.field}`}
       onPointerEnter={
         floating
@@ -346,14 +382,54 @@ function FieldShell(props: {
   )
 }
 
+function StoryFrameFieldRewriteHost({
+  presentation,
+  interactive = true,
+}: {
+  presentation: StoryFrameRewritePresentation
+  interactive?: boolean
+}): JSX.Element {
+  const localized = useMemo<SectionRewriteTarget>(() => ({
+    ...presentation.rewriteTarget,
+    slot: {
+      ...presentation.rewriteTarget.slot,
+      originalText: presentation.originalText,
+      candidate: presentation.candidateText,
+    },
+  }), [presentation])
+  const trace = useWorkshopRewriteTrace(localized)
+  if (!trace) {
+    return (
+      <>
+        {localized.slot.view === 'old'
+          ? presentation.originalText
+          : presentation.candidateText}
+      </>
+    )
+  }
+  return (
+    <RewriteCoverView
+      target={localized}
+      trace={trace}
+      interactive={interactive}
+    />
+  )
+}
+
 function ReadOnlyTextValue(props: {
   controlId: string
   value: string
   testId: string
   evidence?: string | undefined
   severity?: 'block' | 'warn' | 'info' | undefined
+  rewritePresentation?: StoryFrameRewritePresentation | null
 }) {
-  const empty = props.value.trim().length === 0
+  const visibleValue = props.rewritePresentation
+    ? props.rewritePresentation.rewriteTarget.slot.view === 'old'
+      ? props.rewritePresentation.originalText
+      : props.rewritePresentation.candidateText
+    : props.value
+  const empty = visibleValue.trim().length === 0
   const needle = (props.evidence ?? '').trim()
   const hit = !empty && needle.length > 0 ? props.value.indexOf(needle) : -1
   return (
@@ -365,7 +441,9 @@ function ReadOnlyTextValue(props: {
       data-testid={props.testId}
       data-empty={empty ? 'true' : 'false'}
     >
-      {empty ? (
+      {props.rewritePresentation ? (
+        <StoryFrameFieldRewriteHost presentation={props.rewritePresentation} />
+      ) : empty ? (
         '未填写'
       ) : hit >= 0 ? (
         <>
@@ -390,6 +468,7 @@ function CodexEntryIdPill(props: {
   controlId?: string
   value: string
   testId?: string
+  children?: ReactNode
 }) {
   const empty = props.value.trim().length === 0
   return (
@@ -402,7 +481,7 @@ function CodexEntryIdPill(props: {
       data-empty={empty ? 'true' : 'false'}
       title={empty ? undefined : props.value}
     >
-      {empty ? '未关联 Codex 条目' : props.value}
+      {props.children ?? (empty ? '未关联 Codex 条目' : props.value)}
     </output>
   )
 }
@@ -450,6 +529,7 @@ function TextAreaField(props: {
 }) {
   const id = fieldControlId(props.idPrefix, props.cardId, props.field)
   const marker = useOwnFieldMarker(props.cardId, props.field)
+  const rewrite = useOwnFieldRewrite(props.cardId, props.field)
   return (
     <FieldShell
       cardId={props.cardId}
@@ -466,6 +546,7 @@ function TextAreaField(props: {
           testId={`sf-value-${props.cardId}-${props.field}`}
           evidence={marker?.evidence}
           severity={marker?.severity}
+          rewritePresentation={rewrite}
         />
       ) : (
         <textarea
@@ -492,6 +573,7 @@ function ProtagonistEntryEditor(props: {
   const cardId = 'conflict_stakes' as const
   const field = 'protagonistEntryId' as const
   const id = fieldControlId(props.idPrefix, cardId, field)
+  const rewrite = useOwnFieldRewrite(cardId, field)
   return (
     <FieldShell
       cardId={cardId}
@@ -512,7 +594,9 @@ function ProtagonistEntryEditor(props: {
             controlId={id}
             value={props.value}
             testId="sf-entry-id-conflict_stakes-protagonistEntryId"
-          />
+          >
+            {rewrite ? <StoryFrameFieldRewriteHost presentation={rewrite} /> : undefined}
+          </CodexEntryIdPill>
         </CanonicalEntryRow>
       ) : (
         <CanonicalEntryRow
@@ -546,6 +630,7 @@ function OpponentListEditor(props: {
   const cardId = 'conflict_stakes' as const
   const field = 'opponentEntryIds' as const
   const controlId = fieldControlId(props.idPrefix, cardId, field)
+  const rewrite = useOwnFieldRewrite(cardId, field)
 
   if (props.locked) {
     const entryIds = props.value.filter((id) => id.trim().length > 0)
@@ -564,7 +649,9 @@ function OpponentListEditor(props: {
           data-testid="sf-opponent-entry-id-list"
           data-empty={entryIds.length === 0 ? 'true' : 'false'}
         >
-          {entryIds.length > 0 ? (
+          {rewrite ? (
+            <StoryFrameFieldRewriteHost presentation={rewrite} />
+          ) : entryIds.length > 0 ? (
             entryIds.map((entryId, index) => (
               <CanonicalEntryRow
                 key={`${entryId}-${index}`}
@@ -664,6 +751,7 @@ export function StoryFrameV2Board({
   disabled = false,
   focusRequest = null,
   markerPresentation = null,
+  rewritePresentation = null,
 }: StoryFrameV2BoardProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   // React useId → instance-unique IDREF prefix (multi-board safe)
@@ -881,8 +969,9 @@ export function StoryFrameV2Board({
   const railWindowStart = Math.min(Math.max(highlightedCardIndex, 0), 2)
 
   return (
-    <StoryFrameMarkerContext.Provider value={markerPresentation}>
-      <StoryFrameMarkerHandlersContext.Provider value={markerHandlers}>
+    <StoryFrameRewriteContext.Provider value={rewritePresentation}>
+      <StoryFrameMarkerContext.Provider value={markerPresentation}>
+        <StoryFrameMarkerHandlersContext.Provider value={markerHandlers}>
         <div
           ref={rootRef}
           className="sf-v2-board"
@@ -892,6 +981,7 @@ export function StoryFrameV2Board({
           data-partial={partial ? 'true' : 'false'}
           data-active-field={activeFieldKey ?? ''}
           data-marker-active={markerPresentation ? 'true' : 'false'}
+          data-rewrite-active={rewritePresentation ? 'true' : 'false'}
         >
         <div className="sf-v2-layout">
           {/* Two-section focus window: current coordinate plus the next preview. */}
@@ -1185,7 +1275,8 @@ export function StoryFrameV2Board({
           </div>
         </div>
         </div>
-      </StoryFrameMarkerHandlersContext.Provider>
-    </StoryFrameMarkerContext.Provider>
+        </StoryFrameMarkerHandlersContext.Provider>
+      </StoryFrameMarkerContext.Provider>
+    </StoryFrameRewriteContext.Provider>
   )
 }
