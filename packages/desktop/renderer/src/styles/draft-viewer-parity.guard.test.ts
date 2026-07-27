@@ -165,7 +165,10 @@ describe('G1R Draft Viewer header port', () => {
     expectDeclarations('.aw-volume-reel-controls::before', [
       'inset:-7px -7px -7px -28px',
       'background:color-mix(in srgb,var(--color-panel) 48%,transparent)',
-      'backdrop-filter:blur(8px) saturate(112%)',
+      // Tokenized in a3e4cf8c: raw blur(8px) saturate(112%) → the control
+      // glass role token (card-foundation.guard rejects raw backdrop values;
+      // the two guards must agree on the same declaration).
+      'backdrop-filter:var(--glass-filter-control)',
       'mask-image:radial-gradient(ellipse 100% 105% at 100% 50%,#000 24%,rgba(0,0,0,.78) 54%,transparent 100%)',
     ])
     expectDeclarations('.aw-volume-reel-head .aw-volume-add', [
@@ -671,7 +674,14 @@ describe('D2 Task 2 shared section rewrite primitives', () => {
   })
 
   it('keeps the Workshop adapter independent from editor-only rewrite hosts', () => {
-    expect(sectionRewrite).not.toMatch(
+    // Scan import lines only — a prose comment that merely mentions one of
+    // these names (e.g. e0658021's RedactionToolbar vocabulary note) is not a
+    // coupling. The guard exists to block actual module dependencies.
+    const importLines = sectionRewrite
+      .split('\n')
+      .filter((line) => /^\s*(import\b|export\s+\{?.*\bfrom\b|.*\brequire\s*\()/.test(line))
+      .join('\n')
+    expect(importLines).not.toMatch(
       /use-editor-rewrite|EditorRewriteOverlay|EditorDivision|RedactionToolbar/,
     )
   })
