@@ -13,6 +13,7 @@ export function SemanticRewriteReview({
   target,
 }: SemanticRewriteReviewProps): JSX.Element {
   const { slot } = target
+  const declined = slot.declined
   const preview = slot.view === 'old' ? slot.originalText : slot.candidate
   const empty = preview.trim().length === 0
 
@@ -30,16 +31,21 @@ export function SemanticRewriteReview({
             ? '生成中…'
             : slot.phase === 'error'
               ? '改写失败'
-              : '待确认采纳'}
+              : declined
+                ? '模型判断无需修改'
+                : '待确认采纳'}
         </span>
       </div>
       <pre
-        className={`aw-semantic-rewrite-preview${empty ? ' is-empty' : ''}`}
+        className={`aw-semantic-rewrite-preview${empty && !declined ? ' is-empty' : ''}`}
         data-view={slot.view}
+        data-declined={declined ? 'true' : undefined}
       >
-        {empty
-          ? (slot.phase === 'streaming' ? '等待语义改写结果…' : '（无文本变更预览）')
-          : preview}
+        {declined
+          ? declined.reason
+          : empty
+            ? (slot.phase === 'streaming' ? '等待语义改写结果…' : '（改动未产生可预览的文本差异）')
+            : preview}
       </pre>
       <SectionRewriteToolbar
         phase={slot.phase}

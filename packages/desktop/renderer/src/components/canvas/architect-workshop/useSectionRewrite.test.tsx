@@ -1514,4 +1514,38 @@ describe('SectionRewriteToolbar', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('卷纲格式无效')
     expect(screen.getByRole('button', { name: '接受修改' })).toBeDisabled()
   })
+
+  it('surfaces a declined session with its reason instead of hiding the slot', () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startSession(harness, issue, 'session-1')
+    finishSession(harness, 'no_change', 'session-1', '原文已足够，无需改动')
+
+    const slot = harness.result.current.rewrite.slot
+    expect(slot).not.toBeNull()
+    expect(slot?.declined?.reason).toBe('原文已足够，无需改动')
+    // Nothing was written, so accepting must be impossible.
+    expect(slot?.acceptDisabled).toBe(true)
+    expect(slot?.changes).toEqual([])
+  })
+
+  it('keeps a declined slot out of the acceptable/reviewing shape', () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startSession(harness, issue, 'session-1')
+    finishSession(harness, 'no_change', 'session-1', '无需修改')
+
+    expect(harness.result.current.rewrite.slot?.terminalStatus).not.toBe('complete')
+  })
+
+  it('leaves a reviewing session untouched', () => {
+    const harness = renderAdapter()
+    loadMarkers(harness)
+    startReviewingSlot(harness)
+
+    const slot = harness.result.current.rewrite.slot
+    expect(slot?.declined).toBeUndefined()
+    expect(slot?.acceptDisabled).toBeFalsy()
+  })
+
 })

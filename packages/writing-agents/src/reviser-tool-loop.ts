@@ -75,14 +75,33 @@ export type ReviserToolLoopFailureCode =
   | "max_tool_errors"
   | "timeout";
 
+/** finish_revision payload, shared by the finished and declined terminals. */
+export interface ReviserToolLoopFinish {
+  readonly fixedIssueIds: readonly string[];
+  readonly summary: string;
+}
+
 export type ReviserToolLoopOutcome =
   | {
       readonly status: "finished";
-      readonly finish: {
-        readonly fixedIssueIds: readonly string[];
-        readonly summary: string;
-      };
+      readonly finish: ReviserToolLoopFinish;
       readonly rounds: number;
+      /** Successful non-finish tool calls. Zero is what makes a run declined. */
+      readonly mutations: number;
+      readonly rawResponse: string;
+    }
+  /**
+   * The model ended the session without applying a single edit — either an
+   * explicit "nothing to fix" (the contract allows it) or a claimed fix it
+   * never made. It is a legitimate terminal state, NOT a success: callers must
+   * not offer the result for acceptance, and `finish.summary` carries the
+   * model's stated reason, which is the only artifact the run leaves behind.
+   */
+  | {
+      readonly status: "declined";
+      readonly finish: ReviserToolLoopFinish;
+      readonly rounds: number;
+      readonly mutations: number;
       readonly rawResponse: string;
     }
   | {
@@ -90,6 +109,7 @@ export type ReviserToolLoopOutcome =
       readonly code: ReviserToolLoopFailureCode;
       readonly reason: string;
       readonly rounds: number;
+      readonly mutations: number;
       readonly rawResponse: string;
     };
 
@@ -141,6 +161,7 @@ export async function runReviserToolLoop(
     code,
     reason,
     rounds,
+    mutations: editOps,
     rawResponse: raw,
   });
 
@@ -219,15 +240,27 @@ export async function runReviserToolLoop(
         const data = result.data as { kind?: unknown } | undefined;
         if (data?.kind === "finish-revision") {
           const finish = data as { fixedIssueIds?: unknown; summary?: unknown };
+          const claimed = Array.isArray(finish.fixedIssueIds)
+            ? finish.fixedIssueIds.filter((id): id is string => typeof id === "string")
+            : [];
+          const summary = typeof finish.summary === "string" ? finish.summary : "";
+          // Zero applied edits is a decline however the model dresses it up:
+          // an empty fixedIssueIds with a reason, or a claimed fix it never
+          // performed. Both must stay out of the success path.
+          if (editOps === 0) {
+            return {
+              status: "declined",
+              finish: { fixedIssueIds: claimed, summary },
+              rounds,
+              mutations: editOps,
+              rawResponse: raw,
+            };
+          }
           return {
             status: "finished",
-            finish: {
-              fixedIssueIds: Array.isArray(finish.fixedIssueIds)
-                ? finish.fixedIssueIds.filter((id): id is string => typeof id === "string")
-                : [],
-              summary: typeof finish.summary === "string" ? finish.summary : "",
-            },
+            finish: { fixedIssueIds: claimed, summary },
             rounds,
+            mutations: editOps,
             rawResponse: raw,
           };
         }

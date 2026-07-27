@@ -1151,8 +1151,10 @@ describe("ReviserAgent — edit-tool loop path (Ship 4)", () => {
       ctx,
     );
 
-    expect(out.toolLoop?.status).toBe("finished");
-    expect(out.fixedIssueIds).toEqual(["i1"]);
+    // Scripted with finish only and no edit: that is a decline, and a claimed
+    // fix that never happened must not propagate as a fixed issue.
+    expect(out.toolLoop?.status).toBe("declined");
+    expect(out.fixedIssueIds).toEqual([]);
     expect(requests).toHaveLength(1);
     expect(requests[0]!.tools?.map((t) => t.name)).toContain("finish_revision");
     // tool path never asks for the legacy sentinels
@@ -1194,7 +1196,7 @@ describe("ReviserAgent — edit-tool loop path (Ship 4)", () => {
       ctx,
     );
 
-    expect(out.toolLoop?.status).toBe("finished");
+    expect(out.toolLoop?.status).toBe("declined"); // finish-only script = decline
     // single tool-loop invocation — not ordinary + continuity micro-loop
     expect(requests).toHaveLength(1);
     expect(out.continuityPatchGuard).toBeUndefined();
