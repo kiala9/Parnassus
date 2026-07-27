@@ -193,6 +193,9 @@ export class OauthFlow {
               : {}),
             kind: 'awaiting-code',
           })
+          // xAI reports its device authorization page through `notify`
+          // instead of `onAuth`, so this branch owns the browser handoff.
+          void openExternal(event.verificationUri)
         },
         onProgress: (message: string) => {
           emitStatus(message)

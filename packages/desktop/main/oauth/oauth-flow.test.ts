@@ -299,6 +299,39 @@ describe('OauthFlow (P5-5 T3)', () => {
     expect(typeof device.expiresAt).toBe('string')
   })
 
+  it('opens the xAI verification URI when device-code progress arrives', async () => {
+    const openExternal = vi.fn(async () => undefined)
+    const { deps, emitSpy } = makeDeps({
+      loginOverride: vi.fn(async (cb) => {
+        cb.notify?.({
+          type: 'device_code',
+          userCode: 'WXYZ-9999',
+          verificationUri: 'https://auth.x.ai/device',
+          expiresInSeconds: 120,
+        })
+        return makeCreds()
+      }),
+      resolveOauthProviderKey: () => 'xai',
+      openExternalOverride: openExternal,
+    })
+    const flow = new OauthFlow(deps)
+
+    await expect(flow.startLogin({ providerId: 'xai-profile' })).resolves.toEqual({
+      ok: true,
+    })
+
+    expect(openExternal).toHaveBeenCalledTimes(1)
+    expect(openExternal).toHaveBeenCalledWith('https://auth.x.ai/device')
+    expect(emitSpy.mock.calls.map((call) => call[0])).toContainEqual(
+      expect.objectContaining({
+        providerId: 'xai-profile',
+        phase: 'device-code',
+        userCode: 'WXYZ-9999',
+        verificationUri: 'https://auth.x.ai/device',
+      }),
+    )
+  })
+
   it('four-provider loginOverride paths save with matching oauthProviderKey', async () => {
     for (const key of ['openai-codex', 'anthropic', 'xai', 'google-antigravity'] as const) {
       const save = vi.fn(() => `ref-${key}`)
