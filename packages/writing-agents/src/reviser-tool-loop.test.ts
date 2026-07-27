@@ -151,6 +151,72 @@ function finishCall(id: string): ToolCall {
 
 describe("runReviserToolLoop", () => {
 
+  it("semantic prompts demand point-by-point substantive follow-through", async () => {
+    // gpt-5.5 (2026-07-27, three reviser.terminal rows): mutations=1,
+    // netChanged=true, summary "已补强XX" — a real but minimal edit against a
+    // suggestion asking for several distinct changes. Near-original回传.
+    const { ctx, requests } = buildHarness(
+      [{ toolCalls: [finishCall("f1")] }],
+      { tools: SEMANTIC_BOOK_BIBLE_TOOLS },
+    );
+    await runReviserToolLoop(
+      { ...buildInput(), documentLabel: "设定稿 · 伏笔" },
+      ctx,
+    );
+    const system = requests[0]?.messages.find((m) => m.role === "system")?.content ?? "";
+
+    expect(system).toMatch(/逐点回应/);
+    expect(system).toMatch(/列了几个要求就落实几个|不接受只挑最容易/);
+    expect(system).toMatch(/重写到位|不是在原文上贴一句/);
+    expect(system).toMatch(/多次 write_field/);
+    // The finish summary has to account for each point, including refusals.
+    expect(system).toMatch(/summary[\s\S]*每一点|每一点[\s\S]*落在/);
+    expect(system).toMatch(/不落实.*理由|理由/);
+  });
+
+  it("carries the same follow-through clauses into codex_entries mode", async () => {
+    // Codex mode is detected from the draft shape, not a separate tool set.
+    const codexDraft = JSON.stringify(
+      [{
+        id: "codex:character:shen",
+        kind: "character",
+        name: "沈砚",
+        data: { role: "protagonist" },
+      }],
+      null,
+      2,
+    );
+    const { ctx, requests } = buildHarness(
+      [{ toolCalls: [finishCall("f1")] }],
+      { tools: SEMANTIC_BOOK_BIBLE_TOOLS, draftText: codexDraft },
+    );
+    await runReviserToolLoop(
+      { ...buildInput(), documentLabel: "设定稿 · 角色" },
+      ctx,
+    );
+    const system = requests[0]?.messages.find((m) => m.role === "system")?.content ?? "";
+
+    expect(system).toMatch(/逐点回应/);
+    expect(system).toMatch(/重写到位|不是在原文上贴一句/);
+  });
+
+  it("leaves the range-edit prompt free of the semantic follow-through clauses", async () => {
+    // Range mode edits prose by anchor text; the semantic wording would be
+    // misleading there and is a different contract.
+    const baseline = draftRevision(DRAFT_TEXT);
+    const { ctx, requests } = buildHarness([
+      { toolCalls: [replaceCall("call-1", baseline)] },
+      { toolCalls: [finishCall("call-2")] },
+    ]);
+    await runReviserToolLoop(buildInput(), ctx);
+    const system = requests[0]?.messages.find((m) => m.role === "system")?.content ?? "";
+
+    expect(system).toContain("replace_range");
+    expect(system).not.toMatch(/逐点回应/);
+    expect(system).not.toMatch(/多次 write_field/);
+  });
+
+
   it("finish with zero mutations → declined, not finished", async () => {
     // gpt-5.5 (2026-07-27, draft-14 storyframe) ended two sessions this way.
     // Rendering it as a successful revision is what made an empty result

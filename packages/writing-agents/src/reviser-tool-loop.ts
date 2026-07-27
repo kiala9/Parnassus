@@ -469,6 +469,11 @@ function buildToolLoopSystemPrompt(hostNeutral: boolean, mode: ReviserToolMode):
       "9. 不要输出修改说明、issue 清单、词条 JSON 全文或任何解释性文字——一切信息通过工具参数表达。",
       "10. 工具结果的 applied 字段列出你已应用的全部修改。每个 issue 修复一次就够了。",
       "11. 如果判断无需修改，调用 finish_revision，fixedIssueIds 留空，并在 summary 中给出非空原因。",
+      "",
+      "## 实质落实（不是最小满足）",
+      "- **逐点回应 issue 的「建议」**：建议里列了几个要求就落实几个，不接受只挑最容易的一条改完就收尾。",
+      "- 单个字段该重写到位就重写到位，不是在原文后面贴一句话了事；需要多轮多次 write_field 就多写几轮（每轮只允许一次 mutation 的节奏约束不变）。",
+      "- finish_revision 的 summary 必须说明**建议的每一点分别落在哪次修改**；确实不适合落实的点，要写明不落实的理由。",
     ].join("\n");
   }
   if (mode === "semantic") {
@@ -486,6 +491,11 @@ function buildToolLoopSystemPrompt(hostNeutral: boolean, mode: ReviserToolMode):
       `8. 不要输出修改说明、issue 清单、${bodyNoun}或任何解释性文字——一切信息通过工具参数表达。`,
       "9. 工具结果的 applied 字段列出你已应用的全部修改。每个 issue 修复一次就够了。",
       "10. 如果判断无需修改，调用 finish_revision，fixedIssueIds 留空，并在 summary 中给出非空原因。",
+      "",
+      "## 实质落实（不是最小满足）",
+      "- **逐点回应 issue 的「建议」**：建议里列了几个要求就落实几个，不接受只挑最容易的一条改完就收尾。",
+      "- 单个字段该重写到位就重写到位，不是在原文后面贴一句话了事；需要多轮多次 write_field 就多写几轮（每轮只允许一次 mutation 的节奏约束不变）。",
+      "- finish_revision 的 summary 必须说明**建议的每一点分别落在哪次修改**；确实不适合落实的点，要写明不落实的理由。",
     ].join("\n");
   }
   return [
