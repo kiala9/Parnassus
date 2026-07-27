@@ -196,6 +196,8 @@ function storyFrameMarkerPresentation(
     target,
     issueId: issue.id,
     card: context.renderMarkerIssueCard(issue),
+    evidence: issue.evidence,
+    severity: issue.severity,
   }
 }
 
