@@ -196,6 +196,14 @@ const api = {
         ...(revision !== undefined ? { revision } : {}),
         ...(mode !== undefined ? { mode } : {}),
       } satisfies IpcRequest['pipeline:reaudit-draft']),
+    renameBookBibleRevision: (
+      input: IpcRequest['pipeline:rename-bookbible-revision'],
+    ): Promise<IpcResponse['pipeline:rename-bookbible-revision']> =>
+      ipcRenderer.invoke('pipeline:rename-bookbible-revision', input),
+    purgeBookBibleRevision: (
+      input: IpcRequest['pipeline:purge-bookbible-revision'],
+    ): Promise<IpcResponse['pipeline:purge-bookbible-revision']> =>
+      ipcRenderer.invoke('pipeline:purge-bookbible-revision', input),
     setBookBibleFinal: (
       bookId: string,
       draftIndex: number,
@@ -1047,6 +1055,9 @@ const api = {
     onBookBibleSectionCompleted: (
       cb: (p: RendererEvents['event:bookbible-section-completed']) => void,
     ): (() => void) => subscribe('event:bookbible-section-completed', cb),
+    onBookBibleRevisionsChanged: (
+      cb: (p: RendererEvents['event:bookbible-revisions-changed']) => void,
+    ): (() => void) => subscribe('event:bookbible-revisions-changed', cb),
     onBookBibleSectionProgress: (
       cb: (p: RendererEvents['event:bookbible-section-progress']) => void,
     ): (() => void) => subscribe('event:bookbible-section-progress', cb),
