@@ -51,8 +51,10 @@ import type { SectionRewriteTarget } from './useSectionRewrite'
 import type { EditableField } from './marker-revision-reducer'
 import {
   isStructuredSemanticSection,
+  readSemanticTarget,
   type MarkerIssueWithSemantic,
 } from './semantic-marker-target'
+import { StoryFrameV2Board } from './StoryFrameV2Board'
 
 // ── DOM polyfills needed by CM6 / annotation Range in jsdom ─────────────
 
@@ -2491,5 +2493,197 @@ describe('SectionPanel codexEntries reviser wiring', () => {
         )?.disabled,
       ).toBe(true)
     })
+  })
+})
+
+describe('SectionPanel rewrite toolbar placement', () => {
+  const storyBoardCustomBody: SectionPanelCustomBodyRenderer = (context) => {
+    const doc = parseStoryFrameDocumentV2(STRUCTURED_STORY_RAW).document
+    const issue = context.markerIssue
+    const target = issue ? readSemanticTarget(issue) : null
+    return (
+      <StoryFrameV2Board
+        document={doc}
+        readOnly
+        markerPresentation={
+          issue && target && target.section === 'story_frame' && context.renderMarkerIssueCard
+            ? {
+                target,
+                issueId: issue.id,
+                card: context.renderMarkerIssueCard(issue),
+                evidence: issue.evidence,
+                severity: issue.severity,
+              }
+            : null
+        }
+      />
+    )
+  }
+
+  async function waitForToolbarHost(container: ParentNode): Promise<HTMLElement> {
+    return await waitFor(() => {
+      const el = container.querySelector<HTMLElement>('.aw-rx-toolbar-host')
+      if (!el) throw new Error('missing rewrite toolbar host')
+      return el
+    })
+  }
+
+  it('storyFrame: anchors the toolbar next to the issue evidence mark', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: HTMLElement) {
+        if (this.classList.contains('aw-section-annotation')) return new DOMRect(20, 80, 620, 800)
+        if (this.tagName === 'MARK') return new DOMRect(60, 150, 80, 20)
+        if (this.dataset?.testid === 'sf-field-theme_tone-theme') return new DOMRect(40, 120, 400, 80)
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STRUCTURED_STORY_RAW,
+      issues: [storySemanticIssue],
+      customBody: storyBoardCustomBody,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(storySemanticIssue)
+      getDriver().delta('可证伪的主题')
+    })
+    const host = await waitForToolbarHost(container)
+    expect(host).toHaveClass('aw-rx-toolbar-anchored')
+    expect(host).toHaveAttribute('data-rewrite-placement', 'anchored')
+    expect(host).toHaveAttribute('data-anchored', 'true')
+    expect(host).toHaveAttribute('data-anchor-side', 'below')
+    // 锚 = evidence <mark>：top = mark.bottom(170) - wrapper.top(80) + gap(8)；left = mark.left(60) - wrapper.left(20)
+    expect(host.style.top).toBe('98px')
+    expect(host.style.left).toBe('40px')
+    // rx 胶囊本体仍在宿主内渲染
+    expect(host.querySelector('.rx-toolbar')).not.toBeNull()
+  })
+
+  it('pendingHooks: anchors the toolbar next to the hook semantic field', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: HTMLElement) {
+        if (this.classList.contains('aw-section-annotation')) return new DOMRect(20, 80, 620, 800)
+        if (this.dataset?.semanticField === 'description') return new DOMRect(40, 140, 200, 24)
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'pendingHooks',
+      value: HOOK_RAW,
+      issues: [hookIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(hookIssue)
+      getDriver().delta('铜钥匙')
+    })
+    const host = await waitForToolbarHost(container)
+    expect(host).toHaveClass('aw-rx-toolbar-anchored')
+    expect(host).toHaveAttribute('data-anchored', 'true')
+    expect(host).toHaveAttribute('data-anchor-side', 'below')
+    // 锚 = [data-hook-id="H001"] [data-semantic-field="description"]：140+24-80+8=92；40-20=20
+    expect(host.style.top).toBe('92px')
+    expect(host.style.left).toBe('20px')
+  })
+
+  it('volumeMap: renders the toolbar as a sticky top overlay', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'volumeMap',
+      value: VOLUME_RAW,
+      issues: [volumeIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(volumeIssue)
+      getDriver().delta('更燃的长线目标')
+    })
+    const host = await waitForToolbarHost(container)
+    expect(host).toHaveClass('aw-rx-toolbar-overlay')
+    expect(host).not.toHaveClass('aw-rx-toolbar-anchored')
+    expect(host).toHaveAttribute('data-rewrite-placement', 'overlay')
+    expect(host).toHaveAttribute('data-anchored', 'false')
+  })
+
+  it('codexEntries: renders the toolbar as a sticky top overlay', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'codexEntries',
+      value: CODEX_RAW,
+      issues: [codexIssue],
+      customBody: codexCustomBody,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(codexIssue)
+      getDriver().delta('沈砚', 'session-1', codexIssue)
+    })
+    const host = await waitForToolbarHost(container)
+    expect(host).toHaveClass('aw-rx-toolbar-overlay')
+    expect(host).toHaveAttribute('data-rewrite-placement', 'overlay')
+    expect(host).toHaveAttribute('data-anchored', 'false')
+  })
+
+  it('falls back to overlay when the anchor element is gone from the body', async () => {
+    // 语义 issue 有效，但 custom body 里没有对应字段元素 → 锚丢失 → overlay
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STRUCTURED_STORY_RAW,
+      issues: [storySemanticIssue],
+      customBody: () => <div data-testid="stub-body">no story board here</div>,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(storySemanticIssue)
+      getDriver().delta('可证伪的主题')
+    })
+    const host = await waitForToolbarHost(container)
+    expect(host).toHaveClass('aw-rx-toolbar-overlay')
+    expect(host).toHaveAttribute('data-rewrite-placement', 'overlay')
+    expect(host).toHaveAttribute('data-anchored', 'false')
+  })
+
+  it('keeps the toolbar present and clickable through streaming → done → accept', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: HTMLElement) {
+        if (this.classList.contains('aw-section-annotation')) return new DOMRect(20, 80, 620, 800)
+        if (this.tagName === 'MARK') return new DOMRect(60, 150, 80, 20)
+        if (this.dataset?.testid === 'sf-field-theme_tone-theme') return new DOMRect(40, 120, 400, 80)
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+    const acceptFn = window.muses!.pipeline.acceptBookBibleRevision as ReturnType<typeof vi.fn>
+    acceptFn.mockResolvedValueOnce({
+      ok: true as const,
+      content: STRUCTURED_STORY_RAW,
+      rebased: false,
+      saveSeq: 11,
+    })
+    const onAcceptRevision = vi.fn()
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STRUCTURED_STORY_RAW,
+      issues: [storySemanticIssue],
+      customBody: storyBoardCustomBody,
+      onAcceptRevision,
+    })
+    const { container } = render(ui)
+
+    // streaming（有 changes 流入）：toolbar 出现且为锚定式
+    act(() => {
+      getDriver().start(storySemanticIssue)
+      getDriver().delta('可证伪的主题')
+    })
+    let host = await waitForToolbarHost(container)
+    expect(host).toHaveAttribute('data-anchored', 'true')
+    expect(host.querySelector('.rx-toolbar')).not.toBeNull()
+
+    // done → reviewing：toolbar 仍在，接受按钮可点
+    act(() => {
+      getDriver().done('reviewing')
+    })
+    host = await waitForToolbarHost(container)
+    const acceptBtn = within(host).getByRole('button', { name: '接受修改' })
+    fireEvent.click(acceptBtn)
+    await waitFor(() => expect(acceptFn).toHaveBeenCalled())
   })
 })

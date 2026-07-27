@@ -53,7 +53,7 @@ import {
   useSectionRewrite,
   type SectionRewriteTarget,
 } from './useSectionRewrite'
-import { WorkshopRewriteSurface } from './SectionAnnotationEditor'
+import { SectionRewriteToolbarHost } from './SectionRewriteToolbarHost'
 import { reanchorSectionIssues } from './section-issue-anchors'
 import { resolveSemanticIssueLocation } from './semantic-marker-target'
 import {
@@ -582,8 +582,12 @@ export function SectionPanel({
       surfaceRewriteTarget ? 'aw-section-custom-body-with-revise' : '',
     ].filter(Boolean).join(' ')}>
       {surfaceRewriteTarget
-        ? <WorkshopRewriteSurface
+        ? <SectionRewriteToolbarHost
+            field={field}
+            issue={rewriteIssue ?? null}
             target={surfaceRewriteTarget}
+            liveSource={liveSource}
+            markerSourceText={remintSourceText}
             className="aw-structured-revise-toolbar"
           />
         : null}
@@ -933,7 +937,15 @@ function renderBody(props: {
   if (isPendingHooks) {
     return (
       <div className="aw-section-annotation">
-        {rewriteTarget ? <WorkshopRewriteSurface target={rewriteTarget} /> : null}
+        {rewriteTarget ? (
+          <SectionRewriteToolbarHost
+            field={field}
+            issue={rewriteIssue ?? null}
+            target={rewriteTarget}
+            liveSource={liveSource}
+            markerSourceText={markerSourceText}
+          />
+        ) : null}
         <HookWorkshopEditor
           raw={liveSource}
           onContentChange={(next) => onEditChange(field, next)}
@@ -966,7 +978,15 @@ function renderBody(props: {
   if (isVolumeMap) {
     return (
       <div className="aw-section-annotation">
-        {rewriteTarget ? <WorkshopRewriteSurface target={rewriteTarget} /> : null}
+        {rewriteTarget ? (
+          <SectionRewriteToolbarHost
+            field={field}
+            issue={rewriteIssue ?? null}
+            target={rewriteTarget}
+            liveSource={liveSource}
+            markerSourceText={markerSourceText}
+          />
+        ) : null}
         <VolumeWorkshopEditor
           raw={liveSource}
           onContentChange={(next) => onEditChange(field, next)}
