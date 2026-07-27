@@ -2554,6 +2554,84 @@ describe('SectionPanel rewrite toolbar placement', () => {
     })
   }
 
+  it('closes the Story Frame hover card when AI revise hands presentation to the rail', async () => {
+    const rect = (x: number, y: number, width: number, height: number) =>
+      new DOMRect(x, y, width, height)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: HTMLElement) {
+        if (this.classList.contains('aw-deck')) return rect(0, 0, 960, 720)
+        if (this.classList.contains('aw-deck-viewport')) return rect(0, 72, 960, 648)
+        if (this.classList.contains('aw-section-canvas')) return rect(24, 88, 700, 600)
+        if (this.classList.contains('aw-floating-comment-panel')) {
+          return rect(64, 160, 320, 180)
+        }
+        if (this.dataset?.testid === 'sf-field-theme_tone-theme') {
+          return rect(48, 128, 420, 84)
+        }
+        if (this.tagName === 'MARK') return rect(64, 156, 120, 20)
+        if (this.classList.contains('aw-comment-rail')) return rect(736, 88, 200, 600)
+        if (this.classList.contains('aw-marker-card-rail')) return rect(748, 120, 176, 180)
+        return rect(0, 0, 0, 0)
+      },
+    )
+    vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(
+      function (this: Element) {
+        const bounds = this.getBoundingClientRect()
+        return (bounds.width > 0 && bounds.height > 0
+          ? [bounds]
+          : []) as unknown as DOMRectList
+      },
+    )
+    vi.mocked(
+      window.muses!.pipeline.startBookBibleRevisionStream,
+    ).mockResolvedValueOnce({
+      sessionId: 'session-story-hover-handoff',
+      baselineRevision: 'baseline-story-hover-handoff',
+      issueId: storySemanticIssue.id,
+      status: 'running',
+      candidate: '',
+      changes: [],
+      lastOpIndex: -1,
+    })
+    const { ui } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STRUCTURED_STORY_RAW,
+      issues: [storySemanticIssue],
+      customBody: storyBoardCustomBody,
+      withCommentOverlay: true,
+    })
+    const { container } = render(ui)
+    const field = await screen.findByTestId('sf-field-theme_tone-theme')
+
+    fireEvent.pointerEnter(field, { clientY: 164 })
+    const hoverCard = await waitFor(() => {
+      const panel = container.querySelector<HTMLElement>('.aw-floating-comment-panel')
+      if (!panel) throw new Error('missing Story Frame hover card')
+      return panel
+    })
+    const aiRevise = within(hoverCard).getByRole('button', { name: 'AI 改' })
+    expect(aiRevise).not.toBeDisabled()
+    await userEvent.click(aiRevise)
+    await userEvent.click(
+      within(hoverCard).getByRole('button', { name: '开始改写' }),
+    )
+
+    await waitFor(() => {
+      expect(
+        window.muses!.pipeline.startBookBibleRevisionStream,
+      ).toHaveBeenCalledTimes(1)
+      expect(
+        container.querySelector('.aw-comment-rail[data-open="true"]'),
+      ).not.toBeNull()
+    })
+    expect(container.querySelector('.aw-floating-comment-panel')).toBeNull()
+    expect(
+      container.querySelector(
+        `.aw-marker-card-rail[data-issue-id="${storySemanticIssue.id}"]`,
+      ),
+    ).not.toBeNull()
+  })
+
   it('storyFrame: anchors the toolbar to the semantic field after revision replaces the evidence', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
       function (this: HTMLElement) {

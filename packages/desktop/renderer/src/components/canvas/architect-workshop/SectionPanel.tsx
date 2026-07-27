@@ -425,6 +425,12 @@ export function SectionPanel({
 
   useEffect(() => {
     if (!railFocusRequest || !railFocusIssueId) return
+    // The AI action originates inside Story Frame's hover panel, whose
+    // pointer-down is intentionally non-dismissive. Once the revision session
+    // opens the rail, make the rail the sole presentation owner.
+    if (field === 'storyFrame') {
+      commentOverlay?.invalidateIssue(railFocusIssueId)
+    }
     cancelRailClose()
     setRailView('open')
     setRailPreviewOpen(true)
@@ -449,7 +455,13 @@ export function SectionPanel({
         ?.focus({ preventScroll: true })
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [cancelRailClose, railFocusIssueId, railFocusRequest])
+  }, [
+    cancelRailClose,
+    commentOverlay,
+    field,
+    railFocusIssueId,
+    railFocusRequest,
+  ])
 
   // Scroll request scoped to this field (only fire when the requested issue
   // lives in this section).
