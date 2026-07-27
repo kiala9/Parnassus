@@ -899,7 +899,13 @@ export function StoryFrameV2Board({
 
   // External focus request seam — root-scoped; re-run when nonce changes
   useEffect(() => {
-    if (!focusRequest) return
+    if (!focusRequest) {
+      // The active-field stroke is navigation feedback owned by the external
+      // request. Accept/dismiss clears that request, so release the stroke too
+      // instead of leaving revision chrome behind on the settled document.
+      setActiveFieldKey((current) => current === null ? current : null)
+      return
+    }
     if (handledFocusNonce.current === focusRequest.nonce) return
     handledFocusNonce.current = focusRequest.nonce
     const { cardId, field } = focusRequest.target

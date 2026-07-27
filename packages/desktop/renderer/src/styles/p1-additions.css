@@ -1570,7 +1570,7 @@
   font:500 9.2px/1.56 var(--font-sans);
 }
 .aw-volume-panel-body .aw-volume-objective.aw-volume-inline-block{
-  font:550 9.6px/1.58 var(--font-sans);
+  font:400 9.6px/1.58 var(--font-sans);
 }
 .aw-volume-panel-body .aw-volume-list-head{
   margin-bottom:6px;
@@ -1610,7 +1610,7 @@
 .aw-volume-fact[data-kind="irreversible"]{border-color:color-mix(in srgb,var(--brand) 28%,var(--border-subtle))}
 .aw-volume-objective{
   min-height:2.96em;margin:0 0 8px;
-  color:var(--text-2);font:550 9.6px/1.58 var(--font-sans);
+  color:var(--text-2);font:400 9.6px/1.58 var(--font-sans);
 }
 .aw-volume-krs{display:grid;align-content:start;gap:7px}
 .aw-volume-kr{display:grid;grid-template-columns:18px minmax(0,1fr);gap:7px;color:var(--text-2);font:400 8.8px/1.52 var(--font-sans)}
@@ -1625,7 +1625,7 @@
 }
 .aw-volume-block{min-width:0;color:var(--text-2);font:400 8px/1.4 var(--font-sans)}
 .aw-volume-block-group[data-kind="objective"] .aw-volume-block{
-  font:550 9px/1.45 var(--font-sans);
+  font:400 9px/1.45 var(--font-sans);
 }
 .aw-volume-block-group[data-kind="bridgePromise"] .aw-volume-block,
 .aw-volume-block-group[data-kind="irreversibleEvent"] .aw-volume-block{

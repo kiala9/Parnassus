@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import type { StoryFrameDocumentV2, StoryFrameSemanticTarget } from '@muses/writing-contracts'
@@ -623,6 +623,47 @@ describe('StoryFrameV2Board', () => {
     expect(centerSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst)
 
     centerSpy.mockRestore()
+  })
+
+  it('releases the external active-field stroke when focusRequest clears', async () => {
+    const target: StoryFrameSemanticTarget = {
+      section: 'story_frame',
+      cardId: 'theme_tone',
+      field: 'theme',
+    }
+    const { rerender } = render(
+      <div className="aw-section-canvas">
+        <StoryFrameV2Board
+          document={sampleDoc}
+          onChange={() => {}}
+          focusRequest={{ target, nonce: 1 }}
+        />
+      </div>,
+    )
+
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+
+    const field = screen.getByTestId('sf-field-theme_tone-theme')
+    const board = screen.getByTestId('story-frame-v2-board')
+    expect(field).toHaveClass('sf-v2-field-active')
+    expect(field).toHaveAttribute('data-active', 'true')
+
+    rerender(
+      <div className="aw-section-canvas">
+        <StoryFrameV2Board
+          document={sampleDoc}
+          onChange={() => {}}
+          focusRequest={null}
+        />
+      </div>,
+    )
+
+    await waitFor(() => {
+      expect(field).not.toHaveClass('sf-v2-field-active')
+      expect(field).toHaveAttribute('data-active', 'false')
+      expect(board).toHaveAttribute('data-active-field', '')
+    })
   })
 
   it('focusRequest on board B only activates/scrolls board B (two-board isolation)', async () => {
