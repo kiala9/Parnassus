@@ -1080,4 +1080,53 @@ describe('StoryFrameV2Board comment overlay', () => {
       '承诺太弱',
     )
   })
+
+  it('floating panel carries the issue severity class for rail-skin alignment', async () => {
+    stubOverlayRects()
+    renderWithOverlay(
+      <StoryFrameV2Board
+        document={overlayDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={makeOverlayPresentation({
+          card: (
+            <div
+              className="aw-marker-card aw-marker-sev-warn"
+              data-testid="mock-marker-issue-card"
+            >
+              承诺太弱
+            </div>
+          ),
+        })}
+      />,
+    )
+    fireEvent.pointerOver(screen.getByTestId('sf-field-theme_tone-emotionalPromise'), {
+      clientY: 160,
+    })
+    // severity 语义类随卡内容进入浮出面板——CSS 经 :has 把它染成面板边框色
+    expect(
+      document.querySelector('.aw-floating-comment-panel .aw-marker-sev-warn'),
+    ).not.toBeNull()
+
+    // 面板皮与 rail 卡同源（同一渐变卡底/圆角），severity 边框走 :has
+    const { readFileSync } = await import('node:fs')
+    const { dirname, join } = await import('node:path')
+    const { fileURLToPath } = await import('node:url')
+    const cssText = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        '..', '..', '..', 'styles', 'p1-additions.css',
+      ),
+      'utf8',
+    )
+    expect(cssText).toContain('.aw-floating-comment-panel:has(.aw-marker-sev-warn)')
+    expect(cssText).toContain('.aw-floating-comment-panel:has(.aw-marker-sev-block)')
+    expect(cssText).toMatch(
+      /\.aw-floating-comment-panel\s*\{[^}]*background:\s*linear-gradient\(145deg,var\(--brand-soft\),rgba\(21,17,15,\.82\)\)/s,
+    )
+    // 内层卡（任何 variant）在面板内透明平铺防双框
+    expect(cssText).toMatch(
+      /\.aw-floating-comment-panel \.aw-marker-card\s*\{[^}]*background:\s*transparent[^}]*border-color:\s*transparent/s,
+    )
+  })
 })

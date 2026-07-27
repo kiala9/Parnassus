@@ -585,9 +585,11 @@
   box-sizing:border-box;
   max-width:calc(100% - 24px);
   pointer-events:auto;
-  border-radius:var(--card-radius);
+  border-radius:var(--r-sm);
   border:1px solid var(--brand-border);
-  background:var(--peek-bg);
+  /* 卡皮与 comment rail 的 aw-marker-card-rail 同源：同一渐变卡底 +
+   * 同一 brand-border + 同一圆角——浮出版本必须一眼认出是同一张卡。 */
+  background:linear-gradient(145deg,var(--brand-soft),rgba(21,17,15,.82));
   -webkit-backdrop-filter:var(--glass-filter-panel);
   backdrop-filter:var(--glass-filter-panel);
   /* Far lift + near contact from --shadow-modal; inset edge from token. */
@@ -597,6 +599,17 @@
   overflow:visible;
   animation:aw-floating-comment-in var(--t-base) var(--ease-out);
   will-change:opacity,transform;
+}
+/* severity 语义边框：卡内容的 aw-marker-sev-* 类（三种 variant 都带）
+ * 经 :has 染到面板边框——boss 要的「severity 色边框」。 */
+.aw-floating-comment-panel:has(.aw-marker-sev-block){
+  border-color:color-mix(in srgb,var(--accent-red) 62%,var(--brand-border));
+}
+.aw-floating-comment-panel:has(.aw-marker-sev-warn){
+  border-color:color-mix(in srgb,var(--accent-amber) 62%,var(--brand-border));
+}
+.aw-floating-comment-panel:has(.aw-marker-sev-info){
+  border-color:color-mix(in srgb,var(--accent-blue) 62%,var(--brand-border));
 }
 .aw-floating-comment-scroll{
   max-height:inherit;
@@ -617,9 +630,11 @@
   z-index:2;
   left:var(--aw-comment-notch-x);
   width:8px;height:8px;
-  border-top:1px solid var(--brand-border);
-  border-left:1px solid var(--brand-border);
-  background:var(--peek-bg);
+  border-top:1px solid;
+  border-left:1px solid;
+  border-color:inherit;
+  /* 与面板渐变卡底上沿同色，避免 notch 接缝 */
+  background:var(--brand-soft);
   content:'';
   transform:translateX(-50%) rotate(45deg);
   box-shadow:var(--inset-highlight);
@@ -628,32 +643,34 @@
 .aw-floating-comment-panel[data-placement="above"]::before{
   bottom:-4px;
   border:0;
-  border-right:1px solid var(--brand-border);
-  border-bottom:1px solid var(--brand-border);
+  border-right:1px solid;
+  border-bottom:1px solid;
+  border-color:inherit;
 }
+/* Panel owns surface elevation — 内层卡（任何 variant）都透明平铺防双框。
+ * story frame 浮出用的是 inline variant，CM6 各 section 用 floating variant，
+ * 统一在面板内去框去底，让面板卡皮成为唯一视觉层。 */
 .aw-floating-comment-panel .aw-marker-card{
   z-index:1;
   width:100%;
   margin:0;
   animation:none;
-}
-.aw-floating-comment-panel .aw-marker-card::before{display:none}
-/* Panel owns surface elevation. Higher specificity than engaged-cards
-   `.aw-marker-card` (loads later) so transparent flush + no double border. */
-.aw-floating-comment-panel .aw-marker-card-floating{
   background:transparent;
   border-color:transparent;
   box-shadow:none;
 }
-.aw-floating-comment-panel .aw-marker-card-floating.is-selected,
-.aw-floating-comment-panel .aw-marker-card-floating[data-selected="true"]{
+.aw-floating-comment-panel .aw-marker-card::before{display:none}
+/* selected / ai-active 状态同样不在内层复画边框——engaged-cards.css 后加载，
+ * 这里用更高 specificity 压住它的状态边框规则。 */
+.aw-floating-comment-panel .aw-marker-card.is-selected,
+.aw-floating-comment-panel .aw-marker-card[data-selected="true"],
+.aw-floating-comment-panel .aw-marker-card.is-ai-active,
+.aw-floating-comment-panel .aw-marker-card[data-ai-active="true"]{
   border-color:transparent;
   box-shadow:none;
 }
-.aw-floating-comment-panel .aw-marker-card-floating.is-ai-active,
-.aw-floating-comment-panel .aw-marker-card-floating[data-ai-active="true"]{
-  border-color:transparent;
-  box-shadow:none;
+.aw-floating-comment-panel .aw-marker-card.is-ai-active,
+.aw-floating-comment-panel .aw-marker-card[data-ai-active="true"]{
   background:var(--brand-soft);
 }
 .aw-marker-card-floating .aw-marker-actions{
