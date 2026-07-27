@@ -65,7 +65,7 @@ describe('ArchitectRunControl', () => {
 
     const spinner = container.querySelector('.aw-run-spinner')
     expect(spinner).not.toBeNull()
-    expect(spinner).toHaveClass('aw-spinner', 'aw-spinner-sm')
+    expect(spinner).toHaveClass('aw-spinner', 'aw-spinner-chip')
 
     const elapsed = container.querySelector('.aw-run-elapsed')
     expect(elapsed).toHaveTextContent('123s')
@@ -229,9 +229,14 @@ describe('ArchitectRunControl cluster layout', () => {
     ])
   })
 
-  it('CSS contract: one 28px activity capsule and a matching countdown ring', () => {
+  it('CSS contract: activity capsule matches the viewer status pill', () => {
     expect(p1Css).toMatch(/\.aw-run-control\{[^}]*display:\s*inline-flex[^}]*gap:\s*10px/)
-    expect(p1Css).toMatch(/\.aw-run-live\{[^}]*min-height:\s*28px[^}]*border-radius:\s*var\(--r-pill\)/)
+    expect(p1Css).toMatch(
+      /\.aw-run-live\{[^}]*gap:\s*5px[^}]*padding:\s*3px 7px[^}]*border:\s*1px solid var\(--border-default\)[^}]*border-radius:\s*var\(--r-pill\)[^}]*background:\s*var\(--surface-hover\)[^}]*font:\s*600 8px\/1 var\(--font-mono\)/,
+    )
+    expect(p1Css).toMatch(
+      /\.aw-viewer-status-chip\{[^}]*gap:\s*5px[^}]*padding:\s*3px 7px[^}]*border:\s*1px solid[^}]*border-radius:\s*var\(--r-pill\)[^}]*font:\s*600 8px\/1 var\(--font-mono\)/,
+    )
     expect(p1Css).toMatch(/\.aw-run-elapsed\{[^}]*font-variant-numeric:\s*tabular-nums/)
     expect(p1Css).toMatch(/\.aw-run-quiet\{[^}]*width:\s*28px[^}]*height:\s*28px/)
   })

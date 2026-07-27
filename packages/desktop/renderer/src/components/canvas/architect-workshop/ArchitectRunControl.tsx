@@ -53,7 +53,7 @@ export function ArchitectRunControl({ state }: ArchitectRunControlProps) {
         aria-label={`任务运行中，已运行 ${elapsedSec} 秒`}
         data-aborting={aborting ? 'true' : 'false'}
       >
-        <span className="aw-spinner aw-spinner-sm aw-run-spinner" aria-hidden />
+        <span className="aw-spinner aw-spinner-chip aw-run-spinner" aria-hidden />
         <span
           className="aw-run-elapsed"
           title="已运行"
