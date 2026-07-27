@@ -4316,6 +4316,7 @@
 .aw-section-annot-btn:disabled{opacity:.5;cursor:not-allowed}
 
 .aw-section-annotation{
+  position:relative;
   display:flex;flex-direction:column;gap:4px;
 }
 .aw-cm-host{
@@ -6078,6 +6079,34 @@
 }
 .aw-structured-revise-toolbar .rx-toolbar .rx-btn{
   min-height:23px;
+}
+
+/* revise toolbar 放置宿主（SectionRewriteToolbarHost）：
+ * storyFrame/pendingHooks 锚定到被改写 issue 的高亮邻近——absolute 于 section
+ * 滚动上下文内，随内容滚动（允许出视口，不追屏），下方优先、越界翻上方；
+ * volumeMap/codexEntries 为 section 顶部 sticky overlay——半透明 panel 底让
+ * 下方内容隐约可见，负下边距补偿自身高度、文档流零占位。锚丢失退回 overlay。 */
+.aw-rx-toolbar-host{
+  min-width:0;
+}
+
+.aw-rx-toolbar-anchored{
+  position:absolute;
+  z-index:6;
+  max-width:min(100%,460px);
+}
+
+.aw-rx-toolbar-overlay{
+  position:sticky;
+  top:0;
+  z-index:6;
+  margin-bottom:calc(-1 * var(--rx-toolbar-h,0px));
+  padding:6px 10px;
+  background:color-mix(in srgb, var(--color-panel) 82%, transparent);
+}
+
+.aw-rx-toolbar-overlay .aw-structured-revise-toolbar{
+  padding:0;
 }
 
 /* The V2 Story Frame/Codex boards deliberately bleed to the section canvas
