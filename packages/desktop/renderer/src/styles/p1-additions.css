@@ -581,15 +581,20 @@
 }
 .aw-floating-comment-panel{
   --aw-comment-enter-y:-4px;
+  /* 卡皮与 comment rail 的 aw-marker-card-rail 同源：同一渐变卡底 +
+   * 同一 brand-border + 同一圆角——浮出版本必须一眼认出是同一张卡。
+   * 渐变叠在不透明 --color-panel 基底上：notch 悬在面板外吃不到
+   * backdrop-filter，半透明皮会在那里露成空心。 */
+  --aw-comment-skin:linear-gradient(145deg,var(--brand-soft),rgba(21,17,15,.82)),var(--color-panel);
+  /* 面板下沿 ≈ 渐变暗端与基底的合成色（above placement 的 notch 用） */
+  --aw-comment-skin-bottom:linear-gradient(color-mix(in srgb,var(--brand-soft) 14%,rgba(21,17,15,.82)),color-mix(in srgb,var(--brand-soft) 14%,rgba(21,17,15,.82))),var(--color-panel);
   position:absolute;
   box-sizing:border-box;
   max-width:calc(100% - 24px);
   pointer-events:auto;
   border-radius:var(--r-sm);
   border:1px solid var(--brand-border);
-  /* 卡皮与 comment rail 的 aw-marker-card-rail 同源：同一渐变卡底 +
-   * 同一 brand-border + 同一圆角——浮出版本必须一眼认出是同一张卡。 */
-  background:linear-gradient(145deg,var(--brand-soft),rgba(21,17,15,.82));
+  background:var(--aw-comment-skin);
   -webkit-backdrop-filter:var(--glass-filter-panel);
   backdrop-filter:var(--glass-filter-panel);
   /* Far lift + near contact from --shadow-modal; inset edge from token. */
@@ -633,11 +638,12 @@
   border-top:1px solid;
   border-left:1px solid;
   border-color:inherit;
-  /* 与面板渐变卡底上沿同色，避免 notch 接缝 */
-  background:var(--brand-soft);
+  /* 与面板同源同料（含不透明基底）——贴边实心，不再是孤立的空心菱形 */
+  background:var(--aw-comment-skin);
   content:'';
   transform:translateX(-50%) rotate(45deg);
-  box-shadow:var(--inset-highlight);
+  /* 不画独立内描边，消除「悬在卡外一截」的分离感 */
+  box-shadow:none;
 }
 .aw-floating-comment-panel[data-placement="below"]::before{top:-4px}
 .aw-floating-comment-panel[data-placement="above"]::before{
@@ -646,6 +652,8 @@
   border-right:1px solid;
   border-bottom:1px solid;
   border-color:inherit;
+  /* 贴在面板下沿：取渐变暗端与基底的合成色 */
+  background:var(--aw-comment-skin-bottom);
 }
 /* Panel owns surface elevation — 内层卡（任何 variant）都透明平铺防双框。
  * story frame 浮出用的是 inline variant，CM6 各 section 用 floating variant，

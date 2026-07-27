@@ -1122,11 +1122,22 @@ describe('StoryFrameV2Board comment overlay', () => {
     expect(cssText).toContain('.aw-floating-comment-panel:has(.aw-marker-sev-warn)')
     expect(cssText).toContain('.aw-floating-comment-panel:has(.aw-marker-sev-block)')
     expect(cssText).toMatch(
-      /\.aw-floating-comment-panel\s*\{[^}]*background:\s*linear-gradient\(145deg,var\(--brand-soft\),rgba\(21,17,15,\.82\)\)/s,
+      /\.aw-floating-comment-panel\s*\{[^}]*--aw-comment-skin:\s*linear-gradient\(145deg,var\(--brand-soft\),rgba\(21,17,15,\.82\)\),var\(--color-panel\)/s,
+    )
+    expect(cssText).toMatch(
+      /\.aw-floating-comment-panel\s*\{[^}]*background:\s*var\(--aw-comment-skin\)/s,
     )
     // 内层卡（任何 variant）在面板内透明平铺防双框
     expect(cssText).toMatch(
       /\.aw-floating-comment-panel \.aw-marker-card\s*\{[^}]*background:\s*transparent[^}]*border-color:\s*transparent/s,
+    )
+    // notch 与面板同源同料（含不透明基底），不画独立内描边
+    expect(cssText).toMatch(
+      /\.aw-floating-comment-panel::before\s*\{[^}]*background:\s*var\(--aw-comment-skin\)[^}]*box-shadow:\s*none/s,
+    )
+    // above placement 的 notch 取面板下沿合成色
+    expect(cssText).toMatch(
+      /\.aw-floating-comment-panel\[data-placement="above"\]::before\s*\{[^}]*background:\s*var\(--aw-comment-skin-bottom\)/s,
     )
   })
 })
