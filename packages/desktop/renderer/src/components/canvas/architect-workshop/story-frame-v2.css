@@ -754,6 +754,11 @@
 
 .sf-v2-marker-card-slot {
   margin: 10px 0 2px;
+  /* Some field containers are multi-column grids (ending_objective's
+     objective ledger: 82px label column + content). Without this the slot
+     drops into the narrow label column and the review card renders as a
+     one-character-wide strip. Inert under block layout. */
+  grid-column: 1 / -1;
 }
 
 .sf-v2-marker-card-slot .aw-marker-card {
