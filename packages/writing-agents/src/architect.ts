@@ -364,6 +364,14 @@ export function extractV2Section(raw: string, sectionName: string): string {
 /** Sentinel reason smuggled through runToolLoop's generic Error message. */
 export const ARCHITECT_TOOLS_UNSUPPORTED_REASON = "architect-tools-unsupported";
 
+/**
+ * Wall clock for the whole four-section tool loop. High-reasoning models spend
+ * minutes of thinking per round; runToolLoop's 10-minute default (sized for
+ * foundation-reviewer) aborts the codex round mid-thought. Per-round hang
+ * protection is pi-runner's watch — keep this a generous last-resort ceiling.
+ */
+export const ARCHITECT_TOOL_LOOP_WALL_CLOCK_MS = 60 * 60_000;
+
 /** A section the model has successfully submitted. `text` is what goes to disk
  *  and to the UI; codex additionally keeps the array the downstream contract wants. */
 interface AcceptedSection {
@@ -1015,6 +1023,14 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
         maxToolErrors: 12,
         maxValidationNudges: 4,
         maxRounds: 24,
+        // runToolLoop's default wall clock (10 min) covers the WHOLE loop and
+        // was sized for foundation-reviewer's light read-tool rounds. Four
+        // submission rounds at xhigh reasoning spend minutes of thinking each
+        // (draft-14: story_frame + volume_map alone took 5 min, then the
+        // codex round hit the 10-min ceiling mid-thought). Hang protection
+        // lives in pi-runner's per-request watch (TTFB / output-idle) — this
+        // ceiling only guards a runaway loop, so it can afford to be generous.
+        wallClockMs: ARCHITECT_TOOL_LOOP_WALL_CLOCK_MS,
         validateFinal,
         onThinkingDelta: (delta) => {
           ctx.onAgentDelta?.({

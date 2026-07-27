@@ -7,6 +7,7 @@ import type {
   StoryFrameFieldCheckpoint,
 } from "./section-boundary-detector.js";
 import {
+  ARCHITECT_TOOL_LOOP_WALL_CLOCK_MS,
   ArchitectAgent,
   isArchitectOutputV2,
   type ArchitectOutputV2,
@@ -369,5 +370,17 @@ describe("architect V2 tool path", () => {
 
     expect(rec.semantic).toHaveLength(STORY_FRAME_FIELD_COUNT * 2);
     expect(rec.sections.filter((s) => s.field === "storyFrame")).toHaveLength(2);
+  });
+
+  /**
+   * Regression (draft-14, 2026-07-27): the tool loop inherited runToolLoop's
+   * 10-minute default wall clock (sized for foundation-reviewer). At xhigh
+   * reasoning, story_frame + volume_map alone spend ~5 minutes and the codex
+   * round dies mid-thought with `wallClockMs exceeded` — every high-reasoning
+   * run failed, every low-reasoning run passed. The ceiling must stay generous:
+   * per-round hang protection is pi-runner's watch, not this value.
+   */
+  it("gives the four-section loop a wall clock sized for high-reasoning rounds", () => {
+    expect(ARCHITECT_TOOL_LOOP_WALL_CLOCK_MS).toBeGreaterThanOrEqual(45 * 60_000);
   });
 });
