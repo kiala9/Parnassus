@@ -27,6 +27,7 @@ import {
   STORY_FRAME_CARD_ORDER,
 } from '@muses/writing-contracts'
 import { centerElementLocally } from './local-scroll.js'
+import { useOptionalCommentOverlay } from './CommentOverlayContext.js'
 import './story-frame-v2.css'
 
 /** Locate nearest Workshop section canvas (only allowed scroll owner). */
@@ -112,9 +113,39 @@ export interface StoryFrameMarkerPresentation {
   readonly target: StoryFrameSemanticTarget
   readonly issueId: string
   readonly card: ReactNode
+  /** Issue quote (AuditIssue.evidence) — highlighted in the read-only value
+   * when it matches verbatim; the anchor degrades to the whole field when not. */
+  readonly evidence?: string | undefined
+  /** Issue severity — drives the evidence mark tone. */
+  readonly severity?: 'block' | 'warn' | 'info' | undefined
 }
 
 const StoryFrameMarkerContext = createContext<StoryFrameMarkerPresentation | null>(null)
+
+/**
+ * Narrow hover bridge into CommentOverlay. Provided only when the board lives
+ * under a CommentOverlayProvider AND a marker is presented — its presence is
+ * also the signal that suppresses the inline card slot (floating replaces it).
+ */
+interface StoryFrameMarkerHandlers {
+  readonly enter: (issueId: string, pointerY: number) => void
+  readonly leave: (issueId: string) => void
+}
+
+const StoryFrameMarkerHandlersContext = createContext<StoryFrameMarkerHandlers | null>(null)
+
+/** The marker presentation only when it targets exactly this card/field. */
+function useOwnFieldMarker(
+  cardId: StoryFrameCardId,
+  field: string,
+): StoryFrameMarkerPresentation | null {
+  const presentation = useContext(StoryFrameMarkerContext)
+  return presentation !== null &&
+    presentation.target.cardId === cardId &&
+    presentation.target.field === field
+    ? presentation
+    : null
+}
 
 export interface StoryFrameV2BoardProps {
   readonly document: StoryFrameBoardDocument
@@ -262,10 +293,12 @@ function FieldShell(props: {
   active: boolean
   onFieldFocus?: ((target: StoryFrameSemanticTarget) => void) | undefined
 }) {
-  const markerPresentation = useContext(StoryFrameMarkerContext)
-  const ownsMarker =
-    markerPresentation?.target.cardId === props.cardId
-    && markerPresentation.target.field === props.field
+  const markerPresentation = useOwnFieldMarker(props.cardId, props.field)
+  const ownsMarker = markerPresentation !== null
+  const markerHandlers = useContext(StoryFrameMarkerHandlersContext)
+  // Floating path (provider present): hover the field to float the card.
+  // Fallback path (no provider): keep the inline slot so the card never vanishes.
+  const floating = ownsMarker && markerHandlers !== null
   const target = {
     section: 'story_frame' as const,
     cardId: props.cardId,
@@ -284,6 +317,14 @@ function FieldShell(props: {
       data-active={props.active ? 'true' : 'false'}
       data-marker-issue-id={ownsMarker ? markerPresentation?.issueId : undefined}
       data-testid={`sf-field-${props.cardId}-${props.field}`}
+      onPointerEnter={
+        floating
+          ? (event) => markerHandlers.enter(markerPresentation.issueId, event.clientY)
+          : undefined
+      }
+      onPointerLeave={
+        floating ? () => markerHandlers.leave(markerPresentation.issueId) : undefined
+      }
     >
       <label className="sf-v2-field-label" htmlFor={props.controlId}>
         {props.label}
@@ -296,7 +337,7 @@ function FieldShell(props: {
       >
         {props.children}
       </div>
-      {ownsMarker ? (
+      {ownsMarker && !floating ? (
         <div className="sf-v2-marker-card-slot">
           {markerPresentation?.card}
         </div>
@@ -309,8 +350,12 @@ function ReadOnlyTextValue(props: {
   controlId: string
   value: string
   testId: string
+  evidence?: string | undefined
+  severity?: 'block' | 'warn' | 'info' | undefined
 }) {
   const empty = props.value.trim().length === 0
+  const needle = (props.evidence ?? '').trim()
+  const hit = !empty && needle.length > 0 ? props.value.indexOf(needle) : -1
   return (
     <output
       id={props.controlId}
@@ -320,7 +365,22 @@ function ReadOnlyTextValue(props: {
       data-testid={props.testId}
       data-empty={empty ? 'true' : 'false'}
     >
-      {empty ? '未填写' : props.value}
+      {empty ? (
+        '未填写'
+      ) : hit >= 0 ? (
+        <>
+          {props.value.slice(0, hit)}
+          <mark
+            className={`sf-v2-mark${props.severity ? ` sf-v2-mark-${props.severity}` : ''}`}
+            data-evidence-mark="true"
+          >
+            {props.value.slice(hit, hit + needle.length)}
+          </mark>
+          {props.value.slice(hit + needle.length)}
+        </>
+      ) : (
+        props.value
+      )}
     </output>
   )
 }
@@ -389,6 +449,7 @@ function TextAreaField(props: {
   rows?: number
 }) {
   const id = fieldControlId(props.idPrefix, props.cardId, props.field)
+  const marker = useOwnFieldMarker(props.cardId, props.field)
   return (
     <FieldShell
       cardId={props.cardId}
@@ -403,6 +464,8 @@ function TextAreaField(props: {
           controlId={id}
           value={props.value}
           testId={`sf-value-${props.cardId}-${props.field}`}
+          evidence={marker?.evidence}
+          severity={marker?.severity}
         />
       ) : (
         <textarea
@@ -617,6 +680,86 @@ export function StoryFrameV2Board({
     [document],
   )
 
+  // ── CommentOverlay seam ──────────────────────────────────────────────
+  // When a CommentOverlayProvider is present (SectionDeck), the presented
+  // marker registers one floating anchor; otherwise the FieldShell inline
+  // slot stays as the no-provider fallback. Registration deps are kept to
+  // stable primitives — the card ReactNode (rebuilt every render upstream)
+  // rides a ref so it never triggers re-registration.
+  const commentOverlay = useOptionalCommentOverlay()
+  const markerCardRef = useRef<ReactNode>(null)
+  markerCardRef.current = markerPresentation?.card ?? null
+  const markerIssueId = markerPresentation?.issueId ?? null
+  const markerCardId = markerPresentation?.target.cardId ?? null
+  const markerField = markerPresentation?.target.field ?? null
+  const markerEvidence = markerPresentation?.evidence ?? ''
+  const markerSeverity = markerPresentation?.severity ?? ''
+  const markedFieldValue = useMemo(() => {
+    if (!markerCardId || !markerField) return ''
+    const card = resolveViewCard(document, markerCardId)
+    const value = (card as unknown as Record<string, unknown>)[markerField]
+    return Array.isArray(value) ? value.join(' ') : String(value ?? '')
+  }, [document, markerCardId, markerField])
+
+  useEffect(() => {
+    if (!commentOverlay || !markerIssueId || !markerCardId || !markerField) return
+    const issueId = markerIssueId
+    const fieldSelector = `[data-testid="sf-field-${markerCardId}-${markerField}"]`
+    const findField = (): HTMLElement | null =>
+      rootRef.current?.querySelector<HTMLElement>(fieldSelector) ?? null
+    return commentOverlay.registerAnchor({
+      issueId,
+      section: 'storyFrame',
+      validityToken: [
+        issueId,
+        markerCardId,
+        markerField,
+        markerSeverity,
+        markerEvidence,
+        markedFieldValue,
+      ].join(':'),
+      renderCard: () => markerCardRef.current,
+      getFragments: () => {
+        const field = findField()
+        if (!field) return []
+        // Evidence hit → the <mark> rects; miss → the whole field container.
+        const mark = field.querySelector<HTMLElement>('mark[data-evidence-mark]')
+        return Array.from((mark ?? field).getClientRects())
+      },
+      getScrollOwner: () => findNearestSectionCanvas(rootRef.current),
+      scrollLocallyIntoView: () => {
+        let attempts = 12
+        const run = () => {
+          const el = findField()
+          const owner = findNearestSectionCanvas(rootRef.current)
+          if (el && owner && el.getClientRects().length > 0) {
+            centerElementLocally(owner, el, 'vertical')
+            return
+          }
+          attempts -= 1
+          if (attempts > 0) requestAnimationFrame(run)
+        }
+        requestAnimationFrame(run)
+      },
+    })
+  }, [
+    commentOverlay,
+    markerIssueId,
+    markerCardId,
+    markerField,
+    markerSeverity,
+    markerEvidence,
+    markedFieldValue,
+  ])
+
+  const markerHandlers = useMemo<StoryFrameMarkerHandlers | null>(() => {
+    if (!commentOverlay || markerIssueId === null) return null
+    return {
+      enter: (issueId, pointerY) => commentOverlay.enterAnchor(issueId, pointerY),
+      leave: (issueId) => commentOverlay.leaveAnchor(issueId),
+    }
+  }, [commentOverlay, markerIssueId])
+
   const patchCard = useCallback(
     (nextCard: StoryFrameCard) => {
       // partial / readOnly / disabled — never emit
@@ -739,16 +882,17 @@ export function StoryFrameV2Board({
 
   return (
     <StoryFrameMarkerContext.Provider value={markerPresentation}>
-      <div
-        ref={rootRef}
-        className="sf-v2-board"
-        data-testid="story-frame-v2-board"
-        data-scroll-contract="none"
-        data-readonly={locked ? 'true' : 'false'}
-        data-partial={partial ? 'true' : 'false'}
-        data-active-field={activeFieldKey ?? ''}
-        data-marker-active={markerPresentation ? 'true' : 'false'}
-      >
+      <StoryFrameMarkerHandlersContext.Provider value={markerHandlers}>
+        <div
+          ref={rootRef}
+          className="sf-v2-board"
+          data-testid="story-frame-v2-board"
+          data-scroll-contract="none"
+          data-readonly={locked ? 'true' : 'false'}
+          data-partial={partial ? 'true' : 'false'}
+          data-active-field={activeFieldKey ?? ''}
+          data-marker-active={markerPresentation ? 'true' : 'false'}
+        >
         <div className="sf-v2-layout">
           {/* Two-section focus window: current coordinate plus the next preview. */}
           <nav
@@ -1040,7 +1184,8 @@ export function StoryFrameV2Board({
             </div>
           </div>
         </div>
-      </div>
+        </div>
+      </StoryFrameMarkerHandlersContext.Provider>
     </StoryFrameMarkerContext.Provider>
   )
 }

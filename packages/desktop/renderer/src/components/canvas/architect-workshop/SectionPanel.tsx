@@ -198,6 +198,11 @@ export function SectionPanel({
       || field === 'pendingHooks'
       || field === 'volumeMap'
     )
+  // Story Frame's V2 structured board registers CommentOverlay anchors of its
+  // own, so the rail can float its card through the shared framework even
+  // though the section body is a custom host (floatingComments stays false).
+  const railFloatsViaOverlay =
+    floatingComments || (field === 'storyFrame' && hasCustomBody)
   // Structured V2 surfaces own their local semantic card. This avoids an
   // unregistered floating overlay drifting away from Story Frame / Codex
   // fields, while the shared comment rail remains the single source of truth.
@@ -804,7 +809,7 @@ export function SectionPanel({
               disabled={effDisabled}
               onManualEdit={() => onToggleEdit(field)}
               onEnsureInline={ensureInline}
-              {...(floatingComments
+              {...(railFloatsViaOverlay
                 ? {
                     onLocatePresentation: () => {
                       if (!railPinned) setRailPreviewOpen(false)

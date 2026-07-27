@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ReactNode } from 'react'
 import type { StoryFrameDocumentV2, StoryFrameSemanticTarget } from '@muses/writing-contracts'
 import { STORY_FRAME_CARD_ORDER } from '@muses/writing-contracts'
 import {
   StoryFrameV2Board,
   findNearestSectionCanvas,
   scrollStoryFrameTargetIntoCanvas,
+  type StoryFrameMarkerPresentation,
 } from './StoryFrameV2Board.js'
+import {
+  CommentOverlayProvider,
+  useOptionalCommentOverlay,
+} from './CommentOverlayContext.js'
 import * as localScroll from './local-scroll.js'
 
 afterEach(() => cleanup())
@@ -811,5 +817,267 @@ describe('StoryFrameV2Board', () => {
     expect(centerSpy.mock.calls.at(-1)![2]).toBe('vertical')
 
     centerSpy.mockRestore()
+  })
+})
+
+describe('StoryFrameV2Board comment overlay', () => {
+  type OverlayApi = NonNullable<ReturnType<typeof useOptionalCommentOverlay>>
+
+  const overlayTarget: StoryFrameSemanticTarget = {
+    section: 'story_frame',
+    cardId: 'theme_tone',
+    field: 'emotionalPromise',
+  }
+
+  const overlayDoc: StoryFrameDocumentV2 = {
+    schemaVersion: 2,
+    cards: [
+      {
+        id: 'theme_tone',
+        theme: '成长与救赎',
+        tone: '冷峻',
+        emotionalPromise: '在绝境中给出破局的爽感',
+        protagonistDirection: '直面',
+      },
+      sampleDoc.cards[1]!,
+      sampleDoc.cards[2]!,
+      sampleDoc.cards[3]!,
+    ],
+  }
+
+  function makeOverlayPresentation(
+    overrides: Partial<StoryFrameMarkerPresentation> = {},
+  ): StoryFrameMarkerPresentation {
+    return {
+      target: overlayTarget,
+      issueId: 'sf-overlay-issue',
+      card: <div data-testid="mock-marker-issue-card">承诺太弱</div>,
+      evidence: '绝境中',
+      severity: 'warn',
+      ...overrides,
+    }
+  }
+
+  function renderWithOverlay(ui: ReactNode) {
+    const deckRef = { current: null as HTMLDivElement | null }
+    const probe: { current: OverlayApi | null } = { current: null }
+    function Probe() {
+      probe.current = useOptionalCommentOverlay()
+      return null
+    }
+    const result = render(
+      <div
+        ref={(node) => {
+          deckRef.current = node
+        }}
+        className="aw-deck"
+      >
+        <CommentOverlayProvider
+          activeSection="storyFrame"
+          scopeKey="sf-overlay-test"
+          deckRef={deckRef}
+        >
+          <div className="aw-deck-viewport">
+            <div className="aw-section-canvas">
+              {ui}
+              <Probe />
+            </div>
+          </div>
+        </CommentOverlayProvider>
+      </div>,
+    )
+    return { ...result, probe }
+  }
+
+  function stubOverlayRects(fieldRect = new DOMRect(40, 140, 400, 60)) {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function getTestRect(this: HTMLElement) {
+        if (this.classList.contains('aw-deck')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-deck-viewport')) return new DOMRect(0, 0, 800, 600)
+        if (this.classList.contains('aw-section-canvas')) return new DOMRect(20, 80, 620, 400)
+        if (this.classList.contains('aw-floating-comment-panel')) {
+          return new DOMRect(0, 0, Number.parseFloat(this.style.width) || 365, 180)
+        }
+        if (this.dataset?.testid === 'sf-field-theme_tone-emotionalPromise') return fieldRect
+        if (this.tagName === 'MARK') return new DOMRect(60, 150, 40, 20)
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(
+      function getTestRects(this: HTMLElement) {
+        return [this.getBoundingClientRect()] as unknown as DOMRectList
+      },
+    )
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('splits the read-only value around an evidence hit with a severity mark', () => {
+    render(
+      <StoryFrameV2Board
+        document={overlayDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={makeOverlayPresentation()}
+      />,
+    )
+    const value = screen.getByTestId('sf-value-theme_tone-emotionalPromise')
+    expect(value.textContent).toBe('在绝境中给出破局的爽感')
+    const mark = value.querySelector('mark.sf-v2-mark')
+    expect(mark).not.toBeNull()
+    expect(mark).toHaveClass('sf-v2-mark-warn')
+    expect(mark).toHaveTextContent('绝境中')
+    expect(value.firstChild?.textContent).toBe('在')
+    expect(mark!.nextSibling?.textContent).toBe('给出破局的爽感')
+  })
+
+  it('emits no mark when the evidence quote misses', () => {
+    render(
+      <StoryFrameV2Board
+        document={overlayDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={makeOverlayPresentation({ evidence: '并不存在的引文' })}
+      />,
+    )
+    const value = screen.getByTestId('sf-value-theme_tone-emotionalPromise')
+    expect(value.querySelector('mark')).toBeNull()
+    expect(value.textContent).toBe('在绝境中给出破局的爽感')
+  })
+
+  it('keeps the editing textarea mark-free even with evidence present', () => {
+    const { container } = render(
+      <StoryFrameV2Board
+        document={overlayDoc}
+        onChange={() => {}}
+        markerPresentation={makeOverlayPresentation()}
+      />,
+    )
+    expect(
+      screen.getByTestId('sf-input-theme_tone-emotionalPromise'),
+    ).toBeInTheDocument()
+    expect(container.querySelector('mark')).toBeNull()
+  })
+
+  it('keeps the inline slot as fallback when no CommentOverlayProvider is present', () => {
+    render(
+      <StoryFrameV2Board
+        document={overlayDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={makeOverlayPresentation()}
+      />,
+    )
+    const host = screen.getByTestId('sf-field-theme_tone-emotionalPromise')
+    expect(host.querySelector('.sf-v2-marker-card-slot')).not.toBeNull()
+    expect(within(host).getByTestId('mock-marker-issue-card')).toHaveTextContent(
+      '承诺太弱',
+    )
+  })
+
+  it('floats the marker card on field hover and drops the inline slot', () => {
+    stubOverlayRects()
+    renderWithOverlay(
+      <StoryFrameV2Board
+        document={overlayDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={makeOverlayPresentation()}
+      />,
+    )
+    const host = screen.getByTestId('sf-field-theme_tone-emotionalPromise')
+    // 定位指示保留，内联插槽撤出
+    expect(host).toHaveClass('sf-v2-field-marker')
+    expect(host).toHaveAttribute('data-marker-issue-id', 'sf-overlay-issue')
+    expect(host.querySelector('.sf-v2-marker-card-slot')).toBeNull()
+
+    fireEvent.pointerOver(host, { clientY: 160 })
+    expect(document.querySelector('.aw-floating-comment-panel')).toHaveTextContent(
+      '承诺太弱',
+    )
+    // 卡内容来自 markerPresentation.card（同一渲染源）
+    expect(
+      document.querySelector('.aw-floating-comment-panel [data-testid="mock-marker-issue-card"]'),
+    ).not.toBeNull()
+  })
+
+  it('anchors on the whole field when evidence misses (hover still floats)', () => {
+    stubOverlayRects()
+    renderWithOverlay(
+      <StoryFrameV2Board
+        document={overlayDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={makeOverlayPresentation({ evidence: '并不存在的引文' })}
+      />,
+    )
+    expect(
+      screen.getByTestId('sf-value-theme_tone-emotionalPromise').querySelector('mark'),
+    ).toBeNull()
+    fireEvent.pointerOver(screen.getByTestId('sf-field-theme_tone-emotionalPromise'), {
+      clientY: 160,
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')).toHaveTextContent(
+      '承诺太弱',
+    )
+  })
+
+  it('unregisters the anchor on unmount so the floating panel is torn down', () => {
+    stubOverlayRects()
+    const { unmount } = renderWithOverlay(
+      <StoryFrameV2Board
+        document={overlayDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={makeOverlayPresentation()}
+      />,
+    )
+    fireEvent.pointerOver(screen.getByTestId('sf-field-theme_tone-emotionalPromise'), {
+      clientY: 160,
+    })
+    expect(document.querySelector('.aw-floating-comment-panel')).toHaveTextContent(
+      '承诺太弱',
+    )
+    unmount()
+    expect(document.querySelector('.aw-floating-comment-panel')).toBeNull()
+  })
+
+  it('openFromRail really scrolls the field into the local canvas and floats the card', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+      window.setTimeout(() => callback(Date.now()), 16),
+    )
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
+    // 字段在视口下方 → 必须真的滚动画布
+    stubOverlayRects(new DOMRect(40, 900, 400, 60))
+    const { container, probe } = renderWithOverlay(
+      <StoryFrameV2Board
+        document={overlayDoc}
+        onChange={() => {}}
+        readOnly
+        markerPresentation={makeOverlayPresentation()}
+      />,
+    )
+    const canvas = container.querySelector<HTMLElement>('.aw-section-canvas')!
+    Object.defineProperties(canvas, {
+      scrollHeight: { configurable: true, value: 2000 },
+      clientHeight: { configurable: true, value: 400 },
+      scrollTop: { configurable: true, value: 0, writable: true },
+    })
+
+    act(() => {
+      probe.current!.openFromRail('sf-overlay-issue')
+    })
+    act(() => {
+      vi.advanceTimersByTime(64)
+    })
+
+    expect(canvas.scrollTop).toBeGreaterThan(0)
+    expect(document.querySelector('.aw-floating-comment-panel')).toHaveTextContent(
+      '承诺太弱',
+    )
   })
 })

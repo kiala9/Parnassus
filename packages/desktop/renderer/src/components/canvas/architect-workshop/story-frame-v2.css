@@ -766,6 +766,32 @@
   margin: 0;
 }
 
+/* evidence 命中子串高亮 — 视觉语言对齐 CodeMirror 侧 aw-cm-mark：
+ * 16% accent 底 + 30% inset 描边，severity 调色 */
+.sf-v2-readonly-value .sf-v2-mark {
+  border-radius: 2px;
+  padding: 0 1px;
+  color: inherit;
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 26%, transparent) inset;
+  transition: background-color 120ms ease;
+}
+
+.sf-v2-readonly-value .sf-v2-mark-block {
+  background: color-mix(in srgb, var(--accent-red) 16%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-red) 30%, transparent) inset;
+}
+
+.sf-v2-readonly-value .sf-v2-mark-warn {
+  background: color-mix(in srgb, var(--accent-amber) 16%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-amber) 30%, transparent) inset;
+}
+
+.sf-v2-readonly-value .sf-v2-mark-info {
+  background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 30%, transparent) inset;
+}
+
 .sf-v2-board[data-readonly='false'] .sf-v2-field-marker :is(input, textarea) {
   background: color-mix(in srgb, var(--color-panel) 56%, transparent);
 }
