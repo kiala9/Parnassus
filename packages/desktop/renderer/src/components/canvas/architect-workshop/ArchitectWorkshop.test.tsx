@@ -12,6 +12,7 @@ import { EditorView } from '@codemirror/view'
 import {
   encodeStoryFrameDocumentV2,
   parseArchitectCodexEntries,
+  parseStoryFrameDocumentV2,
   serializeArchitectCodexEntries,
   serializeHookDocument,
   serializeVolumeMapDocument,
@@ -1380,6 +1381,83 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     expect(
       container.querySelector('[data-section="codexEntries"] .aw-cm-host'),
     ).toBeNull()
+  })
+
+  it('projects a V2 Story revision into the board and toggles original/revised in place', async () => {
+    const baseline = encodeStoryFrameDocumentV2(V2_STORY_DOCUMENT)
+    const themeRange = parseStoryFrameDocumentV2(baseline).sourceMap.entries.find(
+      (entry) => (
+        entry.target.section === 'story_frame'
+        && entry.target.cardId === 'theme_tone'
+        && entry.target.field === 'theme'
+      ),
+    )?.range
+    if (!themeRange) throw new Error('Expected Story Frame theme source-map range')
+
+    const revisedTheme = '可证伪的成长'
+    const candidate = (
+      baseline.slice(0, themeRange.from)
+      + revisedTheme
+      + baseline.slice(themeRange.to)
+    )
+
+    installMusesMocks(makeV2DraftWithStoryMarker())
+    const pipeline = window.muses!.pipeline
+    vi.mocked(pipeline.startBookBibleRevisionStream).mockResolvedValue({
+      sessionId: 'sess-story-projection',
+      baselineRevision: 'baseline-story-projection',
+      issueId: storyFrameNavigationIssue.id,
+      status: 'reviewing',
+      candidate,
+      changes: [{
+        id: 'change-story-theme',
+        from: themeRange.from,
+        to: themeRange.to,
+        oldText: baseline.slice(themeRange.from, themeRange.to),
+        newText: revisedTheme,
+      }],
+      lastOpIndex: 0,
+    })
+
+    const { container } = renderWorkshop()
+    const storyBoard = await within(container).findByTestId('story-frame-v2-board')
+    const storySlide = storyBoard.closest<HTMLElement>(
+      '.aw-section-slide[data-section="storyFrame"]',
+    )
+    if (!storySlide) throw new Error('Missing storyFrame section slide')
+    const themeValue = within(storyBoard).getByTestId('sf-value-theme_tone-theme')
+    expect(themeValue).toHaveTextContent('成长')
+
+    await userEvent.click(await within(storySlide).findByRole('button', { name: 'AI 改' }))
+
+    await waitFor(() => {
+      expect(themeValue).toHaveTextContent(revisedTheme)
+      expect(themeValue).not.toHaveTextContent(/^成长$/)
+    })
+    expect(pipeline.startBookBibleRevisionStream).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 2,
+      section: 'storyFrame',
+      issueId: storyFrameNavigationIssue.id,
+    })
+
+    const toolbar = await waitFor(() => {
+      const element = storySlide.querySelector<HTMLElement>('.rx-toolbar')
+      if (!element) throw new Error('Story Frame rewrite toolbar missing')
+      return element
+    })
+    await userEvent.click(within(toolbar).getByRole('button', { name: '看原文' }))
+    await waitFor(() => {
+      expect(themeValue).toHaveTextContent(/^成长$/)
+      expect(themeValue).not.toHaveTextContent(revisedTheme)
+    })
+
+    await userEvent.click(within(toolbar).getByRole('button', { name: '看改文' }))
+    await waitFor(() => {
+      expect(themeValue).toHaveTextContent(revisedTheme)
+      expect(themeValue).not.toHaveTextContent(/^成长$/)
+    })
   })
 
   it('keeps invalid V2 Story raw fail-closed in view mode and exposes UPDATE_FIELD repair in edit mode', async () => {

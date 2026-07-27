@@ -55,6 +55,7 @@ import {
 } from './useSectionRewrite'
 import { SectionRewriteToolbarHost } from './SectionRewriteToolbarHost'
 import { reanchorSectionIssues } from './section-issue-anchors'
+import { applySectionRevisionChanges } from './section-revision-projection'
 import { resolveSemanticIssueLocation } from './semantic-marker-target'
 import {
   useOptionalCommentOverlay,
@@ -157,6 +158,13 @@ export interface SectionPanelProps {
 }
 
 export interface SectionPanelCustomBodyContext {
+  /**
+   * Section source selected by the shared rewrite view. This is the live
+   * baseline outside a revision (and for "看原文"), or the baseline-localised
+   * candidate for "看改文". Custom structured bodies must render from this
+   * value instead of closing over their canonical source.
+   */
+  readonly displayValue: string
   readonly scrollRequest: { readonly issueId: string; readonly nonce: number } | null
   readonly scrollIssue: MarkerIssue | null
   /**
@@ -554,8 +562,9 @@ export function SectionPanel({
     runRewriteLifecycle,
   ])
 
-  // storyFrame → CM6 rewrite covers; Hook/volumeMap/codexEntries → toolbar-only
-  // (+ structured body projection). roles/bookRules stay form-path without rewrite surface.
+  // V1 storyFrame → CM6 rewrite covers; custom structured bodies receive one
+  // shared projected displayValue. Hook/volumeMap keep their field-local
+  // structured projection. roles/bookRules stay form-path without a rewrite surface.
   const surfaceRewriteTarget =
     field === 'storyFrame'
     || field === 'pendingHooks'
@@ -563,8 +572,21 @@ export function SectionPanel({
     || field === 'codexEntries'
       ? rewriteTarget ?? undefined
       : undefined
+  const customBodyDisplayValue = useMemo(() => {
+    if (
+      !surfaceRewriteTarget
+      || surfaceRewriteTarget.slot.view === 'old'
+    ) {
+      return liveSource
+    }
+    return applySectionRevisionChanges(
+      liveSource,
+      surfaceRewriteTarget.slot.changes,
+    ) ?? liveSource
+  }, [liveSource, surfaceRewriteTarget])
   const customBodyContent = typeof customBody === 'function'
       ? customBody({
+        displayValue: customBodyDisplayValue,
         scrollRequest,
         scrollIssue,
         markerIssue: customMarkerPresentationIssue,

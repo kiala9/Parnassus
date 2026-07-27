@@ -1051,6 +1051,7 @@ describe('SectionPanel rewrite slot renderer', () => {
         <output>
           {context.scrollRequest?.issueId ?? 'none'}:{context.scrollIssue?.id ?? 'none'}
         </output>
+        <output data-testid="custom-story-display-value">{context.displayValue}</output>
         {context.markerIssue && context.renderMarkerIssueCard
           ? <div data-testid="custom-inline-marker">
               {context.renderMarkerIssueCard(context.markerIssue)}
@@ -1075,6 +1076,9 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(screen.getByTestId('custom-inline-marker')).toHaveTextContent(
       storySemanticIssue.description,
     )
+    expect(screen.getByTestId('custom-story-display-value')).toHaveTextContent(
+      '可验证的主题',
+    )
     expect(container.querySelector('.aw-comment-overlay')).toBeNull()
 
     act(() => {
@@ -1088,6 +1092,28 @@ describe('SectionPanel rewrite slot renderer', () => {
     expect(within(toolbar).getByRole('button', { name: '放弃并还原' })).toBeInTheDocument()
     expect(container.querySelector('.aw-section-custom-body')).not.toBeNull()
     expect(container.querySelector('.aw-structured-revise-toolbar')).not.toBeNull()
+    await waitFor(() => {
+      expect(screen.getByTestId('custom-story-display-value')).toHaveTextContent(
+        'firmer theme',
+      )
+    })
+
+    fireEvent.click(within(toolbar).getByRole('button', { name: '看原文' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('custom-story-display-value')).toHaveTextContent(
+        '可验证的主题',
+      )
+      expect(screen.getByTestId('custom-story-display-value')).not.toHaveTextContent(
+        'firmer theme',
+      )
+    })
+
+    fireEvent.click(within(toolbar).getByRole('button', { name: '看改文' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('custom-story-display-value')).toHaveTextContent(
+        'firmer theme',
+      )
+    })
   })
 
   it('keeps the existing JSX-node customBody API backward compatible', () => {
@@ -2498,7 +2524,7 @@ describe('SectionPanel codexEntries reviser wiring', () => {
 
 describe('SectionPanel rewrite toolbar placement', () => {
   const storyBoardCustomBody: SectionPanelCustomBodyRenderer = (context) => {
-    const doc = parseStoryFrameDocumentV2(STRUCTURED_STORY_RAW).document
+    const doc = parseStoryFrameDocumentV2(context.displayValue).document
     const issue = context.markerIssue
     const target = issue ? readSemanticTarget(issue) : null
     return (
@@ -2528,7 +2554,7 @@ describe('SectionPanel rewrite toolbar placement', () => {
     })
   }
 
-  it('storyFrame: anchors the toolbar next to the issue evidence mark', async () => {
+  it('storyFrame: anchors the toolbar to the semantic field after revision replaces the evidence', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
       function (this: HTMLElement) {
         if (this.classList.contains('aw-section-annotation')) return new DOMRect(20, 80, 620, 800)
@@ -2553,9 +2579,11 @@ describe('SectionPanel rewrite toolbar placement', () => {
     expect(host).toHaveAttribute('data-rewrite-placement', 'anchored')
     expect(host).toHaveAttribute('data-anchored', 'true')
     expect(host).toHaveAttribute('data-anchor-side', 'below')
-    // 锚 = evidence <mark>：top = mark.bottom(170) - wrapper.top(80) + gap(8)；left = mark.left(60) - wrapper.left(20)
-    expect(host.style.top).toBe('98px')
-    expect(host.style.left).toBe('40px')
+    // 改文已替换原 evidence，锚回退到语义字段：
+    // top = field.bottom(200) - wrapper.top(80) + gap(8)；
+    // left = field.left(40) - wrapper.left(20)。
+    expect(host.style.top).toBe('128px')
+    expect(host.style.left).toBe('20px')
     // rx 胶囊本体仍在宿主内渲染
     expect(host.querySelector('.rx-toolbar')).not.toBeNull()
   })

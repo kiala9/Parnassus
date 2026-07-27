@@ -2134,23 +2134,38 @@ function ArchitectWorkshopBody({
                     const storyDocumentIsPartial = storyDocument !== null
                       && isStoryFramePartialDocument(storyDocument)
                     customBody = storyDocument && (!storyDocumentIsPartial || !fieldEditing || sectionDisabled)
-                      ? (context) => (
-                          <StoryFrameV2Board
-                            document={storyDocument}
-                            readOnly={!fieldEditing || sectionDisabled}
-                            focusRequest={storyFrameFocusRequest(context)}
-                            markerPresentation={storyFrameMarkerPresentation(context)}
-                            onChange={(next) => {
-                              if (editState.mode !== 'working' || sectionDisabled) return
-                              if (repairAuditTarget) setRepairAuditTarget(null)
-                              editDispatch({
-                                type: 'UPDATE_FIELD',
-                                field: 'storyFrame',
-                                value: encodeStoryFrameDocumentV2(next),
-                              })
-                            }}
-                          />
-                        )
+                      ? (context) => {
+                          const displayDocument =
+                            parseStoryFrameBoardDocument(context.displayValue)
+                            ?? storyDocument
+                          return (
+                            <StoryFrameV2Board
+                              document={displayDocument}
+                              readOnly={
+                                !fieldEditing
+                                || sectionDisabled
+                                || context.revisionLocked
+                              }
+                              focusRequest={storyFrameFocusRequest(context)}
+                              markerPresentation={storyFrameMarkerPresentation(context)}
+                              onChange={(next) => {
+                                if (
+                                  editState.mode !== 'working'
+                                  || sectionDisabled
+                                  || context.revisionLocked
+                                ) {
+                                  return
+                                }
+                                if (repairAuditTarget) setRepairAuditTarget(null)
+                                editDispatch({
+                                  type: 'UPDATE_FIELD',
+                                  field: 'storyFrame',
+                                  value: encodeStoryFrameDocumentV2(next),
+                                })
+                              }}
+                            />
+                          )
+                        }
                       : fieldEditing && !sectionDisabled
                         ? (
                             <div
@@ -2236,39 +2251,41 @@ function ArchitectWorkshopBody({
                         )
                       }
                     } else {
-                      const codexEntries = parseCodexPanelEntries(
-                        partialBuffer,
-                        viewedEditable.codex_entries,
-                      )
-                      customBody = (context) => (
-                        <ArchitectCodexDraftPanel
-                          entries={codexEntries}
-                          selectedId={selectedCodexEntryId}
-                          readOnly={
-                            !fieldEditing
-                            || sectionDisabled
-                            || context.revisionLocked
-                          }
-                          semanticHighlight={codexSemanticHighlight(context)}
-                          markerPresentation={codexMarkerPresentation(context)}
-                          revisionLocked={context.revisionLocked}
-                          onSelect={setSelectedCodexEntryId}
-                          onLocalEditorStateChange={(localState) => {
-                            handleStructuredLocalStateChange('codexEntries', localState)
-                          }}
-                          onChange={(entries) => {
-                            if (
-                              editState.mode !== 'working'
+                      customBody = (context) => {
+                        const codexEntries = parseCodexPanelEntries(
+                          context.displayValue,
+                          viewedEditable.codex_entries,
+                        )
+                        return (
+                          <ArchitectCodexDraftPanel
+                            entries={codexEntries}
+                            selectedId={selectedCodexEntryId}
+                            readOnly={
+                              !fieldEditing
                               || sectionDisabled
                               || context.revisionLocked
-                            ) {
-                              return
                             }
-                            if (repairAuditTarget) setRepairAuditTarget(null)
-                            editDispatch({ type: 'UPDATE_CODEX_ENTRIES', entries })
-                          }}
-                        />
-                      )
+                            semanticHighlight={codexSemanticHighlight(context)}
+                            markerPresentation={codexMarkerPresentation(context)}
+                            revisionLocked={context.revisionLocked}
+                            onSelect={setSelectedCodexEntryId}
+                            onLocalEditorStateChange={(localState) => {
+                              handleStructuredLocalStateChange('codexEntries', localState)
+                            }}
+                            onChange={(entries) => {
+                              if (
+                                editState.mode !== 'working'
+                                || sectionDisabled
+                                || context.revisionLocked
+                              ) {
+                                return
+                              }
+                              if (repairAuditTarget) setRepairAuditTarget(null)
+                              editDispatch({ type: 'UPDATE_CODEX_ENTRIES', entries })
+                            }}
+                          />
+                        )
+                      }
                     }
                   }
                   return (
