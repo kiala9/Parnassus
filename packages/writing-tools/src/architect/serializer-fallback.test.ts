@@ -24,7 +24,7 @@ import {
 } from "./index.js";
 import {
   fiveVolumes,
-  hook,
+  healthyHooks,
   sixPrinciples,
   storyFrame,
 } from "./test-fixtures.js";
@@ -50,9 +50,9 @@ describe("submit_* serializer fallback", () => {
   });
 
   it("submit_pending_hooks converts an unknown serializer throw to ToolOutcome", () => {
-    const outcome = runTool(submitPendingHooksTool, {
-      hooks: [hook("H001"), hook("H002", false), hook("H003")],
-    });
+    // Must clear the generation depth floor, or the thin-hooks error masks the
+    // serializer failure this test is about.
+    const outcome = runTool(submitPendingHooksTool, { hooks: healthyHooks() });
     expect(outcome.ok).toBe(false);
     if (outcome.ok) return;
     expect(outcome.errors[0]!.path).toBe("pending_hooks");

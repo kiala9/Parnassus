@@ -616,6 +616,8 @@ declare global {
           cb: (p: RendererEvents['event:bookbible-draft-deleted']) => void,
         ) => () => void
         onBookBibleSectionCompleted: (cb: (p: RendererEvents['event:bookbible-section-completed']) => void) => () => void
+        onBookBibleSectionProgress: (cb: (p: RendererEvents['event:bookbible-section-progress']) => void) => () => void
+        onBookBibleRunStage: (cb: (p: RendererEvents['event:bookbible-run-stage']) => void) => () => void
         onBookBibleMarkerUpdated: (
           cb: (p: RendererEvents['event:bookbible-marker-updated']) => void,
         ) => () => void

@@ -108,10 +108,11 @@ import type {
   WriterOutput,
 } from '@muses/writing-agents'
 import {
+  ArchitectToolsUnsupportedError,
+  apiSupportsTools,
   architectBookRulesText,
   architectRolesText,
   buildResumePrefill,
-  deriveV2ResumeState,
   isReviseMode,
   trimSectionForResume,
   tryCompleteCodexEntriesSection,
@@ -120,6 +121,7 @@ import {
   tryCompleteVolumeMapSection,
 } from '@muses/writing-agents'
 import { parseStoryFrameDocumentV2 } from '@muses/writing-formats'
+import { buildRuntimeModelResolution } from '../providers/adapter/runtime-resolution'
 import { bookManager } from '../book/book-manager'
 import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 import { PipelineHost } from '../pipeline-host'
@@ -4314,6 +4316,14 @@ async function runBookBibleCycleWithAbort(
       return { draftIndex: draft.index }
     }
 
+    // Foundation review has no start signal of its own: draft-created fires at
+    // architect start and draft-audited only after review finishes, so without
+    // this the renderer keeps showing the architect quiet ring through review.
+    broadcaster(null, 'event:bookbible-run-stage', {
+      runId,
+      bookId,
+      stage: 'reviewing',
+    })
     const auditReport = await invokeFoundationReviewer(
       pipeline,
       toReviewerArchitectOutput(reviewInput, draft.rawResponse),
@@ -4463,7 +4473,7 @@ async function runStreamingArchitectCycle(
       )
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
-      throw error
+      throw withToolCapableCandidates(error)
     }
 
     if (abortedRunIds.has(runId)) {
@@ -4504,6 +4514,14 @@ async function runStreamingArchitectCycle(
     if (!reviewInput) {
       return { draftIndex }
     }
+    // Foundation review has no start signal of its own: draft-created fires at
+    // architect start and draft-audited only after review finishes, so without
+    // this the renderer keeps showing the architect quiet ring through review.
+    broadcaster(null, 'event:bookbible-run-stage', {
+      runId,
+      bookId,
+      stage: 'reviewing',
+    })
     const auditReport = await invokeFoundationReviewer(
       pipeline,
       toReviewerArchitectOutput(reviewInput, architectOutput.rawResponse),
@@ -4605,18 +4623,23 @@ async function runResumingArchitectCycle(
             || trimSectionForResume(
               snapshotActiveField,
               progressSections[snapshotActiveField].content,
-              foundationVersion === 2 ? 'v2' : 'v1',
+              'v1',
             )
           )
         : ''
 
-      const prefill = buildResumePrefill(progress.sections, {
-        mode: foundationVersion === 2 ? 'v2' : 'v1',
-      })
-      const resume = 'schemaVersion' in progress
-        ? buildV2ArchitectResumeInput(progress, prefill)
+      // V2 resumes by replaying accepted sections as tool results, so it needs
+      // the completed slice of progress.sections verbatim — no prefill text, no
+      // key renaming (architect maps camelCase field -> section name itself).
+      // V1 keeps the prefill + resumeState contract unchanged.
+      const resume = foundationVersion === 2
+        ? {
+            completedSections: Object.fromEntries(
+              alreadyComplete.map((field) => [field, progressSections[field].content]),
+            ),
+          }
         : {
-            prefill,
+            prefill: buildResumePrefill(progress.sections, { mode: 'v1' }),
             resumeState: {
               alreadyComplete,
               activeField: snapshotActiveField,
@@ -4635,7 +4658,7 @@ async function runResumingArchitectCycle(
       )
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
-      throw error
+      throw withToolCapableCandidates(error)
     }
 
     if (abortedRunIds.has(runId)) {
@@ -4683,6 +4706,14 @@ async function runResumingArchitectCycle(
     if (!reviewInput) {
       return { draftIndex }
     }
+    // Foundation review has no start signal of its own: draft-created fires at
+    // architect start and draft-audited only after review finishes, so without
+    // this the renderer keeps showing the architect quiet ring through review.
+    broadcaster(null, 'event:bookbible-run-stage', {
+      runId,
+      bookId,
+      stage: 'reviewing',
+    })
     const auditReport = await invokeFoundationReviewer(
       pipeline,
       toReviewerArchitectOutput(reviewInput, architectOutput.rawResponse),
@@ -4798,6 +4829,38 @@ function markGeneratingDraftStalledAndRefresh(
   })
 }
 
+
+/**
+ * writing-agents throws ArchitectToolsUnsupportedError with an empty candidate
+ * list — it cannot see which models the user enabled. Only here can we name
+ * them, and "switch to a model that supports tools" is useless advice without
+ * the list.
+ */
+function withToolCapableCandidates(error: unknown): unknown {
+  if (!(error instanceof ArchitectToolsUnsupportedError) || error.candidates.length > 0) {
+    return error
+  }
+  const candidates: string[] = []
+  for (const profile of providerStore.listWithKeys()) {
+    if (!profile.isEnabled) continue
+    for (const model of profile.models) {
+      if (!model.enabled) continue
+      let api: string | undefined
+      try {
+        api = buildRuntimeModelResolution(profile, model.slug).api
+      } catch {
+        // allow-silent-fallback: a profile we cannot even resolve is not a
+        // model we should be recommending as the fix.
+        continue
+      }
+      if (apiSupportsTools(api)) {
+        candidates.push(`${profile.label}/${model.slug}`)
+      }
+    }
+  }
+  return new ArchitectToolsUnsupportedError(error.api, candidates)
+}
+
 function buildArchitectProgressCallbacks(
   bookRoot: string,
   bookId: string,
@@ -4846,7 +4909,13 @@ function buildArchitectProgressCallbacks(
       if (!(allowedFields as readonly ArchitectField[]).includes(field)) {
         throw new Error(`Architect partial ${field} is invalid for this draft`)
       }
-      const trimmedPartial = trimSectionForResume(field, buffer, mode)
+      // V2 resumes by replaying accepted sections as tool results, so nothing
+      // reads trimmedPartial there any more. The key stays (disk format is
+      // frozen) but the value is pinned to '' rather than left as a plausible
+      // prefix nobody validates. V1 still resumes from it.
+      const trimmedPartial = mode === 'v1'
+        ? trimSectionForResume(field, buffer, 'v1')
+        : ''
       bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
         activeField: field,
         rawPartial: buffer,
@@ -4858,6 +4927,15 @@ function buildArchitectProgressCallbacks(
             content: buffer,
           },
         },
+      })
+      // Shares the 5s throttle with the disk write on purpose: the write
+      // frequency is what the throttle was sized for, and the unthrottled
+      // semantic checkpoints below already carry the fine-grained updates.
+      broadcaster(null, 'event:bookbible-section-progress', {
+        bookId,
+        index: draftIndex,
+        field,
+        buffer,
       })
     },
     onSemanticCheckpoint: (checkpoint) => {
@@ -4881,11 +4959,8 @@ function buildArchitectProgressCallbacks(
       bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
         activeField: 'storyFrame',
         rawPartial: checkpoint.sectionBuffer,
-        trimmedPartial: trimSectionForResume(
-          'storyFrame',
-          checkpoint.sectionBuffer,
-          'v2',
-        ),
+        // V2 only: see onPartialUpdate — no reader left, pin to ''.
+        trimmedPartial: '',
         semanticCheckpoints,
         sections: {
           ...progress.sections,
@@ -4896,6 +4971,15 @@ function buildArchitectProgressCallbacks(
             content: checkpoint.sectionBuffer,
           },
         },
+      })
+      // Unthrottled: one per settled field is exactly the granularity the
+      // Draft Viewer needs to grow field by field.
+      broadcaster(null, 'event:bookbible-section-progress', {
+        bookId,
+        index: draftIndex,
+        field: 'storyFrame',
+        buffer: checkpoint.sectionBuffer,
+        target: checkpoint.target,
       })
     },
   }
@@ -4915,44 +4999,6 @@ function attachArchitectRawResponse(
     : { ...content, rawResponse }
 }
 
-function buildV2ArchitectResumeInput(
-  progress: DraftProgressV2,
-  prefill: string,
-): {
-  readonly prefill: string
-  readonly resumeState: ReturnType<typeof deriveV2ResumeState>
-} | undefined {
-  if (!prefill) {
-    const hasDurablePrefix = ARCHITECT_FIELDS_V2.some(
-      (field) => progress.sections[field].status === 'complete',
-    )
-    if (hasDurablePrefix) {
-      throw new Error(
-        'pipeline:resume-architect: V2 progress has complete sections outside a canonical prefix',
-      )
-    }
-    // Nothing canonical can be replayed (for example half JSON in the first
-    // active section). Start a fresh strict V2 stream instead of claiming an
-    // active byte prefix that is absent from the provider prefill.
-    return undefined
-  }
-
-  const derived = deriveV2ResumeState(prefill)
-  if (
-    derived.activeField === 'pendingHooks'
-    && progress.sections.pendingHooks.status === 'complete'
-  ) {
-    return {
-      prefill,
-      resumeState: {
-        alreadyComplete: [...derived.alreadyComplete, 'pendingHooks'],
-        activeField: null,
-        activeBuffer: '',
-      },
-    }
-  }
-  return { prefill, resumeState: derived }
-}
 
 function requireArchitectOutput(
   value: unknown,

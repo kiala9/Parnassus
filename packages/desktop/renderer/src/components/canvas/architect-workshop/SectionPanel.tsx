@@ -748,6 +748,11 @@ export function SectionPanel({
       <div className="aw-slide-grid">
         <div className="aw-section-canvas">
           {!collapsed && renderedBody}
+          {sectionStatus === 'partial' && (
+            <div className="aw-section-generating-overlay" aria-hidden>
+              <span className="aw-spinner" />
+            </div>
+          )}
         </div>
         <CommentRail
           ref={railRef}

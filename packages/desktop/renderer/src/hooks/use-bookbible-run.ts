@@ -190,6 +190,17 @@ export function useBookBibleRun(): BookBibleRunState | null {
         }
       })
     })
+    const offRunStage = window.muses?.events.onBookBibleRunStage((p) => {
+      // The only signal that foundation review has begun: draft-created fires at
+      // architect start and draft-audited only after review ends. Without it the
+      // Architect quiet ring keeps showing (and draining) through the whole
+      // review phase.
+      setState((prev) => {
+        if (prev === null || prev.status !== 'running') return prev
+        if (p.runId !== prev.runId) return prev
+        return { ...prev, stage: 'reviewer' }
+      })
+    })
     const offStream = window.muses?.events.onPipelineStream((p) => {
       if (p.delta.length === 0) return
       if (p.kind !== 'text' && p.kind !== 'thinking') return
@@ -233,6 +244,7 @@ export function useBookBibleRun(): BookBibleRunState | null {
       offCreated?.()
       offAudited?.()
       offError?.()
+      offRunStage?.()
       offStream?.()
       if (tickRef.current !== null) window.clearInterval(tickRef.current)
     }

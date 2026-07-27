@@ -17,9 +17,42 @@ import type {
 import {
   ArchitectCodexEntriesSchema,
   FoundationDraftV2Schema,
+  STORY_FRAME_CARD_FIELDS,
+  StoryFrameDocumentV2Schema,
   isCompleteStoryFrameDocument,
 } from "@muses/writing-contracts";
-import type { AgentContext, AgentMessage } from "@muses/writing-core";
+import type {
+  StoryFrameCardId,
+  StoryFrameSemanticTarget,
+} from "@muses/writing-contracts";
+import type {
+  AgentContext,
+  AgentMessage,
+  AgentToolLoopToolResult,
+  SettledField,
+} from "@muses/writing-core";
+import {
+  createToolFieldTracker,
+  describeToolCalls,
+  runToolLoop,
+} from "@muses/writing-core";
+import {
+  ARCHITECT_SECTION_ORDER,
+  SECTION_BY_TOOL_NAME,
+  TOOL_NAME_BY_SECTION,
+  architectTools,
+  foundationAssemblyToValidationResult,
+  renderToolOutcome,
+  runTool,
+  toPiAiTool,
+  type ArchitectSectionName,
+  type FoundationDraftParts,
+  type ToolError,
+} from "@muses/writing-tools";
+import {
+  ArchitectToolsUnsupportedError,
+  apiSupportsTools,
+} from "./architect-tool-capability.js";
 import {
   parseHookDocument,
   parseStoryFrameDocumentV2,
@@ -38,15 +71,10 @@ import {
 import {
   assertArchitectPendingHooksInvariants,
   assertArchitectVolumeMapInvariants,
-  describeSectionIncompleteness,
-  type V2CompletableField,
   tryCompleteCodexEntriesSection,
   tryCompletePendingHooksSection,
   tryCompleteStoryFrameSection,
   tryCompleteVolumeMapSection,
-  trimPendingHooksToCleanPartial,
-  trimStoryFrameToCleanPartial,
-  trimVolumeMapToCleanPartial,
 } from "./architect-section-complete.js";
 import {
   validateArchitectFoundationV2,
@@ -129,6 +157,25 @@ export function architectBookRulesText(out: ArchitectOutput): string {
 export interface ArchitectResumeInput {
   readonly prefill: string;
   readonly resumeState: ResumeState;
+}
+
+/**
+ * V2 resume input. Keys are the camelCase `EditableField`s used by
+ * `draft-N.progress.json`, so desktop can hand over the completed slice of
+ * `progress.sections` with no renaming; the snake_case section names stay
+ * inside this module.
+ *
+ * Only `status === 'complete'` sections belong here — a half-streamed section
+ * is dropped and regenerated whole, which is why there is no partial buffer.
+ */
+export interface ArchitectResumeInputV2 {
+  readonly completedSections: Readonly<Partial<Record<EditableField, string>>>;
+}
+
+export function isArchitectResumeInputV2(
+  resume: ArchitectResumeInput | ArchitectResumeInputV2,
+): resume is ArchitectResumeInputV2 {
+  return "completedSections" in resume;
 }
 
 export { ArchitectValidationError };
@@ -217,13 +264,6 @@ function sectionBodyRange(
   return { start, end, content: raw.slice(start, end).trim() };
 }
 
-function sectionNameForField(field: EditableField | null): string | null {
-  if (field === null) return null;
-  for (const [name, candidate] of Object.entries(V2_FIELD_BY_SECTION)) {
-    if (candidate === field) return name;
-  }
-  return null;
-}
 
 /**
  * V1-compatible SECTION marker discovery (aligned with SectionBoundaryDetector
@@ -299,78 +339,6 @@ export function mergeV1ResumeText(prefill: string, streamed: string): string {
   return `${prefix}\n${suffix}`;
 }
 
-/**
- * Preserve immutable V2 prefill bytes while accepting provider replay.
- * Completed sections must replay with equal bodies; an active clean partial
- * must be an exact prefix of the regenerated section. Only genuinely new
- * suffix bytes are appended to the original prefill.
- */
-export function mergeV2ResumeText(
-  prefill: string,
-  streamed: string,
-  resumeState: ResumeState,
-): string {
-  if (!prefill) return streamed;
-  if (!streamed) return prefill;
-
-  const prefillHits = collectStandaloneSectionHits(prefill);
-  const streamedHits = collectStandaloneSectionHits(streamed);
-  const firstStreamed = streamedHits[0];
-  if (!firstStreamed) {
-    if (resumeState.activeField === null && streamed.trim().length > 0) {
-      throw new Error(
-        "ArchitectAgent: V2 resume continuation after complete sections must start with a SECTION marker",
-      );
-    }
-    return prefill + streamed;
-  }
-
-  // Non-empty text before the first marker is a body continuation, not replay.
-  if (streamed.slice(0, firstStreamed.lineStart).trim().length > 0) {
-    if (resumeState.activeField === null) {
-      throw new Error(
-        "ArchitectAgent: V2 resume continuation after complete sections must start with a SECTION marker",
-      );
-    }
-    return prefill + streamed;
-  }
-
-  const prefillIndexByName = new Map(
-    prefillHits.map((hit, index) => [hit.name, index] as const),
-  );
-  const activeSectionName = sectionNameForField(resumeState.activeField);
-
-  for (let streamIndex = 0; streamIndex < streamedHits.length; streamIndex += 1) {
-    const streamHit = streamedHits[streamIndex]!;
-    const prefillIndex = prefillIndexByName.get(streamHit.name);
-    if (prefillIndex === undefined) {
-      const suffix = streamed.slice(streamHit.lineStart).trimStart();
-      return `${prefill.trimEnd()}\n${suffix}`;
-    }
-
-    const prefillBody = sectionBodyRange(prefill, prefillHits, prefillIndex);
-    const streamBody = sectionBodyRange(streamed, streamedHits, streamIndex);
-    if (streamHit.name === activeSectionName) {
-      const streamRawBody = streamed.slice(streamBody.start, streamBody.end);
-      if (!streamRawBody.startsWith(prefillBody.content)) {
-        throw new Error(
-          `ArchitectAgent: V2 resume replay changed immutable active prefix ${streamHit.name}`,
-        );
-      }
-      const suffixStart = streamBody.start + prefillBody.content.length;
-      return prefill + streamed.slice(suffixStart);
-    }
-
-    if (streamBody.content !== prefillBody.content) {
-      throw new Error(
-        `ArchitectAgent: V2 resume replay changed immutable completed section ${streamHit.name}`,
-      );
-    }
-  }
-
-  // The stream only replayed immutable completed sections and added nothing.
-  return prefill;
-}
 
 /**
  * V2-only section body extract: range between consecutive **standalone** markers.
@@ -393,6 +361,200 @@ export function extractV2Section(raw: string, sectionName: string): string {
   return raw.slice(contentStart, end).trim();
 }
 
+/** Sentinel reason smuggled through runToolLoop's generic Error message. */
+export const ARCHITECT_TOOLS_UNSUPPORTED_REASON = "architect-tools-unsupported";
+
+/** A section the model has successfully submitted. `text` is what goes to disk
+ *  and to the UI; codex additionally keeps the array the downstream contract wants. */
+interface AcceptedSection {
+  readonly text: string;
+  readonly entries?: ArchitectCodexEntries;
+  readonly storyFrameDocument?: StoryFrameDocumentV2;
+}
+
+function acceptedSectionOf(
+  section: ArchitectSectionName,
+  value: unknown,
+  rawArgs: Record<string, unknown>,
+): AcceptedSection {
+  if (section === "codex_entries") {
+    const entries = value as ArchitectCodexEntries;
+    // SectionCheckpoint.content is a string and the draft stores bare JSON —
+    // handing the array through untouched breaks both the UI and the file.
+    return { text: JSON.stringify(entries, null, 2), entries };
+  }
+  if (section === "story_frame") {
+    return {
+      text: value as string,
+      storyFrameDocument: StoryFrameDocumentV2Schema.parse(rawArgs),
+    };
+  }
+  return { text: value as string };
+}
+
+function toolFailure(
+  toolName: string,
+  errors: readonly ToolError[],
+): AgentToolLoopToolResult {
+  void toolName;
+  return {
+    ok: false,
+    content: renderToolOutcome({ ok: false, errors, totalErrors: errors.length }),
+  };
+}
+
+const STORY_FRAME_CARD_ORDER: readonly StoryFrameCardId[] = [
+  "theme_tone",
+  "conflict_stakes",
+  "stage_layers",
+  "ending_objective",
+];
+
+/**
+ * `cards[1].opponentEntryIds[0]` → `{cardId: 'conflict_stakes', field: 'opponentEntryIds'}`.
+ * Returns undefined for paths that are not semantic card fields (`schemaVersion`,
+ * the `id` discriminator, anything unrecognized).
+ */
+function storyFrameTargetForPath(path: string): StoryFrameSemanticTarget | undefined {
+  const match = /^cards\[(\d+)\]\.([A-Za-z][A-Za-z0-9_]*)/.exec(path);
+  if (!match) return undefined;
+  const cardId = STORY_FRAME_CARD_ORDER[Number(match[1])];
+  const field = match[2]!;
+  if (!cardId) return undefined;
+  if (!STORY_FRAME_CARD_FIELDS[cardId].includes(field)) return undefined;
+  return { section: "story_frame", cardId, field } as StoryFrameSemanticTarget;
+}
+
+/**
+ * Rebuild the tool params a completed section was originally submitted with,
+ * by parsing its stored canonical text. Returns undefined when the stored text
+ * no longer parses (old or corrupted draft) — the caller then drops the section
+ * and lets the model regenerate it, which beats bricking the whole resume.
+ */
+function replayArgsForSection(
+  section: ArchitectSectionName,
+  text: string,
+): Record<string, unknown> | undefined {
+  try {
+    switch (section) {
+      case "story_frame": {
+        const document = parseStoryFrameDocumentV2(text).document;
+        if (!isCompleteStoryFrameDocument(document)) return undefined;
+        return document as unknown as Record<string, unknown>;
+      }
+      case "volume_map":
+        return parseVolumeMapDocument(text).document as unknown as Record<string, unknown>;
+      case "pending_hooks":
+        return { hooks: parseHookDocument(text).document };
+      case "codex_entries": {
+        const entries = ArchitectCodexEntriesSchema.parse(JSON.parse(text));
+        return { entries };
+      }
+    }
+  } catch {
+    // allow-silent-fallback: an unparseable stored section is a regeneration
+    // request, not a crash — the model is about to rewrite it anyway.
+    return undefined;
+  }
+}
+
+/**
+ * Turn already-accepted sections into the conversation runToolLoop would have
+ * produced had they been submitted this run: one assistant tool call plus its
+ * tool result, per section, in contract order.
+ *
+ * Format comes from `describeToolCalls` and runToolLoop's own result template —
+ * `AgentMessage` has no tool role, so the loop fakes tool turns in text and the
+ * replay must be byte-identical or the model sees two conventions at once.
+ */
+function replayCompletedSections(
+  resume: ArchitectResumeInputV2,
+  accepted: Map<ArchitectSectionName, AcceptedSection>,
+): AgentMessage[] {
+  const messages: AgentMessage[] = [];
+  for (const section of ARCHITECT_SECTION_ORDER) {
+    const text = resume.completedSections[V2_FIELD_BY_SECTION[section]];
+    if (text === undefined || text.trim().length === 0) continue;
+    const args = replayArgsForSection(section, text);
+    if (!args) continue;
+
+    const toolName = TOOL_NAME_BY_SECTION[section];
+    const value = section === "codex_entries" ? args["entries"] : text;
+    accepted.set(section, acceptedSectionOf(section, value, args));
+    messages.push({
+      role: "assistant",
+      content: describeToolCalls([
+        {
+          type: "toolCall",
+          id: `resume_${section}`,
+          name: toolName,
+          arguments: args,
+        },
+      ]),
+    });
+    messages.push({
+      role: "user",
+      content: `[tool ${toolName} result]\n${renderToolOutcome({
+        ok: true,
+        value: null,
+        accepted: section,
+      })}`,
+    });
+  }
+  return messages;
+}
+
+/** Build the V2 output from accepted tool submissions — no text re-parse. */
+function assembleV2Output(
+  accepted: ReadonlyMap<ArchitectSectionName, AcceptedSection>,
+): ArchitectOutputV2 {
+  const storyFrame = accepted.get("story_frame");
+  const volumeMap = accepted.get("volume_map");
+  const codex = accepted.get("codex_entries");
+  const pendingHooks = accepted.get("pending_hooks");
+  if (!storyFrame?.storyFrameDocument || !volumeMap || !codex?.entries || !pendingHooks) {
+    throw new Error(
+      "ArchitectAgent: tool loop finished without all four foundation sections",
+    );
+  }
+
+  const storyFrameDocument = storyFrame.storyFrameDocument;
+  const codexEntries = codex.entries;
+  // Cross-section truth check (not a format check) — still owed downstream.
+  validateArchitectFoundationV2({ storyFrameDocument, codexEntries });
+
+  const draft = FoundationDraftV2Schema.parse({
+    schemaVersion: 2,
+    story_frame: storyFrame.text,
+    volume_map: volumeMap.text,
+    codex_entries: codexEntries,
+    pending_hooks: pendingHooks.text,
+  });
+
+  return {
+    foundationVersion: 2,
+    storyFrame: storyFrame.text,
+    volumeMap: volumeMap.text,
+    pendingHooks: pendingHooks.text,
+    codexEntries,
+    storyFrameDocument,
+    draft,
+    rawResponse: renderV2SectionDocument(accepted),
+  };
+}
+
+/** Reconstruct the canonical four-section document downstream still expects
+ *  as `rawResponse` (reviewer input, format gate). Built from canonical parts,
+ *  so it parses by construction. */
+function renderV2SectionDocument(
+  accepted: ReadonlyMap<ArchitectSectionName, AcceptedSection>,
+): string {
+  return ARCHITECT_SECTION_ORDER.flatMap((section) => {
+    const part = accepted.get(section);
+    return part ? [`=== SECTION: ${section} ===`, part.text] : [];
+  }).join("\n");
+}
+
 const V2_FIELD_BY_SECTION: Readonly<Record<(typeof V2_SECTION_ORDER)[number], EditableField>> = {
   story_frame: "storyFrame",
   volume_map: "volumeMap",
@@ -400,130 +562,8 @@ const V2_FIELD_BY_SECTION: Readonly<Record<(typeof V2_SECTION_ORDER)[number], Ed
   pending_hooks: "pendingHooks",
 };
 
-function isCompleteV2ResumeSection(
-  field: EditableField,
-  content: string,
-): boolean {
-  if (field === "storyFrame") return tryCompleteStoryFrameSection(content).complete;
-  if (field === "volumeMap") return tryCompleteVolumeMapSection(content).complete;
-  if (field === "codexEntries") return tryCompleteCodexEntriesSection(content).complete;
-  if (field === "pendingHooks") return tryCompletePendingHooksSection(content).complete;
-  return false;
-}
 
-/** Derive the only detector state compatible with a V2 resume prefill. */
-export function deriveV2ResumeState(prefill: string): ResumeState {
-  if (!prefill.trim()) {
-    return { alreadyComplete: [], activeField: null, activeBuffer: "" };
-  }
 
-  const names = collectSectionMarkers(prefill);
-  if (names.length === 0) {
-    throw new Error("ArchitectAgent: V2 resume prefill has no standalone SECTION marker");
-  }
-  for (let index = 0; index < names.length; index += 1) {
-    if (names[index] !== V2_SECTION_ORDER[index]) {
-      throw new Error(
-        `ArchitectAgent: V2 resume prefill must be a contiguous canonical prefix; got ${names.join(" → ")}`,
-      );
-    }
-  }
-
-  const alreadyComplete: EditableField[] = [];
-  let activeField: EditableField | null = null;
-  let activeBuffer = "";
-  for (let index = 0; index < names.length; index += 1) {
-    const name = names[index] as (typeof V2_SECTION_ORDER)[number];
-    const field = V2_FIELD_BY_SECTION[name];
-    const content = extractV2Section(prefill, name);
-    if (!content) {
-      throw new Error(`ArchitectAgent: V2 resume prefill section ${name} is empty`);
-    }
-    if (isCompleteV2ResumeSection(field, content)) {
-      if (activeField !== null) {
-        throw new Error(
-          "ArchitectAgent: V2 resume prefill cannot contain a complete section after a partial section",
-        );
-      }
-      // A Hook GFM table has no document-end sentinel. A codec-valid row prefix
-      // may therefore still be an interrupted `partial` snapshot. Without the
-      // snapshot status, classify the final pending_hooks body conservatively as
-      // active; validateV2ResumeInput may promote it when the supplied snapshot
-      // explicitly says the section was complete.
-      if (field === "pendingHooks" && index === names.length - 1) {
-        activeField = field;
-        activeBuffer = content;
-        continue;
-      }
-      alreadyComplete.push(field);
-      continue;
-    }
-    if (index !== names.length - 1) {
-      throw new Error(
-        `ArchitectAgent: V2 resume prefill partial ${name} must be the final section`,
-      );
-    }
-    const cleanPartial = field === "storyFrame"
-      ? trimStoryFrameToCleanPartial(content)
-      : field === "volumeMap"
-        ? trimVolumeMapToCleanPartial(content)
-        : field === "pendingHooks"
-          ? trimPendingHooksToCleanPartial(content)
-          : "";
-    if (!cleanPartial || cleanPartial !== content) {
-      throw new Error(
-        `ArchitectAgent: V2 resume prefill section ${name} is not a canonical clean partial`,
-      );
-    }
-    activeField = field;
-    activeBuffer = cleanPartial;
-  }
-
-  return { alreadyComplete, activeField, activeBuffer };
-}
-
-function validateV2ResumeInput(resume: ArchitectResumeInput): ResumeState {
-  const derived = deriveV2ResumeState(resume.prefill);
-  const supplied = resume.resumeState;
-  const sameComplete =
-    derived.alreadyComplete.length === supplied.alreadyComplete.length
-    && derived.alreadyComplete.every(
-      (field, index) => field === supplied.alreadyComplete[index],
-    );
-  if (
-    sameComplete
-    && derived.activeField === supplied.activeField
-    && derived.activeBuffer === supplied.activeBuffer
-  ) {
-    return derived;
-  }
-
-  // Only pending_hooks is grammatically ambiguous: it has no end sentinel.
-  // Trust an explicit `complete` snapshot only after proving the exact prefill
-  // body is codec-valid and the supplied order is the conservative derived
-  // prefix plus pendingHooks.
-  if (
-    derived.activeField === "pendingHooks"
-    && supplied.activeField === null
-    && supplied.activeBuffer === ""
-    && supplied.alreadyComplete.length === derived.alreadyComplete.length + 1
-    && derived.alreadyComplete.every(
-      (field, index) => field === supplied.alreadyComplete[index],
-    )
-    && supplied.alreadyComplete.at(-1) === "pendingHooks"
-    && tryCompletePendingHooksSection(derived.activeBuffer).complete
-  ) {
-    return {
-      alreadyComplete: supplied.alreadyComplete,
-      activeField: null,
-      activeBuffer: "",
-    };
-  }
-
-  throw new Error(
-    "ArchitectAgent: V2 resume prefill and resumeState describe different canonical bytes",
-  );
-}
 
 /**
  * V2 only: reject non-empty text before the first **standalone** SECTION marker.
@@ -694,9 +734,12 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     input: ArchitectInput,
     ctx: AgentContext,
     callbacks: SectionBoundaryDetectorCallbacks,
-    resume?: ArchitectResumeInput,
+    resume?: ArchitectResumeInput | ArchitectResumeInputV2,
   ): Promise<ArchitectOutput> {
     const version = resolveFoundationVersion(input);
+    if (version === 2) {
+      return this.invokeStreamingV2Tools(input, ctx, callbacks, resume);
+    }
     const prompt = this.loadPromptForVersion(version);
     const userMessage = this.buildUserMessage(input, ctx);
     const messages: AgentMessage[] = [
@@ -704,36 +747,23 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       { role: "user", content: userMessage },
     ];
     if (resume) {
+      if (isArchitectResumeInputV2(resume)) {
+        throw new Error(
+          "ArchitectAgent: completedSections resume is V2 only",
+        );
+      }
       messages.push(
         { role: "assistant", content: resume.prefill },
         { role: "user", content: this.buildContinuationMessage(input) },
       );
     }
 
-    const detectorResume = resume
-      ? version === 2
-        ? validateV2ResumeInput(resume)
-        : resume.resumeState
-      : undefined;
-    const replayCompletedContent =
-      version === 2 && resume && detectorResume
-        ? Object.fromEntries(
-            detectorResume.alreadyComplete.map((field) => {
-              const sectionName = sectionNameForField(field);
-              if (sectionName === null) {
-                throw new Error(`ArchitectAgent: unsupported V2 resume field ${field}`);
-              }
-              return [field, extractV2Section(resume.prefill, sectionName)];
-            }),
-          )
-        : undefined;
-    // Last partial body per field: the only place the rejected bytes survive,
-    // and what turns a bare field list into an actionable format diagnostic.
-    const lastPartialByField = new Map<EditableField, string>();
+    // V1 only from here: the V2 branch returned above, so the former
+    // `version === 2` arms of this method are unreachable and have been dropped.
+    const detectorResume = resume ? resume.resumeState : undefined;
     const trackedCallbacks: SectionBoundaryDetectorCallbacks = {
       onSectionComplete: (checkpoint) => callbacks.onSectionComplete(checkpoint),
       onPartialUpdate: (field, buffer, options) => {
-        lastPartialByField.set(field, buffer);
         callbacks.onPartialUpdate(field, buffer, options);
       },
       ...(callbacks.onSemanticCheckpoint
@@ -744,8 +774,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
         : {}),
     };
     const detector = new SectionBoundaryDetector(trackedCallbacks, detectorResume, {
-      mode: version === 1 ? "v1" : "v2",
-      ...(replayCompletedContent ? { replayCompletedContent } : {}),
+      mode: "v1",
     });
     let streamedText = "";
     const onAgentDelta = ctx.onAgentDelta;
@@ -788,42 +817,264 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     }
 
     detector.flush();
-    if (version === 2) {
-      const completed = detector.completedFields();
-      const missing = Object.values(V2_FIELD_BY_SECTION).filter(
-        (field) => !completed.includes(field),
-      );
-      if (missing.length > 0) {
-        const details = missing
-          .map(
-            (field) =>
-              `${field}: ${describeSectionIncompleteness(
-                field as V2CompletableField,
-                lastPartialByField.get(field) ?? "",
-              )}`,
-          )
-          .join("; ");
-        throw new Error(
-          `ArchitectAgent: V2 sections failed the format contract: ${missing.join(", ")} — ${details}`,
-        );
-      }
-    }
-    let fullText = streamedText;
-    if (resume) {
-      if (version === 2) {
-        if (!detectorResume) {
-          throw new Error("ArchitectAgent: missing validated V2 resume state");
-        }
-        fullText = mergeV2ResumeText(
-          resume.prefill,
-          streamedText,
-          detectorResume,
-        );
-      } else {
-        fullText = mergeV1ResumeText(resume.prefill, streamedText);
-      }
-    }
+    const fullText = resume
+      ? mergeV1ResumeText(resume.prefill, streamedText)
+      : streamedText;
     return this.parseResponse(fullText, input, ctx);
+  }
+
+  /**
+   * V2 foundation via four `submit_*` tool calls.
+   *
+   * The model fills structured params; our serializers produce the canonical
+   * text. Layout can no longer be wrong, so the only failures left are semantic
+   * ones — and those come back as `{path, expected, got, fix}` the model can act
+   * on, one section at a time, instead of failing the whole round.
+   *
+   * Termination is `text-when-idle`, NOT `finish-tool`: runToolLoop short-circuits
+   * the finish tool without executing its handler, which would leave
+   * pending_hooks permanently unsubmitted (see plan Task 2 for the trace).
+   */
+  private async invokeStreamingV2Tools(
+    input: ArchitectInput,
+    ctx: AgentContext,
+    callbacks: SectionBoundaryDetectorCallbacks,
+    resume?: ArchitectResumeInput | ArchitectResumeInputV2,
+  ): Promise<ArchitectOutput> {
+    // Borrowing the pricing probe to learn the transport: ResolvedRoute has no
+    // api field, and this already resolves the model handle. If a second
+    // consumer shows up, promote it to a dedicated AgentRuntime.apiFor(route).
+    const api = ctx.runtime.cachePricing?.(ctx.route)?.api;
+    // Unknown api (mock runtime, model without price metadata) is not a verdict:
+    // fall through and let the runtime probe below catch a non-cooperating model.
+    if (api !== undefined && !apiSupportsTools(api)) {
+      throw new ArchitectToolsUnsupportedError(api, []);
+    }
+
+    const prompt = this.loadPromptForVersion(2);
+    const messages: AgentMessage[] = [
+      { role: "system", content: prompt.systemPrompt },
+      { role: "user", content: this.buildUserMessage(input, ctx) },
+    ];
+
+    const accepted = new Map<ArchitectSectionName, AcceptedSection>();
+    if (resume) {
+      if (!isArchitectResumeInputV2(resume)) {
+        throw new Error(
+          "ArchitectAgent: V2 resume requires the completedSections map (prefill resume is V1 only)",
+        );
+      }
+      messages.push(...replayCompletedSections(resume, accepted));
+    }
+
+    const parts = (): FoundationDraftParts => ({
+      ...(accepted.has("story_frame")
+        ? { story_frame: accepted.get("story_frame")!.text }
+        : {}),
+      ...(accepted.has("volume_map")
+        ? { volume_map: accepted.get("volume_map")!.text }
+        : {}),
+      ...(accepted.has("codex_entries")
+        ? { codex_entries: accepted.get("codex_entries")!.entries }
+        : {}),
+      ...(accepted.has("pending_hooks")
+        ? { pending_hooks: accepted.get("pending_hooks")!.text }
+        : {}),
+    });
+
+    // ---- streaming checkpoints -------------------------------------------
+    // One tracker per tool call: it dedupes by path, so a reused instance would
+    // silently swallow every field of a re-submitted section.
+    let tracker = createToolFieldTracker();
+    let trackerTool: string | undefined;
+    // Evidence that the provider can emit tool calls at all — distinguishes a
+    // model drafting out loud before submitting from one that only ever talks.
+    let sawToolCallDelta = false;
+    let frameBuffer = "";
+    const emittedFrameFields = new Set<string>();
+
+    const emitSettled = (settled: readonly SettledField[]): void => {
+      if (trackerTool !== TOOL_NAME_BY_SECTION.story_frame) return;
+      for (const field of settled) {
+        const target = storyFrameTargetForPath(field.path);
+        if (!target) continue;
+        const key = `${target.cardId}.${target.field}`;
+        if (emittedFrameFields.has(key)) continue;
+        emittedFrameFields.add(key);
+        const value = String(field.value);
+        // Readable accumulation — NOT canonical. Canonical encode of a half-built
+        // document always throws, which would leave the Draft Viewer blank for the
+        // whole story_frame stream.
+        frameBuffer += `${target.field}: ${value}\n`;
+        callbacks.onSemanticCheckpoint?.({
+          field: "storyFrame",
+          target,
+          value,
+          sectionBuffer: frameBuffer,
+        });
+        callbacks.onPartialUpdate("storyFrame", frameBuffer);
+      }
+    };
+
+    const startNewToolCall = (toolName: string | undefined): void => {
+      tracker = createToolFieldTracker();
+      trackerTool = toolName;
+      if (toolName === TOOL_NAME_BY_SECTION.story_frame) {
+        frameBuffer = "";
+        emittedFrameFields.clear();
+      }
+    };
+
+    // ---- tool dispatch ----------------------------------------------------
+    let lastFailureDetail = "";
+
+    const executeTool = (call: {
+      readonly name: string;
+      readonly arguments: Record<string, unknown>;
+    }): AgentToolLoopToolResult => {
+      // Stream end for this call: settle whatever the last snapshot left open.
+      emitSettled(tracker.flush());
+
+      const section = SECTION_BY_TOOL_NAME[call.name];
+      const tool = architectTools.find((candidate) => candidate.name === call.name);
+      const nextExpected = ARCHITECT_SECTION_ORDER.find((name) => !accepted.has(name));
+
+      if (section === undefined || tool === undefined) {
+        return toolFailure(call.name, [
+          {
+            path: call.name,
+            expected: `四个 submit_* 工具之一`,
+            got: call.name,
+            fix: nextExpected
+              ? `改调用 ${TOOL_NAME_BY_SECTION[nextExpected]}`
+              : `不要再调用其他工具`,
+          },
+        ]);
+      }
+
+      // Re-submitting an already accepted section is legal (self-correction);
+      // jumping ahead of the contract order is not.
+      if (!accepted.has(section) && nextExpected && section !== nextExpected) {
+        return toolFailure(call.name, [
+          {
+            path: call.name,
+            expected: `先提交 ${TOOL_NAME_BY_SECTION[nextExpected]}`,
+            got: `提前调用了 ${call.name}`,
+            fix: `先调用 ${TOOL_NAME_BY_SECTION[nextExpected]}，四段必须按 ${ARCHITECT_SECTION_ORDER.join(" → ")} 的顺序提交`,
+          },
+        ]);
+      }
+
+      const outcome = runTool(tool, call.arguments);
+      if (!outcome.ok) {
+        lastFailureDetail = renderToolOutcome(outcome);
+        return { ok: false, content: lastFailureDetail };
+      }
+
+      accepted.set(section, acceptedSectionOf(section, outcome.value, call.arguments));
+      callbacks.onSectionComplete({
+        field: V2_FIELD_BY_SECTION[section],
+        content: accepted.get(section)!.text,
+      });
+      return { ok: true, content: renderToolOutcome(outcome) };
+    };
+
+    // ---- validation / termination ----------------------------------------
+    let validateCalls = 0;
+    const validateFinal = () => {
+      validateCalls += 1;
+      // A model that talks twice without submitting anything AND without ever
+      // streaming a tool call is not going to start now — fail fast instead of
+      // burning every nudge on full prompts. Drafting rounds before the first
+      // submission are legitimate (the prompt invites them), so the tool-call
+      // evidence is what separates the two.
+      if (validateCalls >= 3 && accepted.size === 0 && !sawToolCallDelta) {
+        return { status: "fail" as const, reason: ARCHITECT_TOOLS_UNSUPPORTED_REASON };
+      }
+      return foundationAssemblyToValidationResult(parts());
+    };
+
+    try {
+      await runToolLoop({
+        runtime: ctx.runtime,
+        request: {
+          agent: this.name,
+          stage: ctx.stage,
+          bookId: ctx.bookId,
+          ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+          messages,
+          route: ctx.route,
+          tools: architectTools.map(toPiAiTool),
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+        },
+        executeTool,
+        termination: "text-when-idle",
+        // maxRounds must stay >= maxToolErrors + 8, otherwise the retry budget
+        // can never be spent and users only ever see `maxRounds exceeded`.
+        // Change the two together.
+        maxToolErrors: 12,
+        maxValidationNudges: 4,
+        maxRounds: 24,
+        validateFinal,
+        onThinkingDelta: (delta) => {
+          ctx.onAgentDelta?.({
+            agent: this.name,
+            stage: ctx.stage,
+            kind: "thinking",
+            delta,
+          });
+        },
+        onToolCallDelta: (event) => {
+          if (event.rawDelta === "" || (event.toolName && event.toolName !== trackerTool)) {
+            startNewToolCall(event.toolName);
+          }
+          // The tool path produces no assistant text, so without this the
+          // pipeline stream sink never fires: desktop's activeRun.lastOutputAt
+          // freezes at run start, the renderer's quiet countdown drains to zero
+          // and never resets, and the run log stays empty for the whole stage.
+          // Raw argument fragments are the honest equivalent of the sentinel
+          // text the old path streamed.
+          sawToolCallDelta = true;
+          if (event.rawDelta.length > 0) {
+            ctx.onAgentDelta?.({
+              agent: this.name,
+              stage: ctx.stage,
+              kind: "text",
+              delta: event.rawDelta,
+            });
+          }
+          emitSettled(tracker.feed(event.partialArgs));
+        },
+      });
+    } catch (error) {
+      throw this.explainToolLoopFailure(error, api, accepted.size, lastFailureDetail);
+    }
+
+    return assembleV2Output(accepted);
+  }
+
+  /**
+   * runToolLoop throws generic Errors. Turn the two that users can act on into
+   * something actionable, and keep the tool diagnostics attached to the rest.
+   */
+  private explainToolLoopFailure(
+    error: unknown,
+    api: string | undefined,
+    acceptedCount: number,
+    lastFailureDetail: string,
+  ): unknown {
+    if (!(error instanceof Error)) return error;
+    const unsupported =
+      error.message.includes(ARCHITECT_TOOLS_UNSUPPORTED_REASON)
+      || (error.message.includes("validation nudges exceeded") && acceptedCount === 0)
+      || (error.message.includes("textOnlyTolerance exceeded") && acceptedCount === 0);
+    if (unsupported) {
+      return new ArchitectToolsUnsupportedError(api ?? "unknown", []);
+    }
+    if (lastFailureDetail.length > 0) {
+      return new Error(`${error.message} — 最后一次工具校验失败：\n${lastFailureDetail}`);
+    }
+    return error;
   }
 
   protected override parseResponse(

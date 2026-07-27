@@ -135,6 +135,24 @@ export class FoundationReviewerAgent extends BaseAgent<
         validateFinal: foundationCoverageValidator,
         maxValidationNudges: 2,
         maxRounds: 12,
+        // Without these the review phase emits nothing: the desktop stream sink
+        // never fires, so the run reads as frozen for its whole duration.
+        onFinalTextDelta: (delta) => {
+          ctx.onAgentDelta?.({
+            agent: this.name,
+            stage: ctx.stage,
+            kind: 'text',
+            delta,
+          })
+        },
+        onThinkingDelta: (delta) => {
+          ctx.onAgentDelta?.({
+            agent: this.name,
+            stage: ctx.stage,
+            kind: 'thinking',
+            delta,
+          })
+        },
       })
 
       return parseReviewResult(loopResult.content, dimensions)

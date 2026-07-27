@@ -18,6 +18,7 @@ export const MUSES_AGENTS_VERSION = "0.0.1";
 export * from "./base.js";
 export * from "./section-boundary-detector.js";
 export * from "./architect-resume.js";
+export * from "./architect-tool-capability.js";
 export * from "./architect-section-complete.js";
 export * from "./architect.js";
 export * from "./architect-v2-validation.js";

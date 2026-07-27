@@ -895,6 +895,7 @@
   background:rgba(21,17,15,.58);
 }
 .aw-section-canvas{
+  position:relative;
   min-width:0;
   min-height:0;
   overflow:auto;
@@ -6100,3 +6101,15 @@
   outline-offset:1px;
 }
 .aw-structured-repair-error{color:var(--accent-amber)!important}
+
+/* Section still being generated: veil the half-written content instead of
+   letting it read as final. Blur goes through the control glass token —
+   card-foundation.guard rejects raw backdrop-filter values. */
+.aw-section-generating-overlay{
+  position:absolute;inset:0;z-index:2;
+  display:flex;align-items:center;justify-content:center;
+  -webkit-backdrop-filter:var(--glass-filter-control);
+  backdrop-filter:var(--glass-filter-control);
+  background:var(--surface-hover);
+  pointer-events:none;
+}

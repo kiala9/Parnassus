@@ -65,15 +65,17 @@ export const storyFrame: StoryFrameDocumentV2 = {
   cards: [
     {
       id: "theme_tone" as const,
-      theme: "成长",
+      // Narrative fields carry the premise and are held to a prose floor during
+      // generation, so the shared fixture has to read like real output.
+      theme: "成长的代价：一个人要走到什么地步，才配得上他想守住的东西",
       tone: "冷峻",
-      emotionalPromise: "破局",
+      emotionalPromise: "从孤身背债走到有人并肩，读者能亲眼看见他重新学会信任",
       protagonistDirection: "直面",
     },
     {
       id: "conflict_stakes" as const,
-      coreConflict: "灭门",
-      stakes: "身家",
+      coreConflict: "灭门旧案的真凶就在他必须效忠的门派里，查下去等于自断退路",
+      stakes: "查明真相要押上自己的身家性命，以及仅存的三个同门的活路",
       protagonistEntryId: "codex:character:shen",
       opponentEntryIds: ["codex:character:wang", "codex:character:li"],
     },
@@ -94,9 +96,28 @@ export function canonicalVolumeMap(): string {
 }
 
 export function canonicalHooks(): string {
-  return serializeHookDocument([
-    hook("H001"),
-    hook("H002", false),
-    hook("H003"),
-  ]);
+  return serializeHookDocument(healthyHooks());
+}
+
+/** Hooks that clear the generation depth floor (8+), for tests asserting ok. */
+export function healthyHooks() {
+  return Array.from({ length: 8 }, (_, index) =>
+    hook(`H${String(index + 1).padStart(3, "0")}`, index === 0),
+  );
+}
+
+/** Codex entries that clear the generation coverage floor (15+). */
+export function healthyEntries() {
+  const base = [
+    major("codex:character:shen", "沈砚", "protagonist"),
+    major("codex:character:wang", "王长老", "antagonist"),
+    major("codex:character:li", "李捕头", "ally"),
+  ];
+  const filler = Array.from({ length: 12 }, (_, index) => ({
+    id: `codex:glossary:term-${index}`,
+    kind: "glossary" as const,
+    name: `术语${index}`,
+    data: { fields: { 定义: `第 ${index} 个术语的定义` } },
+  }));
+  return [...base, ...filler];
 }

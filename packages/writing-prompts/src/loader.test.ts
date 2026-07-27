@@ -16,8 +16,8 @@ describe("loadPrompt", () => {
   // override below.
   it.each([
     // 0.0.2: Foundation V2 (four SECTION + codex_entries + Story Frame sentinel-v2)
-    // 0.0.3: codec value contracts spelled out (hook id/status/coreHook, volume blank line, strict voice)
-    ["architect", "0.0.3"],
+    // 0.1.0: output protocol replaced by four submit_* tool calls
+    ["architect", "0.1.0"],
     ["planner", "0.0.1"],
     ["writer", "0.0.1"],
     // 0.0.2: exclusive-state facts (位于) take chapter-end semantics
@@ -42,71 +42,94 @@ describe("loadPrompt", () => {
     expect(loaded.ref.version).toBe("0.0.1");
   });
 
-  it("pins Architect V2 (0.0.3) to Hook GFM, volume-map sentinel, and codex_entries contracts", () => {
+  it("pins Architect V2 (0.1.0) to the four-tool protocol and its content contract", () => {
     const loaded = loadPrompt({
       agent: "architect",
       language: "zh",
       domain: "webnovel",
-      version: "0.0.3",
+      version: "0.1.0",
     });
 
-    expect(loaded.frontmatter.version).toBe("0.0.3");
-    expect(loaded.systemPrompt).toContain("---VOLUME---");
-    expect(loaded.systemPrompt).toContain("---KEY_RESULTS---");
-    expect(loaded.systemPrompt).toContain("---PACING_PRINCIPLES---");
-    expect(loaded.systemPrompt).toContain("---END_VOLUME_MAP---");
-    expect(loaded.systemPrompt).toContain(
-      "| hook_id | description | type | status | startChapter | lastAdvanced | expectedPayoff | payoffTiming | coreHook | notes |",
-    );
-    expect(loaded.systemPrompt).toContain("5 卷");
+    expect(loaded.frontmatter.version).toBe("0.1.0");
+    // The four tools, in the order the loop enforces.
+    for (const tool of [
+      "submit_story_frame",
+      "submit_volume_map",
+      "submit_codex_entries",
+      "submit_pending_hooks",
+    ]) {
+      expect(loaded.systemPrompt).toContain(tool);
+    }
+    expect(loaded.systemPrompt).toMatch(/顺序固定/);
+    expect(loaded.systemPrompt).toMatch(/ok: false[\s\S]*同一个工具/);
+    // Creative requirements carried over from 0.0.3 — the tool schema cannot
+    // express these, so losing them here loses them entirely.
     expect(loaded.systemPrompt).toContain("Key Results");
     expect(loaded.systemPrompt).toContain("节奏原则");
-    expect(loaded.systemPrompt).toContain("pending_hooks ≥3");
-    // V2 four-section + codex kinds
-    expect(loaded.systemPrompt).toContain("=== SECTION: codex_entries ===");
-    expect(loaded.systemPrompt).toContain("=== SECTION: story_frame ===");
-    expect(loaded.systemPrompt).toContain("=== SECTION: volume_map ===");
-    expect(loaded.systemPrompt).toContain("=== SECTION: pending_hooks ===");
+    expect(loaded.systemPrompt).toMatch(/七层/);
+    expect(loaded.systemPrompt).toMatch(/去重铁律/);
     expect(loaded.systemPrompt).toMatch(/character.*world_rule.*cheat.*glossary.*secret|五 kind|五类/);
-    // V2 does not ship roles / book_rules as sections
-    expect(loaded.systemPrompt).not.toContain("=== SECTION: roles ===");
-    expect(loaded.systemPrompt).not.toContain("=== SECTION: book_rules ===");
-    expect(loaded.systemPrompt).toContain("任何字面量 `---` 写成 `\\-\\-\\-`");
-    expect(loaded.systemPrompt).toContain("禁止使用 `\"...\"` key");
+    expect(loaded.systemPrompt).toContain("authorApproved");
   });
 
   /**
-   * Regression: draft-10 (2026-07-26) streamed all four V2 sections and still
-   * failed `tryComplete*Section` because the prompt never spelled out the codec
-   * value contracts — the model guessed `hook-001` / `status: open` /
-   * `coreHook: yes`, dropped the blank line between volumes, and invented
-   * `voice.style`. Every rule below must stay stated verbatim-enough that the
-   * model cannot guess a rejected variant.
+   * Regression (7d, boss measurement 2026-07-26): the 0.1.0 rewrite dropped the
+   * "length is a writing target" weight along with the layout rules, and output
+   * shrank 40-60% against the text path (story_frame 2.5k -> 1.4k chars, codex
+   * 26 -> 17 entries, hooks at the 3-entry floor). Depth targets are the only
+   * thing standing between "structurally valid" and "too thin to write from".
    */
-  it("states the hook / volume-map / codex value contracts the codecs enforce", () => {
-    const loaded = loadPrompt({
+  it("states the per-field depth targets, not just the structure", () => {
+    const prompt = loadPrompt({
       agent: "architect",
       language: "zh",
       domain: "webnovel",
       version: "latest",
-    });
-    const prompt = loaded.systemPrompt;
+    }).systemPrompt;
 
-    // hook-codec ID_RE = /^H\d{3,}$/ and STATUS_SET / boolean cell
-    expect(prompt).toContain("H001");
+    expect(prompt).toMatch(/深度目标/);
+    // The sentence that stops the model treating a tool parameter as a summary box.
+    expect(prompt).toMatch(/不要因为是参数就压缩成提要/);
+    expect(prompt).toMatch(/60 字/);
+    expect(prompt).toMatch(/22-28/);
+    expect(prompt).toMatch(/8-12/);
+  });
+
+  /**
+   * Regression: 0.0.3 spelled out codec layout (hook id shape, blank line
+   * between volumes, GFM header, strict voice keys) because the model kept
+   * guessing rejected variants. Under the tool protocol the schema owns all of
+   * it, and a stray copy-paste of the old text would teach the model to write
+   * sentinel documents into tool arguments. Lock the layout rules OUT.
+   */
+  it("no longer carries layout rules the tool schema now owns", () => {
+    const prompt = loadPrompt({
+      agent: "architect",
+      language: "zh",
+      domain: "webnovel",
+      version: "latest",
+    }).systemPrompt;
+
+    for (const layout of [
+      "---VOLUME---",
+      "---KEY_RESULTS---",
+      "---PACING_PRINCIPLES---",
+      "---END_VOLUME_MAP---",
+      "---END_VOLUME---",
+      "---CARD---",
+      "---END_FIELD---",
+      "| hook_id | description | type | status |",
+      "=== SECTION: story_frame ===",
+      "=== SECTION: volume_map ===",
+      "=== SECTION: codex_entries ===",
+      "=== SECTION: pending_hooks ===",
+    ]) {
+      expect(prompt).not.toContain(layout);
+    }
+    // Semantic value choices the schema cannot make for the model must stay.
     expect(prompt).toContain("planted");
-    expect(prompt).toContain("near_payoff");
-    expect(prompt).toMatch(/不接受.*hook-001/);
-    expect(prompt).toMatch(/coreHook[^\n]*true[^\n]*false/);
-
-    // volume-map codec requires byte-exact canonical form (blank line per volume)
-    expect(prompt).toMatch(/---END_VOLUME---[^\n]*空一行/);
-
-    // CharacterVoiceSchema is .strict() — extra keys reject the whole array
-    expect(prompt).toContain("sentenceLength");
-    expect(prompt).toContain("formalityLevel");
-    expect(prompt).toMatch(/`voice` 只允许/);
-    expect(prompt).toMatch(/自造字段/);
+    expect(prompt).toMatch(/startChapter[\s\S]*0/);
+    expect(prompt).toMatch(/coreHook/);
   });
 
   it("loads architect-v1 via fileName override (version 0.0.1, five SECTION contract)", () => {

@@ -938,6 +938,32 @@ function ArchitectWorkshopBody({
         )
       }
     })
+    const offProgress = window.muses?.events.onBookBibleSectionProgress((p) => {
+      if (p.bookId !== bookId) return
+      // Mid-section growth. Never touches sectionProgress beyond 'partial' and
+      // never overwrites a section already marked complete: a throttled progress
+      // event can land after the completed one, and canonical content must not
+      // regress to a partial buffer.
+      setActiveDraft((prev) => {
+        if (!prev || prev.index !== p.index) return prev
+        if (prev.sectionProgress?.[p.field] === 'complete') return prev
+        return {
+          ...prev,
+          sectionBuffers: {
+            ...(prev.sectionBuffers ?? {}),
+            [p.field]: p.buffer,
+          },
+          sectionProgress: {
+            ...(prev.sectionProgress ?? {}),
+            [p.field]: 'partial',
+          },
+        }
+      })
+      setSectionProgress((prev) => {
+        if (prev?.[p.field] === 'complete') return prev
+        return { ...(prev ?? {}), [p.field]: 'partial' }
+      })
+    })
     const offOperation = window.muses?.events.onBookBibleRevisionOperation((p) => {
       markerDispatch({
         type: 'AI_REVISE_OPERATION',
@@ -955,7 +981,10 @@ function ArchitectWorkshopBody({
         ...(p.reason ? { reason: p.reason } : {}),
       })
     })
-    return () => { offEnded?.(); offCreated?.(); offSection?.(); offOperation?.(); offDone?.() }
+    return () => {
+      offEnded?.(); offCreated?.(); offSection?.(); offProgress?.()
+      offOperation?.(); offDone?.()
+    }
   }, [activeIndex, applyActiveDraftIfCurrent, bookId, invalidateDraft, markerDispatch, openDraft, state.mode])
 
   const handleRetry = async () => {
