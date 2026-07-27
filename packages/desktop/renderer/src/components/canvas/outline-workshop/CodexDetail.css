@@ -781,6 +781,17 @@
   background: var(--status-warn);
 }
 
+/* 草稿点：空心虚线——promise 未转正前不落盘 */
+.codex-detail-panel .arcdot-draft {
+  border-style: dashed;
+}
+
+/* 未设契约徽章：裸点专用，琥珀警示 */
+.codex-detail-panel .arc-badge.unset {
+  color: var(--status-warn);
+  background: var(--status-warn-soft);
+}
+
 /* 滑块热区外扩（视觉 12px，可点 24px） */
 .codex-detail-panel .arcdot-slider {
   position: relative;
