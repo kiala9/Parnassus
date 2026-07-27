@@ -2686,4 +2686,112 @@ describe('SectionPanel rewrite toolbar placement', () => {
     fireEvent.click(acceptBtn)
     await waitFor(() => expect(acceptFn).toHaveBeenCalled())
   })
+
+  it('storyFrame: anchors a declined (no_change) toolbar like an active one', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: HTMLElement) {
+        if (this.classList.contains('aw-section-annotation')) return new DOMRect(20, 80, 620, 800)
+        if (this.tagName === 'MARK') return new DOMRect(60, 150, 80, 20)
+        if (this.dataset?.testid === 'sf-field-theme_tone-theme') return new DOMRect(40, 120, 400, 80)
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STRUCTURED_STORY_RAW,
+      issues: [storySemanticIssue],
+      customBody: storyBoardCustomBody,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(storySemanticIssue)
+      getDriver().done('no_change', 'session-1', '原文已足够，无需改动')
+    })
+    const host = await waitForToolbarHost(container)
+    expect(host).toHaveClass('aw-rx-toolbar-anchored')
+    expect(host).toHaveAttribute('data-rewrite-placement', 'anchored')
+    expect(host).toHaveAttribute('data-anchored', 'true')
+    expect(host.style.top).toBe('98px')
+    expect(host.style.left).toBe('40px')
+    expect(host.querySelector('.rx-toolbar')).not.toBeNull()
+  })
+
+  it('pendingHooks: anchors a declined (no_change) toolbar next to the hook field', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: HTMLElement) {
+        if (this.classList.contains('aw-section-annotation')) return new DOMRect(20, 80, 620, 800)
+        if (this.dataset?.semanticField === 'description') return new DOMRect(40, 140, 200, 24)
+        return new DOMRect(0, 0, 0, 0)
+      },
+    )
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'pendingHooks',
+      value: HOOK_RAW,
+      issues: [hookIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(hookIssue)
+      getDriver().done('no_change', 'session-1', '无需修改')
+    })
+    const host = await waitForToolbarHost(container)
+    expect(host).toHaveClass('aw-rx-toolbar-anchored')
+    expect(host).toHaveAttribute('data-anchored', 'true')
+    expect(host.style.top).toBe('92px')
+    expect(host.style.left).toBe('20px')
+  })
+
+  it('volumeMap: declined (no_change) toolbar stays a sticky top overlay', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'volumeMap',
+      value: VOLUME_RAW,
+      issues: [volumeIssue],
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(volumeIssue)
+      getDriver().done('no_change', 'session-1', '无需修改')
+    })
+    const host = await waitForToolbarHost(container)
+    expect(host).toHaveClass('aw-rx-toolbar-overlay')
+    expect(host).toHaveAttribute('data-rewrite-placement', 'overlay')
+    expect(host).toHaveAttribute('data-anchored', 'false')
+  })
+
+  it('codexEntries: declined (no_change) toolbar stays a sticky top overlay', async () => {
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'codexEntries',
+      value: CODEX_RAW,
+      issues: [codexIssue],
+      customBody: codexCustomBody,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(codexIssue)
+      getDriver().done('no_change', 'session-1', '无需修改')
+    })
+    const host = await waitForToolbarHost(container)
+    expect(host).toHaveClass('aw-rx-toolbar-overlay')
+    expect(host).toHaveAttribute('data-rewrite-placement', 'overlay')
+    expect(host).toHaveAttribute('data-anchored', 'false')
+  })
+
+  it('storyFrame declined: falls back to overlay when the marker anchor is gone', async () => {
+    // 拒改后内容未变但 marker 高亮被清（body 里没有语义字段元素）→ 锚丢失 → overlay
+    const { ui, getDriver } = harnessWithDriver({
+      field: 'storyFrame',
+      value: STRUCTURED_STORY_RAW,
+      issues: [storySemanticIssue],
+      customBody: () => <div data-testid="stub-body">no story board here</div>,
+    })
+    const { container } = render(ui)
+    act(() => {
+      getDriver().start(storySemanticIssue)
+      getDriver().done('no_change', 'session-1', '无需修改')
+    })
+    const host = await waitForToolbarHost(container)
+    expect(host).toHaveClass('aw-rx-toolbar-overlay')
+    expect(host).toHaveAttribute('data-rewrite-placement', 'overlay')
+    expect(host).toHaveAttribute('data-anchored', 'false')
+  })
 })
