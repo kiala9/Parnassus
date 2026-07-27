@@ -6127,7 +6127,9 @@
   z-index:6;
   margin-bottom:calc(-1 * var(--rx-toolbar-h,0px));
   padding:6px 10px;
-  background:color-mix(in srgb, var(--color-panel) 82%, transparent);
+  /* rx 胶囊自带近不透明底 + 阴影，通栏衬底纯属没裁干净的冗余——
+   * 宿主背景收到胶囊轮廓（此处即透明），内容从胶囊两侧自然透出。 */
+  background:transparent;
 }
 
 .aw-rx-toolbar-overlay .aw-structured-revise-toolbar{

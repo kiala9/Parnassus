@@ -2794,4 +2794,24 @@ describe('SectionPanel rewrite toolbar placement', () => {
     expect(host).toHaveAttribute('data-rewrite-placement', 'overlay')
     expect(host).toHaveAttribute('data-anchored', 'false')
   })
+
+  it('overlay host keeps no full-width scrim behind the self-sufficient rx capsule', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { dirname, join } = await import('node:path')
+    const { fileURLToPath } = await import('node:url')
+    const cssText = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        '..', '..', '..', 'styles', 'p1-additions.css',
+      ),
+      'utf8',
+    )
+    // rx 胶囊自带底 + 阴影，宿主不再垫通栏长方形
+    expect(cssText).toMatch(
+      /\.aw-rx-toolbar-overlay\s*\{[^}]*background:\s*transparent/s,
+    )
+    expect(cssText).not.toMatch(
+      /\.aw-rx-toolbar-overlay\s*\{[^}]*background:\s*color-mix/s,
+    )
+  })
 })
