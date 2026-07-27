@@ -93,10 +93,12 @@ function TriggerSurface({ anchors }: { anchors: readonly CommentOverlayAnchor[] 
 function Harness({
   anchors,
   railOpen = false,
+  rewriteToolbarSide = null,
   scopeKey = '4:3',
 }: {
   anchors: readonly CommentOverlayAnchor[]
   railOpen?: boolean
+  rewriteToolbarSide?: 'above' | 'below' | null
   scopeKey?: string
 }) {
   const deckRef = useRef<HTMLDivElement | null>(null)
@@ -111,6 +113,13 @@ function Harness({
           <div className="aw-slide-grid">
             <div className="aw-section-canvas" data-testid="scroll-owner">
               <TriggerSurface anchors={anchors} />
+              {rewriteToolbarSide ? (
+                <div
+                  className="aw-rx-toolbar-host aw-rx-toolbar-anchored"
+                  data-anchored="true"
+                  data-anchor-side={rewriteToolbarSide}
+                />
+              ) : null}
             </div>
             <aside
               className="aw-comment-rail"
@@ -364,6 +373,56 @@ describe('CommentOverlayProvider lifetime and replacement', () => {
     expect(panel()).not.toBeNull()
     expect(panel()).toHaveAttribute('data-placement', 'floating')
     expect(panel()).toHaveStyle({ top: '188px' })
+  })
+
+  it.each([
+    { toolbarSide: 'below' as const, panelSide: 'above', top: '92px' },
+    { toolbarSide: 'above' as const, panelSide: 'below', top: '308px' },
+  ])(
+    'keeps the hover card on the side opposite an anchored $toolbarSide rewrite toolbar',
+    ({ toolbarSide, panelSide, top }) => {
+      const anchors = [anchor('A', [domRect(100, 280, 120, 20)])]
+      render(
+        <Harness
+          anchors={anchors}
+          rewriteToolbarSide={toolbarSide}
+        />,
+      )
+
+      fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 290 })
+
+      expect(panel()).toHaveAttribute('data-placement', panelSide)
+      expect(panel()).toHaveStyle({ top })
+    },
+  )
+
+  it('suppresses the hover card instead of clipping it into the remaining opposite-side space', () => {
+    const anchors = [anchor('A', [domRect(100, 120, 120, 20)])]
+    render(<Harness anchors={anchors} rewriteToolbarSide="below" />)
+
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 130 })
+
+    expect(panel()).toBeNull()
+  })
+
+  it('reflows an open hover card when an anchored rewrite toolbar mounts', async () => {
+    const anchors = [anchor('A', [domRect(100, 280, 120, 20)])]
+    render(<Harness anchors={anchors} />)
+    fireEvent.pointerEnter(screen.getByTestId('origin-A'), { clientY: 290 })
+    expect(panel()).toHaveAttribute('data-placement', 'below')
+
+    const toolbar = document.createElement('div')
+    toolbar.className = 'aw-rx-toolbar-host aw-rx-toolbar-anchored'
+    toolbar.dataset.anchored = 'true'
+    toolbar.dataset.anchorSide = 'below'
+    screen.getByTestId('scroll-owner').append(toolbar)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    advance(16)
+
+    expect(panel()).toHaveAttribute('data-placement', 'above')
+    expect(panel()).toHaveStyle({ top: '92px' })
   })
 
   it('invalidates the transient panel when the draft revision scope changes', () => {

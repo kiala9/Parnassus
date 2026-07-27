@@ -62,6 +62,7 @@ const PANEL_MAX_WIDTH = 365
 const PANEL_MIN_WIDTH = 220
 const PANEL_GAP = 8
 const PANEL_INSET = 12
+const REWRITE_TOOLBAR_SELECTOR = '.aw-rx-toolbar-host'
 
 const CommentOverlayContext = createContext<CommentOverlayApi | null>(null)
 
@@ -133,6 +134,17 @@ function visibleRailRightBoundary(owner: HTMLElement): number | null {
   if ((!immersive && !overlayOpen) || style.display === 'none') return null
   const rect = rail.getBoundingClientRect()
   return rect.width > 0 ? rect.left : null
+}
+
+type AnchoredSide = 'below' | 'above'
+
+function occupiedRewriteToolbarSide(owner: HTMLElement): AnchoredSide | null {
+  const canvas = owner.closest<HTMLElement>('.aw-section-canvas')
+  const toolbar = canvas?.querySelector<HTMLElement>(
+    `${REWRITE_TOOLBAR_SELECTOR}[data-anchored="true"]`,
+  )
+  const side = toolbar?.dataset.anchorSide
+  return side === 'below' || side === 'above' ? side : null
 }
 
 export function useOptionalCommentOverlay(): CommentOverlayApi | null {
@@ -479,23 +491,53 @@ export function CommentOverlayProvider({
     }
     const width = Math.min(PANEL_MAX_WIDTH, availableWidth)
     panel.style.width = `${width}px`
+    const below = fragment.bottom + PANEL_GAP
+    const roomBelow = bottomBound - below
+    const roomAbove = fragment.top - PANEL_GAP - topBound
+    const occupiedToolbarSide = occupiedRewriteToolbarSide(owner)
+    // The persistent rewrite controls own one vertical side of the semantic
+    // anchor. Keep the transient comment on the other side, but never crush
+    // the card into a partial-height sliver when that side has no room.
+    const requiredSide: AnchoredSide | null =
+      occupiedToolbarSide === 'below'
+        ? 'above'
+        : occupiedToolbarSide === 'above'
+          ? 'below'
+          : null
+    const requiredRoom =
+      requiredSide === 'below'
+        ? roomBelow
+        : requiredSide === 'above'
+          ? roomAbove
+          : availableHeight
     panel.style.maxHeight = `${availableHeight}px`
     const height = Math.min(panel.getBoundingClientRect().height, availableHeight)
-    const below = fragment.bottom + PANEL_GAP
+    if (requiredSide && requiredRoom < height) {
+      reportPlacementFailure(
+        current.issueId,
+        `insufficient ${requiredSide} space opposite rewrite toolbar`,
+      )
+      invalidateAll()
+      return
+    }
     const above = fragment.top - PANEL_GAP - height
     const fitsBelow = below + height <= bottomBound
     const fitsAbove = above >= topBound
     let side: PanelPlacement['side']
     let top: number
-    if (fitsBelow) {
+    if (requiredSide === 'below') {
+      side = 'below'
+      top = below
+    } else if (requiredSide === 'above') {
+      side = 'above'
+      top = above
+    } else if (fitsBelow) {
       side = 'below'
       top = below
     } else if (fitsAbove) {
       side = 'above'
       top = above
     } else {
-      const roomBelow = bottomBound - below
-      const roomAbove = fragment.top - PANEL_GAP - topBound
       const preferredTop = roomBelow >= roomAbove ? below : above
       top = Math.max(topBound, Math.min(preferredTop, bottomBound - height))
       side = 'floating'
@@ -551,10 +593,41 @@ export function CommentOverlayProvider({
     if (volumeCard) observer?.observe(volumeCard)
     const rail = owner.closest('.aw-slide-grid')?.querySelector<HTMLElement>('.aw-comment-rail')
     if (rail) observer?.observe(rail)
+    const toolbarObserver =
+      canvas && typeof MutationObserver === 'function'
+        ? new MutationObserver((records) => {
+            const toolbarChanged = records.some((record) => {
+              if (record.type === 'attributes') {
+                return (
+                  record.target instanceof Element
+                  && record.target.matches(REWRITE_TOOLBAR_SELECTOR)
+                )
+              }
+              return [...record.addedNodes, ...record.removedNodes].some(
+                (node) =>
+                  node instanceof Element
+                  && (
+                    node.matches(REWRITE_TOOLBAR_SELECTOR)
+                    || node.querySelector(REWRITE_TOOLBAR_SELECTOR) !== null
+                  ),
+              )
+            })
+            if (toolbarChanged) onGeometryChange()
+          })
+        : null
+    if (toolbarObserver && canvas) {
+      toolbarObserver.observe(canvas, {
+        attributes: true,
+        attributeFilter: ['data-anchored', 'data-anchor-side'],
+        childList: true,
+        subtree: true,
+      })
+    }
     return () => {
       owner.removeEventListener('scroll', onGeometryChange)
       window.removeEventListener('resize', onGeometryChange)
       observer?.disconnect()
+      toolbarObserver?.disconnect()
     }
   }, [deckRef, schedulePlacement, visible?.generation, visible?.issueId, visible?.closing])
 
