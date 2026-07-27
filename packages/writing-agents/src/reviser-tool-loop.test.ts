@@ -25,6 +25,7 @@ import {
 } from "@muses/writing-core";
 import type { AuditIssue, RouteSpec } from "@muses/writing-contracts";
 import {
+  defaultReviserBoundsForToolMode,
   runReviserToolLoop,
   type ReviserToolLoopInput,
 } from "./reviser-tool-loop.js";
@@ -800,5 +801,34 @@ describe("runReviserToolLoop — conversation fidelity (anti duplicate-insert)",
     expect(system).toContain("keyResults");
     expect(system).not.toContain("semantic_codex_entries");
     expect(system).not.toContain("data.currentLocation");
+  });
+});
+
+describe("reviser tool-loop bounds by mode", () => {
+  it("gives semantic mode room for point-by-point rewriting", () => {
+    // Semantic edits are one-per-round by CAS, not by convention: a second
+    // mutation in the same round carries a stale baselineRevision and is
+    // rejected. So rounds — not maxEditOps — cap how many fields can be
+    // rewritten, and the follow-through clauses need more than 7.
+    const bounds = defaultReviserBoundsForToolMode("semantic");
+    expect(bounds.maxRounds).toBe(15);
+    expect(defaultReviserBoundsForToolMode("semantic_codex_entries").maxRounds).toBe(15);
+  });
+
+  it("leaves range mode at its original ceiling", () => {
+    // Range mode can batch several edits per round, so rounds were never the
+    // binding constraint there.
+    expect(defaultReviserBoundsForToolMode("range").maxRounds).toBe(8);
+  });
+
+  it("scales the semantic wall clock with the round budget", () => {
+    // e11: rounds x thinking time hits the total wall clock. Reasoning effort
+    // turns semantic rounds from seconds into tens of seconds, so a doubled
+    // round budget must not run into the old ceiling.
+    const range = defaultReviserBoundsForToolMode("range");
+    const semantic = defaultReviserBoundsForToolMode("semantic");
+    expect(semantic.wallClockMs).toBeGreaterThanOrEqual(range.wallClockMs * 2);
+    expect(semantic.wallClockMs / semantic.maxRounds)
+      .toBeGreaterThanOrEqual(range.wallClockMs / range.maxRounds);
   });
 });

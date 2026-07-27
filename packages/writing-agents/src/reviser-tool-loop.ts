@@ -68,6 +68,38 @@ export const DEFAULT_REVISER_TOOL_LOOP_BOUNDS: ReviserToolLoopBounds = {
   maxTextOnlyNudges: 2,
 };
 
+/**
+ * Semantic modes get a bigger round budget than range mode, and the two knobs
+ * below move together.
+ *
+ * Why rounds and not maxEditOps: a semantic mutation is one-per-round by
+ * construction, not by convention — the two-phase CAS rejects a second call in
+ * the same round because its baselineRevision is already stale
+ * (semantic-edit-tool.ts). So `maxRounds - 1` (finish takes one) is the real
+ * ceiling on how many fields a session can rewrite, and maxEditOps: 16 is
+ * unreachable there. At 8 rounds that was 7 edits — under it as soon as the
+ * prompt asks for point-by-point rewriting of a multi-part suggestion.
+ *
+ * Why the wall clock moves with it: rounds x thinking time is what hits the
+ * total budget (e11). Reasoning effort turns a semantic round from seconds into
+ * tens of seconds, so doubling the round budget under the old 600s ceiling
+ * would just trade `max_rounds` for `timeout`. **Raise both or neither** — the
+ * per-round budget (wallClockMs / maxRounds) must never shrink.
+ */
+export const SEMANTIC_REVISER_TOOL_LOOP_BOUNDS: ReviserToolLoopBounds = {
+  ...DEFAULT_REVISER_TOOL_LOOP_BOUNDS,
+  maxRounds: 15,
+  wallClockMs: 1_200_000,
+};
+
+export function defaultReviserBoundsForToolMode(
+  mode: ReviserToolMode,
+): ReviserToolLoopBounds {
+  return mode === "range"
+    ? DEFAULT_REVISER_TOOL_LOOP_BOUNDS
+    : SEMANTIC_REVISER_TOOL_LOOP_BOUNDS;
+}
+
 export type ReviserToolLoopFailureCode =
   | "no_tool_calls"
   | "max_rounds"
@@ -122,8 +154,9 @@ export async function runReviserToolLoop(
   if (!toolHost) {
     throw new Error("runReviserToolLoop: ctx.toolHost is required");
   }
+  const toolMode = detectReviserToolMode(toolHost);
   const bounds: ReviserToolLoopBounds = {
-    ...DEFAULT_REVISER_TOOL_LOOP_BOUNDS,
+    ...defaultReviserBoundsForToolMode(toolMode),
     ...boundsOverride,
   };
 
@@ -134,7 +167,6 @@ export async function runReviserToolLoop(
 
   // Deliberately ignores ctx.continuationFrom: tool-loop revisions never
   // continue a partial assistant text stream (spec review checklist).
-  const toolMode = detectReviserToolMode(toolHost);
   const messages: AgentMessage[] = [
     {
       role: "system",
@@ -391,7 +423,7 @@ function describeToolCalls(calls: readonly ToolCall[]): string {
     .join("\n\n");
 }
 
-type ReviserToolMode = "range" | "semantic" | "semantic_codex_entries";
+export type ReviserToolMode = "range" | "semantic" | "semantic_codex_entries";
 
 /** Scalar character fields writable via write_field (mirrors contracts whitelist). */
 const CODEX_CHARACTER_FIELD_LIST =
