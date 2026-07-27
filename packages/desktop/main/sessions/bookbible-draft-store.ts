@@ -1286,6 +1286,74 @@ export class BookBibleDraftStore {
    * Mark `index` as the new final. If a prior final existed, demote it to
    * 'superseded'. Both writes update their JSON files + the tracker.
    */
+  /** Rename one revision. Labels are how the author finds a version again,
+   *  so a blank one is rejected rather than stored. */
+  renameRevision(bookRoot: string, index: number, revision: number, label: string): void {
+    const trimmed = label.trim()
+    if (trimmed.length === 0) {
+      throw new Error('BookBibleDraftStore: 版本名不能为空')
+    }
+    this.updateRevision(bookRoot, index, revision, (current) => ({
+      ...current,
+      label: trimmed,
+    }))
+  }
+
+  /**
+   * Delete one revision permanently.
+   *
+   * Version numbers are identities, not positions: survivors keep their
+   * numbers and the sequence is allowed to have holes. Every guard here exists
+   * to stop a purge from destroying something the author cannot get back.
+   */
+  purgeRevision(bookRoot: string, index: number, revision: number): void {
+    const draft = this.read(bookRoot, index)
+    if (!draft) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
+    const revisions = draft.revisions ?? []
+    const target = revisions.find((current) => current.version === revision)
+    if (!target) throw new Error(`BookBibleDraftStore: revision ${revision} not found`)
+
+    if (revisions.length <= 1) {
+      throw new Error('BookBibleDraftStore: 这是最后一版，无法清除')
+    }
+    if (draft.finalRevision === revision) {
+      throw new Error('BookBibleDraftStore: 终稿版本无法清除，请先取消终稿再试')
+    }
+    // Unsaved edits live in the sidecar and are keyed to a base revision.
+    // Purging that base would silently take them with it.
+    const sidecar = this.readWorkingSidecar(bookRoot, index)
+    if (sidecar && sidecar.baseRevision === revision) {
+      throw new Error(
+        'BookBibleDraftStore: 该版本上有未保存的草稿编辑，请先保存或放弃后再清除',
+      )
+    }
+
+    const survivors = revisions.filter((current) => current.version !== revision)
+    const newest = survivors[survivors.length - 1]!
+    const activeRevision = draft.activeRevision === revision
+      ? newest.version
+      : draft.activeRevision ?? newest.version
+    const activeRev = survivors.find((current) => current.version === activeRevision) ?? newest
+
+    const revisionStates = { ...(draft.revisionStates ?? {}) }
+    delete revisionStates[revision]
+
+    const { revisionStates: _dropped, ...rest } = draft
+    this.write(bookRoot, {
+      ...rest,
+      revisions: survivors,
+      activeRevision: activeRev.version,
+      architectOutput: attachRawResponse(
+        editableContent(parseDraftContent(activeRev.content)),
+        draft.rawResponse,
+      ),
+      auditReport: activeRev.auditReport ?? null,
+      // Omit the key entirely when empty — exactOptionalPropertyTypes rejects
+      // an explicit undefined here.
+      ...(Object.keys(revisionStates).length > 0 ? { revisionStates } : {}),
+    })
+  }
+
   markFinal(bookRoot: string, index: number): void {
     const target = this.read(bookRoot, index)
     if (!target) throw new Error(`BookBibleDraftStore: draft ${index} not readable`)

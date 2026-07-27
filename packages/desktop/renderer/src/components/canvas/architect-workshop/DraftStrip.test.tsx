@@ -287,6 +287,78 @@ describe('DraftStrip active version drawer', () => {
     expect(within(finalRow).getByText('终')).toHaveClass('aw-version-final-mark')
   })
 
+  describe('version row context menu', () => {
+    it('opens a menu on right-click with rename / final / purge', () => {
+      renderDrawer()
+
+      fireEvent.contextMenu(screen.getByRole('option', { name: /v1.*初次架构/ }))
+
+      const menu = document.querySelector('.context-menu')
+      expect(menu).not.toBeNull()
+      expect(within(menu as HTMLElement).getByText('重命名')).toBeInTheDocument()
+      expect(within(menu as HTMLElement).getByText('设为终稿')).toBeInTheDocument()
+      expect(within(menu as HTMLElement).getByText('清除')).toBeInTheDocument()
+      // Reuses the shared sidebar menu skin rather than inventing a third look.
+      expect(document.querySelector('.context-menu-backdrop')).not.toBeNull()
+      expect(menu!.querySelector('.context-menu-item-danger')).not.toBeNull()
+    })
+
+    it('renames through an inline row, never window.prompt', () => {
+      const onRenameRevision = vi.fn()
+      renderDrawer({ onRenameRevision })
+
+      fireEvent.contextMenu(screen.getByRole('option', { name: /v1.*初次架构/ }))
+      fireEvent.click(screen.getByText('重命名'))
+      const input = screen.getByLabelText('重命名版本')
+      fireEvent.change(input, { target: { value: '开局版' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+
+      expect(onRenameRevision).toHaveBeenCalledWith(1, '开局版')
+    })
+
+    it('disables 设为终稿 on the revision that already is final', () => {
+      renderDrawer()
+
+      fireEvent.contextMenu(screen.getByRole('option', { name: /v2.*大江夜涉/ }))
+
+      const item = screen.getByText('设为终稿').closest('button')
+      expect(item).toBeDisabled()
+    })
+
+    it('purges after confirmation and names the version in the prompt', () => {
+      const onPurgeRevision = vi.fn()
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+      renderDrawer({ onPurgeRevision })
+
+      fireEvent.contextMenu(screen.getByRole('option', { name: /v1.*初次架构/ }))
+      fireEvent.click(screen.getByText('清除'))
+
+      expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('初次架构'))
+      expect(onPurgeRevision).toHaveBeenCalledWith(1)
+      confirmSpy.mockRestore()
+    })
+
+    it('does nothing when the purge confirmation is cancelled', () => {
+      const onPurgeRevision = vi.fn()
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      renderDrawer({ onPurgeRevision })
+
+      fireEvent.contextMenu(screen.getByRole('option', { name: /v1.*初次架构/ }))
+      fireEvent.click(screen.getByText('清除'))
+
+      expect(onPurgeRevision).not.toHaveBeenCalled()
+      confirmSpy.mockRestore()
+    })
+
+    it('offers no menu while a run owns the draft', () => {
+      renderDrawer({ actionsDisabled: true })
+
+      fireEvent.contextMenu(screen.getByRole('option', { name: /v1.*初次架构/ }))
+
+      expect(document.querySelector('.context-menu')).toBeNull()
+    })
+  })
+
   it('switches revision rows and saves the working edit through the inline naming row', () => {
     // Regression: this used to go through window.prompt(), which is a no-op
     // in Electron renderers (returns null) — the button was silently dead in
@@ -640,4 +712,5 @@ describe('DraftStrip FLIP motion', () => {
     })
     expect(screen.getByRole('tab', { name: '草稿 12' }).scrollIntoView).not.toHaveBeenCalled()
   })
+
 })

@@ -117,6 +117,10 @@ export interface DraftStripProps {
   finalRevisionForActive?: number | undefined
   hasWorkingDraftForActive?: boolean
   onSwitchRevision?: (version: number) => void
+  /** Version-row context menu actions. Absent ⇒ that entry is not offered. */
+  onRenameRevision?: (version: number, label: string) => void
+  onPurgeRevision?: (version: number) => void
+  onSetFinalRevision?: (version: number) => void
   onCommitFork?: (label: string) => void
   /** Whether forking is currently possible (user has working changes). */
   canFork?: boolean
@@ -140,6 +144,9 @@ export function DraftStrip({
   finalRevisionForActive,
   hasWorkingDraftForActive,
   onSwitchRevision,
+  onRenameRevision,
+  onPurgeRevision,
+  onSetFinalRevision,
   onCommitFork,
   canFork,
   actionsDisabled,
@@ -308,6 +315,37 @@ export function DraftStrip({
   // Inline naming state — window.prompt() is a no-op in Electron renderers
   // (returns null immediately), which left this button silently dead.
   const [forkLabelDraft, setForkLabelDraft] = useState<string | null>(null)
+  // Version-row context menu. Fixed-positioned like the sidebar session menu,
+  // clamped to the viewport so a right-edge click stays on screen.
+  const [rowMenu, setRowMenu] = useState<
+    { version: number; label: string; x: number; y: number } | null
+  >(null)
+  const [renamingVersion, setRenamingVersion] = useState<number | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+
+  const openRowMenu = useCallback(
+    (e: React.MouseEvent, revision: { version: number; label: string }) => {
+      e.preventDefault()
+      if (actionsDisabled) return
+      const menuWidth = 132
+      const menuHeight = 116
+      setRowMenu({
+        version: revision.version,
+        label: revision.label,
+        x: Math.min(e.clientX, window.innerWidth - menuWidth - 8),
+        y: Math.min(e.clientY, window.innerHeight - menuHeight - 8),
+      })
+    },
+    [actionsDisabled],
+  )
+
+  const submitRename = useCallback(() => {
+    const version = renamingVersion
+    const next = renameDraft.trim()
+    setRenamingVersion(null)
+    if (version === null || next.length === 0) return
+    onRenameRevision?.(version, next)
+  }, [onRenameRevision, renameDraft, renamingVersion])
   useEffect(() => {
     setForkLabelDraft(null)
   }, [activeIndex])
@@ -504,6 +542,24 @@ export function DraftStrip({
                         const revisionFormatBlocked = isFormatBlockedStatus(
                           revision.formatReport?.status,
                         )
+                        if (renamingVersion === revision.version) {
+                          return (
+                            <input
+                              key={revision.version}
+                              className="aw-version-fork-input"
+                              value={renameDraft}
+                              autoFocus
+                              aria-label="重命名版本"
+                              onFocus={(e) => e.currentTarget.select()}
+                              onChange={(e) => setRenameDraft(e.currentTarget.value)}
+                              onBlur={submitRename}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') submitRename()
+                                if (e.key === 'Escape') setRenamingVersion(null)
+                              }}
+                            />
+                          )
+                        }
                         return (
                           <button
                             key={revision.version}
@@ -511,6 +567,7 @@ export function DraftStrip({
                             role="option"
                             aria-selected={isCurrent}
                             className={`aw-version-row${isCurrent ? ' is-current' : ''}${isFinal ? ' is-final' : ''}${revisionFormatBlocked ? ' has-format-issue' : ''}`}
+                            onContextMenu={(e) => openRowMenu(e, revision)}
                             onKeyDown={(e) => handleRowKeyDown(e, revisionIndex)}
                             onClick={() => {
                               if (actionsDisabled || isCurrent) return
@@ -538,6 +595,60 @@ export function DraftStrip({
                         )
                       })}
                     </div>
+                    {rowMenu && (
+                      <>
+                        <div
+                          className="context-menu-backdrop"
+                          onClick={() => setRowMenu(null)}
+                        />
+                        <div
+                          className="context-menu"
+                          role="menu"
+                          style={{ left: rowMenu.x, top: rowMenu.y }}
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="context-menu-item"
+                            onClick={() => {
+                              setRenameDraft(rowMenu.label)
+                              setRenamingVersion(rowMenu.version)
+                              setRowMenu(null)
+                            }}
+                          >
+                            重命名
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="context-menu-item"
+                            disabled={rowMenu.version === drawerFinalRevision}
+                            onClick={() => {
+                              const version = rowMenu.version
+                              setRowMenu(null)
+                              onSetFinalRevision?.(version)
+                            }}
+                          >
+                            设为终稿
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="context-menu-item context-menu-item-danger"
+                            onClick={() => {
+                              const { version, label } = rowMenu
+                              setRowMenu(null)
+                              if (!window.confirm(
+                                `清除版本「${label}」？此操作不可撤销。`,
+                              )) return
+                              onPurgeRevision?.(version)
+                            }}
+                          >
+                            清除
+                          </button>
+                        </div>
+                      </>
+                    )}
                     <footer className="aw-version-foot">
                       {forkLabelDraft !== null ? (
                         <div className="aw-version-fork-naming">

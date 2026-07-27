@@ -1942,6 +1942,58 @@ function ArchitectWorkshopBody({
             onCommitFork={(label) => {
               void commitManualEdit(label, 'fork')
             }}
+            onRenameRevision={(version, label) => {
+              if (activeIndex === null) return
+              void (async () => {
+                try {
+                  await window.muses?.pipeline.renameBookBibleRevision({
+                    bookId,
+                    draftIndex: activeIndex,
+                    revision: version,
+                    label,
+                  })
+                  invalidateDraft(activeIndex)
+                  const next = await openDraft(activeIndex, { force: true })
+                  applyActiveDraftIfCurrent(activeIndex, next)
+                } catch (error) {
+                  console.warn('renameBookBibleRevision failed:', error)
+                }
+              })()
+            }}
+            onPurgeRevision={(version) => {
+              if (activeIndex === null) return
+              void (async () => {
+                try {
+                  await window.muses?.pipeline.purgeBookBibleRevision({
+                    bookId,
+                    draftIndex: activeIndex,
+                    revision: version,
+                  })
+                  invalidateDraft(activeIndex)
+                  const next = await openDraft(activeIndex, { force: true })
+                  applyActiveDraftIfCurrent(activeIndex, next)
+                } catch (error) {
+                  // Store guards (last revision / final / stranded sidecar)
+                  // surface here — the user must be told why nothing happened.
+                  const message = error instanceof Error ? error.message : String(error)
+                  dispatch({ type: 'RUN_FAIL', error: `清除版本失败：${message}` })
+                }
+              })()
+            }}
+            onSetFinalRevision={(version) => {
+              if (activeIndex === null) return
+              void (async () => {
+                try {
+                  await window.muses?.pipeline.setBookBibleFinal(bookId, activeIndex, version)
+                  invalidateDraft(activeIndex)
+                  const next = await openDraft(activeIndex, { force: true })
+                  applyActiveDraftIfCurrent(activeIndex, next)
+                } catch (error) {
+                  const message = error instanceof Error ? error.message : String(error)
+                  dispatch({ type: 'RUN_FAIL', error: `设为终稿失败：${message}` })
+                }
+              })()
+            }}
             canFork={editState.mode === 'working' && hasDirtyFields}
             actionsDisabled={isRunning && !isSaving}
             saveInFlight={isSaving}

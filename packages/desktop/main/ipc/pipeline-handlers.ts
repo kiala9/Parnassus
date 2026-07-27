@@ -3463,6 +3463,54 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:rename-bookbible-revision',
+    async (
+      _event,
+      input: IpcRequest['pipeline:rename-bookbible-revision'],
+    ): Promise<IpcResponse['pipeline:rename-bookbible-revision']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      bookBibleDraftStore.renameRevision(
+        current.summary.path,
+        input.draftIndex,
+        input.revision,
+        input.label,
+      )
+      const draft = bookBibleDraftStore.read(current.summary.path, input.draftIndex)
+      broadcastForHandler(null, 'event:bookbible-revisions-changed', {
+        bookId: input.bookId,
+        index: input.draftIndex,
+        activeRevision: draft?.activeRevision ?? input.revision,
+      })
+      return { ok: true }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:purge-bookbible-revision',
+    async (
+      _event,
+      input: IpcRequest['pipeline:purge-bookbible-revision'],
+    ): Promise<IpcResponse['pipeline:purge-bookbible-revision']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      // Every guard (last revision, final revision, stranded sidecar) lives in
+      // the store so the rules hold for any caller, not just this handler.
+      bookBibleDraftStore.purgeRevision(
+        current.summary.path,
+        input.draftIndex,
+        input.revision,
+      )
+      const draft = bookBibleDraftStore.read(current.summary.path, input.draftIndex)
+      const activeRevision = draft?.activeRevision ?? 1
+      broadcastForHandler(null, 'event:bookbible-revisions-changed', {
+        bookId: input.bookId,
+        index: input.draftIndex,
+        activeRevision,
+      })
+      return { ok: true, activeRevision }
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:set-bookbible-final',
     async (
       _event,

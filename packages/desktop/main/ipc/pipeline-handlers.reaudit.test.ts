@@ -8509,4 +8509,86 @@ describe('AbortController hard abort (P3-2-1.5)', () => {
 
     expect(elapsedMs).toBeLessThan(200)
   })
+
+  describe('revision rename / purge IPC (version picker menu)', () => {
+    function seedTwo(): void {
+      const content = v2ContentFixture()
+      bookBibleDraftStore.write(tmpRoot, {
+        index: 1,
+        architectOutput: content,
+        auditReport: null,
+        status: 'pending',
+        createdAt: '2026-07-27T00:00:00.000Z',
+        revisions: [
+          { version: 1, label: '初稿', content, createdAt: '2026-07-27T00:00:00.000Z', source: 'architect' },
+          { version: 2, label: '第二版', content, createdAt: '2026-07-27T01:00:00.000Z', source: 'manual' },
+        ],
+        activeRevision: 2,
+      })
+    }
+
+    it('renames a revision and broadcasts the change', async () => {
+      seedTwo()
+      registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+
+      await handlers.get('pipeline:rename-bookbible-revision')!({}, {
+        bookId,
+        draftIndex: 1,
+        revision: 1,
+        label: '开局版',
+      })
+
+      expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisions?.[0]?.label).toBe('开局版')
+      expect(fakeBroadcast).toHaveBeenCalledWith(
+        null,
+        'event:bookbible-revisions-changed',
+        expect.objectContaining({ bookId, index: 1 }),
+      )
+    })
+
+    it('rejects a blank rename', async () => {
+      seedTwo()
+      registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+
+      await expect(handlers.get('pipeline:rename-bookbible-revision')!({}, {
+        bookId,
+        draftIndex: 1,
+        revision: 1,
+        label: '  ',
+      })).rejects.toThrow(/空/)
+    })
+
+    it('purges a revision and reports the surviving active one', async () => {
+      seedTwo()
+      registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+
+      const result = await handlers.get('pipeline:purge-bookbible-revision')!({}, {
+        bookId,
+        draftIndex: 1,
+        revision: 2,
+      })
+
+      expect(result).toEqual({ ok: true, activeRevision: 1 })
+      expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisions?.map((r) => r.version)).toEqual([1])
+      expect(fakeBroadcast).toHaveBeenCalledWith(
+        null,
+        'event:bookbible-revisions-changed',
+        expect.objectContaining({ bookId, index: 1, activeRevision: 1 }),
+      )
+    })
+
+    it('surfaces the store guard when the target is the final revision', async () => {
+      seedTwo()
+      bookBibleDraftStore.markRevisionFinal(tmpRoot, 1, 2)
+      registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+
+      await expect(handlers.get('pipeline:purge-bookbible-revision')!({}, {
+        bookId,
+        draftIndex: 1,
+        revision: 2,
+      })).rejects.toThrow(/终稿/)
+      expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisions).toHaveLength(2)
+    })
+  })
+
 })

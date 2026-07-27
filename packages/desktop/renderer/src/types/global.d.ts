@@ -128,6 +128,12 @@ declare global {
           revision?: number,
           mode?: 'foundation' | 'auto',
         ) => Promise<void>
+        renameBookBibleRevision: (
+          input: IpcRequest['pipeline:rename-bookbible-revision'],
+        ) => Promise<IpcResponse['pipeline:rename-bookbible-revision']>
+        purgeBookBibleRevision: (
+          input: IpcRequest['pipeline:purge-bookbible-revision'],
+        ) => Promise<IpcResponse['pipeline:purge-bookbible-revision']>
         setBookBibleFinal: (
           bookId: string,
           draftIndex: number,
@@ -617,6 +623,7 @@ declare global {
         ) => () => void
         onBookBibleSectionCompleted: (cb: (p: RendererEvents['event:bookbible-section-completed']) => void) => () => void
         onBookBibleSectionProgress: (cb: (p: RendererEvents['event:bookbible-section-progress']) => void) => () => void
+        onBookBibleRevisionsChanged: (cb: (p: RendererEvents['event:bookbible-revisions-changed']) => void) => () => void
         onBookBibleRunStage: (cb: (p: RendererEvents['event:bookbible-run-stage']) => void) => () => void
         onBookBibleMarkerUpdated: (
           cb: (p: RendererEvents['event:bookbible-marker-updated']) => void,

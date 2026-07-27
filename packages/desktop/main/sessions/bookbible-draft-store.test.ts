@@ -840,4 +840,125 @@ describe('BookBibleDraftStore', () => {
       expect(store.listStrict(tmp)).toEqual(store.list(tmp))
     })
   })
+
+  describe('revision rename / purge (version picker menu)', () => {
+    let store: BookBibleDraftStore
+
+    beforeEach(() => {
+      store = new BookBibleDraftStore()
+    })
+
+    function seedThreeRevisions(root: string): void {
+      store.write(root, makeV2Draft(1))
+      const base = store.read(root, 1)!
+      const content = base.architectOutput as BookBibleDraft['architectOutput']
+      for (const version of [2, 3]) {
+        store.appendRevision(root, 1, {
+          version,
+          label: `第 ${version} 版`,
+          content: content as never,
+          createdAt: `2026-07-2${version}T00:00:00.000Z`,
+          source: 'manual',
+        })
+      }
+    }
+
+    it('renames a revision label', () => {
+      const root = mkdtempSync(join(tmpdir(), 'bb-rename-'))
+      seedThreeRevisions(root)
+
+      store.renameRevision(root, 1, 2, '  定稿候选  ')
+
+      const draft = store.read(root, 1)!
+      expect(draft.revisions?.find((r) => r.version === 2)?.label).toBe('定稿候选')
+    })
+
+    it('rejects a blank rename instead of storing an unnamed version', () => {
+      const root = mkdtempSync(join(tmpdir(), 'bb-rename-blank-'))
+      seedThreeRevisions(root)
+
+      expect(() => store.renameRevision(root, 1, 2, '   ')).toThrow(/空/)
+      expect(store.read(root, 1)!.revisions?.find((r) => r.version === 2)?.label)
+        .toBe('第 2 版')
+    })
+
+    it('purges a revision without renumbering the survivors', () => {
+      const root = mkdtempSync(join(tmpdir(), 'bb-purge-'))
+      seedThreeRevisions(root)
+
+      store.purgeRevision(root, 1, 2)
+
+      const draft = store.read(root, 1)!
+      // Holes are allowed: version numbers are identities, not positions.
+      expect(draft.revisions?.map((r) => r.version)).toEqual([1, 3])
+    })
+
+    it('refuses to purge the only remaining revision', () => {
+      const root = mkdtempSync(join(tmpdir(), 'bb-purge-last-'))
+      store.write(root, makeV2Draft(1))
+
+      expect(() => store.purgeRevision(root, 1, 1)).toThrow(/最后一版|唯一/)
+      expect(store.read(root, 1)!.revisions).toHaveLength(1)
+    })
+
+    it('refuses to purge the final revision', () => {
+      const root = mkdtempSync(join(tmpdir(), 'bb-purge-final-'))
+      seedThreeRevisions(root)
+      store.markRevisionFinal(root, 1, 3)
+
+      expect(() => store.purgeRevision(root, 1, 3)).toThrow(/终稿/)
+      expect(store.read(root, 1)!.revisions).toHaveLength(3)
+    })
+
+    it('repoints active at the newest survivor when the active revision is purged', () => {
+      const root = mkdtempSync(join(tmpdir(), 'bb-purge-active-'))
+      seedThreeRevisions(root)
+      expect(store.read(root, 1)!.activeRevision).toBe(3)
+
+      store.purgeRevision(root, 1, 3)
+
+      const draft = store.read(root, 1)!
+      expect(draft.activeRevision).toBe(2)
+      expect(draft.revisions?.map((r) => r.version)).toEqual([1, 2])
+    })
+
+    it('drops the purged revision states with it', () => {
+      const root = mkdtempSync(join(tmpdir(), 'bb-purge-states-'))
+      seedThreeRevisions(root)
+      store.update(root, 1, {
+        revisionStates: {
+          2: { markerIssueStates: { 'mk-1': 'accepted' } },
+          3: { markerIssueStates: { 'mk-2': 'open' } },
+        },
+      } as never)
+
+      store.purgeRevision(root, 1, 2)
+
+      const states = store.read(root, 1)!.revisionStates ?? {}
+      expect(states[2]).toBeUndefined()
+      expect(states[3]).toBeDefined()
+    })
+
+    it('refuses to purge a revision the working sidecar is based on', () => {
+      // Silently dropping it would take unsaved edits with it.
+      const root = mkdtempSync(join(tmpdir(), 'bb-purge-sidecar-'))
+      seedThreeRevisions(root)
+      const draft = store.read(root, 1)!
+      // A sidecar can only be based on the active revision, so that is the one
+      // a purge would strand.
+      store.writeWorkingSidecar(root, 1, {
+        baseRevision: draft.activeRevision!,
+        content: draft.architectOutput as never,
+        dirtyFields: [],
+        updatedAt: '2026-07-27T00:00:00.000Z',
+        clientSessionId: 'session-x',
+        saveSeq: 1,
+      })
+
+      expect(() => store.purgeRevision(root, 1, draft.activeRevision!))
+        .toThrow(/未保存|草稿编辑/)
+      expect(store.read(root, 1)!.revisions).toHaveLength(3)
+    })
+  })
+
 })
