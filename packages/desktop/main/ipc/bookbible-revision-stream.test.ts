@@ -627,6 +627,152 @@ describe('bookbible native reviser coordinator', () => {
     )
   })
 
+  it('records every reviser terminal, not just the declines', async () => {
+    // The 2026-07-27 investigation died here: two runs, zero disk trace, no way
+    // to tell afterwards what the model had done. Every terminal must leave a
+    // row carrying issueId, summary, mutation count and whether text moved.
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    seedDraft(tmpRoot, [issue()], roles)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', draftRevision(roles), '角色旧文本', '角色新文本')] },
+      { toolCalls: [finishCall('call-2', ['issue-1'], '收紧了角色描写')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const events: Array<Record<string, unknown>> = []
+    deps.bus.on('degradation', (event) => {
+      events.push(event as unknown as Record<string, unknown>)
+    })
+
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(events).toHaveLength(1)
+    const reason = String(events[0]!['reason'])
+    expect(events[0]!['source']).toBe('reviser.terminal')
+    // Was silently undefined until typecheck caught it: a row that cannot say
+    // which book it belongs to is not an audit trail.
+    expect(events[0]!['bookId']).toBe('book-1')
+    expect(events[0]!['eventId']).toContain('session-1')
+    expect(reason).toContain('issue-1')
+    expect(reason).toContain('reviewing')
+    expect(reason).toContain('mutations=1')
+    expect(reason).toContain('netChanged=true')
+    expect(reason).toContain('收紧了角色描写')
+  })
+
+  it('records a decline with mutations=0 and netChanged=false', async () => {
+    seedDraft(tmpRoot)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [finishCall('call-1', [], '此处无需修改')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const events: Array<Record<string, unknown>> = []
+    deps.bus.on('degradation', (event) => {
+      events.push(event as unknown as Record<string, unknown>)
+    })
+
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(events).toHaveLength(1)
+    const reason = String(events[0]!['reason'])
+    expect(reason).toContain('no_change')
+    expect(reason).toContain('mutations=0')
+    expect(reason).toContain('netChanged=false')
+    expect(reason).toContain('此处无需修改')
+  })
+
+  it('a claimed fix with no applied edit lands on no_change, not reviewing', async () => {
+    // draft-14 storyframe (2026-07-27): the model claimed the issue was fixed
+    // without editing. Treating that as a reviewable result is what let an
+    // empty rewrite be accepted.
+    seedDraft(tmpRoot)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [finishCall('call-1', ['issue-1'], '原文已足够，无需改动')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    const done = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')
+    expect(done?.[1]).toEqual(expect.objectContaining({
+      status: 'no_change',
+      reason: '原文已足够，无需改动',
+    }))
+  })
+
+  it('leaves a degradation trace when the reviser declines', async () => {
+    // The decline used to vanish: no edit on disk, no event, nothing to explain
+    // afterwards why the run produced nothing.
+    seedDraft(tmpRoot)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [finishCall('call-1', [], '此处无需修改：证据已成立')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const degradations: Array<{ source: string; reason: string }> = []
+    deps.bus.on('degradation', (event) => {
+      degradations.push({ source: event.source, reason: event.reason })
+    })
+
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    expect(degradations).toHaveLength(1)
+    expect(degradations[0]!.source).toBe('reviser.terminal')
+    expect(degradations[0]!.reason).toContain('此处无需修改：证据已成立')
+    expect(degradations[0]!.reason).toContain('issue-1')
+  })
+
+  it('still reports no_change when the decline carries no reason', async () => {
+    seedDraft(tmpRoot)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [finishCall('call-1', [], '')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+
+    const done = deps.calls.find(([channel]) => channel === 'event:bookbible-revision-done')
+    // An empty summary must not fall back to `failed`/invalid_finish — the run
+    // did terminate cleanly, it just declined without saying why.
+    expect(done?.[1]).toEqual(expect.objectContaining({ status: 'no_change' }))
+  })
+
   it('normalizes finish-with-empty-fix and non-empty summary to no_change', async () => {
     seedDraft(tmpRoot)
     const { runtime } = runtimeWithScript([
