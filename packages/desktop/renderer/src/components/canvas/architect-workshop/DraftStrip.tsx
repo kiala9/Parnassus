@@ -305,6 +305,12 @@ export function DraftStrip({
   const suggestedRevisionLabel = nextManualRevisionLabel(
     activeDraft?.revisions ?? [],
   )
+  // Inline naming state — window.prompt() is a no-op in Electron renderers
+  // (returns null immediately), which left this button silently dead.
+  const [forkLabelDraft, setForkLabelDraft] = useState<string | null>(null)
+  useEffect(() => {
+    setForkLabelDraft(null)
+  }, [activeIndex])
   const handleDrawerFork = useCallback(() => {
     if (
       !canFork ||
@@ -313,14 +319,7 @@ export function DraftStrip({
       savePausedReason ||
       !onCommitFork
     ) return
-    const label = window.prompt(
-      '版本名称',
-      suggestedRevisionLabel,
-    )
-    if (label === null) return
-    const trimmed = label.trim()
-    if (trimmed.length === 0) return
-    onCommitFork(trimmed)
+    setForkLabelDraft(suggestedRevisionLabel)
   }, [
     actionsDisabled,
     canFork,
@@ -329,6 +328,13 @@ export function DraftStrip({
     savePausedReason,
     suggestedRevisionLabel,
   ])
+  const confirmDrawerFork = useCallback(() => {
+    if (forkLabelDraft === null || !onCommitFork) return
+    const trimmed = forkLabelDraft.trim()
+    if (trimmed.length === 0) return
+    setForkLabelDraft(null)
+    onCommitFork(trimmed)
+  }, [forkLabelDraft, onCommitFork])
 
   const saveDisabled = Boolean(
     actionsDisabled ||
@@ -533,20 +539,54 @@ export function DraftStrip({
                       })}
                     </div>
                     <footer className="aw-version-foot">
-                      <button
-                        type="button"
-                        className="aw-version-save"
-                        onClick={handleDrawerFork}
-                        disabled={saveDisabled}
-                        title={saveTitle}
-                        aria-label="保存当前编辑为新版本"
-                      >
-                        {saveInFlight
-                          ? '保存中…'
-                          : savePausedReason
-                            ? '保存已暂停'
-                            : '+ 保存当前编辑为新版本'}
-                      </button>
+                      {forkLabelDraft !== null ? (
+                        <div className="aw-version-fork-naming">
+                          <input
+                            className="aw-version-fork-input"
+                            value={forkLabelDraft}
+                            autoFocus
+                            aria-label="版本名称"
+                            onFocus={(e) => e.currentTarget.select()}
+                            onChange={(e) => setForkLabelDraft(e.currentTarget.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') confirmDrawerFork()
+                              if (e.key === 'Escape') setForkLabelDraft(null)
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="aw-version-save"
+                            onClick={confirmDrawerFork}
+                            disabled={forkLabelDraft.trim().length === 0}
+                            aria-label="确认保存新版本"
+                          >
+                            保存
+                          </button>
+                          <button
+                            type="button"
+                            className="aw-version-fork-cancel"
+                            onClick={() => setForkLabelDraft(null)}
+                            aria-label="取消保存新版本"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="aw-version-save"
+                          onClick={handleDrawerFork}
+                          disabled={saveDisabled}
+                          title={saveTitle}
+                          aria-label="保存当前编辑为新版本"
+                        >
+                          {saveInFlight
+                            ? '保存中…'
+                            : savePausedReason
+                              ? '保存已暂停'
+                              : '+ 保存当前编辑为新版本'}
+                        </button>
+                      )}
                     </footer>
                   </div>
                 </section>

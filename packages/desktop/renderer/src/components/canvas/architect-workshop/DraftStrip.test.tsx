@@ -287,19 +287,53 @@ describe('DraftStrip active version drawer', () => {
     expect(within(finalRow).getByText('终')).toHaveClass('aw-version-final-mark')
   })
 
-  it('switches revision rows and saves the working edit as a named version', () => {
+  it('switches revision rows and saves the working edit through the inline naming row', () => {
+    // Regression: this used to go through window.prompt(), which is a no-op
+    // in Electron renderers (returns null) — the button was silently dead in
+    // the real app while the mocked test stayed green.
     const onSwitchRevision = vi.fn()
     const onCommitFork = vi.fn()
-    vi.spyOn(window, 'prompt').mockReturnValue('角色声口再修')
     renderDrawer({ onSwitchRevision, onCommitFork })
 
     fireEvent.click(screen.getByRole('option', { name: /v1.*初次架构/ }))
     expect(onSwitchRevision).toHaveBeenCalledOnce()
     expect(onSwitchRevision).toHaveBeenCalledWith(1)
 
-    fireEvent.click(screen.getByRole('button', { name: /保存.*新版本/ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存当前编辑为新版本' }))
+    const input = screen.getByRole('textbox', { name: '版本名称' })
+    fireEvent.change(input, { target: { value: '角色声口再修' } })
+    fireEvent.click(screen.getByRole('button', { name: '确认保存新版本' }))
     expect(onCommitFork).toHaveBeenCalledOnce()
     expect(onCommitFork).toHaveBeenCalledWith('角色声口再修')
+  })
+
+  it('commits on Enter and cancels on Escape without saving', () => {
+    const onCommitFork = vi.fn()
+    renderDrawer({ onCommitFork })
+
+    fireEvent.click(screen.getByRole('button', { name: '保存当前编辑为新版本' }))
+    const input = screen.getByRole('textbox', { name: '版本名称' })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(onCommitFork).not.toHaveBeenCalled()
+    expect(screen.queryByRole('textbox', { name: '版本名称' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '保存当前编辑为新版本' }))
+    const again = screen.getByRole('textbox', { name: '版本名称' })
+    fireEvent.change(again, { target: { value: '  夜修  ' } })
+    fireEvent.keyDown(again, { key: 'Enter' })
+    expect(onCommitFork).toHaveBeenCalledWith('夜修')
+  })
+
+  it('refuses to commit a blank version label', () => {
+    const onCommitFork = vi.fn()
+    renderDrawer({ onCommitFork })
+
+    fireEvent.click(screen.getByRole('button', { name: '保存当前编辑为新版本' }))
+    const input = screen.getByRole('textbox', { name: '版本名称' })
+    fireEvent.change(input, { target: { value: '   ' } })
+    expect(screen.getByRole('button', { name: '确认保存新版本' })).toBeDisabled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onCommitFork).not.toHaveBeenCalled()
   })
 
   it('suggests a unique manual revision label instead of repeating 修改版', () => {
@@ -324,12 +358,11 @@ describe('DraftStrip active version drawer', () => {
         },
       ],
     }
-    const prompt = vi.spyOn(window, 'prompt').mockReturnValue(null)
     renderDrawer({ activeDraft })
 
     fireEvent.click(screen.getByRole('button', { name: '保存当前编辑为新版本' }))
 
-    expect(prompt).toHaveBeenCalledWith('版本名称', '修改版 3')
+    expect(screen.getByRole('textbox', { name: '版本名称' })).toHaveValue('修改版 3')
   })
 
   it('keeps the save control visible but disabled when there is no forkable edit', () => {

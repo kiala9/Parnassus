@@ -141,6 +141,20 @@ function getFocusWindowSaveButton(container: HTMLElement): HTMLButtonElement {
   })
 }
 
+/** Drive the inline naming row (window.prompt is dead in Electron renderers). */
+async function commitFocusWindowSave(
+  container: HTMLElement,
+  label: string,
+): Promise<void> {
+  await userEvent.click(getFocusWindowSaveButton(container))
+  const input = within(container).getByRole('textbox', { name: '版本名称' })
+  await userEvent.clear(input)
+  await userEvent.type(input, label)
+  await userEvent.click(
+    within(container).getByRole('button', { name: '确认保存新版本' }),
+  )
+}
+
 function getV2SectionModeButton(
   container: HTMLElement,
   _section: 'storyFrame' | 'codexEntries',
@@ -1508,10 +1522,8 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
       expect(within(container).getByText('术语甲')).toBeInTheDocument()
     })
 
-    vi.spyOn(window, 'prompt').mockReturnValue('严格修复版')
-    const save = getFocusWindowSaveButton(container)
-    expect(save).toBeEnabled()
-    await userEvent.click(save)
+    expect(getFocusWindowSaveButton(container)).toBeEnabled()
+    await commitFocusWindowSave(container, '严格修复版')
     await waitFor(() => {
       expect(pipeline.saveManualBookBibleEdit).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1675,11 +1687,9 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
 
     expect(await within(container).findByText(acceptedText)).toBeInTheDocument()
     expect(within(container).getByRole('button', { name: '编辑 storyFrame' })).toBeInTheDocument()
-    vi.spyOn(window, 'prompt').mockReturnValue('修改版')
-    const saveButton = getFocusWindowSaveButton(container)
-    expect(saveButton).toBeEnabled()
+    expect(getFocusWindowSaveButton(container)).toBeEnabled()
 
-    await userEvent.click(saveButton)
+    await commitFocusWindowSave(container, '修改版')
 
     await waitFor(() => {
       expect(pipeline.saveManualBookBibleEdit).toHaveBeenCalledWith(
@@ -1721,12 +1731,10 @@ describe('ArchitectWorkshop section deck (T2 soul)', () => {
     })
 
     vi.stubGlobal('muses', undefined)
-    vi.spyOn(window, 'prompt').mockReturnValue('修改版')
-    const saveButton = getFocusWindowSaveButton(container)
-    await userEvent.click(saveButton)
+    await commitFocusWindowSave(container, '修改版')
 
     expect(await within(container).findByRole('alert')).toHaveTextContent('保存通道不可用')
-    expect(saveButton).toBeEnabled()
+    expect(getFocusWindowSaveButton(container)).toBeEnabled()
   })
 })
 
