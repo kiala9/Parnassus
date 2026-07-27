@@ -301,6 +301,12 @@ describe('DraftStrip active version drawer', () => {
       // Reuses the shared sidebar menu skin rather than inventing a third look.
       expect(document.querySelector('.context-menu-backdrop')).not.toBeNull()
       expect(menu!.querySelector('.context-menu-item-danger')).not.toBeNull()
+      // Containment regression: .aw-draft-card has contain:layout +
+      // overflow:hidden — a menu rendered inside the card subtree is its
+      // fixed-position prisoner and never visible in a real browser. It must
+      // live under <body> (portal), outside every card.
+      expect(menu!.closest('.aw-draft-card')).toBeNull()
+      expect(menu!.parentElement?.closest('[class*="aw-"]') ?? null).toBeNull()
     })
 
     it('renames through an inline row, never window.prompt', () => {

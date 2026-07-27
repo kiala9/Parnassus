@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type {
   BookBibleDraftIndex,
   BookBibleDraftWithDiff,
@@ -595,8 +596,15 @@ export function DraftStrip({
                         )
                       })}
                     </div>
-                    {rowMenu && (
+                    {rowMenu && createPortal(
                       <>
+                        {/* Portalled to <body>: .aw-draft-card declares
+                            contain:layout + overflow:hidden, which makes the
+                            card the containing block for fixed descendants and
+                            clips them — rendered in place, the menu opens at
+                            viewport coords inside a 104px card and is never
+                            visible. jsdom does no layout, so only a real
+                            browser catches it. */}
                         <div
                           className="context-menu-backdrop"
                           onClick={() => setRowMenu(null)}
@@ -647,7 +655,8 @@ export function DraftStrip({
                             清除
                           </button>
                         </div>
-                      </>
+                      </>,
+                      window.document.body,
                     )}
                     <footer className="aw-version-foot">
                       {forkLabelDraft !== null ? (
