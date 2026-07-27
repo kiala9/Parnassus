@@ -573,14 +573,50 @@ async function runNativeRevision(
     const changed = session.scratch.revision !== session.baselineRevision
     const targetFixed = outcome.finish.fixedIssueIds.includes(session.issueId)
     const summary = outcome.finish.summary.trim()
-    if (changed && targetFixed) {
+
+    // Declining is a real terminal state, not a failure and not a success.
+    // It covers both shapes the model produces: an explicit "nothing to fix"
+    // (loop reports `declined`), and a claimed fix that never touched the
+    // draft. Neither may reach `reviewing`, or the toolbar offers an empty
+    // rewrite for acceptance.
+    const mutations = outcome.mutations
+
+    // Declining is a real terminal state, not a failure and not a success.
+    // It covers both shapes the model produces: an explicit "nothing to fix"
+    // (loop reports `declined`), and a claimed fix that never moved the text.
+    // `targetFixed` alone can never buy a way into `reviewing`.
+    if (outcome.status === 'declined' || !changed) {
+      const reason = summary.length > 0 ? summary : '模型判断无需修改，但未说明原因'
+      recordReviserTerminal(session, deps, input.bookId, {
+        status: 'no_change',
+        summary: reason,
+        mutations,
+        netChanged: false,
+        fallbackAction: targetFixed
+          ? 'model claimed the issue was fixed without moving the text — draft left untouched'
+          : 'model declined to edit — draft left untouched',
+      })
+      finishSession(session, deps, 'no_change', reason)
+      return
+    }
+    if (targetFixed) {
+      recordReviserTerminal(session, deps, input.bookId, {
+        status: 'reviewing',
+        summary,
+        mutations,
+        netChanged: true,
+        fallbackAction: 'awaiting author accept/reject',
+      })
       finishSession(session, deps, 'reviewing', summary || undefined)
       return
     }
-    if (!changed && !targetFixed && summary.length > 0) {
-      finishSession(session, deps, 'no_change', summary)
-      return
-    }
+    recordReviserTerminal(session, deps, input.bookId, {
+      status: 'failed',
+      summary,
+      mutations,
+      netChanged: true,
+      fallbackAction: 'edits applied but the target issue was never claimed — scratch discarded',
+    })
     finishSession(session, deps, 'failed', 'invalid_finish')
   } catch (error) {
     if (session.status === 'conflict') return
@@ -590,6 +626,44 @@ async function runNativeRevision(
     }
     finishSession(session, deps, 'failed', error instanceof Error ? error.message : String(error))
   }
+}
+
+/**
+ * Every reviser terminal leaves a row, not just the interesting ones.
+ *
+ * The 2026-07-27 investigation stalled because two rewrite runs finished with
+ * nothing on disk: no edit, no revision bump, no event — and therefore no way
+ * to tell afterwards whether the model had edited and failed, or declined and
+ * said why. `mutations` and `netChanged` are the two facts that distinguish
+ * those cases, so they belong in the record even on the happy path.
+ */
+function recordReviserTerminal(
+  session: BookBibleRevisionSession,
+  deps: Pick<BookBibleRevisionStreamDeps, 'bus'>,
+  bookId: string,
+  terminal: {
+    readonly status: Exclude<BookBibleRevisionPhase, 'running'>
+    readonly summary: string
+    readonly mutations: number
+    readonly netChanged: boolean
+    readonly fallbackAction: string
+  },
+): void {
+  deps.bus.emit({
+    type: 'degradation',
+    // Derived, not drawn from deps.genId: that generator allocates session ids,
+    // and consuming one here would shift every subsequent session's identity.
+    eventId: `deg-reviser-${session.sessionId}-${terminal.status}`,
+    timestamp: new Date().toISOString(),
+    bookId,
+    source: 'reviser.terminal',
+    reason:
+      `${session.issueId}: ${terminal.status} `
+      + `mutations=${terminal.mutations} netChanged=${terminal.netChanged}`
+      + (terminal.summary ? ` — ${terminal.summary}` : ''),
+    attemptedAction: `reviser rewrite of ${session.section} issue ${session.issueId}`,
+    fallbackAction: terminal.fallbackAction,
+  })
 }
 
 function finishSession(

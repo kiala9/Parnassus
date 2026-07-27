@@ -150,6 +150,76 @@ function finishCall(id: string): ToolCall {
 }
 
 describe("runReviserToolLoop", () => {
+
+  it("finish with zero mutations → declined, not finished", async () => {
+    // gpt-5.5 (2026-07-27, draft-14 storyframe) ended two sessions this way.
+    // Rendering it as a successful revision is what made an empty result
+    // acceptable in the toolbar.
+    const { ctx, scratch } = buildHarness([
+      {
+        toolCalls: [{
+          id: "call-1",
+          name: "finish_revision",
+          arguments: { fixedIssueIds: [], summary: "原文已满足该 issue，无需修改" },
+        } as ToolCall],
+      },
+    ]);
+
+    const result = await runReviserToolLoop(buildInput(), ctx);
+
+    expect(result.status).toBe("declined");
+    if (result.status !== "declined") return;
+    // The model's reason is the whole point of the state — it must survive.
+    expect(result.finish.summary).toBe("原文已满足该 issue，无需修改");
+    expect(result.finish.fixedIssueIds).toEqual([]);
+    expect(scratch.text).toBe(DRAFT_TEXT);
+  });
+
+  it("declines even when the model claims it fixed something without editing", async () => {
+    const { ctx } = buildHarness([
+      { toolCalls: [finishCall("call-1")] },
+    ]);
+
+    const result = await runReviserToolLoop(buildInput(), ctx);
+
+    // finishCall claims issue-1 is fixed, but nothing was applied.
+    expect(result.status).toBe("declined");
+  });
+
+  it("keeps finished when at least one edit landed", async () => {
+    const baseline = draftRevision(DRAFT_TEXT);
+    const { ctx } = buildHarness([
+      { toolCalls: [replaceCall("call-1", baseline)] },
+      { toolCalls: [finishCall("call-2")] },
+    ]);
+
+    const result = await runReviserToolLoop(buildInput(), ctx);
+
+    expect(result.status).toBe("finished");
+  });
+
+  it("declines a zero-mutation finish in semantic mode too", async () => {
+    const { ctx } = buildHarness(
+      [{
+        toolCalls: [{
+          id: "call-1",
+          name: "finish_revision",
+          arguments: { fixedIssueIds: [], summary: "语义目标本就正确" },
+        } as ToolCall],
+      }],
+      { tools: SEMANTIC_BOOK_BIBLE_TOOLS },
+    );
+
+    const result = await runReviserToolLoop(
+      { ...buildInput(), documentLabel: "设定稿 · 伏笔" },
+      ctx,
+    );
+
+    expect(result.status).toBe("declined");
+    if (result.status !== "declined") return;
+    expect(result.finish.summary).toBe("语义目标本就正确");
+  });
+
   it("applies edits then finish_revision → finished with claims", async () => {
     const baseline = draftRevision(DRAFT_TEXT);
     const { ctx, scratch, events } = buildHarness([
@@ -513,7 +583,7 @@ describe("runReviserToolLoop — conversation fidelity (anti duplicate-insert)",
       [{ toolCalls: [finishCall("f1")] }],
       { tools: SEMANTIC_BOOK_BIBLE_TOOLS },
     );
-    // finish with empty fixed so no_change/invalid doesn't matter — we only assert prompts
+    // Zero-mutation finish now lands on `declined`; this case only asserts prompts.
     const result = await runReviserToolLoop(
       {
         ...buildInput(),
@@ -521,7 +591,7 @@ describe("runReviserToolLoop — conversation fidelity (anti duplicate-insert)",
       },
       ctx,
     );
-    expect(result.status === "finished" || result.status === "failed").toBe(true);
+    expect(result.status).toBe("declined");
     const system = requests[0]?.messages.find((m) => m.role === "system")?.content ?? "";
     expect(system).toContain("write_field");
     expect(system).toContain("contentHash");

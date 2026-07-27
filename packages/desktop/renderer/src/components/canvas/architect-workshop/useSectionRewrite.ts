@@ -33,6 +33,13 @@ export interface SectionRewriteSlot {
   error?: string
   /** Typed format-gate block: Accept stays visible but disabled. */
   acceptDisabled?: boolean
+  /**
+   * The reviser ended without writing anything — an explicit "nothing to fix"
+   * or a claimed fix it never applied. Present only on that terminal: the slot
+   * still renders (so the reason is visible and retry stays reachable) but
+   * there is nothing to accept.
+   */
+  declined?: { reason: string }
 }
 
 export interface UseSectionRewriteReturn {
@@ -89,12 +96,23 @@ export function useSectionRewrite(args: {
 
   const slot = useMemo<SectionRewriteSlot | null>(() => {
     if (!current || !issue) return null
-    if (current.status !== 'running' && current.status !== 'reviewing') return null
+    if (
+      current.status !== 'running'
+      && current.status !== 'reviewing'
+      && current.status !== 'no_change'
+    ) return null
     // Range-anchored V1 Story Frame keeps requiring projected changes for
     // inline covers. Hook/volume and V2 Story Frame semantic sessions must
     // still expose accept/restore while reviewing even when finish-only.
-    const structuredSemantic = isStructuredSemanticIssue(issue)
-    if (current.changes.length === 0 && !structuredSemantic) return null
+    const declined = current.status === 'no_change'
+    // The empty-change exemption exists because semantic writes (hooks, volumes,
+    // V2 Story Frame) move real text without producing a range-projected change
+    // list — those sessions must still be acceptable. It is scoped to
+    // `reviewing`, which main only reaches when the text actually moved; a
+    // decline can no longer borrow it to render an acceptable empty result.
+    const structuredSemantic =
+      current.status === 'reviewing' && isStructuredSemanticIssue(issue)
+    if (!declined && current.changes.length === 0 && !structuredSemantic) return null
     if (current.changes.length === 0 && current.status === 'running') return null
     const first = current.changes[0]
     const sessionError =
@@ -106,6 +124,8 @@ export function useSectionRewrite(args: {
       sessionId: current.sessionId,
       streamId: current.sessionId,
       section: current.section,
+      // Keeps the shared RedactionToolbar vocabulary ('done'); the decline is
+      // carried as data so the review surface can present it differently.
       phase: current.status === 'running' ? 'streaming' : 'done',
       terminalStatus: current.status === 'reviewing' ? 'complete' : null,
       changes: current.changes,
@@ -125,6 +145,16 @@ export function useSectionRewrite(args: {
           }
         : { matchQuality: 'none' },
       anchorResolved: true,
+      ...(declined
+        ? {
+            declined: {
+              reason: current.reason?.trim()
+                ? current.reason.trim()
+                : '模型判断无需修改，但未说明原因',
+            },
+            acceptDisabled: true,
+          }
+        : {}),
       ...(sessionError
         ? {
             error: sessionError.message,
