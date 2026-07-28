@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useRef } from 'react'
 import type { ComposerModelOption } from '../../utils/model-selection'
@@ -48,6 +49,71 @@ describe('ModelPicker keyboard/focus', () => {
       />,
     )
     expect(screen.getByLabelText('搜索模型')).toHaveFocus()
+  })
+
+  it('renders the non-embedded panel in a fixed body portal', () => {
+    const { container } = render(
+      <ModelPicker
+        models={models}
+        open
+        onOpenChange={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    )
+    const panel = screen.getByRole('listbox', { name: '选择模型' })
+    const trigger = screen.getByRole('button', { name: '选择模型' })
+    expect(container.contains(panel)).toBe(false)
+    expect(panel.parentElement).toHaveClass('anchored-menu-layer')
+    expect(panel.parentElement).toHaveStyle({ position: 'fixed' })
+    expect(trigger.querySelector('.model-picker-trigger-chevron')).toBeInTheDocument()
+  })
+
+  it('dismisses on an outside pointer-down even when the modal canvas stops bubbling', () => {
+    const onOpenChange = vi.fn()
+    render(
+      <>
+        <button type="button" onPointerDown={(event) => event.stopPropagation()}>
+          modal canvas
+        </button>
+        <ModelPicker
+          models={models}
+          open
+          onOpenChange={onOpenChange}
+          onSelect={vi.fn()}
+        />
+      </>,
+    )
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'modal canvas' }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('accepts a real click-and-type search interaction and filters the list', async () => {
+    const user = userEvent.setup()
+    render(
+      <ModelPicker
+        models={models}
+        open
+        onOpenChange={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    )
+    const search = screen.getByRole('textbox', { name: '搜索模型' })
+    await user.click(search)
+    await user.type(search, 'claude')
+
+    expect(search).toHaveValue('claude')
+    expect(screen.getByText('Claude')).toBeInTheDocument()
+    expect(screen.queryByText('GPT-5')).not.toBeInTheDocument()
+
+    await user.clear(search)
+    await user.type(search, 'not-a-model')
+    expect(screen.getByText('没有匹配的模型')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '清除搜索' }))
+    expect(search).toHaveValue('')
+    expect(search).toHaveFocus()
+    expect(screen.getByText('GPT-5')).toBeInTheDocument()
   })
 
   it('ArrowDown/Up cross provider groups; Home/End; Enter selects', () => {

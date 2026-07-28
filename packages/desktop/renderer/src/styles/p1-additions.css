@@ -3085,7 +3085,32 @@
   font: 400 12px var(--font-sans);
   cursor: pointer;
 }
-.model-picker-trigger-proxy { width: 100%; justify-content: space-between; }
+.model-picker-trigger-proxy {
+  width: 100%;
+  height: 32px;
+  justify-content: space-between;
+  padding: 0 10px;
+  background: var(--composer-bg);
+  border-color: var(--border);
+  border-radius: var(--r-sm);
+  font: 400 13px var(--font-sans);
+}
+.model-picker-open .model-picker-trigger-proxy { border-color: var(--brand); }
+.model-picker-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-picker-trigger-chevron {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  transition: color 120ms ease, transform 140ms ease;
+}
+.model-picker-open .model-picker-trigger-chevron {
+  color: var(--text-2);
+  transform: rotate(180deg);
+}
 .model-picker-panel {
   min-width: 280px;
   max-width: 360px;
@@ -3098,11 +3123,11 @@
   border-radius: 8px;
   box-shadow: var(--shadow-lg);
 }
-.model-picker:not(.model-picker-embedded) .model-picker-panel {
-  position: absolute;
-  z-index: 40;
-  top: calc(100% + 4px);
-  left: 0;
+.model-picker-overlay .model-picker-panel {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  max-height: var(--anchored-menu-max-height);
 }
 .model-picker-embedded .model-picker-panel {
   border: none;
@@ -3115,16 +3140,48 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px;
+  min-height: 38px;
+  padding: 6px 8px 6px 10px;
   border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-4);
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.model-picker-search:focus-within {
+  color: var(--text-2);
+  background: var(--surface-hover-subtle, transparent);
 }
 .model-picker-search input {
   flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   color: var(--text-1);
   font: 400 12px var(--font-sans);
   outline: none;
+}
+.model-picker-search input::placeholder { color: var(--text-4); }
+.model-picker-search-clear {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.model-picker-search-clear:hover {
+  color: var(--text-2);
+  background: var(--surface-hover);
+}
+.model-picker-search-clear:focus-visible {
+  outline: 1px solid var(--brand);
+  outline-offset: -1px;
 }
 .model-picker-facets {
   display: flex;

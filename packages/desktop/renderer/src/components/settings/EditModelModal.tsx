@@ -30,7 +30,8 @@ export function EditModelModal({
 }: EditModelModalProps) {
   const [draft, setDraft] = useState<ModelRoute>(model);
   const [advOpen, setAdvOpen] = useState(false);
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<"model" | "reasoning" | null>(null);
+  const modelPickerOpen = openMenu === "model";
 
   useEffect(() => {
     // Capture phase + stopPropagation so Escape closes only this modal, not the
@@ -39,13 +40,13 @@ export function EditModelModal({
     // decline while the picker is open so innermost wins.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (modelPickerOpen) return;
+      if (openMenu !== null) return;
       e.stopPropagation();
       onClose();
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [onClose, modelPickerOpen]);
+  }, [onClose, openMenu]);
 
   const currentKey = modelKey(draft.provider, draft.model);
   const knownKeys = new Set(modelOptions.map((o) => o.key));
@@ -118,7 +119,7 @@ export function EditModelModal({
               models={modelOptions}
               selectedKey={currentKey}
               open={modelPickerOpen}
-              onOpenChange={setModelPickerOpen}
+              onOpenChange={(open) => setOpenMenu(open ? "model" : null)}
               onSelect={(key) => onModelChange(key)}
               ariaLabel="模型"
               trigger={
@@ -141,6 +142,8 @@ export function EditModelModal({
                 onChange={onReasoningChange}
                 ariaLabel="推理强度"
                 variant="form"
+                open={openMenu === "reasoning"}
+                onOpenChange={(open) => setOpenMenu(open ? "reasoning" : null)}
               />
             )}
           </div>

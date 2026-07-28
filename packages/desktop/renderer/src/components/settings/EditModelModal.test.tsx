@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { EditModelModal } from "./EditModelModal";
 import type { ModelRoute } from "@muses/writing-contracts";
 import type { ComposerModelOption } from "../../utils/model-selection";
@@ -82,6 +83,27 @@ describe("EditModelModal", () => {
     fireEvent.click(screen.getByLabelText("推理强度")); // open the dropdown
     expect(screen.getByText("High")).toBeInTheDocument();
     expect(screen.getByText("XHigh")).toBeInTheDocument();
+    const menuLayer = document.querySelector(".chip-select-menu");
+    const modal = document.querySelector(".rt-modal");
+    expect(menuLayer).not.toBeNull();
+    expect(modal?.contains(menuLayer)).toBe(false);
+  });
+
+  it("keeps model and reasoning menus mutually exclusive", async () => {
+    const user = userEvent.setup();
+    render(<EditModelModal meta={meta} model={dsModel} isNew={false} modelOptions={reasoningOptions(["high", "xhigh"])} onClose={() => {}} onSave={() => {}} onDelete={() => {}} />);
+    const modelTrigger = screen.getByRole("button", { name: "模型" });
+    const reasoningTrigger = screen.getByRole("button", { name: "推理强度" });
+
+    await user.click(modelTrigger);
+    expect(screen.getByLabelText("搜索模型")).toBeInTheDocument();
+    expect(modelTrigger).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(reasoningTrigger);
+    expect(screen.queryByLabelText("搜索模型")).not.toBeInTheDocument();
+    expect(modelTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(reasoningTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("High")).toBeInTheDocument();
   });
 
   it("hides the selector and shows a note for a non-reasoning model", () => {

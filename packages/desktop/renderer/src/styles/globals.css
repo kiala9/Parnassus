@@ -2871,20 +2871,23 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   color: var(--text-1);
 }
 
-/* Popup menu — anchors below trigger, ChipMenu sits inline */
-.chip-select-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  z-index: 80;
+/* Body-level anchored menus escape scroll/modal clipping and never contribute
+   to a form canvas's scrollHeight. */
+.anchored-menu-layer {
+  z-index: var(--z-menu-overlay);
+  overflow: visible;
 }
-.chip-select-menu-left  { left: 0; }
-.chip-select-menu-right { right: 0; }
-.chip-select-form .chip-select-menu { left: 0; right: 0; }
+
+/* ChipMenu sits inline inside the fixed AnchoredMenuPortal layer. */
+.chip-select-menu {
+  max-height: var(--anchored-menu-max-height);
+}
 .chip-select-menu .chip-menu {
   position: static;
+  width: 100%;
   min-width: 0;
   max-width: none;
-  max-height: 260px;
+  max-height: var(--anchored-menu-max-height);
 }
 
 /* ── Context Menu & NoActiveSessionState ───────────────────────── */

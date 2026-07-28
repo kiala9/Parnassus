@@ -249,6 +249,9 @@ export function createXaiAdapter(): ProviderAdapter {
       return { apiKey: input.credentials.access, baseUrl: XAI_OFFICIAL_BASE_URL }
     },
     async fetchCatalog(profile, auth) {
+      // PENDING(xai-oauth-live-catalog): replace the pinned registry path with
+      // an account-aware live catalog once a verified xAI OAuth model-list
+      // endpoint/contract is available. API-key accounts already use /v1/models.
       if (isOauthProfile(profile)) return registryCatalog(profile, transport)
       return liveOpenaiLikeCatalog(profile, auth, transport)
     },

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { IconChevronDown } from '../icons'
 import { ChipMenu, CmItem } from './ChipMenu'
+import { AnchoredMenuPortal } from '../overlays/AnchoredMenuPortal'
 
 export interface ChipSelectOption<T extends string> {
   value: T
@@ -16,6 +17,8 @@ export interface ChipSelectProps<T extends string> {
   variant?: 'form' | 'toolbar'
   disabled?: boolean
   align?: 'left' | 'right'
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 /**
@@ -34,45 +37,55 @@ export function ChipSelect<T extends string>({
   variant = 'form',
   disabled = false,
   align = 'left',
+  open: controlledOpen,
+  onOpenChange,
 }: ChipSelectProps<T>) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const onClick = (e: globalThis.MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', onClick)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onClick)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuId = useId()
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = (next: boolean): void => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next)
+    onOpenChange?.(next)
+  }
 
   const current = options.find((o) => o.value === value)
   const triggerLabel = current?.label ?? value
 
   return (
-    <div ref={ref} className={`chip-select chip-select-${variant}`}>
+    <div className={`chip-select chip-select-${variant}`}>
       <button
+        ref={triggerRef}
         type="button"
         aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-controls={menuId}
         className={`chip-select-trigger${open ? ' chip-select-trigger-open' : ''}`}
         onClick={() => {
-          if (!disabled) setOpen((o) => !o)
+          if (!disabled) setOpen(!open)
         }}
         disabled={disabled}
       >
         <span className="chip-select-trigger-label">{triggerLabel}</span>
         <IconChevronDown size={11} />
       </button>
-      {open && (
-        <div className={`chip-select-menu chip-select-menu-${align}`}>
+      <AnchoredMenuPortal
+        open={open}
+        anchorRef={triggerRef}
+        align={align}
+        matchAnchorWidth={variant === 'form'}
+        minWidth={variant === 'form' ? 160 : 240}
+        maxWidth={variant === 'form' ? 520 : 300}
+        maxHeight={380}
+        className={`chip-select-menu chip-select-menu-${align}`}
+        onRequestClose={(reason) => {
+          setOpen(false)
+          if (reason === 'escape') {
+            queueMicrotask(() => triggerRef.current?.focus())
+          }
+        }}
+      >
+        <div id={menuId}>
           <ChipMenu align={align}>
             {options.map((opt) => (
               <CmItem
@@ -88,7 +101,7 @@ export function ChipSelect<T extends string>({
             ))}
           </ChipMenu>
         </div>
-      )}
+      </AnchoredMenuPortal>
     </div>
   )
 }

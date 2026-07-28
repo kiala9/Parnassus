@@ -285,6 +285,10 @@ describe('adapter fetchCatalog Task 1B paths', () => {
     })
   })
 
+  it.todo(
+    'PENDING: xAI OAuth replaces the pinned registry with an exact account-aware live catalog',
+  )
+
   it('xAI API-key generic 429 without quota wording → rate-limit fallback', async () => {
     vi.stubGlobal(
       'fetch',

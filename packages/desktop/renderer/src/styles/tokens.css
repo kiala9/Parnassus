@@ -13,6 +13,9 @@
   --w-sidebar:        236px;
   --w-right-sidebar:  320px;
 
+  /* Body-level interactive layers. Menus must clear scroll/modal canvases. */
+  --z-menu-overlay: 110;
+
   --r-xs:   3px;
   --r-sm:   5px;
   --r-md:   8px;
