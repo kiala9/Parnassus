@@ -21,9 +21,27 @@ const looseSupported = getSupportedThinkingLevels as unknown as (
   model: Model<string>,
 ) => string[];
 
+type ModelWithLiveReasoning = Model<string> & {
+  readonly reasoningEfforts?: readonly string[];
+};
+
+const NATIVE_REASONING_EFFORTS = new Set<AgentReasoningEffort>([
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+
 /** pi-ai supported levels minus 'off', as our AgentReasoningEffort vocab (lowest first). */
 function supportedEfforts(model: Model<string> | undefined): AgentReasoningEffort[] {
   if (!model) return [];
+  const live = (model as ModelWithLiveReasoning).reasoningEfforts?.filter(
+    (level): level is AgentReasoningEffort =>
+      NATIVE_REASONING_EFFORTS.has(level as AgentReasoningEffort),
+  );
+  if (live && live.length > 0) return [...live];
   return looseSupported(model).filter(
     (l): l is AgentReasoningEffort => l !== "off",
   );
@@ -38,6 +56,7 @@ export function resolveEffectiveReasoning(
   if (routeEffort === "none") return undefined;
   const supported = supportedEfforts(model);
   if (routeEffort === undefined || routeEffort === "default") return supported[0];
-  const wanted: AgentReasoningEffort = routeEffort === "max" ? "xhigh" : routeEffort;
+  const wanted: AgentReasoningEffort =
+    routeEffort === "max" && !supported.includes("max") ? "xhigh" : routeEffort;
   return supported.includes(wanted) ? wanted : supported[0];
 }

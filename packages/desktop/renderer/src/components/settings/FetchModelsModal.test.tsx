@@ -16,8 +16,10 @@ const fetchModelsSpy = vi.fn(async () => ({
       displayName: 'GPT-5.6 Sol',
       transport: 'openai-responses' as const,
       contextWindow: 272_000,
+      maxOutput: 128_000,
       reasoning: true,
       reasoningEfforts: ['low', 'medium', 'max'] as const,
+      adaptiveThinking: true,
       modalities: {
         input: ['text', 'image'] as const,
         output: ['text'] as const,
@@ -64,7 +66,9 @@ describe('FetchModelsModal', () => {
         capabilities: ['CTX:272K', '推理', '工具', '视觉'],
         profile: {
           contextTokens: 272_000,
+          maxOutputTokens: 128_000,
           reasoningEfforts: ['low', 'medium', 'max'],
+          adaptiveThinking: true,
           inputModalities: ['text', 'image'],
           outputModalities: ['text'],
         },

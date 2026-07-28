@@ -45,11 +45,10 @@ import { resolveDefaultReasoningLevel } from '../providers/reasoning-efforts'
 
 /** Map our Composer-side ReasoningEffort vocabulary to pi-ai's ThinkingLevel.
  * - 'default' / 'none': skip — upstream falls back to server-side default
- * - 'max': clamp up to 'xhigh' (pi-ai's highest)
- * - others pass through */
+ * - concrete levels pass through; writing-core uses live model metadata to
+ *   decide whether native `max` is supported. */
 function mapReasoningEffort(level: ReasoningEffort | undefined): AgentReasoningEffort | undefined {
   if (!level || level === 'default' || level === 'none') return undefined
-  if (level === 'max') return 'xhigh'
   return level
 }
 import type {

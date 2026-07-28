@@ -87,7 +87,13 @@ export interface AgentCachePricing {
 /** pi-ai supported thinking levels. Mirror of pi-ai's `ThinkingLevel`.
  * Kept in writing-core (no pi-ai import) so callers don't have to peek at the
  * external lib. Map your domain reasoning level into this union before passing. */
-export type AgentReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
+export type AgentReasoningEffort =
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max'
 
 export interface AgentRuntimeRequest {
   readonly agent: AgentName | 'chat'

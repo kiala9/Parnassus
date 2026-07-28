@@ -185,7 +185,9 @@ export interface SnapshotRef {
 
 export interface ModelProfile {
   contextTokens?: number
+  maxOutputTokens?: number
   reasoningEfforts?: ReasoningEffort[]
+  adaptiveThinking?: boolean
   inputModalities?: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'>
   outputModalities?: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'>
 }

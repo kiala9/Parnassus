@@ -108,6 +108,47 @@ describe('ProviderStoreAdapter / SingleProfileStore resolveRuntimeModel (F2)', (
     expect(createClientFromProfile).toBeTypeOf('function')
   })
 
+  it('carries live Anthropic adaptive metadata and native effort levels into runtime resolution', async () => {
+    const { SingleProfileStore } = await import('../openai-like-provider-factory')
+    const profile = baseProfile({
+      id: 'anthropic-live',
+      presetId: 'anthropic',
+      baseURL: 'https://api.anthropic.com',
+      apiKey: 'sk-ant-test',
+      authMode: 'api_key',
+      models: [{
+        slug: 'claude-opus-5',
+        name: 'Claude Opus 5',
+        enabled: true,
+        capabilities: ['推理', '自适应'],
+        metadataStatus: 'complete',
+        profile: {
+          contextTokens: 1000000,
+          maxOutputTokens: 128000,
+          reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+          adaptiveThinking: true,
+          inputModalities: ['text', 'image', 'pdf'],
+          outputModalities: ['text'],
+        },
+      }],
+    })
+    const store = new SingleProfileStore(profile)
+    const resolution = store.resolveRuntimeModel(
+      'anthropic-live',
+      'claude-opus-5',
+    )!
+
+    expect(resolution).toMatchObject({
+      api: 'anthropic-messages',
+      contextWindow: 1000000,
+      maxOutput: 128000,
+      reasoning: true,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      adaptiveThinking: true,
+      metadataStatus: 'complete',
+    })
+  })
+
   it('antigravity OAuth: auth.apiKey is JSON {token,projectId} and api is google-gemini-cli', () => {
     const profile = baseProfile({
       id: 'ag-1',

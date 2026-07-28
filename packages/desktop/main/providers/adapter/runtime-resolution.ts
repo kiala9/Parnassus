@@ -57,10 +57,12 @@ export function enrichDescriptorRegistryStatus(
   const enriched = manifest
     ? {
         ...manifest,
+        ...descriptor,
         provider: descriptor.provider,
         transport: descriptor.transport,
         displayName:
           descriptor.displayName === slug ? manifest.displayName : descriptor.displayName,
+        metadataStatus: 'complete' as const,
       }
     : descriptor
   const lookupKey = (() => {
@@ -137,6 +139,12 @@ export function buildRuntimeModelResolution(
     ...(descriptor.contextWindow !== undefined ? { contextWindow: descriptor.contextWindow } : {}),
     ...(descriptor.maxOutput !== undefined ? { maxOutput: descriptor.maxOutput } : {}),
     ...(descriptor.reasoning !== undefined ? { reasoning: descriptor.reasoning } : {}),
+    ...(descriptor.reasoningEfforts
+      ? { reasoningEfforts: [...descriptor.reasoningEfforts] }
+      : {}),
+    ...(descriptor.adaptiveThinking !== undefined
+      ? { adaptiveThinking: descriptor.adaptiveThinking }
+      : {}),
     auth: {
       apiKey: auth.apiKey,
       ...(auth.headers ? { headers: auth.headers } : {}),

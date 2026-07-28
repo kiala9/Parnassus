@@ -92,11 +92,17 @@ function resolveFromProfileModels(
     ...(entry?.profile?.contextTokens !== undefined
       ? { contextWindow: entry.profile.contextTokens }
       : {}),
+    ...(entry?.profile?.maxOutputTokens !== undefined
+      ? { maxOutput: entry.profile.maxOutputTokens }
+      : {}),
     ...(entry?.profile?.reasoningEfforts
       ? {
           reasoning: entry.profile.reasoningEfforts.length > 0,
           reasoningEfforts: [...entry.profile.reasoningEfforts],
         }
+      : {}),
+    ...(entry?.profile?.adaptiveThinking !== undefined
+      ? { adaptiveThinking: entry.profile.adaptiveThinking }
       : {}),
     ...(entry?.profile?.inputModalities
       ? {

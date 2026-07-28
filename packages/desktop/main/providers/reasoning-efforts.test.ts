@@ -35,7 +35,29 @@ describe('reasoningLookupKey', () => {
   })
 })
 
-describe('effortsForModel (pi-ai authoritative)', () => {
+describe('effortsForModel (complete live metadata, then pi-ai)', () => {
+  it('keeps all effort levels from a complete Anthropic Models API entry', () => {
+    const p = profile({
+      presetId: 'anthropic',
+      models: [{
+        slug: 'claude-opus-5',
+        name: 'Claude Opus 5',
+        enabled: true,
+        metadataStatus: 'complete',
+        profile: {
+          reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        },
+      }],
+    })
+    expect(effortsForModel(p, 'claude-opus-5')).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
+  })
+
   it('opencode-go deepseek-v4-flash → [low, medium, high, xhigh] (OC override restores low/medium)', () => {
     const p = profile({ presetId: 'opencode-go', baseURL: 'https://opencode.ai/zen/go/v1' })
     expect(effortsForModel(p, 'deepseek-v4-flash')).toEqual(['low', 'medium', 'high', 'xhigh'])

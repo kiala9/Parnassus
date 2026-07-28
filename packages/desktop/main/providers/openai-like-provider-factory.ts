@@ -87,6 +87,10 @@ export class SingleProfileStore implements ProviderStoreReadable {
       ...(full.contextWindow !== undefined ? { contextWindow: full.contextWindow } : {}),
       ...(full.maxOutput !== undefined ? { maxOutput: full.maxOutput } : {}),
       ...(full.reasoning !== undefined ? { reasoning: full.reasoning } : {}),
+      ...(full.reasoningEfforts ? { reasoningEfforts: [...full.reasoningEfforts] } : {}),
+      ...(full.adaptiveThinking !== undefined
+        ? { adaptiveThinking: full.adaptiveThinking }
+        : {}),
     }
   }
 

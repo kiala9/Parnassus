@@ -47,16 +47,50 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
     // transport (NOT openai-completions) — see model-handle T5.
     oauthProviderKey: 'anthropic',
     defaultModels: [
-      // Slugs verified via getModels('anthropic') at impl (Step 1).
+      // Current public aliases; live Models API remains the account-level SSOT.
+      { slug: 'claude-opus-5', name: 'Claude Opus 5', capabilities: ['CTX:1M','推理','自适应','工具','视觉','PDF'], profile: {
+        contextTokens: 1000000,
+        maxOutputTokens: 128000,
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        adaptiveThinking: true,
+        inputModalities: ['text', 'image', 'pdf'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'claude-fable-5', name: 'Claude Fable 5', capabilities: ['CTX:1M','推理','自适应','工具','视觉','PDF'], profile: {
+        contextTokens: 1000000,
+        maxOutputTokens: 128000,
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        adaptiveThinking: true,
+        inputModalities: ['text', 'image', 'pdf'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'claude-sonnet-5', name: 'Claude Sonnet 5', capabilities: ['CTX:1M','推理','自适应','工具','视觉','PDF'], profile: {
+        contextTokens: 1000000,
+        maxOutputTokens: 128000,
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        adaptiveThinking: true,
+        inputModalities: ['text', 'image', 'pdf'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'claude-opus-4-8', name: 'Claude Opus 4.8', capabilities: ['CTX:1M','推理','自适应','工具','视觉','PDF'], profile: {
+        contextTokens: 1000000,
+        maxOutputTokens: 128000,
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        adaptiveThinking: true,
+        inputModalities: ['text', 'image', 'pdf'],
+        outputModalities: ['text'],
+      } },
       { slug: 'claude-opus-4-7', name: 'Claude Opus 4.7', capabilities: ['CTX:200K','推理','视觉'], profile: {
         contextTokens: 200000,
-        reasoningEfforts: ['low', 'medium', 'high'],
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        adaptiveThinking: true,
         inputModalities: ['text', 'image'],
         outputModalities: ['text'],
       } },
       { slug: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', capabilities: ['CTX:200K','推理','视觉'], profile: {
         contextTokens: 200000,
-        reasoningEfforts: ['low', 'medium', 'high'],
+        reasoningEfforts: ['low', 'medium', 'high', 'max'],
+        adaptiveThinking: true,
         inputModalities: ['text', 'image'],
         outputModalities: ['text'],
       } },

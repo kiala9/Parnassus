@@ -12,6 +12,10 @@ const glm = {
   thinkingLevelMap: { minimal: "minimal", low: "low", medium: "medium", high: "high" },
 } as any;
 const nonReasoning = { reasoning: false } as any;
+const opus5 = {
+  reasoning: true,
+  reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+} as any;
 
 describe("resolveEffectiveReasoning", () => {
   it("explicit request effort wins regardless of route", () => {
@@ -32,6 +36,10 @@ describe("resolveEffectiveReasoning", () => {
 
   it("route 'max' maps to xhigh when supported", () => {
     expect(resolveEffectiveReasoning(undefined, "max", dsv4)).toBe("xhigh");
+  });
+
+  it("keeps native max when live model metadata advertises it", () => {
+    expect(resolveEffectiveReasoning(undefined, "max", opus5)).toBe("max");
   });
 
   it("a concrete level unsupported by the model is clamped to the lowest supported", () => {

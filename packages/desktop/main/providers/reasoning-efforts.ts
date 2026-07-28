@@ -5,9 +5,9 @@
  *
  * Replaces the hand-maintained per-model `reasoningEfforts` lists that drifted
  * from reality (imported Opus/GPT showed nothing; opencode-go dsv4 advertised
- * low/medium that pi-ai collapses to high). pi-ai wins when it knows the model;
- * a model's hand-declared list is only the fallback for models pi-ai has never
- * heard of (e.g. some custom endpoints).
+ * low/medium that pi-ai collapses to high). Complete upstream catalog metadata
+ * wins when present; otherwise pi-ai wins when it knows the model. A declared
+ * list is the final fallback for models pi-ai has never heard of.
  */
 
 import { supportedThinkingLevels, type PiThinkingLevel } from '@muses/writing-core'
@@ -23,7 +23,7 @@ export interface ReasoningProviderLike {
   presetId?: string
   useOauth?: boolean
   oauthTokenRef?: string
-  models?: ReadonlyArray<Pick<ModelEntry, 'slug' | 'profile'>>
+  models?: ReadonlyArray<Pick<ModelEntry, 'slug' | 'profile' | 'metadataStatus'>>
 }
 
 /** pi-ai thinking level → our ReasoningEffort vocabulary. 'off' is omitted from
@@ -59,14 +59,21 @@ export function reasoningLookupKey(
 }
 
 /**
- * Selectable reasoning-effort levels for (profile, modelSlug). pi-ai is
- * authoritative when it has an entry (even a non-reasoning one → []); only a
- * genuine registry miss falls back to the model's hand-declared list.
+ * Selectable reasoning-effort levels for (profile, modelSlug). A complete
+ * account catalog is freshest and therefore authoritative. Legacy/preset rows
+ * without that stamp still use pi-ai, then fall back to their declared list.
  */
 export function effortsForModel(
   profile: ReasoningProviderLike,
   modelSlug: string,
 ): ReasoningEffort[] {
+  const entry = (profile.models ?? []).find((m) => m.slug === modelSlug)
+  if (
+    entry?.metadataStatus === 'complete'
+    && entry.profile?.reasoningEfforts !== undefined
+  ) {
+    return [...entry.profile.reasoningEfforts]
+  }
   const key = reasoningLookupKey(profile)
   const piLevels = key ? supportedThinkingLevels(key, modelSlug) : []
   if (piLevels.length > 0) {
@@ -74,7 +81,6 @@ export function effortsForModel(
       .filter((l): l is Exclude<PiThinkingLevel, 'off'> => l !== 'off')
       .map((l) => PI_TO_EFFORT[l])
   }
-  const entry = (profile.models ?? []).find((m) => m.slug === modelSlug)
   return entry?.profile?.reasoningEfforts ?? []
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MODEL_MANIFEST_VERSION,
+  enrichLiveDescriptors,
   enrichLiveModels,
   listManifestDescriptors,
   listPinnedRegistrySlugs,
@@ -41,6 +42,22 @@ describe('versioned model manifest', () => {
 
     const anthropic = listManifestDescriptors('anthropic')
     expect(anthropic.some((m) => m.slug === 'claude-sonnet-4-6')).toBe(true)
+    expect(anthropic.map((m) => m.slug)).toEqual(
+      expect.arrayContaining([
+        'claude-opus-5',
+        'claude-opus-4-8',
+        'claude-sonnet-5',
+        'claude-fable-5',
+      ]),
+    )
+    expect(anthropic.find((m) => m.slug === 'claude-opus-5')).toMatchObject({
+      contextWindow: 1000000,
+      maxOutput: 128000,
+      reasoning: true,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      adaptiveThinking: true,
+      modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+    })
     expect(anthropic.every((m) => m.transport === 'anthropic-messages')).toBe(true)
 
     const anti = listManifestDescriptors('antigravity')
@@ -82,6 +99,58 @@ describe('versioned model manifest', () => {
     expect(enriched[0]?.metadataStatus).toBe('complete')
     expect(enriched[1]?.metadataStatus).toBe('partial')
     expect(enriched[1]?.reasoning).toBeUndefined()
+  })
+
+  it('enrichLiveDescriptors keeps live-only IDs and prefers upstream capability metadata', () => {
+    const enriched = enrichLiveDescriptors(
+      'anthropic',
+      [
+        {
+          provider: 'anthropic',
+          slug: 'claude-opus-5',
+          displayName: 'Claude Opus Five (live)',
+          transport: 'anthropic-messages',
+          contextWindow: 999999,
+          maxOutput: 77777,
+          reasoning: true,
+          reasoningEfforts: ['low', 'max'],
+          adaptiveThinking: true,
+          modalities: { input: ['text', 'pdf'], output: ['text'] },
+          capabilities: ['LIVE'],
+          metadataStatus: 'complete',
+          source: 'live',
+        },
+        {
+          provider: 'anthropic',
+          slug: 'claude-future-6',
+          displayName: 'Claude Future 6',
+          transport: 'anthropic-messages',
+          adaptiveThinking: true,
+          metadataStatus: 'partial',
+          source: 'live',
+        },
+      ],
+      'anthropic-messages',
+    )
+
+    expect(enriched.map((model) => model.slug)).toEqual([
+      'claude-opus-5',
+      'claude-future-6',
+    ])
+    expect(enriched[0]).toMatchObject({
+      displayName: 'Claude Opus Five (live)',
+      contextWindow: 999999,
+      maxOutput: 77777,
+      reasoningEfforts: ['low', 'max'],
+      capabilities: ['LIVE'],
+      source: 'live',
+    })
+    expect(enriched[1]).toMatchObject({
+      adaptiveThinking: true,
+      metadataStatus: 'partial',
+      source: 'live',
+    })
+    expect(enriched.some((model) => model.slug === 'claude-sonnet-5')).toBe(false)
   })
 
   it('manifestFallbackDescriptors returns source manifest rows', () => {
@@ -140,7 +209,7 @@ describe('versioned model manifest', () => {
   })
 
   it('Antigravity has a controlled fallback and cannot inherit the generic Google registry', () => {
-    expect(MODEL_MANIFEST_VERSION).toBe(4)
+    expect(MODEL_MANIFEST_VERSION).toBe(5)
     expect(piRegistryKeyForPreset('antigravity')).toBeUndefined()
 
     const catalog = registryManifestCatalog('antigravity', 'google-gemini-cli', [

@@ -29,6 +29,8 @@ export interface ModelDescriptor {
   readonly maxOutput?: number
   readonly reasoning?: boolean
   readonly reasoningEfforts?: readonly ReasoningEffort[]
+  /** Upstream explicitly supports `thinking: { type: "adaptive" }`. */
+  readonly adaptiveThinking?: boolean
   readonly modalities?: {
     readonly input: ReadonlyArray<ModelModality>
     readonly output: ReadonlyArray<ModelModality>

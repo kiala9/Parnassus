@@ -10,10 +10,11 @@
 import { getModels } from '@earendil-works/pi-ai'
 import type { ModelDescriptor } from '../../shared/catalog-types'
 import type { ProviderTransportId } from '../../shared/provider-ids'
+import type { ReasoningEffort } from '../../shared/session'
 import { openaiCodexFallbackDescriptors } from './oauth-model-catalog'
 
 /** Bump when MODEL_MANIFEST rows change. */
-export const MODEL_MANIFEST_VERSION = 4 as const
+export const MODEL_MANIFEST_VERSION = 5 as const
 
 interface ManifestRow {
   readonly provider: string
@@ -23,6 +24,8 @@ interface ManifestRow {
   readonly contextWindow?: number
   readonly maxOutput?: number
   readonly reasoning?: boolean
+  readonly reasoningEfforts?: readonly ReasoningEffort[]
+  readonly adaptiveThinking?: boolean
   readonly modalities?: ModelDescriptor['modalities']
   readonly capabilities?: readonly string[]
 }
@@ -54,11 +57,65 @@ export const MODEL_MANIFEST: readonly ManifestRow[] = [
   },
   {
     provider: 'anthropic',
+    slug: 'claude-opus-5',
+    displayName: 'Claude Opus 5',
+    transport: 'anthropic-messages',
+    contextWindow: 1000000,
+    maxOutput: 128000,
+    reasoning: true,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    adaptiveThinking: true,
+    modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '自适应', '工具', '视觉', 'PDF'],
+  },
+  {
+    provider: 'anthropic',
+    slug: 'claude-fable-5',
+    displayName: 'Claude Fable 5',
+    transport: 'anthropic-messages',
+    contextWindow: 1000000,
+    maxOutput: 128000,
+    reasoning: true,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    adaptiveThinking: true,
+    modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '自适应', '工具', '视觉', 'PDF'],
+  },
+  {
+    provider: 'anthropic',
+    slug: 'claude-sonnet-5',
+    displayName: 'Claude Sonnet 5',
+    transport: 'anthropic-messages',
+    contextWindow: 1000000,
+    maxOutput: 128000,
+    reasoning: true,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    adaptiveThinking: true,
+    modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '自适应', '工具', '视觉', 'PDF'],
+  },
+  {
+    provider: 'anthropic',
+    slug: 'claude-opus-4-8',
+    displayName: 'Claude Opus 4.8',
+    transport: 'anthropic-messages',
+    contextWindow: 1000000,
+    maxOutput: 128000,
+    reasoning: true,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    adaptiveThinking: true,
+    modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '自适应', '工具', '视觉', 'PDF'],
+  },
+  {
+    provider: 'anthropic',
     slug: 'claude-opus-4-7',
     displayName: 'Claude Opus 4.7',
     transport: 'anthropic-messages',
     contextWindow: 200000,
     reasoning: true,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    adaptiveThinking: true,
     modalities: { input: ['text', 'image'], output: ['text'] },
     capabilities: ['CTX:200K', '推理', '视觉'],
   },
@@ -69,6 +126,8 @@ export const MODEL_MANIFEST: readonly ManifestRow[] = [
     transport: 'anthropic-messages',
     contextWindow: 200000,
     reasoning: true,
+    reasoningEfforts: ['low', 'medium', 'high', 'max'],
+    adaptiveThinking: true,
     modalities: { input: ['text', 'image'], output: ['text'] },
     capabilities: ['CTX:200K', '推理', '视觉'],
   },
@@ -273,6 +332,10 @@ function rowToDescriptor(row: ManifestRow, source: ModelDescriptor['source']): M
     ...(row.contextWindow !== undefined ? { contextWindow: row.contextWindow } : {}),
     ...(row.maxOutput !== undefined ? { maxOutput: row.maxOutput } : {}),
     ...(row.reasoning !== undefined ? { reasoning: row.reasoning } : {}),
+    ...(row.reasoningEfforts ? { reasoningEfforts: [...row.reasoningEfforts] } : {}),
+    ...(row.adaptiveThinking !== undefined
+      ? { adaptiveThinking: row.adaptiveThinking }
+      : {}),
     ...(row.modalities ? { modalities: row.modalities } : {}),
     ...(row.capabilities ? { capabilities: [...row.capabilities] } : {}),
     metadataStatus: 'complete',
@@ -329,6 +392,57 @@ export function enrichLiveModels(
       source: 'live' as const,
     }
   })
+}
+
+/**
+ * Preserve the exact upstream model set while preferring Models API metadata
+ * over the checked-in manifest. The manifest only fills fields omitted by an
+ * older endpoint/account response; it never adds an unavailable model.
+ */
+export function enrichLiveDescriptors(
+  providerId: string,
+  liveDescriptors: readonly ModelDescriptor[],
+  transport: ProviderTransportId,
+): ModelDescriptor[] {
+  const fallbackBySlug = new Map(
+    listManifestDescriptors(providerId).map((descriptor) => [descriptor.slug, descriptor]),
+  )
+  const seen = new Set<string>()
+  const enriched: ModelDescriptor[] = []
+
+  for (const live of liveDescriptors) {
+    if (seen.has(live.slug)) continue
+    seen.add(live.slug)
+    const fallback = fallbackBySlug.get(live.slug)
+    const displayName =
+      live.displayName && live.displayName !== live.slug
+        ? live.displayName
+        : fallback?.displayName ?? live.slug
+    const contextWindow = live.contextWindow ?? fallback?.contextWindow
+    const maxOutput = live.maxOutput ?? fallback?.maxOutput
+    const reasoning = live.reasoning ?? fallback?.reasoning
+    const reasoningEfforts = live.reasoningEfforts ?? fallback?.reasoningEfforts
+    const adaptiveThinking = live.adaptiveThinking ?? fallback?.adaptiveThinking
+    const modalities = live.modalities ?? fallback?.modalities
+    const capabilities = live.capabilities ?? fallback?.capabilities
+    enriched.push({
+      provider: providerId,
+      slug: live.slug,
+      displayName,
+      transport,
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+      ...(maxOutput !== undefined ? { maxOutput } : {}),
+      ...(reasoning !== undefined ? { reasoning } : {}),
+      ...(reasoningEfforts ? { reasoningEfforts: [...reasoningEfforts] } : {}),
+      ...(adaptiveThinking !== undefined ? { adaptiveThinking } : {}),
+      ...(modalities ? { modalities } : {}),
+      ...(capabilities ? { capabilities: [...capabilities] } : {}),
+      metadataStatus:
+        live.metadataStatus === 'complete' || fallback ? 'complete' : 'partial',
+      source: 'live',
+    })
+  }
+  return enriched
 }
 
 /** Read pinned pi-ai registry model IDs without installing a second registry. */

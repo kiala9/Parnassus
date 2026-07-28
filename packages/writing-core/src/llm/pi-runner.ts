@@ -356,8 +356,11 @@ function emitApiCallLog(
 }
 
 interface AnthropicThinkingModel {
+  readonly id?: string
   readonly reasoning?: boolean
   readonly thinkingLevelMap?: Record<string, string | null>
+  readonly reasoningEfforts?: readonly string[]
+  readonly adaptiveThinking?: boolean
 }
 
 const looseSupportedThinkingLevels =
@@ -383,11 +386,15 @@ function resolveAnthropicNativeEffort(
   effective: string,
 ): string | undefined {
   if (!model) return undefined
-  const entry = model.thinkingLevelMap?.[effective]
+  if (model.reasoningEfforts?.includes(effective)) {
+    return effective === 'minimal' ? 'low' : effective
+  }
+  const compatibleEffective = effective === 'max' ? 'xhigh' : effective
+  const entry = model.thinkingLevelMap?.[compatibleEffective]
   if (entry === null) return undefined
   if (typeof entry === 'string' && entry.length > 0) return entry
-  if (!looseSupportedThinkingLevels(model).includes(effective)) return undefined
-  switch (effective) {
+  if (!looseSupportedThinkingLevels(model).includes(compatibleEffective)) return undefined
+  switch (compatibleEffective) {
     case 'minimal':
     case 'low':
       return 'low'
@@ -399,6 +406,57 @@ function resolveAnthropicNativeEffort(
     default:
       return undefined
   }
+}
+
+/**
+ * pi-ai 0.74.2 only recognizes Anthropic 4.6/4.7 aliases as adaptive. Prefer
+ * live Models API metadata, then use a forward-compatible family/version
+ * threshold so newly released public aliases do not fall back to removed
+ * `budget_tokens` thinking.
+ */
+export function supportsAnthropicAdaptiveThinking(
+  model: AnthropicThinkingModel | undefined,
+): boolean {
+  if (!model) return false
+  if (model.adaptiveThinking !== undefined) return model.adaptiveThinking
+  if (typeof model.id !== 'string') return false
+  const match =
+    /(?:^|\/)claude-(opus|sonnet|fable|mythos)[-.](\d+)(?:[-.](\d+))?/i.exec(
+      model.id,
+    )
+  if (!match) return false
+  const family = match[1]?.toLowerCase()
+  const major = Number(match[2])
+  const minor = Number(match[3] ?? 0)
+  if (family === 'fable' || family === 'mythos') return major >= 5
+  return major > 4 || (major === 4 && minor >= 6)
+}
+
+/** Replace pi-ai's legacy budget payload with Anthropic's adaptive wire shape. */
+export function normalizeAnthropicAdaptivePayload(
+  payload: unknown,
+  effort: string,
+): unknown | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined
+  const params = payload as Record<string, unknown>
+  const previousThinking =
+    typeof params.thinking === 'object' && params.thinking !== null
+      ? (params.thinking as Record<string, unknown>)
+      : undefined
+  const display =
+    typeof previousThinking?.display === 'string'
+      ? { display: previousThinking.display }
+      : {}
+  const previousOutputConfig =
+    typeof params.output_config === 'object' && params.output_config !== null
+      ? (params.output_config as Record<string, unknown>)
+      : {}
+  params.thinking = { type: 'adaptive', ...display }
+  params.output_config = { ...previousOutputConfig, effort }
+  delete params.temperature
+  delete params.top_p
+  delete params.top_k
+  return params
 }
 
 export function buildLlmCallOptions(
@@ -450,6 +508,38 @@ export function buildLlmCallOptions(
       : undefined
   const anthropicThinking =
     typeof anthropicNativeEffort === 'string' && anthropicNativeEffort.length > 0
+  const anthropicAdaptiveThinking =
+    anthropicThinking
+    && supportsAnthropicAdaptiveThinking(
+      modelHandle.model as AnthropicThinkingModel | undefined,
+    )
+  const needsPayloadTransform =
+    anthropicAdaptiveThinking || (
+      req.cacheBoundaryMessageIndex !== undefined
+      && modelHandle.api === 'anthropic-messages'
+    )
+  const onPayload = needsPayloadTransform
+    ? (payload: unknown) => {
+        let next = payload
+        if (anthropicAdaptiveThinking) {
+          next =
+            normalizeAnthropicAdaptivePayload(next, anthropicNativeEffort!)
+            ?? next
+        }
+        if (
+          req.cacheBoundaryMessageIndex !== undefined
+          && modelHandle.api === 'anthropic-messages'
+        ) {
+          next =
+            injectAnthropicCacheBoundary(
+              next,
+              req.cacheBoundaryMessageIndex,
+            )
+            ?? next
+        }
+        return next
+      }
+    : undefined
   return {
     apiKey,
     // temperature:
@@ -486,6 +576,7 @@ export function buildLlmCallOptions(
       : !isAnthropic && reasoningEffort !== undefined
         ? { reasoningEffort }
         : {}),
+    ...(anthropicAdaptiveThinking ? { interleavedThinking: false } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
     ...(modelHandle.headers ? { headers: modelHandle.headers } : {}),
     // Audit Token Economy v1 (spec §4.2): pi-ai's Anthropic auto-breakpoints
@@ -493,13 +584,7 @@ export function buildLlmCallOptions(
     // module-tail boundary in the middle needs its own explicit breakpoint
     // so sibling audit calls read the bundle prefix at cache price. Other
     // providers ignore the field (their prefix caching is automatic).
-    ...(req.cacheBoundaryMessageIndex !== undefined
-      && modelHandle.api === 'anthropic-messages'
-      ? {
-          onPayload: (payload: unknown) =>
-            injectAnthropicCacheBoundary(payload, req.cacheBoundaryMessageIndex!),
-        }
-      : {}),
+    ...(onPayload ? { onPayload } : {}),
   }
 }
 

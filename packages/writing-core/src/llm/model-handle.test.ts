@@ -555,6 +555,49 @@ describe('getModelHandle', () => {
     )
   })
 
+  it('17a. Anthropic live reasoning metadata survives RuntimeModelResolution → ModelHandle', () => {
+    const result = getModelHandle(
+      {
+        id: 'anthropic-live',
+        kind: 'preset',
+        presetId: 'anthropic',
+        baseURL: 'https://api.anthropic.com',
+        apiKeySource: 'manual',
+        apiKey: 'sk-ant-test',
+        authMode: 'api_key',
+      },
+      'claude-opus-5',
+      presetLookup,
+      undefined,
+      {
+        api: 'anthropic-messages',
+        provider: 'anthropic',
+        transport: 'anthropic-messages',
+        metadataStatus: 'complete',
+        source: 'live',
+        displayName: 'Claude Opus 5',
+        contextWindow: 1000000,
+        maxOutput: 128000,
+        reasoning: true,
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        adaptiveThinking: true,
+        auth: {
+          apiKey: 'sk-ant-test',
+          baseUrl: 'https://api.anthropic.com',
+        },
+      },
+    )
+
+    expect(result.model).toMatchObject({
+      id: 'claude-opus-5',
+      reasoning: true,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      adaptiveThinking: true,
+      contextWindow: 1000000,
+      maxTokens: 128000,
+    })
+  })
+
   it('17b. API-key OpenAI preset+partial sets omitUnknownOptions; custom does not', () => {
     const presetPartial = {
       api: 'openai-responses' as const,

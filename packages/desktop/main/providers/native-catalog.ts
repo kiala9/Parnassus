@@ -7,10 +7,16 @@
 import type {
   CatalogErrorCategory,
   CatalogResult,
+  ModelDescriptor,
 } from '../../shared/catalog-types'
 import type { ProviderTransportId } from '../../shared/provider-ids'
+import type { ReasoningEffort } from '../../shared/session'
 import { classifyCatalogError } from './catalog-errors'
-import { enrichLiveModels, manifestFallbackDescriptors } from './model-manifest'
+import {
+  enrichLiveDescriptors,
+  enrichLiveModels,
+  manifestFallbackDescriptors,
+} from './model-manifest'
 
 export const ANTHROPIC_VERSION = '2023-06-01'
 export const ANTHROPIC_MAX_PAGES = 50
@@ -42,6 +48,8 @@ export function modelsEndpointUrl(baseURL: string): string {
 export type LiveFetchOk = {
   readonly ok: true
   readonly slugs: string[]
+  /** Rich metadata when the upstream list endpoint exposes it (Anthropic). */
+  readonly descriptors?: ModelDescriptor[]
   readonly latencyMs: number
 }
 
@@ -134,10 +142,130 @@ export async function fetchOpenaiLikeModels(input: {
   }
 }
 
+interface CapabilitySupport {
+  readonly supported?: boolean
+}
+
+interface AnthropicModelInfo {
+  readonly id?: string
+  readonly display_name?: string
+  readonly max_input_tokens?: number
+  readonly max_tokens?: number
+  readonly capabilities?: {
+    readonly effort?: {
+      readonly supported?: boolean
+      readonly low?: CapabilitySupport | null
+      readonly medium?: CapabilitySupport | null
+      readonly high?: CapabilitySupport | null
+      readonly xhigh?: CapabilitySupport | null
+      readonly max?: CapabilitySupport | null
+    } | null
+    readonly thinking?: {
+      readonly supported?: boolean
+      readonly types?: {
+        readonly adaptive?: CapabilitySupport | null
+        readonly enabled?: CapabilitySupport | null
+      } | null
+    } | null
+    readonly image_input?: CapabilitySupport | null
+    readonly pdf_input?: CapabilitySupport | null
+  } | null
+}
+
 interface AnthropicModelsPage {
-  readonly data?: ReadonlyArray<{ readonly id?: string }>
+  readonly data?: ReadonlyArray<AnthropicModelInfo>
   readonly has_more?: boolean
   readonly last_id?: string
+}
+
+const ANTHROPIC_EFFORT_LEVELS = [
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const satisfies readonly ReasoningEffort[]
+
+function positiveInteger(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+    ? value
+    : undefined
+}
+
+function contextCapability(tokens: number | undefined): string | undefined {
+  if (tokens === undefined) return undefined
+  if (tokens >= 1_000_000) {
+    const millions = tokens / 1_000_000
+    return `CTX:${Number.isInteger(millions) ? millions : millions.toFixed(1)}M`
+  }
+  return `CTX:${Math.round(tokens / 1000)}K`
+}
+
+function descriptorFromAnthropicModel(
+  entry: AnthropicModelInfo,
+): ModelDescriptor | undefined {
+  if (typeof entry.id !== 'string' || entry.id.length === 0) return undefined
+
+  const contextWindow = positiveInteger(entry.max_input_tokens)
+  const maxOutput = positiveInteger(entry.max_tokens)
+  const effort = entry.capabilities?.effort
+  const reasoningEfforts = ANTHROPIC_EFFORT_LEVELS.filter(
+    (level) => effort?.[level]?.supported === true,
+  )
+  const thinking = entry.capabilities?.thinking
+  const reasoning =
+    thinking?.supported === true
+    || effort?.supported === true
+    || reasoningEfforts.length > 0
+  const adaptiveThinking = thinking?.types?.adaptive?.supported
+  const hasCapabilityMetadata =
+    entry.capabilities !== undefined && entry.capabilities !== null
+  const imageInput = entry.capabilities?.image_input?.supported === true
+  const pdfInput = entry.capabilities?.pdf_input?.supported === true
+  const capabilities = [
+    contextCapability(contextWindow),
+    ...(reasoning ? ['推理'] : []),
+    ...(adaptiveThinking === true ? ['自适应'] : []),
+    ...(hasCapabilityMetadata ? ['工具'] : []),
+    ...(imageInput ? ['视觉'] : []),
+    ...(pdfInput ? ['PDF'] : []),
+  ].filter((capability): capability is string => capability !== undefined)
+  const hasCompleteMetadata =
+    typeof entry.display_name === 'string'
+    && entry.display_name.length > 0
+    && contextWindow !== undefined
+    && maxOutput !== undefined
+    && hasCapabilityMetadata
+
+  return {
+    provider: 'anthropic',
+    slug: entry.id,
+    displayName:
+      typeof entry.display_name === 'string' && entry.display_name.length > 0
+        ? entry.display_name
+        : entry.id,
+    transport: 'anthropic-messages',
+    ...(contextWindow !== undefined ? { contextWindow } : {}),
+    ...(maxOutput !== undefined ? { maxOutput } : {}),
+    ...(hasCapabilityMetadata ? { reasoning } : {}),
+    ...(reasoningEfforts.length > 0 ? { reasoningEfforts } : {}),
+    ...(typeof adaptiveThinking === 'boolean' ? { adaptiveThinking } : {}),
+    ...(hasCapabilityMetadata
+      ? {
+          modalities: {
+            input: [
+              'text' as const,
+              ...(imageInput ? ['image' as const] : []),
+              ...(pdfInput ? ['pdf' as const] : []),
+            ],
+            output: ['text' as const],
+          },
+        }
+      : {}),
+    ...(capabilities.length > 0 ? { capabilities } : {}),
+    metadataStatus: hasCompleteMetadata ? 'complete' : 'partial',
+    source: 'live',
+  }
 }
 
 export async function fetchAnthropicModels(input: {
@@ -150,6 +278,7 @@ export async function fetchAnthropicModels(input: {
   const startedAt = Date.now()
   const base = modelsEndpointUrlOfficial(input.baseURL)
   const slugs: string[] = []
+  const descriptors: ModelDescriptor[] = []
   let afterId: string | undefined
   let pages = 0
   const maxPages = input.maxPages ?? ANTHROPIC_MAX_PAGES
@@ -210,12 +339,18 @@ export async function fetchAnthropicModels(input: {
         }
       }
       for (const entry of page.data) {
-        if (typeof entry?.id === 'string' && entry.id.length > 0) {
-          slugs.push(entry.id)
-        }
+        const descriptor = descriptorFromAnthropicModel(entry)
+        if (!descriptor) continue
+        slugs.push(descriptor.slug)
+        descriptors.push(descriptor)
       }
       if (!page.has_more) {
-        return { ok: true, slugs, latencyMs: Date.now() - startedAt }
+        return {
+          ok: true,
+          slugs,
+          descriptors,
+          latencyMs: Date.now() - startedAt,
+        }
       }
       const next =
         typeof page.last_id === 'string' && page.last_id.length > 0
@@ -268,7 +403,13 @@ export function buildLiveCatalogResult(input: {
   if (input.live.ok) {
     return {
       status: 'live',
-      models: enrichLiveModels(input.providerId, input.live.slugs, input.transport),
+      models: input.live.descriptors
+        ? enrichLiveDescriptors(
+            input.providerId,
+            input.live.descriptors,
+            input.transport,
+          )
+        : enrichLiveModels(input.providerId, input.live.slugs, input.transport),
       latencyMs: input.live.latencyMs,
     }
   }

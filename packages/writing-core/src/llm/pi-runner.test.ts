@@ -203,6 +203,86 @@ describe('buildLlmCallOptions', () => {
     expect(opts.maxTokens).toBe(32000)
   })
 
+  it('rewrites new Anthropic models to adaptive thinking and preserves native max effort', () => {
+    const opus5 = {
+      id: 'claude-opus-5',
+      reasoning: true,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      adaptiveThinking: true,
+      maxTokens: 128000,
+    }
+    const h = {
+      api: 'anthropic-messages',
+      model: opus5,
+      oauth: { providerKey: 'anthropic', tokenRef: 'r' },
+    } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({
+        reasoningEffort: 'max',
+        route: {
+          matched: true,
+          provider: 'anthropic',
+          model: 'claude-opus-5',
+          temperature: 1.2,
+        },
+      }),
+      'tok',
+    )
+
+    expect(opts.thinkingEnabled).toBe(true)
+    expect(opts.effort).toBe('max')
+    expect(opts.interleavedThinking).toBe(false)
+    expect(opts.temperature).toBeUndefined()
+    expect(opts.maxTokens).toBe(128000)
+
+    const payload = {
+      thinking: {
+        type: 'enabled',
+        budget_tokens: 1024,
+        display: 'summarized',
+      },
+      temperature: 0.7,
+    }
+    const transformed = (
+      opts.onPayload as (value: unknown) => Record<string, unknown>
+    )(payload)
+    expect(transformed.thinking).toEqual({
+      type: 'adaptive',
+      display: 'summarized',
+    })
+    expect(transformed.output_config).toEqual({ effort: 'max' })
+    expect(transformed.temperature).toBeUndefined()
+  })
+
+  it('recognizes future public Anthropic aliases as adaptive even without persisted capability metadata', () => {
+    const sonnet5 = {
+      id: 'claude-sonnet-5',
+      reasoning: true,
+      reasoningEfforts: ['low', 'high'],
+      maxTokens: 128000,
+    }
+    const h = {
+      api: 'anthropic-messages',
+      model: sonnet5,
+    } as unknown as ModelHandle
+    const opts = buildLlmCallOptions(
+      h,
+      baseReq({
+        reasoningEffort: 'high',
+        route: {
+          matched: true,
+          provider: 'anthropic',
+          model: 'claude-sonnet-5',
+          temperature: 0.7,
+        },
+      }),
+      'tok',
+    )
+    expect(opts.interleavedThinking).toBe(false)
+    expect(opts.onPayload).toBeTypeOf('function')
+  })
+
   it('reasoning-capable Anthropic model with NO thinkingLevelMap still enables thinking via pi-ai fallback (high -> effort high, temp omitted)', () => {
     // e.g. claude-3-7-sonnet: reasoning:true but no explicit map. pi-ai's
     // getSupportedThinkingLevels treats absent map as supporting high, so the

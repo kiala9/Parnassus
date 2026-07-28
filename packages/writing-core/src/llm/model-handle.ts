@@ -121,6 +121,8 @@ export interface RuntimeModelDescriptor {
   readonly contextWindow?: number;
   readonly maxOutput?: number;
   readonly reasoning?: boolean;
+  readonly reasoningEfforts?: readonly string[];
+  readonly adaptiveThinking?: boolean;
 }
 
 /** Full desktop→core runtime resolution (auth + exact api/provider). */
@@ -143,6 +145,8 @@ export interface RuntimeModelResolution {
   readonly contextWindow?: number
   readonly maxOutput?: number
   readonly reasoning?: boolean
+  readonly reasoningEfforts?: readonly string[]
+  readonly adaptiveThinking?: boolean
   readonly auth: {
     readonly apiKey: string
     readonly headers?: Readonly<Record<string, string>>
@@ -324,6 +328,15 @@ export function getModelHandle(
           baseUrl: resolution.oauth
             ? (resolution.auth.baseUrl ?? (piHit as { baseUrl?: string }).baseUrl)
             : (resolution.auth.baseUrl ?? profile.baseURL ?? (piHit as { baseUrl?: string }).baseUrl),
+          ...(resolution.reasoning !== undefined
+            ? { reasoning: resolution.reasoning }
+            : {}),
+          ...(resolution.reasoningEfforts
+            ? { reasoningEfforts: [...resolution.reasoningEfforts] }
+            : {}),
+          ...(resolution.adaptiveThinking !== undefined
+            ? { adaptiveThinking: resolution.adaptiveThinking }
+            : {}),
         } as AnyModelHandleModel)
       : ({
           id: modelSlug,
@@ -332,6 +345,12 @@ export function getModelHandle(
           provider: resolution.provider,
           baseUrl: resolution.auth.baseUrl ?? profile.baseURL ?? '',
           reasoning: resolution.reasoning ?? false,
+          ...(resolution.reasoningEfforts
+            ? { reasoningEfforts: [...resolution.reasoningEfforts] }
+            : {}),
+          ...(resolution.adaptiveThinking !== undefined
+            ? { adaptiveThinking: resolution.adaptiveThinking }
+            : {}),
           input: ['text'],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: resolution.contextWindow ?? 128000,
@@ -421,6 +440,12 @@ export function getModelHandle(
           provider: providerKey === 'google-antigravity' ? 'google-antigravity' : providerKey,
           baseUrl: profile.baseURL || '',
           reasoning: runtimeDescriptor?.reasoning ?? false,
+          ...(runtimeDescriptor?.reasoningEfforts
+            ? { reasoningEfforts: [...runtimeDescriptor.reasoningEfforts] }
+            : {}),
+          ...(runtimeDescriptor?.adaptiveThinking !== undefined
+            ? { adaptiveThinking: runtimeDescriptor.adaptiveThinking }
+            : {}),
           input: ['text'],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: runtimeDescriptor?.contextWindow ?? 128000,
@@ -469,7 +494,19 @@ export function getModelHandle(
         : piHitRaw
     if (api === 'anthropic-messages') {
       const model = (piHit?.api === 'anthropic-messages'
-        ? { ...piHit, baseUrl: profile.baseURL || piHit.baseUrl }
+        ? {
+            ...piHit,
+            baseUrl: profile.baseURL || piHit.baseUrl,
+            ...(runtimeDescriptor.reasoning !== undefined
+              ? { reasoning: runtimeDescriptor.reasoning }
+              : {}),
+            ...(runtimeDescriptor.reasoningEfforts
+              ? { reasoningEfforts: [...runtimeDescriptor.reasoningEfforts] }
+              : {}),
+            ...(runtimeDescriptor.adaptiveThinking !== undefined
+              ? { adaptiveThinking: runtimeDescriptor.adaptiveThinking }
+              : {}),
+          }
         : {
             id: modelSlug,
             name: runtimeDescriptor.displayName ?? modelSlug,
@@ -477,6 +514,12 @@ export function getModelHandle(
             provider: profile.presetId ?? 'custom',
             baseUrl: profile.baseURL,
             reasoning: runtimeDescriptor.reasoning ?? false,
+            ...(runtimeDescriptor.reasoningEfforts
+              ? { reasoningEfforts: [...runtimeDescriptor.reasoningEfforts] }
+              : {}),
+            ...(runtimeDescriptor.adaptiveThinking !== undefined
+              ? { adaptiveThinking: runtimeDescriptor.adaptiveThinking }
+              : {}),
             input: ['text'],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             contextWindow: runtimeDescriptor.contextWindow ?? 128000,
@@ -496,6 +539,12 @@ export function getModelHandle(
           ...piHit,
           api: api as OpenAiCompatModel['api'],
           baseUrl: profile.baseURL || piHit.baseUrl,
+          ...(runtimeDescriptor.reasoning !== undefined
+            ? { reasoning: runtimeDescriptor.reasoning }
+            : {}),
+          ...(runtimeDescriptor.reasoningEfforts
+            ? { reasoningEfforts: [...runtimeDescriptor.reasoningEfforts] }
+            : {}),
         }
       : {
           id: modelSlug,
@@ -504,6 +553,9 @@ export function getModelHandle(
           provider: profile.presetId ?? 'custom',
           baseUrl: profile.baseURL,
           reasoning: runtimeDescriptor.reasoning ?? false,
+          ...(runtimeDescriptor.reasoningEfforts
+            ? { reasoningEfforts: [...runtimeDescriptor.reasoningEfforts] }
+            : {}),
           input: ['text'],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: runtimeDescriptor.contextWindow ?? 128000,

@@ -22,8 +22,14 @@ function modelEntryFromFetchedSlug(item: FetchedSlug): ModelEntry {
     ...(descriptor?.contextWindow !== undefined
       ? { contextTokens: descriptor.contextWindow }
       : {}),
+    ...(descriptor?.maxOutput !== undefined
+      ? { maxOutputTokens: descriptor.maxOutput }
+      : {}),
     ...(descriptor?.reasoningEfforts
       ? { reasoningEfforts: [...descriptor.reasoningEfforts] }
+      : {}),
+    ...(descriptor?.adaptiveThinking !== undefined
+      ? { adaptiveThinking: descriptor.adaptiveThinking }
       : {}),
     ...(descriptor?.modalities
       ? {

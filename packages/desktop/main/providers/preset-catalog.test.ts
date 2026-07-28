@@ -56,6 +56,21 @@ describe('PRESET_CATALOG', () => {
       outputModalities: ['text'],
     })
 
+    const anthropic = PRESET_CATALOG.find((p) => p.id === 'anthropic')!
+    expect(anthropic.defaultModels.slice(0, 4).map((model) => model.slug)).toEqual([
+      'claude-opus-5',
+      'claude-fable-5',
+      'claude-sonnet-5',
+      'claude-opus-4-8',
+    ])
+    expect(anthropic.defaultModels[0]?.profile).toMatchObject({
+      contextTokens: 1000000,
+      maxOutputTokens: 128000,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      adaptiveThinking: true,
+      inputModalities: ['text', 'image', 'pdf'],
+    })
+
     const deepseek = PRESET_CATALOG.find((p) => p.id === 'deepseek')!
     const reasoner = deepseek.defaultModels.find((m) => m.slug === 'deepseek-reasoner')!
     expect(reasoner.profile?.reasoningEfforts).toEqual(['low', 'medium', 'high'])

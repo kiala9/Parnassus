@@ -163,7 +163,13 @@ function modelEntryToDescriptor(
     ...(model.profile?.contextTokens !== undefined
       ? { contextWindow: model.profile.contextTokens }
       : {}),
+    ...(model.profile?.maxOutputTokens !== undefined
+      ? { maxOutput: model.profile.maxOutputTokens }
+      : {}),
     reasoning: (model.profile?.reasoningEfforts?.length ?? 0) > 0,
+    ...(model.profile?.adaptiveThinking !== undefined
+      ? { adaptiveThinking: model.profile.adaptiveThinking }
+      : {}),
     ...(model.profile?.inputModalities
       ? {
           modalities: {
@@ -526,8 +532,14 @@ export function modelEntryFromCatalogDescriptor(
     ...(descriptor.contextWindow !== undefined
       ? { contextTokens: descriptor.contextWindow }
       : {}),
+    ...(descriptor.maxOutput !== undefined
+      ? { maxOutputTokens: descriptor.maxOutput }
+      : {}),
     ...(descriptor.reasoningEfforts
       ? { reasoningEfforts: [...descriptor.reasoningEfforts] }
+      : {}),
+    ...(descriptor.adaptiveThinking !== undefined
+      ? { adaptiveThinking: descriptor.adaptiveThinking }
       : {}),
     ...(descriptor.modalities
       ? {

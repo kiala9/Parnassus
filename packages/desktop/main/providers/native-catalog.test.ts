@@ -144,7 +144,31 @@ describe('fetchAnthropicModels headers + after_id pagination', () => {
       async () =>
         new Response(
           JSON.stringify({
-            data: [{ id: 'claude-sonnet-5' }],
+            data: [{
+              id: 'claude-sonnet-5',
+              display_name: 'Claude Sonnet 5',
+              max_input_tokens: 1000000,
+              max_tokens: 128000,
+              capabilities: {
+                effort: {
+                  supported: true,
+                  low: { supported: true },
+                  medium: { supported: true },
+                  high: { supported: true },
+                  xhigh: { supported: true },
+                  max: { supported: true },
+                },
+                thinking: {
+                  supported: true,
+                  types: {
+                    adaptive: { supported: true },
+                    enabled: { supported: false },
+                  },
+                },
+                image_input: { supported: true },
+                pdf_input: { supported: true },
+              },
+            }],
             has_more: false,
           }),
           { status: 200 },
@@ -159,7 +183,21 @@ describe('fetchAnthropicModels headers + after_id pagination', () => {
     })
 
     expect(result.ok).toBe(true)
-    if (result.ok) expect(result.slugs).toEqual(['claude-sonnet-5'])
+    if (result.ok) {
+      expect(result.slugs).toEqual(['claude-sonnet-5'])
+      expect(result.descriptors?.[0]).toMatchObject({
+        slug: 'claude-sonnet-5',
+        displayName: 'Claude Sonnet 5',
+        contextWindow: 1000000,
+        maxOutput: 128000,
+        reasoning: true,
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        adaptiveThinking: true,
+        modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+        metadataStatus: 'complete',
+        source: 'live',
+      })
+    }
     const call = fetchSpy.mock.calls[0] as unknown as [string, RequestInit]
     const headers = call[1].headers as Record<string, string>
     expect(headers.Authorization).toBe('Bearer sk-ant-oat-test')
