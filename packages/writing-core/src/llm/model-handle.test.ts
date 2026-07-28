@@ -56,6 +56,7 @@ vi.mock('@earendil-works/pi-ai', () => ({
 const presets: readonly PresetConfig[] = [
   { id: 'openai', oauthProviderKey: 'openai-codex' },
   { id: 'anthropic', oauthProviderKey: 'anthropic' },
+  { id: 'xai', oauthProviderKey: 'xai' },
   { id: 'deepseek' },
   { id: 'opencode-go' },
 ]
@@ -389,6 +390,42 @@ describe('getModelHandle', () => {
     expect(result.api).toBe('openai-responses')
     expect(result.metadataStatus).toBe('partial')
     expect(result.model).toMatchObject({ api: 'openai-responses', id: 'grok-unknown-live' })
+  })
+
+  it.each([
+    [
+      'grok-4.20-multi-agent',
+      { minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+    ],
+    [
+      'grok-4.5',
+      { minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: null },
+    ],
+  ] as const)('13b. API-key xAI manifest model %s applies its reasoning effort map', (slug, expectedMap) => {
+    const profile: ProviderConfig = {
+      id: 'xai',
+      kind: 'preset',
+      presetId: 'xai',
+      baseURL: 'https://api.x.ai/v1',
+      apiKeySource: 'manual',
+      apiKey: 'xai-key',
+    }
+    const result = getModelHandle(profile, slug, presetLookup, undefined, {
+      api: 'openai-responses',
+      provider: 'xai',
+      transport: 'openai-responses',
+      metadataStatus: 'complete',
+      source: 'manifest',
+      displayName: slug,
+      contextWindow: 500000,
+      reasoning: true,
+      auth: { apiKey: 'xai-key', baseUrl: 'https://api.x.ai/v1' },
+    })
+
+    expect(result.api).toBe('openai-responses')
+    expect(result.metadataStatus).toBe('complete')
+    expect((result.model as { thinkingLevelMap?: Record<string, string | null> }).thinkingLevelMap)
+      .toEqual(expectedMap)
   })
 
   it('14. OAuth openai-codex remaps descriptor transport openai-responses → openai-codex-responses', () => {

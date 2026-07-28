@@ -11,7 +11,7 @@ import type { ModelDescriptor } from '../../shared/catalog-types'
 import type { ProviderTransportId } from '../../shared/provider-ids'
 
 /** Bump when MODEL_MANIFEST rows change. */
-export const MODEL_MANIFEST_VERSION = 2 as const
+export const MODEL_MANIFEST_VERSION = 3 as const
 
 interface ManifestRow {
   readonly provider: string
@@ -78,6 +78,26 @@ export const MODEL_MANIFEST: readonly ManifestRow[] = [
     contextWindow: 200000,
     modalities: { input: ['text'], output: ['text'] },
     capabilities: ['CTX:200K', '工具'],
+  },
+  {
+    provider: 'xai',
+    slug: 'grok-4.20-multi-agent',
+    displayName: 'Grok 4.20 Multi-Agent',
+    transport: 'openai-responses',
+    contextWindow: 1000000,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '工具', '视觉', '多智能体'],
+  },
+  {
+    provider: 'xai',
+    slug: 'grok-4.5',
+    displayName: 'Grok 4.5',
+    transport: 'openai-responses',
+    contextWindow: 500000,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:500K', '推理', '工具', '视觉'],
   },
   {
     provider: 'xai',

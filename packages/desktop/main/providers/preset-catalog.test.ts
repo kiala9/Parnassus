@@ -68,6 +68,23 @@ describe('PRESET_CATALOG', () => {
     expect(dsv4Pro.profile?.reasoningEfforts).toEqual(['default', 'low', 'medium', 'high', 'max'])
     expect(dsv4Flash.profile?.contextTokens).toBe(1000000)
     expect(dsv4Pro.profile?.contextTokens).toBe(200000)
+
+    const xai = PRESET_CATALOG.find((p) => p.id === 'xai')!
+    const multiAgent = xai.defaultModels.find((m) => m.slug === 'grok-4.20-multi-agent')!
+    const grok45 = xai.defaultModels.find((m) => m.slug === 'grok-4.5')!
+    expect(multiAgent.profile).toEqual({
+      contextTokens: 1000000,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+    })
+    expect(multiAgent.capabilities).toContain('多智能体')
+    expect(grok45.profile).toEqual({
+      contextTokens: 500000,
+      reasoningEfforts: ['low', 'medium', 'high'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+    })
   })
 
   it('uses the verified OpenCode Go OpenAI-compatible endpoint', () => {

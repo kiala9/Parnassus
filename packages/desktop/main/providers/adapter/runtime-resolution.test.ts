@@ -263,6 +263,46 @@ describe('ProviderStoreAdapter / SingleProfileStore resolveRuntimeModel (F2)', (
     expect(resolution.auth.apiKey).toBe('xai-manual-key')
   })
 
+  it.each([
+    ['grok-4.20-multi-agent', 1000000],
+    ['grok-4.5', 500000],
+  ] as const)(
+    'API-key xAI manifest model %s stays complete and reasoning-capable at runtime',
+    (modelSlug, contextWindow) => {
+      const profile = baseProfile({
+        id: 'xai-priority',
+        presetId: 'xai',
+        baseURL: 'https://api.x.ai/v1',
+        apiKey: 'xai-priority-key',
+        authMode: 'api_key',
+        models: [
+          { slug: modelSlug, name: modelSlug, enabled: true, capabilities: [] },
+        ],
+      })
+      const store = asResolving(
+        new ProviderStoreAdapter({
+          listWithKeys: () => [profile],
+          getActive: () => profile,
+        }),
+      )
+
+      const resolution = store.resolveRuntimeModel('xai-priority', modelSlug)!
+      expect(resolution).toMatchObject({
+        api: 'openai-responses',
+        provider: 'xai',
+        transport: 'openai-responses',
+        metadataStatus: 'complete',
+        source: 'manifest',
+        reasoning: true,
+        contextWindow,
+        auth: {
+          apiKey: 'xai-priority-key',
+          baseUrl: 'https://api.x.ai/v1',
+        },
+      })
+    },
+  )
+
   it('e2e: unknown OpenAI OAuth slug stays partial/live through SingleProfileStore + getModelHandle', async () => {
     const profile = baseProfile({
       id: 'oa-e2e',

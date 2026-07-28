@@ -23,7 +23,21 @@ describe('versioned model manifest', () => {
 
     const xai = listManifestDescriptors('xai')
     expect(xai.some((m) => m.slug === 'grok-3')).toBe(true)
+    expect(xai.some((m) => m.slug === 'grok-4.20-multi-agent')).toBe(true)
+    expect(xai.some((m) => m.slug === 'grok-4.5')).toBe(true)
     expect(xai.every((m) => m.transport === 'openai-responses')).toBe(true)
+    expect(xai.find((m) => m.slug === 'grok-4.20-multi-agent')).toMatchObject({
+      contextWindow: 1000000,
+      reasoning: true,
+      modalities: { input: ['text', 'image'], output: ['text'] },
+      metadataStatus: 'complete',
+    })
+    expect(xai.find((m) => m.slug === 'grok-4.5')).toMatchObject({
+      contextWindow: 500000,
+      reasoning: true,
+      modalities: { input: ['text', 'image'], output: ['text'] },
+      metadataStatus: 'complete',
+    })
 
     const anthropic = listManifestDescriptors('anthropic')
     expect(anthropic.some((m) => m.slug === 'claude-sonnet-4-6')).toBe(true)
@@ -75,6 +89,9 @@ describe('versioned model manifest', () => {
     expect(fallback.length).toBeGreaterThan(0)
     expect(fallback.every((m: ModelDescriptor) => m.source === 'manifest')).toBe(true)
     expect(fallback.every((m) => m.provider === 'xai')).toBe(true)
+    expect(fallback.map((m) => m.slug)).toEqual(
+      expect.arrayContaining(['grok-4.20-multi-agent', 'grok-4.5']),
+    )
   })
 
   it('registryManifestCatalog merges pinned registry-only models with manifest overlay', () => {
@@ -99,7 +116,7 @@ describe('versioned model manifest', () => {
   })
 
   it('Antigravity maps to pi google registry + Claude-family manifest rows', () => {
-    expect(MODEL_MANIFEST_VERSION).toBe(2)
+    expect(MODEL_MANIFEST_VERSION).toBe(3)
     expect(piRegistryKeyForPreset('antigravity')).toBe('google')
 
     const googleOnly = listPinnedRegistrySlugs('google').filter(

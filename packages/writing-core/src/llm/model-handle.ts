@@ -311,7 +311,7 @@ export function getModelHandle(
             modelSlug,
           )
         : undefined
-    const model: AnyModelHandleModel = piHit
+    const resolvedModel: AnyModelHandleModel = piHit
       ? ({
           ...piHit,
           api,
@@ -337,6 +337,11 @@ export function getModelHandle(
           contextWindow: resolution.contextWindow ?? 128000,
           maxTokens: resolution.maxOutput ?? 16384,
         } as AnyModelHandleModel)
+    const model = applyReasoningOverride(
+      resolution.oauth?.providerKey ?? profile.presetId ?? profile.id,
+      modelSlug,
+      resolvedModel,
+    ) as AnyModelHandleModel
     return {
       modelSlug,
       api,

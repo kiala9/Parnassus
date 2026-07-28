@@ -6,6 +6,7 @@ import { getModel as piGetModel } from '@earendil-works/pi-ai'
 import type { OauthCredentials, RuntimeModelResolution } from '@muses/writing-core'
 import type { OauthStore } from '../../oauth/oauth-store'
 import type { ProviderProfile } from '../../../shared/ipc-contract'
+import { listManifestDescriptors } from '../model-manifest'
 import { resolveConnectionAuth } from './connection-auth'
 import { adapterForProfile } from './registry'
 import type { ModelDescriptor, ProviderAdapter, RequestAuth } from './types'
@@ -37,13 +38,31 @@ export function mapDescriptorToPiProvider(
   return profile.presetId ?? profile.id
 }
 
-/** Registry hit → complete/registry; otherwise partial/live (entry ≠ complete). */
+/**
+ * Overlay checked-in metadata before consulting pi-ai. A pinned-registry miss
+ * must not downgrade a model that the versioned manifest explicitly knows:
+ * that would make getModelHandle treat newly released models as unknown and
+ * strip their reasoning/sampling options at dispatch.
+ */
 export function enrichDescriptorRegistryStatus(
   adapter: ProviderAdapter,
   profile: ProviderProfile,
   slug: string,
   descriptor: ModelDescriptor,
 ): ModelDescriptor {
+  const manifest =
+    profile.kind === 'preset' && profile.presetId
+      ? listManifestDescriptors(profile.presetId).find((candidate) => candidate.slug === slug)
+      : undefined
+  const enriched = manifest
+    ? {
+        ...manifest,
+        provider: descriptor.provider,
+        transport: descriptor.transport,
+        displayName:
+          descriptor.displayName === slug ? manifest.displayName : descriptor.displayName,
+      }
+    : descriptor
   const lookupKey = (() => {
     const isOauth =
       profile.authMode === 'oauth'
@@ -55,13 +74,14 @@ export function enrichDescriptorRegistryStatus(
   const piHit = looseGetModel(lookupKey, slug)
   if (piHit) {
     return {
-      ...descriptor,
+      ...enriched,
       metadataStatus: 'complete',
       source: 'registry',
     }
   }
+  if (manifest) return enriched
   return {
-    ...descriptor,
+    ...enriched,
     metadataStatus: 'partial',
     source: 'live',
   }

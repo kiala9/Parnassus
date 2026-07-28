@@ -8,6 +8,10 @@
  * sends low/medium/high/max as distinct reasoning_effort values. We mirror that.
  * (Our xhigh maps to wire "max", matching OC's top level.)
  *
+ * xAI's Grok 4.20 Multi-Agent and Grok 4.5 were released after the bundled
+ * pi-ai snapshot. Their official effort sets differ from pi-ai's generic
+ * reasoning fallback, so keep the wire values explicit here.
+ *
  * Keys match how getModelHandle / supportedThinkingLevels resolve pi-ai: the
  * preset id for API-key presets (or oauthProviderKey for OAuth).
  */
@@ -24,6 +28,16 @@ export interface ReasoningOverride {
 }
 
 export const REASONING_OVERRIDES: readonly ReasoningOverride[] = [
+  {
+    provider: "xai",
+    match: /^grok-4\.20-multi-agent(?:-|$)/,
+    thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh" },
+  },
+  {
+    provider: "xai",
+    match: /^grok-4\.5(?:-|$)/,
+    thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: "high", xhigh: null },
+  },
   {
     provider: "opencode-go",
     match: /^deepseek-v4/,

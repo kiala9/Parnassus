@@ -76,6 +76,18 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
     tone: 'oklch(0.45 0.02 0)',
     oauthProviderKey: 'xai',
     defaultModels: [
+      { slug: 'grok-4.20-multi-agent', name: 'Grok 4.20 Multi-Agent', capabilities: ['CTX:1M','推理','工具','视觉','多智能体'], profile: {
+        contextTokens: 1000000,
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+      } },
+      { slug: 'grok-4.5', name: 'Grok 4.5', capabilities: ['CTX:500K','推理','工具','视觉'], profile: {
+        contextTokens: 500000,
+        reasoningEfforts: ['low', 'medium', 'high'],
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+      } },
       { slug: 'grok-3', name: 'Grok 3', capabilities: ['CTX:131K'], profile: {
         contextTokens: 131072,
         inputModalities: ['text'],

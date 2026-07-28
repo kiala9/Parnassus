@@ -14,6 +14,34 @@ describe("applyReasoningOverride", () => {
     expect(applyReasoningOverride("opencode-go", "deepseek-v4-pro", m).thinkingLevelMap).toMatchObject({ medium: "medium" });
   });
 
+  it("uses xAI's official Grok 4.20 Multi-Agent effort set including xhigh", () => {
+    const out = applyReasoningOverride("xai", "grok-4.20-multi-agent", {
+      reasoning: true,
+      thinkingLevelMap: {},
+    });
+    expect(out.thinkingLevelMap).toEqual({
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+    });
+  });
+
+  it("caps Grok 4.5 at high", () => {
+    const out = applyReasoningOverride("xai", "grok-4.5", {
+      reasoning: true,
+      thinkingLevelMap: {},
+    });
+    expect(out.thinkingLevelMap).toEqual({
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: null,
+    });
+  });
+
   it("does not mutate the input model (returns a copy)", () => {
     const model = { thinkingLevelMap: { high: "high" } };
     const out = applyReasoningOverride("opencode-go", "deepseek-v4-pro", model);
@@ -33,5 +61,6 @@ describe("applyReasoningOverride", () => {
 
   it("the table is non-empty and seeded with the opencode-go deepseek-v4 entry", () => {
     expect(REASONING_OVERRIDES.some((o) => o.provider === "opencode-go")).toBe(true);
+    expect(REASONING_OVERRIDES.some((o) => o.provider === "xai")).toBe(true);
   });
 });

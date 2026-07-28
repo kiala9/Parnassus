@@ -110,7 +110,46 @@ describe('adapter fetchCatalog Task 1B paths', () => {
       expect(catalog.warnings.length).toBeGreaterThan(0)
       expect(catalog.models.every((m) => m.source === 'manifest')).toBe(true)
       expect(catalog.models.some((m) => m.slug === 'grok-3')).toBe(true)
+      expect(catalog.models.some((m) => m.slug === 'grok-4.20-multi-agent')).toBe(true)
+      expect(catalog.models.some((m) => m.slug === 'grok-4.5')).toBe(true)
     }
+  })
+
+  it('xAI OAuth registry catalog fills priority models missing from pinned pi-ai', async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const profile: ProviderProfile = {
+      id: 'xai-oauth',
+      label: 'xAI',
+      kind: 'preset',
+      presetId: 'xai',
+      baseURL: 'https://api.x.ai/v1',
+      apiKeySource: 'manual',
+      apiKey: '',
+      models: [],
+      temperature: 0.7,
+      isEnabled: true,
+      authMode: 'oauth',
+      activeOauthAccountRef: 'ref-xai',
+      useOauth: true,
+      oauthTokenRef: 'ref-xai',
+    }
+    const catalog = await createXaiAdapter().fetchCatalog(profile, { apiKey: 'oauth-token' })
+
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(catalog.status).toBe('registry')
+    expect(catalog.models.find((m) => m.slug === 'grok-4.20-multi-agent')).toMatchObject({
+      transport: 'openai-responses',
+      metadataStatus: 'complete',
+      reasoning: true,
+      contextWindow: 1000000,
+    })
+    expect(catalog.models.find((m) => m.slug === 'grok-4.5')).toMatchObject({
+      transport: 'openai-responses',
+      metadataStatus: 'complete',
+      reasoning: true,
+      contextWindow: 500000,
+    })
   })
 
   it('xAI API-key generic 429 without quota wording → rate-limit fallback', async () => {

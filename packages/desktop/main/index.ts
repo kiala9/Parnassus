@@ -45,6 +45,7 @@ import { maybeRestoreActiveBook, migrateRecentsToBookshelf } from './book/booksh
 import { BookWatcher } from './book/book-watcher'
 import { providerStore } from './providers/provider-store'
 import { PRESET_CATALOG } from './providers/preset-catalog'
+import { mergeOauthProfileModels } from './providers/oauth-model-catalog'
 import { getModels } from '@earendil-works/pi-ai'
 import type { ModelEntry } from '../shared/ipc-contract'
 import { PipelineHost } from './pipeline-host'
@@ -499,17 +500,21 @@ void app.whenReady().then(async () => {
       // ProviderDetail.tsx:43). Upsert here: try update first; if not
       // found, configure the preset by promoting the draft to a real
       // profile with useOauth + oauthTokenRef set.
-      // Helper: build codex catalog ModelEntry[] from pi-ai for a given preset.
-      const codexCatalogFor = (oauthProviderKey: string | undefined): ModelEntry[] => {
-        if (!oauthProviderKey) return []
-        return getModels(
-          oauthProviderKey as Parameters<typeof getModels>[0],
+      // Build OAuth profile models from pi-ai, with provider-specific checked-in
+      // additions (xAI release aliases can land before the pinned registry).
+      const oauthCatalogFor = (
+        preset: (typeof PRESET_CATALOG)[number] | undefined,
+      ): ModelEntry[] => {
+        if (!preset?.oauthProviderKey) return []
+        const registryModels = getModels(
+          preset.oauthProviderKey as Parameters<typeof getModels>[0],
         ).map((m) => ({
           slug: m.id,
           name: m.id,
           capabilities: [],
           enabled: true,
         }))
+        return mergeOauthProfileModels(preset, registryModels)
       }
 
       const existing = providerStore
@@ -525,9 +530,9 @@ void app.whenReady().then(async () => {
           existing.kind === 'preset' && existing.presetId
             ? PRESET_CATALOG.find((p) => p.id === existing.presetId)
             : undefined
-        const codexModels = codexCatalogFor(preset?.oauthProviderKey)
+        const oauthModels = oauthCatalogFor(preset)
         const existingSlugs = new Set(existing.models.map((m) => m.slug))
-        const additions = codexModels.filter((m) => !existingSlugs.has(m.slug))
+        const additions = oauthModels.filter((m) => !existingSlugs.has(m.slug))
         providerStore.update(providerId, {
           authMode: 'oauth',
           activeOauthAccountRef: oauthTokenRef,
@@ -551,11 +556,12 @@ void app.whenReady().then(async () => {
         // 5.1/5.2/5.3-codex/etc) rather than the preset's
         // defaultModels (gpt-5 + gpt-5-mini which are openai-
         // completions models, not Codex). Falls back to defaultModels
-        // when getModels has no entries (custom OAuth provider).
-        const codexModels = codexCatalogFor(preset.oauthProviderKey)
+        // when getModels has no entries; xAI additionally merges checked-in
+        // release aliases that are newer than the pinned pi-ai registry.
+        const oauthModels = oauthCatalogFor(preset)
         const models =
-          codexModels.length > 0
-            ? codexModels
+          oauthModels.length > 0
+            ? oauthModels
             : preset.defaultModels.map((m) => ({ ...m, enabled: true }))
         providerStore.add({
           id: preset.id,
