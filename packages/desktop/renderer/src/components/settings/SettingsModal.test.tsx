@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { describe, expect, it, vi, afterEach } from 'vitest'
+import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { SettingsModal } from './SettingsModal'
 import { AddCustomProviderModal } from './AddCustomProviderModal'
+
+const mockUseLiveRuns = vi.hoisted(() => vi.fn())
 
 vi.mock('./ProviderList', () => ({
   ProviderList: () => <div data-testid="provider-list">list</div>
@@ -33,7 +35,7 @@ vi.mock('./RunsKanbanPage', () => ({
   RunsKanbanPage: () => <div data-testid="settings-live-runs">live-runs</div>
 }))
 vi.mock('../../hooks/use-live-runs', () => ({
-  useLiveRuns: () => ({ runs: [] })
+  useLiveRuns: mockUseLiveRuns,
 }))
 vi.mock('../../hooks/use-providers', () => ({
   useProviders: () => ({
@@ -42,6 +44,10 @@ vi.mock('../../hooks/use-providers', () => ({
     add: vi.fn(async (p: { id: string }) => p),
   }),
 }))
+
+beforeEach(() => {
+  mockUseLiveRuns.mockReturnValue({ runs: [], loading: false })
+})
 
 afterEach(() => {
   cleanup()
@@ -86,7 +92,42 @@ describe('SettingsModal shell', () => {
 
   it('renders version footer', () => {
     render(<SettingsModal onClose={() => {}} />)
-    expect(screen.getByText(/Parnassus · v0.4 — preview/)).toBeInTheDocument()
+    expect(screen.getByText(/Parnassus · v0.4 · preview/)).toBeInTheDocument()
+  })
+
+  it('summarizes mixed running and paused agent states in the sidebar', () => {
+    mockUseLiveRuns.mockReturnValue({
+      loading: false,
+      runs: [
+        {
+          type: 'chapter-write',
+          bookId: 'book-1',
+          chapter: 1,
+          id: 'run-1',
+          status: 'running',
+          startedAt: 1,
+        },
+        {
+          type: 'chapter-write',
+          bookId: 'book-1',
+          chapter: 2,
+          id: 'run-2',
+          status: 'blocked',
+          blockReason: 'awaiting-gate',
+          startedAt: 1,
+        },
+      ],
+    })
+
+    const { container } = render(
+      <SettingsModal onClose={() => {}} initialPage="live-runs" />,
+    )
+
+    const badge = container.querySelector('.settings-run-status')
+    expect(badge).toHaveAttribute('data-status-cycle', 'live,pause')
+    expect(badge).toHaveAttribute('aria-label', '智能体状态：1 个运行中，1 个暂停')
+    expect(screen.getByText('2 个在飞')).toBeInTheDocument()
+    expect(screen.getByText('1 个待处理')).toBeInTheDocument()
   })
 
   it('calls onClose on Escape key', () => {

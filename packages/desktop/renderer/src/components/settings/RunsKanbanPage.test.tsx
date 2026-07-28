@@ -50,14 +50,14 @@ describe('RunsKanbanPage', () => {
     const { container } = render(<RunsKanbanPage onClose={vi.fn()} />)
 
     // Verify lanes exist
-    expect(screen.getByText('Running')).toBeInTheDocument()
-    expect(screen.getByText('Blocked · 安全阀')).toBeInTheDocument()
-    expect(screen.getByText('Done · Failed')).toBeInTheDocument()
+    expect(screen.getByText('运行中')).toBeInTheDocument()
+    expect(screen.getByText('等待你')).toBeInTheDocument()
+    expect(screen.getByText('最近结果')).toBeInTheDocument()
 
     // Verify runs appear in the document
     expect(screen.getByText('#run1')).toBeInTheDocument()
     expect(screen.getByText('#run2')).toBeInTheDocument()
-    expect(screen.getByText('#run3')).toBeInTheDocument()
+    expect(screen.getByText(/^#run3/)).toBeInTheDocument()
     expect(container.querySelector('.c-status-dot--info')).toBeInTheDocument()
     expect(container.querySelector('.c-status-dot--warn')).toBeInTheDocument()
     expect(container.querySelector('.c-status-dot--success')).toBeInTheDocument()
@@ -79,8 +79,8 @@ describe('RunsKanbanPage', () => {
 
     render(<RunsKanbanPage onClose={vi.fn()} />)
 
-    expect(screen.getByText('#fres')).toBeInTheDocument()
-    expect(screen.queryByText('#old')).toBeNull()
+    expect(screen.getByText(/^#fres/)).toBeInTheDocument()
+    expect(screen.queryByText(/^#old/)).toBeNull()
   })
 
   it('limits to 20 most recent completed cards', () => {
@@ -103,13 +103,13 @@ describe('RunsKanbanPage', () => {
     // The first 20 should be rendered (r000 to r019)
     for (let i = 0; i < 20; i++) {
       const expectedId = `r${i.toString().padStart(3, '0')}`
-      expect(screen.getByText(`#${expectedId}`)).toBeInTheDocument()
+      expect(screen.getByText(new RegExp(`^#${expectedId}`))).toBeInTheDocument()
     }
     // The older ones should not be rendered
-    expect(screen.queryByText('#r020')).toBeNull()
+    expect(screen.queryByText(/^#r020/)).toBeNull()
   })
 
-  it('toggles compact visual state (.done-collapsed) on collapse click', () => {
+  it('toggles the compact recent-results ledger on collapse click', () => {
     mockUseLiveRuns.mockReturnValue({
       runs: [mockRun({ id: 'run-completed', status: 'done', endedAt: Date.now() - 1000 })],
       command: vi.fn(),
@@ -122,14 +122,14 @@ describe('RunsKanbanPage', () => {
 
     const { container } = render(<RunsKanbanPage onClose={vi.fn()} />)
 
-    const card = container.querySelector('.agk-card')
-    expect(card).not.toHaveClass('done-collapsed')
+    const history = container.querySelector('.lrk-history-list')
+    expect(history).not.toHaveClass('is-folded')
 
     // Click collapse/fold button
     const foldBtn = screen.getByLabelText('折叠')
     fireEvent.click(foldBtn)
 
-    expect(card).toHaveClass('done-collapsed')
+    expect(history).toHaveClass('is-folded')
   })
 
   it('triggers commands and routes surface kind successfully', async () => {
@@ -153,7 +153,7 @@ describe('RunsKanbanPage', () => {
 
     render(<RunsKanbanPage onClose={onCloseSpy} />)
 
-    const unblockBtn = screen.getByText('解阻塞')
+    const unblockBtn = screen.getByText('前往处理')
     fireEvent.click(unblockBtn)
 
     expect(cmdSpy).toHaveBeenCalledWith('run-1', 'unblock')

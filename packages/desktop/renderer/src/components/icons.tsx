@@ -18,6 +18,23 @@ const Ic = ({ children, size = 16, ...p }: PropsWithChildren<IconProps>) => (
   </svg>
 )
 
+const Ic24 = ({ children, size = 16, ...p }: PropsWithChildren<IconProps>) => (
+  <svg
+    viewBox="0 0 24 24"
+    width={size}
+    height={size}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    xmlns="http://www.w3.org/2000/svg"
+    {...p}
+  >
+    {children}
+  </svg>
+)
+
 export const IconSidebarLeft = (p: IconProps) => (
   <Ic {...p}>
     <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="2.25" strokeWidth="1.35" />
@@ -87,6 +104,43 @@ export const IconSettings = (p: IconProps) => (
     <circle cx="8" cy="8" r="2.4" strokeWidth="1.35" />
     <path d="M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" strokeWidth="1.35" />
   </Ic>
+)
+
+export const IconCog = (p: IconProps) => (
+  <Ic24 {...p}>
+    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.09a2 2 0 0 1 1 1.74v.5a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" />
+    <circle cx="12" cy="12" r="3" />
+  </Ic24>
+)
+
+export const IconRoute = (p: IconProps) => (
+  <Ic24 {...p}>
+    <circle cx="6" cy="5" r="2" />
+    <circle cx="18" cy="19" r="2" />
+    <path d="M6 7v8a4 4 0 0 0 4 4h6M18 17V9a4 4 0 0 0-4-4h-2" />
+  </Ic24>
+)
+
+export const IconSparkles = (p: IconProps) => (
+  <Ic24 {...p}>
+    <path d="m12 3 1.2 4.1L17 9l-3.8 1.9L12 15l-1.2-4.1L7 9l3.8-1.9L12 3Z" />
+    <path d="m18.5 14 .7 2.3 2.3.7-2.3.7-.7 2.3-.7-2.3-2.3-.7 2.3-.7.7-2.3Z" />
+  </Ic24>
+)
+
+export const IconTerminalSquare = (p: IconProps) => (
+  <Ic24 {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="m7 9 3 3-3 3M13 15h4" />
+  </Ic24>
+)
+
+export const IconBookshelf = (p: IconProps) => (
+  <Ic24 {...p}>
+    <rect x="3" y="5" width="5" height="15" rx="1" />
+    <rect x="9.5" y="3.5" width="5" height="16.5" rx="1" />
+    <rect x="16" y="6" width="5" height="14" rx="1" />
+  </Ic24>
 )
 
 export const IconChevronDown = (p: IconProps) => (
