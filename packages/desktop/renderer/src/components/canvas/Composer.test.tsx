@@ -249,6 +249,26 @@ describe('Composer', () => {
       modelOverride: 'openai::gpt-5',
     }))
   })
+
+  it('shows Oracle and its Chinese alias in the slash command menu', async () => {
+    render(
+      <Composer
+        sessionId="s"
+        onSend={vi.fn()}
+        sending={false}
+        error={null}
+        onClearError={vi.fn()}
+        onClearMessages={vi.fn().mockResolvedValue(undefined)}
+        onOpenSettings={vi.fn()}
+        hasActiveProvider
+      />,
+    )
+
+    fireEvent.change(screen.getByLabelText('消息编辑器'), { target: { value: '/' } })
+
+    expect(await screen.findByText('/oracle')).toBeInTheDocument()
+    expect(screen.getByText('/扫榜')).toBeInTheDocument()
+  })
 })
 
 describe('Composer stop button', () => {

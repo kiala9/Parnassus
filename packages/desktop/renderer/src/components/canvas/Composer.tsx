@@ -64,7 +64,7 @@ function toEditorAttach(a: QuoteAttachment & EditorAttach): EditorAttach {
   }
 }
 
-// P5-6 residual: reduce 16 → 1. The dropped 13 placeholder commands
+// Keep only functional commands. The dropped placeholder commands
 // (expand/rephrase/shorten/critique/rhythm/style/character/structure/
 // reasoning/new/search/import/export) are removed entirely (not
 // "coming soon" placeholders). /retry + /rewind are dropped because
@@ -72,8 +72,8 @@ function toEditorAttach(a: QuoteAttachment & EditorAttach): EditorAttach {
 // slash equivalents would duplicate the UI.
 const SLASH_COMMANDS: SlashCommand[] = [
   { cat: 'chat', cmd: 'clear', desc: '清空当前会话' },
-  { cat: 'tools', cmd: 'oracle', desc: 'Oracle 市场扫榜 / 对标' },
-  { cat: 'tools', cmd: '扫榜', desc: 'Oracle 扫榜（/oracle 别名）' },
+  { cat: 'analyze', cmd: 'oracle', desc: 'Oracle 市场扫榜 / 对标' },
+  { cat: 'analyze', cmd: '扫榜', desc: 'Oracle 扫榜（/oracle 别名）' },
 ]
 
 export interface ComposerProps {
