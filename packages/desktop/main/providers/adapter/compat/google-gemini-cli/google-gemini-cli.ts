@@ -30,15 +30,12 @@ import {
 import { headersToRecord } from './headers-util.js'
 import { sanitizeSurrogates } from './sanitize.js'
 import { buildBaseOptions, clampReasoning } from './simple-options.js'
+import {
+  antigravityEndpointCandidates,
+  getAntigravityHeaders,
+} from '../../../antigravity-runtime.js'
 
 const DEFAULT_ENDPOINT = 'https://cloudcode-pa.googleapis.com'
-const ANTIGRAVITY_DAILY_ENDPOINT = 'https://daily-cloudcode-pa.sandbox.googleapis.com'
-const ANTIGRAVITY_AUTOPUSH_ENDPOINT = 'https://autopush-cloudcode-pa.sandbox.googleapis.com'
-const ANTIGRAVITY_ENDPOINT_FALLBACKS = [
-  ANTIGRAVITY_DAILY_ENDPOINT,
-  ANTIGRAVITY_AUTOPUSH_ENDPOINT,
-  DEFAULT_ENDPOINT,
-]
 
 const GEMINI_CLI_HEADERS = {
   'User-Agent': 'google-cloud-sdk vscode_cloudshelleditor/0.1',
@@ -48,15 +45,6 @@ const GEMINI_CLI_HEADERS = {
     platform: 'PLATFORM_UNSPECIFIED',
     pluginType: 'GEMINI',
   }),
-}
-
-const DEFAULT_ANTIGRAVITY_VERSION = '1.21.9'
-
-export function getAntigravityHeaders(): Record<string, string> {
-  const version = process.env.PI_AI_ANTIGRAVITY_VERSION || DEFAULT_ANTIGRAVITY_VERSION
-  return {
-    'User-Agent': `antigravity/${version} darwin/arm64`,
-  }
 }
 
 const ANTIGRAVITY_SYSTEM_INSTRUCTION =
@@ -187,11 +175,14 @@ export function needsClaudeThinkingBetaHeader(model: Model<Api>): boolean {
 }
 
 function isGemini3ProModel(modelId: string): boolean {
-  return /gemini-3(?:\.1)?-pro/.test(modelId.toLowerCase())
+  return (
+    /gemini-3(?:\.\d+)?-pro/.test(modelId.toLowerCase())
+    || modelId.toLowerCase() === 'gemini-pro-agent'
+  )
 }
 
 function isGemini3FlashModel(modelId: string): boolean {
-  return /gemini-3(?:\.1)?-flash/.test(modelId.toLowerCase())
+  return /gemini-3(?:\.\d+)?-flash/.test(modelId.toLowerCase())
 }
 
 function isGemini3Model(modelId: string): boolean {
@@ -282,11 +273,9 @@ export const streamGoogleGeminiCli = (
       const { accessToken, projectId } = parseAuth(apiKeyRaw)
       const isAntigravity = model.provider === 'google-antigravity'
       const baseUrl = model.baseUrl?.trim()
-      const endpoints = baseUrl
-        ? [baseUrl]
-        : isAntigravity
-          ? ANTIGRAVITY_ENDPOINT_FALLBACKS
-          : [DEFAULT_ENDPOINT]
+      const endpoints = isAntigravity
+        ? antigravityEndpointCandidates(baseUrl)
+        : [baseUrl || DEFAULT_ENDPOINT]
 
       let requestBody = buildRequest(model, context, projectId, options, isAntigravity)
       const nextRequestBody = await options?.onPayload?.(requestBody, model)

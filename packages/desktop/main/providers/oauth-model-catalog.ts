@@ -481,25 +481,132 @@ function cloneDefaultModel(
   }
 }
 
-/**
- * xAI's pinned registry can lag newly released Responses models, so checked-in
- * defaults lead there. OpenAI OAuth is never registry-owned: the registry is
- * metadata/runtime support only and the live ChatGPT catalog is fetched by
- * `fetchOpenaiCodexModels`; this function supplies its offline fallback.
- */
-export function mergeOauthProfileModels(
-  preset: PresetProvider,
-  registryModels: readonly ModelEntry[],
-): ModelEntry[] {
-  if (preset.id === 'openai') return openaiCodexFallbackModels()
-  if (preset.id !== 'xai') return registryModels.map((model) => ({ ...model }))
+function cloneModelEntry(model: ModelEntry): ModelEntry {
+  return {
+    ...model,
+    ...(model.capabilities
+      ? { capabilities: [...model.capabilities] }
+      : {}),
+    ...(model.profile
+      ? {
+          profile: {
+            ...model.profile,
+            ...(model.profile.reasoningEfforts
+              ? { reasoningEfforts: [...model.profile.reasoningEfforts] }
+              : {}),
+            ...(model.profile.inputModalities
+              ? { inputModalities: [...model.profile.inputModalities] }
+              : {}),
+            ...(model.profile.outputModalities
+              ? { outputModalities: [...model.profile.outputModalities] }
+              : {}),
+          },
+        }
+      : {}),
+  }
+}
 
-  const defaults = preset.defaultModels.map(cloneDefaultModel)
-  const defaultSlugs = new Set(defaults.map((model) => model.slug))
-  return [
-    ...defaults,
-    ...registryModels
-      .filter((model) => !defaultSlugs.has(model.slug))
-      .map((model) => ({ ...model })),
-  ]
+function withExistingEnabledState(
+  models: readonly ModelEntry[],
+  existingModels?: readonly ModelEntry[],
+): ModelEntry[] {
+  const enabledBySlug = new Map(
+    existingModels?.map((model) => [model.slug, model.enabled]) ?? [],
+  )
+  return models.map((model) => ({
+    ...cloneModelEntry(model),
+    enabled: enabledBySlug.get(model.slug) ?? model.enabled,
+  }))
+}
+
+export function modelEntryFromCatalogDescriptor(
+  descriptor: ModelDescriptor,
+): ModelEntry {
+  const profile = {
+    ...(descriptor.contextWindow !== undefined
+      ? { contextTokens: descriptor.contextWindow }
+      : {}),
+    ...(descriptor.reasoningEfforts
+      ? { reasoningEfforts: [...descriptor.reasoningEfforts] }
+      : {}),
+    ...(descriptor.modalities
+      ? {
+          inputModalities: [...descriptor.modalities.input],
+          outputModalities: [...descriptor.modalities.output],
+        }
+      : {}),
+  }
+  return {
+    slug: descriptor.slug,
+    name: descriptor.displayName,
+    enabled: true,
+    ...(descriptor.capabilities
+      ? { capabilities: [...descriptor.capabilities] }
+      : {}),
+    ...(Object.keys(profile).length > 0 ? { profile } : {}),
+    metadataStatus: descriptor.metadataStatus,
+  }
+}
+
+/**
+ * OAuth catalog ownership is provider-specific:
+ * - OpenAI: live or controlled fallback is the exact selectable set.
+ * - Anthropic: a successful live account list is exact; failures preserve the
+ *   previous profile instead of deleting models during a transient outage.
+ * - Antigravity: a successful live account list is exact plus explicit preset
+ *   pins (notably the user-selected gemini-2.5-pro); failures preserve the
+ *   previous profile.
+ * - xAI: merge controlled registry additions because no live list is available.
+ */
+export function reconcileOauthProfileModels(input: {
+  readonly preset: PresetProvider
+  readonly catalog: CatalogResult
+  readonly existingModels?: readonly ModelEntry[]
+}): ModelEntry[] {
+  const fetched = input.catalog.models.map(modelEntryFromCatalogDescriptor)
+  if (input.preset.id === 'openai') {
+    return withExistingEnabledState(fetched, input.existingModels)
+  }
+
+  if (input.preset.id === 'anthropic') {
+    if (input.catalog.status === 'live') {
+      return withExistingEnabledState(fetched, input.existingModels)
+    }
+    return input.existingModels
+      ? input.existingModels.map(cloneModelEntry)
+      : fetched
+  }
+
+  if (input.preset.id === 'antigravity') {
+    if (input.catalog.status !== 'live' && input.existingModels) {
+      return input.existingModels.map(cloneModelEntry)
+    }
+
+    const existingBySlug = new Map(
+      input.existingModels?.map((model) => [model.slug, model]) ?? [],
+    )
+    const pinned = input.preset.defaultModels.map((model) => {
+      const existing = existingBySlug.get(model.slug)
+      return existing ? cloneModelEntry(existing) : cloneDefaultModel(model)
+    })
+    const seen = new Set(pinned.map((model) => model.slug))
+    for (const model of withExistingEnabledState(fetched, input.existingModels)) {
+      if (seen.has(model.slug)) continue
+      seen.add(model.slug)
+      pinned.push(model)
+    }
+    return pinned
+  }
+
+  const preserved = (
+    input.existingModels
+    ?? input.preset.defaultModels.map(cloneDefaultModel)
+  ).map(cloneModelEntry)
+  const seen = new Set(preserved.map((model) => model.slug))
+  for (const model of fetched) {
+    if (seen.has(model.slug)) continue
+    seen.add(model.slug)
+    preserved.push(model)
+  }
+  return preserved
 }

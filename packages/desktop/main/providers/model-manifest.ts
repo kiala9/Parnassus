@@ -3,8 +3,9 @@
  * Explicit checked-in rows — bump MODEL_MANIFEST_VERSION when contents change.
  * Metadata enrichment / fallback only — never a second runtime registry.
  *
- * OAuth/Antigravity catalog merges:
+ * Registry-backed OAuth fallback merges:
  *   pinned pi-ai registry IDs (getModels) ∪ manifest metadata ∪ profile models
+ * Account-aware OpenAI, Anthropic, and Antigravity catalogs bypass that union.
  */
 import { getModels } from '@earendil-works/pi-ai'
 import type { ModelDescriptor } from '../../shared/catalog-types'
@@ -12,7 +13,7 @@ import type { ProviderTransportId } from '../../shared/provider-ids'
 import { openaiCodexFallbackDescriptors } from './oauth-model-catalog'
 
 /** Bump when MODEL_MANIFEST rows change. */
-export const MODEL_MANIFEST_VERSION = 3 as const
+export const MODEL_MANIFEST_VERSION = 4 as const
 
 interface ManifestRow {
   readonly provider: string
@@ -118,35 +119,146 @@ export const MODEL_MANIFEST: readonly ManifestRow[] = [
     modalities: { input: ['text'], output: ['text'] },
     capabilities: ['CTX:1M'],
   },
-  // Locally evidenced in google-gemini-cli compat fixtures (Claude-family via Antigravity).
   {
     provider: 'antigravity',
-    slug: 'claude-sonnet-4',
-    displayName: 'Claude Sonnet 4',
+    slug: 'gemini-3.6-flash-low',
+    displayName: 'Gemini 3.6 Flash (Low)',
+    transport: 'google-gemini-cli',
+    contextWindow: 1048576,
+    maxOutput: 65536,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'gemini-3.6-flash-medium',
+    displayName: 'Gemini 3.6 Flash (Medium)',
+    transport: 'google-gemini-cli',
+    contextWindow: 1048576,
+    maxOutput: 65536,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'gemini-3.6-flash-high',
+    displayName: 'Gemini 3.6 Flash (High)',
+    transport: 'google-gemini-cli',
+    contextWindow: 1048576,
+    maxOutput: 65536,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'gemini-3.5-flash-extra-low',
+    displayName: 'Gemini 3.5 Flash (Low)',
+    transport: 'google-gemini-cli',
+    contextWindow: 1048576,
+    maxOutput: 65536,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'gemini-3.5-flash-low',
+    displayName: 'Gemini 3.5 Flash (Medium)',
+    transport: 'google-gemini-cli',
+    contextWindow: 1048576,
+    maxOutput: 65536,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'gemini-3-flash-agent',
+    displayName: 'Gemini 3.5 Flash (High)',
+    transport: 'google-gemini-cli',
+    contextWindow: 1048576,
+    maxOutput: 65536,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'gemini-3.1-pro-low',
+    displayName: 'Gemini 3.1 Pro (Low)',
+    transport: 'google-gemini-cli',
+    contextWindow: 1048576,
+    maxOutput: 65535,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'gemini-pro-agent',
+    displayName: 'Gemini 3.1 Pro (High)',
+    transport: 'google-gemini-cli',
+    contextWindow: 1048576,
+    maxOutput: 65535,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:1M', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'claude-sonnet-4-6',
+    displayName: 'Claude Sonnet 4.6 (Thinking)',
     transport: 'google-gemini-cli',
     contextWindow: 200000,
+    maxOutput: 64000,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:200K', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'claude-opus-4-6-thinking',
+    displayName: 'Claude Opus 4.6 (Thinking)',
+    transport: 'google-gemini-cli',
+    contextWindow: 250000,
+    maxOutput: 64000,
+    reasoning: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    capabilities: ['CTX:250K', '推理', '工具', '视觉'],
+  },
+  {
+    provider: 'antigravity',
+    slug: 'gpt-oss-120b-medium',
+    displayName: 'GPT-OSS 120B (Medium)',
+    transport: 'google-gemini-cli',
+    contextWindow: 131072,
+    maxOutput: 32768,
     reasoning: true,
     modalities: { input: ['text'], output: ['text'] },
-    capabilities: ['CTX:200K', '推理'],
+    capabilities: ['CTX:131K', '推理', '工具'],
   },
 ] as const
 
 /**
  * Map Muses preset id → pi-ai KnownProvider registry key (pinned 0.74.2).
- * OAuth/Antigravity catalog only — no second registry install.
+ * Registry-backed OAuth fallback only — no second registry install.
  * - openai OAuth → openai-codex
- * - antigravity → google (pi has no google-antigravity provider key)
+ * - Anthropic and Antigravity are account-aware and deliberately have no
+ *   fixed registry key
  */
 export function piRegistryKeyForPreset(presetId: string): string | undefined {
   switch (presetId) {
     case 'openai':
       return 'openai-codex'
     case 'anthropic':
-      return 'anthropic'
+      return undefined
     case 'xai':
       return 'xai'
     case 'antigravity':
-      return 'google'
+      return undefined
     default:
       return undefined
   }
@@ -232,10 +344,10 @@ export function listPinnedRegistrySlugs(registryKey: string): string[] {
 }
 
 /**
- * Non-live OAuth / Antigravity: pinned registry ∪ versioned manifest ∪ profile
- * models. OpenAI Codex is deliberately excluded from registry ownership: its
- * adapter uses the live ChatGPT `/codex/models` endpoint, and this helper
- * returns only the controlled fallback if called defensively.
+ * Registry-backed OAuth fallback: pinned registry ∪ versioned manifest ∪
+ * profile models. Account-aware providers are deliberately excluded from
+ * generic registry ownership; this helper returns only their controlled
+ * fallback if called defensively.
  */
 export function registryManifestCatalog(
   providerId: string,

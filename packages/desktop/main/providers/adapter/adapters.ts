@@ -11,6 +11,8 @@ import {
   fetchOpenaiCodexCatalog,
   OPENAI_CODEX_CHATGPT_BACKEND_URL,
 } from '../oauth-model-catalog'
+import { fetchAntigravityCatalog } from '../antigravity-catalog'
+import { ANTIGRAVITY_DAILY_ENDPOINT } from '../antigravity-runtime'
 import type {
   AdapterLoginCallbacks,
   CatalogResult,
@@ -55,6 +57,7 @@ async function liveAnthropicCatalog(
   const live = await fetchAnthropicModels({
     baseURL: auth.baseUrl ?? profile.baseURL,
     apiKey: auth.apiKey,
+    authMode: isOauthProfile(profile) ? 'oauth' : 'api_key',
   })
   return buildLiveCatalogResult({
     providerId: providerKey(profile),
@@ -210,7 +213,6 @@ export function createAnthropicAdapter(): ProviderAdapter {
       return { apiKey: input.credentials.access }
     },
     async fetchCatalog(profile, auth) {
-      if (isOauthProfile(profile)) return registryCatalog(profile, transport)
       return liveAnthropicCatalog(profile, auth, transport)
     },
     resolveModel: (profile, slug) => {
@@ -271,11 +273,15 @@ export function createAntigravityAdapter(): ProviderAdapter {
       return {
         apiKey: JSON.stringify({ token: input.credentials.access, projectId }),
         projectId,
+        baseUrl: ANTIGRAVITY_DAILY_ENDPOINT,
       }
     },
-    async fetchCatalog(profile) {
-      // OAuth-only: pinned registry + versioned manifest; no live endpoint.
-      return registryCatalog(profile, transport)
+    async fetchCatalog(profile, auth) {
+      return fetchAntigravityCatalog({
+        apiKey: auth.apiKey,
+        ...(auth.projectId ? { projectId: auth.projectId } : {}),
+        baseURL: auth.baseUrl ?? profile.baseURL,
+      })
     },
     resolveModel: (profile, slug) => {
       const entry = profile.models.find((m) => m.slug === slug)

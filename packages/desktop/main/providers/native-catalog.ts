@@ -1,7 +1,7 @@
 /**
  * Provider-native model catalog fetchers (Task 1B).
  * OpenAI / xAI: Bearer GET …/models
- * Anthropic: x-api-key + anthropic-version + after_id pagination
+ * Anthropic: API-key or Claude OAuth auth + anthropic-version + pagination
  * Custom/proxy: trim base + /models (no forced /v1)
  */
 import type {
@@ -14,6 +14,9 @@ import { enrichLiveModels, manifestFallbackDescriptors } from './model-manifest'
 
 export const ANTHROPIC_VERSION = '2023-06-01'
 export const ANTHROPIC_MAX_PAGES = 50
+export const ANTHROPIC_OAUTH_BETA =
+  'claude-code-20250219,oauth-2025-04-20'
+export const ANTHROPIC_OAUTH_USER_AGENT = 'claude-cli/2.1.75'
 
 /** Official OpenAI / xAI / Anthropic: ensure `/v1` exactly once before `/models`. */
 export function modelsEndpointUrlOfficial(baseURL: string): string {
@@ -140,6 +143,7 @@ interface AnthropicModelsPage {
 export async function fetchAnthropicModels(input: {
   readonly baseURL: string
   readonly apiKey: string
+  readonly authMode?: 'api_key' | 'oauth'
   readonly signal?: AbortSignal
   readonly maxPages?: number
 }): Promise<LiveFetchResult> {
@@ -161,7 +165,15 @@ export async function fetchAnthropicModels(input: {
         'anthropic-version': ANTHROPIC_VERSION,
       }
       if (input.apiKey && input.apiKey !== '***') {
-        headers['x-api-key'] = input.apiKey
+        if (input.authMode === 'oauth') {
+          headers.Authorization = `Bearer ${input.apiKey}`
+          headers['anthropic-beta'] = ANTHROPIC_OAUTH_BETA
+          headers['user-agent'] = ANTHROPIC_OAUTH_USER_AGENT
+          headers['x-app'] = 'cli'
+          headers['anthropic-dangerous-direct-browser-access'] = 'true'
+        } else {
+          headers['x-api-key'] = input.apiKey
+        }
       }
       const response = await fetch(url, {
         method: 'GET',

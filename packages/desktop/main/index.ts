@@ -46,14 +46,12 @@ import { BookWatcher } from './book/book-watcher'
 import { providerStore } from './providers/provider-store'
 import { PRESET_CATALOG } from './providers/preset-catalog'
 import {
-  fetchOpenaiCodexModels,
-  mergeOauthProfileModels,
-  OPENAI_CODEX_CHATGPT_BACKEND_URL,
-  openaiCodexFallbackModels,
-  openaiCodexProfileModels,
+  reconcileOauthProfileModels,
 } from './providers/oauth-model-catalog'
-import { getModels } from '@earendil-works/pi-ai'
-import type { ModelEntry } from '../shared/ipc-contract'
+import { adapterForOauthProvider } from './providers/adapter/adapters'
+import { registryManifestCatalog } from './providers/model-manifest'
+import type { CatalogResult } from '../shared/catalog-types'
+import type { ProviderProfile } from '../shared/ipc-contract'
 import { PipelineHost } from './pipeline-host'
 import { resolveOutlineAgentRoute } from './outline-agent-route'
 import {
@@ -506,57 +504,101 @@ void app.whenReady().then(async () => {
       // ProviderDetail.tsx:43). Upsert here: try update first; if not
       // found, configure the preset by promoting the draft to a real
       // profile with useOauth + oauthTokenRef set.
-      // OpenAI OAuth availability is account-aware and comes from ChatGPT's
-      // Codex models endpoint. Other OAuth providers retain their existing
-      // pinned-registry flow; xAI overlays newer checked-in release aliases.
+      // OAuth catalog ownership lives behind each provider adapter. OpenAI,
+      // Anthropic, and Antigravity are account-aware; xAI keeps its controlled
+      // registry + manifest overlay until its OAuth service exposes a list.
       const oauthCatalogFor = async (
         preset: (typeof PRESET_CATALOG)[number] | undefined,
-      ): Promise<ModelEntry[]> => {
-        if (!preset?.oauthProviderKey) return []
-        if (preset.id === 'openai') {
-          const credentials = oauthStore.get(oauthTokenRef)
-          if (!credentials) return openaiCodexFallbackModels()
-          const result = await fetchOpenaiCodexModels({
-            apiKey: credentials.access,
-            baseURL: OPENAI_CODEX_CHATGPT_BACKEND_URL,
-          })
-          return openaiCodexProfileModels(result)
+        current?: ProviderProfile,
+      ): Promise<CatalogResult> => {
+        if (!preset?.oauthProviderKey) {
+          return {
+            status: 'failure',
+            models: [],
+            errorCategory: 'unsupported',
+            error: 'OAuth preset has no provider key',
+          }
         }
-        const registryModels = getModels(
-          preset.oauthProviderKey as Parameters<typeof getModels>[0],
-        ).map((m) => ({
-          slug: m.id,
-          name: m.id,
-          capabilities: [],
-          enabled: true,
-        }))
-        return mergeOauthProfileModels(preset, registryModels)
+        const profile: ProviderProfile = current
+          ? {
+              ...current,
+              authMode: 'oauth',
+              activeOauthAccountRef: oauthTokenRef,
+              useOauth: true,
+              oauthTokenRef,
+            }
+          : {
+              id: preset.id,
+              label: preset.label,
+              kind: 'preset',
+              presetId: preset.id,
+              baseURL: preset.baseURL,
+              apiKeySource: preset.envVar ? 'env' : 'manual',
+              ...(preset.envVar ? { apiKeyEnv: preset.envVar } : {}),
+              apiKey: '',
+              models: preset.defaultModels.map((model) => ({
+                ...model,
+                enabled: true,
+              })),
+              temperature: 0.7,
+              isEnabled: true,
+              authMode: 'oauth',
+              activeOauthAccountRef: oauthTokenRef,
+              useOauth: true,
+              oauthTokenRef,
+            }
+        const adapter = adapterForOauthProvider(preset.oauthProviderKey)
+        const fallback = (error: string): CatalogResult => {
+          const models = registryManifestCatalog(
+            preset.id,
+            adapter.transport,
+            profile.models,
+          )
+          return models.length > 0
+            ? {
+                status: 'fallback',
+                models,
+                warnings: [`OAuth catalog unavailable: ${error}`],
+                errorCategory: 'protocol',
+                error,
+              }
+            : {
+                status: 'failure',
+                models: [],
+                warnings: [`OAuth catalog unavailable: ${error}`],
+                errorCategory: 'protocol',
+                error,
+              }
+        }
+        const credentials = oauthStore.get(oauthTokenRef)
+        if (!credentials) return fallback('stored OAuth credentials were not found')
+        try {
+          const auth = adapter.toRequestAuth({ mode: 'oauth', credentials })
+          return await adapter.fetchCatalog(profile, auth)
+        } catch (error) {
+          return fallback(error instanceof Error ? error.message : String(error))
+        }
       }
 
       const existing = providerStore
         .listWithKeys()
         .find((p) => p.id === providerId)
       if (existing) {
-        // Existing profile path. Flip useOauth + tokenRef AND merge
-        // the codex catalog into models (preserve user customizations:
-        // keep all existing entries, add only new codex slugs that
-        // aren't present yet). Re-authorize on an OAuth-already-
-        // enabled profile is a no-op for models.
+        // Existing profile path. Flip OAuth refs and reconcile with the
+        // provider-specific ownership policy: exact account lists remove stale
+        // registry rows, while transient failures preserve the prior profile.
         const preset =
           existing.kind === 'preset' && existing.presetId
             ? PRESET_CATALOG.find((p) => p.id === existing.presetId)
             : undefined
-        const oauthModels = await oauthCatalogFor(preset)
-        const existingSlugs = new Set(existing.models.map((m) => m.slug))
-        const additions = oauthModels.filter((m) => !existingSlugs.has(m.slug))
-        // OpenAI's live response is the exact selectable set. Re-authorizing
-        // replaces registry-seeded residue instead of unioning stale models.
-        const models =
-          preset?.id === 'openai'
-            ? oauthModels
-            : additions.length > 0
-              ? [...existing.models, ...additions]
-              : existing.models
+        const oauthCatalog = await oauthCatalogFor(preset, existing)
+        const models = preset
+          ? reconcileOauthProfileModels({
+              preset,
+              catalog: oauthCatalog,
+              existingModels: existing.models,
+            })
+          : existing.models
         providerStore.update(providerId, {
           authMode: 'oauth',
           activeOauthAccountRef: oauthTokenRef,
@@ -574,11 +616,11 @@ void app.whenReady().then(async () => {
         }
         // OAuth promotion uses its auth-specific catalog. OpenAI never falls
         // through to Platform defaults (gpt-5/gpt-5-mini).
-        const oauthModels = await oauthCatalogFor(preset)
-        const models =
-          preset.id === 'openai' || oauthModels.length > 0
-            ? oauthModels
-            : preset.defaultModels.map((m) => ({ ...m, enabled: true }))
+        const oauthCatalog = await oauthCatalogFor(preset)
+        const models = reconcileOauthProfileModels({
+          preset,
+          catalog: oauthCatalog,
+        })
         providerStore.add({
           id: preset.id,
           label: preset.label,

@@ -41,7 +41,7 @@ export interface ModelDescriptor {
 /**
  * Discriminated catalog result from ProviderAdapter.fetchCatalog.
  * - live: successful upstream list (IDs = exact availability set)
- * - registry: OAuth / Antigravity path (manifest + pinned registry, no live)
+ * - registry: controlled provider registry path when no live list is available
  * - fallback: live failed; manifest descriptors + classified error
  * - failure: no usable descriptors
  */

@@ -1,22 +1,51 @@
 import { describe, expect, it } from 'vitest'
+import type { CatalogResult, ModelDescriptor } from '../../shared/catalog-types'
 import type { ModelEntry, PresetProvider } from '../../shared/ipc-contract'
 import { PRESET_CATALOG } from './preset-catalog'
 import {
   isDeprecatedOpenaiCodexModelSlug,
-  mergeOauthProfileModels,
-  openaiCodexFallbackModels,
   openaiCodexModelsEndpointUrl,
+  reconcileOauthProfileModels,
 } from './oauth-model-catalog'
 
-describe('mergeOauthProfileModels', () => {
-  it('puts xAI priority defaults ahead of pinned registry models without duplicates', () => {
-    const xai = PRESET_CATALOG.find((preset) => preset.id === 'xai')!
-    const registryModels: ModelEntry[] = [
-      { slug: 'grok-3', name: 'grok-3', capabilities: [], enabled: true },
-      { slug: 'grok-4.3', name: 'grok-4.3', capabilities: [], enabled: true },
-    ]
+function descriptor(
+  provider: 'openai' | 'anthropic' | 'xai' | 'antigravity',
+  slug: string,
+  displayName = slug,
+): ModelDescriptor {
+  return {
+    provider,
+    slug,
+    displayName,
+    transport:
+      provider === 'anthropic'
+        ? 'anthropic-messages'
+        : provider === 'antigravity'
+          ? 'google-gemini-cli'
+          : 'openai-responses',
+    metadataStatus: 'complete',
+    source: 'live',
+  }
+}
 
-    const models = mergeOauthProfileModels(xai, registryModels)
+function liveCatalog(models: ModelDescriptor[]): CatalogResult {
+  return { status: 'live', models }
+}
+
+describe('reconcileOauthProfileModels', () => {
+  it('puts xAI priority defaults ahead of catalog additions without duplicates', () => {
+    const xai = PRESET_CATALOG.find((preset) => preset.id === 'xai')!
+
+    const models = reconcileOauthProfileModels({
+      preset: xai,
+      catalog: {
+        status: 'registry',
+        models: [
+          descriptor('xai', 'grok-3'),
+          descriptor('xai', 'grok-4.3'),
+        ],
+      },
+    })
 
     expect(models.slice(0, 3).map((model) => model.slug)).toEqual([
       'grok-4.20-multi-agent',
@@ -28,35 +57,92 @@ describe('mergeOauthProfileModels', () => {
     expect(models[0]?.profile?.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh'])
   })
 
-  it('does not let the pinned registry own OpenAI OAuth availability', () => {
+  it('lets the OpenAI account catalog exactly own availability', () => {
     const openai = PRESET_CATALOG.find((preset) => preset.id === 'openai')!
-    const registryModels: ModelEntry[] = [
+    const existing: ModelEntry[] = [
       { slug: 'gpt-5.1', name: 'GPT-5.1', capabilities: [], enabled: true },
       { slug: 'gpt-5.2-codex', name: 'GPT-5.2 Codex', capabilities: [], enabled: true },
-      { slug: 'registry-only', name: 'Registry only', capabilities: [], enabled: true },
+      { slug: 'gpt-5.5', name: 'GPT-5.5', capabilities: [], enabled: false },
     ]
 
-    const models = mergeOauthProfileModels(openai, registryModels)
-    expect(models.map((model) => model.slug)).toEqual(
-      openaiCodexFallbackModels().map((model) => model.slug),
-    )
+    const models = reconcileOauthProfileModels({
+      preset: openai,
+      existingModels: existing,
+      catalog: liveCatalog([
+        descriptor('openai', 'gpt-5.6-sol', 'GPT-5.6 Sol'),
+        descriptor('openai', 'gpt-5.5', 'GPT-5.5'),
+      ]),
+    })
+    expect(models.map((model) => model.slug)).toEqual(['gpt-5.6-sol', 'gpt-5.5'])
     expect(models.some((model) => model.slug === 'gpt-5.1')).toBe(false)
-    expect(models.some((model) => model.slug === 'registry-only')).toBe(false)
-    expect(models.some((model) => model.slug === 'gpt-5.6-sol')).toBe(true)
+    expect(models.find((model) => model.slug === 'gpt-5.5')?.enabled).toBe(false)
   })
 
-  it('keeps other non-xAI OAuth catalogs registry-owned', () => {
+  it('replaces Anthropic registry residue only after a successful live account fetch', () => {
     const anthropic = PRESET_CATALOG.find((preset) => preset.id === 'anthropic')!
-    const registryModels: ModelEntry[] = [
-      { slug: 'claude-registry-only', name: 'Claude', capabilities: [], enabled: true },
+    const existing: ModelEntry[] = [
+      { slug: 'claude-3-opus-latest', name: 'Old registry row', enabled: true },
     ]
 
-    expect(mergeOauthProfileModels(anthropic, registryModels)).toEqual(registryModels)
+    const live = reconcileOauthProfileModels({
+      preset: anthropic,
+      existingModels: existing,
+      catalog: liveCatalog([
+        descriptor('anthropic', 'claude-sonnet-5', 'Claude Sonnet 5'),
+      ]),
+    })
+    expect(live.map((model) => model.slug)).toEqual(['claude-sonnet-5'])
+
+    const fallback = reconcileOauthProfileModels({
+      preset: anthropic,
+      existingModels: existing,
+      catalog: {
+        status: 'fallback',
+        models: [descriptor('anthropic', 'claude-sonnet-4-6', 'Claude Sonnet 4.6')],
+        warnings: ['offline'],
+        errorCategory: 'network',
+        error: 'offline',
+      },
+    })
+    expect(fallback.map((model) => model.slug)).toEqual(['claude-3-opus-latest'])
+  })
+
+  it('keeps the hand-selected Antigravity pin while replacing registry residue', () => {
+    const antigravity = PRESET_CATALOG.find((preset) => preset.id === 'antigravity')!
+    const existing: ModelEntry[] = [
+      {
+        slug: 'gemini-2.5-pro',
+        name: 'Gemini 2.5 Pro',
+        enabled: true,
+        capabilities: ['CTX:1M'],
+      },
+      { slug: 'registry-residue', name: 'Registry Residue', enabled: false },
+    ]
+
+    const models = reconcileOauthProfileModels({
+      preset: antigravity,
+      existingModels: existing,
+      catalog: liveCatalog([
+        descriptor('antigravity', 'gemini-3.6-flash-high', 'Gemini 3.6 Flash (High)'),
+        descriptor('antigravity', 'claude-sonnet-4-6', 'Claude Sonnet 4.6 (Thinking)'),
+      ]),
+    })
+
+    expect(models.map((model) => model.slug)).toEqual([
+      'gemini-2.5-pro',
+      'gemini-3.6-flash-high',
+      'claude-sonnet-4-6',
+    ])
+    expect(models.find((model) => model.slug === 'gemini-2.5-pro')).toEqual(existing[0])
+    expect(models.some((model) => model.slug === 'registry-residue')).toBe(false)
   })
 
   it('does not share mutable profile arrays with the preset catalog', () => {
     const xai = PRESET_CATALOG.find((preset) => preset.id === 'xai') as PresetProvider
-    const models = mergeOauthProfileModels(xai, [])
+    const models = reconcileOauthProfileModels({
+      preset: xai,
+      catalog: { status: 'registry', models: [] },
+    })
     models[0]?.profile?.reasoningEfforts?.push('max')
 
     expect(xai.defaultModels[0]?.profile?.reasoningEfforts).toEqual([

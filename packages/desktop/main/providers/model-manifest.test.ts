@@ -127,24 +127,37 @@ describe('versioned model manifest', () => {
     )
   })
 
-  it('Antigravity maps to pi google registry + Claude-family manifest rows', () => {
-    expect(MODEL_MANIFEST_VERSION).toBe(3)
-    expect(piRegistryKeyForPreset('antigravity')).toBe('google')
+  it('Anthropic OAuth fallback cannot import the fixed pi registry', () => {
+    expect(piRegistryKeyForPreset('anthropic')).toBeUndefined()
+    const registryOnly = listPinnedRegistrySlugs('anthropic').filter(
+      (id) => !listManifestDescriptors('anthropic').some((model) => model.slug === id),
+    )
+    expect(registryOnly.length).toBeGreaterThan(0)
 
-    const googleOnly = listPinnedRegistrySlugs('google').filter(
+    const catalog = registryManifestCatalog('anthropic', 'anthropic-messages', [])
+    expect(catalog.some((model) => registryOnly.includes(model.slug))).toBe(false)
+    expect(catalog.some((model) => model.slug === 'claude-sonnet-4-6')).toBe(true)
+  })
+
+  it('Antigravity has a controlled fallback and cannot inherit the generic Google registry', () => {
+    expect(MODEL_MANIFEST_VERSION).toBe(4)
+    expect(piRegistryKeyForPreset('antigravity')).toBeUndefined()
+
+    const catalog = registryManifestCatalog('antigravity', 'google-gemini-cli', [
+      { slug: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro (manual)', enabled: true },
+    ])
+    expect(catalog.every((m) => m.transport === 'google-gemini-cli')).toBe(true)
+    expect(catalog.some((m) => m.slug === 'gemini-3.6-flash-high')).toBe(true)
+    expect(catalog.some((m) => m.slug === 'claude-sonnet-4-6')).toBe(true)
+    expect(catalog.some((m) => m.slug === 'claude-sonnet-4')).toBe(false)
+    expect(catalog.find((m) => m.slug === 'gemini-2.5-pro')?.displayName).toBe(
+      'Gemini 2.5 Pro (manual)',
+    )
+
+    const genericGoogleOnly = listPinnedRegistrySlugs('google').filter(
       (id) => !listManifestDescriptors('antigravity').some((m) => m.slug === id),
     )
-    expect(googleOnly.length).toBeGreaterThan(0)
-
-    const catalog = registryManifestCatalog('antigravity', 'google-gemini-cli')
-    expect(catalog.every((m) => m.transport === 'google-gemini-cli')).toBe(true)
-    expect(catalog.some((m) => m.slug === 'claude-sonnet-4')).toBe(true)
-    const claude = catalog.find((m) => m.slug === 'claude-sonnet-4')!
-    expect(claude.metadataStatus).toBe('complete')
-    expect(claude.source).toBe('registry')
-    const reg = catalog.find((m) => m.slug === googleOnly[0])
-    expect(reg).toBeDefined()
-    expect(reg!.metadataStatus).toBe('partial')
-    expect(reg!.transport).toBe('google-gemini-cli')
+    expect(genericGoogleOnly.length).toBeGreaterThan(0)
+    expect(catalog.some((m) => genericGoogleOnly.includes(m.slug))).toBe(false)
   })
 })

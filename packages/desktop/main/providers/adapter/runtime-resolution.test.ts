@@ -144,6 +144,9 @@ describe('ProviderStoreAdapter / SingleProfileStore resolveRuntimeModel (F2)', (
       token: 'ag-access-token',
       projectId: 'rising-fact-p41fc',
     })
+    expect(resolution.auth.baseUrl).toBe(
+      'https://daily-cloudcode-pa.googleapis.com',
+    )
   })
 
   it('openai OAuth unknown slug: metadataStatus partial, api openai-codex-responses (codex remap)', () => {

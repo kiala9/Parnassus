@@ -161,13 +161,21 @@ describe('google-gemini-cli transport', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     await collectStream(
-      makeModel({ id: 'claude-sonnet-4', provider: 'google-antigravity', reasoning: true }),
+      makeModel({ id: 'claude-sonnet-4-6', provider: 'google-antigravity', reasoning: true }),
       makeContext(),
       { apiKey: JSON.stringify({ token: 'tok', projectId: 'proj' }) },
     )
 
     const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse',
+    )
     expect(headers['anthropic-beta']).toBe('interleaved-thinking-2025-05-14')
+    expect(headers['User-Agent']).toMatch(/^antigravity\/.+ (windows|darwin|linux)\//)
+    expect(JSON.parse(headers['Client-Metadata'] ?? '{}')).toMatchObject({
+      ideType: 'ANTIGRAVITY',
+      pluginType: 'GEMINI',
+    })
   })
 
   it('rejects invalid auth JSON', async () => {

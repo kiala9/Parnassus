@@ -98,13 +98,14 @@ export const PRESET_CATALOG: readonly PresetProvider[] = [
   {
     id: 'antigravity',
     label: 'Antigravity',
-    baseURL: 'https://daily-cloudcode-pa.sandbox.googleapis.com',
+    baseURL: 'https://daily-cloudcode-pa.googleapis.com',
     envVar: '',
     letter: 'G',
     tone: 'oklch(0.55 0.14 145)',
     requiresApiKey: false,
     oauthProviderKey: 'google-antigravity',
     defaultModels: [
+      // User-pinned manual model: preserve it when the OAuth account catalog refreshes.
       { slug: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', capabilities: ['CTX:1M'], profile: {
         contextTokens: 1048576,
         inputModalities: ['text'],

@@ -139,6 +139,37 @@ describe('fetchAnthropicModels headers + after_id pagination', () => {
     expect(secondUrl).toContain('after_id=claude-opus-4-7')
   })
 
+  it('uses Claude OAuth bearer + identity headers without leaking x-api-key', async () => {
+    const fetchSpy = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [{ id: 'claude-sonnet-5' }],
+            has_more: false,
+          }),
+          { status: 200 },
+        ),
+    )
+    vi.stubGlobal('fetch', fetchSpy)
+
+    const result = await fetchAnthropicModels({
+      baseURL: 'https://api.anthropic.com',
+      apiKey: 'sk-ant-oat-test',
+      authMode: 'oauth',
+    })
+
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.slugs).toEqual(['claude-sonnet-5'])
+    const call = fetchSpy.mock.calls[0] as unknown as [string, RequestInit]
+    const headers = call[1].headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer sk-ant-oat-test')
+    expect(headers['x-api-key']).toBeUndefined()
+    expect(headers['anthropic-beta']).toContain('oauth-2025-04-20')
+    expect(headers['user-agent']).toMatch(/^claude-cli\//)
+    expect(headers['x-app']).toBe('cli')
+    expect(headers['anthropic-dangerous-direct-browser-access']).toBe('true')
+  })
+
   it('protocol failure when has_more without cursor', async () => {
     vi.stubGlobal(
       'fetch',

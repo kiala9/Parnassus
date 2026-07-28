@@ -7,6 +7,10 @@ import type { OAuthCredentials } from '@earendil-works/pi-ai'
 import type { Server } from 'node:http'
 import { oauthErrorHtml, oauthSuccessHtml } from './oauth-page.js'
 import { generatePKCE } from './pkce.js'
+import {
+  antigravityEndpointCandidates,
+  getAntigravityHeaders,
+} from '../../../antigravity-runtime.js'
 
 const CALLBACK_HOST = process.env.PI_OAUTH_CALLBACK_HOST || '127.0.0.1'
 
@@ -135,30 +139,25 @@ async function discoverProject(accessToken: string, onProgress?: (message: strin
   const headers = {
     Authorization: `Bearer ${accessToken}`,
     'Content-Type': 'application/json',
-    'User-Agent': 'google-api-nodejs-client/9.15.1',
-    'X-Goog-Api-Client': 'google-cloud-sdk vscode_cloudshelleditor/0.1',
-    'Client-Metadata': JSON.stringify({
-      ideType: 'IDE_UNSPECIFIED',
-      platform: 'PLATFORM_UNSPECIFIED',
-      pluginType: 'GEMINI',
-    }),
+    Accept: 'application/json',
+    ...getAntigravityHeaders(),
   }
 
-  const endpoints = [
-    'https://cloudcode-pa.googleapis.com',
-    'https://daily-cloudcode-pa.sandbox.googleapis.com',
-  ]
-
   onProgress?.('Checking for existing project...')
-  for (const endpoint of endpoints) {
+  for (const endpoint of antigravityEndpointCandidates()) {
     try {
       const loadResponse = await fetch(`${endpoint}/v1internal:loadCodeAssist`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
           metadata: {
-            ideType: 'IDE_UNSPECIFIED',
-            platform: 'PLATFORM_UNSPECIFIED',
+            ideType: 'ANTIGRAVITY',
+            platform:
+              process.platform === 'darwin'
+                ? 'MACOS'
+                : process.platform === 'win32'
+                  ? 'WINDOWS'
+                  : 'LINUX',
             pluginType: 'GEMINI',
           },
         }),

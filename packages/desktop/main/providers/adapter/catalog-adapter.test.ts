@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from '../../../shared/ipc-contract'
 import {
+  createAnthropicAdapter,
   createAntigravityAdapter,
   createOpenaiAdapter,
   createXaiAdapter,
@@ -165,6 +166,58 @@ describe('adapter fetchCatalog Task 1B paths', () => {
     expect(catalog.models.some((model) => model.slug === 'gpt-5.2-codex')).toBe(false)
   })
 
+  it('Anthropic OAuth uses the account live catalog instead of the pinned registry', async () => {
+    const fetchSpy = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              { id: 'claude-sonnet-5' },
+              { id: 'claude-haiku-4-5' },
+            ],
+            has_more: false,
+          }),
+          { status: 200 },
+        ),
+    )
+    vi.stubGlobal('fetch', fetchSpy)
+    const profile: ProviderProfile = {
+      id: 'anthropic-oauth',
+      label: 'Anthropic',
+      kind: 'preset',
+      presetId: 'anthropic',
+      baseURL: 'https://api.anthropic.com',
+      apiKeySource: 'manual',
+      apiKey: '',
+      models: [{ slug: 'claude-3-opus-latest', name: 'Registry residue', enabled: true }],
+      temperature: 0.7,
+      isEnabled: true,
+      authMode: 'oauth',
+      activeOauthAccountRef: 'ref-anthropic',
+      useOauth: true,
+      oauthTokenRef: 'ref-anthropic',
+    }
+
+    const catalog = await createAnthropicAdapter().fetchCatalog(profile, {
+      apiKey: 'sk-ant-oat-live',
+    })
+
+    expect(catalog.status).toBe('live')
+    expect(catalog.models.map((model) => model.slug)).toEqual([
+      'claude-sonnet-5',
+      'claude-haiku-4-5',
+    ])
+    expect(catalog.models.some((model) => model.slug === 'claude-3-opus-latest')).toBe(false)
+    const request = fetchSpy.mock.calls[0] as unknown as [string, RequestInit]
+    expect(request[0]).toBe('https://api.anthropic.com/v1/models')
+    expect(request[1].headers).toEqual(
+      expect.objectContaining({
+        Authorization: 'Bearer sk-ant-oat-live',
+        'x-app': 'cli',
+      }),
+    )
+  })
+
   it('xAI API-key live failure with quota wording → fallback + quota category', async () => {
     vi.stubGlobal(
       'fetch',
@@ -281,8 +334,33 @@ describe('adapter fetchCatalog Task 1B paths', () => {
     expect(url).not.toContain('/v1/')
   })
 
-  it('Antigravity catalog merges google registry + Claude manifest; never fetches live', async () => {
-    const fetchSpy = vi.fn()
+  it('Antigravity uses current account runtime IDs and never imports the generic Google registry', async () => {
+    const fetchSpy = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            models: {
+              'gemini-3.6-flash-high': {
+                displayName: 'Gemini 3.6 Flash (High)',
+                supportsThinking: true,
+                supportsImages: true,
+                maxTokens: 1048576,
+                maxOutputTokens: 65536,
+              },
+              'claude-sonnet-4-6': {
+                displayName: 'Claude Sonnet 4.6 (Thinking)',
+                supportsThinking: true,
+                maxTokens: 200000,
+                maxOutputTokens: 64000,
+              },
+              MODEL_PLACEHOLDER_CHAT: {
+                displayName: 'Placeholder',
+              },
+            },
+          }),
+          { status: 200 },
+        ),
+    )
     vi.stubGlobal('fetch', fetchSpy)
     const profile: ProviderProfile = {
       id: 'ag-1',
@@ -307,14 +385,29 @@ describe('adapter fetchCatalog Task 1B paths', () => {
       apiKey: JSON.stringify({ token: 't', projectId: 'p' }),
       projectId: 'p',
     })
-    expect(fetchSpy).not.toHaveBeenCalled()
-    expect(catalog.status).toBe('registry')
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(catalog.status).toBe('live')
     expect(catalog.models.every((m) => m.transport === 'google-gemini-cli')).toBe(true)
-    expect(catalog.models.some((m) => m.slug === 'user-extra')).toBe(true)
-    expect(catalog.models.some((m) => m.slug === 'claude-sonnet-4')).toBe(true)
-    // At least one google-registry-only id (not in antigravity manifest)
-    const manifestSlugs = new Set(['gemini-2.5-pro', 'claude-sonnet-4', 'user-extra'])
-    expect(catalog.models.some((m) => !manifestSlugs.has(m.slug))).toBe(true)
+    expect(catalog.models.map((m) => m.slug)).toEqual([
+      'gemini-3.6-flash-high',
+      'claude-sonnet-4-6',
+    ])
+    expect(catalog.models.some((m) => m.slug === 'gemini-2.5-pro')).toBe(false)
+    expect(catalog.models.some((m) => m.slug === 'user-extra')).toBe(false)
+    const call = fetchSpy.mock.calls[0] as unknown as [string, RequestInit]
+    expect(call[0]).toBe(
+      'https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels',
+    )
+    expect(call[1]).toEqual(
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer t',
+          'X-Goog-Api-Client': expect.any(String),
+        }),
+        body: JSON.stringify({ project: 'p' }),
+      }),
+    )
   })
 
   it('unknown live model is partial fixed-transport resolvable', () => {
