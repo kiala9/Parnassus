@@ -73,4 +73,48 @@ describe('FetchModelsModal', () => {
       expect(onClose).toHaveBeenCalledTimes(1)
     })
   })
+
+  it('selects or clears every importable model without toggling already-added rows', async () => {
+    fetchModelsSpy.mockResolvedValueOnce({
+      ok: true,
+      status: 'live',
+      models: [
+        { slug: 'model-a', alreadyAdded: false },
+        { slug: 'model-b', alreadyAdded: false },
+        { slug: 'model-added', alreadyAdded: true },
+      ],
+      descriptors: [],
+      latencyMs: 8,
+    })
+
+    render(
+      <FetchModelsModal
+        open
+        onClose={vi.fn()}
+        providerId="provider-1"
+      />,
+    )
+
+    const modelA = await screen.findByRole('checkbox', { name: 'model-a' })
+    const modelB = screen.getByRole('checkbox', { name: 'model-b' })
+    const alreadyAdded = screen.getByRole('checkbox', { name: /model-added/ })
+
+    expect(modelA).toBeChecked()
+    expect(modelB).toBeChecked()
+    expect(alreadyAdded).not.toBeChecked()
+    expect(alreadyAdded).toBeDisabled()
+    expect(screen.getByText('已选 2 / 2')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '取消全选' }))
+    expect(modelA).not.toBeChecked()
+    expect(modelB).not.toBeChecked()
+    expect(screen.getByText('已选 0 / 2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '导入 0 个' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '全选' }))
+    expect(modelA).toBeChecked()
+    expect(modelB).toBeChecked()
+    expect(alreadyAdded).not.toBeChecked()
+    expect(screen.getByText('已选 2 / 2')).toBeInTheDocument()
+  })
 })

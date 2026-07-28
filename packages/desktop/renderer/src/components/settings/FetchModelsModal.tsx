@@ -101,7 +101,14 @@ export function FetchModelsModal({ open, onClose, providerId }: FetchModelsModal
   const toggleSelect = (slug: string) => {
     setSlugs((ss) => ss.map((s) => s.slug === slug ? { ...s, selected: !s.selected } : s))
   }
+  const setAllSelected = (selected: boolean) => {
+    setSlugs((items) => items.map((item) =>
+      item.alreadyAdded ? item : { ...item, selected },
+    ))
+  }
+  const selectableCount = slugs.filter((s) => !s.alreadyAdded).length
   const selectedNew = slugs.filter((s) => s.selected && !s.alreadyAdded)
+  const allSelected = selectableCount > 0 && selectedNew.length === selectableCount
 
   const handleImport = async () => {
     if (selectedNew.length === 0) return
@@ -138,6 +145,30 @@ export function FetchModelsModal({ open, onClose, providerId }: FetchModelsModal
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            <div className="fetch-selection-bar">
+              <span className="fetch-selection-count">
+                已选 {selectedNew.length} / {selectableCount}
+              </span>
+              <div className="fetch-selection-actions">
+                <button
+                  type="button"
+                  className="fetch-selection-action"
+                  disabled={selectableCount === 0 || allSelected}
+                  onClick={() => setAllSelected(true)}
+                >
+                  全选
+                </button>
+                <span className="fetch-selection-separator">·</span>
+                <button
+                  type="button"
+                  className="fetch-selection-action"
+                  disabled={selectedNew.length === 0}
+                  onClick={() => setAllSelected(false)}
+                >
+                  取消全选
+                </button>
+              </div>
+            </div>
             <div className="fetch-model-list">
               {filtered.map((s) => (
                 <label key={s.slug} className={`fetch-model-row${s.alreadyAdded ? ' already-added' : ''}`}>

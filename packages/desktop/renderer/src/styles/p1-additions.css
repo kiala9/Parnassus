@@ -4018,6 +4018,33 @@
 
 /* FetchModelsModal specific */
 .fetch-models-modal { width: 520px; }
+.fetch-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.fetch-selection-count {
+  font: 500 11.5px var(--font-sans);
+  color: var(--text-3);
+}
+.fetch-selection-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.fetch-selection-action {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--brand);
+  font: 500 11.5px var(--font-sans);
+  cursor: pointer;
+  transition: color var(--t-fast);
+}
+.fetch-selection-action:hover:not(:disabled) { color: var(--brand-hover); }
+.fetch-selection-action:disabled { color: var(--text-4); cursor: default; }
+.fetch-selection-separator { color: var(--text-4); font-size: 10px; }
 .fetch-model-list {
   display: flex;
   flex-direction: column;
