@@ -195,6 +195,60 @@ describe('Composer', () => {
       reasoningLevel: 'default',
     })
   })
+
+  it('lets IME Enter confirm composition without sending the draft', () => {
+    const onSend = vi.fn(async () => {})
+    render(
+      <Composer
+        sessionId="s"
+        onSend={onSend}
+        sending={false}
+        error={null}
+        onClearError={vi.fn()}
+        onClearMessages={vi.fn().mockResolvedValue(undefined)}
+        onOpenSettings={vi.fn()}
+        hasActiveProvider
+      />,
+    )
+
+    const editor = screen.getByLabelText('消息编辑器')
+    fireEvent.change(editor, { target: { value: '中文候选' } })
+
+    const defaultAllowed = fireEvent.keyDown(editor, {
+      key: 'Enter',
+      code: 'Enter',
+      isComposing: true,
+    })
+
+    expect(defaultAllowed).toBe(true)
+    expect(editor).toHaveValue('中文候选')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('still sends the draft on an ordinary Enter', async () => {
+    const onSend = vi.fn(async () => {})
+    render(
+      <Composer
+        sessionId="s"
+        onSend={onSend}
+        sending={false}
+        error={null}
+        onClearError={vi.fn()}
+        onClearMessages={vi.fn().mockResolvedValue(undefined)}
+        onOpenSettings={vi.fn()}
+        hasActiveProvider
+      />,
+    )
+
+    const editor = screen.getByLabelText('消息编辑器')
+    fireEvent.change(editor, { target: { value: '正常发送' } })
+    const defaultAllowed = fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
+
+    expect(defaultAllowed).toBe(false)
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('正常发送', {
+      modelOverride: 'openai::gpt-5',
+    }))
+  })
 })
 
 describe('Composer stop button', () => {

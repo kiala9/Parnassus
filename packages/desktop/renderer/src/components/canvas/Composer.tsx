@@ -332,6 +332,12 @@ export function Composer({
   }
 
   const onTextKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter confirms the active candidate in CJK IMEs. Treating it as the
+    // composer shortcut prevents the composition from ever reaching onChange,
+    // which makes the textarea appear unable to accept input. Chromium may
+    // report composition either explicitly or through the legacy keyCode 229.
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+
     if (!showSlash) {
       if (e.key === 'Escape' && slashOpen) setSlashOpen(false)
       if (e.key === 'Enter' && !e.shiftKey && !slashOpen) {
