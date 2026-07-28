@@ -38,7 +38,7 @@ export const ORCHESTRATOR_TOOLS: Tool[] = [
   {
     name: 'oracle',
     description:
-      'Run Oracle market/ranking research (扫榜 / 对标 / 题材扫描). Independent of the chapter pipeline. Call when the user asks for 扫榜, 市场, 对标书, or genre trends. Requires consent; returns structured OracleReport artifact.',
+      '运行市场神谕的榜单与题材研究（扫榜 / 对标 / 题材扫描）。它独立于章节流水线；用户询问扫榜、市场、对标书或题材趋势时调用。需要用户确认，返回结构化报告。',
     parameters: {
       type: 'object',
       properties: {
@@ -187,7 +187,7 @@ export function summarizeToolCall(call: ToolCall): ToolCallSummary {
   }
   if (call.name === 'oracle' || call.name === 'scanMarket') {
     const q = String((call.arguments as { query?: unknown }).query ?? '扫榜')
-    return { agent: 'oracle', summary: `Oracle：${q.slice(0, 48)}` }
+    return { agent: 'oracle', summary: `市场神谕：${q.slice(0, 48)}` }
   }
   if (call.name === 'recordDecision') {
     const text = String((call.arguments as { text?: unknown }).text ?? '决策')

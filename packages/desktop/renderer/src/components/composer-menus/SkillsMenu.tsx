@@ -15,8 +15,9 @@ function isOracleSkill(s: { name: string; triggers: readonly string[] }): boolea
 }
 
 function oracleTrigger(s: { triggers: readonly string[] }): string {
-  const hit = s.triggers.find((t) => /oracle|扫榜/i.test(t))
-  return hit ?? '/oracle'
+  const hit = s.triggers.find((t) => /扫榜/.test(t))
+    ?? s.triggers.find((t) => /oracle/i.test(t))
+  return hit ?? '/扫榜'
 }
 
 export function SkillsMenu({ align = 'right', onRunOracle }: SkillsMenuProps) {
@@ -56,7 +57,7 @@ export function SkillsMenu({ align = 'right', onRunOracle }: SkillsMenuProps) {
             <CmItem
               key={s.name}
               icon={<IconSparkle size={11} />}
-              label={s.name}
+              label={oracle ? s.label : s.name}
               sub={s.description}
               status={
                 <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>

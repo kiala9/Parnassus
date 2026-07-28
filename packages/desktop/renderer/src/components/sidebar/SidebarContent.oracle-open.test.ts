@@ -8,7 +8,7 @@ import type { SessionRef } from '../../../../shared/session'
 
 const ref: SessionRef = {
   id: 'sess-1',
-  title: 'Oracle',
+  title: '市场神谕',
   bookId: null,
   scope: 'scratch',
   pinned: false,
@@ -61,12 +61,12 @@ describe('adaptOpenSessionForOracle (#102850 C)', () => {
     expect(src).not.toMatch(/openSession:\s*\([^)]*\)\s*=>\s*\{\s*onOpenSession\(ref\)\s*\}/)
   })
 
-  it('Sidebar Oracle uses runOracleFromSlash(activeTabId) without pre-ensure (#102986)', async () => {
+  it('Sidebar market oracle uses the localized slash command without pre-ensure (#102986)', async () => {
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     const src = readFileSync(join(__dirname, 'SidebarContent.tsx'), 'utf-8')
-    expect(src).toMatch(/runOracleFromSlash\(\s*['"]\/oracle['"]\s*,\s*api\s*,\s*activeTabId\s*\)/)
-    // Must not pre-call ensure before parse (would close book, lose /oracle pin).
+    expect(src).toMatch(/runOracleFromSlash\(\s*['"]\/扫榜['"]\s*,\s*api\s*,\s*activeTabId\s*\)/)
+    // Must not pre-call ensure before parse (would close book, lose active-book pin).
     expect(src).not.toMatch(/ensureOracleSessionId\s*\(/)
   })
 })

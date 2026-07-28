@@ -39,7 +39,7 @@ function tryParseReport(raw: string, input: OracleInput, runMeta: OracleReport['
         generatedAt: new Date().toISOString(),
         recommendations: ['继续验证榜单来源后再定题'],
         trends: ['待补充趋势一', '待补充趋势二', '待补充趋势三'],
-        headline: 'Oracle 报告',
+        headline: '市场神谕报告',
         ...base,
         agent: 'oracle' as const,
         input,
@@ -67,7 +67,7 @@ export class OracleAgent extends BaseAgent<OracleInput, OracleOutput> {
 
   protected override buildUserMessage(input: OracleInput, _ctx: AgentContext): string {
     const lines = [
-      '# Oracle 市场扫榜请求',
+      '# 市场神谕扫榜请求',
       '',
       `## 查询`,
       input.query,
@@ -125,16 +125,16 @@ export class OracleAgent extends BaseAgent<OracleInput, OracleOutput> {
       generatedAt: new Date().toISOString(),
       agent: 'oracle',
       input,
-      headline: 'Oracle 报告整理失败',
+      headline: '市场神谕报告整理失败',
       trends: [
-        '模型输出未通过 OracleReport 结构化校验',
+        '模型输出未通过报告结构校验',
         '实际检索工具与来源已保留，不能视为完整报告',
         '确认 xAI OAuth 与 x_search 权限后可重新运行',
       ],
       titles: [],
       opportunities: [],
       risks: ['输出未通过结构化校验'],
-      recommendations: ['确认 xAI OAuth 有效后重试 Oracle'],
+      recommendations: ['确认 xAI OAuth 有效后重新运行市场神谕'],
       openers: [],
       sources: [],
       runMeta: {

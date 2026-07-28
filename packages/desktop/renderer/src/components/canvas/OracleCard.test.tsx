@@ -50,9 +50,9 @@ function seg(over: Partial<ToolCallSegment> = {}): ToolCallSegment {
 }
 
 describe('OracleCard', () => {
-  it('running shows film chrome with oracle label', () => {
+  it('running shows film chrome with localized market-oracle label', () => {
     render(<OracleCard segment={seg({ state: 'running' })} />)
-    expect(screen.getByText('oracle')).toBeTruthy()
+    expect(screen.getByText('市场神谕')).toBeTruthy()
     expect(screen.getByText('番茄 玄幻 本周')).toBeTruthy()
   })
 

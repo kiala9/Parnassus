@@ -60,10 +60,10 @@ describe('Oracle SessionStore disk reopen', () => {
       kind: 'toolCall',
       toolCallId: 'tc-p',
       agent: 'oracle',
-      summary: 'Oracle：扫榜',
+      summary: '市场神谕：扫榜',
       args: {
         consentPreview: {
-          track: 'xAI research rail',
+          track: 'xAI 联网研究',
           agentCount: 4,
           quotaWarning: '额度警告',
           summary: 'sum',
@@ -102,7 +102,7 @@ describe('Oracle SessionStore disk reopen', () => {
       kind: 'toolCall',
       toolCallId: 'tc-d',
       agent: 'oracle',
-      summary: 'Oracle：扫榜',
+      summary: '市场神谕：扫榜',
       args: {},
       state: 'done',
       resultText: '<<<not-json-prose>>>',

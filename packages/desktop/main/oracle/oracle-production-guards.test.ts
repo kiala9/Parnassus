@@ -164,7 +164,7 @@ describe('Oracle production guards (#98027)', () => {
 
   it('Sidebar/Composer do not pre-ensure before parse (#102986)', () => {
     const sidebar = read('renderer/src/components/sidebar/SidebarContent.tsx')
-    expect(sidebar).toMatch(/runOracleFromSlash\(\s*['"]\/oracle['"]\s*,\s*api\s*,\s*activeTabId\s*\)/)
+    expect(sidebar).toMatch(/runOracleFromSlash\(\s*['"]\/扫榜['"]\s*,\s*api\s*,\s*activeTabId\s*\)/)
     expect(sidebar).not.toMatch(/ensureOracleSessionId\s*\(/)
 
     const composer = read('renderer/src/components/canvas/Composer.tsx')

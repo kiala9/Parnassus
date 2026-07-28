@@ -109,13 +109,13 @@ export function SidebarInner({
             <NavItem icon={<IconImport size={15} />} label="导入" />
             <NavItem
               icon={<IconTrending size={15} />}
-              label="Oracle"
+              label="市场神谕"
               onClick={() => {
                 void (async () => {
                   try {
                     // Canonical order: parse (active-book context) → ensure/open → run.
                     // Never pre-ensure before parse — openSession would close the book
-                    // and bare /oracle would lose book pin (#102986).
+                    // and a bare scan command would lose book pin (#102986).
                     const { runOracleFromSlash } = await import('../../oracle/run-oracle-flow')
                     const api = {
                       parseSlash: (line: string) => window.muses!.oracle.parseSlash({ line }),
@@ -132,9 +132,9 @@ export function SidebarInner({
                       // Await openSession success before runInSession; false/reject fail-closed (#102615).
                       openSession: adaptOpenSessionForOracle(onOpenSession),
                     }
-                    const result = await runOracleFromSlash('/oracle', api, activeTabId)
+                    const result = await runOracleFromSlash('/扫榜', api, activeTabId)
                     if (!result.ok && result.consent !== 'decline') {
-                      window.alert(result.error ?? 'Oracle 运行失败')
+                      window.alert(result.error ?? '市场神谕运行失败')
                     }
                   } catch (e) {
                     window.alert(e instanceof Error ? e.message : String(e))

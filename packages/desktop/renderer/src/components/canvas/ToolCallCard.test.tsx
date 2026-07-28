@@ -37,10 +37,10 @@ describe('ToolCallCard', () => {
           kind: 'toolCall',
           toolCallId: 'o1',
           agent: 'oracle',
-          summary: 'Oracle：番茄 玄幻',
+          summary: '市场神谕：番茄 玄幻',
           args: {
             consentPreview: {
-              track: 'xAI research rail (hosted web_search · multi-agent capable)',
+              track: 'xAI 联网研究（网页检索 · 多智能体）',
               agentCount: 4,
               quotaWarning: '扫榜会调用联网检索与多 agent，可能快速消耗 xAI 额度；请确认后再运行。',
               summary: 'tomato/bestseller · week',
@@ -54,7 +54,8 @@ describe('ToolCallCard', () => {
       />,
     )
     expect(screen.getByTestId('oracle-consent-preview')).toBeInTheDocument()
-    expect(screen.getByText(/xAI research rail/)).toBeInTheDocument()
+    expect(screen.getByText(/xAI 联网研究/)).toBeInTheDocument()
+    expect(screen.getByText('市场神谕')).toBeInTheDocument()
     expect(screen.getByText('4')).toBeInTheDocument()
     expect(screen.getByText(/快速消耗 xAI 额度/)).toBeInTheDocument()
     expect(screen.queryByText(/审稿/)).not.toBeInTheDocument()

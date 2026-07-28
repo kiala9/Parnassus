@@ -374,7 +374,7 @@ export function loadOracleSystemPrompt(): string {
       // try next
     }
   }
-  return '你是中文网文市场情报官 Oracle。输出结构化 JSON 报告；联网检索时标注来源。'
+  return '你是中文网文市场情报官“市场神谕”。输出结构化 JSON 报告；联网检索时标注来源。'
 }
 
 /**
@@ -407,7 +407,7 @@ export function raceTimeout<T>(
         } catch {
           // ignore
         }
-        reject(Object.assign(new Error(`Oracle hard timeout after ${ms}ms`), { code: 'timeout' }))
+        reject(Object.assign(new Error(`市场神谕运行超时（${ms}ms）`), { code: 'timeout' }))
       })
     }, ms)
     const onAbort = () => {
@@ -434,12 +434,12 @@ export class OracleRunner {
 
   async run(req: OracleRunRequest): Promise<OracleRunResult> {
     if (!req.consentAccepted) {
-      return { ok: false, error: 'Oracle requires accepted research consent', code: 'consent_required' }
+      return { ok: false, error: '市场神谕需要先确认联网研究授权', code: 'consent_required' }
     }
 
     const route = resolveOracleRoute(this.deps)
     if (!route) {
-      return { ok: false, error: 'No Oracle route: configure xAI or any provider', code: 'no_route' }
+      return { ok: false, error: '市场神谕没有可用模型，请先配置 xAI 或其他模型提供方', code: 'no_route' }
     }
 
     // Own AbortController so hard timeout aborts the provider fetch (I4).
@@ -656,7 +656,7 @@ export class OracleRunner {
       if (!execute) {
         return {
           ok: false,
-          error: 'Offline Oracle requires AgentRuntime (executeGeneric)',
+          error: '市场神谕的离线模式缺少 AgentRuntime（executeGeneric）',
           errorCategory: 'unsupported',
         }
       }
@@ -720,14 +720,14 @@ export class OracleRunner {
     if (adapter.presetId !== 'xai') {
       return {
         ok: false,
-        error: `Oracle research requires xAI adapter, got ${String(adapter.presetId)}`,
+        error: `市场神谕联网研究需要 xAI 适配器，当前为 ${String(adapter.presetId)}`,
         errorCategory: 'unsupported',
       }
     }
     if (adapter.transport !== 'openai-responses') {
       return {
         ok: false,
-        error: `Oracle research requires openai-responses transport, got ${adapter.transport}`,
+        error: `市场神谕联网研究需要 openai-responses 传输，当前为 ${adapter.transport}`,
         errorCategory: 'unsupported',
       }
     }
@@ -749,7 +749,7 @@ export class OracleRunner {
         if (!this.deps.oauthStore) {
           return {
             ok: false,
-            error: 'OAuthMissingStore: Oracle OAuth route requires OauthStore',
+            error: 'OAuthMissingStore：市场神谕 OAuth 路由缺少 OauthStore',
             errorCategory: 'auth',
           }
         }
@@ -775,7 +775,7 @@ export class OracleRunner {
     if (!auth.baseUrl) {
       return {
         ok: false,
-        error: 'Adapter toRequestAuth must supply validated baseUrl for Oracle research',
+        error: '市场神谕联网研究未取得适配器校验后的 baseUrl',
         errorCategory: 'protocol',
       }
     }
@@ -783,7 +783,7 @@ export class OracleRunner {
     if (auth.baseUrl.replace(/\/+$/, '') !== XAI_OFFICIAL_BASE_URL.replace(/\/+$/, '')) {
       return {
         ok: false,
-        error: `Oracle research baseUrl must be official xAI endpoint, got ${auth.baseUrl}`,
+        error: `市场神谕联网研究只允许 xAI 官方端点，当前为 ${auth.baseUrl}`,
         errorCategory: 'protocol',
       }
     }
@@ -801,7 +801,7 @@ export class OracleRunner {
     if (!auth.apiKey || !auth.apiKey.trim()) {
       return {
         ok: false,
-        error: 'Empty API credential for Oracle research',
+        error: '市场神谕联网研究缺少可用凭证',
         errorCategory: 'auth',
       }
     }
@@ -863,7 +863,7 @@ export function buildOracleConsentPreview(input: OracleInput): {
   readonly summary: string
 } {
   return {
-    track: 'xAI research rail (hosted web_search · OAuth x_search · multi-agent capable)',
+    track: 'xAI 联网研究（网页检索 · X 搜索 · 多智能体）',
     agentCount: ORACLE_DEFAULT_AGENT_COUNT,
     quotaWarning:
       '扫榜会调用联网检索与多 agent，可能快速消耗 xAI 额度；请确认后再运行。',

@@ -198,7 +198,7 @@ export function wireOracleHandlers(deps: OracleHandlersDeps = {}): void {
       const loc = locFor(session, deps.bookManager)
       const preview = buildOracleConsentPreview(payload.input)
       const toolCallId = `oracle-${randomUUID()}`
-      const summary = `Oracle：${payload.input.query.slice(0, 48)}`
+      const summary = `市场神谕：${payload.input.query.slice(0, 48)}`
       const toolArgs = {
         input: payload.input,
         consentPreview: preview,

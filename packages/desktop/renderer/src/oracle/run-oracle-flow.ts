@@ -91,15 +91,15 @@ export async function ensureOracleSessionId(
 ): Promise<{ sessionId: string; created: boolean }> {
   if (sessionId) return { sessionId, created: false }
   if (!api.openSession) {
-    throw new Error('openSession unavailable')
+    throw new Error('无法打开市场神谕会话')
   }
   if (!api.createScratch) {
-    throw new Error('no session and createScratch unavailable')
+    throw new Error('没有活动会话，也无法创建草稿会话')
   }
-  const ref = await api.createScratch('Oracle')
+  const ref = await api.createScratch('市场神谕')
   const opened = await api.openSession(ref)
   if (opened === false) {
-    throw new Error('openSession declined')
+    throw new Error('打开市场神谕会话已取消')
   }
   return { sessionId: ref.id, created: true }
 }
@@ -124,13 +124,13 @@ export async function runOracleFromSlash(
  * Skill entry: builtin oracle.md triggers map to the same session flow.
  */
 export async function runOracleFromSkill(
-  trigger: string = '/oracle',
+  trigger: string = '/扫榜',
   api: OracleFlowApi = defaultApi(),
   sessionId?: string | null,
 ): Promise<OracleFlowResult> {
   const line = trigger.startsWith('/') ? trigger : `/${trigger}`
   // Skill shell may only carry the trigger; parse expands defaults.
-  return runOracleFromSlash(line === '/扫榜' || line.startsWith('/扫榜') ? line : line.startsWith('/oracle') ? line : '/oracle', api, sessionId)
+  return runOracleFromSlash(line === '/扫榜' || line.startsWith('/扫榜') ? line : line.startsWith('/oracle') ? line : '/扫榜', api, sessionId)
 }
 
 /**
@@ -159,7 +159,7 @@ export async function runOracleWithConsent(
   const result = await api.runInSession({
     sessionId: sid,
     input,
-    userText: userText ?? `/oracle ${input.query}`.trim(),
+    userText: userText ?? `/扫榜 ${input.query}`.trim(),
   })
   if (!result.ok) {
     if (result.consent === 'decline' || result.code === 'consent_declined') {

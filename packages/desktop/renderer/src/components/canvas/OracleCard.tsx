@@ -211,7 +211,7 @@ export function OracleCard({ segment }: { segment: ToolCallSegment }) {
   if (!terminal) {
     return (
       <div className="pf-card" data-state={segment.state} data-agent="oracle">
-        <FilmLiveHeader agent="oracle" task={segment.summary} done={done} total={total} />
+        <FilmLiveHeader agent="市场神谕" task={segment.summary} done={done} total={total} />
         <Filmstrip
           items={items.length > 0 ? items : DEFAULT_STAGES}
           pendingCaption="待检索"
@@ -236,11 +236,11 @@ export function OracleCard({ segment }: { segment: ToolCallSegment }) {
 
   // #99012: done without oracle-report artifact = explicit failed archive
   if (failedDone) {
-    const errText = segment.resultText?.slice(0, 240) || 'Oracle 运行失败'
+    const errText = segment.resultText?.slice(0, 240) || '市场神谕运行失败'
     return (
       <div data-agent="oracle" data-testid="oracle-failed-card">
         <FilmArchiveShell
-          title="Oracle 失败"
+          title="市场神谕失败"
           subtitle={segment.summary}
           badge="运行失败"
           badgeClassName="card-badge--warn"
@@ -260,7 +260,7 @@ export function OracleCard({ segment }: { segment: ToolCallSegment }) {
   return (
     <div data-agent="oracle">
       <FilmArchiveShell
-        title={assemblyFailed ? 'Oracle 检索结果' : 'Oracle 报告'}
+        title={assemblyFailed ? '市场神谕检索结果' : '市场神谕报告'}
         subtitle={headline}
         badge={badge.label}
         badgeClassName={badge.warn ? 'card-badge--warn' : 'card-badge--neutral'}

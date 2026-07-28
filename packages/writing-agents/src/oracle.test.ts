@@ -51,7 +51,7 @@ describe('OracleAgent', () => {
     })
     const report = result.report
     expect(result.structured).toBe(false)
-    expect(report.headline).toBe('Oracle 报告整理失败')
+    expect(report.headline).toBe('市场神谕报告整理失败')
     expect(report.runMeta.researchMode).toBe('partial')
     expect(report.runMeta.degraded).toBe(true)
     expect(report.runMeta.degradeReason).toContain('structured validation')

@@ -72,8 +72,8 @@ function toEditorAttach(a: QuoteAttachment & EditorAttach): EditorAttach {
 // slash equivalents would duplicate the UI.
 const SLASH_COMMANDS: SlashCommand[] = [
   { cat: 'chat', cmd: 'clear', desc: '清空当前会话' },
-  { cat: 'analyze', cmd: 'oracle', desc: 'Oracle 市场扫榜 / 对标' },
-  { cat: 'analyze', cmd: '扫榜', desc: 'Oracle 扫榜（/oracle 别名）' },
+  { cat: 'analyze', cmd: '扫榜', desc: '市场神谕 · 扫榜 / 对标' },
+  { cat: 'analyze', cmd: 'oracle', desc: '市场神谕（兼容命令）' },
 ]
 
 export interface ComposerProps {

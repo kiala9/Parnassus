@@ -72,10 +72,10 @@ describe('SkillsMenu', () => {
       list: [
         {
           name: 'oracle',
-          label: 'Oracle',
+          label: '市场神谕',
           short: 'OR',
           description: '扫榜',
-          triggers: ['/oracle', '/扫榜'],
+          triggers: ['/扫榜', '/oracle'],
           tools: [],
           enabled: true,
           filePath: 'builtin/oracle.md',
@@ -89,8 +89,9 @@ describe('SkillsMenu', () => {
         <SkillsMenu onRunOracle={onRunOracle} />
       </SkillsContext.Provider>,
     )
+    expect(screen.getByText('市场神谕')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('skill-run-oracle'))
-    expect(onRunOracle).toHaveBeenCalledWith('/oracle')
+    expect(onRunOracle).toHaveBeenCalledWith('/扫榜')
   })
 
   it('footer button calls openSettings({ page: "skills" })', () => {

@@ -24,11 +24,11 @@ function OracleConsentSummary({ args }: { args: unknown }) {
           }
         }).consentPreview
       : undefined
-  const track = preview?.track ?? 'xAI research rail (hosted web_search · multi-agent capable)'
+  const track = preview?.track ?? 'xAI 联网研究（网页检索 · 多智能体）'
   const agentCount = preview?.agentCount ?? 4
   const quota =
     preview?.quotaWarning
-    ?? '扫榜会调用联网检索与多 agent，可能快速消耗 xAI 额度；请确认后再运行。'
+    ?? '扫榜会调用联网检索与多个智能体，可能快速消耗 xAI 额度；请确认后再运行。'
   const summary = preview?.summary
   return (
     <div className="tc-oracle-consent" data-testid="oracle-consent-preview">
@@ -36,7 +36,7 @@ function OracleConsentSummary({ args }: { args: unknown }) {
         研究轨：<b>{track}</b>
       </div>
       <div>
-        默认 agents：<b>{agentCount}</b>
+        默认智能体：<b>{agentCount}</b>
       </div>
       <div className="tc-oracle-quota">{quota}</div>
       {summary ? <div className="tc-oracle-sum">{summary}</div> : null}
@@ -158,6 +158,7 @@ export function ToolCallCard({
   onDecline,
 }: ToolCallCardProps) {
   const { agent, summary, state } = segment
+  const agentLabel = agent === 'oracle' ? '市场神谕' : agent
   const planArgs = segment.args as { chapterRange?: string; brief?: string } | null
   const editable = agent === 'planner'
 
@@ -170,19 +171,19 @@ export function ToolCallCard({
   const title =
     state === 'pending' ? (
       <>
-        调用 <span className="agent">{agent}</span> · {summary}
+        调用 <span className="agent">{agentLabel}</span> · {summary}
       </>
     ) : state === 'running' ? (
       <>
-        <span className="agent">{agent}</span> 生成中
+        <span className="agent">{agentLabel}</span> 生成中
       </>
     ) : state === 'done' ? (
       <>
-        <span className="agent">{agent}</span> 完成 · {summary}
+        <span className="agent">{agentLabel}</span> 完成 · {summary}
       </>
     ) : (
       <>
-        <span className="agent">{agent}</span> · 已跳过
+        <span className="agent">{agentLabel}</span> · 已跳过
       </>
     )
 

@@ -62,7 +62,7 @@ function mockApi(over: Partial<OracleFlowApi> = {}): OracleFlowApi {
     })),
     createScratch: vi.fn(async () => ({
       id: 'session-new-abc',
-      title: 'Oracle',
+      title: '市场神谕',
       bookId: null,
       scope: 'scratch' as const,
       pinned: false,
@@ -95,7 +95,7 @@ describe('runOracle flow (session-only)', () => {
     expect(api.runInSession).toHaveBeenCalledWith({
       sessionId: 'sess-1',
       input,
-      userText: expect.stringContaining('oracle'),
+      userText: expect.stringContaining('扫榜'),
     })
   })
 
@@ -104,6 +104,7 @@ describe('runOracle flow (session-only)', () => {
     const api = mockApi({ openSession })
     const result = await runOracleWithConsent(input, api, null)
     expect(api.createScratch).toHaveBeenCalled()
+    expect(api.createScratch).toHaveBeenCalledWith('市场神谕')
     expect(openSession).toHaveBeenCalled()
     expect(result.ok).toBe(true)
     expect(result.sessionId).toBe('session-new-abc')
@@ -155,7 +156,7 @@ describe('runOracle flow (session-only)', () => {
     const result = await runOracleWithConsent(input, api, null)
     expect(result.ok).toBe(false)
     expect(result.code).toBe('no_session')
-    expect(result.error).toMatch(/openSession declined/)
+    expect(result.error).toMatch(/会话已取消/)
     expect(runInSession).not.toHaveBeenCalled()
   })
 
@@ -200,13 +201,13 @@ describe('runOracle flow (session-only)', () => {
 
   it('ensureOracleSessionId rejects when openSession returns false', async () => {
     const api = mockApi({ openSession: vi.fn(async () => false) })
-    await expect(ensureOracleSessionId(null, api)).rejects.toThrow(/openSession declined/)
+    await expect(ensureOracleSessionId(null, api)).rejects.toThrow(/会话已取消/)
   })
 
   it('missing openSession fail-closed before createScratch (#102850 A)', async () => {
     const createScratch = vi.fn(async () => ({
       id: 'session-hidden',
-      title: 'Oracle',
+      title: '市场神谕',
       bookId: null,
       scope: 'scratch' as const,
       pinned: false,
@@ -217,13 +218,13 @@ describe('runOracle flow (session-only)', () => {
     // omit openSession (defaultApi shape) — must not create hidden scratch
     const api = mockApi({ createScratch, runInSession })
     expect(api.openSession).toBeUndefined()
-    await expect(ensureOracleSessionId(null, api)).rejects.toThrow(/openSession unavailable/)
+    await expect(ensureOracleSessionId(null, api)).rejects.toThrow(/无法打开市场神谕会话/)
     expect(createScratch).not.toHaveBeenCalled()
 
     const result = await runOracleWithConsent(input, api, null)
     expect(result.ok).toBe(false)
     expect(result.code).toBe('no_session')
-    expect(result.error).toMatch(/openSession unavailable/)
+    expect(result.error).toMatch(/无法打开市场神谕会话/)
     expect(createScratch).not.toHaveBeenCalled()
     expect(runInSession).not.toHaveBeenCalled()
   })
@@ -258,7 +259,7 @@ describe('runOracle flow (session-only)', () => {
       order.push('create')
       return {
         id: 'session-new-abc',
-        title: 'Oracle',
+        title: '市场神谕',
         bookId: null,
         scope: 'scratch' as const,
         pinned: false,

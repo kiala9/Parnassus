@@ -642,7 +642,7 @@ describe('OracleRunner research metadata + retry matrix', () => {
 
     expect(result.ok).toBe(true)
     if (result.ok) {
-      expect(result.report.headline).toBe('Oracle 报告整理失败')
+      expect(result.report.headline).toBe('市场神谕报告整理失败')
       expect(result.report.runMeta.researchMode).toBe('partial')
       expect(result.report.runMeta.degraded).toBe(true)
       expect(result.report.runMeta.degradeReason).toContain('structured validation')
