@@ -89,6 +89,7 @@ import {
 import { RunRecorder } from './run-recorder'
 import { PLANNING_RUN_PREFIX } from './runs-handlers'
 import { foldEditorAttachments } from '../sessions/fold-attachments'
+import { messageContentForModel } from '../oracle/oracle-context'
 import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 
 type LooseGetModelForApi = (
@@ -799,7 +800,10 @@ export class SessionHandlers {
     )}`
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
-      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+      ...history.map((m) => ({
+        role: m.role as 'user' | 'assistant',
+        content: messageContentForModel(m),
+      })),
       { role: 'user', content: userContentForLlm },
     ]
     const locBase = this.locBaseFor(session)
@@ -903,7 +907,10 @@ export class SessionHandlers {
     )}`
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
-      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+      ...history.map((m) => ({
+        role: m.role as 'user' | 'assistant',
+        content: messageContentForModel(m),
+      })),
     ]
     const result = await runStreamingChatTurn({
       sessionId: input.sessionId,
@@ -998,7 +1005,10 @@ export class SessionHandlers {
     )}`
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
-      ...history.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+      ...history.map((m) => ({
+        role: m.role as 'user' | 'assistant',
+        content: messageContentForModel(m),
+      })),
     ]
     const result = await runStreamingChatTurn({
       sessionId: input.sessionId,

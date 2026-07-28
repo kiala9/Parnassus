@@ -21,6 +21,7 @@ import {
   emptyRuntimeState,
   type ChapterSummary,
   type CodexEntry,
+  type OracleReport,
   type OutlineDocument,
 } from '@muses/writing-contracts'
 
@@ -190,6 +191,63 @@ function plannerOutlineDoc(summary: ChapterSummary): OutlineDocument {
     createdAt: now,
     updatedAt: now,
   }
+}
+
+function appendOracleReport(store: SessionStore, sessionId: string): void {
+  const report: OracleReport = {
+    id: 'oracle-followup-report',
+    generatedAt: '2026-07-29T00:00:00.000Z',
+    agent: 'oracle',
+    input: {
+      query: '无职转生同人',
+      platform: 'qidian',
+      genre: '轻小说',
+      board: 'new_book',
+      timeWindow: 'week',
+      intent: 'benchmark',
+      language: 'zh',
+    },
+    headline: '无职转生同人需要更早兑现差异化卖点',
+    trends: ['成长线前置', '学院篇拥挤', '家庭关系支撑留存'],
+    titles: [{ title: '对标书甲', rank: 1, genreTags: [], sourceIds: ['src-1'] }],
+    opportunities: ['职业错位'],
+    risks: ['开篇慢热'],
+    recommendations: ['首章兑现差异点'],
+    openers: [],
+    sources: [{
+      id: 'src-1',
+      title: '起点新书榜',
+      url: 'https://example.com/oracle-source',
+    }],
+    runMeta: {
+      provider: 'xai',
+      model: 'grok-4.2',
+      authMode: 'oauth',
+      researchMode: 'live',
+      usedServerTools: ['web_search', 'x_search'],
+    },
+    narrative: 'RAW_ORACLE_NARRATIVE_MUST_NOT_LEAK',
+  }
+  const { assistantMsgId } = store.beginPendingAssistant({
+    id: sessionId,
+    scope: 'scratch',
+    userText: '/扫榜 无职转生同人',
+  })
+  store.finalizePendingAssistant({
+    id: sessionId,
+    scope: 'scratch',
+    assistantMsgId,
+    segments: [{
+      kind: 'toolCall',
+      toolCallId: 'oracle-tool-1',
+      agent: 'oracle',
+      summary: '市场神谕：无职转生同人',
+      args: {},
+      state: 'done',
+      artifact: { kind: 'oracle-report', report },
+    }],
+    outcome: { kind: 'ok' },
+  })
 }
 
 describe('SessionHandlers (basic 6 channels)', () => {
@@ -580,6 +638,50 @@ describe('SessionHandlers (basic 6 channels)', () => {
     expect(capturedMessages![3]).toEqual({ role: 'user', content: 'second user' })
     expect(capturedMessages![4]).toEqual({ role: 'assistant', content: 'second assistant' })
     expect(capturedMessages![5]).toEqual({ role: 'user', content: 'third user' })
+  })
+
+  it('injects durable Oracle reports into append, retry, and edit-resend model history', async () => {
+    const ref = await handlers.createScratch({})
+    appendOracleReport(store, ref.id)
+
+    const capturedTurns: Array<Array<{ role: string; content: string }>> = []
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: async (): Promise<AgentRuntimeResult> => ({
+        content: 'unused',
+        sessionId: 'mock-session-1',
+      }),
+      stream: async (
+        req: AgentRuntimeRequest,
+        callbacks: AgentRuntimeStreamCallbacks,
+      ): Promise<AgentRuntimeResult> => {
+        capturedTurns.push([...req.messages])
+        callbacks.onTextDelta?.('follow-up reply')
+        return {
+          content: 'follow-up reply',
+          sessionId: 'mock-session-1',
+          tokens: { prompt: 10, completion: 5 },
+        }
+      },
+    })
+
+    await handlers.appendMessage({ sessionId: ref.id, text: '基于报告继续分析' })
+    await handlers.regenerateLast({ sessionId: ref.id })
+    const beforeEdit = store.read({ id: ref.id, scope: 'scratch' })!
+    const followupUser = beforeEdit.messages.find((message) => message.content === '基于报告继续分析')!
+    await handlers.editAndResend({
+      sessionId: ref.id,
+      messageId: followupUser.id,
+      newContent: '基于报告重新分析',
+    })
+
+    expect(capturedTurns).toHaveLength(3)
+    for (const messages of capturedTurns) {
+      const reportContext = messages.find((message) =>
+        message.role === 'assistant' && message.content.includes('<market_oracle_report>'))
+      expect(reportContext?.content).toContain('无职转生同人需要更早兑现差异化卖点')
+      expect(reportContext?.content).toContain('https://example.com/oracle-source')
+      expect(reportContext?.content).not.toContain('RAW_ORACLE_NARRATIVE_MUST_NOT_LEAK')
+    }
   })
 
   it('append-message caps history at last 20 user/assistant pairs', async () => {
