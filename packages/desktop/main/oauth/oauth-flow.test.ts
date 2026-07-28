@@ -155,6 +155,28 @@ describe('OauthFlow (P5-5 T3)', () => {
     expect(messages).toContain('授权成功')
   })
 
+  it('waits for async profile/catalog reconciliation before reporting success', async () => {
+    let finishBinding: (() => void) | undefined
+    const onLoginSuccess = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishBinding = resolve
+        }),
+    )
+    const { deps, emitSpy } = makeDeps({
+      loginOverride: vi.fn(async () => makeCreds()),
+      onLoginSuccess,
+    })
+    const flow = new OauthFlow(deps)
+    const login = flow.startLogin({ providerId: 'profile-async' })
+    await vi.waitFor(() => expect(onLoginSuccess).toHaveBeenCalledTimes(1))
+
+    expect(emitSpy.mock.calls.map((call) => call[0].message)).not.toContain('授权成功')
+    finishBinding?.()
+    await expect(login).resolves.toEqual({ ok: true })
+    expect(emitSpy.mock.calls.map((call) => call[0].message)).toContain('授权成功')
+  })
+
   it('second startLogin while first active returns oauth-in-progress', async () => {
     // First login hangs forever until signal aborts
     const firstLogin = vi.fn(

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelEntry, PresetProvider } from '../../shared/ipc-contract'
 import { PRESET_CATALOG } from './preset-catalog'
-import { mergeOauthProfileModels } from './oauth-model-catalog'
+import {
+  isDeprecatedOpenaiCodexModelSlug,
+  mergeOauthProfileModels,
+  openaiCodexFallbackModels,
+  openaiCodexModelsEndpointUrl,
+} from './oauth-model-catalog'
 
 describe('mergeOauthProfileModels', () => {
   it('puts xAI priority defaults ahead of pinned registry models without duplicates', () => {
@@ -23,13 +28,30 @@ describe('mergeOauthProfileModels', () => {
     expect(models[0]?.profile?.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh'])
   })
 
-  it('leaves non-xAI OAuth catalogs registry-owned', () => {
+  it('does not let the pinned registry own OpenAI OAuth availability', () => {
     const openai = PRESET_CATALOG.find((preset) => preset.id === 'openai')!
     const registryModels: ModelEntry[] = [
-      { slug: 'gpt-codex-only', name: 'Codex', capabilities: [], enabled: true },
+      { slug: 'gpt-5.1', name: 'GPT-5.1', capabilities: [], enabled: true },
+      { slug: 'gpt-5.2-codex', name: 'GPT-5.2 Codex', capabilities: [], enabled: true },
+      { slug: 'registry-only', name: 'Registry only', capabilities: [], enabled: true },
     ]
 
-    expect(mergeOauthProfileModels(openai, registryModels)).toEqual(registryModels)
+    const models = mergeOauthProfileModels(openai, registryModels)
+    expect(models.map((model) => model.slug)).toEqual(
+      openaiCodexFallbackModels().map((model) => model.slug),
+    )
+    expect(models.some((model) => model.slug === 'gpt-5.1')).toBe(false)
+    expect(models.some((model) => model.slug === 'registry-only')).toBe(false)
+    expect(models.some((model) => model.slug === 'gpt-5.6-sol')).toBe(true)
+  })
+
+  it('keeps other non-xAI OAuth catalogs registry-owned', () => {
+    const anthropic = PRESET_CATALOG.find((preset) => preset.id === 'anthropic')!
+    const registryModels: ModelEntry[] = [
+      { slug: 'claude-registry-only', name: 'Claude', capabilities: [], enabled: true },
+    ]
+
+    expect(mergeOauthProfileModels(anthropic, registryModels)).toEqual(registryModels)
   })
 
   it('does not share mutable profile arrays with the preset catalog', () => {
@@ -43,5 +65,25 @@ describe('mergeOauthProfileModels', () => {
       'high',
       'xhigh',
     ])
+  })
+})
+
+describe('OpenAI Codex catalog policy', () => {
+  it('tracks obsolete ChatGPT OAuth slugs without classifying current models as stale', () => {
+    expect(isDeprecatedOpenaiCodexModelSlug('gpt-5.1')).toBe(true)
+    expect(isDeprecatedOpenaiCodexModelSlug('gpt-5.1-codex-max')).toBe(true)
+    expect(isDeprecatedOpenaiCodexModelSlug('gpt-5.2')).toBe(true)
+    expect(isDeprecatedOpenaiCodexModelSlug('gpt-5.3-codex')).toBe(true)
+    expect(isDeprecatedOpenaiCodexModelSlug('gpt-5.3-codex-spark')).toBe(false)
+    expect(isDeprecatedOpenaiCodexModelSlug('gpt-5.5')).toBe(false)
+  })
+
+  it('builds the account-aware ChatGPT endpoint without duplicating /codex', () => {
+    expect(openaiCodexModelsEndpointUrl('https://chatgpt.com/backend-api')).toBe(
+      'https://chatgpt.com/backend-api/codex/models?client_version=0.144.1',
+    )
+    expect(openaiCodexModelsEndpointUrl('https://example.test/codex/', '1.2.3')).toBe(
+      'https://example.test/codex/models?client_version=1.2.3',
+    )
   })
 })

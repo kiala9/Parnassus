@@ -7,6 +7,10 @@ import {
   fetchOpenaiLikeModels,
 } from '../native-catalog'
 import { registryManifestCatalog } from '../model-manifest'
+import {
+  fetchOpenaiCodexCatalog,
+  OPENAI_CODEX_CHATGPT_BACKEND_URL,
+} from '../oauth-model-catalog'
 import type {
   AdapterLoginCallbacks,
   CatalogResult,
@@ -85,6 +89,20 @@ function resolveFromProfileModels(
     ...(entry?.profile?.contextTokens !== undefined
       ? { contextWindow: entry.profile.contextTokens }
       : {}),
+    ...(entry?.profile?.reasoningEfforts
+      ? {
+          reasoning: entry.profile.reasoningEfforts.length > 0,
+          reasoningEfforts: [...entry.profile.reasoningEfforts],
+        }
+      : {}),
+    ...(entry?.profile?.inputModalities
+      ? {
+          modalities: {
+            input: [...entry.profile.inputModalities],
+            output: [...(entry.profile.outputModalities ?? ['text'])],
+          },
+        }
+      : {}),
     ...(entry?.capabilities ? { capabilities: entry.capabilities } : {}),
     metadataStatus: partial || !entry ? 'partial' : 'complete',
     source: entry ? 'manifest' : 'live',
@@ -139,12 +157,7 @@ function piOauthRefresh(
   return getOAuthProvider(key).refresh(credentials)
 }
 
-/**
- * ChatGPT backend for openai-codex OAuth (pi `openai-codex-responses`).
- * Must not fall through to the api_key-mode Platform host
- * (`https://api.openai.com/v1`) — that POSTs `/v1/codex/responses` → 404.
- */
-export const OPENAI_CODEX_CHATGPT_BACKEND_URL = 'https://chatgpt.com/backend-api'
+export { OPENAI_CODEX_CHATGPT_BACKEND_URL }
 
 export function createOpenaiAdapter(): ProviderAdapter {
   const transport = 'openai-responses' as const
@@ -165,8 +178,14 @@ export function createOpenaiAdapter(): ProviderAdapter {
       }
     },
     async fetchCatalog(profile, auth) {
-      // OAuth: registry + versioned manifest (no live assumption).
-      if (isOauthProfile(profile)) return registryCatalog(profile, transport)
+      // ChatGPT OAuth exposes an account-aware Codex catalog. Its visibility
+      // field, not pi-ai's generated registry, owns the selectable model set.
+      if (isOauthProfile(profile)) {
+        return fetchOpenaiCodexCatalog({
+          apiKey: auth.apiKey,
+          baseURL: auth.baseUrl ?? OPENAI_CODEX_CHATGPT_BACKEND_URL,
+        })
+      }
       return liveOpenaiLikeCatalog(profile, auth, transport)
     },
     resolveModel: (profile, slug) => {

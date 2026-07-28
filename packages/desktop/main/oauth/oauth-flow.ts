@@ -18,7 +18,9 @@ export type OauthProgressEmit = (payload: OauthProgressEvent) => void
 export interface OauthFlowDeps {
   store: OauthStore
   emit: OauthProgressEmit
-  onLoginSuccess: (input: { providerId: string; oauthTokenRef: string }) => void
+  onLoginSuccess: (
+    input: { providerId: string; oauthTokenRef: string },
+  ) => void | Promise<void>
   resolveOauthProviderKey: (providerId: string) => OAuthProviderKey
   timeoutMs?: number
   loginOverride?: (callbacks: {
@@ -222,7 +224,7 @@ export class OauthFlow {
         },
       )
       emitStatus('授权完成，绑定中…')
-      this.deps.onLoginSuccess({ providerId: input.providerId, oauthTokenRef: ref })
+      await this.deps.onLoginSuccess({ providerId: input.providerId, oauthTokenRef: ref })
       emitStatus('授权成功', 'done')
 
       return { ok: true }

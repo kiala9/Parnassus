@@ -80,6 +80,11 @@ export function enrichDescriptorRegistryStatus(
     }
   }
   if (manifest) return enriched
+  // Account-aware/live catalog entries are stamped complete when persisted.
+  // A pinned pi-ai miss must not downgrade that explicitly upstream-owned
+  // metadata; legacy/manual entries without the stamp remain honest partials.
+  const persistedEntry = profile.models.find((model) => model.slug === slug)
+  if (persistedEntry?.metadataStatus === 'complete') return descriptor
   return {
     ...enriched,
     metadataStatus: 'partial',

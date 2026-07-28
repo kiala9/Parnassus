@@ -5,6 +5,7 @@ import { PRESET_CATALOG } from './preset-catalog'
 import { EventEmitter } from 'events'
 import { RouterConfigSchema, type RouterConfig } from '@muses/writing-contracts'
 import { migrateRouterConfig } from '@muses/writing-core'
+import { isDeprecatedOpenaiCodexModelSlug } from './oauth-model-catalog'
 
 const REDACTED_API_KEY = '***'
 const SCHEMA_VERSION = 2
@@ -275,9 +276,22 @@ function applyAuthFieldMigrations(
 }
 
 function migrateKnownPresetProfile(profile: StoredProfileV2): StoredProfileV2 {
-  if (profile.kind !== 'preset' || (profile.presetId ?? profile.id) !== OPENCODE_GO_PRESET_ID) {
-    return profile
+  if (profile.kind !== 'preset') return profile
+
+  const presetId = profile.presetId ?? profile.id
+  if (presetId === 'openai') {
+    const isOauth =
+      profile.authMode === 'oauth'
+      || (profile.authMode !== 'api_key' && profile.useOauth === true)
+    if (!isOauth) return profile
+
+    const models = profile.models.filter(
+      (model) => !isDeprecatedOpenaiCodexModelSlug(model.slug),
+    )
+    return models.length === profile.models.length ? profile : { ...profile, models }
   }
+
+  if (presetId !== OPENCODE_GO_PRESET_ID) return profile
 
   let changed = false
   const models = profile.models.map((model) => {

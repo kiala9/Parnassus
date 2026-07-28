@@ -206,6 +206,58 @@ describe('ProviderStoreAdapter / SingleProfileStore resolveRuntimeModel (F2)', (
     expect(reformatted.baseUrl).toBe('https://chatgpt.com/backend-api')
   })
 
+  it('OpenAI OAuth live metadata survives a pinned-registry miss', () => {
+    const profile = baseProfile({
+      id: 'oa-live',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      authMode: 'oauth',
+      activeOauthAccountRef: 'ref-live',
+      useOauth: true,
+      oauthTokenRef: 'ref-live',
+      models: [
+        {
+          slug: 'gpt-5.6-sol',
+          name: 'GPT-5.6 Sol',
+          enabled: true,
+          capabilities: ['CTX:272K', '推理', '工具', '视觉'],
+          profile: {
+            contextTokens: 272_000,
+            reasoningEfforts: ['low', 'medium', 'max'],
+            inputModalities: ['text', 'image'],
+            outputModalities: ['text'],
+          },
+          metadataStatus: 'complete',
+        },
+      ],
+    })
+    const oauthStore: Pick<OauthStore, 'get' | 'refresh'> = {
+      get: vi.fn(() => ({
+        refresh: 'live-r',
+        access: 'live-access',
+        expires: Date.now() + 3600_000,
+      })),
+      refresh: vi.fn(),
+    }
+    const store = asResolving(
+      new ProviderStoreAdapter({
+        listWithKeys: () => [profile],
+        getActive: () => profile,
+      }),
+    )
+
+    const resolution = store.resolveRuntimeModel('oa-live', 'gpt-5.6-sol', {
+      oauthStore,
+    })!
+    expect(resolution).toMatchObject({
+      api: 'openai-codex-responses',
+      metadataStatus: 'complete',
+      displayName: 'GPT-5.6 Sol',
+      contextWindow: 272_000,
+      reasoning: true,
+    })
+  })
+
   it('API-key OpenAI unknown slug: openai-responses NOT openai-codex-responses (#94463)', () => {
     const profile = baseProfile({
       id: 'oa-apikey',

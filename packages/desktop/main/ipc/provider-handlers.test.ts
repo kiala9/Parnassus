@@ -451,6 +451,24 @@ describe('provider IPC handlers', () => {
 
   it('provider:fetch-models OAuth path uses injected store → adapter.toRequestAuth → fetchCatalog', async () => {
     const oauthStore = stubOauthStore('catalog-token')
+    const remoteFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        models: [
+          {
+            slug: 'gpt-5.6-sol',
+            display_name: 'GPT-5.6 Sol',
+            visibility: 'list',
+            supported_reasoning_levels: [{ effort: 'medium', description: 'Medium' }],
+          },
+          {
+            slug: 'gpt-5.1',
+            display_name: 'GPT-5.1',
+            visibility: 'list',
+            supported_reasoning_levels: [],
+          },
+        ],
+      }), { status: 200 }),
+    )
     const handlers = await wireFreshHandlers(oauthStore)
     await handlers.get('provider:add')!({}, {
       id: 'oa-oauth-3',
@@ -476,13 +494,14 @@ describe('provider IPC handlers', () => {
       kind: 'persisted',
       providerId: 'oa-oauth-3',
     })
+    remoteFetch.mockRestore()
     expect(oauthStore.get).toHaveBeenCalledWith('ref-oauth-3')
-    // OAuth catalog: registry+manifest only — no live /models assumption.
+    // OAuth catalog is account-aware; generic Platform /models remains unused.
     expect(fetcherSpy).not.toHaveBeenCalled()
     expect(result.ok).toBe(true)
-    expect(result.status).toBe('registry')
-    expect(result.models?.map((m: { slug: string }) => m.slug)).toContain('gpt-5')
-    expect(result.descriptors?.every((d: { source: string }) => d.source === 'registry')).toBe(
+    expect(result.status).toBe('live')
+    expect(result.models?.map((m: { slug: string }) => m.slug)).toEqual(['gpt-5.6-sol'])
+    expect(result.descriptors?.every((d: { source: string }) => d.source === 'live')).toBe(
       true,
     )
   })

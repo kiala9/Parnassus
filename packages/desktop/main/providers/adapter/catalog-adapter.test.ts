@@ -66,8 +66,45 @@ describe('adapter fetchCatalog Task 1B paths', () => {
     expect(unknown.transport).toBe('openai-responses')
   })
 
-  it('OpenAI OAuth uses registry+manifest with no live fetch', async () => {
-    const fetchSpy = vi.fn()
+  it('OpenAI OAuth uses the account-aware Codex catalog and excludes hidden/obsolete rows', async () => {
+    const accountId = 'acct-test'
+    const token = [
+      Buffer.from('{}').toString('base64url'),
+      Buffer.from(JSON.stringify({
+        'https://api.openai.com/auth': { chatgpt_account_id: accountId },
+      })).toString('base64url'),
+      'signature',
+    ].join('.')
+    const fetchSpy = vi.fn(async () =>
+      new Response(JSON.stringify({
+        models: [
+          {
+            slug: 'gpt-5.6-sol',
+            display_name: 'GPT-5.6 Sol',
+            visibility: 'list',
+            context_window: 272000,
+            input_modalities: ['text', 'image'],
+            supported_reasoning_levels: [
+              { effort: 'low', description: 'Low' },
+              { effort: 'medium', description: 'Medium' },
+              { effort: 'max', description: 'Max' },
+            ],
+          },
+          {
+            slug: 'gpt-5.1',
+            display_name: 'GPT-5.1',
+            visibility: 'list',
+            supported_reasoning_levels: [],
+          },
+          {
+            slug: 'codex-auto-review',
+            display_name: 'Auto review',
+            visibility: 'none',
+            supported_reasoning_levels: [],
+          },
+        ],
+      }), { status: 200 }),
+    )
     vi.stubGlobal('fetch', fetchSpy)
     const profile = openaiApiKeyProfile({
       authMode: 'oauth',
@@ -77,12 +114,55 @@ describe('adapter fetchCatalog Task 1B paths', () => {
       apiKey: '',
     })
     const catalog = await createOpenaiAdapter().fetchCatalog(profile, {
-      apiKey: 'oauth-access',
+      apiKey: token,
+      baseUrl: 'https://chatgpt.com/backend-api',
     })
-    expect(fetchSpy).not.toHaveBeenCalled()
-    expect(catalog.status).toBe('registry')
-    expect(catalog.models.some((m) => m.slug === 'gpt-5')).toBe(true)
-    expect(catalog.models.every((m) => m.source === 'registry')).toBe(true)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://chatgpt.com/backend-api/codex/models?client_version=0.144.1',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({
+          Authorization: `Bearer ${token}`,
+          'chatgpt-account-id': accountId,
+          originator: 'pi',
+        }),
+      }),
+    )
+    expect(catalog.status).toBe('live')
+    expect(catalog.models.map((model) => model.slug)).toEqual(['gpt-5.6-sol'])
+    expect(catalog.models[0]).toMatchObject({
+      displayName: 'GPT-5.6 Sol',
+      source: 'live',
+      metadataStatus: 'complete',
+      contextWindow: 272000,
+      reasoningEfforts: ['low', 'medium', 'max'],
+      modalities: { input: ['text', 'image'], output: ['text'] },
+    })
+  })
+
+  it('OpenAI OAuth catalog failure uses current fallback without pinned-registry residue', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('upstream unavailable', { status: 503 })),
+    )
+    const profile = openaiApiKeyProfile({
+      authMode: 'oauth',
+      useOauth: true,
+      activeOauthAccountRef: 'ref-1',
+      oauthTokenRef: 'ref-1',
+      apiKey: '',
+    })
+
+    const catalog = await createOpenaiAdapter().fetchCatalog(profile, {
+      apiKey: 'oauth-access',
+      baseUrl: 'https://chatgpt.com/backend-api',
+    })
+
+    expect(catalog.status).toBe('fallback')
+    expect(catalog.models.some((model) => model.slug === 'gpt-5.6-sol')).toBe(true)
+    expect(catalog.models.some((model) => model.slug === 'gpt-5.1')).toBe(false)
+    expect(catalog.models.some((model) => model.slug === 'gpt-5.2-codex')).toBe(false)
   })
 
   it('xAI API-key live failure with quota wording → fallback + quota category', async () => {

@@ -45,7 +45,13 @@ import { maybeRestoreActiveBook, migrateRecentsToBookshelf } from './book/booksh
 import { BookWatcher } from './book/book-watcher'
 import { providerStore } from './providers/provider-store'
 import { PRESET_CATALOG } from './providers/preset-catalog'
-import { mergeOauthProfileModels } from './providers/oauth-model-catalog'
+import {
+  fetchOpenaiCodexModels,
+  mergeOauthProfileModels,
+  OPENAI_CODEX_CHATGPT_BACKEND_URL,
+  openaiCodexFallbackModels,
+  openaiCodexProfileModels,
+} from './providers/oauth-model-catalog'
 import { getModels } from '@earendil-works/pi-ai'
 import type { ModelEntry } from '../shared/ipc-contract'
 import { PipelineHost } from './pipeline-host'
@@ -492,7 +498,7 @@ void app.whenReady().then(async () => {
       }
       return preset.oauthProviderKey
     },
-    onLoginSuccess: ({ providerId, oauthTokenRef }) => {
+    onLoginSuccess: async ({ providerId, oauthTokenRef }) => {
       // P5-5 follow-up: providerId may be either (a) a configured
       // ProviderProfile.id, OR (b) a preset.id when the user clicks
       // OAuth on a preset-draft (未启用) that hasn't been saved yet.
@@ -500,12 +506,22 @@ void app.whenReady().then(async () => {
       // ProviderDetail.tsx:43). Upsert here: try update first; if not
       // found, configure the preset by promoting the draft to a real
       // profile with useOauth + oauthTokenRef set.
-      // Build OAuth profile models from pi-ai, with provider-specific checked-in
-      // additions (xAI release aliases can land before the pinned registry).
-      const oauthCatalogFor = (
+      // OpenAI OAuth availability is account-aware and comes from ChatGPT's
+      // Codex models endpoint. Other OAuth providers retain their existing
+      // pinned-registry flow; xAI overlays newer checked-in release aliases.
+      const oauthCatalogFor = async (
         preset: (typeof PRESET_CATALOG)[number] | undefined,
-      ): ModelEntry[] => {
+      ): Promise<ModelEntry[]> => {
         if (!preset?.oauthProviderKey) return []
+        if (preset.id === 'openai') {
+          const credentials = oauthStore.get(oauthTokenRef)
+          if (!credentials) return openaiCodexFallbackModels()
+          const result = await fetchOpenaiCodexModels({
+            apiKey: credentials.access,
+            baseURL: OPENAI_CODEX_CHATGPT_BACKEND_URL,
+          })
+          return openaiCodexProfileModels(result)
+        }
         const registryModels = getModels(
           preset.oauthProviderKey as Parameters<typeof getModels>[0],
         ).map((m) => ({
@@ -530,18 +546,24 @@ void app.whenReady().then(async () => {
           existing.kind === 'preset' && existing.presetId
             ? PRESET_CATALOG.find((p) => p.id === existing.presetId)
             : undefined
-        const oauthModels = oauthCatalogFor(preset)
+        const oauthModels = await oauthCatalogFor(preset)
         const existingSlugs = new Set(existing.models.map((m) => m.slug))
         const additions = oauthModels.filter((m) => !existingSlugs.has(m.slug))
+        // OpenAI's live response is the exact selectable set. Re-authorizing
+        // replaces registry-seeded residue instead of unioning stale models.
+        const models =
+          preset?.id === 'openai'
+            ? oauthModels
+            : additions.length > 0
+              ? [...existing.models, ...additions]
+              : existing.models
         providerStore.update(providerId, {
           authMode: 'oauth',
           activeOauthAccountRef: oauthTokenRef,
           useOauth: true,
           oauthTokenRef,
           isEnabled: true,
-          ...(additions.length > 0
-            ? { models: [...existing.models, ...additions] }
-            : {}),
+          models,
         })
       } else {
         const preset = PRESET_CATALOG.find((p) => p.id === providerId)
@@ -550,17 +572,11 @@ void app.whenReady().then(async () => {
             `onLoginSuccess: providerId '${providerId}' is neither a configured profile nor a preset id`,
           )
         }
-        // P5-5 follow-up: when promoting a preset-draft via OAuth,
-        // populate models from pi-ai's full catalog for the OAuth
-        // provider (e.g. 'openai-codex' has ~10 Codex models — gpt-
-        // 5.1/5.2/5.3-codex/etc) rather than the preset's
-        // defaultModels (gpt-5 + gpt-5-mini which are openai-
-        // completions models, not Codex). Falls back to defaultModels
-        // when getModels has no entries; xAI additionally merges checked-in
-        // release aliases that are newer than the pinned pi-ai registry.
-        const oauthModels = oauthCatalogFor(preset)
+        // OAuth promotion uses its auth-specific catalog. OpenAI never falls
+        // through to Platform defaults (gpt-5/gpt-5-mini).
+        const oauthModels = await oauthCatalogFor(preset)
         const models =
-          oauthModels.length > 0
+          preset.id === 'openai' || oauthModels.length > 0
             ? oauthModels
             : preset.defaultModels.map((m) => ({ ...m, enabled: true }))
         providerStore.add({

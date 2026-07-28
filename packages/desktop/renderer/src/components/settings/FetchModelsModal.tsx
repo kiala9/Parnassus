@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import type { ModelDescriptor } from '../../../../shared/catalog-types'
+import type { ModelEntry, ModelProfile } from '../../../../shared/ipc-contract'
 import { useProviders } from '../../hooks/use-providers'
 
 export interface FetchModelsModalProps {
@@ -11,6 +13,36 @@ interface FetchedSlug {
   slug: string
   alreadyAdded: boolean
   selected: boolean
+  descriptor?: ModelDescriptor
+}
+
+function modelEntryFromFetchedSlug(item: FetchedSlug): ModelEntry {
+  const descriptor = item.descriptor
+  const profile: ModelProfile = {
+    ...(descriptor?.contextWindow !== undefined
+      ? { contextTokens: descriptor.contextWindow }
+      : {}),
+    ...(descriptor?.reasoningEfforts
+      ? { reasoningEfforts: [...descriptor.reasoningEfforts] }
+      : {}),
+    ...(descriptor?.modalities
+      ? {
+          inputModalities: [...descriptor.modalities.input],
+          outputModalities: [...descriptor.modalities.output],
+        }
+      : {}),
+  }
+  const hasProfile = Object.keys(profile).length > 0
+  return {
+    slug: item.slug,
+    name: descriptor?.displayName ?? item.slug,
+    enabled: true,
+    ...(descriptor?.capabilities
+      ? { capabilities: [...descriptor.capabilities] }
+      : {}),
+    ...(hasProfile ? { profile } : {}),
+    ...(descriptor ? { metadataStatus: descriptor.metadataStatus } : {}),
+  }
 }
 
 export function FetchModelsModal({ open, onClose, providerId }: FetchModelsModalProps) {
@@ -37,7 +69,17 @@ export function FetchModelsModal({ open, onClose, providerId }: FetchModelsModal
           setError(res.error ?? '拉取失败')
           return
         }
-        setSlugs((res.models ?? []).map((m) => ({ ...m, selected: !m.alreadyAdded })))
+        const descriptors = new Map(
+          (res.descriptors ?? []).map((descriptor) => [descriptor.slug, descriptor]),
+        )
+        setSlugs((res.models ?? []).map((model) => {
+          const descriptor = descriptors.get(model.slug)
+          return {
+            ...model,
+            selected: !model.alreadyAdded,
+            ...(descriptor ? { descriptor } : {}),
+          }
+        }))
         setStatus('done')
       })
       .catch((e: unknown) => {
@@ -66,7 +108,7 @@ export function FetchModelsModal({ open, onClose, providerId }: FetchModelsModal
     setImporting(true)
     try {
       for (const s of selectedNew) {
-        await addModel(providerId, { slug: s.slug, name: s.slug, enabled: true })
+        await addModel(providerId, modelEntryFromFetchedSlug(s))
       }
       onClose()
     } catch (e) {

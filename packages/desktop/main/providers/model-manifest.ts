@@ -9,6 +9,7 @@
 import { getModels } from '@earendil-works/pi-ai'
 import type { ModelDescriptor } from '../../shared/catalog-types'
 import type { ProviderTransportId } from '../../shared/provider-ids'
+import { openaiCodexFallbackDescriptors } from './oauth-model-catalog'
 
 /** Bump when MODEL_MANIFEST rows change. */
 export const MODEL_MANIFEST_VERSION = 3 as const
@@ -231,8 +232,10 @@ export function listPinnedRegistrySlugs(registryKey: string): string[] {
 }
 
 /**
- * OAuth / Antigravity: pinned registry ∪ versioned manifest ∪ profile models.
- * No live endpoint. Overlay manifest/profile metadata on registry IDs.
+ * Non-live OAuth / Antigravity: pinned registry ∪ versioned manifest ∪ profile
+ * models. OpenAI Codex is deliberately excluded from registry ownership: its
+ * adapter uses the live ChatGPT `/codex/models` endpoint, and this helper
+ * returns only the controlled fallback if called defensively.
  */
 export function registryManifestCatalog(
   providerId: string,
@@ -248,6 +251,20 @@ export function registryManifestCatalog(
     readonly registryKey?: string
   },
 ): ModelDescriptor[] {
+  if (providerId === 'openai') {
+    const enabledProfiles = new Map(
+      (profileModels ?? []).filter((model) => model.enabled).map((model) => [model.slug, model]),
+    )
+    return openaiCodexFallbackDescriptors().map((descriptor) => {
+      const profile = enabledProfiles.get(descriptor.slug)
+      return {
+        ...descriptor,
+        ...(profile?.name ? { displayName: profile.name } : {}),
+        ...(profile?.capabilities ? { capabilities: [...profile.capabilities] } : {}),
+      }
+    })
+  }
+
   const manifestBySlug = new Map(
     MODEL_MANIFEST.filter((r) => r.provider === providerId).map((r) => [r.slug, r]),
   )

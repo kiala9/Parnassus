@@ -20,7 +20,9 @@ import type { OauthStore } from '../oauth/oauth-store'
 export interface OauthHandlersDeps {
   store: OauthStore
   /** New login becomes the active account on the provider profile. */
-  onLoginSuccess: (input: { providerId: string; oauthTokenRef: string }) => void
+  onLoginSuccess: (
+    input: { providerId: string; oauthTokenRef: string },
+  ) => void | Promise<void>
   /**
    * Select an existing account as active (authMode oauth + refs).
    * Called only after store validates the ref.

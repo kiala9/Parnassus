@@ -397,6 +397,79 @@ describe('providerStore', () => {
       ])
       expect(providerStore.getDefaultLLM()?.model.slug).toBe('deepseek-v4-flash')
     })
+
+    it('removes obsolete registry-seeded models from existing OpenAI OAuth profiles', async () => {
+      ;(global as any).__setStoreRaw?.({
+        schemaVersion: 2,
+        profiles: [
+          {
+            id: 'openai',
+            label: 'OpenAI',
+            kind: 'preset',
+            presetId: 'openai',
+            baseURL: 'https://api.openai.com/v1',
+            apiKeySource: 'env',
+            apiKeyEnv: 'OPENAI_API_KEY',
+            encryptedApiKey: '',
+            models: [
+              { slug: 'gpt-5.1', name: 'GPT-5.1', enabled: true },
+              { slug: 'gpt-5.1-codex-max', name: 'GPT-5.1 Codex Max', enabled: true },
+              { slug: 'gpt-5.2', name: 'GPT-5.2', enabled: true },
+              { slug: 'gpt-5.3-codex', name: 'GPT-5.3 Codex', enabled: true },
+              { slug: 'gpt-5.3-codex-spark', name: 'GPT-5.3 Codex Spark', enabled: true },
+              { slug: 'gpt-5.4-mini', name: 'GPT-5.4 Mini', enabled: true },
+              { slug: 'gpt-5.5', name: 'GPT-5.5', enabled: true },
+            ],
+            temperature: 0.7,
+            isEnabled: true,
+            authMode: 'oauth',
+            activeOauthAccountRef: 'oauth-openai',
+            useOauth: true,
+            oauthTokenRef: 'oauth-openai',
+          },
+        ],
+      })
+      const providerStore = await loadProviderStore()
+
+      expect(providerStore.list()[0]?.models.map((model) => model.slug)).toEqual([
+        'gpt-5.3-codex-spark',
+        'gpt-5.4-mini',
+        'gpt-5.5',
+      ])
+      // Idempotent fast path: the persisted cleanup does not keep rewriting.
+      expect(providerStore.list()[0]?.models.map((model) => model.slug)).toEqual([
+        'gpt-5.3-codex-spark',
+        'gpt-5.4-mini',
+        'gpt-5.5',
+      ])
+    })
+
+    it('does not apply the OAuth cleanup to OpenAI API-key profiles', async () => {
+      ;(global as any).__setStoreRaw?.({
+        schemaVersion: 2,
+        profiles: [
+          {
+            id: 'openai',
+            label: 'OpenAI',
+            kind: 'preset',
+            presetId: 'openai',
+            baseURL: 'https://api.openai.com/v1',
+            apiKeySource: 'manual',
+            encryptedApiKey: '',
+            models: [{ slug: 'gpt-5.1', name: 'GPT-5.1', enabled: true }],
+            temperature: 0.7,
+            isEnabled: true,
+            authMode: 'api_key',
+            useOauth: false,
+          },
+        ],
+      })
+      const providerStore = await loadProviderStore()
+
+      expect(providerStore.list()[0]?.models.map((model) => model.slug)).toEqual([
+        'gpt-5.1',
+      ])
+    })
   })
 
   describe('getDefaultLLM', () => {

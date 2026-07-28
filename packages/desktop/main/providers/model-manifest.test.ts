@@ -94,25 +94,37 @@ describe('versioned model manifest', () => {
     )
   })
 
-  it('registryManifestCatalog merges pinned registry-only models with manifest overlay', () => {
-    // openai-codex registry contains models not in our versioned manifest (e.g. gpt-5.1-codex-*).
-    const registryOnly = listPinnedRegistrySlugs('openai-codex').filter(
-      (id) => !listManifestDescriptors('openai').some((m) => m.slug === id),
+  it('registryManifestCatalog keeps registry union behavior for non-OpenAI OAuth', () => {
+    const registryOnly = listPinnedRegistrySlugs('xai').filter(
+      (id) => !listManifestDescriptors('xai').some((m) => m.slug === id),
     )
     expect(registryOnly.length).toBeGreaterThan(0)
 
-    const catalog = registryManifestCatalog('openai', 'openai-responses', [
-      { slug: 'gpt-5', name: 'GPT-5', enabled: true },
+    const catalog = registryManifestCatalog('xai', 'openai-responses', [
+      { slug: 'grok-3', name: 'Grok 3', enabled: true },
     ])
-    expect(catalog.some((m) => m.slug === 'gpt-5')).toBe(true)
+    expect(catalog.some((m) => m.slug === 'grok-3')).toBe(true)
     const orphan = catalog.find((m) => m.slug === registryOnly[0])
     expect(orphan).toBeDefined()
     expect(orphan!.source).toBe('registry')
     expect(orphan!.metadataStatus).toBe('partial')
-    // Manifest-enriched gpt-5 keeps modalities
-    const gpt5 = catalog.find((m) => m.slug === 'gpt-5')!
-    expect(gpt5.modalities?.input).toContain('text')
-    expect(gpt5.metadataStatus).toBe('complete')
+    const grok3 = catalog.find((m) => m.slug === 'grok-3')!
+    expect(grok3.modalities?.input).toContain('text')
+    expect(grok3.metadataStatus).toBe('complete')
+  })
+
+  it('registryManifestCatalog cannot leak obsolete OpenAI registry entries', () => {
+    const catalog = registryManifestCatalog('openai', 'openai-responses', [
+      { slug: 'gpt-5.1', name: 'GPT-5.1', enabled: true },
+      { slug: 'gpt-5.5', name: 'GPT-5.5 custom name', enabled: true },
+    ])
+
+    expect(catalog.some((model) => model.slug === 'gpt-5.1')).toBe(false)
+    expect(catalog.some((model) => model.slug === 'gpt-5.2-codex')).toBe(false)
+    expect(catalog.some((model) => model.slug === 'gpt-5.6-sol')).toBe(true)
+    expect(catalog.find((model) => model.slug === 'gpt-5.5')?.displayName).toBe(
+      'GPT-5.5 custom name',
+    )
   })
 
   it('Antigravity maps to pi google registry + Claude-family manifest rows', () => {

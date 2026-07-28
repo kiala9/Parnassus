@@ -3,6 +3,7 @@
  * Do not duplicate these shapes in adapter/types or hand-copy into IPC responses.
  */
 import type { ProviderTransportId } from './provider-ids'
+import type { ReasoningEffort } from './session'
 
 export type { ProviderTransportId } from './provider-ids'
 
@@ -27,6 +28,7 @@ export interface ModelDescriptor {
   readonly contextWindow?: number
   readonly maxOutput?: number
   readonly reasoning?: boolean
+  readonly reasoningEfforts?: readonly ReasoningEffort[]
   readonly modalities?: {
     readonly input: ReadonlyArray<ModelModality>
     readonly output: ReadonlyArray<ModelModality>
