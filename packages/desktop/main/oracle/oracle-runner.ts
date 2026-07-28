@@ -22,6 +22,7 @@ import { XAI_OFFICIAL_BASE_URL } from '../providers/adapter/adapters'
 import type { OauthStore } from '../oauth/oauth-store'
 import {
   ORACLE_MULTI_AGENT_MODEL,
+  resolveOracleResearchModel,
   isOracleOauthRetryCategory,
   runXaiResearch,
   type OracleProviderErrorCategory,
@@ -566,7 +567,9 @@ export class OracleRunner {
     )
 
     const textForParse = injectObservedSourcesForParse(outcome.text, observedSources)
-    let report = this.agent.parseReport(textForParse, req.input, runMeta)
+    const parseResult = this.agent.parseReportResult(textForParse, req.input, runMeta)
+    let report = parseResult.report
+    const finalRunMeta = report.runMeta
     const reconciledTitles = report.titles
       .map((t) => {
         const mappedIds = (t.sourceIds ?? [])
@@ -595,7 +598,7 @@ export class OracleRunner {
       id: report.id || randomUUID(),
       sources: observedSources,
       titles: reconciledTitles,
-      runMeta,
+      runMeta: finalRunMeta,
     })
 
     const artifact: OracleReportArtifact = { kind: 'oracle-report', report }
@@ -604,10 +607,10 @@ export class OracleRunner {
       report,
       artifact,
       route: activeRoute,
-      usedServerTools: runMeta.usedServerTools,
+      usedServerTools: finalRunMeta.usedServerTools,
     }
-    return runMeta.agentCount !== undefined
-      ? { ...ok, agentCount: runMeta.agentCount }
+    return finalRunMeta.agentCount !== undefined
+      ? { ...ok, agentCount: finalRunMeta.agentCount }
       : ok
   }
 
@@ -789,7 +792,12 @@ export class OracleRunner {
     const multiAgent =
       route.modelSlug === ORACLE_MULTI_AGENT_MODEL
       || /multi-agent/i.test(route.modelSlug)
-    const researchModel = multiAgent ? ORACLE_MULTI_AGENT_MODEL : route.modelSlug
+    const enableXSearch = route.authMode === 'oauth'
+    const researchModel = resolveOracleResearchModel(
+      route.modelSlug,
+      multiAgent,
+      enableXSearch,
+    )
     if (!auth.apiKey || !auth.apiKey.trim()) {
       return {
         ok: false,
@@ -814,7 +822,7 @@ export class OracleRunner {
       systemPrompt,
       userMessage,
       enableWebSearch: true,
-      enableXSearch: false,
+      enableXSearch,
       multiAgent,
       store: false,
       ...(multiAgent ? { reasoningEffort: 'medium' as const } : {}),
@@ -855,7 +863,7 @@ export function buildOracleConsentPreview(input: OracleInput): {
   readonly summary: string
 } {
   return {
-    track: 'xAI research rail (hosted web_search · multi-agent capable)',
+    track: 'xAI research rail (hosted web_search · OAuth x_search · multi-agent capable)',
     agentCount: ORACLE_DEFAULT_AGENT_COUNT,
     quotaWarning:
       '扫榜会调用联网检索与多 agent，可能快速消耗 xAI 额度；请确认后再运行。',

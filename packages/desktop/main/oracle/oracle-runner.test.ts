@@ -619,6 +619,37 @@ describe('OracleRunner research metadata + retry matrix', () => {
     }
   })
 
+  it('preserves structured-parse failure as degraded partial even when transport was live', async () => {
+    const researchFn = vi.fn(async (): Promise<XaiResearchOutcome> => ({
+      ok: true,
+      text: '这不是 OracleReport JSON',
+      usedServerTools: ['web_search'],
+      sources: [{ id: 'observed-1', title: '真实来源', url: 'https://example.com/live' }],
+      annotations: [],
+      searchLifecycle: ['output:web_search_call:completed'],
+      researchMode: 'live',
+      raw: {},
+      requestModel: ORACLE_MULTI_AGENT_MODEL,
+    }))
+    const runner = new OracleRunner({
+      listProfiles: () => [
+        profile({ id: 'xai', presetId: 'xai', apiKey: 'xk', authMode: 'api_key' }),
+      ],
+      researchFn,
+    })
+
+    const result = await runner.run({ input: baseInput, consentAccepted: true })
+
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.report.headline).toBe('Oracle 报告整理失败')
+      expect(result.report.runMeta.researchMode).toBe('partial')
+      expect(result.report.runMeta.degraded).toBe(true)
+      expect(result.report.runMeta.degradeReason).toContain('structured validation')
+      expect(result.report.sources).toHaveLength(1)
+    }
+  })
+
   it('single-profile: api_key mode + selected OAuth ref fallback (no second profile)', async () => {
     // Real ProviderStore shape: one xAI preset, authMode api_key, keeps activeOauthAccountRef.
     let calls = 0
@@ -823,6 +854,7 @@ describe('OracleRunner research metadata + retry matrix', () => {
     const researchFn = vi.fn(async (req: {
       model: string
       multiAgent?: boolean
+      enableXSearch?: boolean
     }): Promise<XaiResearchOutcome> => ({
       ok: true,
       text: 'ok',
@@ -860,10 +892,76 @@ describe('OracleRunner research metadata + retry matrix', () => {
     })
     expect(route?.modelSlug).toBe('grok-4.20-multi-agent')
     const result = await runner.run({ input: baseInput, consentAccepted: true })
-    const call = (researchFn.mock.calls as unknown as Array<[{ multiAgent?: boolean; model: string }]>)[0]![0]
+    const call = (researchFn.mock.calls as unknown as Array<[{
+      enableXSearch?: boolean
+      multiAgent?: boolean
+      model: string
+    }]>)[0]![0]
     expect(call.multiAgent).toBe(true)
     expect(call.model).toBe('grok-4.20-multi-agent')
+    expect(call.enableXSearch).toBe(false)
     if (result.ok) expect(result.report.runMeta.model).toBe('grok-4.20-multi-agent')
+  })
+
+  it('OAuth research enables x_search and upgrades a legacy grok-3 profile to Grok 4.5', async () => {
+    const researchFn = vi.fn(async (req: {
+      model: string
+      multiAgent?: boolean
+      enableXSearch?: boolean
+    }): Promise<XaiResearchOutcome> => ({
+      ok: true,
+      text: JSON.stringify({
+        headline: '跨平台热度扫描完成',
+        trends: ['趋势一足够长', '趋势二足够长', '趋势三足够长'],
+        recommendations: ['结合 X 讨论复核题材热度'],
+        sources: [],
+      }),
+      usedServerTools: ['web_search', 'x_search'],
+      sources: [],
+      annotations: [],
+      searchLifecycle: [
+        'output:web_search_call:completed',
+        'output:x_search_call:completed',
+      ],
+      researchMode: 'live',
+      raw: {},
+      requestModel: req.model,
+    }))
+    const runner = new OracleRunner({
+      listProfiles: () => [
+        profile({
+          id: 'xai',
+          presetId: 'xai',
+          authMode: 'oauth',
+          useOauth: true,
+          activeOauthAccountRef: 'xai-oauth-1',
+          oauthTokenRef: 'xai-oauth-1',
+          models: [{ slug: 'grok-3', name: 'Grok 3', enabled: true }],
+        }),
+      ],
+      researchFn: researchFn as never,
+      oauthStore: {
+        get: () => ({ refresh: 'refresh', access: 'oauth-access', expires: Date.now() + 60_000 }),
+        refresh: vi.fn(),
+      } as never,
+    })
+
+    const result = await runner.run({ input: baseInput, consentAccepted: true })
+    const call = (researchFn.mock.calls as unknown as Array<[{
+      enableXSearch?: boolean
+      multiAgent?: boolean
+      model: string
+    }]>)[0]![0]
+
+    expect(call.enableXSearch).toBe(true)
+    expect(call.model).toBe('grok-4.5')
+    expect(call.multiAgent).toBe(false)
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.report.runMeta.authMode).toBe('oauth')
+      expect(result.report.runMeta.model).toBe('grok-4.5')
+      expect(result.report.runMeta.usedServerTools).toEqual(['web_search', 'x_search'])
+    }
   })
 
   it('explicit routing can select non-multi-agent model; runMeta uses requestModel (#99237)', async () => {

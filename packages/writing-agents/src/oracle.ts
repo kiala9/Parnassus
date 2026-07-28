@@ -13,6 +13,13 @@ import { BaseAgent } from './base.js'
 
 export type { OracleInput, OracleReport }
 export type OracleOutput = OracleReport
+export interface OracleReportParseResult {
+  readonly report: OracleReport
+  readonly structured: boolean
+}
+
+export const ORACLE_STRUCTURED_VALIDATION_FAILURE =
+  'model output failed OracleReport structured validation'
 
 function extractJsonFence(text: string): string | null {
   const m = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
@@ -74,11 +81,11 @@ export class OracleAgent extends BaseAgent<OracleInput, OracleOutput> {
       `- bookId: ${input.bookId ?? 'none'}`,
       `- language: ${input.language}`,
       '',
-      '请输出一份 OracleReport JSON（可用 ```json 围栏）。',
+      '请输出 OracleReport 的模型字段 JSON（可用 ```json 围栏）。',
       '要求：headline ≤120 字；trends 3–7 条；每个 source 有 id；',
       '标题命中若有 rank 必须 sourceIds 引用有效 source。',
-      '若未真实联网检索，runMeta.researchMode 用 offline，并在正文标明「知识库推断 · 未联网」。',
-      'runMeta.agentCount / usedServerTools 必须反映实际响应，不要编造未使用的工具。',
+      'id / generatedAt / agent / input / runMeta 由运行时注入，不要输出。',
+      '若未真实联网检索，在 narrative 标明「知识库推断 · 未联网」。',
     ]
     return lines.join('\n')
   }
@@ -92,33 +99,53 @@ export class OracleAgent extends BaseAgent<OracleInput, OracleOutput> {
     input: OracleInput,
     runMeta: OracleReport['runMeta'],
   ): OracleReport {
-    const parsed = tryParseReport(raw, input, runMeta)
-    if (parsed) return parsed
+    return this.parseReportResult(raw, input, runMeta).report
+  }
 
-    // Offline synthetic report from prose — never invent ranks without sources.
-    return OracleReportSchema.parse({
+  /**
+   * Parse with an explicit quality signal so callers cannot accidentally
+   * relabel a prose fallback as a successful live report.
+   */
+  parseReportResult(
+    raw: string,
+    input: OracleInput,
+    runMeta: OracleReport['runMeta'],
+  ): OracleReportParseResult {
+    const parsed = tryParseReport(raw, input, runMeta)
+    if (parsed) return { report: parsed, structured: true }
+
+    const existingReason = runMeta.degradeReason?.trim()
+    const degradeReason = existingReason
+      ? `${existingReason}; ${ORACLE_STRUCTURED_VALIDATION_FAILURE}`
+      : ORACLE_STRUCTURED_VALIDATION_FAILURE
+
+    // Synthetic recovery artifact from prose — never present it as a finished report.
+    const report = OracleReportSchema.parse({
       id: `oracle-${Date.now()}`,
       generatedAt: new Date().toISOString(),
       agent: 'oracle',
       input,
-      headline: (raw.slice(0, 80).replace(/\s+/g, ' ') || 'Oracle 报告（未结构化）').slice(0, 120),
+      headline: 'Oracle 报告整理失败',
       trends: [
-        '模型未返回可校验 JSON，以下为降级摘要',
-        '请检查 xAI research rail 与 server tools',
-        '可重试 /oracle 并确认联网权限',
+        '模型输出未通过 OracleReport 结构化校验',
+        '实际检索工具与来源已保留，不能视为完整报告',
+        '确认 xAI OAuth 与 x_search 权限后可重新运行',
       ],
       titles: [],
       opportunities: [],
       risks: ['输出未通过结构化校验'],
-      recommendations: ['重试 Oracle 或切换 xAI API-key research 路径'],
+      recommendations: ['确认 xAI OAuth 有效后重试 Oracle'],
       openers: [],
       sources: [],
       runMeta: {
         ...runMeta,
         researchMode: runMeta.researchMode === 'live' ? 'partial' : runMeta.researchMode,
+        degraded: true,
+        degradeReason,
       },
       narrative: raw,
     })
+    return { report, structured: false }
   }
 
   protected override parseResponse(

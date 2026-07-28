@@ -37,18 +37,26 @@ describe('OracleAgent', () => {
     expect(report.runMeta.agentCount).toBe(4)
     expect(report.runMeta.usedServerTools).toEqual(['web_search'])
     expect(report.titles[0]?.sourceIds).toContain('s1')
+    expect(agent.parseReportResult(raw, input, report.runMeta).structured).toBe(true)
   })
 
-  it('degrades gracefully when model returns prose only', () => {
+  it('marks prose-only recovery as a degraded partial artifact, never a finished live report', () => {
     const agent = new OracleAgent()
-    const report = agent.parseReport('纯文本没有 JSON', input, {
+    const result = agent.parseReportResult('纯文本没有 JSON', input, {
       provider: 'xai',
       model: 'm',
-      authMode: 'unknown',
-      researchMode: 'offline',
-      usedServerTools: [],
+      authMode: 'oauth',
+      researchMode: 'live',
+      usedServerTools: ['web_search', 'x_search'],
     })
+    const report = result.report
+    expect(result.structured).toBe(false)
+    expect(report.headline).toBe('Oracle 报告整理失败')
+    expect(report.runMeta.researchMode).toBe('partial')
+    expect(report.runMeta.degraded).toBe(true)
+    expect(report.runMeta.degradeReason).toContain('structured validation')
     expect(report.trends.length).toBeGreaterThanOrEqual(3)
     expect(report.recommendations.length).toBeGreaterThanOrEqual(1)
+    expect(report.narrative).toBe('纯文本没有 JSON')
   })
 })

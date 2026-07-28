@@ -14,6 +14,90 @@ export type OracleProviderErrorCategory = CatalogErrorCategory | 'auth'
 
 /** Models that may run multi-agent research rail. */
 export const ORACLE_MULTI_AGENT_MODEL = 'grok-4.20-multi-agent'
+/** Current xAI-documented Responses model for hosted X search. */
+export const ORACLE_X_SEARCH_MODEL = 'grok-4.5'
+
+/**
+ * Model-owned Oracle fields only. Desktop injects trusted identity/input/runMeta
+ * and reconciles citations from observed transport sources after parsing.
+ */
+export const ORACLE_REPORT_OUTPUT_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'headline',
+    'trends',
+    'titles',
+    'opportunities',
+    'risks',
+    'recommendations',
+    'openers',
+    'sources',
+  ],
+  properties: {
+    headline: { type: 'string', minLength: 1, maxLength: 120 },
+    trends: {
+      type: 'array',
+      minItems: 3,
+      maxItems: 7,
+      items: { type: 'string', minLength: 1 },
+    },
+    titles: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'genreTags', 'sourceIds'],
+        properties: {
+          title: { type: 'string' },
+          author: { type: 'string' },
+          platform: { type: 'string' },
+          rank: { type: 'integer', minimum: 1 },
+          genreTags: { type: 'array', items: { type: 'string' } },
+          hook: { type: 'string' },
+          whyItMatters: { type: 'string' },
+          sourceIds: { type: 'array', items: { type: 'string' } },
+        },
+      },
+    },
+    opportunities: { type: 'array', items: { type: 'string' } },
+    risks: { type: 'array', items: { type: 'string' } },
+    recommendations: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 8,
+      items: { type: 'string', minLength: 1 },
+    },
+    openers: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['angle'],
+        properties: {
+          angle: { type: 'string' },
+          audience: { type: 'string' },
+          avoid: { type: 'string' },
+        },
+      },
+    },
+    sources: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'title'],
+        properties: {
+          id: { type: 'string', minLength: 1 },
+          title: { type: 'string' },
+          url: { type: 'string', format: 'uri' },
+          note: { type: 'string' },
+        },
+      },
+    },
+    narrative: { type: 'string' },
+  },
+}
 
 export interface XaiResearchRequest {
   readonly apiKey: string
@@ -67,8 +151,17 @@ export function normalizeXaiBaseUrl(baseURL: string): string {
 }
 
 /** Capability-gate: multi-agent research only for the official multi-agent model id. */
-export function resolveOracleResearchModel(requested: string, multiAgent: boolean): string {
+export function isGrok4FamilyModel(model: string): boolean {
+  return /^grok-4(?:[.-]|$)/i.test(model)
+}
+
+export function resolveOracleResearchModel(
+  requested: string,
+  multiAgent: boolean,
+  enableXSearch = false,
+): string {
   if (multiAgent) return ORACLE_MULTI_AGENT_MODEL
+  if (enableXSearch && !isGrok4FamilyModel(requested)) return ORACLE_X_SEARCH_MODEL
   // Non-multi-agent research still allowed on other grok models without promising agent_count.
   return requested || 'grok-3'
 }
@@ -253,7 +346,11 @@ export function buildXaiResearchPayload(input: {
   readonly reasoningEffort?: 'low' | 'medium' | 'high'
   readonly store?: boolean
 }): Record<string, unknown> {
-  const model = resolveOracleResearchModel(input.model, Boolean(input.multiAgent))
+  const model = resolveOracleResearchModel(
+    input.model,
+    Boolean(input.multiAgent),
+    Boolean(input.enableXSearch),
+  )
   const tools: Array<Record<string, unknown>> = []
   if (input.enableWebSearch !== false) tools.push({ type: 'web_search' })
   if (input.enableXSearch) tools.push({ type: 'x_search' })
@@ -271,6 +368,18 @@ export function buildXaiResearchPayload(input: {
     body.tools = tools
     // Ask Responses to include sources on web_search_call actions.
     body.include = ['web_search_call.action.sources']
+  }
+
+  // xAI only supports structured outputs + hosted tools on Grok 4 family.
+  if (isGrok4FamilyModel(model)) {
+    body.text = {
+      format: {
+        type: 'json_schema',
+        name: 'oracle_report',
+        schema: ORACLE_REPORT_OUTPUT_SCHEMA,
+        strict: true,
+      },
+    }
   }
 
   // Multi-agent REST config = reasoning.effort (not agent_count).
@@ -480,6 +589,7 @@ export async function runXaiResearch(
   const model = resolveOracleResearchModel(
     input.model,
     Boolean(input.multiAgent ?? isMultiAgentResearchModel(input.model)),
+    Boolean(input.enableXSearch),
   )
   const url = `${normalizeXaiBaseUrl(input.baseURL)}/responses`
   const payload = buildXaiResearchPayload({

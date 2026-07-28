@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   ORACLE_MULTI_AGENT_MODEL,
+  ORACLE_X_SEARCH_MODEL,
   buildXaiResearchPayload,
   extractResearchMetadata,
   isMultiAgentResearchModel,
@@ -27,6 +28,7 @@ describe('buildXaiResearchPayload (official REST)', () => {
     expect(body.include).toEqual(['web_search_call.action.sources'])
     expect(body.store).toBe(false)
     expect(body).not.toHaveProperty('agent_count')
+    expect(body).not.toHaveProperty('text')
     // non multi-agent model: no reasoning.effort
     expect(body.reasoning).toBeUndefined()
   })
@@ -52,7 +54,32 @@ describe('buildXaiResearchPayload (official REST)', () => {
       enableWebSearch: true,
       enableXSearch: true,
     })
+    expect(body.model).toBe(ORACLE_X_SEARCH_MODEL)
     expect(body.tools).toEqual([{ type: 'web_search' }, { type: 'x_search' }])
+    expect(body.text).toMatchObject({
+      format: {
+        type: 'json_schema',
+        name: 'oracle_report',
+        strict: true,
+      },
+    })
+  })
+
+  it('Grok 4 hosted research requests a strict Oracle report schema', () => {
+    const body = buildXaiResearchPayload({
+      model: 'grok-4.5',
+      systemPrompt: 's',
+      userMessage: 'u',
+      enableWebSearch: true,
+    })
+    const text = body.text as {
+      format?: { schema?: { required?: string[]; properties?: Record<string, unknown> } }
+    }
+    expect(text.format?.schema?.required).toEqual(
+      expect.arrayContaining(['headline', 'trends', 'recommendations', 'sources']),
+    )
+    expect(text.format?.schema?.properties).toHaveProperty('titles')
+    expect(text.format?.schema?.properties).not.toHaveProperty('runMeta')
   })
 
   it('resolveOracleResearchModel gates multi-agent slug', () => {
