@@ -15,6 +15,8 @@ import {
 } from './film-card-primitives'
 
 type ToolCallSegment = Extract<ChatSegment, { kind: 'toolCall' }>
+const SOURCE_PREVIEW_LIMIT = 8
+const STRUCTURED_OUTPUT_FAILURE = '输出未通过结构化校验'
 
 function asArtifact(seg: ToolCallSegment): OracleReportArtifact | undefined {
   const a = seg.artifact
@@ -25,15 +27,59 @@ function asArtifact(seg: ToolCallSegment): OracleReportArtifact | undefined {
 }
 
 function reportBadge(report: OracleReport | undefined): { label: string; warn: boolean } {
+  if (isReportAssemblyFailure(report)) return { label: '报告整理失败', warn: true }
   const mode = report?.runMeta?.researchMode
   if (mode === 'offline') return { label: '未联网推断', warn: true }
   if (mode === 'partial') return { label: '部分完成', warn: true }
   return { label: '已出报告', warn: false }
 }
 
+function isReportAssemblyFailure(report: OracleReport | undefined): boolean {
+  return Boolean(
+    report?.risks.includes(STRUCTURED_OUTPUT_FAILURE)
+    || report?.runMeta?.degradeReason?.includes('structured validation'),
+  )
+}
+
+function SourceItem({ source }: { source: OracleReport['sources'][number] }) {
+  let host = ''
+  if (source.url) {
+    try {
+      host = new URL(source.url).hostname.replace(/^www\./, '')
+    } catch {
+      host = ''
+    }
+  }
+  return (
+    <li className="oracle-report-source">
+      <span className="oracle-report-source-id">{source.id}</span>
+      <span className="oracle-report-source-copy">
+        {source.url ? (
+          <a href={source.url} target="_blank" rel="noreferrer">
+            {source.title || host || source.url}
+          </a>
+        ) : (
+          <span>{source.title}</span>
+        )}
+        {host ? <small>{host}</small> : null}
+      </span>
+    </li>
+  )
+}
+
 function ReportSections({ report }: { report: OracleReport }) {
+  const sourcePreview = report.sources.slice(0, SOURCE_PREVIEW_LIMIT)
+  const remainingSources = report.sources.slice(SOURCE_PREVIEW_LIMIT)
+  const assemblyFailed = isReportAssemblyFailure(report)
+
   return (
     <div className="oracle-report-sections" data-testid="oracle-report-sections">
+      {assemblyFailed ? (
+        <div className="oracle-report-warning" role="status">
+          <strong>检索已完成，但报告没有整理成功</strong>
+          <span>已保留实际调用的工具和来源；请确认 xAI OAuth 后重试。</span>
+        </div>
+      ) : null}
       {report.trends.length > 0 && (
         <section>
           <h4>趋势</h4>
@@ -58,6 +104,26 @@ function ReportSections({ report }: { report: OracleReport }) {
           </ul>
         </section>
       )}
+      {report.opportunities.length > 0 && (
+        <section>
+          <h4>机会</h4>
+          <ul>
+            {report.opportunities.map((item, i) => (
+              <li key={i}>{item}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {report.risks.filter((risk) => risk !== STRUCTURED_OUTPUT_FAILURE).length > 0 && (
+        <section>
+          <h4>风险</h4>
+          <ul>
+            {report.risks
+              .filter((risk) => risk !== STRUCTURED_OUTPUT_FAILURE)
+              .map((risk, i) => <li key={i}>{risk}</li>)}
+          </ul>
+        </section>
+      )}
       {report.recommendations.length > 0 && (
         <section>
           <h4>建议</h4>
@@ -68,25 +134,49 @@ function ReportSections({ report }: { report: OracleReport }) {
           </ul>
         </section>
       )}
-      {report.sources.length > 0 && (
+      {report.openers.length > 0 && (
         <section>
-          <h4>来源</h4>
+          <h4>开篇方向</h4>
           <ul>
-            {report.sources.map((s) => (
-              <li key={s.id}>
-                [{s.id}] {s.title}
-                {s.url ? ` · ${s.url}` : ''}
+            {report.openers.map((opener, i) => (
+              <li key={i}>
+                {opener.angle}
+                {opener.audience ? ` · ${opener.audience}` : ''}
               </li>
             ))}
           </ul>
         </section>
       )}
-      {report.runMeta.usedServerTools.length > 0 && (
-        <section>
-          <h4>工具</h4>
-          <p>{report.runMeta.usedServerTools.join(', ')}</p>
+      {report.sources.length > 0 && (
+        <section className="oracle-report-sources">
+          <h4>来源 <span>{report.sources.length}</span></h4>
+          <ul className="oracle-report-source-list">
+            {sourcePreview.map((source) => <SourceItem key={source.id} source={source} />)}
+          </ul>
+          {remainingSources.length > 0 ? (
+            <details className="oracle-report-sources-more">
+              <summary>其余 {remainingSources.length} 条来源</summary>
+              <ul className="oracle-report-source-list">
+                {remainingSources.map((source) => <SourceItem key={source.id} source={source} />)}
+              </ul>
+            </details>
+          ) : null}
         </section>
       )}
+      {report.runMeta.usedServerTools.length > 0 && (
+        <section className="oracle-report-tools">
+          <h4>工具</h4>
+          <div>
+            {report.runMeta.usedServerTools.map((tool) => <span key={tool}>{tool}</span>)}
+          </div>
+        </section>
+      )}
+      {assemblyFailed && report.narrative ? (
+        <details className="oracle-report-raw">
+          <summary>查看未整理的模型输出</summary>
+          <pre>{report.narrative}</pre>
+        </details>
+      ) : null}
     </div>
   )
 }
@@ -128,10 +218,10 @@ export function OracleCard({ segment }: { segment: ToolCallSegment }) {
           doingCaption="检索中…"
         />
         {runId ? (
-          <div className="pf-archive-acts" style={{ marginTop: 8 }}>
+          <div className="oracle-live-actions">
             <button
               type="button"
-              className="pf-act"
+              className="oracle-cancel-button"
               data-testid="oracle-cancel"
               disabled={cancelling}
               onClick={handleCancel}
@@ -162,16 +252,19 @@ export function OracleCard({ segment }: { segment: ToolCallSegment }) {
   }
 
   const badge = reportBadge(report)
-  const headline = report?.headline ?? segment.summary
+  const assemblyFailed = isReportAssemblyFailure(report)
+  const headline = assemblyFailed
+    ? '检索已完成，报告整理失败'
+    : report?.headline ?? segment.summary
 
   return (
     <div data-agent="oracle">
       <FilmArchiveShell
-        title="Oracle 报告"
+        title={assemblyFailed ? 'Oracle 检索结果' : 'Oracle 报告'}
         subtitle={headline}
         badge={badge.label}
         badgeClassName={badge.warn ? 'card-badge--warn' : 'card-badge--neutral'}
-        summary={report?.headline ?? segment.resultText?.slice(0, 160) ?? headline}
+        summary={headline}
         actions={
           <button
             type="button"

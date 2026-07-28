@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { OracleCard } from './OracleCard'
 import type { ChatSegment } from '../../../../shared/session'
 import type { OracleReport } from '@muses/writing-contracts'
@@ -123,8 +123,11 @@ describe('OracleCard', () => {
   })
 
   it('running with runId shows cancel control (#98946 A)', () => {
-    render(<OracleCard segment={seg({ state: 'running', runId: 'oracle-run-1' })} />)
-    expect(screen.getByTestId('oracle-cancel')).toBeTruthy()
+    const { container } = render(<OracleCard segment={seg({ state: 'running', runId: 'oracle-run-1' })} />)
+    const cancel = screen.getByTestId('oracle-cancel')
+    expect(cancel).toBeTruthy()
+    expect(cancel.parentElement?.classList.contains('oracle-live-actions')).toBe(true)
+    expect(container.querySelector('.pf-archive-acts [data-testid="oracle-cancel"]')).toBeNull()
   })
 
   it('offline mode shows 未联网推断 badge', () => {
@@ -143,5 +146,62 @@ describe('OracleCard', () => {
       />,
     )
     expect(screen.getByText('未联网推断')).toBeTruthy()
+  })
+
+  it('parse recovery is labeled as failed assembly and never presented as a finished report', () => {
+    const { container } = render(
+      <OracleCard
+        segment={seg({
+          state: 'done',
+          artifact: {
+            kind: 'oracle-report',
+            report: {
+              ...sampleReport,
+              headline: '{"headline":"raw transport text"}',
+              risks: ['输出未通过结构化校验'],
+              narrative: 'raw transport text',
+              runMeta: {
+                ...sampleReport.runMeta,
+                researchMode: 'partial',
+                degraded: true,
+                degradeReason: 'model output failed OracleReport structured validation',
+              },
+            },
+          },
+        })}
+      />,
+    )
+    const card = within(container)
+    expect(card.getByText('报告整理失败')).toBeTruthy()
+    expect(card.getAllByText('检索已完成，报告整理失败').length).toBeGreaterThan(0)
+    expect(card.queryByText('已出报告')).toBeNull()
+    expect(card.queryByText('{"headline":"raw transport text"}')).toBeNull()
+  })
+
+  it('shows a bounded source preview and collapses the remainder', () => {
+    const sources = Array.from({ length: 10 }, (_, i) => ({
+      id: `s${i + 1}`,
+      title: `来源 ${i + 1}`,
+      url: `https://source-${i + 1}.example/item`,
+    }))
+    const { container } = render(
+      <OracleCard
+        segment={seg({
+          state: 'done',
+          artifact: {
+            kind: 'oracle-report',
+            report: {
+              ...sampleReport,
+              titles: [],
+              sources,
+            },
+          },
+        })}
+      />,
+    )
+    const card = within(container)
+    fireEvent.click(card.getByText('查看报告'))
+    expect(card.getByText('其余 2 条来源')).toBeTruthy()
+    expect(card.getByText('来源 1')).toBeTruthy()
   })
 })

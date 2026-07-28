@@ -3044,49 +3044,84 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   z-index: 50;
 }
 
-/* Adopt-to-book banner (floating glass chip above composer, edge-aligned to .composer-box) */
+/* Scratch-session status row: quiet composer metadata, not a competing card/CTA. */
 .adopt-banner {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 6px;
   width: 100%;
   max-width: 720px;
-  margin: 0 auto 6px;
+  margin: 0 auto 5px;
   box-sizing: border-box;
-  background: var(--brand-soft);
-  backdrop-filter: var(--glass-filter-panel);
-  -webkit-backdrop-filter: var(--glass-filter-panel);
-  border: 1px solid var(--brand-border);
-  border-radius: var(--card-radius);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
-  font-size: 12.5px;
+  color: var(--text-3);
+  font: 500 11.5px var(--font-sans);
 }
 
 .adopt-banner-icon {
-  font-size: 14px;
-  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--brand);
+  flex-shrink: 0;
+}
+
+.adopt-banner-icon svg {
+  width: 14px;
+  height: 14px;
 }
 
 .adopt-banner-text {
   flex: 1;
+  min-width: 0;
+  color: var(--text-3);
+}
+
+.adopt-banner-text strong {
   color: var(--text-2);
+  font-weight: 600;
+}
+
+.adopt-banner-separator {
+  margin: 0 6px;
+  color: var(--text-4);
 }
 
 .adopt-banner-btn {
-  padding: 4px 12px;
-  background: var(--brand);
-  color: white;
-  border: none;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 3px 7px 3px 9px;
+  background: transparent;
+  color: var(--text-3);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  font: 600 11.5px var(--font-sans);
   cursor: pointer;
-  transition: background var(--t-fast) var(--ease);
+  transition:
+    color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+
+.adopt-banner-btn svg {
+  width: 12px;
+  height: 12px;
 }
 
 .adopt-banner-btn:hover {
-  background: var(--brand-hover);
+  color: var(--brand-hover);
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+}
+
+.adopt-banner-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 
 /* Adopt-to-book modal */
@@ -6054,6 +6089,190 @@ button.tx-op-head { cursor: pointer; }
 .pf-act-expand { color: var(--text-4); }
 .pf-act-expand:hover { color: var(--text-2); }
 .pf-archive .pf-strip { border-radius: var(--r-sm); border: 1px solid #000; margin-top: 2px; }
+
+.oracle-live-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.015), transparent);
+}
+.oracle-cancel-button {
+  min-height: 28px;
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-3);
+  font: 600 11px var(--font-sans);
+  cursor: pointer;
+  transition:
+    color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.oracle-cancel-button:hover:not(:disabled) {
+  color: var(--brand-hover);
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+.oracle-cancel-button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.oracle-cancel-button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.oracle-report-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.oracle-report-sections section,
+.oracle-report-warning,
+.oracle-report-raw {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.018);
+}
+.oracle-report-sections h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 7px;
+  color: var(--text-2);
+  font: 650 10.5px var(--font-mono);
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+.oracle-report-sections h4 span {
+  color: var(--text-4);
+  font-size: 9.5px;
+}
+.oracle-report-sections ul {
+  margin: 0;
+  padding-left: 17px;
+}
+.oracle-report-sections li,
+.oracle-report-sections p {
+  margin: 0 0 5px;
+  color: var(--text-2);
+  font: 500 11.5px/1.55 var(--font-sans);
+}
+.oracle-report-sections li:last-child {
+  margin-bottom: 0;
+}
+.oracle-report-warning,
+.oracle-report-sources,
+.oracle-report-tools,
+.oracle-report-raw {
+  grid-column: 1 / -1;
+}
+.oracle-report-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-color: color-mix(in srgb, var(--brand) 36%, var(--border));
+  background: var(--brand-soft);
+}
+.oracle-report-warning strong {
+  color: var(--brand-hover);
+  font: 600 12px var(--font-sans);
+}
+.oracle-report-warning span {
+  color: var(--text-3);
+  font: 500 11px/1.45 var(--font-sans);
+}
+.oracle-report-source-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 14px;
+  padding: 0 !important;
+  list-style: none;
+}
+.oracle-report-source {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+  margin: 0 !important;
+}
+.oracle-report-source-id {
+  flex: 0 0 auto;
+  min-width: 24px;
+  padding-top: 1px;
+  color: var(--text-4);
+  font: 550 9.5px var(--font-mono);
+}
+.oracle-report-source-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.oracle-report-source-copy a,
+.oracle-report-source-copy > span {
+  overflow: hidden;
+  color: var(--text-2);
+  font: 500 11px/1.35 var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oracle-report-source-copy a:hover {
+  color: var(--brand-hover);
+}
+.oracle-report-source-copy small {
+  overflow: hidden;
+  color: var(--text-4);
+  font: 500 9.5px/1.35 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oracle-report-sources-more,
+.oracle-report-raw {
+  margin-top: 9px;
+}
+.oracle-report-sources-more summary,
+.oracle-report-raw summary {
+  color: var(--text-3);
+  font: 600 10.5px var(--font-sans);
+  cursor: pointer;
+}
+.oracle-report-sources-more[open] summary,
+.oracle-report-raw[open] summary {
+  margin-bottom: 9px;
+}
+.oracle-report-tools > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.oracle-report-tools span {
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--status-neutral-soft);
+  color: var(--text-3);
+  font: 550 9.5px var(--font-mono);
+}
+.oracle-report-raw pre {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  color: var(--text-3);
+  font: 500 10.5px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+@media (max-width: 720px) {
+  .oracle-report-sections,
+  .oracle-report-source-list {
+    grid-template-columns: 1fr;
+  }
+}
 /* TBO-S3:pf END */
 
 /* TBO-S5:pfh BEGIN — prose board draft picker, E「焦点选段」(A+D 合体, boss
