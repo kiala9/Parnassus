@@ -161,6 +161,30 @@ describe("SynopsisAgent", () => {
     expect(userMessage).not.toContain("UNKNOWN_INFORMATION");
   });
 
+  it("previews a compatible legacy revision without inventing Architect's N", async () => {
+    const runtime = scriptedRuntime([
+      {
+        toolCalls: [toolCall("submit_synopsis_candidates", GOOD_CANDIDATE_SET)],
+      },
+    ]);
+    const {
+      openingContract: _missingOpeningContract,
+      ...legacyInput
+    } = synopsisInput();
+
+    const output = await new SynopsisAgent().invoke(
+      legacyInput,
+      makeContext(runtime),
+    );
+
+    expect(output).toEqual(GOOD_CANDIDATE_SET);
+    const userMessage = runtime.requests[0]!.messages[1]!.content;
+    expect(userMessage).toContain("旧版 Architect revision");
+    expect(userMessage).toContain("不得自行设定 N");
+    expect(userMessage).toContain("正式定稿前必须由 Architect 回修");
+    expect(userMessage).not.toContain('"endChapter"');
+  });
+
   it("rejects internal metadata and uses validation as bounded repair feedback", async () => {
     const runtime = scriptedRuntime([
       {

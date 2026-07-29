@@ -746,13 +746,18 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(current.draft)
   })
 
-  it('generates a synopsis proposal for a compatible old V2 revision that has no synopsis', async () => {
+  it('generates a synopsis preview for an old V2 revision with no synopsis or opening contract', async () => {
     const current = completeV2Output()
-    const { synopsis: _missingSynopsis, ...legacyDraft } = current.draft
+    const {
+      synopsis: _missingSynopsis,
+      opening_contract: _missingOpeningContract,
+      ...legacyDraft
+    } = current.draft
     const proposed = synopsisCandidateSetFor(synopsisSubmissionFor(completeV2Output()))
     const pipeline = makePipeline(undefined, async (input) => {
       expect(input).toEqual(expect.not.objectContaining({
         currentSynopsis: expect.anything(),
+        openingContract: expect.anything(),
       }))
       expect(input).toEqual(expect.objectContaining({
         storyFrameDocument: current.storyFrameDocument,

@@ -36,7 +36,12 @@ export interface SynopsisInput {
   readonly currentSynopsis?: string;
   readonly instruction?: string;
   readonly storyFrameDocument: StoryFrameDocumentV2;
-  readonly openingContract: ArchitectOpeningContract;
+  /**
+   * Old Foundation V2 revisions predate Architect-owned opening contracts.
+   * They may still request synopsis candidates for review, but the Synopsis
+   * agent must not invent N or a delivery schedule on Architect's behalf.
+   */
+  readonly openingContract?: ArchitectOpeningContract;
   readonly openingVolume: VolumeMapVolumeV1;
   readonly codexEntries: ArchitectCodexEntries;
 }
@@ -45,14 +50,14 @@ type PublicSynopsisCodexEntry = Readonly<Record<string, unknown>>;
 
 function compactPublicSynopsisCodex(
   entries: ArchitectCodexEntries,
-  contract: ArchitectOpeningContract,
+  contract?: ArchitectOpeningContract,
 ): readonly PublicSynopsisCodexEntry[] {
   const referencedIds = new Set(
     entries
       .filter((entry) =>
-        contract.promises.some((promise) =>
+        contract?.promises.some((promise) =>
           promise.architectureRefs.some((reference) => reference.includes(entry.id)),
-        ),
+        ) ?? false,
       )
       .map((entry) => entry.id),
   );
@@ -128,6 +133,16 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet
       input.codexEntries,
       input.openingContract,
     );
+    const openingContractSection = input.openingContract
+      ? [
+          `## 当前 Architect revision 的开篇契约（第 1-${input.openingContract.endChapter} 章）`,
+          "所有公开承诺必须来自这里；presentation 可以不同，但不得更改事实、强度或兑现期限。",
+          JSON.stringify(input.openingContract, null, 2),
+        ]
+      : [
+          "## 旧版 Architect revision（尚无显式 openingContract）",
+          "这是历史稿兼容预览。只能使用下方 Story Frame、第一卷和可公开 Codex 中已经成立的事实；不得自行设定 N、兑现章数或新增承诺。正式定稿前必须由 Architect 回修补齐开篇契约。",
+        ];
     return [
       `请为《${input.bookTitle}》${input.currentSynopsis?.trim() ? "修订" : "生成"} A/B/C 三个可直接上架的中文网文简介候选。`,
       "",
@@ -136,9 +151,7 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet
       `- 题材：${input.genre}`,
       `- 平台：${input.platform}`,
       "",
-      `## 当前 Architect revision 的开篇契约（第 1-${input.openingContract.endChapter} 章）`,
-      "所有公开承诺必须来自这里；presentation 可以不同，但不得更改事实、强度或兑现期限。",
-      JSON.stringify(input.openingContract, null, 2),
+      ...openingContractSection,
       "",
       "## 当前选中 Bible revision 的开篇 Story Frame",
       "以下只含前三张公开卡；不要补写终局答案。",

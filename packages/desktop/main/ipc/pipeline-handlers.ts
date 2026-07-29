@@ -4533,7 +4533,13 @@ async function runSynopsisRevision(
           ? { instruction: input.instruction.trim() }
           : {}),
         storyFrameDocument: parsedStoryFrame.document,
-        openingContract: ArchitectOpeningContractSchema.parse(content.opening_contract),
+        ...(content.opening_contract !== undefined
+          ? {
+              openingContract: ArchitectOpeningContractSchema.parse(
+                content.opening_contract,
+              ),
+            }
+          : {}),
         openingVolume,
         codexEntries: content.codex_entries,
       }

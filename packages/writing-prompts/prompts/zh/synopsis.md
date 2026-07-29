@@ -1,6 +1,6 @@
 ---
 agent: synopsis
-version: 0.2.0
+version: 0.2.1
 language: zh
 domain: webnovel
 summary: 中文网文上架简介三候选协议
@@ -51,6 +51,9 @@ lineage: standalone Synopsis Agent · Architect opening contract · candidate se
 - `targetStatus=introduced` 的内容只能写成初见或疑点，不能宣称已经证实。
 - `demonstrated` 可以写实际用途；`established` 才可以写成稳定规则或完成的小闭环。
 - 当前 revision 的结构与旧简介冲突时，以当前 revision 为准。
+- 若用户消息明确标记为“旧版 revision，尚无显式 openingContract”，本次只生成
+  历史兼容预览：仍须覆盖下方四要素，但只能取用当前 Story Frame、第一卷与可公开
+  Codex 中已经成立的事实；不得替 Architect 决定 N、兑现章数或新增开篇承诺。
 
 ## 四要素要写进故事，不要写成四条说明
 
