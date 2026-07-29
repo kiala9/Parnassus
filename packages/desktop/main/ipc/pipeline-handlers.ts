@@ -93,6 +93,7 @@ import type {
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
+  ArchitectSynopsisInput,
   ArchitectOutput,
   ArchitectOutputV2,
   AuditorInput,
@@ -122,7 +123,10 @@ import {
   tryCompleteStoryFrameSection,
   tryCompleteVolumeMapSection,
 } from '@muses/writing-agents'
-import { parseStoryFrameDocumentV2 } from '@muses/writing-formats'
+import {
+  parseStoryFrameDocumentV2,
+  parseVolumeMapDocument,
+} from '@muses/writing-formats'
 import { buildRuntimeModelResolution } from '../providers/adapter/runtime-resolution'
 import { bookManager } from '../book/book-manager'
 import { SynopsisStore } from '../book/synopsis-store'
@@ -4497,49 +4501,30 @@ async function runSynopsisRevision(
         throw new Error('Synopsis revision requires a Foundation V2 draft')
       }
       const currentSynopsis = content.synopsis?.trim() ?? ''
-
-      const reviewFeedback = [
-        currentSynopsis
-          ? '本次是“仅修订作品简介”：只采用 synopsis 与 synopsisCoverage 输出，Story Frame、卷纲、Codex 和伏笔均不得作为本次修改目标。'
-          : '本次是“仅生成作品简介”：当前 Bible revision 尚无简介，只采用 synopsis 与 synopsisCoverage 输出，Story Frame、卷纲、Codex 和伏笔均不得作为本次修改目标。',
-        '简介正文必须是一段自然文案，目标 200–400 字；解释书名、渲染核心危机、解释金手指及其作用，并总结不揭晓答案的核心钩子。',
-        currentSynopsis
-          ? '以当前简介为基线做有意图的修订，不要把 brief 或聊天内容直接复制成简介。'
-          : '根据当前 Bible 的创作结构生成简介；brief 只能作为内部素材，不能整段复制成简介。',
-        ...(input.instruction?.trim()
-          ? [`作者本次修订要求：${input.instruction.trim()}`]
-          : []),
-      ].join('\n')
-
-      const architectInput: ArchitectInput = {
+      const parsedStoryFrame = parseStoryFrameDocumentV2(content.story_frame)
+      if ('incomplete' in parsedStoryFrame.document) {
+        throw new Error('Synopsis revision requires a complete Story Frame')
+      }
+      const parsedVolumeMap = parseVolumeMapDocument(content.volume_map)
+      const openingVolume = parsedVolumeMap.document.volumes[0]
+      if (!openingVolume) {
+        throw new Error('Synopsis revision requires at least one volume')
+      }
+      const synopsisInput: ArchitectSynopsisInput = {
         bookTitle: summary.bookTitle,
         genre: summary.genre,
         platform: summary.platform,
-        targetChapters: summary.targetChapters,
-        chapterWordCount: summary.chapterWordCount,
-        ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
-        ...(currentSynopsis ? { synopsis: currentSynopsis } : {}),
-        reviewFeedback,
-        foundationVersion: 2,
+        ...(currentSynopsis ? { currentSynopsis } : {}),
+        ...(input.instruction?.trim()
+          ? { instruction: input.instruction.trim() }
+          : {}),
+        storyFrameDocument: parsedStoryFrame.document,
+        openingVolume,
+        codexEntries: content.codex_entries,
       }
-      const callbacks: ArchitectSectionCallbacks = {
-        onSectionComplete: () => undefined,
-        onPartialUpdate: () => undefined,
-      }
-      const rawOutput = await pipeline.streamArchitect(
-        architectInput,
-        callbacks,
-        undefined,
-        signal,
+      return SynopsisSubmissionSchema.parse(
+        await pipeline.generateSynopsis(synopsisInput, signal),
       )
-      requireArchitectOutput(rawOutput, 2)
-      if (!isRecord(rawOutput)) {
-        throw new Error('ArchitectAgent returned invalid synopsis output')
-      }
-      return SynopsisSubmissionSchema.parse({
-        text: rawOutput.synopsis,
-        coverage: rawOutput.synopsisCoverage,
-      })
     },
     options,
   )

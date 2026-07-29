@@ -57,13 +57,35 @@ export const submitStoryFrameTool = defineTool({
           "用一段面向读者的成稿串起书名含义、迫近危机、金手指作用与未揭晓的核心钩子；不要拆成四条说明",
       });
     }
-    for (const [field, evidence] of Object.entries(submission.synopsis.coverage)) {
-      if (evidence.trim().length < COVERAGE_EVIDENCE_FLOOR) {
+    const seenEvidence = new Map<string, string>();
+    for (const [field, rawEvidence] of Object.entries(submission.synopsis.coverage)) {
+      const evidence = rawEvidence.trim();
+      if (evidence.length < COVERAGE_EVIDENCE_FLOOR) {
         thin.push({
           path: `synopsis.coverage.${field}`,
-          expected: "能指出正文如何覆盖该要素的具体证据",
-          got: `${evidence.trim().length} 字`,
-          fix: "引用或概括简介中的对应表达，不要只填“已覆盖”",
+          expected: "至少 8 字、逐字取自简介正文的连续证据",
+          got: `${evidence.length} 字`,
+          fix: "从 synopsis.text 中逐字复制能证明该要素的连续片段，不要概括或只填“已覆盖”",
+        });
+        continue;
+      }
+      const duplicateOf = seenEvidence.get(evidence);
+      if (duplicateOf) {
+        thin.push({
+          path: `synopsis.coverage.${field}`,
+          expected: "该要素自己对应的正文原句片段",
+          got: `与 synopsis.coverage.${duplicateOf} 完全相同`,
+          fix: "解释书名、核心危机、金手指机制、追读钩子必须分别落到正文中的具体故事事实",
+        });
+        continue;
+      }
+      seenEvidence.set(evidence, field);
+      if (!synopsisText.includes(evidence)) {
+        thin.push({
+          path: `synopsis.coverage.${field}`,
+          expected: "逐字出现在 synopsis.text 中的连续证据",
+          got: evidence,
+          fix: "不要另写分析或改写正文；直接复制简介里的对应原句片段",
         });
       }
     }

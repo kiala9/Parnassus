@@ -154,6 +154,9 @@ describe('classification', () => {
     expect(classifyFailure(new Error('HTTP 429 too many requests'))).toBe('transient')
     expect(classifyFailure(new Error('502 Bad Gateway'))).toBe('transient')
     expect(classifyFailure(new Error('Internal Server Error (500)'))).toBe('transient')
+    expect(classifyFailure(new Error(
+      'Codex error: {"type":"error","error":{"type":"server_error","code":"server_error"}}',
+    ))).toBe('transient')
   })
 
   it('TTFB watch timeout is transient; hard-cap, settle-cap, and output-idle are expensive-timeout', () => {
@@ -167,6 +170,9 @@ describe('classification', () => {
     expect(classifyFailure(new Error('HTTP 401 Unauthorized'))).toBe('auth')
     expect(classifyFailure(new Error('invalid_token'))).toBe('auth')
     expect(classifyFailure(new Error('token expired'))).toBe('auth')
+    expect(classifyFailure(new Error(
+      'Your authentication token has been invalidated. Please try signing in again.',
+    ))).toBe('auth')
   })
 
   it('other 4xx and unknown errors are permanent (fail fast, manual retry)', () => {

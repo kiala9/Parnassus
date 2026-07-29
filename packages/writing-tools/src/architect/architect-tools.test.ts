@@ -160,6 +160,28 @@ describe("submit_story_frame", () => {
       storyFrameDocument: withoutVersion,
     }).ok).toBe(false);
   });
+
+  it("四要素证据必须分别逐字来自简介正文", () => {
+    const outcome = runTool(submitStoryFrameTool, {
+      ...storyFrameSubmission,
+      synopsis: {
+        ...storyFrameSubmission.synopsis,
+        coverage: {
+          ...storyFrameSubmission.synopsis.coverage,
+          crisis: "概括一下危机，但这句话并不存在于简介正文",
+        },
+      },
+    });
+
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        path: "synopsis.coverage.crisis",
+        expected: expect.stringContaining("逐字出现在"),
+      }),
+    ]));
+  });
 });
 
 describe("submit_pending_hooks", () => {

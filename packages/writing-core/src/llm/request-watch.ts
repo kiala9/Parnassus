@@ -127,13 +127,21 @@ export function classifyFailure(e: unknown): FailureClass {
     return e.reason === 'ttfb' ? 'transient' : 'expensive-timeout'
   }
   const message = e instanceof Error ? e.message : String(e)
-  if (/\b401\b|unauthor|invalid_token|expired/i.test(message)) return 'auth'
+  if (
+    /\b401\b|unauthor|invalid[_ -]?token|expired|authentication token|token has been invalidated/i.test(
+      message,
+    )
+  ) return 'auth'
   if (/\b429\b|rate.?limit/i.test(message)) return 'transient'
   // Before the 5xx/network buckets: moderation rejections ride 400-class
   // responses, and the generic patterns above must win first (a 401 whose
   // body mentions filtering is still auth).
   if (CONTENT_FILTER_PATTERNS.some((p) => p.test(message))) return 'content-filter'
-  if (/\b5\d\d\b|bad gateway|service unavailable|internal server error/i.test(message)) {
+  if (
+    /\b5\d\d\b|bad gateway|service unavailable|internal server error|server[_ -]?error/i.test(
+      message,
+    )
+  ) {
     return 'transient'
   }
   if (

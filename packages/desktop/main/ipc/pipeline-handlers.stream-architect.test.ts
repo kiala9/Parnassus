@@ -278,6 +278,7 @@ function makePipeline(
     callbacks: StreamCallbacks,
     resume?: unknown,
   ) => Promise<unknown>,
+  synopsisImpl?: (input: unknown) => Promise<unknown>,
 ) {
   const output = completeOutput()
   return {
@@ -289,6 +290,10 @@ function makePipeline(
       if (streamImpl) return streamImpl(input, callbacks, resume)
       emitCompleteOutput(callbacks, output)
       return output
+    }),
+    generateSynopsis: vi.fn(async (input: unknown) => {
+      if (synopsisImpl) return synopsisImpl(input)
+      return synopsisSubmissionFor(completeV2Output())
     }),
     invokeFoundationReviewer: vi.fn(async () => mockReview()),
     // runWithActiveRun wires BookBible live stream hooks for quiet-timer UI.
@@ -565,27 +570,29 @@ describe('pipeline:stream-architect-cycle', () => {
   it('returns an explicit synopsis-only AI proposal without mutating the draft revision', async () => {
     const current = completeV2Output()
     const proposalText = '《城门之外》来自一座会抹去居民姓名的封闭城邦。主角必须在连续失踪案吞掉盟友之前找出改写名单的人；他手中的残印能短暂复原被篡改的记录，却会在每次使用时暴露位置。当名单提前出现他的名字，他必须决定公开真相还是保住仅剩的身份，而答案为何早在多年以前就被写下，仍藏在城门背后。'
-    const proposed = {
-      ...current,
-      synopsis: proposalText,
-      synopsisCoverage: {
+    const proposal = {
+      text: proposalText,
+      coverage: {
         titleExplanation: '书名来自被封闭城邦抹去的身份',
         crisis: '连续失踪案将吞掉盟友',
         cheatMechanism: '残印复原记录但暴露位置',
         hook: '名字为何多年前已被写下',
       },
-      draft: {
-        ...current.draft,
-        synopsis: proposalText,
-      },
     }
-    const pipeline = makePipeline(async (input) => {
+    const pipeline = makePipeline(undefined, async (input) => {
       expect(input).toEqual(expect.objectContaining({
-        foundationVersion: 2,
-        synopsis: current.synopsis,
-        reviewFeedback: expect.stringContaining('仅修订作品简介'),
+        bookTitle: 'Test Book',
+        currentSynopsis: current.synopsis,
+        storyFrameDocument: current.storyFrameDocument,
+        openingVolume: expect.objectContaining({ id: 'V001', title: '第1卷' }),
+        codexEntries: current.codexEntries,
       }))
-      return proposed
+      expect(input).not.toEqual(expect.objectContaining({
+        brief: expect.anything(),
+        reviewFeedback: expect.anything(),
+        foundationVersion: expect.anything(),
+      }))
+      return proposal
     })
     bookBibleDraftStore.write(tmp, {
       index: 1,
@@ -604,21 +611,27 @@ describe('pipeline:stream-architect-cycle', () => {
 
     expect(result).toEqual({
       text: proposalText,
-      coverage: proposed.synopsisCoverage,
+      coverage: proposal.coverage,
     })
+    expect(pipeline.generateSynopsis).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(AbortSignal),
+    )
+    expect(pipeline.streamArchitect).not.toHaveBeenCalled()
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(current.draft)
   })
 
   it('generates a synopsis proposal for a compatible old V2 revision that has no synopsis', async () => {
     const current = completeV2Output()
     const { synopsis: _missingSynopsis, ...legacyDraft } = current.draft
-    const proposed = completeV2Output()
-    const pipeline = makePipeline(async (input) => {
+    const proposed = synopsisSubmissionFor(completeV2Output())
+    const pipeline = makePipeline(undefined, async (input) => {
       expect(input).toEqual(expect.not.objectContaining({
-        synopsis: expect.anything(),
+        currentSynopsis: expect.anything(),
       }))
       expect(input).toEqual(expect.objectContaining({
-        reviewFeedback: expect.stringContaining('仅生成作品简介'),
+        storyFrameDocument: current.storyFrameDocument,
+        openingVolume: expect.objectContaining({ id: 'V001' }),
       }))
       return proposed
     })
@@ -638,9 +651,10 @@ describe('pipeline:stream-architect-cycle', () => {
     })
 
     expect(result).toEqual({
-      text: proposed.synopsis,
-      coverage: proposed.synopsisCoverage,
+      text: proposed.text,
+      coverage: proposed.coverage,
     })
+    expect(pipeline.streamArchitect).not.toHaveBeenCalled()
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(legacyDraft)
   })
 

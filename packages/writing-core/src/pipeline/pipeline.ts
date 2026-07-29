@@ -6476,6 +6476,64 @@ export class Pipeline {
         text: `第${fact.sourceChapter}章 ${fact.subject} ${fact.predicate} ${fact.object}`,
       }));
   }
+
+  /**
+   * Generate or revise only the reader-facing synopsis for one selected
+   * Foundation V2 revision. Unlike `streamArchitect`, this calls the
+   * Architect's dedicated one-tool protocol and never regenerates the rest of
+   * the Bible.
+   */
+  async generateSynopsis(
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    this.assertNoFrozenTransaction('generateSynopsis');
+    const phase = this.sm.phase();
+    if (phase !== 'idle' && phase !== 'completed') {
+      throw new Error(
+        `pipeline.generateSynopsis: only allowed at idle/completed, current phase is ${phase}`,
+      );
+    }
+    this.generationReadinessGuard?.();
+    if (this.codexStore) {
+      assertCodexReadyForGeneration(this.codexStore);
+    }
+    const handler = this.registry.get('architect') as
+      | {
+          invokeSynopsis(
+            input: unknown,
+            ctx: AgentContext,
+          ): Promise<unknown>;
+        }
+      | undefined;
+    if (!handler) throw new Error('ArchitectAgent not registered');
+
+    const queryArgs: Parameters<Router['resolve']>[0] = { agent: 'architect' };
+    if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
+    if (this.currentChapterTag !== undefined) {
+      queryArgs.chapterTag = this.currentChapterTag;
+    }
+    const route = this.resolveRoute(queryArgs);
+    const ctx: AgentContext = {
+      runtime: this.runtime,
+      bus: this.bus,
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      stage: phase,
+      route,
+      ...(signal ? { signal } : {}),
+      ...(this.streamSink ? { onAgentDelta: this.streamSink } : {}),
+    };
+
+    try {
+      return await handler.invokeSynopsis(input, ctx);
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw new PipelineAbortError(error);
+      }
+      throw error;
+    }
+  }
 }
 
 function findCpfWarningForIssue(

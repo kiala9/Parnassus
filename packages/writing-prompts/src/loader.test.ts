@@ -70,6 +70,36 @@ describe("loadPrompt", () => {
     expect(loaded.systemPrompt).toMatch(/去重铁律/);
     expect(loaded.systemPrompt).toMatch(/character.*world_rule.*cheat.*glossary.*secret|五 kind|五类/);
     expect(loaded.systemPrompt).toContain("authorApproved");
+    for (const requirement of [
+      "解释书名",
+      "渲染核心危机",
+      "解释金手指",
+      "总结钩子",
+      "逐字复制一段连续原句",
+      "原作锚点",
+      "关键偏移",
+    ]) {
+      expect(loaded.systemPrompt).toContain(requirement);
+    }
+  });
+
+  it("pins the synopsis-only prompt to story-first copy and four substantive elements", () => {
+    const loaded = loadPrompt(
+      {
+        agent: "architect",
+        language: "zh",
+        domain: "webnovel",
+        version: "0.1.0",
+      },
+      { fileName: "architect-synopsis" },
+    );
+
+    expect(loaded.systemPrompt).toContain("submit_synopsis");
+    expect(loaded.systemPrompt).toMatch(/一段故事，不是一份设定说明/);
+    expect(loaded.systemPrompt).toMatch(/四要素是正文硬内容，不是 coverage 标签/);
+    expect(loaded.systemPrompt).toMatch(/解释书名[\s\S]*渲染危机[\s\S]*解释金手指[\s\S]*总结钩子/);
+    expect(loaded.systemPrompt).toMatch(/逐字复制[\s\S]*不得概括/);
+    expect(loaded.systemPrompt).toMatch(/同人作品[\s\S]*原作锚点[\s\S]*关键偏移/);
   });
 
   /**
@@ -98,11 +128,11 @@ describe("loadPrompt", () => {
   /**
    * Regression: 0.0.3 spelled out codec layout (hook id shape, blank line
    * between volumes, GFM header, strict voice keys) because the model kept
-   * guessing rejected variants. Under the tool protocol the schema owns all of
-   * it, and a stray copy-paste of the old text would teach the model to write
-   * sentinel documents into tool arguments. Lock the layout rules OUT.
+   * guessing rejected variants. Under the tool protocol the schema owns those
+   * details. The high-level SECTION names remain for the explicit no-tools
+   * fallback, but codec internals must stay out of normal tool arguments.
    */
-  it("no longer carries layout rules the tool schema now owns", () => {
+  it("keeps codec layout rules out while retaining the text fallback envelope", () => {
     const prompt = loadPrompt({
       agent: "architect",
       language: "zh",
@@ -119,13 +149,12 @@ describe("loadPrompt", () => {
       "---CARD---",
       "---END_FIELD---",
       "| hook_id | description | type | status |",
-      "=== SECTION: story_frame ===",
-      "=== SECTION: volume_map ===",
-      "=== SECTION: codex_entries ===",
-      "=== SECTION: pending_hooks ===",
     ]) {
       expect(prompt).not.toContain(layout);
     }
+    expect(prompt).toContain("=== SECTION: story_frame ===");
+    expect(prompt).toContain("=== SYNOPSIS ===");
+    expect(prompt).toContain("\"coverage\"");
     // Semantic value choices the schema cannot make for the model must stay.
     expect(prompt).toContain("planted");
     expect(prompt).toMatch(/startChapter[\s\S]*0/);

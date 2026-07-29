@@ -51,10 +51,12 @@ function makePipeline(options?: {
     pendingHooks: "hooks",
   }));
   const architectStreaming = vi.fn(async () => ({ ok: true }));
+  const architectSynopsis = vi.fn(async (input: unknown) => input);
   registry.register({
     name: "architect",
     invoke: architectInvoke,
     invokeStreaming: architectStreaming,
+    invokeSynopsis: architectSynopsis,
   } as never);
   const plannerInvoke = vi.fn(async () => ({ memo: "plan" }));
   registry.register({ name: "planner", invoke: plannerInvoke } as never);
@@ -87,6 +89,7 @@ function makePipeline(options?: {
     pipeline,
     architectInvoke,
     architectStreaming,
+    architectSynopsis,
     plannerInvoke,
     reviewerInvoke,
   };
@@ -177,6 +180,35 @@ describe("Pipeline generationReadinessGuard", () => {
       pipeline.streamArchitect({}, {}, undefined),
     ).rejects.toThrow(/generation blocked/i);
     expect(architectStreaming).not.toHaveBeenCalled();
+  });
+
+  it("generateSynopsis uses the dedicated Architect entry point", async () => {
+    const { pipeline, architectSynopsis, architectStreaming } = makePipeline();
+    const input = { bookTitle: "Synopsis only" };
+
+    await expect(pipeline.generateSynopsis(input)).resolves.toEqual(input);
+
+    expect(architectSynopsis).toHaveBeenCalledWith(
+      input,
+      expect.objectContaining({
+        bookId: "book-g",
+        chapter: 0,
+      }),
+    );
+    expect(architectStreaming).not.toHaveBeenCalled();
+  });
+
+  it("generateSynopsis rejects before invokeSynopsis when host blocked", async () => {
+    const { pipeline, architectSynopsis } = makePipeline({
+      guard: () => {
+        throw blockedError();
+      },
+    });
+
+    await expect(pipeline.generateSynopsis({})).rejects.toThrow(
+      /generation blocked/i,
+    );
+    expect(architectSynopsis).not.toHaveBeenCalled();
   });
 
   it("invokeAgent path (foundation reviewer) rejects before handler when host blocked", async () => {
