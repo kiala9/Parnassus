@@ -114,20 +114,24 @@
 
 .sf-v2-synopsis-editor {
   width: 100%;
-  min-height: 132px;
-  resize: vertical;
-  padding: 10px 12px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--r-sm);
+  min-height: calc(7 * 1.7em);
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
+  padding: 1px 0 9px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
   outline: 0;
-  background: var(--surface-1);
+  background: transparent;
   color: var(--text-1);
   font: 400 12.5px/1.7 var(--font-serif);
+  caret-color: var(--brand-hover);
 }
 
 .sf-v2-synopsis-editor:focus {
-  border-color: var(--brand);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 13%, transparent);
+  border-color: color-mix(in srgb, var(--brand) 62%, var(--border));
+  box-shadow: none;
 }
 
 .sf-v2-synopsis-proposal {

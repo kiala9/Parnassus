@@ -197,13 +197,11 @@ export interface StoryFrameV2BoardProps {
   readonly synopsisSource?: string
   readonly synopsisVersion?: number
   readonly synopsisAgentValidated?: boolean
-  readonly synopsisEditing?: boolean
   readonly synopsisReadOnly?: boolean
   readonly synopsisProposal?: SynopsisSubmission | null
   readonly synopsisCandidateSet?: SynopsisCandidateSet | null
   readonly synopsisCandidateId?: SynopsisCandidateId
   readonly synopsisAiBusy?: boolean
-  readonly onSynopsisEdit?: () => void
   readonly onSynopsisChange?: (value: string) => void
   readonly onSynopsisAiRevise?: () => void
   readonly onSynopsisProposalAccept?: () => void
@@ -281,7 +279,6 @@ function SynopsisPanel(props: {
   candidateSet?: SynopsisCandidateSet | null
   candidateId?: SynopsisCandidateId
   aiBusy?: boolean
-  onEdit?: () => void
   onChange?: (value: string) => void
   onAiRevise?: () => void
   onProposalAccept?: () => void
@@ -402,11 +399,6 @@ function SynopsisPanel(props: {
                 {props.aiBusy
                   ? hasSynopsis ? '修订中…' : '生成中…'
                   : hasSynopsis ? 'AI 修订' : 'AI 生成'}
-              </button>
-            ) : null}
-            {props.onEdit && !props.readOnly && !props.proposal ? (
-              <button type="button" onClick={props.onEdit}>
-                {props.editing ? '结束编辑' : '编辑简介'}
               </button>
             ) : null}
           </div>
@@ -1080,13 +1072,11 @@ export function StoryFrameV2Board({
   synopsisSource,
   synopsisVersion,
   synopsisAgentValidated = false,
-  synopsisEditing = false,
   synopsisReadOnly = false,
   synopsisProposal = null,
   synopsisCandidateSet = null,
   synopsisCandidateId = 'A',
   synopsisAiBusy = false,
-  onSynopsisEdit,
   onSynopsisChange,
   onSynopsisAiRevise,
   onSynopsisProposalAccept,
@@ -1408,7 +1398,7 @@ export function StoryFrameV2Board({
                 text={synopsis}
                 bookTitle={bookTitle}
                 agentValidated={synopsisAgentValidated}
-                editing={synopsisEditing}
+                editing={!locked && !synopsisReadOnly}
                 readOnly={synopsisReadOnly}
                 proposal={synopsisProposal}
                 candidateSet={synopsisCandidateSet}
@@ -1416,7 +1406,6 @@ export function StoryFrameV2Board({
                 aiBusy={synopsisAiBusy}
                 {...(synopsisSource ? { source: synopsisSource } : {})}
                 {...(synopsisVersion !== undefined ? { version: synopsisVersion } : {})}
-                {...(onSynopsisEdit ? { onEdit: onSynopsisEdit } : {})}
                 {...(onSynopsisChange ? { onChange: onSynopsisChange } : {})}
                 {...(onSynopsisAiRevise ? { onAiRevise: onSynopsisAiRevise } : {})}
                 {...(onSynopsisProposalAccept

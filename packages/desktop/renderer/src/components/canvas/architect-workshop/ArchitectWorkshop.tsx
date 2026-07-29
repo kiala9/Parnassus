@@ -1657,10 +1657,6 @@ function ArchitectWorkshopBody({
   const displayedSynopsis = canonicalSynopsisActive
     ? canonicalSynopsis
     : viewedDraftSynopsis
-  const synopsisEditing =
-    !canonicalSynopsisActive
-    && editState.mode === 'working'
-    && editState.editingFields.includes('synopsis')
   const synopsisHistorical =
     activeDraft !== null
     && viewerRevision !== (activeDraft.activeRevision ?? 1)
@@ -1739,14 +1735,14 @@ function ArchitectWorkshopBody({
     if (editState.mode === 'viewing') {
       editDispatch({
         type: 'START_EDIT',
-        field: 'synopsis',
+        field: 'storyFrame',
         original: viewedEditable,
       })
     } else if (
       editState.mode === 'working'
-      && !editState.editingFields.includes('synopsis')
+      && !editState.editingFields.includes('storyFrame')
     ) {
-      editDispatch({ type: 'TOGGLE_FIELD', field: 'synopsis' })
+      editDispatch({ type: 'TOGGLE_FIELD', field: 'storyFrame' })
     }
     editDispatch({
       type: 'UPDATE_FIELD',
@@ -2382,7 +2378,6 @@ function ArchitectWorkshopBody({
                                   : viewerRevision
                               }
                               synopsisAgentValidated={synopsisAgentValidated}
-                              synopsisEditing={synopsisEditing}
                               synopsisReadOnly={synopsisReadOnly}
                               synopsisProposal={synopsisProposal}
                               synopsisCandidateSet={synopsisCandidateSet}
@@ -2394,7 +2389,6 @@ function ArchitectWorkshopBody({
                                 : {})}
                               onSynopsisProposalAccept={handleAcceptSynopsisProposal}
                               onSynopsisProposalDismiss={() => setSynopsisCandidateSet(null)}
-                              onSynopsisEdit={() => handleToggleEdit('synopsis')}
                               onSynopsisChange={(value) => {
                                 if (
                                   editState.mode !== 'working'

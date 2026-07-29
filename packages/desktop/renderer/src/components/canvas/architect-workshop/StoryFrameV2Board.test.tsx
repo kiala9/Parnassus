@@ -138,6 +138,7 @@ describe('StoryFrameV2Board', () => {
       <StoryFrameV2Board
         document={sampleDoc}
         synopsis=""
+        readOnly
         onSynopsisAiRevise={onGenerate}
       />,
     )
@@ -149,6 +150,36 @@ describe('StoryFrameV2Board', () => {
       screen.getByRole('region', { name: '作品简介' }).getAttribute('data-empty'),
     ).toBe('true')
     expect(screen.getAllByText('00')).toHaveLength(2)
+  })
+
+  it('shares the Story Frame section edit state without a synopsis-only toggle', () => {
+    const onSynopsisChange = vi.fn()
+    const { rerender } = render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介"
+        readOnly
+        onSynopsisChange={onSynopsisChange}
+      />,
+    )
+
+    expect(screen.queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '编辑简介' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '结束编辑' })).toBeNull()
+
+    rerender(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介"
+        onSynopsisChange={onSynopsisChange}
+      />,
+    )
+
+    const editor = screen.getByRole('textbox', { name: '作品简介正文' })
+    expect(editor.classList.contains('sf-v2-synopsis-editor')).toBe(true)
+    fireEvent.change(editor, { target: { value: '共用 Section 编辑态' } })
+    expect(onSynopsisChange).toHaveBeenCalledWith('共用 Section 编辑态')
+    expect(screen.queryByRole('button', { name: '结束编辑' })).toBeNull()
   })
 
   it('hosts the shared cover, reveal, and settled redaction on the exact semantic field', () => {
