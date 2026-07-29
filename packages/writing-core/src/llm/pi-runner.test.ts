@@ -1687,19 +1687,21 @@ describe('Audit Token Economy v1: anthropic cache boundary', () => {
 })
 
 describe('provider-neutral tool choice', () => {
+  const tools = [{ name: 'ask', description: 'd', parameters: {} as never }]
+
   it('maps required to Anthropic any and OpenAI Completions required', () => {
     const anthropic = { api: 'anthropic-messages' } as unknown as ModelHandle
     const openai = { api: 'openai-completions' } as unknown as ModelHandle
-    expect(buildLlmCallOptions(anthropic, baseReq({ toolChoice: 'required' }), 'k').toolChoice)
+    expect(buildLlmCallOptions(anthropic, baseReq({ toolChoice: 'required', tools }), 'k').toolChoice)
       .toBe('any')
-    expect(buildLlmCallOptions(openai, baseReq({ toolChoice: 'required' }), 'k').toolChoice)
+    expect(buildLlmCallOptions(openai, baseReq({ toolChoice: 'required', tools }), 'k').toolChoice)
       .toBe('required')
   })
 
   it('enforces required in Responses payloads without leaking an unknown option', () => {
     for (const api of ['openai-responses', 'openai-codex-responses'] as const) {
       const handle = { api } as unknown as ModelHandle
-      const options = buildLlmCallOptions(handle, baseReq({ toolChoice: 'required' }), 'k')
+      const options = buildLlmCallOptions(handle, baseReq({ toolChoice: 'required', tools }), 'k')
       expect(options.toolChoice).toBeUndefined()
       expect(typeof options.onPayload).toBe('function')
       const payload = { tool_choice: 'auto' }
@@ -1713,7 +1715,7 @@ describe('provider-neutral tool choice', () => {
     const anthropic = { api: 'anthropic-messages' } as unknown as ModelHandle
     const options = buildLlmCallOptions(
       anthropic,
-      baseReq({ toolChoice: 'required', cacheBoundaryMessageIndex: 0 }),
+      baseReq({ toolChoice: 'required', cacheBoundaryMessageIndex: 0, tools }),
       'k',
     )
     expect(options.toolChoice).toBe('any')
@@ -1722,6 +1724,12 @@ describe('provider-neutral tool choice', () => {
     expect(out.messages[0]!.content).toEqual([
       { type: 'text', text: 'source', cache_control: { type: 'ephemeral' } },
     ])
+  })
+
+  it('does not require a tool when the request has no tools', () => {
+    const openai = { api: 'openai-completions' } as unknown as ModelHandle
+    expect(buildLlmCallOptions(openai, baseReq({ toolChoice: 'required' }), 'k').toolChoice)
+      .toBeUndefined()
   })
 })
 

@@ -495,6 +495,7 @@ export function injectResponsesToolChoice(
 function payloadTransform(
   modelHandle: ModelHandle,
   req: AgentRuntimeRequest,
+  toolChoice: AgentRuntimeRequest['toolChoice'],
   anthropicNativeEffort: string | undefined,
   anthropicAdaptiveThinking: boolean,
 ): ((payload: unknown) => unknown) | undefined {
@@ -505,7 +506,7 @@ function payloadTransform(
   const needsTransform =
     anthropicAdaptiveThinking
     || (req.cacheBoundaryMessageIndex !== undefined && isAnthropic)
-    || (req.toolChoice !== undefined && isResponses)
+    || (toolChoice !== undefined && isResponses)
   if (!needsTransform) return undefined
 
   return (payload: unknown) => {
@@ -519,7 +520,7 @@ function payloadTransform(
         ?? next
     }
     if (isResponses) {
-      next = injectResponsesToolChoice(next, req.toolChoice) ?? next
+      next = injectResponsesToolChoice(next, toolChoice) ?? next
     }
     return next
   }
@@ -551,10 +552,14 @@ export function buildLlmCallOptions(
     && supportsAnthropicAdaptiveThinking(
       modelHandle.model as AnthropicThinkingModel | undefined,
     )
-  const toolChoice = directToolChoice(modelHandle.api, req.toolChoice)
+  const requestedToolChoice = req.tools && req.tools.length > 0
+    ? req.toolChoice
+    : undefined
+  const toolChoice = directToolChoice(modelHandle.api, requestedToolChoice)
   const onPayload = payloadTransform(
     modelHandle,
     req,
+    requestedToolChoice,
     anthropicNativeEffort,
     anthropicAdaptiveThinking,
   )
