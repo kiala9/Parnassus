@@ -58,6 +58,19 @@ describe('StoryFrameV2Board', () => {
     const onRevise = vi.fn()
     const onAccept = vi.fn()
     const onDismiss = vi.fn()
+    const onCandidateSelect = vi.fn()
+    const coverage = {
+      titleExplanation: '解释书名的证据',
+      crisis: '危机证据',
+      cheatMechanism: '金手指证据',
+      hook: '钩子证据',
+    }
+    const candidateA = {
+      id: 'A' as const,
+      presentation: 'scene' as const,
+      text: '提案简介',
+      coverage,
+    }
     render(
       <StoryFrameV2Board
         document={sampleDoc}
@@ -66,18 +79,30 @@ describe('StoryFrameV2Board', () => {
         synopsisSource="Architect"
         synopsisVersion={3}
         synopsisAgentValidated
-        synopsisProposal={{
-          text: '提案简介',
-          coverage: {
-            titleExplanation: '解释书名的证据',
-            crisis: '危机证据',
-            cheatMechanism: '金手指证据',
-            hook: '钩子证据',
-          },
+        synopsisProposal={candidateA}
+        synopsisCandidateSet={{
+          schemaVersion: 2,
+          candidates: [
+            candidateA,
+            {
+              id: 'B',
+              presentation: 'progression',
+              text: '成长路径简介',
+              coverage,
+            },
+            {
+              id: 'C',
+              presentation: 'reaction',
+              text: '反应反差简介',
+              coverage,
+            },
+          ],
         }}
+        synopsisCandidateId="A"
         onSynopsisAiRevise={onRevise}
         onSynopsisProposalAccept={onAccept}
         onSynopsisProposalDismiss={onDismiss}
+        onSynopsisCandidateSelect={onCandidateSelect}
       />,
     )
 
@@ -85,14 +110,20 @@ describe('StoryFrameV2Board', () => {
     expect(screen.getByText('Architect')).toBeTruthy()
     expect(screen.getByText('v3')).toBeTruthy()
     expect(screen.getByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
-    expect(screen.getAllByText('当前简介')).toHaveLength(2)
     expect(screen.getByText('提案简介')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'AI 修订' }))
-    fireEvent.click(screen.getByRole('button', { name: '采用到当前编辑' }))
+    expect(document.querySelector('.sf-v2-synopsis-compare')).toBeNull()
+    expect(screen.getByRole('toolbar', { name: 'AI 简介候选' })).toBeTruthy()
+    expect(screen.getByText('候选 A · 事件切入')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'B成长路径' }))
+    fireEvent.click(screen.getByRole('button', { name: '看原文' }))
+    expect(screen.getByText('当前简介')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '重生成' }))
+    fireEvent.click(screen.getByRole('button', { name: '采用' }))
     fireEvent.click(screen.getByRole('button', { name: '放弃' }))
     expect(onRevise).toHaveBeenCalledTimes(1)
     expect(onAccept).toHaveBeenCalledTimes(1)
     expect(onDismiss).toHaveBeenCalledTimes(1)
+    expect(onCandidateSelect).toHaveBeenCalledWith('B')
   })
 
   it('offers AI generation instead of revision when a compatible V2 draft has no synopsis', () => {

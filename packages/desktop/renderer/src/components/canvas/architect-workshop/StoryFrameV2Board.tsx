@@ -32,6 +32,8 @@ import {
 } from '@muses/writing-contracts'
 import { centerElementLocally } from './local-scroll.js'
 import { useOptionalCommentOverlay } from './CommentOverlayContext.js'
+import { RedactionToolbar } from '../../right-sidebar/RedactionToolbar.js'
+import type { RxView } from '../../right-sidebar/transcript/boards/redaction-lifecycle.js'
 import {
   RewriteCoverView,
   useWorkshopRewriteTrace,
@@ -286,7 +288,7 @@ function SynopsisPanel(props: {
   onProposalDismiss?: () => void
   onCandidateSelect?: (id: SynopsisCandidateId) => void
 }): JSX.Element {
-  const coverage = props.agentValidated
+  const sourceCoverage = props.agentValidated
     ? {
         titleExplanation: true,
         crisis: true,
@@ -294,17 +296,85 @@ function SynopsisPanel(props: {
         hook: true,
       }
     : inspectSynopsisCoverage(props.text, props.bookTitle)
+  const coverage = props.proposal
+    ? {
+        titleExplanation: true,
+        crisis: true,
+        cheatMechanism: true,
+        hook: true,
+      }
+    : sourceCoverage
   const missing = SYNOPSIS_COVERAGE_LABELS.filter(({ key }) => !coverage[key])
 
   const hasSynopsis = props.text.trim().length > 0
   const titleId = `${props.idPrefix}-sf-card-title-synopsis`
+  const [proposalView, setProposalView] = useState<RxView>('new')
+
+  useEffect(() => {
+    setProposalView('new')
+  }, [props.candidateId, props.proposal?.text])
+
+  const proposalTarget = useMemo<SectionRewriteTarget | null>(() => {
+    if (!props.proposal) return null
+    const candidateId = props.candidateId ?? 'A'
+    const streamId = [
+      'synopsis-candidate',
+      candidateId,
+      props.proposal.text.length,
+      props.proposal.coverage.hook.length,
+    ].join(':')
+    return {
+      slot: {
+        issueId: streamId,
+        sessionId: streamId,
+        streamId,
+        section: 'synopsis',
+        phase: 'done',
+        terminalStatus: 'complete',
+        changes: [],
+        view: proposalView,
+        charCount: Math.max(props.text.length, props.proposal.text.length),
+        candidate: props.proposal.text,
+        originalText: props.text.trim() || '（原稿为空）',
+        anchor: { matchQuality: 'none' },
+        anchorResolved: true,
+      },
+      onToggleView: () => {
+        setProposalView((current) => current === 'new' ? 'old' : 'new')
+      },
+      onAccept: () => props.onProposalAccept?.(),
+      onRestore: () => props.onProposalDismiss?.(),
+      onStop: () => undefined,
+      onRetry: () => props.onAiRevise?.(),
+    }
+  }, [
+    proposalView,
+    props.candidateId,
+    props.onAiRevise,
+    props.onProposalAccept,
+    props.onProposalDismiss,
+    props.proposal,
+    props.text,
+  ])
+  const proposalTrace = useWorkshopRewriteTrace(proposalTarget)
+  const proposalLabel = props.proposal
+    ? `候选 ${props.candidateId ?? 'A'}${
+      props.candidateSet
+        ? ` · ${SYNOPSIS_PRESENTATION_LABELS[
+          props.candidateSet.candidates.find(
+            (candidate) => candidate.id === props.candidateId,
+          )?.presentation ?? props.candidateSet.candidates[0]!.presentation
+        ]}`
+        : ''
+    }`
+    : ''
 
   return (
     <section
       className="sf-v2-card sf-v2-synopsis"
       data-testid="sf-section-synopsis"
       data-sf-section-id="synopsis"
-      data-empty={hasSynopsis ? 'false' : 'true'}
+      data-empty={hasSynopsis || props.proposal ? 'false' : 'true'}
       id={`${props.idPrefix}-sf-card-anchor-synopsis`}
       aria-labelledby={titleId}
     >
@@ -322,7 +392,7 @@ function SynopsisPanel(props: {
             </div>
           ) : null}
           <div className="sf-v2-synopsis-actions">
-            {props.onAiRevise && !props.readOnly ? (
+            {props.onAiRevise && !props.readOnly && !props.proposal ? (
               <button
                 type="button"
                 className="sf-v2-synopsis-ai"
@@ -334,7 +404,7 @@ function SynopsisPanel(props: {
                   : hasSynopsis ? 'AI 修订' : 'AI 生成'}
               </button>
             ) : null}
-            {props.onEdit && !props.readOnly ? (
+            {props.onEdit && !props.readOnly && !props.proposal ? (
               <button type="button" onClick={props.onEdit}>
                 {props.editing ? '结束编辑' : '编辑简介'}
               </button>
@@ -343,7 +413,61 @@ function SynopsisPanel(props: {
         </div>
       </header>
 
-      {props.editing && !props.readOnly ? (
+      {props.proposal && proposalTarget ? (
+        <div
+          className="sf-v2-synopsis-proposal"
+          role="region"
+          aria-label="AI 简介修订提案"
+        >
+          <div className="sf-v2-synopsis-review-controls">
+            {props.candidateSet ? (
+              <div
+                className="sf-v2-synopsis-candidate-tabs"
+                role="tablist"
+                aria-label="简介候选"
+              >
+                {props.candidateSet.candidates.map((candidate) => (
+                  <button
+                    key={candidate.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={props.candidateId === candidate.id}
+                    data-active={props.candidateId === candidate.id ? 'true' : 'false'}
+                    onClick={() => props.onCandidateSelect?.(candidate.id)}
+                  >
+                    <b>{candidate.id}</b>
+                    <span>{SYNOPSIS_PRESENTATION_LABELS[candidate.presentation]}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <RedactionToolbar
+              phase="done"
+              charCount={proposalTarget.slot.charCount}
+              modelLabel={proposalLabel}
+              view={proposalView}
+              onToggleView={proposalTarget.onToggleView}
+              onAccept={proposalTarget.onAccept}
+              onReject={proposalTarget.onRestore}
+              onStop={proposalTarget.onStop}
+              onRetry={proposalTarget.onRetry}
+              ariaLabel="AI 简介候选"
+              acceptLabel="采用"
+              retryLabel="重生成"
+              rejectLabel="放弃"
+            />
+          </div>
+          <p className="sf-v2-synopsis-copy sf-v2-synopsis-proposal-copy">
+            {proposalTrace ? (
+              <RewriteCoverView target={proposalTarget} trace={proposalTrace} />
+            ) : proposalView === 'old' ? (
+              proposalTarget.slot.originalText
+            ) : (
+              proposalTarget.slot.candidate
+            )}
+          </p>
+        </div>
+      ) : props.editing && !props.readOnly ? (
         <textarea
           className="sf-v2-synopsis-editor"
           value={props.text}
@@ -358,73 +482,20 @@ function SynopsisPanel(props: {
         </p>
       )}
 
-      {props.proposal ? (
-        <div className="sf-v2-synopsis-proposal" role="region" aria-label="AI 简介修订提案">
-          <div className="sf-v2-synopsis-proposal-head">
-            <div>
-              <strong>AI 简介候选</strong>
-              <span>同一份开篇契约 · 三种呈现入口</span>
-            </div>
-            <div>
-              {props.onProposalDismiss ? (
-                <button type="button" onClick={props.onProposalDismiss}>放弃</button>
-              ) : null}
-              {props.onProposalAccept ? (
-                <button
-                  type="button"
-                  className="sf-v2-synopsis-proposal-accept"
-                  onClick={props.onProposalAccept}
-                >
-                  采用到当前编辑
-                </button>
-              ) : null}
-            </div>
-          </div>
-          {props.candidateSet ? (
-            <div className="sf-v2-synopsis-candidate-tabs" role="tablist" aria-label="简介候选">
-              {props.candidateSet.candidates.map((candidate) => (
-                <button
-                  key={candidate.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={props.candidateId === candidate.id}
-                  data-active={props.candidateId === candidate.id ? 'true' : 'false'}
-                  onClick={() => props.onCandidateSelect?.(candidate.id)}
-                >
-                  <b>{candidate.id}</b>
-                  <span>{SYNOPSIS_PRESENTATION_LABELS[candidate.presentation]}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-          <div className="sf-v2-synopsis-compare">
-            <div>
-              <span>当前版</span>
-              <p>{props.text}</p>
-            </div>
-            <div>
-              <span>提案版</span>
-              <p>{props.proposal.text}</p>
-            </div>
-          </div>
-          <div className="sf-v2-synopsis-evidence">
-            {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => (
-              <span key={key} title={props.proposal?.coverage[key]}>
-                ✓ {label}
-              </span>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
       <footer className="sf-v2-synopsis-checks">
-        <span>四要素检查</span>
+        <span>{props.proposal ? '候选四要素' : '四要素检查'}</span>
         {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => (
-          <span key={key} data-covered={coverage[key] ? 'true' : 'false'}>
+          <span
+            key={key}
+            data-covered={coverage[key] ? 'true' : 'false'}
+            title={props.proposal?.coverage[key]}
+          >
             {coverage[key] ? '✓' : '○'} {label}
           </span>
         ))}
-        {!props.agentValidated && missing.length > 0 ? (
+        {props.proposal ? (
+          <em>当前候选已通过 Agent 覆盖证据门禁</em>
+        ) : !props.agentValidated && missing.length > 0 ? (
           <em>作者文案可继续保存；建议补充 {missing.map((item) => item.label).join('、')}</em>
         ) : props.agentValidated ? <em>已通过 Agent 覆盖证据门禁</em> : null}
       </footer>

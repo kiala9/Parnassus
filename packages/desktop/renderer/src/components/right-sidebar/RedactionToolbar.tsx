@@ -14,6 +14,10 @@ export type RedactionToolbarProps = {
   onRetry: () => void
   /** When true, Accept stays visible but cannot re-submit (typed format block). */
   acceptDisabled?: boolean | undefined
+  ariaLabel?: string | undefined
+  acceptLabel?: string | undefined
+  retryLabel?: string | undefined
+  rejectLabel?: string | undefined
 }
 
 function ViewButton({ view, onToggleView }: Pick<RedactionToolbarProps, 'view' | 'onToggleView'>) {
@@ -36,13 +40,20 @@ function ViewButton({ view, onToggleView }: Pick<RedactionToolbarProps, 'view' |
 }
 
 export function RedactionToolbar(props: RedactionToolbarProps) {
+  const ariaLabel = props.ariaLabel ?? 'AI 润色'
+  const acceptLabel = props.acceptLabel ?? '接受'
+  const acceptActionLabel = props.acceptLabel ?? '接受修改'
+  const retryLabel = props.retryLabel ?? '重试'
+  const retryActionLabel = props.retryLabel ?? '重试生成'
+  const rejectLabel = props.rejectLabel ?? '还原'
+  const rejectActionLabel = props.rejectLabel ?? '放弃并还原'
   const model = props.modelLabel && (
     <span className="rx-model" data-testid="ed-rw-model" title={props.modelLabel}>{props.modelLabel}</span>
   )
 
   if (props.phase === 'streaming') {
     return (
-      <div className="rx-toolbar" data-phase="streaming" role="toolbar" aria-label="AI 润色">
+      <div className="rx-toolbar" data-phase="streaming" role="toolbar" aria-label={ariaLabel}>
         {model}
         <span className="stat"><span className="sp" aria-hidden="true" />显影中 · {props.charCount} 字</span>
         <button className="rx-btn" onClick={props.onStop} title="停止生成" aria-label="停止生成">
@@ -54,16 +65,16 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
 
   if (props.phase === 'error') {
     return (
-      <div className="rx-toolbar" data-phase="error" role="toolbar" aria-label="AI 润色">
+      <div className="rx-toolbar" data-phase="error" role="toolbar" aria-label={ariaLabel}>
         <span className="rx-error" role="alert" title={props.error ?? undefined}>生成失败{props.error ? `：${props.error}` : ''}</span>
-        <button className="rx-btn" onClick={props.onRetry} title="重试生成" aria-label="重试生成"><IconRetry size={12} />重试</button>
+        <button className="rx-btn" onClick={props.onRetry} title={retryActionLabel} aria-label={retryActionLabel}><IconRetry size={12} />{retryLabel}</button>
         <button className="rx-btn rej" onClick={props.onReject} title="关闭" aria-label="关闭"><IconX size={13} />关闭</button>
       </div>
     )
   }
 
   return (
-    <div className="rx-toolbar" data-phase="done" role="toolbar" aria-label="AI 润色">
+    <div className="rx-toolbar" data-phase="done" role="toolbar" aria-label={ariaLabel}>
       {model}
       {props.error ? (
         <span className="rx-error" role="alert" title={props.error}>{props.error}</span>
@@ -73,13 +84,13 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
         className="rx-btn acc"
         onClick={props.onAccept}
         disabled={Boolean(props.acceptDisabled)}
-        title={props.acceptDisabled ? (props.error ?? '无法接受修改') : '接受修改'}
-        aria-label="接受修改"
+        title={props.acceptDisabled ? (props.error ?? '无法接受修改') : acceptActionLabel}
+        aria-label={acceptActionLabel}
       >
-        <IconCheck size={13} />接受
+        <IconCheck size={13} />{acceptLabel}
       </button>
-      <button className="rx-btn" onClick={props.onRetry} title="重试生成" aria-label="重试生成"><IconRetry size={12} />重试</button>
-      <button className="rx-btn rej" onClick={props.onReject} title="放弃并还原" aria-label="放弃并还原"><IconX size={13} />还原</button>
+      <button className="rx-btn" onClick={props.onRetry} title={retryActionLabel} aria-label={retryActionLabel}><IconRetry size={12} />{retryLabel}</button>
+      <button className="rx-btn rej" onClick={props.onReject} title={rejectActionLabel} aria-label={rejectActionLabel}><IconX size={13} />{rejectLabel}</button>
     </div>
   )
 }
