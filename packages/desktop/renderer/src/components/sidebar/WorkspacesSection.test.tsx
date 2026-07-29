@@ -39,7 +39,9 @@ describe('WorkspacesSection', () => {
     )
 
     expect(screen.getByText('无职转生同人')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '打开书架' }))
+    expect(screen.getByText('书籍')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '书籍' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '进入书架' }))
     expect(onOpenBookshelf).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: /新建书籍/ }))
     expect(onNewBook).toHaveBeenCalledTimes(1)

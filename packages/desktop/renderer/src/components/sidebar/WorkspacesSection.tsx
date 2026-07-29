@@ -1,4 +1,4 @@
-import { IconPlus } from '../icons'
+import { IconLibrary, IconPlus } from '../icons'
 import { useBook } from '../../hooks/use-book'
 import { SidebarSection } from './SidebarSection'
 import { WorkspaceFolder } from './WorkspaceFolder'
@@ -26,9 +26,18 @@ export function WorkspacesSection({
   const { recent, current } = useBook()
   return (
     <SidebarSection
-      title="书架"
-      titleActionLabel="打开书架"
-      {...(onOpenBookshelf !== undefined ? { onTitleClick: onOpenBookshelf } : {})}
+      title="书籍"
+      titleAccessory={onOpenBookshelf ? (
+        <button
+          type="button"
+          className="ssec-title-icon-btn"
+          onClick={onOpenBookshelf}
+          aria-label="进入书架"
+          title="进入书架"
+        >
+          <IconLibrary size={13} aria-hidden="true" />
+        </button>
+      ) : null}
       action={
         <>
           <IconPlus size={11} /> 新建书籍

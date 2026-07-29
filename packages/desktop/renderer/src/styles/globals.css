@@ -151,16 +151,20 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font:600 12px var(--font-sans);
   color:var(--text-2);letter-spacing:.01em;
 }
-.ssec-title-button{
-  margin-left:-5px;padding:3px 5px;
-  background:transparent;border:none;border-radius:var(--r-sm);
-  cursor:pointer;text-align:left;
+.ssec-title-cluster{
+  display:flex;align-items:center;gap:4px;min-width:0;
+}
+.ssec-title-icon-btn{
+  width:22px;height:22px;display:inline-flex;
+  align-items:center;justify-content:center;flex-shrink:0;
+  padding:0;background:transparent;border:none;border-radius:var(--r-sm);
+  color:var(--text-4);cursor:pointer;
   transition:color var(--t-fast),background var(--t-fast);
 }
-.ssec-title-button:hover{
+.ssec-title-icon-btn:hover{
   color:var(--text-1);background:var(--surface-hover-subtle);
 }
-.ssec-title-button:focus-visible{
+.ssec-title-icon-btn:focus-visible{
   outline:1px solid var(--brand);outline-offset:2px;
 }
 .ssec-action{

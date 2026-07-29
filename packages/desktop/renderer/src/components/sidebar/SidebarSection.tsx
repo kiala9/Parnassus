@@ -2,36 +2,26 @@ import type { ReactNode } from 'react'
 
 export interface SidebarSectionProps {
   title: string
+  titleAccessory?: ReactNode
   action?: ReactNode
   onAction?: () => void
-  onTitleClick?: () => void
-  titleActionLabel?: string
   children: ReactNode
 }
 
 export function SidebarSection({
   title,
+  titleAccessory,
   action,
   onAction,
-  onTitleClick,
-  titleActionLabel,
   children,
 }: SidebarSectionProps) {
   return (
     <section className="sidebar-section">
       <div className="ssec-header">
-        {onTitleClick ? (
-          <button
-            type="button"
-            className="ssec-title ssec-title-button"
-            onClick={onTitleClick}
-            aria-label={titleActionLabel ?? title}
-          >
-            {title}
-          </button>
-        ) : (
+        <div className="ssec-title-cluster">
           <span className="ssec-title">{title}</span>
-        )}
+          {titleAccessory}
+        </div>
         {action && (
           <button type="button" className="ssec-action" onClick={onAction}>
             {action}
