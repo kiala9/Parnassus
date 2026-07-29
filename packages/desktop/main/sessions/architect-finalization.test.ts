@@ -36,6 +36,50 @@ import { finalizeArchitectDraft } from './architect-finalization.js'
 
 const CREATED_AT = '2026-07-19T12:00:00.000Z'
 
+const openingContractFixture = {
+  schemaVersion: 1 as const,
+  startChapter: 1 as const,
+  endChapter: 3,
+  promises: [
+    {
+      id: 'title',
+      kind: 'title-explanation' as const,
+      claim: '灰烬王冠的得名在开篇成立',
+      architectureRefs: ['story_frame.cards[0].theme'],
+      proofCriteria: ['正文把灰烬与王冠直接关联'],
+      dueByChapter: 1,
+      targetStatus: 'introduced' as const,
+    },
+    {
+      id: 'crisis',
+      kind: 'crisis' as const,
+      claim: '下一场大火会吞没王城',
+      architectureRefs: ['story_frame.cards[1].stakes'],
+      proofCriteria: ['正文展示迫近的大火威胁'],
+      dueByChapter: 1,
+      targetStatus: 'demonstrated' as const,
+    },
+    {
+      id: 'cheat',
+      kind: 'cheat-mechanism' as const,
+      claim: '读取遗物记忆会承受死者痛苦',
+      architectureRefs: ['codex_entries[0]'],
+      proofCriteria: ['正文演示一次读取及代价'],
+      dueByChapter: 2,
+      targetStatus: 'demonstrated' as const,
+    },
+    {
+      id: 'hook',
+      kind: 'serial-hook' as const,
+      claim: '王冠等待继承人还是祭品',
+      architectureRefs: ['pending_hooks.H001'],
+      proofCriteria: ['正文留下王冠目的的疑问'],
+      dueByChapter: 3,
+      targetStatus: 'established' as const,
+    },
+  ],
+}
+
 function foundation(overrides: Partial<FoundationDraftV1> = {}): FoundationDraftV1 {
   return {
     storyFrame: '旧城失火，沈砚追查真凶。',
@@ -84,6 +128,7 @@ function foundationV2(overrides: Partial<FoundationDraftV2> = {}): FoundationDra
   return {
     schemaVersion: 2,
     synopsis: '《灰烬王冠》指向一顶只在王城焚毁后显形的王冠。沈砚必须在下一场大火吞没整座城前找出纵火者；他能读取遗物最后留下的记忆，却也会替死者承受最痛的一刻。所有线索最终都指向他被抹去的身世，而王冠究竟在等待继承人还是下一份祭品，仍无人知道。',
+    opening_contract: openingContractFixture,
     story_frame: encodeStoryFrameDocumentV2({
       schemaVersion: 2,
       cards: [
@@ -624,6 +669,7 @@ describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
     const content: FoundationDraftV2 = {
       schemaVersion: 2,
       synopsis: '灰烬中的王冠迫使沈砚追查灭门真相，而他能读取遗物残留的最后记忆。每一次追索都让凶手更接近他的身份。',
+      opening_contract: openingContractFixture,
       story_frame: '四卡 Story Frame',
       volume_map: foundation().volumeMap,
       codex_entries: [{

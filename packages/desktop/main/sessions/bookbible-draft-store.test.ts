@@ -44,6 +44,50 @@ const makeV2Draft = (
   ...overrides,
 })
 
+const openingContractFixture = {
+  schemaVersion: 1 as const,
+  startChapter: 1 as const,
+  endChapter: 3,
+  promises: [
+    {
+      id: 'title',
+      kind: 'title-explanation' as const,
+      claim: '书名在开篇得到解释',
+      architectureRefs: ['story_frame.cards[0].theme'],
+      proofCriteria: ['正文解释书名'],
+      dueByChapter: 1,
+      targetStatus: 'introduced' as const,
+    },
+    {
+      id: 'crisis',
+      kind: 'crisis' as const,
+      claim: '核心危机进入正文',
+      architectureRefs: ['story_frame.cards[1].stakes'],
+      proofCriteria: ['正文展示危机'],
+      dueByChapter: 1,
+      targetStatus: 'demonstrated' as const,
+    },
+    {
+      id: 'cheat',
+      kind: 'cheat-mechanism' as const,
+      claim: '金手指机制得到演示',
+      architectureRefs: ['codex_entries[0]'],
+      proofCriteria: ['正文演示一次机制'],
+      dueByChapter: 2,
+      targetStatus: 'demonstrated' as const,
+    },
+    {
+      id: 'hook',
+      kind: 'serial-hook' as const,
+      claim: '追读钩子完成落点',
+      architectureRefs: ['pending_hooks.H001'],
+      proofCriteria: ['正文留下未解问题'],
+      dueByChapter: 3,
+      targetStatus: 'established' as const,
+    },
+  ],
+}
+
 function writeRawWorkingSidecar(
   bookRoot: string,
   index: number,
@@ -592,6 +636,7 @@ describe('BookBibleDraftStore', () => {
       store.write(tmp, makeV2Draft(1, { status: 'generating' }))
       store.createProgress(tmp, 1, 'run-v2', 2)
       store.updateProgress(tmp, 1, {
+        openingContract: openingContractFixture,
         synopsisSubmission: {
           text: 'Full synopsis V2',
           coverage: {
@@ -633,6 +678,7 @@ describe('BookBibleDraftStore', () => {
       expect(folded?.architectOutput).toEqual({
         schemaVersion: 2,
         synopsis: 'Full synopsis V2',
+        opening_contract: openingContractFixture,
         story_frame: 'Full frame V2',
         volume_map: 'Full map V2',
         codex_entries: [

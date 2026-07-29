@@ -32,10 +32,12 @@ import type {
   CompiledContext,
   ContextItem,
   Hook,
+  OpeningContractTask,
   RuntimeState,
   StyleBaseline,
   WriterCodexContext,
 } from "@muses/writing-contracts";
+import { openingPromiseStatusAtLeast } from "@muses/writing-contracts";
 import {
   classifyPredicateFamily,
   compileWriterCodexContext,
@@ -91,6 +93,8 @@ export interface ComposerInput {
    * readModel; missing values fail loud below.
    */
   readonly readModel?: NarrativeReadModel;
+  /** Architect-owned opening promises carried into Writer's immutable package. */
+  readonly openingContractTasks?: readonly OpeningContractTask[];
 }
 
 export interface ComposerOutput {
@@ -103,6 +107,7 @@ export interface ComposerOutput {
     readonly relevantFacts: ReadonlyArray<ContextItem>;
     readonly relevantWorldRules: ReadonlyArray<CodexEntry>;
     readonly relevantCheats: ReadonlyArray<CodexEntry>;
+    readonly openingContractTasks: readonly OpeningContractTask[];
   };
   readonly ruleStack: {
     readonly hard: ReadonlyArray<string>;
@@ -303,6 +308,26 @@ export class ComposerAgent
       ...renderTasteSpec(effectiveTasteRules(state)),
     ];
     const styleAnchors: ReadonlyArray<StyleAnchor> = input.styleAnchors ?? [];
+    const openingContractTasks = input.openingContractTasks ?? [];
+    const requiredOpeningRules = openingContractTasks
+      .filter((task) => task.due || task.overdue)
+      .map(
+        (task) =>
+          `[简介契约:${task.promiseId}] ${
+            task.overdue ? `已逾期（原定第 ${task.dueByChapter} 章）` : "本章到期"
+          }：${task.claim}。正文必须提供可定位证据：${task.proofCriteria.join("；")}`,
+      );
+    const upcomingOpeningRules = openingContractTasks
+      .filter(
+        (task) =>
+          !task.due
+          && !task.overdue
+          && !openingPromiseStatusAtLeast(task.currentStatus, task.targetStatus),
+      )
+      .map(
+        (task) =>
+          `[简介契约:${task.promiseId}] 最迟第 ${task.dueByChapter} 章达到 ${task.targetStatus}；本章若推进，须与契约一致：${task.claim}`,
+      );
 
     return {
       contextPackage: {
@@ -318,18 +343,21 @@ export class ComposerAgent
         relevantFacts,
         relevantWorldRules: [],
         relevantCheats: [],
+        openingContractTasks,
       },
       ruleStack: {
         hard: [
           "不在背后修改 state — 任何 state mutation 必须走 proposal pattern",
           "Writer 写完正文立即停止，不追加 settler/observer/normalizer",
           "advance/resolve 的 hook 必须在正文里有 ≥60 字可定位兑现段",
+          ...requiredOpeningRules,
           // Secrets reach the Writer only through writerCodexContext (always
           // present now that Codex is required).
         ],
         soft: [
           "段落 3-5 行手机阅读节奏",
           "每章章末留钩子",
+          ...upcomingOpeningRules,
         ],
         diagnostic: [
           "去 AI 味：转折标记词全章 ≤ 每 3000 字 1 次",

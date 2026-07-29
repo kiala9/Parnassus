@@ -8,6 +8,50 @@ import {
   SynopsisVersionConflictError,
 } from './synopsis-store.js'
 
+const openingContract = {
+  schemaVersion: 1 as const,
+  startChapter: 1 as const,
+  endChapter: 3,
+  promises: [
+    {
+      id: 'title',
+      kind: 'title-explanation' as const,
+      claim: '书名在正文中成立',
+      architectureRefs: ['story_frame.cards[0].theme'],
+      proofCriteria: ['正文出现书名对应物'],
+      dueByChapter: 1,
+      targetStatus: 'introduced' as const,
+    },
+    {
+      id: 'crisis',
+      kind: 'crisis' as const,
+      claim: '危机开始压迫主角',
+      architectureRefs: ['story_frame.cards[1].stakes'],
+      proofCriteria: ['危机造成一次可见损失'],
+      dueByChapter: 1,
+      targetStatus: 'demonstrated' as const,
+    },
+    {
+      id: 'cheat',
+      kind: 'cheat-mechanism' as const,
+      claim: '能力得到一次实际使用',
+      architectureRefs: ['codex_entries.cheat'],
+      proofCriteria: ['正文展示能力用途'],
+      dueByChapter: 2,
+      targetStatus: 'demonstrated' as const,
+    },
+    {
+      id: 'hook',
+      kind: 'serial-hook' as const,
+      claim: '完成小回报并留下新问题',
+      architectureRefs: ['pending_hooks.H001'],
+      proofCriteria: ['正文完成一次回报'],
+      dueByChapter: 3,
+      targetStatus: 'established' as const,
+    },
+  ],
+}
+
 describe('SynopsisStore', () => {
   let root: string
 
@@ -90,6 +134,7 @@ describe('SynopsisStore', () => {
       draftIndex: 2,
       draftRevision: 4,
       createdAt: '2026-07-03T00:00:00.000Z',
+      openingContract,
     })).toThrow(/non-empty synopsis/i)
 
     const plan = store.planPublish({
@@ -99,6 +144,7 @@ describe('SynopsisStore', () => {
       draftIndex: 2,
       draftRevision: 4,
       createdAt: '2026-07-03T00:00:00.000Z',
+      openingContract,
     })
     writeFileSync(join(root, plan.path), plan.content, 'utf8')
 
@@ -112,6 +158,67 @@ describe('SynopsisStore', () => {
       draftRevision: 4,
     })
     expect(readBook().synopsis).toBe('作者修订后的定稿简介')
+  })
+
+  it('binds progress to the finalized Architect revision and keeps forced misses overdue', () => {
+    writeBook('作者种子')
+    const store = new SynopsisStore(root)
+    const plan = store.planPublish({
+      text: '定稿简介',
+      expectedVersion: 1,
+      source: 'architect',
+      draftIndex: 7,
+      draftRevision: 4,
+      createdAt: '2026-07-03T00:00:00.000Z',
+      openingContract,
+    })
+    writeFileSync(join(root, plan.path), plan.content, 'utf8')
+    store.advanceToCanonical({ expectedVersion: 2 })
+
+    const recorded = store.recordOpeningContractChapter({
+      chapter: 1,
+      expectedSynopsisVersion: 2,
+      assessments: [
+        { promiseId: 'title', status: 'introduced', evidence: '灰烬里露出王冠' },
+        { promiseId: 'crisis', status: 'introduced', evidence: '追兵已经进城' },
+        { promiseId: 'cheat', status: 'pending' },
+        { promiseId: 'hook', status: 'pending' },
+      ],
+      forcedAcceptPromiseIds: ['crisis'],
+      createdAt: '2026-07-04T00:00:00.000Z',
+    })
+
+    expect(recorded.state.openingContract).toMatchObject({
+      architectDraftIndex: 7,
+      architectRevision: 4,
+      publishedWithSynopsisVersion: 2,
+    })
+    expect(recorded.state.openingContract?.deviations).toEqual([{
+      chapter: 1,
+      promiseIds: ['crisis'],
+      reason: 'forced-accept',
+      createdAt: '2026-07-04T00:00:00.000Z',
+    }])
+    expect(
+      store.openingTasksForChapter(2).find((task) => task.promiseId === 'crisis'),
+    ).toMatchObject({
+      currentStatus: 'introduced',
+      overdue: true,
+    })
+
+    // Retrying the same accepted chapter is idempotent: no duplicate deviation.
+    const retried = store.recordOpeningContractChapter({
+      chapter: 1,
+      expectedSynopsisVersion: 2,
+      assessments: [{ promiseId: 'crisis', status: 'introduced' }],
+      forcedAcceptPromiseIds: ['crisis'],
+      createdAt: '2026-07-05T00:00:00.000Z',
+    })
+    expect(retried.state.openingContract?.deviations).toHaveLength(1)
+
+    const afterN = store.openingTasksForChapter(4)
+    expect(afterN.map((task) => task.promiseId)).not.toContain('title')
+    expect(afterN.map((task) => task.promiseId)).toContain('crisis')
   })
 
   it('keeps canonical Agent output pending and prevents a stale proposal from overwriting an author edit', () => {

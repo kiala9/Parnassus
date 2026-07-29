@@ -13,7 +13,10 @@ import type {
   AgentRuntimeResult,
   AgentRuntimeStreamCallbacks,
 } from "@muses/writing-core";
-import type { StoryFrameDocumentV2 } from "@muses/writing-contracts";
+import type {
+  ArchitectOpeningContract,
+  StoryFrameDocumentV2,
+} from "@muses/writing-contracts";
 import {
   encodeStoryFrameDocumentV2,
   serializeHookDocument,
@@ -110,6 +113,50 @@ export const hooksParams = {
   hooks: Array.from({ length: 8 }, (_, index) =>
     hook(`H${String(index + 1).padStart(3, "0")}`, index === 0),
   ),
+};
+
+export const openingContractParams: ArchitectOpeningContract = {
+  schemaVersion: 1,
+  startChapter: 1,
+  endChapter: 3,
+  promises: [
+    {
+      id: "OP-TITLE",
+      kind: "title-explanation",
+      claim: "书名所指的灭门旧案将在开篇成为主角行动的直接原因",
+      architectureRefs: ["story_frame.cards.conflict_stakes.coreConflict"],
+      proofCriteria: ["主角因旧案作出不可撤回的选择"],
+      dueByChapter: 1,
+      targetStatus: "introduced",
+    },
+    {
+      id: "OP-CRISIS",
+      kind: "crisis",
+      claim: "追查真凶会直接威胁主角与三名同门的活路",
+      architectureRefs: ["story_frame.cards.conflict_stakes.stakes"],
+      proofCriteria: ["威胁以具体阻挠或损失落到人物身上"],
+      dueByChapter: 2,
+      targetStatus: "demonstrated",
+    },
+    {
+      id: "OP-CHEAT",
+      kind: "cheat-mechanism",
+      claim: "主角的破局能力必须通过行动展示边界与代价",
+      architectureRefs: ["codex_entries.codex:character:shen"],
+      proofCriteria: ["能力在场景中生效", "同时出现明确限制"],
+      dueByChapter: 2,
+      targetStatus: "demonstrated",
+    },
+    {
+      id: "OP-HOOK",
+      kind: "serial-hook",
+      claim: "门派高层与旧案真凶之间的关系形成持续追读问题",
+      architectureRefs: ["pending_hooks.H001"],
+      proofCriteria: ["给出可验证线索但不揭晓真凶"],
+      dueByChapter: 3,
+      targetStatus: "established",
+    },
+  ],
 };
 
 export const major = (
@@ -284,6 +331,8 @@ export function completeV2Text(): string {
     JSON.stringify(codexParams.entries, null, 2),
     "=== SECTION: pending_hooks ===",
     hooksText(),
+    "=== SECTION: opening_contract ===",
+    JSON.stringify(openingContractParams, null, 2),
   ].join("\n");
 }
 

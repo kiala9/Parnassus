@@ -19,7 +19,12 @@ import { ArchitectToolsUnsupportedError } from '@muses/writing-agents'
 import type { ArchitectOutputV2 } from '@muses/writing-agents'
 import { gateArchitectBookBible } from './bookbible-format-gate'
 import { providerStore } from '../providers/provider-store'
-import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
+import type {
+  ArchitectOpeningContract,
+  StoryFrameDocumentV2,
+  SynopsisCandidateSet,
+  SynopsisSubmission,
+} from '@muses/writing-contracts'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
   BookBibleDraftContentV1,
@@ -36,15 +41,8 @@ type RegisteredHandler = (
 ) => Promise<unknown> | unknown
 
 type StreamCallbacks = {
-  onSynopsisComplete?: (submission: {
-    text: string
-    coverage: {
-      titleExplanation: string
-      crisis: string
-      cheatMechanism: string
-      hook: string
-    }
-  }) => void
+  onOpeningContractComplete?: (contract: ArchitectOpeningContract) => void
+  onSynopsisComplete?: (set: SynopsisCandidateSet) => void
   onSectionComplete: (checkpoint: {
     field: WorkshopSectionId
     content: string
@@ -225,9 +223,53 @@ function completeV2Output(): ArchitectOutputV2 {
   }
   const storyFrame = encodeStoryFrameDocumentV2(storyFrameDocument)
   const legacy = completeOutput()
+  const openingContract = {
+    schemaVersion: 1 as const,
+    startChapter: 1 as const,
+    endChapter: 3,
+    promises: [
+      {
+        id: 'title',
+        kind: 'title-explanation' as const,
+        claim: '城门内外的身份边界在开篇成立',
+        architectureRefs: ['story_frame.cards[2].frontstage'],
+        proofCriteria: ['正文出现城门与被抹去身份的直接关联'],
+        dueByChapter: 1,
+        targetStatus: 'introduced' as const,
+      },
+      {
+        id: 'crisis',
+        kind: 'crisis' as const,
+        claim: '失踪案直接威胁主角与盟友',
+        architectureRefs: ['story_frame.cards[1].stakes'],
+        proofCriteria: ['正文让逐出城市成为现实压力'],
+        dueByChapter: 1,
+        targetStatus: 'demonstrated' as const,
+      },
+      {
+        id: 'cheat',
+        kind: 'cheat-mechanism' as const,
+        claim: '残印能复原记录并暴露位置',
+        architectureRefs: ['codex_entries.residual-seal'],
+        proofCriteria: ['正文实际使用一次残印'],
+        dueByChapter: 2,
+        targetStatus: 'demonstrated' as const,
+      },
+      {
+        id: 'hook',
+        kind: 'serial-hook' as const,
+        claim: '名单提前写有主角姓名',
+        architectureRefs: ['pending_hooks.H001'],
+        proofCriteria: ['正文展示名单上的姓名'],
+        dueByChapter: 3,
+        targetStatus: 'established' as const,
+      },
+    ],
+  }
   const draft: BookBibleDraftContentV2 = {
     schemaVersion: 2,
     synopsis: synopsisSubmission.text,
+    opening_contract: openingContract,
     story_frame: storyFrame,
     volume_map: legacy.volumeMap,
     codex_entries: [],
@@ -242,6 +284,7 @@ function completeV2Output(): ArchitectOutputV2 {
     pendingHooks: legacy.pendingHooks,
     codexEntries: [],
     storyFrameDocument,
+    openingContract,
     draft,
     rawResponse: 'raw-v2',
   }
@@ -255,7 +298,7 @@ function emitCompleteOutput(callbacks: StreamCallbacks, output: BookBibleDraftCo
   callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
 }
 
-function synopsisSubmissionFor(output: ArchitectOutputV2) {
+function synopsisSubmissionFor(output: ArchitectOutputV2): SynopsisSubmission {
   if (!output.synopsis) throw new Error('fixture requires a synopsis')
   return {
     text: output.synopsis,
@@ -265,6 +308,27 @@ function synopsisSubmissionFor(output: ArchitectOutputV2) {
       cheatMechanism: 'test',
       hook: 'test',
     },
+  }
+}
+
+function synopsisCandidateSetFor(submission: SynopsisSubmission): SynopsisCandidateSet {
+  return {
+    schemaVersion: 2,
+    candidates: [
+      { ...submission, id: 'A', presentation: 'scene' },
+      {
+        ...submission,
+        id: 'B',
+        presentation: 'progression',
+        text: `${submission.text} 成长路径版。`,
+      },
+      {
+        ...submission,
+        id: 'C',
+        presentation: 'reaction',
+        text: `${submission.text} 反应反差版。`,
+      },
+    ],
   }
 }
 
@@ -296,13 +360,27 @@ function makePipeline(
       callbacks: StreamCallbacks,
       resume?: unknown,
     ) => {
-      if (streamImpl) return streamImpl(input, callbacks, resume)
-      emitCompleteOutput(callbacks, output)
-      return output
+      const result = streamImpl
+        ? await streamImpl(input, callbacks, resume)
+        : (() => {
+            emitCompleteOutput(callbacks, output)
+            return output
+          })()
+      if (
+        typeof result === 'object'
+        && result !== null
+        && 'openingContract' in result
+        && result.openingContract
+      ) {
+        callbacks.onOpeningContractComplete?.(
+          result.openingContract as ArchitectOpeningContract,
+        )
+      }
+      return result
     }),
     generateSynopsis: vi.fn(async (input: unknown) => {
       if (synopsisImpl) return synopsisImpl(input)
-      return synopsisSubmissionFor(completeV2Output())
+      return synopsisCandidateSetFor(synopsisSubmissionFor(completeV2Output()))
     }),
     invokeFoundationReviewer: vi.fn(async () => mockReview()),
     // runWithActiveRun wires BookBible live stream hooks for quiet-timer UI.
@@ -578,7 +656,7 @@ describe('pipeline:stream-architect-cycle', () => {
 
   it('routes full V2 generation through Synopsis after Architect and ignores Architect copy', async () => {
     const architectOutput = completeV2Output()
-    const independentSynopsis = {
+    const independentSynopsis = synopsisCandidateSetFor({
       text: '独立 Synopsis Agent 生成的上架简介。',
       coverage: {
         titleExplanation: '独立 Synopsis Agent 生成的上架简介。',
@@ -586,7 +664,7 @@ describe('pipeline:stream-architect-cycle', () => {
         cheatMechanism: '独立 Synopsis Agent 生成的上架简介。',
         hook: '独立 Synopsis Agent 生成的上架简介。',
       },
-    }
+    })
     const pipeline = makePipeline(
       async (_input, callbacks) => {
         emitCompleteV2Output(callbacks, architectOutput)
@@ -610,7 +688,7 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(pipeline.generateSynopsis).toHaveBeenCalledTimes(1)
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual({
       ...architectOutput.draft,
-      synopsis: independentSynopsis.text,
+      synopsis: independentSynopsis.candidates[0].text,
     })
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).not.toEqual(
       expect.objectContaining({ synopsis: architectOutput.synopsis }),
@@ -620,7 +698,7 @@ describe('pipeline:stream-architect-cycle', () => {
   it('returns an explicit synopsis-only AI proposal without mutating the draft revision', async () => {
     const current = completeV2Output()
     const proposalText = '《城门之外》来自一座会抹去居民姓名的封闭城邦。主角必须在连续失踪案吞掉盟友之前找出改写名单的人；他手中的残印能短暂复原被篡改的记录，却会在每次使用时暴露位置。当名单提前出现他的名字，他必须决定公开真相还是保住仅剩的身份，而答案为何早在多年以前就被写下，仍藏在城门背后。'
-    const proposal = {
+    const proposal = synopsisCandidateSetFor({
       text: proposalText,
       coverage: {
         titleExplanation: '书名来自被封闭城邦抹去的身份',
@@ -628,7 +706,7 @@ describe('pipeline:stream-architect-cycle', () => {
         cheatMechanism: '残印复原记录但暴露位置',
         hook: '名字为何多年前已被写下',
       },
-    }
+    })
     const pipeline = makePipeline(undefined, async (input) => {
       expect(input).toEqual(expect.objectContaining({
         bookTitle: 'Test Book',
@@ -659,10 +737,7 @@ describe('pipeline:stream-architect-cycle', () => {
       baseRevision: 1,
     })
 
-    expect(result).toEqual({
-      text: proposalText,
-      coverage: proposal.coverage,
-    })
+    expect(result).toEqual(proposal)
     expect(pipeline.generateSynopsis).toHaveBeenCalledWith(
       expect.anything(),
       expect.any(AbortSignal),
@@ -674,7 +749,7 @@ describe('pipeline:stream-architect-cycle', () => {
   it('generates a synopsis proposal for a compatible old V2 revision that has no synopsis', async () => {
     const current = completeV2Output()
     const { synopsis: _missingSynopsis, ...legacyDraft } = current.draft
-    const proposed = synopsisSubmissionFor(completeV2Output())
+    const proposed = synopsisCandidateSetFor(synopsisSubmissionFor(completeV2Output()))
     const pipeline = makePipeline(undefined, async (input) => {
       expect(input).toEqual(expect.not.objectContaining({
         currentSynopsis: expect.anything(),
@@ -700,10 +775,7 @@ describe('pipeline:stream-architect-cycle', () => {
       baseRevision: 1,
     })
 
-    expect(result).toEqual({
-      text: proposed.text,
-      coverage: proposed.coverage,
-    })
+    expect(result).toEqual(proposed)
     expect(pipeline.streamArchitect).not.toHaveBeenCalled()
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(legacyDraft)
   })

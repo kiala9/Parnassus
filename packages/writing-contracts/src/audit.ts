@@ -14,6 +14,7 @@
  */
 
 import { z } from "zod";
+import { OpeningContractAssessmentSchema } from "./synopsis.js";
 import { AgentRefSchema, PromptRefSchema } from "./agent.js";
 import {
   ContinuityAuditEvidenceSchema,
@@ -232,6 +233,8 @@ export const AuditReportSchema = z.object({
   // Re-audit Strictness Fix: true ⇔ this report was deterministically
   // synthesized (targeted 核销, no auditor LLM call). Absent = real audit.
   synthesized: z.boolean().optional(),
+  /** Cumulative opening-contract assessment from memo-compliance. */
+  openingContractAssessments: z.array(OpeningContractAssessmentSchema).optional(),
 });
 
 export type Severity = z.infer<typeof SeveritySchema>;

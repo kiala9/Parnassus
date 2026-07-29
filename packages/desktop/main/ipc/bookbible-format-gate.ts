@@ -349,6 +349,9 @@ function gateV2Content(
     const content = FoundationDraftV2Schema.parse({
       schemaVersion: 2,
       ...(input.synopsis !== undefined ? { synopsis: input.synopsis } : {}),
+      ...(input.opening_contract !== undefined
+        ? { opening_contract: input.opening_contract }
+        : {}),
       story_frame: storyResult.canonical,
       volume_map: volumeResult.canonical,
       codex_entries: codexResult.document,

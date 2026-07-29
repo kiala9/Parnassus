@@ -270,6 +270,33 @@ describe("ComposerAgent — Subproject G output", () => {
     expect(result.ruleStack.diagnostic.length).toBeGreaterThan(0);
   });
 
+  it("carries due opening promises into Writer's package and hard rules", async () => {
+    const composer = new ComposerAgent();
+    const task = {
+      promiseId: "OP-CRISIS",
+      kind: "crisis" as const,
+      claim: "追杀必须在本章造成具体损失",
+      architectureRefs: ["story_frame.stakes"],
+      proofCriteria: ["同伴受伤或据点暴露"],
+      dueByChapter: 2,
+      targetStatus: "demonstrated" as const,
+      currentStatus: "introduced" as const,
+      due: false,
+      overdue: true,
+    };
+    const result = (await composer.invoke(
+      buildInput({ openingContractTasks: [task] }),
+      buildCtx(),
+    )) as ComposerOutput;
+
+    expect(result.contextPackage.openingContractTasks).toEqual([task]);
+    expect(result.ruleStack.hard.join("\n")).toContain(
+      "[简介契约:OP-CRISIS]",
+    );
+    expect(result.ruleStack.hard.join("\n")).toContain("已逾期");
+    expect(result.ruleStack.hard.join("\n")).toContain("同伴受伤或据点暴露");
+  });
+
   // RETIRE-b: the no-Codex 本格保密令 injection (renderSecretsForWriter fallback
   // in ruleStack.hard) is gone. Secrets now reach the Writer only through
   // writerCodexContext, so the two former tests that asserted on the runtime

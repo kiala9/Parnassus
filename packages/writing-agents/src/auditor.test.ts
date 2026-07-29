@@ -70,12 +70,16 @@ function cannedResponse(opts: {
     description: string;
   }>;
   summary?: string;
+  openingContractAssessments?: readonly Record<string, unknown>[];
 }): string {
   return JSON.stringify({
     passed: opts.passed,
     overall_score: opts.score ?? 80,
     issues: opts.issues ?? [],
     summary: opts.summary ?? "",
+    ...(opts.openingContractAssessments
+      ? { opening_contract_assessments: opts.openingContractAssessments }
+      : {}),
   });
 }
 
@@ -575,6 +579,63 @@ describe("AuditorAgent.invoke — merge", () => {
     const issue = report.issues.find((i) => i.id === "ps-evil");
     // Orchestrator overwrites: the issue's true module is prose-surface.
     expect(issue?.module).toBe("prose-surface");
+  });
+
+  it("turns an unmet due opening promise into a deterministic block issue", async () => {
+    const { ctx, provider } = buildHarness();
+    const sink = { bundle: "", tail: "", system: "" };
+    captureModule(
+      provider,
+      "auditor-memo-compliance",
+      sink,
+      cannedResponse({
+        passed: true,
+        openingContractAssessments: [{
+          promiseId: "OP-CHEAT",
+          status: "introduced",
+          evidence: "旧案簿在他手里发热",
+          rationale: "只出现，尚未用行动展示作用与代价",
+        }],
+      }),
+    );
+    const report = await new AuditorAgent().invoke(
+      buildInput({
+        profile: "memo-compliance",
+        modules: ["memo-compliance"],
+        openingContractTasks: [{
+          promiseId: "OP-CHEAT",
+          kind: "cheat-mechanism",
+          claim: "本章展示旧案簿的能力和代价",
+          architectureRefs: ["codex_entries.cheat"],
+          proofCriteria: ["能力实际生效", "代价同时发生"],
+          dueByChapter: 1,
+          targetStatus: "demonstrated",
+          currentStatus: "pending",
+          due: true,
+          overdue: false,
+        }],
+      }),
+      ctx,
+    );
+
+    expect(sink.tail).toContain("Architect 开篇契约专项核验");
+    expect(sink.tail).toContain("OP-CHEAT");
+    expect(report.passed).toBe(false);
+    expect(report.openingContractAssessments).toEqual([
+      expect.objectContaining({
+        promiseId: "OP-CHEAT",
+        status: "introduced",
+      }),
+    ]);
+    expect(report.issues).toEqual([
+      expect.objectContaining({
+        id: "opening-contract-OP-CHEAT",
+        severity: "block",
+        dimension: "简介契约",
+        module: "memo-compliance",
+        repairLevel: "replan_required",
+      }),
+    ]);
   });
 });
 

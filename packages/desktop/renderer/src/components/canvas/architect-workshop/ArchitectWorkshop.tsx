@@ -8,8 +8,9 @@ import {
 } from '@muses/writing-formats'
 import type {
   ArchitectCodexEntries,
+  SynopsisCandidateId,
+  SynopsisCandidateSet,
   SynopsisPhase,
-  SynopsisSubmission,
   SynopsisVersionSource,
   StoryFrameSemanticTarget,
   StoryFrameDocumentV2,
@@ -577,7 +578,12 @@ function ArchitectWorkshopBody({
 
   const [activeSection, setActiveSection] = useState<WorkshopDeckSection>('storyFrame')
   const [selectedCodexEntryId, setSelectedCodexEntryId] = useState<string | null>(null)
-  const [synopsisProposal, setSynopsisProposal] = useState<SynopsisSubmission | null>(null)
+  const [synopsisCandidateSet, setSynopsisCandidateSet] = useState<SynopsisCandidateSet | null>(null)
+  const [selectedSynopsisCandidateId, setSelectedSynopsisCandidateId] =
+    useState<SynopsisCandidateId>('A')
+  const synopsisProposal = synopsisCandidateSet?.candidates.find(
+    (candidate) => candidate.id === selectedSynopsisCandidateId,
+  ) ?? null
   const [synopsisAiBusy, setSynopsisAiBusy] = useState(false)
   const [synopsisAiError, setSynopsisAiError] = useState<string | null>(null)
 
@@ -1687,9 +1693,10 @@ function ArchitectWorkshopBody({
     )
 
   useEffect(() => {
-    setSynopsisProposal(null)
+    setSynopsisCandidateSet(activeDraft?.synopsisCandidates ?? null)
+    setSelectedSynopsisCandidateId('A')
     setSynopsisAiError(null)
-  }, [activeDraft?.index, viewerRevision])
+  }, [activeDraft?.index, activeDraft?.synopsisCandidates, viewerRevision])
 
   const canReviseSynopsisWithAi =
     !synopsisReadOnly
@@ -1707,12 +1714,13 @@ function ArchitectWorkshopBody({
     setSynopsisAiBusy(true)
     setSynopsisAiError(null)
     try {
-      const proposal = await pipeline.reviseBookSynopsis({
+      const candidates = await pipeline.reviseBookSynopsis({
         bookId,
         draftIndex: activeDraft.index,
         baseRevision: viewerRevision,
       })
-      setSynopsisProposal(proposal)
+      setSynopsisCandidateSet(candidates)
+      setSelectedSynopsisCandidateId('A')
     } catch (error) {
       setSynopsisAiError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -1745,7 +1753,7 @@ function ArchitectWorkshopBody({
       field: 'synopsis',
       value: synopsisProposal.text,
     })
-    setSynopsisProposal(null)
+    setSynopsisCandidateSet(null)
     setSynopsisAiError(null)
   }, [
     activeDraft,
@@ -2377,12 +2385,15 @@ function ArchitectWorkshopBody({
                               synopsisEditing={synopsisEditing}
                               synopsisReadOnly={synopsisReadOnly}
                               synopsisProposal={synopsisProposal}
+                              synopsisCandidateSet={synopsisCandidateSet}
+                              synopsisCandidateId={selectedSynopsisCandidateId}
+                              onSynopsisCandidateSelect={setSelectedSynopsisCandidateId}
                               synopsisAiBusy={synopsisAiBusy}
                               {...(canReviseSynopsisWithAi
                                 ? { onSynopsisAiRevise: handleReviseSynopsisWithAi }
                                 : {})}
                               onSynopsisProposalAccept={handleAcceptSynopsisProposal}
-                              onSynopsisProposalDismiss={() => setSynopsisProposal(null)}
+                              onSynopsisProposalDismiss={() => setSynopsisCandidateSet(null)}
                               onSynopsisEdit={() => handleToggleEdit('synopsis')}
                               onSynopsisChange={(value) => {
                                 if (
@@ -2391,7 +2402,7 @@ function ArchitectWorkshopBody({
                                 ) {
                                   return
                                 }
-                                setSynopsisProposal(null)
+                                setSynopsisCandidateSet(null)
                                 editDispatch({
                                   type: 'UPDATE_FIELD',
                                   field: 'synopsis',

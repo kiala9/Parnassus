@@ -95,6 +95,9 @@ export function finalizeArchitectDraft(
   ) {
     throw new Error('Foundation V2 requires a non-empty synopsis before finalization')
   }
+  if (v2Content && !v2Content.opening_contract) {
+    throw new Error('Foundation V2 requires an Architect opening contract before finalization')
+  }
   if (foundationVersion === 2 && input.expectedSynopsisVersion === undefined) {
     throw new Error('Foundation V2 finalization requires expectedSynopsisVersion')
   }
@@ -217,6 +220,7 @@ export function finalizeArchitectDraft(
         draftIndex: input.draftIndex,
         draftRevision: input.revision,
         createdAt,
+        openingContract: input.content.opening_contract!,
       })
     : undefined
 

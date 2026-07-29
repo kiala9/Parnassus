@@ -10,6 +10,7 @@ import {
   collectSectionMarkers,
   isArchitectOutputV2,
 } from "./architect.js";
+import { openingContractParams } from "./architect.tool-fixtures.js";
 
 /** Expose protected parseResponse for focused tests. */
 class ParseProbe extends ArchitectAgent {
@@ -209,6 +210,7 @@ const hooks = `| hook_id | description | type | status | startChapter | lastAdva
 | H002 | 旧剑 | promise | planted | 0 | 0 | 重铸 | mid-arc | false |  |
 | H003 | 债 | debt | planted | 0 | 0 | 还清 | near-term | false |  |
 `;
+const openingContract = JSON.stringify(openingContractParams, null, 2);
 
 function validCodex(): ReturnType<typeof major>[] {
   return [
@@ -229,6 +231,8 @@ function validV2Raw(codex: ReturnType<typeof major>[] = validCodex()): string {
     JSON.stringify(codex, null, 2),
     "=== SECTION: pending_hooks ===",
     hooks,
+    "=== SECTION: opening_contract ===",
+    openingContract,
   ].join("\n");
 }
 
@@ -437,6 +441,8 @@ describe("ArchitectAgent parse V1/V2", () => {
       JSON.stringify(validCodex()),
       "=== SECTION: pending_hooks ===",
       hooks,
+      "=== SECTION: opening_contract ===",
+      openingContract,
     ].join("\n");
     expect(() => probe.parse(swapped, 2)).toThrow(/SECTION order/);
   });
@@ -499,6 +505,8 @@ describe("ArchitectAgent parse V1/V2", () => {
       JSON.stringify(validCodex()),
       "=== SECTION: pending_hooks ===",
       hooks,
+      "=== SECTION: opening_contract ===",
+      openingContract,
     ].join("\n");
     const out = probe.parse(raw, 2);
     expect(out.foundationVersion).toBe(2);
@@ -517,12 +525,12 @@ describe("ArchitectAgent parse V1/V2", () => {
     expect(() => probe.parse(withPreamble, 2)).toThrow(/preamble/);
   });
 
-  it("V2 rejects non-contract trailing after pending_hooks", () => {
-    // Trailing freeform absorbed into last section body; hook codec must reject.
+  it("V2 rejects non-contract trailing after opening_contract", () => {
+    // Trailing freeform is absorbed into the last JSON body and must reject.
     const withTrailing =
       validV2Raw() + "\n\nExtra prose after the hook table that is not contract.\n";
     expect(() => probe.parse(withTrailing, 2)).toThrow(
-      /pending_hooks|Hook|canonical|column|unmarked/i,
+      /opening_contract|JSON|unmarked/i,
     );
   });
 
@@ -557,6 +565,8 @@ describe("ArchitectAgent parse V1/V2", () => {
       "```",
       "=== SECTION: pending_hooks ===",
       hooks,
+      "=== SECTION: opening_contract ===",
+      openingContract,
     ].join("\n");
     expect(() => probe.parse(fenced, 2)).toThrow(/bare JSON array|markdown code fences/);
 
@@ -569,6 +579,8 @@ describe("ArchitectAgent parse V1/V2", () => {
       "```text\n[]\n```",
       "=== SECTION: pending_hooks ===",
       hooks,
+      "=== SECTION: opening_contract ===",
+      openingContract,
     ].join("\n");
     expect(() => probe.parse(textFence, 2)).toThrow(/bare JSON array|markdown code fences/);
   });
@@ -588,6 +600,8 @@ describe("ArchitectAgent parse V1/V2", () => {
       "not-json",
       "=== SECTION: pending_hooks ===",
       hooks,
+      "=== SECTION: opening_contract ===",
+      openingContract,
     ].join("\n");
     expect(() => probe.parse(raw, 2)).toThrow(/codex_entries/);
   });
@@ -600,6 +614,8 @@ describe("ArchitectAgent parse V1/V2", () => {
       volumeMap,
       "=== SECTION: pending_hooks ===",
       hooks,
+      "=== SECTION: opening_contract ===",
+      openingContract,
     ].join("\n");
     expect(() => probe.parse(raw, 2)).toThrow(/codex_entries/);
   });
@@ -629,6 +645,8 @@ describe("ArchitectAgent parse V1/V2", () => {
       JSON.stringify(validCodex()),
       "=== SECTION: pending_hooks ===",
       hooks,
+      "=== SECTION: opening_contract ===",
+      openingContract,
     ].join("\n");
     expect(() => probe.parse(raw, 2)).toThrow(/validation failed|protagonistEntryId/);
   });
@@ -659,6 +677,8 @@ describe("ArchitectAgent parse V1/V2", () => {
       JSON.stringify(validCodex()),
       "=== SECTION: pending_hooks ===",
       hooks,
+      "=== SECTION: opening_contract ===",
+      openingContract,
     ].join("\n");
     expect(() => probe.parse(rawRole, 2)).toThrow(/role=protagonist/);
 
@@ -700,6 +720,8 @@ describe("ArchitectAgent parse V1/V2", () => {
       JSON.stringify(codexWrongKind),
       "=== SECTION: pending_hooks ===",
       hooks,
+      "=== SECTION: opening_contract ===",
+      openingContract,
     ].join("\n");
     expect(() => probe.parse(rawKind, 2)).toThrow(/kind=character/);
   });

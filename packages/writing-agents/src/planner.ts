@@ -3,7 +3,10 @@
  * sections). Output mirrors InkOS planner's PLANNER_MEMO_SYSTEM_PROMPT.
  */
 
-import type { AgentName } from "@muses/writing-contracts";
+import type {
+  AgentName,
+  OpeningContractTask,
+} from "@muses/writing-contracts";
 import type { AgentContext } from "@muses/writing-core";
 import { BaseAgent, extractFrontmatterAndBody } from "./base.js";
 
@@ -19,6 +22,11 @@ export interface PlannerInput {
   readonly isGoldenOpening?: boolean;
   readonly wordBudget?: number;
   readonly userContext?: string;
+  /**
+   * Architect-owned opening promises for this chapter. Due/overdue promises
+   * are non-optional memo tasks; future promises remain planning context.
+   */
+  readonly openingContractTasks?: readonly OpeningContractTask[];
 }
 
 export interface PlannerOutput {
@@ -46,6 +54,29 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
       `# 第 ${input.chapterNumber} 章 memo 请求`,
       ``,
     ];
+    if (input.openingContractTasks && input.openingContractTasks.length > 0) {
+      lines.push(
+        `## Architect 开篇契约（不得被本章指令取消）`,
+        `以下条目绑定当前 Architect revision。到期或逾期项必须成为本章可定位、可审计的正文任务；不能只在 memo 中复述。`,
+      );
+      for (const task of input.openingContractTasks) {
+        const timing = task.overdue
+          ? `逾期（原定第 ${task.dueByChapter} 章）`
+          : task.due
+            ? `本章到期`
+            : `最迟第 ${task.dueByChapter} 章`;
+        lines.push(
+          `- [${task.promiseId}] ${timing}；当前 ${task.currentStatus} → 目标 ${task.targetStatus}`,
+          `  - 契约：${task.claim}`,
+          `  - 正文证据：${task.proofCriteria.join("；")}`,
+          `  - Architect 引用：${task.architectureRefs.join(", ")}`,
+        );
+      }
+      lines.push(
+        `在 memo 的任务/场景安排中保留 promiseId。对“本章到期”与“逾期”项明确落在哪个场景、用什么正文事件完成；不得改期、删项或把解释责任推给后续章。`,
+        ``,
+      );
+    }
     if (input.userContext) {
       lines.push(`## 本章用户指令（最高优先级）`, input.userContext, ``);
     }

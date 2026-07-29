@@ -18,6 +18,8 @@ import {
   type ReactNode,
 } from 'react'
 import type {
+  SynopsisCandidateId,
+  SynopsisCandidateSet,
   SynopsisSubmission,
   StoryFrameCard,
   StoryFrameCardId,
@@ -196,12 +198,15 @@ export interface StoryFrameV2BoardProps {
   readonly synopsisEditing?: boolean
   readonly synopsisReadOnly?: boolean
   readonly synopsisProposal?: SynopsisSubmission | null
+  readonly synopsisCandidateSet?: SynopsisCandidateSet | null
+  readonly synopsisCandidateId?: SynopsisCandidateId
   readonly synopsisAiBusy?: boolean
   readonly onSynopsisEdit?: () => void
   readonly onSynopsisChange?: (value: string) => void
   readonly onSynopsisAiRevise?: () => void
   readonly onSynopsisProposalAccept?: () => void
   readonly onSynopsisProposalDismiss?: () => void
+  readonly onSynopsisCandidateSelect?: (id: SynopsisCandidateId) => void
   /** Only fired for complete documents when not readOnly/disabled. */
   readonly onChange?: (next: StoryFrameDocumentV2) => void
   readonly onFieldFocus?: (target: StoryFrameSemanticTarget) => void
@@ -271,12 +276,15 @@ function SynopsisPanel(props: {
   editing: boolean
   readOnly: boolean
   proposal?: SynopsisSubmission | null
+  candidateSet?: SynopsisCandidateSet | null
+  candidateId?: SynopsisCandidateId
   aiBusy?: boolean
   onEdit?: () => void
   onChange?: (value: string) => void
   onAiRevise?: () => void
   onProposalAccept?: () => void
   onProposalDismiss?: () => void
+  onCandidateSelect?: (id: SynopsisCandidateId) => void
 }): JSX.Element {
   const coverage = props.agentValidated
     ? {
@@ -346,7 +354,7 @@ function SynopsisPanel(props: {
         />
       ) : (
         <p className="sf-v2-synopsis-copy">
-          {props.text.trim() || '尚无简介。可由作者补写，或在完整重生成时由 Architect 提交候选。'}
+          {props.text.trim() || '尚无简介。可由作者补写，或在 Architect 定稿后交给简介 Agent 生成候选。'}
         </p>
       )}
 
@@ -354,8 +362,8 @@ function SynopsisPanel(props: {
         <div className="sf-v2-synopsis-proposal" role="region" aria-label="AI 简介修订提案">
           <div className="sf-v2-synopsis-proposal-head">
             <div>
-              <strong>AI 修订提案</strong>
-              <span>尚未写入当前版本</span>
+              <strong>AI 简介候选</strong>
+              <span>同一份开篇契约 · 三种呈现入口</span>
             </div>
             <div>
               {props.onProposalDismiss ? (
@@ -372,6 +380,23 @@ function SynopsisPanel(props: {
               ) : null}
             </div>
           </div>
+          {props.candidateSet ? (
+            <div className="sf-v2-synopsis-candidate-tabs" role="tablist" aria-label="简介候选">
+              {props.candidateSet.candidates.map((candidate) => (
+                <button
+                  key={candidate.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={props.candidateId === candidate.id}
+                  data-active={props.candidateId === candidate.id ? 'true' : 'false'}
+                  onClick={() => props.onCandidateSelect?.(candidate.id)}
+                >
+                  <b>{candidate.id}</b>
+                  <span>{SYNOPSIS_PRESENTATION_LABELS[candidate.presentation]}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
           <div className="sf-v2-synopsis-compare">
             <div>
               <span>当前版</span>
@@ -406,6 +431,14 @@ function SynopsisPanel(props: {
     </section>
   )
 }
+
+const SYNOPSIS_PRESENTATION_LABELS = {
+  scene: '事件切入',
+  progression: '成长路径',
+  reaction: '反应反差',
+  interface: '能力界面',
+  compact: '极简高概念',
+} as const
 
 export function isStoryFramePartialDocument(
   doc: StoryFrameBoardDocument,
@@ -961,12 +994,15 @@ export function StoryFrameV2Board({
   synopsisEditing = false,
   synopsisReadOnly = false,
   synopsisProposal = null,
+  synopsisCandidateSet = null,
+  synopsisCandidateId = 'A',
   synopsisAiBusy = false,
   onSynopsisEdit,
   onSynopsisChange,
   onSynopsisAiRevise,
   onSynopsisProposalAccept,
   onSynopsisProposalDismiss,
+  onSynopsisCandidateSelect,
   onChange,
   onFieldFocus,
   activeCardId,
@@ -1286,6 +1322,8 @@ export function StoryFrameV2Board({
                 editing={synopsisEditing}
                 readOnly={synopsisReadOnly}
                 proposal={synopsisProposal}
+                candidateSet={synopsisCandidateSet}
+                candidateId={synopsisCandidateId}
                 aiBusy={synopsisAiBusy}
                 {...(synopsisSource ? { source: synopsisSource } : {})}
                 {...(synopsisVersion !== undefined ? { version: synopsisVersion } : {})}
@@ -1297,6 +1335,9 @@ export function StoryFrameV2Board({
                   : {})}
                 {...(onSynopsisProposalDismiss
                   ? { onProposalDismiss: onSynopsisProposalDismiss }
+                  : {})}
+                {...(onSynopsisCandidateSelect
+                  ? { onCandidateSelect: onSynopsisCandidateSelect }
                   : {})}
               />
               {orderedCards.map((card) => {

@@ -1,6 +1,8 @@
 import {
+  ArchitectOpeningContractSchema,
   ArchitectCodexEntriesSchema,
   StoryFrameDocumentV2Schema,
+  type ArchitectOpeningContract,
   type StoryFrameDocumentV2,
 } from "@muses/writing-contracts";
 import {
@@ -15,6 +17,7 @@ import {
   type ToolOutcome,
 } from "../define-tool.js";
 import { submitCodexEntriesTool } from "./codex-entries-tool.js";
+import { submitOpeningContractTool } from "./opening-contract-tool.js";
 import { submitPendingHooksTool } from "./pending-hooks-tool.js";
 import { submitStoryFrameTool } from "./story-frame-tool.js";
 import { submitVolumeMapTool } from "./volume-map-tool.js";
@@ -24,19 +27,22 @@ export interface FoundationDraftParts {
   readonly volume_map?: string;
   readonly codex_entries?: readonly unknown[];
   readonly pending_hooks?: string;
+  readonly opening_contract?: ArchitectOpeningContract;
 }
 
 export type ArchitectSectionName =
   | "story_frame"
   | "volume_map"
   | "codex_entries"
-  | "pending_hooks";
+  | "pending_hooks"
+  | "opening_contract";
 
 export const ARCHITECT_SECTION_ORDER = [
   "story_frame",
   "volume_map",
   "codex_entries",
   "pending_hooks",
+  "opening_contract",
 ] as const;
 
 export const TOOL_NAME_BY_SECTION = {
@@ -44,6 +50,7 @@ export const TOOL_NAME_BY_SECTION = {
   volume_map: submitVolumeMapTool.name,
   codex_entries: submitCodexEntriesTool.name,
   pending_hooks: submitPendingHooksTool.name,
+  opening_contract: submitOpeningContractTool.name,
 } as const satisfies Record<ArchitectSectionName, string>;
 
 export const SECTION_BY_TOOL_NAME: Readonly<Record<string, ArchitectSectionName>> =
@@ -56,6 +63,7 @@ export const architectTools: readonly MusesTool<any, any>[] = [
   submitVolumeMapTool,
   submitCodexEntriesTool,
   submitPendingHooksTool,
+  submitOpeningContractTool,
 ];
 
 function parseFailure(
@@ -126,7 +134,24 @@ export function validateFoundationAssembly(
     );
   }
 
-  if (frame === undefined || !parsedEntries.success) {
+  const parsedOpeningContract = ArchitectOpeningContractSchema.safeParse(
+    parts.opening_contract,
+  );
+  if (!parsedOpeningContract.success) {
+    errors.push(
+      parseFailure(
+        "opening_contract",
+        submitOpeningContractTool.name,
+        parsedOpeningContract.error,
+      ),
+    );
+  }
+
+  if (
+    frame === undefined
+    || !parsedEntries.success
+    || !parsedOpeningContract.success
+  ) {
     return { ok: false, errors: errors.slice(0, 5), totalErrors: errors.length };
   }
 
@@ -154,6 +179,27 @@ export function validateFoundationAssembly(
         fix: `在 codex_entries 里补一条 id=${id} 的 character，或改掉这个对手 id`,
       });
     }
+  });
+
+  const knownRefRoots = new Set([
+    "story_frame",
+    "volume_map",
+    "codex_entries",
+    "pending_hooks",
+  ]);
+  parsedOpeningContract.data.promises.forEach((promise, promiseIndex) => {
+    promise.architectureRefs.forEach((reference, referenceIndex) => {
+      const root = reference.split(/[.[\]]/, 1)[0];
+      if (!root || !knownRefRoots.has(root)) {
+        errors.push({
+          path:
+            `opening_contract.promises[${promiseIndex}].architectureRefs[${referenceIndex}]`,
+          expected: "指向本 foundation revision 的结构引用",
+          got: reference,
+          fix: "引用 story_frame / volume_map / codex_entries / pending_hooks 中的真实字段",
+        });
+      }
+    });
   });
 
   if (errors.length > 0) {

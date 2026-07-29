@@ -1,4 +1,5 @@
 import type {
+  ArchitectOpeningContract,
   StoryFrameSemanticTarget,
   SynopsisSubmission,
 } from "@muses/writing-contracts";
@@ -39,6 +40,8 @@ export interface StoryFrameFieldCheckpoint {
 
 export interface SectionBoundaryDetectorCallbacks {
   onSectionComplete: (checkpoint: SectionCheckpoint) => void;
+  /** V2 Architect metadata; deliberately not a Workshop section/tab. */
+  onOpeningContractComplete?: (contract: ArchitectOpeningContract) => void;
   onPartialUpdate: (
     field: EditableField,
     buffer: string,

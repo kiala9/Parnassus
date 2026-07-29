@@ -9,8 +9,9 @@
 
 import type {
   AgentName,
+  ArchitectOpeningContract,
   ArchitectCodexEntries,
-  SynopsisSubmission,
+  SynopsisCandidateSet,
   StoryFrameDocumentV2,
   VolumeMapVolumeV1,
 } from "@muses/writing-contracts";
@@ -22,7 +23,7 @@ import { runToolLoop } from "@muses/writing-core";
 import {
   renderToolOutcome,
   runTool,
-  submitSynopsisTool,
+  submitSynopsisCandidatesTool,
   toPiAiTool,
 } from "@muses/writing-tools";
 import { apiSupportsTools } from "./architect-tool-capability.js";
@@ -35,6 +36,7 @@ export interface SynopsisInput {
   readonly currentSynopsis?: string;
   readonly instruction?: string;
   readonly storyFrameDocument: StoryFrameDocumentV2;
+  readonly openingContract: ArchitectOpeningContract;
   readonly openingVolume: VolumeMapVolumeV1;
   readonly codexEntries: ArchitectCodexEntries;
 }
@@ -43,8 +45,25 @@ type PublicSynopsisCodexEntry = Readonly<Record<string, unknown>>;
 
 function compactPublicSynopsisCodex(
   entries: ArchitectCodexEntries,
+  contract: ArchitectOpeningContract,
 ): readonly PublicSynopsisCodexEntry[] {
+  const referencedIds = new Set(
+    entries
+      .filter((entry) =>
+        contract.promises.some((promise) =>
+          promise.architectureRefs.some((reference) => reference.includes(entry.id)),
+        ),
+      )
+      .map((entry) => entry.id),
+  );
   return entries.flatMap((entry): PublicSynopsisCodexEntry[] => {
+    if (
+      !referencedIds.has(entry.id)
+      && entry.kind !== "cheat"
+      && !(entry.kind === "character" && entry.data.role === "protagonist")
+    ) {
+      return [];
+    }
     const base = {
       kind: entry.kind,
       name: entry.name,
@@ -90,7 +109,7 @@ function compactPublicSynopsisCodex(
   });
 }
 
-export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> {
+export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet> {
   override readonly name: AgentName = "synopsis";
 
   protected override buildUserMessage(input: SynopsisInput): string {
@@ -104,16 +123,22 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> 
       emotionalArc: input.openingVolume.emotionalArc,
       objective: input.openingVolume.objective,
       keyResults: input.openingVolume.keyResults,
-      bridgePromise: input.openingVolume.bridgePromise,
     };
-    const publicCodex = compactPublicSynopsisCodex(input.codexEntries);
+    const publicCodex = compactPublicSynopsisCodex(
+      input.codexEntries,
+      input.openingContract,
+    );
     return [
-      `请只为《${input.bookTitle}》${input.currentSynopsis?.trim() ? "修订" : "生成"}一段可直接上架的中文网文简介。`,
+      `请为《${input.bookTitle}》${input.currentSynopsis?.trim() ? "修订" : "生成"} A/B/C 三个可直接上架的中文网文简介候选。`,
       "",
       "## 书籍元信息",
       `- 书名：${input.bookTitle}`,
       `- 题材：${input.genre}`,
       `- 平台：${input.platform}`,
+      "",
+      `## 当前 Architect revision 的开篇契约（第 1-${input.openingContract.endChapter} 章）`,
+      "所有公开承诺必须来自这里；presentation 可以不同，但不得更改事实、强度或兑现期限。",
+      JSON.stringify(input.openingContract, null, 2),
       "",
       "## 当前选中 Bible revision 的开篇 Story Frame",
       "以下只含前三张公开卡；不要补写终局答案。",
@@ -141,16 +166,19 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> 
           ]
         : []),
       "",
-      "只调用 submit_synopsis。coverage 四项必须逐字复制 text 中的连续原句；不要提交 Story Frame、卷纲、Codex 或伏笔。",
+      "只调用 submit_synopsis_candidates。A/B/C 必须使用不同 presentation 和不同文案结构；每版 coverage 四项逐字复制该版 text 中的连续片段。",
     ].join("\n");
   }
 
-  protected override parseResponse(raw: string): SynopsisSubmission {
+  protected override parseResponse(raw: string): SynopsisCandidateSet {
     return this.parseSubmission(raw);
   }
 
-  private parseSubmission(raw: string): SynopsisSubmission {
-    const outcome = runTool(submitSynopsisTool, extractJsonObject(raw));
+  private parseSubmission(raw: string): SynopsisCandidateSet {
+    const outcome = runTool(
+      submitSynopsisCandidatesTool,
+      extractJsonObject(raw),
+    );
     if (!outcome.ok) {
       throw new Error(`Synopsis validation failed:\n${renderToolOutcome(outcome)}`);
     }
@@ -160,7 +188,7 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> 
   override async invoke(
     input: SynopsisInput,
     ctx: AgentContext,
-  ): Promise<SynopsisSubmission> {
+  ): Promise<SynopsisCandidateSet> {
     const prompt = this.loadOwnPrompt();
     const messages: AgentMessage[] = [
       { role: "system", content: prompt.systemPrompt },
@@ -173,7 +201,7 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> 
 
     let lastFailureDetail = "";
     const validateSubmission = (rawArgs: unknown) => {
-      const outcome = runTool(submitSynopsisTool, rawArgs);
+      const outcome = runTool(submitSynopsisCandidatesTool, rawArgs);
       if (!outcome.ok) {
         lastFailureDetail = renderToolOutcome(outcome);
       }
@@ -189,17 +217,17 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> 
         ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
         messages,
         route: ctx.route,
-        tools: [toPiAiTool(submitSynopsisTool)],
+        tools: [toPiAiTool(submitSynopsisCandidatesTool)],
         ...(ctx.alternateRoutes !== undefined && ctx.alternateRoutes.length > 0
           ? { alternateRoutes: ctx.alternateRoutes }
           : {}),
         ...(ctx.signal ? { signal: ctx.signal } : {}),
       },
       executeTool: (call) => {
-        if (call.name !== submitSynopsisTool.name) {
+        if (call.name !== submitSynopsisCandidatesTool.name) {
           return {
             ok: false,
-            content: `ERROR: only ${submitSynopsisTool.name} is available`,
+            content: `ERROR: only ${submitSynopsisCandidatesTool.name} is available`,
           };
         }
         const outcome = validateSubmission(call.arguments);
@@ -209,7 +237,7 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> 
         };
       },
       termination: "finish-tool",
-      finishToolName: submitSynopsisTool.name,
+      finishToolName: submitSynopsisCandidatesTool.name,
       maxRounds: 6,
       maxToolErrors: 2,
       maxValidationNudges: 2,
@@ -217,11 +245,13 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> 
       validateFinal: (_content, trace) => {
         const call = trace.rounds
           .at(-1)
-          ?.toolCalls.find((candidate) => candidate.name === submitSynopsisTool.name);
+          ?.toolCalls.find(
+            (candidate) => candidate.name === submitSynopsisCandidatesTool.name,
+          );
         if (!call) {
           return {
             status: "nudge" as const,
-            message: `必须调用 ${submitSynopsisTool.name}，不要只输出文字。`,
+            message: `必须调用 ${submitSynopsisCandidatesTool.name}，不要只输出文字。`,
           };
         }
         const outcome = validateSubmission(call.args);
@@ -229,7 +259,7 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> 
         return {
           status: "nudge" as const,
           message: [
-            "这段还不能作为网文简介收下。按下面的工具校验逐项修正后，重新调用 submit_synopsis：",
+            "这组三候选还不能收下。按下面的工具校验逐项修正后，重新调用 submit_synopsis_candidates：",
             renderToolOutcome(outcome),
           ].join("\n"),
         };
@@ -266,7 +296,7 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> 
   private async invokeTextFallback(
     initialMessages: readonly AgentMessage[],
     ctx: AgentContext,
-  ): Promise<SynopsisSubmission> {
+  ): Promise<SynopsisCandidateSet> {
     const messages: AgentMessage[] = [...initialMessages];
     let lastFailureDetail = "";
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -314,7 +344,7 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisSubmission> 
           {
             role: "user",
             content: [
-              "这段还不能作为网文简介收下。按下面的校验修正后，只输出新的 submit_synopsis 参数 JSON 对象，不加 Markdown 或说明文字：",
+              "这组三候选还不能收下。按下面的校验修正后，只输出新的 submit_synopsis_candidates 参数 JSON 对象，不加 Markdown 或说明文字：",
               lastFailureDetail,
             ].join("\n"),
           },

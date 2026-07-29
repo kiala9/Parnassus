@@ -18,6 +18,7 @@ import type {
   SectionCheckpoint,
   StoryFrameFieldCheckpoint,
 } from './section-boundary-detector'
+import { openingContractParams } from './architect.tool-fixtures'
 
 const ARCHITECT_INPUT: ArchitectInput = {
   bookTitle: 'Test Book',
@@ -225,6 +226,8 @@ function completeV2Output(): string {
     JSON.stringify(codex, null, 2),
     '=== SECTION: pending_hooks ===',
     hooksV2,
+    '=== SECTION: opening_contract ===',
+    JSON.stringify(openingContractParams, null, 2),
   ].join('\n')
 }
 

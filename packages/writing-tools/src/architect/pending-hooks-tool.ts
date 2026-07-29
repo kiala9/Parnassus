@@ -79,6 +79,7 @@ export const submitPendingHooksTool = defineTool({
         ok: true,
         value: serializeHookDocument(hooks),
         accepted: "pending_hooks",
+        next: "opening_contract",
       };
     } catch (error) {
       return serializerErrorOutcome("pending_hooks", error);

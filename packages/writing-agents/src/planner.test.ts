@@ -65,6 +65,28 @@ describe("PlannerAgent.buildUserMessage", () => {
     expect(msg).toContain("Codex 规划约束");
     expect(msg).toContain("不得越化境");
   });
+
+  it("turns due Architect opening promises into non-optional memo tasks", () => {
+    const msg = builder.buildUserMessage(baseInput({
+      openingContractTasks: [{
+        promiseId: "OP-CHEAT",
+        kind: "cheat-mechanism",
+        claim: "本章必须用行动展示能力边界",
+        architectureRefs: ["codex_entries.cheat"],
+        proofCriteria: ["能力实际生效", "代价同时发生"],
+        dueByChapter: 5,
+        targetStatus: "demonstrated",
+        currentStatus: "introduced",
+        due: true,
+        overdue: false,
+      }],
+    }));
+
+    expect(msg).toContain("Architect 开篇契约");
+    expect(msg).toContain("[OP-CHEAT] 本章到期");
+    expect(msg).toContain("不得改期、删项");
+    expect(msg).toContain("能力实际生效；代价同时发生");
+  });
 });
 
 describe("PlannerAgent.parseResponse", () => {

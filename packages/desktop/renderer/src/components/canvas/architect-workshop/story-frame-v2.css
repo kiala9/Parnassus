@@ -181,6 +181,45 @@
   color: var(--brand-hover);
 }
 
+.sf-v2-synopsis-candidate-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sf-v2-synopsis-candidate-tabs button {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+  color: var(--text-4);
+  text-align: left;
+}
+
+.sf-v2-synopsis-candidate-tabs button[data-active='true'] {
+  border-color: color-mix(in srgb, var(--brand) 58%, var(--border));
+  background: color-mix(in srgb, var(--brand) 11%, var(--surface-2));
+  color: var(--text-2);
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+
+.sf-v2-synopsis-candidate-tabs b {
+  color: var(--brand-hover);
+  font: 650 11px/1 var(--font-mono);
+}
+
+.sf-v2-synopsis-candidate-tabs span {
+  overflow: hidden;
+  font: 500 10px/1.1 var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sf-v2-synopsis-compare {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

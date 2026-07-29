@@ -5,6 +5,7 @@
  * V2: schemaVersion 2 + only story_frame, volume_map, codex_entries, pending_hooks.
  */
 import { z } from "zod";
+import { ArchitectOpeningContractSchema } from "./synopsis.js";
 import {
   CharacterCodexDataSchema,
   CheatCodexDataSchema,
@@ -105,7 +106,8 @@ export const ArchitectCodexEntriesSchema = z.array(ArchitectCodexEntryInputSchem
 export type ArchitectCodexEntries = z.infer<typeof ArchitectCodexEntriesSchema>;
 
 /**
- * V2 foundation — exact four structural section keys + schemaVersion: 2.
+ * V2 foundation — four canonical document sections plus Architect-owned
+ * opening contract metadata.
  *
  * `synopsis` is optional on read for persisted V2 compatibility. New
  * Architect output and finalization enforce a non-empty synopsis separately.
@@ -114,6 +116,7 @@ export const FoundationDraftV2Schema = z
   .object({
     schemaVersion: z.literal(2),
     synopsis: z.string().optional(),
+    opening_contract: ArchitectOpeningContractSchema.optional(),
     story_frame: z.string(),
     volume_map: z.string(),
     codex_entries: ArchitectCodexEntriesSchema,

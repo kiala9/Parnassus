@@ -57,6 +57,7 @@ import type {
   FoundationDraft,
   FoundationDraftV1,
   FoundationDraftV2,
+  SynopsisCandidateSet,
   SynopsisPhase,
   SynopsisProposal,
   SynopsisSubmission,
@@ -718,6 +719,12 @@ export interface BookBibleDraft {
   sectionBuffers?: Partial<Record<WorkshopSectionId, string>>
   /** True when a generating draft has a sidecar but no active run. */
   stalled?: boolean
+  /**
+   * Transient A/B/C review material produced by the standalone Synopsis Agent.
+   * Cleared once a revision is finalized; it is not part of canonical synopsis
+   * history.
+   */
+  synopsisCandidates?: SynopsisCandidateSet
 }
 
 // Add near the BookBibleDraft definitions:
@@ -1667,7 +1674,7 @@ export interface IpcResponse {
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
   'pipeline:stream-architect-cycle': { draftIndex: number }
-  'pipeline:revise-book-synopsis': SynopsisSubmission
+  'pipeline:revise-book-synopsis': SynopsisCandidateSet
   'pipeline:resume-architect': { draftIndex: number }
   'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }

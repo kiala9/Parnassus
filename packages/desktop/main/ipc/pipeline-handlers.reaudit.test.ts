@@ -1,4 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,6 +27,7 @@ import {
   serializeVolumeMapDocument,
 } from '@muses/writing-formats'
 import type {
+  ArchitectOpeningContract,
   CandidateToken,
   ChapterSummary,
   CheckpointProductKind,
@@ -35,6 +43,7 @@ import type {
   StoryConflictWarning,
 } from '@muses/writing-contracts'
 import { isFoundationV2Content } from '../../shared/bookbible-draft-content'
+import { SynopsisStore } from '../book/synopsis-store'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
   BookBibleDraft,
@@ -233,6 +242,50 @@ function v2ContentFixture(): BookBibleDraftContentV2 {
   })
   return {
     schemaVersion: 2,
+    synopsis: '《城门之外》写的是一座会抹去居民姓名的封闭城邦。林岚必须在连续失踪案吞掉同伴之前公开真相；他手中的旧印能短暂复原被篡改的记录，却会暴露自己的位置。当名单提前出现他的姓名，他必须决定保住身份还是推开城门，而答案为何早已写好仍无人知道。',
+    opening_contract: {
+      schemaVersion: 1,
+      startChapter: 1,
+      endChapter: 3,
+      promises: [
+        {
+          id: 'title',
+          kind: 'title-explanation',
+          claim: '城门内外的身份边界解释书名',
+          architectureRefs: ['story_frame.cards[2].frontstage'],
+          proofCriteria: ['正文把城门与被抹去身份直接关联'],
+          dueByChapter: 1,
+          targetStatus: 'introduced',
+        },
+        {
+          id: 'crisis',
+          kind: 'crisis',
+          claim: '失踪案直接威胁主角与同伴',
+          architectureRefs: ['story_frame.cards[1].stakes'],
+          proofCriteria: ['正文让失踪威胁成为现实压力'],
+          dueByChapter: 1,
+          targetStatus: 'demonstrated',
+        },
+        {
+          id: 'cheat',
+          kind: 'cheat-mechanism',
+          claim: '旧印能复原记录并暴露位置',
+          architectureRefs: ['codex_entries[0]'],
+          proofCriteria: ['正文实际使用一次旧印'],
+          dueByChapter: 2,
+          targetStatus: 'demonstrated',
+        },
+        {
+          id: 'hook',
+          kind: 'serial-hook',
+          claim: '名单提前写有主角姓名',
+          architectureRefs: ['pending_hooks.H001'],
+          proofCriteria: ['正文展示名单上的姓名'],
+          dueByChapter: 3,
+          targetStatus: 'established',
+        },
+      ],
+    },
     story_frame: storyFrame,
     volume_map: validVolumeMapFixture(),
     codex_entries: [
@@ -2355,6 +2408,50 @@ const fullChapterAuditReport = {
   },
 }
 
+const openingContract: ArchitectOpeningContract = {
+  schemaVersion: 1,
+  startChapter: 1,
+  endChapter: 3,
+  promises: [
+    {
+      id: 'opening:title',
+      kind: 'title-explanation',
+      claim: '书名意象必须在开篇成为可理解的故事事实',
+      architectureRefs: ['story_frame.theme_tone'],
+      proofCriteria: ['正文给出书名意象及其案件含义'],
+      dueByChapter: 1,
+      targetStatus: 'introduced',
+    },
+    {
+      id: 'opening:crisis',
+      kind: 'crisis',
+      claim: '主角必须在敌人夺权前公开真相',
+      architectureRefs: ['story_frame.conflict_stakes'],
+      proofCriteria: ['正文明确失败后果与迫近时限'],
+      dueByChapter: 1,
+      targetStatus: 'established',
+    },
+    {
+      id: 'opening:cheat',
+      kind: 'cheat-mechanism',
+      claim: '能力可以识别伪造痕迹，但每次使用都会暴露位置',
+      architectureRefs: ['codex:cheat:trace-sight'],
+      proofCriteria: ['正文展示识破痕迹', '正文展示暴露位置的代价'],
+      dueByChapter: 2,
+      targetStatus: 'demonstrated',
+    },
+    {
+      id: 'opening:hook',
+      kind: 'serial-hook',
+      claim: '失踪证人的身份与立场持续构成追读悬念',
+      architectureRefs: ['pending_hooks.H001'],
+      proofCriteria: ['章末留下证人身份或立场的未决问题'],
+      dueByChapter: 3,
+      targetStatus: 'introduced',
+    },
+  ],
+}
+
 function auditWithIssues(passed: boolean) {
   return {
     ...fullChapterAuditReport,
@@ -3189,6 +3286,16 @@ async function registerFullChapterBook(
   },
   codexStore?: FullChapterCodexStore,
 ): Promise<void> {
+  const bookJsonPath = join(root, '.swarm', 'book.json')
+  if (!existsSync(bookJsonPath)) {
+    mkdirSync(join(root, '.swarm'), { recursive: true })
+    writeFileSync(bookJsonPath, `${JSON.stringify({
+      id: bookId,
+      title: '测试书籍',
+      synopsis: '这是一份已由作者确认并随 BookBible 定稿发布的测试简介。',
+      createdAt: '2026-07-01T00:00:00.000Z',
+    }, null, 2)}\n`, 'utf8')
+  }
   registerPipelineHandlers(fakeIpcMain, {
     broadcast: fakeBroadcast,
     ...(outlineHandlers ? { outlineHandlers: outlineHandlers as never } : {}),
@@ -4888,6 +4995,122 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(writerInputs.at(-1)?.memo).toBe('RESUME MEMO')
     expect(applyStagedOutlineDelta).not.toHaveBeenCalled()
     expect(findBroadcastPayload('event:staged-outline-claimed')).toBeUndefined()
+  })
+
+  it('automatically sends an unmet opening contract to the existing Reviser loop before the user gate', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const targetAssessments = [
+      { promiseId: 'opening:title', status: 'introduced' as const, evidence: '书名意象已落地' },
+      { promiseId: 'opening:crisis', status: 'established' as const, evidence: '失败后果与时限已明确' },
+      { promiseId: 'opening:cheat', status: 'demonstrated' as const, evidence: '能力与代价均已展示' },
+      { promiseId: 'opening:hook', status: 'introduced' as const, evidence: '证人悬念已建立' },
+    ]
+    const firstAudit = {
+      ...fullChapterAuditReport,
+      passed: false,
+      overallScore: 72,
+      issues: [{
+        id: 'opening-contract:opening:crisis',
+        severity: 'block' as const,
+        dimension: '简介契约',
+        module: 'memo-compliance' as const,
+        description: '开篇危机仍未兑现',
+        suggestion: '补写失败后果与迫近时限',
+      }],
+      openingContractAssessments: targetAssessments.map((assessment) =>
+        assessment.promiseId === 'opening:crisis'
+          ? { promiseId: assessment.promiseId, status: 'pending' as const }
+          : assessment,
+      ),
+    }
+    const secondAudit = {
+      ...fullChapterAuditReport,
+      openingContractAssessments: targetAssessments,
+    }
+    let auditCalls = 0
+    let reviseInputSeen: any = null
+    const pipeline = makeFullChapterPipeline({
+      store,
+      write: async () => ({
+        chapterTitle: 'T',
+        chapterText: '主角进入危机，但失败后果暂时没有写清。'.repeat(50),
+      }),
+      audit: async () => {
+        auditCalls += 1
+        return auditCalls === 1 ? firstAudit : secondAudit
+      },
+      revise: async (input) => {
+        reviseInputSeen = input
+        return {
+          mode: 'auto',
+          fixedIssueIds: ['opening-contract:opening:crisis'],
+          revisedText: '敌人将在天亮前夺权，主角若不能公开真相便会失去一切。'.repeat(50),
+          notes: [],
+          rawResponse: 'raw',
+        }
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const synopsisStore = new SynopsisStore(tmpRoot)
+    const seed = synopsisStore.read('pre-bible')
+    const publish = synopsisStore.planPublish({
+      text: seed.text,
+      expectedVersion: seed.state.activeVersion,
+      source: 'architect',
+      draftIndex: 2,
+      draftRevision: 3,
+      createdAt: '2026-07-20T00:00:00.000Z',
+      openingContract,
+    })
+    writeFileSync(join(tmpRoot, publish.path), publish.content, 'utf8')
+    synopsisStore.advanceToCanonical({
+      expectedVersion: publish.state.activeVersion,
+      createdAt: '2026-07-20T00:01:00.000Z',
+    })
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+
+    await waitForReviseCall(pipeline)
+    await waitForReviseGatePending()
+    expect(reviseInputSeen).toMatchObject({
+      mode: 'auto',
+      issues: [
+        expect.objectContaining({
+          id: 'opening-contract:opening:crisis',
+          dimension: '简介契约',
+        }),
+      ],
+    })
+    expect(pipeline.plan.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
+      openingContractTasks: expect.arrayContaining([
+        expect.objectContaining({ promiseId: 'opening:crisis', overdue: true }),
+      ]),
+    }))
+    expect(pipeline.compose.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
+      openingContractTasks: expect.arrayContaining([
+        expect.objectContaining({ promiseId: 'opening:crisis', overdue: true }),
+      ]),
+    }))
+
+    await handlers.get('pipeline:resolve-revise-gate')!(
+      null,
+      { runId, action: 'skip' },
+    )
+    await waitForRunEnded()
+
+    expect(auditCalls).toBe(2)
+    expect(pipeline.revise).toHaveBeenCalledTimes(1)
+    const recorded = synopsisStore.read('canonical').state.openingContract
+    expect(recorded?.progress).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        promiseId: 'opening:crisis',
+        status: 'established',
+        lastUpdatedChapter: 12,
+      }),
+    ]))
+    expect(recorded?.deviations).toEqual([])
   })
 
   it('Bug3: run gate revises with block+warn issues via auto mode, then re-audits', async () => {

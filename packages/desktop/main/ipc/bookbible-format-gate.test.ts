@@ -3,7 +3,10 @@ import {
   encodeStoryFrameDocumentV2,
   serializeHookDocument,
 } from '@muses/writing-formats'
-import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
+import type {
+  ArchitectOpeningContract,
+  StoryFrameDocumentV2,
+} from '@muses/writing-contracts'
 import type {
   BookBibleDraftContent,
   BookBibleDraftContentV1,
@@ -107,6 +110,50 @@ const STORY_FRAME_V2: StoryFrameDocumentV2 = {
   ],
 }
 
+const OPENING_CONTRACT: ArchitectOpeningContract = {
+  schemaVersion: 1,
+  startChapter: 1,
+  endChapter: 3,
+  promises: [
+    {
+      id: 'opening:title',
+      kind: 'title-explanation',
+      claim: '雪落空庭的书名意象在首章落地',
+      architectureRefs: ['story_frame.theme_tone'],
+      proofCriteria: ['正文出现雪落空庭并赋予其案件含义'],
+      dueByChapter: 1,
+      targetStatus: 'introduced',
+    },
+    {
+      id: 'opening:crisis',
+      kind: 'crisis',
+      claim: '主角必须在夺权前公开灭门案真相',
+      architectureRefs: ['story_frame.conflict_stakes'],
+      proofCriteria: ['明确失败将导致凶手夺权'],
+      dueByChapter: 1,
+      targetStatus: 'established',
+    },
+    {
+      id: 'opening:cheat',
+      kind: 'cheat-mechanism',
+      claim: '灵脉能看见被抹去的痕迹但会暴露行踪',
+      architectureRefs: ['codex:glossary:lingmai'],
+      proofCriteria: ['展示一次见痕能力', '展示暴露行踪的代价'],
+      dueByChapter: 2,
+      targetStatus: 'demonstrated',
+    },
+    {
+      id: 'opening:hook',
+      kind: 'serial-hook',
+      claim: '证人与下一具尸体的身份悬念持续推进',
+      architectureRefs: ['pending_hooks.H001'],
+      proofCriteria: ['留下证人身份未决的章末追读问题'],
+      dueByChapter: 3,
+      targetStatus: 'introduced',
+    },
+  ],
+}
+
 function v2Content(
   overrides: Partial<BookBibleDraftContentV2> = {},
 ): BookBibleDraftContentV2 {
@@ -205,6 +252,18 @@ describe('gateArchitectBookBible', () => {
     expect(result.formatReport.codexEntries?.status).toBe('valid')
     expect('roles' in result.content).toBe(false)
     expect('bookRules' in result.content).toBe(false)
+  })
+
+  it('preserves the Architect opening contract while canonicalizing V2 sections', () => {
+    const result = gateArchitectBookBible(v2Content({
+      opening_contract: OPENING_CONTRACT,
+      volume_map: volumeMap().replace('---VOLUME---', '---volume---'),
+    }))
+
+    expect(result.status).toBe('repaired')
+    expect(result.content).toEqual(expect.objectContaining({
+      opening_contract: OPENING_CONTRACT,
+    }))
   })
 
   it('fills codexEntries sourceMap with character field targets (not empty)', () => {

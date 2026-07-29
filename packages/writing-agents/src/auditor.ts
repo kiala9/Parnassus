@@ -25,12 +25,16 @@
 import {
   AUDIT_MODULE_TO_CATEGORY,
   AuditIssueSchema,
+  OpeningContractAssessmentSchema,
+  openingPromiseStatusAtLeast,
   type AgentName,
   type AuditIssue,
   type AuditModule,
   type AuditReport,
   type ChapterTag,
   type Hook,
+  type OpeningContractAssessment,
+  type OpeningContractTask,
   type RuntimeState,
 } from "@muses/writing-contracts";
 import {
@@ -95,6 +99,8 @@ export interface AuditorInput {
   readonly modules?: ReadonlyArray<AuditModule>;
   readonly codex?: readonly CodexEntry[];
   readonly readModel?: NarrativeReadModel;
+  /** Architect-owned opening promises that this chapter may advance or owes. */
+  readonly openingContractTasks?: readonly OpeningContractTask[];
 }
 
 /** Narrow descriptor handed to the structural module. */
@@ -126,6 +132,11 @@ export function stampAnchors(
     ...issue,
     anchor: computeAnchor(issue.evidence, chapterText),
   }));
+}
+
+function openingContractIssueId(promiseId: string): string {
+  const slug = promiseId.replace(/[^a-zA-Z0-9_-]+/g, "-");
+  return `opening-contract-${slug || "promise"}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -276,13 +287,23 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
   async invoke(input: AuditorInput, ctx: AgentContext): Promise<AuditReport> {
     const profile = input.profile ?? "full";
     const tag = input.chapterTag;
-    const planned = input.modules !== undefined && input.modules.length > 0
+    const basePlan = input.modules !== undefined && input.modules.length > 0
       ? {
           modules: input.modules,
           effectiveProfile: profile,
           autoUpgradedFrom: undefined,
         }
       : profileToModules(profile, tag);
+    // A scoped re-audit cannot accidentally drop the contract verifier.
+    // Contract progress is authoritative only when memo-compliance has looked
+    // at the revised prose, never from deterministic span disappearance.
+    const planned = input.openingContractTasks?.length
+      && !basePlan.modules.includes("memo-compliance")
+      ? {
+          ...basePlan,
+          modules: [...basePlan.modules, "memo-compliance" as const],
+        }
+      : basePlan;
 
     // Audit Token Economy v1 (spec §4.1): the shared bundle is built ONCE
     // and passed to every module verbatim — constructing it per-module
@@ -329,6 +350,7 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
       effectiveProfile: planned.effectiveProfile,
       autoUpgradedFrom: planned.autoUpgradedFrom,
       modulesRun: planned.modules,
+      openingContractTasks: input.openingContractTasks ?? [],
       ctx,
     });
   }
@@ -428,12 +450,63 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
       readonly effectiveProfile: AuditProfile;
       readonly autoUpgradedFrom: AuditProfile | undefined;
       readonly modulesRun: ReadonlyArray<AuditModule>;
+      readonly openingContractTasks: readonly OpeningContractTask[];
       readonly ctx: AgentContext;
     },
   ): AuditReport {
     const allIssues: AuditIssue[] = [];
     for (const p of partials) {
       for (const i of p.issues) allIssues.push(i);
+    }
+    const rawAssessments = partials.flatMap(
+      (partial) => partial.openingContractAssessments,
+    );
+    const assessmentByPromise = new Map(
+      rawAssessments.map((assessment) => [assessment.promiseId, assessment] as const),
+    );
+    const openingContractAssessments: OpeningContractAssessment[] =
+      meta.openingContractTasks.map((task) => {
+        const assessment = assessmentByPromise.get(task.promiseId);
+        const status =
+          assessment
+          && openingPromiseStatusAtLeast(assessment.status, task.currentStatus)
+            ? assessment.status
+            : task.currentStatus;
+        return {
+          promiseId: task.promiseId,
+          status,
+          ...(assessment?.evidence ? { evidence: assessment.evidence } : {}),
+          ...(assessment?.rationale ? { rationale: assessment.rationale } : {}),
+        };
+      });
+    const effectiveAssessmentByPromise = new Map(
+      openingContractAssessments.map(
+        (assessment) => [assessment.promiseId, assessment] as const,
+      ),
+    );
+    for (const task of meta.openingContractTasks) {
+      if (!task.due && !task.overdue) continue;
+      const assessment = effectiveAssessmentByPromise.get(task.promiseId);
+      const status = assessment?.status ?? task.currentStatus;
+      if (openingPromiseStatusAtLeast(status, task.targetStatus)) continue;
+      allIssues.push({
+        id: openingContractIssueId(task.promiseId),
+        severity: "block",
+        dimension: "简介契约",
+        description:
+          `Architect 开篇契约 ${task.promiseId} ${
+            task.overdue ? `已逾期（原定第 ${task.dueByChapter} 章）` : "本章到期"
+          }：当前仅达到 ${status}，要求 ${task.targetStatus}。${task.claim}`,
+        suggestion:
+          `回修本章正文并提供可定位事件证据：${task.proofCriteria.join("；")}。`
+          + `不得在章节阶段改期或删除契约；若契约本身有误，返回 Architect revision 修改。`,
+        ...(assessment?.evidence ? { evidence: assessment.evidence } : {}),
+        module: "memo-compliance",
+        majorCategory: "memo_compliance",
+        // Contract misses are structural promises. Reviser still performs the
+        // repair, while full_audit prevents a zero-LLM targeted “核销”.
+        repairLevel: "replan_required",
+      });
     }
     const issues = stampAnchors(allIssues, meta.chapterText);
     const blocking = issues.some((i) => i.severity === "block");
@@ -482,6 +555,9 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
         provider: meta.ctx.route.provider,
       },
       ...(overallScore !== undefined ? { overallScore } : {}),
+      ...(openingContractAssessments.length > 0
+        ? { openingContractAssessments }
+        : {}),
     };
   }
 }
@@ -495,6 +571,7 @@ interface ModulePartial {
   readonly issues: ReadonlyArray<AuditIssue>;
   readonly overallScore: number | undefined;
   readonly summary: string;
+  readonly openingContractAssessments: readonly OpeningContractAssessment[];
 }
 
 function parseModuleResponse(
@@ -506,6 +583,7 @@ function parseModuleResponse(
     overall_score?: unknown;
     issues?: unknown;
     summary?: unknown;
+    opening_contract_assessments?: unknown;
   };
   if (typeof parsed !== "object" || parsed === null) {
     throw new Error(
@@ -533,8 +611,22 @@ function parseModuleResponse(
     : undefined;
 
   const summary = typeof parsed.summary === "string" ? parsed.summary : "";
+  const openingContractAssessments: OpeningContractAssessment[] = [];
+  const rawAssessments = Array.isArray(parsed.opening_contract_assessments)
+    ? parsed.opening_contract_assessments
+    : [];
+  for (const item of rawAssessments) {
+    const result = OpeningContractAssessmentSchema.safeParse(item);
+    if (result.success) openingContractAssessments.push(result.data);
+  }
 
-  return { module, issues, overallScore, summary };
+  return {
+    module,
+    issues,
+    overallScore,
+    summary,
+    openingContractAssessments,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -644,6 +736,26 @@ export function buildModuleTail(
       lines.push(voice);
       lines.push("");
     }
+  }
+
+  if (
+    runner.module === "memo-compliance"
+    && input.openingContractTasks
+    && input.openingContractTasks.length > 0
+  ) {
+    lines.push(`## Architect 开篇契约专项核验`);
+    lines.push(
+      `只依据“待审章节正文”中的实际事件与信息判断，不得把 memo 中写了、角色想到但未发生、或含糊暗示当作已兑现。`,
+      `状态必须在 pending → introduced → demonstrated → established 的单向阶梯上判断：`,
+      `- introduced：读者已明确接触该事实/危机/机制；`,
+      `- demonstrated：正文用行动、后果或可验证场景展示其作用；`,
+      `- established：已形成读者可以依赖的稳定开篇认知。`,
+      `在常规 JSON 输出顶层追加 opening_contract_assessments；每个输入 promise 恰好返回一项：`,
+      `[{"promiseId":"...","status":"pending|introduced|demonstrated|established","evidence":"正文原句（有则必填）","rationale":"简短判定"}]`,
+      `status 不得低于输入 currentStatus；只有本章正文提供新证据时才能提高。`,
+      JSON.stringify(input.openingContractTasks, null, 2),
+      ``,
+    );
   }
 
   if (runner.module === "structural") {

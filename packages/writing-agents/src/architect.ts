@@ -10,6 +10,7 @@
 
 import type {
   AgentName,
+  ArchitectOpeningContract,
   ArchitectCodexEntries,
   FoundationDraftV2,
   SynopsisCoverage,
@@ -18,6 +19,7 @@ import type {
 } from "@muses/writing-contracts";
 import {
   ArchitectCodexEntriesSchema,
+  ArchitectOpeningContractSchema,
   FoundationDraftV2Schema,
   StoryFrameSubmissionSchema,
   STORY_FRAME_CARD_FIELDS,
@@ -133,6 +135,8 @@ export interface ArchitectOutputV2 extends ArchitectOutputBase {
   readonly synopsisCoverage?: SynopsisCoverage;
   readonly codexEntries: ArchitectCodexEntries;
   readonly storyFrameDocument: StoryFrameDocumentV2;
+  /** Architect-owned execution contract for chapters 1-N. */
+  readonly openingContract: ArchitectOpeningContract;
   readonly draft: FoundationDraftV2;
 }
 
@@ -178,6 +182,8 @@ export interface ArchitectResumeInput {
  */
 export interface ArchitectResumeInputV2 {
   readonly completedSections: Readonly<Partial<Record<EditableField, string>>>;
+  /** Metadata completed after the four canonical Workshop sections. */
+  readonly openingContract?: ArchitectOpeningContract;
   /** Legacy combined-protocol compatibility; structural replay no longer needs it. */
   readonly synopsisSubmission?: SynopsisSubmission;
 }
@@ -203,6 +209,7 @@ const V2_SECTION_ORDER = [
   "volume_map",
   "codex_entries",
   "pending_hooks",
+  "opening_contract",
 ] as const;
 
 export function resolveFoundationVersion(
@@ -388,6 +395,7 @@ interface AcceptedSection {
   readonly text: string;
   readonly entries?: ArchitectCodexEntries;
   readonly storyFrameDocument?: StoryFrameDocumentV2;
+  readonly openingContract?: ArchitectOpeningContract;
 }
 
 function acceptedSectionOf(
@@ -410,6 +418,13 @@ function acceptedSectionOf(
     return {
       text: toolValue.storyFrame,
       storyFrameDocument: submission.storyFrameDocument,
+    };
+  }
+  if (section === "opening_contract") {
+    const openingContract = ArchitectOpeningContractSchema.parse(rawArgs);
+    return {
+      text: JSON.stringify(openingContract, null, 2),
+      openingContract,
     };
   }
   return { text: value as string };
@@ -475,6 +490,10 @@ function replayArgsForSection(
         const entries = ArchitectCodexEntriesSchema.parse(JSON.parse(text));
         return { entries };
       }
+      case "opening_contract":
+        return ArchitectOpeningContractSchema.parse(
+          JSON.parse(text),
+        ) as unknown as Record<string, unknown>;
     }
   } catch {
     // allow-silent-fallback: an unparseable stored section is a regeneration
@@ -498,7 +517,13 @@ function replayCompletedSections(
 ): AgentMessage[] {
   const messages: AgentMessage[] = [];
   for (const section of ARCHITECT_SECTION_ORDER) {
-    const text = resume.completedSections[V2_FIELD_BY_SECTION[section]];
+    const text = section === "opening_contract"
+      ? (
+          resume.openingContract
+            ? JSON.stringify(resume.openingContract, null, 2)
+            : undefined
+        )
+      : resume.completedSections[V2_FIELD_BY_SECTION[section]];
     if (text === undefined || text.trim().length === 0) continue;
     const args = replayArgsForSection(section, text);
     if (!args) continue;
@@ -510,7 +535,9 @@ function replayCompletedSections(
         ? {
             storyFrame: text,
           }
-        : text;
+        : section === "opening_contract"
+          ? args
+          : text;
     accepted.set(section, acceptedSectionOf(section, value, args));
     messages.push({
       role: "assistant",
@@ -543,14 +570,16 @@ function assembleV2Output(
   const volumeMap = accepted.get("volume_map");
   const codex = accepted.get("codex_entries");
   const pendingHooks = accepted.get("pending_hooks");
+  const openingContract = accepted.get("opening_contract");
   if (
     !storyFrame?.storyFrameDocument
     || !volumeMap
     || !codex?.entries
     || !pendingHooks
+    || !openingContract?.openingContract
   ) {
     throw new Error(
-      "ArchitectAgent: tool loop finished without all four foundation sections",
+      "ArchitectAgent: tool loop finished without all foundation sections and opening contract",
     );
   }
 
@@ -561,6 +590,7 @@ function assembleV2Output(
 
   const draft = FoundationDraftV2Schema.parse({
     schemaVersion: 2,
+    opening_contract: openingContract.openingContract,
     story_frame: storyFrame.text,
     volume_map: volumeMap.text,
     codex_entries: codexEntries,
@@ -574,6 +604,7 @@ function assembleV2Output(
     pendingHooks: pendingHooks.text,
     codexEntries,
     storyFrameDocument,
+    openingContract: openingContract.openingContract,
     draft,
     rawResponse: renderV2SectionDocument(accepted),
   };
@@ -592,7 +623,9 @@ function renderV2SectionDocument(
   }).join("\n");
 }
 
-const V2_FIELD_BY_SECTION: Readonly<Record<(typeof V2_SECTION_ORDER)[number], EditableField>> = {
+const V2_FIELD_BY_SECTION: Readonly<
+  Record<Exclude<ArchitectSectionName, "opening_contract">, EditableField>
+> = {
   story_frame: "storyFrame",
   volume_map: "volumeMap",
   codex_entries: "codexEntries",
@@ -925,6 +958,9 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       ...(accepted.has("pending_hooks")
         ? { pending_hooks: accepted.get("pending_hooks")!.text }
         : {}),
+      ...(accepted.get("opening_contract")?.openingContract
+        ? { opening_contract: accepted.get("opening_contract")!.openingContract }
+        : {}),
     });
 
     // ---- streaming checkpoints -------------------------------------------
@@ -988,7 +1024,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
         return toolFailure(call.name, [
           {
             path: call.name,
-            expected: `四个 submit_* 工具之一`,
+            expected: `五个 submit_* 工具之一`,
             got: call.name,
             fix: nextExpected
               ? `改调用 ${TOOL_NAME_BY_SECTION[nextExpected]}`
@@ -1005,7 +1041,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
             path: call.name,
             expected: `先提交 ${TOOL_NAME_BY_SECTION[nextExpected]}`,
             got: `提前调用了 ${call.name}`,
-            fix: `先调用 ${TOOL_NAME_BY_SECTION[nextExpected]}，四段必须按 ${ARCHITECT_SECTION_ORDER.join(" → ")} 的顺序提交`,
+            fix: `先调用 ${TOOL_NAME_BY_SECTION[nextExpected]}；四段结构与开篇契约必须按 ${ARCHITECT_SECTION_ORDER.join(" → ")} 的顺序提交`,
           },
         ]);
       }
@@ -1017,10 +1053,16 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       }
 
       accepted.set(section, acceptedSectionOf(section, outcome.value, call.arguments));
-      callbacks.onSectionComplete({
-        field: V2_FIELD_BY_SECTION[section],
-        content: accepted.get(section)!.text,
-      });
+      if (section === "opening_contract") {
+        callbacks.onOpeningContractComplete?.(
+          accepted.get(section)!.openingContract!,
+        );
+      } else {
+        callbacks.onSectionComplete({
+          field: V2_FIELD_BY_SECTION[section],
+          content: accepted.get(section)!.text,
+        });
+      }
       return { ok: true, content: renderToolOutcome(outcome) };
     };
 
@@ -1177,7 +1219,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
   }
 
   /**
-   * V2 four-section parse + format codecs + final integrity validation.
+   * V2 five-section parse + format codecs + final integrity validation.
    * Length budgets are prompt targets only — never treated as format errors.
    */
   private parseV2Response(raw: string): ArchitectOutputV2 {
@@ -1190,12 +1232,17 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     const volumeMap = extractV2Section(normalizedRaw, "volume_map");
     const codexEntriesRaw = extractV2Section(normalizedRaw, "codex_entries");
     const pendingHooks = extractV2Section(normalizedRaw, "pending_hooks");
+    const openingContractRaw = extractV2Section(
+      normalizedRaw,
+      "opening_contract",
+    );
 
     const missing: string[] = [];
     if (!storyFrameSection) missing.push("story_frame");
     if (!volumeMap) missing.push("volume_map");
     if (!codexEntriesRaw) missing.push("codex_entries");
     if (!pendingHooks) missing.push("pending_hooks");
+    if (!openingContractRaw) missing.push("opening_contract");
     if (missing.length > 0) {
       throw new Error(
         `ArchitectAgent: foundation V2 output missing required section(s): ${missing.join(", ")}`,
@@ -1245,11 +1292,24 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       );
     }
 
+    let openingContract: ArchitectOpeningContract;
+    try {
+      const trimmed = openingContractRaw.trim();
+      if (!trimmed.startsWith("{") || trimmed.includes("```")) {
+        throw new Error("opening_contract must be a bare JSON object");
+      }
+      openingContract = ArchitectOpeningContractSchema.parse(JSON.parse(trimmed));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new Error(`ArchitectAgent: opening_contract parse failed: ${msg}`);
+    }
+
     validateArchitectFoundationV2({ storyFrameDocument, codexEntries });
 
     // draft via contract schema (single source of truth for FoundationDraftV2 shape)
     const draft = FoundationDraftV2Schema.parse({
       schemaVersion: 2,
+      opening_contract: openingContract,
       story_frame: storyFrameCanonical,
       volume_map: volumeMapCanonical,
       codex_entries: codexEntries,
@@ -1263,6 +1323,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       pendingHooks: pendingHooksCanonical,
       codexEntries,
       storyFrameDocument,
+      openingContract,
       draft,
       rawResponse: raw,
     };

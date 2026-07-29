@@ -13,6 +13,7 @@ import {
   hooksParams,
   hooksText,
   makeContext,
+  openingContractParams,
   scriptedRuntime,
   storyFrameDocV2,
   storyFrameSubmission,
@@ -60,13 +61,14 @@ async function resumeWith(
   return { output, rec, runtime };
 }
 
-/** The three tool calls still owed after story_frame was already accepted. */
-function remainingThreeRounds(): ScriptedRound[] {
+/** The three documents plus opening metadata still owed after story_frame. */
+function remainingFourRounds(): ScriptedRound[] {
   return [
     { toolCalls: [toolCall("submit_volume_map", { ...volumeMapParams })] },
     { toolCalls: [toolCall("submit_codex_entries", { ...codexParams })] },
     { toolCalls: [toolCall("submit_pending_hooks", { ...hooksParams })] },
-    { text: "剩下三段补齐了。" },
+    { toolCalls: [toolCall("submit_opening_contract", { ...openingContractParams })] },
+    { text: "剩余内容补齐了。" },
   ];
 }
 
@@ -74,7 +76,7 @@ describe("architect V2 tool-path resume", () => {
   it("replays accepted sections as tool calls plus tool results", async () => {
     const { runtime } = await resumeWith(
       { storyFrame: storyFrameText() },
-      remainingThreeRounds(),
+      remainingFourRounds(),
     );
 
     const messages = runtime.requests[0]!.messages;
@@ -99,14 +101,14 @@ describe("architect V2 tool-path resume", () => {
     );
     expect(result).toBeDefined();
     expect(result!.content).toContain('"ok": true');
-    // Only the three unfinished sections were asked for.
-    expect(runtime.roundsRun()).toBe(4);
+    // Only the unfinished sections and opening metadata were asked for.
+    expect(runtime.roundsRun()).toBe(5);
   });
 
   it("does not re-announce sections that were already complete", async () => {
     const { rec } = await resumeWith(
       { storyFrame: storyFrameText() },
-      remainingThreeRounds(),
+      remainingFourRounds(),
     );
 
     expect(rec.sections.map((s) => s.field)).toEqual([
@@ -123,6 +125,7 @@ describe("architect V2 tool-path resume", () => {
       [
         { toolCalls: [toolCall("submit_codex_entries", { ...codexParams })] },
         { toolCalls: [toolCall("submit_pending_hooks", { ...hooksParams })] },
+        { toolCalls: [toolCall("submit_opening_contract", { ...openingContractParams })] },
         { text: "补齐。" },
       ],
     );
@@ -148,6 +151,7 @@ describe("architect V2 tool-path resume", () => {
       { toolCalls: [toolCall("submit_volume_map", revised)] },
       { toolCalls: [toolCall("submit_codex_entries", { ...codexParams })] },
       { toolCalls: [toolCall("submit_pending_hooks", { ...hooksParams })] },
+      { toolCalls: [toolCall("submit_opening_contract", { ...openingContractParams })] },
       { text: "补齐。" },
     ]);
 
@@ -156,7 +160,7 @@ describe("architect V2 tool-path resume", () => {
     expect(rec.sections.filter((s) => s.field === "volumeMap")).toHaveLength(1);
   });
 
-  it("resumes from three completed sections with only pending_hooks left", async () => {
+  it("resumes from three completed sections with hooks and opening contract left", async () => {
     const { output, runtime } = await resumeWith(
       {
         storyFrame: storyFrameText(),
@@ -165,6 +169,7 @@ describe("architect V2 tool-path resume", () => {
       },
       [
         { toolCalls: [toolCall("submit_pending_hooks", { ...hooksParams })] },
+        { toolCalls: [toolCall("submit_opening_contract", { ...openingContractParams })] },
         { text: "只差伏笔，已补。" },
       ],
     );
@@ -172,7 +177,7 @@ describe("architect V2 tool-path resume", () => {
     if (!isArchitectOutputV2(output)) throw new Error("expected a V2 output");
     expect(output.pendingHooks).toBe(hooksText());
     expect(output.codexEntries).toEqual(codexParams.entries);
-    expect(runtime.roundsRun()).toBe(2);
+    expect(runtime.roundsRun()).toBe(3);
   });
 
   it("drops a completed section whose stored text no longer parses", async () => {
@@ -184,6 +189,7 @@ describe("architect V2 tool-path resume", () => {
         { toolCalls: [toolCall("submit_volume_map", { ...volumeMapParams })] },
         { toolCalls: [toolCall("submit_codex_entries", { ...codexParams })] },
         { toolCalls: [toolCall("submit_pending_hooks", { ...hooksParams })] },
+        { toolCalls: [toolCall("submit_opening_contract", { ...openingContractParams })] },
         { text: "补齐。" },
       ],
     );

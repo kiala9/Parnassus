@@ -22,10 +22,53 @@ const complete = {
     major("codex:character:li", "李捕头", "ally"),
   ],
   pending_hooks: canonicalHooks(),
+  opening_contract: {
+    schemaVersion: 1 as const,
+    startChapter: 1 as const,
+    endChapter: 3,
+    promises: [
+      {
+        id: "OP-TITLE",
+        kind: "title-explanation" as const,
+        claim: "书名所指的旧案会在开篇成为行动原因",
+        architectureRefs: ["story_frame.cards.conflict_stakes.coreConflict"],
+        proofCriteria: ["主角因旧案采取行动"],
+        dueByChapter: 1,
+        targetStatus: "introduced" as const,
+      },
+      {
+        id: "OP-CRISIS",
+        kind: "crisis" as const,
+        claim: "追查旧案会危及同门",
+        architectureRefs: ["story_frame.cards.conflict_stakes.stakes"],
+        proofCriteria: ["威胁落到具体人物"],
+        dueByChapter: 2,
+        targetStatus: "demonstrated" as const,
+      },
+      {
+        id: "OP-CHEAT",
+        kind: "cheat-mechanism" as const,
+        claim: "破局能力有清楚的作用和代价",
+        architectureRefs: ["codex_entries.codex:character:shen"],
+        proofCriteria: ["能力生效", "限制同时出现"],
+        dueByChapter: 2,
+        targetStatus: "demonstrated" as const,
+      },
+      {
+        id: "OP-HOOK",
+        kind: "serial-hook" as const,
+        claim: "真凶身份构成持续追读问题",
+        architectureRefs: ["pending_hooks.H001"],
+        proofCriteria: ["给出线索但不揭晓答案"],
+        dueByChapter: 3,
+        targetStatus: "established" as const,
+      },
+    ],
+  },
 };
 
 describe("validateFoundationAssembly", () => {
-  it("四段齐且引用完整 → ok", () => {
+  it("四段与开篇契约齐全且引用完整 → ok", () => {
     expect(validateFoundationAssembly(complete).ok).toBe(true);
   });
 
@@ -93,7 +136,7 @@ describe("foundationAssemblyToValidationResult", () => {
     expect(result.message).toContain("submit_codex_entries");
   });
 
-  it("四段齐全且引用完整时返回 pass", () => {
+  it("四段与开篇契约齐全且引用完整时返回 pass", () => {
     expect(foundationAssemblyToValidationResult(complete)).toEqual({ status: "pass" });
   });
 

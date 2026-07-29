@@ -21,6 +21,7 @@ import {
   hook,
   hooksText,
   makeContext,
+  openingContractParams,
   scriptedRuntime,
   storyFrameDeltaSnapshots,
   storyFrameDocV2,
@@ -71,7 +72,7 @@ function recorder(): Recorded & {
   };
 }
 
-/** The four accepted submissions, in contract order, as one round each. */
+/** The four documents plus Architect metadata, in contract order. */
 function happyRounds(): ScriptedRound[] {
   return [
     {
@@ -88,7 +89,8 @@ function happyRounds(): ScriptedRound[] {
     { toolCalls: [toolCall("submit_volume_map", { ...volumeMapParams })] },
     { toolCalls: [toolCall("submit_codex_entries", { ...codexParams })] },
     { toolCalls: [toolCall("submit_pending_hooks", { ...hooksParams })] },
-    { text: "四段已提交完毕。" },
+    { toolCalls: [toolCall("submit_opening_contract", { ...openingContractParams })] },
+    { text: "四段与开篇契约已提交完毕。" },
   ];
 }
 
@@ -108,7 +110,7 @@ async function runTools(
 }
 
 describe("architect V2 tool path", () => {
-  it("delivers all four sections and matches what the text path would parse", async () => {
+  it("delivers all four sections plus opening contract and matches the text path", async () => {
     const { output, rec, runtime } = await runTools(happyRounds());
 
     // Inherited from the retired text-path case: the V2 system prompt is what
@@ -126,6 +128,7 @@ describe("architect V2 tool path", () => {
       "submit_volume_map",
       "submit_codex_entries",
       "submit_pending_hooks",
+      "submit_opening_contract",
     ]);
 
     expect(rec.sections.map((s) => s.field)).toEqual([
@@ -149,6 +152,7 @@ describe("architect V2 tool path", () => {
     expect(output.pendingHooks).toBe(viaText.pendingHooks);
     expect(output.codexEntries).toEqual(viaText.codexEntries);
     expect(output.storyFrameDocument).toEqual(viaText.storyFrameDocument);
+    expect(output.openingContract).toEqual(viaText.openingContract);
     expect(output.synopsis).toBeUndefined();
     expect(output.synopsisCoverage).toBeUndefined();
     expect(output.draft).toEqual(viaText.draft);
@@ -384,7 +388,7 @@ describe("architect V2 tool path", () => {
    * run failed, every low-reasoning run passed. The ceiling must stay generous:
    * per-round hang protection is pi-runner's watch, not this value.
    */
-  it("gives the four-section loop a wall clock sized for high-reasoning rounds", () => {
+  it("gives the foundation loop a wall clock sized for high-reasoning rounds", () => {
     expect(ARCHITECT_TOOL_LOOP_WALL_CLOCK_MS).toBeGreaterThanOrEqual(45 * 60_000);
   });
 });

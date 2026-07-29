@@ -49,17 +49,20 @@ import {
   type FactUsageEvent,
 } from '@muses/writing-core'
 import {
+  ArchitectOpeningContractSchema,
   FoundationDraftV1Schema,
   FoundationDraftV2Schema,
   StoryFrameDocumentV2Schema,
-  SynopsisSubmissionSchema,
+  SynopsisCandidateSetSchema,
   StatePatchProposalSchema,
   ContinuityAuditReviewSchema,
   ContinuityPatchContextSchema,
   ContinuityPatchGuardResultSchema,
   continuityIssueRevisableInChapter,
+  openingPromiseStatusAtLeast,
 } from '@muses/writing-contracts'
 import type {
+  ArchitectOpeningContract,
   AuditIssue,
   AuditModule,
   AuditReport,
@@ -74,6 +77,7 @@ import type {
   CpfSuppressionMask,
   LlmCallEvent,
   OutlineDocument,
+  OpeningContractTask,
   PipelinePhase,
   RuleWritebackPatch,
   RunArchiveEvent,
@@ -89,7 +93,7 @@ import type {
   FoundationDraft,
   FoundationDraftV1,
   FoundationDraftV2,
-  SynopsisSubmission,
+  SynopsisCandidateSet,
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
@@ -271,7 +275,11 @@ interface PipelineHandlerDependencies {
 
 interface GeneratePlanDeps {
   readonly current?: {
-    readonly summary: { readonly bookId: string; readonly chapterWordCount?: number }
+    readonly summary: {
+      readonly bookId: string
+      readonly chapterWordCount?: number
+      readonly path?: string
+    }
     readonly pipeline: {
       runtimeState(): RuntimeState
       /** Real Pipeline rebuilds planner recentSummaries from this.outlineDocument. */
@@ -511,17 +519,22 @@ export function registerGeneratePlanHandler(deps: GeneratePlanDeps) {
             codexEntries: current.codexStore.list(),
             outlineDocument: plannerBackfill.doc,
           })
-          const plannerInput = buildPlannerInput(
-            state,
-            target,
-            {
+          const plannerInput: PlannerInput = {
+            ...buildPlannerInput(
+              state,
+              target,
+              {
               ...(input.brief !== undefined ? { brief: input.brief } : {}),
               ...(typeof current.summary.chapterWordCount === 'number' && current.summary.chapterWordCount > 0
                 ? { wordBudget: current.summary.chapterWordCount }
                 : {}),
-            },
-            readModel,
-          ) as PlannerInput
+              },
+              readModel,
+            ),
+            openingContractTasks: current.summary.path
+              ? new SynopsisStore(current.summary.path).openingTasksForChapter(target)
+              : [],
+          }
           const out = await current.pipeline.dispatchStandalone({
             agent: 'planner',
             stage: 'planning',
@@ -4454,12 +4467,12 @@ const ARCHITECT_FIELDS_V2 = [
 interface ArchitectSectionCheckpoint {
   readonly field: ArchitectField
   readonly content: string
-  readonly synopsisSubmission?: SynopsisSubmission
 }
 
 interface ArchitectSectionCallbacks {
   readonly onSectionComplete: (checkpoint: ArchitectSectionCheckpoint) => void
-  readonly onSynopsisComplete?: (submission: SynopsisSubmission) => void
+  readonly onOpeningContractComplete?: (contract: ArchitectOpeningContract) => void
+  readonly onSynopsisComplete?: (set: SynopsisCandidateSet) => void
   readonly onPartialUpdate: (
     field: ArchitectField,
     buffer: string,
@@ -4520,10 +4533,11 @@ async function runSynopsisRevision(
           ? { instruction: input.instruction.trim() }
           : {}),
         storyFrameDocument: parsedStoryFrame.document,
+        openingContract: ArchitectOpeningContractSchema.parse(content.opening_contract),
         openingVolume,
         codexEntries: content.codex_entries,
       }
-      return SynopsisSubmissionSchema.parse(
+      return SynopsisCandidateSetSchema.parse(
         await pipeline.generateSynopsis(synopsisInput, signal),
       )
     },
@@ -4559,6 +4573,7 @@ function buildSynopsisInputFromArchitectContent(
       ? { currentSynopsis: book.currentSynopsis.trim() }
       : {}),
     storyFrameDocument: parsedStoryFrame.document,
+    openingContract: ArchitectOpeningContractSchema.parse(content.opening_contract),
     openingVolume,
     codexEntries: content.codex_entries,
   }
@@ -4570,26 +4585,27 @@ async function completeArchitectOutputWithSynopsis(
   output: RequiredArchitectOutput,
   callbacks: ArchitectSectionCallbacks,
   signal: AbortSignal,
-  existingSubmission?: SynopsisSubmission,
+  existingCandidateSet?: SynopsisCandidateSet,
 ): Promise<RequiredArchitectOutput> {
   if (!isFoundationV2Content(output.content)) return output
 
-  const submission = existingSubmission
-    ? SynopsisSubmissionSchema.parse(existingSubmission)
-    : SynopsisSubmissionSchema.parse(
+  const candidateSet = existingCandidateSet
+    ? SynopsisCandidateSetSchema.parse(existingCandidateSet)
+    : SynopsisCandidateSetSchema.parse(
         await pipeline.generateSynopsis(
           buildSynopsisInputFromArchitectContent(book, output.content),
           signal,
         ),
       )
-  if (!existingSubmission) {
-    callbacks.onSynopsisComplete?.(submission)
+  if (!existingCandidateSet) {
+    callbacks.onSynopsisComplete?.(candidateSet)
   }
+  const selected = candidateSet.candidates[0]
   return {
     rawResponse: output.rawResponse,
     content: FoundationDraftV2Schema.parse({
       ...output.content,
-      synopsis: submission.text.trim(),
+      synopsis: selected.text.trim(),
     }),
   }
 }
@@ -4684,20 +4700,28 @@ async function runStreamingArchitectCycle(
           structuralOutput.content,
         )
       }
-      architectOutput = await completeArchitectOutputWithSynopsis(
-        pipeline,
-        {
-          bookTitle: summary.bookTitle,
-          genre: summary.genre,
-          platform: summary.platform,
-          ...(summary.synopsis?.trim()
-            ? { currentSynopsis: summary.synopsis.trim() }
-            : {}),
-        },
-        structuralOutput,
-        callbacks,
-        signal,
-      )
+      try {
+        architectOutput = await completeArchitectOutputWithSynopsis(
+          pipeline,
+          {
+            bookTitle: summary.bookTitle,
+            genre: summary.genre,
+            platform: summary.platform,
+            ...(summary.synopsis?.trim()
+              ? { currentSynopsis: summary.synopsis.trim() }
+              : {}),
+          },
+          structuralOutput,
+          callbacks,
+          signal,
+        )
+      } catch (synopsisError) {
+        // Synopsis is an independently routed review artifact. A provider
+        // failure leaves Section 0 pending; it must not invalidate or stall the
+        // already completed Architect revision.
+        architectOutput = structuralOutput
+        console.warn('Synopsis candidate generation pending:', synopsisError)
+      }
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
       throw withToolCapableCandidates(error)
@@ -4868,6 +4892,9 @@ async function runResumingArchitectCycle(
             ...('schemaVersion' in progress && progress.synopsisSubmission
               ? { synopsisSubmission: progress.synopsisSubmission }
               : {}),
+            ...('schemaVersion' in progress && progress.openingContract
+              ? { openingContract: progress.openingContract }
+              : {}),
           }
         : {
             prefill: buildResumePrefill(progress.sections, { mode: 'v1' }),
@@ -4897,27 +4924,32 @@ async function runResumingArchitectCycle(
           structuralOutput.content,
         )
       }
-      architectOutput = await completeArchitectOutputWithSynopsis(
-        pipeline,
-        {
-          bookTitle: summary.bookTitle,
-          genre: summary.genre,
-          platform: summary.platform,
-          ...(summary.synopsis?.trim()
-            ? { currentSynopsis: summary.synopsis.trim() }
-            : {}),
-        },
-        structuralOutput,
-        callbacks,
-        signal,
-        'schemaVersion' in progress
-          && !progress.stalled
-          && ARCHITECT_FIELDS_V2.every(
-            (field) => progress.sections[field].status === 'complete',
-          )
-          ? progress.synopsisSubmission
-          : undefined,
-      )
+      try {
+        architectOutput = await completeArchitectOutputWithSynopsis(
+          pipeline,
+          {
+            bookTitle: summary.bookTitle,
+            genre: summary.genre,
+            platform: summary.platform,
+            ...(summary.synopsis?.trim()
+              ? { currentSynopsis: summary.synopsis.trim() }
+              : {}),
+          },
+          structuralOutput,
+          callbacks,
+          signal,
+          'schemaVersion' in progress
+            && !progress.stalled
+            && ARCHITECT_FIELDS_V2.every(
+              (field) => progress.sections[field].status === 'complete',
+            )
+            ? progress.synopsisCandidateSet
+            : undefined,
+        )
+      } catch (synopsisError) {
+        architectOutput = structuralOutput
+        console.warn('Synopsis candidate generation pending:', synopsisError)
+      }
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
       throw withToolCapableCandidates(error)
@@ -5131,7 +5163,19 @@ function buildArchitectProgressCallbacks(
 ): ArchitectSectionCallbacks {
   let lastPartialWriteMs = 0
   return {
-    onSynopsisComplete: (submission) => {
+    onOpeningContractComplete: (contract) => {
+      const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
+      if (!progress || !('schemaVersion' in progress)) {
+        throw new Error('Opening contract checkpoint requires Foundation V2')
+      }
+      bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
+        activeField: null,
+        rawPartial: '',
+        trimmedPartial: '',
+        openingContract: ArchitectOpeningContractSchema.parse(contract),
+      })
+    },
+    onSynopsisComplete: (candidateSet) => {
       const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
       if (!progress || !('schemaVersion' in progress)) {
         throw new Error('Synopsis checkpoint is only valid for a Foundation V2 draft')
@@ -5140,7 +5184,7 @@ function buildArchitectProgressCallbacks(
         activeField: null,
         rawPartial: '',
         trimmedPartial: '',
-        synopsisSubmission: SynopsisSubmissionSchema.parse(submission),
+        synopsisCandidateSet: SynopsisCandidateSetSchema.parse(candidateSet),
       })
     },
     onSectionComplete: (checkpoint) => {
@@ -5164,9 +5208,6 @@ function buildArchitectProgressCallbacks(
             completedAt: nowIso(),
           },
         },
-        ...('schemaVersion' in progress && checkpoint.synopsisSubmission
-          ? { synopsisSubmission: checkpoint.synopsisSubmission }
-          : {}),
       })
       broadcaster(null, 'event:bookbible-section-completed', {
         bookId,
@@ -5299,6 +5340,7 @@ function requireArchitectOutput(
     // sole source of reader-facing copy.
     const draft = FoundationDraftV2Schema.parse({
       schemaVersion: 2,
+      opening_contract: returnedDraft.opening_contract,
       story_frame: returnedDraft.story_frame,
       volume_map: returnedDraft.volume_map,
       codex_entries: returnedDraft.codex_entries,
@@ -5314,6 +5356,7 @@ function requireArchitectOutput(
       || requireOutputString(value.volumeMap, 'volumeMap') !== draft.volume_map
       || requireOutputString(value.pendingHooks, 'pendingHooks') !== draft.pending_hooks
       || JSON.stringify(value.codexEntries) !== JSON.stringify(draft.codex_entries)
+      || JSON.stringify(value.openingContract) !== JSON.stringify(draft.opening_contract)
       || JSON.stringify(storyFrameDocument) !== JSON.stringify(parsedStoryFrame.document)
     ) {
       throw new Error('ArchitectAgent V2 output and canonical draft disagree')
@@ -5431,6 +5474,9 @@ function canonicalizeV2FoundationForCheckpointCompare(
   return FoundationDraftV2Schema.parse({
     schemaVersion: 2,
     ...(draft.synopsis !== undefined ? { synopsis: draft.synopsis } : {}),
+    ...(draft.opening_contract !== undefined
+      ? { opening_contract: draft.opening_contract }
+      : {}),
     story_frame: story.complete ? story.canonical : draft.story_frame,
     volume_map: volume.complete ? volume.canonical : draft.volume_map,
     pending_hooks: hooks.complete ? hooks.canonical : draft.pending_hooks,
@@ -5456,8 +5502,12 @@ function requireCompleteArchitectStructuralCheckpointCandidate(
     } catch {
       throw new Error('Architect codexEntries checkpoint is not valid JSON')
     }
+    if (!progress.openingContract) {
+      throw new Error('Architect opening contract checkpoint is incomplete before folding')
+    }
     return FoundationDraftV2Schema.parse({
       schemaVersion: 2,
+      opening_contract: progress.openingContract,
       story_frame: progress.sections.storyFrame.content,
       volume_map: progress.sections.volumeMap.content,
       codex_entries: codexEntries,
@@ -5487,15 +5537,16 @@ function requireCompleteArchitectCheckpointCandidate(
 ): BookBibleDraftContent {
   const structure = requireCompleteArchitectStructuralCheckpointCandidate(progress)
   if (!('schemaVersion' in progress)) return structure
-  if (!progress.synopsisSubmission) {
-    throw new Error('Synopsis checkpoint is incomplete before folding')
-  }
   if (!isFoundationV2Content(structure)) {
     throw new Error('Foundation V2 progress produced a V1 checkpoint candidate')
   }
   return FoundationDraftV2Schema.parse({
     ...structure,
-    synopsis: progress.synopsisSubmission.text.trim(),
+    ...(progress.synopsisCandidateSet
+      ? { synopsis: progress.synopsisCandidateSet.candidates[0].text.trim() }
+      : progress.synopsisSubmission
+        ? { synopsis: progress.synopsisSubmission.text.trim() }
+        : {}),
   })
 }
 
@@ -5543,6 +5594,7 @@ function toReviewerArchitectOutput(
     return {
       foundationVersion: 2,
       synopsis: content.synopsis ?? '',
+      openingContract: ArchitectOpeningContractSchema.parse(content.opening_contract),
       storyFrame: content.story_frame,
       volumeMap: content.volume_map,
       pendingHooks: content.pending_hooks,
@@ -6164,8 +6216,8 @@ export async function runFullChapter(
       )
     }
 
+    const synopsisStore = new SynopsisStore(summary.path)
     if (input.chapter === 1 && !resume) {
-      const synopsisStore = new SynopsisStore(summary.path)
       const synopsisSnapshot = synopsisStore.read('pre-chapter-one')
       if (synopsisSnapshot.state.phase !== 'canonical') {
         synopsisStore.advanceToCanonical({
@@ -6175,6 +6227,11 @@ export async function runFullChapter(
         broadcast(win, 'event:bookshelf-updated', undefined)
       }
     }
+    const synopsisSnapshot = synopsisStore.read(
+      input.chapter >= 1 ? 'canonical' : 'pre-chapter-one',
+    )
+    const expectedSynopsisVersion = synopsisSnapshot.state.activeVersion
+    const openingContractTasks = synopsisStore.openingTasksForChapter(input.chapter)
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
@@ -6255,19 +6312,22 @@ export async function runFullChapter(
                 ? { outlineDocument: outlineDocForReadModel }
                 : {}),
             })
-            const plannerInput: PlannerInput = buildPlannerInput(
-              state,
-              input.chapter,
-              {
+            const plannerInput: PlannerInput = {
+              ...buildPlannerInput(
+                state,
+                input.chapter,
+                {
                 ...(input.chapter > 1
                   ? previousChapterExcerpt(internals.snapshotStore, input.chapter)
                   : {}),
                 ...(typeof summary.chapterWordCount === 'number' && summary.chapterWordCount > 0
                   ? { wordBudget: summary.chapterWordCount }
                   : {}),
-              },
-              readModel,
-            )
+                },
+                readModel,
+              ),
+              openingContractTasks,
+            }
             return pipeline.plan(plannerInput, signal) as Promise<PlannerOutput>
           },
         )
@@ -6310,6 +6370,7 @@ export async function runFullChapter(
       runId,
       plan: plannerOutput,
       runtimeState: pipeline.runtimeState(),
+      openingContractTasks,
     }
     const composerOutput: ComposerOutput = shouldRun('composing')
       ? await callPipeline(
@@ -6557,6 +6618,7 @@ export async function runFullChapter(
             writerOutput.chapterTitle,
             effectiveChapterText,
             plannerOutput.body,
+            openingContractTasks,
             callPipeline,
             signal,
           ),
@@ -6785,6 +6847,7 @@ export async function runFullChapter(
           writerOutput.chapterTitle,
           effectiveChapterText,
           plannerOutput.body,
+          openingContractTasks,
           callPipeline,
           signal,
           scoped ? effectiveScope.modules : undefined,
@@ -6802,6 +6865,33 @@ export async function runFullChapter(
       activeRecorder?.auditReport(currentAudit, auditReportAttemptInput())
       recordCheckpoint('auditing', 'auditor', 'audit-report', currentAudit)
       seedRound() // append the freshly revised round → currentIndex = end
+    }
+
+    // Opening-contract misses are not another optional picker suggestion.
+    // Give the existing Reviser loop one automatic repair round before the
+    // user gate. A miss that survives this round remains a visible block and
+    // can only advance via an explicit force-accept at the gate.
+    if (!resume && shouldRun('auditing')) {
+      const contractIssues = currentAudit.issues.filter(
+        (issue) =>
+          issue.severity === 'block'
+          && issue.module === 'memo-compliance'
+          && issue.dimension === '简介契约',
+      )
+      if (contractIssues.length > 0) {
+        broadcast(win, 'event:log', makeLogLine(
+          'info',
+          `opening contract: ${contractIssues.length} 个到期项未兑现，进入自动回修`,
+        ))
+        await runRevisionRound({
+          mode: 'auto',
+          issues: contractIssues,
+          chapterText: effectiveChapterText,
+          chapterNumber: input.chapter,
+          chapterTitle: writerOutput.chapterTitle,
+          chapterMemo: plannerOutput.body,
+        })
+      }
     }
 
     // Audit Token Economy v1: a run staged inside the approve path already
@@ -7104,6 +7194,24 @@ export async function runFullChapter(
         })
         internals.state = reinforced
       })
+    }
+    if (openingContractTasks.length > 0) {
+      const assessments = currentAudit.openingContractAssessments
+        ?? openingContractTasks.map((task) => ({
+          promiseId: task.promiseId,
+          status: task.currentStatus,
+        }))
+      synopsisStore.recordOpeningContractChapter({
+        chapter: input.chapter,
+        expectedSynopsisVersion,
+        assessments,
+        forcedAcceptPromiseIds: unmetDueOpeningPromiseIds(
+          openingContractTasks,
+          assessments,
+        ),
+      })
+      bookManager.refreshMetadataFromDisk?.(summary.bookId)
+      broadcast(win, 'event:bookshelf-updated', undefined)
     }
     const storyConflicts = proposalStoryConflicts(currentProposal)
     broadcast(win, 'event:gate-auto-approved', {
@@ -7454,6 +7562,7 @@ async function auditChapter(
   chapterTitle: string,
   chapterText: string,
   memo: string,
+  openingContractTasks: readonly OpeningContractTask[],
   callPipeline: <T>(operation: () => Promise<T>) => Promise<T>,
   signal?: AbortSignal,
   // Audit Token Economy v1: explicit re-audit module subset (regression
@@ -7467,12 +7576,29 @@ async function auditChapter(
     memo,
     currentTruth: pipeline.runtimeState(),
     profile: 'full',
+    openingContractTasks,
     ...(input.tag !== undefined ? { chapterTag: input.tag } : {}),
     ...(modules !== undefined && modules.length > 0 ? { modules } : {}),
   }
   return callPipeline(
     () => pipeline.audit(auditorInput, signal) as Promise<AuditReport>,
   )
+}
+
+function unmetDueOpeningPromiseIds(
+  tasks: readonly OpeningContractTask[],
+  assessments: NonNullable<AuditReport['openingContractAssessments']>,
+): string[] {
+  const assessmentById = new Map(
+    assessments.map((assessment) => [assessment.promiseId, assessment] as const),
+  )
+  return tasks.flatMap((task) => {
+    if (!task.due && !task.overdue) return []
+    const status = assessmentById.get(task.promiseId)?.status ?? task.currentStatus
+    return openingPromiseStatusAtLeast(status, task.targetStatus)
+      ? []
+      : [task.promiseId]
+  })
 }
 
 async function waitForReviseGate(

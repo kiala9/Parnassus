@@ -3,6 +3,7 @@ import { ArchitectCodexEntriesSchema } from "@muses/writing-contracts";
 import { SynopsisAgent, type SynopsisInput } from "./synopsis.js";
 import {
   makeContext,
+  openingContractParams,
   scriptedRuntime,
   storyFrameDocV2,
   toolCall,
@@ -24,6 +25,34 @@ const GOOD_SUBMISSION = {
     hook:
       "在大雪融尽之前，他究竟能找到真凶，还是会先忘记自己是谁",
   },
+};
+const GOOD_CANDIDATE_SET = {
+  schemaVersion: 2 as const,
+  candidates: [
+    {
+      id: "A" as const,
+      presentation: "scene" as const,
+      ...GOOD_SUBMISSION,
+    },
+    {
+      id: "B" as const,
+      presentation: "reaction" as const,
+      ...GOOD_SUBMISSION,
+      text: GOOD_TEXT.replace(
+        "理工科毕业生沈砚睁开眼",
+        "“最后一页为什么是我的名字？”\n\n理工科毕业生沈砚睁开眼",
+      ),
+    },
+    {
+      id: "C" as const,
+      presentation: "progression" as const,
+      ...GOOD_SUBMISSION,
+      text: GOOD_TEXT.replace(
+        "理工科毕业生",
+        "只剩三天自救时间的理工科毕业生",
+      ),
+    },
+  ],
 };
 
 function synopsisInput(): SynopsisInput {
@@ -94,6 +123,7 @@ function synopsisInput(): SynopsisInput {
     currentSynopsis: "旧简介基线",
     instruction: "突出开篇追杀，不要剧透",
     storyFrameDocument,
+    openingContract: openingContractParams,
     openingVolume,
     codexEntries,
   };
@@ -103,7 +133,7 @@ describe("SynopsisAgent", () => {
   it("owns the synopsis identity and sends only public opening context", async () => {
     const runtime = scriptedRuntime([
       {
-        toolCalls: [toolCall("submit_synopsis", GOOD_SUBMISSION)],
+        toolCalls: [toolCall("submit_synopsis_candidates", GOOD_CANDIDATE_SET)],
       },
     ]);
 
@@ -112,11 +142,11 @@ describe("SynopsisAgent", () => {
       makeContext(runtime),
     );
 
-    expect(output).toEqual(GOOD_SUBMISSION);
+    expect(output).toEqual(GOOD_CANDIDATE_SET);
     expect(runtime.requests).toHaveLength(1);
     expect(runtime.requests[0]!.agent).toBe("synopsis");
     expect(runtime.requests[0]!.tools?.map((tool) => tool.name)).toEqual([
-      "submit_synopsis",
+      "submit_synopsis_candidates",
     ]);
     const userMessage = runtime.requests[0]!.messages[1]!.content;
     expect(userMessage).toContain("OPENING_OBJECTIVE");
@@ -131,16 +161,18 @@ describe("SynopsisAgent", () => {
     expect(userMessage).not.toContain("UNKNOWN_INFORMATION");
   });
 
-  it("rejects meta copy and uses the validation result as bounded repair feedback", async () => {
+  it("rejects internal metadata and uses validation as bounded repair feedback", async () => {
     const runtime = scriptedRuntime([
       {
-        toolCalls: [toolCall("submit_synopsis", {
-          ...GOOD_SUBMISSION,
-          text: `本书讲述${GOOD_TEXT}`,
+        toolCalls: [toolCall("submit_synopsis_candidates", {
+          ...GOOD_CANDIDATE_SET,
+          candidates: GOOD_CANDIDATE_SET.candidates.map((candidate, index) => index === 0
+            ? { ...candidate, text: `这份 Story Frame 的四要素如下：${GOOD_TEXT}` }
+            : candidate),
         })],
       },
       {
-        toolCalls: [toolCall("submit_synopsis", GOOD_SUBMISSION)],
+        toolCalls: [toolCall("submit_synopsis_candidates", GOOD_CANDIDATE_SET)],
       },
     ]);
 
@@ -149,16 +181,16 @@ describe("SynopsisAgent", () => {
       makeContext(runtime),
     );
 
-    expect(output).toEqual(GOOD_SUBMISSION);
+    expect(output).toEqual(GOOD_CANDIDATE_SET);
     expect(runtime.requests).toHaveLength(2);
     expect(runtime.requests[1]!.messages.at(-1)!.content).toContain(
-      "本书/本文/本作",
+      "内部创作或质检字段",
     );
   });
 
   it("falls back to one bare JSON object for a known non-tool transport", async () => {
     const runtime = scriptedRuntime(
-      [{ text: JSON.stringify(GOOD_SUBMISSION) }],
+      [{ text: JSON.stringify(GOOD_CANDIDATE_SET) }],
       { api: "legacy-text-api" },
     );
 
@@ -167,7 +199,7 @@ describe("SynopsisAgent", () => {
       makeContext(runtime),
     );
 
-    expect(output).toEqual(GOOD_SUBMISSION);
+    expect(output).toEqual(GOOD_CANDIDATE_SET);
     expect(runtime.requests).toHaveLength(1);
     expect(runtime.requests[0]!.tools).toBeUndefined();
   });

@@ -1,14 +1,18 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, dirname, relative, sep } from 'node:path'
 import type {
+  ArchitectOpeningContract,
   BookBibleFormatReport,
   FoundationDraft,
   StoryFrameSemanticTarget,
+  SynopsisCandidateSet,
   SynopsisSubmission,
 } from '@muses/writing-contracts'
 import {
+  ArchitectOpeningContractSchema,
   FoundationDraftV2Schema,
   StoryFrameSemanticTargetSchema,
+  SynopsisCandidateSetSchema,
   SynopsisSubmissionSchema,
 } from '@muses/writing-contracts'
 import type {
@@ -77,7 +81,10 @@ export interface DraftProgressV1 extends DraftProgressBase {
 
 export interface DraftProgressV2 extends DraftProgressBase {
   schemaVersion: 2
+  /** Legacy one-candidate checkpoint; read-only compatibility. */
   synopsisSubmission?: SynopsisSubmission
+  synopsisCandidateSet?: SynopsisCandidateSet
+  openingContract?: ArchitectOpeningContract
   sections: Record<
     'storyFrame' | 'volumeMap' | 'codexEntries' | 'pendingHooks',
     DraftProgressSection
@@ -115,6 +122,8 @@ type DraftProgressPatch = Partial<Omit<DraftProgressBase, 'runId' | 'draftIndex'
   activeField?: WorkshopSectionId | null
   semanticCheckpoints?: DraftProgressV2['semanticCheckpoints']
   synopsisSubmission?: DraftProgressV2['synopsisSubmission']
+  synopsisCandidateSet?: DraftProgressV2['synopsisCandidateSet']
+  openingContract?: DraftProgressV2['openingContract']
 }
 
 function emptyProgressSectionsV1(): Record<EditableField, DraftProgressSection> {
@@ -318,6 +327,9 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
   }
   const candidate = raw as BookBibleDraft
   const architectOutput = parseDraftContent(candidate.architectOutput)
+  const synopsisCandidates = candidate.synopsisCandidates === undefined
+    ? undefined
+    : SynopsisCandidateSetSchema.parse(candidate.synopsisCandidates)
   const baseContent = editableContent(architectOutput)
   const rawResponse = candidate.rawResponse
     ?? (!isFoundationV2Content(architectOutput) ? architectOutput.rawResponse : undefined)
@@ -350,6 +362,7 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
       revisions,
       activeRevision: activeRev.version,
       architectOutput: attachRawResponse(activeRev.content, rawResponse),
+      ...(synopsisCandidates ? { synopsisCandidates } : {}),
       ...(rawResponse !== undefined ? { rawResponse } : {}),
       auditReport: activeRev.auditReport ?? null,
       status: deriveStatus({
@@ -374,6 +387,7 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
   return {
     ...candidate,
     architectOutput,
+    ...(synopsisCandidates ? { synopsisCandidates } : {}),
     ...(rawResponse !== undefined ? { rawResponse } : {}),
     revisions: [revision],
     activeRevision: 1,
@@ -528,12 +542,20 @@ function parseDraftProgress(raw: unknown): DraftProgress {
     const synopsisSubmission = progress.synopsisSubmission === undefined
       ? undefined
       : SynopsisSubmissionSchema.parse(progress.synopsisSubmission)
+    const synopsisCandidateSet = progress.synopsisCandidateSet === undefined
+      ? undefined
+      : SynopsisCandidateSetSchema.parse(progress.synopsisCandidateSet)
+    const openingContract = progress.openingContract === undefined
+      ? undefined
+      : ArchitectOpeningContractSchema.parse(progress.openingContract)
     return {
       ...base,
       schemaVersion: 2,
       sections,
       activeField: progress.activeField as DraftProgressV2['activeField'],
       ...(synopsisSubmission !== undefined ? { synopsisSubmission } : {}),
+      ...(synopsisCandidateSet !== undefined ? { synopsisCandidateSet } : {}),
+      ...(openingContract !== undefined ? { openingContract } : {}),
       ...(semanticCheckpoints !== undefined
         ? { semanticCheckpoints }
         : {}),
@@ -1498,8 +1520,8 @@ export class BookBibleDraftStore {
     }
 
     if ('schemaVersion' in progress) {
-      if (!progress.synopsisSubmission) {
-        throw new Error('foldProgress: refusing to fold - synopsis is not complete')
+      if (!progress.openingContract) {
+        throw new Error('foldProgress: refusing to fold - opening contract is not complete')
       }
       const codexRaw = progress.sections.codexEntries.content
       let codexEntries: unknown
@@ -1510,7 +1532,12 @@ export class BookBibleDraftStore {
       }
       const architectOutput = FoundationDraftV2Schema.parse({
         schemaVersion: 2,
-        synopsis: progress.synopsisSubmission.text.trim(),
+        ...(progress.synopsisCandidateSet
+          ? { synopsis: progress.synopsisCandidateSet.candidates[0].text.trim() }
+          : progress.synopsisSubmission
+            ? { synopsis: progress.synopsisSubmission.text.trim() }
+            : {}),
+        opening_contract: progress.openingContract,
         story_frame: progress.sections.storyFrame.content,
         volume_map: progress.sections.volumeMap.content,
         codex_entries: codexEntries,
@@ -1521,6 +1548,9 @@ export class BookBibleDraftStore {
       }
       this.update(bookRoot, draftIndex, {
         architectOutput,
+        ...(progress.synopsisCandidateSet
+          ? { synopsisCandidates: progress.synopsisCandidateSet }
+          : {}),
         status: 'pending',
       })
     } else {

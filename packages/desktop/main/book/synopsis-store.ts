@@ -7,8 +7,15 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
+  ArchitectOpeningContractSchema,
+  OpeningContractAssessmentSchema,
   SynopsisStateSchema,
   activeSynopsisVersion,
+  openingContractTasksForChapter,
+  openingPromiseStatusAtLeast,
+  type ArchitectOpeningContract,
+  type OpeningContractAssessment,
+  type OpeningContractTask,
   type SynopsisPhase,
   type SynopsisProposal,
   type SynopsisState,
@@ -81,6 +88,7 @@ export interface PublishSynopsisInput {
   readonly draftIndex: number
   readonly draftRevision: number
   readonly createdAt: string
+  readonly openingContract: ArchitectOpeningContract
 }
 
 /**
@@ -109,7 +117,7 @@ export class SynopsisStore {
     if (input.text.trim().length === 0) {
       throw new Error('A non-empty synopsis is required to finalize BookBible')
     }
-    return this.planAppendVersion({
+    const plan = this.planAppendVersion({
       text: input.text.trim(),
       expectedVersion: input.expectedVersion,
       source: input.source,
@@ -118,6 +126,115 @@ export class SynopsisStore {
       draftIndex: input.draftIndex,
       draftRevision: input.draftRevision,
     })
+    const definition = ArchitectOpeningContractSchema.parse(input.openingContract)
+    const state = SynopsisStateSchema.parse({
+      ...plan.state,
+      openingContract: {
+        schemaVersion: 1,
+        architectDraftIndex: input.draftIndex,
+        architectRevision: input.draftRevision,
+        publishedWithSynopsisVersion: plan.state.activeVersion,
+        definition,
+        progress: definition.promises.map((promise) => ({
+          promiseId: promise.id,
+          status: 'pending' as const,
+        })),
+        deviations: [],
+      },
+    })
+    const plannedBookJson = JSON.parse(plan.content) as JsonRecord
+    const nextBookJson = withSynopsisState(plannedBookJson, plan.text, state)
+    return {
+      path: plan.path,
+      content: `${JSON.stringify(nextBookJson, null, 2)}\n`,
+      text: plan.text,
+      state,
+    }
+  }
+
+  openingTasksForChapter(chapter: number): readonly OpeningContractTask[] {
+    return openingContractTasksForChapter(
+      this.read(chapter >= 1 ? 'canonical' : 'pre-chapter-one').state.openingContract,
+      chapter,
+    )
+  }
+
+  /**
+   * Persist cumulative proof only after a chapter is accepted. Status never
+   * moves backwards; forced acceptance records a deviation but deliberately
+   * leaves unfulfilled promises pending so they remain overdue next chapter.
+   */
+  recordOpeningContractChapter(input: {
+    readonly chapter: number
+    readonly expectedSynopsisVersion: number
+    readonly assessments: readonly OpeningContractAssessment[]
+    readonly forcedAcceptPromiseIds?: readonly string[]
+    readonly createdAt?: string
+  }): SynopsisSnapshot {
+    const bookJson = this.readBookJson()
+    const current = snapshotFromBookJson(bookJson, 'canonical')
+    assertExpectedVersion(current.state, input.expectedSynopsisVersion)
+    const contract = current.state.openingContract
+    if (!contract) return current
+
+    const assessments = input.assessments.map((assessment) =>
+      OpeningContractAssessmentSchema.parse(assessment),
+    )
+    const byId = new Map(assessments.map((assessment) => [assessment.promiseId, assessment]))
+    const promiseIds = new Set(contract.definition.promises.map((promise) => promise.id))
+    for (const assessment of assessments) {
+      if (!promiseIds.has(assessment.promiseId)) {
+        throw new Error(
+          `Opening contract assessment references unknown promise ${assessment.promiseId}`,
+        )
+      }
+    }
+
+    const progress = contract.progress.map((item) => {
+      const assessment = byId.get(item.promiseId)
+      if (!assessment || !openingPromiseStatusAtLeast(assessment.status, item.status)) {
+        return item
+      }
+      return {
+        promiseId: item.promiseId,
+        status: assessment.status,
+        lastUpdatedChapter: input.chapter,
+        ...(assessment.evidence
+          ? { evidence: assessment.evidence }
+          : item.evidence
+            ? { evidence: item.evidence }
+            : {}),
+      }
+    })
+    const forced = [...new Set(input.forcedAcceptPromiseIds ?? [])].filter((id) =>
+      promiseIds.has(id),
+    )
+    const normalizedForced = [...forced].sort()
+    const deviationAlreadyRecorded = contract.deviations.some((deviation) =>
+      deviation.chapter === input.chapter
+      && [...deviation.promiseIds].sort().join('\u0000')
+        === normalizedForced.join('\u0000'),
+    )
+    const state = SynopsisStateSchema.parse({
+      ...current.state,
+      openingContract: {
+        ...contract,
+        progress,
+        deviations: forced.length > 0 && !deviationAlreadyRecorded
+          ? [
+              ...contract.deviations,
+              {
+                chapter: input.chapter,
+                promiseIds: forced,
+                reason: 'forced-accept' as const,
+                createdAt: input.createdAt ?? new Date().toISOString(),
+              },
+            ]
+          : contract.deviations,
+      },
+    })
+    this.writeBookJson(withSynopsisState(bookJson, current.text, state))
+    return { text: current.text, state }
   }
 
   createProposal(input: {
