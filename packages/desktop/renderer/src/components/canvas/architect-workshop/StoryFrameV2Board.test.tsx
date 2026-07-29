@@ -152,6 +152,42 @@ describe('StoryFrameV2Board', () => {
     expect(screen.getAllByText('00')).toHaveLength(2)
   })
 
+  it('replaces empty synopsis guidance with a loading mockup while generating', () => {
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis=""
+        synopsisAiBusy
+        onSynopsisAiRevise={() => {}}
+      />,
+    )
+
+    const synopsis = screen.getByRole('region', { name: '作品简介' })
+    expect(synopsis).toHaveAttribute('data-empty', 'false')
+    expect(synopsis).toHaveAttribute('data-loading', 'true')
+    expect(screen.getByRole('status', { name: '正在生成作品简介' })).toBeTruthy()
+    expect(synopsis.querySelectorAll('.sf-v2-synopsis-skeleton > span')).toHaveLength(5)
+    expect(screen.queryByText(/尚无简介/)).toBeNull()
+    expect(screen.queryByText(/建议补充/)).toBeNull()
+    expect(screen.getByText('等待候选生成后校验')).toBeTruthy()
+  })
+
+  it('keeps the current synopsis visible while AI revision is running', () => {
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介保留显示"
+        synopsisAiBusy
+        readOnly
+        onSynopsisAiRevise={() => {}}
+      />,
+    )
+
+    expect(screen.getByText('当前简介保留显示')).toBeTruthy()
+    expect(screen.queryByRole('status', { name: '正在生成作品简介' })).toBeNull()
+    expect(screen.getByRole('button', { name: '修订中…' })).toBeDisabled()
+  })
+
   it('shares the Story Frame section edit state without a synopsis-only toggle', () => {
     const onSynopsisChange = vi.fn()
     const { rerender } = render(

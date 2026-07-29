@@ -304,6 +304,9 @@ function SynopsisPanel(props: {
   const missing = SYNOPSIS_COVERAGE_LABELS.filter(({ key }) => !coverage[key])
 
   const hasSynopsis = props.text.trim().length > 0
+  const isGeneratingEmptySynopsis = Boolean(
+    props.aiBusy && !hasSynopsis && !props.proposal,
+  )
   const titleId = `${props.idPrefix}-sf-card-title-synopsis`
   const [proposalView, setProposalView] = useState<RxView>('new')
 
@@ -371,7 +374,8 @@ function SynopsisPanel(props: {
       className="sf-v2-card sf-v2-synopsis"
       data-testid="sf-section-synopsis"
       data-sf-section-id="synopsis"
-      data-empty={hasSynopsis || props.proposal ? 'false' : 'true'}
+      data-empty={hasSynopsis || props.proposal || isGeneratingEmptySynopsis ? 'false' : 'true'}
+      data-loading={isGeneratingEmptySynopsis ? 'true' : 'false'}
       id={`${props.idPrefix}-sf-card-anchor-synopsis`}
       aria-labelledby={titleId}
     >
@@ -478,6 +482,18 @@ function SynopsisPanel(props: {
             </aside>
           </div>
         </div>
+      ) : isGeneratingEmptySynopsis ? (
+        <div
+          className="sf-v2-synopsis-skeleton"
+          role="status"
+          aria-label="正在生成作品简介"
+        >
+          <span data-length="long" aria-hidden="true" />
+          <span data-length="medium" aria-hidden="true" />
+          <span data-length="full" data-paragraph-start="true" aria-hidden="true" />
+          <span data-length="long" aria-hidden="true" />
+          <span data-length="short" aria-hidden="true" />
+        </div>
       ) : props.editing && !props.readOnly ? (
         <textarea
           className="sf-v2-synopsis-editor"
@@ -493,7 +509,15 @@ function SynopsisPanel(props: {
         </p>
       )}
 
-      {!props.proposal ? (
+      {!props.proposal && isGeneratingEmptySynopsis ? (
+        <footer
+          className="sf-v2-synopsis-checks sf-v2-synopsis-checks-loading"
+          aria-label="四要素检查等待简介生成"
+        >
+          <span>四要素检查</span>
+          <em>等待候选生成后校验</em>
+        </footer>
+      ) : !props.proposal ? (
         <footer className="sf-v2-synopsis-checks">
           <span>四要素检查</span>
           {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => (
