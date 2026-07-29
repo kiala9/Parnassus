@@ -15,6 +15,8 @@ import {
   makeContext,
   scriptedRuntime,
   storyFrameDocV2,
+  storyFrameSubmission,
+  synopsisSubmission,
   toolCall,
   volume,
   volumeMapParams,
@@ -52,7 +54,10 @@ async function resumeWith(
     ARCHITECT_INPUT_V2,
     makeContext(runtime),
     rec.callbacks,
-    { completedSections },
+    {
+      completedSections,
+      ...(completedSections.storyFrame ? { synopsisSubmission } : {}),
+    },
   );
   return { output, rec, runtime };
 }
@@ -87,7 +92,7 @@ describe("architect V2 tool-path resume", () => {
           type: "toolCall",
           id: assistant!.content.match(/\(([^)]+)\)/)![1]!,
           name: "submit_story_frame",
-          arguments: storyFrameDocV2 as unknown as Record<string, unknown>,
+          arguments: storyFrameSubmission as unknown as Record<string, unknown>,
         },
       ]),
     );
@@ -129,6 +134,7 @@ describe("architect V2 tool-path resume", () => {
     expect(output.volumeMap).toBe(volumeMapText());
     expect(output.storyFrameDocument).toEqual(storyFrameDocV2);
     expect(output.draft.story_frame).toBe(storyFrameText());
+    expect(output.synopsis).toBe(synopsisSubmission.text);
   });
 
   it("regenerates an interrupted section whole instead of stitching text", async () => {

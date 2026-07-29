@@ -269,6 +269,7 @@ export async function createCurrentPipelineBook(
         platform: 'test-platform',
         targetChapters: 120,
         chapterWordCount: options.chapterWordCount ?? 2000,
+        synopsis: 'Test Book follows a protagonist whose dangerous gift is the only way to stop an approaching catastrophe.',
         brief: 'A focused premise for tests.',
       },
       null,

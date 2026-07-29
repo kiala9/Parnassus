@@ -29,7 +29,11 @@ const entry = (id: string, title: string, overrides: Partial<BookshelfEntry> = {
 
 const entries = [
   entry('a', '剑来', { genre: '玄幻', platform: '起点' }),
-  entry('b', '遮天', { genre: '科幻', platform: '纵横' }),
+  entry('b', '遮天', {
+    genre: '科幻',
+    platform: '纵横',
+    synopsis: '九龙拉棺驶向星空深处',
+  }),
   entry('c', '凡人修仙传', { favorite: true }),
 ]
 
@@ -76,6 +80,21 @@ describe('BookshelfGrid', () => {
       />,
     )
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '科幻' } })
+    expect(screen.getByText('遮天')).toBeTruthy()
+    expect(screen.queryByText('剑来')).toBeNull()
+  })
+
+  it('filters by synopsis text', () => {
+    render(
+      <BookshelfGrid
+        entries={entries}
+        onOpenBook={vi.fn()}
+        onToggleFavorite={vi.fn()}
+        onRemove={vi.fn()}
+        onUpdateSynopsis={vi.fn()}
+      />,
+    )
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '九龙拉棺' } })
     expect(screen.getByText('遮天')).toBeTruthy()
     expect(screen.queryByText('剑来')).toBeNull()
   })

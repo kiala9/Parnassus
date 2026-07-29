@@ -24,6 +24,7 @@ import {
   scriptedRuntime,
   storyFrameDeltaSnapshots,
   storyFrameDocV2,
+  storyFrameSubmission,
   STORY_FRAME_FIELD_COUNT,
   toolCall,
   volume,
@@ -82,7 +83,7 @@ function happyRounds(): ScriptedRound[] {
           rawDelta: "{",
         })),
       ],
-      toolCalls: [toolCall("submit_story_frame", { ...storyFrameDocV2 })],
+      toolCalls: [toolCall("submit_story_frame", { ...storyFrameSubmission })],
     },
     { toolCalls: [toolCall("submit_volume_map", { ...volumeMapParams })] },
     { toolCalls: [toolCall("submit_codex_entries", { ...codexParams })] },
@@ -134,6 +135,7 @@ describe("architect V2 tool path", () => {
       "pendingHooks",
     ]);
     expect(rec.sections[0]!.content).toBe(encodeStoryFrameDocumentV2(storyFrameDocV2));
+    expect(rec.sections[0]!.synopsisSubmission).toEqual(storyFrameSubmission.synopsis);
     expect(rec.sections[1]!.content).toBe(volumeMapText());
     expect(rec.sections[3]!.content).toBe(hooksText());
     // codex rides a string field on disk — the array must be stringified, not dropped in raw.
@@ -147,6 +149,8 @@ describe("architect V2 tool path", () => {
     expect(output.pendingHooks).toBe(viaText.pendingHooks);
     expect(output.codexEntries).toEqual(viaText.codexEntries);
     expect(output.storyFrameDocument).toEqual(viaText.storyFrameDocument);
+    expect(output.synopsis).toBe(viaText.synopsis);
+    expect(output.synopsisCoverage).toEqual(viaText.synopsisCoverage);
     expect(output.draft).toEqual(viaText.draft);
   });
 
@@ -361,7 +365,7 @@ describe("architect V2 tool path", () => {
           rawDelta: "{",
         })),
       ],
-      toolCalls: [toolCall("submit_story_frame", { ...storyFrameDocV2 })],
+      toolCalls: [toolCall("submit_story_frame", { ...storyFrameSubmission })],
     };
     const rounds = happyRounds();
     rounds.splice(1, 0, secondPass);

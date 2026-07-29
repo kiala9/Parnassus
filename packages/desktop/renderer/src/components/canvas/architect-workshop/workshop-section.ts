@@ -9,7 +9,7 @@ import {
  * Workshop navigation fields. V1 keeps the five legacy text sections while
  * V2 replaces roles/bookRules with the canonical Codex draft section.
  */
-export type WorkshopSectionField = WorkshopSectionId
+export type WorkshopSectionField = Exclude<WorkshopSectionId, 'synopsis'>
 
 export const V1_WORKSHOP_SECTIONS: readonly EditableField[] =
   V1_WORKSHOP_SECTION_ORDER

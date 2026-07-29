@@ -19,7 +19,7 @@ describe("FoundationDraft union (P9·CONTRACT REOPEN)", () => {
     expect(parseFoundationDraft(v1)).toEqual(v1);
   });
 
-  it("parses V2 with exact four keys + schemaVersion 2 + required entry ids", () => {
+  it("parses legacy V2 without synopsis for persisted compatibility", () => {
     const v2 = FoundationDraftV2Schema.parse({
       schemaVersion: 2,
       story_frame: "sf",
@@ -37,6 +37,18 @@ describe("FoundationDraft union (P9·CONTRACT REOPEN)", () => {
     expect(v2.schemaVersion).toBe(2);
     expect(v2.codex_entries[0]!.id).toBe("codex:character:shen");
     expect(isFoundationDraftV2(v2)).toBe(true);
+  });
+
+  it("keeps synopsis as a sibling of the four structural sections", () => {
+    const v2 = FoundationDraftV2Schema.parse({
+      schemaVersion: 2,
+      synopsis: "书名、危机、金手指与钩子都在这段面向读者的简介里。",
+      story_frame: "sf",
+      volume_map: "vm",
+      codex_entries: [],
+      pending_hooks: "ph",
+    });
+    expect(v2.synopsis).toContain("面向读者");
   });
 
   it("rejects V2 with roles key (not in V2)", () => {

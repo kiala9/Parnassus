@@ -27,6 +27,7 @@ import {
   healthyHooks,
   sixPrinciples,
   storyFrame,
+  storyFrameSubmission,
 } from "./test-fixtures.js";
 
 describe("submit_* serializer fallback", () => {
@@ -43,7 +44,7 @@ describe("submit_* serializer fallback", () => {
   });
 
   it("submit_story_frame converts an unknown serializer throw to ToolOutcome", () => {
-    const outcome = runTool(submitStoryFrameTool, storyFrame);
+    const outcome = runTool(submitStoryFrameTool, storyFrameSubmission);
     expect(outcome.ok).toBe(false);
     if (outcome.ok) return;
     expect(outcome.errors[0]!.path).toBe("story_frame");

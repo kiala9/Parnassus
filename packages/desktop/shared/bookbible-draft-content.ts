@@ -10,6 +10,7 @@ import {
 
 /** Renderer-facing section ids. Persisted V2 keys remain snake_case. */
 export type WorkshopSectionId =
+  | 'synopsis'
   | 'storyFrame'
   | 'volumeMap'
   | 'roles'
@@ -17,7 +18,10 @@ export type WorkshopSectionId =
   | 'codexEntries'
   | 'pendingHooks'
 
-export type V1WorkshopSectionId = Exclude<WorkshopSectionId, 'codexEntries'>
+export type V1WorkshopSectionId = Exclude<
+  WorkshopSectionId,
+  'codexEntries' | 'synopsis'
+>
 export type V2WorkshopSectionId = Exclude<
   WorkshopSectionId,
   'roles' | 'bookRules'
@@ -121,6 +125,28 @@ export function workshopSectionsFor(
     : V1_WORKSHOP_SECTION_ORDER
 }
 
+/**
+ * Editable fields include the V2 synopsis without turning it into a fifth
+ * structural Workshop tab or Architect progress section.
+ */
+export function editableWorkshopFieldsFor(
+  content: FoundationDraftV1,
+): typeof V1_WORKSHOP_SECTION_ORDER
+export function editableWorkshopFieldsFor(
+  content: FoundationDraftV2,
+): readonly ['synopsis', ...typeof V2_WORKSHOP_SECTION_ORDER]
+export function editableWorkshopFieldsFor(
+  content: FoundationDraft,
+): typeof V1_WORKSHOP_SECTION_ORDER | readonly ['synopsis', ...typeof V2_WORKSHOP_SECTION_ORDER]
+export function editableWorkshopFieldsFor(
+  content: FoundationDraft,
+): typeof V1_WORKSHOP_SECTION_ORDER | readonly ['synopsis', ...typeof V2_WORKSHOP_SECTION_ORDER] {
+  const parsed = parseFoundationContent(content)
+  return isFoundationV2Content(parsed)
+    ? ['synopsis', ...V2_WORKSHOP_SECTION_ORDER]
+    : V1_WORKSHOP_SECTION_ORDER
+}
+
 function canonicalJson(value: unknown): string {
   return JSON.stringify(sortJsonKeys(value), null, 2)
 }
@@ -153,6 +179,8 @@ export function readWorkshopSection(
   const parsed = parseFoundationContent(content)
   if (isFoundationV2Content(parsed)) {
     switch (section) {
+      case 'synopsis':
+        return parsed.synopsis ?? ''
       case 'storyFrame':
         return parsed.story_frame
       case 'volumeMap':
@@ -168,6 +196,8 @@ export function readWorkshopSection(
   }
 
   switch (section) {
+    case 'synopsis':
+      throw new Error('Section synopsis is not available in Foundation V1')
     case 'storyFrame':
       return parsed.storyFrame
     case 'volumeMap':
@@ -210,6 +240,8 @@ export function replaceWorkshopTextSection(
   const parsed = parseFoundationContent(content)
   if (isFoundationV2Content(parsed)) {
     switch (section) {
+      case 'synopsis':
+        return FoundationDraftV2Schema.parse({ ...parsed, synopsis: value })
       case 'storyFrame':
         return FoundationDraftV2Schema.parse({ ...parsed, story_frame: value })
       case 'volumeMap':
@@ -223,6 +255,8 @@ export function replaceWorkshopTextSection(
   }
 
   switch (section) {
+    case 'synopsis':
+      throw new Error('Section synopsis is not available in Foundation V1')
     case 'storyFrame':
       return FoundationDraftV1Schema.parse({ ...parsed, storyFrame: value })
     case 'volumeMap':

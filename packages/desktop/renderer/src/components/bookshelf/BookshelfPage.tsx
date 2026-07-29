@@ -52,8 +52,12 @@ export function BookshelfPage({ onClose, onCreateBook, embedded = false }: Books
   )
 
   const handleUpdateSynopsis = useCallback(
-    async (entryId: string, synopsis: string) => {
-      await updateSynopsis(entryId, synopsis)
+    async (
+      entryId: string,
+      synopsis: string,
+      intent?: 'author-save' | 'migration',
+    ) => {
+      await updateSynopsis(entryId, synopsis, intent)
     },
     [updateSynopsis],
   )

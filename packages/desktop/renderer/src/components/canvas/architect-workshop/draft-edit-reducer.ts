@@ -5,10 +5,10 @@ import type {
 } from '../../../../../shared/ipc-contract'
 import {
   assertSameFoundationVersion,
+  editableWorkshopFieldsFor,
   readWorkshopSection,
   replaceArchitectCodexEntries,
   replaceWorkshopTextSection,
-  workshopSectionsFor,
   type WorkshopSectionId,
   type WorkshopTextSectionId,
 } from '../../../../../shared/bookbible-draft-content'
@@ -97,7 +97,7 @@ function computeDirtyFields(
   original: BookBibleDraftEditableContent,
 ): DraftEditableField[] {
   assertSameFoundationVersion(editDraft, original)
-  return workshopSectionsFor(editDraft).filter(
+  return editableWorkshopFieldsFor(editDraft).filter(
     (field) => readWorkshopSection(editDraft, field) !== readWorkshopSection(original, field),
   )
 }

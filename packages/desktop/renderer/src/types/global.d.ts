@@ -120,6 +120,9 @@ declare global {
           revision?: number,
         ) => Promise<void>
         streamArchitectCycle: (bookId: string, reviewFeedback?: string) => Promise<{ draftIndex: number }>
+        reviseBookSynopsis: (
+          input: IpcRequest['pipeline:revise-book-synopsis'],
+        ) => Promise<IpcResponse['pipeline:revise-book-synopsis']>
         resumeArchitect: (bookId: string, draftIndex: number) => Promise<{ draftIndex: number }>
         discardGeneratingDraft: (bookId: string, draftIndex: number) => Promise<void>
         reauditDraft: (
@@ -138,6 +141,7 @@ declare global {
           bookId: string,
           draftIndex: number,
           revision?: number,
+          expectedSynopsisVersion?: number,
         ) => Promise<IpcResponse['pipeline:set-bookbible-final']>
         listBookBibleDrafts: (
           bookId: string,
@@ -301,6 +305,15 @@ declare global {
         updateSynopsis: (
           input: IpcRequest['bookshelf:update-synopsis'],
         ) => Promise<IpcResponse['bookshelf:update-synopsis']>
+        readSynopsisState: (
+          entryId: string,
+        ) => Promise<IpcResponse['bookshelf:read-synopsis-state']>
+        restoreSynopsis: (
+          input: IpcRequest['bookshelf:restore-synopsis'],
+        ) => Promise<IpcResponse['bookshelf:restore-synopsis']>
+        acceptSynopsisProposal: (
+          input: IpcRequest['bookshelf:accept-synopsis-proposal'],
+        ) => Promise<IpcResponse['bookshelf:accept-synopsis-proposal']>
         remove: (entryId: string) => Promise<IpcResponse['bookshelf:remove']>
         discover: (
           input: IpcRequest['bookshelf:discover'],

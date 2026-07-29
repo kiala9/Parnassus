@@ -1,16 +1,19 @@
 import { BrowserWindow, ipcMain } from 'electron'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { IpcRequest, IpcResponse } from '../../shared/ipc-contract'
 import {
   discoverBooks,
   importBooks,
+  parseBookJsonLight,
   scanBookshelfStats,
   type BookshelfStore,
 } from '../book/bookshelf-store'
+import { SynopsisStore } from '../book/synopsis-store'
+import { readSynopsisMigrationSuggestion } from '../book/synopsis-migration'
 
 export interface WireBookshelfHandlersOptions {
   store: BookshelfStore
+  refreshOpenBookMetadata?: (bookId: string) => void
 }
 
 let currentDiscoverController: AbortController | null = null
@@ -61,36 +64,108 @@ export function wireBookshelfHandlers(options: WireBookshelfHandlersOptions): vo
     ): Promise<IpcResponse['bookshelf:update-synopsis']> => {
       const entry = store.read(input.entryId)
       if (!entry) throw new Error(`bookshelf:update-synopsis: not found: ${input.entryId}`)
-      const bookJsonPath = path.join(entry.path, '.swarm', 'book.json')
-      const parsed = JSON.parse(readFileSync(bookJsonPath, 'utf-8')) as Record<string, unknown>
-      parsed['synopsis'] = input.synopsis
-      writeJsonAtomic(bookJsonPath, parsed)
-      const cachedStats = scanBookshelfStats(entry.path) ?? entry.cachedStats
-      store.upsert({
-        bookId: entry.bookId,
-        path: entry.path,
-        metadata: {
-          title: typeof parsed['bookTitle'] === 'string' ? parsed['bookTitle'] : entry.title,
-          genre: typeof parsed['genre'] === 'string' ? parsed['genre'] : entry.genre,
-          platform: typeof parsed['platform'] === 'string' ? parsed['platform'] : entry.platform,
-          targetChapters: typeof parsed['targetChapters'] === 'number'
-            ? parsed['targetChapters']
-            : entry.targetChapters,
-          chapterWordCount: typeof parsed['chapterWordCount'] === 'number'
-            ? parsed['chapterWordCount']
-            : entry.chapterWordCount,
-          synopsis: input.synopsis,
-          createdAt: typeof parsed['createdAt'] === 'string' ? parsed['createdAt'] : entry.createdAt,
-          ...(typeof parsed['brief'] === 'string'
-            ? { legacyBrief: parsed['brief'] }
-            : entry.legacyBrief !== undefined
-              ? { legacyBrief: entry.legacyBrief }
-              : {}),
-        },
-        ...(cachedStats !== undefined ? { cachedStats } : {}),
+      const snapshot = new SynopsisStore(entry.path).read(
+        synopsisPhaseForEntry(entry),
+      )
+      const intent = input.intent ?? 'author-save'
+      if (snapshot.state.phase === 'pre-chapter-one' && intent !== 'migration') {
+        throw new Error(
+          '已定稿简介必须在 Story Frame 中创建“仅简介”revision，并采用后更新定稿',
+        )
+      }
+      if (intent === 'migration') {
+        const suggestion = readSynopsisMigrationSuggestion(entry.path, snapshot.text)
+        if (!suggestion || suggestion.text.trim() !== input.synopsis.trim()) {
+          throw new Error('简介迁移建议已变化，请重新预览后确认')
+        }
+      }
+      new SynopsisStore(entry.path).appendVersion({
+        text: input.synopsis,
+        expectedVersion: input.expectedVersion,
+        source: intent === 'migration' ? 'legacy' : 'author',
+        phase: snapshot.state.phase,
       })
-      const updated = store.list().find((candidate) => candidate.entryId === input.entryId)
-      if (!updated) throw new Error(`bookshelf:update-synopsis: refresh failed: ${input.entryId}`)
+      const updated = refreshBookshelfEntry(
+        store,
+        input.entryId,
+        options.refreshOpenBookMetadata,
+      )
+      broadcastBookshelfUpdated()
+      return updated
+    },
+  )
+
+  ipcMain.handle(
+    'bookshelf:read-synopsis-state',
+    async (
+      _e,
+      input: IpcRequest['bookshelf:read-synopsis-state'],
+    ): Promise<IpcResponse['bookshelf:read-synopsis-state']> => {
+      const entry = store.read(input.entryId)
+      if (!entry) throw new Error(`bookshelf:read-synopsis-state: not found: ${input.entryId}`)
+      const snapshot = new SynopsisStore(entry.path).read(synopsisPhaseForEntry(entry))
+      return {
+        text: snapshot.text,
+        phase: snapshot.state.phase,
+        activeVersion: snapshot.state.activeVersion,
+        versions: snapshot.state.versions,
+        proposals: snapshot.state.pendingProposals.map((proposal) => ({
+          ...proposal,
+          stale: proposal.baseVersion !== snapshot.state.activeVersion,
+        })),
+      }
+    },
+  )
+
+  ipcMain.handle(
+    'bookshelf:restore-synopsis',
+    async (
+      _e,
+      input: IpcRequest['bookshelf:restore-synopsis'],
+    ): Promise<IpcResponse['bookshelf:restore-synopsis']> => {
+      const entry = store.read(input.entryId)
+      if (!entry) throw new Error(`bookshelf:restore-synopsis: not found: ${input.entryId}`)
+      const synopsisStore = new SynopsisStore(entry.path)
+      const snapshot = synopsisStore.read(synopsisPhaseForEntry(entry))
+      if (snapshot.state.phase === 'pre-chapter-one') {
+        throw new Error(
+          '已定稿简介必须在 Story Frame 中创建“仅简介”revision，并采用后更新定稿',
+        )
+      }
+      synopsisStore.restoreVersion({
+        version: input.version,
+        expectedVersion: input.expectedVersion,
+      })
+      const updated = refreshBookshelfEntry(
+        store,
+        input.entryId,
+        options.refreshOpenBookMetadata,
+      )
+      broadcastBookshelfUpdated()
+      return updated
+    },
+  )
+
+  ipcMain.handle(
+    'bookshelf:accept-synopsis-proposal',
+    async (
+      _e,
+      input: IpcRequest['bookshelf:accept-synopsis-proposal'],
+    ): Promise<IpcResponse['bookshelf:accept-synopsis-proposal']> => {
+      const entry = store.read(input.entryId)
+      if (!entry) {
+        throw new Error(`bookshelf:accept-synopsis-proposal: not found: ${input.entryId}`)
+      }
+      new SynopsisStore(entry.path).acceptProposal({
+        proposalId: input.proposalId,
+        expectedVersion: input.expectedVersion,
+        ...(input.allowRebase === true ? { allowRebase: true } : {}),
+      })
+      const updated = refreshBookshelfEntry(
+        store,
+        input.entryId,
+        options.refreshOpenBookMetadata,
+      )
       broadcastBookshelfUpdated()
       return updated
     },
@@ -144,9 +219,36 @@ export function wireBookshelfHandlers(options: WireBookshelfHandlersOptions): vo
   )
 }
 
-function writeJsonAtomic(filePath: string, data: Record<string, unknown>): void {
-  mkdirSync(path.dirname(filePath), { recursive: true })
-  const tmpPath = `${filePath}.tmp`
-  writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf-8')
-  renameSync(tmpPath, filePath)
+function synopsisPhaseForEntry(
+  entry: NonNullable<ReturnType<BookshelfStore['read']>>,
+): 'pre-bible' | 'pre-chapter-one' | 'canonical' {
+  if (entry.cachedStats?.currentChapter) return 'canonical'
+  if (entry.cachedStats?.hasBookBible) return 'pre-chapter-one'
+  return 'pre-bible'
+}
+
+function refreshBookshelfEntry(
+  store: BookshelfStore,
+  entryId: string,
+  refreshOpenBookMetadata?: (bookId: string) => void,
+): IpcResponse['bookshelf:update-synopsis'] {
+  const entry = store.read(entryId)
+  if (!entry) throw new Error(`bookshelf synopsis refresh: not found: ${entryId}`)
+  const parsed = parseBookJsonLight(
+    path.join(entry.path, '.swarm', 'book.json'),
+  )
+  if (!parsed.ok) {
+    throw new Error(`bookshelf synopsis refresh failed: ${parsed.error}`)
+  }
+  const cachedStats = scanBookshelfStats(entry.path) ?? entry.cachedStats
+  store.upsert({
+    bookId: entry.bookId,
+    path: entry.path,
+    metadata: parsed.metadata,
+    ...(cachedStats !== undefined ? { cachedStats } : {}),
+  })
+  refreshOpenBookMetadata?.(entry.bookId)
+  const updated = store.list().find((candidate) => candidate.entryId === entryId)
+  if (!updated) throw new Error(`bookshelf synopsis refresh lost entry: ${entryId}`)
+  return updated
 }

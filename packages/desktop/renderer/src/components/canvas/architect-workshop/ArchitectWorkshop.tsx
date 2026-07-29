@@ -8,6 +8,9 @@ import {
 } from '@muses/writing-formats'
 import type {
   ArchitectCodexEntries,
+  SynopsisPhase,
+  SynopsisSubmission,
+  SynopsisVersionSource,
   StoryFrameSemanticTarget,
   StoryFrameDocumentV2,
   StoryFramePartialDocument,
@@ -68,6 +71,7 @@ import {
 } from './draft-edit-reducer'
 import {
   isFoundationV2Content,
+  editableWorkshopFieldsFor,
   parseEditableFoundationContent,
   readWorkshopSection,
   sectionFingerprint,
@@ -100,6 +104,8 @@ import {
 } from './semantic-marker-target'
 import { applySectionRevisionChanges } from './section-revision-projection'
 
+type WorkshopDeckSection = Exclude<WorkshopSectionId, 'synopsis'>
+
 export interface ArchitectWorkshopProps {
   onClose?: () => void
   bookId: string
@@ -108,9 +114,15 @@ export interface ArchitectWorkshopProps {
   foundationVersion?: 1 | 2
   /** Chapter prose makes a foundation migration unsafe. */
   canUpgradeFoundation?: boolean
+  currentChapter?: number | null
+  canonicalSynopsis?: string
+  synopsisPhase?: SynopsisPhase
+  synopsisVersion?: number
+  synopsisSource?: SynopsisVersionSource
 }
 
 const SECTION_LABELS: Readonly<Record<WorkshopSectionId, string>> = {
+  synopsis: '作品简介',
   storyFrame: 'Story Frame',
   volumeMap: '卷纲',
   roles: '角色',
@@ -131,7 +143,7 @@ interface DraftSyncSnapshot {
 }
 
 function editableFingerprint(content: BookBibleDraftEditableContent): string {
-  return workshopSectionsFor(content)
+  return editableWorkshopFieldsFor(content)
     .map((field) => `${field}:${sectionFingerprint(content, field)}`)
     .join('\u001f')
 }
@@ -205,6 +217,23 @@ function storyFrameMarkerPresentation(
     evidence: issue.evidence,
     severity: issue.severity,
   }
+}
+
+const SYNOPSIS_SOURCE_LABELS: Readonly<Record<SynopsisVersionSource, string>> = {
+  author: '作者',
+  architect: 'Architect',
+  legacy: '旧版迁移',
+  restore: '历史恢复',
+}
+
+const DRAFT_SOURCE_LABELS: Readonly<Record<
+  NonNullable<BookBibleDraftWithDiff['revisions']>[number]['source'],
+  string
+>> = {
+  architect: 'Architect 候选',
+  manual: '作者修订',
+  'ai-revise': 'AI 修订',
+  'user-live-edit': '作者修订',
 }
 
 function storyFrameSemanticValue(
@@ -354,6 +383,11 @@ function ArchitectWorkshopBody({
   onClose,
   foundationVersion = 1,
   canUpgradeFoundation = false,
+  currentChapter = null,
+  canonicalSynopsis = '',
+  synopsisPhase = 'pre-bible',
+  synopsisVersion = 0,
+  synopsisSource,
 }: ArchitectWorkshopProps) {
   const {
     drafts,
@@ -540,8 +574,11 @@ function ArchitectWorkshopBody({
     revisionSessionIdsRef.current.clear()
   }, [bookId])
 
-  const [activeSection, setActiveSection] = useState<DraftEditableField>('storyFrame')
+  const [activeSection, setActiveSection] = useState<WorkshopDeckSection>('storyFrame')
   const [selectedCodexEntryId, setSelectedCodexEntryId] = useState<string | null>(null)
+  const [synopsisProposal, setSynopsisProposal] = useState<SynopsisSubmission | null>(null)
+  const [synopsisAiBusy, setSynopsisAiBusy] = useState(false)
+  const [synopsisAiError, setSynopsisAiError] = useState<string | null>(null)
 
   const [sectionProgress, setSectionProgress] = useState<
     Record<string, 'empty' | 'partial' | 'complete'> | null
@@ -1461,7 +1498,12 @@ function ArchitectWorkshopBody({
     }
     dispatch({ type: 'START_RUN', submode: 'setFinal', label: '应用设定稿' })
     try {
-      await window.muses?.pipeline.setBookBibleFinal(bookId, activeIndex, revision)
+      await window.muses?.pipeline.setBookBibleFinal(
+        bookId,
+        activeIndex,
+        revision,
+        synopsisVersion,
+      )
       setWorkingFormatReport(undefined)
       dispatch({ type: 'RUN_OK' })
       await refreshActiveDraft()
@@ -1541,7 +1583,8 @@ function ArchitectWorkshopBody({
     isSaving
   const isReauditing = state.mode === 'running' && state.submode === 'reaudit'
   const isEditing = editState.mode === 'working'
-  const errorMsg = foundationUpgradeError
+  const errorMsg = synopsisAiError
+    ?? foundationUpgradeError
     ?? (state.mode === 'viewing' ? state.error : null)
     ?? (state.mode === 'idle-error' ? state.error : null)
     ?? (editState.mode === 'working' ? editState.error : null)
@@ -1595,6 +1638,122 @@ function ArchitectWorkshopBody({
       : editState.mode === 'viewing' && editStateMatchesViewer
         ? editState.original
         : extractEditable(activeDraft)
+  const viewedRevision = activeDraft?.revisions?.find(
+    (revision) => revision.version === viewerRevision,
+  )
+  const canonicalSynopsisActive =
+    synopsisPhase === 'canonical' || (currentChapter ?? 0) >= 1
+  const viewedDraftSynopsis =
+    viewedEditable && isFoundationV2Content(viewedEditable)
+      ? viewedEditable.synopsis ?? ''
+      : ''
+  const displayedSynopsis = canonicalSynopsisActive
+    ? canonicalSynopsis
+    : viewedDraftSynopsis
+  const synopsisEditing =
+    !canonicalSynopsisActive
+    && editState.mode === 'working'
+    && editState.editingFields.includes('synopsis')
+  const synopsisHistorical =
+    activeDraft !== null
+    && viewerRevision !== (activeDraft.activeRevision ?? 1)
+  const synopsisReadOnly =
+    canonicalSynopsisActive
+    || isRunning
+    || isSaving
+    || synopsisHistorical
+    || viewedEditable === null
+    || !isFoundationV2Content(viewedEditable)
+  const synopsisSourceLabel = canonicalSynopsisActive
+    ? synopsisSource
+      ? `${SYNOPSIS_SOURCE_LABELS[synopsisSource]} · canonical`
+      : 'canonical'
+    : viewedRevision
+      ? DRAFT_SOURCE_LABELS[viewedRevision.source]
+      : 'Bible 候选'
+  const synopsisAgentValidated =
+    !canonicalSynopsisActive
+    && viewedEditable !== null
+    && isFoundationV2Content(viewedEditable)
+    && viewedDraftSynopsis.trim().length > 0
+    && viewedRevision?.source === 'architect'
+    && !(
+      editState.mode === 'working'
+      && isFoundationV2Content(editState.editDraft)
+      && isFoundationV2Content(editState.original)
+      && readWorkshopSection(editState.editDraft, 'synopsis')
+        !== readWorkshopSection(editState.original, 'synopsis')
+    )
+
+  useEffect(() => {
+    setSynopsisProposal(null)
+    setSynopsisAiError(null)
+  }, [activeDraft?.index, viewerRevision])
+
+  const canReviseSynopsisWithAi =
+    !synopsisReadOnly
+    && activeDraft !== null
+    && activeDraft.status !== 'generating'
+    && editState.mode === 'viewing'
+
+  const handleReviseSynopsisWithAi = useCallback(async () => {
+    if (!activeDraft || !canReviseSynopsisWithAi || synopsisAiBusy) return
+    const pipeline = window.muses?.pipeline
+    if (!pipeline) {
+      setSynopsisAiError('AI 修订通道不可用：preload bridge missing')
+      return
+    }
+    setSynopsisAiBusy(true)
+    setSynopsisAiError(null)
+    try {
+      const proposal = await pipeline.reviseBookSynopsis({
+        bookId,
+        draftIndex: activeDraft.index,
+        baseRevision: viewerRevision,
+      })
+      setSynopsisProposal(proposal)
+    } catch (error) {
+      setSynopsisAiError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSynopsisAiBusy(false)
+    }
+  }, [
+    activeDraft,
+    bookId,
+    canReviseSynopsisWithAi,
+    synopsisAiBusy,
+    viewerRevision,
+  ])
+
+  const handleAcceptSynopsisProposal = useCallback(() => {
+    if (!synopsisProposal || !activeDraft || !viewedEditable || synopsisReadOnly) return
+    if (editState.mode === 'viewing') {
+      editDispatch({
+        type: 'START_EDIT',
+        field: 'synopsis',
+        original: viewedEditable,
+      })
+    } else if (
+      editState.mode === 'working'
+      && !editState.editingFields.includes('synopsis')
+    ) {
+      editDispatch({ type: 'TOGGLE_FIELD', field: 'synopsis' })
+    }
+    editDispatch({
+      type: 'UPDATE_FIELD',
+      field: 'synopsis',
+      value: synopsisProposal.text,
+    })
+    setSynopsisProposal(null)
+    setSynopsisAiError(null)
+  }, [
+    activeDraft,
+    editDispatch,
+    editState,
+    synopsisProposal,
+    synopsisReadOnly,
+    viewedEditable,
+  ])
   // V2 anomaly axis: roles/bookRules have no slide on V2 drafts. They are
   // bypass-selected into the Codex rail diagnostics slot (never railIssues),
   // and every scroll/locate path must fail closed on them.
@@ -1622,6 +1781,7 @@ function ArchitectWorkshopBody({
 
   useEffect(() => {
     if (markerScrollRequestNonce === null || markerScrollTargetSection === null) return
+    if (markerScrollTargetSection === 'synopsis') return
     // Fail closed: an anomalous roles/bookRules target has no slide to open.
     if (
       markerScrollRequestIssue
@@ -1634,7 +1794,7 @@ function ArchitectWorkshopBody({
     ))
   }, [markerScrollRequestNonce, markerScrollRequestIssueId, markerScrollTargetSection, markerScrollRequestIssue, isV2Foundation])
 
-  const workshopFields = useMemo<readonly WorkshopSectionId[]>(
+  const workshopFields = useMemo<readonly WorkshopDeckSection[]>(
     () => viewedEditable ? workshopSectionsFor(viewedEditable) : [],
     [viewedEditable],
   )
@@ -1683,6 +1843,7 @@ function ArchitectWorkshopBody({
       }
     }
     return {
+      synopsis: makeMeta('synopsis'),
       storyFrame: makeMeta('storyFrame'),
       volumeMap: makeMeta('volumeMap'),
       roles: makeMeta('roles'),
@@ -2041,7 +2202,12 @@ function ArchitectWorkshopBody({
               if (activeIndex === null) return
               void (async () => {
                 try {
-                  await window.muses?.pipeline.setBookBibleFinal(bookId, activeIndex, version)
+                  await window.muses?.pipeline.setBookBibleFinal(
+                    bookId,
+                    activeIndex,
+                    version,
+                    synopsisVersion,
+                  )
                   invalidateDraft(activeIndex)
                   const next = await openDraft(activeIndex, { force: true })
                   applyActiveDraftIfCurrent(activeIndex, next)
@@ -2198,6 +2364,39 @@ function ArchitectWorkshopBody({
                           return (
                             <StoryFrameV2Board
                               document={displayDocument}
+                              synopsis={displayedSynopsis}
+                              bookTitle={bookTitle}
+                              synopsisSource={synopsisSourceLabel}
+                              synopsisVersion={
+                                canonicalSynopsisActive
+                                  ? synopsisVersion
+                                  : viewerRevision
+                              }
+                              synopsisAgentValidated={synopsisAgentValidated}
+                              synopsisEditing={synopsisEditing}
+                              synopsisReadOnly={synopsisReadOnly}
+                              synopsisProposal={synopsisProposal}
+                              synopsisAiBusy={synopsisAiBusy}
+                              {...(canReviseSynopsisWithAi
+                                ? { onSynopsisAiRevise: handleReviseSynopsisWithAi }
+                                : {})}
+                              onSynopsisProposalAccept={handleAcceptSynopsisProposal}
+                              onSynopsisProposalDismiss={() => setSynopsisProposal(null)}
+                              onSynopsisEdit={() => handleToggleEdit('synopsis')}
+                              onSynopsisChange={(value) => {
+                                if (
+                                  editState.mode !== 'working'
+                                  || synopsisReadOnly
+                                ) {
+                                  return
+                                }
+                                setSynopsisProposal(null)
+                                editDispatch({
+                                  type: 'UPDATE_FIELD',
+                                  field: 'synopsis',
+                                  value,
+                                })
+                              }}
                               readOnly={
                                 !fieldEditing
                                 || sectionDisabled

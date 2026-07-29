@@ -401,7 +401,14 @@ void app.whenReady().then(async () => {
     storePath: join(app.getPath('userData'), 'bookshelf.json'),
   })
   migrateRecentsToBookshelf(bookStore, bookshelfStore)
-  wireBookshelfHandlers({ store: bookshelfStore })
+  wireBookshelfHandlers({
+    store: bookshelfStore,
+    refreshOpenBookMetadata: (bookId) => {
+      if (bookManager.instanceForBookId(bookId)) {
+        bookManager.refreshMetadataFromDisk(bookId)
+      }
+    },
+  })
   const promptBindingStore = createPromptBindingStore({
     storePath: join(app.getPath('userData'), 'prompt-bindings.json'),
   })

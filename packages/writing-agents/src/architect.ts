@@ -12,11 +12,14 @@ import type {
   AgentName,
   ArchitectCodexEntries,
   FoundationDraftV2,
+  SynopsisCoverage,
+  SynopsisSubmission,
   StoryFrameDocumentV2,
 } from "@muses/writing-contracts";
 import {
   ArchitectCodexEntriesSchema,
   FoundationDraftV2Schema,
+  StoryFrameSubmissionSchema,
   STORY_FRAME_CARD_FIELDS,
   StoryFrameDocumentV2Schema,
   isCompleteStoryFrameDocument,
@@ -92,6 +95,8 @@ export interface ArchitectInput {
   readonly targetChapters: number;
   readonly chapterWordCount: number;
   readonly brief?: string;
+  /** Author-written public synopsis seed; a high-priority creative reference. */
+  readonly synopsis?: string;
   readonly reviewFeedback?: string;
   /**
    * Foundation contract version.
@@ -123,6 +128,9 @@ export interface ArchitectOutputV1 extends ArchitectOutputBase {
  */
 export interface ArchitectOutputV2 extends ArchitectOutputBase {
   readonly foundationVersion: 2;
+  readonly synopsis: string;
+  /** Present on fresh Agent output; omitted from persisted reviewer projections. */
+  readonly synopsisCoverage?: SynopsisCoverage;
   readonly codexEntries: ArchitectCodexEntries;
   readonly storyFrameDocument: StoryFrameDocumentV2;
   readonly draft: FoundationDraftV2;
@@ -170,6 +178,8 @@ export interface ArchitectResumeInput {
  */
 export interface ArchitectResumeInputV2 {
   readonly completedSections: Readonly<Partial<Record<EditableField, string>>>;
+  /** Required to replay an already accepted submit_story_frame call. */
+  readonly synopsisSubmission?: SynopsisSubmission;
 }
 
 export function isArchitectResumeInputV2(
@@ -378,6 +388,7 @@ interface AcceptedSection {
   readonly text: string;
   readonly entries?: ArchitectCodexEntries;
   readonly storyFrameDocument?: StoryFrameDocumentV2;
+  readonly synopsisSubmission?: SynopsisSubmission;
 }
 
 function acceptedSectionOf(
@@ -392,9 +403,15 @@ function acceptedSectionOf(
     return { text: JSON.stringify(entries, null, 2), entries };
   }
   if (section === "story_frame") {
+    const submission = StoryFrameSubmissionSchema.parse(rawArgs);
+    const toolValue = value as {
+      readonly synopsis: string;
+      readonly storyFrame: string;
+    };
     return {
-      text: value as string,
-      storyFrameDocument: StoryFrameDocumentV2Schema.parse(rawArgs),
+      text: toolValue.storyFrame,
+      storyFrameDocument: submission.storyFrameDocument,
+      synopsisSubmission: submission.synopsis,
     };
   }
   return { text: value as string };
@@ -424,7 +441,7 @@ const STORY_FRAME_CARD_ORDER: readonly StoryFrameCardId[] = [
  * the `id` discriminator, anything unrecognized).
  */
 function storyFrameTargetForPath(path: string): StoryFrameSemanticTarget | undefined {
-  const match = /^cards\[(\d+)\]\.([A-Za-z][A-Za-z0-9_]*)/.exec(path);
+  const match = /^(?:storyFrameDocument\.)?cards\[(\d+)\]\.([A-Za-z][A-Za-z0-9_]*)/.exec(path);
   if (!match) return undefined;
   const cardId = STORY_FRAME_CARD_ORDER[Number(match[1])];
   const field = match[2]!;
@@ -442,13 +459,18 @@ function storyFrameTargetForPath(path: string): StoryFrameSemanticTarget | undef
 function replayArgsForSection(
   section: ArchitectSectionName,
   text: string,
+  synopsisSubmission?: SynopsisSubmission,
 ): Record<string, unknown> | undefined {
   try {
     switch (section) {
       case "story_frame": {
+        if (!synopsisSubmission) return undefined;
         const document = parseStoryFrameDocumentV2(text).document;
         if (!isCompleteStoryFrameDocument(document)) return undefined;
-        return document as unknown as Record<string, unknown>;
+        return {
+          synopsis: synopsisSubmission,
+          storyFrameDocument: document,
+        };
       }
       case "volume_map":
         return parseVolumeMapDocument(text).document as unknown as Record<string, unknown>;
@@ -483,11 +505,22 @@ function replayCompletedSections(
   for (const section of ARCHITECT_SECTION_ORDER) {
     const text = resume.completedSections[V2_FIELD_BY_SECTION[section]];
     if (text === undefined || text.trim().length === 0) continue;
-    const args = replayArgsForSection(section, text);
+    const args = replayArgsForSection(
+      section,
+      text,
+      section === "story_frame" ? resume.synopsisSubmission : undefined,
+    );
     if (!args) continue;
 
     const toolName = TOOL_NAME_BY_SECTION[section];
-    const value = section === "codex_entries" ? args["entries"] : text;
+    const value = section === "codex_entries"
+      ? args["entries"]
+      : section === "story_frame"
+        ? {
+            synopsis: (args["synopsis"] as SynopsisSubmission).text,
+            storyFrame: text,
+          }
+        : text;
     accepted.set(section, acceptedSectionOf(section, value, args));
     messages.push({
       role: "assistant",
@@ -520,7 +553,13 @@ function assembleV2Output(
   const volumeMap = accepted.get("volume_map");
   const codex = accepted.get("codex_entries");
   const pendingHooks = accepted.get("pending_hooks");
-  if (!storyFrame?.storyFrameDocument || !volumeMap || !codex?.entries || !pendingHooks) {
+  if (
+    !storyFrame?.storyFrameDocument
+    || !storyFrame.synopsisSubmission
+    || !volumeMap
+    || !codex?.entries
+    || !pendingHooks
+  ) {
     throw new Error(
       "ArchitectAgent: tool loop finished without all four foundation sections",
     );
@@ -533,6 +572,7 @@ function assembleV2Output(
 
   const draft = FoundationDraftV2Schema.parse({
     schemaVersion: 2,
+    synopsis: storyFrame.synopsisSubmission.text.trim(),
     story_frame: storyFrame.text,
     volume_map: volumeMap.text,
     codex_entries: codexEntries,
@@ -541,6 +581,8 @@ function assembleV2Output(
 
   return {
     foundationVersion: 2,
+    synopsis: storyFrame.synopsisSubmission.text.trim(),
+    synopsisCoverage: storyFrame.synopsisSubmission.coverage,
     storyFrame: storyFrame.text,
     volumeMap: volumeMap.text,
     pendingHooks: pendingHooks.text,
@@ -559,7 +601,17 @@ function renderV2SectionDocument(
 ): string {
   return ARCHITECT_SECTION_ORDER.flatMap((section) => {
     const part = accepted.get(section);
-    return part ? [`=== SECTION: ${section} ===`, part.text] : [];
+    if (!part) return [];
+    if (section === "story_frame" && part.synopsisSubmission) {
+      return [
+        `=== SECTION: ${section} ===`,
+        "=== SYNOPSIS ===",
+        JSON.stringify(part.synopsisSubmission, null, 2),
+        "=== STORY_FRAME ===",
+        part.text,
+      ];
+    }
+    return [`=== SECTION: ${section} ===`, part.text];
   }).join("\n");
 }
 
@@ -694,6 +746,14 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     }
     if (input.brief) {
       lines.push(``, `## 创作 brief`, input.brief);
+    }
+    if (input.synopsis) {
+      lines.push(
+        ``,
+        `## 作者简介种子（高优先级创作意图）`,
+        `以下文字是作者亲自确认的公开简介参考。保留其书名解释、核心危机、金手指与钩子意图；可以优化表达，但不要把它当作普通聊天素材覆盖掉。`,
+        input.synopsis,
+      );
     }
     if (input.reviewFeedback) {
       lines.push(``, `## 上一轮审核反馈`, input.reviewFeedback);
@@ -983,6 +1043,9 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       callbacks.onSectionComplete({
         field: V2_FIELD_BY_SECTION[section],
         content: accepted.get(section)!.text,
+        ...(section === "story_frame"
+          ? { synopsisSubmission: accepted.get(section)!.synopsisSubmission }
+          : {}),
       });
       return { ok: true, content: renderToolOutcome(outcome) };
     };
@@ -1149,13 +1212,13 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     assertExactSectionLayout(normalizedRaw, V2_SECTION_ORDER, "foundation V2");
 
     // V2 uses whole-line range extract (not base extractSection).
-    const storyFrame = extractV2Section(normalizedRaw, "story_frame");
+    const storyFrameSection = extractV2Section(normalizedRaw, "story_frame");
     const volumeMap = extractV2Section(normalizedRaw, "volume_map");
     const codexEntriesRaw = extractV2Section(normalizedRaw, "codex_entries");
     const pendingHooks = extractV2Section(normalizedRaw, "pending_hooks");
 
     const missing: string[] = [];
-    if (!storyFrame) missing.push("story_frame");
+    if (!storyFrameSection) missing.push("story_frame");
     if (!volumeMap) missing.push("volume_map");
     if (!codexEntriesRaw) missing.push("codex_entries");
     if (!pendingHooks) missing.push("pending_hooks");
@@ -1163,6 +1226,17 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       throw new Error(
         `ArchitectAgent: foundation V2 output missing required section(s): ${missing.join(", ")}`,
       );
+    }
+
+    let synopsisSubmission: SynopsisSubmission;
+    let storyFrame: string;
+    try {
+      const parsed = parseTextStoryFrameSubmission(storyFrameSection);
+      synopsisSubmission = parsed.synopsis;
+      storyFrame = parsed.storyFrame;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new Error(`ArchitectAgent: synopsis/story_frame envelope failed: ${msg}`);
     }
 
     let storyFrameDocument: StoryFrameDocumentV2;
@@ -1213,6 +1287,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     // draft via contract schema (single source of truth for FoundationDraftV2 shape)
     const draft = FoundationDraftV2Schema.parse({
       schemaVersion: 2,
+      synopsis: synopsisSubmission.text.trim(),
       story_frame: storyFrameCanonical,
       volume_map: volumeMapCanonical,
       codex_entries: codexEntries,
@@ -1221,6 +1296,8 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
 
     return {
       foundationVersion: 2,
+      synopsis: synopsisSubmission.text.trim(),
+      synopsisCoverage: synopsisSubmission.coverage,
       storyFrame: storyFrameCanonical,
       volumeMap: volumeMapCanonical,
       pendingHooks: pendingHooksCanonical,
@@ -1230,6 +1307,37 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       rawResponse: raw,
     };
   }
+}
+
+const TEXT_SYNOPSIS_MARKER = "=== SYNOPSIS ===";
+const TEXT_STORY_FRAME_MARKER = "=== STORY_FRAME ===";
+
+/**
+ * Text-only fallback keeps Foundation V2 at four SECTIONs while carrying the
+ * synopsis beside the Story Frame inside the first section.
+ */
+function parseTextStoryFrameSubmission(raw: string): {
+  readonly synopsis: SynopsisSubmission;
+  readonly storyFrame: string;
+} {
+  const synopsisStart = raw.indexOf(TEXT_SYNOPSIS_MARKER);
+  const storyFrameStart = raw.indexOf(TEXT_STORY_FRAME_MARKER);
+  if (synopsisStart !== 0 || storyFrameStart <= TEXT_SYNOPSIS_MARKER.length) {
+    throw new Error(
+      `story_frame must start with ${TEXT_SYNOPSIS_MARKER}, followed by synopsis JSON and ${TEXT_STORY_FRAME_MARKER}`,
+    );
+  }
+  const synopsisJson = raw
+    .slice(TEXT_SYNOPSIS_MARKER.length, storyFrameStart)
+    .trim();
+  const storyFrame = raw
+    .slice(storyFrameStart + TEXT_STORY_FRAME_MARKER.length)
+    .trim();
+  if (!storyFrame) throw new Error("Story Frame body is empty");
+  const synopsis = StoryFrameSubmissionSchema.shape.synopsis.parse(
+    JSON.parse(synopsisJson) as unknown,
+  );
+  return { synopsis, storyFrame };
 }
 
 /**

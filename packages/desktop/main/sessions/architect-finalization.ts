@@ -24,9 +24,13 @@ import type {
   EditProposal,
   FoundationDraft,
 } from '@muses/writing-contracts'
-import type { BookBibleFinalizationResult } from '../../shared/ipc-contract.js'
+import type {
+  BookBibleFinalizationResult,
+  DraftRevision,
+} from '../../shared/ipc-contract.js'
 import { isFoundationV2Content } from '../../shared/bookbible-draft-content.js'
 import { BookBibleDraftStore } from './bookbible-draft-store.js'
+import { SynopsisStore } from '../book/synopsis-store.js'
 
 export interface FinalizeArchitectDraftInput {
   readonly bookId: string
@@ -34,6 +38,7 @@ export interface FinalizeArchitectDraftInput {
   readonly draftIndex: number
   readonly revision: number
   readonly revisionCreatedAt: string
+  readonly revisionSource?: DraftRevision['source']
   readonly chapter: number
   readonly expectedFoundationVersion?: 1 | 2
   readonly content: FoundationDraft
@@ -41,6 +46,8 @@ export interface FinalizeArchitectDraftInput {
   readonly runtimeProjection: Parameters<Pipeline['previewBookBibleDraftState']>[0]
   /** Required only for chapter >= 1 Bible proposals. */
   readonly baseBibleRevision?: number
+  /** OCC base for synopsis publish/proposal. Required for Foundation V2. */
+  readonly expectedSynopsisVersion?: number
 }
 
 /**
@@ -52,6 +59,7 @@ export interface ArchitectFinalizationTransactionDeps {
   readonly manifestStore: Pick<BookTransactionManifestStore, 'readManifest'>
   /** Optional: reload chapter snapshots into memory after durable commit. */
   readonly reloadSnapshotFromDisk?: () => void
+  readonly reloadMetadataFromDisk?: () => void
 }
 
 export interface FinalizeArchitectDraftDependencies {
@@ -77,7 +85,19 @@ export function finalizeArchitectDraft(
   input: FinalizeArchitectDraftInput,
   deps: FinalizeArchitectDraftDependencies,
 ): BookBibleFinalizationResult {
-  const foundationVersion = isFoundationV2Content(input.content) ? 2 : 1
+  const v2Content = isFoundationV2Content(input.content)
+    ? input.content
+    : null
+  const foundationVersion = v2Content ? 2 : 1
+  if (
+    v2Content
+    && (v2Content.synopsis?.trim().length ?? 0) === 0
+  ) {
+    throw new Error('Foundation V2 requires a non-empty synopsis before finalization')
+  }
+  if (foundationVersion === 2 && input.expectedSynopsisVersion === undefined) {
+    throw new Error('Foundation V2 finalization requires expectedSynopsisVersion')
+  }
   if (
     input.expectedFoundationVersion !== undefined
     && input.expectedFoundationVersion !== foundationVersion
@@ -189,6 +209,16 @@ export function finalizeArchitectDraft(
       formatReport: input.formatReport,
     },
   )
+  const synopsisPlan = isFoundationV2Content(input.content)
+    ? new SynopsisStore(input.bookRoot).planPublish({
+        text: input.content.synopsis!,
+        expectedVersion: input.expectedSynopsisVersion!,
+        source: synopsisSourceForRevision(input.revisionSource ?? 'architect'),
+        draftIndex: input.draftIndex,
+        draftRevision: input.revision,
+        createdAt,
+      })
+    : undefined
 
   const entryVersions = {
     ...(previousReceipt?.entryVersions ?? {}),
@@ -216,6 +246,14 @@ export function finalizeArchitectDraft(
     nextTruth,
     existingSnapshot: existingChapterSnapshot,
     draftFiles,
+    ...(synopsisPlan
+      ? {
+          extraFiles: [{
+            path: synopsisPlan.path,
+            content: synopsisPlan.content,
+          }],
+        }
+      : {}),
     receipt,
   })
 
@@ -225,6 +263,7 @@ export function finalizeArchitectDraft(
   // Post-commit: reload disk truth into memory, then lifecycle.
   deps.codexStore.reloadFromDisk()
   deps.transaction.reloadSnapshotFromDisk?.()
+  deps.transaction.reloadMetadataFromDisk?.()
   deps.pipeline.acceptBookBibleDraftAfterDurableCommit(nextTruth, 'user')
 
   return {
@@ -232,6 +271,14 @@ export function finalizeArchitectDraft(
     changedIds: [...material.changedIds],
     conflicts: plan.conflicts.map(toSharedConflict),
   }
+}
+
+function synopsisSourceForRevision(
+  source: DraftRevision['source'],
+): 'author' | 'architect' {
+  return source === 'architect' || source === 'ai-revise'
+    ? 'architect'
+    : 'author'
 }
 
 function persistArchitectProposals(
@@ -284,12 +331,27 @@ function persistArchitectProposals(
 
   const codexStore = deps.codexProposalStore ?? CodexProposalStore.load(input.bookRoot)
   const created: Array<() => void> = []
+  let synopsisProposalId: string | undefined
   try {
     if (codexProposal) {
       createCodexProposalOnce(codexStore, codexProposal, created)
     }
     for (const proposal of bibleProposals) {
       createBibleProposalOnce(deps.editProposalStore, proposal, created)
+    }
+    if (isFoundationV2Content(input.content)) {
+      const currentSynopsis = new SynopsisStore(input.bookRoot).read('canonical')
+      if (input.content.synopsis!.trim() !== currentSynopsis.text.trim()) {
+        const synopsisProposal = new SynopsisStore(input.bookRoot).createProposal({
+          id: `${prefix}:synopsis`,
+          text: input.content.synopsis!,
+          baseVersion: input.expectedSynopsisVersion!,
+          draftIndex: input.draftIndex,
+          draftRevision: input.revision,
+          createdAt,
+        })
+        synopsisProposalId = synopsisProposal.id
+      }
     }
   } catch (error) {
     rollbackAndThrow(error, created)
@@ -299,6 +361,7 @@ function persistArchitectProposals(
     mode: 'proposed',
     ...(codexProposal ? { codexProposalId: codexProposal.id } : {}),
     bibleProposalIds: bibleProposals.map((proposal) => proposal.id),
+    ...(synopsisProposalId ? { synopsisProposalId } : {}),
   }
 }
 

@@ -112,6 +112,7 @@ function v2Content(
 ): BookBibleDraftContentV2 {
   return {
     schemaVersion: 2,
+    synopsis: '《雪落空庭》写的是一场被雪掩埋的灭门案。沈砚必须在凶手夺权前公开真相；灵脉能让他看见被抹去的痕迹，却也会暴露行踪。雪停以后，空庭中等待他的究竟是证人还是下一具尸体，仍无人知道。',
     story_frame: encodeStoryFrameDocumentV2(STORY_FRAME_V2),
     volume_map: volumeMap(),
     codex_entries: [

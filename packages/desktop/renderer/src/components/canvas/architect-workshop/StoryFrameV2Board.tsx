@@ -17,6 +17,7 @@ import {
   type ReactNode,
 } from 'react'
 import type {
+  SynopsisSubmission,
   StoryFrameCard,
   StoryFrameCardId,
   StoryFrameDocumentV2,
@@ -179,6 +180,20 @@ function useOwnFieldRewrite(
 
 export interface StoryFrameV2BoardProps {
   readonly document: StoryFrameBoardDocument
+  readonly synopsis?: string
+  readonly bookTitle?: string
+  readonly synopsisSource?: string
+  readonly synopsisVersion?: number
+  readonly synopsisAgentValidated?: boolean
+  readonly synopsisEditing?: boolean
+  readonly synopsisReadOnly?: boolean
+  readonly synopsisProposal?: SynopsisSubmission | null
+  readonly synopsisAiBusy?: boolean
+  readonly onSynopsisEdit?: () => void
+  readonly onSynopsisChange?: (value: string) => void
+  readonly onSynopsisAiRevise?: () => void
+  readonly onSynopsisProposalAccept?: () => void
+  readonly onSynopsisProposalDismiss?: () => void
   /** Only fired for complete documents when not readOnly/disabled. */
   readonly onChange?: (next: StoryFrameDocumentV2) => void
   readonly onFieldFocus?: (target: StoryFrameSemanticTarget) => void
@@ -196,6 +211,177 @@ export interface StoryFrameV2BoardProps {
   readonly markerPresentation?: StoryFrameMarkerPresentation | null
   /** Shared redaction lifecycle anchored to one semantic field. */
   readonly rewritePresentation?: StoryFrameRewritePresentation | null
+}
+
+export interface SynopsisCoverageStatus {
+  readonly titleExplanation: boolean
+  readonly crisis: boolean
+  readonly cheatMechanism: boolean
+  readonly hook: boolean
+}
+
+const SYNOPSIS_COVERAGE_LABELS: ReadonlyArray<{
+  key: keyof SynopsisCoverageStatus
+  label: string
+}> = [
+  { key: 'titleExplanation', label: '解释书名' },
+  { key: 'crisis', label: '核心危机' },
+  { key: 'cheatMechanism', label: '金手指' },
+  { key: 'hook', label: '追读钩子' },
+]
+
+/**
+ * Lightweight author-facing hints only. Agent submissions pass the strict
+ * evidence gate before reaching this surface; author prose is never blocked.
+ */
+export function inspectSynopsisCoverage(
+  text: string,
+  bookTitle = '',
+): SynopsisCoverageStatus {
+  const normalized = text.replace(/\s+/g, '')
+  const normalizedTitle = bookTitle
+    .replace(/[《》「」『』“”\"']/g, '')
+    .replace(/\s+/g, '')
+  return {
+    titleExplanation: normalizedTitle.length >= 2
+      ? normalized.includes(normalizedTitle)
+        || /(?:书名|题名|得名|所谓|名为|之所以叫)/.test(text)
+      : /(?:书名|题名|得名|所谓|名为|之所以叫)/.test(text),
+    crisis: /(?:危机|灾难|覆灭|死亡|追杀|失控|倒计时|崩塌|灭亡|代价|困局|绝境|威胁)/.test(text),
+    cheatMechanism: /(?:金手指|系统|能力|天赋|异能|外挂|面板|回档|重生|穿越|模拟器|词条|机制)/.test(text),
+    hook: /(?:然而|可是|却|直到|但他|但她|能否|究竟|为何|背后|真相|真正|没想到|即将)/.test(text),
+  }
+}
+
+function SynopsisPanel(props: {
+  text: string
+  bookTitle: string
+  source?: string
+  version?: number
+  agentValidated: boolean
+  editing: boolean
+  readOnly: boolean
+  proposal?: SynopsisSubmission | null
+  aiBusy?: boolean
+  onEdit?: () => void
+  onChange?: (value: string) => void
+  onAiRevise?: () => void
+  onProposalAccept?: () => void
+  onProposalDismiss?: () => void
+}): JSX.Element {
+  const coverage = props.agentValidated
+    ? {
+        titleExplanation: true,
+        crisis: true,
+        cheatMechanism: true,
+        hook: true,
+      }
+    : inspectSynopsisCoverage(props.text, props.bookTitle)
+  const missing = SYNOPSIS_COVERAGE_LABELS.filter(({ key }) => !coverage[key])
+
+  return (
+    <section className="sf-v2-synopsis" aria-labelledby="sf-v2-synopsis-title">
+      <header className="sf-v2-synopsis-head">
+        <div>
+          <span className="sf-v2-synopsis-index">00</span>
+          <div>
+            <h3 id="sf-v2-synopsis-title">作品简介</h3>
+            <p>面向读者的成稿 · 与 Story Frame 同批审阅</p>
+          </div>
+        </div>
+        <div className="sf-v2-synopsis-meta">
+          {props.source ? <span>{props.source}</span> : null}
+          {props.version !== undefined ? <span>v{props.version}</span> : null}
+          {props.onAiRevise && !props.readOnly ? (
+            <button
+              type="button"
+              className="sf-v2-synopsis-ai"
+              onClick={props.onAiRevise}
+              disabled={props.aiBusy}
+            >
+              {props.aiBusy
+                ? props.text.trim() ? '修订中…' : '生成中…'
+                : props.text.trim() ? 'AI 修订' : 'AI 生成'}
+            </button>
+          ) : null}
+          {props.onEdit && !props.readOnly ? (
+            <button type="button" onClick={props.onEdit}>
+              {props.editing ? '结束编辑' : '编辑简介'}
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {props.editing && !props.readOnly ? (
+        <textarea
+          className="sf-v2-synopsis-editor"
+          value={props.text}
+          onChange={(event) => props.onChange?.(event.currentTarget.value)}
+          rows={7}
+          aria-label="作品简介正文"
+          placeholder="用一段自然文案解释书名、渲染危机、说明金手指，并留下不揭晓答案的追读钩子。"
+        />
+      ) : (
+        <p className="sf-v2-synopsis-copy">
+          {props.text.trim() || '尚无简介。可由作者补写，或在完整重生成时由 Architect 提交候选。'}
+        </p>
+      )}
+
+      {props.proposal ? (
+        <div className="sf-v2-synopsis-proposal" role="region" aria-label="AI 简介修订提案">
+          <div className="sf-v2-synopsis-proposal-head">
+            <div>
+              <strong>AI 修订提案</strong>
+              <span>尚未写入当前 revision</span>
+            </div>
+            <div>
+              {props.onProposalDismiss ? (
+                <button type="button" onClick={props.onProposalDismiss}>放弃</button>
+              ) : null}
+              {props.onProposalAccept ? (
+                <button
+                  type="button"
+                  className="sf-v2-synopsis-proposal-accept"
+                  onClick={props.onProposalAccept}
+                >
+                  采用到当前编辑
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <div className="sf-v2-synopsis-compare">
+            <div>
+              <span>当前版</span>
+              <p>{props.text}</p>
+            </div>
+            <div>
+              <span>提案版</span>
+              <p>{props.proposal.text}</p>
+            </div>
+          </div>
+          <div className="sf-v2-synopsis-evidence">
+            {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => (
+              <span key={key} title={props.proposal?.coverage[key]}>
+                ✓ {label}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <footer className="sf-v2-synopsis-checks">
+        <span>四要素检查</span>
+        {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => (
+          <span key={key} data-covered={coverage[key] ? 'true' : 'false'}>
+            {coverage[key] ? '✓' : '○'} {label}
+          </span>
+        ))}
+        {!props.agentValidated && missing.length > 0 ? (
+          <em>作者文案可继续保存；建议补充 {missing.map((item) => item.label).join('、')}</em>
+        ) : props.agentValidated ? <em>已通过 Agent 覆盖证据门禁</em> : null}
+      </footer>
+    </section>
+  )
 }
 
 export function isStoryFramePartialDocument(
@@ -744,6 +930,20 @@ function OpponentListEditor(props: {
 
 export function StoryFrameV2Board({
   document,
+  synopsis = '',
+  bookTitle = '',
+  synopsisSource,
+  synopsisVersion,
+  synopsisAgentValidated = false,
+  synopsisEditing = false,
+  synopsisReadOnly = false,
+  synopsisProposal = null,
+  synopsisAiBusy = false,
+  onSynopsisEdit,
+  onSynopsisChange,
+  onSynopsisAiRevise,
+  onSynopsisProposalAccept,
+  onSynopsisProposalDismiss,
   onChange,
   onFieldFocus,
   activeCardId,
@@ -989,6 +1189,26 @@ export function StoryFrameV2Board({
           data-marker-active={markerPresentation ? 'true' : 'false'}
           data-rewrite-active={rewritePresentation ? 'true' : 'false'}
         >
+        <SynopsisPanel
+          text={synopsis}
+          bookTitle={bookTitle}
+          agentValidated={synopsisAgentValidated}
+          editing={synopsisEditing}
+          readOnly={synopsisReadOnly}
+          proposal={synopsisProposal}
+          aiBusy={synopsisAiBusy}
+          {...(synopsisSource ? { source: synopsisSource } : {})}
+          {...(synopsisVersion !== undefined ? { version: synopsisVersion } : {})}
+          {...(onSynopsisEdit ? { onEdit: onSynopsisEdit } : {})}
+          {...(onSynopsisChange ? { onChange: onSynopsisChange } : {})}
+          {...(onSynopsisAiRevise ? { onAiRevise: onSynopsisAiRevise } : {})}
+          {...(onSynopsisProposalAccept
+            ? { onProposalAccept: onSynopsisProposalAccept }
+            : {})}
+          {...(onSynopsisProposalDismiss
+            ? { onProposalDismiss: onSynopsisProposalDismiss }
+            : {})}
+        />
         <div className="sf-v2-layout">
           {/* Two-section focus window: current coordinate plus the next preview. */}
           <nav

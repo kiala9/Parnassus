@@ -7,7 +7,7 @@ import {
   assertSameFoundationVersion,
   parseFoundationContent,
   readWorkshopSection,
-  workshopSectionsFor,
+  editableWorkshopFieldsFor,
   type WorkshopSectionId,
 } from './bookbible-draft-content'
 
@@ -43,7 +43,7 @@ export function computeDiffStats(
   const parsedParent = parseEditableContent(parent)
   const parsedChild = parseEditableContent(child)
   assertSameFoundationVersion(parsedParent, parsedChild)
-  return workshopSectionsFor(parsedParent).map((field) => {
+  return editableWorkshopFieldsFor(parsedParent).map((field) => {
     const p = readWorkshopSection(parsedParent, field)
     const c = readWorkshopSection(parsedChild, field)
     if (p === c) return { field, added: 0, removed: 0 }

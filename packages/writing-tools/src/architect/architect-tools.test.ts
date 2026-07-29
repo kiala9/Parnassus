@@ -19,6 +19,7 @@ import {
   major,
   sixPrinciples,
   storyFrame,
+  storyFrameSubmission,
   volume,
   healthyHooks,
   healthyEntries,
@@ -124,10 +125,12 @@ describe("submit_volume_map", () => {
 
 describe("submit_story_frame", () => {
   it("产出的 canonical sentinel-v2 文本往返不丢字段", () => {
-    const outcome = runTool(submitStoryFrameTool, storyFrame);
+    const outcome = runTool(submitStoryFrameTool, storyFrameSubmission);
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
-    const canonical = outcome.value as string;
+    const value = outcome.value as { synopsis: string; storyFrame: string };
+    const canonical = value.storyFrame;
+    expect(value.synopsis).toBe(storyFrameSubmission.synopsis.text);
     expect(canonical).toContain("---END_STORY_FRAME---");
     const reparsed = parseStoryFrameDocumentV2(canonical);
     expect(reparsed.document).toEqual(storyFrame);
@@ -143,13 +146,19 @@ describe("submit_story_frame", () => {
           : card,
       ),
     };
-    const outcome = runTool(submitStoryFrameTool, broken);
+    const outcome = runTool(submitStoryFrameTool, {
+      ...storyFrameSubmission,
+      storyFrameDocument: broken,
+    });
     expect(outcome.ok).toBe(false);
   });
 
   it("缺 schemaVersion 时被 schema 拒收", () => {
     const { schemaVersion: _omitted, ...withoutVersion } = storyFrame;
-    expect(runTool(submitStoryFrameTool, withoutVersion).ok).toBe(false);
+    expect(runTool(submitStoryFrameTool, {
+      ...storyFrameSubmission,
+      storyFrameDocument: withoutVersion,
+    }).ok).toBe(false);
   });
 });
 
@@ -299,25 +308,28 @@ describe("生成期深度下限（7d：下限即目标，模型会精准贴地�
 
   it("story frame 的核心字段太短时逐个点名", () => {
     const outcome = runTool(submitStoryFrameTool, {
-      schemaVersion: 2,
-      cards: [
-        { id: "theme_tone", theme: "成长", tone: "冷峻", emotionalPromise: "破局", protagonistDirection: "直面" },
-        {
-          id: "conflict_stakes",
-          coreConflict: "灭门",
-          stakes: "身家",
-          protagonistEntryId: "codex:character:shen",
-          opponentEntryIds: ["codex:character:wang", "codex:character:li"],
-        },
-        { id: "stage_layers", frontstage: "江湖", backstage: "朝堂" },
-        { id: "ending_objective", finalImage: "雪", objective: "真相公开" },
-      ],
+      synopsis: storyFrameSubmission.synopsis,
+      storyFrameDocument: {
+        schemaVersion: 2,
+        cards: [
+          { id: "theme_tone", theme: "成长", tone: "冷峻", emotionalPromise: "破局", protagonistDirection: "直面" },
+          {
+            id: "conflict_stakes",
+            coreConflict: "灭门",
+            stakes: "身家",
+            protagonistEntryId: "codex:character:shen",
+            opponentEntryIds: ["codex:character:wang", "codex:character:li"],
+          },
+          { id: "stage_layers", frontstage: "江湖", backstage: "朝堂" },
+          { id: "ending_objective", finalImage: "雪", objective: "真相公开" },
+        ],
+      },
     });
     expect(outcome.ok).toBe(false);
     if (outcome.ok) return;
     const paths = outcome.errors.map((e) => e.path);
-    expect(paths).toContain("cards[0].theme");
-    expect(paths).toContain("cards[1].coreConflict");
+    expect(paths).toContain("storyFrameDocument.cards[0].theme");
+    expect(paths).toContain("storyFrameDocument.cards[1].coreConflict");
     expect(outcome.errors[0]!.fix).toMatch(/60/);
   });
 });

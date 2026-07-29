@@ -1029,6 +1029,8 @@ function resolveSemanticRevisionSection(
 
 function sectionLabel(section: WorkshopSectionId): string {
   switch (section) {
+    case 'synopsis':
+      return '作品简介'
     case 'storyFrame':
       return '世界设定'
     case 'volumeMap':

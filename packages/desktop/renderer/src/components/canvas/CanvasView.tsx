@@ -410,6 +410,17 @@ export function CanvasView({
           bookTitle={current.bookTitle}
           foundationVersion={current.foundationVersion ?? 1}
           canUpgradeFoundation={!chapter1Started}
+          currentChapter={current.currentChapter}
+          synopsisVersion={current.synopsisVersion ?? (current.synopsis?.length ? 1 : 0)}
+          {...(current.synopsis !== undefined
+            ? { canonicalSynopsis: current.synopsis }
+            : {})}
+          {...(current.synopsisPhase
+            ? { synopsisPhase: current.synopsisPhase }
+            : {})}
+          {...(current.synopsisSource
+            ? { synopsisSource: current.synopsisSource }
+            : {})}
           {...(workshopReopened
             ? { onClose: () => setWorkshopReopened(false) }
             : {})}

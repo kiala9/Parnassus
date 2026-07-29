@@ -75,6 +75,16 @@ function statusLabel(status: DraftSummary['status']): string {
   }
 }
 
+const SYNOPSIS_SOURCE_LABEL: Readonly<Record<
+  NonNullable<DraftSummary['synopsisSource']>,
+  string
+>> = {
+  architect: 'AI',
+  manual: '作者',
+  'ai-revise': 'AI 修订',
+  'user-live-edit': '作者',
+}
+
 function formatTime(iso: string): string {
   if (!iso) return ''
   const date = new Date(iso)
@@ -495,6 +505,14 @@ export function DraftStrip({
                 <span className="aw-draft-version">
                   v{version}{isActive ? ' · 当前' : ''}
                 </span>
+                {d.synopsisPreview ? (
+                  <span className="aw-draft-synopsis">
+                    {d.synopsisSource ? (
+                      <small>{SYNOPSIS_SOURCE_LABEL[d.synopsisSource]}</small>
+                    ) : null}
+                    {d.synopsisPreview}
+                  </span>
+                ) : null}
                 {score !== undefined && scoreBand !== undefined && (
                   <span className="aw-draft-score" data-band={scoreBand} aria-hidden>
                     <span>审阅</span>

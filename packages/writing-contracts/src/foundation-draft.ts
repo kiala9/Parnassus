@@ -104,10 +104,16 @@ export type ArchitectCodexEntryInput = z.input<typeof ArchitectCodexEntryInputSc
 export const ArchitectCodexEntriesSchema = z.array(ArchitectCodexEntryInputSchema);
 export type ArchitectCodexEntries = z.infer<typeof ArchitectCodexEntriesSchema>;
 
-/** V2 foundation — exact four section keys + schemaVersion: 2. */
+/**
+ * V2 foundation — exact four structural section keys + schemaVersion: 2.
+ *
+ * `synopsis` is optional on read for persisted V2 compatibility. New
+ * Architect output and finalization enforce a non-empty synopsis separately.
+ */
 export const FoundationDraftV2Schema = z
   .object({
     schemaVersion: z.literal(2),
+    synopsis: z.string().optional(),
     story_frame: z.string(),
     volume_map: z.string(),
     codex_entries: ArchitectCodexEntriesSchema,

@@ -37,4 +37,5 @@ export * from "./bookbible-format.js";
 export * from "./oracle.js";
 export * from "./foundation-draft.js";
 export * from "./story-frame.js";
+export * from "./synopsis.js";
 export * from "./writer-codex-context.js";

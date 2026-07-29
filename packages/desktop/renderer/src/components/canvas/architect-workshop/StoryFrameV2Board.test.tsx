@@ -54,6 +54,62 @@ const sampleDoc: StoryFrameDocumentV2 = {
 }
 
 describe('StoryFrameV2Board', () => {
+  it('shows synopsis provenance, coverage, and an explicit AI proposal decision', () => {
+    const onRevise = vi.fn()
+    const onAccept = vi.fn()
+    const onDismiss = vi.fn()
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介"
+        bookTitle="灰烬王冠"
+        synopsisSource="Architect"
+        synopsisVersion={3}
+        synopsisAgentValidated
+        synopsisProposal={{
+          text: '提案简介',
+          coverage: {
+            titleExplanation: '解释书名的证据',
+            crisis: '危机证据',
+            cheatMechanism: '金手指证据',
+            hook: '钩子证据',
+          },
+        }}
+        onSynopsisAiRevise={onRevise}
+        onSynopsisProposalAccept={onAccept}
+        onSynopsisProposalDismiss={onDismiss}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: '作品简介' })).toBeTruthy()
+    expect(screen.getByText('Architect')).toBeTruthy()
+    expect(screen.getByText('v3')).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
+    expect(screen.getAllByText('当前简介')).toHaveLength(2)
+    expect(screen.getByText('提案简介')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'AI 修订' }))
+    fireEvent.click(screen.getByRole('button', { name: '采用到当前编辑' }))
+    fireEvent.click(screen.getByRole('button', { name: '放弃' }))
+    expect(onRevise).toHaveBeenCalledTimes(1)
+    expect(onAccept).toHaveBeenCalledTimes(1)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers AI generation instead of revision when a compatible V2 draft has no synopsis', () => {
+    const onGenerate = vi.fn()
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis=""
+        onSynopsisAiRevise={onGenerate}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI 生成' }))
+    expect(onGenerate).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(/尚无简介/)).toBeTruthy()
+  })
+
   it('hosts the shared cover, reveal, and settled redaction on the exact semantic field', () => {
     vi.useFakeTimers()
     const onToggleView = vi.fn()

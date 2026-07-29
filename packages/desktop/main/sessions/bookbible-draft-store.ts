@@ -4,10 +4,12 @@ import type {
   BookBibleFormatReport,
   FoundationDraft,
   StoryFrameSemanticTarget,
+  SynopsisSubmission,
 } from '@muses/writing-contracts'
 import {
   FoundationDraftV2Schema,
   StoryFrameSemanticTargetSchema,
+  SynopsisSubmissionSchema,
 } from '@muses/writing-contracts'
 import type {
   BookBibleDraft,
@@ -29,6 +31,7 @@ import {
   V2_WORKSHOP_SECTION_ORDER,
   assertSameFoundationVersion,
   canonicalSectionCharLength,
+  editableWorkshopFieldsFor,
   isFoundationV2Content,
   parseFoundationContent,
   readWorkshopSection,
@@ -74,6 +77,7 @@ export interface DraftProgressV1 extends DraftProgressBase {
 
 export interface DraftProgressV2 extends DraftProgressBase {
   schemaVersion: 2
+  synopsisSubmission?: SynopsisSubmission
   sections: Record<
     'storyFrame' | 'volumeMap' | 'codexEntries' | 'pendingHooks',
     DraftProgressSection
@@ -110,6 +114,7 @@ type DraftProgressPatch = Partial<Omit<DraftProgressBase, 'runId' | 'draftIndex'
   sections?: DraftProgressV1['sections'] | DraftProgressV2['sections']
   activeField?: WorkshopSectionId | null
   semanticCheckpoints?: DraftProgressV2['semanticCheckpoints']
+  synopsisSubmission?: DraftProgressV2['synopsisSubmission']
 }
 
 function emptyProgressSectionsV1(): Record<EditableField, DraftProgressSection> {
@@ -467,7 +472,7 @@ function parseDirtyFields(
   if (!Array.isArray(raw)) {
     throw new Error('Working sidecar dirtyFields must be an array')
   }
-  const allowed = new Set<WorkshopSectionId>(workshopSectionsFor(content))
+  const allowed = new Set<WorkshopSectionId>(editableWorkshopFieldsFor(content))
   const fields = raw.map((field) => {
     if (typeof field !== 'string' || !allowed.has(field as WorkshopSectionId)) {
       throw new Error('Working sidecar contains a field from another foundation version')
@@ -520,11 +525,15 @@ function parseDraftProgress(raw: unknown): DraftProgress {
     const semanticCheckpoints = progress.semanticCheckpoints === undefined
       ? undefined
       : parseSemanticCheckpoints(progress.semanticCheckpoints)
+    const synopsisSubmission = progress.synopsisSubmission === undefined
+      ? undefined
+      : SynopsisSubmissionSchema.parse(progress.synopsisSubmission)
     return {
       ...base,
       schemaVersion: 2,
       sections,
       activeField: progress.activeField as DraftProgressV2['activeField'],
+      ...(synopsisSubmission !== undefined ? { synopsisSubmission } : {}),
       ...(semanticCheckpoints !== undefined
         ? { semanticCheckpoints }
         : {}),
@@ -649,6 +658,15 @@ export class BookBibleDraftStore {
         drafts: drafts.map((entry) => {
           const draft = this.read(bookRoot, entry.index)
           if (!draft) return entry
+          const activeVersion = draft.activeRevision ?? 1
+          const activeRevision = draft.revisions?.find(
+            (revision) => revision.version === activeVersion,
+          )
+          const activeContent = activeRevision?.content
+            ?? editableContent(parseDraftContent(draft.architectOutput))
+          const synopsis = isFoundationV2Content(activeContent)
+            ? activeContent.synopsis?.trim()
+            : undefined
           return {
             ...entry,
             status: draft.status,
@@ -661,6 +679,8 @@ export class BookBibleDraftStore {
             ...(draft.finalRevision != null ? { finalRevision: draft.finalRevision } : {}),
             hasWorkingDraft: this.readWorkingSidecar(bookRoot, draft.index) != null,
             openMarkerCount: countOpenMarkers(draft),
+            ...(synopsis ? { synopsisPreview: synopsis.slice(0, 96) } : {}),
+            ...(activeRevision ? { synopsisSource: activeRevision.source } : {}),
           }
         }),
         finalIndex: typeof parsed.finalIndex === 'number' ? parsed.finalIndex : null,
@@ -1478,6 +1498,9 @@ export class BookBibleDraftStore {
     }
 
     if ('schemaVersion' in progress) {
+      if (!progress.synopsisSubmission) {
+        throw new Error('foldProgress: refusing to fold - synopsis is not complete')
+      }
       const codexRaw = progress.sections.codexEntries.content
       let codexEntries: unknown
       try {
@@ -1487,6 +1510,7 @@ export class BookBibleDraftStore {
       }
       const architectOutput = FoundationDraftV2Schema.parse({
         schemaVersion: 2,
+        synopsis: progress.synopsisSubmission.text.trim(),
         story_frame: progress.sections.storyFrame.content,
         volume_map: progress.sections.volumeMap.content,
         codex_entries: codexEntries,

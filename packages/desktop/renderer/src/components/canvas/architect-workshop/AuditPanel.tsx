@@ -605,6 +605,7 @@ function BatchControls({
 }
 
 const SECTION_LABELS: Record<FieldDiffStats['field'], string> = {
+  synopsis: '作品简介',
   storyFrame: '世界设定',
   volumeMap: '卷纲',
   roles: '角色',

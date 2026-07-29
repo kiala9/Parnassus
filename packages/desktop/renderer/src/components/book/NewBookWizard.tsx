@@ -16,6 +16,8 @@ export interface NewBookWizardProps {
    */
   onCreate?: (input: IpcRequest['book:create']) => Promise<boolean>
   initialBookTitle?: string
+  initialSynopsis?: string
+  /** Internal Architect material (for example an adopted chat transcript). */
   initialBrief?: string
   /** Defaults to "创建书籍". */
   submitLabel?: string
@@ -37,6 +39,7 @@ export function NewBookWizard({
   onCreated,
   onCreate,
   initialBookTitle,
+  initialSynopsis,
   initialBrief,
   submitLabel,
 }: NewBookWizardProps) {
@@ -47,7 +50,7 @@ export function NewBookWizard({
   const [platform, setPlatform] = useState<(typeof PLATFORMS)[number]>('起点')
   const [targetChapters, setTargetChapters] = useState(300)
   const [chapterWordCount, setChapterWordCount] = useState(2000)
-  const [synopsis, setSynopsis] = useState(initialBrief ?? '')
+  const [synopsis, setSynopsis] = useState(initialSynopsis ?? '')
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -83,6 +86,7 @@ export function NewBookWizard({
         targetChapters,
         chapterWordCount,
         ...(synopsis.trim() !== '' ? { synopsis: synopsis.trim() } : {}),
+        ...(initialBrief?.trim() ? { brief: initialBrief.trim() } : {}),
       }
       const submitFn = onCreate ?? defaultCreate
       const ok = await submitFn(input)
@@ -188,14 +192,14 @@ export function NewBookWizard({
 
       <label className="nbw-field">
         <span className="nbw-label">
-          故事简介 <span className="nbw-hint">（可选 · 给 Architect 的 brief）</span>
+          初始简介 <span className="nbw-hint">（可选 · 书架展示，也会作为 Architect 的高优先级参考）</span>
         </span>
         <textarea
           className="nbw-textarea"
           rows={4}
           value={synopsis}
           onChange={(e) => setSynopsis(e.target.value)}
-          placeholder="核心冲突 / 主角设定 / 世界观要点（1-3 段）"
+          placeholder="用一段话告诉读者：书名为何如此、危机是什么、金手指如何起效，以及接下来最想追看的悬念"
         />
       </label>
 

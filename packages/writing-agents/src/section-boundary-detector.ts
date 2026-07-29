@@ -1,4 +1,7 @@
-import type { StoryFrameSemanticTarget } from "@muses/writing-contracts";
+import type {
+  StoryFrameSemanticTarget,
+  SynopsisSubmission,
+} from "@muses/writing-contracts";
 import {
   extractCompletedStoryFrameFields,
   tryCompleteCodexEntriesSection,
@@ -22,6 +25,8 @@ export type EditableField =
 export interface SectionCheckpoint {
   field: EditableField;
   content: string;
+  /** V2 submit_story_frame-only transient validation metadata. */
+  synopsisSubmission?: SynopsisSubmission;
 }
 
 /** V2 Story Frame: one emission per closed card/field sentinel. */

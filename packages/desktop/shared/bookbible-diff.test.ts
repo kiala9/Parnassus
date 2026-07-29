@@ -114,7 +114,7 @@ describe('computeDiffStats', () => {
     expect(r.removed).toBe(2)
   })
 
-  it('diffs the exact four V2 sections including canonical Codex JSON', () => {
+  it('diffs the exact five V2 sections including synopsis and canonical Codex JSON', () => {
     const parent = makeV2Content()
     const child = makeV2Content({
       codex_entries: [
@@ -129,6 +129,7 @@ describe('computeDiffStats', () => {
     const stats = computeDiffStats(parent, child)
 
     expect(stats.map((entry) => entry.field)).toEqual([
+      'synopsis',
       'storyFrame',
       'volumeMap',
       'codexEntries',

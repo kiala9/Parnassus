@@ -18,7 +18,11 @@ export interface UseBookshelfResult {
       sortOrder?: number
     },
   ) => Promise<BookshelfEntry | null>
-  updateSynopsis: (entryId: string, synopsis: string) => Promise<BookshelfEntry | null>
+  updateSynopsis: (
+    entryId: string,
+    synopsis: string,
+    intent?: 'author-save' | 'migration',
+  ) => Promise<BookshelfEntry | null>
   remove: (entryId: string) => Promise<void>
   discover: (rootPath: string, maxDepth?: number) => Promise<import('@muses/writing-contracts').BookshelfDiscoveryCandidate[]>
   importPaths: (paths: string[]) => Promise<import('@muses/writing-contracts').BookshelfImportResponse | null>
@@ -72,15 +76,25 @@ export function useBookshelf(): UseBookshelfResult {
   )
 
   const updateSynopsis = useCallback(
-    async (entryId: string, synopsis: string): Promise<BookshelfEntry | null> => {
-      try {
-        const updated = await window.muses?.bookshelf.updateSynopsis({ entryId, synopsis })
-        return updated ?? null
-      } catch {
-        return null
-      }
+    async (
+      entryId: string,
+      synopsis: string,
+      intent: 'author-save' | 'migration' = 'author-save',
+    ): Promise<BookshelfEntry | null> => {
+      const current = entries.find((entry) => entry.entryId === entryId)
+      if (!current) throw new Error('书架条目已变化，请刷新后重试')
+      const expectedVersion = current.synopsisVersion
+        ?? (current.synopsis?.length ? 1 : 0)
+      const updated = await window.muses?.bookshelf.updateSynopsis({
+        entryId,
+        synopsis,
+        expectedVersion,
+        intent,
+      })
+      if (!updated) throw new Error('简介保存失败')
+      return updated
     },
-    [],
+    [entries],
   )
 
   const remove = useCallback(async (entryId: string): Promise<void> => {

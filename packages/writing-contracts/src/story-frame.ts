@@ -3,6 +3,7 @@
  * Semantic target is card-discriminated so invalid field pairs are rejected.
  */
 import { z } from "zod";
+import { SynopsisSubmissionSchema } from "./synopsis.js";
 
 export const STORY_FRAME_CARD_ORDER = [
   "theme_tone",
@@ -73,6 +74,18 @@ export const StoryFrameDocumentV2Schema = z
   })
   .strict();
 export type StoryFrameDocumentV2 = z.infer<typeof StoryFrameDocumentV2Schema>;
+
+/**
+ * First Architect delivery: reader-facing synopsis and internal Story Frame
+ * are generated together but remain separate semantic documents.
+ */
+export const StoryFrameSubmissionSchema = z
+  .object({
+    synopsis: SynopsisSubmissionSchema,
+    storyFrameDocument: StoryFrameDocumentV2Schema,
+  })
+  .strict();
+export type StoryFrameSubmission = z.infer<typeof StoryFrameSubmissionSchema>;
 
 /** Streaming partial cards — only that card's fields allowed; all content fields optional. */
 export const StoryFrameThemeTonePartialCardSchema = z

@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  SynopsisPhaseSchema,
+  SynopsisVersionSourceSchema,
+} from "./synopsis.js";
 
 export const BookshelfStatusSchema = z.enum(["available", "missing", "error"]);
 export type BookshelfStatus = z.infer<typeof BookshelfStatusSchema>;
@@ -22,6 +26,10 @@ export const BookshelfStoreEntrySchema = z.object({
   targetChapters: z.number().int().positive(),
   chapterWordCount: z.number().int().positive(),
   synopsis: z.string().optional(),
+  synopsisPhase: SynopsisPhaseSchema.optional(),
+  synopsisVersion: z.number().int().nonnegative().optional(),
+  synopsisSource: SynopsisVersionSourceSchema.optional(),
+  pendingSynopsisProposals: z.number().int().nonnegative().optional(),
   legacyBrief: z.string().optional(),
   createdAt: z.string(),
   favorite: z.boolean().default(false),
@@ -55,6 +63,12 @@ export const BookshelfEntrySchema = BookshelfStoreEntrySchema.omit({
   hasBookBible: z.boolean(),
   hasCodex: z.boolean(),
   currentChapter: z.number().int().positive().nullable(),
+  synopsisSuggestion: z
+    .object({
+      text: z.string().min(1),
+      source: z.literal("story-frame-v1"),
+    })
+    .optional(),
 });
 export type BookshelfEntry = z.infer<typeof BookshelfEntrySchema>;
 
@@ -72,6 +86,10 @@ export const BookshelfDiscoveryCandidateSchema = z.object({
     targetChapters: z.number().int().positive(),
     chapterWordCount: z.number().int().positive(),
     synopsis: z.string().optional(),
+    synopsisPhase: SynopsisPhaseSchema.optional(),
+    synopsisVersion: z.number().int().nonnegative().optional(),
+    synopsisSource: SynopsisVersionSourceSchema.optional(),
+    pendingSynopsisProposals: z.number().int().nonnegative().optional(),
     legacyBrief: z.string().optional(),
     createdAt: z.string(),
   }).optional(),

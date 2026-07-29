@@ -2047,9 +2047,10 @@ describe('pipeline:read-bookbible-draft response augmentation', () => {
     expect(isDiffResponse(result)).toBe(true)
     if (!isDiffResponse(result)) throw new Error('missing V2 diff response')
     expect(result.diffAgainstParent).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: 'synopsis' }),
       expect.objectContaining({ field: 'codexEntries' }),
     ]))
-    expect(result.diffAgainstParent).toHaveLength(4)
+    expect(result.diffAgainstParent).toHaveLength(5)
   })
 
   it('original (non-child) draft response has no diffAgainstParent', async () => {

@@ -36,7 +36,19 @@ type RegisteredHandler = (
 ) => Promise<unknown> | unknown
 
 type StreamCallbacks = {
-  onSectionComplete: (checkpoint: { field: WorkshopSectionId; content: string }) => void
+  onSectionComplete: (checkpoint: {
+    field: WorkshopSectionId
+    content: string
+    synopsisSubmission?: {
+      text: string
+      coverage: {
+        titleExplanation: string
+        crisis: string
+        cheatMechanism: string
+        hook: string
+      }
+    }
+  }) => void
   onPartialUpdate: (field: WorkshopSectionId, buffer: string, _options?: { force?: boolean }) => void
   onSemanticCheckpoint?: (checkpoint: {
     field: 'storyFrame'
@@ -164,6 +176,15 @@ function completeOutput(): BookBibleDraftContentV1 {
 }
 
 function completeV2Output(): ArchitectOutputV2 {
+  const synopsisSubmission = {
+    text: '《城门之外》写的是一个被封闭城邦抹去姓名的人，必须查清连续失踪案，才能证明自己曾经存在。旧盟约的掌权者正在重组权力，每靠近真相一步，他和盟友就更接近被永久逐出城市。主角唯一的依仗是一枚能让被篡改记录短暂复原的残印，它只能显出矛盾，不能替他判断谁在说谎，而且每次使用都会暴露位置。当城门上的失踪名单出现他的名字，他必须在黎明前公开证据；可真正等待他的，是名单为何早在多年前就写好了答案。',
+    coverage: {
+      titleExplanation: '封闭城门与城外被抹去的身份共同解释书名',
+      crisis: '追查失踪案会让主角和盟友被永久逐出城市',
+      cheatMechanism: '残印短暂复原被篡改记录，但会暴露位置',
+      hook: '名单为何多年前已经写下主角的名字',
+    },
+  }
   const storyFrameDocument: StoryFrameDocumentV2 = {
     schemaVersion: 2 as const,
     cards: [
@@ -197,6 +218,7 @@ function completeV2Output(): ArchitectOutputV2 {
   const legacy = completeOutput()
   const draft: BookBibleDraftContentV2 = {
     schemaVersion: 2,
+    synopsis: synopsisSubmission.text,
     story_frame: storyFrame,
     volume_map: legacy.volumeMap,
     codex_entries: [],
@@ -204,6 +226,8 @@ function completeV2Output(): ArchitectOutputV2 {
   }
   return {
     foundationVersion: 2,
+    synopsis: synopsisSubmission.text,
+    synopsisCoverage: synopsisSubmission.coverage,
     storyFrame,
     volumeMap: legacy.volumeMap,
     pendingHooks: legacy.pendingHooks,
@@ -222,8 +246,24 @@ function emitCompleteOutput(callbacks: StreamCallbacks, output: BookBibleDraftCo
   callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
 }
 
+function synopsisSubmissionFor(output: ArchitectOutputV2) {
+  return {
+    text: output.synopsis,
+    coverage: output.synopsisCoverage ?? {
+      titleExplanation: 'test',
+      crisis: 'test',
+      cheatMechanism: 'test',
+      hook: 'test',
+    },
+  }
+}
+
 function emitCompleteV2Output(callbacks: StreamCallbacks, output: ArchitectOutputV2): void {
-  callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
+  callbacks.onSectionComplete({
+    field: 'storyFrame',
+    content: output.storyFrame,
+    synopsisSubmission: synopsisSubmissionFor(output),
+  })
   callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
   callbacks.onSectionComplete({
     field: 'codexEntries',
@@ -522,6 +562,88 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
   })
 
+  it('returns an explicit synopsis-only AI proposal without mutating the draft revision', async () => {
+    const current = completeV2Output()
+    const proposalText = '《城门之外》来自一座会抹去居民姓名的封闭城邦。主角必须在连续失踪案吞掉盟友之前找出改写名单的人；他手中的残印能短暂复原被篡改的记录，却会在每次使用时暴露位置。当名单提前出现他的名字，他必须决定公开真相还是保住仅剩的身份，而答案为何早在多年以前就被写下，仍藏在城门背后。'
+    const proposed = {
+      ...current,
+      synopsis: proposalText,
+      synopsisCoverage: {
+        titleExplanation: '书名来自被封闭城邦抹去的身份',
+        crisis: '连续失踪案将吞掉盟友',
+        cheatMechanism: '残印复原记录但暴露位置',
+        hook: '名字为何多年前已被写下',
+      },
+      draft: {
+        ...current.draft,
+        synopsis: proposalText,
+      },
+    }
+    const pipeline = makePipeline(async (input) => {
+      expect(input).toEqual(expect.objectContaining({
+        foundationVersion: 2,
+        synopsis: current.synopsis,
+        reviewFeedback: expect.stringContaining('仅修订作品简介'),
+      }))
+      return proposed
+    })
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: current.draft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    const result = await handlers.get('pipeline:revise-book-synopsis')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+    })
+
+    expect(result).toEqual({
+      text: proposalText,
+      coverage: proposed.synopsisCoverage,
+    })
+    expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(current.draft)
+  })
+
+  it('generates a synopsis proposal for a compatible old V2 revision that has no synopsis', async () => {
+    const current = completeV2Output()
+    const { synopsis: _missingSynopsis, ...legacyDraft } = current.draft
+    const proposed = completeV2Output()
+    const pipeline = makePipeline(async (input) => {
+      expect(input).toEqual(expect.not.objectContaining({
+        synopsis: expect.anything(),
+      }))
+      expect(input).toEqual(expect.objectContaining({
+        reviewFeedback: expect.stringContaining('仅生成作品简介'),
+      }))
+      return proposed
+    })
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: legacyDraft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    const result = await handlers.get('pipeline:revise-book-synopsis')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+    })
+
+    expect(result).toEqual({
+      text: proposed.synopsis,
+      coverage: proposed.synopsisCoverage,
+    })
+    expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(legacyDraft)
+  })
+
   it('stalls a malformed V2 returned output while keeping complete checkpoints resumable', async () => {
     const output = completeV2Output()
     const pipeline = makePipeline(async (_input, callbacks) => {
@@ -595,7 +717,11 @@ describe('pipeline:stream-architect-cycle', () => {
     const paddedVolumeMap = `${checkpointed.volumeMap.trimEnd()}\n\n`
     expect(paddedVolumeMap).not.toBe(checkpointed.volumeMap)
     const pipeline = makePipeline(async (_input, callbacks) => {
-      callbacks.onSectionComplete({ field: 'storyFrame', content: checkpointed.storyFrame })
+      callbacks.onSectionComplete({
+        field: 'storyFrame',
+        content: checkpointed.storyFrame,
+        synopsisSubmission: synopsisSubmissionFor(checkpointed),
+      })
       callbacks.onSectionComplete({ field: 'volumeMap', content: paddedVolumeMap })
       callbacks.onSectionComplete({
         field: 'codexEntries',
@@ -640,6 +766,7 @@ describe('pipeline:stream-architect-cycle', () => {
     })
     bookBibleDraftStore.createProgress(tmp, 1, 'run-old', 2)
     bookBibleDraftStore.updateProgress(tmp, 1, {
+      synopsisSubmission: synopsisSubmissionFor(output),
       activeField: 'pendingHooks',
       rawPartial: '',
       trimmedPartial: '',
@@ -672,6 +799,7 @@ describe('pipeline:stream-architect-cycle', () => {
           volumeMap: paddedVolumeMap,
           codexEntries: JSON.stringify(output.codexEntries, null, 2),
         },
+        synopsisSubmission: synopsisSubmissionFor(output),
       })
       expect(resume).not.toHaveProperty('prefill')
       // volumeMap stays durable (skipFields) — padded bytes are not re-emitted.
@@ -1096,6 +1224,7 @@ describe('pipeline:stream-architect-cycle', () => {
     })
     bookBibleDraftStore.createProgress(tmp, 1, 'run-old', 2)
     bookBibleDraftStore.updateProgress(tmp, 1, {
+      synopsisSubmission: synopsisSubmissionFor(output),
       activeField: 'codexEntries',
       rawPartial: '[{"id":"half"',
       trimmedPartial: '',
@@ -1124,6 +1253,7 @@ describe('pipeline:stream-architect-cycle', () => {
           storyFrame: output.storyFrame,
           volumeMap: output.volumeMap,
         },
+        synopsisSubmission: synopsisSubmissionFor(output),
       })
       expect(resume).not.toHaveProperty('prefill')
       expect(JSON.stringify(resume)).not.toContain('half')
@@ -1168,7 +1298,11 @@ describe('pipeline:stream-architect-cycle', () => {
           })
           callbacks.onPartialUpdate('storyFrame', buffer, { force: true })
         }
-        callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
+        callbacks.onSectionComplete({
+          field: 'storyFrame',
+          content: output.storyFrame,
+          synopsisSubmission: synopsisSubmissionFor(output),
+        })
         callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
         callbacks.onSectionComplete({
           field: 'codexEntries',
@@ -1250,7 +1384,11 @@ describe('pipeline:stream-architect-cycle', () => {
     it('keeps completed sections resumable when the run dies mid-way', async () => {
       const output = completeV2Output()
       const pipeline = makePipeline(async (_input, callbacks) => {
-        callbacks.onSectionComplete({ field: 'storyFrame', content: output.storyFrame })
+        callbacks.onSectionComplete({
+          field: 'storyFrame',
+          content: output.storyFrame,
+          synopsisSubmission: synopsisSubmissionFor(output),
+        })
         throw new Error('provider exploded')
       })
       registerWithBook('book-1', tmp, pipeline, 2)

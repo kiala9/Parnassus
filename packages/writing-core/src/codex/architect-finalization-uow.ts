@@ -164,6 +164,8 @@ export interface PlanArchitectFinalizationUnitOfWorkArgs {
   readonly existingSnapshot: ChapterSnapshot | null | undefined;
   /** Relative path payloads for draft index / draft JSON files. */
   readonly draftFiles: readonly BookTransactionPrepareFileInput[];
+  /** Additional atomically-published metadata files (for example book.json). */
+  readonly extraFiles?: readonly BookTransactionPrepareFileInput[];
   readonly receipt: ArchitectFinalizationReceipt;
 }
 
@@ -228,6 +230,7 @@ export function planArchitectFinalizationUnitOfWork(
     codexFiles,
     snapshotFiles,
     [...args.draftFiles],
+    [...(args.extraFiles ?? [])],
     [receiptFile],
   ]);
 

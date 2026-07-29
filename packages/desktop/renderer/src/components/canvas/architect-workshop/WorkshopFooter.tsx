@@ -96,6 +96,11 @@ export function WorkshopFooter({
     finalIndex !== null &&
     finalIndex === activeIndex &&
     (activeDraft?.finalRevision ?? activeDraft?.activeRevision ?? 1) === activeRevision
+  const updatesCurrentFinal =
+    finalIndex !== null
+    && finalIndex === activeIndex
+    && activeDraft?.finalRevision !== undefined
+    && activeDraft.finalRevision !== activeRevision
   const isChild = activeDraft?.parentIndex !== undefined
   const diffStats = activeDraft?.diffAgainstParent
   const harnessResult = diffStats ? checkHarness(diffStats) : null
@@ -348,7 +353,9 @@ export function WorkshopFooter({
                 ? '请先申请重审通过；或长按 1.5s 强制 finalize 跳过 audit'
                 : isFinal
                   ? '已经是最终稿'
-                  : '将此稿作为正式 bookBible（写入磁盘 + 关闭工作室）'
+                  : updatesCurrentFinal
+                    ? '采用当前 revision，并原子更新定稿简介'
+                    : '将此稿作为正式 bookBible（写入磁盘 + 关闭工作室）'
         }
       >
         <IconCheck size={13} />
@@ -356,7 +363,9 @@ export function WorkshopFooter({
           ? `强制 finalize 中... ${Math.floor(holdProgress * 100)}%`
           : isFinal
             ? '当前最终稿'
-            : '选为最终稿'}
+            : updatesCurrentFinal
+              ? '采用并更新定稿'
+              : '选为最终稿'}
       </button>
     </>,
   )

@@ -89,6 +89,7 @@ const SECTION_PRESENTATION: Record<WorkshopSectionId, {
   label: string
   surface: string
 }> = {
+  synopsis: { index: '00', label: '作品简介', surface: 'synopsis · 读者文案' },
   storyFrame: { index: '01', label: '世界设定', surface: 'storyFrame · Markdown / CM6' },
   volumeMap: { index: '02', label: '卷纲', surface: 'volumeMap · 结构化卷卡' },
   roles: { index: '03', label: '角色', surface: 'roles · 秘典派生预览' },
@@ -225,7 +226,10 @@ export function SectionPanel({
   const markerSelectedIssueId =
     markerCtx?.state.mode === 'loaded' ? markerCtx.state.selectedIssueId : null
   // V1 text body path only — codexEntries always uses customBody + semantic hosts.
-  const textField: EditableField | null = field === 'codexEntries' ? null : field
+  const textField: EditableField | null =
+    field === 'codexEntries' || field === 'synopsis'
+      ? null
+      : field
   // Marker session axis uses full WorkshopSectionId (incl. codexEntries).
   const markerLocked = markerCtx
     ? isLockedForSection(markerCtx.state, field)

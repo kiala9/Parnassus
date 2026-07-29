@@ -15,13 +15,17 @@ import path from 'node:path'
 import {
   BookshelfEntrySchema,
   BookshelfStoreShapeSchema,
+  SynopsisStateSchema,
+  activeSynopsisVersion,
   type BookshelfCachedStats,
   type BookshelfDiscoveryCandidate,
   type BookshelfEntry,
   type BookshelfImportResponse,
   type BookshelfStoreEntry,
   type BookshelfStoreShape,
+  type SynopsisPhase,
 } from '@muses/writing-contracts'
+import { readSynopsisMigrationSuggestion } from './synopsis-migration.js'
 
 const SWARM_DIR = '.swarm'
 const CHAPTERS_DIR = 'chapters'
@@ -41,6 +45,12 @@ const DEFAULT_SHAPE: BookshelfStoreShape = {
   discoveryRoots: [],
 }
 
+const SYNOPSIS_PHASE_RANK: Readonly<Record<SynopsisPhase, number>> = {
+  'pre-bible': 0,
+  'pre-chapter-one': 1,
+  canonical: 2,
+}
+
 export interface BookshelfStoreOptions {
   storePath: string
 }
@@ -55,6 +65,10 @@ export interface UpsertInput {
     targetChapters: number
     chapterWordCount: number
     synopsis?: string
+    synopsisPhase?: import('@muses/writing-contracts').SynopsisPhase
+    synopsisVersion?: number
+    synopsisSource?: import('@muses/writing-contracts').SynopsisVersionSource
+    pendingSynopsisProposals?: number
     legacyBrief?: string
     createdAt?: string
   }
@@ -104,6 +118,10 @@ export interface ParsedBookMetadata {
   targetChapters: number
   chapterWordCount: number
   synopsis?: string
+  synopsisPhase?: import('@muses/writing-contracts').SynopsisPhase
+  synopsisVersion?: number
+  synopsisSource?: import('@muses/writing-contracts').SynopsisVersionSource
+  pendingSynopsisProposals?: number
   legacyBrief?: string
   createdAt: string
 }
@@ -190,6 +208,10 @@ export function createBookshelfStore(options: BookshelfStoreOptions): BookshelfS
       targetChapters: input.metadata.targetChapters,
       chapterWordCount: input.metadata.chapterWordCount,
       synopsis: input.metadata.synopsis,
+      synopsisPhase: input.metadata.synopsisPhase,
+      synopsisVersion: input.metadata.synopsisVersion,
+      synopsisSource: input.metadata.synopsisSource,
+      pendingSynopsisProposals: input.metadata.pendingSynopsisProposals,
       legacyBrief: input.metadata.legacyBrief,
       createdAt: input.metadata.createdAt ?? entry.createdAt,
       lastModifiedAt: bookJsonMtime(input.path) ?? entry.lastModifiedAt,
@@ -214,6 +236,10 @@ export function createBookshelfStore(options: BookshelfStoreOptions): BookshelfS
       targetChapters: input.metadata.targetChapters,
       chapterWordCount: input.metadata.chapterWordCount,
       synopsis: input.metadata.synopsis,
+      synopsisPhase: input.metadata.synopsisPhase,
+      synopsisVersion: input.metadata.synopsisVersion,
+      synopsisSource: input.metadata.synopsisSource,
+      pendingSynopsisProposals: input.metadata.pendingSynopsisProposals,
       legacyBrief: input.metadata.legacyBrief,
       createdAt,
       favorite: false,
@@ -464,14 +490,45 @@ function bookJsonMtime(bookRoot: string): string | null {
 }
 
 function projectEntry(entry: BookshelfStoreEntry): BookshelfEntry {
+  const synopsisSuggestion = entry.status === 'available'
+    ? readSynopsisMigrationSuggestion(entry.path, entry.synopsis)
+    : undefined
+  const hasBookBible = entry.cachedStats?.hasBookBible ?? false
+  const currentChapter = entry.cachedStats?.currentChapter ?? null
+  const lifecyclePhase: SynopsisPhase = currentChapter !== null && currentChapter > 0
+    ? 'canonical'
+    : hasBookBible
+      ? 'pre-chapter-one'
+      : 'pre-bible'
+  const synopsisPhase = laterSynopsisPhase(
+    entry.synopsisPhase ?? 'pre-bible',
+    lifecyclePhase,
+  )
+  const synopsisVersion = entry.synopsisVersion
+    ?? (entry.synopsis?.length ? 1 : 0)
+  const synopsisSource = entry.synopsisSource
+    ?? (entry.synopsis?.length ? 'legacy' : undefined)
   return BookshelfEntrySchema.parse({
     ...entry,
+    synopsisPhase,
+    synopsisVersion,
+    ...(synopsisSource ? { synopsisSource } : {}),
     totalChapters: entry.cachedStats?.totalChapters ?? 0,
     totalWords: entry.cachedStats?.totalWords ?? 0,
-    hasBookBible: entry.cachedStats?.hasBookBible ?? false,
+    hasBookBible,
     hasCodex: entry.cachedStats?.hasCodex ?? false,
-    currentChapter: entry.cachedStats?.currentChapter ?? null,
+    currentChapter,
+    ...(synopsisSuggestion ? { synopsisSuggestion } : {}),
   })
+}
+
+function laterSynopsisPhase(
+  first: SynopsisPhase,
+  second: SynopsisPhase,
+): SynopsisPhase {
+  return SYNOPSIS_PHASE_RANK[first] >= SYNOPSIS_PHASE_RANK[second]
+    ? first
+    : second
 }
 
 function cloneShape(shape: BookshelfStoreShape): BookshelfStoreShape {
@@ -540,6 +597,18 @@ export function parseBookJsonLight(
         : bookJsonMtime(bookRootFromBookJsonPath(bookJsonPath)) ?? new Date().toISOString(),
     }
     if (typeof parsed['synopsis'] === 'string') metadata.synopsis = parsed['synopsis']
+    if (parsed['synopsisState'] !== undefined) {
+      const state = SynopsisStateSchema.parse(parsed['synopsisState'])
+      const activeText = activeSynopsisVersion(state)?.text ?? ''
+      if (activeText !== (metadata.synopsis ?? '')) {
+        throw new Error('synopsis and synopsisState.activeVersion disagree')
+      }
+      metadata.synopsisPhase = state.phase
+      metadata.synopsisVersion = state.activeVersion
+      const active = activeSynopsisVersion(state)
+      if (active) metadata.synopsisSource = active.source
+      metadata.pendingSynopsisProposals = state.pendingProposals.length
+    }
     if (typeof parsed['brief'] === 'string') metadata.legacyBrief = parsed['brief']
     return { ok: true, metadata }
   } catch (e) {

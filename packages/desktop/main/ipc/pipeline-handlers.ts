@@ -52,6 +52,7 @@ import {
   FoundationDraftV1Schema,
   FoundationDraftV2Schema,
   StoryFrameDocumentV2Schema,
+  SynopsisSubmissionSchema,
   StatePatchProposalSchema,
   ContinuityAuditReviewSchema,
   ContinuityPatchContextSchema,
@@ -88,6 +89,7 @@ import type {
   FoundationDraft,
   FoundationDraftV1,
   FoundationDraftV2,
+  SynopsisSubmission,
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
@@ -123,6 +125,7 @@ import {
 import { parseStoryFrameDocumentV2 } from '@muses/writing-formats'
 import { buildRuntimeModelResolution } from '../providers/adapter/runtime-resolution'
 import { bookManager } from '../book/book-manager'
+import { SynopsisStore } from '../book/synopsis-store'
 import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 import { PipelineHost } from '../pipeline-host'
 import { providerStore } from '../providers/provider-store'
@@ -151,6 +154,7 @@ import type {
 } from '../../shared/ipc-contract'
 import {
   isFoundationV2Content,
+  parseEditableFoundationContent,
   parseFoundationContent,
 } from '../../shared/bookbible-draft-content.js'
 import { RunRecorder } from './run-recorder.js'
@@ -2955,6 +2959,19 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:revise-book-synopsis',
+    async (
+      _event,
+      input: IpcRequest['pipeline:revise-book-synopsis'],
+    ): Promise<IpcResponse['pipeline:revise-book-synopsis']> => {
+      return runSynopsisRevision(input, {
+        requireActiveBook: requireActiveBookForHandler,
+        broadcast: broadcastForHandler,
+      })
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:resume-architect',
     async (
       _event,
@@ -3573,6 +3590,7 @@ export function registerPipelineHandlers(
           draftIndex: input.draftIndex,
           revision,
           revisionCreatedAt: targetRevision.createdAt,
+          revisionSource: targetRevision.source,
           chapter,
           ...(current.summary.foundationVersion !== undefined
             ? { expectedFoundationVersion: current.summary.foundationVersion }
@@ -3581,6 +3599,7 @@ export function registerPipelineHandlers(
           formatReport: gate.formatReport,
           runtimeProjection: toRuntimeBookBibleProjection(gate.content),
           ...(baseBibleRevision !== undefined ? { baseBibleRevision } : {}),
+          expectedSynopsisVersion: input.expectedSynopsisVersion,
         },
         {
           pipeline: current.pipeline,
@@ -3638,6 +3657,13 @@ export function registerPipelineHandlers(
             })
           }
         }
+      }
+      if (
+        result.mode === 'applied'
+        || (result.mode === 'proposed' && result.synopsisProposalId !== undefined)
+      ) {
+        bookManager.refreshMetadataFromDisk?.(input.bookId)
+        broadcastForHandler(null, 'event:bookshelf-updated', undefined)
       }
       return result
     },
@@ -4321,6 +4347,7 @@ async function runBookBibleCycleWithAbort(
       ...(useExistingBrief && summary.brief !== undefined
         ? { brief: summary.brief }
         : {}),
+      ...(summary.synopsis !== undefined ? { synopsis: summary.synopsis } : {}),
       ...(reviewFeedback ? { reviewFeedback } : {}),
       foundationVersion: 1,
     }
@@ -4423,6 +4450,7 @@ const ARCHITECT_FIELDS_V2 = [
 interface ArchitectSectionCheckpoint {
   readonly field: ArchitectField
   readonly content: string
+  readonly synopsisSubmission?: SynopsisSubmission
 }
 
 interface ArchitectSectionCallbacks {
@@ -4438,6 +4466,83 @@ interface ArchitectSectionCallbacks {
     value: string
     sectionBuffer: string
   }) => void
+}
+
+async function runSynopsisRevision(
+  input: IpcRequest['pipeline:revise-book-synopsis'],
+  options: BookBibleRunOptions = {},
+): Promise<IpcResponse['pipeline:revise-book-synopsis']> {
+  const requireCurrent = options.requireActiveBook ?? requireActiveBook
+
+  return runWithActiveRun(
+    input.bookId,
+    'bookbible-revise',
+    input.draftIndex,
+    async (_runId, signal) => {
+      const current = requireCurrent(input.bookId)
+      const { summary, pipeline } = current
+      const draft = bookBibleDraftStore.read(summary.path, input.draftIndex)
+      if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+
+      const activeRevision = draft.activeRevision ?? 1
+      if (input.baseRevision !== activeRevision) {
+        throw new Error(
+          `Revision conflict: requested ${input.baseRevision}, active ${activeRevision}`,
+        )
+      }
+
+      const revision = findDraftRevision(draft, activeRevision)
+      const content = parseEditableFoundationContent(revision.content)
+      if (!isFoundationV2Content(content)) {
+        throw new Error('Synopsis revision requires a Foundation V2 draft')
+      }
+      const currentSynopsis = content.synopsis?.trim() ?? ''
+
+      const reviewFeedback = [
+        currentSynopsis
+          ? '本次是“仅修订作品简介”：只采用 synopsis 与 synopsisCoverage 输出，Story Frame、卷纲、Codex 和伏笔均不得作为本次修改目标。'
+          : '本次是“仅生成作品简介”：当前 Bible revision 尚无简介，只采用 synopsis 与 synopsisCoverage 输出，Story Frame、卷纲、Codex 和伏笔均不得作为本次修改目标。',
+        '简介正文必须是一段自然文案，目标 200–400 字；解释书名、渲染核心危机、解释金手指及其作用，并总结不揭晓答案的核心钩子。',
+        currentSynopsis
+          ? '以当前简介为基线做有意图的修订，不要把 brief 或聊天内容直接复制成简介。'
+          : '根据当前 Bible 的创作结构生成简介；brief 只能作为内部素材，不能整段复制成简介。',
+        ...(input.instruction?.trim()
+          ? [`作者本次修订要求：${input.instruction.trim()}`]
+          : []),
+      ].join('\n')
+
+      const architectInput: ArchitectInput = {
+        bookTitle: summary.bookTitle,
+        genre: summary.genre,
+        platform: summary.platform,
+        targetChapters: summary.targetChapters,
+        chapterWordCount: summary.chapterWordCount,
+        ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
+        ...(currentSynopsis ? { synopsis: currentSynopsis } : {}),
+        reviewFeedback,
+        foundationVersion: 2,
+      }
+      const callbacks: ArchitectSectionCallbacks = {
+        onSectionComplete: () => undefined,
+        onPartialUpdate: () => undefined,
+      }
+      const rawOutput = await pipeline.streamArchitect(
+        architectInput,
+        callbacks,
+        undefined,
+        signal,
+      )
+      requireArchitectOutput(rawOutput, 2)
+      if (!isRecord(rawOutput)) {
+        throw new Error('ArchitectAgent returned invalid synopsis output')
+      }
+      return SynopsisSubmissionSchema.parse({
+        text: rawOutput.synopsis,
+        coverage: rawOutput.synopsisCoverage,
+      })
+    },
+    options,
+  )
 }
 
 async function runStreamingArchitectCycle(
@@ -4504,6 +4609,7 @@ async function runStreamingArchitectCycle(
       targetChapters: summary.targetChapters,
       chapterWordCount: summary.chapterWordCount,
       ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
+      ...(summary.synopsis !== undefined ? { synopsis: summary.synopsis } : {}),
       ...(reviewFeedback ? { reviewFeedback } : {}),
       foundationVersion,
     }
@@ -4635,6 +4741,7 @@ async function runResumingArchitectCycle(
       targetChapters: summary.targetChapters,
       chapterWordCount: summary.chapterWordCount,
       ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
+      ...(summary.synopsis !== undefined ? { synopsis: summary.synopsis } : {}),
       foundationVersion,
     }
     let architectOutput: RequiredArchitectOutput
@@ -4685,6 +4792,9 @@ async function runResumingArchitectCycle(
             completedSections: Object.fromEntries(
               alreadyComplete.map((field) => [field, progressSections[field].content]),
             ),
+            ...('schemaVersion' in progress && progress.synopsisSubmission
+              ? { synopsisSubmission: progress.synopsisSubmission }
+              : {}),
           }
         : {
             prefill: buildResumePrefill(progress.sections, { mode: 'v1' }),
@@ -4938,6 +5048,9 @@ function buildArchitectProgressCallbacks(
             completedAt: nowIso(),
           },
         },
+        ...('schemaVersion' in progress && checkpoint.synopsisSubmission
+          ? { synopsisSubmission: checkpoint.synopsisSubmission }
+          : {}),
       })
       broadcaster(null, 'event:bookbible-section-completed', {
         bookId,
@@ -4962,7 +5075,11 @@ function buildArchitectProgressCallbacks(
       // frozen) but the value is pinned to '' rather than left as a plausible
       // prefix nobody validates. V1 still resumes from it.
       const trimmedPartial = mode === 'v1'
-        ? trimSectionForResume(field, buffer, 'v1')
+        ? trimSectionForResume(
+            field as (typeof ARCHITECT_FIELDS_V1)[number],
+            buffer,
+            'v1',
+          )
         : ''
       bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
         activeField: field,
@@ -5061,6 +5178,10 @@ function requireArchitectOutput(
       throw new Error('ArchitectAgent returned V1 output for a V2 book')
     }
     const draft = FoundationDraftV2Schema.parse(value.draft)
+    const synopsisSubmission = SynopsisSubmissionSchema.parse({
+      text: value.synopsis,
+      coverage: value.synopsisCoverage,
+    })
     const storyFrameDocument = StoryFrameDocumentV2Schema.parse(value.storyFrameDocument)
     const parsedStoryFrame = parseStoryFrameDocumentV2(draft.story_frame)
     if ('incomplete' in parsedStoryFrame.document) {
@@ -5072,6 +5193,7 @@ function requireArchitectOutput(
       || requireOutputString(value.pendingHooks, 'pendingHooks') !== draft.pending_hooks
       || JSON.stringify(value.codexEntries) !== JSON.stringify(draft.codex_entries)
       || JSON.stringify(storyFrameDocument) !== JSON.stringify(parsedStoryFrame.document)
+      || synopsisSubmission.text.trim() !== draft.synopsis?.trim()
     ) {
       throw new Error('ArchitectAgent V2 output and canonical draft disagree')
     }
@@ -5187,6 +5309,7 @@ function canonicalizeV2FoundationForCheckpointCompare(
   }
   return FoundationDraftV2Schema.parse({
     schemaVersion: 2,
+    ...(draft.synopsis !== undefined ? { synopsis: draft.synopsis } : {}),
     story_frame: story.complete ? story.canonical : draft.story_frame,
     volume_map: volume.complete ? volume.canonical : draft.volume_map,
     pending_hooks: hooks.complete ? hooks.canonical : draft.pending_hooks,
@@ -5206,6 +5329,9 @@ function requireCompleteArchitectCheckpointCandidate(
         `Architect checkpoints incomplete before folding: ${incomplete.join(', ')}`,
       )
     }
+    if (!progress.synopsisSubmission) {
+      throw new Error('Architect synopsis checkpoint is incomplete before folding')
+    }
     let codexEntries: unknown
     try {
       codexEntries = JSON.parse(progress.sections.codexEntries.content)
@@ -5214,6 +5340,7 @@ function requireCompleteArchitectCheckpointCandidate(
     }
     return FoundationDraftV2Schema.parse({
       schemaVersion: 2,
+      synopsis: progress.synopsisSubmission.text.trim(),
       story_frame: progress.sections.storyFrame.content,
       volume_map: progress.sections.volumeMap.content,
       codex_entries: codexEntries,
@@ -5281,6 +5408,7 @@ function toReviewerArchitectOutput(
     }
     return {
       foundationVersion: 2,
+      synopsis: content.synopsis ?? '',
       storyFrame: content.story_frame,
       volumeMap: content.volume_map,
       pendingHooks: content.pending_hooks,
@@ -5390,8 +5518,18 @@ async function invokeRevisionRelevanceReviewer(
   signal?: AbortSignal,
 ): Promise<{ passed: boolean; rationale: string }> {
   const reviewerOutput = toReviewerArchitectOutput(input.child, undefined)
+  const structuralDiffStats = input.diffStats.filter(
+    (
+      stat,
+    ): stat is {
+      field: Exclude<WorkshopSectionId, 'synopsis'>
+      added: number
+      removed: number
+    } => stat.field !== 'synopsis',
+  )
   const result = await pipeline.invokeRevisionRelevanceReviewer({
-    ...input,
+    parent: input.parent,
+    diffStats: structuralDiffStats,
     child: {
       storyFrame: reviewerOutput.storyFrame,
       volumeMap: reviewerOutput.volumeMap,
@@ -5890,6 +6028,18 @@ export async function runFullChapter(
       throw new Error(
         'pipeline:begin-chapter-full-run: book has no bookBible — bootstrap via Architect Workshop first',
       )
+    }
+
+    if (input.chapter === 1 && !resume) {
+      const synopsisStore = new SynopsisStore(summary.path)
+      const synopsisSnapshot = synopsisStore.read('pre-chapter-one')
+      if (synopsisSnapshot.state.phase !== 'canonical') {
+        synopsisStore.advanceToCanonical({
+          expectedVersion: synopsisSnapshot.state.activeVersion,
+        })
+        bookManager.refreshMetadataFromDisk?.(summary.bookId)
+        broadcast(win, 'event:bookshelf-updated', undefined)
+      }
     }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return

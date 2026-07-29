@@ -168,6 +168,10 @@ const api = {
         bookId,
         ...(reviewFeedback !== undefined ? { reviewFeedback } : {}),
       } satisfies IpcRequest['pipeline:stream-architect-cycle']),
+    reviseBookSynopsis: (
+      input: IpcRequest['pipeline:revise-book-synopsis'],
+    ): Promise<IpcResponse['pipeline:revise-book-synopsis']> =>
+      ipcRenderer.invoke('pipeline:revise-book-synopsis', input),
     resumeArchitect: (
       bookId: string,
       draftIndex: number,
@@ -208,10 +212,12 @@ const api = {
       bookId: string,
       draftIndex: number,
       revision?: number,
+      expectedSynopsisVersion = 0,
     ): Promise<IpcResponse['pipeline:set-bookbible-final']> =>
       ipcRenderer.invoke('pipeline:set-bookbible-final', {
         bookId,
         draftIndex,
+        expectedSynopsisVersion,
         ...(revision !== undefined ? { revision } : {}),
       } satisfies IpcRequest['pipeline:set-bookbible-final']),
     listBookBibleDrafts: (
@@ -555,6 +561,20 @@ const api = {
       input: IpcRequest['bookshelf:update-synopsis'],
     ): Promise<IpcResponse['bookshelf:update-synopsis']> =>
       ipcRenderer.invoke('bookshelf:update-synopsis', input),
+    readSynopsisState: (
+      entryId: string,
+    ): Promise<IpcResponse['bookshelf:read-synopsis-state']> =>
+      ipcRenderer.invoke('bookshelf:read-synopsis-state', {
+        entryId,
+      } satisfies IpcRequest['bookshelf:read-synopsis-state']),
+    restoreSynopsis: (
+      input: IpcRequest['bookshelf:restore-synopsis'],
+    ): Promise<IpcResponse['bookshelf:restore-synopsis']> =>
+      ipcRenderer.invoke('bookshelf:restore-synopsis', input),
+    acceptSynopsisProposal: (
+      input: IpcRequest['bookshelf:accept-synopsis-proposal'],
+    ): Promise<IpcResponse['bookshelf:accept-synopsis-proposal']> =>
+      ipcRenderer.invoke('bookshelf:accept-synopsis-proposal', input),
     remove: (entryId: string): Promise<IpcResponse['bookshelf:remove']> =>
       ipcRenderer.invoke('bookshelf:remove', {
         entryId,

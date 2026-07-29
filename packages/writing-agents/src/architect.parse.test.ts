@@ -61,6 +61,28 @@ const storyFrameDoc: StoryFrameDocumentV2 = {
   ],
 };
 
+const synopsisSubmission = {
+  text: "《雪尽处》说的是沈砚追查灭门旧案时，必须一路走到旧秩序的尽头，才可能看见被大雪掩埋的真相。他被迫效忠的门派正是疑凶藏身之处，每查近一步，都会把仅存同门和自己的退路押上赌桌。唯一能帮他的，是一册会在谎言附近浮出残缺墨迹的旧案簿：它不能直接给出答案，却能把互相矛盾的证词钉在同一页上。可案簿每显出一条线索，沈砚就会遗忘一段与死者有关的记忆。当他终于发现最后一页写着自己的名字，他必须在真相彻底现形之前决定，究竟要救下仍活着的人，还是找回那个可能根本不值得纪念的自己。",
+  coverage: {
+    titleExplanation: "走到旧秩序和大雪掩埋真相的尽头，解释书名",
+    crisis: "追查门派内的灭门真凶会危及自己和仅存同门",
+    cheatMechanism: "旧案簿能标记谎言与矛盾证词，但会夺走相关记忆",
+    hook: "最后一页为何写着沈砚的名字，以及他最终会选择谁",
+  },
+};
+
+function v2StoryFrameBody(
+  document: StoryFrameDocumentV2 = storyFrameDoc,
+  encoded = encodeStoryFrameDocumentV2(document),
+): string {
+  return [
+    "=== SYNOPSIS ===",
+    JSON.stringify(synopsisSubmission, null, 2),
+    "=== STORY_FRAME ===",
+    encoded,
+  ].join("\n");
+}
+
 function major(
   id: string,
   name: string,
@@ -215,7 +237,7 @@ function validCodex(): ReturnType<typeof major>[] {
 function validV2Raw(codex: ReturnType<typeof major>[] = validCodex()): string {
   return [
     "=== SECTION: story_frame ===",
-    encodeStoryFrameDocumentV2(storyFrameDoc),
+    v2StoryFrameBody(),
     "=== SECTION: volume_map ===",
     volumeMap,
     "=== SECTION: codex_entries ===",
@@ -425,7 +447,7 @@ describe("ArchitectAgent parse V1/V2", () => {
       "=== SECTION: volume_map ===",
       volumeMap,
       "=== SECTION: story_frame ===",
-      encodeStoryFrameDocumentV2(storyFrameDoc),
+      v2StoryFrameBody(),
       "=== SECTION: codex_entries ===",
       JSON.stringify(validCodex()),
       "=== SECTION: pending_hooks ===",
@@ -485,7 +507,7 @@ describe("ArchitectAgent parse V1/V2", () => {
     );
     const raw = [
       "=== SECTION: story_frame ===",
-      poisonedSf,
+      v2StoryFrameBody(storyFrameDoc, poisonedSf),
       "=== SECTION: volume_map ===",
       volumeMap,
       "=== SECTION: codex_entries ===",
@@ -541,7 +563,7 @@ describe("ArchitectAgent parse V1/V2", () => {
   it("V2 rejects any markdown fence for codex_entries (including ```json)", () => {
     const fenced = [
       "=== SECTION: story_frame ===",
-      encodeStoryFrameDocumentV2(storyFrameDoc),
+      v2StoryFrameBody(),
       "=== SECTION: volume_map ===",
       volumeMap,
       "=== SECTION: codex_entries ===",
@@ -555,7 +577,7 @@ describe("ArchitectAgent parse V1/V2", () => {
 
     const textFence = [
       "=== SECTION: story_frame ===",
-      encodeStoryFrameDocumentV2(storyFrameDoc),
+      v2StoryFrameBody(),
       "=== SECTION: volume_map ===",
       volumeMap,
       "=== SECTION: codex_entries ===",
@@ -574,7 +596,7 @@ describe("ArchitectAgent parse V1/V2", () => {
   it("V2 rejects non-JSON codex_entries", () => {
     const raw = [
       "=== SECTION: story_frame ===",
-      encodeStoryFrameDocumentV2(storyFrameDoc),
+      v2StoryFrameBody(),
       "=== SECTION: volume_map ===",
       volumeMap,
       "=== SECTION: codex_entries ===",
@@ -588,7 +610,7 @@ describe("ArchitectAgent parse V1/V2", () => {
   it("V2 rejects missing codex_entries section", () => {
     const raw = [
       "=== SECTION: story_frame ===",
-      encodeStoryFrameDocumentV2(storyFrameDoc),
+      v2StoryFrameBody(),
       "=== SECTION: volume_map ===",
       volumeMap,
       "=== SECTION: pending_hooks ===",
@@ -615,7 +637,7 @@ describe("ArchitectAgent parse V1/V2", () => {
     };
     const raw = [
       "=== SECTION: story_frame ===",
-      encodeStoryFrameDocumentV2(badDoc),
+      v2StoryFrameBody(badDoc),
       "=== SECTION: volume_map ===",
       volumeMap,
       "=== SECTION: codex_entries ===",
@@ -645,7 +667,7 @@ describe("ArchitectAgent parse V1/V2", () => {
     };
     const rawRole = [
       "=== SECTION: story_frame ===",
-      encodeStoryFrameDocumentV2(badRoleDoc),
+      v2StoryFrameBody(badRoleDoc),
       "=== SECTION: volume_map ===",
       volumeMap,
       "=== SECTION: codex_entries ===",
@@ -686,7 +708,7 @@ describe("ArchitectAgent parse V1/V2", () => {
     };
     const rawKind = [
       "=== SECTION: story_frame ===",
-      encodeStoryFrameDocumentV2(badKindDoc),
+      v2StoryFrameBody(badKindDoc),
       "=== SECTION: volume_map ===",
       volumeMap,
       "=== SECTION: codex_entries ===",

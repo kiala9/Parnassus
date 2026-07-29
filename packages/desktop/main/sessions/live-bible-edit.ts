@@ -15,7 +15,7 @@ import {
   isFoundationV2Content,
   parseFoundationContent,
   readWorkshopSection,
-  workshopSectionsFor,
+  editableWorkshopFieldsFor,
 } from '../../shared/bookbible-draft-content.js'
 
 export interface CommitLiveBibleEditInput {
@@ -103,7 +103,7 @@ export function buildWorkingSidecar(
     ? parseFoundationContent(edited)
     : parseFoundationContent((({ rawResponse: _rawResponse, ...rest }) => rest)(edited))
   assertSameFoundationVersion(baseContent, editedContent)
-  const dirtyFields = workshopSectionsFor(baseContent).filter(
+  const dirtyFields = editableWorkshopFieldsFor(baseContent).filter(
     (field) => readWorkshopSection(baseContent, field) !== readWorkshopSection(editedContent, field),
   )
   return {

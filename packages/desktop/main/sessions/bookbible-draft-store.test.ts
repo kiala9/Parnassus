@@ -592,6 +592,15 @@ describe('BookBibleDraftStore', () => {
       store.write(tmp, makeV2Draft(1, { status: 'generating' }))
       store.createProgress(tmp, 1, 'run-v2', 2)
       store.updateProgress(tmp, 1, {
+        synopsisSubmission: {
+          text: 'Full synopsis V2',
+          coverage: {
+            titleExplanation: '书名证据',
+            crisis: '危机证据',
+            cheatMechanism: '金手指证据',
+            hook: '钩子证据',
+          },
+        },
         sections: {
           storyFrame: { status: 'complete', content: 'Full frame V2' },
           volumeMap: { status: 'complete', content: 'Full map V2' },
@@ -623,6 +632,7 @@ describe('BookBibleDraftStore', () => {
       const folded = store.read(tmp, 1)
       expect(folded?.architectOutput).toEqual({
         schemaVersion: 2,
+        synopsis: 'Full synopsis V2',
         story_frame: 'Full frame V2',
         volume_map: 'Full map V2',
         codex_entries: [

@@ -57,6 +57,11 @@ import type {
   FoundationDraft,
   FoundationDraftV1,
   FoundationDraftV2,
+  SynopsisPhase,
+  SynopsisProposal,
+  SynopsisSubmission,
+  SynopsisVersion,
+  SynopsisVersionSource,
 } from '@muses/writing-contracts'
 import type { DraftAppliedEdit } from '@muses/writing-core'
 import type {
@@ -357,12 +362,24 @@ export interface BookSummary {
   targetChapters: number
   chapterWordCount: number
   synopsis?: string
+  synopsisPhase?: SynopsisPhase
+  synopsisVersion?: number
+  synopsisSource?: SynopsisVersionSource
+  pendingSynopsisProposals?: number
   brief?: string
   lastOpenedAt: string
   currentChapter: number | null
   currentPhase: string                       // PipelinePhase as string for IPC stability
   totalChapters: number
   hasBookBible: boolean
+}
+
+export interface SynopsisStateView {
+  text: string
+  phase: SynopsisPhase
+  activeVersion: number
+  versions: SynopsisVersion[]
+  proposals: Array<SynopsisProposal & { stale: boolean }>
 }
 
 export type ChapterTagLite =
@@ -524,6 +541,7 @@ export type BookBibleFinalizationResult =
       mode: 'proposed'
       codexProposalId?: string
       bibleProposalIds: string[]
+      synopsisProposalId?: string
     }
 
 type V2FoundationExclusive = {
@@ -727,6 +745,8 @@ export interface BookBibleDraftIndex {
     finalRevision?: number
     hasWorkingDraft?: boolean
     openMarkerCount?: number
+    synopsisPreview?: string
+    synopsisSource?: DraftRevision['source']
   }>
   finalIndex: number | null
   nextIndex: number
@@ -1109,7 +1129,24 @@ export interface IpcRequest {
     entryId: string
     patch: Partial<Pick<BookshelfStoreEntry, 'favorite' | 'tags' | 'coverAccent' | 'customCoverPath' | 'sortOrder'>>
   }
-  'bookshelf:update-synopsis': { entryId: string; synopsis: string }
+  'bookshelf:update-synopsis': {
+    entryId: string
+    synopsis: string
+    expectedVersion: number
+    intent?: 'author-save' | 'migration'
+  }
+  'bookshelf:read-synopsis-state': { entryId: string }
+  'bookshelf:restore-synopsis': {
+    entryId: string
+    version: number
+    expectedVersion: number
+  }
+  'bookshelf:accept-synopsis-proposal': {
+    entryId: string
+    proposalId: string
+    expectedVersion: number
+    allowRebase?: boolean
+  }
   'bookshelf:remove': { entryId: string }
   'bookshelf:discover': { rootPath: string; maxDepth?: number; followSymlinks?: boolean }
   'bookshelf:import': { paths: string[] }
@@ -1182,6 +1219,12 @@ export interface IpcRequest {
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { bookId: string }
   'pipeline:stream-architect-cycle': { bookId: string; reviewFeedback?: string }
+  'pipeline:revise-book-synopsis': {
+    bookId: string
+    draftIndex: number
+    baseRevision: number
+    instruction?: string
+  }
   'pipeline:resume-architect': { bookId: string; draftIndex: number }
   'pipeline:discard-generating-draft': { bookId: string; draftIndex: number }
   'pipeline:retry-architect': { bookId: string }
@@ -1221,7 +1264,12 @@ export interface IpcRequest {
      */
     mode?: 'foundation' | 'auto'
   }
-  'pipeline:set-bookbible-final': { bookId: string; draftIndex: number; revision?: number }
+  'pipeline:set-bookbible-final': {
+    bookId: string
+    draftIndex: number
+    revision?: number
+    expectedSynopsisVersion: number
+  }
   'pipeline:rename-bookbible-revision': {
     bookId: string
     draftIndex: number
@@ -1540,6 +1588,9 @@ export interface IpcResponse {
   'bookshelf:read': BookshelfStoreEntry | null
   'bookshelf:update-meta': BookshelfEntry
   'bookshelf:update-synopsis': BookshelfEntry
+  'bookshelf:read-synopsis-state': SynopsisStateView
+  'bookshelf:restore-synopsis': BookshelfEntry
+  'bookshelf:accept-synopsis-proposal': BookshelfEntry
   'bookshelf:remove': void
   'bookshelf:discover': BookshelfDiscoveryCandidate[]
   'bookshelf:import': BookshelfImportResponse
@@ -1616,6 +1667,7 @@ export interface IpcResponse {
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
   'pipeline:stream-architect-cycle': { draftIndex: number }
+  'pipeline:revise-book-synopsis': SynopsisSubmission
   'pipeline:resume-architect': { draftIndex: number }
   'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }

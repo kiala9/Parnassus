@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -28,7 +28,14 @@ import {
   type ExecuteAuthorCodexTransactionResult,
   type RunArchiveStore,
 } from '@muses/writing-core'
-import { isBlankBook, emptyRuntimeState } from '@muses/writing-contracts'
+import {
+  SynopsisStateSchema,
+  activeSynopsisVersion,
+  isBlankBook,
+  emptyRuntimeState,
+  type SynopsisPhase,
+  type SynopsisState,
+} from '@muses/writing-contracts'
 import {
   AuthorCodexBookMismatchError,
   commitAuthorCodexTransactionWith,
@@ -121,6 +128,8 @@ export interface BookManager {
    */
   materializeBackground(path: string): Promise<BookView>
   close(): void
+  /** Refresh cached book.json metadata after an external atomic transaction. */
+  refreshMetadataFromDisk(bookId: string): BookSummary
   markRunInFlight(inFlight: boolean): void
   isRunInFlight(): boolean
   instanceForRoot(rootDir: string): BookInstance | null
@@ -150,6 +159,7 @@ export interface BookManager {
     readonly coordinator: BookTransactionCoordinator
     readonly manifestStore: BookTransactionManifestStore
     readonly reloadSnapshotFromDisk: () => void
+    readonly reloadMetadataFromDisk: () => void
   }
   /**
    * Explicitly move a pre-chapter legacy book onto the strict V2 Architect
@@ -195,6 +205,7 @@ interface BookMetadata {
   targetChapters: number
   chapterWordCount: number
   synopsis?: string
+  synopsisState?: SynopsisState
   brief?: string
   createdAt?: string
 }
@@ -310,6 +321,26 @@ class DefaultBookManager implements BookManager {
   getCurrent(): BookView | null {
     if (!this.current) return null
     return this.viewOf(this.current)
+  }
+
+  refreshMetadataFromDisk(bookId: string): BookSummary {
+    const instance = this.instanceForBookId(bookId) as ManagedBookInstance | null
+    if (!instance) {
+      throw new Error(`BookManager: book is not materialized: ${bookId}`)
+    }
+    const bookJsonPath = path.join(instance.rootDir, '.swarm', 'book.json')
+    const metadata = parseBookMetadata(
+      readFileSync(bookJsonPath, 'utf-8'),
+      bookJsonPath,
+    )
+    if (metadata.bookId !== bookId) {
+      throw new Error(
+        `BookManager: bookId identity mismatch under ${instance.rootDir}: `
+          + `retained=${bookId} fresh=${metadata.bookId}`,
+      )
+    }
+    instance.metadata = metadata
+    return this.viewOf(instance).summary
   }
 
   private viewOf(instance: ManagedBookInstance): BookView {
@@ -874,6 +905,22 @@ class DefaultBookManager implements BookManager {
       mkdir(path.join(swarmDir, 'truth'), { recursive: true }),
     ])
 
+    const createdAt = new Date().toISOString()
+    const synopsis = input.synopsis?.trim() ?? ''
+    const synopsisState = SynopsisStateSchema.parse({
+      schemaVersion: 1,
+      phase: 'pre-bible',
+      activeVersion: synopsis.length > 0 ? 1 : 0,
+      versions: synopsis.length > 0
+        ? [{
+            version: 1,
+            text: synopsis,
+            source: 'author',
+            createdAt,
+          }]
+        : [],
+      pendingProposals: [],
+    })
     const bookJson = {
       path: rootDir,
       bookId: randomUUID(),
@@ -883,12 +930,10 @@ class DefaultBookManager implements BookManager {
       platform: input.platform,
       targetChapters: input.targetChapters,
       chapterWordCount: input.chapterWordCount,
-      ...(input.synopsis !== undefined
-        ? { synopsis: input.synopsis, brief: input.synopsis }
-        : input.brief !== undefined
-          ? { brief: input.brief }
-          : {}),
-      createdAt: new Date().toISOString(),
+      synopsis,
+      synopsisState,
+      ...(input.brief !== undefined ? { brief: input.brief } : {}),
+      createdAt,
     }
 
     await writeFile(
@@ -952,6 +997,7 @@ class DefaultBookManager implements BookManager {
     readonly coordinator: BookTransactionCoordinator
     readonly manifestStore: BookTransactionManifestStore
     readonly reloadSnapshotFromDisk: () => void
+    readonly reloadMetadataFromDisk: () => void
   } {
     const current = this.current
     const currentBookId = current?.metadata.bookId ?? null
@@ -963,6 +1009,9 @@ class DefaultBookManager implements BookManager {
       manifestStore: current.transactionManifestStore,
       reloadSnapshotFromDisk: () => {
         current.snapshotStore.reloadFromDisk()
+      },
+      reloadMetadataFromDisk: () => {
+        this.refreshMetadataFromDisk(bookId)
       },
     }
   }
@@ -1179,6 +1228,14 @@ function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {
     }
     metadata.synopsis = parsed['synopsis']
   }
+  if (parsed['synopsisState'] !== undefined) {
+    const synopsisState = SynopsisStateSchema.parse(parsed['synopsisState'])
+    const activeText = activeSynopsisVersion(synopsisState)?.text ?? ''
+    if (activeText !== (metadata.synopsis ?? '')) {
+      throw invalidBookJson(bookJsonPath)
+    }
+    metadata.synopsisState = synopsisState
+  }
   if (parsed['createdAt'] !== undefined) {
     if (typeof parsed['createdAt'] !== 'string') {
       throw invalidBookJson(bookJsonPath)
@@ -1293,6 +1350,17 @@ function buildSummary(input: {
     0,
   )
   const runtimeState = input.pipeline.runtimeState()
+  const hasBookBible = !isBlankBook(runtimeState)
+  const lifecyclePhase: SynopsisPhase = maxSavedChapter > 0
+    ? 'canonical'
+    : hasBookBible
+      ? 'pre-chapter-one'
+      : 'pre-bible'
+  const state = input.metadata.synopsisState
+  const synopsisPhase = state
+    ? laterSynopsisPhase(state.phase, lifecyclePhase)
+    : lifecyclePhase
+  const activeSynopsis = state ? activeSynopsisVersion(state) : undefined
 
   return {
     path: input.rootDir,
@@ -1306,6 +1374,15 @@ function buildSummary(input: {
     ...(input.metadata.synopsis !== undefined
       ? { synopsis: input.metadata.synopsis }
       : {}),
+    synopsisPhase,
+    synopsisVersion: state?.activeVersion
+      ?? (input.metadata.synopsis?.length ? 1 : 0),
+    ...(activeSynopsis?.source
+      ? { synopsisSource: activeSynopsis.source }
+      : input.metadata.synopsis?.length
+        ? { synopsisSource: 'legacy' as const }
+        : {}),
+    pendingSynopsisProposals: state?.pendingProposals.length ?? 0,
     ...(input.metadata.brief !== undefined
       ? { brief: input.metadata.brief }
       : {}),
@@ -1313,8 +1390,20 @@ function buildSummary(input: {
     currentChapter: maxSavedChapter > 0 ? maxSavedChapter : null,
     currentPhase: input.pipeline.phase(),
     totalChapters: completedSnapshots.length,
-    hasBookBible: !isBlankBook(runtimeState),
+    hasBookBible,
   }
+}
+
+function laterSynopsisPhase(
+  left: SynopsisPhase,
+  right: SynopsisPhase,
+): SynopsisPhase {
+  const rank: Readonly<Record<SynopsisPhase, number>> = {
+    'pre-bible': 0,
+    'pre-chapter-one': 1,
+    canonical: 2,
+  }
+  return rank[left] >= rank[right] ? left : right
 }
 
 function mapEnsureToHostReadiness(

@@ -787,6 +787,60 @@ describe('BookshelfStore CRUD and duplicate strategy', () => {
     })
   })
 
+  it('derives a safe synopsis phase and legacy version for old indexed books', async () => {
+    const store = await createStore()
+    const bookRoot = makeBookRoot('legacy', {
+      bookId: 'book-legacy',
+      synopsis: '旧书已有简介，但尚无 synopsisState。',
+    })
+    store.upsert({
+      bookId: 'book-legacy',
+      path: bookRoot,
+      metadata: {
+        title: 'Legacy',
+        genre: '玄幻',
+        platform: '起点',
+        targetChapters: 300,
+        chapterWordCount: 2000,
+        synopsis: '旧书已有简介，但尚无 synopsisState。',
+      },
+      cachedStats: makeStats({
+        totalChapters: 0,
+        currentChapter: null,
+        hasBookBible: true,
+      }),
+    })
+
+    expect(store.list()[0]).toMatchObject({
+      synopsisPhase: 'pre-chapter-one',
+      synopsisVersion: 1,
+      synopsisSource: 'legacy',
+    })
+  })
+
+  it('never projects a synopsis phase earlier than the saved chapter lifecycle', async () => {
+    const store = await createStore()
+    const bookRoot = makeBookRoot('started', { bookId: 'book-started' })
+    store.upsert({
+      bookId: 'book-started',
+      path: bookRoot,
+      metadata: {
+        title: 'Started',
+        genre: '玄幻',
+        platform: '起点',
+        targetChapters: 300,
+        chapterWordCount: 2000,
+        synopsis: '已经开始连载的作品简介。',
+        synopsisPhase: 'pre-bible',
+        synopsisVersion: 1,
+        synopsisSource: 'author',
+      },
+      cachedStats: makeStats({ currentChapter: 2 }),
+    })
+
+    expect(store.list()[0]?.synopsisPhase).toBe('canonical')
+  })
+
   it('writes atomically without leaving tmp files', async () => {
     const storePath = path.join(tmpRoot, 'nested', 'bookshelf.json')
     const store = await createStore(storePath)

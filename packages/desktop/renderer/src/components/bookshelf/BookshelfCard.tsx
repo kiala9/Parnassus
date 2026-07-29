@@ -8,7 +8,11 @@ export interface BookshelfCardProps {
   onOpen: (entry: BookshelfEntry) => void
   onToggleFavorite: (entryId: string, current: boolean) => void
   onRemove: (entryId: string) => void
-  onUpdateSynopsis: (entryId: string, synopsis: string) => Promise<void>
+  onUpdateSynopsis: (
+    entryId: string,
+    synopsis: string,
+    intent?: 'author-save' | 'migration',
+  ) => Promise<void>
 }
 
 function accentToCssColor(accent?: string): string {
@@ -57,16 +61,32 @@ export function BookshelfCard({ entry, onOpen, onToggleFavorite, onRemove, onUpd
         <div className="bsc-title-row">
           <span className="bsc-title" title={entry.title}>{entry.title}</span>
         </div>
-        <div className="bsc-meta-row">
-          <span className="bsc-chip">{entry.genre}</span>
-          <span className="bsc-chip">{entry.platform}</span>
-        </div>
 
         <div className="bsc-synopsis-row" onClick={(e) => e.stopPropagation()}>
           <SynopsisEditCell
+            entryId={entry.entryId}
             synopsis={entry.synopsis}
-            onSave={(text) => onUpdateSynopsis(entry.entryId, text)}
+            {...(entry.synopsisPhase ? { phase: entry.synopsisPhase } : {})}
+            {...(entry.synopsisVersion !== undefined
+              ? { version: entry.synopsisVersion }
+              : {})}
+            {...(entry.synopsisSource ? { source: entry.synopsisSource } : {})}
+            {...(entry.pendingSynopsisProposals !== undefined
+              ? { pendingProposals: entry.pendingSynopsisProposals }
+              : {})}
+            {...(entry.synopsisSuggestion
+              ? { suggestion: entry.synopsisSuggestion }
+              : {})}
+            onSave={(text, intent) => onUpdateSynopsis(entry.entryId, text, intent)}
           />
+        </div>
+
+        <div className="bsc-meta-row">
+          <span className="bsc-chip">{entry.genre}</span>
+          <span className="bsc-chip">{entry.platform}</span>
+          {entry.tags.slice(0, 2).map((tag) => (
+            <span key={tag} className="bsc-chip">#{tag}</span>
+          ))}
         </div>
 
         {/* Stat badges */}
@@ -79,6 +99,11 @@ export function BookshelfCard({ entry, onOpen, onToggleFavorite, onRemove, onUpd
           {entry.hasCodex && (
             <span className="card-badge card-badge--success" title="Codex 已建立">
               <IconBook size={10} /> 秘典
+            </span>
+          )}
+          {(entry.pendingSynopsisProposals ?? 0) > 0 && (
+            <span className="card-badge card-badge--warn" title="有待采用的简介提案">
+              简介提案 {entry.pendingSynopsisProposals}
             </span>
           )}
         </div>

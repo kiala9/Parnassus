@@ -41,6 +41,7 @@ export interface MarkerIssueCardProps {
 }
 
 const SECTION_LABELS: Record<MarkerIssue['section'], string> = {
+  synopsis: '简介',
   storyFrame: '世界',
   volumeMap: '卷纲',
   roles: '角色',

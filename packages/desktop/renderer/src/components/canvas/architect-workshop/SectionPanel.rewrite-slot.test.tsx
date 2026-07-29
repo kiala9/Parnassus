@@ -625,7 +625,7 @@ function harness(opts: {
 }
 
 function harnessWithDriver(opts: {
-  field: WorkshopSectionId
+  field: Exclude<WorkshopSectionId, 'synopsis'>
   value: string
   issues: readonly MarkerIssue[]
   issueStates?: MarkerIssueStates

@@ -153,6 +153,11 @@ interface BookJson {
   targetChapters: number
   chapterWordCount: number
   synopsis?: string
+  synopsisState?: {
+    phase: string
+    activeVersion: number
+    versions: unknown[]
+  }
   brief?: string
   createdAt?: string
 }
@@ -1225,7 +1230,7 @@ describe('bookManager', () => {
     expect(opened.brief).toBe('Legacy brief.')
   })
 
-  it('create with synopsis writes synopsis and legacy brief mirror', async () => {
+  it('create keeps the author synopsis separate from internal brief', async () => {
     const { bookManager } = await loadBookManager()
     const parentDir = await makeTempRoot()
     const input = makeCreateInput(parentDir, {
@@ -1236,15 +1241,19 @@ describe('bookManager', () => {
     const created = await bookManager.create(input)
 
     expect(created.synopsis).toBe('New canonical synopsis.')
-    expect(created.brief).toBe('New canonical synopsis.')
+    expect(created.brief).toBeUndefined()
     const stored = JSON.parse(
       await readFile(path.join(created.path, '.swarm', 'book.json'), 'utf-8'),
     ) as BookJson
     expect(stored.synopsis).toBe('New canonical synopsis.')
-    expect(stored.brief).toBe('New canonical synopsis.')
+    expect(stored.brief).toBeUndefined()
+    expect(stored.synopsisState).toMatchObject({
+      phase: 'pre-bible',
+      activeVersion: 1,
+    })
   })
 
-  it('create with old brief writes only legacy brief and no synopsis', async () => {
+  it('create with old brief preserves it as internal material and initializes an empty synopsis', async () => {
     const { bookManager } = await loadBookManager()
     const parentDir = await makeTempRoot()
 
@@ -1253,12 +1262,17 @@ describe('bookManager', () => {
     }))
 
     expect(created.brief).toBe('Old caller brief.')
-    expect('synopsis' in created).toBe(false)
+    expect(created.synopsis).toBe('')
     const stored = JSON.parse(
       await readFile(path.join(created.path, '.swarm', 'book.json'), 'utf-8'),
     ) as BookJson
     expect(stored.brief).toBe('Old caller brief.')
-    expect('synopsis' in stored).toBe(false)
+    expect(stored.synopsis).toBe('')
+    expect(stored.synopsisState).toMatchObject({
+      phase: 'pre-bible',
+      activeVersion: 0,
+      versions: [],
+    })
   })
 
   it('create refuses when book.json already exists at composed subfolder', async () => {

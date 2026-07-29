@@ -9,7 +9,11 @@ export interface BookshelfGridProps {
   onOpenBook: (entry: BookshelfEntry) => void
   onToggleFavorite: (entryId: string, current: boolean) => void
   onRemove: (entryId: string) => void
-  onUpdateSynopsis: (entryId: string, synopsis: string) => Promise<void>
+  onUpdateSynopsis: (
+    entryId: string,
+    synopsis: string,
+    intent?: 'author-save' | 'migration',
+  ) => Promise<void>
 }
 
 const SORT_LABELS: Record<BookshelfSortKey, string> = {
@@ -35,6 +39,7 @@ function filterEntries(entries: BookshelfEntry[], query: string, favOnly: boolea
   return result.filter(
     (e) =>
       e.title.toLowerCase().includes(q) ||
+      (e.synopsis ?? '').toLowerCase().includes(q) ||
       e.genre.toLowerCase().includes(q) ||
       e.platform.toLowerCase().includes(q) ||
       e.tags.some((t) => t.toLowerCase().includes(q)),
@@ -60,7 +65,7 @@ export function BookshelfGrid({ entries, onOpenBook, onToggleFavorite, onRemove,
           <input
             className="bsg-search"
             type="search"
-            placeholder="搜索书名、类型、标签…"
+            placeholder="搜索书名、简介、类型、标签…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label="搜索书架"

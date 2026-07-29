@@ -127,6 +127,7 @@ describe('bookshelf IPC handlers', () => {
     const out = await h.get('bookshelf:update-synopsis')!({}, {
       entryId: imported.imported[0].entryId,
       synopsis: '新的简介',
+      expectedVersion: 0,
     })
 
     const raw = JSON.parse(readFileSync(path.join(bookRoot, '.swarm', 'book.json'), 'utf-8')) as {

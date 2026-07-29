@@ -1,4 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +26,7 @@ import {
   type RuntimeState,
 } from '@muses/writing-contracts'
 import {
+  encodeStoryFrameDocumentV2,
   serializeHookDocument,
   serializeVolumeMapDocument,
 } from '@muses/writing-formats'
@@ -68,6 +76,54 @@ genreLock:
       coreHook: true,
       notes: '',
     }]),
+    ...overrides,
+  }
+}
+
+function foundationV2(overrides: Partial<FoundationDraftV2> = {}): FoundationDraftV2 {
+  return {
+    schemaVersion: 2,
+    synopsis: '《灰烬王冠》指向一顶只在王城焚毁后显形的王冠。沈砚必须在下一场大火吞没整座城前找出纵火者；他能读取遗物最后留下的记忆，却也会替死者承受最痛的一刻。所有线索最终都指向他被抹去的身世，而王冠究竟在等待继承人还是下一份祭品，仍无人知道。',
+    story_frame: encodeStoryFrameDocumentV2({
+      schemaVersion: 2,
+      cards: [
+        {
+          id: 'theme_tone',
+          theme: '记忆与责任',
+          tone: '冷峻悬疑',
+          emotionalPromise: '从独自背负到主动承担',
+          protagonistDirection: '沈砚从旁观遗物记忆走向直面自己的身世',
+        },
+        {
+          id: 'conflict_stakes',
+          coreConflict: '沈砚必须赶在纵火者再次行动前解开王冠的秘密',
+          stakes: '失败将令王城覆灭，也会让他彻底失去自我记忆',
+          protagonistEntryId: 'codex:character:shen-yan',
+          opponentEntryIds: [
+            'codex:character:arsonist',
+            'codex:faction:crown-council',
+          ],
+        },
+        {
+          id: 'stage_layers',
+          frontstage: '追查连环纵火与遗物记忆',
+          backstage: '王权借大火筛选王冠继承人',
+        },
+        {
+          id: 'ending_objective',
+          finalImage: '沈砚在灰烬中拒绝戴上王冠',
+          objective: '阻止终局大火并决定被抹去记忆的归属',
+        },
+      ],
+    }),
+    volume_map: foundation().volumeMap,
+    codex_entries: [{
+      id: 'codex:glossary:memory-ash',
+      kind: 'glossary',
+      name: '记忆灰',
+      data: { fields: { definition: '遗物最后一段记忆留下的灰色残影' } },
+    }],
+    pending_hooks: foundation().pendingHooks,
     ...overrides,
   }
 }
@@ -183,6 +239,34 @@ describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
     return gate
   }
 
+  function writeV2Candidate(
+    content: FoundationDraftV2,
+  ): ReturnType<typeof gateWorkshopBookBible> {
+    draftStore.write(root, {
+      index: 1,
+      architectOutput: content,
+      auditReport: null,
+      status: 'pending',
+      createdAt: CREATED_AT,
+    })
+    const gate = gateWorkshopBookBible(content)
+    if (gate.status === 'invalid' || gate.status === 'needs_input') {
+      throw new Error(
+        `V2 test fixture failed gate: ${gate.status} ${JSON.stringify(gate.formatReport)}`,
+      )
+    }
+    return gate
+  }
+
+  function writeBookMetadata(metadata: Record<string, unknown>): void {
+    mkdirSync(join(root, '.swarm'), { recursive: true })
+    writeFileSync(
+      join(root, '.swarm', 'book.json'),
+      `${JSON.stringify(metadata, null, 2)}\n`,
+      'utf8',
+    )
+  }
+
   it('commits Chapter 0 Codex, runtime truth, final marker, and ownership receipt', () => {
     const candidate = foundation()
     const gate = writeCandidate(candidate)
@@ -227,6 +311,123 @@ describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
     ) as RuntimeState
     expect(truth.bookBible.storyFrame).toContain('沈砚')
     expect(runtime.state().bookBible.storyFrame).toContain('沈砚')
+  })
+
+  it('atomically publishes the selected V2 revision synopsis with the final Bible', () => {
+    const candidate = foundationV2()
+    const gate = writeV2Candidate(candidate)
+    writeBookMetadata({
+      id: 'book-1',
+      title: '灰烬王冠',
+      synopsis: '作者种子',
+      createdAt: '2026-07-01T00:00:00.000Z',
+    })
+    const runtime = realPipelineHarness(root, 'book-1')
+    const transaction = makeTransaction(root, 'book-1', runtime.snapshotStore)
+
+    const result = finalizeArchitectDraft({
+      bookId: 'book-1',
+      bookRoot: root,
+      draftIndex: 1,
+      revision: 1,
+      revisionCreatedAt: CREATED_AT,
+      revisionSource: 'manual',
+      chapter: 0,
+      expectedFoundationVersion: 2,
+      expectedSynopsisVersion: 1,
+      content: gate.content,
+      formatReport: gate.formatReport,
+      runtimeProjection: {
+        storyFrame: candidate.story_frame,
+        volumeMap: candidate.volume_map,
+        roles: '',
+        bookRules: '',
+        pendingHooks: candidate.pending_hooks,
+      },
+    }, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => CREATED_AT,
+    })
+
+    const book = JSON.parse(
+      readFileSync(join(root, '.swarm', 'book.json'), 'utf8'),
+    ) as {
+      synopsis: string
+      synopsisState: {
+        phase: string
+        activeVersion: number
+        versions: Array<Record<string, unknown>>
+      }
+    }
+    expect(result.mode).toBe('applied')
+    expect(draftStore.read(root, 1)?.finalRevision).toBe(1)
+    expect(book.synopsis).toBe(candidate.synopsis)
+    expect(book.synopsisState).toMatchObject({
+      phase: 'pre-chapter-one',
+      activeVersion: 2,
+    })
+    expect(book.synopsisState.versions.at(-1)).toMatchObject({
+      text: candidate.synopsis,
+      source: 'author',
+      draftIndex: 1,
+      draftRevision: 1,
+    })
+  })
+
+  it('keeps the V2 synopsis, active version, and final revision untouched when commit fails', () => {
+    const candidate = foundationV2()
+    const gate = writeV2Candidate(candidate)
+    writeBookMetadata({
+      id: 'book-1',
+      title: '灰烬王冠',
+      synopsis: '作者种子',
+      createdAt: '2026-07-01T00:00:00.000Z',
+    })
+    const before = readFileSync(join(root, '.swarm', 'book.json'), 'utf8')
+    const runtime = realPipelineHarness(root, 'book-1')
+    const transaction = makeTransaction(root, 'book-1', runtime.snapshotStore)
+    vi.spyOn(transaction.coordinator, 'execute').mockImplementationOnce(() => {
+      throw new Error('injected synopsis commit failure')
+    })
+
+    expect(() => finalizeArchitectDraft({
+      bookId: 'book-1',
+      bookRoot: root,
+      draftIndex: 1,
+      revision: 1,
+      revisionCreatedAt: CREATED_AT,
+      revisionSource: 'architect',
+      chapter: 0,
+      expectedFoundationVersion: 2,
+      expectedSynopsisVersion: 1,
+      content: gate.content,
+      formatReport: gate.formatReport,
+      runtimeProjection: {
+        storyFrame: candidate.story_frame,
+        volumeMap: candidate.volume_map,
+        roles: '',
+        bookRules: '',
+        pendingHooks: candidate.pending_hooks,
+      },
+    }, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => CREATED_AT,
+    })).toThrow(/injected synopsis commit failure/)
+
+    expect(readFileSync(join(root, '.swarm', 'book.json'), 'utf8')).toBe(before)
+    expect(draftStore.list(root).finalIndex).toBeNull()
+    expect(draftStore.read(root, 1)?.finalRevision).toBeUndefined()
+    expect(new ArchitectFinalizationReceiptStore(root).read()).toBeNull()
   })
 
   it('treats an exact Chapter 0 finalization retry as a durable no-op', () => {
@@ -422,6 +623,7 @@ describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
     }
     const content: FoundationDraftV2 = {
       schemaVersion: 2,
+      synopsis: '灰烬中的王冠迫使沈砚追查灭门真相，而他能读取遗物残留的最后记忆。每一次追索都让凶手更接近他的身份。',
       story_frame: '四卡 Story Frame',
       volume_map: foundation().volumeMap,
       codex_entries: [{
@@ -457,6 +659,7 @@ describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
       revisionCreatedAt: CREATED_AT,
       chapter: 0,
       expectedFoundationVersion: 2,
+      expectedSynopsisVersion: 0,
       content,
       formatReport: fallbackReport.formatReport,
       runtimeProjection: {
@@ -528,6 +731,87 @@ describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
     expect(editProposalStore.list().map((proposal) => proposal.target)).toEqual([
       { kind: 'bible', section: 'storyFrame' },
       { kind: 'bible', section: 'volumeMap' },
+    ])
+  })
+
+  it('Chapter >= 1 keeps the canonical synopsis active and creates one pending proposal', () => {
+    const currentSynopsis = '《灰烬王冠》是王城灾变留下的禁名。沈砚追查连环纵火，却只能从遗物残响中得到破碎线索；每次读取都会吞掉他自己的一段记忆。真正的纵火者为何始终领先一步，仍等待他亲手揭开。'
+    const desired = foundationV2({
+      synopsis: '《灰烬王冠》指向王城每次大火后才会显形的禁物。沈砚必须赶在下一场灾变前揪出纵火者；他能读取遗物最后留下的记忆，却会同步失去自己的过去。所有线索都在逼他承认：王冠等待的也许不是继承人，而是下一份祭品。真凶究竟为何总能预知他的选择，答案仍藏在灰烬里。',
+    })
+    const gate = writeV2Candidate(desired)
+    writeBookMetadata({
+      id: 'book-1',
+      title: '灰烬王冠',
+      synopsis: currentSynopsis,
+      createdAt: CREATED_AT,
+      synopsisState: {
+        schemaVersion: 1,
+        phase: 'canonical',
+        activeVersion: 1,
+        versions: [{
+          version: 1,
+          text: currentSynopsis,
+          source: 'author',
+          createdAt: CREATED_AT,
+        }],
+        pendingProposals: [],
+      },
+    })
+    const runtime = realPipelineHarness(root, 'book-1')
+
+    const result = finalizeArchitectDraft({
+      bookId: 'book-1',
+      bookRoot: root,
+      draftIndex: 1,
+      revision: 1,
+      revisionCreatedAt: CREATED_AT,
+      chapter: 3,
+      expectedFoundationVersion: 2,
+      expectedSynopsisVersion: 1,
+      content: gate.content,
+      formatReport: gate.formatReport,
+      runtimeProjection: {
+        storyFrame: desired.story_frame,
+        volumeMap: desired.volume_map,
+        roles: '',
+        bookRules: '',
+        pendingHooks: desired.pending_hooks,
+      },
+      baseBibleRevision: 7,
+    }, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+    })
+
+    expect(result.mode).toBe('proposed')
+    if (result.mode === 'proposed') {
+      expect(result.synopsisProposalId).toBe(
+        'architect:book-1:ch3:draft1:rev1:synopsis',
+      )
+    }
+    const book = JSON.parse(
+      readFileSync(join(root, '.swarm', 'book.json'), 'utf8'),
+    ) as {
+      synopsis: string
+      synopsisState: {
+        activeVersion: number
+        pendingProposals: Array<{
+          text: string
+          baseVersion: number
+        }>
+      }
+    }
+    expect(book.synopsis).toBe(currentSynopsis)
+    expect(book.synopsisState.activeVersion).toBe(1)
+    expect(book.synopsisState.pendingProposals).toEqual([
+      expect.objectContaining({
+        text: desired.synopsis,
+        baseVersion: 1,
+      }),
     ])
   })
 
