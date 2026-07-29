@@ -457,15 +457,34 @@ function SynopsisPanel(props: {
               rejectLabel="放弃"
             />
           </div>
-          <p className="sf-v2-synopsis-copy sf-v2-synopsis-proposal-copy">
-            {proposalTrace ? (
-              <RewriteCoverView target={proposalTarget} trace={proposalTrace} />
-            ) : proposalView === 'old' ? (
-              proposalTarget.slot.originalText
-            ) : (
-              proposalTarget.slot.candidate
-            )}
-          </p>
+          <div className="sf-v2-synopsis-review-body">
+            <p className="sf-v2-synopsis-copy sf-v2-synopsis-proposal-copy">
+              {proposalTrace ? (
+                <RewriteCoverView target={proposalTarget} trace={proposalTrace} />
+              ) : proposalView === 'old' ? (
+                proposalTarget.slot.originalText
+              ) : (
+                proposalTarget.slot.candidate
+              )}
+            </p>
+            <aside
+              className="sf-v2-synopsis-evidence"
+              aria-label="候选四要素覆盖证据"
+            >
+              <header>
+                <span>四要素覆盖证据</span>
+                <strong>Agent 门禁 · 4/4</strong>
+              </header>
+              <dl>
+                {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => (
+                  <div key={key}>
+                    <dt><span aria-hidden="true">✓</span>{label}</dt>
+                    <dd>{props.proposal?.coverage[key].trim() || '已覆盖'}</dd>
+                  </div>
+                ))}
+              </dl>
+            </aside>
+          </div>
         </div>
       ) : props.editing && !props.readOnly ? (
         <textarea
@@ -482,23 +501,22 @@ function SynopsisPanel(props: {
         </p>
       )}
 
-      <footer className="sf-v2-synopsis-checks">
-        <span>{props.proposal ? '候选四要素' : '四要素检查'}</span>
-        {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => (
-          <span
-            key={key}
-            data-covered={coverage[key] ? 'true' : 'false'}
-            title={props.proposal?.coverage[key]}
-          >
-            {coverage[key] ? '✓' : '○'} {label}
-          </span>
-        ))}
-        {props.proposal ? (
-          <em>当前候选已通过 Agent 覆盖证据门禁</em>
-        ) : !props.agentValidated && missing.length > 0 ? (
-          <em>作者文案可继续保存；建议补充 {missing.map((item) => item.label).join('、')}</em>
-        ) : props.agentValidated ? <em>已通过 Agent 覆盖证据门禁</em> : null}
-      </footer>
+      {!props.proposal ? (
+        <footer className="sf-v2-synopsis-checks">
+          <span>四要素检查</span>
+          {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => (
+            <span
+              key={key}
+              data-covered={coverage[key] ? 'true' : 'false'}
+            >
+              {coverage[key] ? '✓' : '○'} {label}
+            </span>
+          ))}
+          {!props.agentValidated && missing.length > 0 ? (
+            <em>作者文案可继续保存；建议补充 {missing.map((item) => item.label).join('、')}</em>
+          ) : props.agentValidated ? <em>已通过 Agent 覆盖证据门禁</em> : null}
+        </footer>
+      ) : null}
     </section>
   )
 }

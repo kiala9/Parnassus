@@ -208,12 +208,81 @@
   margin-top: 0;
 }
 
+.sf-v2-synopsis-review-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, .38fr);
+  align-items: start;
+  gap: 24px;
+  min-width: 0;
+}
+
 .sf-v2-synopsis-proposal-copy .rx-host {
   display: inline;
 }
 
 .sf-v2-synopsis-proposal-copy .rx-trace {
   cursor: pointer;
+}
+
+.sf-v2-synopsis-evidence {
+  min-width: 0;
+  padding-left: 18px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.sf-v2-synopsis-evidence header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 11px;
+}
+
+.sf-v2-synopsis-evidence header > span {
+  color: var(--text-2);
+  font: 600 9px/1.2 var(--font-sans);
+}
+
+.sf-v2-synopsis-evidence header > strong {
+  color: var(--status-success);
+  font: 600 7.5px/1.2 var(--font-mono);
+}
+
+.sf-v2-synopsis-evidence dl {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.sf-v2-synopsis-evidence dl > div {
+  display: grid;
+  grid-template-columns: minmax(64px, .28fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+
+.sf-v2-synopsis-evidence dt,
+.sf-v2-synopsis-evidence dd {
+  margin: 0;
+}
+
+.sf-v2-synopsis-evidence dt {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-3);
+  font: 550 8px/1.45 var(--font-sans);
+}
+
+.sf-v2-synopsis-evidence dt span {
+  color: var(--status-success);
+  font-family: var(--font-mono);
+}
+
+.sf-v2-synopsis-evidence dd {
+  color: var(--text-3);
+  font: 400 8.5px/1.5 var(--font-sans);
+  overflow-wrap: anywhere;
 }
 
 .sf-v2-synopsis-checks {
@@ -1068,6 +1137,25 @@
   }
 }
 
+@container draft-viewer (max-width: 959px) {
+  .sf-v2-synopsis-review-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .sf-v2-synopsis-evidence {
+    padding-top: 14px;
+    padding-left: 0;
+    border-top: 1px solid var(--border-subtle);
+    border-left: 0;
+  }
+
+  .sf-v2-synopsis-evidence dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 18px;
+  }
+}
+
 @container draft-viewer (max-width: 759px) {
   .sf-v2-synopsis-head {
     align-items: flex-start;
@@ -1096,6 +1184,10 @@
 
   .sf-v2-synopsis-review-controls .rx-toolbar {
     margin-left: 0;
+  }
+
+  .sf-v2-synopsis-evidence dl {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sf-v2-layout {
