@@ -108,6 +108,10 @@ describe('StoryFrameV2Board', () => {
     fireEvent.click(screen.getByRole('button', { name: 'AI 生成' }))
     expect(onGenerate).toHaveBeenCalledTimes(1)
     expect(screen.getByText(/尚无简介/)).toBeTruthy()
+    expect(
+      screen.getByRole('region', { name: '作品简介' }).getAttribute('data-empty'),
+    ).toBe('true')
+    expect(screen.queryByText('00')).toBeNull()
   })
 
   it('hosts the shared cover, reveal, and settled redaction on the exact semantic field', () => {

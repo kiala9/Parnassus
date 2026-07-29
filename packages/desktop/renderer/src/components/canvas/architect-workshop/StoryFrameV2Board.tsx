@@ -279,36 +279,45 @@ function SynopsisPanel(props: {
     : inspectSynopsisCoverage(props.text, props.bookTitle)
   const missing = SYNOPSIS_COVERAGE_LABELS.filter(({ key }) => !coverage[key])
 
+  const hasSynopsis = props.text.trim().length > 0
+
   return (
-    <section className="sf-v2-synopsis" aria-labelledby="sf-v2-synopsis-title">
+    <section
+      className="sf-v2-synopsis"
+      data-empty={hasSynopsis ? 'false' : 'true'}
+      aria-labelledby="sf-v2-synopsis-title"
+    >
       <header className="sf-v2-synopsis-head">
-        <div>
-          <span className="sf-v2-synopsis-index">00</span>
-          <div>
-            <h3 id="sf-v2-synopsis-title">作品简介</h3>
-            <p>面向读者的成稿 · 与 Story Frame 同批审阅</p>
-          </div>
+        <div className="sf-v2-synopsis-title">
+          <h3 id="sf-v2-synopsis-title">作品简介</h3>
+          <p>面向读者的成稿 · 与 Story Frame 同批审阅</p>
         </div>
         <div className="sf-v2-synopsis-meta">
-          {props.source ? <span>{props.source}</span> : null}
-          {props.version !== undefined ? <span>v{props.version}</span> : null}
-          {props.onAiRevise && !props.readOnly ? (
-            <button
-              type="button"
-              className="sf-v2-synopsis-ai"
-              onClick={props.onAiRevise}
-              disabled={props.aiBusy}
-            >
-              {props.aiBusy
-                ? props.text.trim() ? '修订中…' : '生成中…'
-                : props.text.trim() ? 'AI 修订' : 'AI 生成'}
-            </button>
+          {props.source || props.version !== undefined ? (
+            <div className="sf-v2-synopsis-status">
+              {props.source ? <span>{props.source}</span> : null}
+              {props.version !== undefined ? <span>v{props.version}</span> : null}
+            </div>
           ) : null}
-          {props.onEdit && !props.readOnly ? (
-            <button type="button" onClick={props.onEdit}>
-              {props.editing ? '结束编辑' : '编辑简介'}
-            </button>
-          ) : null}
+          <div className="sf-v2-synopsis-actions">
+            {props.onAiRevise && !props.readOnly ? (
+              <button
+                type="button"
+                className="sf-v2-synopsis-ai"
+                onClick={props.onAiRevise}
+                disabled={props.aiBusy}
+              >
+                {props.aiBusy
+                  ? hasSynopsis ? '修订中…' : '生成中…'
+                  : hasSynopsis ? 'AI 修订' : 'AI 生成'}
+              </button>
+            ) : null}
+            {props.onEdit && !props.readOnly ? (
+              <button type="button" onClick={props.onEdit}>
+                {props.editing ? '结束编辑' : '编辑简介'}
+              </button>
+            ) : null}
+          </div>
         </div>
       </header>
 
@@ -332,7 +341,7 @@ function SynopsisPanel(props: {
           <div className="sf-v2-synopsis-proposal-head">
             <div>
               <strong>AI 修订提案</strong>
-              <span>尚未写入当前 revision</span>
+              <span>尚未写入当前版本</span>
             </div>
             <div>
               {props.onProposalDismiss ? (
