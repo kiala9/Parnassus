@@ -321,6 +321,7 @@ describe('session-handlers orchestrator tool-call gate', () => {
     })
     expect(requests).toHaveLength(2)
     expect(requests[0]!.tools?.map((t) => t.name).sort()).toEqual([
+      'ask_user_question',
       'audit',
       'getFactsAbout',
       'getProjectContext',

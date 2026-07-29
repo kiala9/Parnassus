@@ -1,0 +1,187 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { AskQuestionSegment, FoundationInterviewV1 } from '../../../../shared/session'
+import { AskQuestionPanel } from './AskQuestionPanel'
+
+vi.mock('../../hooks/use-providers', () => ({
+  useProviders: () => ({
+    profiles: [{
+      id: 'openai',
+      label: 'OpenAI',
+      kind: 'preset',
+      presetId: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+      apiKeySource: 'env',
+      models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true, capabilities: ['工具'] }],
+      temperature: 0.7,
+      isEnabled: true,
+    }],
+  }),
+}))
+
+function segment(overrides: Partial<AskQuestionSegment> = {}): AskQuestionSegment {
+  return {
+    kind: 'askQuestion',
+    toolCallId: 'tool-1',
+    questionId: 'q-1',
+    question: '哪种代价最适合长线？',
+    options: [
+      { id: 'a', slotId: 'slot-1', label: '关系', description: '失去亲密关系', consequence: '越成功越孤独' },
+      { id: 'b', slotId: 'slot-2', label: '身份', description: '失去社会身份', consequence: '无法回归日常' },
+      { id: 'c', slotId: 'slot-3', label: '欲望', description: '失去一种人类欲望', consequence: '逐渐无法理解守护对象' },
+    ],
+    allowFreeform: true,
+    allowSkip: true,
+    allowCancel: true,
+    revision: 1,
+    state: 'waiting',
+    lockedOptionIds: [],
+    rerollCount: 0,
+    ...overrides,
+  }
+}
+
+function interview(): FoundationInterviewV1 {
+  const usage = {
+    calls: 3,
+    promptTokens: 320,
+    completionTokens: 70,
+    costReportedCalls: 1,
+    cacheReadReportedCalls: 1,
+    cacheWriteReportedCalls: 0,
+    cacheReadTokens: 180,
+    costUsd: 0.03,
+  }
+  return {
+    version: 1,
+    id: 'foundation-1',
+    status: 'active',
+    sourceSnapshot: 'source',
+    sourceHash: 'hash',
+    sourceMessageIds: [],
+    model: { providerId: 'openai', modelSlug: 'gpt-5' },
+    cacheLineageId: 'cache-1',
+    anchors: {
+      premise_hook: { key: 'premise_hook', label: '前提钩子', status: 'unanswered' },
+      protagonist_core: { key: 'protagonist_core', label: '主角身份与欲望', status: 'unanswered' },
+      conflict_mechanism: { key: 'conflict_mechanism', label: '冲突机制', status: 'unanswered' },
+      win_loss_conditions: { key: 'win_loss_conditions', label: '胜负条件', status: 'unanswered' },
+      irreversible_cost: { key: 'irreversible_cost', label: '不可逆代价', status: 'unanswered' },
+      long_term_opponent: { key: 'long_term_opponent', label: '长期对手', status: 'unanswered' },
+      escalation_engine: { key: 'escalation_engine', label: '连载升级引擎', status: 'unanswered' },
+      emotional_promise: { key: 'emotional_promise', label: '情绪承诺与最终去向', status: 'unanswered' },
+    },
+    negativePreferences: [],
+    usage,
+    usageLineages: [{
+      id: 'cache-1',
+      providerId: 'openai',
+      modelSlug: 'gpt-5',
+      usage,
+      createdAt: '2026-07-30T00:00:00.000Z',
+    }],
+    currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 1 },
+    createdAt: '2026-07-30T00:00:00.000Z',
+    updatedAt: '2026-07-30T00:00:00.000Z',
+  }
+}
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('AskQuestionPanel', () => {
+  it('highlights a card without answering until confirm, then sends the optional reason', async () => {
+    const onAnswer = vi.fn(async () => {})
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment()}
+        sending={false}
+        error={null}
+        onAnswer={onAnswer}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /关系失去亲密关系/ }))
+    expect(onAnswer).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByPlaceholderText(/这个方向最重要的是/), {
+      target: { value: '它会持续污染主角的每次胜利' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /确认并继续/ }))
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith({
+      kind: 'option',
+      optionId: 'a',
+      note: '它会持续污染主角的每次胜利',
+    }))
+  })
+
+  it('preserves custom freeform verbatim and keeps skip as a distinct response', async () => {
+    const onAnswer = vi.fn(async () => {})
+    const view = render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment()}
+        sending={false}
+        error={null}
+        onAnswer={onAnswer}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+    fireEvent.change(screen.getByPlaceholderText(/输入自定义答案/), {
+      target: { value: '胜利会把代价转嫁给主角最信任的人' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /确认并继续/ }))
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith({
+      kind: 'freeform',
+      text: '胜利会把代价转嫁给主角最信任的人',
+    }))
+
+    view.rerender(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({ questionId: 'q-2' })}
+        sending={false}
+        error={null}
+        onAnswer={onAnswer}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '暂时跳过' }))
+    await waitFor(() => expect(onAnswer).toHaveBeenLastCalledWith({ kind: 'skipped' }))
+  })
+
+  it('shows real usage semantics before the third reroll and sends fixed feedback tags', async () => {
+    const onCommand = vi.fn(async () => {})
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({
+          interviewId: 'foundation-1',
+          anchorKey: 'irreversible_cost',
+          rerollCount: 2,
+        })}
+        interview={interview()}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={onCommand}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /重抽未锁定项/ }))
+    expect(screen.getByText('这是本轴第三次重抽前提示')).toBeInTheDocument()
+    expect(screen.getByText(/缓存写入 未报告/)).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('代价不足'))
+    fireEvent.click(screen.getByRole('button', { name: /确认重抽/ }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
+      kind: 'reroll',
+      messageId: 'message-1',
+      questionId: 'q-1',
+      revision: 1,
+      tags: ['代价不足'],
+    }))
+  })
+})

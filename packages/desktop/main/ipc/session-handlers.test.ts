@@ -1310,6 +1310,42 @@ describe('SessionHandlers (basic 6 channels)', () => {
 })
 
 describe('dispatchStandalone planner wiring (C3 v2)', () => {
+  let tmp: string
+  let store: SessionStore
+  let bus: EventBus
+  let bookManager: { getCurrent: () => { summary: { path: string; bookId: string } } | null }
+  let providerStore: {
+    getActive: () => { id: string; defaultModel: string; temperature: number } | null
+    list?: () => Array<{ id: string; defaultModel: string; temperature: number }>
+  }
+  let pipelineHost: { buildAgentRuntime: (bus: EventBus) => AgentRuntime }
+  let broadcast: ReturnType<typeof vi.fn>
+  let handlers: SessionHandlers
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'muses-foundation-handler-test-'))
+    store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    bus = new EventBus()
+    bookManager = { getCurrent: () => null }
+    providerStore = {
+      getActive: () => ({ id: 'provider-1', defaultModel: 'gpt-mock', temperature: 0.7 }),
+    }
+    pipelineHost = { buildAgentRuntime: () => makeMockRuntime() }
+    broadcast = vi.fn()
+    handlers = new SessionHandlers({
+      store,
+      bookManager: bookManager as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      bus,
+      broadcast,
+    })
+  })
+
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
   it('forwards summary.chapterWordCount as planner input.wordBudget (non-3000 reaches planner)', async () => {
     const planSpy = vi.fn().mockResolvedValue({
       body: '## 当前任务\n推进。',
@@ -1650,5 +1686,315 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       | { input: { wordBudget?: number } }
       | undefined
     expect(dispatchArg?.input.wordBudget).toBe(2500)
+  })
+
+  it('persists /grill Ask, restores it through a new handler instance, and rejects duplicate answers', async () => {
+    const ref = await handlers.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: '我想写一个挑战神权秩序的故事',
+      assistantText: '可以先确定核心机制。',
+    })
+    const results: AgentRuntimeResult[] = [
+      {
+        content: '',
+        sessionId: 'grill-first',
+        tokens: { prompt: 100, completion: 20 },
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'ask-1',
+          name: 'ask_user_question',
+          arguments: {
+            mode: 'new',
+            questionId: 'premise-1',
+            anchorKey: 'premise_hook',
+            question: '哪一种前提最能支撑长线？',
+            progress: { current: 1, total: 8, label: '前提钩子' },
+            options: [
+              {
+                id: 'a',
+                slotId: 'slot-1',
+                label: '注销神籍',
+                description: '找到神的真名',
+                consequence: '每次调查失去一段关系',
+              },
+              {
+                id: 'b',
+                slotId: 'slot-2',
+                label: '反向供奉',
+                description: '让神依赖人类',
+                consequence: '主角逐渐成为新神',
+              },
+              {
+                id: 'c',
+                slotId: 'slot-3',
+                label: '神权审计',
+                description: '证明神迹是债务',
+                consequence: '真相会瓦解城市秩序',
+              },
+            ],
+          },
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'grill-second',
+        tokens: { prompt: 40, completion: 8 },
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'ask-2',
+          name: 'ask_user_question',
+          arguments: {
+            mode: 'new',
+            questionId: 'protagonist-1',
+            anchorKey: 'protagonist_core',
+            question: '谁最适合承担这个前提？',
+            options: [
+              { id: 'p1', label: '档案员', description: '负责注销失控神明', consequence: '工作越成功越接近异端' },
+              { id: 'p2', label: '祭司', description: '负责维持供奉秩序', consequence: '必须亲手瓦解信仰' },
+              { id: 'p3', label: '债务人', description: '继承神迹债务', consequence: '每次胜利都扩大追缴范围' },
+            ],
+          },
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'grill-brief',
+        tokens: { prompt: 60, completion: 16 },
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'brief-1',
+          name: 'submit_foundation_brief',
+          arguments: {
+            sourceSummary: '作者希望挑战神权秩序。',
+            narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
+          },
+        }],
+      },
+    ]
+    const stream = vi.fn(async (): Promise<AgentRuntimeResult> => results.shift()!)
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: vi.fn(),
+      stream,
+    })
+
+    const started = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'start' },
+    })
+    expect(started.messages.some((message) => message.content === '/grill')).toBe(false)
+    expect(started.foundationInterview?.sourceSnapshot).toContain('挑战神权秩序')
+    const current = started.foundationInterview?.currentQuestion
+    expect(current).toMatchObject({ questionId: 'premise-1', revision: 1 })
+    const askMessage = started.messages.find((message) => message.id === current?.messageId)!
+    const ask = askMessage.segments?.find((segment) => segment.kind === 'askQuestion')
+    expect(ask).toMatchObject({ state: 'waiting', questionId: 'premise-1' })
+
+    const restoredStore = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const restoredHandlers = new SessionHandlers({
+      store: restoredStore,
+      bookManager: bookManager as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      bus,
+      broadcast,
+    })
+    const answered = await restoredHandlers.answerQuestion({
+      sessionId: ref.id,
+      messageId: askMessage.id,
+      questionId: 'premise-1',
+      revision: 1,
+      response: { kind: 'option', optionId: 'a', note: '代价能持续升级' },
+    })
+    expect(answered.foundationInterview?.anchors.premise_hook).toMatchObject({
+      status: 'answered',
+      reason: '代价能持续升级',
+    })
+    expect(answered.foundationInterview?.status).toBe('active')
+    expect(answered.foundationInterview?.currentQuestion?.questionId).toBe('protagonist-1')
+    expect(answered.foundationInterview?.usage.calls).toBe(2)
+
+    const briefed = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'generate-brief' },
+    })
+    expect(briefed.foundationInterview).toMatchObject({
+      status: 'ready',
+      briefDraft: {
+        sourceSummary: '作者希望挑战神权秩序。',
+        narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
+      },
+      usage: { calls: 3 },
+    })
+    expect(briefed.foundationInterview?.currentQuestion).toBeUndefined()
+    const supersededAsk = briefed.messages
+      .find((message) => message.id === answered.foundationInterview?.currentQuestion?.messageId)
+      ?.segments?.find((segment) => segment.kind === 'askQuestion')
+    expect(supersededAsk).toMatchObject({
+      state: 'skipped',
+      response: { kind: 'skipped' },
+    })
+
+    await expect(restoredHandlers.answerQuestion({
+      sessionId: ref.id,
+      messageId: askMessage.id,
+      questionId: 'premise-1',
+      revision: 1,
+      response: { kind: 'option', optionId: 'a' },
+    })).rejects.toThrow(/already been resolved|stale/i)
+  })
+
+  it('locks one card and rerolls only the unlocked slot identities', async () => {
+    const ref = await handlers.createScratch({})
+    providerStore.list = () => [
+      { id: 'provider-1', defaultModel: 'gpt-mock', temperature: 0.7 },
+      { id: 'provider-2', defaultModel: 'other-model', temperature: 0.5 },
+    ]
+    const results: AgentRuntimeResult[] = [
+      {
+        content: '',
+        sessionId: 'grill-first',
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'ask-1',
+          name: 'ask_user_question',
+          arguments: {
+            mode: 'new',
+            questionId: 'cost-1',
+            anchorKey: 'irreversible_cost',
+            question: '不可逆代价是什么？',
+            options: [
+              { id: 'a', slotId: 'slot-1', label: '记忆', description: '失去记忆', consequence: '关系断裂' },
+              { id: 'b', slotId: 'slot-2', label: '身份', description: '失去身份', consequence: '无法回归' },
+              { id: 'c', slotId: 'slot-3', label: '寿命', description: '消耗寿命', consequence: '结局倒计时' },
+            ],
+          },
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'grill-reroll',
+        tokens: { prompt: 50, completion: 16 },
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'reroll-1',
+          name: 'ask_user_question',
+          arguments: {
+            mode: 'reroll',
+            questionId: 'cost-1',
+            revision: 2,
+            replacements: [
+              {
+                id: 'b2',
+                slotId: 'slot-2',
+                label: '债务继承',
+                description: '每次胜利把债务转给亲近者',
+                consequence: '越成功越会伤害同盟',
+              },
+              {
+                id: 'c2',
+                slotId: 'slot-3',
+                label: '神性侵蚀',
+                description: '每次使用力量失去一种人类欲望',
+                consequence: '终局可能不再理解自己守护的人',
+              },
+            ],
+          },
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'grill-invalid-reroll',
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'reroll-invalid',
+          name: 'ask_user_question',
+          arguments: {
+            mode: 'reroll',
+            questionId: 'cost-1',
+            revision: 3,
+            replacements: [{
+              id: 'wrong',
+              slotId: 'slot-locked-or-unknown',
+              label: '非法覆盖',
+              description: '不属于请求的 slot',
+              consequence: '不应落盘',
+            }],
+          },
+        }],
+      },
+    ]
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: vi.fn(),
+      stream: vi.fn(async (): Promise<AgentRuntimeResult> => results.shift()!),
+    })
+    const started = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'start' },
+    })
+    const current = started.foundationInterview!.currentQuestion!
+    const message = started.messages.find((candidate) => candidate.id === current.messageId)!
+    const original = message.segments!.find((segment) => segment.kind === 'askQuestion')!
+    if (original.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'toggle-lock',
+        messageId: message.id,
+        questionId: original.questionId,
+        revision: original.revision,
+        optionId: 'a',
+      },
+    })
+    const rerolled = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'reroll',
+        messageId: message.id,
+        questionId: original.questionId,
+        revision: original.revision,
+        tags: ['代价不足'],
+      },
+    })
+    const updatedMessage = rerolled.messages.find((candidate) => candidate.id === message.id)!
+    const updated = updatedMessage.segments!.find((segment) => segment.kind === 'askQuestion')!
+    if (updated.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(updated.revision).toBe(2)
+    expect(updated.options.map((option) => option.id)).toEqual(['a', 'b2', 'c2'])
+    expect(updated.lockedOptionIds).toEqual(['a'])
+    expect(rerolled.foundationInterview?.negativePreferences).toContain('代价不足')
+
+    const afterInvalid = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'reroll',
+        messageId: message.id,
+        questionId: updated.questionId,
+        revision: updated.revision,
+        tags: ['太跳脱'],
+      },
+    })
+    const afterInvalidMessage = afterInvalid.messages.find((candidate) => candidate.id === message.id)!
+    const preserved = afterInvalidMessage.segments!.find((segment) => segment.kind === 'askQuestion')!
+    if (preserved.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(preserved.options.map((option) => option.id)).toEqual(['a', 'b2', 'c2'])
+    expect(afterInvalid.foundationInterview?.status).toBe('error')
+
+    const switched = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'switch-model',
+        modelOverride: 'provider-2::other-model',
+        confirmed: true,
+      },
+    })
+    expect(switched.foundationInterview?.model).toMatchObject({
+      providerId: 'provider-2',
+      modelSlug: 'other-model',
+    })
+    expect(switched.foundationInterview?.usageLineages).toHaveLength(2)
+    expect(switched.foundationInterview?.usageLineages[0]?.usage.calls).toBeGreaterThan(0)
+    expect(switched.foundationInterview?.usageLineages[1]?.usage.calls).toBe(0)
   })
 })

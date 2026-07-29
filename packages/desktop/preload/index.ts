@@ -688,6 +688,14 @@ const api = {
         text,
         ...(metadata ? { metadata } : {}),
       } satisfies IpcRequest['session:append-message']),
+    answerQuestion: (
+      input: IpcRequest['session:answer-question'],
+    ): Promise<IpcResponse['session:answer-question']> =>
+      ipcRenderer.invoke('session:answer-question', input),
+    foundationCommand: (
+      input: IpcRequest['foundation:command'],
+    ): Promise<IpcResponse['foundation:command']> =>
+      ipcRenderer.invoke('foundation:command', input),
     rewindTo: (sessionId: string, messageId: string): Promise<IpcResponse['session:rewind-to']> =>
       ipcRenderer.invoke('session:rewind-to', {
         sessionId,

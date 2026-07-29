@@ -369,6 +369,12 @@ declare global {
           text: string,
           metadata?: ChatMessageMetadata,
         ) => Promise<IpcResponse['session:append-message']>
+        answerQuestion: (
+          input: IpcRequest['session:answer-question'],
+        ) => Promise<IpcResponse['session:answer-question']>
+        foundationCommand: (
+          input: IpcRequest['foundation:command'],
+        ) => Promise<IpcResponse['foundation:command']>
         rewindTo: (sessionId: string, messageId: string) => Promise<IpcResponse['session:rewind-to']>
         regenerateLast: (sessionId: string) => Promise<IpcResponse['session:regenerate-last']>
         editAndResend: (

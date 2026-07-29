@@ -68,6 +68,8 @@ import type { DraftAppliedEdit } from '@muses/writing-core'
 import type {
   ChatMessage,
   ChatMessageMetadata,
+  AskQuestionResponse,
+  FoundationAnchorKey,
   ModelOverrideKey,
   ReasoningEffort,
   Session,
@@ -1350,6 +1352,50 @@ export interface IpcRequest {
   'session:create-in-book':   { bookId: string; title?: string }
   'session:read':             { id: string }
   'session:append-message':   { sessionId: string; text: string; metadata?: ChatMessageMetadata }
+  'session:answer-question':  {
+    sessionId: string
+    messageId: string
+    questionId: string
+    revision: number
+    response: AskQuestionResponse
+  }
+  'foundation:command': {
+    sessionId: string
+    command:
+      | {
+          kind: 'start'
+          modelOverride?: ModelOverrideKey
+          reasoningLevel?: ReasoningEffort
+        }
+      | { kind: 'pause' }
+      | { kind: 'resume' }
+      | { kind: 'restart'; confirmed: true }
+      | {
+          kind: 'toggle-lock'
+          messageId: string
+          questionId: string
+          revision: number
+          optionId: string
+        }
+      | {
+          kind: 'reroll'
+          messageId: string
+          questionId: string
+          revision: number
+          tags: string[]
+          note?: string
+        }
+      | { kind: 'mark-na'; anchorKey: FoundationAnchorKey }
+      | { kind: 'revise-anchor'; anchorKey: FoundationAnchorKey }
+      | { kind: 'generate-brief' }
+      | { kind: 'confirm-brief' }
+      | {
+          kind: 'switch-model'
+          modelOverride: ModelOverrideKey
+          reasoningLevel?: ReasoningEffort
+          confirmed: true
+        }
+  }
   'session:rewind-to':        { sessionId: string; messageId: string }
   'session:regenerate-last':  { sessionId: string }
   'session:edit-and-resend':  { sessionId: string; messageId: string; newContent: string; metadata?: ChatMessageMetadata }
@@ -1777,6 +1823,8 @@ export interface IpcResponse {
   'session:create-in-book':   SessionRef
   'session:read':             Session
   'session:append-message':   { userMsg: ChatMessage; assistantMsg: ChatMessage }
+  'session:answer-question':  Session
+  'foundation:command':       Session
   'session:rewind-to':        SessionRef
   'session:regenerate-last':  { assistantMsg: ChatMessage }
   'session:edit-and-resend':  { editedMsg: ChatMessage; assistantMsg: ChatMessage }

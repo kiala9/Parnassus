@@ -13,6 +13,7 @@ import type {
   ChatMessage,
   ChatMessageMetadata,
   ChatSegment,
+  FoundationInterviewV1,
   Session,
   SessionEvent,
   SessionRef,
@@ -312,6 +313,42 @@ export class SessionStore {
         segments: input.segments,
         pending: true,
       }
+      session.updatedAt = new Date().toISOString()
+    })
+  }
+
+  patchAssistantSegments(input: {
+    id: string
+    scope: SessionScope
+    bookRoot?: string
+    assistantMsgId: string
+    segments: ChatSegment[]
+  }): void {
+    this.mutateSession(input.id, input.scope, input.bookRoot, (session) => {
+      const idx = session.messages.findIndex((m) => m.id === input.assistantMsgId)
+      if (idx < 0) throw new Error(`patchAssistantSegments: msg ${input.assistantMsgId} not found`)
+      const existing = session.messages[idx]!
+      session.messages[idx] = {
+        ...existing,
+        segments: input.segments,
+        content: input.segments
+          .filter((segment) => segment.kind === 'text')
+          .map((segment) => segment.text)
+          .join(''),
+      }
+      session.updatedAt = new Date().toISOString()
+    })
+  }
+
+  setFoundationInterview(input: {
+    id: string
+    scope: SessionScope
+    bookRoot?: string
+    interview: FoundationInterviewV1 | undefined
+  }): void {
+    this.mutateSession(input.id, input.scope, input.bookRoot, (session) => {
+      if (input.interview) session.foundationInterview = input.interview
+      else delete session.foundationInterview
       session.updatedAt = new Date().toISOString()
     })
   }

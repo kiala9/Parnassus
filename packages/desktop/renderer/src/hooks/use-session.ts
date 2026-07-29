@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ChatMessage, ChatMessageMetadata, ChatSegment, Session } from '../../../shared/session'
+import type {
+  AskQuestionResponse,
+  ChatMessage,
+  ChatMessageMetadata,
+  ChatSegment,
+  Session,
+} from '../../../shared/session'
+import type { IpcRequest } from '../../../shared/ipc-contract'
 import type { MusesApi } from '../../../preload'
 
 export interface UseSessionResult {
@@ -9,6 +16,15 @@ export interface UseSessionResult {
   error: string | null
   messageGroups: Map<string, ChatMessage[]>
   appendMessage: (text: string, metadata?: ChatMessageMetadata) => Promise<void>
+  answerQuestion: (
+    messageId: string,
+    questionId: string,
+    revision: number,
+    response: AskQuestionResponse,
+  ) => Promise<void>
+  foundationCommand: (
+    command: IpcRequest['foundation:command']['command'],
+  ) => Promise<void>
   regenerate: () => Promise<void>
   rewindTo: (messageId: string) => Promise<void>
   editAndResend: (messageId: string, newContent: string, metadata?: ChatMessageMetadata) => Promise<void>
@@ -310,6 +326,29 @@ export function useSession(sessionId: string | null): UseSessionResult {
     async (text: string, metadata?: ChatMessageMetadata) => {
       if (!sessionId) throw new Error('No active session')
       const callId = sessionId
+      if (text.trim() === '/grill') {
+        incSending(callId)
+        setError(null)
+        try {
+          const updated = await window.muses?.session.foundationCommand({
+            sessionId: callId,
+            command: {
+              kind: 'start',
+              ...(metadata?.modelOverride ? { modelOverride: metadata.modelOverride } : {}),
+              ...(metadata?.reasoningLevel ? { reasoningLevel: metadata.reasoningLevel } : {}),
+            },
+          })
+          if (currentIdRef.current === callId && updated) setSession(updated)
+        } catch (e) {
+          if (currentIdRef.current === callId) {
+            setError(e instanceof Error ? e.message : String(e))
+          }
+          throw e
+        } finally {
+          decSending(callId)
+        }
+        return
+      }
       // Optimistic UX: insert a pending user msg into visibleSession the
       // instant send is clicked. Cleared in the session-updated handler once
       // the real session lands; cleared here on error so user can retry.
@@ -335,6 +374,62 @@ export function useSession(sessionId: string | null): UseSessionResult {
         // All per-session state mutations are keyed by callId — no
         // currentIdRef guard needed; they target the right session even if
         // the user has switched tabs mid-await.
+        decSending(callId)
+      }
+    },
+    [sessionId],
+  )
+
+  const answerQuestion = useCallback(
+    async (
+      messageId: string,
+      questionId: string,
+      revision: number,
+      response: AskQuestionResponse,
+    ) => {
+      if (!sessionId) throw new Error('No active session')
+      const callId = sessionId
+      incSending(callId)
+      setError(null)
+      try {
+        const updated = await window.muses?.session.answerQuestion({
+          sessionId: callId,
+          messageId,
+          questionId,
+          revision,
+          response,
+        })
+        if (currentIdRef.current === callId && updated) setSession(updated)
+      } catch (e) {
+        if (currentIdRef.current === callId) {
+          setError(e instanceof Error ? e.message : String(e))
+        }
+        throw e
+      } finally {
+        decSending(callId)
+      }
+    },
+    [sessionId],
+  )
+
+  const foundationCommand = useCallback(
+    async (command: IpcRequest['foundation:command']['command']) => {
+      if (!sessionId) throw new Error('No active session')
+      const callId = sessionId
+      incSending(callId)
+      setError(null)
+      try {
+        const updated = await window.muses?.session.foundationCommand({
+          sessionId: callId,
+          command,
+        })
+        if (currentIdRef.current === callId && updated) setSession(updated)
+      } catch (e) {
+        if (currentIdRef.current === callId) {
+          setError(e instanceof Error ? e.message : String(e))
+        }
+        throw e
+      } finally {
         decSending(callId)
       }
     },
@@ -481,6 +576,8 @@ export function useSession(sessionId: string | null): UseSessionResult {
     error,
     messageGroups,
     appendMessage,
+    answerQuestion,
+    foundationCommand,
     regenerate,
     rewindTo,
     editAndResend,

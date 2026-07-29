@@ -51,6 +51,49 @@ describe('runOrchestratorTurn', () => {
     expect(result.finalText).toBe('好的，那我们接着聊。')
   })
 
+  it('checkpoints an interactive Ask tool without consent, dispatch, or a second model call', async () => {
+    const runtime = new MockAgentRuntime().setDefault(() => ({
+      content: '',
+      sessionId: 'ask',
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'ask-1',
+        name: 'ask_user_question',
+        arguments: {
+          mode: 'new',
+          questionId: 'q-1',
+          question: '你更在意哪种代价？',
+          options: [
+            { id: 'a', label: '关系', description: '失去亲密关系' },
+            { id: 'b', label: '身份', description: '失去社会身份' },
+          ],
+        },
+      }],
+    }))
+    const dispatch = vi.fn()
+    const consent = vi.fn()
+    const interactive = vi.fn(async () => true)
+    const result = await runOrchestratorTurn({
+      runtime,
+      baseRequest: {
+        agent: 'chat',
+        stage: 'chat',
+        bookId: 'scratch',
+        messages: [{ role: 'user', content: '帮我选方向' }],
+        route: { matched: false, provider: 'p', model: 'm', temperature: 0.7 },
+      },
+      tools: [{ name: 'ask_user_question', description: 'd', parameters: {} as never }],
+      handleInteractiveTool: interactive,
+      dispatch,
+      requestConsent: consent,
+      onSegment: () => {},
+    })
+    expect(interactive).toHaveBeenCalledTimes(1)
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(consent).not.toHaveBeenCalled()
+    expect(result.awaitingUser).toBe(true)
+  })
+
   it('auto-runs read tools without consent, keeps consent for write tools', async () => {
     let consentCalls = 0
     const reads: string[] = []

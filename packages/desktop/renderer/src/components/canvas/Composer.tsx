@@ -72,6 +72,7 @@ function toEditorAttach(a: QuoteAttachment & EditorAttach): EditorAttach {
 // slash equivalents would duplicate the UI.
 const SLASH_COMMANDS: SlashCommand[] = [
   { cat: 'chat', cmd: 'clear', desc: '清空当前会话' },
+  { cat: 'chat', cmd: 'grill', desc: '立项访谈 · 逐题抽取八个设定锚点' },
   { cat: 'analyze', cmd: '扫榜', desc: '市场神谕 · 扫榜 / 对标' },
   { cat: 'analyze', cmd: 'oracle', desc: '市场神谕（兼容命令）' },
 ]

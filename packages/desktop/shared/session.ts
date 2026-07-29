@@ -61,6 +61,47 @@ export type SystemPromptKey = 'scratch-brainstorm' | 'book-revision'
 
 export type ToolCallSegmentState = 'pending' | 'running' | 'done' | 'declined'
 
+export interface AskQuestionOption {
+  readonly id: string
+  readonly label: string
+  readonly description: string
+  readonly consequence?: string
+  readonly slotId?: string
+}
+
+export type AskQuestionResponse =
+  | { readonly kind: 'option'; readonly optionId: string; readonly note?: string }
+  | { readonly kind: 'freeform'; readonly text: string }
+  | { readonly kind: 'skipped' }
+  | { readonly kind: 'cancelled' }
+
+export type AskQuestionSegmentState =
+  | 'waiting'
+  | 'answered'
+  | 'skipped'
+  | 'cancelled'
+  | 'error'
+
+export interface AskQuestionSegment {
+  readonly kind: 'askQuestion'
+  readonly toolCallId: string
+  readonly questionId: string
+  readonly interviewId?: string
+  readonly anchorKey?: FoundationAnchorKey
+  readonly question: string
+  readonly options: AskQuestionOption[]
+  readonly progress?: { readonly current: number; readonly total: number; readonly label?: string }
+  readonly allowFreeform: boolean
+  readonly allowSkip: boolean
+  readonly allowCancel: boolean
+  readonly revision: number
+  readonly state: AskQuestionSegmentState
+  readonly lockedOptionIds?: string[]
+  readonly rerollCount?: number
+  readonly response?: AskQuestionResponse
+  readonly error?: string
+}
+
 export interface ToolCallChecklistItem {
   readonly label: string
   /** 'failed' is additive (TBO Ship3 B7): a chapter whose dispatch threw for a
@@ -80,6 +121,7 @@ export interface ToolCallChecklistItem {
 export type ChatSegment =
   | { kind: 'text';     text: string }
   | { kind: 'thinking'; text: string }
+  | AskQuestionSegment
   | {
       kind: 'toolCall'
       toolCallId: string
@@ -97,6 +139,106 @@ export type ChatSegment =
       /** Oracle (or other long-running) cancel identity — published while running. */
       runId?: string
     }
+
+export const FOUNDATION_ANCHOR_KEYS = [
+  'premise_hook',
+  'protagonist_core',
+  'conflict_mechanism',
+  'win_loss_conditions',
+  'irreversible_cost',
+  'long_term_opponent',
+  'escalation_engine',
+  'emotional_promise',
+] as const
+
+export type FoundationAnchorKey = typeof FOUNDATION_ANCHOR_KEYS[number]
+
+export type FoundationAnchorStatus =
+  | 'unanswered'
+  | 'answered'
+  | 'custom'
+  | 'skipped'
+  | 'na'
+  | 'needs_review'
+
+export interface FoundationAnchorDecision {
+  readonly key: FoundationAnchorKey
+  readonly label: string
+  readonly status: FoundationAnchorStatus
+  readonly option?: AskQuestionOption
+  readonly customText?: string
+  readonly reason?: string
+  readonly reviewReason?: string
+  readonly updatedAt?: string
+}
+
+export interface FoundationUsageTotals {
+  readonly calls: number
+  readonly promptTokens: number
+  readonly completionTokens: number
+  readonly costUsd?: number
+  readonly costReportedCalls: number
+  readonly cacheReadTokens?: number
+  readonly cacheReadReportedCalls: number
+  readonly cacheWriteTokens?: number
+  readonly cacheWriteReportedCalls: number
+}
+
+export interface FoundationUsageLineage {
+  readonly id: string
+  readonly providerId: string
+  readonly modelSlug: string
+  readonly usage: FoundationUsageTotals
+  readonly createdAt: string
+}
+
+export interface FoundationBriefAnchor {
+  readonly key: FoundationAnchorKey
+  readonly label: string
+  readonly status: 'answered' | 'custom' | 'na'
+  readonly value: string
+  readonly reason?: string
+}
+
+export interface FoundationBriefV1 {
+  readonly version: 1
+  readonly createdAt: string
+  readonly sourceSummary: string
+  readonly narrativeSummary: string
+  readonly anchors: FoundationBriefAnchor[]
+  readonly negativePreferences: string[]
+  readonly unresolved: FoundationAnchorKey[]
+}
+
+export interface FoundationInterviewV1 {
+  readonly version: 1
+  readonly id: string
+  readonly status: 'active' | 'paused' | 'ready' | 'confirmed' | 'error'
+  readonly sourceSnapshot: string
+  readonly sourceHash: string
+  readonly sourceMessageIds: string[]
+  readonly model: {
+    readonly providerId: string
+    readonly modelSlug: string
+    readonly reasoningLevel?: ReasoningEffort
+  }
+  readonly cacheLineageId: string
+  readonly anchors: Record<FoundationAnchorKey, FoundationAnchorDecision>
+  readonly negativePreferences: string[]
+  readonly usage: FoundationUsageTotals
+  readonly usageLineages: FoundationUsageLineage[]
+  readonly currentQuestion?: {
+    readonly messageId: string
+    readonly questionId: string
+    readonly revision: number
+  }
+  readonly readinessRationale?: string
+  readonly briefDraft?: FoundationBriefV1
+  readonly confirmedBrief?: FoundationBriefV1
+  readonly error?: string
+  readonly createdAt: string
+  readonly updatedAt: string
+}
 
 export interface ChatMessage {
   /** genId('msg') */
@@ -173,6 +315,8 @@ export interface Session {
   events: SessionEvent[]
   /** groupId -> active versionIndex for assistant sibling versions. */
   activeVersionByGroup?: Record<string, number>
+  /** Scratch-only persisted Ask/Grill checkpoint. Optional for legacy sessions. */
+  foundationInterview?: FoundationInterviewV1
   pinned?: boolean
 }
 

@@ -15,7 +15,25 @@ export interface AdoptToBookModalProps {
   onBookRefresh: () => Promise<void>
 }
 
-function deriveBrief(session: Session): string {
+export function deriveBrief(session: Session): string {
+  const brief = session.foundationInterview?.confirmedBrief
+  if (brief) {
+    const anchors = brief.anchors
+      .map((anchor) => [
+        `### ${anchor.label}`,
+        anchor.value,
+        ...(anchor.reason ? [`选择理由：${anchor.reason}`] : []),
+      ].join('\n'))
+      .join('\n\n')
+    return [
+      '# Foundation Brief',
+      `## 来源摘要\n${brief.sourceSummary}`,
+      `## 连贯立项摘要\n${brief.narrativeSummary}`,
+      `## 八轴决定\n${anchors}`,
+      `## 否定偏好\n${brief.negativePreferences.length > 0 ? brief.negativePreferences.join('、') : '无'}`,
+      `## 未决项\n${brief.unresolved.length > 0 ? brief.unresolved.join('、') : '无'}`,
+    ].join('\n\n')
+  }
   const concat = session.messages
     .map((m) => `[${m.role}] ${m.content}`)
     .join('\n\n')

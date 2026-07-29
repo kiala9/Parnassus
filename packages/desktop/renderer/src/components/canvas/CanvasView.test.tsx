@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from '../../../../shared/ipc-contract'
-import type { Session } from '../../../../shared/session'
+import type { FoundationInterviewV1, Session } from '../../../../shared/session'
 import { CanvasView } from './CanvasView'
 import { OutlinerRunProvider } from './outline-workshop/OutlinerRunContext'
 
@@ -89,6 +89,9 @@ vi.mock('../../hooks/use-session', () => ({
     rewindTo: vi.fn(),
     editAndResend: vi.fn(),
     setActiveVersion: vi.fn(),
+    answerQuestion: vi.fn(),
+    foundationCommand: vi.fn(),
+    resolveToolCall: vi.fn(),
   }),
 }))
 
@@ -132,6 +135,126 @@ vi.mock('./notifications/use-notification-feed.js', () => ({
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  session.scope = 'book'
+  session.bookId = 'book-1'
+  session.messages = []
+  delete session.foundationInterview
+})
+
+describe('CanvasView Ask composer replacement', () => {
+  it('replaces Composer with the current Ask card and restores Composer when the interview pauses', () => {
+    const interview: FoundationInterviewV1 = {
+      version: 1,
+      id: 'foundation-1',
+      status: 'active',
+      sourceSnapshot: 'source',
+      sourceHash: 'hash',
+      sourceMessageIds: [],
+      model: { providerId: 'openai', modelSlug: 'gpt-5' },
+      cacheLineageId: 'cache-1',
+      anchors: {
+        premise_hook: { key: 'premise_hook', label: '前提钩子', status: 'unanswered' },
+        protagonist_core: { key: 'protagonist_core', label: '主角身份与欲望', status: 'unanswered' },
+        conflict_mechanism: { key: 'conflict_mechanism', label: '冲突机制', status: 'unanswered' },
+        win_loss_conditions: { key: 'win_loss_conditions', label: '胜负条件', status: 'unanswered' },
+        irreversible_cost: { key: 'irreversible_cost', label: '不可逆代价', status: 'unanswered' },
+        long_term_opponent: { key: 'long_term_opponent', label: '长期对手', status: 'unanswered' },
+        escalation_engine: { key: 'escalation_engine', label: '连载升级引擎', status: 'unanswered' },
+        emotional_promise: { key: 'emotional_promise', label: '情绪承诺与最终去向', status: 'unanswered' },
+      },
+      negativePreferences: [],
+      usage: {
+        calls: 1,
+        promptTokens: 100,
+        completionTokens: 20,
+        costReportedCalls: 0,
+        cacheReadReportedCalls: 0,
+        cacheWriteReportedCalls: 0,
+      },
+      usageLineages: [{
+        id: 'cache-1',
+        providerId: 'openai',
+        modelSlug: 'gpt-5',
+        usage: {
+          calls: 1,
+          promptTokens: 100,
+          completionTokens: 20,
+          costReportedCalls: 0,
+          cacheReadReportedCalls: 0,
+          cacheWriteReportedCalls: 0,
+        },
+        createdAt: '2026-07-30T00:00:00.000Z',
+      }],
+      currentQuestion: {
+        messageId: 'ask-message',
+        questionId: 'premise-1',
+        revision: 1,
+      },
+      createdAt: '2026-07-30T00:00:00.000Z',
+      updatedAt: '2026-07-30T00:00:00.000Z',
+    }
+    session.scope = 'scratch'
+    session.bookId = null
+    session.foundationInterview = interview
+    session.messages = [{
+      id: 'ask-message',
+      role: 'assistant',
+      content: '',
+      createdAt: '2026-07-30T00:00:01.000Z',
+      segments: [{
+        kind: 'askQuestion',
+        toolCallId: 'tool-1',
+        questionId: 'premise-1',
+        interviewId: interview.id,
+        anchorKey: 'premise_hook',
+        question: '哪一种前提最能支撑长线？',
+        options: [
+          { id: 'a', slotId: 'slot-1', label: '注销神籍', description: '找到神的真名' },
+          { id: 'b', slotId: 'slot-2', label: '反向供奉', description: '让神依赖人类' },
+          { id: 'c', slotId: 'slot-3', label: '神权审计', description: '证明神迹是债务' },
+        ],
+        allowFreeform: true,
+        allowSkip: true,
+        allowCancel: true,
+        revision: 1,
+        state: 'waiting',
+        lockedOptionIds: [],
+        rerollCount: 0,
+      }],
+    }]
+    const props = {
+      activeSessionId: 'session-1',
+      onToggleRightSidebar: vi.fn(),
+      isRightSidebarVisible: true,
+      onTogglePipeline: vi.fn(),
+      isPipelineOpen: false,
+      isRoutingOpen: false,
+      onToggleRouting: vi.fn(),
+      onBeginChapter: vi.fn(),
+      runInFlight: false,
+      onOpenBookPicker: vi.fn(),
+      onOpenNewBookWizard: vi.fn(),
+      onOpenSettings: vi.fn(),
+      noActiveSessionProps: {
+        scope: { kind: 'scratch' as const },
+        refs: [],
+        onOpenSession: vi.fn(),
+        onNewSession: vi.fn(),
+      },
+      onAdopt: vi.fn(),
+      outlineWorkshopOpen: false,
+      onOpenOutlineWorkshop: vi.fn(),
+      onCloseOutlineWorkshop: vi.fn(),
+    }
+    const { rerender } = render(<CanvasView {...props} />)
+    expect(screen.getByRole('region', { name: 'Ask Question' })).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText(/随便问点什么/)).not.toBeInTheDocument()
+
+    session.foundationInterview = { ...interview, status: 'paused' }
+    rerender(<CanvasView {...props} />)
+    expect(screen.queryByRole('region', { name: 'Ask Question' })).not.toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/随便问点什么/)).toBeInTheDocument()
+  })
 })
 
 beforeEach(() => {

@@ -17,12 +17,20 @@ const AskQuestionProgressSchema = z.object({
   label: z.string().min(1).optional(),
 }).strict();
 
+const AskQuestionImpactReviewSchema = z.object({
+  affected: z.array(z.object({
+    key: z.string().min(1),
+    reason: z.string().min(1),
+  }).strict()).min(1),
+}).strict();
+
 const NewAskQuestionSchema = z.object({
   mode: z.literal("new"),
   questionId: z.string().min(1),
   question: z.string().min(1),
   anchorKey: z.string().min(1).optional(),
   progress: AskQuestionProgressSchema.optional(),
+  impactReview: AskQuestionImpactReviewSchema.optional(),
   options: z.array(AskQuestionOptionSchema).min(2).max(3),
   allowFreeform: z.boolean().optional(),
   allowSkip: z.boolean().optional(),

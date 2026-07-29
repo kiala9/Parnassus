@@ -168,6 +168,22 @@ export function serializeOracleReportForContext(report: OracleReport): string {
 export function messageContentForModel(message: ChatMessage): string {
   if (message.role !== 'assistant' || !message.segments) return message.content
 
+  const askContext = message.segments
+    .filter((segment) => segment.kind === 'askQuestion')
+    .map((segment) => {
+      const response = segment.response
+        ? JSON.stringify(segment.response)
+        : 'awaiting_user'
+      return [
+        '<ask_user_question>',
+        `question_id=${segment.questionId}`,
+        `question=${segment.question}`,
+        `options=${JSON.stringify(segment.options)}`,
+        `response=${response}`,
+        '</ask_user_question>',
+      ].join('\n')
+    })
+
   const seen = new Set<string>()
   const reports: OracleReport[] = []
   for (const segment of message.segments) {
@@ -177,10 +193,11 @@ export function messageContentForModel(message: ChatMessage): string {
     seen.add(report.id)
     reports.push(report)
   }
-  if (reports.length === 0) return message.content
+  if (reports.length === 0 && askContext.length === 0) return message.content
 
   return [
     message.content.trim(),
+    ...askContext,
     ...reports.map(serializeOracleReportForContext),
   ].filter(Boolean).join('\n\n')
 }

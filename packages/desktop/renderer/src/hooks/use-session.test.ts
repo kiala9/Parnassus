@@ -2,6 +2,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import type { ChatMessage, ChatMessageMetadata, Session } from '../../../shared/session'
+import type { IpcRequest } from '../../../shared/ipc-contract'
 import { useSession } from './use-session'
 
 function fakeSession(overrides: Partial<Session> = {}): Session {
@@ -44,6 +45,7 @@ describe('useSession', () => {
   let rewindCalls: { sessionId: string; messageId: string }[]
   let editCalls: { sessionId: string; messageId: string; newContent: string }[]
   let activeVersionCalls: { sessionId: string; versionGroupId: string; versionIndex: number }[]
+  let foundationCalls: IpcRequest['foundation:command'][]
 
   beforeEach(() => {
     mockSession = fakeSession()
@@ -53,6 +55,7 @@ describe('useSession', () => {
     rewindCalls = []
     editCalls = []
     activeVersionCalls = []
+    foundationCalls = []
     ;(globalThis as Record<string, unknown>).window = globalThis.window ?? {}
     ;(globalThis.window as { muses?: unknown }).muses = {
       session: {
@@ -78,6 +81,11 @@ describe('useSession', () => {
             updatedAt: '2026-05-24T10:01:01Z',
           }
           return { userMsg, assistantMsg }
+        }),
+        answerQuestion: vi.fn(async () => mockSession),
+        foundationCommand: vi.fn(async (input: IpcRequest['foundation:command']) => {
+          foundationCalls.push(input)
+          return mockSession
         }),
         regenerateLast: vi.fn(async (sessionId: string) => {
           regenerateCalls.push(sessionId)
@@ -183,6 +191,27 @@ describe('useSession', () => {
     expect(sendingDuringCall).toBe(true)
     expect(result.current.sending).toBe(false)
     expect(appendCalls).toEqual([{ sessionId: 'session-abc-123456', text: 'hello' }])
+  })
+
+  it('/grill dispatches a Foundation start command without an optimistic or persisted chat message', async () => {
+    const { result } = renderHook(() => useSession('session-abc-123456'))
+    await waitFor(() => expect(result.current.session).not.toBeNull())
+    await act(async () => {
+      await result.current.appendMessage('/grill', {
+        modelOverride: 'openai::gpt-5',
+        reasoningLevel: 'high',
+      })
+    })
+    expect(appendCalls).toEqual([])
+    expect(foundationCalls).toEqual([{
+      sessionId: 'session-abc-123456',
+      command: {
+        kind: 'start',
+        modelOverride: 'openai::gpt-5',
+        reasoningLevel: 'high',
+      },
+    }])
+    expect(result.current.session?.messages).toHaveLength(0)
   })
 
   it('appendMessage passes metadata to IPC and optimistic user bubble', async () => {

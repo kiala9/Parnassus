@@ -56,6 +56,9 @@ importers:
       '@muses/writing-prompts':
         specifier: workspace:*
         version: link:../writing-prompts
+      '@muses/writing-tools':
+        specifier: workspace:*
+        version: link:../writing-tools
       chokidar:
         specifier: ^4.0.1
         version: 4.0.3
@@ -77,6 +80,9 @@ importers:
       remark-gfm:
         specifier: ^4.0.1
         version: 4.0.1
+      zod:
+        specifier: ^4.4.0
+        version: 4.4.3
     devDependencies:
       '@testing-library/jest-dom':
         specifier: ^6.9.1

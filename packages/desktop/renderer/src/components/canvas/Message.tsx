@@ -301,6 +301,13 @@ export function Message({
                 />
               )
             }
+            if (seg.kind === 'askQuestion') {
+              return (
+                <div className="msg-text-segment msg-ask-summary" key={i}>
+                  <span>{seg.question}</span>
+                </div>
+              )
+            }
             const isLastTextSegment =
               i === segments.length - 1 && seg.kind === 'text'
             const cursorActive = isPending && isLastTextSegment

@@ -37,6 +37,12 @@ import {
   type StagedOutline,
 } from '@muses/writing-contracts'
 import { getModel as piGetModel } from '@earendil-works/pi-ai'
+import {
+  AskQuestionResponseSchema,
+  AskUserQuestionParamsSchema,
+  askUserQuestionTool,
+  toPiAiTool,
+} from '@muses/writing-tools'
 import type { CodexChangedEvent } from '../../shared/ipc-contract'
 import type { AuthorCodexCommitInput } from '../book/author-codex-commit'
 import { authorCodexId } from './author-codex-identity'
@@ -63,6 +69,10 @@ import type {
   ChatMessage,
   ChatMessageMetadata,
   ChatSegment,
+  AskQuestionSegment,
+  AskQuestionResponse,
+  FoundationAnchorKey,
+  FoundationInterviewV1,
   ModelOverrideKey,
   Session,
   SessionRef,
@@ -91,6 +101,19 @@ import { PLANNING_RUN_PREFIX } from './runs-handlers'
 import { foldEditorAttachments } from '../sessions/fold-attachments'
 import { messageContentForModel } from '../oracle/oracle-context'
 import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
+import {
+  applyImpactReview,
+  askSegmentFromTool,
+  createFoundationBrief,
+  createFoundationInterview,
+  isFoundationAnchorKey,
+  recordFoundationResponse,
+  unresolvedAnchors,
+} from '../sessions/foundation-interview'
+import {
+  FoundationCallError,
+  runFoundationModelCall,
+} from './foundation-interview-runner'
 
 type LooseGetModelForApi = (
   provider: string,
@@ -100,6 +123,11 @@ const looseGetModelForApi = piGetModel as unknown as LooseGetModelForApi
 
 const activeStreams = new Map<string, AbortController>()
 const readUsageBuffer = new Map<string, FactUsageEvent[]>()
+const SCRATCH_ASK_TOOL = toPiAiTool(askUserQuestionTool)
+
+const SCRATCH_ASK_PROMPT = `Scratch 可以使用 ask_user_question 向作者提出一个真正需要作者判断的问题。
+一次只问一道；提供 2-3 个互斥候选，并允许自由回答、跳过或取消。不要用它替代普通澄清，也不要连续批量提问。
+当用户输入 /grill 时，由应用进入专用立项访谈；普通对话不要假装执行 /grill。`
 
 type DispatchableToolAgent = 'planner' | 'auditor'
 type StandaloneDispatchStage = 'planning' | 'auditing'
@@ -205,7 +233,12 @@ interface ProviderLike {
   presetId?: string
   useOauth?: boolean
   oauthTokenRef?: string
-  models?: ReadonlyArray<{ slug: string; profile?: { reasoningEfforts?: ReasoningEffort[] } }>
+  models?: ReadonlyArray<{
+    slug: string
+    capabilities?: string[]
+    metadataStatus?: 'complete' | 'partial'
+    profile?: { reasoningEfforts?: ReasoningEffort[] }
+  }>
 }
 interface ProviderStoreLike {
   getActive(): ProviderLike | null
@@ -277,6 +310,7 @@ interface RunStreamingChatTurnArgs {
   store: SessionStore
   runtime: AgentRuntime
   toolsActive: boolean
+  allowAskTool?: boolean
   bookManager: BookManagerLike
   outlineHandlers?: PipelineOutlineBridge
 }
@@ -337,6 +371,65 @@ async function buildProjectHeaderForSession(
       })
     : undefined
   return buildProjectHeader(state, readModel)
+}
+
+function aggregateRuntimeResults(results: readonly AgentRuntimeResult[]): {
+  tokens?: { prompt: number; completion: number }
+  cost?: number
+} {
+  if (results.length === 0) return {}
+  const prompt = results.reduce((sum, result) => sum + (result.tokens?.prompt ?? 0), 0)
+  const completion = results.reduce((sum, result) => sum + (result.tokens?.completion ?? 0), 0)
+  const costResults = results.filter((result) => result.cost !== undefined)
+  return {
+    tokens: { prompt, completion },
+    ...(costResults.length > 0
+      ? { cost: costResults.reduce((sum, result) => sum + (result.cost ?? 0), 0) }
+      : {}),
+  }
+}
+
+function emptyFoundationUsage(): FoundationInterviewV1['usage'] {
+  return {
+    calls: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    costReportedCalls: 0,
+    cacheReadReportedCalls: 0,
+    cacheWriteReportedCalls: 0,
+  }
+}
+
+function withoutFoundationCurrentQuestion(
+  interview: FoundationInterviewV1,
+): FoundationInterviewV1 {
+  const { currentQuestion: _currentQuestion, ...withoutQuestion } = interview
+  void _currentQuestion
+  return withoutQuestion
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled Foundation command: ${JSON.stringify(value)}`)
+}
+
+function selectedModelExplicitlyLacksTools(provider: ProviderLike, modelSlug: string): boolean {
+  const model = provider.models?.find((candidate) => candidate.slug === modelSlug)
+  return model?.metadataStatus === 'complete'
+    && !(model.capabilities ?? []).includes('工具')
+}
+
+function askResponseText(segment: AskQuestionSegment, response: AskQuestionResponse): string {
+  if (response.kind === 'option') {
+    const option = segment.options.find((candidate) => candidate.id === response.optionId)
+    if (!option) throw new Error(`Unknown Ask option: ${response.optionId}`)
+    return [
+      `我选择：${option.label}`,
+      response.note ? `补充理由：${response.note}` : '',
+    ].filter(Boolean).join('\n')
+  }
+  if (response.kind === 'freeform') return response.text
+  if (response.kind === 'skipped') return '我暂时跳过这个问题；请把它保留为未决项。'
+  return '我先取消这个问题，回到普通对话。'
 }
 
 async function runStreamingChatTurn(
@@ -423,15 +516,24 @@ async function runStreamingChatTurn(
   try {
     if (args.toolsActive) {
       const startedAt = Date.now()
-      const lastResult: { current: AgentRuntimeResult | null } = { current: null }
+      const runtimeResults: AgentRuntimeResult[] = []
       const trackingRuntime: AgentRuntime = {
-        execute: (request) => runtime.execute(request),
+        execute: async (request) => {
+          const result = await runtime.execute(request)
+          runtimeResults.push(result)
+          return result
+        },
         stream: async (request, callbacks) => {
           const result = await runtime.stream(request, callbacks)
-          lastResult.current = result
+          runtimeResults.push(result)
           return result
         },
       }
+      const tools = [
+        ...ORCHESTRATOR_TOOLS,
+        ...READ_TOOLS,
+        ...(args.allowAskTool ? [SCRATCH_ASK_TOOL] : []),
+      ]
       try {
         await runOrchestratorTurn({
           runtime: trackingRuntime,
@@ -444,7 +546,27 @@ async function runStreamingChatTurn(
             signal: abortController.signal,
             ...(args.reasoningEffort !== undefined ? { reasoningEffort: args.reasoningEffort } : {}),
           },
-          tools: [...ORCHESTRATOR_TOOLS, ...READ_TOOLS],
+          tools,
+          handleInteractiveTool: async (call) => {
+            if (!args.allowAskTool || call.name !== 'ask_user_question') return false
+            const parsed = AskUserQuestionParamsSchema.safeParse(call.arguments)
+            if (!parsed.success || parsed.data.mode !== 'new') {
+              throw new Error('ask_user_question returned invalid parameters')
+            }
+            segments.push(askSegmentFromTool({
+              toolCallId: call.id,
+              params: parsed.data,
+            }))
+            lastKind = null
+            store.patchPendingAssistantSegments({
+              id: sessionId,
+              scope: args.scope,
+              ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+              assistantMsgId,
+              segments: [...segments],
+            })
+            return true
+          },
           isReadTool,
           executeRead: async (name, toolArgs) => {
             const current = args.bookManager.getCurrent()
@@ -596,20 +718,20 @@ async function runStreamingChatTurn(
           onTextDelta: (delta) => append('text', delta),
           onThinkingDelta: (delta) => append('thinking', delta),
         })
-        const result = lastResult.current
+        const aggregate = aggregateRuntimeResults(runtimeResults)
         store.finalizePendingAssistant({
           id: sessionId,
           scope: args.scope,
           ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
           assistantMsgId,
           segments,
-          ...(result?.tokens ? { tokens: result.tokens } : {}),
-          ...(result?.cost !== undefined ? { cost: result.cost } : {}),
+          ...(aggregate.tokens ? { tokens: aggregate.tokens } : {}),
+          ...(aggregate.cost !== undefined ? { cost: aggregate.cost } : {}),
           llmCallDetail: {
             model: args.route.model,
             latencyMs: Date.now() - startedAt,
-            ...(result?.tokens ? { tokens: result.tokens } : {}),
-            ...(result?.cost !== undefined ? { cost: result.cost } : {}),
+            ...(aggregate.tokens ? { tokens: aggregate.tokens } : {}),
+            ...(aggregate.cost !== undefined ? { cost: aggregate.cost } : {}),
           },
           assistantMetadata: { respondedModel: args.respondedModelKey },
           outcome: { kind: 'ok' },
@@ -753,6 +875,344 @@ export class SessionHandlers {
     return { ok: true }
   }
 
+  async answerQuestion(
+    input: IpcRequest['session:answer-question'],
+  ): Promise<IpcResponse['session:answer-question']> {
+    const session = this.readEither(input.sessionId)
+    if (!session) throw new Error(`Session not found: ${input.sessionId}`)
+    if (session.scope !== 'scratch') throw new Error('Ask Question is currently available only in Scratch')
+    const message = session.messages.find((candidate) => candidate.id === input.messageId)
+    if (!message?.segments) throw new Error(`Ask message not found: ${input.messageId}`)
+    const segmentIndex = message.segments.findIndex(
+      (candidate) => candidate.kind === 'askQuestion'
+        && candidate.questionId === input.questionId
+        && candidate.revision === input.revision,
+    )
+    const segment = message.segments[segmentIndex]
+    if (!segment || segment.kind !== 'askQuestion') {
+      throw new Error('This Ask response is stale or belongs to another revision')
+    }
+    if (segment.state !== 'waiting') {
+      throw new Error('This Ask question has already been resolved')
+    }
+    const response = AskQuestionResponseSchema.parse(input.response) as AskQuestionResponse
+    if (response.kind === 'option' && !segment.options.some((option) => option.id === response.optionId)) {
+      throw new Error(`Unknown Ask option: ${response.optionId}`)
+    }
+    const nextSegment: AskQuestionSegment = {
+      ...segment,
+      response,
+      state: response.kind === 'skipped'
+        ? 'skipped'
+        : response.kind === 'cancelled'
+          ? 'cancelled'
+          : 'answered',
+    }
+    const segments = [...message.segments]
+    segments[segmentIndex] = nextSegment
+    this.deps.store.patchAssistantSegments({
+      id: session.id,
+      scope: 'scratch',
+      assistantMsgId: message.id,
+      segments,
+    })
+
+    const persisted = this.readEither(session.id)
+    if (!persisted) throw new Error(`Session vanished after Ask response: ${session.id}`)
+    const interview = persisted.foundationInterview
+    if (segment.interviewId) {
+      if (!interview || interview.id !== segment.interviewId) {
+        throw new Error('This interview is no longer active')
+      }
+      const current = interview.currentQuestion
+      if (
+        !current
+        || current.messageId !== message.id
+        || current.questionId !== segment.questionId
+        || current.revision !== segment.revision
+      ) {
+        throw new Error('This interview response is stale')
+      }
+      const updatedInterview = recordFoundationResponse(interview, nextSegment, response)
+      this.deps.store.setFoundationInterview({
+        id: session.id,
+        scope: 'scratch',
+        interview: updatedInterview,
+      })
+      emitSessionUpdated(this.deps.store, this.deps.broadcast, session.id, 'scratch', undefined)
+      if (response.kind === 'cancelled') {
+        return this.requireSession(session.id)
+      }
+      return this.runFoundationStep(
+        this.requireSession(session.id),
+        updatedInterview,
+        `作者刚刚回答了“${segment.question}”：\n${askResponseText(segment, response)}\n请根据账本选择下一个最有价值的锚点；满足条件时也可以提交可立项建议。`,
+      )
+    }
+
+    emitSessionUpdated(this.deps.store, this.deps.broadcast, session.id, 'scratch', undefined)
+    if (response.kind === 'cancelled') return this.requireSession(session.id)
+    const activeProvider = this.deps.providerStore.getActive()
+    if (!activeProvider) throw new Error('No active provider configured')
+    const original = resolveModelOverride(message.metadata?.respondedModel, this.deps.providerStore)
+    const provider = original?.provider ?? activeProvider
+    const model = original?.modelSlug ?? activeProvider.defaultModel
+    const toolsActive = modelSupportsTools(resolveModelHandleApi(provider, model) ?? '')
+    const reasoningEffort = mapReasoningEffort(
+      resolveDefaultReasoningLevel(undefined, provider, model),
+    )
+    const currentSession = this.requireSession(session.id)
+    const history = takeLastTurns(activeMessages(currentSession), 20)
+    const systemMsg = `${appendOrchestratorSuffix(
+      lookupSystemPrompt(currentSession.systemPromptKey),
+      toolsActive,
+    )}${toolsActive ? `\n\n${SCRATCH_ASK_PROMPT}` : ''}`
+    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
+    await runStreamingChatTurn({
+      sessionId: session.id,
+      scope: 'scratch',
+      bookId: 'scratch',
+      userText: askResponseText(segment, response),
+      newUserMessage: false,
+      history: [
+        { role: 'system', content: systemMsg },
+        ...history.map((item) => ({
+          role: item.role as 'user' | 'assistant',
+          content: messageContentForModel(item),
+        })),
+        { role: 'user', content: askResponseText(segment, response) },
+      ],
+      route: {
+        matched: false,
+        provider: provider.id,
+        model,
+        temperature: provider.temperature,
+      },
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+      respondedModelKey: `${provider.id}::${model}` as ModelOverrideKey,
+      broadcast: this.deps.broadcast,
+      store: this.deps.store,
+      runtime,
+      toolsActive,
+      allowAskTool: true,
+      bookManager: this.deps.bookManager,
+      ...(this.deps.outlineHandlers ? { outlineHandlers: this.deps.outlineHandlers } : {}),
+    })
+    return this.requireSession(session.id)
+  }
+
+  async foundationCommand(
+    input: IpcRequest['foundation:command'],
+  ): Promise<IpcResponse['foundation:command']> {
+    const session = this.requireSession(input.sessionId)
+    if (session.scope !== 'scratch') throw new Error('/grill is available only in Scratch')
+    const command = input.command
+
+    if (command.kind === 'start') {
+      const existing = session.foundationInterview
+      if (existing && (existing.status === 'active' || existing.status === 'paused')) {
+        const resumed = { ...existing, status: 'active' as const, updatedAt: new Date().toISOString() }
+        this.persistFoundation(session, resumed)
+        if (existing.currentQuestion) return this.requireSession(session.id)
+        return this.runFoundationStep(
+          this.requireSession(session.id),
+          resumed,
+          '恢复立项访谈。根据现有账本选择下一道问题。',
+        )
+      }
+      const activeProvider = this.deps.providerStore.getActive()
+      if (!activeProvider) throw new Error('No active provider configured')
+      const override = resolveModelOverride(command.modelOverride, this.deps.providerStore)
+      const provider = override?.provider ?? activeProvider
+      const model = override?.modelSlug ?? activeProvider.defaultModel
+      if (selectedModelExplicitlyLacksTools(provider, model)) {
+        throw new Error('当前模型元数据明确不支持工具调用，请切换模型后再启动 /grill')
+      }
+      const interview = createFoundationInterview({
+        messages: activeMessages(session),
+        providerId: provider.id,
+        modelSlug: model,
+        ...(command.reasoningLevel ? { reasoningLevel: command.reasoningLevel } : {}),
+      })
+      this.persistFoundation(session, interview)
+      return this.runFoundationStep(
+        this.requireSession(session.id),
+        interview,
+        '开始立项访谈。先检查来源快照和空缺，选择最值得优先确定的一个锚点。',
+      )
+    }
+
+    const interview = session.foundationInterview
+    if (!interview) throw new Error('No Foundation interview exists in this Scratch session')
+
+    if (command.kind === 'pause') {
+      this.persistFoundation(session, {
+        ...interview,
+        status: 'paused',
+        updatedAt: new Date().toISOString(),
+      })
+      return this.requireSession(session.id)
+    }
+    if (command.kind === 'resume') {
+      if (interview.currentQuestion) {
+        this.persistFoundation(session, {
+          ...interview,
+          status: 'active',
+          updatedAt: new Date().toISOString(),
+        })
+        return this.requireSession(session.id)
+      }
+      return this.runFoundationStep(
+        session,
+        { ...interview, status: 'active', updatedAt: new Date().toISOString() },
+        '恢复立项访谈。根据现有账本选择下一道问题。',
+      )
+    }
+    if (command.kind === 'restart') {
+      const provider = this.resolveFoundationProvider(interview.model.providerId)
+      const restarted = createFoundationInterview({
+        messages: activeMessages(session),
+        providerId: provider.id,
+        modelSlug: interview.model.modelSlug,
+        ...(interview.model.reasoningLevel
+          ? { reasoningLevel: interview.model.reasoningLevel }
+          : {}),
+      })
+      this.persistFoundation(session, restarted)
+      return this.runFoundationStep(
+        this.requireSession(session.id),
+        restarted,
+        '以当前材料重新开始立项访谈，选择最值得优先确定的一个锚点。',
+      )
+    }
+    if (command.kind === 'toggle-lock') {
+      const found = this.requireCurrentQuestion(session, interview, command)
+      if (!found.segment.options.some((option) => option.id === command.optionId)) {
+        throw new Error(`Unknown option: ${command.optionId}`)
+      }
+      const locked = new Set(found.segment.lockedOptionIds ?? [])
+      if (locked.has(command.optionId)) locked.delete(command.optionId)
+      else locked.add(command.optionId)
+      this.patchAskSegment(session, found.message, found.segmentIndex, {
+        ...found.segment,
+        lockedOptionIds: [...locked],
+      })
+      return this.requireSession(session.id)
+    }
+    if (command.kind === 'reroll') {
+      return this.rerollFoundationQuestion(session, interview, command)
+    }
+    if (command.kind === 'mark-na') {
+      const anchor = interview.anchors[command.anchorKey]
+      const {
+        option: _option,
+        customText: _customText,
+        ...anchorWithoutValue
+      } = anchor
+      void _option
+      void _customText
+      const now = new Date().toISOString()
+      let nextInterview: FoundationInterviewV1 = {
+        ...withoutFoundationCurrentQuestion(interview),
+        anchors: {
+          ...interview.anchors,
+          [command.anchorKey]: {
+            ...anchorWithoutValue,
+            status: 'na',
+            updatedAt: now,
+          },
+        },
+        updatedAt: now,
+      }
+      if (interview.currentQuestion) {
+        const found = this.requireCurrentQuestion(session, interview, interview.currentQuestion)
+        if (found.segment.anchorKey === command.anchorKey) {
+          this.patchAskSegment(session, found.message, found.segmentIndex, {
+            ...found.segment,
+            state: 'answered',
+            response: { kind: 'freeform', text: 'N/A（不适用）' },
+          })
+        }
+      }
+      this.persistFoundation(this.requireSession(session.id), nextInterview)
+      nextInterview = this.requireSession(session.id).foundationInterview ?? nextInterview
+      return this.runFoundationStep(
+        this.requireSession(session.id),
+        nextInterview,
+        `作者将“${anchor.label}”明确标记为 N/A。继续选择下一项。`,
+      )
+    }
+    if (command.kind === 'revise-anchor') {
+      const anchor = interview.anchors[command.anchorKey]
+      const revised: FoundationInterviewV1 = {
+        ...withoutFoundationCurrentQuestion(interview),
+        anchors: {
+          ...interview.anchors,
+          [command.anchorKey]: {
+            ...anchor,
+            status: 'needs_review',
+            reviewReason: '作者主动要求回改此锚点',
+            updatedAt: new Date().toISOString(),
+          },
+        },
+        status: 'active',
+        updatedAt: new Date().toISOString(),
+      }
+      this.persistFoundation(session, revised)
+      return this.runFoundationStep(
+        this.requireSession(session.id),
+        revised,
+        `作者要求回改“${anchor.label}”。保留下游答案；提问时通过 impactReview 只标记真正受影响的锚点。`,
+      )
+    }
+    if (command.kind === 'generate-brief') {
+      return this.generateFoundationBrief(session, interview)
+    }
+    if (command.kind === 'confirm-brief') {
+      if (!interview.briefDraft) throw new Error('Generate the Foundation Brief before confirming it')
+      this.persistFoundation(session, {
+        ...interview,
+        status: 'confirmed',
+        confirmedBrief: interview.briefDraft,
+        updatedAt: new Date().toISOString(),
+      })
+      return this.requireSession(session.id)
+    }
+    if (command.kind === 'switch-model') {
+      const override = resolveModelOverride(command.modelOverride, this.deps.providerStore)
+      if (!override) throw new Error('The selected model is no longer available')
+      if (selectedModelExplicitlyLacksTools(override.provider, override.modelSlug)) {
+        throw new Error('当前模型元数据明确不支持工具调用，请选择支持工具的模型')
+      }
+      const now = new Date().toISOString()
+      const cacheLineageId = genId('cache')
+      const switched: FoundationInterviewV1 = {
+        ...interview,
+        status: interview.currentQuestion ? 'active' : interview.status,
+        model: {
+          providerId: override.provider.id,
+          modelSlug: override.modelSlug,
+          ...(command.reasoningLevel ? { reasoningLevel: command.reasoningLevel } : {}),
+        },
+        cacheLineageId,
+        usageLineages: [
+          ...(interview.usageLineages ?? []),
+          {
+            id: cacheLineageId,
+            providerId: override.provider.id,
+            modelSlug: override.modelSlug,
+            usage: emptyFoundationUsage(),
+            createdAt: now,
+          },
+        ],
+        updatedAt: now,
+      }
+      this.persistFoundation(session, switched)
+      return this.requireSession(session.id)
+    }
+    return assertNever(command)
+  }
+
   async appendMessage(
     input: IpcRequest['session:append-message'],
   ): Promise<IpcResponse['session:append-message']> {
@@ -797,7 +1257,7 @@ export class SessionHandlers {
     const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(session.systemPromptKey),
       toolsActive,
-    )}`
+    )}${session.scope === 'scratch' && toolsActive ? `\n\n${SCRATCH_ASK_PROMPT}` : ''}`
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({
@@ -828,6 +1288,7 @@ export class SessionHandlers {
       store: this.deps.store,
       runtime,
       toolsActive,
+      allowAskTool: session.scope === 'scratch',
       bookManager: this.deps.bookManager,
       ...(this.deps.outlineHandlers ? { outlineHandlers: this.deps.outlineHandlers } : {}),
     })
@@ -904,7 +1365,7 @@ export class SessionHandlers {
     const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(sessionForRegenerate.systemPromptKey),
       toolsActive,
-    )}`
+    )}${session.scope === 'scratch' && toolsActive ? `\n\n${SCRATCH_ASK_PROMPT}` : ''}`
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({
@@ -934,6 +1395,7 @@ export class SessionHandlers {
       store: this.deps.store,
       runtime,
       toolsActive,
+      allowAskTool: session.scope === 'scratch',
       bookManager: this.deps.bookManager,
       ...(this.deps.outlineHandlers ? { outlineHandlers: this.deps.outlineHandlers } : {}),
     })
@@ -1002,7 +1464,7 @@ export class SessionHandlers {
     const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
       lookupSystemPrompt(remaining.systemPromptKey),
       toolsActive,
-    )}`
+    )}${session.scope === 'scratch' && toolsActive ? `\n\n${SCRATCH_ASK_PROMPT}` : ''}`
     const messages: AgentMessage[] = [
       { role: 'system', content: systemMsg },
       ...history.map((m) => ({
@@ -1031,6 +1493,7 @@ export class SessionHandlers {
       store: this.deps.store,
       runtime,
       toolsActive,
+      allowAskTool: session.scope === 'scratch',
       bookManager: this.deps.bookManager,
       ...(this.deps.outlineHandlers ? { outlineHandlers: this.deps.outlineHandlers } : {}),
     })
@@ -1076,6 +1539,12 @@ export class SessionHandlers {
     let ref: SessionRef
     if (session.scope === 'scratch') {
       ref = this.deps.store.clearMessages({ id: session.id, scope: 'scratch' })
+      this.deps.store.setFoundationInterview({
+        id: session.id,
+        scope: 'scratch',
+        interview: undefined,
+      })
+      ref = this.toRef(this.requireSession(session.id))
     } else {
       const current = this.deps.bookManager.getCurrent()
       if (!current) throw new Error('Book scope requires active book')
@@ -1136,6 +1605,436 @@ export class SessionHandlers {
       book,
       sessionId: input.sessionId,
     }
+  }
+
+  private requireSession(id: string): Session {
+    const session = this.readEither(id)
+    if (!session) throw new Error(`Session not found: ${id}`)
+    return session
+  }
+
+  private persistFoundation(session: Session, interview: FoundationInterviewV1): void {
+    this.deps.store.setFoundationInterview({
+      id: session.id,
+      scope: 'scratch',
+      interview,
+    })
+    emitSessionUpdated(this.deps.store, this.deps.broadcast, session.id, 'scratch', undefined)
+  }
+
+  private resolveFoundationProvider(providerId: string): ProviderLike {
+    const provider = this.deps.providerStore.list?.().find((candidate) => candidate.id === providerId)
+      ?? this.deps.providerStore.getActive()
+    if (!provider || provider.id !== providerId) {
+      throw new Error(`Foundation interview provider is unavailable: ${providerId}`)
+    }
+    return provider
+  }
+
+  private requireCurrentQuestion(
+    session: Session,
+    interview: FoundationInterviewV1,
+    identity: { messageId: string; questionId: string; revision: number },
+  ): {
+    message: ChatMessage
+    segment: AskQuestionSegment
+    segmentIndex: number
+  } {
+    const current = interview.currentQuestion
+    if (
+      !current
+      || current.messageId !== identity.messageId
+      || current.questionId !== identity.questionId
+      || current.revision !== identity.revision
+    ) {
+      throw new Error('This Foundation question is stale')
+    }
+    const message = session.messages.find((candidate) => candidate.id === current.messageId)
+    if (!message?.segments) throw new Error(`Foundation Ask message not found: ${current.messageId}`)
+    const segmentIndex = message.segments.findIndex(
+      (candidate) => candidate.kind === 'askQuestion'
+        && candidate.interviewId === interview.id
+        && candidate.questionId === current.questionId
+        && candidate.revision === current.revision,
+    )
+    const segment = message.segments[segmentIndex]
+    if (!segment || segment.kind !== 'askQuestion') {
+      throw new Error('Foundation Ask segment is missing')
+    }
+    return { message, segment, segmentIndex }
+  }
+
+  private patchAskSegment(
+    session: Session,
+    message: ChatMessage,
+    segmentIndex: number,
+    segment: AskQuestionSegment,
+  ): void {
+    if (!message.segments) throw new Error(`Ask message has no segments: ${message.id}`)
+    const segments = [...message.segments]
+    segments[segmentIndex] = segment
+    this.deps.store.patchAssistantSegments({
+      id: session.id,
+      scope: 'scratch',
+      assistantMsgId: message.id,
+      segments,
+    })
+    emitSessionUpdated(this.deps.store, this.deps.broadcast, session.id, 'scratch', undefined)
+  }
+
+  private async runFoundationStep(
+    session: Session,
+    interview: FoundationInterviewV1,
+    action: string,
+  ): Promise<Session> {
+    const provider = this.resolveFoundationProvider(interview.model.providerId)
+    if (selectedModelExplicitlyLacksTools(provider, interview.model.modelSlug)) {
+      throw new Error('当前模型元数据明确不支持工具调用，请切换模型后继续 /grill')
+    }
+    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
+    const reasoningEffort = mapReasoningEffort(
+      resolveDefaultReasoningLevel(
+        interview.model.reasoningLevel,
+        provider,
+        interview.model.modelSlug,
+      ),
+    )
+    const pending = this.deps.store.beginPendingAssistantOnly({
+      id: session.id,
+      scope: 'scratch',
+    })
+    emitSessionUpdated(this.deps.store, this.deps.broadcast, session.id, 'scratch', undefined)
+    const abortController = new AbortController()
+    activeStreams.set(session.id, abortController)
+    try {
+      const call = await runFoundationModelCall({
+        runtime,
+        interview: {
+          ...interview,
+          status: 'active',
+          updatedAt: new Date().toISOString(),
+        },
+        action,
+        expected: 'interview',
+        route: {
+          matched: false,
+          provider: provider.id,
+          model: interview.model.modelSlug,
+          temperature: provider.temperature,
+        },
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        signal: abortController.signal,
+      })
+      if (call.parsed.kind === 'question') {
+        const params = call.parsed.value
+        if (
+          params.mode !== 'new'
+          || !isFoundationAnchorKey(params.anchorKey)
+          || params.options.length !== 3
+        ) {
+          throw new FoundationCallError(
+            'Grill 新问题必须指定有效锚点并返回恰好三张卡',
+            call.interview,
+          )
+        }
+        const reviewed = applyImpactReview(call.interview, params)
+        const segment = askSegmentFromTool({
+          toolCallId: call.result.toolCalls?.[0]?.id ?? genId('tool'),
+          params,
+          interviewId: reviewed.id,
+          revision: 1,
+        })
+        const updated: FoundationInterviewV1 = {
+          ...reviewed,
+          status: 'active',
+          currentQuestion: {
+            messageId: pending.assistantMsgId,
+            questionId: segment.questionId,
+            revision: segment.revision,
+          },
+          updatedAt: new Date().toISOString(),
+        }
+        this.deps.store.setFoundationInterview({
+          id: session.id,
+          scope: 'scratch',
+          interview: updated,
+        })
+        this.deps.store.finalizePendingAssistant({
+          id: session.id,
+          scope: 'scratch',
+          assistantMsgId: pending.assistantMsgId,
+          segments: [segment],
+          ...(call.result.tokens ? { tokens: call.result.tokens } : {}),
+          ...(call.result.cost !== undefined ? { cost: call.result.cost } : {}),
+          llmCallDetail: {
+            model: interview.model.modelSlug,
+            ...(call.result.tokens ? { tokens: call.result.tokens } : {}),
+            ...(call.result.cost !== undefined ? { cost: call.result.cost } : {}),
+          },
+          assistantMetadata: {
+            respondedModel: `${provider.id}::${interview.model.modelSlug}` as ModelOverrideKey,
+          },
+          outcome: { kind: 'ok' },
+        })
+      } else if (call.parsed.kind === 'ready') {
+        const unresolved = unresolvedAnchors(call.interview)
+        if (unresolved.length > 0) {
+          throw new FoundationCallError(
+            `仍有 ${unresolved.length} 个未决或待复核锚点；模型不能提前提交可立项建议`,
+            call.interview,
+          )
+        }
+        const updated: FoundationInterviewV1 = {
+          ...call.interview,
+          status: 'ready',
+          readinessRationale: call.parsed.value.readinessRationale,
+          updatedAt: new Date().toISOString(),
+        }
+        this.deps.store.setFoundationInterview({
+          id: session.id,
+          scope: 'scratch',
+          interview: updated,
+        })
+        this.deps.store.finalizePendingAssistant({
+          id: session.id,
+          scope: 'scratch',
+          assistantMsgId: pending.assistantMsgId,
+          segments: [{
+            kind: 'text',
+            text: `八个锚点已经具备立项条件。${call.parsed.value.readinessRationale}`,
+          }],
+          ...(call.result.tokens ? { tokens: call.result.tokens } : {}),
+          ...(call.result.cost !== undefined ? { cost: call.result.cost } : {}),
+          assistantMetadata: {
+            respondedModel: `${provider.id}::${interview.model.modelSlug}` as ModelOverrideKey,
+          },
+          outcome: { kind: 'ok' },
+        })
+      } else {
+        throw new FoundationCallError('访谈阶段不能提交 Foundation Brief', call.interview)
+      }
+      this.deps.broadcast('event:chat-streaming-done', {
+        sessionId: session.id,
+        messageId: pending.assistantMsgId,
+        ok: true,
+      })
+    } catch (error) {
+      const failedInterview = error instanceof FoundationCallError ? error.interview : interview
+      this.deps.store.setFoundationInterview({
+        id: session.id,
+        scope: 'scratch',
+        interview: {
+          ...failedInterview,
+          status: 'error',
+          error: error instanceof Error ? error.message : String(error),
+          updatedAt: new Date().toISOString(),
+        },
+      })
+      this.deps.store.finalizePendingAssistant({
+        id: session.id,
+        scope: 'scratch',
+        assistantMsgId: pending.assistantMsgId,
+        segments: [],
+        outcome: isAbortError(error)
+          ? { kind: 'aborted' }
+          : { kind: 'error', message: error instanceof Error ? error.message : String(error) },
+      })
+      this.deps.broadcast('event:chat-streaming-done', {
+        sessionId: session.id,
+        messageId: pending.assistantMsgId,
+        ok: false,
+        error: isAbortError(error) ? 'aborted' : error instanceof Error ? error.message : String(error),
+      })
+    } finally {
+      activeStreams.delete(session.id)
+      emitSessionUpdated(this.deps.store, this.deps.broadcast, session.id, 'scratch', undefined)
+    }
+    return this.requireSession(session.id)
+  }
+
+  private async rerollFoundationQuestion(
+    session: Session,
+    interview: FoundationInterviewV1,
+    command: Extract<IpcRequest['foundation:command']['command'], { kind: 'reroll' }>,
+  ): Promise<Session> {
+    const found = this.requireCurrentQuestion(session, interview, command)
+    const locked = new Set(found.segment.lockedOptionIds ?? [])
+    const replaceable = found.segment.options.filter((option) => !locked.has(option.id))
+    if (replaceable.length === 0) throw new Error('三张候选均已锁定，没有可重抽项')
+    const slotIds = replaceable.map((option) => option.slotId)
+    if (slotIds.some((slotId) => !slotId)) throw new Error('Current cards are missing slot identities')
+    const negativePreferences = [...new Set([
+      ...interview.negativePreferences,
+      ...command.tags,
+      ...(command.note ? [command.note] : []),
+    ])]
+    const withFeedback: FoundationInterviewV1 = {
+      ...interview,
+      negativePreferences,
+      status: 'active',
+      updatedAt: new Date().toISOString(),
+    }
+    const provider = this.resolveFoundationProvider(interview.model.providerId)
+    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
+    const reasoningEffort = mapReasoningEffort(
+      resolveDefaultReasoningLevel(
+        interview.model.reasoningLevel,
+        provider,
+        interview.model.modelSlug,
+      ),
+    )
+    const nextRevision = found.segment.revision + 1
+    const abortController = new AbortController()
+    activeStreams.set(session.id, abortController)
+    try {
+      const call = await runFoundationModelCall({
+        runtime,
+        interview: withFeedback,
+        action: [
+          `重抽问题 ${found.segment.questionId} 的未锁定卡。`,
+          `只替换 slotId=${slotIds.join(',')}；返回 revision=${nextRevision}。`,
+          `反馈：${[...command.tags, command.note].filter(Boolean).join('；') || '无额外反馈'}。`,
+          '锁定卡不得返回，合法结果到达前旧卡保持不变。',
+        ].join('\n'),
+        expected: 'interview',
+        route: {
+          matched: false,
+          provider: provider.id,
+          model: interview.model.modelSlug,
+          temperature: provider.temperature,
+        },
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        signal: abortController.signal,
+      })
+      if (call.parsed.kind !== 'question' || call.parsed.value.mode !== 'reroll') {
+        throw new FoundationCallError('重抽必须返回 ask_user_question reroll', call.interview)
+      }
+      const value = call.parsed.value
+      const expectedSlots = new Set(slotIds as string[])
+      const actualSlots = new Set(value.replacements.map((replacement) => replacement.slotId))
+      if (
+        value.questionId !== found.segment.questionId
+        || value.revision !== nextRevision
+        || actualSlots.size !== expectedSlots.size
+        || [...expectedSlots].some((slotId) => !actualSlots.has(slotId))
+      ) {
+        throw new FoundationCallError('重抽返回了错误的问题、revision 或 slot 集合', call.interview)
+      }
+      const replacements = new Map(
+        value.replacements.map((replacement) => [
+          replacement.slotId,
+          {
+            id: replacement.id,
+            label: replacement.label,
+            description: replacement.description,
+            ...(replacement.consequence ? { consequence: replacement.consequence } : {}),
+            slotId: replacement.slotId,
+          } satisfies AskQuestionSegment['options'][number],
+        ]),
+      )
+      const options = found.segment.options.map((option) => {
+        if (!option.slotId || locked.has(option.id)) return option
+        return replacements.get(option.slotId) ?? option
+      })
+      const nextSegment: AskQuestionSegment = {
+        ...found.segment,
+        options,
+        revision: nextRevision,
+        rerollCount: (found.segment.rerollCount ?? 0) + 1,
+        state: 'waiting',
+      }
+      this.patchAskSegment(session, found.message, found.segmentIndex, nextSegment)
+      this.persistFoundation(this.requireSession(session.id), {
+        ...call.interview,
+        status: 'active',
+        negativePreferences,
+        currentQuestion: {
+          messageId: found.message.id,
+          questionId: nextSegment.questionId,
+          revision: nextSegment.revision,
+        },
+        updatedAt: new Date().toISOString(),
+      })
+    } catch (error) {
+      const failed = error instanceof FoundationCallError ? error.interview : withFeedback
+      this.persistFoundation(this.requireSession(session.id), {
+        ...failed,
+        status: 'error',
+        negativePreferences,
+        error: error instanceof Error ? error.message : String(error),
+        updatedAt: new Date().toISOString(),
+      })
+    } finally {
+      activeStreams.delete(session.id)
+    }
+    return this.requireSession(session.id)
+  }
+
+  private async generateFoundationBrief(
+    session: Session,
+    interview: FoundationInterviewV1,
+  ): Promise<Session> {
+    const provider = this.resolveFoundationProvider(interview.model.providerId)
+    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
+    const reasoningEffort = mapReasoningEffort(
+      resolveDefaultReasoningLevel(
+        interview.model.reasoningLevel,
+        provider,
+        interview.model.modelSlug,
+      ),
+    )
+    const abortController = new AbortController()
+    activeStreams.set(session.id, abortController)
+    try {
+      const call = await runFoundationModelCall({
+        runtime,
+        interview,
+        action: '生成 Foundation Brief。',
+        expected: 'brief',
+        route: {
+          matched: false,
+          provider: provider.id,
+          model: interview.model.modelSlug,
+          temperature: provider.temperature,
+        },
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        signal: abortController.signal,
+      })
+      if (call.parsed.kind !== 'brief') {
+        throw new FoundationCallError('Foundation Brief 阶段必须提交摘要工具', call.interview)
+      }
+      const brief = createFoundationBrief(call.interview, call.parsed.value)
+      if (call.interview.currentQuestion) {
+        const liveSession = this.requireSession(session.id)
+        const found = this.requireCurrentQuestion(
+          liveSession,
+          call.interview,
+          call.interview.currentQuestion,
+        )
+        this.patchAskSegment(liveSession, found.message, found.segmentIndex, {
+          ...found.segment,
+          state: 'skipped',
+          response: { kind: 'skipped' },
+        })
+      }
+      this.persistFoundation(this.requireSession(session.id), {
+        ...withoutFoundationCurrentQuestion(call.interview),
+        status: 'ready',
+        briefDraft: brief,
+        updatedAt: new Date().toISOString(),
+      })
+    } catch (error) {
+      const failed = error instanceof FoundationCallError ? error.interview : interview
+      this.persistFoundation(session, {
+        ...failed,
+        status: 'error',
+        error: error instanceof Error ? error.message : String(error),
+        updatedAt: new Date().toISOString(),
+      })
+    } finally {
+      activeStreams.delete(session.id)
+    }
+    return this.requireSession(session.id)
   }
 
   // ─── Internals ────────────────────────────────────────────────────────────
@@ -1874,6 +2773,12 @@ export function wireSessionHandlers(deps: SessionHandlersDeps): void {
   )
   ipcMain.handle('session:append-message', (_e, input: IpcRequest['session:append-message']) =>
     h.appendMessage(input),
+  )
+  ipcMain.handle('session:answer-question', (_e, input: IpcRequest['session:answer-question']) =>
+    h.answerQuestion(input),
+  )
+  ipcMain.handle('foundation:command', (_e, input: IpcRequest['foundation:command']) =>
+    h.foundationCommand(input),
   )
   ipcMain.handle('session:rewind-to', (_e, input: IpcRequest['session:rewind-to']) =>
     h.rewindTo(input),

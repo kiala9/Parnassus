@@ -46,6 +46,8 @@ export interface RunOrchestratorTurnArgs {
   readonly isReadTool?: (name: string) => boolean
   readonly executeRead?: (name: string, args: unknown) => Promise<{ text: string }>
   readonly requestConsent: (p: ToolProposal) => Promise<ConsentDecision>
+  /** Interactive tools checkpoint the turn instead of entering consent/dispatch. */
+  readonly handleInteractiveTool?: (call: ToolCall) => Promise<boolean>
   readonly onSegment: (u: OrchestratorSegmentUpdate & { name: string; args: unknown }) => void
   readonly onTextDelta?: (d: string) => void
   readonly onThinkingDelta?: (d: string) => void
@@ -57,6 +59,7 @@ export interface RunOrchestratorTurnArgs {
 export interface OrchestratorTurnResult {
   readonly finalText: string
   readonly rounds: number
+  readonly awaitingUser?: boolean
 }
 
 const AGENT_FOR_TOOL: Record<string, 'planner' | 'auditor' | 'oracle'> = {
@@ -124,6 +127,9 @@ export async function runOrchestratorTurn(
     messages.push({ role: 'assistant', content: result.content })
 
     for (const call of calls) {
+      if (await args.handleInteractiveTool?.(call)) {
+        return { finalText, rounds: rounds + 1, awaitingUser: true }
+      }
       const isRead = args.isReadTool?.(call.name) === true && !!args.executeRead
 
       // Loop-guard (dispatchable tools only; reads are idempotent and never gated).

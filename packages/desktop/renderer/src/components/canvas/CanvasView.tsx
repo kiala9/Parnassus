@@ -19,6 +19,7 @@ import { resolveChapterCertState, type ChapterCertState } from './resolve-chapte
 import { computePlanState } from './plan-state'
 import type { StagedChapterRun } from './BeginChapterButton'
 import { Composer } from './Composer'
+import { AskQuestionPanel, FoundationBriefPanel } from './AskQuestionPanel'
 import { Thread } from './Thread'
 import { NoBookEmptyState } from '../empty-state/NoBookEmptyState'
 import {
@@ -93,6 +94,28 @@ export function CanvasView({
   // outlineWorkshopOpen is now owned by App (hoisted) so the
   // NotificationCenterPanel can trigger it. CanvasView reads it as a prop.
   const [codexOpen, setCodexOpen] = useState(false)
+  const foundationInterview = sessionState.session?.foundationInterview
+  const currentAsk = (() => {
+    const current = foundationInterview?.currentQuestion
+    if (current && foundationInterview?.status !== 'paused') {
+      const message = sessionState.session?.messages.find((candidate) => candidate.id === current.messageId)
+      const segment = message?.segments?.find(
+        (candidate) => candidate.kind === 'askQuestion'
+          && candidate.questionId === current.questionId
+          && candidate.revision === current.revision,
+      )
+      if (segment?.kind === 'askQuestion') return { messageId: message!.id, segment }
+    }
+    if (foundationInterview && foundationInterview.status !== 'confirmed') return null
+    const messages = [...(sessionState.session?.messages ?? [])].reverse()
+    for (const message of messages) {
+      const segment = [...(message.segments ?? [])].reverse().find(
+        (candidate) => candidate.kind === 'askQuestion' && candidate.state === 'waiting',
+      )
+      if (segment?.kind === 'askQuestion') return { messageId: message.id, segment }
+    }
+    return null
+  })()
   /** Deep-link target; book-scoped + generation token so stale guards cannot clobber newer requests. */
   const [requestedCodex, setRequestedCodex] = useState<{
     bookId: string
@@ -604,19 +627,49 @@ export function CanvasView({
           onAdopt={() => onAdopt(sessionState.session!)}
         />
       )}
-      <Composer
-        sessionId={activeSessionId}
-        onSend={sessionState.appendMessage}
-        onClearMessages={sessionState.clearMessages}
-        sending={sessionState.sending}
-        error={sessionState.error}
-        onClearError={sessionState.clearError}
-        onOpenSettings={onOpenSettings}
-        hasActiveProvider={hasActiveProvider}
-        injectedText={composerInjection}
-        onInjectedTextConsumed={() => setComposerInjection(null)}
-        composerMetadataRef={composerMetadataRef}
-      />
+      {currentAsk ? (
+        <AskQuestionPanel
+          messageId={currentAsk.messageId}
+          segment={currentAsk.segment}
+          {...(currentAsk.segment.interviewId && foundationInterview
+            ? { interview: foundationInterview }
+            : {})}
+          sending={sessionState.sending}
+          error={sessionState.error}
+          onAnswer={(response) =>
+            sessionState.answerQuestion(
+              currentAsk.messageId,
+              currentAsk.segment.questionId,
+              currentAsk.segment.revision,
+              response,
+            )}
+          onCommand={sessionState.foundationCommand}
+        />
+      ) : foundationInterview
+        && foundationInterview.status !== 'paused'
+        && foundationInterview.status !== 'confirmed'
+        && (foundationInterview.status === 'ready' || foundationInterview.status === 'error') ? (
+          <FoundationBriefPanel
+            interview={foundationInterview}
+            sending={sessionState.sending}
+            error={sessionState.error}
+            onCommand={sessionState.foundationCommand}
+          />
+        ) : (
+          <Composer
+            sessionId={activeSessionId}
+            onSend={sessionState.appendMessage}
+            onClearMessages={sessionState.clearMessages}
+            sending={sessionState.sending}
+            error={sessionState.error}
+            onClearError={sessionState.clearError}
+            onOpenSettings={onOpenSettings}
+            hasActiveProvider={hasActiveProvider}
+            injectedText={composerInjection}
+            onInjectedTextConsumed={() => setComposerInjection(null)}
+            composerMetadataRef={composerMetadataRef}
+          />
+        )}
       {guardModal}{planGateModal}
     </main>
   )
