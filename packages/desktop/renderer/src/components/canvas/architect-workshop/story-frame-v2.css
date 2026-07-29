@@ -29,25 +29,13 @@
 
 .sf-v2-synopsis {
   position: relative;
-  z-index: 3;
+  z-index: 1;
   display: grid;
-  gap: 10px;
-  margin: 0 20px 12px;
-  padding:
-    13px
-    clamp(16px, 2vw, 22px)
-    11px
-    calc(56px + clamp(18px, 2.4vw, 32px));
-  border-top: 1px solid color-mix(in srgb, var(--brand) 30%, var(--border-subtle));
-  border-bottom: 1px solid var(--border-subtle);
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--brand) 5%, transparent), transparent 38%),
-    color-mix(in srgb, var(--surface-1) 54%, transparent);
+  gap: 12px;
 }
 
 .sf-v2-synopsis-head,
 .sf-v2-synopsis-meta,
-.sf-v2-synopsis-title,
 .sf-v2-synopsis-status,
 .sf-v2-synopsis-actions,
 .sf-v2-synopsis-checks {
@@ -55,32 +43,17 @@
   align-items: center;
 }
 
-.sf-v2-synopsis-head {
-  justify-content: space-between;
-  gap: 18px;
+.sf-v2-card-head.sf-v2-synopsis-head {
+  align-items: center;
 }
 
 .sf-v2-synopsis-title {
   min-width: 0;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-}
-
-.sf-v2-synopsis h3 {
-  margin: 0;
-  color: var(--text-1);
-  font: 650 13.5px/1.16 var(--font-serif);
-}
-
-.sf-v2-synopsis-head p {
-  margin: 0;
-  color: var(--text-4);
-  font: 500 7.5px/1.2 var(--font-mono);
-  letter-spacing: .055em;
 }
 
 .sf-v2-synopsis-meta {
   min-width: max-content;
+  margin-left: auto;
   justify-content: flex-end;
   gap: 12px;
 }
@@ -369,20 +342,24 @@
 .sf-v2-rail-track {
   position: relative;
   display: grid;
-  height: 200%;
+  height: 250%;
   min-height: 0;
-  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
   transform: translate3d(0, 0, 0);
   transition: transform 280ms cubic-bezier(.16, 1, .3, 1);
   will-change: transform;
 }
 
 .sf-v2-locator-rail[data-window-start='1'] .sf-v2-rail-track {
-  transform: translate3d(0, -25%, 0);
+  transform: translate3d(0, -20%, 0);
 }
 
 .sf-v2-locator-rail[data-window-start='2'] .sf-v2-rail-track {
-  transform: translate3d(0, -50%, 0);
+  transform: translate3d(0, -40%, 0);
+}
+
+.sf-v2-locator-rail[data-window-start='3'] .sf-v2-rail-track {
+  transform: translate3d(0, -60%, 0);
 }
 
 .sf-v2-rail-group {
@@ -1101,20 +1078,17 @@
 }
 
 @container draft-viewer (max-width: 759px) {
-  .sf-v2-synopsis {
-    margin: 0 10px 10px;
-    padding: 12px 14px 10px 66px;
-  }
-
   .sf-v2-synopsis-head {
     align-items: flex-start;
-    flex-direction: column;
+    flex-wrap: wrap;
     gap: 9px;
   }
 
   .sf-v2-synopsis-meta {
-    width: 100%;
+    width: calc(100% - 38px);
     min-width: 0;
+    flex-basis: calc(100% - 38px);
+    margin-left: 38px;
     flex-wrap: wrap;
     justify-content: space-between;
   }

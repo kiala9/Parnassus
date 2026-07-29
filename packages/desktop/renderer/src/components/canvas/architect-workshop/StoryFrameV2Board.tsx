@@ -1,7 +1,8 @@
 /**
  * Architect-b Story Frame V2 view — controlled board for StoryFrameDocumentV2
- * or StoryFramePartialDocument. Four fixed narrative sections, full-width
- * natural-height flow; no inner scroll. Missing card/field → deterministic empty.
+ * or StoryFramePartialDocument. Synopsis section 00 plus four fixed narrative
+ * sections, full-width natural-height flow; no inner scroll.
+ * Missing card/field → deterministic empty.
  */
 import {
   createContext,
@@ -84,6 +85,13 @@ const CARD_RAIL_TITLES: Record<StoryFrameCardId, readonly [string, string]> = {
   stage_layers: ['前台', '暗线'],
   ending_objective: ['终局', '目标'],
 }
+
+type StoryFrameSectionId = 'synopsis' | StoryFrameCardId
+
+const STORY_FRAME_SECTION_ORDER: readonly StoryFrameSectionId[] = [
+  'synopsis',
+  ...STORY_FRAME_CARD_ORDER,
+]
 
 const FIELD_LABELS: Record<string, string> = {
   theme: '主题',
@@ -254,6 +262,7 @@ export function inspectSynopsisCoverage(
 }
 
 function SynopsisPanel(props: {
+  idPrefix: string
   text: string
   bookTitle: string
   source?: string
@@ -280,17 +289,22 @@ function SynopsisPanel(props: {
   const missing = SYNOPSIS_COVERAGE_LABELS.filter(({ key }) => !coverage[key])
 
   const hasSynopsis = props.text.trim().length > 0
+  const titleId = `${props.idPrefix}-sf-card-title-synopsis`
 
   return (
     <section
-      className="sf-v2-synopsis"
+      className="sf-v2-card sf-v2-synopsis"
+      data-testid="sf-section-synopsis"
+      data-sf-section-id="synopsis"
       data-empty={hasSynopsis ? 'false' : 'true'}
-      aria-labelledby="sf-v2-synopsis-title"
+      id={`${props.idPrefix}-sf-card-anchor-synopsis`}
+      aria-labelledby={titleId}
     >
-      <header className="sf-v2-synopsis-head">
+      <header className="sf-v2-card-head sf-v2-synopsis-head">
+        <span className="sf-v2-card-index">00</span>
         <div className="sf-v2-synopsis-title">
-          <h3 id="sf-v2-synopsis-title">作品简介</h3>
-          <p>面向读者的成稿 · 与 Story Frame 同批审阅</p>
+          <h3 id={titleId} className="sf-v2-card-title">作品简介</h3>
+          <p className="sf-v2-card-eyebrow">面向读者的成稿 · 与 Story Frame 同批审阅</p>
         </div>
         <div className="sf-v2-synopsis-meta">
           {props.source || props.version !== undefined ? (
@@ -969,7 +983,8 @@ export function StoryFrameV2Board({
   const partial = isStoryFramePartialDocument(document)
   const locked = readOnly || disabled || partial
   const [activeFieldKey, setActiveFieldKey] = useState<string | null>(null)
-  const [viewportCardId, setViewportCardId] = useState<StoryFrameCardId>('theme_tone')
+  const [viewportSectionId, setViewportSectionId] =
+    useState<StoryFrameSectionId>('synopsis')
   const handledFocusNonce = useRef<number | null>(null)
 
   const orderedCards = useMemo(
@@ -1093,14 +1108,18 @@ export function StoryFrameV2Board({
     [onFieldFocus, queryInBoard],
   )
 
-  const locateCard = useCallback(
-    (cardId: StoryFrameCardId) => {
-      const section = queryInBoard(`[data-testid="sf-card-${cardId}"]`)
+  const locateSection = useCallback(
+    (sectionId: StoryFrameSectionId) => {
+      const section = queryInBoard(
+        sectionId === 'synopsis'
+          ? '[data-testid="sf-section-synopsis"]'
+          : `[data-testid="sf-card-${sectionId}"]`,
+      )
       const heading = section?.querySelector<HTMLElement>('.sf-v2-card-head') ?? null
       const target = heading ?? section
       if (!target) return
       setActiveFieldKey(null)
-      setViewportCardId(cardId)
+      setViewportSectionId(sectionId)
       scrollStoryFrameSectionIntoCanvas(target)
     },
     [queryInBoard],
@@ -1144,11 +1163,11 @@ export function StoryFrameV2Board({
       const readingLine = canvas.getBoundingClientRect().top
         + Math.min(Math.max(canvas.clientHeight * 0.18, 24), 72)
       const sections = Array.from(
-        root.querySelectorAll<HTMLElement>('[data-card-id]'),
+        root.querySelectorAll<HTMLElement>('[data-sf-section-id]'),
       )
-      let nearest: { id: StoryFrameCardId; distance: number } | null = null
+      let nearest: { id: StoryFrameSectionId; distance: number } | null = null
       for (const section of sections) {
-        const id = section.dataset.cardId as StoryFrameCardId | undefined
+        const id = section.dataset.sfSectionId as StoryFrameSectionId | undefined
         if (!id) continue
         const rect = section.getBoundingClientRect()
         const distance = readingLine < rect.top
@@ -1159,7 +1178,7 @@ export function StoryFrameV2Board({
         if (!nearest || distance < nearest.distance) nearest = { id, distance }
       }
       if (nearest) {
-        setViewportCardId((current) => current === nearest.id ? current : nearest.id)
+        setViewportSectionId((current) => current === nearest.id ? current : nearest.id)
       }
     }
 
@@ -1178,10 +1197,15 @@ export function StoryFrameV2Board({
 
   const isFieldActive = (cardId: string, field: string) =>
     activeFieldKey === fieldActiveKey(cardId, field)
-  const highlightedCardId = activeCardId
-    ?? viewportCardId
-  const highlightedCardIndex = STORY_FRAME_CARD_ORDER.indexOf(highlightedCardId)
-  const railWindowStart = Math.min(Math.max(highlightedCardIndex, 0), 2)
+  const highlightedSectionId: StoryFrameSectionId = activeCardId
+    ?? viewportSectionId
+  const highlightedSectionIndex = STORY_FRAME_SECTION_ORDER.indexOf(
+    highlightedSectionId,
+  )
+  const railWindowStart = Math.min(
+    Math.max(highlightedSectionIndex, 0),
+    STORY_FRAME_SECTION_ORDER.length - 2,
+  )
 
   return (
     <StoryFrameRewriteContext.Provider value={rewritePresentation}>
@@ -1198,62 +1222,47 @@ export function StoryFrameV2Board({
           data-marker-active={markerPresentation ? 'true' : 'false'}
           data-rewrite-active={rewritePresentation ? 'true' : 'false'}
         >
-        <SynopsisPanel
-          text={synopsis}
-          bookTitle={bookTitle}
-          agentValidated={synopsisAgentValidated}
-          editing={synopsisEditing}
-          readOnly={synopsisReadOnly}
-          proposal={synopsisProposal}
-          aiBusy={synopsisAiBusy}
-          {...(synopsisSource ? { source: synopsisSource } : {})}
-          {...(synopsisVersion !== undefined ? { version: synopsisVersion } : {})}
-          {...(onSynopsisEdit ? { onEdit: onSynopsisEdit } : {})}
-          {...(onSynopsisChange ? { onChange: onSynopsisChange } : {})}
-          {...(onSynopsisAiRevise ? { onAiRevise: onSynopsisAiRevise } : {})}
-          {...(onSynopsisProposalAccept
-            ? { onProposalAccept: onSynopsisProposalAccept }
-            : {})}
-          {...(onSynopsisProposalDismiss
-            ? { onProposalDismiss: onSynopsisProposalDismiss }
-            : {})}
-        />
         <div className="sf-v2-layout">
           {/* Two-section focus window: current coordinate plus the next preview. */}
           <nav
             className="sf-v2-locator-rail"
             data-testid="sf-v2-locator-rail"
             data-window-start={railWindowStart}
-            data-active-card={highlightedCardId}
+            data-active-card={highlightedSectionId}
             aria-label="Story Frame 段落坐标"
           >
             <div className="sf-v2-rail-viewport">
               <div className="sf-v2-rail-track">
-                {STORY_FRAME_CARD_ORDER.map((id, index) => {
-                  const card = resolveViewCard(document, id)
-                  const filled = isCardFilled(card)
-                  const [railTitle, railSubtitle] = CARD_RAIL_TITLES[id]
+                {STORY_FRAME_SECTION_ORDER.map((id, index) => {
+                  const isSynopsis = id === 'synopsis'
+                  const filled = isSynopsis
+                    ? synopsis.trim().length > 0
+                    : isCardFilled(resolveViewCard(document, id))
+                  const [railTitle, railSubtitle] = isSynopsis
+                    ? ['作品', '简介'] as const
+                    : CARD_RAIL_TITLES[id]
+                  const sectionTitle = isSynopsis ? '作品简介' : CARD_TITLES[id]
                   return (
                     <div
                       key={id}
                       className="sf-v2-rail-group"
                       data-card={id}
-                      data-active={highlightedCardId === id ? 'true' : 'false'}
+                      data-active={highlightedSectionId === id ? 'true' : 'false'}
                       data-testid={`sf-rail-group-${id}`}
                     >
                       <button
                         type="button"
                         className="sf-v2-rail-card"
                         data-status={filled ? 'complete' : 'pending'}
-                        data-active={highlightedCardId === id ? 'true' : 'false'}
+                        data-active={highlightedSectionId === id ? 'true' : 'false'}
                         data-testid={`sf-rail-card-${id}`}
-                        onClick={() => locateCard(id)}
-                        aria-current={highlightedCardId === id ? 'step' : undefined}
+                        onClick={() => locateSection(id)}
+                        aria-current={highlightedSectionId === id ? 'step' : undefined}
                       >
-                        <span className="sf-v2-rail-index">{String(index + 1).padStart(2, '0')}</span>
+                        <span className="sf-v2-rail-index">{String(index).padStart(2, '0')}</span>
                         <span className="sf-v2-rail-state" aria-hidden="true" />
                         <span className="sf-v2-rail-copy">
-                          <span className="sf-v2-rail-title">{CARD_TITLES[id]}</span>
+                          <span className="sf-v2-rail-title">{sectionTitle}</span>
                           <span className="sf-v2-rail-short-title" aria-hidden="true">
                             <span>{railTitle}</span>
                             <span>{railSubtitle}</span>
@@ -1269,6 +1278,27 @@ export function StoryFrameV2Board({
 
           <div className="sf-v2-main">
             <div className="sf-v2-cards">
+              <SynopsisPanel
+                idPrefix={idPrefix}
+                text={synopsis}
+                bookTitle={bookTitle}
+                agentValidated={synopsisAgentValidated}
+                editing={synopsisEditing}
+                readOnly={synopsisReadOnly}
+                proposal={synopsisProposal}
+                aiBusy={synopsisAiBusy}
+                {...(synopsisSource ? { source: synopsisSource } : {})}
+                {...(synopsisVersion !== undefined ? { version: synopsisVersion } : {})}
+                {...(onSynopsisEdit ? { onEdit: onSynopsisEdit } : {})}
+                {...(onSynopsisChange ? { onChange: onSynopsisChange } : {})}
+                {...(onSynopsisAiRevise ? { onAiRevise: onSynopsisAiRevise } : {})}
+                {...(onSynopsisProposalAccept
+                  ? { onProposalAccept: onSynopsisProposalAccept }
+                  : {})}
+                {...(onSynopsisProposalDismiss
+                  ? { onProposalDismiss: onSynopsisProposalDismiss }
+                  : {})}
+              />
               {orderedCards.map((card) => {
                 if (card.id === 'stage_layers') return null
 
@@ -1292,6 +1322,7 @@ export function StoryFrameV2Board({
                         className="sf-v2-card sf-v2-conflict-main"
                         data-testid="sf-card-conflict_stakes"
                         data-card-id="conflict_stakes"
+                        data-sf-section-id="conflict_stakes"
                         id={`${idPrefix}-sf-card-anchor-conflict_stakes`}
                         aria-labelledby={cardTitleId(idPrefix, 'conflict_stakes')}
                       >
@@ -1381,6 +1412,7 @@ export function StoryFrameV2Board({
                         className="sf-v2-card sf-v2-stage-main"
                         data-testid="sf-card-stage_layers"
                         data-card-id="stage_layers"
+                        data-sf-section-id="stage_layers"
                         id={`${idPrefix}-sf-card-anchor-stage_layers`}
                         aria-labelledby={cardTitleId(idPrefix, 'stage_layers')}
                       >
@@ -1422,6 +1454,7 @@ export function StoryFrameV2Board({
                     className="sf-v2-card"
                     data-testid={`sf-card-${card.id}`}
                     data-card-id={card.id}
+                    data-sf-section-id={card.id}
                     id={`${idPrefix}-sf-card-anchor-${card.id}`}
                     aria-labelledby={cardTitleId(idPrefix, card.id)}
                   >

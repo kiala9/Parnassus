@@ -111,7 +111,7 @@ describe('StoryFrameV2Board', () => {
     expect(
       screen.getByRole('region', { name: '作品简介' }).getAttribute('data-empty'),
     ).toBe('true')
-    expect(screen.queryByText('00')).toBeNull()
+    expect(screen.getAllByText('00')).toHaveLength(2)
   })
 
   it('hosts the shared cover, reveal, and settled redaction on the exact semantic field', () => {
@@ -198,23 +198,32 @@ describe('StoryFrameV2Board', () => {
     expect(onToggleView).toHaveBeenCalledTimes(1)
   })
 
-  it('renders exactly four fixed cards in canonical order', () => {
+  it('renders synopsis as section 00 before the four fixed Story Frame cards', () => {
     render(<StoryFrameV2Board document={sampleDoc} onChange={() => {}} />)
 
     const board = screen.getByTestId('story-frame-v2-board')
+    const synopsisSection = screen.getByTestId('sf-section-synopsis')
     const cards = within(board).getAllByTestId(/^sf-card-/)
     expect(cards).toHaveLength(4)
     expect(cards.map((el) => el.getAttribute('data-card-id'))).toEqual([
       ...STORY_FRAME_CARD_ORDER,
     ])
+    expect(board.querySelector('.sf-v2-cards')?.firstElementChild).toBe(
+      synopsisSection,
+    )
+    expect(synopsisSection).toHaveAttribute('data-sf-section-id', 'synopsis')
 
-    // One two-section locator window; no duplicate top outline.
+    // One five-section track in a two-section locator window; no detached strip.
     expect(screen.queryByTestId('sf-v2-progress')).toBeNull()
     const rail = screen.getByTestId('sf-v2-locator-rail')
-    expect(within(rail).getAllByTestId(/^sf-rail-group-/)).toHaveLength(4)
-    expect(within(rail).getAllByRole('button')).toHaveLength(4)
+    expect(within(rail).getAllByTestId(/^sf-rail-group-/)).toHaveLength(5)
+    expect(within(rail).getAllByRole('button')).toHaveLength(5)
     expect(within(rail).queryByTestId(/^sf-rail-field-/)).toBeNull()
     expect(rail).toHaveAttribute('data-window-start', '0')
+    expect(within(rail).getByTestId('sf-rail-card-synopsis')).toHaveAttribute(
+      'data-active',
+      'true',
+    )
     expect(rail.querySelector('.sf-v2-rail-viewport')).toBeInTheDocument()
     expect(rail.querySelector('.sf-v2-rail-track')).toBeInTheDocument()
   })
@@ -451,7 +460,7 @@ describe('StoryFrameV2Board', () => {
     )
     expect(screen.getByTestId('sf-v2-locator-rail')).toHaveAttribute(
       'data-window-start',
-      '2',
+      '3',
     )
 
     // Board itself has no overflow scrollport
@@ -530,6 +539,16 @@ describe('StoryFrameV2Board', () => {
     expect(document.getElementById(oppForA)).toBe(
       within(boardA).getByTestId('sf-opponent-0'),
     )
+
+    const synopsisA = within(boardA).getByTestId('sf-section-synopsis')
+    const synopsisB = within(boardB).getByTestId('sf-section-synopsis')
+    const synopsisLabelA = synopsisA.getAttribute('aria-labelledby')
+    const synopsisLabelB = synopsisB.getAttribute('aria-labelledby')
+    expect(synopsisLabelA).toBeTruthy()
+    expect(synopsisLabelB).toBeTruthy()
+    expect(synopsisLabelA).not.toBe(synopsisLabelB)
+    expect(boardA.querySelector(`#${CSS.escape(synopsisLabelA!)}`)).not.toBeNull()
+    expect(boardB.querySelector(`#${CSS.escape(synopsisLabelB!)}`)).not.toBeNull()
 
     // Card titles / aria-labelledby also instance-scoped
     for (const cardId of STORY_FRAME_CARD_ORDER) {
@@ -796,7 +815,7 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).toContain('.sf-v2-locator-rail')
     expect(cssText).toContain('.sf-v2-rail-track')
     expect(cssText).toMatch(
-      /\.sf-v2-rail-track\s*\{[^}]*height:\s*200%[^}]*grid-template-rows:\s*repeat\(4,/s,
+      /\.sf-v2-rail-track\s*\{[^}]*height:\s*250%[^}]*grid-template-rows:\s*repeat\(5,/s,
     )
     expect(cssText).toMatch(
       /\.sf-v2-locator-rail\s*\{[^}]*position:\s*sticky[^}]*height:\s*calc\(var\(--sf-v2-rail-height, 420px\) \+ 16px\)[^}]*margin-top:\s*-16px/s,
@@ -808,10 +827,13 @@ describe('StoryFrameV2Board', () => {
     expect(cssText).not.toContain("[data-section='storyFrame'] .aw-section-header::after")
     expect(cssText).not.toContain('mask-image')
     expect(cssText).toMatch(
-      /\[data-window-start='1'\] \.sf-v2-rail-track\s*\{[^}]*translate3d\(0,\s*-25%,\s*0\)/s,
+      /\[data-window-start='1'\] \.sf-v2-rail-track\s*\{[^}]*translate3d\(0,\s*-20%,\s*0\)/s,
     )
     expect(cssText).toMatch(
-      /\[data-window-start='2'\] \.sf-v2-rail-track\s*\{[^}]*translate3d\(0,\s*-50%,\s*0\)/s,
+      /\[data-window-start='2'\] \.sf-v2-rail-track\s*\{[^}]*translate3d\(0,\s*-40%,\s*0\)/s,
+    )
+    expect(cssText).toMatch(
+      /\[data-window-start='3'\] \.sf-v2-rail-track\s*\{[^}]*translate3d\(0,\s*-60%,\s*0\)/s,
     )
     // Active light belongs to the rail plane, not a section box, so it can
     // decay through the divider instead of ending on a hard rectangle.
