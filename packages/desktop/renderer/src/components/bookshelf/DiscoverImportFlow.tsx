@@ -7,11 +7,18 @@ export interface DiscoverImportFlowProps {
   onDiscover: (rootPath: string, maxDepth?: number) => Promise<BookshelfDiscoveryCandidate[]>
   onImport: (paths: string[]) => Promise<{ imported: unknown[]; skipped: unknown[] } | null>
   onDone: () => void
+  compact?: boolean
 }
 
 type FlowStep = 'idle' | 'discovering' | 'selecting' | 'importing' | 'done'
 
-export function DiscoverImportFlow({ onPickFolder, onDiscover, onImport, onDone }: DiscoverImportFlowProps) {
+export function DiscoverImportFlow({
+  onPickFolder,
+  onDiscover,
+  onImport,
+  onDone,
+  compact = false,
+}: DiscoverImportFlowProps) {
   const [step, setStep] = useState<FlowStep>('idle')
   const [candidates, setCandidates] = useState<BookshelfDiscoveryCandidate[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -78,8 +85,33 @@ export function DiscoverImportFlow({ onPickFolder, onDiscover, onImport, onDone 
   }
 
   const selectNone = () => setSelected(new Set())
+  const completeFlow = () => {
+    setStep('idle')
+    onDone()
+  }
+  const rootClassName = compact ? 'dif-root dif-root-popover' : 'dif-root'
 
   if (step === 'idle') {
+    if (compact) {
+      return (
+        <div className="dif-compact-trigger">
+          {error ? (
+            <div className="dif-compact-error" role="alert">
+              <IconAlertTriangle size={12} /> {error}
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className="bsp-action-btn bsp-import-book-btn"
+            onClick={() => void handlePickAndDiscover()}
+            data-testid="dif-pick-btn"
+          >
+            <IconFolder size={13} />
+            扫描导入
+          </button>
+        </div>
+      )
+    }
     return (
       <div className="dif-root">
         {error && (
@@ -97,7 +129,7 @@ export function DiscoverImportFlow({ onPickFolder, onDiscover, onImport, onDone 
 
   if (step === 'discovering') {
     return (
-      <div className="dif-root dif-loading" role="status" aria-live="polite">
+      <div className={`${rootClassName} dif-loading`} role="status" aria-live="polite">
         扫描中…
       </div>
     )
@@ -105,7 +137,7 @@ export function DiscoverImportFlow({ onPickFolder, onDiscover, onImport, onDone 
 
   if (step === 'importing') {
     return (
-      <div className="dif-root dif-loading" role="status" aria-live="polite">
+      <div className={`${rootClassName} dif-loading`} role="status" aria-live="polite">
         导入中…
       </div>
     )
@@ -113,7 +145,7 @@ export function DiscoverImportFlow({ onPickFolder, onDiscover, onImport, onDone 
 
   if (step === 'done') {
     return (
-      <div className="dif-root">
+      <div className={rootClassName}>
         <div className="dif-done" role="status" data-testid="dif-done">
           <IconCheck size={20} />
           <div>
@@ -123,7 +155,7 @@ export function DiscoverImportFlow({ onPickFolder, onDiscover, onImport, onDone 
             </div>
           </div>
         </div>
-        <button className="dif-close-btn" onClick={onDone}>关闭</button>
+        <button className="dif-close-btn" onClick={completeFlow}>关闭</button>
       </div>
     )
   }
@@ -138,7 +170,7 @@ export function DiscoverImportFlow({ onPickFolder, onDiscover, onImport, onDone 
   )
 
   return (
-    <div className="dif-root">
+    <div className={rootClassName}>
       <div className="dif-select-header">
         <span className="dif-select-title">
           发现 {importable.length} 本可导入书籍

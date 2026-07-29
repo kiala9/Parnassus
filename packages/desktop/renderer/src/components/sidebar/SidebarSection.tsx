@@ -4,16 +4,36 @@ export interface SidebarSectionProps {
   title: string
   action?: ReactNode
   onAction?: () => void
+  onTitleClick?: () => void
+  titleActionLabel?: string
   children: ReactNode
 }
 
-export function SidebarSection({ title, action, onAction, children }: SidebarSectionProps) {
+export function SidebarSection({
+  title,
+  action,
+  onAction,
+  onTitleClick,
+  titleActionLabel,
+  children,
+}: SidebarSectionProps) {
   return (
     <section className="sidebar-section">
       <div className="ssec-header">
-        <span className="ssec-title">{title}</span>
+        {onTitleClick ? (
+          <button
+            type="button"
+            className="ssec-title ssec-title-button"
+            onClick={onTitleClick}
+            aria-label={titleActionLabel ?? title}
+          >
+            {title}
+          </button>
+        ) : (
+          <span className="ssec-title">{title}</span>
+        )}
         {action && (
-          <button className="ssec-action" onClick={onAction}>
+          <button type="button" className="ssec-action" onClick={onAction}>
             {action}
           </button>
         )}

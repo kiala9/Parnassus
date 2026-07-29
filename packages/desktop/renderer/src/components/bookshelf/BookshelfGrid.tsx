@@ -102,7 +102,7 @@ export function BookshelfGrid({ entries, onOpenBook, onToggleFavorite, onRemove,
       {/* Grid */}
       {displayed.length === 0 ? (
         <div className="bsg-empty" role="status">
-          {query || favOnly ? '没有匹配的书籍' : '书架为空，请导入书籍'}
+          {query || favOnly ? '没有匹配的书籍' : '书架还是空的，新建一本或扫描导入现有书籍'}
         </div>
       ) : (
         <div className="bsg-grid" role="list" aria-label="书架">

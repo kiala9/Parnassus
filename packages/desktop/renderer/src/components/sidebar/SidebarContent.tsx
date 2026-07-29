@@ -3,7 +3,6 @@ import {
   IconImport,
   IconTrending,
   IconWand,
-  IconLibrary,
 } from '../icons'
 import { NavItem } from './NavItem'
 import { ParnassusLogo } from './ParnassusLogo'
@@ -95,6 +94,7 @@ export function SidebarInner({
             activeTabId={activeTabId}
             onOpenSession={onOpenSession}
             onNewBook={onNewBook}
+            {...(onOpenBookshelf !== undefined ? { onOpenBookshelf } : {})}
             onRename={onRename}
             onDelete={onDelete}
             onTogglePin={onTogglePin}
@@ -146,18 +146,7 @@ export function SidebarInner({
           </SidebarSection>
         </div>
 
-        <div style={{ display: 'flex', gap: '4px' }}>
-          {onOpenBookshelf && (
-            <button
-              className="sidebar-settings-btn"
-              onClick={onOpenBookshelf}
-              aria-label="书架"
-              title="书架"
-            >
-              <IconLibrary size={14} className="sidebar-settings-btn-icon" />
-              <span className="sidebar-settings-btn-label">书架</span>
-            </button>
-          )}
+        <div>
           <SidebarSettingsButton onClick={onOpenSettings} />
         </div>
       </div>

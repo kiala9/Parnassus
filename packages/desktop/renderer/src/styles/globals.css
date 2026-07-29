@@ -151,6 +151,18 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   font:600 12px var(--font-sans);
   color:var(--text-2);letter-spacing:.01em;
 }
+.ssec-title-button{
+  margin-left:-5px;padding:3px 5px;
+  background:transparent;border:none;border-radius:var(--r-sm);
+  cursor:pointer;text-align:left;
+  transition:color var(--t-fast),background var(--t-fast);
+}
+.ssec-title-button:hover{
+  color:var(--text-1);background:var(--surface-hover-subtle);
+}
+.ssec-title-button:focus-visible{
+  outline:1px solid var(--brand);outline-offset:2px;
+}
 .ssec-action{
   display:inline-flex;align-items:center;gap:4px;
   padding:4px 7px;background:transparent;border:none;

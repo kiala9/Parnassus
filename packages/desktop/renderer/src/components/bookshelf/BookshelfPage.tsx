@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { IconLibrary } from '../icons'
+import { IconLibrary, IconPlus } from '../icons'
 import type { BookshelfEntry } from '@muses/writing-contracts'
 import { useBookshelf } from '../../hooks/use-bookshelf'
 import { useBook } from '../../hooks/use-book'
@@ -7,11 +7,20 @@ import { BookshelfGrid } from './BookshelfGrid'
 import { DiscoverImportFlow } from './DiscoverImportFlow'
 import './bookshelf.css'
 
+/**
+ * THESIS: The bookshelf is the blank workspace's useful default, not a detached utility page.
+ * OWN-WORLD: Reuse Parnassus' quiet stone surfaces, compact controls, and existing book cards.
+ * STORY: Pick up a known book, create the next one, or scan existing work from one place.
+ * FIRST VIEWPORT: A restrained shelf header leads directly into search, filters, and real books.
+ * FORM: Local extension of the existing bookshelf grid; embedded and standalone modes share one source.
+ */
 export interface BookshelfPageProps {
-  onClose: () => void
+  onClose?: () => void
+  onCreateBook?: () => void
+  embedded?: boolean
 }
 
-export function BookshelfPage({ onClose }: BookshelfPageProps) {
+export function BookshelfPage({ onClose, onCreateBook, embedded = false }: BookshelfPageProps) {
   const { entries, loading, error, refresh, updateMeta, updateSynopsis, remove, discover, importPaths } = useBookshelf()
   const { open: openBook, pickFolder } = useBook()
 
@@ -22,7 +31,7 @@ export function BookshelfPage({ onClose }: BookshelfPageProps) {
       // case we must stay on the Bookshelf so the user isn't bounced back
       // to a Workshop they just refused to leave. (bela review #1)
       const summary = await openBook(entry.path)
-      if (summary) onClose()
+      if (summary) onClose?.()
     },
     [openBook, onClose],
   )
@@ -50,23 +59,40 @@ export function BookshelfPage({ onClose }: BookshelfPageProps) {
   )
 
   return (
-    <div className="bsp-root" data-testid="bookshelf-page">
+    <div
+      className={`bsp-root${embedded ? ' bsp-root-embedded' : ''}`}
+      data-testid="bookshelf-page"
+      data-mode={embedded ? 'embedded' : 'standalone'}
+    >
       {/* Page header */}
       <div className="bsp-header">
         <div className="bsp-header-leading">
-          <button
-            className="bsp-back-btn"
-            onClick={onClose}
-            aria-label="返回"
-            title="返回工作台"
-          >
-            ←
-          </button>
+          {!embedded && onClose ? (
+            <button
+              type="button"
+              className="bsp-back-btn"
+              onClick={onClose}
+              aria-label="返回"
+              title="返回工作台"
+            >
+              ←
+            </button>
+          ) : null}
           <IconLibrary size={16} className="bsp-header-icon" aria-hidden="true" />
-          <h1 className="bsp-title">书架</h1>
+          <div className="bsp-header-copy">
+            <h1 className="bsp-title">书架</h1>
+            {embedded ? <p className="bsp-subtitle">选择一本继续写作，或从这里开始下一本</p> : null}
+          </div>
         </div>
         <div className="bsp-header-trailing">
+          {onCreateBook ? (
+            <button type="button" className="bsp-action-btn bsp-new-book-btn" onClick={onCreateBook}>
+              <IconPlus size={13} />
+              新建书籍
+            </button>
+          ) : null}
           <DiscoverImportFlow
+            compact
             onPickFolder={pickFolder}
             onDiscover={discover}
             onImport={importPaths}

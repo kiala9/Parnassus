@@ -74,7 +74,7 @@ describe('BookshelfPage', () => {
 
   it('renders bookshelf page container', () => {
     render(<BookshelfPage onClose={vi.fn()} />)
-    expect(screen.getByTestId('bookshelf-page')).toBeTruthy()
+    expect(screen.getByTestId('bookshelf-page').getAttribute('data-mode')).toBe('standalone')
   })
 
   it('onClose callback is wired to return button', async () => {
@@ -84,6 +84,22 @@ describe('BookshelfPage', () => {
     expect(returnBtn).toBeTruthy()
     fireEvent.click(returnBtn)
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders as an embedded blank-workspace shelf without a return button', () => {
+    render(<BookshelfPage embedded onClose={vi.fn()} />)
+
+    expect(screen.getByTestId('bookshelf-page').getAttribute('data-mode')).toBe('embedded')
+    expect(screen.queryByLabelText('返回')).toBeNull()
+    expect(screen.getByText('选择一本继续写作，或从这里开始下一本')).toBeTruthy()
+  })
+
+  it('opens the new-book flow from the shelf header', () => {
+    const onCreateBook = vi.fn()
+    render(<BookshelfPage embedded onCreateBook={onCreateBook} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '新建书籍' }))
+    expect(onCreateBook).toHaveBeenCalledTimes(1)
   })
 
   it('does NOT close Bookshelf when openBook returns null (dirty guard declined) (bela #1)', async () => {
@@ -119,9 +135,12 @@ describe('App bookshelf wiring', () => {
   it('threads bookshelf view through both sidebar surfaces', () => {
     const appSource = readFileSync(__dirname + '/../../App.tsx', 'utf-8')
     expect(appSource).toContain("activeView === 'bookshelf'")
-    expect(appSource).toMatch(/<BookshelfPage\s+onClose=\{\(\) => setActiveView\('workshop'\)\}/)
+    expect(appSource).toMatch(
+      /<BookshelfPage[\s\S]*?onClose=\{\(\) => setActiveView\('workshop'\)\}[\s\S]*?onCreateBook=\{\(\) => setBookPickerTab\('new'\)\}/,
+    )
     expect(appSource).toMatch(/<SidebarContent[\s\S]*onOpenBookshelf=\{\(\) => setActiveView\('bookshelf'\)\}/)
     expect(appSource).toMatch(/<SidebarPeekPortal[\s\S]*onOpenBookshelf=\{\(\) => setActiveView\('bookshelf'\)\}/)
+    expect(appSource).toMatch(/noActiveSessionProps[\s\S]*onCreateBook: \(\) => setBookPickerTab\('new'\)/)
   })
 
   it('openSessionFromSidebar returns to workshop view on success (bela #2)', () => {

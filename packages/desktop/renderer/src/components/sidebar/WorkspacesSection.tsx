@@ -8,6 +8,7 @@ export interface WorkspacesSectionProps {
   activeTabId: string | null
   onOpenSession: (ref: SessionRef) => void
   onNewBook: () => void
+  onOpenBookshelf?: () => void
   onRename: (id: string, newTitle: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onTogglePin: (id: string) => Promise<void> | void
@@ -17,6 +18,7 @@ export function WorkspacesSection({
   activeTabId,
   onOpenSession,
   onNewBook,
+  onOpenBookshelf,
   onRename,
   onDelete,
   onTogglePin,
@@ -24,7 +26,9 @@ export function WorkspacesSection({
   const { recent, current } = useBook()
   return (
     <SidebarSection
-      title="书籍"
+      title="书架"
+      titleActionLabel="打开书架"
+      {...(onOpenBookshelf !== undefined ? { onTitleClick: onOpenBookshelf } : {})}
       action={
         <>
           <IconPlus size={11} /> 新建书籍

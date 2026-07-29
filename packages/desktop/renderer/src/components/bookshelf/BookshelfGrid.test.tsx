@@ -116,7 +116,7 @@ describe('BookshelfGrid', () => {
         onRemove={vi.fn()} onUpdateSynopsis={vi.fn()}
       />,
     )
-    expect(screen.getByText('书架为空，请导入书籍')).toBeTruthy()
+    expect(screen.getByText('书架还是空的，新建一本或扫描导入现有书籍')).toBeTruthy()
   })
 
   it('shows stats count', () => {

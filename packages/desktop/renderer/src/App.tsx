@@ -325,6 +325,7 @@ function AppContent() {
     refs: activeRefs,
     onOpenSession: openSessionFromSidebar,
     onNewSession: () => void newTab(),
+    onCreateBook: () => setBookPickerTab('new'),
   }
 
   const handleTakeoverStagedRun = async (chapter: number, modelOverride?: ModelOverrideKey) => {
@@ -452,7 +453,10 @@ function AppContent() {
       )}
       {activeView === 'bookshelf' ? (
         <div className="bookshelf-page">
-          <BookshelfPage onClose={() => setActiveView('workshop')} />
+          <BookshelfPage
+            onClose={() => setActiveView('workshop')}
+            onCreateBook={() => setBookPickerTab('new')}
+          />
         </div>
       ) : (
         <OutlinerRunProvider

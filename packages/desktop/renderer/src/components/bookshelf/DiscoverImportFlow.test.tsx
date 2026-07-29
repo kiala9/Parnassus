@@ -35,6 +35,27 @@ describe('DiscoverImportFlow', () => {
     expect(screen.getByTestId('dif-pick-btn')).toBeTruthy()
   })
 
+  it('uses a compact trigger and overlay panel in bookshelf headers', async () => {
+    const onPickFolder = vi.fn().mockResolvedValue('/tmp/books')
+    const onDiscover = vi.fn().mockResolvedValue([
+      candidate('/tmp/books/a/book.json', '剑来'),
+    ])
+    const { container } = render(
+      <DiscoverImportFlow
+        compact
+        onPickFolder={onPickFolder}
+        onDiscover={onDiscover}
+        onImport={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '扫描导入' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '扫描导入' }))
+    await waitFor(() => screen.getByTestId('dif-candidate-list'))
+    expect(container.querySelector('.dif-root-popover')).toBeTruthy()
+  })
+
   it('calls onPickFolder then onDiscover when pick button clicked', async () => {
     const onPickFolder = vi.fn().mockResolvedValue('/tmp/books')
     const onDiscover = vi.fn().mockResolvedValue([])
