@@ -95,6 +95,11 @@ export type AgentReasoningEffort =
   | 'xhigh'
   | 'max'
 
+/** Provider-neutral tool selection policy. The runner maps `required` to the
+ * provider-native spelling (`required` or `any`) and may enforce it through a
+ * payload transform when pi-ai does not expose the option for that transport. */
+export type AgentToolChoice = 'auto' | 'required' | 'none'
+
 export interface AgentRuntimeRequest {
   readonly agent: AgentName | 'chat'
   readonly stage: PipelinePhase | 'chat'
@@ -107,6 +112,7 @@ export interface AgentRuntimeRequest {
   /** Optional tool definitions forwarded to pi-ai as Context.tools. Omit for
    *  the text-only path (existing agents). */
   readonly tools?: Tool[]
+  readonly toolChoice?: AgentToolChoice
   readonly signal?: AbortSignal
   readonly sessionId?: string
   readonly parentSessionId?: string

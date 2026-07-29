@@ -459,46 +459,84 @@ export function normalizeAnthropicAdaptivePayload(
   return params
 }
 
+function directToolChoice(
+  api: string,
+  choice: AgentRuntimeRequest['toolChoice'],
+): string | undefined {
+  if (choice === undefined) return undefined
+  if (api === 'openai-responses' || api === 'openai-codex-responses') return undefined
+  if (choice !== 'required') return choice
+  if (
+    api === 'anthropic-messages'
+    || api === 'amazon-bedrock'
+    || api === 'google'
+    || api === 'google-vertex'
+    || api === 'google-gemini-cli'
+  ) {
+    return 'any'
+  }
+  return 'required'
+}
+
+/** pi-ai currently hard-codes Codex Responses to `auto` and does not expose
+ * toolChoice on either Responses transport. Both transports support onPayload,
+ * so enforce the provider-neutral policy at the final wire boundary. */
+export function injectResponsesToolChoice(
+  payload: unknown,
+  choice: AgentRuntimeRequest['toolChoice'],
+): unknown | undefined {
+  if (choice === undefined) return undefined
+  if (typeof payload !== 'object' || payload === null) return undefined
+  const params = payload as Record<string, unknown>
+  params.tool_choice = choice
+  return params
+}
+
+function payloadTransform(
+  modelHandle: ModelHandle,
+  req: AgentRuntimeRequest,
+  anthropicNativeEffort: string | undefined,
+  anthropicAdaptiveThinking: boolean,
+): ((payload: unknown) => unknown) | undefined {
+  const isAnthropic = modelHandle.api === 'anthropic-messages'
+  const isResponses =
+    modelHandle.api === 'openai-responses'
+    || modelHandle.api === 'openai-codex-responses'
+  const needsTransform =
+    anthropicAdaptiveThinking
+    || (req.cacheBoundaryMessageIndex !== undefined && isAnthropic)
+    || (req.toolChoice !== undefined && isResponses)
+  if (!needsTransform) return undefined
+
+  return (payload: unknown) => {
+    let next = payload
+    if (anthropicAdaptiveThinking && anthropicNativeEffort !== undefined) {
+      next = normalizeAnthropicAdaptivePayload(next, anthropicNativeEffort) ?? next
+    }
+    if (req.cacheBoundaryMessageIndex !== undefined && isAnthropic) {
+      next =
+        injectAnthropicCacheBoundary(next, req.cacheBoundaryMessageIndex)
+        ?? next
+    }
+    if (isResponses) {
+      next = injectResponsesToolChoice(next, req.toolChoice) ?? next
+    }
+    return next
+  }
+}
+
 export function buildLlmCallOptions(
   modelHandle: ModelHandle,
   req: AgentRuntimeRequest,
   apiKey: string,
 ): Record<string, unknown> {
-  // P9: preset+partial sets omitUnknownOptions (API-key or OAuth). Legacy
-  // partial+oauth remains as compat. Custom/proxy must leave the flag unset
-  // so temperature + maxTokens stay (historical Volcano Ark 4096 trap).
-  if (
-    modelHandle.omitUnknownOptions
-    || (modelHandle.metadataStatus === 'partial' && modelHandle.oauth)
-  ) {
-    return {
-      apiKey,
-      ...(req.signal ? { signal: req.signal } : {}),
-      ...(modelHandle.headers ? { headers: modelHandle.headers } : {}),
-    }
-  }
-  // Codex Responses (openai-codex-responses) rejects temperature + maxTokens.
-  // Anthropic (anthropic-messages) accepts maxTokens; its temperature + thinking
-  // are handled natively below (pi-ai's streamAnthropic reads native options,
-  // NOT the OpenAI-style reasoningEffort).
   const isCodexResponses = modelHandle.api === 'openai-codex-responses'
   const isAnthropic = modelHandle.api === 'anthropic-messages'
-  // pi-ai's low-level complete()/stream() (which we call) read the OpenAI-style
-  // effort from `options.reasoningEffort`. The `reasoning` key is only honoured
-  // by the *Simple variants; passing it to the low-level API silently dropped
-  // the effort (buildBaseOptions strips it), so deepseek-format models received
-  // thinking:{type:"disabled"} and never thought. Send reasoningEffort.
   const reasoningEffort = resolveEffectiveReasoning(
     req.reasoningEffort,
     req.route.reasoningEffort,
     (modelHandle as { model?: Model<string> }).model,
   )
-  // Anthropic-messages needs PROVIDER-NATIVE reasoning: pi-ai's streamAnthropic
-  // only enables adaptive thinking (and suppresses temperature) when it sees
-  // `thinkingEnabled` + `effort` — it ignores `reasoningEffort`. Map our vocab
-  // effort to the native wire level the same way pi-ai does (see
-  // resolveAnthropicNativeEffort), so reasoning-capable models WITHOUT an
-  // explicit thinkingLevelMap (e.g. claude-3-7-sonnet) still think.
   const anthropicNativeEffort =
     isAnthropic && reasoningEffort !== undefined
       ? resolveAnthropicNativeEffort(
@@ -513,33 +551,44 @@ export function buildLlmCallOptions(
     && supportsAnthropicAdaptiveThinking(
       modelHandle.model as AnthropicThinkingModel | undefined,
     )
-  const needsPayloadTransform =
-    anthropicAdaptiveThinking || (
-      req.cacheBoundaryMessageIndex !== undefined
-      && modelHandle.api === 'anthropic-messages'
-    )
-  const onPayload = needsPayloadTransform
-    ? (payload: unknown) => {
-        let next = payload
-        if (anthropicAdaptiveThinking) {
-          next =
-            normalizeAnthropicAdaptivePayload(next, anthropicNativeEffort!)
-            ?? next
-        }
-        if (
-          req.cacheBoundaryMessageIndex !== undefined
-          && modelHandle.api === 'anthropic-messages'
-        ) {
-          next =
-            injectAnthropicCacheBoundary(
-              next,
-              req.cacheBoundaryMessageIndex,
-            )
-            ?? next
-        }
-        return next
-      }
-    : undefined
+  const toolChoice = directToolChoice(modelHandle.api, req.toolChoice)
+  const onPayload = payloadTransform(
+    modelHandle,
+    req,
+    anthropicNativeEffort,
+    anthropicAdaptiveThinking,
+  )
+
+  // P9: preset+partial sets omitUnknownOptions (API-key or OAuth). Legacy
+  // partial+oauth remains as compat. Custom/proxy must leave the flag unset
+  // so temperature + maxTokens stay (historical Volcano Ark 4096 trap).
+  if (
+    modelHandle.omitUnknownOptions
+    || (modelHandle.metadataStatus === 'partial' && modelHandle.oauth)
+  ) {
+    return {
+      apiKey,
+      ...(req.signal ? { signal: req.signal } : {}),
+      ...(modelHandle.headers ? { headers: modelHandle.headers } : {}),
+      ...(toolChoice ? { toolChoice } : {}),
+      ...(onPayload ? { onPayload } : {}),
+    }
+  }
+  // Codex Responses (openai-codex-responses) rejects temperature + maxTokens.
+  // Anthropic (anthropic-messages) accepts maxTokens; its temperature + thinking
+  // are handled natively below (pi-ai's streamAnthropic reads native options,
+  // NOT the OpenAI-style reasoningEffort).
+  // pi-ai's low-level complete()/stream() (which we call) read the OpenAI-style
+  // effort from `options.reasoningEffort`. The `reasoning` key is only honoured
+  // by the *Simple variants; passing it to the low-level API silently dropped
+  // the effort (buildBaseOptions strips it), so deepseek-format models received
+  // thinking:{type:"disabled"} and never thought. Send reasoningEffort.
+  // Anthropic-messages needs PROVIDER-NATIVE reasoning: pi-ai's streamAnthropic
+  // only enables adaptive thinking (and suppresses temperature) when it sees
+  // `thinkingEnabled` + `effort` — it ignores `reasoningEffort`. Map our vocab
+  // effort to the native wire level the same way pi-ai does (see
+  // resolveAnthropicNativeEffort), so reasoning-capable models WITHOUT an
+  // explicit thinkingLevelMap (e.g. claude-3-7-sonnet) still think.
   return {
     apiKey,
     // temperature:
@@ -579,6 +628,7 @@ export function buildLlmCallOptions(
     ...(anthropicAdaptiveThinking ? { interleavedThinking: false } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
     ...(modelHandle.headers ? { headers: modelHandle.headers } : {}),
+    ...(toolChoice ? { toolChoice } : {}),
     // Audit Token Economy v1 (spec §4.2): pi-ai's Anthropic auto-breakpoints
     // cover the system block and the LAST user message; the shared-bundle /
     // module-tail boundary in the middle needs its own explicit breakpoint

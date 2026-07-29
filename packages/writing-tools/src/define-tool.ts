@@ -17,11 +17,20 @@ export type ToolOutcome<T> =
   | { readonly ok: true; readonly value: T; readonly accepted: string; readonly next?: string }
   | ToolFailure;
 
-export interface MusesTool<TParams, TResult> {
+export interface MusesToolDefinition<TParams> {
   readonly name: string;
   readonly description: string;
   readonly params: z.ZodType<TParams>;
+}
+
+export interface MusesTool<TParams, TResult> extends MusesToolDefinition<TParams> {
   readonly handler: (params: TParams) => ToolOutcome<TResult>;
+}
+
+export function defineToolDefinition<TParams>(
+  tool: MusesToolDefinition<TParams>,
+): MusesToolDefinition<TParams> {
+  return tool;
 }
 
 export function defineTool<TParams, TResult>(

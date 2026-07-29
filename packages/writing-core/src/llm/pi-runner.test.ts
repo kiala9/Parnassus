@@ -1686,6 +1686,45 @@ describe('Audit Token Economy v1: anthropic cache boundary', () => {
   })
 })
 
+describe('provider-neutral tool choice', () => {
+  it('maps required to Anthropic any and OpenAI Completions required', () => {
+    const anthropic = { api: 'anthropic-messages' } as unknown as ModelHandle
+    const openai = { api: 'openai-completions' } as unknown as ModelHandle
+    expect(buildLlmCallOptions(anthropic, baseReq({ toolChoice: 'required' }), 'k').toolChoice)
+      .toBe('any')
+    expect(buildLlmCallOptions(openai, baseReq({ toolChoice: 'required' }), 'k').toolChoice)
+      .toBe('required')
+  })
+
+  it('enforces required in Responses payloads without leaking an unknown option', () => {
+    for (const api of ['openai-responses', 'openai-codex-responses'] as const) {
+      const handle = { api } as unknown as ModelHandle
+      const options = buildLlmCallOptions(handle, baseReq({ toolChoice: 'required' }), 'k')
+      expect(options.toolChoice).toBeUndefined()
+      expect(typeof options.onPayload).toBe('function')
+      const payload = { tool_choice: 'auto' }
+      expect((options.onPayload as (value: unknown) => unknown)(payload)).toEqual({
+        tool_choice: 'required',
+      })
+    }
+  })
+
+  it('composes Anthropic cache transforms with required tool choice', () => {
+    const anthropic = { api: 'anthropic-messages' } as unknown as ModelHandle
+    const options = buildLlmCallOptions(
+      anthropic,
+      baseReq({ toolChoice: 'required', cacheBoundaryMessageIndex: 0 }),
+      'k',
+    )
+    expect(options.toolChoice).toBe('any')
+    const payload = { messages: [{ role: 'user', content: 'source' }] }
+    const out = (options.onPayload as (value: unknown) => typeof payload)(payload)
+    expect(out.messages[0]!.content).toEqual([
+      { type: 'text', text: 'source', cache_control: { type: 'ephemeral' } },
+    ])
+  })
+})
+
 // ── Ship4 B2: content-filter auto-reroute (one shot) ────────────────────────
 describe('Ship4 B2: content-filter auto-reroute', () => {
   const altRoute = {
