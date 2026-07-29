@@ -6479,9 +6479,9 @@ export class Pipeline {
 
   /**
    * Generate or revise only the reader-facing synopsis for one selected
-   * Foundation V2 revision. Unlike `streamArchitect`, this calls the
-   * Architect's dedicated one-tool protocol and never regenerates the rest of
-   * the Bible.
+   * Foundation V2 revision. Synopsis owns an independent agent identity and
+   * model route; Architect is never invoked and the rest of the Bible is never
+   * regenerated.
    */
   async generateSynopsis(
     input: unknown,
@@ -6498,22 +6498,17 @@ export class Pipeline {
     if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
     }
-    const handler = this.registry.get('architect') as
-      | {
-          invokeSynopsis(
-            input: unknown,
-            ctx: AgentContext,
-          ): Promise<unknown>;
-        }
-      | undefined;
-    if (!handler) throw new Error('ArchitectAgent not registered');
+    const handler = this.registry.get('synopsis');
+    if (!handler) throw new Error('SynopsisAgent not registered');
 
-    const queryArgs: Parameters<Router['resolve']>[0] = { agent: 'architect' };
+    const queryArgs: Parameters<Router['resolve']>[0] = { agent: 'synopsis' };
     if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
     if (this.currentChapterTag !== undefined) {
       queryArgs.chapterTag = this.currentChapterTag;
     }
     const route = this.resolveRoute(queryArgs);
+    const alternateRoutes =
+      this.routeOverride === undefined ? this.router.alternates(queryArgs) : [];
     const ctx: AgentContext = {
       runtime: this.runtime,
       bus: this.bus,
@@ -6521,12 +6516,13 @@ export class Pipeline {
       chapter: this.chapter(),
       stage: phase,
       route,
+      ...(alternateRoutes.length > 0 ? { alternateRoutes } : {}),
       ...(signal ? { signal } : {}),
       ...(this.streamSink ? { onAgentDelta: this.streamSink } : {}),
     };
 
     try {
-      return await handler.invokeSynopsis(input, ctx);
+      return await handler.invoke(input, ctx);
     } catch (error) {
       if (isAbortError(error)) {
         throw new PipelineAbortError(error);

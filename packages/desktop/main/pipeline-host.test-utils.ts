@@ -31,6 +31,7 @@ import {
   PlannerAgent,
   ReconcilerAgent,
   ReviserAgent,
+  SynopsisAgent,
   WriterAgent,
 } from '@muses/writing-agents'
 import { vi } from 'vitest'
@@ -456,6 +457,7 @@ function buildRegistry(): AgentRegistry {
   const registry = new AgentRegistry()
   const constructors: readonly AgentConstructor[] = [
     ArchitectAgent,
+    SynopsisAgent,
     PlannerAgent,
     ComposerAgent,
     WriterAgent,

@@ -152,7 +152,7 @@ describe('SynopsisStore', () => {
     expect(accepted.text).toBe('Agent 提案')
     expect(accepted.state.activeVersion).toBe(3)
     expect(accepted.state.versions.at(-1)).toMatchObject({
-      source: 'architect',
+      source: 'synopsis',
       baseVersion: 2,
       draftIndex: 3,
       draftRevision: 2,

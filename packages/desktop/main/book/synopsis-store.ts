@@ -77,7 +77,7 @@ export interface AppendSynopsisVersionInput {
 export interface PublishSynopsisInput {
   readonly text: string
   readonly expectedVersion: number
-  readonly source: 'author' | 'architect'
+  readonly source: 'author' | 'synopsis' | 'architect'
   readonly draftIndex: number
   readonly draftRevision: number
   readonly createdAt: string
@@ -192,7 +192,7 @@ export class SynopsisStore {
     }
     const next = appendVersionToState(current.state, {
       text: proposal.text,
-      source: 'architect',
+      source: 'synopsis',
       createdAt: input.createdAt ?? new Date().toISOString(),
       baseVersion: current.state.activeVersion,
       draftIndex: proposal.draftIndex,

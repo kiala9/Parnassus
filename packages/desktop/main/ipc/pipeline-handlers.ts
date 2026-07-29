@@ -93,7 +93,6 @@ import type {
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
-  ArchitectSynopsisInput,
   ArchitectOutput,
   ArchitectOutputV2,
   AuditorInput,
@@ -107,6 +106,7 @@ import type {
   ReconcilerInput,
   ReviserInput,
   ReviserOutput,
+  SynopsisInput,
   WriterInput,
   WriterOutput,
 } from '@muses/writing-agents'
@@ -4459,6 +4459,7 @@ interface ArchitectSectionCheckpoint {
 
 interface ArchitectSectionCallbacks {
   readonly onSectionComplete: (checkpoint: ArchitectSectionCheckpoint) => void
+  readonly onSynopsisComplete?: (submission: SynopsisSubmission) => void
   readonly onPartialUpdate: (
     field: ArchitectField,
     buffer: string,
@@ -4510,7 +4511,7 @@ async function runSynopsisRevision(
       if (!openingVolume) {
         throw new Error('Synopsis revision requires at least one volume')
       }
-      const synopsisInput: ArchitectSynopsisInput = {
+      const synopsisInput: SynopsisInput = {
         bookTitle: summary.bookTitle,
         genre: summary.genre,
         platform: summary.platform,
@@ -4528,6 +4529,69 @@ async function runSynopsisRevision(
     },
     options,
   )
+}
+
+interface SynopsisBookContext {
+  readonly bookTitle: string
+  readonly genre: string
+  readonly platform: string
+  readonly currentSynopsis?: string
+}
+
+function buildSynopsisInputFromArchitectContent(
+  book: SynopsisBookContext,
+  content: FoundationDraftV2,
+): SynopsisInput {
+  const parsedStoryFrame = parseStoryFrameDocumentV2(content.story_frame)
+  if ('incomplete' in parsedStoryFrame.document) {
+    throw new Error('Synopsis generation requires a complete Story Frame')
+  }
+  const parsedVolumeMap = parseVolumeMapDocument(content.volume_map)
+  const openingVolume = parsedVolumeMap.document.volumes[0]
+  if (!openingVolume) {
+    throw new Error('Synopsis generation requires at least one volume')
+  }
+  return {
+    bookTitle: book.bookTitle,
+    genre: book.genre,
+    platform: book.platform,
+    ...(book.currentSynopsis?.trim()
+      ? { currentSynopsis: book.currentSynopsis.trim() }
+      : {}),
+    storyFrameDocument: parsedStoryFrame.document,
+    openingVolume,
+    codexEntries: content.codex_entries,
+  }
+}
+
+async function completeArchitectOutputWithSynopsis(
+  pipeline: Pipeline,
+  book: SynopsisBookContext,
+  output: RequiredArchitectOutput,
+  callbacks: ArchitectSectionCallbacks,
+  signal: AbortSignal,
+  existingSubmission?: SynopsisSubmission,
+): Promise<RequiredArchitectOutput> {
+  if (!isFoundationV2Content(output.content)) return output
+
+  const submission = existingSubmission
+    ? SynopsisSubmissionSchema.parse(existingSubmission)
+    : SynopsisSubmissionSchema.parse(
+        await pipeline.generateSynopsis(
+          buildSynopsisInputFromArchitectContent(book, output.content),
+          signal,
+        ),
+      )
+  if (!existingSubmission) {
+    callbacks.onSynopsisComplete?.(submission)
+  }
+  return {
+    rawResponse: output.rawResponse,
+    content: FoundationDraftV2Schema.parse({
+      ...output.content,
+      synopsis: submission.text.trim(),
+    }),
+  }
 }
 
 async function runStreamingArchitectCycle(
@@ -4601,7 +4665,7 @@ async function runStreamingArchitectCycle(
 
     let architectOutput: RequiredArchitectOutput
     try {
-      architectOutput = requireArchitectOutput(
+      const structuralOutput = requireArchitectOutput(
         await pipeline.streamArchitect(
           architectInput,
           callbacks,
@@ -4609,6 +4673,30 @@ async function runStreamingArchitectCycle(
           signal,
         ),
         foundationVersion,
+      )
+      if (foundationVersion === 2) {
+        const durableStructure = bookBibleDraftStore.readProgress(summary.path, draftIndex)
+        if (!durableStructure) {
+          throw new Error(`Draft ${draftIndex} progress disappeared before synopsis generation`)
+        }
+        assertArchitectCheckpointCandidateMatches(
+          requireCompleteArchitectStructuralCheckpointCandidate(durableStructure),
+          structuralOutput.content,
+        )
+      }
+      architectOutput = await completeArchitectOutputWithSynopsis(
+        pipeline,
+        {
+          bookTitle: summary.bookTitle,
+          genre: summary.genre,
+          platform: summary.platform,
+          ...(summary.synopsis?.trim()
+            ? { currentSynopsis: summary.synopsis.trim() }
+            : {}),
+        },
+        structuralOutput,
+        callbacks,
+        signal,
       )
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
@@ -4790,7 +4878,7 @@ async function runResumingArchitectCycle(
             },
           }
 
-      architectOutput = requireArchitectOutput(
+      const structuralOutput = requireArchitectOutput(
         await pipeline.streamArchitect(
           architectInput,
           callbacks,
@@ -4798,6 +4886,37 @@ async function runResumingArchitectCycle(
           signal,
         ),
         foundationVersion,
+      )
+      if (foundationVersion === 2) {
+        const durableStructure = bookBibleDraftStore.readProgress(summary.path, draftIndex)
+        if (!durableStructure) {
+          throw new Error(`Draft ${draftIndex} progress disappeared before synopsis generation`)
+        }
+        assertArchitectCheckpointCandidateMatches(
+          requireCompleteArchitectStructuralCheckpointCandidate(durableStructure),
+          structuralOutput.content,
+        )
+      }
+      architectOutput = await completeArchitectOutputWithSynopsis(
+        pipeline,
+        {
+          bookTitle: summary.bookTitle,
+          genre: summary.genre,
+          platform: summary.platform,
+          ...(summary.synopsis?.trim()
+            ? { currentSynopsis: summary.synopsis.trim() }
+            : {}),
+        },
+        structuralOutput,
+        callbacks,
+        signal,
+        'schemaVersion' in progress
+          && !progress.stalled
+          && ARCHITECT_FIELDS_V2.every(
+            (field) => progress.sections[field].status === 'complete',
+          )
+          ? progress.synopsisSubmission
+          : undefined,
       )
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
@@ -5012,6 +5131,18 @@ function buildArchitectProgressCallbacks(
 ): ArchitectSectionCallbacks {
   let lastPartialWriteMs = 0
   return {
+    onSynopsisComplete: (submission) => {
+      const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
+      if (!progress || !('schemaVersion' in progress)) {
+        throw new Error('Synopsis checkpoint is only valid for a Foundation V2 draft')
+      }
+      bookBibleDraftStore.updateProgress(bookRoot, draftIndex, {
+        activeField: null,
+        rawPartial: '',
+        trimmedPartial: '',
+        synopsisSubmission: SynopsisSubmissionSchema.parse(submission),
+      })
+    },
     onSectionComplete: (checkpoint) => {
       const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
       if (!progress) return
@@ -5162,10 +5293,16 @@ function requireArchitectOutput(
     if (value.foundationVersion !== 2) {
       throw new Error('ArchitectAgent returned V1 output for a V2 book')
     }
-    const draft = FoundationDraftV2Schema.parse(value.draft)
-    const synopsisSubmission = SynopsisSubmissionSchema.parse({
-      text: value.synopsis,
-      coverage: value.synopsisCoverage,
+    const returnedDraft = FoundationDraftV2Schema.parse(value.draft)
+    // Architect owns structure only. Strip any synopsis emitted by an older
+    // combined prompt so the independently routed Synopsis agent is always the
+    // sole source of reader-facing copy.
+    const draft = FoundationDraftV2Schema.parse({
+      schemaVersion: 2,
+      story_frame: returnedDraft.story_frame,
+      volume_map: returnedDraft.volume_map,
+      codex_entries: returnedDraft.codex_entries,
+      pending_hooks: returnedDraft.pending_hooks,
     })
     const storyFrameDocument = StoryFrameDocumentV2Schema.parse(value.storyFrameDocument)
     const parsedStoryFrame = parseStoryFrameDocumentV2(draft.story_frame)
@@ -5178,7 +5315,6 @@ function requireArchitectOutput(
       || requireOutputString(value.pendingHooks, 'pendingHooks') !== draft.pending_hooks
       || JSON.stringify(value.codexEntries) !== JSON.stringify(draft.codex_entries)
       || JSON.stringify(storyFrameDocument) !== JSON.stringify(parsedStoryFrame.document)
-      || synopsisSubmission.text.trim() !== draft.synopsis?.trim()
     ) {
       throw new Error('ArchitectAgent V2 output and canonical draft disagree')
     }
@@ -5302,7 +5438,7 @@ function canonicalizeV2FoundationForCheckpointCompare(
   })
 }
 
-function requireCompleteArchitectCheckpointCandidate(
+function requireCompleteArchitectStructuralCheckpointCandidate(
   progress: DraftProgress,
 ): BookBibleDraftContent {
   if ('schemaVersion' in progress) {
@@ -5314,9 +5450,6 @@ function requireCompleteArchitectCheckpointCandidate(
         `Architect checkpoints incomplete before folding: ${incomplete.join(', ')}`,
       )
     }
-    if (!progress.synopsisSubmission) {
-      throw new Error('Architect synopsis checkpoint is incomplete before folding')
-    }
     let codexEntries: unknown
     try {
       codexEntries = JSON.parse(progress.sections.codexEntries.content)
@@ -5325,7 +5458,6 @@ function requireCompleteArchitectCheckpointCandidate(
     }
     return FoundationDraftV2Schema.parse({
       schemaVersion: 2,
-      synopsis: progress.synopsisSubmission.text.trim(),
       story_frame: progress.sections.storyFrame.content,
       volume_map: progress.sections.volumeMap.content,
       codex_entries: codexEntries,
@@ -5347,6 +5479,23 @@ function requireCompleteArchitectCheckpointCandidate(
     roles: progress.sections.roles.content,
     bookRules: progress.sections.bookRules.content,
     pendingHooks: progress.sections.pendingHooks.content,
+  })
+}
+
+function requireCompleteArchitectCheckpointCandidate(
+  progress: DraftProgress,
+): BookBibleDraftContent {
+  const structure = requireCompleteArchitectStructuralCheckpointCandidate(progress)
+  if (!('schemaVersion' in progress)) return structure
+  if (!progress.synopsisSubmission) {
+    throw new Error('Synopsis checkpoint is incomplete before folding')
+  }
+  if (!isFoundationV2Content(structure)) {
+    throw new Error('Foundation V2 progress produced a V1 checkpoint candidate')
+  }
+  return FoundationDraftV2Schema.parse({
+    ...structure,
+    synopsis: progress.synopsisSubmission.text.trim(),
   })
 }
 

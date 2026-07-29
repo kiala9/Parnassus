@@ -15,7 +15,6 @@ import type {
   SynopsisCoverage,
   SynopsisSubmission,
   StoryFrameDocumentV2,
-  VolumeMapVolumeV1,
 } from "@muses/writing-contracts";
 import {
   ArchitectCodexEntriesSchema,
@@ -48,7 +47,6 @@ import {
   foundationAssemblyToValidationResult,
   renderToolOutcome,
   runTool,
-  submitSynopsisTool,
   toPiAiTool,
   type ArchitectSectionName,
   type FoundationDraftParts,
@@ -66,7 +64,7 @@ import {
   serializeVolumeMapDocument,
 } from "@muses/writing-formats";
 import { loadPrompt, type LoadedPrompt } from "@muses/writing-prompts";
-import { BaseAgent, extractJsonObject, extractSection } from "./base.js";
+import { BaseAgent, extractSection } from "./base.js";
 import {
   SectionBoundaryDetector,
   type EditableField,
@@ -109,23 +107,6 @@ export interface ArchitectInput {
   readonly foundationVersion?: ArchitectFoundationVersion;
 }
 
-/**
- * Reader-facing synopsis revision input. It intentionally contains only the
- * selected revision's public, opening-facing material: no brief, chat history,
- * secret codex entries, ending objective, later-volume irreversible events, or
- * pending-hook payoff answers.
- */
-export interface ArchitectSynopsisInput {
-  readonly bookTitle: string;
-  readonly genre: string;
-  readonly platform: string;
-  readonly currentSynopsis?: string;
-  readonly instruction?: string;
-  readonly storyFrameDocument: StoryFrameDocumentV2;
-  readonly openingVolume: VolumeMapVolumeV1;
-  readonly codexEntries: ArchitectCodexEntries;
-}
-
 export interface ArchitectOutputBase {
   readonly storyFrame: string;
   readonly volumeMap: string;
@@ -147,8 +128,8 @@ export interface ArchitectOutputV1 extends ArchitectOutputBase {
  */
 export interface ArchitectOutputV2 extends ArchitectOutputBase {
   readonly foundationVersion: 2;
-  readonly synopsis: string;
-  /** Present on fresh Agent output; omitted from persisted reviewer projections. */
+  /** Legacy combined-protocol compatibility; new Architect runs omit both. */
+  readonly synopsis?: string;
   readonly synopsisCoverage?: SynopsisCoverage;
   readonly codexEntries: ArchitectCodexEntries;
   readonly storyFrameDocument: StoryFrameDocumentV2;
@@ -197,7 +178,7 @@ export interface ArchitectResumeInput {
  */
 export interface ArchitectResumeInputV2 {
   readonly completedSections: Readonly<Partial<Record<EditableField, string>>>;
-  /** Required to replay an already accepted submit_story_frame call. */
+  /** Legacy combined-protocol compatibility; structural replay no longer needs it. */
   readonly synopsisSubmission?: SynopsisSubmission;
 }
 
@@ -407,7 +388,6 @@ interface AcceptedSection {
   readonly text: string;
   readonly entries?: ArchitectCodexEntries;
   readonly storyFrameDocument?: StoryFrameDocumentV2;
-  readonly synopsisSubmission?: SynopsisSubmission;
 }
 
 function acceptedSectionOf(
@@ -424,13 +404,12 @@ function acceptedSectionOf(
   if (section === "story_frame") {
     const submission = StoryFrameSubmissionSchema.parse(rawArgs);
     const toolValue = value as {
-      readonly synopsis: string;
+      readonly synopsis?: string;
       readonly storyFrame: string;
     };
     return {
       text: toolValue.storyFrame,
       storyFrameDocument: submission.storyFrameDocument,
-      synopsisSubmission: submission.synopsis,
     };
   }
   return { text: value as string };
@@ -478,16 +457,13 @@ function storyFrameTargetForPath(path: string): StoryFrameSemanticTarget | undef
 function replayArgsForSection(
   section: ArchitectSectionName,
   text: string,
-  synopsisSubmission?: SynopsisSubmission,
 ): Record<string, unknown> | undefined {
   try {
     switch (section) {
       case "story_frame": {
-        if (!synopsisSubmission) return undefined;
         const document = parseStoryFrameDocumentV2(text).document;
         if (!isCompleteStoryFrameDocument(document)) return undefined;
         return {
-          synopsis: synopsisSubmission,
           storyFrameDocument: document,
         };
       }
@@ -524,11 +500,7 @@ function replayCompletedSections(
   for (const section of ARCHITECT_SECTION_ORDER) {
     const text = resume.completedSections[V2_FIELD_BY_SECTION[section]];
     if (text === undefined || text.trim().length === 0) continue;
-    const args = replayArgsForSection(
-      section,
-      text,
-      section === "story_frame" ? resume.synopsisSubmission : undefined,
-    );
+    const args = replayArgsForSection(section, text);
     if (!args) continue;
 
     const toolName = TOOL_NAME_BY_SECTION[section];
@@ -536,7 +508,6 @@ function replayCompletedSections(
       ? args["entries"]
       : section === "story_frame"
         ? {
-            synopsis: (args["synopsis"] as SynopsisSubmission).text,
             storyFrame: text,
           }
         : text;
@@ -574,7 +545,6 @@ function assembleV2Output(
   const pendingHooks = accepted.get("pending_hooks");
   if (
     !storyFrame?.storyFrameDocument
-    || !storyFrame.synopsisSubmission
     || !volumeMap
     || !codex?.entries
     || !pendingHooks
@@ -591,7 +561,6 @@ function assembleV2Output(
 
   const draft = FoundationDraftV2Schema.parse({
     schemaVersion: 2,
-    synopsis: storyFrame.synopsisSubmission.text.trim(),
     story_frame: storyFrame.text,
     volume_map: volumeMap.text,
     codex_entries: codexEntries,
@@ -600,8 +569,6 @@ function assembleV2Output(
 
   return {
     foundationVersion: 2,
-    synopsis: storyFrame.synopsisSubmission.text.trim(),
-    synopsisCoverage: storyFrame.synopsisSubmission.coverage,
     storyFrame: storyFrame.text,
     volumeMap: volumeMap.text,
     pendingHooks: pendingHooks.text,
@@ -621,15 +588,6 @@ function renderV2SectionDocument(
   return ARCHITECT_SECTION_ORDER.flatMap((section) => {
     const part = accepted.get(section);
     if (!part) return [];
-    if (section === "story_frame" && part.synopsisSubmission) {
-      return [
-        `=== SECTION: ${section} ===`,
-        "=== SYNOPSIS ===",
-        JSON.stringify(part.synopsisSubmission, null, 2),
-        "=== STORY_FRAME ===",
-        part.text,
-      ];
-    }
     return [`=== SECTION: ${section} ===`, part.text];
   }).join("\n");
 }
@@ -725,109 +683,6 @@ export function extractCodexEntriesJson(text: string): string {
   return trimmed;
 }
 
-type PublicSynopsisCodexEntry = Readonly<Record<string, unknown>>;
-
-function compactPublicSynopsisCodex(
-  entries: ArchitectCodexEntries,
-): readonly PublicSynopsisCodexEntry[] {
-  return entries.flatMap((entry): PublicSynopsisCodexEntry[] => {
-    const base = {
-      kind: entry.kind,
-      name: entry.name,
-      ...(entry.description?.trim()
-        ? { description: entry.description.trim() }
-        : {}),
-    };
-    switch (entry.kind) {
-      case "character":
-        return [{
-          ...base,
-          role: entry.data.role,
-          ...(entry.data.motivation?.surface.trim()
-            ? { surfaceMotivation: entry.data.motivation.surface.trim() }
-            : {}),
-          ...(entry.data.weaknesses && entry.data.weaknesses.length > 0
-            ? { weaknesses: entry.data.weaknesses }
-            : {}),
-        }];
-      case "world_rule":
-        return [{
-          ...base,
-          ruleType: entry.data.ruleType,
-          scope: entry.data.scope,
-          constraints: entry.data.constraints,
-          ...(entry.data.raw?.trim() ? { raw: entry.data.raw.trim() } : {}),
-        }];
-      case "cheat":
-        return [{
-          ...base,
-          cheatType: entry.data.cheatType,
-          abilities: entry.data.abilities,
-          usageConstraints: entry.data.usageConstraints,
-          ...(entry.data.sideEffects && entry.data.sideEffects.length > 0
-            ? { sideEffects: entry.data.sideEffects }
-            : {}),
-        }];
-      case "glossary":
-        return [{ ...base, fields: entry.data.fields }];
-      case "secret":
-        return [];
-    }
-  });
-}
-
-function buildSynopsisUserMessage(input: ArchitectSynopsisInput): string {
-  const openingStoryFrame = input.storyFrameDocument.cards.filter(
-    (card) => card.id !== "ending_objective",
-  );
-  const openingVolume = {
-    id: input.openingVolume.id,
-    title: input.openingVolume.title,
-    theme: input.openingVolume.theme,
-    emotionalArc: input.openingVolume.emotionalArc,
-    objective: input.openingVolume.objective,
-    keyResults: input.openingVolume.keyResults,
-    bridgePromise: input.openingVolume.bridgePromise,
-  };
-  const publicCodex = compactPublicSynopsisCodex(input.codexEntries);
-  return [
-    `请只为《${input.bookTitle}》${input.currentSynopsis?.trim() ? "修订" : "生成"}一段可直接上架的中文网文简介。`,
-    "",
-    "## 书籍元信息",
-    `- 书名：${input.bookTitle}`,
-    `- 题材：${input.genre}`,
-    `- 平台：${input.platform}`,
-    "",
-    "## 当前选中 Bible revision 的开篇 Story Frame",
-    "以下只含前三张公开卡；不要补写终局答案。",
-    JSON.stringify(openingStoryFrame, null, 2),
-    "",
-    "## 第一卷开篇材料",
-    "只把它当作简介的开篇事实来源；不要逐条复述卷纲。",
-    JSON.stringify(openingVolume, null, 2),
-    "",
-    "## 可公开 Codex 摘要",
-    "secret 条目、隐藏动机与未知信息已被系统剔除。不要推测或补写被剔除内容。",
-    publicCodex.length > 0 ? JSON.stringify(publicCodex, null, 2) : "(无可公开条目)",
-    ...(input.currentSynopsis?.trim()
-      ? [
-          "",
-          "## 当前简介（本次修订基线）",
-          input.currentSynopsis.trim(),
-        ]
-      : []),
-    ...(input.instruction?.trim()
-      ? [
-          "",
-          "## 作者本次要求",
-          input.instruction.trim(),
-        ]
-      : []),
-    "",
-    "只调用 submit_synopsis。coverage 四项必须逐字复制 text 中的连续原句；不要提交 Story Frame、卷纲、Codex 或伏笔。",
-  ].join("\n");
-}
-
 export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
   override readonly name: AgentName = "architect";
 
@@ -847,201 +702,6 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
   /** Default loadOwnPrompt unused for versioned architect — prefer loadPromptForVersion. */
   protected override loadOwnPrompt(): LoadedPrompt {
     return this.loadPromptForVersion(1);
-  }
-
-  protected loadSynopsisPrompt(): LoadedPrompt {
-    return loadPrompt(
-      {
-        agent: this.name,
-        version: this.promptVersion,
-        language: this.language,
-        domain: this.domain,
-      },
-      { fileName: "architect-synopsis" },
-    );
-  }
-
-  /**
-   * Generate one reader-facing synopsis from the selected Bible revision.
-   *
-   * This is deliberately not a mode flag on `invokeStreaming`: the foundation
-   * prompt has a four-tool completion contract, so reusing it would spend three
-   * unrelated rounds and let a synopsis-only instruction fight the system
-   * prompt. A distinct entry point makes the one-tool boundary enforceable.
-   */
-  async invokeSynopsis(
-    input: ArchitectSynopsisInput,
-    ctx: AgentContext,
-  ): Promise<SynopsisSubmission> {
-    const prompt = this.loadSynopsisPrompt();
-    const messages: AgentMessage[] = [
-      { role: "system", content: prompt.systemPrompt },
-      { role: "user", content: buildSynopsisUserMessage(input) },
-    ];
-    const api = ctx.runtime.cachePricing?.(ctx.route)?.api;
-    if (api !== undefined && !apiSupportsTools(api)) {
-      return this.invokeSynopsisTextFallback(messages, ctx);
-    }
-
-    let lastFailureDetail = "";
-    const validateSubmission = (rawArgs: unknown) => {
-      const outcome = runTool(submitSynopsisTool, rawArgs);
-      if (!outcome.ok) {
-        lastFailureDetail = renderToolOutcome(outcome);
-      }
-      return outcome;
-    };
-
-    const result = await runToolLoop({
-      runtime: ctx.runtime,
-      request: {
-        agent: this.name,
-        stage: ctx.stage,
-        bookId: ctx.bookId,
-        ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
-        messages,
-        route: ctx.route,
-        tools: [toPiAiTool(submitSynopsisTool)],
-        ...(ctx.signal ? { signal: ctx.signal } : {}),
-      },
-      executeTool: (call) => {
-        if (call.name !== submitSynopsisTool.name) {
-          return {
-            ok: false,
-            content: `ERROR: only ${submitSynopsisTool.name} is available`,
-          };
-        }
-        const outcome = validateSubmission(call.arguments);
-        return {
-          ok: outcome.ok,
-          content: renderToolOutcome(outcome),
-        };
-      },
-      termination: "finish-tool",
-      finishToolName: submitSynopsisTool.name,
-      maxRounds: 6,
-      maxToolErrors: 2,
-      maxValidationNudges: 2,
-      textOnlyTolerance: 2,
-      validateFinal: (_content, trace) => {
-        const call = trace.rounds
-          .at(-1)
-          ?.toolCalls.find((candidate) => candidate.name === submitSynopsisTool.name);
-        if (!call) {
-          return {
-            status: "nudge" as const,
-            message: `必须调用 ${submitSynopsisTool.name}，不要只输出文字。`,
-          };
-        }
-        const outcome = validateSubmission(call.args);
-        if (outcome.ok) return { status: "pass" as const };
-        return {
-          status: "nudge" as const,
-          message: [
-            "这段还不能作为网文简介收下。按下面的工具校验逐项修正后，重新调用 submit_synopsis：",
-            renderToolOutcome(outcome),
-          ].join("\n"),
-        };
-      },
-      onThinkingDelta: (delta) => {
-        ctx.onAgentDelta?.({
-          agent: this.name,
-          stage: ctx.stage,
-          kind: "thinking",
-          delta,
-        });
-      },
-      onToolCallDelta: (event) => {
-        if (event.rawDelta.length === 0) return;
-        ctx.onAgentDelta?.({
-          agent: this.name,
-          stage: ctx.stage,
-          kind: "text",
-          delta: event.rawDelta,
-        });
-      },
-    }).catch((error: unknown) => {
-      if (lastFailureDetail.length === 0 || !(error instanceof Error)) throw error;
-      throw new Error(`${error.message} — 最后一次简介校验失败：\n${lastFailureDetail}`);
-    });
-
-    const outcome = validateSubmission(result.finishToolResult);
-    if (!outcome.ok) {
-      throw new Error(`Architect synopsis validation failed:\n${renderToolOutcome(outcome)}`);
-    }
-    return outcome.value;
-  }
-
-  private async invokeSynopsisTextFallback(
-    initialMessages: readonly AgentMessage[],
-    ctx: AgentContext,
-  ): Promise<SynopsisSubmission> {
-    const messages: AgentMessage[] = [...initialMessages];
-    let lastFailureDetail = "";
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
-      const textDeltas: string[] = [];
-      const result = await ctx.runtime.stream(
-        {
-          agent: this.name,
-          stage: ctx.stage,
-          bookId: ctx.bookId,
-          ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
-          messages,
-          route: ctx.route,
-          ...(ctx.signal ? { signal: ctx.signal } : {}),
-        },
-        {
-          onTextDelta: (delta) => {
-            textDeltas.push(delta);
-            ctx.onAgentDelta?.({
-              agent: this.name,
-              stage: ctx.stage,
-              kind: "text",
-              delta,
-            });
-          },
-          onThinkingDelta: (delta) => {
-            ctx.onAgentDelta?.({
-              agent: this.name,
-              stage: ctx.stage,
-              kind: "thinking",
-              delta,
-            });
-          },
-        },
-      );
-      const raw = result.content.length > 0 ? result.content : textDeltas.join("");
-      let args: unknown;
-      try {
-        args = extractJsonObject(raw);
-      } catch (error) {
-        lastFailureDetail = error instanceof Error ? error.message : String(error);
-        messages.push(
-          { role: "assistant", content: raw },
-          {
-            role: "user",
-            content: "输出不是可解析的 JSON。只输出 submit_synopsis 参数对象，不加 Markdown 或说明文字。",
-          },
-        );
-        continue;
-      }
-      const outcome = runTool(submitSynopsisTool, args);
-      if (outcome.ok) return outcome.value;
-      lastFailureDetail = renderToolOutcome(outcome);
-      messages.push(
-        { role: "assistant", content: raw },
-        {
-          role: "user",
-          content: [
-            "这段还不能作为网文简介收下。按下面的校验修正后，只输出新的 JSON 对象：",
-            lastFailureDetail,
-          ].join("\n"),
-        },
-      );
-    }
-    throw new Error(
-      `Architect synopsis text fallback exhausted after 3 attempts: ${lastFailureDetail}`,
-    );
   }
 
   protected override buildUserMessage(
@@ -1068,7 +728,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       lines.push(
         ``,
         `## 作者简介种子（高优先级创作意图）`,
-        `以下文字是作者亲自确认的公开简介参考。保留其书名解释、核心危机、金手指与钩子意图；可以优化表达，但不要把它当作普通聊天素材覆盖掉。`,
+        `以下文字是作者亲自确认的创作意图参考。用其中的书名解释、核心危机、能力机制与钩子约束内部结构，但不要改写、续写或返回作品简介；公开文案由独立 Synopsis Agent 负责。`,
         input.synopsis,
       );
     }
@@ -1360,9 +1020,6 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       callbacks.onSectionComplete({
         field: V2_FIELD_BY_SECTION[section],
         content: accepted.get(section)!.text,
-        ...(section === "story_frame"
-          ? { synopsisSubmission: accepted.get(section)!.synopsisSubmission }
-          : {}),
       });
       return { ok: true, content: renderToolOutcome(outcome) };
     };
@@ -1545,21 +1202,10 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       );
     }
 
-    let synopsisSubmission: SynopsisSubmission;
-    let storyFrame: string;
-    try {
-      const parsed = parseTextStoryFrameSubmission(storyFrameSection);
-      synopsisSubmission = parsed.synopsis;
-      storyFrame = parsed.storyFrame;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      throw new Error(`ArchitectAgent: synopsis/story_frame envelope failed: ${msg}`);
-    }
-
     let storyFrameDocument: StoryFrameDocumentV2;
     let storyFrameCanonical: string;
     try {
-      const parsed = parseStoryFrameDocumentV2(storyFrame);
+      const parsed = parseStoryFrameDocumentV2(storyFrameSection);
       if (
         "incomplete" in parsed.document
         && (parsed.document as { incomplete?: boolean }).incomplete
@@ -1574,7 +1220,7 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       storyFrameCanonical =
         parsed.canonical && parsed.canonical.length > 0
           ? parsed.canonical
-          : storyFrame;
+          : storyFrameSection;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       throw new Error(`ArchitectAgent: story_frame parse failed: ${msg}`);
@@ -1604,7 +1250,6 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     // draft via contract schema (single source of truth for FoundationDraftV2 shape)
     const draft = FoundationDraftV2Schema.parse({
       schemaVersion: 2,
-      synopsis: synopsisSubmission.text.trim(),
       story_frame: storyFrameCanonical,
       volume_map: volumeMapCanonical,
       codex_entries: codexEntries,
@@ -1613,8 +1258,6 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
 
     return {
       foundationVersion: 2,
-      synopsis: synopsisSubmission.text.trim(),
-      synopsisCoverage: synopsisSubmission.coverage,
       storyFrame: storyFrameCanonical,
       volumeMap: volumeMapCanonical,
       pendingHooks: pendingHooksCanonical,
@@ -1624,37 +1267,6 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
       rawResponse: raw,
     };
   }
-}
-
-const TEXT_SYNOPSIS_MARKER = "=== SYNOPSIS ===";
-const TEXT_STORY_FRAME_MARKER = "=== STORY_FRAME ===";
-
-/**
- * Text-only fallback keeps Foundation V2 at four SECTIONs while carrying the
- * synopsis beside the Story Frame inside the first section.
- */
-function parseTextStoryFrameSubmission(raw: string): {
-  readonly synopsis: SynopsisSubmission;
-  readonly storyFrame: string;
-} {
-  const synopsisStart = raw.indexOf(TEXT_SYNOPSIS_MARKER);
-  const storyFrameStart = raw.indexOf(TEXT_STORY_FRAME_MARKER);
-  if (synopsisStart !== 0 || storyFrameStart <= TEXT_SYNOPSIS_MARKER.length) {
-    throw new Error(
-      `story_frame must start with ${TEXT_SYNOPSIS_MARKER}, followed by synopsis JSON and ${TEXT_STORY_FRAME_MARKER}`,
-    );
-  }
-  const synopsisJson = raw
-    .slice(TEXT_SYNOPSIS_MARKER.length, storyFrameStart)
-    .trim();
-  const storyFrame = raw
-    .slice(storyFrameStart + TEXT_STORY_FRAME_MARKER.length)
-    .trim();
-  if (!storyFrame) throw new Error("Story Frame body is empty");
-  const synopsis = StoryFrameSubmissionSchema.shape.synopsis.parse(
-    JSON.parse(synopsisJson) as unknown,
-  );
-  return { synopsis, storyFrame };
 }
 
 /**

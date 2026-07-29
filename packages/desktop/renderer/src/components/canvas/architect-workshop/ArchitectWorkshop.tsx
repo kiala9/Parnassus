@@ -221,7 +221,8 @@ function storyFrameMarkerPresentation(
 
 const SYNOPSIS_SOURCE_LABELS: Readonly<Record<SynopsisVersionSource, string>> = {
   author: '作者',
-  architect: 'Architect',
+  synopsis: 'Synopsis',
+  architect: 'Architect（旧）',
   legacy: '旧版迁移',
   restore: '历史恢复',
 }

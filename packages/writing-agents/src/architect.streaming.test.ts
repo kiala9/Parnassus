@@ -3,7 +3,7 @@ import type { AgentContext, AgentDelta, AgentRuntime, AgentRuntimeRequest } from
 import {
   encodeStoryFrameDocumentV2,
 } from '@muses/writing-formats'
-import type { StoryFrameDocumentV2, SynopsisSubmission } from '@muses/writing-contracts'
+import type { StoryFrameDocumentV2 } from '@muses/writing-contracts'
 import {
   ArchitectAgent,
   isArchitectOutputV2,
@@ -210,16 +210,6 @@ const hooksV2 = `| hook_id | description | type | status | startChapter | lastAd
 | H003 | 债 | debt | planted | 0 | 0 | 还清 | near-term | false |  |
 `
 
-const synopsisV2: SynopsisSubmission = {
-  text: '《雪尽处》说的是沈砚追查灭门旧案时，必须一路走到旧秩序的尽头，才可能看见被大雪掩埋的真相。他被迫效忠的门派正是疑凶藏身之处，每查近一步，都会把仅存同门和自己的退路押上赌桌。唯一能帮他的，是一册会在谎言附近浮出残缺墨迹的旧案簿：它不能直接给出答案，却能把互相矛盾的证词钉在同一页上。可案簿每显出一条线索，沈砚就会遗忘一段与死者有关的记忆。当他终于发现最后一页写着自己的名字，他必须在真相彻底现形之前决定，究竟要救下仍活着的人，还是找回那个可能根本不值得纪念的自己。',
-  coverage: {
-    titleExplanation: '走到旧秩序和大雪掩埋真相的尽头，解释书名',
-    crisis: '追查门派内的灭门真凶会危及自己和仅存同门',
-    cheatMechanism: '旧案簿能标记谎言与矛盾证词，但会夺走相关记忆',
-    hook: '最后一页为何写着沈砚的名字，以及他最终会选择谁',
-  },
-}
-
 function completeV2Output(): string {
   const codex = [
     majorV2('codex:character:shen', '沈砚', 'protagonist'),
@@ -228,9 +218,6 @@ function completeV2Output(): string {
   ]
   return [
     '=== SECTION: story_frame ===',
-    '=== SYNOPSIS ===',
-    JSON.stringify(synopsisV2, null, 2),
-    '=== STORY_FRAME ===',
     encodeStoryFrameDocumentV2(storyFrameDocV2),
     '=== SECTION: volume_map ===',
     volumeMapV2,

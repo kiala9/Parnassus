@@ -53,14 +53,13 @@ beforeEach(() => {
 });
 
 describe("SettingsRoutingPage (muse-card read path)", () => {
-  it("renders one card per routable agent (8), each muse name shown", async () => {
+  it("renders one card per routable agent, including the independent synopsis route", async () => {
     render(<SettingsRoutingPage />);
     expect(await screen.findByText("厄拉托")).toBeInTheDocument();
-    for (const muse of ["卡利俄佩", "波吕许谟尼亚", "克利俄", "墨尔波墨涅", "忒耳普西科瑞", "欧忒耳佩", "乌拉尼亚"]) {
+    for (const muse of ["卡利俄佩", "塔利亚", "波吕许谟尼亚", "克利俄", "墨尔波墨涅", "忒耳普西科瑞", "欧忒耳佩", "乌拉尼亚"]) {
       expect(screen.getByText(muse)).toBeInTheDocument();
     }
-    // 塔利亚 (composer) is no longer a routable card.
-    expect(screen.queryByText("塔利亚")).toBeNull();
+    expect(screen.getByText("Synopsis")).toBeInTheDocument();
   });
 
   it("technical agents with empty muse show agent key as card header", async () => {

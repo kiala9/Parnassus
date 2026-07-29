@@ -853,6 +853,7 @@ vi.mock('@muses/writing-agents', () => {
 
   return {
     ArchitectAgent: makeAgent('architect'),
+    SynopsisAgent: makeAgent('synopsis'),
     PlannerAgent: makeAgent('planner'),
     ComposerAgent: makeAgent('composer'),
     WriterAgent: makeAgent('writer'),
@@ -1107,6 +1108,7 @@ describe('bookManager', () => {
     })
     expect(testState.registryInstances.at(-1)?.registeredNames).toEqual([
       'architect',
+      'synopsis',
       'planner',
       'composer',
       'writer',

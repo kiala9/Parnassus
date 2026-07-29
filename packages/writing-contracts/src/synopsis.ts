@@ -4,7 +4,7 @@ export const SYNOPSIS_TARGET_MIN_CHARS = 200;
 export const SYNOPSIS_TARGET_MAX_CHARS = 400;
 
 /**
- * Evidence returned by Architect together with reader-facing synopsis prose.
+ * Evidence returned by Synopsis together with reader-facing synopsis prose.
  * The evidence is validation metadata, not a second synopsis body.
  */
 export const SynopsisCoverageSchema = z
@@ -34,6 +34,8 @@ export type SynopsisPhase = z.infer<typeof SynopsisPhaseSchema>;
 
 export const SynopsisVersionSourceSchema = z.enum([
   "author",
+  "synopsis",
+  /** Legacy value kept so existing books remain readable after agent decoupling. */
   "architect",
   "legacy",
   "restore",
@@ -56,7 +58,7 @@ export const SynopsisVersionSchema = z
 export type SynopsisVersion = z.infer<typeof SynopsisVersionSchema>;
 
 /**
- * A post-Chapter-1 Architect candidate. It is not part of the canonical
+ * A post-Chapter-1 Synopsis candidate. It is not part of the canonical
  * version chain until explicitly accepted.
  */
 export const SynopsisProposalSchema = z
@@ -131,7 +133,7 @@ export const SynopsisStateSchema = z
     ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "a published synopsis phase requires non-empty active text",
+        message: "a published synopsis phase requires non-empty synopsis text",
         path: ["activeVersion"],
       });
     }

@@ -16,7 +16,6 @@ import {
   scriptedRuntime,
   storyFrameDocV2,
   storyFrameSubmission,
-  synopsisSubmission,
   toolCall,
   volume,
   volumeMapParams,
@@ -56,7 +55,6 @@ async function resumeWith(
     rec.callbacks,
     {
       completedSections,
-      ...(completedSections.storyFrame ? { synopsisSubmission } : {}),
     },
   );
   return { output, rec, runtime };
@@ -134,7 +132,7 @@ describe("architect V2 tool-path resume", () => {
     expect(output.volumeMap).toBe(volumeMapText());
     expect(output.storyFrameDocument).toEqual(storyFrameDocV2);
     expect(output.draft.story_frame).toBe(storyFrameText());
-    expect(output.synopsis).toBe(synopsisSubmission.text);
+    expect(output.synopsis).toBeUndefined();
   });
 
   it("regenerates an interrupted section whole instead of stitching text", async () => {

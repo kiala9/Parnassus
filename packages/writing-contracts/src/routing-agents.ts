@@ -9,6 +9,7 @@ import type { ChapterTag } from "./routing.js";
 export const ROUTABLE_AGENTS = [
   "writer",
   "architect",
+  "synopsis",
   "reviser",
   "extractor",
   "reconciler",
@@ -42,6 +43,12 @@ export const AGENT_META: Record<(typeof ROUTABLE_AGENTS)[number], AgentMeta> = {
     role: "Architect",
     desc: "章节结构与故事架构规划",
     tone: "oklch(0.60 0.13 250)",
+  },
+  synopsis: {
+    muse: "塔利亚",
+    role: "Synopsis",
+    desc: "面向读者的作品简介与卖点文案",
+    tone: "oklch(0.64 0.15 35)",
   },
   reviser: {
     muse: "波吕许谟尼亚",

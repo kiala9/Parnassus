@@ -76,12 +76,13 @@ export const StoryFrameDocumentV2Schema = z
 export type StoryFrameDocumentV2 = z.infer<typeof StoryFrameDocumentV2Schema>;
 
 /**
- * First Architect delivery: reader-facing synopsis and internal Story Frame
- * are generated together but remain separate semantic documents.
+ * Architect's Story Frame delivery. `synopsis` remains optional only so
+ * interrupted drafts from the former combined protocol can still resume; new
+ * generation assigns reader-facing copy to the standalone Synopsis agent.
  */
 export const StoryFrameSubmissionSchema = z
   .object({
-    synopsis: SynopsisSubmissionSchema,
+    synopsis: SynopsisSubmissionSchema.optional(),
     storyFrameDocument: StoryFrameDocumentV2Schema,
   })
   .strict();

@@ -124,6 +124,18 @@ describe("submit_volume_map", () => {
 });
 
 describe("submit_story_frame", () => {
+  it("accepts a Story Frame without asking Architect to write synopsis copy", () => {
+    const outcome = runTool(submitStoryFrameTool, {
+      storyFrameDocument: storyFrame,
+    });
+
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.value).toEqual({
+      storyFrame: encodeStoryFrameDocumentV2(storyFrame),
+    });
+  });
+
   it("产出的 canonical sentinel-v2 文本往返不丢字段", () => {
     const outcome = runTool(submitStoryFrameTool, storyFrameSubmission);
     expect(outcome.ok).toBe(true);

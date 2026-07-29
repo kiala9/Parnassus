@@ -2,7 +2,7 @@ import { ROUTABLE_AGENTS } from "@muses/writing-contracts";
 
 /**
  * Agents shown in the routing UI (Settings page + composer chip). Sourced
- * from the shared ROUTABLE_AGENTS constant — writer / architect / reviser /
+ * from the shared ROUTABLE_AGENTS constant — writer / architect / synopsis / reviser /
  * extractor / reconciler / auditor / auditor-consistency (the continuity gate,
  * muse 摩涅莫绪涅) / planner / consolidator. `composer` is excluded because it
  * is a deterministic context-assembly step with no LLM call (see

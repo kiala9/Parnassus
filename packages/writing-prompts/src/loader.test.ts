@@ -18,6 +18,7 @@ describe("loadPrompt", () => {
     // 0.0.2: Foundation V2 (four SECTION + codex_entries + Story Frame sentinel-v2)
     // 0.1.0: output protocol replaced by four submit_* tool calls
     ["architect", "0.1.0"],
+    ["synopsis", "0.1.0"],
     ["planner", "0.0.1"],
     ["writer", "0.0.1"],
     // 0.0.2: exclusive-state facts (位于) take chapter-end semantics
@@ -70,30 +71,21 @@ describe("loadPrompt", () => {
     expect(loaded.systemPrompt).toMatch(/去重铁律/);
     expect(loaded.systemPrompt).toMatch(/character.*world_rule.*cheat.*glossary.*secret|五 kind|五类/);
     expect(loaded.systemPrompt).toContain("authorApproved");
-    for (const requirement of [
-      "解释书名",
-      "渲染核心危机",
-      "解释金手指",
-      "总结钩子",
-      "逐字复制一段连续原句",
-      "原作锚点",
-      "关键偏移",
-    ]) {
-      expect(loaded.systemPrompt).toContain(requirement);
-    }
+    expect(loaded.systemPrompt).toMatch(/独立 Synopsis Agent/);
+    expect(loaded.systemPrompt).toMatch(/禁止生成、改写或夹带.*简介/);
+    expect(loaded.systemPrompt).not.toContain("submit_synopsis");
+    expect(loaded.systemPrompt).not.toContain("synopsis.coverage");
   });
 
-  it("pins the synopsis-only prompt to story-first copy and four substantive elements", () => {
-    const loaded = loadPrompt(
-      {
-        agent: "architect",
-        language: "zh",
-        domain: "webnovel",
-        version: "0.1.0",
-      },
-      { fileName: "architect-synopsis" },
-    );
+  it("pins the standalone synopsis prompt to story-first copy and four substantive elements", () => {
+    const loaded = loadPrompt({
+      agent: "synopsis",
+      language: "zh",
+      domain: "webnovel",
+      version: "0.1.0",
+    });
 
+    expect(loaded.frontmatter.agent).toBe("synopsis");
     expect(loaded.systemPrompt).toContain("submit_synopsis");
     expect(loaded.systemPrompt).toMatch(/一段故事，不是一份设定说明/);
     expect(loaded.systemPrompt).toMatch(/四要素是正文硬内容，不是 coverage 标签/);
@@ -153,8 +145,8 @@ describe("loadPrompt", () => {
       expect(prompt).not.toContain(layout);
     }
     expect(prompt).toContain("=== SECTION: story_frame ===");
-    expect(prompt).toContain("=== SYNOPSIS ===");
-    expect(prompt).toContain("\"coverage\"");
+    expect(prompt).not.toContain("=== SYNOPSIS ===");
+    expect(prompt).not.toContain("\"coverage\"");
     // Semantic value choices the schema cannot make for the model must stay.
     expect(prompt).toContain("planted");
     expect(prompt).toMatch(/startChapter[\s\S]*0/);

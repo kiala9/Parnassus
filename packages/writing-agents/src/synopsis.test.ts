@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ArchitectCodexEntriesSchema } from "@muses/writing-contracts";
-import {
-  ArchitectAgent,
-  type ArchitectSynopsisInput as ArchitectSynopsisAgentInput,
-} from "./architect.js";
+import { SynopsisAgent, type SynopsisInput } from "./synopsis.js";
 import {
   makeContext,
   scriptedRuntime,
@@ -29,7 +26,7 @@ const GOOD_SUBMISSION = {
   },
 };
 
-function synopsisInput(): ArchitectSynopsisAgentInput {
+function synopsisInput(): SynopsisInput {
   const storyFrameDocument = {
     ...storyFrameDocV2,
     cards: storyFrameDocV2.cards.map((card) =>
@@ -41,7 +38,7 @@ function synopsisInput(): ArchitectSynopsisAgentInput {
           }
         : card,
     ),
-  } as ArchitectSynopsisAgentInput["storyFrameDocument"];
+  } as SynopsisInput["storyFrameDocument"];
   const openingVolume = {
     ...volumeMapParams.volumes[0]!,
     objective: "OPENING_OBJECTIVE",
@@ -102,21 +99,22 @@ function synopsisInput(): ArchitectSynopsisAgentInput {
   };
 }
 
-describe("ArchitectAgent.invokeSynopsis", () => {
-  it("uses one synopsis-only tool round and sends only public opening context", async () => {
+describe("SynopsisAgent", () => {
+  it("owns the synopsis identity and sends only public opening context", async () => {
     const runtime = scriptedRuntime([
       {
         toolCalls: [toolCall("submit_synopsis", GOOD_SUBMISSION)],
       },
     ]);
 
-    const output = await new ArchitectAgent().invokeSynopsis(
+    const output = await new SynopsisAgent().invoke(
       synopsisInput(),
       makeContext(runtime),
     );
 
     expect(output).toEqual(GOOD_SUBMISSION);
     expect(runtime.requests).toHaveLength(1);
+    expect(runtime.requests[0]!.agent).toBe("synopsis");
     expect(runtime.requests[0]!.tools?.map((tool) => tool.name)).toEqual([
       "submit_synopsis",
     ]);
@@ -146,7 +144,7 @@ describe("ArchitectAgent.invokeSynopsis", () => {
       },
     ]);
 
-    const output = await new ArchitectAgent().invokeSynopsis(
+    const output = await new SynopsisAgent().invoke(
       synopsisInput(),
       makeContext(runtime),
     );
@@ -164,7 +162,7 @@ describe("ArchitectAgent.invokeSynopsis", () => {
       { api: "legacy-text-api" },
     );
 
-    const output = await new ArchitectAgent().invokeSynopsis(
+    const output = await new SynopsisAgent().invoke(
       synopsisInput(),
       makeContext(runtime),
     );

@@ -36,6 +36,15 @@ type RegisteredHandler = (
 ) => Promise<unknown> | unknown
 
 type StreamCallbacks = {
+  onSynopsisComplete?: (submission: {
+    text: string
+    coverage: {
+      titleExplanation: string
+      crisis: string
+      cheatMechanism: string
+      hook: string
+    }
+  }) => void
   onSectionComplete: (checkpoint: {
     field: WorkshopSectionId
     content: string
@@ -247,6 +256,7 @@ function emitCompleteOutput(callbacks: StreamCallbacks, output: BookBibleDraftCo
 }
 
 function synopsisSubmissionFor(output: ArchitectOutputV2) {
+  if (!output.synopsis) throw new Error('fixture requires a synopsis')
   return {
     text: output.synopsis,
     coverage: output.synopsisCoverage ?? {
@@ -262,7 +272,6 @@ function emitCompleteV2Output(callbacks: StreamCallbacks, output: ArchitectOutpu
   callbacks.onSectionComplete({
     field: 'storyFrame',
     content: output.storyFrame,
-    synopsisSubmission: synopsisSubmissionFor(output),
   })
   callbacks.onSectionComplete({ field: 'volumeMap', content: output.volumeMap })
   callbacks.onSectionComplete({
@@ -567,6 +576,47 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
   })
 
+  it('routes full V2 generation through Synopsis after Architect and ignores Architect copy', async () => {
+    const architectOutput = completeV2Output()
+    const independentSynopsis = {
+      text: '独立 Synopsis Agent 生成的上架简介。',
+      coverage: {
+        titleExplanation: '独立 Synopsis Agent 生成的上架简介。',
+        crisis: '独立 Synopsis Agent 生成的上架简介。',
+        cheatMechanism: '独立 Synopsis Agent 生成的上架简介。',
+        hook: '独立 Synopsis Agent 生成的上架简介。',
+      },
+    }
+    const pipeline = makePipeline(
+      async (_input, callbacks) => {
+        emitCompleteV2Output(callbacks, architectOutput)
+        return architectOutput
+      },
+      async (input) => {
+        expect(input).toEqual(expect.objectContaining({
+          bookTitle: 'Test Book',
+          storyFrameDocument: architectOutput.storyFrameDocument,
+          openingVolume: expect.objectContaining({ id: 'V001', title: '第1卷' }),
+          codexEntries: architectOutput.codexEntries,
+        }))
+        return independentSynopsis
+      },
+    )
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+    expect(pipeline.streamArchitect).toHaveBeenCalledTimes(1)
+    expect(pipeline.generateSynopsis).toHaveBeenCalledTimes(1)
+    expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual({
+      ...architectOutput.draft,
+      synopsis: independentSynopsis.text,
+    })
+    expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).not.toEqual(
+      expect.objectContaining({ synopsis: architectOutput.synopsis }),
+    )
+  })
+
   it('returns an explicit synopsis-only AI proposal without mutating the draft revision', async () => {
     const current = completeV2Output()
     const proposalText = '《城门之外》来自一座会抹去居民姓名的封闭城邦。主角必须在连续失踪案吞掉盟友之前找出改写名单的人；他手中的残印能短暂复原被篡改的记录，却会在每次使用时暴露位置。当名单提前出现他的名字，他必须决定公开真相还是保住仅剩的身份，而答案为何早在多年以前就被写下，仍藏在城门背后。'
@@ -685,12 +735,16 @@ describe('pipeline:stream-architect-cycle', () => {
       status: 'generating',
       stalled: true,
     }))
+    expect(pipeline.generateSynopsis).not.toHaveBeenCalled()
     expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
   })
 
   it('validates V2 checkpoint candidate before fold and preserves semantic progress on mismatch', async () => {
     const checkpointed = completeV2Output()
-    const returnedVolumeMap = `${checkpointed.volumeMap}\nreturned-only`
+    const returnedVolumeMap = checkpointed.volumeMap.replace(
+      'title: 第1卷',
+      'title: 返回版第一卷',
+    )
     const pipeline = makePipeline(async (_input, callbacks) => {
       callbacks.onSemanticCheckpoint?.({
         field: 'storyFrame',
@@ -723,6 +777,7 @@ describe('pipeline:stream-architect-cycle', () => {
       status: 'generating',
       stalled: true,
     }))
+    expect(pipeline.generateSynopsis).not.toHaveBeenCalled()
     expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
   })
 

@@ -275,9 +275,9 @@ export function finalizeArchitectDraft(
 
 function synopsisSourceForRevision(
   source: DraftRevision['source'],
-): 'author' | 'architect' {
+): 'author' | 'synopsis' {
   return source === 'architect' || source === 'ai-revise'
-    ? 'architect'
+    ? 'synopsis'
     : 'author'
 }
 

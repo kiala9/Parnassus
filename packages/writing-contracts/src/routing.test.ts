@@ -128,6 +128,7 @@ describe("routing agent metadata", () => {
     expect(ROUTABLE_AGENTS).toEqual([
       "writer",
       "architect",
+      "synopsis",
       "reviser",
       "extractor",
       "reconciler",
@@ -144,6 +145,11 @@ describe("routing agent metadata", () => {
 
   it("exports metadata and labels for routing UI consumers", () => {
     expect(AGENT_META.writer.role).toBe("Writer");
+    expect(AGENT_META.synopsis).toMatchObject({
+      muse: "塔利亚",
+      role: "Synopsis",
+      desc: "面向读者的作品简介与卖点文案",
+    });
     expect(AGENT_META.consolidator.muse).toBe("乌拉尼亚");
     expect(AGENT_META.outliner).toMatchObject({
       role: "Outliner",

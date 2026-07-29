@@ -27,7 +27,7 @@ const NARRATIVE_FIELDS: ReadonlyArray<readonly [number, string]> = [
 export const submitStoryFrameTool = defineTool({
   name: "submit_story_frame",
   description:
-    "同时提交一段面向读者的作品简介，以及故事框架四张卡。简介须解释书名、渲染危机、解释金手指、总结未揭晓的钩子；Story Frame 的 sentinel 排版与转义由系统生成。",
+    "提交故事框架四张卡；面向读者的作品简介由独立 Synopsis agent 生成。Story Frame 的 sentinel 排版与转义由系统生成。",
   params: StoryFrameSubmissionSchema,
   handler: (submission) => {
     const document = submission.storyFrameDocument;
@@ -43,50 +43,52 @@ export const submitStoryFrameTool = defineTool({
       };
     }
     const thin: ToolError[] = [];
-    const synopsisText = submission.synopsis.text.trim();
-    if (
-      synopsisText.length < SYNOPSIS_FLOOR
-      || synopsisText.length > SYNOPSIS_CEILING
-    ) {
-      thin.push({
-        path: "synopsis.text",
-        expected:
-          `${SYNOPSIS_TARGET_MIN_CHARS}-${SYNOPSIS_TARGET_MAX_CHARS} 字的一段自然简介`,
-        got: `${synopsisText.length} 字`,
-        fix:
-          "用一段面向读者的成稿串起书名含义、迫近危机、金手指作用与未揭晓的核心钩子；不要拆成四条说明",
-      });
-    }
-    const seenEvidence = new Map<string, string>();
-    for (const [field, rawEvidence] of Object.entries(submission.synopsis.coverage)) {
-      const evidence = rawEvidence.trim();
-      if (evidence.length < COVERAGE_EVIDENCE_FLOOR) {
+    const synopsisText = submission.synopsis?.text.trim();
+    if (submission.synopsis && synopsisText !== undefined) {
+      if (
+        synopsisText.length < SYNOPSIS_FLOOR
+        || synopsisText.length > SYNOPSIS_CEILING
+      ) {
         thin.push({
-          path: `synopsis.coverage.${field}`,
-          expected: "至少 8 字、逐字取自简介正文的连续证据",
-          got: `${evidence.length} 字`,
-          fix: "从 synopsis.text 中逐字复制能证明该要素的连续片段，不要概括或只填“已覆盖”",
+          path: "synopsis.text",
+          expected:
+            `${SYNOPSIS_TARGET_MIN_CHARS}-${SYNOPSIS_TARGET_MAX_CHARS} 字的一段自然简介`,
+          got: `${synopsisText.length} 字`,
+          fix:
+            "旧协议兼容输入仍须满足简介门禁；新生成不要在 submit_story_frame 中提交 synopsis",
         });
-        continue;
       }
-      const duplicateOf = seenEvidence.get(evidence);
-      if (duplicateOf) {
-        thin.push({
-          path: `synopsis.coverage.${field}`,
-          expected: "该要素自己对应的正文原句片段",
-          got: `与 synopsis.coverage.${duplicateOf} 完全相同`,
-          fix: "解释书名、核心危机、金手指机制、追读钩子必须分别落到正文中的具体故事事实",
-        });
-        continue;
-      }
-      seenEvidence.set(evidence, field);
-      if (!synopsisText.includes(evidence)) {
-        thin.push({
-          path: `synopsis.coverage.${field}`,
-          expected: "逐字出现在 synopsis.text 中的连续证据",
-          got: evidence,
-          fix: "不要另写分析或改写正文；直接复制简介里的对应原句片段",
-        });
+      const seenEvidence = new Map<string, string>();
+      for (const [field, rawEvidence] of Object.entries(submission.synopsis.coverage)) {
+        const evidence = rawEvidence.trim();
+        if (evidence.length < COVERAGE_EVIDENCE_FLOOR) {
+          thin.push({
+            path: `synopsis.coverage.${field}`,
+            expected: "至少 8 字、逐字取自简介正文的连续证据",
+            got: `${evidence.length} 字`,
+            fix: "从 synopsis.text 中逐字复制能证明该要素的连续片段，不要概括或只填“已覆盖”",
+          });
+          continue;
+        }
+        const duplicateOf = seenEvidence.get(evidence);
+        if (duplicateOf) {
+          thin.push({
+            path: `synopsis.coverage.${field}`,
+            expected: "该要素自己对应的正文原句片段",
+            got: `与 synopsis.coverage.${duplicateOf} 完全相同`,
+            fix: "解释书名、核心危机、金手指机制、追读钩子必须分别落到正文中的具体故事事实",
+          });
+          continue;
+        }
+        seenEvidence.set(evidence, field);
+        if (!synopsisText.includes(evidence)) {
+          thin.push({
+            path: `synopsis.coverage.${field}`,
+            expected: "逐字出现在 synopsis.text 中的连续证据",
+            got: evidence,
+            fix: "不要另写分析或改写正文；直接复制简介里的对应原句片段",
+          });
+        }
       }
     }
     for (const [cardIndex, field] of NARRATIVE_FIELDS) {
@@ -110,7 +112,7 @@ export const submitStoryFrameTool = defineTool({
       return {
         ok: true,
         value: {
-          synopsis: synopsisText,
+          ...(synopsisText !== undefined ? { synopsis: synopsisText } : {}),
           storyFrame: encodeStoryFrameDocumentV2(document),
         },
         accepted: "story_frame",

@@ -54,6 +54,7 @@ import {
   PlannerAgent,
   ReconcilerAgent,
   ReviserAgent,
+  SynopsisAgent,
   WriterAgent,
 } from '@muses/writing-agents'
 import type {
@@ -239,6 +240,7 @@ interface ManagedBookInstance {
 
 const agentConstructors: readonly AgentConstructor[] = [
   ArchitectAgent,
+  SynopsisAgent,
   PlannerAgent,
   ComposerAgent,
   WriterAgent,

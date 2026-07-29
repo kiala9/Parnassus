@@ -11,6 +11,7 @@ import { z } from "zod";
 
 export const AgentNameSchema = z.enum([
   "architect",
+  "synopsis",
   "planner",
   "composer",
   "writer",
