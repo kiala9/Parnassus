@@ -618,22 +618,30 @@ export function FoundationBriefPanel({
         {brief ? (
           <button
             type="button"
-            className="ask-confirm-btn"
+            className="ask-confirm-btn ask-brief-action"
             disabled={sending}
+            aria-busy={sending}
             onClick={() => void onCommand({ kind: 'confirm-brief' })}
           >
-            <IconCheck size={14} />
-            确认 Foundation Brief
+            <span className="ask-brief-action-mark" aria-hidden="true">
+              <IconCheck size={13} />
+            </span>
+            <span>{sending ? '确认中…' : '确认 Foundation Brief'}</span>
+            <IconChevronRight className="ask-brief-action-arrow" size={13} aria-hidden="true" />
           </button>
         ) : (
           <button
             type="button"
-            className="ask-confirm-btn"
+            className="ask-confirm-btn ask-brief-action"
             disabled={sending}
+            aria-busy={sending}
             onClick={() => void onCommand({ kind: 'generate-brief' })}
           >
-            <IconSparkle size={14} />
-            生成 Foundation Brief
+            <span className="ask-brief-action-mark" aria-hidden="true">
+              <IconSparkle size={13} />
+            </span>
+            <span>{sending ? '生成中…' : '生成 Foundation Brief'}</span>
+            <IconChevronRight className="ask-brief-action-arrow" size={13} aria-hidden="true" />
           </button>
         )}
       </footer>
