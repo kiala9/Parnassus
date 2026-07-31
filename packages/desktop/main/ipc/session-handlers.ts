@@ -1171,6 +1171,26 @@ export class SessionHandlers {
     }
     if (command.kind === 'toggle-lock') {
       const found = this.requireCurrentQuestion(session, interview, command)
+      const fusionGeneration = found.segment.foundationFusion?.generation
+      if (fusionGeneration?.candidates.some((candidate) => candidate.id === command.optionId)) {
+        if (fusionGeneration.stale) {
+          throw new Error('不能钉住已经过期的 Fusion 候选')
+        }
+        const locked = new Set(fusionGeneration.lockedCandidateIds ?? [])
+        if (locked.has(command.optionId)) locked.delete(command.optionId)
+        else locked.add(command.optionId)
+        this.patchAskSegment(session, found.message, found.segmentIndex, {
+          ...found.segment,
+          foundationFusion: {
+            ...found.segment.foundationFusion!,
+            generation: {
+              ...fusionGeneration,
+              lockedCandidateIds: [...locked],
+            },
+          },
+        })
+        return this.requireSession(session.id)
+      }
       if (!found.segment.options.some((option) => option.id === command.optionId)) {
         throw new Error(`Unknown option: ${command.optionId}`)
       }
@@ -2134,6 +2154,39 @@ export class SessionHandlers {
     })
     const inputFingerprint = foundationFusionInputFingerprint(preparedSegment, draft)
     const strategy = FOUNDATION_FUSION_STRATEGIES[draft.strategy]
+    const previousGeneration = preparedSegment.foundationFusion?.generation
+    const canPreserveLockedCandidates = Boolean(
+      previousGeneration
+      && !previousGeneration.stale
+      && previousGeneration.inputFingerprint === inputFingerprint,
+    )
+    const requestedLockedIds = new Set(
+      canPreserveLockedCandidates ? previousGeneration?.lockedCandidateIds ?? [] : [],
+    )
+    const preservedByIndex = new Map<number, FoundationFusionCandidate>()
+    previousGeneration?.candidates.forEach((candidate, index) => {
+      if (requestedLockedIds.has(candidate.id)) preservedByIndex.set(index, candidate)
+    })
+    const preservedCandidateIds = new Set(
+      [...preservedByIndex.values()].map((candidate) => candidate.id),
+    )
+    const replacementCount = 3 - preservedByIndex.size
+    if (replacementCount === 0) {
+      throw new Error('三张 Fusion 候选均已钉住，没有需要重抽的候选')
+    }
+    const mergeFusionCandidates = (
+      replacements: readonly FoundationFusionCandidate[],
+    ): FoundationFusionCandidate[] => {
+      let replacementIndex = 0
+      return Array.from({ length: 3 }, (_, index) => {
+        const preserved = preservedByIndex.get(index)
+        if (preserved) return preserved
+        const replacement = replacements[replacementIndex]
+        replacementIndex += 1
+        if (!replacement) throw new Error('Fusion 返回的替代候选数量不足')
+        return replacement
+      })
+    }
     const nextRevision = preparedSegment.revision + 1
     const provider = this.resolveFoundationProvider(interview.model.providerId)
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
@@ -2151,8 +2204,12 @@ export class SessionHandlers {
         runtime,
         interview: preparedInterview,
         action: [
-          `为当前问题 ${preparedSegment.questionId} 生成三张融合候选。`,
+          `为当前问题 ${preparedSegment.questionId} 生成 ${replacementCount} 张新的融合候选。`,
           `必须调用 submit_foundation_fusion，并返回 questionId=${preparedSegment.questionId}、revision=${nextRevision}。`,
+          `工具调用必须恰好返回 ${replacementCount} 张候选。`,
+          preservedByIndex.size > 0
+            ? `以下候选已被作者钉住，保留原位置且不得复述或改写：${JSON.stringify([...preservedByIndex.values()])}`
+            : '当前没有钉住的融合候选。',
           `融合关系：${strategy.label}。${strategy.prompt}`,
           `有序来源（A → B → C，顺序具有语义）：${JSON.stringify(sourceOptions)}`,
           `作者原文说明：${draft.instruction ?? '无；不得擅自补写作者偏好。'}`,
@@ -2176,8 +2233,21 @@ export class SessionHandlers {
             value: parsed.value,
             questionId: preparedSegment.questionId,
             revision: nextRevision,
+            sourceOptionIds: new Set([...sourceById.keys(), ...preservedCandidateIds]),
+            strategy: draft.strategy,
+            expectedCandidateCount: replacementCount,
+          })
+          const mergedCandidates = mergeFusionCandidates(parsed.value.candidates)
+          validateFoundationFusionResult({
+            value: {
+              ...parsed.value,
+              candidates: mergedCandidates,
+            },
+            questionId: preparedSegment.questionId,
+            revision: nextRevision,
             sourceOptionIds: new Set(sourceById.keys()),
             strategy: draft.strategy,
+            expectedCandidateCount: 3,
           })
         },
       })
@@ -2204,7 +2274,7 @@ export class SessionHandlers {
           call.interview,
         )
       }
-      const candidates = value.candidates.map((candidate) => ({
+      const candidates = mergeFusionCandidates(value.candidates).map((candidate) => ({
         id: candidate.id,
         label: candidate.label,
         description: candidate.description,
@@ -2212,12 +2282,15 @@ export class SessionHandlers {
         structureLabel: candidate.structureLabel,
       } satisfies FoundationFusionCandidate))
       const generation: FoundationFusionGeneration = {
-        generation: (preparedSegment.foundationFusion?.generation?.generation ?? 0) + 1,
+        generation: (previousGeneration?.generation ?? 0) + 1,
         inputFingerprint,
         sourceOptions,
         strategy: draft.strategy,
         ...(draft.instruction ? { instruction: draft.instruction } : {}),
         candidates,
+        ...(preservedCandidateIds.size > 0
+          ? { lockedCandidateIds: [...preservedCandidateIds] }
+          : {}),
         stale: false,
       }
       const liveSession = this.requireSession(session.id)

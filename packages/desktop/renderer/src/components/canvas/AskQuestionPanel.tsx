@@ -19,6 +19,7 @@ import {
   IconEdit,
   IconGitBranch,
   IconPin,
+  IconSideChat,
   IconSparkle,
   IconX,
 } from '../icons'
@@ -153,7 +154,11 @@ export function AskQuestionPanel({
   )
   const [fusionDeck, setFusionDeck] = useState<FusionDeck>(() => restoredFusionDeck(segment))
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const [freshFusionGeneration, setFreshFusionGeneration] = useState<number | null>(null)
   const fusionPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastFusionGeneration = useRef<number | null>(
+    segment.foundationFusion?.generation?.generation ?? null,
+  )
   const modelChipRef = useRef<HTMLButtonElement>(null)
   const { profiles } = useProviders()
   const models = useMemo(() => flattenEnabledModels(profiles), [profiles])
@@ -180,6 +185,22 @@ export function AskQuestionPanel({
       fusionPersistTimer.current = null
     }
   }, [segment.questionId, segment.revision])
+
+  useEffect(() => {
+    const currentGeneration = segment.foundationFusion?.generation?.generation ?? null
+    if (
+      currentGeneration !== null
+      && currentGeneration !== lastFusionGeneration.current
+    ) {
+      setFreshFusionGeneration(currentGeneration)
+      const timer = setTimeout(() => setFreshFusionGeneration(null), 1800)
+      lastFusionGeneration.current = currentGeneration
+      return () => clearTimeout(timer)
+    }
+    lastFusionGeneration.current = currentGeneration
+    setFreshFusionGeneration(null)
+    return undefined
+  }, [segment.foundationFusion?.generation?.generation])
 
   useEffect(() => {
     if (!modelMenuOpen) return
@@ -220,6 +241,7 @@ export function AskQuestionPanel({
   const selectedFusion = generation?.candidates.find((option) => option.id === selectedId)
   const selected = alternativeMode === 'fusion' ? selectedFusion : selectedOriginal
   const locked = new Set(segment.lockedOptionIds ?? [])
+  const fusionLocked = new Set(generation?.lockedCandidateIds ?? [])
   const progressCurrent = segment.progress?.current
     ?? (interview
       ? Object.values(interview.anchors).filter((anchor) =>
@@ -237,6 +259,13 @@ export function AskQuestionPanel({
     ? Boolean(selectedFusion && fusionDeck === 'fusion' && !fusionStale)
     : Boolean(selectedOriginal || (!selectedOriginal && note.trim() && segment.allowFreeform))
   const lockedCount = locked.size
+  const fusionLockedCount = fusionLocked.size
+  const fusionRerollFullyLocked = Boolean(
+    generation
+    && !fusionStale
+    && generation.candidates.length > 0
+    && fusionLockedCount === generation.candidates.length,
+  )
   const rerollReplaceCount = segment.options.length - lockedCount
   const anchorLabel = interview && segment.anchorKey
     ? interview.anchors[segment.anchorKey].label
@@ -547,7 +576,16 @@ export function AskQuestionPanel({
                   : -1
                 const isPicked = pickupIndex >= 0
                 const isSelected = option.id === selectedId
-                const isLocked = locked.has(option.id)
+                const isLocked = isFusionCandidate
+                  ? fusionLocked.has(option.id)
+                  : locked.has(option.id)
+                const structureLabel = 'structureLabel' in option
+                  && typeof option.structureLabel === 'string'
+                  ? option.structureLabel
+                  : ''
+                const showFreshStructure = isFusionCandidate
+                  && freshFusionGeneration === generation?.generation
+                const structureNoteId = `ask-fusion-note-${segment.questionId}-${index}`
                 return (
                   <article
                     key={option.id}
@@ -555,6 +593,7 @@ export function AskQuestionPanel({
                     data-selected={isSelected}
                     data-locked={isLocked}
                     data-fusion-candidate={isFusionCandidate}
+                    data-structure-revealed={showFreshStructure}
                     data-pick-order={isPicked ? pickupIndex + 1 : undefined}
                   >
                     <button
@@ -579,13 +618,6 @@ export function AskQuestionPanel({
                         }
                       }}
                     >
-                      {isFusionCandidate && (
-                        <span className="ask-fusion-structure">
-                          {'structureLabel' in option && typeof option.structureLabel === 'string'
-                            ? option.structureLabel
-                            : ''}
-                        </span>
-                      )}
                       <span className="ask-option-index">
                         {isFusionCandidate ? 'F-' : ''}{String(index + 1).padStart(2, '0')}
                       </span>
@@ -608,22 +640,53 @@ export function AskQuestionPanel({
                         </span>
                       )}
                     </button>
-                    {interview && alternativeMode !== 'fusion' && (
-                      <button
-                        type="button"
-                        className="ask-pin-btn"
-                        aria-label={isLocked ? `取消钉住 ${option.label}` : `钉住 ${option.label}，重抽时保留`}
-                        aria-pressed={isLocked}
-                        onClick={() => void onCommand({
-                          kind: 'toggle-lock',
-                          messageId,
-                          questionId: segment.questionId,
-                          revision: segment.revision,
-                          optionId: option.id,
-                        })}
-                      >
-                        <IconPin size={13} />
-                      </button>
+                    {showFreshStructure && (
+                      <span className="ask-fusion-structure" aria-live="polite">
+                        {structureLabel}
+                      </span>
+                    )}
+                    {interview && (alternativeMode !== 'fusion' || isFusionCandidate) && (
+                      <div className="ask-option-tools">
+                        {isFusionCandidate && (
+                          <span className="ask-fusion-note">
+                            <button
+                              type="button"
+                              className="ask-fusion-note-btn"
+                              aria-label={`结构备注：${structureLabel}`}
+                              aria-describedby={structureNoteId}
+                            >
+                              <IconSideChat size={13} />
+                            </button>
+                            <span
+                              id={structureNoteId}
+                              className="ask-fusion-note-tooltip"
+                              role="tooltip"
+                            >
+                              {structureLabel}
+                            </span>
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="ask-pin-btn"
+                          disabled={sending || (isFusionCandidate && fusionStale)}
+                          aria-label={isLocked
+                            ? `取消钉住 ${option.label}`
+                            : isFusionCandidate
+                              ? `钉住 ${option.label}，下次融合重抽时保留`
+                              : `钉住 ${option.label}，重抽时保留`}
+                          aria-pressed={isLocked}
+                          onClick={() => void onCommand({
+                            kind: 'toggle-lock',
+                            messageId,
+                            questionId: segment.questionId,
+                            revision: segment.revision,
+                            optionId: option.id,
+                          })}
+                        >
+                          <IconPin size={13} />
+                        </button>
+                      </div>
                     )}
                   </article>
                 )
@@ -835,7 +898,11 @@ export function AskQuestionPanel({
                     <button
                       type="button"
                       className="ask-confirm-btn ask-brief-action ask-fusion-confirm"
-                      disabled={sending || fusionSourceOptions.length < 2}
+                      disabled={
+                        sending
+                        || fusionSourceOptions.length < 2
+                        || fusionRerollFullyLocked
+                      }
                       aria-busy={sending}
                       onClick={() => void generateFusion()}
                     >
@@ -845,6 +912,8 @@ export function AskQuestionPanel({
                       <span>
                         {sending
                           ? '正在构造三种关系…'
+                          : fusionRerollFullyLocked
+                            ? '三张候选均已钉住'
                           : generation && fusionStale
                             ? '按新条件重新抽取'
                             : generation
@@ -936,11 +1005,13 @@ export function AskQuestionPanel({
               <>
                 <span>已选 <b>{selectedFusion.label}</b></span>
                 <span>结构 <b>{selectedFusion.structureLabel}</b></span>
+                <span>钉住 <b>{fusionLockedCount} / {generation?.candidates.length ?? 0}</b></span>
               </>
             ) : (
               <>
                 <span>卡组 <b>融合候选</b></span>
                 <span>来源 <b>{generation?.sourceOptions.map((option) => option.label).join(' → ')}</b></span>
+                <span>钉住 <b>{fusionLockedCount} / {generation?.candidates.length ?? 0}</b></span>
               </>
             )
           ) : (

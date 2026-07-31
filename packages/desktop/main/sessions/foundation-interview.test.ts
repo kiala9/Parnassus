@@ -217,6 +217,29 @@ describe('Foundation interview state', () => {
       revision: 2,
       candidates: sameStructure,
     }, 'dominant')).not.toThrow()
+    expect(() => validateFoundationFusionResult({
+      value: {
+        questionId: 'q-1',
+        revision: 2,
+        candidates: [candidates[0]!],
+      },
+      questionId: 'q-1',
+      revision: 2,
+      sourceOptionIds: new Set(['a', 'b', 'c']),
+      strategy: 'dominant',
+      expectedCandidateCount: 1,
+    })).not.toThrow()
+    expect(() => validateFoundationFusionResult({
+      value: {
+        questionId: 'q-1',
+        revision: 2,
+        candidates: [candidates[0]!],
+      },
+      questionId: 'q-1',
+      revision: 2,
+      sourceOptionIds: new Set(['a', 'b', 'c']),
+      strategy: 'dominant',
+    })).toThrow('必须返回 3 张')
   })
 
   it('derives Fusion stale state from the ordered draft and original-card snapshots', () => {

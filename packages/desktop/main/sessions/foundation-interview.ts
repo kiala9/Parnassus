@@ -70,7 +70,7 @@ const FoundationFusionCandidateParamsSchema = AskQuestionOptionSchema
 const FoundationFusionParamsSchema = z.object({
   questionId: z.string().min(1),
   revision: z.number().int().positive(),
-  candidates: z.array(FoundationFusionCandidateParamsSchema).length(3),
+  candidates: z.array(FoundationFusionCandidateParamsSchema).min(1).max(3),
 }).strict()
 
 export const foundationReadyTool = defineToolDefinition({
@@ -88,7 +88,7 @@ export const foundationBriefDraftTool = defineToolDefinition({
 export const foundationFusionTool = defineToolDefinition({
   name: 'submit_foundation_fusion',
   description:
-    '按作者指定的有序来源、融合关系和补充说明，提交恰好三张真正不同的融合候选。不得改写原始卡，也不得输出普通文字。',
+    '按作者指定的有序来源、融合关系和补充说明，提交调用指令要求数量的真正不同融合候选（1–3 张）。不得改写原始卡，也不得输出普通文字。',
   params: FoundationFusionParamsSchema,
 })
 
@@ -369,6 +369,7 @@ export function validateFoundationFusionResult(input: {
   revision: number
   sourceOptionIds: ReadonlySet<string>
   strategy: FoundationFusionStrategy
+  expectedCandidateCount?: number
 }): void {
   if (
     input.value.questionId !== input.questionId
@@ -377,6 +378,10 @@ export function validateFoundationFusionResult(input: {
     throw new Error('Fusion 返回了错误的问题或 revision')
   }
   const candidateIds = input.value.candidates.map((candidate) => candidate.id)
+  const expectedCandidateCount = input.expectedCandidateCount ?? 3
+  if (input.value.candidates.length !== expectedCandidateCount) {
+    throw new Error(`Fusion 必须返回 ${expectedCandidateCount} 张候选`)
+  }
   if (
     new Set(candidateIds).size !== candidateIds.length
     || candidateIds.some((id) => input.sourceOptionIds.has(id))

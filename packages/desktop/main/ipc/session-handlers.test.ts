@@ -2510,6 +2510,196 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     })
   })
 
+  it('pins Fusion candidates and only regenerates the unpinned slots', async () => {
+    const ref = await handlers.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: '把调查和夺名融合成一套长线机制',
+      assistantText: '先确定融合方式。',
+    })
+    const originalOptions = [{
+      id: 'a',
+      slotId: 'slot-1',
+      label: '执律审神',
+      description: '调查神律违例并公开审判',
+      consequence: '前期必须持续积累证据',
+    }, {
+      id: 'b',
+      slotId: 'slot-2',
+      label: '断庙拔锚',
+      description: '摧毁庙宇与血脉锚点',
+      consequence: '会牵动城市格局',
+    }, {
+      id: 'c',
+      slotId: 'slot-3',
+      label: '夺名删神',
+      description: '夺走神名并改写记忆',
+      consequence: '相关历史被永久重写',
+    }]
+    const pinnedCandidate = {
+      id: 'fusion-pinned',
+      structureLabel: '主从嫁接',
+      label: '罪证夺名',
+      description: '以调查审判为主线，让夺名成为唯一执行手段',
+      consequence: '制度会逐渐依赖主角个人',
+    }
+    const firstCandidates = [pinnedCandidate, {
+      id: 'fusion-old-b',
+      structureLabel: '阶段递进',
+      label: '真名终审',
+      description: '先积累罪证，再以真名完成终审',
+      consequence: '终审会抹除一段关系',
+    }, {
+      id: 'fusion-old-c',
+      structureLabel: '因果闭环',
+      label: '销名回灌',
+      description: '注销结果回灌下一轮调查',
+      consequence: '每轮都会制造新的制度债务',
+    }]
+    const replacements = [{
+      id: 'fusion-new-b',
+      structureLabel: '并行分工',
+      label: '证据双轨',
+      description: '明线审判与暗线夺名并行推进',
+      consequence: '两条战线必须同步收束',
+    }, {
+      id: 'fusion-new-c',
+      structureLabel: '因果闭环',
+      label: '真名追偿',
+      description: '每次夺名都会生成下一案的罪证',
+      consequence: '主角无法停止审判循环',
+    }]
+    const results: AgentRuntimeResult[] = [{
+      content: '',
+      sessionId: 'fusion-pin-start',
+      tokens: { prompt: 30, completion: 10 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'ask-fusion-pin',
+        name: 'ask_user_question',
+        arguments: {
+          mode: 'new',
+          questionId: 'premise-fusion-pin',
+          anchorKey: 'premise_hook',
+          question: '注销神籍的融合机制是什么？',
+          options: originalOptions,
+        },
+      }],
+    }, {
+      content: '',
+      sessionId: 'fusion-pin-first',
+      tokens: { prompt: 40, completion: 12 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'submit-fusion-pin-first',
+        name: 'submit_foundation_fusion',
+        arguments: {
+          questionId: 'premise-fusion-pin',
+          revision: 2,
+          candidates: firstCandidates,
+        },
+      }],
+    }, {
+      content: '',
+      sessionId: 'fusion-pin-reroll',
+      tokens: { prompt: 36, completion: 9 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'submit-fusion-pin-reroll',
+        name: 'submit_foundation_fusion',
+        arguments: {
+          questionId: 'premise-fusion-pin',
+          revision: 3,
+          candidates: replacements,
+        },
+      }],
+    }]
+    const stream = vi.fn(async (
+      _request: AgentRuntimeRequest,
+      _callbacks: AgentRuntimeStreamCallbacks,
+    ): Promise<AgentRuntimeResult> => results.shift()!)
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: vi.fn(),
+      stream,
+    })
+
+    const started = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'start' },
+    })
+    const current = started.foundationInterview!.currentQuestion!
+    const message = started.messages.find((candidate) => candidate.id === current.messageId)!
+    const ask = message.segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (ask.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    const draft = {
+      sourceOptionIds: ['a', 'c'],
+      strategy: 'dominant' as const,
+      instruction: '保留调查主线，让夺名承担终局执行',
+    }
+    const firstGeneration = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'generate-fusion',
+        messageId: message.id,
+        questionId: ask.questionId,
+        revision: ask.revision,
+        draft,
+      },
+    })
+    const firstAsk = firstGeneration.messages
+      .find((candidate) => candidate.id === message.id)!
+      .segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (firstAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+
+    const pinned = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'toggle-lock',
+        messageId: message.id,
+        questionId: ask.questionId,
+        revision: firstAsk.revision,
+        optionId: pinnedCandidate.id,
+      },
+    })
+    const pinnedAsk = pinned.messages
+      .find((candidate) => candidate.id === message.id)!
+      .segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (pinnedAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(pinnedAsk.foundationFusion?.generation?.lockedCandidateIds).toEqual([
+      pinnedCandidate.id,
+    ])
+
+    const rerolled = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'generate-fusion',
+        messageId: message.id,
+        questionId: ask.questionId,
+        revision: pinnedAsk.revision,
+        draft,
+      },
+    })
+    const rerolledAsk = rerolled.messages
+      .find((candidate) => candidate.id === message.id)!
+      .segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (rerolledAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(rerolledAsk.options).toEqual(originalOptions)
+    expect(rerolledAsk.foundationFusion?.generation).toMatchObject({
+      generation: 2,
+      candidates: [pinnedCandidate, ...replacements],
+      lockedCandidateIds: [pinnedCandidate.id],
+      stale: false,
+    })
+    const rerollRequest = stream.mock.calls[2]?.[0]
+    expect(rerollRequest).toMatchObject({
+      toolChoice: 'required',
+    })
+    expect(rerollRequest?.messages.at(-1)?.content).toContain(
+      '工具调用必须恰好返回 2 张候选',
+    )
+  })
+
   it('keeps the last Fusion deck but marks it stale when original-card reroll removes its sources', async () => {
     const ref = await handlers.createScratch({})
     const originalOptions = [

@@ -105,8 +105,9 @@ export interface FoundationFusionDraft {
   readonly instruction?: string
 }
 
-export interface FoundationFusionCandidate extends AskQuestionOption {
+export interface FoundationFusionCandidate extends Omit<AskQuestionOption, 'consequence'> {
   readonly structureLabel: string
+  readonly consequence: string
 }
 
 export interface FoundationFusionGeneration {
@@ -116,6 +117,7 @@ export interface FoundationFusionGeneration {
   readonly strategy: FoundationFusionStrategy
   readonly instruction?: string
   readonly candidates: FoundationFusionCandidate[]
+  readonly lockedCandidateIds?: string[]
   readonly stale: boolean
 }
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AskQuestionSegment, FoundationInterviewV1 } from '../../../../shared/session'
 import { AskQuestionPanel, FoundationBriefPanel } from './AskQuestionPanel'
@@ -94,6 +94,7 @@ function interview(): FoundationInterviewV1 {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe('AskQuestionPanel', () => {
@@ -550,9 +551,157 @@ describe('AskQuestionPanel', () => {
     )
 
     fireEvent.click(screen.getByRole('tab', { name: /融合候选 3/ }))
-    expect(screen.getByRole('button', { name: /旧融合卡一/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '旧融合卡一，旧机制一' })).toBeDisabled()
     expect(screen.getByRole('button', { name: /确认融合方案/ })).toBeDisabled()
     expect(screen.getByText(/条件已变化，需重新抽取/)).toBeInTheDocument()
+  })
+
+  it('collapses fresh Fusion structure notes and pins candidates for the next Fusion reroll', () => {
+    vi.useFakeTimers()
+    const onCommand = vi.fn(async () => {})
+    const candidates = [{
+      id: 'fusion-a',
+      structureLabel: '个案取证→规则反杀→制度替代',
+      label: '从神案到信仰战争',
+      description: '先处理个案，再推进制度替代',
+      consequence: '长期会把冲突升级到公共制度',
+    }, {
+      id: 'fusion-b',
+      structureLabel: '阶段递进',
+      label: '审判升级',
+      description: '让审判逐步升级',
+      consequence: '每阶段都会扩大代价',
+    }, {
+      id: 'fusion-c',
+      structureLabel: '因果闭环',
+      label: '罪证回灌',
+      description: '让结果回灌起点',
+      consequence: '终局会重写开端',
+    }]
+    const makeFusionSegment = (
+      generation: number,
+      lockedCandidateIds: string[],
+    ): AskQuestionSegment => segment({
+      interviewId: 'foundation-1',
+      anchorKey: 'irreversible_cost',
+      revision: generation + 1,
+      foundationFusion: {
+        draft: { sourceOptionIds: ['a', 'c'], strategy: 'causal' },
+        generation: {
+          generation,
+          inputFingerprint: 'fingerprint',
+          sourceOptions: [segment().options[0]!, segment().options[2]!],
+          strategy: 'causal',
+          candidates,
+          lockedCandidateIds,
+          stale: false,
+        },
+      },
+    })
+    const firstSegment = makeFusionSegment(1, ['fusion-a'])
+    const view = render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={firstSegment}
+        interview={{
+          ...interview(),
+          currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 2 },
+        }}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={onCommand}
+      />,
+    )
+
+    expect(view.container.querySelector('.ask-fusion-structure')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', {
+      name: '结构备注：个案取证→规则反杀→制度替代',
+    })).toBeInTheDocument()
+    const lockedPin = screen.getByRole('button', { name: '取消钉住 从神案到信仰战争' })
+    expect(lockedPin).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(lockedPin)
+    expect(onCommand).toHaveBeenCalledWith({
+      kind: 'toggle-lock',
+      messageId: 'message-1',
+      questionId: 'q-1',
+      revision: 2,
+      optionId: 'fusion-a',
+    })
+
+    const nextSegment = makeFusionSegment(2, ['fusion-a'])
+    view.rerender(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={nextSegment}
+        interview={{
+          ...interview(),
+          currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 3 },
+        }}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={onCommand}
+      />,
+    )
+    expect(view.container.querySelectorAll('.ask-fusion-structure')).toHaveLength(3)
+    act(() => vi.advanceTimersByTime(1800))
+    expect(view.container.querySelector('.ask-fusion-structure')).not.toBeInTheDocument()
+  })
+
+  it('disables Fusion reroll when all three candidates are pinned', () => {
+    const currentSegment = segment({
+      interviewId: 'foundation-1',
+      anchorKey: 'irreversible_cost',
+      revision: 2,
+      foundationFusion: {
+        draft: { sourceOptionIds: ['a', 'c'], strategy: 'causal' },
+        generation: {
+          generation: 1,
+          inputFingerprint: 'fingerprint',
+          sourceOptions: [segment().options[0]!, segment().options[2]!],
+          strategy: 'causal',
+          stale: false,
+          lockedCandidateIds: ['fusion-a', 'fusion-b', 'fusion-c'],
+          candidates: [{
+            id: 'fusion-a',
+            structureLabel: '因果闭环',
+            label: '案一',
+            description: '机制一',
+            consequence: '代价一',
+          }, {
+            id: 'fusion-b',
+            structureLabel: '阶段递进',
+            label: '案二',
+            description: '机制二',
+            consequence: '代价二',
+          }, {
+            id: 'fusion-c',
+            structureLabel: '并行分工',
+            label: '案三',
+            description: '机制三',
+            consequence: '代价三',
+          }],
+        },
+      },
+    })
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={currentSegment}
+        interview={{
+          ...interview(),
+          currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 2 },
+        }}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '三张候选均已钉住' })).toBeDisabled()
+    expect(screen.getByText('3 / 3')).toBeInTheDocument()
   })
 
   it('does not expose Fusion for a generic Ask question', () => {
