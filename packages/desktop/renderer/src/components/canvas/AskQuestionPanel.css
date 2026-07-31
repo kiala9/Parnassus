@@ -879,13 +879,8 @@
 
 .ask-fusion-body {
   display: grid;
-  grid-template-columns: minmax(250px, 330px) minmax(0, 1fr);
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
   gap: 12px 14px;
-}
-
-.ask-fusion-body > .ask-fusion-field:first-child,
-.ask-fusion-actions {
-  grid-column: 1 / -1;
 }
 
 .ask-fusion-field {
@@ -916,62 +911,59 @@
   white-space: nowrap;
 }
 
-.ask-fusion-strategies {
+.ask-fusion-rail {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  overflow: hidden;
-  border: 1px solid var(--ask-rule);
-  border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--color-app) 38%, transparent);
+  grid-row: 1 / -1;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 12px;
+  border-right: 1px solid var(--ask-rule);
 }
 
-.ask-fusion-strategies > button {
+.ask-fusion-rail > button {
   display: grid;
   min-width: 0;
-  min-height: 39px;
+  min-height: 42px;
   align-content: center;
   gap: 4px;
-  padding: 6px 9px;
+  padding: 6px 10px;
   border: 0;
-  border-right: 1px solid var(--ask-rule);
+  border-radius: var(--r-sm);
   color: var(--text-4);
   background: transparent;
   text-align: left;
 }
 
-.ask-fusion-strategies > button:last-child {
-  border-right: 0;
-}
-
-.ask-fusion-strategies > button:hover:not(:disabled) {
+.ask-fusion-rail > button:hover:not(:disabled) {
   color: var(--text-2);
   background: var(--surface-hover-subtle);
 }
 
-.ask-fusion-strategies > button[aria-pressed="true"] {
+.ask-fusion-rail > button[aria-pressed="true"] {
   color: var(--text-1);
-  background: linear-gradient(180deg, var(--brand-soft), transparent 88%);
-  box-shadow: inset 0 -2px var(--brand-hover);
+  background: linear-gradient(90deg, var(--brand-soft), transparent 92%);
+  box-shadow: inset 2px 0 var(--brand-hover);
 }
 
-.ask-fusion-strategies strong,
-.ask-fusion-strategies small {
+.ask-fusion-rail strong,
+.ask-fusion-rail small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ask-fusion-strategies strong {
+.ask-fusion-rail strong {
   color: inherit;
-  font: 650 9px/1 var(--font-sans);
+  font: 650 10px/1.2 var(--font-sans);
 }
 
-.ask-fusion-strategies small {
+.ask-fusion-rail small {
   color: var(--text-4);
-  font: 500 7px/1 var(--font-sans);
+  font: 500 8px/1.2 var(--font-sans);
 }
 
-.ask-fusion-strategies > button[aria-pressed="true"] small {
+.ask-fusion-rail > button[aria-pressed="true"] small {
   color: var(--text-3);
 }
 
@@ -979,6 +971,7 @@
   display: flex;
   min-height: 72px;
   align-items: center;
+  justify-content: center;
   overflow-x: auto;
   padding: 4px 2px 6px;
   scrollbar-color: var(--brand-border) transparent;
@@ -1007,19 +1000,40 @@
   letter-spacing: .025em;
 }
 
-.ask-fusion-source {
-  display: inline-flex;
-  min-width: max-content;
+.ask-fusion-diagram {
+  position: relative;
+  display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
-  padding: 5px 0;
+  justify-content: center;
+  gap: 10px;
+  min-width: max-content;
+  padding: 12px 4px 6px;
 }
 
-.ask-fusion-source > b {
+.ask-fusion-diagram-kind {
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--text-4);
+  font: 600 7px/1 var(--font-mono);
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ask-fusion-node {
+  display: inline-grid;
+  grid-template-columns: 20px auto;
+  align-items: center;
+  gap: 7px;
+}
+
+.ask-fusion-node > b {
   display: grid;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   place-items: center;
   border: 1px solid var(--brand-border);
   border-radius: 50%;
@@ -1028,26 +1042,145 @@
   font: 700 7px/1 var(--font-mono);
 }
 
-.ask-fusion-source > span {
-  color: var(--text-4);
-  font: 600 7px/1 var(--font-mono);
-  white-space: nowrap;
+.ask-fusion-node.is-core > b {
+  border-color: color-mix(in srgb, var(--brand) 60%, transparent);
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+  box-shadow: 0 0 12px -4px var(--brand);
 }
 
-.ask-fusion-source > strong {
+.ask-fusion-node-copy {
+  display: grid;
+  gap: 3px;
+}
+
+.ask-fusion-node-copy > strong {
   color: var(--text-2);
   font: 600 10px/1.2 var(--font-serif);
   white-space: nowrap;
 }
 
-.ask-fusion-source > i {
-  display: inline-flex;
-  min-width: 20px;
-  justify-content: center;
+.ask-fusion-node-copy > small {
+  color: var(--text-4);
+  font: 600 7px/1 var(--font-mono);
+  letter-spacing: .03em;
+  white-space: nowrap;
+}
+
+.ask-fusion-diagram-arrow,
+.ask-fusion-diagram-plus {
   color: var(--text-4);
   font: 600 9px/1 var(--font-mono);
   font-style: normal;
-  opacity: .72;
+}
+
+.ask-fusion-diagram-chain,
+.ask-fusion-diagram-set {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.ask-fusion-ghost {
+  padding: 5px 12px;
+  border: 1px dashed var(--ask-rule);
+  border-radius: var(--r-pill);
+  color: var(--text-4);
+  font: 500 7px/1 var(--font-mono);
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+
+.ask-fusion-diagram-merge {
+  color: var(--brand-hover);
+  font: 600 13px/1 var(--font-mono);
+  font-style: normal;
+}
+
+.ask-fusion-diagram-result {
+  display: grid;
+  min-width: 64px;
+  gap: 3px;
+  padding: 7px 11px;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--brand) 7%, transparent);
+  text-align: center;
+}
+
+.ask-fusion-diagram-result > strong {
+  color: var(--text-1);
+  font: 650 9px/1.2 var(--font-sans);
+  white-space: nowrap;
+}
+
+.ask-fusion-diagram-result > small {
+  color: var(--text-4);
+  font: 500 7px/1 var(--font-mono);
+  white-space: nowrap;
+}
+
+.ask-fusion-diagram.is-dominant {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 8px 12px;
+}
+
+.ask-fusion-diagram.is-dominant > .ask-fusion-node.is-core {
+  grid-row: 1 / -1;
+  align-self: center;
+}
+
+.ask-fusion-diagram-branches {
+  display: grid;
+  gap: 8px;
+}
+
+.ask-fusion-diagram-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.ask-fusion-diagram-lanes {
+  display: grid;
+  gap: 8px;
+}
+
+.ask-fusion-diagram-lane {
+  display: grid;
+  grid-template-columns: auto minmax(26px, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.ask-fusion-diagram-lane > i {
+  height: 1px;
+  background: var(--ask-rule);
+}
+
+.ask-fusion-diagram-join {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--brand-border);
+  border-radius: 50%;
+  color: var(--brand-hover);
+  background: var(--brand-soft);
+  font: 600 8px/1 var(--font-sans);
+}
+
+.ask-fusion-diagram.is-causal {
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ask-fusion-diagram-return {
+  color: var(--brand-hover);
+  font: 500 7px/1 var(--font-mono);
+  letter-spacing: .05em;
+  white-space: nowrap;
 }
 
 .ask-fusion-instruction textarea {
@@ -1586,9 +1719,13 @@
     grid-template-columns: 1fr;
   }
 
-  .ask-fusion-body > .ask-fusion-field:first-child,
-  .ask-fusion-actions {
-    grid-column: 1;
+  .ask-fusion-rail {
+    grid-row: auto;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding-right: 0;
+    padding-bottom: 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--ask-rule);
   }
 
   .ask-fusion-actions {
@@ -1654,18 +1791,13 @@
     padding-inline: 9px;
   }
 
-  .ask-fusion-strategies {
-    grid-template-columns: 1fr;
+  .ask-fusion-rail {
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
   }
 
-  .ask-fusion-strategies > button {
-    min-height: 34px;
-    border-right: 0;
-    border-bottom: 1px solid var(--ask-rule);
-  }
-
-  .ask-fusion-strategies > button:last-child {
-    border-bottom: 0;
+  .ask-fusion-rail > button {
+    min-height: 36px;
   }
 
   .ask-fusion-actions {

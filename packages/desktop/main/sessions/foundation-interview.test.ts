@@ -138,21 +138,25 @@ describe('Foundation interview state', () => {
       sourceOptionIds: ['a', 'b', 'c'],
       strategy: 'parallel',
     }, { requireReady: true }).sourceOptionIds).toEqual(['a', 'b', 'c'])
+    expect(normalizeFoundationFusionDraft(segment, {
+      sourceOptionIds: ['c', 'a'],
+      strategy: 'explore' as 'free',
+    }, { requireReady: true }).strategy).toBe('free')
     expect(() => normalizeFoundationFusionDraft(segment, {
       sourceOptionIds: ['a', 'a'],
-      strategy: 'explore',
+      strategy: 'free',
     }, { requireReady: true })).toThrow('不能重复')
     expect(() => normalizeFoundationFusionDraft(segment, {
       sourceOptionIds: ['a', 'missing'],
-      strategy: 'explore',
+      strategy: 'free',
     }, { requireReady: true })).toThrow('不存在或已经失效')
     expect(() => normalizeFoundationFusionDraft(segment, {
       sourceOptionIds: ['a'],
-      strategy: 'explore',
+      strategy: 'free',
     }, { requireReady: true })).toThrow('至少需要两张')
   })
 
-  it('validates Fusion identity, candidate IDs, and explore-mode structure diversity', () => {
+  it('validates Fusion identity, candidate IDs, and free-mode structure diversity', () => {
     const candidates = [{
       id: 'fusion-a',
       label: '案一',
@@ -178,7 +182,7 @@ describe('Foundation interview state', () => {
         revision: number
         candidates: typeof candidates
       },
-      strategy: 'explore' | 'dominant' = 'explore',
+      strategy: 'free' | 'dominant' = 'free',
     ) => validateFoundationFusionResult({
       value,
       questionId: 'q-1',

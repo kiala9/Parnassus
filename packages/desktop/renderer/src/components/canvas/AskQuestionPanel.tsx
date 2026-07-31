@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type {
   AskQuestionResponse,
   AskQuestionSegment,
@@ -42,7 +42,34 @@ const ALTERNATIVE_MODES: readonly AlternativeMode[] = ['write', 'fusion', 'rerol
 function defaultFusionDraft(): FoundationFusionDraft {
   return {
     sourceOptionIds: [],
-    strategy: 'explore',
+    strategy: 'free',
+  }
+}
+
+const FUSION_KIND_LABELS: Record<FoundationFusionStrategy, string> = {
+  free: '自由融合',
+  dominant: '主从嫁接',
+  staged: '路径',
+  parallel: '并行分工',
+  causal: '闭环',
+}
+
+function fusionSourceRoles(
+  strategy: FoundationFusionStrategy,
+  count: number,
+): readonly string[] {
+  const triple = count >= 3
+  switch (strategy) {
+    case 'dominant':
+      return triple ? ['核心', '变量', '代价'] : ['核心', '变量']
+    case 'staged':
+      return triple ? ['前期', '中期', '终局'] : ['主线', '终局']
+    case 'parallel':
+      return triple ? ['支线 A', '支线 B', '支线 C'] : ['支线 A', '支线 B']
+    case 'causal':
+      return triple ? ['触发', '放大', '回灌'] : ['触发', '反噬']
+    case 'free':
+      return triple ? ['来源', '来源', '来源'] : ['来源', '来源']
   }
 }
 
@@ -285,6 +312,131 @@ export function AskQuestionPanel({
   const visibleOptions = showingFusionCandidates
     ? generation?.candidates ?? []
     : segment.options
+
+  const fusionSourceNumbers = fusionSourceOptions.map((option) =>
+    String(segment.options.indexOf(option) + 1).padStart(2, '0'))
+
+  const renderFusionDiagram = () => {
+    const count = fusionSourceOptions.length
+    if (count === 0) {
+      return (
+        <span className="ask-fusion-trail-empty">
+          <strong>按顺序点选上方原始卡片</strong>
+          <small>第 1 张记为 A，之后自动接为 B / C</small>
+        </span>
+      )
+    }
+    const strategy = fusionDraft.strategy
+    const roles = count === 1 ? ['起点'] : fusionSourceRoles(strategy, count)
+    const renderNode = (index: number, extraClass?: string) => {
+      const option = fusionSourceOptions[index]!
+      return (
+        <span
+          className={`ask-fusion-node${extraClass ?? ''}`}
+          key={option.id}
+          data-role={roles[index] ?? ''}
+        >
+          <b>{String.fromCharCode(65 + index)}</b>
+          <span className="ask-fusion-node-copy">
+            <strong>{option.label}</strong>
+            <small>{fusionSourceNumbers[index]} · {roles[index]}</small>
+          </span>
+        </span>
+      )
+    }
+    if (count === 1) {
+      return (
+        <div className="ask-fusion-diagram is-pending">
+          {renderNode(0)}
+          <i className="ask-fusion-diagram-arrow" aria-hidden="true">→</i>
+          <span className="ask-fusion-ghost">再选一张作为 B</span>
+        </div>
+      )
+    }
+    const kindLabel = `${count === 3 ? '三案' : '双案'}${FUSION_KIND_LABELS[strategy]}`
+    const chain = (
+      <span className="ask-fusion-diagram-chain">
+        {fusionSourceOptions.map((option, index) => (
+          <Fragment key={option.id}>
+            {index > 0 && (
+              <i className="ask-fusion-diagram-arrow" aria-hidden="true">→</i>
+            )}
+            {renderNode(index)}
+          </Fragment>
+        ))}
+      </span>
+    )
+    switch (strategy) {
+      case 'free':
+        return (
+          <div className="ask-fusion-diagram is-free" aria-label={kindLabel}>
+            <span className="ask-fusion-diagram-kind">{kindLabel}</span>
+            <span className="ask-fusion-diagram-set">
+              {fusionSourceOptions.map((option, index) => (
+                <Fragment key={option.id}>
+                  {index > 0 && (
+                    <i className="ask-fusion-diagram-plus" aria-hidden="true">+</i>
+                  )}
+                  {renderNode(index)}
+                </Fragment>
+              ))}
+            </span>
+            <i className="ask-fusion-diagram-merge" aria-hidden="true">→</i>
+            <span className="ask-fusion-diagram-result">
+              <strong>3 个候选</strong>
+              <small>模型自由组合</small>
+            </span>
+          </div>
+        )
+      case 'dominant':
+        return (
+          <div className="ask-fusion-diagram is-dominant" aria-label={kindLabel}>
+            <span className="ask-fusion-diagram-kind">{kindLabel}</span>
+            {renderNode(0, ' is-core')}
+            <span className="ask-fusion-diagram-branches">
+              {fusionSourceOptions.slice(1).map((option, branchIndex) => (
+                <span className="ask-fusion-diagram-branch" key={option.id}>
+                  <i className="ask-fusion-diagram-arrow" aria-hidden="true">←</i>
+                  {renderNode(branchIndex + 1)}
+                </span>
+              ))}
+            </span>
+          </div>
+        )
+      case 'parallel':
+        return (
+          <div className="ask-fusion-diagram is-parallel" aria-label={kindLabel}>
+            <span className="ask-fusion-diagram-kind">{kindLabel}</span>
+            <span className="ask-fusion-diagram-lanes">
+              {fusionSourceOptions.map((option, index) => (
+                <span className="ask-fusion-diagram-lane" key={option.id}>
+                  {renderNode(index)}
+                  <i aria-hidden="true" />
+                </span>
+              ))}
+            </span>
+            <span className="ask-fusion-diagram-join">汇合</span>
+          </div>
+        )
+      case 'causal':
+        return (
+          <div className="ask-fusion-diagram is-causal" aria-label={kindLabel}>
+            <span className="ask-fusion-diagram-kind">{kindLabel}</span>
+            {chain}
+            <span className="ask-fusion-diagram-return">
+              {count === 3 ? 'C 的代价回灌 A' : 'B 与 A 双向欠债'}
+            </span>
+          </div>
+        )
+      case 'staged':
+        return (
+          <div className="ask-fusion-diagram is-staged" aria-label={kindLabel}>
+            <span className="ask-fusion-diagram-kind">{kindLabel}</span>
+            {chain}
+          </div>
+        )
+    }
+  }
 
   const switchAlternativeByKey = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -804,29 +956,24 @@ export function AskQuestionPanel({
                   aria-labelledby={`ask-fusion-${segment.questionId}`}
                   tabIndex={0}
                 >
-                  <div className="ask-fusion-field">
-                    <span className="ask-fusion-field-label">
-                      <span>融合关系</span>
-                      <small>{FOUNDATION_FUSION_STRATEGIES[fusionDraft.strategy].hint}</small>
-                    </span>
-                    <div className="ask-fusion-strategies" role="group" aria-label="融合关系">
-                      {(Object.keys(FOUNDATION_FUSION_STRATEGIES) as FoundationFusionStrategy[])
-                        .map((strategy) => {
-                          const meta = FOUNDATION_FUSION_STRATEGIES[strategy]
-                          return (
-                            <button
-                              key={strategy}
-                              type="button"
-                              aria-pressed={fusionDraft.strategy === strategy}
-                              disabled={sending}
-                              onClick={() => chooseFusionStrategy(strategy)}
-                            >
-                              <strong>{meta.label}</strong>
-                              <small>{meta.hint}</small>
-                            </button>
-                          )
-                        })}
-                    </div>
+                  <div className="ask-fusion-rail" role="group" aria-label="融合关系">
+                    {(Object.keys(FOUNDATION_FUSION_STRATEGIES) as FoundationFusionStrategy[])
+                      .map((strategy) => {
+                        const meta = FOUNDATION_FUSION_STRATEGIES[strategy]
+                        return (
+                          <button
+                            key={strategy}
+                            type="button"
+                            aria-pressed={fusionDraft.strategy === strategy}
+                            aria-label={`${meta.label}，${meta.hint}`}
+                            disabled={sending}
+                            onClick={() => chooseFusionStrategy(strategy)}
+                          >
+                            <strong>{meta.label}</strong>
+                            <small>{meta.structure}</small>
+                          </button>
+                        )
+                      })}
                   </div>
 
                   <div className="ask-fusion-field">
@@ -847,21 +994,7 @@ export function AskQuestionPanel({
                       data-source-count={fusionSourceOptions.length}
                       aria-live="polite"
                     >
-                      {fusionSourceOptions.length === 0 ? (
-                        <span className="ask-fusion-trail-empty">
-                          <strong>按顺序点选上方原始卡片</strong>
-                          <small>第 1 张记为 A，之后自动接为 B / C</small>
-                        </span>
-                      ) : fusionSourceOptions.map((option, index) => (
-                        <span className="ask-fusion-source" key={option.id}>
-                          <b>{String.fromCharCode(65 + index)}</b>
-                          <span>{String(segment.options.indexOf(option) + 1).padStart(2, '0')}</span>
-                          <strong>{option.label}</strong>
-                          {index < fusionSourceOptions.length - 1 && (
-                            <i aria-hidden="true">→</i>
-                          )}
-                        </span>
-                      ))}
+                      {renderFusionDiagram()}
                     </div>
                   </div>
 
@@ -877,9 +1010,13 @@ export function AskQuestionPanel({
                     <textarea
                       value={fusionDraft.instruction ?? ''}
                       disabled={sending || fusionSourceOptions.length < 2}
-                      placeholder={fusionSourceOptions.length === 3
-                        ? '例如：让 A 保留调查骨架，B 负责升级，C 回收为终局代价（可选）'
-                        : '例如：保留 A 的核心机制，让 B 接管终局或代价（可选）'}
+                      placeholder={fusionSourceOptions.length < 2
+                        ? '选好来源后，可补充保留什么、融入什么（可选）'
+                        : fusionDraft.strategy === 'free'
+                          ? '可选：补充你希望保留或避开的内容；留空则由模型自由融合'
+                          : fusionSourceOptions.length === 3
+                            ? '例如：让 A 保留调查骨架，B 负责升级，C 回收为终局代价（可选）'
+                            : '例如：保留 A 的核心机制，让 B 接管终局或代价（可选）'}
                       onChange={(event) => updateFusionInstruction(event.target.value)}
                     />
                   </label>
@@ -888,8 +1025,10 @@ export function AskQuestionPanel({
                     <span className="ask-fusion-call-note">
                       <i aria-hidden="true" />
                       {fusionSourceOptions.length >= 2
-                        ? `将按 ${fusionSourceOptions.map((option) => option.label).join(' → ')} 生成三张${fusionSourceOptions.length === 3 ? '三案' : '双案'}候选`
-                        : '依次选择至少 2 张原始卡；再次点击可撤销并自动重排'}
+                        ? `将按 ${fusionSourceNumbers.join(' + ')} 生成三张${fusionSourceOptions.length === 3 ? '三案' : '双案'}候选${fusionSourceOptions.length === 2 ? ' · 仍可点击第三张加入 C' : ' · 顺序参与推演'}`
+                        : fusionSourceOptions.length === 1
+                          ? '还需拾取第 2 张卡；再次点击 A 可撤销'
+                          : '依次选择至少 2 张卡 · 再次点击可撤销并自动重排'}
                     </span>
                     <span className="ask-fusion-safe-note">
                       <i aria-hidden="true" />
@@ -911,7 +1050,7 @@ export function AskQuestionPanel({
                       </span>
                       <span>
                         {sending
-                          ? '正在构造三种关系…'
+                          ? '正在生成融合候选…'
                           : fusionRerollFullyLocked
                             ? '三张候选均已钉住'
                           : generation && fusionStale

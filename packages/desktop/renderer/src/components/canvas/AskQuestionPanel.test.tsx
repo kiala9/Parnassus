@@ -370,7 +370,7 @@ describe('AskQuestionPanel', () => {
       revision: 1,
       draft: {
         sourceOptionIds: ['a', 'b'],
-        strategy: 'explore',
+        strategy: 'free',
       },
     })
   })

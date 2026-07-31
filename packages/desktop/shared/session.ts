@@ -70,28 +70,33 @@ export interface AskQuestionOption {
 }
 
 export const FOUNDATION_FUSION_STRATEGIES = {
-  explore: {
-    label: '探索三种结构',
-    hint: '一轮探索三种结构，不做同义改写',
-    prompt: '三张候选必须分别采用不同的融合关系，不得只是同一方案换措辞。',
+  free: {
+    label: '自由融合',
+    structure: '不预设关系 · 自由组合',
+    hint: '不预设关系结构，仅生成三张有区分度的融合方案',
+    prompt: '不预设主从、递进、并行或闭环等固定关系结构；仅基于给定来源自由组合，三张候选必须有明确区分度，不得只是同一方案换措辞。',
   },
   dominant: {
     label: '主从嫁接',
+    structure: 'A 核心 · B/C 提供变量',
     hint: 'A 固定为核心规则，B / C 只提供变量、执行方式或代价',
     prompt: 'A 必须是唯一核心规则；B / C 只能提供变量、执行方式或代价。',
   },
   staged: {
     label: '阶段递进',
+    structure: 'A → B → C / 终局',
     hint: '把来源拆成前期、中期与终局的升级顺序',
     prompt: '按 A → B → C 的顺序构造阶段升级；双案时由 A 进入 B 后完成收束。',
   },
   parallel: {
     label: '并行分工',
+    structure: '二至三线并行生效',
     hint: '让来源分别处理不同对象、场景或权限层级',
     prompt: '让各来源负责不同对象、场景或权限层级，并明确它们的交汇点。',
   },
   causal: {
     label: '因果闭环',
+    structure: 'A → B → C → A',
     hint: '让来源依次触发，并把最后一环的代价回灌 A',
     prompt: '让来源依次触发，并让最后一环的代价或结果回灌 A，形成可追踪闭环。',
   },

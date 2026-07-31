@@ -209,13 +209,17 @@ export function normalizeFoundationFusionDraft(
   const knownOptionIds = new Set(segment.options.map((option) => option.id))
   const unknown = sourceOptionIds.find((id) => !knownOptionIds.has(id))
   if (unknown) throw new Error(`Fusion 来源卡不存在或已经失效：${unknown}`)
-  if (!Object.prototype.hasOwnProperty.call(FOUNDATION_FUSION_STRATEGIES, draft.strategy)) {
+  // 旧存档的 explore（探索三种结构）已更名为 free（自由融合）
+  const strategy = (draft.strategy as string) === 'explore'
+    ? 'free' as const
+    : draft.strategy
+  if (!Object.prototype.hasOwnProperty.call(FOUNDATION_FUSION_STRATEGIES, strategy)) {
     throw new Error(`未知 Fusion 关系：${String(draft.strategy)}`)
   }
   const instruction = draft.instruction?.trim()
   return {
     sourceOptionIds,
-    strategy: draft.strategy,
+    strategy,
     ...(instruction ? { instruction } : {}),
   }
 }
@@ -389,14 +393,14 @@ export function validateFoundationFusionResult(input: {
     throw new Error('Fusion 候选 ID 重复或与原始卡冲突')
   }
   if (
-    input.strategy === 'explore'
+    input.strategy === 'free'
     && new Set(
       input.value.candidates.map((candidate) =>
         candidate.structureLabel.trim().toLocaleLowerCase(),
       ),
     ).size !== input.value.candidates.length
   ) {
-    throw new Error('探索模式的三张 Fusion 候选必须使用不同关系结构')
+    throw new Error('自由融合的三张 Fusion 候选必须使用不同关系结构')
   }
 }
 
