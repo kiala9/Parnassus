@@ -1845,6 +1845,531 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     })).rejects.toThrow(/already been resolved|stale/i)
   })
 
+  it('persists Fusion drafts and candidates, preserves originals on failure, and carries provenance into Brief', async () => {
+    const ref = await handlers.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: '我想把调查审判、破坏锚点和夺名终局融合起来',
+      assistantText: '先确定前提机制。',
+    })
+    const originalOptions = [
+      {
+        id: 'a',
+        slotId: 'slot-1',
+        label: '执律审神',
+        description: '调查神律违例并公开审判',
+        consequence: '前期必须持续积累证据',
+      },
+      {
+        id: 'b',
+        slotId: 'slot-2',
+        label: '断庙拔锚',
+        description: '摧毁维系神明的庙与血脉锚点',
+        consequence: '行动升级会牵动城市格局',
+      },
+      {
+        id: 'c',
+        slotId: 'slot-3',
+        label: '夺名删神',
+        description: '夺走神名并改写众生记忆',
+        consequence: '相关历史将被永久重写',
+      },
+    ]
+    const validTwoCardCandidates = [
+      {
+        id: 'fusion-1a',
+        structureLabel: '因果闭环',
+        label: '罪证夺名',
+        description: '审判罪证最终成为夺走神名的合法依据',
+        consequence: '每次注销都会改写一段公共历史',
+      },
+      {
+        id: 'fusion-1b',
+        structureLabel: '阶段递进',
+        label: '真名终审',
+        description: '先建立罪证链，再用完整真名完成终审',
+        consequence: '终审同时抹除主角的一段关系',
+      },
+      {
+        id: 'fusion-1c',
+        structureLabel: '主从嫁接',
+        label: '审神销名',
+        description: '以调查审判为主线，把夺名设为唯一执行手段',
+        consequence: '制度会逐渐依赖主角个人',
+      },
+    ]
+    const validThreeCardCandidates = [
+      {
+        id: 'fusion-2a',
+        structureLabel: '并行分工',
+        label: '三轨注销',
+        description: '调查负责定位、破锚负责削弱、夺名负责终结',
+        consequence: '三条战线必须同步推进',
+      },
+      {
+        id: 'fusion-2b',
+        structureLabel: '因果闭环',
+        label: '锚毁名现',
+        description: '审判引出锚点，锚点崩毁后暴露真名',
+        consequence: '每次终结都会制造新的制度债务',
+      },
+      {
+        id: 'fusion-2c',
+        structureLabel: '阶段递进',
+        label: '审判破庙夺名',
+        description: '案件依次升级为审判、破庙和终局夺名',
+        consequence: '后期无法回到低烈度冲突',
+      },
+    ]
+    const results: AgentRuntimeResult[] = [
+      {
+        content: '',
+        sessionId: 'fusion-start',
+        tokens: { prompt: 90, completion: 18 },
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'ask-fusion-start',
+          name: 'ask_user_question',
+          arguments: {
+            mode: 'new',
+            questionId: 'premise-fusion',
+            anchorKey: 'premise_hook',
+            question: '注销神籍的前提机制是什么？',
+            options: originalOptions,
+          },
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'fusion-two-card',
+        tokens: { prompt: 70, completion: 22, cacheRead: 50 },
+        cost: 0.01,
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'submit-fusion-1',
+          name: 'submit_foundation_fusion',
+          arguments: {
+            questionId: 'premise-fusion',
+            revision: 2,
+            candidates: validTwoCardCandidates,
+          },
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'fusion-invalid',
+        tokens: { prompt: 65, completion: 12 },
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'submit-fusion-invalid',
+          name: 'submit_foundation_fusion',
+          arguments: {
+            questionId: 'premise-fusion',
+            revision: 3,
+            candidates: [
+              validThreeCardCandidates[0],
+              { ...validThreeCardCandidates[1], id: 'fusion-2a' },
+              validThreeCardCandidates[2],
+            ],
+          },
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'fusion-invalid-repair',
+        tokens: { prompt: 66, completion: 13 },
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'submit-fusion-invalid-repair',
+          name: 'submit_foundation_fusion',
+          arguments: {
+            questionId: 'wrong-question',
+            revision: 3,
+            candidates: validThreeCardCandidates,
+          },
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'fusion-three-card',
+        tokens: { prompt: 75, completion: 24, cacheRead: 60 },
+        cost: 0.012,
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'submit-fusion-2',
+          name: 'submit_foundation_fusion',
+          arguments: {
+            questionId: 'premise-fusion',
+            revision: 3,
+            candidates: validThreeCardCandidates,
+          },
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'fusion-continuation',
+        tokens: { prompt: 48, completion: 11 },
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'ask-protagonist',
+          name: 'ask_user_question',
+          arguments: {
+            mode: 'new',
+            questionId: 'protagonist-after-fusion',
+            anchorKey: 'protagonist_core',
+            question: '谁承担这套注销机制？',
+            options: [
+              { id: 'p1', label: '档案员', description: '负责追查神律', consequence: '会被制度反噬' },
+              { id: 'p2', label: '祭司', description: '负责维持庙宇', consequence: '必须背叛信仰' },
+              { id: 'p3', label: '异端', description: '持有被删真名', consequence: '身份会逐步消失' },
+            ],
+          },
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'fusion-brief',
+        tokens: { prompt: 52, completion: 15 },
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'submit-fusion-brief',
+          name: 'submit_foundation_brief',
+          arguments: {
+            sourceSummary: '作者希望融合调查、破锚与夺名三种机制。',
+            narrativeSummary: '调查定位神明罪证，破锚迫使真名显露，再以夺名完成不可逆注销。',
+          },
+        }],
+      },
+    ]
+    const stream = vi.fn(async (): Promise<AgentRuntimeResult> => results.shift()!)
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: vi.fn(),
+      stream,
+    })
+
+    const started = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'start' },
+    })
+    const current = started.foundationInterview!.currentQuestion!
+    const askMessage = started.messages.find((message) => message.id === current.messageId)!
+    const ask = askMessage.segments!.find((segment) => segment.kind === 'askQuestion')!
+    if (ask.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    const twoCardDraft = {
+      sourceOptionIds: ['a', 'c'],
+      strategy: 'causal' as const,
+      instruction: '保留调查审判主线，让夺名成为最终注销机制',
+    }
+    await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'update-fusion-draft',
+        messageId: askMessage.id,
+        questionId: ask.questionId,
+        revision: ask.revision,
+        draft: twoCardDraft,
+      },
+    })
+
+    const restoredStore = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const restoredHandlers = new SessionHandlers({
+      store: restoredStore,
+      bookManager: bookManager as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      bus,
+      broadcast,
+    })
+    const restoredBeforeGeneration = restoredStore.read({ id: ref.id, scope: 'scratch' })!
+    const restoredAsk = restoredBeforeGeneration.messages
+      .find((message) => message.id === askMessage.id)!
+      .segments!.find((segment) => segment.kind === 'askQuestion')!
+    expect(restoredAsk).toMatchObject({
+      foundationFusion: { draft: twoCardDraft },
+    })
+
+    const firstGeneration = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'generate-fusion',
+        messageId: askMessage.id,
+        questionId: ask.questionId,
+        revision: ask.revision,
+        draft: twoCardDraft,
+      },
+    })
+    const firstAsk = firstGeneration.messages
+      .find((message) => message.id === askMessage.id)!
+      .segments!.find((segment) => segment.kind === 'askQuestion')!
+    if (firstAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(firstAsk.revision).toBe(2)
+    expect(firstAsk.options).toEqual(originalOptions)
+    expect(firstAsk.foundationFusion).toMatchObject({
+      draft: twoCardDraft,
+      generation: {
+        generation: 1,
+        sourceOptions: [originalOptions[0], originalOptions[2]],
+        candidates: validTwoCardCandidates,
+        stale: false,
+      },
+    })
+
+    const threeCardDraft = {
+      sourceOptionIds: ['a', 'c', 'b'],
+      strategy: 'parallel' as const,
+      instruction: 'A 调查定位，C 负责终结，B 在中段破坏锚点',
+    }
+    const madeStale = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'update-fusion-draft',
+        messageId: askMessage.id,
+        questionId: ask.questionId,
+        revision: firstAsk.revision,
+        draft: threeCardDraft,
+      },
+    })
+    const staleAsk = madeStale.messages
+      .find((message) => message.id === askMessage.id)!
+      .segments!.find((segment) => segment.kind === 'askQuestion')!
+    if (staleAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(staleAsk.foundationFusion?.generation).toMatchObject({
+      generation: 1,
+      candidates: validTwoCardCandidates,
+      stale: true,
+    })
+
+    const failedGeneration = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'generate-fusion',
+        messageId: askMessage.id,
+        questionId: ask.questionId,
+        revision: staleAsk.revision,
+        draft: threeCardDraft,
+      },
+    })
+    const preservedAsk = failedGeneration.messages
+      .find((message) => message.id === askMessage.id)!
+      .segments!.find((segment) => segment.kind === 'askQuestion')!
+    if (preservedAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(failedGeneration.foundationInterview?.status).toBe('error')
+    expect(preservedAsk.options).toEqual(originalOptions)
+    expect(preservedAsk.foundationFusion?.generation).toMatchObject({
+      generation: 1,
+      candidates: validTwoCardCandidates,
+      stale: true,
+    })
+    expect(stream).toHaveBeenCalledTimes(4)
+
+    const secondGeneration = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'generate-fusion',
+        messageId: askMessage.id,
+        questionId: ask.questionId,
+        revision: staleAsk.revision,
+        draft: threeCardDraft,
+      },
+    })
+    const secondAsk = secondGeneration.messages
+      .find((message) => message.id === askMessage.id)!
+      .segments!.find((segment) => segment.kind === 'askQuestion')!
+    if (secondAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(secondAsk).toMatchObject({
+      revision: 3,
+      options: originalOptions,
+      foundationFusion: {
+        draft: threeCardDraft,
+        generation: {
+          generation: 2,
+          sourceOptions: [originalOptions[0], originalOptions[2], originalOptions[1]],
+          candidates: validThreeCardCandidates,
+          stale: false,
+        },
+      },
+    })
+    expect(secondGeneration.foundationInterview?.usage).toMatchObject({
+      calls: 5,
+      promptTokens: 366,
+      completionTokens: 89,
+      cacheReadTokens: 110,
+      cacheReadReportedCalls: 2,
+      costUsd: 0.022,
+      costReportedCalls: 2,
+    })
+
+    const continued = await restoredHandlers.answerQuestion({
+      sessionId: ref.id,
+      messageId: askMessage.id,
+      questionId: ask.questionId,
+      revision: secondAsk.revision,
+      response: { kind: 'option', optionId: 'fusion-2a' },
+    })
+    expect(continued.foundationInterview?.anchors.premise_hook).toMatchObject({
+      status: 'answered',
+      option: validThreeCardCandidates[0],
+      fusion: {
+        generation: 2,
+        strategy: 'parallel',
+        instruction: threeCardDraft.instruction,
+        sourceOptions: [originalOptions[0], originalOptions[2], originalOptions[1]],
+      },
+    })
+    expect(continued.foundationInterview?.currentQuestion?.questionId)
+      .toBe('protagonist-after-fusion')
+    expect(continued.foundationInterview?.usage.calls).toBe(6)
+
+    const briefed = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'generate-brief' },
+    })
+    expect(briefed.foundationInterview?.briefDraft?.anchors[0]).toMatchObject({
+      key: 'premise_hook',
+      value: expect.stringContaining('三轨注销'),
+      fusion: {
+        generation: 2,
+        strategy: 'parallel',
+        instruction: threeCardDraft.instruction,
+        sourceOptions: [originalOptions[0], originalOptions[2], originalOptions[1]],
+      },
+    })
+    expect(briefed.foundationInterview?.usage.calls).toBe(7)
+  })
+
+  it('keeps the last Fusion deck but marks it stale when original-card reroll removes its sources', async () => {
+    const ref = await handlers.createScratch({})
+    const originalOptions = [
+      { id: 'a', slotId: 'slot-1', label: '记忆', description: '失去记忆', consequence: '关系断裂' },
+      { id: 'b', slotId: 'slot-2', label: '身份', description: '失去身份', consequence: '无法回归' },
+      { id: 'c', slotId: 'slot-3', label: '寿命', description: '消耗寿命', consequence: '结局倒计时' },
+    ]
+    const fusionCandidates = [{
+      id: 'fusion-a',
+      structureLabel: '因果闭环',
+      label: '记忆倒计时',
+      description: '记忆流失会加速寿命倒计时',
+      consequence: '越接近终局越无法记住初衷',
+    }, {
+      id: 'fusion-b',
+      structureLabel: '阶段递进',
+      label: '遗忘余寿',
+      description: '先失去记忆，再用寿命换回关键片段',
+      consequence: '每次取回都缩短结局期限',
+    }, {
+      id: 'fusion-c',
+      structureLabel: '主从嫁接',
+      label: '寿命记账',
+      description: '以寿命为核心规则，记忆决定扣除额度',
+      consequence: '亲密关系成为最昂贵的记忆',
+    }]
+    const rerolledOptions = [
+      { id: 'a2', slotId: 'slot-1', label: '声名', description: '失去社会声名', consequence: '同盟不再信任' },
+      { id: 'b2', slotId: 'slot-2', label: '血缘', description: '失去血缘身份', consequence: '家族无法识别' },
+      { id: 'c2', slotId: 'slot-3', label: '感官', description: '失去一种感官', consequence: '战斗能力持续衰减' },
+    ]
+    const results: AgentRuntimeResult[] = [{
+      content: '',
+      sessionId: 'fusion-reroll-start',
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'fusion-reroll-ask',
+        name: 'ask_user_question',
+        arguments: {
+          mode: 'new',
+          questionId: 'cost-fusion-reroll',
+          anchorKey: 'irreversible_cost',
+          question: '不可逆代价如何形成长线？',
+          options: originalOptions,
+        },
+      }],
+    }, {
+      content: '',
+      sessionId: 'fusion-reroll-generation',
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'fusion-reroll-generation-tool',
+        name: 'submit_foundation_fusion',
+        arguments: {
+          questionId: 'cost-fusion-reroll',
+          revision: 2,
+          candidates: fusionCandidates,
+        },
+      }],
+    }, {
+      content: '',
+      sessionId: 'fusion-reroll-new-originals',
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'fusion-reroll-tool',
+        name: 'ask_user_question',
+        arguments: {
+          mode: 'reroll',
+          questionId: 'cost-fusion-reroll',
+          revision: 3,
+          replacements: rerolledOptions,
+        },
+      }],
+    }]
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: vi.fn(),
+      stream: vi.fn(async (): Promise<AgentRuntimeResult> => results.shift()!),
+    })
+
+    const started = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'start' },
+    })
+    const current = started.foundationInterview!.currentQuestion!
+    const message = started.messages.find((candidate) => candidate.id === current.messageId)!
+    const original = message.segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (original.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    const draft = {
+      sourceOptionIds: ['a', 'c'],
+      strategy: 'causal' as const,
+    }
+    const generated = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'generate-fusion',
+        messageId: message.id,
+        questionId: original.questionId,
+        revision: original.revision,
+        draft,
+      },
+    })
+    const generatedAsk = generated.messages
+      .find((candidate) => candidate.id === message.id)!
+      .segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (generatedAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(generatedAsk.foundationFusion?.generation?.stale).toBe(false)
+
+    const rerolled = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'reroll',
+        messageId: message.id,
+        questionId: generatedAsk.questionId,
+        revision: generatedAsk.revision,
+        tags: ['代价不足'],
+      },
+    })
+    const rerolledAsk = rerolled.messages
+      .find((candidate) => candidate.id === message.id)!
+      .segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (rerolledAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(rerolledAsk.options).toEqual(rerolledOptions)
+    expect(rerolledAsk.foundationFusion).toMatchObject({
+      draft: { sourceOptionIds: [], strategy: 'causal' },
+      generation: {
+        generation: 1,
+        candidates: fusionCandidates,
+        stale: true,
+      },
+    })
+  })
+
   it('locks one card and rerolls only the unlocked slot identities', async () => {
     const ref = await handlers.createScratch({})
     providerStore.list = () => [

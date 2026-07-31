@@ -69,6 +69,68 @@ export interface AskQuestionOption {
   readonly slotId?: string
 }
 
+export const FOUNDATION_FUSION_STRATEGIES = {
+  explore: {
+    label: '探索三种结构',
+    hint: '一轮探索三种结构，不做同义改写',
+    prompt: '三张候选必须分别采用不同的融合关系，不得只是同一方案换措辞。',
+  },
+  dominant: {
+    label: '主从嫁接',
+    hint: 'A 固定为核心规则，B / C 只提供变量、执行方式或代价',
+    prompt: 'A 必须是唯一核心规则；B / C 只能提供变量、执行方式或代价。',
+  },
+  staged: {
+    label: '阶段递进',
+    hint: '把来源拆成前期、中期与终局的升级顺序',
+    prompt: '按 A → B → C 的顺序构造阶段升级；双案时由 A 进入 B 后完成收束。',
+  },
+  parallel: {
+    label: '并行分工',
+    hint: '让来源分别处理不同对象、场景或权限层级',
+    prompt: '让各来源负责不同对象、场景或权限层级，并明确它们的交汇点。',
+  },
+  causal: {
+    label: '因果闭环',
+    hint: '让来源依次触发，并把最后一环的代价回灌 A',
+    prompt: '让来源依次触发，并让最后一环的代价或结果回灌 A，形成可追踪闭环。',
+  },
+} as const
+
+export type FoundationFusionStrategy = keyof typeof FOUNDATION_FUSION_STRATEGIES
+
+export interface FoundationFusionDraft {
+  readonly sourceOptionIds: string[]
+  readonly strategy: FoundationFusionStrategy
+  readonly instruction?: string
+}
+
+export interface FoundationFusionCandidate extends AskQuestionOption {
+  readonly structureLabel: string
+}
+
+export interface FoundationFusionGeneration {
+  readonly generation: number
+  readonly inputFingerprint: string
+  readonly sourceOptions: AskQuestionOption[]
+  readonly strategy: FoundationFusionStrategy
+  readonly instruction?: string
+  readonly candidates: FoundationFusionCandidate[]
+  readonly stale: boolean
+}
+
+export interface FoundationFusionState {
+  readonly draft: FoundationFusionDraft
+  readonly generation?: FoundationFusionGeneration
+}
+
+export interface FoundationFusionProvenance {
+  readonly generation: number
+  readonly sourceOptions: AskQuestionOption[]
+  readonly strategy: FoundationFusionStrategy
+  readonly instruction?: string
+}
+
 export type AskQuestionResponse =
   | { readonly kind: 'option'; readonly optionId: string; readonly note?: string }
   | { readonly kind: 'freeform'; readonly text: string }
@@ -98,6 +160,7 @@ export interface AskQuestionSegment {
   readonly state: AskQuestionSegmentState
   readonly lockedOptionIds?: string[]
   readonly rerollCount?: number
+  readonly foundationFusion?: FoundationFusionState
   readonly response?: AskQuestionResponse
   readonly error?: string
 }
@@ -168,6 +231,7 @@ export interface FoundationAnchorDecision {
   readonly option?: AskQuestionOption
   readonly customText?: string
   readonly reason?: string
+  readonly fusion?: FoundationFusionProvenance
   readonly reviewReason?: string
   readonly updatedAt?: string
 }
@@ -198,6 +262,7 @@ export interface FoundationBriefAnchor {
   readonly status: 'answered' | 'custom' | 'na'
   readonly value: string
   readonly reason?: string
+  readonly fusion?: FoundationFusionProvenance
 }
 
 export interface FoundationBriefV1 {

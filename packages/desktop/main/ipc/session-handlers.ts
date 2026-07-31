@@ -70,8 +70,12 @@ import type {
   ChatMessageMetadata,
   ChatSegment,
   AskQuestionSegment,
+  AskQuestionOption,
   AskQuestionResponse,
   FoundationAnchorKey,
+  FoundationFusionCandidate,
+  FoundationFusionDraft,
+  FoundationFusionGeneration,
   FoundationInterviewV1,
   ModelOverrideKey,
   Session,
@@ -79,6 +83,7 @@ import type {
   SessionScope,
   ToolCallChecklistItem,
 } from '../../shared/session'
+import { FOUNDATION_FUSION_STRATEGIES } from '../../shared/session'
 import type { SessionStore } from '../sessions/session-store'
 import { appendOrchestratorSuffix, buildProjectHeader, lookupSystemPrompt } from '../sessions/system-prompts'
 import {
@@ -106,9 +111,13 @@ import {
   askSegmentFromTool,
   createFoundationBrief,
   createFoundationInterview,
+  foundationFusionGenerationIsCurrent,
+  foundationFusionInputFingerprint,
   isFoundationAnchorKey,
+  normalizeFoundationFusionDraft,
   recordFoundationResponse,
   unresolvedAnchors,
+  validateFoundationFusionResult,
 } from '../sessions/foundation-interview'
 import {
   FoundationCallError,
@@ -418,18 +427,59 @@ function selectedModelExplicitlyLacksTools(provider: ProviderLike, modelSlug: st
     && !(model.capabilities ?? []).includes('工具')
 }
 
+function findAskOption(
+  segment: AskQuestionSegment,
+  optionId: string,
+): AskQuestionOption | FoundationFusionCandidate | undefined {
+  return segment.options.find((candidate) => candidate.id === optionId)
+    ?? segment.foundationFusion?.generation?.candidates
+      .find((candidate) => candidate.id === optionId)
+}
+
 function askResponseText(segment: AskQuestionSegment, response: AskQuestionResponse): string {
   if (response.kind === 'option') {
-    const option = segment.options.find((candidate) => candidate.id === response.optionId)
+    const option = findAskOption(segment, response.optionId)
     if (!option) throw new Error(`Unknown Ask option: ${response.optionId}`)
+    const fusion = segment.foundationFusion?.generation
+    const isFusionOption = fusion?.candidates.some((candidate) => candidate.id === option.id) ?? false
     return [
       `我选择：${option.label}`,
+      isFusionOption && fusion
+        ? `融合来源：${fusion.sourceOptions.map((source) => source.label).join(' → ')}`
+        : '',
+      isFusionOption && fusion
+        ? `融合关系：${FOUNDATION_FUSION_STRATEGIES[fusion.strategy].label}`
+        : '',
+      isFusionOption && fusion?.instruction ? `融合说明：${fusion.instruction}` : '',
       response.note ? `补充理由：${response.note}` : '',
     ].filter(Boolean).join('\n')
   }
   if (response.kind === 'freeform') return response.text
   if (response.kind === 'skipped') return '我暂时跳过这个问题；请把它保留为未决项。'
   return '我先取消这个问题，回到普通对话。'
+}
+
+function withFoundationFusionDraft(
+  segment: AskQuestionSegment,
+  draft: FoundationFusionDraft,
+): AskQuestionSegment {
+  const normalized = normalizeFoundationFusionDraft(segment, draft)
+  const inputFingerprint = foundationFusionInputFingerprint(segment, normalized)
+  const previousGeneration = segment.foundationFusion?.generation
+  return {
+    ...segment,
+    foundationFusion: {
+      draft: normalized,
+      ...(previousGeneration
+        ? {
+            generation: {
+              ...previousGeneration,
+              stale: previousGeneration.inputFingerprint !== inputFingerprint,
+            },
+          }
+        : {}),
+    },
+  }
 }
 
 async function runStreamingChatTurn(
@@ -896,8 +946,29 @@ export class SessionHandlers {
       throw new Error('This Ask question has already been resolved')
     }
     const response = AskQuestionResponseSchema.parse(input.response) as AskQuestionResponse
-    if (response.kind === 'option' && !segment.options.some((option) => option.id === response.optionId)) {
-      throw new Error(`Unknown Ask option: ${response.optionId}`)
+    const interview = session.foundationInterview
+    if (segment.interviewId) {
+      if (!interview || interview.id !== segment.interviewId) {
+        throw new Error('This interview is no longer active')
+      }
+      const current = interview.currentQuestion
+      if (
+        !current
+        || current.messageId !== message.id
+        || current.questionId !== segment.questionId
+        || current.revision !== segment.revision
+      ) {
+        throw new Error('This interview response is stale')
+      }
+    }
+    if (response.kind === 'option') {
+      const option = findAskOption(segment, response.optionId)
+      if (!option) throw new Error(`Unknown Ask option: ${response.optionId}`)
+      const isFusionOption = segment.foundationFusion?.generation?.candidates
+        .some((candidate) => candidate.id === response.optionId) ?? false
+      if (isFusionOption && !foundationFusionGenerationIsCurrent(segment)) {
+        throw new Error('This Fusion candidate is stale')
+      }
     }
     const nextSegment: AskQuestionSegment = {
       ...segment,
@@ -917,22 +988,11 @@ export class SessionHandlers {
       segments,
     })
 
-    const persisted = this.readEither(session.id)
-    if (!persisted) throw new Error(`Session vanished after Ask response: ${session.id}`)
-    const interview = persisted.foundationInterview
+    if (!this.readEither(session.id)) {
+      throw new Error(`Session vanished after Ask response: ${session.id}`)
+    }
     if (segment.interviewId) {
-      if (!interview || interview.id !== segment.interviewId) {
-        throw new Error('This interview is no longer active')
-      }
-      const current = interview.currentQuestion
-      if (
-        !current
-        || current.messageId !== message.id
-        || current.questionId !== segment.questionId
-        || current.revision !== segment.revision
-      ) {
-        throw new Error('This interview response is stale')
-      }
+      if (!interview) throw new Error('This interview is no longer active')
       const updatedInterview = recordFoundationResponse(interview, nextSegment, response)
       this.deps.store.setFoundationInterview({
         id: session.id,
@@ -1101,6 +1161,12 @@ export class SessionHandlers {
     }
     if (command.kind === 'reroll') {
       return this.rerollFoundationQuestion(session, interview, command)
+    }
+    if (command.kind === 'update-fusion-draft') {
+      return this.updateFoundationFusionDraft(session, interview, command)
+    }
+    if (command.kind === 'generate-fusion') {
+      return this.generateFoundationFusion(session, interview, command)
     }
     if (command.kind === 'mark-na') {
       const anchor = interview.anchors[command.anchorKey]
@@ -1852,6 +1918,185 @@ export class SessionHandlers {
     return this.requireSession(session.id)
   }
 
+  private updateFoundationFusionDraft(
+    session: Session,
+    interview: FoundationInterviewV1,
+    command: Extract<
+      IpcRequest['foundation:command']['command'],
+      { kind: 'update-fusion-draft' }
+    >,
+  ): Session {
+    const found = this.requireCurrentQuestion(session, interview, command)
+    const nextSegment = withFoundationFusionDraft(found.segment, command.draft)
+    this.patchAskSegment(session, found.message, found.segmentIndex, nextSegment)
+    const { error: _error, ...withoutError } = interview
+    void _error
+    this.persistFoundation(this.requireSession(session.id), {
+      ...withoutError,
+      status: 'active',
+      updatedAt: new Date().toISOString(),
+    })
+    return this.requireSession(session.id)
+  }
+
+  private async generateFoundationFusion(
+    session: Session,
+    interview: FoundationInterviewV1,
+    command: Extract<
+      IpcRequest['foundation:command']['command'],
+      { kind: 'generate-fusion' }
+    >,
+  ): Promise<Session> {
+    const found = this.requireCurrentQuestion(session, interview, command)
+    const draft = normalizeFoundationFusionDraft(
+      found.segment,
+      command.draft,
+      { requireReady: true },
+    )
+    const preparedSegment = withFoundationFusionDraft(found.segment, draft)
+    this.patchAskSegment(session, found.message, found.segmentIndex, preparedSegment)
+    const { error: _error, ...interviewWithoutError } = interview
+    void _error
+    const preparedInterview: FoundationInterviewV1 = {
+      ...interviewWithoutError,
+      status: 'active',
+      updatedAt: new Date().toISOString(),
+    }
+    this.persistFoundation(this.requireSession(session.id), preparedInterview)
+
+    const sourceById = new Map(preparedSegment.options.map((option) => [option.id, option]))
+    const sourceOptions = draft.sourceOptionIds.map((id) => {
+      const option = sourceById.get(id)
+      if (!option) throw new Error(`Fusion 来源卡不存在或已经失效：${id}`)
+      return { ...option }
+    })
+    const inputFingerprint = foundationFusionInputFingerprint(preparedSegment, draft)
+    const strategy = FOUNDATION_FUSION_STRATEGIES[draft.strategy]
+    const nextRevision = preparedSegment.revision + 1
+    const provider = this.resolveFoundationProvider(interview.model.providerId)
+    const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
+    const reasoningEffort = mapReasoningEffort(
+      resolveDefaultReasoningLevel(
+        interview.model.reasoningLevel,
+        provider,
+        interview.model.modelSlug,
+      ),
+    )
+    const abortController = new AbortController()
+    activeStreams.set(session.id, abortController)
+    try {
+      const call = await runFoundationModelCall({
+        runtime,
+        interview: preparedInterview,
+        action: [
+          `为当前问题 ${preparedSegment.questionId} 生成三张融合候选。`,
+          `必须调用 submit_foundation_fusion，并返回 questionId=${preparedSegment.questionId}、revision=${nextRevision}。`,
+          `融合关系：${strategy.label}。${strategy.prompt}`,
+          `有序来源（A → B → C，顺序具有语义）：${JSON.stringify(sourceOptions)}`,
+          `作者原文说明：${draft.instruction ?? '无；不得擅自补写作者偏好。'}`,
+          '每张候选必须包含简短 structureLabel、标题、可执行机制和长期影响或代价。',
+          '三张候选必须真正不同，不得输出原始卡，不得把来源并排复述成伪融合。',
+        ].join('\n'),
+        expected: 'fusion',
+        route: {
+          matched: false,
+          provider: provider.id,
+          model: interview.model.modelSlug,
+          temperature: provider.temperature,
+        },
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        signal: abortController.signal,
+        validateParsed: (parsed) => {
+          if (parsed.kind !== 'fusion') {
+            throw new Error('Fusion 阶段必须提交融合候选工具')
+          }
+          validateFoundationFusionResult({
+            value: parsed.value,
+            questionId: preparedSegment.questionId,
+            revision: nextRevision,
+            sourceOptionIds: new Set(sourceById.keys()),
+            strategy: draft.strategy,
+          })
+        },
+      })
+      if (call.parsed.kind !== 'fusion') {
+        throw new FoundationCallError('Fusion 阶段必须提交融合候选工具', call.interview)
+      }
+      const value = call.parsed.value
+      if (
+        value.questionId !== preparedSegment.questionId
+        || value.revision !== nextRevision
+      ) {
+        throw new FoundationCallError(
+          'Fusion 返回了错误的问题或 revision',
+          call.interview,
+        )
+      }
+      const candidateIds = value.candidates.map((candidate) => candidate.id)
+      if (
+        new Set(candidateIds).size !== candidateIds.length
+        || candidateIds.some((id) => sourceById.has(id))
+      ) {
+        throw new FoundationCallError(
+          'Fusion 候选 ID 重复或与原始卡冲突',
+          call.interview,
+        )
+      }
+      const candidates = value.candidates.map((candidate) => ({
+        id: candidate.id,
+        label: candidate.label,
+        description: candidate.description,
+        consequence: candidate.consequence,
+        structureLabel: candidate.structureLabel,
+      } satisfies FoundationFusionCandidate))
+      const generation: FoundationFusionGeneration = {
+        generation: (preparedSegment.foundationFusion?.generation?.generation ?? 0) + 1,
+        inputFingerprint,
+        sourceOptions,
+        strategy: draft.strategy,
+        ...(draft.instruction ? { instruction: draft.instruction } : {}),
+        candidates,
+        stale: false,
+      }
+      const liveSession = this.requireSession(session.id)
+      const liveInterview = liveSession.foundationInterview
+      if (!liveInterview) throw new Error('Foundation interview vanished during Fusion')
+      const liveFound = this.requireCurrentQuestion(liveSession, liveInterview, command)
+      const nextSegment: AskQuestionSegment = {
+        ...liveFound.segment,
+        revision: nextRevision,
+        foundationFusion: {
+          draft,
+          generation,
+        },
+      }
+      this.patchAskSegment(liveSession, liveFound.message, liveFound.segmentIndex, nextSegment)
+      const { error: _callError, ...callInterviewWithoutError } = call.interview
+      void _callError
+      this.persistFoundation(this.requireSession(session.id), {
+        ...callInterviewWithoutError,
+        status: 'active',
+        currentQuestion: {
+          messageId: liveFound.message.id,
+          questionId: nextSegment.questionId,
+          revision: nextSegment.revision,
+        },
+        updatedAt: new Date().toISOString(),
+      })
+    } catch (error) {
+      const failed = error instanceof FoundationCallError ? error.interview : preparedInterview
+      this.persistFoundation(this.requireSession(session.id), {
+        ...failed,
+        status: 'error',
+        error: error instanceof Error ? error.message : String(error),
+        updatedAt: new Date().toISOString(),
+      })
+    } finally {
+      activeStreams.delete(session.id)
+    }
+    return this.requireSession(session.id)
+  }
+
   private async rerollFoundationQuestion(
     session: Session,
     interview: FoundationInterviewV1,
@@ -1936,13 +2181,21 @@ export class SessionHandlers {
         if (!option.slotId || locked.has(option.id)) return option
         return replacements.get(option.slotId) ?? option
       })
-      const nextSegment: AskQuestionSegment = {
+      const rerolledSegment: AskQuestionSegment = {
         ...found.segment,
         options,
         revision: nextRevision,
         rerollCount: (found.segment.rerollCount ?? 0) + 1,
         state: 'waiting',
       }
+      const validOptionIds = new Set(options.map((option) => option.id))
+      const nextSegment = found.segment.foundationFusion
+        ? withFoundationFusionDraft(rerolledSegment, {
+            ...found.segment.foundationFusion.draft,
+            sourceOptionIds: found.segment.foundationFusion.draft.sourceOptionIds
+              .filter((id) => validOptionIds.has(id)),
+          })
+        : rerolledSegment
       this.patchAskSegment(session, found.message, found.segmentIndex, nextSegment)
       this.persistFoundation(this.requireSession(session.id), {
         ...call.interview,

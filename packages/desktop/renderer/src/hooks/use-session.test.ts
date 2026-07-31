@@ -214,6 +214,62 @@ describe('useSession', () => {
     expect(result.current.session?.messages).toHaveLength(0)
   })
 
+  it('persists debounced Fusion draft edits without putting the whole Composer into sending state', async () => {
+    const pending = deferred<Session>()
+    ;(window as {
+      muses?: {
+        session: {
+          foundationCommand: (
+            input: IpcRequest['foundation:command'],
+          ) => Promise<Session>
+        }
+      }
+    }).muses!.session.foundationCommand = vi.fn(
+      async (input: IpcRequest['foundation:command']) => {
+        foundationCalls.push(input)
+        return pending.promise
+      },
+    )
+    const { result } = renderHook(() => useSession('session-abc-123456'))
+    await waitFor(() => expect(result.current.session).not.toBeNull())
+
+    let p: Promise<void> | null = null
+    act(() => {
+      p = result.current.foundationCommand({
+        kind: 'update-fusion-draft',
+        messageId: 'message-1',
+        questionId: 'question-1',
+        revision: 1,
+        draft: {
+          sourceOptionIds: ['a', 'c'],
+          strategy: 'causal',
+          instruction: 'A 调查，B 终结',
+        },
+      })
+    })
+    expect(result.current.sending).toBe(false)
+
+    await act(async () => {
+      pending.resolve(mockSession)
+      await p
+    })
+    expect(result.current.sending).toBe(false)
+    expect(foundationCalls).toEqual([{
+      sessionId: 'session-abc-123456',
+      command: {
+        kind: 'update-fusion-draft',
+        messageId: 'message-1',
+        questionId: 'question-1',
+        revision: 1,
+        draft: {
+          sourceOptionIds: ['a', 'c'],
+          strategy: 'causal',
+          instruction: 'A 调查，B 终结',
+        },
+      },
+    }])
+  })
+
   it('appendMessage passes metadata to IPC and optimistic user bubble', async () => {
     const pending = deferred<{ userMsg: ChatMessage; assistantMsg: ChatMessage }>()
     ;(window as {

@@ -30,10 +30,11 @@ export async function runFoundationModelCall(input: {
   runtime: AgentRuntime
   interview: FoundationInterviewV1
   action: string
-  expected: 'interview' | 'brief'
+  expected: 'interview' | 'brief' | 'fusion'
   route: AgentRuntimeRequest['route']
   reasoningEffort?: AgentReasoningEffort
   signal?: AbortSignal
+  validateParsed?: (parsed: ParsedFoundationToolCall) => void
 }): Promise<{
   parsed: ParsedFoundationToolCall
   result: AgentRuntimeResult
@@ -69,8 +70,10 @@ export async function runFoundationModelCall(input: {
     const calls = result.toolCalls ?? []
     if (calls.length === 1) {
       try {
+        const parsed = parseFoundationToolCall(calls[0]!, input.expected)
+        input.validateParsed?.(parsed)
         return {
-          parsed: parseFoundationToolCall(calls[0]!, input.expected),
+          parsed,
           result,
           interview,
         }

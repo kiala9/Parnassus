@@ -416,7 +416,8 @@ export function useSession(sessionId: string | null): UseSessionResult {
     async (command: IpcRequest['foundation:command']['command']) => {
       if (!sessionId) throw new Error('No active session')
       const callId = sessionId
-      incSending(callId)
+      const quiet = command.kind === 'update-fusion-draft'
+      if (!quiet) incSending(callId)
       setError(null)
       try {
         const updated = await window.muses?.session.foundationCommand({
@@ -430,7 +431,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
         }
         throw e
       } finally {
-        decSending(callId)
+        if (!quiet) decSending(callId)
       }
     },
     [sessionId],

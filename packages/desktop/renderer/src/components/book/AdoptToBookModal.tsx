@@ -1,6 +1,7 @@
 import { NewBookWizard } from './NewBookWizard'
 import { runWorkshopDirtyGuard } from '../canvas/outline-workshop/workshop-dirty-registry'
-import type { Session } from '../../../../shared/session'
+import type { FoundationBriefAnchor, Session } from '../../../../shared/session'
+import { FOUNDATION_FUSION_STRATEGIES } from '../../../../shared/session'
 import type { BookSummary, IpcRequest } from '../../../../shared/ipc-contract'
 
 export interface AdoptToBookModalProps {
@@ -15,15 +16,35 @@ export interface AdoptToBookModalProps {
   onBookRefresh: () => Promise<void>
 }
 
+function briefAnchorMarkdown(anchor: FoundationBriefAnchor): string {
+  const fusion = anchor.fusion
+  const fusionLines = fusion
+    ? [
+        `融合来源：${fusion.sourceOptions.map((source, index) => {
+          const order = String.fromCharCode(65 + index)
+          const detail = [
+            source.description,
+            source.consequence ? `代价：${source.consequence}` : '',
+          ].filter(Boolean).join('；')
+          return `${order}「${source.label}」${detail ? `（${detail}）` : ''}`
+        }).join(' → ')}`,
+        `融合关系：${FOUNDATION_FUSION_STRATEGIES[fusion.strategy].label}`,
+        ...(fusion.instruction ? [`融合说明：${fusion.instruction}`] : []),
+      ]
+    : []
+  return [
+    `### ${anchor.label}`,
+    anchor.value,
+    ...fusionLines,
+    ...(anchor.reason ? [`选择理由：${anchor.reason}`] : []),
+  ].join('\n')
+}
+
 export function deriveBrief(session: Session): string {
   const brief = session.foundationInterview?.confirmedBrief
   if (brief) {
     const anchors = brief.anchors
-      .map((anchor) => [
-        `### ${anchor.label}`,
-        anchor.value,
-        ...(anchor.reason ? [`选择理由：${anchor.reason}`] : []),
-      ].join('\n'))
+      .map(briefAnchorMarkdown)
       .join('\n\n')
     return [
       '# Foundation Brief',

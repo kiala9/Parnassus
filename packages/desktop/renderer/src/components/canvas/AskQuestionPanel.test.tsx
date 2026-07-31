@@ -202,6 +202,7 @@ describe('AskQuestionPanel', () => {
     )
 
     const writeTab = screen.getByRole('tab', { name: /补充 \/ 自定义/ })
+    const fusionTab = screen.getByRole('tab', { name: /融合方案/ })
     const rerollTab = screen.getByRole('tab', { name: /反馈重抽/ })
     expect(writeTab).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tabpanel', { name: /补充 \/ 自定义/ })).toBeInTheDocument()
@@ -209,9 +210,246 @@ describe('AskQuestionPanel', () => {
     writeTab.focus()
     fireEvent.keyDown(writeTab, { key: 'ArrowRight' })
 
+    expect(fusionTab).toHaveFocus()
+    expect(fusionTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: /融合方案/ })).toBeInTheDocument()
+
+    fireEvent.keyDown(fusionTab, { key: 'ArrowRight' })
     expect(rerollTab).toHaveFocus()
     expect(rerollTab).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tabpanel', { name: /反馈重抽/ })).toBeInTheDocument()
+  })
+
+  it('uses whole cards for ordered two-card and three-card Fusion pickup', async () => {
+    const onCommand = vi.fn(async () => {})
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({
+          interviewId: 'foundation-1',
+          anchorKey: 'irreversible_cost',
+        })}
+        interview={interview()}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={onCommand}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('tab', { name: /融合方案/ }))
+    fireEvent.click(screen.getByRole('button', { name: /关系，点击加入融合路径/ }))
+    fireEvent.click(screen.getByRole('button', { name: /欲望，点击加入融合路径/ }))
+    expect(screen.getByRole('button', { name: /关系，融合顺序 A/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /欲望，融合顺序 B/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /抽取 3 个双案融合方案/ })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: /身份，点击加入融合路径/ }))
+    expect(screen.getByRole('button', { name: /身份，融合顺序 C/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /抽取 3 个三案融合方案/ })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: /欲望，融合顺序 B/ }))
+    expect(screen.getByRole('button', { name: /身份，融合顺序 B/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(onCommand).toHaveBeenLastCalledWith({
+      kind: 'update-fusion-draft',
+      messageId: 'message-1',
+      questionId: 'q-1',
+      revision: 1,
+      draft: {
+        sourceOptionIds: ['a', 'b'],
+        strategy: 'explore',
+      },
+    })
+  })
+
+  it('persists Fusion strategy and author text before requesting one generation', async () => {
+    const onCommand = vi.fn(async () => {})
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({
+          interviewId: 'foundation-1',
+          anchorKey: 'irreversible_cost',
+        })}
+        interview={interview()}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={onCommand}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('tab', { name: /融合方案/ }))
+    fireEvent.click(screen.getByRole('button', { name: /关系，点击加入融合路径/ }))
+    fireEvent.click(screen.getByRole('button', { name: /欲望，点击加入融合路径/ }))
+    fireEvent.click(screen.getByRole('button', { name: /并行分工/ }))
+    fireEvent.change(screen.getByPlaceholderText(/保留 A 的核心机制/), {
+      target: { value: 'A 负责调查，B 回收为终局代价' },
+    })
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
+      kind: 'update-fusion-draft',
+      messageId: 'message-1',
+      questionId: 'q-1',
+      revision: 1,
+      draft: {
+        sourceOptionIds: ['a', 'c'],
+        strategy: 'parallel',
+        instruction: 'A 负责调查，B 回收为终局代价',
+      },
+    }))
+
+    fireEvent.click(screen.getByRole('button', { name: /抽取 3 个双案融合方案/ }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
+      kind: 'generate-fusion',
+      messageId: 'message-1',
+      questionId: 'q-1',
+      revision: 1,
+      draft: {
+        sourceOptionIds: ['a', 'c'],
+        strategy: 'parallel',
+        instruction: 'A 负责调查，B 回收为终局代价',
+      },
+    }))
+  })
+
+  it('keeps Fusion candidates in a separate deck and confirms only a current candidate', async () => {
+    const onAnswer = vi.fn(async () => {})
+    const currentSegment = segment({
+      interviewId: 'foundation-1',
+      anchorKey: 'irreversible_cost',
+      revision: 2,
+      foundationFusion: {
+        draft: {
+          sourceOptionIds: ['a', 'c'],
+          strategy: 'causal',
+          instruction: '关系代价触发欲望流失',
+        },
+        generation: {
+          generation: 1,
+          inputFingerprint: 'fingerprint',
+          sourceOptions: [segment().options[0]!, segment().options[2]!],
+          strategy: 'causal',
+          instruction: '关系代价触发欲望流失',
+          stale: false,
+          candidates: [{
+            id: 'fusion-a',
+            structureLabel: '因果闭环',
+            label: '关系蚀欲',
+            description: '每段关系断裂都会夺走一种欲望',
+            consequence: '终局可能无法理解守护对象',
+          }, {
+            id: 'fusion-b',
+            structureLabel: '阶段递进',
+            label: '孤独退相',
+            description: '先失去关系，再失去维系关系的欲望',
+            consequence: '代价会沿连载阶段递增',
+          }, {
+            id: 'fusion-c',
+            structureLabel: '主从嫁接',
+            label: '欲望债权',
+            description: '用欲望偿还每次关系胜利的债务',
+            consequence: '胜利越多，人格越不完整',
+          }],
+        },
+      },
+    })
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={currentSegment}
+        interview={{
+          ...interview(),
+          currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 2 },
+        }}
+        sending={false}
+        error={null}
+        onAnswer={onAnswer}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    expect(screen.getByRole('tab', { name: /融合候选 3/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('失去亲密关系')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /关系蚀欲，每段关系断裂/ }))
+    fireEvent.click(screen.getByRole('button', { name: /确认融合方案/ }))
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith({
+      kind: 'option',
+      optionId: 'fusion-a',
+    }))
+
+    fireEvent.click(screen.getByRole('tab', { name: /原始卡组 3/ }))
+    expect(screen.getByText('失去亲密关系')).toBeInTheDocument()
+  })
+
+  it('keeps stale Fusion cards visible but disables selection and confirmation', () => {
+    const staleSegment = segment({
+      interviewId: 'foundation-1',
+      anchorKey: 'irreversible_cost',
+      revision: 2,
+      foundationFusion: {
+        draft: { sourceOptionIds: ['a', 'b'], strategy: 'parallel' },
+        generation: {
+          generation: 1,
+          inputFingerprint: 'old-fingerprint',
+          sourceOptions: [segment().options[0]!, segment().options[2]!],
+          strategy: 'causal',
+          candidates: [{
+            id: 'fusion-a',
+            structureLabel: '因果闭环',
+            label: '旧融合卡一',
+            description: '旧机制一',
+            consequence: '旧代价一',
+          }, {
+            id: 'fusion-b',
+            structureLabel: '阶段递进',
+            label: '旧融合卡二',
+            description: '旧机制二',
+            consequence: '旧代价二',
+          }, {
+            id: 'fusion-c',
+            structureLabel: '并行分工',
+            label: '旧融合卡三',
+            description: '旧机制三',
+            consequence: '旧代价三',
+          }],
+          stale: true,
+        },
+      },
+    })
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={staleSegment}
+        interview={{
+          ...interview(),
+          currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 2 },
+        }}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('tab', { name: /融合候选 3/ }))
+    expect(screen.getByRole('button', { name: /旧融合卡一/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /确认融合方案/ })).toBeDisabled()
+    expect(screen.getByText(/条件已变化，需重新抽取/)).toBeInTheDocument()
+  })
+
+  it('does not expose Fusion for a generic Ask question', () => {
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment()}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+    expect(screen.queryByRole('tab', { name: /融合方案/ })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('tab')).toHaveLength(1)
   })
 })
 

@@ -62,4 +62,53 @@ describe('AdoptToBookModal Foundation Brief handoff', () => {
     expect(derived.endsWith('...')).toBe(true)
     expect(derived.length).toBe(1503)
   })
+
+  it('hands Fusion provenance to new-book and Bible drafting as explicit semantics', () => {
+    const brief: FoundationBriefV1 = {
+      version: 1,
+      createdAt: '2026-07-30T00:00:00.000Z',
+      sourceSummary: '来源摘要',
+      narrativeSummary: '调查、破锚与夺名构成完整注销链。',
+      anchors: [{
+        key: 'premise_hook',
+        label: '前提钩子',
+        status: 'answered',
+        value: '三轨注销：调查定位、破锚削弱、夺名终结',
+        fusion: {
+          generation: 2,
+          sourceOptions: [{
+            id: 'a',
+            label: '执律审神',
+            description: '调查神律并公开审判',
+            consequence: '必须积累罪证',
+          }, {
+            id: 'c',
+            label: '夺名删神',
+            description: '夺走神名并改写记忆',
+            consequence: '历史永久变化',
+          }, {
+            id: 'b',
+            label: '断庙拔锚',
+            description: '摧毁庙宇与血脉锚点',
+            consequence: '冲突升级到城市格局',
+          }],
+          strategy: 'parallel',
+          instruction: 'A 调查定位，C 负责终结，B 在中段破坏锚点',
+        },
+      }],
+      negativePreferences: [],
+      unresolved: [],
+    }
+    const foundationInterview = {
+      confirmedBrief: brief,
+    } as unknown as FoundationInterviewV1
+
+    const derived = deriveBrief(session({ foundationInterview }))
+    expect(derived).toContain('融合来源：A「执律审神」')
+    expect(derived).toContain('→ B「夺名删神」')
+    expect(derived).toContain('→ C「断庙拔锚」')
+    expect(derived).toContain('融合关系：并行分工')
+    expect(derived).toContain('融合说明：A 调查定位，C 负责终结，B 在中段破坏锚点')
+    expect(derived).not.toContain('1+3')
+  })
 })

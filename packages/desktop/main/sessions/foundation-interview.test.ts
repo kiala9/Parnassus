@@ -6,8 +6,12 @@ import {
   applyImpactReview,
   createFoundationBrief,
   createFoundationInterview,
+  foundationFusionGenerationIsCurrent,
+  foundationFusionInputFingerprint,
+  normalizeFoundationFusionDraft,
   recordFoundationResponse,
   snapshotFoundationSource,
+  validateFoundationFusionResult,
 } from './foundation-interview'
 
 function messages(): ChatMessage[] {
@@ -117,6 +121,234 @@ describe('Foundation interview state', () => {
     const skipped = recordFoundationResponse(withCurrent, question(), { kind: 'skipped' })
     expect(skipped.anchors.premise_hook.status).toBe('skipped')
     expect(skipped.anchors.premise_hook.status).not.toBe('na')
+  })
+
+  it('validates ordered two-card and three-card Fusion sources', () => {
+    const segment = question()
+    expect(normalizeFoundationFusionDraft(segment, {
+      sourceOptionIds: ['c', 'a'],
+      strategy: 'dominant',
+      instruction: '  先保留夺名，再接审判  ',
+    }, { requireReady: true })).toEqual({
+      sourceOptionIds: ['c', 'a'],
+      strategy: 'dominant',
+      instruction: '先保留夺名，再接审判',
+    })
+    expect(normalizeFoundationFusionDraft(segment, {
+      sourceOptionIds: ['a', 'b', 'c'],
+      strategy: 'parallel',
+    }, { requireReady: true }).sourceOptionIds).toEqual(['a', 'b', 'c'])
+    expect(() => normalizeFoundationFusionDraft(segment, {
+      sourceOptionIds: ['a', 'a'],
+      strategy: 'explore',
+    }, { requireReady: true })).toThrow('不能重复')
+    expect(() => normalizeFoundationFusionDraft(segment, {
+      sourceOptionIds: ['a', 'missing'],
+      strategy: 'explore',
+    }, { requireReady: true })).toThrow('不存在或已经失效')
+    expect(() => normalizeFoundationFusionDraft(segment, {
+      sourceOptionIds: ['a'],
+      strategy: 'explore',
+    }, { requireReady: true })).toThrow('至少需要两张')
+  })
+
+  it('validates Fusion identity, candidate IDs, and explore-mode structure diversity', () => {
+    const candidates = [{
+      id: 'fusion-a',
+      label: '案一',
+      description: '机制一',
+      consequence: '代价一',
+      structureLabel: '因果闭环',
+    }, {
+      id: 'fusion-b',
+      label: '案二',
+      description: '机制二',
+      consequence: '代价二',
+      structureLabel: '阶段递进',
+    }, {
+      id: 'fusion-c',
+      label: '案三',
+      description: '机制三',
+      consequence: '代价三',
+      structureLabel: '并行分工',
+    }]
+    const validate = (
+      value: {
+        questionId: string
+        revision: number
+        candidates: typeof candidates
+      },
+      strategy: 'explore' | 'dominant' = 'explore',
+    ) => validateFoundationFusionResult({
+      value,
+      questionId: 'q-1',
+      revision: 2,
+      sourceOptionIds: new Set(['a', 'b', 'c']),
+      strategy,
+    })
+
+    expect(() => validate({
+      questionId: 'q-1',
+      revision: 2,
+      candidates,
+    })).not.toThrow()
+    expect(() => validate({
+      questionId: 'wrong',
+      revision: 2,
+      candidates,
+    })).toThrow('错误的问题或 revision')
+    expect(() => validate({
+      questionId: 'q-1',
+      revision: 2,
+      candidates: candidates.map((candidate, index) =>
+        index === 1 ? { ...candidate, id: 'fusion-a' } : candidate),
+    })).toThrow('ID 重复')
+    const sameStructure = candidates.map((candidate) => ({
+      ...candidate,
+      structureLabel: '主从嫁接',
+    }))
+    expect(() => validate({
+      questionId: 'q-1',
+      revision: 2,
+      candidates: sameStructure,
+    })).toThrow('不同关系结构')
+    expect(() => validate({
+      questionId: 'q-1',
+      revision: 2,
+      candidates: sameStructure,
+    }, 'dominant')).not.toThrow()
+  })
+
+  it('derives Fusion stale state from the ordered draft and original-card snapshots', () => {
+    const segment = question()
+    const draft = {
+      sourceOptionIds: ['a', 'c'],
+      strategy: 'causal' as const,
+      instruction: '让审判触发夺名',
+    }
+    const inputFingerprint = foundationFusionInputFingerprint(segment, draft)
+    const withGeneration: AskQuestionSegment = {
+      ...segment,
+      foundationFusion: {
+        draft,
+        generation: {
+          generation: 1,
+          inputFingerprint,
+          sourceOptions: [segment.options[0]!, segment.options[2]!],
+          strategy: draft.strategy,
+          instruction: draft.instruction,
+          candidates: [{
+            id: 'fusion-1',
+            label: '审判夺名',
+            description: '公开审判会揭露并夺走神名',
+            consequence: '每次胜利都会改写一段公共记忆',
+            structureLabel: '因果闭环',
+          }, {
+            id: 'fusion-2',
+            label: '真名判决',
+            description: '先建立罪证，再以真名完成判决',
+            consequence: '判决同时抹除主角的一段关系',
+            structureLabel: '阶段递进',
+          }, {
+            id: 'fusion-3',
+            label: '众证销名',
+            description: '让众人作证后共同注销神名',
+            consequence: '证人也会失去相关历史',
+            structureLabel: '并行分工',
+          }],
+          stale: false,
+        },
+      },
+    }
+    expect(foundationFusionGenerationIsCurrent(withGeneration)).toBe(true)
+    expect(foundationFusionGenerationIsCurrent({
+      ...withGeneration,
+      foundationFusion: {
+        ...withGeneration.foundationFusion!,
+        draft: { ...draft, sourceOptionIds: ['c', 'a'] },
+      },
+    })).toBe(false)
+    expect(foundationFusionGenerationIsCurrent({
+      ...withGeneration,
+      options: segment.options.map((option) =>
+        option.id === 'a' ? { ...option, description: '重抽后的审判机制' } : option),
+    })).toBe(false)
+    expect(foundationFusionGenerationIsCurrent({
+      ...withGeneration,
+      foundationFusion: {
+        ...withGeneration.foundationFusion!,
+        generation: { ...withGeneration.foundationFusion!.generation!, stale: true },
+      },
+    })).toBe(false)
+  })
+
+  it('records a legal Fusion candidate and copies provenance into the Brief', () => {
+    const base = createFoundationInterview({
+      messages: messages(),
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const draft = {
+      sourceOptionIds: ['a', 'c'],
+      strategy: 'causal' as const,
+      instruction: '保留调查审判，让夺名成为终局注销机制',
+    }
+    const segment = question()
+    const fusedQuestion: AskQuestionSegment = {
+      ...segment,
+      foundationFusion: {
+        draft,
+        generation: {
+          generation: 2,
+          inputFingerprint: foundationFusionInputFingerprint(segment, draft),
+          sourceOptions: [segment.options[0]!, segment.options[2]!],
+          strategy: draft.strategy,
+          instruction: draft.instruction,
+          candidates: [{
+            id: 'fusion-a',
+            label: '判名注销',
+            description: '主角以调查所得的罪证夺走神名',
+            consequence: '每次注销都会改写公共历史',
+            structureLabel: '因果闭环',
+          }, {
+            id: 'fusion-b',
+            label: '众证夺名',
+            description: '众人作证后共同夺走神名',
+            consequence: '证人将失去相关记忆',
+            structureLabel: '并行分工',
+          }, {
+            id: 'fusion-c',
+            label: '终审真名',
+            description: '罪证链最终指向真名终审',
+            consequence: '主角也会被写入神籍',
+            structureLabel: '阶段递进',
+          }],
+          stale: false,
+        },
+      },
+    }
+    const answered = recordFoundationResponse({
+      ...base,
+      currentQuestion: { messageId: 'assistant-grill', questionId: 'q-1', revision: 1 },
+    }, fusedQuestion, { kind: 'option', optionId: 'fusion-a' })
+    expect(answered.anchors.premise_hook).toMatchObject({
+      status: 'answered',
+      option: { id: 'fusion-a', label: '判名注销' },
+      fusion: {
+        generation: 2,
+        strategy: 'causal',
+        instruction: draft.instruction,
+        sourceOptions: [
+          { id: 'a', label: '注销神籍' },
+          { id: 'c', label: '神权审计' },
+        ],
+      },
+    })
+    const brief = createFoundationBrief(answered, {
+      sourceSummary: '作者要写神权秩序的清算。',
+      narrativeSummary: '主角以审判所得罪证夺走神名。',
+    })
+    expect(brief.anchors[0]?.fusion).toEqual(answered.anchors.premise_hook.fusion)
   })
 
   it('marks only model-reported downstream anchors needs_review', () => {

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import {
   askUserQuestionTool,
+  AskQuestionOptionSchema,
   AskUserQuestionParamsSchema,
   defineToolDefinition,
   toPiAiTool,
@@ -21,12 +22,17 @@ import type {
   FoundationAnchorKey,
   FoundationBriefAnchor,
   FoundationBriefV1,
+  FoundationFusionDraft,
+  FoundationFusionGeneration,
+  FoundationFusionProvenance,
+  FoundationFusionStrategy,
   FoundationInterviewV1,
   FoundationUsageTotals,
   ReasoningEffort,
 } from '../../shared/session'
 import {
   FOUNDATION_ANCHOR_KEYS,
+  FOUNDATION_FUSION_STRATEGIES,
 } from '../../shared/session'
 import { foldEditorAttachments } from './fold-attachments'
 import { messageContentForModel } from '../oracle/oracle-context'
@@ -53,6 +59,20 @@ const FoundationBriefDraftParamsSchema = z.object({
   narrativeSummary: z.string().min(1),
 }).strict()
 
+const FoundationFusionCandidateParamsSchema = AskQuestionOptionSchema
+  .omit({ slotId: true })
+  .extend({
+    structureLabel: z.string().min(1),
+    consequence: z.string().min(1),
+  })
+  .strict()
+
+const FoundationFusionParamsSchema = z.object({
+  questionId: z.string().min(1),
+  revision: z.number().int().positive(),
+  candidates: z.array(FoundationFusionCandidateParamsSchema).length(3),
+}).strict()
+
 export const foundationReadyTool = defineToolDefinition({
   name: 'propose_foundation_ready',
   description: '当立项锚点已经足以支撑立项时，提交可立项建议、未决项和冲突。',
@@ -65,9 +85,17 @@ export const foundationBriefDraftTool = defineToolDefinition({
   params: FoundationBriefDraftParamsSchema,
 })
 
+export const foundationFusionTool = defineToolDefinition({
+  name: 'submit_foundation_fusion',
+  description:
+    '按作者指定的有序来源、融合关系和补充说明，提交恰好三张真正不同的融合候选。不得改写原始卡，也不得输出普通文字。',
+  params: FoundationFusionParamsSchema,
+})
+
 export const FOUNDATION_INTERVIEW_TOOLS = [
   toPiAiTool(askUserQuestionTool),
   toPiAiTool(foundationReadyTool),
+  toPiAiTool(foundationFusionTool),
 ]
 
 export const FOUNDATION_BRIEF_TOOLS = [
@@ -157,6 +185,90 @@ export function createFoundationInterview(input: {
   }
 }
 
+export function normalizeFoundationFusionDraft(
+  segment: Pick<AskQuestionSegment, 'options'>,
+  draft: FoundationFusionDraft,
+  options: { requireReady?: boolean } = {},
+): FoundationFusionDraft {
+  if (!Array.isArray(draft.sourceOptionIds)) {
+    throw new Error('Fusion 来源必须是有序卡片 ID 列表')
+  }
+  const sourceOptionIds = draft.sourceOptionIds.map((id) => {
+    if (typeof id !== 'string' || id.length === 0) {
+      throw new Error('Fusion 来源包含无效卡片 ID')
+    }
+    return id
+  })
+  if (sourceOptionIds.length > 3) throw new Error('Fusion 最多选择三张来源卡')
+  if (options.requireReady && sourceOptionIds.length < 2) {
+    throw new Error('Fusion 至少需要两张来源卡')
+  }
+  if (new Set(sourceOptionIds).size !== sourceOptionIds.length) {
+    throw new Error('Fusion 来源卡不能重复')
+  }
+  const knownOptionIds = new Set(segment.options.map((option) => option.id))
+  const unknown = sourceOptionIds.find((id) => !knownOptionIds.has(id))
+  if (unknown) throw new Error(`Fusion 来源卡不存在或已经失效：${unknown}`)
+  if (!Object.prototype.hasOwnProperty.call(FOUNDATION_FUSION_STRATEGIES, draft.strategy)) {
+    throw new Error(`未知 Fusion 关系：${String(draft.strategy)}`)
+  }
+  const instruction = draft.instruction?.trim()
+  return {
+    sourceOptionIds,
+    strategy: draft.strategy,
+    ...(instruction ? { instruction } : {}),
+  }
+}
+
+export function foundationFusionInputFingerprint(
+  segment: Pick<AskQuestionSegment, 'options'>,
+  draft: FoundationFusionDraft,
+): string {
+  const normalized = normalizeFoundationFusionDraft(segment, draft)
+  const byId = new Map(segment.options.map((option) => [option.id, option]))
+  const sourceOptions = normalized.sourceOptionIds.map((id) => {
+    const option = byId.get(id)
+    if (!option) throw new Error(`Fusion 来源卡不存在或已经失效：${id}`)
+    return {
+      id: option.id,
+      label: option.label,
+      description: option.description,
+      ...(option.consequence ? { consequence: option.consequence } : {}),
+      ...(option.slotId ? { slotId: option.slotId } : {}),
+    }
+  })
+  return createHash('sha256').update(JSON.stringify({
+    sourceOptions,
+    strategy: normalized.strategy,
+    instruction: normalized.instruction ?? '',
+  })).digest('hex')
+}
+
+export function foundationFusionGenerationIsCurrent(
+  segment: Pick<AskQuestionSegment, 'options' | 'foundationFusion'>,
+): boolean {
+  const fusion = segment.foundationFusion
+  if (!fusion?.generation) return false
+  if (fusion.generation.stale) return false
+  try {
+    return foundationFusionInputFingerprint(segment, fusion.draft)
+      === fusion.generation.inputFingerprint
+  } catch {
+    return false
+  }
+}
+
+export function foundationFusionProvenance(
+  generation: FoundationFusionGeneration,
+): FoundationFusionProvenance {
+  return {
+    generation: generation.generation,
+    sourceOptions: generation.sourceOptions.map((option) => ({ ...option })),
+    strategy: generation.strategy,
+    ...(generation.instruction ? { instruction: generation.instruction } : {}),
+  }
+}
+
 function anchorLedger(interview: FoundationInterviewV1): unknown {
   return FOUNDATION_ANCHOR_KEYS.map((key) => {
     const anchor = interview.anchors[key]
@@ -167,6 +279,7 @@ function anchorLedger(interview: FoundationInterviewV1): unknown {
       ...(anchor.option ? { option: anchor.option } : {}),
       ...(anchor.customText ? { customText: anchor.customText } : {}),
       ...(anchor.reason ? { reason: anchor.reason } : {}),
+      ...(anchor.fusion ? { fusion: anchor.fusion } : {}),
       ...(anchor.reviewReason ? { reviewReason: anchor.reviewReason } : {}),
     }
   })
@@ -181,9 +294,10 @@ const FOUNDATION_SYSTEM_PROMPT = `你正在主持中文网文立项访谈。必�
 2. 调用 ask_user_question(mode="new") 时必须给恰好三张候选；每张包含短标题、可操作的机制描述、长期影响或代价。anchorKey 必须使用账本中的英文 key。
 3. 候选要彼此真正不同，不能只是措辞变化；必须尊重已确认答案和否定偏好。
 4. 若动作是 reroll，只调用 ask_user_question(mode="reroll")，只返回请求的 slotId。
-5. 回改早期锚点时，在下一次 new 问题的 impactReview 中列出真正受影响的其他锚点及原因；不要把所有下游项一律推倒。
-6. 仅当所有适用锚点均已回答且没有 needs_review，或你能明确说明未决项为何不阻碍立项时，调用 propose_foundation_ready。
-7. 不得写 Bible，不得调用章节 pipeline。`
+5. 只有当前动作明确要求 Fusion 时，才调用 submit_foundation_fusion；必须严格尊重作者给定的 A → B → C 顺序、融合关系和原文说明。
+6. 回改早期锚点时，在下一次 new 问题的 impactReview 中列出真正受影响的其他锚点及原因；不要把所有下游项一律推倒。
+7. 仅当所有适用锚点均已回答且没有 needs_review，或你能明确说明未决项为何不阻碍立项时，调用 propose_foundation_ready。
+8. 不得写 Bible，不得调用章节 pipeline。`
 
 export function buildFoundationMessages(
   interview: FoundationInterviewV1,
@@ -244,16 +358,58 @@ export type ParsedFoundationToolCall =
       kind: 'brief'
       value: z.infer<typeof FoundationBriefDraftParamsSchema>
     }
+  | {
+      kind: 'fusion'
+      value: z.infer<typeof FoundationFusionParamsSchema>
+    }
+
+export function validateFoundationFusionResult(input: {
+  value: Extract<ParsedFoundationToolCall, { kind: 'fusion' }>['value']
+  questionId: string
+  revision: number
+  sourceOptionIds: ReadonlySet<string>
+  strategy: FoundationFusionStrategy
+}): void {
+  if (
+    input.value.questionId !== input.questionId
+    || input.value.revision !== input.revision
+  ) {
+    throw new Error('Fusion 返回了错误的问题或 revision')
+  }
+  const candidateIds = input.value.candidates.map((candidate) => candidate.id)
+  if (
+    new Set(candidateIds).size !== candidateIds.length
+    || candidateIds.some((id) => input.sourceOptionIds.has(id))
+  ) {
+    throw new Error('Fusion 候选 ID 重复或与原始卡冲突')
+  }
+  if (
+    input.strategy === 'explore'
+    && new Set(
+      input.value.candidates.map((candidate) =>
+        candidate.structureLabel.trim().toLocaleLowerCase(),
+      ),
+    ).size !== input.value.candidates.length
+  ) {
+    throw new Error('探索模式的三张 Fusion 候选必须使用不同关系结构')
+  }
+}
 
 export function parseFoundationToolCall(
   call: ToolCall,
-  expected: 'interview' | 'brief',
+  expected: 'interview' | 'brief' | 'fusion',
 ): ParsedFoundationToolCall {
   if (expected === 'brief') {
     if (call.name !== foundationBriefDraftTool.name) {
       throw new Error(`Expected ${foundationBriefDraftTool.name}, got ${call.name}`)
     }
     return { kind: 'brief', value: FoundationBriefDraftParamsSchema.parse(call.arguments) }
+  }
+  if (expected === 'fusion') {
+    if (call.name !== foundationFusionTool.name) {
+      throw new Error(`Expected ${foundationFusionTool.name}, got ${call.name}`)
+    }
+    return { kind: 'fusion', value: FoundationFusionParamsSchema.parse(call.arguments) }
   }
   if (call.name === askUserQuestionTool.name) {
     return { kind: 'question', value: AskUserQuestionParamsSchema.parse(call.arguments) }
@@ -337,13 +493,24 @@ export function recordFoundationResponse(
   let next: FoundationAnchorDecision
   if (response.kind === 'option') {
     const option = segment.options.find((candidate) => candidate.id === response.optionId)
+      ?? segment.foundationFusion?.generation?.candidates
+        .find((candidate) => candidate.id === response.optionId)
     if (!option) throw new Error(`Unknown option ${response.optionId}`)
+    const fusionGeneration = segment.foundationFusion?.generation
+    const isFusionOption = fusionGeneration?.candidates
+      .some((candidate) => candidate.id === option.id) ?? false
+    if (isFusionOption && !foundationFusionGenerationIsCurrent(segment)) {
+      throw new Error('This Fusion candidate is stale')
+    }
     next = {
       key: current.key,
       label: current.label,
       status: 'answered',
       option,
       ...(response.note ? { reason: response.note } : {}),
+      ...(isFusionOption && fusionGeneration
+        ? { fusion: foundationFusionProvenance(fusionGeneration) }
+        : {}),
       updatedAt: now,
     }
   } else if (response.kind === 'freeform') {
@@ -441,6 +608,7 @@ export function createFoundationBrief(
           anchor.option.consequence,
         ].filter(Boolean).join('：'),
         ...(anchor.reason ? { reason: anchor.reason } : {}),
+        ...(anchor.fusion ? { fusion: anchor.fusion } : {}),
       })
     } else if (anchor.status === 'custom' && anchor.customText) {
       anchors.push({

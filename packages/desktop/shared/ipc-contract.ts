@@ -70,6 +70,7 @@ import type {
   ChatMessageMetadata,
   AskQuestionResponse,
   FoundationAnchorKey,
+  FoundationFusionDraft,
   ModelOverrideKey,
   ReasoningEffort,
   Session,
@@ -1384,6 +1385,20 @@ export interface IpcRequest {
           revision: number
           tags: string[]
           note?: string
+        }
+      | {
+          kind: 'update-fusion-draft'
+          messageId: string
+          questionId: string
+          revision: number
+          draft: FoundationFusionDraft
+        }
+      | {
+          kind: 'generate-fusion'
+          messageId: string
+          questionId: string
+          revision: number
+          draft: FoundationFusionDraft
         }
       | { kind: 'mark-na'; anchorKey: FoundationAnchorKey }
       | { kind: 'revise-anchor'; anchorKey: FoundationAnchorKey }
