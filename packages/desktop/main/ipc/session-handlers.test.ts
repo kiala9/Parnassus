@@ -1836,6 +1836,48 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       response: { kind: 'skipped' },
     })
 
+    const revised = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'revise-anchor', anchorKey: 'premise_hook' },
+    })
+    expect(stream).toHaveBeenCalledTimes(3)
+    expect(revised.foundationInterview).toMatchObject({
+      status: 'active',
+      currentQuestion: {
+        messageId: askMessage.id,
+        questionId: 'premise-1',
+        revision: 2,
+      },
+      anchors: {
+        premise_hook: {
+          status: 'needs_review',
+          option: { id: 'a', label: '注销神籍' },
+          reason: '代价能持续升级',
+        },
+        protagonist_core: { status: 'unanswered' },
+      },
+      usage: { calls: 3 },
+    })
+    expect(revised.foundationInterview?.briefDraft).toBeUndefined()
+    const reopenedAsk = revised.messages
+      .find((message) => message.id === askMessage.id)
+      ?.segments?.find((segment) => segment.kind === 'askQuestion')
+    expect(reopenedAsk).toMatchObject({
+      state: 'waiting',
+      questionId: 'premise-1',
+      revision: 2,
+      response: {
+        kind: 'option',
+        optionId: 'a',
+        note: '代价能持续升级',
+      },
+      options: [
+        { id: 'a', label: '注销神籍' },
+        { id: 'b', label: '反向供奉' },
+        { id: 'c', label: '神权审计' },
+      ],
+    })
+
     await expect(restoredHandlers.answerQuestion({
       sessionId: ref.id,
       messageId: askMessage.id,
@@ -2236,6 +2278,51 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       },
     })
     expect(briefed.foundationInterview?.usage.calls).toBe(7)
+
+    const reopened = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'revise-anchor', anchorKey: 'premise_hook' },
+    })
+    expect(stream).toHaveBeenCalledTimes(7)
+    expect(reopened.foundationInterview).toMatchObject({
+      status: 'active',
+      currentQuestion: {
+        messageId: askMessage.id,
+        questionId: ask.questionId,
+        revision: 4,
+      },
+      anchors: {
+        premise_hook: {
+          status: 'needs_review',
+          option: validThreeCardCandidates[0],
+          fusion: {
+            generation: 2,
+            strategy: 'parallel',
+            instruction: threeCardDraft.instruction,
+            sourceOptions: [originalOptions[0], originalOptions[2], originalOptions[1]],
+          },
+        },
+      },
+      usage: { calls: 7 },
+    })
+    expect(reopened.foundationInterview?.briefDraft).toBeUndefined()
+    const reopenedAsk = reopened.messages
+      .find((message) => message.id === askMessage.id)!
+      .segments!.find((segment) => segment.kind === 'askQuestion')!
+    expect(reopenedAsk).toMatchObject({
+      state: 'waiting',
+      revision: 4,
+      response: { kind: 'option', optionId: 'fusion-2a' },
+      options: originalOptions,
+      foundationFusion: {
+        draft: threeCardDraft,
+        generation: {
+          generation: 2,
+          candidates: validThreeCardCandidates,
+          stale: false,
+        },
+      },
+    })
   })
 
   it('keeps the last Fusion deck but marks it stale when original-card reroll removes its sources', async () => {

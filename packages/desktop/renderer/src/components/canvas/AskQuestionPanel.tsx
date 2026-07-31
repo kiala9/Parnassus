@@ -43,6 +43,37 @@ function defaultFusionDraft(): FoundationFusionDraft {
   }
 }
 
+function restoredSelectedId(segment: AskQuestionSegment): string | null {
+  return segment.response?.kind === 'option' ? segment.response.optionId : null
+}
+
+function restoredNote(segment: AskQuestionSegment): string {
+  if (segment.response?.kind === 'option') return segment.response.note ?? ''
+  if (segment.response?.kind === 'freeform') return segment.response.text
+  return ''
+}
+
+function restoredAlternativeMode(
+  segment: AskQuestionSegment,
+  interview: FoundationInterviewV1 | undefined,
+): AlternativeMode {
+  if (!interview) return 'write'
+  if (segment.response?.kind === 'option') {
+    const optionId = segment.response.optionId
+    const choseFusion = segment.foundationFusion?.generation?.candidates
+      .some((candidate) => candidate.id === optionId) ?? false
+    return choseFusion ? 'fusion' : 'write'
+  }
+  if (segment.response) return 'write'
+  return segment.foundationFusion ? 'fusion' : 'write'
+}
+
+function restoredFusionDeck(segment: AskQuestionSegment): FusionDeck {
+  return segment.foundationFusion?.generation && !segment.foundationFusion.generation.stale
+    ? 'fusion'
+    : 'original'
+}
+
 function sameOrder(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((id, index) => id === right[index])
 }
@@ -108,21 +139,17 @@ export function AskQuestionPanel({
   onAnswer,
   onCommand,
 }: AskQuestionPanelProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [note, setNote] = useState('')
+  const [selectedId, setSelectedId] = useState<string | null>(() => restoredSelectedId(segment))
+  const [note, setNote] = useState(() => restoredNote(segment))
   const [alternativeMode, setAlternativeMode] = useState<AlternativeMode>(
-    interview && segment.foundationFusion ? 'fusion' : 'write',
+    () => restoredAlternativeMode(segment, interview),
   )
   const [feedbackTags, setFeedbackTags] = useState<string[]>([])
   const [feedbackNote, setFeedbackNote] = useState('')
   const [fusionDraft, setFusionDraft] = useState<FoundationFusionDraft>(
     segment.foundationFusion?.draft ?? defaultFusionDraft(),
   )
-  const [fusionDeck, setFusionDeck] = useState<FusionDeck>(
-    segment.foundationFusion?.generation && !segment.foundationFusion.generation.stale
-      ? 'fusion'
-      : 'original',
-  )
+  const [fusionDeck, setFusionDeck] = useState<FusionDeck>(() => restoredFusionDeck(segment))
   const fusionPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { profiles } = useProviders()
   const models = useMemo(() => flattenEnabledModels(profiles), [profiles])
@@ -130,17 +157,13 @@ export function AskQuestionPanel({
   useEffect(() => {
     if (fusionPersistTimer.current) clearTimeout(fusionPersistTimer.current)
     fusionPersistTimer.current = null
-    setSelectedId(null)
-    setNote('')
-    setAlternativeMode(interview && segment.foundationFusion ? 'fusion' : 'write')
+    setSelectedId(restoredSelectedId(segment))
+    setNote(restoredNote(segment))
+    setAlternativeMode(restoredAlternativeMode(segment, interview))
     setFeedbackTags([])
     setFeedbackNote('')
     setFusionDraft(segment.foundationFusion?.draft ?? defaultFusionDraft())
-    setFusionDeck(
-      segment.foundationFusion?.generation && !segment.foundationFusion.generation.stale
-        ? 'fusion'
-        : 'original',
-    )
+    setFusionDeck(restoredFusionDeck(segment))
     return () => {
       if (fusionPersistTimer.current) clearTimeout(fusionPersistTimer.current)
       fusionPersistTimer.current = null

@@ -312,12 +312,13 @@ describe('AskQuestionPanel', () => {
     }))
   })
 
-  it('keeps Fusion candidates in a separate deck and confirms only a current candidate', async () => {
+  it('restores the prior Fusion choice in its separate deck and confirms only a current candidate', async () => {
     const onAnswer = vi.fn(async () => {})
     const currentSegment = segment({
       interviewId: 'foundation-1',
       anchorKey: 'irreversible_cost',
       revision: 2,
+      response: { kind: 'option', optionId: 'fusion-b' },
       foundationFusion: {
         draft: {
           sourceOptionIds: ['a', 'c'],
@@ -370,6 +371,9 @@ describe('AskQuestionPanel', () => {
 
     expect(screen.getByRole('tab', { name: /融合候选 3/ })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByText('失去亲密关系')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /孤独退相，先失去关系/ }))
+      .toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /确认融合方案/ })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: /关系蚀欲，每段关系断裂/ }))
     fireEvent.click(screen.getByRole('button', { name: /确认融合方案/ }))
     await waitFor(() => expect(onAnswer).toHaveBeenCalledWith({

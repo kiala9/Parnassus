@@ -1210,8 +1210,26 @@ export class SessionHandlers {
     }
     if (command.kind === 'revise-anchor') {
       const anchor = interview.anchors[command.anchorKey]
+      const historicalQuestion = this.findLatestFoundationQuestionForAnchor(
+        session,
+        interview,
+        command.anchorKey,
+      )
+      const {
+        currentQuestion: _currentQuestion,
+        briefDraft: _briefDraft,
+        confirmedBrief: _confirmedBrief,
+        readinessRationale: _readinessRationale,
+        error: _error,
+        ...interviewWithoutDerivedState
+      } = interview
+      void _currentQuestion
+      void _briefDraft
+      void _confirmedBrief
+      void _readinessRationale
+      void _error
       const revised: FoundationInterviewV1 = {
-        ...withoutFoundationCurrentQuestion(interview),
+        ...interviewWithoutDerivedState,
         anchors: {
           ...interview.anchors,
           [command.anchorKey]: {
@@ -1224,11 +1242,35 @@ export class SessionHandlers {
         status: 'active',
         updatedAt: new Date().toISOString(),
       }
+      if (historicalQuestion) {
+        const { error: _segmentError, ...segmentWithoutError } = historicalQuestion.segment
+        void _segmentError
+        const reopenedSegment: AskQuestionSegment = {
+          ...segmentWithoutError,
+          revision: historicalQuestion.segment.revision + 1,
+          state: 'waiting',
+        }
+        this.patchAskSegment(
+          session,
+          historicalQuestion.message,
+          historicalQuestion.segmentIndex,
+          reopenedSegment,
+        )
+        this.persistFoundation(this.requireSession(session.id), {
+          ...revised,
+          currentQuestion: {
+            messageId: historicalQuestion.message.id,
+            questionId: reopenedSegment.questionId,
+            revision: reopenedSegment.revision,
+          },
+        })
+        return this.requireSession(session.id)
+      }
       this.persistFoundation(session, revised)
       return this.runFoundationStep(
         this.requireSession(session.id),
         revised,
-        `作者要求回改“${anchor.label}”。保留下游答案；提问时通过 impactReview 只标记真正受影响的锚点。`,
+        `作者要求回改“${anchor.label}”，但该锚点没有可恢复的历史卡组。重新生成一道三卡问题；保留下游答案，并通过 impactReview 只标记真正受影响的锚点。`,
       )
     }
     if (command.kind === 'generate-brief') {
@@ -1728,6 +1770,32 @@ export class SessionHandlers {
       throw new Error('Foundation Ask segment is missing')
     }
     return { message, segment, segmentIndex }
+  }
+
+  private findLatestFoundationQuestionForAnchor(
+    session: Session,
+    interview: FoundationInterviewV1,
+    anchorKey: FoundationAnchorKey,
+  ): {
+    message: ChatMessage
+    segment: AskQuestionSegment
+    segmentIndex: number
+  } | null {
+    for (let messageIndex = session.messages.length - 1; messageIndex >= 0; messageIndex--) {
+      const message = session.messages[messageIndex]
+      if (!message?.segments) continue
+      for (let segmentIndex = message.segments.length - 1; segmentIndex >= 0; segmentIndex--) {
+        const segment = message.segments[segmentIndex]
+        if (
+          segment?.kind === 'askQuestion'
+          && segment.interviewId === interview.id
+          && segment.anchorKey === anchorKey
+        ) {
+          return { message, segment, segmentIndex }
+        }
+      }
+    }
+    return null
   }
 
   private patchAskSegment(
