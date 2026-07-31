@@ -1208,7 +1208,9 @@ export function AskQuestionPanel({
             fusionDeck === 'original' ? (
               <>
                 <span>路径 <b>融合方案</b></span>
-                <span>来源 <b>{fusionSourceOptions.length >= 2 ? fusionSourceOptions.map((option) => option.label).join(' → ') : '待指定'}</b></span>
+                <span className="ask-footer-source">
+                  来源 <b>{fusionSourceOptions.length >= 2 ? fusionSourceOptions.map((option) => option.label).join(' → ') : '待指定'}</b>
+                </span>
               </>
             ) : selectedFusion ? (
               <>
@@ -1219,12 +1221,16 @@ export function AskQuestionPanel({
             ) : fusionStale ? (
               <>
                 <span>旧结果 <b>可接管</b></span>
-                <span>生成来源 <b>{generation?.sourceOptions.map((option) => option.label).join(' → ')}</b></span>
+                <span className="ask-footer-source">
+                  生成来源 <b>{generation?.sourceOptions.map((option) => option.label).join(' → ')}</b>
+                </span>
               </>
             ) : (
               <>
                 <span>卡组 <b>融合候选</b></span>
-                <span>来源 <b>{generation?.sourceOptions.map((option) => option.label).join(' → ')}</b></span>
+                <span className="ask-footer-source">
+                  来源 <b>{generation?.sourceOptions.map((option) => option.label).join(' → ')}</b>
+                </span>
                 <span>钉住 <b>{fusionLockedCount} / {generation?.candidates.length ?? 0}</b></span>
               </>
             )
@@ -1241,6 +1247,7 @@ export function AskQuestionPanel({
           {revisingBrief && (
             <button
               type="button"
+              className="ask-footer-return"
               disabled={sending}
               onClick={() => void onCommand({
                 kind: 'return-to-brief',
@@ -1272,7 +1279,7 @@ export function AskQuestionPanel({
             </button>
           )}
           {interview && (
-            <button type="button" disabled={sending} onClick={() => void restart()}>
+            <button className="ask-footer-restart" type="button" disabled={sending} onClick={() => void restart()}>
               以当前材料重新开始
             </button>
           )}

@@ -1447,24 +1447,34 @@
 }
 
 .ask-panel-footer {
-  display: flex;
-  min-height: 47px;
+  display: grid;
+  min-height: 52px;
   flex: 0 0 auto;
+  grid-template-columns: minmax(180px, 1fr) auto auto;
   align-items: center;
-  gap: 16px;
-  padding: 0 14px 0 18px;
+  column-gap: 18px;
+  padding: 0 17px;
   border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--color-app) 48%, transparent);
+  background: color-mix(in srgb, var(--color-app) 58%, transparent);
 }
 
 .ask-footer-status {
   display: flex;
   min-width: 0;
+  overflow: hidden;
   align-items: center;
+  gap: 0;
   color: var(--text-4);
-  font: 500 9px/1 var(--font-mono);
+  font: 500 8px/1 var(--font-mono);
   letter-spacing: .03em;
   white-space: nowrap;
+}
+
+.ask-footer-status > span {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
 }
 
 .ask-footer-status > span + span {
@@ -1478,28 +1488,57 @@
   font-weight: 600;
 }
 
+.ask-footer-source {
+  overflow: hidden;
+}
+
+.ask-footer-source b {
+  display: block;
+  overflow: hidden;
+  max-width: min(28vw, 360px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ask-footer-secondary {
   display: flex;
   min-width: 0;
-  margin-left: auto;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 18px;
+  white-space: nowrap;
 }
 
 .ask-footer-secondary > button {
   min-height: 27px;
-  padding: 0 8px;
+  padding: 5px 0;
   border: 0;
-  border-radius: var(--r-xs);
   color: var(--text-3);
   background: transparent;
-  font: 500 10px/1 var(--font-sans);
+  font: 500 9px/1 var(--font-sans);
 }
 
 .ask-footer-secondary > button:hover {
   color: var(--text-1);
-  background: var(--surface-hover);
+  background: transparent;
+}
+
+.ask-footer-secondary > .ask-footer-return {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.ask-footer-secondary > .ask-footer-return:hover {
+  color: var(--brand-hover);
+}
+
+.ask-footer-secondary > .ask-footer-restart {
+  color: var(--text-4);
+}
+
+.ask-footer-secondary > button:focus-visible {
+  border-radius: var(--r-xs);
+  outline: 1px solid var(--brand-border);
+  outline-offset: 4px;
 }
 
 .ask-confirm-btn {
@@ -1542,6 +1581,44 @@
     background var(--t-fast) var(--ease),
     box-shadow var(--t-fast) var(--ease),
     transform var(--t-fast) var(--ease);
+}
+
+.ask-panel-footer .ask-confirm-btn.ask-brief-action {
+  min-height: 32px;
+  gap: 7px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--r-pill);
+  color: var(--text-on-accent);
+  background: var(--brand);
+  box-shadow: var(--shadow-sm);
+  font-size: 9px;
+}
+
+.ask-panel-footer .ask-confirm-btn.ask-brief-action:hover:not(:disabled) {
+  color: color-mix(in srgb, var(--color-app) 78%, #000);
+  background: var(--brand-hover);
+}
+
+.ask-panel-footer .ask-confirm-btn.ask-brief-action:disabled {
+  border: 1px solid var(--ask-rule);
+  color: var(--text-4);
+  background: color-mix(in srgb, var(--color-panel-muted) 68%, transparent);
+  box-shadow: none;
+}
+
+.ask-panel-footer .ask-brief-action-mark {
+  width: auto;
+  height: auto;
+  border: 0;
+  color: currentColor;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ask-panel-footer .ask-brief-action-arrow {
+  color: currentColor;
+  opacity: .6;
 }
 
 .ask-brief-action-mark {
@@ -1763,6 +1840,25 @@
   margin-top: 0;
 }
 
+@media (max-width: 1180px) {
+  .ask-panel-footer {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+    padding-block: 7px;
+  }
+
+  .ask-footer-secondary {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    gap: 16px;
+  }
+
+  .ask-panel-footer > .ask-confirm-btn {
+    grid-row: 1;
+    grid-column: 2;
+  }
+}
+
 @media (max-width: 900px) {
   .ask-option-grid,
   .ask-brief-anchors {
@@ -1829,20 +1925,21 @@
   }
 
   .ask-panel-footer {
-    align-items: flex-start;
-    flex-wrap: wrap;
-    gap: 7px;
-    padding-block: 9px;
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 4px;
+    padding-block: 8px;
   }
 
   .ask-footer-secondary {
-    order: 3;
     width: 100%;
-    margin-left: 0;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
   }
 
-  .ask-confirm-btn {
-    margin-left: auto;
+  .ask-footer-secondary::-webkit-scrollbar {
+    display: none;
   }
 }
 
