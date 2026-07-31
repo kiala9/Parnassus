@@ -789,6 +789,7 @@
   box-shadow:
     var(--inset-highlight),
     0 6px 16px -11px rgb(0 0 0 / 72%);
+  font-size: 10px;
   font-weight: 600;
   transition:
     border-color var(--t-fast) var(--ease),
