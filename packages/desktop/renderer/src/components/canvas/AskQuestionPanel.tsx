@@ -14,6 +14,7 @@ import { useProviders } from '../../hooks/use-providers'
 import { flattenEnabledModels } from '../../utils/model-selection'
 import {
   IconCheck,
+  IconChevronDown,
   IconChevronRight,
   IconEdit,
   IconGitBranch,
@@ -21,6 +22,7 @@ import {
   IconSparkle,
   IconX,
 } from '../icons'
+import { ModelMenu } from '../composer-menus/ModelMenu'
 import './AskQuestionPanel.css'
 
 const FEEDBACK_TAGS = [
@@ -150,13 +152,22 @@ export function AskQuestionPanel({
     segment.foundationFusion?.draft ?? defaultFusionDraft(),
   )
   const [fusionDeck, setFusionDeck] = useState<FusionDeck>(() => restoredFusionDeck(segment))
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const fusionPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const modelChipRef = useRef<HTMLButtonElement>(null)
   const { profiles } = useProviders()
   const models = useMemo(() => flattenEnabledModels(profiles), [profiles])
+  const activeModelKey = interview
+    ? `${interview.model.providerId}::${interview.model.modelSlug}` as ModelOverrideKey
+    : undefined
+  const activeModelLabel = models.find((model) => model.key === activeModelKey)?.model.name
+    ?? interview?.model.modelSlug
+    ?? '选择模型'
 
   useEffect(() => {
     if (fusionPersistTimer.current) clearTimeout(fusionPersistTimer.current)
     fusionPersistTimer.current = null
+    setModelMenuOpen(false)
     setSelectedId(restoredSelectedId(segment))
     setNote(restoredNote(segment))
     setAlternativeMode(restoredAlternativeMode(segment, interview))
@@ -169,6 +180,23 @@ export function AskQuestionPanel({
       fusionPersistTimer.current = null
     }
   }, [segment.questionId, segment.revision])
+
+  useEffect(() => {
+    if (!modelMenuOpen) return
+    const onPointerDown = (event: globalThis.MouseEvent) => {
+      const target = event.target as Element | null
+      if (!target?.closest('.ask-model-picker')) setModelMenuOpen(false)
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setModelMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [modelMenuOpen])
 
   const generation = segment.foundationFusion?.generation
   const fusionSourceOptions = fusionDraft.sourceOptionIds
@@ -199,6 +227,12 @@ export function AskQuestionPanel({
         .length + 1
       : 1)
   const progressTotal = segment.progress?.total ?? (interview ? 8 : 1)
+  const revisionAnchorPosition = interview && segment.anchorKey
+    ? Math.max(
+        1,
+        Object.values(interview.anchors).findIndex((anchor) => anchor.key === segment.anchorKey) + 1,
+      )
+    : progressCurrent
   const canConfirm = alternativeMode === 'fusion'
     ? Boolean(selectedFusion && fusionDeck === 'fusion' && !fusionStale)
     : Boolean(selectedOriginal || (!selectedOriginal && note.trim() && segment.allowFreeform))
@@ -364,45 +398,75 @@ export function AskQuestionPanel({
   }
 
   return (
-    <section className="ask-panel ask-interview-panel" aria-label="Ask Question">
+    <section
+      className={`ask-panel ask-interview-panel${revisingBrief ? ' is-revising' : ''}`}
+      aria-label="Ask Question"
+    >
       <header className="ask-panel-header">
         <span className="ask-panel-kicker">
-          {interview ? 'Foundation Interview' : 'Ask Question'}
+          {revisingBrief ? 'Foundation Revision' : interview ? 'Foundation Interview' : 'Ask Question'}
         </span>
         <div className="ask-panel-anchor">
           <strong>{anchorLabel}</strong>
-          <span
-            className="ask-progress"
-            aria-label={`问题进度 ${progressCurrent} / ${progressTotal}`}
-          >
-            <span className="ask-progress-ticks" aria-hidden="true">
-              {Array.from({ length: progressTotal }, (_, index) => (
-                <i
-                  key={index}
-                  className={index < progressCurrent ? 'is-done' : undefined}
-                />
-              ))}
+          {revisingBrief ? (
+            <span
+              className="ask-revision-state"
+              aria-label={`正在回改第 ${revisionAnchorPosition} 个锚点`}
+            >
+              <IconEdit size={10} aria-hidden="true" />
+              <span>回改</span>
+              <b>R-{String(revisionAnchorPosition).padStart(2, '0')}</b>
             </span>
-            <span className="ask-progress-count">
-              {String(progressCurrent).padStart(2, '0')} / {String(progressTotal).padStart(2, '0')}
+          ) : (
+            <span
+              className="ask-progress"
+              aria-label={`问题进度 ${progressCurrent} / ${progressTotal}`}
+            >
+              <span className="ask-progress-ticks" aria-hidden="true">
+                {Array.from({ length: progressTotal }, (_, index) => (
+                  <i
+                    key={index}
+                    className={index < progressCurrent ? 'is-done' : undefined}
+                  />
+                ))}
+              </span>
+              <span className="ask-progress-count">
+                {String(progressCurrent).padStart(2, '0')} / {String(progressTotal).padStart(2, '0')}
+              </span>
             </span>
-          </span>
+          )}
         </div>
         <div className="ask-header-actions">
           {interview && (
-            <select
-              className="ask-model-select"
-              aria-label="访谈模型"
-              value={`${interview.model.providerId}::${interview.model.modelSlug}`}
-              disabled={sending}
-              onChange={(event) => void switchModel(event.target.value as ModelOverrideKey)}
-            >
-              {models.map((model) => (
-                <option key={model.key} value={model.key}>
-                  {model.model.name}
-                </option>
-              ))}
-            </select>
+            <div className="composer-chip-wrap ask-model-picker">
+              <button
+                ref={modelChipRef}
+                type="button"
+                className={`composer-chip${modelMenuOpen ? ' composer-chip-open' : ''}`}
+                aria-label="访谈模型"
+                aria-expanded={modelMenuOpen}
+                disabled={sending || models.length === 0}
+                onClick={() => setModelMenuOpen((open) => !open)}
+              >
+                <span className="composer-chip-icon" aria-hidden="true">
+                  <IconSparkle size={12} />
+                </span>
+                <span className="ask-model-label">{activeModelLabel}</span>
+                <IconChevronDown size={11} aria-hidden="true" />
+              </button>
+              {modelMenuOpen && (
+                <ModelMenu
+                  models={models}
+                  selectedKey={activeModelKey}
+                  onDismiss={() => setModelMenuOpen(false)}
+                  returnFocusRef={modelChipRef}
+                  onSelect={(key) => {
+                    setModelMenuOpen(false)
+                    void switchModel(key)
+                  }}
+                />
+              )}
+            </div>
           )}
           <button type="button" className="ask-icon-btn" aria-label="关闭并暂停" onClick={() => void close()}>
             <IconX size={15} />
@@ -414,19 +478,25 @@ export function AskQuestionPanel({
         <div className="ask-manuscript">
           <section className="ask-manuscript-section ask-question-intro">
             <div className="ask-manuscript-eyebrow">
-              <strong>{String(progressCurrent).padStart(2, '0')}</strong>
+              <strong>{revisingBrief ? 'R' : String(progressCurrent).padStart(2, '0')}</strong>
               <span>
                 {segment.anchorKey
-                  ? `Anchor · ${segment.anchorKey.replaceAll('_', ' ')}`
+                  ? `${revisingBrief ? 'Revision' : 'Anchor'} · ${segment.anchorKey.replaceAll('_', ' ')}`
                   : 'Question'}
               </span>
             </div>
             <h2 className="ask-question">{segment.question}</h2>
             <p className="ask-question-hint">
-              点选最接近的方向；钉住的条目重抽时保留。
-              {interview
-                ? ' 不止单选：也可以补充、自定义、融合或反馈重抽。'
-                : ' 都不合适时可直接写自己的答案。'}
+              {revisingBrief
+                ? '正在回改：原决定与后续锚点仍保留，确认新答案后才写回决定账本。'
+                : (
+                    <>
+                      点选最接近的方向；钉住的条目重抽时保留。
+                      {interview
+                        ? ' 不止单选：也可以补充、自定义、融合或反馈重抽。'
+                        : ' 都不合适时可直接写自己的答案。'}
+                    </>
+                  )}
             </p>
           </section>
 
@@ -764,23 +834,32 @@ export function AskQuestionPanel({
                     </span>
                     <button
                       type="button"
-                      className="ask-fusion-confirm"
+                      className="ask-confirm-btn ask-brief-action ask-fusion-confirm"
                       disabled={sending || fusionSourceOptions.length < 2}
                       aria-busy={sending}
                       onClick={() => void generateFusion()}
                     >
-                      <IconSparkle size={13} />
-                      {sending
-                        ? '正在构造三种关系…'
-                        : generation && fusionStale
-                          ? '按新条件重新抽取'
-                          : generation
-                            ? '按此关系重新抽取'
-                            : fusionSourceOptions.length === 3
-                              ? '抽取 3 个三案融合方案'
-                              : fusionSourceOptions.length === 2
-                                ? '抽取 3 个双案融合方案'
-                                : '先选择至少 2 张卡'}
+                      <span className="ask-brief-action-mark" aria-hidden="true">
+                        <IconSparkle size={13} />
+                      </span>
+                      <span>
+                        {sending
+                          ? '正在构造三种关系…'
+                          : generation && fusionStale
+                            ? '按新条件重新抽取'
+                            : generation
+                              ? '按此关系重新抽取'
+                              : fusionSourceOptions.length === 3
+                                ? '抽取 3 个三案融合方案'
+                                : fusionSourceOptions.length === 2
+                                  ? '抽取 3 个双案融合方案'
+                                  : '先选择至少 2 张卡'}
+                      </span>
+                      <IconChevronRight
+                        className="ask-brief-action-arrow"
+                        size={13}
+                        aria-hidden="true"
+                      />
                     </button>
                   </div>
                 </div>
@@ -915,12 +994,20 @@ export function AskQuestionPanel({
         </div>
         <button
           type="button"
-          className="ask-confirm-btn"
+          className="ask-confirm-btn ask-brief-action ask-interview-action"
           disabled={!canConfirm || sending}
+          aria-busy={sending}
           onClick={() => void confirm()}
         >
-          {sending ? '处理中…' : alternativeMode === 'fusion' ? '确认融合方案' : '确认并继续'}
-          <IconChevronRight size={14} />
+          <span className="ask-brief-action-mark" aria-hidden="true">
+            {alternativeMode === 'fusion'
+              ? <IconGitBranch size={13} />
+              : <IconCheck size={13} />}
+          </span>
+          <span>
+            {sending ? '处理中…' : alternativeMode === 'fusion' ? '确认融合方案' : '确认并继续'}
+          </span>
+          <IconChevronRight className="ask-brief-action-arrow" size={13} aria-hidden="true" />
         </button>
       </footer>
     </section>

@@ -14,7 +14,10 @@ vi.mock('../../hooks/use-providers', () => ({
       presetId: 'openai',
       baseURL: 'https://api.openai.com/v1',
       apiKeySource: 'env',
-      models: [{ slug: 'gpt-5', name: 'GPT-5', enabled: true, capabilities: ['工具'] }],
+      models: [
+        { slug: 'gpt-5', name: 'GPT-5', enabled: true, capabilities: ['工具'] },
+        { slug: 'gpt-5-mini', name: 'GPT-5 Mini', enabled: true, capabilities: ['工具'] },
+      ],
       temperature: 0.7,
       isEnabled: true,
     }],
@@ -200,6 +203,11 @@ describe('AskQuestionPanel', () => {
       />,
     )
 
+    expect(screen.getByText('Foundation Revision')).toBeInTheDocument()
+    expect(screen.getByLabelText('正在回改第 5 个锚点')).toHaveTextContent('R-05')
+    expect(screen.queryByLabelText(/问题进度/)).not.toBeInTheDocument()
+    expect(screen.getByText(/原决定与后续锚点仍保留/)).toBeInTheDocument()
+
     fireEvent.click(screen.getByRole('button', { name: '回到 Foundation Brief' }))
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
       kind: 'return-to-brief',
@@ -220,6 +228,40 @@ describe('AskQuestionPanel', () => {
       />,
     )
     expect(screen.queryByRole('button', { name: '回到 Foundation Brief' })).not.toBeInTheDocument()
+    expect(screen.getByText('Foundation Interview')).toBeInTheDocument()
+    expect(screen.getByLabelText(/问题进度/)).toBeInTheDocument()
+  })
+
+  it('reuses the Composer model chip and shared searchable menu', async () => {
+    const onCommand = vi.fn(async () => {})
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({
+          interviewId: 'foundation-1',
+          anchorKey: 'irreversible_cost',
+        })}
+        interview={interview()}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={onCommand}
+      />,
+    )
+
+    const modelTrigger = screen.getByRole('button', { name: '访谈模型' })
+    expect(modelTrigger).toHaveClass('composer-chip')
+    fireEvent.click(modelTrigger)
+    expect(screen.getByLabelText('搜索模型')).toHaveFocus()
+    fireEvent.click(screen.getByRole('option', { name: /GPT-5 Mini/ }))
+
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
+      kind: 'switch-model',
+      modelOverride: 'openai::gpt-5-mini',
+      confirmed: true,
+    }))
+    expect(screen.queryByLabelText('搜索模型')).not.toBeInTheDocument()
   })
 
   it('shows real usage semantics before the third reroll and sends fixed feedback tags', async () => {
@@ -310,7 +352,9 @@ describe('AskQuestionPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /欲望，点击加入融合路径/ }))
     expect(screen.getByRole('button', { name: /关系，融合顺序 A/ })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: /欲望，融合顺序 B/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: /抽取 3 个双案融合方案/ })).toBeEnabled()
+    const fusionAction = screen.getByRole('button', { name: /抽取 3 个双案融合方案/ })
+    expect(fusionAction).toBeEnabled()
+    expect(fusionAction).toHaveClass('ask-brief-action')
 
     fireEvent.click(screen.getByRole('button', { name: /身份，点击加入融合路径/ }))
     expect(screen.getByRole('button', { name: /身份，融合顺序 C/ })).toHaveAttribute('aria-pressed', 'true')
@@ -441,7 +485,9 @@ describe('AskQuestionPanel', () => {
     expect(screen.queryByText('失去亲密关系')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /孤独退相，先失去关系/ }))
       .toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: /确认融合方案/ })).toBeEnabled()
+    const confirmFusion = screen.getByRole('button', { name: /确认融合方案/ })
+    expect(confirmFusion).toBeEnabled()
+    expect(confirmFusion).toHaveClass('ask-brief-action')
     fireEvent.click(screen.getByRole('button', { name: /关系蚀欲，每段关系断裂/ }))
     fireEvent.click(screen.getByRole('button', { name: /确认融合方案/ }))
     await waitFor(() => expect(onAnswer).toHaveBeenCalledWith({
