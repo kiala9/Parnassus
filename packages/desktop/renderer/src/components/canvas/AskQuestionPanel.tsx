@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import type {
   AskQuestionResponse,
   AskQuestionSegment,
@@ -11,8 +11,9 @@ import { useProviders } from '../../hooks/use-providers'
 import { flattenEnabledModels } from '../../utils/model-selection'
 import {
   IconCheck,
-  IconLock,
-  IconRetry,
+  IconChevronRight,
+  IconEdit,
+  IconPin,
   IconSparkle,
   IconX,
 } from '../icons'
@@ -89,7 +90,7 @@ export function AskQuestionPanel({
 }: AskQuestionPanelProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [note, setNote] = useState('')
-  const [rerollOpen, setRerollOpen] = useState(false)
+  const [alternativeMode, setAlternativeMode] = useState<'write' | 'reroll'>('write')
   const [feedbackTags, setFeedbackTags] = useState<string[]>([])
   const [feedbackNote, setFeedbackNote] = useState('')
   const { profiles } = useProviders()
@@ -98,7 +99,7 @@ export function AskQuestionPanel({
   useEffect(() => {
     setSelectedId(null)
     setNote('')
-    setRerollOpen(false)
+    setAlternativeMode('write')
     setFeedbackTags([])
     setFeedbackNote('')
   }, [segment.questionId, segment.revision])
@@ -113,6 +114,27 @@ export function AskQuestionPanel({
       : 1)
   const progressTotal = segment.progress?.total ?? (interview ? 8 : 1)
   const canConfirm = Boolean(selected || (!selected && note.trim() && segment.allowFreeform))
+  const lockedCount = locked.size
+  const rerollReplaceCount = segment.options.length - lockedCount
+  const anchorLabel = interview && segment.anchorKey
+    ? interview.anchors[segment.anchorKey].label
+    : 'Ask Question'
+  const writeContext = selected
+    ? `将作为「${selected.label}」的补充理由提交`
+    : '将作为你的答案随「确认并继续」提交'
+  const rerollContext = `${rerollReplaceCount} / ${segment.options.length} 将被替换 · 旧候选保留到新结果就绪`
+
+  const switchAlternativeByKey = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    current: 'write' | 'reroll',
+  ) => {
+    if (!interview || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+    event.preventDefault()
+    const next = current === 'write' ? 'reroll' : 'write'
+    setAlternativeMode(next)
+    const tabs = event.currentTarget.parentElement
+    tabs?.querySelector<HTMLButtonElement>(`[data-alternative="${next}"]`)?.focus()
+  }
 
   const confirm = async () => {
     if (selected) {
@@ -163,15 +185,29 @@ export function AskQuestionPanel({
   }
 
   return (
-    <section className="ask-panel" aria-label="Ask Question">
+    <section className="ask-panel ask-interview-panel" aria-label="Ask Question">
       <header className="ask-panel-header">
-        <div>
-          <span className="ask-eyebrow">
-            {interview && segment.anchorKey
-              ? interview.anchors[segment.anchorKey].label
-              : 'Ask Question'}
+        <span className="ask-panel-kicker">
+          {interview ? 'Foundation Interview' : 'Ask Question'}
+        </span>
+        <div className="ask-panel-anchor">
+          <strong>{anchorLabel}</strong>
+          <span
+            className="ask-progress"
+            aria-label={`问题进度 ${progressCurrent} / ${progressTotal}`}
+          >
+            <span className="ask-progress-ticks" aria-hidden="true">
+              {Array.from({ length: progressTotal }, (_, index) => (
+                <i
+                  key={index}
+                  className={index < progressCurrent ? 'is-done' : undefined}
+                />
+              ))}
+            </span>
+            <span className="ask-progress-count">
+              {String(progressCurrent).padStart(2, '0')} / {String(progressTotal).padStart(2, '0')}
+            </span>
           </span>
-          <strong>{progressCurrent}/{progressTotal}</strong>
         </div>
         <div className="ask-header-actions">
           {interview && (
@@ -195,112 +231,221 @@ export function AskQuestionPanel({
         </div>
       </header>
 
-      <div className="ask-panel-body">
-        <h2>{segment.question}</h2>
-        <div className="ask-card-grid">
-          {segment.options.map((option) => {
-            const isSelected = option.id === selectedId
-            const isLocked = locked.has(option.id)
-            return (
-              <article
-                key={option.id}
-                className={`ask-card${isSelected ? ' is-selected' : ''}${isLocked ? ' is-locked' : ''}`}
+      <div className="ask-panel-scroll">
+        <div className="ask-manuscript">
+          <section className="ask-manuscript-section ask-question-intro">
+            <div className="ask-manuscript-eyebrow">
+              <strong>{String(progressCurrent).padStart(2, '0')}</strong>
+              <span>
+                {segment.anchorKey
+                  ? `Anchor · ${segment.anchorKey.replaceAll('_', ' ')}`
+                  : 'Question'}
+              </span>
+            </div>
+            <h2 className="ask-question">{segment.question}</h2>
+            <p className="ask-question-hint">
+              点选最接近的方向；钉住的条目重抽时保留。
+              {interview
+                ? ' 都不合适？下面两条路：补充/自定义，或反馈重抽。'
+                : ' 都不合适时可直接写自己的答案。'}
+            </p>
+          </section>
+
+          <section className="ask-manuscript-section">
+            <div className="ask-option-grid">
+              {segment.options.map((option, index) => {
+                const isSelected = option.id === selectedId
+                const isLocked = locked.has(option.id)
+                return (
+                  <article
+                    key={option.id}
+                    className="ask-option"
+                    data-selected={isSelected}
+                    data-locked={isLocked}
+                  >
+                    <button
+                      type="button"
+                      className="ask-option-pick"
+                      aria-pressed={isSelected}
+                      onClick={() => setSelectedId(isSelected ? null : option.id)}
+                    >
+                      <span className="ask-option-index">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                      <strong className="ask-option-title">{option.label}</strong>
+                      <span className="ask-option-mechanism">{option.description}</span>
+                      {option.consequence && (
+                        <span className="ask-option-tradeoff">
+                          <em>权衡 Tradeoff</em>
+                          {option.consequence}
+                        </span>
+                      )}
+                      <span className="ask-option-verdict" aria-hidden={!isSelected}>
+                        <IconCheck size={10} />
+                        已选
+                      </span>
+                    </button>
+                    {interview && (
+                      <button
+                        type="button"
+                        className="ask-pin-btn"
+                        aria-label={isLocked ? `取消钉住 ${option.label}` : `钉住 ${option.label}，重抽时保留`}
+                        aria-pressed={isLocked}
+                        onClick={() => void onCommand({
+                          kind: 'toggle-lock',
+                          messageId,
+                          questionId: segment.questionId,
+                          revision: segment.revision,
+                          optionId: option.id,
+                        })}
+                      >
+                        <IconPin size={13} />
+                      </button>
+                    )}
+                  </article>
+                )
+              })}
+            </div>
+          </section>
+
+          <section className="ask-manuscript-section">
+            <div className="ask-alternative-heading">
+              {interview ? '都不合适？换一条路 · Alternatives' : '自由回答 · Alternative'}
+            </div>
+            <div className="ask-alternative-ledger">
+              <div
+                className={`ask-alternative-tabs${interview ? '' : ' is-single'}`}
+                role="tablist"
+                aria-label="备选路径"
               >
                 <button
                   type="button"
-                  className="ask-card-pick"
-                  aria-pressed={isSelected}
-                  onClick={() => setSelectedId(isSelected ? null : option.id)}
+                  id={`ask-write-${segment.questionId}`}
+                  className="ask-alternative-tab"
+                  role="tab"
+                  data-alternative="write"
+                  aria-selected={alternativeMode === 'write'}
+                  aria-controls={`ask-write-panel-${segment.questionId}`}
+                  tabIndex={alternativeMode === 'write' ? 0 : -1}
+                  onClick={() => setAlternativeMode('write')}
+                  onKeyDown={(event) => switchAlternativeByKey(event, 'write')}
                 >
-                  <span className="ask-card-index">{option.slotId ?? option.id}</span>
-                  <strong>{option.label}</strong>
-                  <span>{option.description}</span>
-                  {option.consequence && <em>{option.consequence}</em>}
+                  <span className="ask-alternative-icon"><IconEdit size={13} /></span>
+                  <span className="ask-alternative-copy">
+                    <strong>补充 / 自定义</strong>
+                    <small>写自己的答案，或说明为什么选它</small>
+                  </span>
+                  <span className="ask-alternative-state">当前</span>
                 </button>
                 {interview && (
                   <button
                     type="button"
-                    className="ask-lock-btn"
-                    aria-label={isLocked ? `解锁 ${option.label}` : `锁定 ${option.label}`}
-                    aria-pressed={isLocked}
-                    onClick={() => void onCommand({
-                      kind: 'toggle-lock',
-                      messageId,
-                      questionId: segment.questionId,
-                      revision: segment.revision,
-                      optionId: option.id,
-                    })}
+                    id={`ask-reroll-${segment.questionId}`}
+                    className="ask-alternative-tab"
+                    role="tab"
+                    data-alternative="reroll"
+                    aria-selected={alternativeMode === 'reroll'}
+                    aria-controls={`ask-reroll-panel-${segment.questionId}`}
+                    tabIndex={alternativeMode === 'reroll' ? 0 : -1}
+                    onClick={() => setAlternativeMode('reroll')}
+                    onKeyDown={(event) => switchAlternativeByKey(event, 'reroll')}
                   >
-                    <IconLock size={12} />
-                    {isLocked ? '已锁' : '锁定'}
+                    <span className="ask-alternative-icon"><IconSparkle size={13} /></span>
+                    <span className="ask-alternative-copy">
+                      <strong>反馈重抽</strong>
+                      <small>保留钉住项，只替换其余候选</small>
+                    </span>
+                    <span className="ask-alternative-state">当前</span>
                   </button>
                 )}
-              </article>
-            )
-          })}
-        </div>
-
-        <label className="ask-note">
-          <span>{selected ? '补充选择理由（可选）' : '都不合适？直接写你的答案'}</span>
-          <textarea
-            value={note}
-            disabled={sending}
-            placeholder={selected ? '这个方向最重要的是……' : '输入自定义答案，原文会直接写入决定账本'}
-            onChange={(event) => setNote(event.target.value)}
-          />
-        </label>
-
-        {interview && (
-          <div className="ask-reroll">
-            <button
-              type="button"
-              className="ask-secondary-btn"
-              onClick={() => setRerollOpen((open) => !open)}
-            >
-              <IconRetry size={13} />
-              重抽未锁定项
-            </button>
-            {rerollOpen && (
-              <div className="ask-reroll-body">
-                {(segment.rerollCount ?? 0) >= 2 && (
-                  <div className="ask-cost-warning">
-                    <strong>这是本轴第三次重抽前提示</strong>
-                    <FoundationUsage interview={interview} />
-                  </div>
-                )}
-                <div className="ask-feedback-tags">
-                  {FEEDBACK_TAGS.map((tag) => (
-                    <label key={tag}>
-                      <input
-                        type="checkbox"
-                        checked={feedbackTags.includes(tag)}
-                        onChange={() => setFeedbackTags((current) =>
-                          current.includes(tag)
-                            ? current.filter((item) => item !== tag)
-                            : [...current, tag])}
-                      />
-                      {tag}
-                    </label>
-                  ))}
-                </div>
-                <input
-                  className="ask-feedback-note"
-                  value={feedbackNote}
-                  placeholder="自由补充反馈"
-                  onChange={(event) => setFeedbackNote(event.target.value)}
-                />
-                <button type="button" className="ask-primary-btn" disabled={sending} onClick={() => void reroll()}>
-                  <IconSparkle size={13} />
-                  确认重抽
-                </button>
               </div>
-            )}
-          </div>
-        )}
-        {error && <div className="ask-error">{error}</div>}
+
+              <div className="ask-alternative-context">
+                <span>当前路径</span>
+                <strong>{alternativeMode === 'reroll' ? rerollContext : writeContext}</strong>
+              </div>
+
+              {alternativeMode === 'write' ? (
+                <div
+                  id={`ask-write-panel-${segment.questionId}`}
+                  className="ask-alternative-body ask-alternative-write"
+                  role="tabpanel"
+                  aria-labelledby={`ask-write-${segment.questionId}`}
+                  tabIndex={0}
+                >
+                  <textarea
+                    value={note}
+                    disabled={sending}
+                    aria-label={selected ? '补充选择理由' : '自定义答案'}
+                    placeholder={selected
+                      ? '补充选择理由，或写出希望合并、保留的部分……'
+                      : '直接写你的答案，原文会写入决定账本……'}
+                    onChange={(event) => setNote(event.target.value)}
+                  />
+                </div>
+              ) : interview ? (
+                <div
+                  id={`ask-reroll-panel-${segment.questionId}`}
+                  className="ask-alternative-body ask-alternative-reroll"
+                  role="tabpanel"
+                  aria-labelledby={`ask-reroll-${segment.questionId}`}
+                  tabIndex={0}
+                >
+                  {(segment.rerollCount ?? 0) >= 2 && (
+                    <div className="ask-cost-warning">
+                      <strong>这是本轴第三次重抽前提示</strong>
+                      <FoundationUsage interview={interview} />
+                    </div>
+                  )}
+                  <div className="ask-feedback-tags" aria-label="重抽反馈标签">
+                    {FEEDBACK_TAGS.map((tag) => {
+                      const active = feedbackTags.includes(tag)
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setFeedbackTags((current) =>
+                            current.includes(tag)
+                              ? current.filter((item) => item !== tag)
+                              : [...current, tag])}
+                        >
+                          {tag}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <input
+                    className="ask-feedback-note"
+                    value={feedbackNote}
+                    aria-label="自由补充反馈"
+                    placeholder="自由补充反馈"
+                    onChange={(event) => setFeedbackNote(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="ask-reroll-confirm"
+                    disabled={sending || rerollReplaceCount === 0}
+                    onClick={() => void reroll()}
+                  >
+                    <IconSparkle size={13} />
+                    确认重抽
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </section>
+          {error && <div className="ask-error">{error}</div>}
+        </div>
       </div>
 
       <footer className="ask-panel-footer">
+        <div className="ask-footer-status" aria-live="polite">
+          <span>
+            {selected ? <>已选 <b>{selected.label}</b></> : '未选择 · 将使用自由作答'}
+          </span>
+          {interview && <span>钉住 <b>{lockedCount} / {segment.options.length}</b></span>}
+        </div>
         <div className="ask-footer-secondary">
           {segment.allowSkip && (
             <button type="button" disabled={sending} onClick={() => void onAnswer({ kind: 'skipped' })}>
@@ -333,8 +478,8 @@ export function AskQuestionPanel({
           disabled={!canConfirm || sending}
           onClick={() => void confirm()}
         >
-          <IconCheck size={14} />
           {sending ? '处理中…' : '确认并继续'}
+          <IconChevronRight size={14} />
         </button>
       </footer>
     </section>
@@ -352,78 +497,114 @@ export function FoundationBriefPanel({
     if (!window.confirm('将清空本轮选择，并以当前 Scratch 材料建立新的来源快照和缓存 lineage。继续吗？')) return
     await onCommand({ kind: 'restart', confirmed: true })
   }
+  const anchorRows = brief
+    ? brief.anchors.map((anchor) => ({
+        key: anchor.key,
+        label: anchor.label,
+        value: anchor.value,
+        reason: anchor.reason,
+      }))
+    : Object.values(interview.anchors).map((anchor) => ({
+        key: anchor.key,
+        label: anchor.label,
+        value: anchor.option?.label
+          ?? anchor.customText
+          ?? (anchor.status === 'na' ? 'N/A' : anchor.status),
+        reason: anchor.reason,
+      }))
+  const resolvedCount = Object.values(interview.anchors).filter((anchor) =>
+    anchor.status === 'answered' || anchor.status === 'custom' || anchor.status === 'na')
+    .length
+
   return (
     <section className="ask-panel ask-brief-panel" aria-label="Foundation Brief">
       <header className="ask-panel-header">
-        <div>
-          <span className="ask-eyebrow">Foundation Brief</span>
-          <strong>{brief ? '预览' : '可立项'}</strong>
+        <span className="ask-panel-kicker">Foundation Brief</span>
+        <div className="ask-panel-anchor">
+          <strong>立项摘要</strong>
+          <span className="ask-verdict-chip">{brief ? '待确认' : '可立项'}</span>
         </div>
-        <button
-          type="button"
-          className="ask-icon-btn"
-          aria-label="关闭并暂停"
-          onClick={() => void onCommand({ kind: 'pause' })}
-        >
-          <IconX size={15} />
-        </button>
+        <div className="ask-header-actions">
+          <button
+            type="button"
+            className="ask-icon-btn"
+            aria-label="关闭并保留"
+            onClick={() => void onCommand({ kind: 'pause' })}
+          >
+            <IconX size={15} />
+          </button>
+        </div>
       </header>
-      <div className="ask-panel-body">
-        {brief ? (
-          <>
-            <p className="ask-source-summary">{brief.sourceSummary}</p>
-            <h2>{brief.narrativeSummary}</h2>
-            <div className="ask-brief-anchors">
-              {brief.anchors.map((anchor) => (
-                <div key={anchor.key}>
-                  <span>{anchor.label}</span>
-                  <strong>{anchor.value}</strong>
-                  {anchor.reason && <small>{anchor.reason}</small>}
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => void onCommand({ kind: 'revise-anchor', anchorKey: anchor.key })}
-                  >
-                    回改
-                  </button>
-                </div>
-              ))}
+      <div className="ask-panel-scroll">
+        <div className="ask-manuscript ask-brief-manuscript">
+          <section className="ask-manuscript-section">
+            <div className="ask-manuscript-eyebrow">
+              <strong>Σ</strong>
+              <span>Synthesis · 闭环判定</span>
             </div>
-            {brief.unresolved.length > 0 && (
+            <h2 className="ask-brief-headline">
+              {brief ? '锚点已经收束为立项摘要' : '锚点已经足以收束为立项摘要'}
+            </h2>
+            <p className="ask-brief-copy">
+              {brief?.sourceSummary ?? interview.readinessRationale}
+            </p>
+            {brief && (
+              <div className="ask-brief-narrative">
+                <span>连贯立项摘要</span>
+                <p>{brief.narrativeSummary}</p>
+              </div>
+            )}
+          </section>
+
+          <section className="ask-manuscript-section">
+            <div className="ask-brief-ledger">
+              <div className="ask-brief-ledger-head">
+                <span>锚点闭环 · Anchor Ledger</span>
+                <span>{resolvedCount} / 8 已定 · 点回改可返回重问</span>
+              </div>
+              <div className="ask-brief-anchors">
+                {anchorRows.map((anchor, index) => (
+                  <article key={anchor.key} className="ask-brief-anchor">
+                    <span className="ask-brief-anchor-num">
+                      {String(index + 1).padStart(2, '0')}
+                    </span>
+                    <span className="ask-brief-anchor-copy">
+                      <em>{anchor.label}</em>
+                      <strong>{anchor.value}</strong>
+                      {anchor.reason && <small>{anchor.reason}</small>}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => void onCommand({ kind: 'revise-anchor', anchorKey: anchor.key })}
+                    >
+                      回改
+                    </button>
+                  </article>
+                ))}
+              </div>
+            </div>
+            {brief && brief.unresolved.length > 0 && (
               <p className="ask-unresolved">
                 未决项：{brief.unresolved.map((key) => interview.anchors[key].label).join('、')}
               </p>
             )}
-          </>
-        ) : (
-          <>
-            <h2>锚点已经足以收束为立项摘要</h2>
-            <p className="ask-source-summary">{interview.readinessRationale}</p>
-            <div className="ask-brief-anchors">
-              {Object.values(interview.anchors).map((anchor) => (
-                <div key={anchor.key}>
-                  <span>{anchor.label}</span>
-                  <strong>
-                    {anchor.option?.label
-                      ?? anchor.customText
-                      ?? (anchor.status === 'na' ? 'N/A' : anchor.status)}
-                  </strong>
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => void onCommand({ kind: 'revise-anchor', anchorKey: anchor.key })}
-                  >
-                    回改
-                  </button>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-        <FoundationUsage interview={interview} />
-        {error && <div className="ask-error">{error}</div>}
+          </section>
+
+          <section className="ask-manuscript-section ask-brief-usage">
+            <div className="ask-alternative-heading">访谈用量 · Interview Usage</div>
+            <FoundationUsage interview={interview} />
+          </section>
+          {error && <div className="ask-error">{error}</div>}
+        </div>
       </div>
       <footer className="ask-panel-footer">
+        <div className="ask-footer-status">
+          <span>
+            {brief ? <>摘要 <b>待确认</b></> : <>闭环 <b>可生成</b></>}
+          </span>
+          <span>锚点 <b>{resolvedCount} / 8</b></span>
+        </div>
         <div className="ask-footer-secondary">
           {!brief && (
             <button type="button" disabled={sending} onClick={() => void onCommand({ kind: 'resume' })}>

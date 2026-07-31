@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AskQuestionSegment, FoundationInterviewV1 } from '../../../../shared/session'
-import { AskQuestionPanel } from './AskQuestionPanel'
+import { AskQuestionPanel, FoundationBriefPanel } from './AskQuestionPanel'
 
 vi.mock('../../hooks/use-providers', () => ({
   useProviders: () => ({
@@ -108,7 +108,7 @@ describe('AskQuestionPanel', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: /关系失去亲密关系/ }))
     expect(onAnswer).not.toHaveBeenCalled()
-    fireEvent.change(screen.getByPlaceholderText(/这个方向最重要的是/), {
+    fireEvent.change(screen.getByPlaceholderText(/补充选择理由/), {
       target: { value: '它会持续污染主角的每次胜利' },
     })
     fireEvent.click(screen.getByRole('button', { name: /确认并继续/ }))
@@ -131,7 +131,7 @@ describe('AskQuestionPanel', () => {
         onCommand={vi.fn(async () => {})}
       />,
     )
-    fireEvent.change(screen.getByPlaceholderText(/输入自定义答案/), {
+    fireEvent.change(screen.getByPlaceholderText(/直接写你的答案/), {
       target: { value: '胜利会把代价转嫁给主角最信任的人' },
     })
     fireEvent.click(screen.getByRole('button', { name: /确认并继续/ }))
@@ -171,10 +171,10 @@ describe('AskQuestionPanel', () => {
         onCommand={onCommand}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: /重抽未锁定项/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /反馈重抽/ }))
     expect(screen.getByText('这是本轴第三次重抽前提示')).toBeInTheDocument()
     expect(screen.getByText(/缓存写入 未报告/)).toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText('代价不足'))
+    fireEvent.click(screen.getByRole('button', { name: '代价不足' }))
     fireEvent.click(screen.getByRole('button', { name: /确认重抽/ }))
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
       kind: 'reroll',
@@ -183,5 +183,91 @@ describe('AskQuestionPanel', () => {
       revision: 1,
       tags: ['代价不足'],
     }))
+  })
+
+  it('exposes equal alternative paths as keyboard-switchable tabs', () => {
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({
+          interviewId: 'foundation-1',
+          anchorKey: 'irreversible_cost',
+        })}
+        interview={interview()}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    const writeTab = screen.getByRole('tab', { name: /补充 \/ 自定义/ })
+    const rerollTab = screen.getByRole('tab', { name: /反馈重抽/ })
+    expect(writeTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: /补充 \/ 自定义/ })).toBeInTheDocument()
+
+    writeTab.focus()
+    fireEvent.keyDown(writeTab, { key: 'ArrowRight' })
+
+    expect(rerollTab).toHaveFocus()
+    expect(rerollTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: /反馈重抽/ })).toBeInTheDocument()
+  })
+})
+
+describe('FoundationBriefPanel', () => {
+  it('keeps Brief confirmation and anchor revision on the existing commands', async () => {
+    const onCommand = vi.fn(async () => {})
+    const state: FoundationInterviewV1 = {
+      ...interview(),
+      status: 'ready',
+      anchors: {
+        ...interview().anchors,
+        premise_hook: {
+          key: 'premise_hook',
+          label: '前提钩子',
+          status: 'answered',
+          option: {
+            id: 'premise-a',
+            label: '罪神注销令',
+            description: '查明罪证后注销神籍',
+          },
+        },
+      },
+      briefDraft: {
+        version: 1,
+        createdAt: '2026-07-30T00:00:00.000Z',
+        sourceSummary: '材料围绕审神与注销展开。',
+        narrativeSummary: '主角通过查证、宣判和注销对抗旧神权。',
+        anchors: [{
+          key: 'premise_hook',
+          label: '前提钩子',
+          status: 'answered',
+          value: '罪神注销令',
+          reason: '同时承载调查和公开宣判。',
+        }],
+        negativePreferences: [],
+        unresolved: [],
+      },
+    }
+
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={onCommand}
+      />,
+    )
+
+    expect(screen.getByText('主角通过查证、宣判和注销对抗旧神权。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '回改' }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
+      kind: 'revise-anchor',
+      anchorKey: 'premise_hook',
+    }))
+
+    fireEvent.click(screen.getByRole('button', { name: /确认 Foundation Brief/ }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({ kind: 'confirm-brief' }))
   })
 })
