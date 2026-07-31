@@ -11,7 +11,13 @@ import type {
 import { FOUNDATION_FUSION_STRATEGIES } from '../../../../shared/session'
 import type { IpcRequest } from '../../../../shared/ipc-contract'
 import { useProviders } from '../../hooks/use-providers'
-import { flattenEnabledModels } from '../../utils/model-selection'
+import { useRoutingConfig } from '../../hooks/use-routing-config'
+import {
+  flattenEnabledModels,
+  getDefaultModelOption,
+  getModelOptionByKey,
+  modelKey,
+} from '../../utils/model-selection'
 import {
   IconCheck,
   IconChevronDown,
@@ -188,7 +194,15 @@ export function AskQuestionPanel({
   )
   const modelChipRef = useRef<HTMLButtonElement>(null)
   const { profiles } = useProviders()
+  const { config: routingConfig } = useRoutingConfig()
   const models = useMemo(() => flattenEnabledModels(profiles), [profiles])
+  const defaultModel = useMemo(() => {
+    const defaults = routingConfig?.defaults
+    const routedDefault = defaults
+      ? getModelOptionByKey(profiles, modelKey(defaults.provider, defaults.model))
+      : null
+    return routedDefault ?? getDefaultModelOption(profiles)
+  }, [profiles, routingConfig])
   const activeModelKey = interview
     ? `${interview.model.providerId}::${interview.model.modelSlug}` as ModelOverrideKey
     : undefined
@@ -639,6 +653,7 @@ export function AskQuestionPanel({
                 <ModelMenu
                   models={models}
                   selectedKey={activeModelKey}
+                  defaultKey={defaultModel?.key}
                   onDismiss={() => setModelMenuOpen(false)}
                   returnFocusRef={modelChipRef}
                   onSelect={(key) => {

@@ -33,10 +33,7 @@
   box-sizing: border-box;
 }
 
-.ask-panel button,
-.ask-panel select,
-.ask-panel textarea,
-.ask-panel input {
+:where(.ask-panel) :where(button, select, textarea, input) {
   font: inherit;
 }
 
@@ -44,19 +41,18 @@
   cursor: pointer;
 }
 
-.ask-panel button:disabled,
-.ask-panel select:disabled,
-.ask-panel textarea:disabled,
-.ask-panel input:disabled {
+:where(.ask-panel) :where(button:disabled, select:disabled, textarea:disabled, input:disabled) {
   cursor: default;
   opacity: .45;
 }
 
-.ask-panel button:focus-visible,
-.ask-panel select:focus-visible,
-.ask-panel textarea:focus-visible,
-.ask-panel input:focus-visible,
-.ask-panel [role="tabpanel"]:focus-visible {
+:where(.ask-panel) :where(
+  button:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  input:focus-visible,
+  [role="tabpanel"]:focus-visible
+) {
   outline: 2px solid color-mix(in srgb, var(--brand-hover) 78%, transparent);
   outline-offset: 2px;
 }

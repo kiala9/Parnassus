@@ -255,6 +255,10 @@ describe('AskQuestionPanel', () => {
     expect(modelTrigger).toHaveClass('composer-chip')
     fireEvent.click(modelTrigger)
     expect(screen.getByLabelText('搜索模型')).toHaveFocus()
+    const defaultOption = screen.getAllByRole('option').find(
+      (option) => option.querySelector('.model-picker-item-label')?.textContent === 'GPT-5',
+    )
+    expect(defaultOption).toHaveTextContent('当前默认')
     fireEvent.click(screen.getByRole('option', { name: /GPT-5 Mini/ }))
 
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
