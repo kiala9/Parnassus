@@ -504,7 +504,9 @@ describe('AskQuestionPanel', () => {
     expect(screen.getByText('失去亲密关系')).toBeInTheDocument()
   })
 
-  it('keeps stale Fusion cards visible but disables selection and confirmation', () => {
+  it('keeps diverged Fusion cards selectable and lets the author restore their generating recipe', async () => {
+    const onAnswer = vi.fn(async () => {})
+    const onCommand = vi.fn(async () => {})
     const staleSegment = segment({
       interviewId: 'foundation-1',
       anchorKey: 'irreversible_cost',
@@ -549,15 +551,59 @@ describe('AskQuestionPanel', () => {
         }}
         sending={false}
         error={null}
+        onAnswer={onAnswer}
+        onCommand={onCommand}
+      />,
+    )
+
+    expect(screen.getByRole('tab', { name: /融合候选 3/ })).toHaveAttribute('aria-selected', 'true')
+    const oldCandidate = screen.getByRole('button', { name: '旧融合卡一，旧机制一' })
+    expect(oldCandidate).toBeEnabled()
+    expect(screen.getByText(/条件有变化.*仍可接管/)).toBeInTheDocument()
+
+    fireEvent.click(oldCandidate)
+    const confirm = screen.getByRole('button', { name: /确认融合方案/ })
+    expect(confirm).toBeEnabled()
+    fireEvent.click(confirm)
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith({
+      kind: 'option',
+      optionId: 'fusion-a',
+    }))
+
+    fireEvent.click(screen.getByRole('button', { name: '恢复生成 Recipe' }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
+      kind: 'update-fusion-draft',
+      messageId: 'message-1',
+      questionId: 'q-1',
+      revision: 2,
+      draft: {
+        sourceOptionIds: ['a', 'c'],
+        strategy: 'causal',
+      },
+    }))
+  })
+
+  it('shows an editorial loading overlay while Fusion generation is running', () => {
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({
+          interviewId: 'foundation-1',
+          anchorKey: 'irreversible_cost',
+          foundationFusion: {
+            draft: { sourceOptionIds: ['a', 'c'], strategy: 'free' },
+          },
+        })}
+        interview={interview()}
+        sending
+        error={null}
         onAnswer={vi.fn(async () => {})}
         onCommand={vi.fn(async () => {})}
       />,
     )
 
-    fireEvent.click(screen.getByRole('tab', { name: /融合候选 3/ }))
-    expect(screen.getByRole('button', { name: '旧融合卡一，旧机制一' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /确认融合方案/ })).toBeDisabled()
-    expect(screen.getByText(/条件已变化，需重新抽取/)).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '正在编排融合候选' })).toBeInTheDocument()
+    expect(screen.getByText('原始卡会保留，合法结果返回后自动切换')).toBeInTheDocument()
   })
 
   it('collapses fresh Fusion structure notes and pins candidates for the next Fusion reroll', () => {
@@ -619,9 +665,11 @@ describe('AskQuestionPanel', () => {
     )
 
     expect(view.container.querySelector('.ask-fusion-structure')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', {
-      name: '结构备注：个案取证→规则反杀→制度替代',
-    })).toBeInTheDocument()
+    const infoButton = screen.getByRole('button', {
+      name: '融合结构说明：个案取证→规则反杀→制度替代',
+    })
+    expect(infoButton).toBeInTheDocument()
+    expect(infoButton.querySelector('svg circle')).toBeInTheDocument()
     const lockedPin = screen.getByRole('button', { name: '取消钉住 从神案到信仰战争' })
     expect(lockedPin).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(lockedPin)

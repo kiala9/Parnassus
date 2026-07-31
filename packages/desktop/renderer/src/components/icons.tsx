@@ -49,6 +49,14 @@ export const IconSearch = (p: IconProps) => (
   </Ic>
 )
 
+export const IconInfo = (p: IconProps) => (
+  <Ic {...p}>
+    <circle cx="8" cy="8" r="6" strokeWidth="1.35" />
+    <circle cx="8" cy="5" r=".8" fill="currentColor" stroke="none" />
+    <line x1="8" y1="7.6" x2="8" y2="11.2" strokeWidth="1.5" />
+  </Ic>
+)
+
 export const IconPlus = (p: IconProps) => (
   <Ic {...p}>
     <line x1="8" y1="3" x2="8" y2="13" strokeWidth="1.4" />

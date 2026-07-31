@@ -378,6 +378,72 @@ describe('Foundation interview state', () => {
     expect(brief.anchors[0]?.fusion).toEqual(answered.anchors.premise_hook.fusion)
   })
 
+  it('records an explicitly chosen diverged Fusion candidate using its immutable generation snapshot', () => {
+    const base = createFoundationInterview({
+      messages: messages(),
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const segment = question()
+    const generationDraft = {
+      sourceOptionIds: ['a', 'c'],
+      strategy: 'causal' as const,
+      instruction: '让审判触发夺名',
+    }
+    const divergedQuestion: AskQuestionSegment = {
+      ...segment,
+      foundationFusion: {
+        draft: {
+          sourceOptionIds: ['a', 'b'],
+          strategy: 'parallel',
+          instruction: '当前正在尝试另一条路',
+        },
+        generation: {
+          generation: 1,
+          inputFingerprint: foundationFusionInputFingerprint(segment, generationDraft),
+          sourceOptions: [segment.options[0]!, segment.options[2]!],
+          strategy: generationDraft.strategy,
+          instruction: generationDraft.instruction,
+          stale: true,
+          candidates: [{
+            id: 'fusion-old',
+            label: '旧卡仍可接管',
+            description: '沿用生成时的审判与夺名关系',
+            consequence: '当前 draft 不会篡改旧卡来源',
+            structureLabel: '因果闭环',
+          }, {
+            id: 'fusion-old-2',
+            label: '旧卡二',
+            description: '第二张旧卡',
+            consequence: '代价二',
+            structureLabel: '阶段递进',
+          }, {
+            id: 'fusion-old-3',
+            label: '旧卡三',
+            description: '第三张旧卡',
+            consequence: '代价三',
+            structureLabel: '并行分工',
+          }],
+        },
+      },
+    }
+
+    const answered = recordFoundationResponse({
+      ...base,
+      currentQuestion: { messageId: 'assistant-grill', questionId: 'q-1', revision: 1 },
+    }, divergedQuestion, { kind: 'option', optionId: 'fusion-old' })
+
+    expect(answered.anchors.premise_hook).toMatchObject({
+      option: { id: 'fusion-old', label: '旧卡仍可接管' },
+      fusion: {
+        generation: 1,
+        strategy: 'causal',
+        instruction: '让审判触发夺名',
+        sourceOptions: [segment.options[0], segment.options[2]],
+      },
+    })
+  })
+
   it('marks only model-reported downstream anchors needs_review', () => {
     const base = createFoundationInterview({
       messages: messages(),

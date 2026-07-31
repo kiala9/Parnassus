@@ -111,7 +111,6 @@ import {
   askSegmentFromTool,
   createFoundationBrief,
   createFoundationInterview,
-  foundationFusionGenerationIsCurrent,
   foundationFusionInputFingerprint,
   isFoundationAnchorKey,
   normalizeFoundationFusionDraft,
@@ -985,11 +984,6 @@ export class SessionHandlers {
     if (response.kind === 'option') {
       const option = findAskOption(segment, response.optionId)
       if (!option) throw new Error(`Unknown Ask option: ${response.optionId}`)
-      const isFusionOption = segment.foundationFusion?.generation?.candidates
-        .some((candidate) => candidate.id === response.optionId) ?? false
-      if (isFusionOption && !foundationFusionGenerationIsCurrent(segment)) {
-        throw new Error('This Fusion candidate is stale')
-      }
     }
     const nextSegment: AskQuestionSegment = {
       ...segment,

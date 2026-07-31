@@ -508,9 +508,6 @@ export function recordFoundationResponse(
     const fusionGeneration = segment.foundationFusion?.generation
     const isFusionOption = fusionGeneration?.candidates
       .some((candidate) => candidate.id === option.id) ?? false
-    if (isFusionOption && !foundationFusionGenerationIsCurrent(segment)) {
-      throw new Error('This Fusion candidate is stale')
-    }
     next = {
       key: current.key,
       label: current.label,

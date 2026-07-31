@@ -24,8 +24,8 @@ import {
   IconChevronRight,
   IconEdit,
   IconGitBranch,
+  IconInfo,
   IconPin,
-  IconSideChat,
   IconSparkle,
   IconX,
 } from '../icons'
@@ -105,7 +105,7 @@ function restoredAlternativeMode(
 }
 
 function restoredFusionDeck(segment: AskQuestionSegment): FusionDeck {
-  return segment.foundationFusion?.generation && !segment.foundationFusion.generation.stale
+  return segment.foundationFusion?.generation
     ? 'fusion'
     : 'original'
 }
@@ -264,14 +264,16 @@ export function AskQuestionPanel({
   const fusionSourceOptions = fusionDraft.sourceOptionIds
     .map((id) => segment.options.find((option) => option.id === id))
     .filter((option): option is AskQuestionSegment['options'][number] => Boolean(option))
-  const fusionStale = Boolean(generation && (
-    generation.stale
-    || generation.strategy !== fusionDraft.strategy
+  const fusionRecipeChanged = Boolean(generation && (
+    generation.strategy !== fusionDraft.strategy
     || (generation.instruction ?? '') !== (fusionDraft.instruction?.trim() ?? '')
-    || !sameOrder(
-      generation.sourceOptions.map((option) => option.id),
-      fusionDraft.sourceOptionIds,
-    )
+  ))
+  const fusionSourcesChanged = Boolean(generation && !sameOrder(
+    generation.sourceOptions.map((option) => option.id),
+    fusionDraft.sourceOptionIds,
+  ))
+  const fusionStale = Boolean(generation && (
+    generation.stale || fusionRecipeChanged || fusionSourcesChanged
   ))
   const revisingBrief = Boolean(
     interview?.briefDraft
@@ -297,7 +299,7 @@ export function AskQuestionPanel({
       )
     : progressCurrent
   const canConfirm = alternativeMode === 'fusion'
-    ? Boolean(selectedFusion && fusionDeck === 'fusion' && !fusionStale)
+    ? Boolean(selectedFusion && fusionDeck === 'fusion')
     : Boolean(selectedOriginal || (!selectedOriginal && note.trim() && segment.allowFreeform))
   const lockedCount = locked.size
   const fusionLockedCount = fusionLocked.size
@@ -326,6 +328,11 @@ export function AskQuestionPanel({
   const visibleOptions = showingFusionCandidates
     ? generation?.candidates ?? []
     : segment.options
+  const loadingLabel = sending && alternativeMode === 'fusion'
+    ? '正在编排融合候选'
+    : sending && alternativeMode === 'reroll'
+      ? '正在重抽候选'
+      : null
 
   const fusionSourceNumbers = fusionSourceOptions.map((option) =>
     String(segment.options.indexOf(option) + 1).padStart(2, '0'))
@@ -473,7 +480,7 @@ export function AskQuestionPanel({
     setSelectedId(null)
     setAlternativeMode(next)
     if (next === 'fusion') {
-      setFusionDeck(generation && !fusionStale ? 'fusion' : 'original')
+      setFusionDeck(generation ? 'fusion' : 'original')
     }
   }
 
@@ -524,6 +531,22 @@ export function AskQuestionPanel({
 
   const chooseFusionStrategy = (strategy: FoundationFusionStrategy) => {
     persistFusionDraft({ ...fusionDraft, strategy })
+  }
+
+  const restoreFusionRecipe = () => {
+    if (!generation) return
+    const generationSourceIds = generation.sourceOptions.map((option) => option.id)
+    const sourceOptionIds = generationSourceIds.every((id) =>
+      segment.options.some((option) => option.id === id))
+      ? generationSourceIds
+      : fusionDraft.sourceOptionIds
+    const restoredDraft: FoundationFusionDraft = {
+      sourceOptionIds,
+      strategy: generation.strategy,
+      ...(generation.instruction ? { instruction: generation.instruction } : {}),
+    }
+    setFusionDeck('fusion')
+    persistFusionDraft(restoredDraft)
   }
 
   const generateFusion = async () => {
@@ -724,13 +747,27 @@ export function AskQuestionPanel({
                     融合候选 <span>{generation?.candidates.length ?? 0}</span>
                   </button>
                 </div>
-                <span className="ask-deck-meta">
+                <span
+                  className="ask-deck-meta"
+                  data-diverged={fusionDeck === 'fusion' && fusionStale}
+                >
                   {fusionDeck === 'original'
                     ? fusionSourceOptions.length >= 2
                       ? `${fusionSourceOptions.length === 3 ? '三案' : '双案'}路径已就绪 · 点击卡片可撤销或重排`
                       : '按顺序拾取 · 点击整张卡片，前后次序即融合结构'
                     : fusionStale
-                      ? `旧融合卡组 #${generation?.generation ?? 0} · 条件已变化，需重新抽取`
+                      ? (
+                          <>
+                            <span>旧融合卡组 #{generation?.generation ?? 0} · 条件有变化，仍可接管</span>
+                            <button
+                              type="button"
+                              disabled={sending}
+                              onClick={restoreFusionRecipe}
+                            >
+                              恢复生成 Recipe
+                            </button>
+                          </>
+                        )
                       : `融合卡组 #${generation?.generation ?? 0} · ${generation ? FOUNDATION_FUSION_STRATEGIES[generation.strategy].label : ''}`}
                 </span>
               </div>
@@ -766,7 +803,7 @@ export function AskQuestionPanel({
                     <button
                       type="button"
                       className="ask-option-pick"
-                      disabled={sending || (isFusionCandidate && fusionStale)}
+                      disabled={sending}
                       aria-pressed={isFusionCandidate ? isSelected : isPicked || isSelected}
                       aria-label={alternativeMode === 'fusion'
                         ? isFusionCandidate
@@ -779,7 +816,7 @@ export function AskQuestionPanel({
                         if (alternativeMode !== 'fusion') {
                           setSelectedId(isSelected ? null : option.id)
                         } else if (isFusionCandidate) {
-                          if (!fusionStale) setSelectedId(isSelected ? null : option.id)
+                          setSelectedId(isSelected ? null : option.id)
                         } else {
                           toggleFusionSource(option.id)
                         }
@@ -814,25 +851,6 @@ export function AskQuestionPanel({
                     )}
                     {interview && (alternativeMode !== 'fusion' || isFusionCandidate) && (
                       <div className="ask-option-tools">
-                        {isFusionCandidate && (
-                          <span className="ask-fusion-note">
-                            <button
-                              type="button"
-                              className="ask-fusion-note-btn"
-                              aria-label={`结构备注：${structureLabel}`}
-                              aria-describedby={structureNoteId}
-                            >
-                              <IconSideChat size={13} />
-                            </button>
-                            <span
-                              id={structureNoteId}
-                              className="ask-fusion-note-tooltip"
-                              role="tooltip"
-                            >
-                              {structureLabel}
-                            </span>
-                          </span>
-                        )}
                         <button
                           type="button"
                           className="ask-pin-btn"
@@ -853,6 +871,25 @@ export function AskQuestionPanel({
                         >
                           <IconPin size={13} />
                         </button>
+                        {isFusionCandidate && (
+                          <span className="ask-fusion-note">
+                            <button
+                              type="button"
+                              className="ask-fusion-note-btn"
+                              aria-label={`融合结构说明：${structureLabel}`}
+                              aria-describedby={structureNoteId}
+                            >
+                              <IconInfo size={13} />
+                            </button>
+                            <span
+                              id={structureNoteId}
+                              className="ask-fusion-note-tooltip"
+                              role="tooltip"
+                            >
+                              {structureLabel}
+                            </span>
+                          </span>
+                        )}
                       </div>
                     )}
                   </article>
@@ -1142,6 +1179,29 @@ export function AskQuestionPanel({
         </div>
       </div>
 
+      {loadingLabel && (
+        <div
+          className="ask-generation-overlay"
+          role="status"
+          aria-label={loadingLabel}
+          aria-live="polite"
+        >
+          <div className="ask-generation-stage">
+            <span className="ask-generation-mark" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <strong>{loadingLabel}</strong>
+            <small>
+              {alternativeMode === 'fusion'
+                ? '原始卡会保留，合法结果返回后自动切换'
+                : '钉住项会保留，旧候选在新结果就绪前不变'}
+            </small>
+          </div>
+        </div>
+      )}
+
       <footer className="ask-panel-footer">
         <div className="ask-footer-status" aria-live="polite">
           {alternativeMode === 'fusion' ? (
@@ -1150,16 +1210,16 @@ export function AskQuestionPanel({
                 <span>路径 <b>融合方案</b></span>
                 <span>来源 <b>{fusionSourceOptions.length >= 2 ? fusionSourceOptions.map((option) => option.label).join(' → ') : '待指定'}</b></span>
               </>
-            ) : fusionStale ? (
-              <>
-                <span>旧结果 <b>待重抽</b></span>
-                <span>当前来源 <b>{fusionSourceOptions.map((option) => option.label).join(' → ') || '待指定'}</b></span>
-              </>
             ) : selectedFusion ? (
               <>
                 <span>已选 <b>{selectedFusion.label}</b></span>
                 <span>结构 <b>{selectedFusion.structureLabel}</b></span>
                 <span>钉住 <b>{fusionLockedCount} / {generation?.candidates.length ?? 0}</b></span>
+              </>
+            ) : fusionStale ? (
+              <>
+                <span>旧结果 <b>可接管</b></span>
+                <span>生成来源 <b>{generation?.sourceOptions.map((option) => option.label).join(' → ')}</b></span>
               </>
             ) : (
               <>
