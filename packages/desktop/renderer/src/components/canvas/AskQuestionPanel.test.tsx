@@ -154,6 +154,74 @@ describe('AskQuestionPanel', () => {
     await waitFor(() => expect(onAnswer).toHaveBeenLastCalledWith({ kind: 'skipped' }))
   })
 
+  it('offers a zero-call return to the saved Brief only while revising an anchor', async () => {
+    const onCommand = vi.fn(async () => {})
+    const state = interview()
+    const revising: FoundationInterviewV1 = {
+      ...state,
+      anchors: {
+        ...state.anchors,
+        irreversible_cost: {
+          key: 'irreversible_cost',
+          label: '不可逆代价',
+          status: 'needs_review',
+          customText: '关系、身份与欲望三者叠加',
+          reviewReason: '作者主动要求回改此锚点',
+        },
+      },
+      briefDraft: {
+        version: 1,
+        createdAt: '2026-07-30T00:00:00.000Z',
+        sourceSummary: '来源摘要',
+        narrativeSummary: '连贯摘要',
+        anchors: [{
+          key: 'irreversible_cost',
+          label: '不可逆代价',
+          status: 'custom',
+          value: '关系、身份与欲望三者叠加',
+        }],
+        negativePreferences: [],
+        unresolved: [],
+      },
+    }
+    const view = render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({
+          interviewId: 'foundation-1',
+          anchorKey: 'irreversible_cost',
+          response: { kind: 'freeform', text: '关系、身份与欲望三者叠加' },
+        })}
+        interview={revising}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={onCommand}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '回到 Foundation Brief' }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
+      kind: 'return-to-brief',
+      messageId: 'message-1',
+      questionId: 'q-1',
+      revision: 1,
+    }))
+
+    view.rerender(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({ interviewId: 'foundation-1', anchorKey: 'irreversible_cost' })}
+        interview={state}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={onCommand}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: '回到 Foundation Brief' })).not.toBeInTheDocument()
+  })
+
   it('shows real usage semantics before the third reroll and sends fixed feedback tags', async () => {
     const onCommand = vi.fn(async () => {})
     render(

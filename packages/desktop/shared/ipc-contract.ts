@@ -1402,6 +1402,12 @@ export interface IpcRequest {
         }
       | { kind: 'mark-na'; anchorKey: FoundationAnchorKey }
       | { kind: 'revise-anchor'; anchorKey: FoundationAnchorKey }
+      | {
+          kind: 'return-to-brief'
+          messageId: string
+          questionId: string
+          revision: number
+        }
       | { kind: 'generate-brief' }
       | { kind: 'confirm-brief' }
       | {

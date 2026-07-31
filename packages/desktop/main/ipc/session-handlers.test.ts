@@ -1858,7 +1858,10 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       },
       usage: { calls: 3 },
     })
-    expect(revised.foundationInterview?.briefDraft).toBeUndefined()
+    expect(revised.foundationInterview?.briefDraft).toMatchObject({
+      sourceSummary: '作者希望挑战神权秩序。',
+      narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
+    })
     const reopenedAsk = revised.messages
       .find((message) => message.id === askMessage.id)
       ?.segments?.find((segment) => segment.kind === 'askQuestion')
@@ -1877,6 +1880,188 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         { id: 'c', label: '神权审计' },
       ],
     })
+
+    const returned = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'return-to-brief',
+        messageId: askMessage.id,
+        questionId: 'premise-1',
+        revision: 2,
+      },
+    })
+    expect(stream).toHaveBeenCalledTimes(3)
+    expect(returned.foundationInterview).toMatchObject({
+      status: 'ready',
+      anchors: {
+        premise_hook: {
+          status: 'answered',
+          option: { id: 'a', label: '注销神籍' },
+          reason: '代价能持续升级',
+        },
+      },
+      briefDraft: {
+        sourceSummary: '作者希望挑战神权秩序。',
+        narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
+      },
+      usage: { calls: 3 },
+    })
+    expect(returned.foundationInterview?.currentQuestion).toBeUndefined()
+    const restoredAsk = returned.messages
+      .find((message) => message.id === askMessage.id)
+      ?.segments?.find((segment) => segment.kind === 'askQuestion')
+    expect(restoredAsk).toMatchObject({
+      state: 'answered',
+      revision: 2,
+      response: {
+        kind: 'option',
+        optionId: 'a',
+        note: '代价能持续升级',
+      },
+    })
+
+    // Compatibility case: older builds appended a fresh review question and
+    // left it waiting. Returning to the saved Brief must cancel that detour,
+    // and the next revision must reopen the card set that produced the
+    // committed decision instead of treating the detour as canonical.
+    const legacyReviewMessage = restoredStore.appendAssistantOnly({
+      id: ref.id,
+      scope: 'scratch',
+      assistantText: '',
+    })
+    restoredStore.patchAssistantSegments({
+      id: ref.id,
+      scope: 'scratch',
+      assistantMsgId: legacyReviewMessage.id,
+      segments: [{
+        kind: 'askQuestion',
+        toolCallId: 'legacy-review-tool',
+        questionId: 'premise-review-legacy',
+        interviewId: returned.foundationInterview!.id,
+        anchorKey: 'premise_hook',
+        question: '旧版本生成的回改题',
+        options: [
+          { id: 'legacy-a', label: '新案一', description: '旧回改生成', consequence: '不应覆盖原卡' },
+          { id: 'legacy-b', label: '新案二', description: '旧回改生成', consequence: '不应覆盖原卡' },
+          { id: 'legacy-c', label: '新案三', description: '旧回改生成', consequence: '不应覆盖原卡' },
+        ],
+        allowFreeform: true,
+        allowSkip: false,
+        allowCancel: true,
+        revision: 1,
+        state: 'waiting',
+      }],
+    })
+    restoredStore.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: {
+        ...returned.foundationInterview!,
+        status: 'active',
+        anchors: {
+          ...returned.foundationInterview!.anchors,
+          premise_hook: {
+            ...returned.foundationInterview!.anchors.premise_hook,
+            status: 'needs_review',
+            reviewReason: '作者主动要求回改此锚点',
+          },
+          protagonist_core: {
+            ...returned.foundationInterview!.anchors.protagonist_core,
+            status: 'needs_review',
+            customText: '旧 Brief 中已经确认的主角',
+            reviewReason: '旧回改题连带标记',
+          },
+        },
+        briefDraft: {
+          ...returned.foundationInterview!.briefDraft!,
+          anchors: [
+            ...returned.foundationInterview!.briefDraft!.anchors,
+            {
+              key: 'protagonist_core',
+              label: '主角身份与欲望',
+              status: 'custom',
+              value: '旧 Brief 中已经确认的主角',
+            },
+          ],
+        },
+        currentQuestion: {
+          messageId: legacyReviewMessage.id,
+          questionId: 'premise-review-legacy',
+          revision: 1,
+        },
+      },
+    })
+    const recoveredBrief = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'return-to-brief',
+        messageId: legacyReviewMessage.id,
+        questionId: 'premise-review-legacy',
+        revision: 1,
+      },
+    })
+    expect(stream).toHaveBeenCalledTimes(3)
+    expect(recoveredBrief.foundationInterview).toMatchObject({
+      status: 'ready',
+      anchors: {
+        premise_hook: { status: 'answered', option: { id: 'a' } },
+        protagonist_core: {
+          status: 'custom',
+          customText: '旧 Brief 中已经确认的主角',
+        },
+      },
+    })
+    const cancelledLegacy = recoveredBrief.messages
+      .find((message) => message.id === legacyReviewMessage.id)
+      ?.segments?.find((candidate) => candidate.kind === 'askQuestion')
+    expect(cancelledLegacy).toMatchObject({ state: 'cancelled' })
+
+    const recoveredRevision = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'revise-anchor', anchorKey: 'premise_hook' },
+    })
+    expect(stream).toHaveBeenCalledTimes(3)
+    expect(recoveredRevision.foundationInterview?.currentQuestion).toEqual({
+      messageId: askMessage.id,
+      questionId: 'premise-1',
+      revision: 3,
+    })
+
+    results.push({
+      content: '',
+      sessionId: 'grill-after-revision',
+      tokens: { prompt: 45, completion: 9 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'ask-after-revision',
+        name: 'ask_user_question',
+        arguments: {
+          mode: 'new',
+          questionId: 'protagonist-after-revision',
+          anchorKey: 'protagonist_core',
+          question: '回改前提后，谁最适合承担它？',
+          options: [
+            { id: 'rp1', label: '审计员', description: '追查神权账本', consequence: '身份持续暴露' },
+            { id: 'rp2', label: '祭司', description: '从内部瓦解供奉', consequence: '必须背叛旧信仰' },
+            { id: 'rp3', label: '债务人', description: '继承神迹债务', consequence: '胜利扩大追缴范围' },
+          ],
+        },
+      }],
+    })
+    const changed = await restoredHandlers.answerQuestion({
+      sessionId: ref.id,
+      messageId: askMessage.id,
+      questionId: 'premise-1',
+      revision: 3,
+      response: { kind: 'option', optionId: 'b' },
+    })
+    expect(stream).toHaveBeenCalledTimes(4)
+    expect(changed.foundationInterview?.anchors.premise_hook).toMatchObject({
+      status: 'answered',
+      option: { id: 'b', label: '反向供奉' },
+    })
+    expect(changed.foundationInterview?.briefDraft).toBeUndefined()
+    expect(changed.foundationInterview?.confirmedBrief).toBeUndefined()
 
     await expect(restoredHandlers.answerQuestion({
       sessionId: ref.id,
@@ -2305,7 +2490,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       },
       usage: { calls: 7 },
     })
-    expect(reopened.foundationInterview?.briefDraft).toBeUndefined()
+    expect(reopened.foundationInterview?.briefDraft).toEqual(briefed.foundationInterview?.briefDraft)
     const reopenedAsk = reopened.messages
       .find((message) => message.id === askMessage.id)!
       .segments!.find((segment) => segment.kind === 'askQuestion')!

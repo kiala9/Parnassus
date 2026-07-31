@@ -183,6 +183,11 @@ export function AskQuestionPanel({
       fusionDraft.sourceOptionIds,
     )
   ))
+  const revisingBrief = Boolean(
+    interview?.briefDraft
+      && segment.anchorKey
+      && interview.anchors[segment.anchorKey].status === 'needs_review',
+  )
   const selectedOriginal = segment.options.find((option) => option.id === selectedId)
   const selectedFusion = generation?.candidates.find((option) => option.id === selectedId)
   const selected = alternativeMode === 'fusion' ? selectedFusion : selectedOriginal
@@ -869,6 +874,20 @@ export function AskQuestionPanel({
           )}
         </div>
         <div className="ask-footer-secondary">
+          {revisingBrief && (
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => void onCommand({
+                kind: 'return-to-brief',
+                messageId,
+                questionId: segment.questionId,
+                revision: segment.revision,
+              })}
+            >
+              回到 Foundation Brief
+            </button>
+          )}
           {segment.allowSkip && (
             <button type="button" disabled={sending} onClick={() => void onAnswer({ kind: 'skipped' })}>
               暂时跳过

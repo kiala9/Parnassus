@@ -417,6 +417,27 @@ function withoutFoundationCurrentQuestion(
   return withoutQuestion
 }
 
+function withoutFoundationBrief(
+  interview: FoundationInterviewV1,
+): FoundationInterviewV1 {
+  const {
+    briefDraft: _briefDraft,
+    confirmedBrief: _confirmedBrief,
+    readinessRationale: _readinessRationale,
+    ...withoutBrief
+  } = interview
+  void _briefDraft
+  void _confirmedBrief
+  void _readinessRationale
+  return withoutBrief
+}
+
+function restoredAskState(segment: AskQuestionSegment): AskQuestionSegment['state'] {
+  if (segment.response?.kind === 'skipped') return 'skipped'
+  if (segment.response?.kind === 'cancelled' || !segment.response) return 'cancelled'
+  return 'answered'
+}
+
 function assertNever(value: never): never {
   throw new Error(`Unhandled Foundation command: ${JSON.stringify(value)}`)
 }
@@ -993,7 +1014,10 @@ export class SessionHandlers {
     }
     if (segment.interviewId) {
       if (!interview) throw new Error('This interview is no longer active')
-      const updatedInterview = recordFoundationResponse(interview, nextSegment, response)
+      const responseBase = response.kind === 'cancelled'
+        ? interview
+        : withoutFoundationBrief(interview)
+      const updatedInterview = recordFoundationResponse(responseBase, nextSegment, response)
       this.deps.store.setFoundationInterview({
         id: session.id,
         scope: 'scratch',
@@ -1179,7 +1203,7 @@ export class SessionHandlers {
       void _customText
       const now = new Date().toISOString()
       let nextInterview: FoundationInterviewV1 = {
-        ...withoutFoundationCurrentQuestion(interview),
+        ...withoutFoundationBrief(withoutFoundationCurrentQuestion(interview)),
         anchors: {
           ...interview.anchors,
           [command.anchorKey]: {
@@ -1217,16 +1241,10 @@ export class SessionHandlers {
       )
       const {
         currentQuestion: _currentQuestion,
-        briefDraft: _briefDraft,
-        confirmedBrief: _confirmedBrief,
-        readinessRationale: _readinessRationale,
         error: _error,
         ...interviewWithoutDerivedState
       } = interview
       void _currentQuestion
-      void _briefDraft
-      void _confirmedBrief
-      void _readinessRationale
       void _error
       const revised: FoundationInterviewV1 = {
         ...interviewWithoutDerivedState,
@@ -1272,6 +1290,51 @@ export class SessionHandlers {
         revised,
         `作者要求回改“${anchor.label}”，但该锚点没有可恢复的历史卡组。重新生成一道三卡问题；保留下游答案，并通过 impactReview 只标记真正受影响的锚点。`,
       )
+    }
+    if (command.kind === 'return-to-brief') {
+      if (!interview.briefDraft) {
+        throw new Error('No Foundation Brief is available to return to')
+      }
+      const found = this.requireCurrentQuestion(session, interview, command)
+      if (!found.segment.anchorKey) {
+        throw new Error('The current Ask question is not a Foundation anchor')
+      }
+      const briefAnchors = new Map(
+        interview.briefDraft.anchors.map((anchor) => [anchor.key, anchor] as const),
+      )
+      if (!briefAnchors.has(found.segment.anchorKey)) {
+        throw new Error('The current anchor is not part of the saved Foundation Brief')
+      }
+      this.patchAskSegment(session, found.message, found.segmentIndex, {
+        ...found.segment,
+        state: restoredAskState(found.segment),
+      })
+      const liveSession = this.requireSession(session.id)
+      const liveInterview = liveSession.foundationInterview ?? interview
+      const restoredAnchors = { ...liveInterview.anchors }
+      for (const [key, briefAnchor] of briefAnchors) {
+        const current = restoredAnchors[key]
+        const { reviewReason: _reviewReason, ...withoutReview } = current
+        void _reviewReason
+        restoredAnchors[key] = {
+          ...withoutReview,
+          status: briefAnchor.status,
+        }
+      }
+      const {
+        currentQuestion: _currentQuestion,
+        error: _error,
+        ...withoutQuestion
+      } = liveInterview
+      void _currentQuestion
+      void _error
+      this.persistFoundation(liveSession, {
+        ...withoutQuestion,
+        anchors: restoredAnchors,
+        status: 'ready',
+        updatedAt: new Date().toISOString(),
+      })
+      return this.requireSession(session.id)
     }
     if (command.kind === 'generate-brief') {
       return this.generateFoundationBrief(session, interview)
@@ -1781,6 +1844,13 @@ export class SessionHandlers {
     segment: AskQuestionSegment
     segmentIndex: number
   } | null {
+    let latest: {
+      message: ChatMessage
+      segment: AskQuestionSegment
+      segmentIndex: number
+    } | null = null
+    const anchor = interview.anchors[anchorKey]
+    const briefAnchor = interview.briefDraft?.anchors.find((candidate) => candidate.key === anchorKey)
     for (let messageIndex = session.messages.length - 1; messageIndex >= 0; messageIndex--) {
       const message = session.messages[messageIndex]
       if (!message?.segments) continue
@@ -1791,11 +1861,35 @@ export class SessionHandlers {
           && segment.interviewId === interview.id
           && segment.anchorKey === anchorKey
         ) {
-          return { message, segment, segmentIndex }
+          const candidate = { message, segment, segmentIndex }
+          latest ??= candidate
+          if (this.foundationQuestionMatchesDecision(segment, anchor, briefAnchor)) {
+            return candidate
+          }
         }
       }
     }
-    return null
+    return latest
+  }
+
+  private foundationQuestionMatchesDecision(
+    segment: AskQuestionSegment,
+    anchor: FoundationInterviewV1['anchors'][FoundationAnchorKey],
+    briefAnchor: NonNullable<FoundationInterviewV1['briefDraft']>['anchors'][number] | undefined,
+  ): boolean {
+    const response = segment.response
+    if (!response) return false
+    if (response.kind === 'option') {
+      if (anchor.option?.id === response.optionId) return true
+      const option = findAskOption(segment, response.optionId)
+      return briefAnchor?.status === 'answered' && option?.label === briefAnchor.value
+    }
+    if (response.kind === 'freeform') {
+      if (anchor.customText === response.text) return true
+      if (briefAnchor?.status === 'custom' && briefAnchor.value === response.text) return true
+      return briefAnchor?.status === 'na' && response.text.startsWith('N/A')
+    }
+    return response.kind === 'skipped' && anchor.status === 'skipped'
   }
 
   private patchAskSegment(
