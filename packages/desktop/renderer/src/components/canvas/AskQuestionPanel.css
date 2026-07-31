@@ -913,7 +913,7 @@
 
 .ask-fusion-rail {
   display: grid;
-  grid-row: 1 / -1;
+  grid-row: 1 / span 3;
   align-content: start;
   gap: 2px;
   min-width: 0;
