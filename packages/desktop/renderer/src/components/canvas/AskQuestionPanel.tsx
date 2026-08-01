@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type {
   AskQuestionResponse,
   AskQuestionSegment,
@@ -55,9 +55,9 @@ function defaultFusionDraft(): FoundationFusionDraft {
 const FUSION_KIND_LABELS: Record<FoundationFusionStrategy, string> = {
   free: '自由融合',
   dominant: '主从嫁接',
-  staged: '路径',
+  staged: '阶段递进',
   parallel: '并行分工',
-  causal: '闭环',
+  causal: '因果闭环',
 }
 
 function fusionSourceRoles(
@@ -77,6 +77,303 @@ function fusionSourceRoles(
     case 'free':
       return triple ? ['来源', '来源', '来源'] : ['来源', '来源']
   }
+}
+
+interface FusionDiagramOption {
+  id: string
+  label: string
+}
+
+interface FusionDiagramPath {
+  d: string
+  tone?: 'brand' | 'faint'
+  dashed?: boolean
+  flow?: boolean
+}
+
+interface FusionDiagramAnchor {
+  x: number
+  y: number
+  width: number
+  height: number
+  centerX: number
+  centerY: number
+  right: number
+  bottom: number
+}
+
+function FusionDiagram({
+  options,
+  sourceNumbers,
+  strategy,
+}: {
+  options: readonly FusionDiagramOption[]
+  sourceNumbers: readonly string[]
+  strategy: FoundationFusionStrategy
+}) {
+  const stageRef = useRef<HTMLDivElement>(null)
+  const [paths, setPaths] = useState<readonly FusionDiagramPath[]>([])
+  const svgId = useId().replace(/:/g, '')
+  const count = options.length
+  const sourceKey = options.map((option) => option.id).join('|')
+  const roles = count === 1 ? ['起点'] : fusionSourceRoles(strategy, count)
+  const sizeLabel = count === 3 ? '三案' : '双案'
+  const kindLabel = strategy === 'free'
+    ? `${sizeLabel}自由融合`
+    : `${sizeLabel}路径`
+
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage || count === 0) {
+      setPaths([])
+      return undefined
+    }
+
+    const anchor = (element: Element | null): FusionDiagramAnchor | null => {
+      if (!element) return null
+      const rect = element.getBoundingClientRect()
+      const stageRect = stage.getBoundingClientRect()
+      const x = rect.left - stageRect.left
+      const y = rect.top - stageRect.top
+      return {
+        x,
+        y,
+        width: rect.width,
+        height: rect.height,
+        centerX: x + rect.width / 2,
+        centerY: y + rect.height / 2,
+        right: x + rect.width,
+        bottom: y + rect.height,
+      }
+    }
+
+    const layout = () => {
+      const stageRect = stage.getBoundingClientRect()
+      if (stageRect.width === 0 || stageRect.height === 0) {
+        setPaths([])
+        return
+      }
+      const nodes = Array.from(stage.querySelectorAll('.ask-fusion-node'))
+        .map(anchor)
+        .filter((item): item is FusionDiagramAnchor => Boolean(item))
+      const first = nodes[0]
+      const last = nodes[nodes.length - 1]
+      if (!first || !last) {
+        setPaths([])
+        return
+      }
+
+      const next: FusionDiagramPath[] = []
+      if (count === 1) {
+        const ghost = anchor(stage.querySelector('.ask-fusion-ghost'))
+        if (ghost) {
+          next.push({
+            d: `M ${first.right + 7} ${first.centerY} H ${ghost.x - 7}`,
+            tone: 'faint',
+            dashed: true,
+          })
+        }
+      } else if (strategy === 'free') {
+        const merge = anchor(stage.querySelector('.ask-fusion-general-merge'))
+        if (merge) {
+          const targetX = merge.x - 6
+          nodes.forEach((node) => {
+            const startX = node.right + 8
+            const bend = Math.max(30, (targetX - startX) * .55)
+            next.push({
+              d: `M ${startX} ${node.centerY} C ${startX + bend} ${node.centerY}, ${targetX - bend} ${merge.centerY}, ${targetX} ${merge.centerY}`,
+              flow: true,
+            })
+          })
+        }
+      } else if (strategy === 'parallel') {
+        const merge = anchor(stage.querySelector('.ask-fusion-parallel-merge'))
+        if (merge) {
+          const busX = Math.max(...nodes.map((node) => node.right)) + 30
+          nodes.forEach((node) => next.push({
+            d: `M ${node.right + 6} ${node.centerY} H ${busX}`,
+            tone: 'faint',
+            flow: true,
+          }))
+          next.push({
+            d: `M ${busX} ${first.centerY} V ${last.centerY}`,
+            tone: 'faint',
+          })
+          next.push({
+            d: `M ${busX} ${merge.centerY} H ${merge.x - 6}`,
+            flow: true,
+          })
+        }
+      } else if (strategy === 'staged') {
+        const railY = Math.max(...nodes.map((node) => node.bottom)) + 13
+        const railEnd = last.centerX + Math.max(34, (last.centerX - first.centerX) * .14)
+        nodes.forEach((node) => next.push({
+          d: `M ${node.centerX} ${node.bottom + 4} V ${railY}`,
+          tone: 'faint',
+        }))
+        next.push({
+          d: `M ${first.centerX} ${railY} H ${railEnd}`,
+          flow: true,
+        })
+      } else if (strategy === 'causal') {
+        for (let index = 0; index < nodes.length - 1; index += 1) {
+          const current = nodes[index]!
+          const following = nodes[index + 1]!
+          next.push({
+            d: `M ${current.right + 7} ${current.centerY} H ${following.x - 7}`,
+            flow: true,
+          })
+        }
+        const arcY = Math.max(...nodes.map((node) => node.bottom)) + 24
+        next.push({
+          d: `M ${last.centerX} ${last.bottom + 5} V ${arcY} H ${first.centerX} V ${first.bottom + 5}`,
+          flow: true,
+        })
+      } else if (strategy === 'dominant') {
+        nodes.slice(1).forEach((node) => {
+          const startX = node.x - 7
+          const endY = Math.min(Math.max(node.centerY, first.y + 12), first.bottom - 12)
+          const bend = Math.max(22, (startX - first.right) * .5)
+          next.push({
+            d: `M ${startX} ${node.centerY} C ${startX - bend} ${node.centerY}, ${first.right + 7 + bend} ${endY}, ${first.right + 7} ${endY}`,
+            flow: true,
+          })
+        })
+      }
+      setPaths(next)
+    }
+
+    const frame = requestAnimationFrame(layout)
+    const observer = typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(layout)
+    observer?.observe(stage)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer?.disconnect()
+    }
+  }, [count, sourceKey, strategy])
+
+  const renderNode = (index: number, role: string, className = '') => {
+    const option = options[index]
+    if (!option) return null
+    return (
+      <span
+        className={`ask-fusion-node${className}`}
+        data-role={role}
+        key={option.id}
+        style={{ animationDelay: `${index * 70}ms` }}
+      >
+        <b>{String.fromCharCode(65 + index)}</b>
+        <span className="ask-fusion-node-copy">
+          <em>{role}</em>
+          <strong>{option.label}</strong>
+        </span>
+        <i>{sourceNumbers[index]}</i>
+      </span>
+    )
+  }
+
+  if (count === 0) {
+    return (
+      <span className="ask-fusion-trail-empty">
+        <strong>按顺序点选上方原始卡片</strong>
+        <small>第 1 张记为 A，之后自动接为 B / C</small>
+      </span>
+    )
+  }
+
+  const diagramClass = count === 1
+    ? 'is-pending'
+    : `is-${strategy}`
+  const ariaLabel = count === 1
+    ? '已选择来源 A，等待来源 B'
+    : `${sizeLabel}${FUSION_KIND_LABELS[strategy]}`
+
+  return (
+    <div
+      ref={stageRef}
+      className={`ask-fusion-diagram ${diagramClass}`}
+      data-diagram={count === 1 ? 'pending' : strategy}
+      aria-label={ariaLabel}
+    >
+      {count >= 2 && <span className="ask-fusion-diagram-kind">{kindLabel}</span>}
+      <svg className="ask-fusion-diagram-links" aria-hidden="true">
+        <defs>
+          <marker
+            id={`${svgId}-arrow`}
+            viewBox="0 0 8 8"
+            refX="7"
+            refY="4"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto-start-reverse"
+          >
+            <path d="M 1 1 L 7 4 L 1 7" fill="none" />
+          </marker>
+        </defs>
+        {paths.map((path, index) => (
+          <g key={`${path.d}-${index}`} data-tone={path.tone ?? 'brand'}>
+            <path
+              className={`ask-fusion-link${path.dashed ? ' is-dashed' : ''}`}
+              d={path.d}
+              markerEnd={path.dashed ? undefined : `url(#${svgId}-arrow)`}
+              vectorEffect="non-scaling-stroke"
+            />
+            {path.flow && (
+              <path
+                className="ask-fusion-link-flow"
+                d={path.d}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+          </g>
+        ))}
+      </svg>
+      {count === 1 ? (
+        <>
+          {renderNode(0, '起点')}
+          <span className="ask-fusion-ghost">再选一张作为 B</span>
+        </>
+      ) : strategy === 'free' ? (
+        <>
+          <span className="ask-fusion-general-rows">
+            {options.map((option, index) => renderNode(index, roles[index] ?? '来源'))}
+          </span>
+          <span className="ask-fusion-general-merge-wrap">
+            <span className="ask-fusion-general-merge">融合</span>
+            <small>3 个候选 · 自由组合</small>
+          </span>
+        </>
+      ) : strategy === 'dominant' ? (
+        <>
+          <span className="ask-fusion-core">
+            {renderNode(0, roles[0] ?? '核心')}
+          </span>
+          <span className="ask-fusion-branches">
+            {options.slice(1).map((option, index) =>
+              renderNode(index + 1, roles[index + 1] ?? '变量'))}
+          </span>
+        </>
+      ) : strategy === 'parallel' ? (
+        <>
+          <span className="ask-fusion-lanes">
+            {options.map((option, index) => renderNode(index, roles[index] ?? '支线'))}
+          </span>
+          <span className="ask-fusion-parallel-merge">汇合</span>
+        </>
+      ) : (
+        <>
+          {options.map((option, index) => renderNode(index, roles[index] ?? '来源'))}
+          {strategy === 'causal' && (
+            <span className="ask-fusion-return">
+              {count === 3 ? 'C 的代价回灌 A' : 'B 与 A 双向欠债'}
+            </span>
+          )}
+        </>
+      )}
+    </div>
+  )
 }
 
 function restoredSelectedId(segment: AskQuestionSegment): string | null {
@@ -313,15 +610,6 @@ export function AskQuestionPanel({
   const anchorLabel = interview && segment.anchorKey
     ? interview.anchors[segment.anchorKey].label
     : 'Ask Question'
-  const writeContext = selectedOriginal
-    ? `将作为「${selectedOriginal.label}」的补充理由提交`
-    : '将作为你的答案随「确认并继续」提交'
-  const rerollContext = `${rerollReplaceCount} / ${segment.options.length} 将被替换 · 旧候选保留到新结果就绪`
-  const fusionContext = fusionSourceOptions.length >= 2
-    ? `${fusionSourceOptions.map((option) => option.label).join(' → ')} · ${fusionSourceOptions.length === 3 ? '三案' : '双案'}`
-    : fusionSourceOptions.length === 1
-      ? '已拾取 A · 再选择一张卡接为 B'
-      : '尚未指定 · 从上方原始卡组依次拾取 2–3 张'
   const showingFusionCandidates = alternativeMode === 'fusion'
     && fusionDeck === 'fusion'
     && Boolean(generation)
@@ -336,128 +624,6 @@ export function AskQuestionPanel({
 
   const fusionSourceNumbers = fusionSourceOptions.map((option) =>
     String(segment.options.indexOf(option) + 1).padStart(2, '0'))
-
-  const renderFusionDiagram = () => {
-    const count = fusionSourceOptions.length
-    if (count === 0) {
-      return (
-        <span className="ask-fusion-trail-empty">
-          <strong>按顺序点选上方原始卡片</strong>
-          <small>第 1 张记为 A，之后自动接为 B / C</small>
-        </span>
-      )
-    }
-    const strategy = fusionDraft.strategy
-    const roles = count === 1 ? ['起点'] : fusionSourceRoles(strategy, count)
-    const renderNode = (index: number, extraClass?: string) => {
-      const option = fusionSourceOptions[index]!
-      return (
-        <span
-          className={`ask-fusion-node${extraClass ?? ''}`}
-          key={option.id}
-          data-role={roles[index] ?? ''}
-        >
-          <b>{String.fromCharCode(65 + index)}</b>
-          <span className="ask-fusion-node-copy">
-            <strong>{option.label}</strong>
-            <small>{fusionSourceNumbers[index]} · {roles[index]}</small>
-          </span>
-        </span>
-      )
-    }
-    if (count === 1) {
-      return (
-        <div className="ask-fusion-diagram is-pending">
-          {renderNode(0)}
-          <i className="ask-fusion-diagram-arrow" aria-hidden="true">→</i>
-          <span className="ask-fusion-ghost">再选一张作为 B</span>
-        </div>
-      )
-    }
-    const kindLabel = `${count === 3 ? '三案' : '双案'}${FUSION_KIND_LABELS[strategy]}`
-    const chain = (
-      <span className="ask-fusion-diagram-chain">
-        {fusionSourceOptions.map((option, index) => (
-          <Fragment key={option.id}>
-            {index > 0 && (
-              <i className="ask-fusion-diagram-arrow" aria-hidden="true">→</i>
-            )}
-            {renderNode(index)}
-          </Fragment>
-        ))}
-      </span>
-    )
-    switch (strategy) {
-      case 'free':
-        return (
-          <div className="ask-fusion-diagram is-free" aria-label={kindLabel}>
-            <span className="ask-fusion-diagram-kind">{kindLabel}</span>
-            <span className="ask-fusion-diagram-set">
-              {fusionSourceOptions.map((option, index) => (
-                <Fragment key={option.id}>
-                  {index > 0 && (
-                    <i className="ask-fusion-diagram-plus" aria-hidden="true">+</i>
-                  )}
-                  {renderNode(index)}
-                </Fragment>
-              ))}
-            </span>
-            <i className="ask-fusion-diagram-merge" aria-hidden="true">→</i>
-            <span className="ask-fusion-diagram-result">
-              <strong>3 个候选</strong>
-              <small>模型自由组合</small>
-            </span>
-          </div>
-        )
-      case 'dominant':
-        return (
-          <div className="ask-fusion-diagram is-dominant" aria-label={kindLabel}>
-            <span className="ask-fusion-diagram-kind">{kindLabel}</span>
-            {renderNode(0, ' is-core')}
-            <span className="ask-fusion-diagram-branches">
-              {fusionSourceOptions.slice(1).map((option, branchIndex) => (
-                <span className="ask-fusion-diagram-branch" key={option.id}>
-                  <i className="ask-fusion-diagram-arrow" aria-hidden="true">←</i>
-                  {renderNode(branchIndex + 1)}
-                </span>
-              ))}
-            </span>
-          </div>
-        )
-      case 'parallel':
-        return (
-          <div className="ask-fusion-diagram is-parallel" aria-label={kindLabel}>
-            <span className="ask-fusion-diagram-kind">{kindLabel}</span>
-            <span className="ask-fusion-diagram-lanes">
-              {fusionSourceOptions.map((option, index) => (
-                <span className="ask-fusion-diagram-lane" key={option.id}>
-                  {renderNode(index)}
-                  <i aria-hidden="true" />
-                </span>
-              ))}
-            </span>
-            <span className="ask-fusion-diagram-join">汇合</span>
-          </div>
-        )
-      case 'causal':
-        return (
-          <div className="ask-fusion-diagram is-causal" aria-label={kindLabel}>
-            <span className="ask-fusion-diagram-kind">{kindLabel}</span>
-            {chain}
-            <span className="ask-fusion-diagram-return">
-              {count === 3 ? 'C 的代价回灌 A' : 'B 与 A 双向欠债'}
-            </span>
-          </div>
-        )
-      case 'staged':
-        return (
-          <div className="ask-fusion-diagram is-staged" aria-label={kindLabel}>
-            <span className="ask-fusion-diagram-kind">{kindLabel}</span>
-            {chain}
-          </div>
-        )
-    }
-  }
 
   const switchAlternativeByKey = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -902,7 +1068,7 @@ export function AskQuestionPanel({
             <div className="ask-alternative-heading">
               {interview ? '都不合适？换一条路 · Alternatives' : '自由回答 · Alternative'}
             </div>
-            <div className="ask-alternative-ledger">
+            <div className={`ask-alternative-ledger${interview ? ' is-foundation' : ''}`}>
               <div
                 className={`ask-alternative-tabs${interview ? '' : ' is-single'}`}
                 role="tablist"
@@ -971,17 +1137,6 @@ export function AskQuestionPanel({
                 )}
               </div>
 
-              <div className="ask-alternative-context">
-                <span>当前路径</span>
-                <strong>
-                  {alternativeMode === 'reroll'
-                    ? rerollContext
-                    : alternativeMode === 'fusion'
-                      ? fusionContext
-                      : writeContext}
-                </strong>
-              </div>
-
               {alternativeMode === 'write' ? (
                 <div
                   id={`ask-write-panel-${segment.questionId}`}
@@ -1046,7 +1201,11 @@ export function AskQuestionPanel({
                       data-source-count={fusionSourceOptions.length}
                       aria-live="polite"
                     >
-                      {renderFusionDiagram()}
+                      <FusionDiagram
+                        options={fusionSourceOptions}
+                        sourceNumbers={fusionSourceNumbers}
+                        strategy={fusionDraft.strategy}
+                      />
                     </div>
                   </div>
 

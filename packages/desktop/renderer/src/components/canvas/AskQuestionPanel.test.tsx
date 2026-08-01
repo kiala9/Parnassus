@@ -379,6 +379,42 @@ describe('AskQuestionPanel', () => {
     })
   })
 
+  it('renders the approved two-card and three-card recipe diagrams without a context strip', () => {
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({
+          interviewId: 'foundation-1',
+          anchorKey: 'irreversible_cost',
+        })}
+        interview={interview()}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    expect(screen.queryByText('当前路径')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /融合方案/ }))
+    fireEvent.click(screen.getByRole('button', { name: /关系，点击加入融合路径/ }))
+    fireEvent.click(screen.getByRole('button', { name: /欲望，点击加入融合路径/ }))
+    expect(screen.getByLabelText('双案自由融合')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /主从嫁接/ }))
+    expect(screen.getByLabelText('双案主从嫁接')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /阶段递进/ }))
+    expect(screen.getByLabelText('双案阶段递进')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /并行分工/ }))
+    expect(screen.getByLabelText('双案并行分工')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /因果闭环/ }))
+    expect(screen.getByLabelText('双案因果闭环')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /身份，点击加入融合路径/ }))
+    expect(screen.getByLabelText('三案因果闭环')).toBeInTheDocument()
+    expect(screen.getByText('C 的代价回灌 A')).toBeInTheDocument()
+  })
+
   it('persists Fusion strategy and author text before requesting one generation', async () => {
     const onCommand = vi.fn(async () => {})
     render(
