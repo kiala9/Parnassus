@@ -461,18 +461,28 @@ describe('AskQuestionPanel', () => {
       fireEvent.click(screen.getByRole('tab', { name: /融合方案/ }))
       fireEvent.click(screen.getByRole('button', { name: /关系，点击加入融合路径/ }))
       fireEvent.click(screen.getByRole('button', { name: /欲望，点击加入融合路径/ }))
+
+      await waitFor(() => {
+        expect(view.container.querySelectorAll('.ask-fusion-link')).toHaveLength(3)
+      })
+      expect(view.container.querySelectorAll('.ask-fusion-link[marker-end]')).toHaveLength(1)
+      expect(view.container.querySelectorAll('.ask-fusion-flow-particle')).toHaveLength(3)
+
       fireEvent.click(screen.getByRole('button', { name: /并行分工/ }))
 
       await waitFor(() => {
         expect(view.container.querySelectorAll('.ask-fusion-link')).toHaveLength(4)
       })
       expect(view.container.querySelectorAll('.ask-fusion-link[marker-end]')).toHaveLength(1)
+      expect(view.container.querySelectorAll('.ask-fusion-flow-particle')).toHaveLength(3)
+      expect(view.container.querySelector('.ask-fusion-link-flow')).not.toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button', { name: /阶段递进/ }))
       await waitFor(() => {
         expect(view.container.querySelectorAll('.ask-fusion-link')).toHaveLength(1)
       })
       expect(view.container.querySelectorAll('.ask-fusion-link[marker-end]')).toHaveLength(1)
+      expect(view.container.querySelectorAll('.ask-fusion-flow-particle')).toHaveLength(1)
     } finally {
       rectSpy.mockRestore()
     }

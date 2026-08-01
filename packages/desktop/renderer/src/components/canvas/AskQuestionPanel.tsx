@@ -89,6 +89,7 @@ interface FusionDiagramPath {
   tone?: 'brand' | 'faint'
   dashed?: boolean
   flow?: boolean
+  flowDuration?: number
   arrow?: boolean
 }
 
@@ -184,14 +185,21 @@ function FusionDiagram({
         const merge = anchor(stage.querySelector('.ask-fusion-general-merge'))
         if (merge) {
           const targetX = merge.x - 6
+          const junctionX = targetX - 28
           nodes.forEach((node) => {
             const startX = node.right + 8
-            const bend = Math.max(30, (targetX - startX) * .55)
+            const bend = Math.max(24, (junctionX - startX) * .52)
             next.push({
-              d: `M ${startX} ${node.centerY} C ${startX + bend} ${node.centerY}, ${targetX - bend} ${merge.centerY}, ${targetX} ${merge.centerY}`,
+              d: `M ${startX} ${node.centerY} C ${startX + bend} ${node.centerY}, ${junctionX - bend * .45} ${merge.centerY}, ${junctionX} ${merge.centerY}`,
               flow: true,
-              arrow: true,
+              flowDuration: 2.25,
             })
+          })
+          next.push({
+            d: `M ${junctionX} ${merge.centerY} H ${targetX}`,
+            flow: true,
+            flowDuration: 1.15,
+            arrow: true,
           })
         }
       } else if (strategy === 'parallel') {
@@ -203,6 +211,7 @@ function FusionDiagram({
             d: `M ${node.right + 6} ${node.centerY} H ${busX}`,
             tone: 'faint',
             flow: true,
+            flowDuration: 1.8,
           }))
           next.push({
             d: `M ${busX} ${first.centerY} V ${last.centerY}`,
@@ -211,6 +220,7 @@ function FusionDiagram({
           next.push({
             d: `M ${busX} ${merge.centerY} H ${merge.x - 6}`,
             flow: true,
+            flowDuration: 1.2,
             arrow: true,
           })
         }
@@ -221,6 +231,7 @@ function FusionDiagram({
           next.push({
             d: `M ${current.right + 7} ${current.centerY} H ${following.x - 7}`,
             flow: true,
+            flowDuration: 1.65,
             arrow: true,
           })
         }
@@ -231,13 +242,16 @@ function FusionDiagram({
           next.push({
             d: `M ${current.right + 7} ${current.centerY} H ${following.x - 7}`,
             flow: true,
+            flowDuration: 1.65,
             arrow: true,
           })
         }
-        const arcY = Math.max(...nodes.map((node) => node.bottom)) + 24
+        const arcY = Math.max(...nodes.map((node) => node.bottom)) + 22
+        const corner = 10
         next.push({
-          d: `M ${last.centerX} ${last.bottom + 5} V ${arcY} H ${first.centerX} V ${first.bottom + 5}`,
+          d: `M ${last.centerX} ${last.bottom + 5} V ${arcY - corner} Q ${last.centerX} ${arcY} ${last.centerX - corner} ${arcY} H ${first.centerX + corner} Q ${first.centerX} ${arcY} ${first.centerX} ${arcY - corner} V ${first.bottom + 5}`,
           flow: true,
+          flowDuration: 3.35,
           arrow: true,
         })
       } else if (strategy === 'dominant') {
@@ -248,6 +262,7 @@ function FusionDiagram({
           next.push({
             d: `M ${startX} ${node.centerY} C ${startX - bend} ${node.centerY}, ${first.right + 7 + bend} ${endY}, ${first.right + 7} ${endY}`,
             flow: true,
+            flowDuration: 2.1,
             arrow: true,
           })
         })
@@ -342,13 +357,17 @@ function FusionDiagram({
               vectorEffect="non-scaling-stroke"
             />
             {path.flow && (
-              <path
-                className="ask-fusion-link-flow"
-                d={path.d}
-                pathLength={1}
-                style={{ animationDelay: `${index * 90}ms` }}
-                vectorEffect="non-scaling-stroke"
-              />
+              <g className="ask-fusion-flow-particle">
+                <ellipse className="ask-fusion-flow-halo" rx="5.4" ry="1.7" />
+                <ellipse className="ask-fusion-flow-core" rx="2.1" ry=".65" />
+                <animateMotion
+                  path={path.d}
+                  dur={`${path.flowDuration ?? 2.2}s`}
+                  begin={`-${(index * .31).toFixed(2)}s`}
+                  rotate="auto"
+                  repeatCount="indefinite"
+                />
+              </g>
             )}
           </g>
         ))}

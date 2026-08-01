@@ -1159,15 +1159,18 @@
   animation: ask-fusion-march 1.15s linear infinite;
 }
 
-.ask-fusion-link-flow {
-  fill: none;
-  stroke: var(--brand-hover);
-  stroke-dasharray: .13 .87;
-  stroke-dashoffset: 1;
-  stroke-linecap: round;
-  stroke-width: 1.6px;
-  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--brand-hover) 72%, transparent));
-  animation: ask-fusion-flow 2.2s linear infinite;
+.ask-fusion-flow-particle {
+  pointer-events: none;
+}
+
+.ask-fusion-flow-halo {
+  fill: color-mix(in srgb, var(--brand-hover) 24%, transparent);
+  filter: blur(1.5px);
+}
+
+.ask-fusion-flow-core {
+  fill: var(--brand-hover);
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--brand-hover) 62%, transparent));
 }
 
 .ask-fusion-diagram-links marker path {
@@ -1186,10 +1189,6 @@
     opacity: 1;
     transform: none;
   }
-}
-
-@keyframes ask-fusion-flow {
-  to { stroke-dashoffset: 0; }
 }
 
 @keyframes ask-fusion-march {
@@ -1343,29 +1342,15 @@
 
 .ask-fusion-return {
   position: absolute;
-  right: 20px;
-  bottom: 9px;
-  left: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
+  right: 24px;
+  bottom: 7px;
+  left: 24px;
+  display: block;
+  text-align: center;
   color: var(--brand-hover);
   font: 500 7px/1 var(--font-mono);
   letter-spacing: .06em;
   opacity: .85;
-}
-
-.ask-fusion-return::before,
-.ask-fusion-return::after {
-  height: 1px;
-  flex: 1;
-  background: linear-gradient(90deg, transparent, var(--brand-border));
-  content: "";
-}
-
-.ask-fusion-return::after {
-  background: linear-gradient(90deg, var(--brand-border), transparent);
 }
 
 .ask-fusion-diagram.is-parallel {
@@ -2238,8 +2223,11 @@
   .ask-fusion-ghost,
   .ask-fusion-general-merge,
   .ask-fusion-parallel-merge,
-  .ask-fusion-link,
-  .ask-fusion-link-flow {
+  .ask-fusion-link {
     animation: none !important;
+  }
+
+  .ask-fusion-flow-particle {
+    display: none;
   }
 }
