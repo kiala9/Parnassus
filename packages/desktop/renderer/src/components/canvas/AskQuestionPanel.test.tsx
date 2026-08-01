@@ -477,8 +477,8 @@ describe('AskQuestionPanel', () => {
       expect(view.container.querySelectorAll('animate[data-flow-opacity="true"]')).toHaveLength(0)
       expect(view.container.querySelectorAll('[data-marker-id="free-junction"]')).toHaveLength(1)
       expect(view.container.querySelectorAll('.ask-fusion-marker-pulse')).toHaveLength(0)
-      expect(view.container.querySelector('[data-marker-id="free-junction"] circle')).not.toBeInTheDocument()
-      expect(view.container.querySelector('[data-marker-id="free-junction"] .ask-fusion-marker-splice')).toHaveAttribute('d', 'M -6 0 H 6')
+      expect(view.container.querySelectorAll('[data-marker-id="free-junction"] circle')).toHaveLength(1)
+      expect(view.container.querySelector('[data-marker-id="free-junction"] .ask-fusion-marker-dot')).toHaveAttribute('r', '4')
       Array.from(view.container.querySelectorAll('.ask-fusion-workshop-shimmer')).forEach((rail) => {
         expect(Number(rail.getAttribute('width'))).toBeGreaterThan(15)
         expect(rail.querySelector('.ask-fusion-workshop-shimmer-track > i')).not.toBeNull()
