@@ -589,7 +589,9 @@
   border: 1px solid var(--border-default);
   border-radius: var(--r-xs);
   color: var(--text-2);
-  background: var(--color-panel-raised);
+  background: var(--glass-bg-head);
+  -webkit-backdrop-filter: var(--glass-filter-control);
+  backdrop-filter: var(--glass-filter-control);
   box-shadow: var(--shadow-md);
   font: 500 9px/1.45 var(--font-sans);
   pointer-events: none;

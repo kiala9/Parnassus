@@ -269,6 +269,57 @@ describe('AskQuestionPanel', () => {
     expect(screen.getByLabelText(/问题进度/)).toBeInTheDocument()
   })
 
+  it('keeps Foundation Revision author inputs editable while an unrelated command is pending', () => {
+    const state = interview()
+    const revising: FoundationInterviewV1 = {
+      ...state,
+      interactionMode: {
+        kind: 'brief_revision',
+        anchorKey: 'irreversible_cost',
+        briefCreatedAt: '2026-07-30T00:00:00.000Z',
+      },
+    }
+    const view = render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({ interviewId: 'foundation-1', anchorKey: 'irreversible_cost' })}
+        interview={revising}
+        sending
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    const answer = screen.getByRole('textbox', { name: '自定义答案' })
+    expect(answer).not.toBeDisabled()
+    fireEvent.change(answer, { target: { value: '先写下新的终局判定' } })
+    expect(answer).toHaveValue('先写下新的终局判定')
+
+    view.unmount()
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={segment({
+          interviewId: 'foundation-1',
+          anchorKey: 'irreversible_cost',
+          foundationFusion: {
+            draft: { sourceOptionIds: [], strategy: 'free' },
+          },
+        })}
+        interview={revising}
+        sending
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+    const fusionInstruction = screen.getByLabelText(/融合说明/)
+    expect(fusionInstruction).not.toBeDisabled()
+    fireEvent.change(fusionInstruction, { target: { value: '先保留旧卡，再调整 Recipe' } })
+    expect(fusionInstruction).toHaveValue('先保留旧卡，再调整 Recipe')
+  })
+
   it('reuses the Composer model chip and shared searchable menu', async () => {
     const onCommand = vi.fn(async () => {})
     vi.spyOn(window, 'confirm').mockReturnValue(true)
@@ -1154,13 +1205,13 @@ describe('AskQuestionPanel', () => {
     })
   })
 
-  it('disables Fusion reroll when all three candidates are pinned', () => {
+  it('disables Fusion reroll when all three candidates stay pinned across a Recipe change', () => {
     const currentSegment = segment({
       interviewId: 'foundation-1',
       anchorKey: 'irreversible_cost',
       revision: 2,
       foundationFusion: {
-        draft: { sourceOptionIds: ['a', 'c'], strategy: 'causal' },
+        draft: { sourceOptionIds: ['a', 'c'], strategy: 'parallel' },
         generation: {
           generation: 1,
           inputFingerprint: 'fingerprint',

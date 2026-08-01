@@ -931,7 +931,6 @@ export function AskQuestionPanel({
   const fusionLockedCount = fusionLocked.size
   const fusionRerollFullyLocked = Boolean(
     generation
-    && !fusionStale
     && generation.candidates.length > 0
     && fusionLockedCount === generation.candidates.length,
   )
@@ -1528,7 +1527,7 @@ export function AskQuestionPanel({
                 >
                   <textarea
                     value={note}
-                    disabled={sending}
+                    disabled={generationBusy}
                     aria-label={selectedOriginal ? '补充选择理由' : '自定义答案'}
                     placeholder={selectedOriginal
                       ? '补充选择理由，或写出希望合并、保留的部分……'
@@ -1604,9 +1603,9 @@ export function AskQuestionPanel({
                     </span>
                     <textarea
                       value={fusionDraft.instruction ?? ''}
-                      disabled={sending || generationBusy || fusionSourceOptions.length < 2}
+                      disabled={generationBusy}
                       placeholder={fusionSourceOptions.length < 2
-                        ? '选好来源后，可补充保留什么、融入什么（可选）'
+                        ? '可先补充保留什么、融入什么；选满两张后即可生成（可选）'
                         : fusionDraft.strategy === 'free'
                           ? '可选：补充你希望保留或避开的内容；留空则由模型自由融合'
                           : fusionSourceOptions.length === 3
@@ -1744,6 +1743,7 @@ export function AskQuestionPanel({
                 <span className="ask-footer-source">
                   生成来源 <b>{generation?.sourceOptions.map((option) => option.label).join(' → ')}</b>
                 </span>
+                <span>钉住 <b>{fusionLockedCount} / {generation?.candidates.length ?? 0}</b></span>
               </>
             ) : (
               <>

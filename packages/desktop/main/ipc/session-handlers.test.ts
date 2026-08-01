@@ -2697,7 +2697,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     })
   })
 
-  it('keeps pinned Fusion candidates when author instructions change and regenerates only unpinned slots', async () => {
+  it('keeps pinned Fusion candidates across instruction and Recipe changes and regenerates only unpinned slots', async () => {
     const ref = await handlers.createScratch({})
     store.appendMessages({
       id: ref.id,
@@ -2770,6 +2770,13 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       description: '让每轮追偿生成下一案入口',
       consequence: '制度债务持续累积',
     }]
+    const recipeReplacement = {
+      id: 'fusion-free-c',
+      structureLabel: '主从嫁接',
+      label: '追偿回灌',
+      description: '让新 Recipe 的最后一环回灌开端',
+      consequence: '旧 pinned 卡保持原样，新候选承担闭环代价',
+    }
     const results: AgentRuntimeResult[] = [{
       content: '',
       sessionId: 'fusion-pin-start',
@@ -2957,16 +2964,70 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       lockedCandidateIds: [pinnedCandidate.id, replacements[0]!.id],
     })
 
-    await expect(handlers.foundationCommand({
+    results.push({
+      content: '',
+      sessionId: 'fusion-pin-recipe-change',
+      tokens: { prompt: 34, completion: 8 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'submit-fusion-pin-recipe-change',
+        name: 'submit_foundation_fusion',
+        arguments: {
+          questionId: ask.questionId,
+          revision: rerolledAsk.revision + 1,
+          candidates: [recipeReplacement],
+        },
+      }],
+    })
+    const recipeChanged = await handlers.foundationCommand({
       sessionId: ref.id,
       command: {
         kind: 'generate-fusion',
         messageId: message.id,
         questionId: ask.questionId,
         revision: rerolledAsk.revision,
-        draft: { ...revisedDraft, strategy: 'causal' },
+        draft: { ...revisedDraft, strategy: 'free' },
       },
-    })).rejects.toThrow('系统不会静默覆盖')
+    })
+    const recipeChangedAsk = recipeChanged.messages
+      .find((candidate) => candidate.id === message.id)!
+      .segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (recipeChangedAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(recipeChanged.foundationInterview?.status).toBe('active')
+    expect(recipeChangedAsk.foundationFusion?.generation).toMatchObject({
+      generation: 3,
+      candidates: [pinnedCandidate, replacements[0], recipeReplacement],
+      lockedCandidateIds: [pinnedCandidate.id, replacements[0]!.id],
+      strategy: 'free',
+      instruction: revisedDraft.instruction,
+      stale: false,
+      candidateProvenance: {
+        [pinnedCandidate.id]: {
+          generation: 1,
+          strategy: 'dominant',
+          instruction: draft.instruction,
+        },
+        [replacements[0]!.id]: {
+          generation: 2,
+          strategy: 'dominant',
+          instruction: revisedDraft.instruction,
+        },
+      },
+    })
+    expect(stream.mock.calls[4]?.[0]?.messages.at(-1)?.content).toContain(
+      '工具调用必须恰好返回 1 张候选',
+    )
+
+    await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'update-fusion-draft',
+        messageId: message.id,
+        questionId: ask.questionId,
+        revision: recipeChangedAsk.revision,
+        draft: { ...revisedDraft, strategy: 'parallel' },
+      },
+    })
 
     const staleSession = store.read({ id: ref.id, scope: 'scratch' })!
     const staleAsk = staleSession.messages

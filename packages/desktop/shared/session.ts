@@ -122,6 +122,12 @@ export interface FoundationFusionGeneration {
   readonly strategy: FoundationFusionStrategy
   readonly instruction?: string
   readonly candidates: FoundationFusionCandidate[]
+  /**
+   * Candidates carried forward by pin can outlive the Recipe that created them.
+   * Keep their original provenance so selecting one never attributes it to a
+   * later source order or strategy.
+   */
+  readonly candidateProvenance?: Record<string, FoundationFusionProvenance>
   readonly lockedCandidateIds?: string[]
   readonly stale: boolean
 }

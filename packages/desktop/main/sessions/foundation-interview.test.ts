@@ -378,33 +378,38 @@ describe('Foundation interview state', () => {
     expect(brief.anchors[0]?.fusion).toEqual(answered.anchors.premise_hook.fusion)
   })
 
-  it('records an explicitly chosen diverged Fusion candidate using its immutable generation snapshot', () => {
+  it('records a carried pinned Fusion candidate using the Recipe that created it', () => {
     const base = createFoundationInterview({
       messages: messages(),
       providerId: 'codex',
       modelSlug: 'gpt-5.6',
     })
     const segment = question()
-    const generationDraft = {
-      sourceOptionIds: ['a', 'c'],
-      strategy: 'causal' as const,
-      instruction: '让审判触发夺名',
+    const currentDraft = {
+      sourceOptionIds: ['a', 'b'],
+      strategy: 'parallel' as const,
+      instruction: '当前正在尝试另一条路',
     }
-    const divergedQuestion: AskQuestionSegment = {
+    const carriedQuestion: AskQuestionSegment = {
       ...segment,
       foundationFusion: {
-        draft: {
-          sourceOptionIds: ['a', 'b'],
-          strategy: 'parallel',
-          instruction: '当前正在尝试另一条路',
-        },
+        draft: currentDraft,
         generation: {
-          generation: 1,
-          inputFingerprint: foundationFusionInputFingerprint(segment, generationDraft),
-          sourceOptions: [segment.options[0]!, segment.options[2]!],
-          strategy: generationDraft.strategy,
-          instruction: generationDraft.instruction,
-          stale: true,
+          generation: 2,
+          inputFingerprint: foundationFusionInputFingerprint(segment, currentDraft),
+          sourceOptions: [segment.options[0]!, segment.options[1]!],
+          strategy: currentDraft.strategy,
+          instruction: currentDraft.instruction,
+          stale: false,
+          lockedCandidateIds: ['fusion-old'],
+          candidateProvenance: {
+            'fusion-old': {
+              generation: 1,
+              sourceOptions: [segment.options[0]!, segment.options[2]!],
+              strategy: 'causal',
+              instruction: '让审判触发夺名',
+            },
+          },
           candidates: [{
             id: 'fusion-old',
             label: '旧卡仍可接管',
@@ -431,7 +436,7 @@ describe('Foundation interview state', () => {
     const answered = recordFoundationResponse({
       ...base,
       currentQuestion: { messageId: 'assistant-grill', questionId: 'q-1', revision: 1 },
-    }, divergedQuestion, { kind: 'option', optionId: 'fusion-old' })
+    }, carriedQuestion, { kind: 'option', optionId: 'fusion-old' })
 
     expect(answered.anchors.premise_hook).toMatchObject({
       option: { id: 'fusion-old', label: '旧卡仍可接管' },

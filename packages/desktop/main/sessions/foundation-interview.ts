@@ -375,6 +375,7 @@ export function validateFoundationFusionResult(input: {
   sourceOptionIds: ReadonlySet<string>
   strategy: FoundationFusionStrategy
   expectedCandidateCount?: number
+  enforceDistinctStructures?: boolean
 }): void {
   if (
     input.value.questionId !== input.questionId
@@ -394,7 +395,7 @@ export function validateFoundationFusionResult(input: {
     throw new Error('Fusion 候选 ID 重复或与原始卡冲突')
   }
   if (
-    input.strategy === 'free'
+    (input.enforceDistinctStructures ?? input.strategy === 'free')
     && new Set(
       input.value.candidates.map((candidate) =>
         candidate.structureLabel.trim().toLocaleLowerCase(),
@@ -509,14 +510,18 @@ export function recordFoundationResponse(
     const fusionGeneration = segment.foundationFusion?.generation
     const isFusionOption = fusionGeneration?.candidates
       .some((candidate) => candidate.id === option.id) ?? false
+    const fusionProvenance = isFusionOption && fusionGeneration
+      ? fusionGeneration.candidateProvenance?.[option.id]
+        ?? foundationFusionProvenance(fusionGeneration)
+      : undefined
     next = {
       key: current.key,
       label: current.label,
       status: 'answered',
       option,
       ...(response.note ? { reason: response.note } : {}),
-      ...(isFusionOption && fusionGeneration
-        ? { fusion: foundationFusionProvenance(fusionGeneration) }
+      ...(fusionProvenance
+        ? { fusion: fusionProvenance }
         : {}),
       updatedAt: now,
     }

@@ -113,6 +113,7 @@ import {
   createFoundationBrief,
   createFoundationInterview,
   foundationFusionInputFingerprint,
+  foundationFusionProvenance,
   isFoundationAnchorKey,
   normalizeFoundationFusionDraft,
   recordFoundationResponse,
@@ -653,27 +654,6 @@ function sameIds(left: readonly string[] | undefined, right: readonly string[] |
   const leftSet = new Set(left ?? [])
   const rightSet = new Set(right ?? [])
   return leftSet.size === rightSet.size && [...leftSet].every((id) => rightSet.has(id))
-}
-
-function sameAskOption(left: AskQuestionOption, right: AskQuestionOption): boolean {
-  return left.id === right.id
-    && left.label === right.label
-    && left.description === right.description
-    && (left.consequence ?? '') === (right.consequence ?? '')
-    && (left.slotId ?? '') === (right.slotId ?? '')
-}
-
-function fusionRecipeKeepsPinnedCandidates(
-  previous: FoundationFusionGeneration,
-  sourceOptions: readonly AskQuestionOption[],
-  draft: FoundationFusionDraft,
-): boolean {
-  return previous.strategy === draft.strategy
-    && previous.sourceOptions.length === sourceOptions.length
-    && previous.sourceOptions.every((option, index) => {
-      const current = sourceOptions[index]
-      return current !== undefined && sameAskOption(option, current)
-    })
 }
 
 async function runStreamingChatTurn(
@@ -2431,18 +2411,7 @@ export class SessionHandlers {
     const strategy = FOUNDATION_FUSION_STRATEGIES[draft.strategy]
     const previousGeneration = preparedSegment.foundationFusion?.generation
     const previousLockedCandidateIds = previousGeneration?.lockedCandidateIds ?? []
-    const canPreserveLockedCandidates = Boolean(
-      previousGeneration
-      && fusionRecipeKeepsPinnedCandidates(previousGeneration, sourceOptions, draft),
-    )
-    if (previousLockedCandidateIds.length > 0 && !canPreserveLockedCandidates) {
-      throw new Error(
-        '融合来源或关系已经变化；已钉住候选仍属于旧 Recipe。请恢复生成 Recipe 或先取消钉住，系统不会静默覆盖。',
-      )
-    }
-    const requestedLockedIds = new Set(
-      canPreserveLockedCandidates ? previousLockedCandidateIds : [],
-    )
+    const requestedLockedIds = new Set(previousLockedCandidateIds)
     const preservedByIndex = new Map<number, FoundationFusionCandidate>()
     previousGeneration?.candidates.forEach((candidate, index) => {
       if (requestedLockedIds.has(candidate.id)) preservedByIndex.set(index, candidate)
@@ -2528,6 +2497,11 @@ export class SessionHandlers {
             sourceOptionIds: new Set(sourceById.keys()),
             strategy: draft.strategy,
             expectedCandidateCount: 3,
+            // A pin is an immutable author decision. When a Recipe changes,
+            // carried cards may legitimately share a structure label that the
+            // new Recipe would not have generated. Validate the replacements,
+            // but never invalidate or rewrite a pinned card to satisfy it.
+            enforceDistinctStructures: preservedByIndex.size === 0,
           })
         },
       })
@@ -2561,6 +2535,13 @@ export class SessionHandlers {
         consequence: candidate.consequence,
         structureLabel: candidate.structureLabel,
       } satisfies FoundationFusionCandidate))
+      const carriedProvenance = previousGeneration
+        ? Object.fromEntries([...preservedCandidateIds].map((candidateId) => [
+            candidateId,
+            previousGeneration.candidateProvenance?.[candidateId]
+              ?? foundationFusionProvenance(previousGeneration),
+          ]))
+        : {}
       const generation: FoundationFusionGeneration = {
         generation: (previousGeneration?.generation ?? 0) + 1,
         inputFingerprint,
@@ -2568,6 +2549,9 @@ export class SessionHandlers {
         strategy: draft.strategy,
         ...(draft.instruction ? { instruction: draft.instruction } : {}),
         candidates,
+        ...(Object.keys(carriedProvenance).length > 0
+          ? { candidateProvenance: carriedProvenance }
+          : {}),
         ...(preservedCandidateIds.size > 0
           ? { lockedCandidateIds: [...preservedCandidateIds] }
           : {}),
