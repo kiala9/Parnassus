@@ -24,6 +24,24 @@ import {
   type OracleReport,
   type OutlineDocument,
 } from '@muses/writing-contracts'
+import {
+  FOUNDATION_ANCHOR_KEYS,
+  type AskQuestionSegment,
+  type FoundationInterviewV1,
+} from '../../shared/session'
+import {
+  archiveFoundationDecision,
+  archiveFoundationQuestion,
+  foundationBriefBasisFingerprint,
+  foundationContentHash,
+  readFoundationEvidence,
+} from '../sessions/foundation-evidence'
+import {
+  createFoundationBrief,
+  createFoundationBriefV2,
+  createFoundationInterview,
+  recordFoundationResponse,
+} from '../sessions/foundation-interview'
 
 type IpcHandler = (event: unknown, input: unknown) => unknown | Promise<unknown>
 
@@ -1765,10 +1783,18 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         toolCalls: [{
           type: 'toolCall',
           id: 'brief-1',
-          name: 'submit_foundation_brief',
+          name: 'submit_foundation_brief_v2',
           arguments: {
             sourceSummary: '作者希望挑战神权秩序。',
             narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
+            commentResolutions: [{
+              commentId: 'anchor:premise_hook',
+              commentHash: foundationContentHash('代价能持续升级'),
+              status: 'self_contained',
+              interpretation: '作者要求代价具备持续升级能力。',
+              canonicalSupplement: '代价必须能够随连载持续升级。',
+              evidenceRefs: [],
+            }],
           },
         }],
       },
@@ -2067,10 +2093,11 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       toolCalls: [{
         type: 'toolCall',
         id: 'brief-after-revision',
-        name: 'submit_foundation_brief',
+        name: 'submit_foundation_brief_v2',
         arguments: {
           sourceSummary: '作者希望挑战神权秩序。',
           narrativeSummary: '祭司改以反向供奉瓦解神权，两个回改锚点统一写入新摘要。',
+          commentResolutions: [],
         },
       }],
     })
@@ -2257,6 +2284,250 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       revision: 1,
       response: { kind: 'option', optionId: 'a' },
     })).rejects.toThrow(/already been resolved|stale/i)
+  })
+
+  it('asks one supplemental question, returns to the frozen Brief, and refreshes only on explicit request', async () => {
+    const ref = await handlers.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: '我想继续补足神权崩塌后的社会结构。',
+      assistantText: '先完成八个核心锚点。',
+    })
+    const results: AgentRuntimeResult[] = [{
+      content: '',
+      sessionId: 'supplemental-bootstrap',
+      tokens: { prompt: 30, completion: 6 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'bootstrap-ask',
+        name: 'ask_user_question',
+        arguments: {
+          mode: 'new',
+          questionId: 'bootstrap-premise',
+          anchorKey: 'premise_hook',
+          question: '先选一个前提。',
+          options: [
+            { id: 'a', label: '前提 A', description: '正文 A', consequence: '代价 A' },
+            { id: 'b', label: '前提 B', description: '正文 B', consequence: '代价 B' },
+            { id: 'c', label: '前提 C', description: '正文 C', consequence: '代价 C' },
+          ],
+        },
+      }],
+    }, {
+      content: '',
+      sessionId: 'supplemental-question',
+      tokens: { prompt: 44, completion: 12 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'supplemental-ask',
+        name: 'ask_user_question',
+        arguments: {
+          mode: 'new',
+          questionId: 'supplemental-civil-court',
+          question: '神权崩塌后，凡人社会由谁接管裁决？',
+          options: [
+            {
+              id: 'court-a',
+              label: '巡回公议庭',
+              description: '由各地凡人代表轮值审理神权遗案。',
+              consequence: '地方利益会持续侵蚀统一规则。',
+            },
+            {
+              id: 'court-b',
+              label: '旧祭司议会',
+              description: '由倒戈祭司暂代神明裁决。',
+              consequence: '旧权力会借专业门槛复辟。',
+            },
+            {
+              id: 'court-c',
+              label: '全民抽签陪审',
+              description: '每次案件随机抽取普通人陪审。',
+              consequence: '规则公开，却容易被舆论浪潮绑架。',
+            },
+          ],
+        },
+      }],
+    }]
+    const stream = vi.fn(async (): Promise<AgentRuntimeResult> => results.shift()!)
+    pipelineHost.buildAgentRuntime = () => ({ execute: vi.fn(), stream })
+
+    const started = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'start' },
+    })
+    const startedInterview = started.foundationInterview!
+    const { currentQuestion: _currentQuestion, ...withoutCurrentQuestion } = startedInterview
+    void _currentQuestion
+    const anchors = Object.fromEntries(
+      Object.entries(startedInterview.anchors).map(([key, anchor], index) => [key, {
+        ...anchor,
+        status: 'custom' as const,
+        customText: `已确认锚点 ${index + 1}`,
+      }]),
+    ) as FoundationInterviewV1['anchors']
+    const frozenBrief = {
+      version: 1 as const,
+      createdAt: '2026-08-02T00:00:00.000Z',
+      sourceSummary: '八个核心锚点已经确认。',
+      narrativeSummary: '这是追加问题前冻结的连贯摘要。',
+      anchors: Object.values(anchors).map((anchor) => ({
+        key: anchor.key,
+        label: anchor.label,
+        status: 'custom' as const,
+        value: anchor.customText!,
+      })),
+      negativePreferences: [],
+      unresolved: [],
+    }
+    store.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: {
+        ...withoutCurrentQuestion,
+        status: 'ready',
+        anchors,
+        interactionMode: {
+          kind: 'brief_review',
+          briefCreatedAt: frozenBrief.createdAt,
+          pendingAnchorKeys: [],
+        },
+        briefDraft: frozenBrief,
+      },
+    })
+
+    const asked = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'ask-supplemental' },
+    })
+    expect(stream).toHaveBeenCalledTimes(2)
+    expect(asked.foundationInterview).toMatchObject({
+      status: 'active',
+      interactionMode: {
+        kind: 'supplemental_question',
+        briefCreatedAt: frozenBrief.createdAt,
+      },
+      currentQuestion: {
+        questionId: 'supplemental-civil-court',
+        revision: 1,
+      },
+    })
+    const current = asked.foundationInterview!.currentQuestion!
+    const questionMessage = asked.messages.find((message) => message.id === current.messageId)!
+    expect(questionMessage.segments?.find((segment) => segment.kind === 'askQuestion')).toMatchObject({
+      questionId: 'supplemental-civil-court',
+      progress: { current: 9, total: 9, label: '补充追问' },
+    })
+
+    const answered = await handlers.answerQuestion({
+      sessionId: ref.id,
+      messageId: current.messageId,
+      questionId: current.questionId,
+      revision: current.revision,
+      response: {
+        kind: 'option',
+        optionId: 'court-a',
+        note: '保留制度博弈，同时给后续卷留下地方冲突。',
+      },
+    })
+    expect(stream).toHaveBeenCalledTimes(2)
+    expect(answered.foundationInterview).toMatchObject({
+      status: 'ready',
+      briefPage: 1,
+      interactionMode: {
+        kind: 'brief_review',
+        briefCreatedAt: frozenBrief.createdAt,
+        pendingAnchorKeys: [],
+      },
+      supplementalQuestions: [{
+        id: 'supplemental-civil-court',
+        question: '神权崩塌后，凡人社会由谁接管裁决？',
+        status: 'answered',
+        option: {
+          id: 'court-a',
+          label: '巡回公议庭',
+          description: '由各地凡人代表轮值审理神权遗案。',
+          consequence: '地方利益会持续侵蚀统一规则。',
+        },
+        reason: '保留制度博弈，同时给后续卷留下地方冲突。',
+      }],
+      briefDraft: {
+        narrativeSummary: '这是追加问题前冻结的连贯摘要。',
+      },
+    })
+    expect(answered.foundationInterview?.currentQuestion).toBeUndefined()
+    expect(answered.foundationInterview?.briefDraft?.supplementalQuestions).toBeUndefined()
+
+    const restoredStore = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const restoredHandlers = new SessionHandlers({
+      store: restoredStore,
+      bookManager: bookManager as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      bus,
+      broadcast,
+    })
+    const restored = await restoredHandlers.read({ id: ref.id })
+    expect(restored.foundationInterview).toMatchObject({
+      briefPage: 1,
+      supplementalQuestions: [{ id: 'supplemental-civil-court' }],
+    })
+
+    results.push({
+      content: '',
+      sessionId: 'supplemental-brief-refresh',
+      tokens: { prompt: 52, completion: 14 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'supplemental-brief-tool',
+        name: 'submit_foundation_brief_v2',
+        arguments: {
+          sourceSummary: '八轴决定与凡人裁决结构已经闭合。',
+          narrativeSummary: '巡回公议庭接管神权遗案，并持续承受地方利益侵蚀。',
+          commentResolutions: [{
+            commentId: 'supplemental:supplemental-civil-court',
+            commentHash: foundationContentHash('保留制度博弈，同时给后续卷留下地方冲突。'),
+            status: 'self_contained',
+            interpretation: '作者要求制度博弈延续，并保留地方冲突。',
+            canonicalSupplement: '保留制度博弈，并以地方冲突作为后续卷的长期矛盾。',
+            evidenceRefs: [],
+          }],
+        },
+      }],
+    })
+    const refreshed = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'generate-brief' },
+    })
+    expect(stream).toHaveBeenCalledTimes(3)
+    expect(refreshed.foundationInterview?.briefDraft?.supplementalQuestions).toEqual([expect.objectContaining({
+      id: 'supplemental-civil-court',
+      question: '神权崩塌后，凡人社会由谁接管裁决？',
+      status: 'answered',
+      value: '巡回公议庭\n方案正文：由各地凡人代表轮值审理神权遗案。\n长期影响/代价：地方利益会持续侵蚀统一规则。',
+      reason: '保留制度博弈，同时给后续卷留下地方冲突。',
+      commentResolution: expect.objectContaining({
+        status: 'self_contained',
+        canonicalSupplement: '保留制度博弈，并以地方冲突作为后续卷的长期矛盾。',
+      }),
+    })])
+
+    const reopened = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'revise-supplemental', supplementalId: 'supplemental-civil-court' },
+    })
+    expect(stream).toHaveBeenCalledTimes(3)
+    expect(reopened.foundationInterview).toMatchObject({
+      status: 'active',
+      interactionMode: {
+        kind: 'supplemental_question',
+        supplementalId: 'supplemental-civil-court',
+      },
+      currentQuestion: {
+        questionId: 'supplemental-civil-court',
+        revision: 2,
+      },
+    })
   })
 
   it('persists Fusion drafts and candidates, preserves originals on failure, and carries provenance into Brief', async () => {
@@ -2448,10 +2719,11 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         toolCalls: [{
           type: 'toolCall',
           id: 'submit-fusion-brief',
-          name: 'submit_foundation_brief',
+          name: 'submit_foundation_brief_v2',
           arguments: {
             sourceSummary: '作者希望融合调查、破锚与夺名三种机制。',
             narrativeSummary: '调查定位神明罪证，破锚迫使真名显露，再以夺名完成不可逆注销。',
+            commentResolutions: [],
           },
         }],
       },
@@ -3399,5 +3671,281 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     expect(switched.foundationInterview?.usageLineages).toHaveLength(2)
     expect(switched.foundationInterview?.usageLineages[0]?.usage.calls).toBeGreaterThan(0)
     expect(switched.foundationInterview?.usageLineages[1]?.usage.calls).toBe(0)
+  })
+
+  it('discards a Brief result when the live ledger changes during generation and retains the old Brief', async () => {
+    const ref = await handlers.createScratch({})
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const base = createFoundationInterview({
+      messages: session.messages,
+      providerId: 'provider-1',
+      modelSlug: 'gpt-mock',
+    })
+    const anchors = Object.fromEntries(FOUNDATION_ANCHOR_KEYS.map((key, index) => [key, {
+      ...base.anchors[key],
+      status: 'custom' as const,
+      customText: `旧决定 ${index + 1}`,
+    }])) as FoundationInterviewV1['anchors']
+    const prepared = { ...base, anchors }
+    const oldBrief = createFoundationBrief(prepared, {
+      sourceSummary: '旧来源摘要',
+      narrativeSummary: '旧连贯摘要',
+    })
+    store.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: {
+        ...prepared,
+        status: 'ready',
+        briefDraft: oldBrief,
+        interactionMode: {
+          kind: 'brief_review',
+          briefCreatedAt: oldBrief.createdAt,
+          pendingAnchorKeys: [],
+        },
+      },
+    })
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: vi.fn(),
+      stream: vi.fn(async (): Promise<AgentRuntimeResult> => {
+        const live = store.read({ id: ref.id, scope: 'scratch' })!
+        store.setFoundationInterview({
+          id: ref.id,
+          scope: 'scratch',
+          interview: {
+            ...live.foundationInterview!,
+            anchors: {
+              ...live.foundationInterview!.anchors,
+              premise_hook: {
+                ...live.foundationInterview!.anchors.premise_hook,
+                customText: '生成期间写入的新决定',
+              },
+            },
+          },
+        })
+        return {
+          content: '',
+          sessionId: 'brief-cas',
+          tokens: { prompt: 30, completion: 8 },
+          toolCalls: [{
+            type: 'toolCall',
+            id: 'brief-cas-submit',
+            name: 'submit_foundation_brief_v2',
+            arguments: {
+              sourceSummary: '不应落盘的新来源摘要',
+              narrativeSummary: '不应落盘的新连贯摘要',
+              commentResolutions: [],
+            },
+          }],
+        }
+      }),
+    })
+
+    const result = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'generate-brief' },
+    })
+    expect(result.foundationInterview?.anchors.premise_hook.customText)
+      .toBe('生成期间写入的新决定')
+    expect(result.foundationInterview?.briefDraft).toEqual(oldBrief)
+    expect(result.foundationInterview?.briefDraft?.sourceSummary).toBe('旧来源摘要')
+    expect(result.foundationInterview?.error).toContain('本次结果已丢弃')
+    expect(result.foundationInterview?.status).toBe('ready')
+  })
+
+  it('keeps a ready V2 Brief readable when switching to a new cache lineage', async () => {
+    const ref = await handlers.createScratch({})
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const interview = createFoundationInterview({
+      messages: session.messages,
+      providerId: 'provider-1',
+      modelSlug: 'gpt-mock',
+    })
+    const brief = createFoundationBriefV2(
+      interview,
+      { sourceSummary: '来源', narrativeSummary: '摘要' },
+      [],
+      foundationBriefBasisFingerprint(interview, session.messages),
+    )
+    store.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: { ...interview, status: 'ready', briefDraft: brief },
+    })
+    const providers = [
+      { id: 'provider-1', defaultModel: 'gpt-mock', temperature: 0.7 },
+      { id: 'provider-2', defaultModel: 'other-model', temperature: 0.4 },
+    ]
+    handlers = new SessionHandlers({
+      store,
+      bookManager: bookManager as never,
+      providerStore: {
+        getActive: () => providers[0]!,
+        list: () => providers,
+      } as never,
+      pipelineHost: pipelineHost as never,
+      bus,
+      broadcast,
+    })
+
+    const switched = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'switch-model',
+        modelOverride: 'provider-2::other-model',
+        confirmed: true,
+      },
+    })
+    expect(switched.foundationInterview?.briefDraft).toMatchObject({
+      version: 2,
+      reviewState: 'needs_review',
+      unresolvedCommentIds: [],
+    })
+    expect(store.read({ id: ref.id, scope: 'scratch' })?.foundationInterview?.model)
+      .toMatchObject({ providerId: 'provider-2', modelSlug: 'other-model' })
+  })
+
+  it('rejects overlapping Foundation Brief generations before a late result can overwrite state', async () => {
+    const ref = await handlers.createScratch({})
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const interview = createFoundationInterview({
+      messages: session.messages,
+      providerId: 'provider-1',
+      modelSlug: 'gpt-mock',
+    })
+    store.setFoundationInterview({ id: ref.id, scope: 'scratch', interview })
+    let resolveFirst!: (result: AgentRuntimeResult) => void
+    const firstResult = new Promise<AgentRuntimeResult>((resolve) => {
+      resolveFirst = resolve
+    })
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: vi.fn(),
+      stream: vi.fn(() => firstResult),
+    })
+
+    const first = handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'generate-brief' },
+    })
+    await expect(handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'generate-brief' },
+    })).rejects.toThrow(/已有模型调用进行中/)
+    resolveFirst({
+      content: '',
+      sessionId: 'brief-first',
+      tokens: { prompt: 10, completion: 4 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'brief-first-submit',
+        name: 'submit_foundation_brief_v2',
+        arguments: {
+          sourceSummary: '来源',
+          narrativeSummary: '摘要',
+          commentResolutions: [],
+        },
+      }],
+    })
+    await expect(first).resolves.toMatchObject({
+      foundationInterview: { status: 'ready' },
+    })
+  })
+
+  it('rejects grounding an ambiguous comment with its currently selected card', async () => {
+    const ref = await handlers.createScratch({})
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const base = createFoundationInterview({
+      messages: session.messages,
+      providerId: 'provider-1',
+      modelSlug: 'gpt-mock',
+    })
+    const segment: AskQuestionSegment = {
+      kind: 'askQuestion',
+      toolCallId: 'tool-selected-grounding',
+      questionId: 'question-selected-grounding',
+      interviewId: base.id,
+      anchorKey: 'premise_hook',
+      question: '选择前提钩子',
+      options: [
+        { id: 'a', label: '调查旧档', description: '调查神籍司旧档', consequence: '失去身份' },
+        { id: 'b', label: '逃祭活牲', description: '从祭典逃生', consequence: '持续被追捕' },
+        { id: 'c', label: '失格神官', description: '追查同僚', consequence: '反复重演旧案' },
+      ],
+      allowFreeform: true,
+      allowSkip: true,
+      allowCancel: true,
+      revision: 1,
+      state: 'waiting',
+    }
+    const response = { kind: 'option' as const, optionId: 'b', note: '照之前那个处理' }
+    let archive = archiveFoundationQuestion(base.evidenceArchive!, segment)
+    archive = archiveFoundationDecision(archive, {
+      segment,
+      response,
+      decisionId: 'anchor:premise_hook',
+      reason: response.note,
+    })
+    const answered = recordFoundationResponse({
+      ...base,
+      evidenceArchive: archive,
+      currentQuestion: {
+        messageId: 'assistant-selected-grounding',
+        questionId: segment.questionId,
+        revision: segment.revision,
+      },
+    }, segment, response)
+    store.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: { ...answered, status: 'ready' },
+    })
+    const selectedCard = archive.artifacts.find((artifact) =>
+      artifact.kind === 'card' && artifact.optionId === 'b')!
+    const selectedRef = readFoundationEvidence(archive, [selectedCard.artifactId])[0]!.ref
+    const invalidFinal = {
+      content: '',
+      sessionId: 'brief-selected-grounding-final',
+      tokens: { prompt: 12, completion: 4 },
+      toolCalls: [{
+        type: 'toolCall' as const,
+        id: 'submit-selected-grounding',
+        name: 'submit_foundation_brief_v2',
+        arguments: {
+          sourceSummary: '来源',
+          narrativeSummary: '摘要',
+          commentResolutions: [{
+            commentId: 'anchor:premise_hook',
+            commentHash: foundationContentHash(response.note),
+            status: 'grounded',
+            interpretation: '模型猜测作者指当前卡',
+            canonicalSupplement: '把当前卡扩成另一个设定',
+            evidenceRefs: [selectedRef],
+          }],
+        },
+      }],
+    } satisfies AgentRuntimeResult
+    const results: AgentRuntimeResult[] = [{
+      content: '',
+      sessionId: 'brief-selected-grounding-read',
+      tokens: { prompt: 10, completion: 2 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'read-selected-grounding',
+        name: 'read_foundation_evidence',
+        arguments: { artifactIds: [selectedCard.artifactId] },
+      }],
+    }, invalidFinal, invalidFinal]
+    pipelineHost.buildAgentRuntime = () => ({
+      execute: vi.fn(),
+      stream: vi.fn(async () => results.shift()!),
+    })
+
+    const result = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'generate-brief' },
+    })
+    expect(result.foundationInterview?.status).toBe('error')
+    expect(result.foundationInterview?.briefDraft).toBeUndefined()
+    expect(result.foundationInterview?.error).toContain('当前 comment 与选中决定之外的证据')
   })
 })

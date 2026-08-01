@@ -20,6 +20,7 @@ import type {
   SessionScope,
 } from '../../shared/session'
 import { defaultPromptKeyFor } from './system-prompts'
+import { normalizeFoundationInterview } from './foundation-session-normalize'
 
 const SESSION_ID_PATTERN = /^session-[0-9a-z]+-[0-9a-z]+$/
 
@@ -701,7 +702,26 @@ export class SessionStore {
     if (!existsSync(path)) return null
     try {
       const raw = readFileSync(path, 'utf8')
-      return JSON.parse(raw) as Session
+      const parsed: unknown = JSON.parse(raw)
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+      const candidate = parsed as Record<string, unknown>
+      if (
+        typeof candidate['id'] !== 'string'
+        || typeof candidate['title'] !== 'string'
+        || (candidate['scope'] !== 'scratch' && candidate['scope'] !== 'book')
+        || (candidate['bookId'] !== null && typeof candidate['bookId'] !== 'string')
+        || typeof candidate['systemPromptKey'] !== 'string'
+        || typeof candidate['createdAt'] !== 'string'
+        || typeof candidate['updatedAt'] !== 'string'
+        || !Array.isArray(candidate['messages'])
+        || !Array.isArray(candidate['events'])
+      ) return null
+      const foundationInterview = normalizeFoundationInterview(candidate['foundationInterview'])
+      if (candidate['foundationInterview'] !== undefined && foundationInterview === undefined) return null
+      return {
+        ...(candidate as unknown as Session),
+        ...(foundationInterview ? { foundationInterview } : {}),
+      }
     } catch {
       return null
     }

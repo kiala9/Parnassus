@@ -5,6 +5,7 @@ import {
   addFoundationUsage,
   applyImpactReview,
   createFoundationBrief,
+  createFoundationBriefV2,
   createFoundationInterview,
   foundationFusionGenerationIsCurrent,
   foundationFusionInputFingerprint,
@@ -13,6 +14,7 @@ import {
   snapshotFoundationSource,
   validateFoundationFusionResult,
 } from './foundation-interview'
+import { foundationContentHash } from './foundation-evidence'
 
 function messages(): ChatMessage[] {
   return [
@@ -72,6 +74,16 @@ function question(): AskQuestionSegment {
   }
 }
 
+function supplementalQuestion(): AskQuestionSegment {
+  const { anchorKey: _anchorKey, ...base } = question()
+  void _anchorKey
+  return {
+    ...base,
+    questionId: 'supplemental-1',
+    question: '八个锚点之间还有哪一条隐含冲突必须先解决？',
+  }
+}
+
 describe('Foundation interview state', () => {
   it('freezes source and excludes prior Foundation Ask cards from a restart snapshot', () => {
     const source = messages()
@@ -121,6 +133,70 @@ describe('Foundation interview state', () => {
     const skipped = recordFoundationResponse(withCurrent, question(), { kind: 'skipped' })
     expect(skipped.anchors.premise_hook.status).toBe('skipped')
     expect(skipped.anchors.premise_hook.status).not.toBe('na')
+  })
+
+  it('appends anchorless supplemental answers and copies their full cards into Brief', () => {
+    const base = createFoundationInterview({
+      messages: messages(),
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const segment = supplementalQuestion()
+    const answered = recordFoundationResponse({
+      ...base,
+      currentQuestion: {
+        messageId: 'assistant-supplemental',
+        questionId: segment.questionId,
+        revision: 1,
+      },
+    }, segment, {
+      kind: 'option',
+      optionId: 'a',
+      note: '让终局代价反过来约束前期调查',
+    })
+
+    expect(answered.supplementalQuestions).toHaveLength(1)
+    expect(answered.supplementalQuestions?.[0]).toMatchObject({
+      id: 'supplemental-1',
+      status: 'answered',
+      option: {
+        label: '注销神籍',
+        description: '主角必须找到神的真名',
+        consequence: '每次调查都会失去一段人际关系',
+      },
+      reason: '让终局代价反过来约束前期调查',
+    })
+    expect(answered.currentQuestion).toBeUndefined()
+
+    const revised = recordFoundationResponse({
+      ...answered,
+      currentQuestion: {
+        messageId: 'assistant-supplemental',
+        questionId: segment.questionId,
+        revision: 2,
+      },
+    }, { ...segment, revision: 2 }, {
+      kind: 'freeform',
+      text: '终局规则必须在第一卷留下可验证的失败样本',
+    })
+    expect(revised.supplementalQuestions).toHaveLength(1)
+    expect(revised.supplementalQuestions?.[0]).toMatchObject({
+      id: 'supplemental-1',
+      status: 'custom',
+      customText: '终局规则必须在第一卷留下可验证的失败样本',
+    })
+
+    const brief = createFoundationBrief(answered, {
+      sourceSummary: '来源摘要',
+      narrativeSummary: '连贯摘要',
+    })
+    expect(brief.supplementalQuestions?.[0]).toMatchObject({
+      id: 'supplemental-1',
+      question: '八个锚点之间还有哪一条隐含冲突必须先解决？',
+      status: 'answered',
+      value: '注销神籍\n方案正文：主角必须找到神的真名\n长期影响/代价：每次调查都会失去一段人际关系',
+      reason: '让终局代价反过来约束前期调查',
+    })
   })
 
   it('validates ordered two-card and three-card Fusion sources', () => {
@@ -541,5 +617,44 @@ describe('Foundation interview state', () => {
       reason: '调查必须付出关系代价',
     })
     expect(brief.unresolved).toContain('protagonist_core')
+  })
+
+  it('does not use model summaries when a comment remains unresolved', () => {
+    const rawComment = '第九张里的主教照旧'
+    const base = createFoundationInterview({
+      messages: messages(),
+      providerId: 'provider-1',
+      modelSlug: 'gpt',
+    })
+    const answered = recordFoundationResponse(
+      { ...base, currentQuestion: { messageId: 'assistant-grill', questionId: 'q-1', revision: 1 } },
+      question(),
+      { kind: 'option', optionId: 'a', note: rawComment },
+    )
+    const brief = createFoundationBriefV2(
+      answered,
+      {
+        sourceSummary: `模型猜测：${rawComment}`,
+        narrativeSummary: `模型把${rawComment}写进设定`,
+      },
+      [{
+        commentId: 'anchor:premise_hook',
+        commentHash: foundationContentHash(rawComment),
+        authorCommentRaw: rawComment,
+        status: 'unresolved',
+        evidenceRefs: [],
+        unresolvedReason: '没有对应证据',
+        resolvedAt: '2026-08-02T00:00:00.000Z',
+        model: {
+          providerId: 'provider-1',
+          modelSlug: 'gpt',
+          cacheLineageId: answered.cacheLineageId,
+        },
+      }],
+      'c'.repeat(64),
+    )
+    expect(brief.sourceSummary).not.toContain(rawComment)
+    expect(brief.narrativeSummary).not.toContain(rawComment)
+    expect(brief.unresolvedCommentIds).toEqual(['anchor:premise_hook'])
   })
 })

@@ -90,6 +90,14 @@ export type Theme = 'dark' | 'light'
 
 // ── Shared payload types ────────────────────────────────────────────────────
 
+export interface FoundationBriefBookRef {
+  readonly sessionId: string
+  readonly interviewId: string
+  readonly briefId: string
+  readonly revision: number
+  readonly basisFingerprint: string
+}
+
 export interface ContinuityAuditRuntimeOverview {
   consecutiveContinuityPasses: number
   continuityIntervalOverride?: number
@@ -1126,6 +1134,7 @@ export interface IpcRequest {
     chapterWordCount: number
     synopsis?: string
     brief?: string
+    foundationBriefRef?: FoundationBriefBookRef
   }
   'book:get-current': void
   'book:close': void
@@ -1402,6 +1411,9 @@ export interface IpcRequest {
         }
       | { kind: 'mark-na'; anchorKey: FoundationAnchorKey }
       | { kind: 'revise-anchor'; anchorKey: FoundationAnchorKey }
+      | { kind: 'ask-supplemental' }
+      | { kind: 'revise-supplemental'; supplementalId: string }
+      | { kind: 'set-brief-page'; page: number }
       | {
           kind: 'return-to-brief'
           messageId: string
@@ -1426,6 +1438,8 @@ export interface IpcRequest {
   'session:adopt-to-book':    {
     sessionId: string
     bookCreate: IpcRequest['book:create']
+    expectedBriefId?: string
+    basisFingerprint?: string
   }
   'session:stop-chat':        { sessionId: string }
   'session:toggle-pin':       { id: string }

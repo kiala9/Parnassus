@@ -2055,11 +2055,66 @@
   text-transform: uppercase;
 }
 
-.ask-brief-ledger-head > span:last-child {
+.ask-brief-ledger-summary {
   color: var(--text-4);
   font-size: 7.5px;
   font-weight: 500;
   letter-spacing: .03em;
+}
+
+.ask-brief-ledger-meta,
+.ask-brief-pager {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ask-brief-ledger-meta {
+  gap: 10px;
+}
+
+.ask-brief-pager {
+  gap: 3px;
+  padding-left: 8px;
+  border-left: 1px solid var(--ask-rule);
+}
+
+.ask-brief-page-button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  color: var(--text-3);
+  background: transparent;
+  place-items: center;
+  transition:
+    color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+
+.ask-brief-page-button.is-previous svg {
+  transform: rotate(180deg);
+}
+
+.ask-brief-page-button:hover:not(:disabled) {
+  border-color: var(--brand-border);
+  color: var(--brand-hover);
+  background: var(--brand-soft);
+}
+
+.ask-brief-page-button:disabled {
+  color: var(--text-4);
+  opacity: .34;
+}
+
+.ask-brief-page-indicator {
+  min-width: 33px;
+  color: var(--text-3);
+  font: 600 8px/1 var(--font-mono);
+  letter-spacing: .035em;
+  text-align: center;
 }
 
 .ask-brief-anchors {
@@ -2129,6 +2184,30 @@
   display: flex;
   align-items: center;
   gap: 2px;
+}
+
+.ask-brief-comment-state {
+  display: inline-flex;
+  min-height: 18px;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  color: var(--text-3);
+  font: 600 7px/1 var(--font-mono);
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+
+.ask-brief-comment-state.is-grounded,
+.ask-brief-comment-state.is-self_contained {
+  color: var(--status-success);
+  border-color: color-mix(in srgb, var(--status-success) 35%, transparent);
+}
+
+.ask-brief-comment-state.is-unresolved {
+  color: var(--status-warn);
+  border-color: color-mix(in srgb, var(--status-warn) 42%, transparent);
 }
 
 .ask-brief-anchor-actions > button {
@@ -2240,7 +2319,9 @@
 }
 
 .ask-brief-preview .ask-option-tradeoff,
-.ask-brief-preview .ask-option-comment {
+.ask-brief-preview .ask-option-comment,
+.ask-brief-preview .ask-option-comment-resolution,
+.ask-brief-preview .ask-option-evidence-list {
   display: block;
   align-self: stretch;
   margin-top: 16px;
@@ -2254,7 +2335,21 @@
   margin-top: 11px;
 }
 
-.ask-brief-preview :is(.ask-option-tradeoff, .ask-option-comment) > em {
+.ask-brief-preview .ask-option-comment-resolution,
+.ask-brief-preview .ask-option-evidence-list {
+  margin-top: 11px;
+}
+
+.ask-brief-preview .ask-option-comment-resolution.is-unresolved {
+  color: var(--status-warn);
+}
+
+.ask-brief-preview :is(
+  .ask-option-tradeoff,
+  .ask-option-comment,
+  .ask-option-comment-resolution,
+  .ask-option-evidence-list
+) > em {
   display: block;
   margin-bottom: 4px;
   color: var(--text-4);
@@ -2262,6 +2357,33 @@
   font-style: normal;
   letter-spacing: .075em;
   text-transform: uppercase;
+}
+
+.ask-option-evidence-card {
+  display: block;
+  margin-top: 7px;
+  padding: 8px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--color-panel) 86%, transparent);
+}
+
+.ask-option-evidence-card > b,
+.ask-option-evidence-card > small {
+  display: block;
+}
+
+.ask-option-evidence-card > b {
+  margin-bottom: 4px;
+  color: var(--text-2);
+  font: 600 9px/1.3 var(--font-sans);
+}
+
+.ask-option-evidence-card > small {
+  overflow-wrap: anywhere;
+  color: var(--text-3);
+  font: 400 9px/1.55 var(--font-sans);
+  white-space: pre-wrap;
 }
 
 @keyframes ask-brief-preview-in {
@@ -2279,6 +2401,27 @@
   margin: 10px 0 0;
   color: var(--status-warn);
   font: 500 10px/1.6 var(--font-sans);
+}
+
+.ask-unresolved-comments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ask-unresolved-comments > button {
+  min-height: 23px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--status-warn) 38%, transparent);
+  border-radius: var(--r-xs);
+  color: var(--status-warn);
+  background: transparent;
+  font: 500 9px/1 var(--font-sans);
+}
+
+.ask-unresolved-comments > button:hover {
+  background: color-mix(in srgb, var(--status-warn) 10%, transparent);
 }
 
 .ask-brief-usage .ask-cost-grid {
@@ -2376,6 +2519,17 @@
 
   .ask-brief-anchor:nth-child(even) {
     box-shadow: none;
+  }
+
+  .ask-brief-ledger-head {
+    align-items: flex-start;
+    flex-direction: column;
+    padding-block: 8px;
+  }
+
+  .ask-brief-ledger-meta {
+    width: 100%;
+    justify-content: space-between;
   }
 
   .ask-panel-kicker {

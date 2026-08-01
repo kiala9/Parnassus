@@ -111,4 +111,33 @@ describe('AdoptToBookModal Foundation Brief handoff', () => {
     expect(derived).toContain('融合说明：A 调查定位，C 负责终结，B 在中段破坏锚点')
     expect(derived).not.toContain('1+3')
   })
+
+  it('hands supplemental questions and their complete decisions to Bible drafting', () => {
+    const brief: FoundationBriefV1 = {
+      version: 1,
+      createdAt: '2026-08-02T00:00:00.000Z',
+      sourceSummary: '来源摘要',
+      narrativeSummary: '旧神权崩塌后，凡人开始接管裁决。',
+      anchors: [],
+      supplementalQuestions: [{
+        id: 'supplemental-1',
+        question: '神权崩塌后，凡人社会由谁接管裁决？',
+        status: 'answered',
+        value: '巡回公议庭：由各地凡人代表轮值审理神权遗案。长期代价：地方利益会持续侵蚀统一规则。',
+        reason: '保留制度博弈，同时给后续卷留下地方冲突。',
+      }],
+      negativePreferences: [],
+      unresolved: [],
+    }
+    const foundationInterview = {
+      confirmedBrief: brief,
+    } as unknown as FoundationInterviewV1
+
+    const derived = deriveBrief(session({ foundationInterview }))
+    expect(derived).toContain('## 补充追问')
+    expect(derived).toContain('### 补充追问 09')
+    expect(derived).toContain('问题：神权崩塌后，凡人社会由谁接管裁决？')
+    expect(derived).toContain('选中决定：\n巡回公议庭：由各地凡人代表轮值审理神权遗案。长期代价：地方利益会持续侵蚀统一规则。')
+    expect(derived).toContain('选择理由：保留制度博弈，同时给后续卷留下地方冲突。')
+  })
 })

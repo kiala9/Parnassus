@@ -1,7 +1,7 @@
 import { NewBookWizard } from './NewBookWizard'
 import { runWorkshopDirtyGuard } from '../canvas/outline-workshop/workshop-dirty-registry'
-import type { FoundationBriefAnchor, Session } from '../../../../shared/session'
-import { FOUNDATION_FUSION_STRATEGIES } from '../../../../shared/session'
+import type { Session } from '../../../../shared/session'
+import { renderFoundationBriefMarkdown } from '../../../../shared/foundation-brief-markdown'
 import type { BookSummary, IpcRequest } from '../../../../shared/ipc-contract'
 
 export interface AdoptToBookModalProps {
@@ -16,45 +16,9 @@ export interface AdoptToBookModalProps {
   onBookRefresh: () => Promise<void>
 }
 
-function briefAnchorMarkdown(anchor: FoundationBriefAnchor): string {
-  const fusion = anchor.fusion
-  const fusionLines = fusion
-    ? [
-        `融合来源：${fusion.sourceOptions.map((source, index) => {
-          const order = String.fromCharCode(65 + index)
-          const detail = [
-            source.description,
-            source.consequence ? `代价：${source.consequence}` : '',
-          ].filter(Boolean).join('；')
-          return `${order}「${source.label}」${detail ? `（${detail}）` : ''}`
-        }).join(' → ')}`,
-        `融合关系：${FOUNDATION_FUSION_STRATEGIES[fusion.strategy].label}`,
-        ...(fusion.instruction ? [`融合说明：${fusion.instruction}`] : []),
-      ]
-    : []
-  return [
-    `### ${anchor.label}`,
-    anchor.value,
-    ...fusionLines,
-    ...(anchor.reason ? [`选择理由：${anchor.reason}`] : []),
-  ].join('\n')
-}
-
 export function deriveBrief(session: Session): string {
   const brief = session.foundationInterview?.confirmedBrief
-  if (brief) {
-    const anchors = brief.anchors
-      .map(briefAnchorMarkdown)
-      .join('\n\n')
-    return [
-      '# Foundation Brief',
-      `## 来源摘要\n${brief.sourceSummary}`,
-      `## 连贯立项摘要\n${brief.narrativeSummary}`,
-      `## 八轴决定\n${anchors}`,
-      `## 否定偏好\n${brief.negativePreferences.length > 0 ? brief.negativePreferences.join('、') : '无'}`,
-      `## 未决项\n${brief.unresolved.length > 0 ? brief.unresolved.join('、') : '无'}`,
-    ].join('\n\n')
-  }
+  if (brief) return renderFoundationBriefMarkdown(brief)
   const concat = session.messages
     .map((m) => `[${m.role}] ${m.content}`)
     .join('\n\n')
@@ -84,7 +48,17 @@ export function AdoptToBookModal({
     // keeps the NewBookWizard modal open so the user can save their
     // edits and try again.
     if (!(await runWorkshopDirtyGuard())) return false
-    const result = await window.muses?.session.adoptToBook(session.id, input)
+    const confirmedBrief = session.foundationInterview?.confirmedBrief
+    const result = await window.muses?.session.adoptToBook(
+      session.id,
+      input,
+      confirmedBrief?.version === 2 && confirmedBrief.briefId && confirmedBrief.basisFingerprint
+        ? {
+            expectedBriefId: confirmedBrief.briefId,
+            basisFingerprint: confirmedBrief.basisFingerprint,
+          }
+        : undefined,
+    )
     if (!result) throw new Error('adopt-to-book IPC returned no result')
     // Pre-write target book's ui-state so useTabs(newScope) finds the adopted
     // session already active when it reads from disk after scope re-derives.

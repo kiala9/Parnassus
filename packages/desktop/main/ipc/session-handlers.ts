@@ -77,6 +77,7 @@ import type {
   FoundationFusionCandidate,
   FoundationFusionDraft,
   FoundationFusionGeneration,
+  FoundationCommentResolution,
   FoundationInterviewV1,
   ModelOverrideKey,
   Session,
@@ -84,7 +85,8 @@ import type {
   SessionScope,
   ToolCallChecklistItem,
 } from '../../shared/session'
-import { FOUNDATION_FUSION_STRATEGIES } from '../../shared/session'
+import { FOUNDATION_ANCHOR_KEYS, FOUNDATION_FUSION_STRATEGIES } from '../../shared/session'
+import { renderFoundationBriefMarkdown } from '../../shared/foundation-brief-markdown'
 import type { SessionStore } from '../sessions/session-store'
 import { appendOrchestratorSuffix, buildProjectHeader, lookupSystemPrompt } from '../sessions/system-prompts'
 import {
@@ -109,9 +111,12 @@ import { messageContentForModel } from '../oracle/oracle-context'
 import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 import {
   applyImpactReview,
+  addFoundationUsage,
   askSegmentFromTool,
   createFoundationBrief,
+  createFoundationBriefV2,
   createFoundationInterview,
+  foundationCommentWorkItems,
   foundationFusionInputFingerprint,
   foundationFusionProvenance,
   isFoundationAnchorKey,
@@ -122,8 +127,18 @@ import {
 } from '../sessions/foundation-interview'
 import {
   FoundationCallError,
+  runFoundationBriefToolLoop,
   runFoundationModelCall,
 } from './foundation-interview-runner'
+import {
+  archiveFoundationBrief,
+  archiveFoundationDecision,
+  archiveFoundationQuestion,
+  ensureFoundationEvidenceArchive,
+  foundationBriefBasisFingerprint,
+  isExternalFoundationCommentEvidence,
+  validateFoundationEvidenceRef,
+} from '../sessions/foundation-evidence'
 
 type LooseGetModelForApi = (
   provider: string,
@@ -436,11 +451,16 @@ function withoutFoundationBrief(
 type FoundationInteractionMode = NonNullable<FoundationInterviewV1['interactionMode']>
 type FoundationBriefReviewMode = Extract<FoundationInteractionMode, { kind: 'brief_review' }>
 type FoundationBriefRevisionMode = Extract<FoundationInteractionMode, { kind: 'brief_revision' }>
+type FoundationSupplementalMode = Extract<FoundationInteractionMode, { kind: 'supplemental_question' }>
 type FoundationQuestionMode = Exclude<FoundationInteractionMode, FoundationBriefReviewMode>
 
 function pendingBriefAnchorKeys(interview: FoundationInterviewV1): FoundationAnchorKey[] {
   const mode = interview.interactionMode
-  if (mode?.kind !== 'brief_review' && mode?.kind !== 'brief_revision') return []
+  if (
+    mode?.kind !== 'brief_review'
+    && mode?.kind !== 'brief_revision'
+    && mode?.kind !== 'supplemental_question'
+  ) return []
   return [...(mode.pendingAnchorKeys ?? [])]
 }
 
@@ -489,15 +509,155 @@ function foundationBriefNeedsRefresh(interview: FoundationInterviewV1): boolean 
     sourceSummary: brief.sourceSummary,
     narrativeSummary: brief.narrativeSummary,
   })
+  const briefAnchors = brief.anchors.map(({ commentResolution: _resolution, ...anchor }) => anchor)
+  const briefSupplemental = (brief.supplementalQuestions ?? []).map(
+    ({ commentResolution: _resolution, ...decision }) => decision,
+  )
   return JSON.stringify({
     anchors: current.anchors,
+    supplementalQuestions: current.supplementalQuestions ?? [],
     negativePreferences: current.negativePreferences,
     unresolved: current.unresolved,
   }) !== JSON.stringify({
-    anchors: brief.anchors,
+    anchors: briefAnchors,
+    supplementalQuestions: briefSupplemental,
     negativePreferences: brief.negativePreferences,
     unresolved: brief.unresolved,
   })
+}
+
+function normalizeFoundationCommentResolutions(input: {
+  interview: FoundationInterviewV1
+  resolutions: readonly {
+    commentId: string
+    commentHash: string
+    status: 'self_contained' | 'grounded' | 'unresolved'
+    interpretation?: string | undefined
+    canonicalSupplement?: string | undefined
+    evidenceRefs: FoundationCommentResolution['evidenceRefs']
+    unresolvedReason?: string | undefined
+  }[]
+  disclosedRefs: ReadonlySet<string>
+}): FoundationCommentResolution[] {
+  const archive = input.interview.evidenceArchive
+  if (!archive) throw new Error('Foundation V2 缺少证据档案')
+  const expected = foundationCommentWorkItems(input.interview)
+  const byId = new Map<string, typeof input.resolutions[number]>()
+  for (const resolution of input.resolutions) {
+    if (byId.has(resolution.commentId)) {
+      throw new Error(`comment resolution 重复：${resolution.commentId}`)
+    }
+    byId.set(resolution.commentId, resolution)
+  }
+  if (byId.size !== expected.length) {
+    throw new Error(`comment resolution 数量错误：预期 ${expected.length}，收到 ${byId.size}`)
+  }
+  const now = new Date().toISOString()
+  return expected.map((workItem) => {
+    const resolution = byId.get(workItem.commentId)
+    if (!resolution) throw new Error(`缺少 comment resolution：${workItem.commentId}`)
+    if (resolution.commentHash !== workItem.commentHash) {
+      throw new Error(`comment hash 不匹配：${workItem.commentId}`)
+    }
+    for (const ref of resolution.evidenceRefs) {
+      if (!validateFoundationEvidenceRef(archive, ref, input.disclosedRefs)) {
+        throw new Error(`证据引用不存在、未披露或 hash 不匹配：${ref.artifactId}`)
+      }
+    }
+    if (resolution.status === 'self_contained') {
+      if (resolution.evidenceRefs.length > 0) {
+        throw new Error(`self_contained 不能引用外部证据：${workItem.commentId}`)
+      }
+      if (!resolution.interpretation?.trim()) {
+        throw new Error(`self_contained 缺少解释：${workItem.commentId}`)
+      }
+      if (!resolution.canonicalSupplement?.trim()) {
+        throw new Error(`self_contained 缺少可交接的作者补充决定：${workItem.commentId}`)
+      }
+    } else if (resolution.status === 'grounded') {
+      if (
+        !resolution.interpretation?.trim()
+        || !resolution.canonicalSupplement?.trim()
+        || resolution.evidenceRefs.length === 0
+      ) {
+        throw new Error(`grounded 必须提供解释、可交接补充决定和证据：${workItem.commentId}`)
+      }
+      const authorities = resolution.evidenceRefs.map((ref) =>
+        archive.artifacts.find((artifact) => artifact.artifactId === ref.artifactId)?.authority)
+      if (authorities.every((authority) => authority === 'derived')) {
+        throw new Error(`grounded 不能只依赖历史 Brief：${workItem.commentId}`)
+      }
+      const externallyGrounded = resolution.evidenceRefs.some((ref) => {
+        const artifact = archive.artifacts.find((candidate) => candidate.artifactId === ref.artifactId)
+        return artifact !== undefined && isExternalFoundationCommentEvidence(artifact, workItem, archive)
+      })
+      if (!externallyGrounded) {
+        throw new Error(`grounded 必须引用当前 comment 与选中决定之外的证据：${workItem.commentId}`)
+      }
+    } else {
+      if (resolution.canonicalSupplement !== undefined) {
+        throw new Error(`unresolved 不得生成 canon 补充：${workItem.commentId}`)
+      }
+      if (!resolution.unresolvedReason?.trim()) {
+        throw new Error(`unresolved 必须说明原因：${workItem.commentId}`)
+      }
+    }
+    return {
+      commentId: workItem.commentId,
+      commentHash: workItem.commentHash,
+      authorCommentRaw: workItem.authorCommentRaw,
+      status: resolution.status,
+      ...(resolution.interpretation?.trim()
+        ? { interpretation: resolution.interpretation.trim() }
+        : {}),
+      ...(resolution.canonicalSupplement?.trim()
+        ? { canonicalSupplement: resolution.canonicalSupplement.trim() }
+        : {}),
+      evidenceRefs: resolution.evidenceRefs.map((ref) => ({ ...ref })),
+      ...(resolution.unresolvedReason?.trim()
+        ? { unresolvedReason: resolution.unresolvedReason.trim() }
+        : {}),
+      resolvedAt: now,
+      model: {
+        providerId: input.interview.model.providerId,
+        modelSlug: input.interview.model.modelSlug,
+        cacheLineageId: input.interview.cacheLineageId,
+      },
+    }
+  })
+}
+
+function prepareFoundationAfterSupplemental(
+  interview: FoundationInterviewV1,
+  mode: FoundationSupplementalMode,
+  changed: boolean,
+): FoundationInterviewV1 {
+  const {
+    currentQuestion: _currentQuestion,
+    error: _error,
+    confirmedBrief: savedConfirmedBrief,
+    ...withoutTransient
+  } = interview
+  void _currentQuestion
+  void _error
+  const page = Math.max(
+    0,
+    Math.ceil((FOUNDATION_ANCHOR_KEYS.length + (interview.supplementalQuestions?.length ?? 0)) / 8) - 1,
+  )
+  return {
+    ...withoutTransient,
+    ...(!changed && savedConfirmedBrief ? { confirmedBrief: savedConfirmedBrief } : {}),
+    interactionMode: interview.briefDraft
+      ? {
+          kind: 'brief_review',
+          briefCreatedAt: mode.briefCreatedAt ?? interview.briefDraft.createdAt,
+          pendingAnchorKeys: mode.pendingAnchorKeys ?? [],
+        }
+      : { kind: 'explore' },
+    status: changed || interview.status !== 'confirmed' ? 'ready' : 'confirmed',
+    briefPage: page,
+    updatedAt: new Date().toISOString(),
+  }
 }
 
 function foundationInteractionModeForQuestion(
@@ -1144,6 +1304,9 @@ export class SessionHandlers {
       const option = findAskOption(segment, response.optionId)
       if (!option) throw new Error(`Unknown Ask option: ${response.optionId}`)
     }
+    const archivedBeforeResponse = segment.interviewId && interview
+      ? ensureFoundationEvidenceArchive(interview, session.messages)
+      : interview
     const nextSegment: AskQuestionSegment = {
       ...segment,
       response,
@@ -1166,18 +1329,46 @@ export class SessionHandlers {
       throw new Error(`Session vanished after Ask response: ${session.id}`)
     }
     if (segment.interviewId) {
-      if (!interview) throw new Error('This interview is no longer active')
+      if (!archivedBeforeResponse) throw new Error('This interview is no longer active')
       const interactionMode = foundationMode ?? { kind: 'explore' as const }
-      const responseBase = response.kind === 'cancelled'
-        ? interview
+      const responseBase = interactionMode.kind === 'supplemental_question'
+        ? archivedBeforeResponse
+        : response.kind === 'cancelled'
+        ? archivedBeforeResponse
         : interactionMode.kind === 'brief_revision'
-          ? interview
-          : withoutFoundationBrief(interview)
+          ? archivedBeforeResponse
+          : withoutFoundationBrief(archivedBeforeResponse)
       const updatedInterview = recordFoundationResponse(responseBase, nextSegment, response)
-      const persistedInterview = response.kind !== 'cancelled'
-        && interactionMode.kind === 'brief_revision'
-        ? prepareFoundationBriefReview(updatedInterview, interactionMode)
-        : updatedInterview
+      const liveAfterResponse = this.requireSession(session.id)
+      const archivedInterview = ensureFoundationEvidenceArchive(
+        updatedInterview,
+        liveAfterResponse.messages,
+      )
+      const decisionId = nextSegment.anchorKey
+        ? `anchor:${nextSegment.anchorKey}`
+        : `supplemental:${nextSegment.questionId}`
+      const withDecisionEvidence: FoundationInterviewV1 = response.kind === 'cancelled'
+        ? archivedInterview
+        : {
+            ...archivedInterview,
+            evidenceArchive: archiveFoundationDecision(archivedInterview.evidenceArchive!, {
+              segment: nextSegment,
+              response,
+              decisionId,
+              ...(response.kind === 'option' && response.note?.trim()
+                ? { reason: response.note.trim() }
+                : {}),
+            }),
+          }
+      const persistedInterview = interactionMode.kind === 'supplemental_question'
+        ? prepareFoundationAfterSupplemental(
+            withDecisionEvidence,
+            interactionMode,
+            response.kind !== 'cancelled',
+          )
+        : response.kind !== 'cancelled' && interactionMode.kind === 'brief_revision'
+          ? prepareFoundationBriefReview(withDecisionEvidence, interactionMode)
+          : withDecisionEvidence
       this.deps.store.setFoundationInterview({
         id: session.id,
         scope: 'scratch',
@@ -1188,6 +1379,9 @@ export class SessionHandlers {
         return this.requireSession(session.id)
       }
       if (interactionMode.kind === 'brief_revision') {
+        return this.requireSession(session.id)
+      }
+      if (interactionMode.kind === 'supplemental_question') {
         return this.requireSession(session.id)
       }
       return this.runFoundationStep(
@@ -1328,12 +1522,24 @@ export class SessionHandlers {
       return this.runFoundationStep(
         session,
         { ...interview, status: 'active', updatedAt: new Date().toISOString() },
-        '恢复立项访谈。根据现有账本选择下一道问题。',
+        interview.interactionMode?.kind === 'supplemental_question'
+          ? '恢复作者明确要求的补充追问。提出一道尚未问过的补充问题，必须省略 anchorKey；回答后返回 Foundation Brief。'
+          : '恢复立项访谈。根据现有账本选择下一道问题。',
       )
     }
     if (command.kind === 'restart') {
       const provider = this.resolveFoundationProvider(interview.model.providerId)
-      const restarted = createFoundationInterview({
+      let archivedInterview = ensureFoundationEvidenceArchive(interview, session.messages)
+      if (archivedInterview.briefDraft) {
+        archivedInterview = {
+          ...archivedInterview,
+          evidenceArchive: archiveFoundationBrief(
+            archivedInterview.evidenceArchive!,
+            archivedInterview.briefDraft,
+          ),
+        }
+      }
+      const fresh = createFoundationInterview({
         messages: activeMessages(session),
         providerId: provider.id,
         modelSlug: interview.model.modelSlug,
@@ -1341,6 +1547,11 @@ export class SessionHandlers {
           ? { reasoningLevel: interview.model.reasoningLevel }
           : {}),
       })
+      const restarted: FoundationInterviewV1 = {
+        ...fresh,
+        evidenceArchive: archivedInterview.evidenceArchive!,
+        briefHistory: archivedInterview.briefHistory ?? [],
+      }
       this.persistFoundation(session, restarted)
       return this.runFoundationStep(
         this.requireSession(session.id),
@@ -1391,19 +1602,104 @@ export class SessionHandlers {
     if (command.kind === 'generate-fusion') {
       return this.generateFoundationFusion(session, interview, command)
     }
+    if (command.kind === 'set-brief-page') {
+      if (!Number.isInteger(command.page) || command.page < 0) {
+        throw new Error('Foundation Brief page must be a non-negative integer')
+      }
+      this.persistFoundation(session, {
+        ...interview,
+        briefPage: command.page,
+        updatedAt: new Date().toISOString(),
+      })
+      return this.requireSession(session.id)
+    }
+    if (command.kind === 'ask-supplemental') {
+      if (interview.currentQuestion) {
+        throw new Error('Resolve the current Foundation question before adding another')
+      }
+      if (unresolvedAnchors(interview).length > 0) {
+        throw new Error('Complete the eight Foundation anchors before adding supplemental questions')
+      }
+      const supplementalMode: FoundationSupplementalMode = {
+        kind: 'supplemental_question',
+        ...(interview.briefDraft ? { briefCreatedAt: interview.briefDraft.createdAt } : {}),
+        pendingAnchorKeys: pendingBriefAnchorKeys(interview),
+      }
+      const prepared: FoundationInterviewV1 = {
+        ...interview,
+        interactionMode: supplementalMode,
+        status: 'active',
+        updatedAt: new Date().toISOString(),
+      }
+      this.persistFoundation(session, prepared)
+      return this.runFoundationStep(
+        this.requireSession(session.id),
+        prepared,
+        '作者明确要求增加一道补充追问。根据八锚点账本与已有补充问题，提出一个尚未问过、最能揭示跨锚点矛盾、隐含约束或长线执行缺口的问题。必须省略 anchorKey；回答后应用会返回 Foundation Brief，不要连续追问。',
+      )
+    }
+    if (command.kind === 'revise-supplemental') {
+      const archivedInterview = ensureFoundationEvidenceArchive(interview, session.messages)
+      const decision = (archivedInterview.supplementalQuestions ?? [])
+        .find((candidate) => candidate.id === command.supplementalId)
+      if (!decision) throw new Error(`Unknown supplemental question: ${command.supplementalId}`)
+      const historicalQuestion = this.findLatestFoundationSupplementalQuestion(
+        session,
+        archivedInterview,
+        command.supplementalId,
+      )
+      if (!historicalQuestion) {
+        throw new Error('The supplemental question card is no longer available')
+      }
+      const { error: _segmentError, ...segmentWithoutError } = historicalQuestion.segment
+      void _segmentError
+      const reopenedSegment: AskQuestionSegment = {
+        ...segmentWithoutError,
+        revision: historicalQuestion.segment.revision + 1,
+        state: 'waiting',
+      }
+      this.patchAskSegment(
+        session,
+        historicalQuestion.message,
+        historicalQuestion.segmentIndex,
+        reopenedSegment,
+      )
+      const liveSession = this.requireSession(session.id)
+      const liveInterview = liveSession.foundationInterview ?? archivedInterview
+      this.persistFoundation(liveSession, {
+        ...liveInterview,
+        interactionMode: {
+          kind: 'supplemental_question',
+          supplementalId: decision.id,
+          ...(archivedInterview.briefDraft
+            ? { briefCreatedAt: archivedInterview.briefDraft.createdAt }
+            : {}),
+          pendingAnchorKeys: pendingBriefAnchorKeys(archivedInterview),
+        },
+        currentQuestion: {
+          messageId: historicalQuestion.message.id,
+          questionId: reopenedSegment.questionId,
+          revision: reopenedSegment.revision,
+        },
+        status: 'active',
+        updatedAt: new Date().toISOString(),
+      })
+      return this.requireSession(session.id)
+    }
     if (command.kind === 'mark-na') {
-      const anchor = interview.anchors[command.anchorKey]
-      const found = interview.currentQuestion
-        ? this.requireCurrentQuestion(session, interview, interview.currentQuestion)
+      const archivedInterview = ensureFoundationEvidenceArchive(interview, session.messages)
+      const anchor = archivedInterview.anchors[command.anchorKey]
+      const found = archivedInterview.currentQuestion
+        ? this.requireCurrentQuestion(session, archivedInterview, archivedInterview.currentQuestion)
         : null
       const interactionMode = found
-        ? foundationInteractionModeForQuestion(interview, found.segment)
-        : interview.interactionMode ?? { kind: 'explore' as const }
+        ? foundationInteractionModeForQuestion(archivedInterview, found.segment)
+        : archivedInterview.interactionMode ?? { kind: 'explore' as const }
       if (interactionMode.kind === 'brief_revision') {
         if (!found || command.anchorKey !== interactionMode.anchorKey) {
           throw new Error('This Foundation Brief revision targets another anchor')
         }
-        assertBriefRevisionQuestion(interview, found.segment, interactionMode)
+        assertBriefRevisionQuestion(archivedInterview, found.segment, interactionMode)
       }
       const {
         option: _option,
@@ -1415,10 +1711,10 @@ export class SessionHandlers {
       const now = new Date().toISOString()
       let nextInterview: FoundationInterviewV1 = {
         ...(interactionMode.kind === 'brief_revision'
-          ? withoutFoundationCurrentQuestion(interview)
-          : withoutFoundationBrief(withoutFoundationCurrentQuestion(interview))),
+          ? withoutFoundationCurrentQuestion(archivedInterview)
+          : withoutFoundationBrief(withoutFoundationCurrentQuestion(archivedInterview))),
         anchors: {
-          ...interview.anchors,
+          ...archivedInterview.anchors,
           [command.anchorKey]: {
             ...anchorWithoutValue,
             status: 'na',
@@ -1434,6 +1730,14 @@ export class SessionHandlers {
             state: 'answered',
             response: { kind: 'freeform', text: 'N/A（不适用）' },
           })
+        }
+        nextInterview = {
+          ...nextInterview,
+          evidenceArchive: archiveFoundationDecision(nextInterview.evidenceArchive!, {
+            segment: found.segment,
+            response: { kind: 'freeform', text: 'N/A（不适用）' },
+            decisionId: `anchor:${command.anchorKey}`,
+          }),
         }
       }
       if (interactionMode.kind === 'brief_revision') {
@@ -1451,38 +1755,39 @@ export class SessionHandlers {
       )
     }
     if (command.kind === 'revise-anchor') {
-      const anchor = interview.anchors[command.anchorKey]
+      const archivedInterview = ensureFoundationEvidenceArchive(interview, session.messages)
+      const anchor = archivedInterview.anchors[command.anchorKey]
       const returnStatus: Exclude<FoundationAnchorStatus, 'needs_review'> =
         anchor.status === 'needs_review'
-          ? interview.briefDraft?.anchors.find(
+          ? archivedInterview.briefDraft?.anchors.find(
               (candidate) => candidate.key === command.anchorKey,
             )?.status ?? 'unanswered'
           : anchor.status
       const historicalQuestion = this.findLatestFoundationQuestionForAnchor(
         session,
-        interview,
+        archivedInterview,
         command.anchorKey,
       )
       const {
         currentQuestion: _currentQuestion,
         error: _error,
         ...interviewWithoutDerivedState
-      } = interview
+      } = archivedInterview
       void _currentQuestion
       void _error
       const revised: FoundationInterviewV1 = {
         ...interviewWithoutDerivedState,
-        interactionMode: interview.briefDraft
+        interactionMode: archivedInterview.briefDraft
           ? {
               kind: 'brief_revision',
               anchorKey: command.anchorKey,
-              briefCreatedAt: interview.briefDraft.createdAt,
-              pendingAnchorKeys: pendingBriefAnchorKeys(interview),
+              briefCreatedAt: archivedInterview.briefDraft.createdAt,
+              pendingAnchorKeys: pendingBriefAnchorKeys(archivedInterview),
               returnStatus,
             }
           : { kind: 'explore' },
         anchors: {
-          ...interview.anchors,
+          ...archivedInterview.anchors,
           [command.anchorKey]: {
             ...anchor,
             status: 'needs_review',
@@ -1593,6 +1898,18 @@ export class SessionHandlers {
       if (foundationBriefNeedsRefresh(interview)) {
         throw new Error('Foundation Brief has revised anchors and must be refreshed before confirmation')
       }
+      if (interview.briefDraft.version === 2) {
+        if (
+          interview.briefDraft.reviewState !== 'ready'
+          || (interview.briefDraft.unresolvedCommentIds?.length ?? 0) > 0
+        ) {
+          throw new Error('Foundation Brief 仍有未落证的作者补充，必须回改后刷新才能确认')
+        }
+        const currentBasis = foundationBriefBasisFingerprint(interview, session.messages)
+        if (interview.briefDraft.basisFingerprint !== currentBasis) {
+          throw new Error('Foundation Brief 的依据已经变化，必须刷新后才能确认')
+        }
+      }
       this.persistFoundation(session, {
         ...interview,
         status: 'confirmed',
@@ -1628,6 +1945,14 @@ export class SessionHandlers {
             createdAt: now,
           },
         ],
+        ...(interview.briefDraft?.version === 2
+          ? {
+              briefDraft: {
+                ...interview.briefDraft,
+                reviewState: 'needs_review' as const,
+              },
+            }
+          : {}),
         updatedAt: now,
       }
       this.persistFoundation(session, switched)
@@ -1989,8 +2314,48 @@ export class SessionHandlers {
     }
     const scratch = this.deps.store.read({ id: input.sessionId, scope: 'scratch' })
     if (!scratch) throw new Error(`Scratch session not found: ${input.sessionId}`)
+    const interview = scratch.foundationInterview
+    const confirmedBrief = interview?.confirmedBrief
+    let bookCreate = input.bookCreate
+    if (interview && (!confirmedBrief || interview.status !== 'confirmed')) {
+      throw new Error('Foundation Brief 必须先确认，才能转为新书')
+    }
+    if (confirmedBrief?.version === 2) {
+      if (
+        interview?.status !== 'confirmed'
+        || confirmedBrief.reviewState !== 'ready'
+        || (confirmedBrief.unresolvedCommentIds?.length ?? 0) > 0
+      ) {
+        throw new Error('Foundation Brief 尚未完成确认或仍有未落证 comment，不能转为新书')
+      }
+      if (
+        !confirmedBrief.briefId
+        || !confirmedBrief.basisFingerprint
+        || input.expectedBriefId !== confirmedBrief.briefId
+        || input.basisFingerprint !== confirmedBrief.basisFingerprint
+      ) {
+        throw new Error('Foundation Brief 身份或依据不匹配，请重新打开转为新书')
+      }
+      if (
+        foundationBriefNeedsRefresh(interview)
+        || foundationBriefBasisFingerprint(interview, scratch.messages) !== confirmedBrief.basisFingerprint
+      ) {
+        throw new Error('Foundation Brief 已过期，请刷新并重新确认后再转为新书')
+      }
+      bookCreate = {
+        ...input.bookCreate,
+        brief: renderFoundationBriefMarkdown(confirmedBrief),
+        foundationBriefRef: {
+          sessionId: scratch.id,
+          interviewId: interview.id,
+          briefId: confirmedBrief.briefId,
+          revision: confirmedBrief.revision ?? 1,
+          basisFingerprint: confirmedBrief.basisFingerprint,
+        },
+      }
+    }
     // 1) Create the book (failure here is fully recoverable: scratch unchanged)
-    const book = await this.deps.bookManagerCreate(input.bookCreate)
+    const book = await this.deps.bookManagerCreate(bookCreate)
     recordOpenedBook(book, this.deps.bookshelfStore, book.path)
     // 2) Move the scratch file to <bookRoot>/.swarm/sessions/<id>.json
     try {
@@ -2124,6 +2489,33 @@ export class SessionHandlers {
     return latest
   }
 
+  private findLatestFoundationSupplementalQuestion(
+    session: Session,
+    interview: FoundationInterviewV1,
+    supplementalId: string,
+  ): {
+    message: ChatMessage
+    segment: AskQuestionSegment
+    segmentIndex: number
+  } | null {
+    for (let messageIndex = session.messages.length - 1; messageIndex >= 0; messageIndex--) {
+      const message = session.messages[messageIndex]
+      if (!message?.segments) continue
+      for (let segmentIndex = message.segments.length - 1; segmentIndex >= 0; segmentIndex--) {
+        const segment = message.segments[segmentIndex]
+        if (
+          segment?.kind === 'askQuestion'
+          && segment.interviewId === interview.id
+          && !segment.anchorKey
+          && segment.questionId === supplementalId
+        ) {
+          return { message, segment, segmentIndex }
+        }
+      }
+    }
+    return null
+  }
+
   private foundationQuestionMatchesDecision(
     segment: AskQuestionSegment,
     anchor: FoundationInterviewV1['anchors'][FoundationAnchorKey],
@@ -2211,13 +2603,16 @@ export class SessionHandlers {
       })
       if (call.parsed.kind === 'question') {
         const params = call.parsed.value
+        const supplemental = interactionMode.kind === 'supplemental_question'
         if (
           params.mode !== 'new'
-          || !isFoundationAnchorKey(params.anchorKey)
+          || (supplemental ? params.anchorKey !== undefined : !isFoundationAnchorKey(params.anchorKey))
           || params.options.length !== 3
         ) {
           throw new FoundationCallError(
-            'Grill 新问题必须指定有效锚点并返回恰好三张卡',
+            supplemental
+              ? 'Grill 补充追问必须省略 anchorKey 并返回恰好三张卡'
+              : 'Grill 新问题必须指定有效锚点并返回恰好三张卡',
             call.interview,
           )
         }
@@ -2230,18 +2625,39 @@ export class SessionHandlers {
             call.interview,
           )
         }
-        const reviewed = interactionMode.kind === 'brief_revision'
+        const reviewed = interactionMode.kind === 'brief_revision' || supplemental
           ? call.interview
           : applyImpactReview(call.interview, params)
+        const segmentParams = supplemental
+          ? {
+              ...params,
+              progress: {
+                current: FOUNDATION_ANCHOR_KEYS.length
+                  + (reviewed.supplementalQuestions?.length ?? 0)
+                  + 1,
+                total: FOUNDATION_ANCHOR_KEYS.length
+                  + (reviewed.supplementalQuestions?.length ?? 0)
+                  + 1,
+                label: '补充追问',
+              },
+            }
+          : params
         const segment = askSegmentFromTool({
           toolCallId: call.result.toolCalls?.[0]?.id ?? genId('tool'),
-          params,
+          params: segmentParams,
           interviewId: reviewed.id,
           revision: 1,
         })
+        const archivedInterview = ensureFoundationEvidenceArchive(reviewed, session.messages)
         const updated: FoundationInterviewV1 = {
-          ...reviewed,
-          interactionMode,
+          ...archivedInterview,
+          evidenceArchive: archiveFoundationQuestion(
+            archivedInterview.evidenceArchive!,
+            segment,
+          ),
+          interactionMode: supplemental
+            ? { ...interactionMode, supplementalId: segment.questionId }
+            : interactionMode,
           status: 'active',
           currentQuestion: {
             messageId: pending.assistantMsgId,
@@ -2273,6 +2689,12 @@ export class SessionHandlers {
           outcome: { kind: 'ok' },
         })
       } else if (call.parsed.kind === 'ready') {
+        if (interactionMode.kind === 'supplemental_question') {
+          throw new FoundationCallError(
+            '补充追问必须返回 ask_user_question，不能直接重复提交可立项建议',
+            call.interview,
+          )
+        }
         if (interactionMode.kind === 'brief_revision') {
           throw new FoundationCallError(
             `Brief 回改必须重新询问 ${interactionMode.anchorKey}`,
@@ -2363,13 +2785,15 @@ export class SessionHandlers {
       { kind: 'update-fusion-draft' }
     >,
   ): Session {
-    const found = this.requireCurrentQuestion(session, interview, command)
+    const archivedInterview = ensureFoundationEvidenceArchive(interview, session.messages)
+    const found = this.requireCurrentQuestion(session, archivedInterview, command)
     const nextSegment = withFoundationFusionDraft(found.segment, command.draft)
     this.patchAskSegment(session, found.message, found.segmentIndex, nextSegment)
-    const { error: _error, ...withoutError } = interview
+    const { error: _error, ...withoutError } = archivedInterview
     void _error
     this.persistFoundation(this.requireSession(session.id), {
       ...withoutError,
+      evidenceArchive: archiveFoundationQuestion(archivedInterview.evidenceArchive!, nextSegment),
       status: 'active',
       updatedAt: new Date().toISOString(),
     })
@@ -2384,7 +2808,8 @@ export class SessionHandlers {
       { kind: 'generate-fusion' }
     >,
   ): Promise<Session> {
-    const found = this.requireCurrentQuestion(session, interview, command)
+    const archivedInterview = ensureFoundationEvidenceArchive(interview, session.messages)
+    const found = this.requireCurrentQuestion(session, archivedInterview, command)
     const draft = normalizeFoundationFusionDraft(
       found.segment,
       command.draft,
@@ -2392,7 +2817,7 @@ export class SessionHandlers {
     )
     const preparedSegment = withFoundationFusionDraft(found.segment, draft)
     this.patchAskSegment(session, found.message, found.segmentIndex, preparedSegment)
-    const { error: _error, ...interviewWithoutError } = interview
+    const { error: _error, ...interviewWithoutError } = archivedInterview
     void _error
     const preparedInterview: FoundationInterviewV1 = {
       ...interviewWithoutError,
@@ -2437,13 +2862,13 @@ export class SessionHandlers {
       })
     }
     const nextRevision = preparedSegment.revision + 1
-    const provider = this.resolveFoundationProvider(interview.model.providerId)
+    const provider = this.resolveFoundationProvider(archivedInterview.model.providerId)
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
     const reasoningEffort = mapReasoningEffort(
       resolveDefaultReasoningLevel(
-        interview.model.reasoningLevel,
+        archivedInterview.model.reasoningLevel,
         provider,
-        interview.model.modelSlug,
+        archivedInterview.model.modelSlug,
       ),
     )
     const abortController = new AbortController()
@@ -2469,7 +2894,7 @@ export class SessionHandlers {
         route: {
           matched: false,
           provider: provider.id,
-          model: interview.model.modelSlug,
+          model: archivedInterview.model.modelSlug,
           temperature: provider.temperature,
         },
         ...(reasoningEffort ? { reasoningEffort } : {}),
@@ -2592,8 +3017,13 @@ export class SessionHandlers {
       this.patchAskSegment(liveSession, liveFound.message, liveFound.segmentIndex, nextSegment)
       const { error: _callError, ...callInterviewWithoutError } = call.interview
       void _callError
+      const resultInterview = ensureFoundationEvidenceArchive(
+        callInterviewWithoutError,
+        this.requireSession(session.id).messages,
+      )
       this.persistFoundation(this.requireSession(session.id), {
-        ...callInterviewWithoutError,
+        ...resultInterview,
+        evidenceArchive: archiveFoundationQuestion(resultInterview.evidenceArchive!, nextSegment),
         status: 'active',
         currentQuestion: {
           messageId: liveFound.message.id,
@@ -2621,30 +3051,31 @@ export class SessionHandlers {
     interview: FoundationInterviewV1,
     command: Extract<IpcRequest['foundation:command']['command'], { kind: 'reroll' }>,
   ): Promise<Session> {
-    const found = this.requireCurrentQuestion(session, interview, command)
+    const archivedInterview = ensureFoundationEvidenceArchive(interview, session.messages)
+    const found = this.requireCurrentQuestion(session, archivedInterview, command)
     const locked = new Set(found.segment.lockedOptionIds ?? [])
     const replaceable = found.segment.options.filter((option) => !locked.has(option.id))
     if (replaceable.length === 0) throw new Error('三张候选均已锁定，没有可重抽项')
     const slotIds = replaceable.map((option) => option.slotId)
     if (slotIds.some((slotId) => !slotId)) throw new Error('Current cards are missing slot identities')
     const negativePreferences = [...new Set([
-      ...interview.negativePreferences,
+      ...archivedInterview.negativePreferences,
       ...command.tags,
       ...(command.note ? [command.note] : []),
     ])]
     const withFeedback: FoundationInterviewV1 = {
-      ...interview,
+      ...archivedInterview,
       negativePreferences,
       status: 'active',
       updatedAt: new Date().toISOString(),
     }
-    const provider = this.resolveFoundationProvider(interview.model.providerId)
+    const provider = this.resolveFoundationProvider(archivedInterview.model.providerId)
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
     const reasoningEffort = mapReasoningEffort(
       resolveDefaultReasoningLevel(
-        interview.model.reasoningLevel,
+        archivedInterview.model.reasoningLevel,
         provider,
-        interview.model.modelSlug,
+        archivedInterview.model.modelSlug,
       ),
     )
     const nextRevision = found.segment.revision + 1
@@ -2664,7 +3095,7 @@ export class SessionHandlers {
         route: {
           matched: false,
           provider: provider.id,
-          model: interview.model.modelSlug,
+          model: archivedInterview.model.modelSlug,
           temperature: provider.temperature,
         },
         ...(reasoningEffort ? { reasoningEffort } : {}),
@@ -2726,8 +3157,13 @@ export class SessionHandlers {
           })
         : rerolledSegment
       this.patchAskSegment(liveSession, liveFound.message, liveFound.segmentIndex, nextSegment)
+      const resultInterview = ensureFoundationEvidenceArchive(
+        call.interview,
+        this.requireSession(session.id).messages,
+      )
       this.persistFoundation(this.requireSession(session.id), {
-        ...call.interview,
+        ...resultInterview,
+        evidenceArchive: archiveFoundationQuestion(resultInterview.evidenceArchive!, nextSegment),
         status: 'active',
         negativePreferences,
         currentQuestion: {
@@ -2756,42 +3192,100 @@ export class SessionHandlers {
     session: Session,
     interview: FoundationInterviewV1,
   ): Promise<Session> {
-    const provider = this.resolveFoundationProvider(interview.model.providerId)
+    if (activeStreams.has(session.id)) {
+      throw new Error('当前立项会话已有模型调用进行中，请等待完成后再刷新 Brief')
+    }
+    let preparedInterview = ensureFoundationEvidenceArchive(interview, session.messages)
+    if (preparedInterview.briefDraft) {
+      preparedInterview = {
+        ...preparedInterview,
+        evidenceArchive: archiveFoundationBrief(
+          preparedInterview.evidenceArchive!,
+          preparedInterview.briefDraft,
+        ),
+      }
+    }
+    const basisFingerprint = foundationBriefBasisFingerprint(preparedInterview, session.messages)
+    this.persistFoundation(session, {
+      ...preparedInterview,
+      status: 'active',
+      updatedAt: new Date().toISOString(),
+    })
+    const provider = this.resolveFoundationProvider(preparedInterview.model.providerId)
+    if (selectedModelExplicitlyLacksTools(provider, preparedInterview.model.modelSlug)) {
+      throw new Error('当前模型元数据明确不支持工具调用，请切换模型后再生成 Foundation Brief')
+    }
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
     const reasoningEffort = mapReasoningEffort(
       resolveDefaultReasoningLevel(
-        interview.model.reasoningLevel,
+        preparedInterview.model.reasoningLevel,
         provider,
-        interview.model.modelSlug,
+        preparedInterview.model.modelSlug,
       ),
     )
     const abortController = new AbortController()
     activeStreams.set(session.id, abortController)
     try {
-      const call = await runFoundationModelCall({
+      const call = await runFoundationBriefToolLoop({
         runtime,
-        interview,
-        action: '生成 Foundation Brief。',
-        expected: 'brief',
+        interview: preparedInterview,
+        basisFingerprint,
         route: {
           matched: false,
           provider: provider.id,
-          model: interview.model.modelSlug,
+          model: preparedInterview.model.modelSlug,
           temperature: provider.temperature,
         },
         ...(reasoningEffort ? { reasoningEffort } : {}),
         signal: abortController.signal,
+        onUsage: (result) => {
+          const live = this.requireSession(session.id)
+          if (!live.foundationInterview) return
+          this.deps.store.setFoundationInterview({
+            id: session.id,
+            scope: 'scratch',
+            interview: addFoundationUsage(live.foundationInterview, result),
+          })
+        },
+        validateFinal: (value, disclosedRefs) => {
+          normalizeFoundationCommentResolutions({
+            interview: preparedInterview,
+            resolutions: value.commentResolutions,
+            disclosedRefs,
+          })
+        },
       })
-      if (call.parsed.kind !== 'brief') {
-        throw new FoundationCallError('Foundation Brief 阶段必须提交摘要工具', call.interview)
+      const liveSession = this.requireSession(session.id)
+      const liveInterview = liveSession.foundationInterview
+      if (!liveInterview) throw new Error('Foundation interview vanished during Brief generation')
+      const liveBasis = foundationBriefBasisFingerprint(liveInterview, liveSession.messages)
+      if (liveBasis !== basisFingerprint) {
+        this.persistFoundation(liveSession, {
+          ...liveInterview,
+          status: liveInterview.currentQuestion
+            ? liveInterview.status
+            : liveInterview.briefDraft ? 'ready' : liveInterview.status,
+          error: '生成 Brief 期间立项账本发生变化；本次结果已丢弃，请刷新。',
+          updatedAt: new Date().toISOString(),
+        })
+        return this.requireSession(session.id)
       }
-      const brief = createFoundationBrief(call.interview, call.parsed.value)
-      if (call.interview.currentQuestion) {
-        const liveSession = this.requireSession(session.id)
+      const resolutions = normalizeFoundationCommentResolutions({
+        interview: liveInterview,
+        resolutions: call.value.commentResolutions,
+        disclosedRefs: call.disclosedRefs,
+      })
+      const brief = createFoundationBriefV2(
+        liveInterview,
+        call.value,
+        resolutions,
+        basisFingerprint,
+      )
+      if (liveInterview.currentQuestion) {
         const found = this.requireCurrentQuestion(
           liveSession,
-          call.interview,
-          call.interview.currentQuestion,
+          liveInterview,
+          liveInterview.currentQuestion,
         )
         this.patchAskSegment(liveSession, found.message, found.segmentIndex, {
           ...found.segment,
@@ -2799,12 +3293,20 @@ export class SessionHandlers {
           response: { kind: 'skipped' },
         })
       }
+      const previousHistory = liveInterview.briefHistory ?? []
+      const previousBrief = liveInterview.briefDraft
+      const briefHistory = previousBrief?.version === 2
+        && previousBrief.briefId
+        && !previousHistory.some((candidate) => candidate.briefId === previousBrief.briefId)
+        ? [...previousHistory, previousBrief as import('../../shared/session').FoundationBriefV2]
+        : previousHistory
       this.persistFoundation(this.requireSession(session.id), {
         ...prepareFoundationBriefRegeneration(
-          withoutFoundationCurrentQuestion(call.interview),
+          withoutFoundationCurrentQuestion(liveInterview),
         ),
         status: 'ready',
         briefDraft: brief,
+        briefHistory,
         interactionMode: {
           kind: 'brief_review',
           briefCreatedAt: brief.createdAt,
@@ -2813,8 +3315,9 @@ export class SessionHandlers {
         updatedAt: new Date().toISOString(),
       })
     } catch (error) {
-      const failed = error instanceof FoundationCallError ? error.interview : interview
-      this.persistFoundation(session, {
+      const live = this.requireSession(session.id)
+      const failed = live.foundationInterview ?? preparedInterview
+      this.persistFoundation(live, {
         ...failed,
         status: 'error',
         error: error instanceof Error ? error.message : String(error),

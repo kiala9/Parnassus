@@ -142,6 +142,13 @@ interface BookCreateInput {
   chapterWordCount: number
   synopsis?: string
   brief?: string
+  foundationBriefRef?: {
+    sessionId: string
+    interviewId: string
+    briefId: string
+    revision: number
+    basisFingerprint: string
+  }
 }
 
 interface BookJson {
@@ -159,6 +166,13 @@ interface BookJson {
     versions: unknown[]
   }
   brief?: string
+  foundationBriefRef?: {
+    sessionId: string
+    interviewId: string
+    briefId: string
+    revision: number
+    basisFingerprint: string
+  }
   createdAt?: string
 }
 
@@ -1274,6 +1288,31 @@ describe('bookManager', () => {
       phase: 'pre-bible',
       activeVersion: 0,
       versions: [],
+    })
+  })
+
+  it('persists the Foundation Brief identity used for canonical book creation', async () => {
+    const { bookManager } = await loadBookManager()
+    const parentDir = await makeTempRoot()
+    const foundationBriefRef = {
+      sessionId: 'session-source',
+      interviewId: 'foundation-source',
+      briefId: 'brief-source',
+      revision: 3,
+      basisFingerprint: 'basis-source',
+    }
+
+    const created = await bookManager.create(makeCreateInput(parentDir, {
+      brief: '# Foundation Brief\n\nCanonical handoff.',
+      foundationBriefRef,
+    }))
+    const stored = JSON.parse(
+      await readFile(path.join(created.path, '.swarm', 'book.json'), 'utf-8'),
+    ) as Record<string, unknown>
+    expect(stored['foundationBriefRef']).toEqual(foundationBriefRef)
+
+    await expect(bookManager.open(created.path)).resolves.toMatchObject({
+      brief: expect.stringContaining('Canonical handoff'),
     })
   })
 

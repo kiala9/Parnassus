@@ -731,8 +731,16 @@ const api = {
       ipcRenderer.invoke('session:rename', { id, title } satisfies IpcRequest['session:rename']),
     delete: (id: string): Promise<void> =>
       ipcRenderer.invoke('session:delete', { id } satisfies IpcRequest['session:delete']),
-    adoptToBook: (sessionId: string, bookCreate: IpcRequest['book:create']): Promise<IpcResponse['session:adopt-to-book']> =>
-      ipcRenderer.invoke('session:adopt-to-book', { sessionId, bookCreate } satisfies IpcRequest['session:adopt-to-book']),
+    adoptToBook: (
+      sessionId: string,
+      bookCreate: IpcRequest['book:create'],
+      briefGuard?: { expectedBriefId: string; basisFingerprint: string },
+    ): Promise<IpcResponse['session:adopt-to-book']> =>
+      ipcRenderer.invoke('session:adopt-to-book', {
+        sessionId,
+        bookCreate,
+        ...briefGuard,
+      } satisfies IpcRequest['session:adopt-to-book']),
     stopChat: (sessionId: string): Promise<IpcResponse['session:stop-chat']> =>
       ipcRenderer.invoke('session:stop-chat', { sessionId } satisfies IpcRequest['session:stop-chat']),
     togglePin: (id: string): Promise<SessionRef> =>

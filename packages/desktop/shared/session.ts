@@ -249,6 +249,26 @@ export interface FoundationAnchorDecision {
   readonly updatedAt?: string
 }
 
+export type FoundationSupplementalStatus = 'answered' | 'custom' | 'skipped'
+
+/**
+ * Append-only decision created when the author explicitly asks Grill for one
+ * more question after the fixed eight-anchor pass. Supplemental decisions are
+ * deliberately not FoundationAnchorKey values: they enrich the ledger without
+ * changing the eight-axis readiness contract.
+ */
+export interface FoundationSupplementalDecision {
+  readonly id: string
+  readonly question: string
+  readonly status: FoundationSupplementalStatus
+  readonly option?: AskQuestionOption
+  readonly customText?: string
+  readonly reason?: string
+  readonly fusion?: FoundationFusionProvenance
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
 export interface FoundationUsageTotals {
   readonly calls: number
   readonly promptTokens: number
@@ -269,6 +289,76 @@ export interface FoundationUsageLineage {
   readonly createdAt: string
 }
 
+export type FoundationEvidenceKind =
+  | 'source_message'
+  | 'question'
+  | 'card'
+  | 'fusion_recipe'
+  | 'fusion_card'
+  | 'decision'
+  | 'comment'
+  | 'brief'
+
+export type FoundationEvidenceAuthority =
+  | 'author'
+  | 'author_confirmed'
+  | 'model_proposal'
+  | 'derived'
+
+export interface FoundationEvidenceArtifact {
+  readonly artifactId: string
+  readonly sequence: number
+  readonly kind: FoundationEvidenceKind
+  readonly revision: number
+  readonly contentHash: string
+  readonly capturedAt: string
+  readonly parentRefs: string[]
+  readonly authority: FoundationEvidenceAuthority
+  readonly content: string
+  readonly title?: string
+  readonly anchorKey?: FoundationAnchorKey
+  readonly questionId?: string
+  readonly optionId?: string
+  readonly sourceMessageId?: string
+  readonly supersedes?: string
+}
+
+export interface FoundationEvidenceArchiveV1 {
+  readonly version: 1
+  readonly completeness: 'complete' | 'legacy_partial'
+  readonly artifacts: FoundationEvidenceArtifact[]
+  readonly nextSequence: number
+}
+
+export interface FoundationEvidenceRef {
+  readonly artifactId: string
+  readonly revision: number
+  readonly contentHash: string
+  readonly excerptHash: string
+}
+
+export type FoundationCommentResolutionStatus =
+  | 'self_contained'
+  | 'grounded'
+  | 'unresolved'
+
+export interface FoundationCommentResolution {
+  readonly commentId: string
+  readonly commentHash: string
+  readonly authorCommentRaw: string
+  readonly status: FoundationCommentResolutionStatus
+  readonly interpretation?: string
+  readonly canonicalSupplement?: string
+  readonly evidenceRefs: FoundationEvidenceRef[]
+  readonly unresolvedReason?: string
+  readonly resolvedAt: string
+  readonly model: {
+    readonly providerId: string
+    readonly modelSlug: string
+    readonly cacheLineageId: string
+  }
+}
+
 export interface FoundationBriefAnchor {
   readonly key: FoundationAnchorKey
   readonly label: string
@@ -276,16 +366,42 @@ export interface FoundationBriefAnchor {
   readonly value: string
   readonly reason?: string
   readonly fusion?: FoundationFusionProvenance
+  readonly commentResolution?: FoundationCommentResolution
+}
+
+export interface FoundationBriefSupplemental {
+  readonly id: string
+  readonly question: string
+  readonly status: FoundationSupplementalStatus
+  readonly value: string
+  readonly reason?: string
+  readonly fusion?: FoundationFusionProvenance
+  readonly commentResolution?: FoundationCommentResolution
 }
 
 export interface FoundationBriefV1 {
-  readonly version: 1
+  readonly version: 1 | 2
   readonly createdAt: string
   readonly sourceSummary: string
   readonly narrativeSummary: string
   readonly anchors: FoundationBriefAnchor[]
+  readonly supplementalQuestions?: FoundationBriefSupplemental[]
   readonly negativePreferences: string[]
   readonly unresolved: FoundationAnchorKey[]
+  readonly briefId?: string
+  readonly revision?: number
+  readonly basisFingerprint?: string
+  readonly reviewState?: 'ready' | 'needs_review'
+  readonly unresolvedCommentIds?: string[]
+}
+
+export interface FoundationBriefV2 extends FoundationBriefV1 {
+  readonly version: 2
+  readonly briefId: string
+  readonly revision: number
+  readonly basisFingerprint: string
+  readonly reviewState: 'ready' | 'needs_review'
+  readonly unresolvedCommentIds: string[]
 }
 
 /**
@@ -312,9 +428,17 @@ export type FoundationInteractionMode =
       /** Restored when the author leaves this revision without submitting. */
       readonly returnStatus?: Exclude<FoundationAnchorStatus, 'needs_review'>
     }
+  | {
+      readonly kind: 'supplemental_question'
+      /** Existing item id when reopening a supplemental decision. */
+      readonly supplementalId?: string
+      /** Preserve an already-stale Brief review while the question is open. */
+      readonly briefCreatedAt?: string
+      readonly pendingAnchorKeys?: FoundationAnchorKey[]
+    }
 
 export interface FoundationInterviewV1 {
-  readonly version: 1
+  readonly version: 1 | 2
   readonly id: string
   readonly status: 'active' | 'paused' | 'ready' | 'confirmed' | 'error'
   readonly sourceSnapshot: string
@@ -327,6 +451,9 @@ export interface FoundationInterviewV1 {
   }
   readonly cacheLineageId: string
   readonly anchors: Record<FoundationAnchorKey, FoundationAnchorDecision>
+  readonly supplementalQuestions?: FoundationSupplementalDecision[]
+  /** Zero-based ledger page, persisted so revision round-trips restore context. */
+  readonly briefPage?: number
   readonly negativePreferences: string[]
   readonly usage: FoundationUsageTotals
   readonly usageLineages: FoundationUsageLineage[]
@@ -339,9 +466,19 @@ export interface FoundationInterviewV1 {
   readonly readinessRationale?: string
   readonly briefDraft?: FoundationBriefV1
   readonly confirmedBrief?: FoundationBriefV1
+  readonly evidenceArchive?: FoundationEvidenceArchiveV1
+  readonly briefHistory?: FoundationBriefV2[]
   readonly error?: string
   readonly createdAt: string
   readonly updatedAt: string
+}
+
+export interface FoundationInterviewV2 extends FoundationInterviewV1 {
+  readonly version: 2
+  readonly evidenceArchive: FoundationEvidenceArchiveV1
+  readonly briefDraft?: FoundationBriefV2
+  readonly confirmedBrief?: FoundationBriefV2
+  readonly briefHistory: FoundationBriefV2[]
 }
 
 export interface ChatMessage {

@@ -880,10 +880,14 @@ describe('AskQuestionPanel', () => {
     expect(confirmFusion).toBeEnabled()
     expect(confirmFusion).toHaveClass('ask-brief-action')
     fireEvent.click(screen.getByRole('button', { name: /关系蚀欲，每段关系断裂/ }))
+    fireEvent.change(screen.getByLabelText('补充选择理由'), {
+      target: { value: '保留因果链，但把代价延后到第二卷爆发。' },
+    })
     fireEvent.click(screen.getByRole('button', { name: /确认融合方案/ }))
     await waitFor(() => expect(onAnswer).toHaveBeenCalledWith({
       kind: 'option',
       optionId: 'fusion-a',
+      note: '保留因果链，但把代价延后到第二卷爆发。',
     }))
 
     fireEvent.click(screen.getByRole('tab', { name: /原始卡组 3/ }))
@@ -1323,7 +1327,7 @@ describe('FoundationBriefPanel', () => {
     )
 
     expect(screen.getByText('主角通过查证、宣判和注销对抗旧神权。')).toBeInTheDocument()
-    const previewTrigger = screen.getByRole('button', { name: '查看前提钩子的完整方案卡' })
+    const previewTrigger = screen.getByRole('button', { name: '查看第 01 项前提钩子的完整方案卡' })
     expect(previewTrigger).toHaveAttribute('aria-expanded', 'false')
     fireEvent.mouseEnter(previewTrigger)
     const preview = screen.getByRole('tooltip', { name: '前提钩子完整方案卡' })
@@ -1340,6 +1344,143 @@ describe('FoundationBriefPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /确认 Foundation Brief/ }))
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith({ kind: 'confirm-brief' }))
+  })
+
+  it('shows grounded comment evidence and blocks confirmation for unresolved author supplements', async () => {
+    const onCommand = vi.fn(async () => {})
+    const base = interview()
+    const { currentQuestion: _currentQuestion, ...baseWithoutQuestion } = base
+    void _currentQuestion
+    const artifact = {
+      artifactId: 'artifact-priest',
+      sequence: 1,
+      kind: 'source_message' as const,
+      revision: 1,
+      contentHash: 'b'.repeat(64),
+      capturedAt: '2026-08-02T00:00:00.000Z',
+      parentRefs: [],
+      authority: 'author' as const,
+      title: '作者消息',
+      content: '旧神父负责保管神籍注销册。',
+    }
+    const state: FoundationInterviewV1 = {
+      ...baseWithoutQuestion,
+      version: 2,
+      status: 'ready',
+      anchors: {
+        ...base.anchors,
+        premise_hook: {
+          key: 'premise_hook',
+          label: '前提钩子',
+          status: 'answered',
+          option: {
+            id: 'a',
+            label: '罪神注销令',
+            description: '查清真名与罪证后公开注销神籍。',
+            consequence: '每次注销都会逼近旧神父。',
+          },
+          reason: '第九张里的主教照旧。',
+        },
+        protagonist_core: {
+          key: 'protagonist_core',
+          label: '主角身份与欲望',
+          status: 'answered',
+          option: {
+            id: 'p',
+            label: '逃祭活牲',
+            description: '从祭典逃生后追查神籍。',
+            consequence: '旧神父持续追捕。',
+          },
+          reason: '神父就是之前聊天里的那个。',
+        },
+      },
+      evidenceArchive: {
+        version: 1,
+        completeness: 'complete',
+        artifacts: [artifact],
+        nextSequence: 2,
+      },
+      briefHistory: [],
+      interactionMode: {
+        kind: 'brief_review',
+        briefCreatedAt: '2026-08-02T00:00:01.000Z',
+        pendingAnchorKeys: [],
+      },
+      briefDraft: {
+        version: 2,
+        briefId: 'brief-1',
+        revision: 1,
+        basisFingerprint: 'basis-1',
+        reviewState: 'needs_review',
+        unresolvedCommentIds: ['anchor:premise_hook'],
+        createdAt: '2026-08-02T00:00:01.000Z',
+        sourceSummary: '来源摘要',
+        narrativeSummary: '连贯摘要',
+        anchors: [{
+          key: 'premise_hook',
+          label: '前提钩子',
+          status: 'answered',
+          value: '罪神注销令',
+          reason: '第九张里的主教照旧。',
+          commentResolution: {
+            commentId: 'anchor:premise_hook',
+            commentHash: 'a'.repeat(64),
+            authorCommentRaw: '第九张里的主教照旧。',
+            status: 'unresolved',
+            evidenceRefs: [],
+            unresolvedReason: '当前档案中没有第九张方案。',
+            resolvedAt: '2026-08-02T00:00:01.000Z',
+            model: { providerId: 'openai', modelSlug: 'gpt-5', cacheLineageId: 'cache-1' },
+          },
+        }, {
+          key: 'protagonist_core',
+          label: '主角身份与欲望',
+          status: 'answered',
+          value: '逃祭活牲',
+          reason: '神父就是之前聊天里的那个。',
+          commentResolution: {
+            commentId: 'anchor:protagonist_core',
+            commentHash: 'c'.repeat(64),
+            authorCommentRaw: '神父就是之前聊天里的那个。',
+            status: 'grounded',
+            interpretation: '指向旧神父。',
+            canonicalSupplement: '旧神父负责保管神籍注销册并追捕主角。',
+            evidenceRefs: [{
+              artifactId: artifact.artifactId,
+              revision: artifact.revision,
+              contentHash: artifact.contentHash,
+              excerptHash: 'd'.repeat(64),
+            }],
+            resolvedAt: '2026-08-02T00:00:01.000Z',
+            model: { providerId: 'openai', modelSlug: 'gpt-5', cacheLineageId: 'cache-1' },
+          },
+        }],
+        negativePreferences: [],
+        unresolved: [],
+      },
+    }
+
+    render(<FoundationBriefPanel
+      interview={state}
+      sending={false}
+      error={null}
+      onCommand={onCommand}
+    />)
+
+    expect(screen.getAllByText('待确认').length).toBeGreaterThan(0)
+    expect(screen.getByText('已检索')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /确认 Foundation Brief/ })).toBeDisabled()
+    fireEvent.mouseEnter(screen.getByRole('button', {
+      name: '查看第 02 项主角身份与欲望的完整方案卡',
+    }))
+    expect(await screen.findByText('旧神父负责保管神籍注销册并追捕主角。'))
+      .toBeInTheDocument()
+    expect(screen.getByText('旧神父负责保管神籍注销册。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '回改「前提钩子」' }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
+      kind: 'revise-anchor',
+      anchorKey: 'premise_hook',
+    }))
   })
 
   it('keeps revised anchors in review and refreshes the Brief only on explicit request', async () => {
@@ -1398,7 +1539,7 @@ describe('FoundationBriefPanel', () => {
     )
 
     expect(screen.getAllByText('待刷新').length).toBeGreaterThan(0)
-    expect(screen.getByText(/已回改 2 项/)).toHaveTextContent('前提钩子、主角身份与欲望')
+    expect(screen.getByText(/已更新 2 项/)).toHaveTextContent('前提钩子、主角身份与欲望')
     expect(screen.getByText('反向供奉')).toBeInTheDocument()
     expect(screen.getByText('维持供奉秩序的祭司')).toBeInTheDocument()
     expect(screen.queryByText('这是回改前的旧连贯摘要。')).not.toBeInTheDocument()
@@ -1406,5 +1547,74 @@ describe('FoundationBriefPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /更新 Foundation Brief/ }))
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith({ kind: 'generate-brief' }))
+  })
+
+  it('paginates supplemental questions after the eight anchors and persists the selected page', async () => {
+    const onCommand = vi.fn(async () => {})
+    const base = interview()
+    const { currentQuestion: _currentQuestion, ...withoutCurrentQuestion } = base
+    const anchors = Object.fromEntries(
+      Object.entries(base.anchors).map(([key, anchor], index) => [key, {
+        ...anchor,
+        status: 'answered' as const,
+        option: {
+          id: `option-${index + 1}`,
+          label: `方案 ${index + 1}`,
+          description: `方案 ${index + 1} 的完整正文`,
+          consequence: `方案 ${index + 1} 的长期代价`,
+        },
+      }]),
+    ) as FoundationInterviewV1['anchors']
+    const state: FoundationInterviewV1 = {
+      ...withoutCurrentQuestion,
+      status: 'ready',
+      anchors,
+      briefPage: 0,
+      supplementalQuestions: [{
+        id: 'supplemental-1',
+        question: '神权崩塌后，凡人社会由谁接管裁决？',
+        status: 'answered',
+        option: {
+          id: 'supplemental-option-1',
+          label: '巡回公议庭',
+          description: '由各地凡人代表轮值审理神权遗案。',
+          consequence: '裁决更公开，但地方利益会持续侵蚀统一规则。',
+        },
+        reason: '保留制度博弈，同时给后续卷留下地方冲突。',
+        createdAt: '2026-08-02T00:00:00.000Z',
+        updatedAt: '2026-08-02T00:00:00.000Z',
+      }],
+    }
+
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={onCommand}
+      />,
+    )
+
+    expect(screen.getByText('1 / 2')).toBeInTheDocument()
+    expect(screen.queryByText('巡回公议庭')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
+      kind: 'set-brief-page',
+      page: 1,
+    }))
+    expect(screen.getByText('2 / 2')).toBeInTheDocument()
+    expect(screen.getByText('09')).toBeInTheDocument()
+    expect(screen.getByText('巡回公议庭')).toBeInTheDocument()
+    expect(screen.getByText('神权崩塌后，凡人社会由谁接管裁决？')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '回改' }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
+      kind: 'revise-supplemental',
+      supplementalId: 'supplemental-1',
+    }))
+
+    fireEvent.click(screen.getByRole('button', { name: '追加问题' }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({ kind: 'ask-supplemental' }))
   })
 })

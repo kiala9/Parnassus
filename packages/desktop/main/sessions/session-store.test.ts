@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionStore } from './session-store'
 import type { ChatMessage, ChatSegment, Session, SessionEvent, SessionScope } from '../../shared/session'
+import { createFoundationBriefV2, createFoundationInterview } from './foundation-interview'
 
 describe('SessionStore', () => {
   let tmp: string
@@ -75,6 +76,152 @@ describe('SessionStore', () => {
   it('read returns null for unknown id', () => {
     const session = store.read({ id: 'session-doesnotexist-123456', scope: 'scratch' })
     expect(session).toBeNull()
+  })
+
+  it('runtime-validates and restores the V2 Foundation evidence checkpoint', () => {
+    const ref = store.createScratch({})
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const interview = createFoundationInterview({
+      messages: session.messages,
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    store.setFoundationInterview({ id: ref.id, scope: 'scratch', interview })
+
+    const restored = new SessionStore({ scratchRoot: scratchDir })
+      .read({ id: ref.id, scope: 'scratch' })
+    expect(restored?.foundationInterview).toMatchObject({
+      version: 2,
+      id: interview.id,
+      evidenceArchive: { version: 1, completeness: 'complete' },
+      briefHistory: [],
+    })
+  })
+
+  it('restores a V2 Brief marked needs_review without unresolved comments', () => {
+    const ref = store.createScratch({})
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const interview = createFoundationInterview({
+      messages: session.messages,
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const brief = createFoundationBriefV2(
+      interview,
+      { sourceSummary: '来源', narrativeSummary: '摘要' },
+      [],
+      'a'.repeat(64),
+    )
+    store.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: {
+        ...interview,
+        status: 'ready',
+        briefDraft: { ...brief, reviewState: 'needs_review' },
+      },
+    })
+
+    expect(new SessionStore({ scratchRoot: scratchDir })
+      .read({ id: ref.id, scope: 'scratch' })?.foundationInterview?.briefDraft)
+      .toMatchObject({ version: 2, reviewState: 'needs_review', unresolvedCommentIds: [] })
+  })
+
+  it('fails closed when a persisted V2 Brief omits a nonempty comment resolution', () => {
+    const ref = store.createScratch({})
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const interview = createFoundationInterview({
+      messages: session.messages,
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const decided = {
+      ...interview,
+      anchors: {
+        ...interview.anchors,
+        premise_hook: {
+          ...interview.anchors.premise_hook,
+          status: 'custom' as const,
+          customText: '调查神籍司',
+          reason: '沿用前面调查味重的方案',
+        },
+      },
+    }
+    const invalidBrief = createFoundationBriefV2(
+      decided,
+      { sourceSummary: '来源', narrativeSummary: '摘要' },
+      [],
+      'b'.repeat(64),
+    )
+    store.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: { ...decided, status: 'ready', briefDraft: invalidBrief },
+    })
+
+    expect(new SessionStore({ scratchRoot: scratchDir })
+      .read({ id: ref.id, scope: 'scratch' })).toBeNull()
+  })
+
+  it('fails closed instead of raw-casting a corrupt Foundation evidence archive', () => {
+    const ref = store.createScratch({})
+    const path = join(scratchDir, `${ref.id}.json`)
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+    raw['foundationInterview'] = {
+      version: 2,
+      id: 'foundation-corrupt',
+      status: 'ready',
+      sourceSnapshot: [],
+      sourceHash: 'hash',
+      sourceMessageIds: [],
+      model: { providerId: 'codex', modelSlug: 'gpt-5.6' },
+      cacheLineageId: 'cache-corrupt',
+      anchors: {},
+      negativePreferences: [],
+      usage: {},
+      usageLineages: [],
+      evidenceArchive: {
+        version: 1,
+        completeness: 'complete',
+        nextSequence: 2,
+        artifacts: [{ artifactId: 'forged-without-hash' }],
+      },
+      briefHistory: [],
+      createdAt: '2026-08-02T00:00:00.000Z',
+      updatedAt: '2026-08-02T00:00:00.000Z',
+    }
+    writeFileSync(path, JSON.stringify(raw), 'utf8')
+    expect(store.read({ id: ref.id, scope: 'scratch' })).toBeNull()
+  })
+
+  it('fails closed when persisted evidence content no longer matches its host hash', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: '旧神父负责保管神籍注销册。',
+      assistantText: '先把这条材料归档。',
+    })
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    store.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: createFoundationInterview({
+        messages: session.messages,
+        providerId: 'codex',
+        modelSlug: 'gpt-5.6',
+      }),
+    })
+    const path = join(scratchDir, `${ref.id}.json`)
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as {
+      foundationInterview: {
+        evidenceArchive: { artifacts: Array<{ content: string }> }
+      }
+    }
+    raw.foundationInterview.evidenceArchive.artifacts[0]!.content = '被篡改的证据正文'
+    writeFileSync(path, JSON.stringify(raw), 'utf8')
+
+    expect(store.read({ id: ref.id, scope: 'scratch' })).toBeNull()
   })
 
   it('appendMessages adds user + assistant msgs, fires title autogen on first user msg', () => {

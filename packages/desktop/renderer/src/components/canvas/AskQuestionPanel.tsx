@@ -4,6 +4,9 @@ import type {
   AskQuestionResponse,
   AskQuestionSegment,
   FoundationAnchorKey,
+  FoundationBriefSupplemental,
+  FoundationCommentResolution,
+  FoundationEvidenceArtifact,
   FoundationFusionDraft,
   FoundationFusionStrategy,
   FoundationInterviewV1,
@@ -743,26 +746,47 @@ export interface FoundationBriefPanelProps {
 }
 
 interface FoundationBriefAnchorRow {
-  key: FoundationAnchorKey
+  key: string
+  anchorKey?: FoundationAnchorKey
+  supplementalId?: string
   label: string
   value: string
-  reason: string | undefined
+  summary: string | undefined
   previewNumber: string
   previewTitle: string
   previewDescription: string
   previewConsequence: string | undefined
   previewComment: string | undefined
+  commentResolution: FoundationCommentResolution | undefined
+  previewEvidence: FoundationEvidenceArtifact[]
+}
+
+function commentResolutionLabel(
+  resolution: FoundationCommentResolution | undefined,
+): string | undefined {
+  if (!resolution) return undefined
+  if (resolution.status === 'grounded') return '已检索'
+  if (resolution.status === 'self_contained') return '本地理解'
+  return '待确认'
+}
+
+function foundationOptionDecisionValue(option: AskQuestionSegment['options'][number]): string {
+  return [
+    option.label,
+    `方案正文：${option.description}`,
+    ...(option.consequence ? [`长期影响/代价：${option.consequence}`] : []),
+  ].join('\n')
 }
 
 interface FoundationBriefPreviewState {
-  anchorKey: FoundationAnchorKey
+  rowKey: string
   left: number
   top: number
   width: number
   maxHeight: number
 }
 
-function foundationBriefPreviewPlacement(target: HTMLElement): Omit<FoundationBriefPreviewState, 'anchorKey'> {
+function foundationBriefPreviewPlacement(target: HTMLElement): Omit<FoundationBriefPreviewState, 'rowKey'> {
   const gutter = 12
   const gap = 10
   const width = Math.min(370, Math.max(240, window.innerWidth - gutter * 2))
@@ -1114,7 +1138,7 @@ export function AskQuestionPanel({
       await onAnswer({
         kind: 'option',
         optionId: selected.id,
-        ...(alternativeMode !== 'fusion' && note.trim() ? { note: note.trim() } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}),
       })
       return
     }
@@ -1569,8 +1593,8 @@ export function AskQuestionPanel({
                   <textarea
                     value={note}
                     disabled={generationBusy}
-                    aria-label={selectedOriginal ? '补充选择理由' : '自定义答案'}
-                    placeholder={selectedOriginal
+                    aria-label={selected ? '补充选择理由' : '自定义答案'}
+                    placeholder={selected
                       ? '补充选择理由，或写出希望合并、保留的部分……'
                       : '直接写你的答案，原文会写入决定账本……'}
                     onChange={(event) => setNote(event.target.value)}
@@ -1655,6 +1679,22 @@ export function AskQuestionPanel({
                       onChange={(event) => updateFusionInstruction(event.target.value)}
                     />
                   </label>
+
+                  {fusionDeck === 'fusion' && selectedFusion && (
+                    <label className="ask-fusion-field ask-fusion-instruction">
+                      <span className="ask-fusion-field-label">
+                        <span>补充选择理由</span>
+                        <small>{note.trim() ? '已填写 · 原文写入决定账本' : '可选 · 作为作者补充决定保存'}</small>
+                      </span>
+                      <textarea
+                        value={note}
+                        disabled={generationBusy}
+                        aria-label="补充选择理由"
+                        placeholder="补充为什么选择这张融合卡，或说明后续应保留、调整的部分……"
+                        onChange={(event) => setNote(event.target.value)}
+                      />
+                    </label>
+                  )}
 
                   <div className="ask-fusion-actions">
                     <span className="ask-fusion-call-note">
@@ -1877,10 +1917,39 @@ export function FoundationBriefPanel({
   const pendingAnchorKeys = interview.interactionMode?.kind === 'brief_review'
     ? interview.interactionMode.pendingAnchorKeys
     : []
-  const briefNeedsRefresh = Boolean(brief && pendingAnchorKeys.length > 0)
+  const currentSupplemental: FoundationBriefSupplemental[] = (interview.supplementalQuestions ?? []).map((decision) => ({
+    id: decision.id,
+    question: decision.question,
+    status: decision.status,
+    value: decision.status === 'answered' && decision.option
+      ? foundationOptionDecisionValue(decision.option)
+      : decision.status === 'custom'
+        ? decision.customText ?? ''
+        : '暂时跳过',
+    ...(decision.reason ? { reason: decision.reason } : {}),
+    ...(decision.fusion ? { fusion: decision.fusion } : {}),
+  }))
+  const briefSupplemental = brief?.supplementalQuestions ?? []
+  const pendingSupplementalCount = currentSupplemental.filter((current) => {
+    const saved = briefSupplemental.find((candidate) => candidate.id === current.id)
+    if (!saved) return true
+    const { commentResolution: _resolution, ...comparable } = saved
+    void _resolution
+    return JSON.stringify(current) !== JSON.stringify(comparable)
+  }).length
+  const briefNeedsRefresh = Boolean(
+    brief && (
+      pendingAnchorKeys.length > 0
+      || pendingSupplementalCount > 0
+      || (brief.version === 2
+        && brief.reviewState === 'needs_review'
+        && (brief.unresolvedCommentIds?.length ?? 0) === 0)
+    ),
+  )
   const previewId = useId()
   const previewCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [preview, setPreview] = useState<FoundationBriefPreviewState | null>(null)
+  const [briefPage, setBriefPage] = useState(interview.briefPage ?? 0)
   const restart = async () => {
     if (!window.confirm('将清空本轮选择，并以当前 Scratch 材料建立新的来源快照和缓存 lineage。继续吗？')) return
     await onCommand({ kind: 'restart', confirmed: true })
@@ -1895,17 +1964,18 @@ export function FoundationBriefPanel({
         briefAnchor: undefined,
       })))
     .map(({ decision, briefAnchor }, index) => {
-      const value = briefAnchor?.value
-        ?? decision.option?.label
+      const value = decision.option?.label
         ?? decision.customText
+        ?? briefAnchor?.value
         ?? (decision.status === 'na' ? 'N/A' : decision.status)
       const custom = decision.customText?.trim()
       const isNa = decision.status === 'na'
       return {
         key: decision.key,
+        anchorKey: decision.key,
         label: decision.label,
         value,
-        reason: decision.reason ?? briefAnchor?.reason,
+        summary: decision.reason ?? briefAnchor?.reason,
         previewNumber: `${decision.fusion || briefAnchor?.fusion ? 'F-' : ''}${String(index + 1).padStart(2, '0')}`,
         previewTitle: decision.option?.label
           ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value),
@@ -1914,19 +1984,62 @@ export function FoundationBriefPanel({
           ?? (isNa ? '该锚点已明确标记为不适用。' : briefAnchor?.value ?? value),
         previewConsequence: decision.option?.consequence,
         previewComment: decision.reason ?? briefAnchor?.reason,
+        commentResolution: briefAnchor?.commentResolution,
+        previewEvidence: (briefAnchor?.commentResolution?.evidenceRefs ?? []).flatMap((ref) => {
+          const artifact = interview.evidenceArchive?.artifacts
+            .find((candidate) => candidate.artifactId === ref.artifactId)
+          return artifact ? [artifact] : []
+        }),
       }
     })
+  const supplementalRows: FoundationBriefAnchorRow[] = (
+    brief && !briefNeedsRefresh ? briefSupplemental : currentSupplemental
+  ).map((briefQuestion, index) => {
+    const decision = (interview.supplementalQuestions ?? [])
+      .find((candidate) => candidate.id === briefQuestion.id)
+    const custom = decision?.customText?.trim()
+    const value = decision?.option?.label
+      || custom
+      || (decision?.status === 'skipped' ? '暂时跳过' : undefined)
+      || briefQuestion.value
+      || '暂时跳过'
+    return {
+      key: `supplemental:${briefQuestion.id}`,
+      supplementalId: briefQuestion.id,
+      label: '补充追问',
+      value,
+      summary: briefQuestion.question,
+      previewNumber: `${decision?.fusion || briefQuestion.fusion ? 'F-' : ''}${String(9 + index).padStart(2, '0')}`,
+      previewTitle: decision?.option?.label
+        ?? (custom ? '作者自定义方案' : decision?.status === 'skipped' ? '暂时跳过' : value),
+      previewDescription: decision?.option?.description
+        ?? custom
+        ?? value,
+      previewConsequence: decision?.option?.consequence,
+      previewComment: decision?.reason ?? briefQuestion.reason,
+      commentResolution: briefQuestion.commentResolution,
+      previewEvidence: (briefQuestion.commentResolution?.evidenceRefs ?? []).flatMap((ref) => {
+        const artifact = interview.evidenceArchive?.artifacts
+          .find((candidate) => candidate.artifactId === ref.artifactId)
+        return artifact ? [artifact] : []
+      }),
+    }
+  })
+  const ledgerRows = [...anchorRows, ...supplementalRows]
+  const pageCount = Math.max(1, Math.ceil(ledgerRows.length / 8))
+  const activePage = Math.min(briefPage, pageCount - 1)
+  const pageRows = ledgerRows.slice(activePage * 8, activePage * 8 + 8)
   const activePreview = preview
-    ? anchorRows.find((anchor) => anchor.key === preview.anchorKey)
+    ? ledgerRows.find((row) => row.key === preview.rowKey)
     : undefined
   const clearPreviewCloseTimer = () => {
     if (!previewCloseTimer.current) return
     clearTimeout(previewCloseTimer.current)
     previewCloseTimer.current = null
   }
-  const openPreview = (anchorKey: FoundationAnchorKey, target: HTMLElement) => {
+  const openPreview = (rowKey: string, target: HTMLElement) => {
     clearPreviewCloseTimer()
-    setPreview({ anchorKey, ...foundationBriefPreviewPlacement(target) })
+    setPreview({ rowKey, ...foundationBriefPreviewPlacement(target) })
   }
   const closePreview = () => {
     clearPreviewCloseTimer()
@@ -1943,6 +2056,10 @@ export function FoundationBriefPanel({
   useEffect(() => () => clearPreviewCloseTimer(), [])
 
   useEffect(() => {
+    setBriefPage(Math.min(interview.briefPage ?? 0, pageCount - 1))
+  }, [interview.briefPage, pageCount])
+
+  useEffect(() => {
     if (!preview) return undefined
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') closePreview()
@@ -1954,6 +2071,37 @@ export function FoundationBriefPanel({
   const resolvedCount = Object.values(interview.anchors).filter((anchor) =>
     anchor.status === 'answered' || anchor.status === 'custom' || anchor.status === 'na')
     .length
+  const pendingLedgerCount = pendingAnchorKeys.length + pendingSupplementalCount
+  const unresolvedCommentIds = brief?.version === 2
+    ? brief.unresolvedCommentIds ?? []
+    : []
+  const unresolvedCommentRows = ledgerRows.filter((row) => {
+    const commentId = row.anchorKey
+      ? `anchor:${row.anchorKey}`
+      : row.supplementalId
+        ? `supplemental:${row.supplementalId}`
+        : ''
+    return unresolvedCommentIds.includes(commentId)
+  })
+  const pendingLedgerLabels = [
+    ...pendingAnchorKeys.map((key) => interview.anchors[key].label),
+    ...currentSupplemental.flatMap((current, index) => {
+        const saved = briefSupplemental.find((candidate) => candidate.id === current.id)
+        if (!saved) return [`补充追问 ${String(9 + index).padStart(2, '0')}`]
+        const { commentResolution: _resolution, ...comparable } = saved
+        void _resolution
+        return JSON.stringify(current) !== JSON.stringify(comparable)
+          ? [`补充追问 ${String(9 + index).padStart(2, '0')}`]
+          : []
+      }),
+  ]
+  const changeBriefPage = (nextPage: number) => {
+    const clamped = Math.max(0, Math.min(nextPage, pageCount - 1))
+    if (clamped === activePage) return
+    setPreview(null)
+    setBriefPage(clamped)
+    void onCommand({ kind: 'set-brief-page', page: clamped })
+  }
 
   return (
     <section className="ask-panel ask-brief-panel" aria-label="Foundation Brief">
@@ -1985,14 +2133,12 @@ export function FoundationBriefPanel({
             </div>
             <h2 className="ask-brief-headline">
               {briefNeedsRefresh
-                ? '锚点已经更新，先完成联动复核'
+                ? '立项账本已经更新，先完成联动复核'
                 : brief ? '锚点已经收束为立项摘要' : '锚点已经足以收束为立项摘要'}
             </h2>
             <p className="ask-brief-copy">
               {briefNeedsRefresh
-                ? `已回改 ${pendingAnchorKeys.length} 项（${pendingAnchorKeys
-                    .map((key) => interview.anchors[key].label)
-                    .join('、')}）。旧摘要已冻结；可继续回改其他锚点，完成后统一刷新一次。`
+                ? `已更新 ${pendingLedgerCount} 项（${pendingLedgerLabels.join('、')}）。旧摘要已冻结；可继续回改或追加问题，完成后统一刷新一次。`
                 : brief?.sourceSummary ?? interview.readinessRationale}
             </p>
             {brief && !briefNeedsRefresh && (
@@ -2007,30 +2153,66 @@ export function FoundationBriefPanel({
             <div className="ask-brief-ledger">
               <div className="ask-brief-ledger-head">
                 <span>锚点闭环 · Anchor Ledger</span>
-                <span>
-                  {resolvedCount} / 8 已定 · {briefNeedsRefresh
-                    ? `${pendingAnchorKeys.length} 项待写入摘要`
-                    : '点回改可返回重问'}
+                <span className="ask-brief-ledger-meta">
+                  <span className="ask-brief-ledger-summary">
+                    {resolvedCount} / 8 已定 · {briefNeedsRefresh
+                      ? `${pendingLedgerCount} 项待写入摘要`
+                      : supplementalRows.length > 0
+                        ? `补充追问 ${supplementalRows.length}`
+                        : '点回改可返回重问'}
+                  </span>
+                  {pageCount > 1 && (
+                    <span className="ask-brief-pager" aria-label="立项账本分页">
+                      <button
+                        type="button"
+                        className="ask-brief-page-button is-previous"
+                        aria-label="上一页"
+                        disabled={activePage === 0}
+                        onClick={() => changeBriefPage(activePage - 1)}
+                      >
+                        <IconChevronRight size={11} aria-hidden="true" />
+                      </button>
+                      <span className="ask-brief-page-indicator" aria-live="polite">
+                        {activePage + 1} / {pageCount}
+                      </span>
+                      <button
+                        type="button"
+                        className="ask-brief-page-button"
+                        aria-label="下一页"
+                        disabled={activePage === pageCount - 1}
+                        onClick={() => changeBriefPage(activePage + 1)}
+                      >
+                        <IconChevronRight size={11} aria-hidden="true" />
+                      </button>
+                    </span>
+                  )}
                 </span>
               </div>
               <div className="ask-brief-anchors">
-                {anchorRows.map((anchor, index) => (
+                {pageRows.map((anchor, index) => (
                   <article key={anchor.key} className="ask-brief-anchor">
                     <span className="ask-brief-anchor-num">
-                      {String(index + 1).padStart(2, '0')}
+                      {String(activePage * 8 + index + 1).padStart(2, '0')}
                     </span>
                     <span className="ask-brief-anchor-copy">
                       <em>{anchor.label}</em>
                       <strong>{anchor.value}</strong>
-                      {anchor.reason && <small>{anchor.reason}</small>}
+                      {anchor.summary && <small>{anchor.summary}</small>}
                     </span>
                     <span className="ask-brief-anchor-actions">
+                      {commentResolutionLabel(anchor.commentResolution) && (
+                        <span
+                          className={`ask-brief-comment-state is-${anchor.commentResolution!.status}`}
+                        >
+                          {commentResolutionLabel(anchor.commentResolution)}
+                        </span>
+                      )}
                       <button
                         type="button"
                         className="ask-brief-anchor-info"
-                        aria-label={`查看${anchor.label}的完整方案卡`}
+                        aria-label={`查看第 ${String(activePage * 8 + index + 1).padStart(2, '0')} 项${anchor.label}的完整方案卡`}
                         aria-controls={`${previewId}-${anchor.key}`}
-                        aria-expanded={preview?.anchorKey === anchor.key}
+                        aria-expanded={preview?.rowKey === anchor.key}
                         onMouseEnter={(event) => openPreview(anchor.key, event.currentTarget)}
                         onMouseLeave={queuePreviewClose}
                         onFocus={(event) => openPreview(anchor.key, event.currentTarget)}
@@ -2043,7 +2225,9 @@ export function FoundationBriefPanel({
                         type="button"
                         className="ask-brief-anchor-revise"
                         disabled={sending}
-                        onClick={() => void onCommand({ kind: 'revise-anchor', anchorKey: anchor.key })}
+                        onClick={() => void onCommand(anchor.anchorKey
+                          ? { kind: 'revise-anchor', anchorKey: anchor.anchorKey }
+                          : { kind: 'revise-supplemental', supplementalId: anchor.supplementalId! })}
                       >
                         回改
                       </button>
@@ -2085,6 +2269,27 @@ export function FoundationBriefPanel({
                   <em>补充 Comment</em>
                   {activePreview.previewComment ?? '未补充。'}
                 </span>
+                {activePreview.commentResolution && (
+                  <span className={`ask-option-comment-resolution is-${activePreview.commentResolution.status}`}>
+                    <em>解析结果 · {commentResolutionLabel(activePreview.commentResolution)}</em>
+                    {activePreview.commentResolution.status === 'unresolved'
+                      ? activePreview.commentResolution.unresolvedReason ?? '现有证据不足，需作者回改确认。'
+                      : activePreview.commentResolution.canonicalSupplement
+                        ?? activePreview.commentResolution.interpretation
+                        ?? '已完成解析。'}
+                  </span>
+                )}
+                {activePreview.previewEvidence.length > 0 && (
+                  <span className="ask-option-evidence-list">
+                    <em>引用证据 Evidence</em>
+                    {activePreview.previewEvidence.map((artifact) => (
+                      <span key={artifact.artifactId} className="ask-option-evidence-card">
+                        <b>{artifact.title ?? artifact.kind}</b>
+                        <small>{artifact.content}</small>
+                      </span>
+                    ))}
+                  </span>
+                )}
               </article>,
               document.body,
             )}
@@ -2092,6 +2297,23 @@ export function FoundationBriefPanel({
               <p className="ask-unresolved">
                 未决项：{brief.unresolved.map((key) => interview.anchors[key].label).join('、')}
               </p>
+            )}
+            {unresolvedCommentRows.length > 0 && (
+              <div className="ask-unresolved ask-unresolved-comments">
+                <span>以下作者补充尚未落证，确认与转书已暂停：</span>
+                {unresolvedCommentRows.map((row) => (
+                  <button
+                    key={row.key}
+                    type="button"
+                    disabled={sending}
+                    onClick={() => void onCommand(row.anchorKey
+                      ? { kind: 'revise-anchor', anchorKey: row.anchorKey }
+                      : { kind: 'revise-supplemental', supplementalId: row.supplementalId! })}
+                  >
+                    回改「{row.label}」
+                  </button>
+                ))}
+              </div>
             )}
           </section>
 
@@ -2110,13 +2332,18 @@ export function FoundationBriefPanel({
               : brief ? <>摘要 <b>待确认</b></> : <>闭环 <b>可生成</b></>}
           </span>
           <span>锚点 <b>{resolvedCount} / 8</b></span>
+          {supplementalRows.length > 0 && (
+            <span>追问 <b>{supplementalRows.length}</b></span>
+          )}
         </div>
         <div className="ask-footer-secondary">
-          {!brief && (
-            <button type="button" disabled={sending} onClick={() => void onCommand({ kind: 'resume' })}>
-              继续追问
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={sending || resolvedCount < 8}
+            onClick={() => void onCommand({ kind: 'ask-supplemental' })}
+          >
+            追加问题
+          </button>
           <button type="button" disabled={sending} onClick={() => void restart()}>
             以当前材料重新开始
           </button>
@@ -2125,7 +2352,7 @@ export function FoundationBriefPanel({
           <button
             type="button"
             className="ask-confirm-btn ask-brief-action"
-            disabled={sending}
+            disabled={sending || unresolvedCommentRows.length > 0}
             aria-busy={sending}
             onClick={() => void onCommand({ kind: 'confirm-brief' })}
           >

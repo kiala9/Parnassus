@@ -59,6 +59,7 @@ import {
 } from '@muses/writing-agents'
 import type {
   BookSummary,
+  FoundationBriefBookRef,
   IpcRequest,
 } from '../../shared/ipc-contract'
 import { providerStore } from '../providers/provider-store'
@@ -208,6 +209,7 @@ interface BookMetadata {
   synopsis?: string
   synopsisState?: SynopsisState
   brief?: string
+  foundationBriefRef?: FoundationBriefBookRef
   createdAt?: string
 }
 
@@ -935,6 +937,9 @@ class DefaultBookManager implements BookManager {
       synopsis,
       synopsisState,
       ...(input.brief !== undefined ? { brief: input.brief } : {}),
+      ...(input.foundationBriefRef !== undefined
+        ? { foundationBriefRef: input.foundationBriefRef }
+        : {}),
       createdAt,
     }
 
@@ -1223,6 +1228,30 @@ function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {
       throw invalidBookJson(bookJsonPath)
     }
     metadata.brief = parsed['brief']
+  }
+  if (parsed['foundationBriefRef'] !== undefined) {
+    const ref = parsed['foundationBriefRef']
+    if (typeof ref !== 'object' || ref === null || Array.isArray(ref)) {
+      throw invalidBookJson(bookJsonPath)
+    }
+    const record = ref as Record<string, unknown>
+    if (
+      typeof record['sessionId'] !== 'string'
+      || typeof record['interviewId'] !== 'string'
+      || typeof record['briefId'] !== 'string'
+      || typeof record['revision'] !== 'number'
+      || !Number.isInteger(record['revision'])
+      || typeof record['basisFingerprint'] !== 'string'
+    ) {
+      throw invalidBookJson(bookJsonPath)
+    }
+    metadata.foundationBriefRef = {
+      sessionId: record['sessionId'],
+      interviewId: record['interviewId'],
+      briefId: record['briefId'],
+      revision: record['revision'],
+      basisFingerprint: record['basisFingerprint'],
+    }
   }
   if (parsed['synopsis'] !== undefined) {
     if (typeof parsed['synopsis'] !== 'string') {
