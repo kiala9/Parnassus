@@ -589,7 +589,7 @@
   border: 1px solid var(--border-default);
   border-radius: var(--r-xs);
   color: var(--text-2);
-  background: var(--glass-bg-head);
+  background: color-mix(in srgb, var(--color-panel) 90%, transparent);
   -webkit-backdrop-filter: var(--glass-filter-overlay);
   backdrop-filter: var(--glass-filter-overlay);
   box-shadow: var(--shadow-md);
