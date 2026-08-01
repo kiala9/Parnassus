@@ -1131,4 +1131,70 @@ describe('FoundationBriefPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /确认 Foundation Brief/ }))
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith({ kind: 'confirm-brief' }))
   })
+
+  it('keeps revised anchors in review and refreshes the Brief only on explicit request', async () => {
+    const onCommand = vi.fn(async () => {})
+    const base = interview()
+    const state: FoundationInterviewV1 = {
+      ...base,
+      status: 'ready',
+      interactionMode: {
+        kind: 'brief_review',
+        briefCreatedAt: '2026-07-30T00:00:00.000Z',
+        pendingAnchorKeys: ['premise_hook', 'protagonist_core'],
+      },
+      anchors: {
+        ...base.anchors,
+        premise_hook: {
+          key: 'premise_hook',
+          label: '前提钩子',
+          status: 'answered',
+          option: {
+            id: 'premise-b',
+            label: '反向供奉',
+            description: '让神依赖人类',
+          },
+        },
+        protagonist_core: {
+          key: 'protagonist_core',
+          label: '主角身份与欲望',
+          status: 'custom',
+          customText: '维持供奉秩序的祭司',
+        },
+      },
+      briefDraft: {
+        version: 1,
+        createdAt: '2026-07-30T00:00:00.000Z',
+        sourceSummary: '这是回改前的旧材料摘要。',
+        narrativeSummary: '这是回改前的旧连贯摘要。',
+        anchors: [{
+          key: 'premise_hook',
+          label: '前提钩子',
+          status: 'answered',
+          value: '罪神注销令',
+        }],
+        negativePreferences: [],
+        unresolved: [],
+      },
+    }
+
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={onCommand}
+      />,
+    )
+
+    expect(screen.getAllByText('待刷新').length).toBeGreaterThan(0)
+    expect(screen.getByText(/已回改 2 项/)).toHaveTextContent('前提钩子、主角身份与欲望')
+    expect(screen.getByText('反向供奉')).toBeInTheDocument()
+    expect(screen.getByText('维持供奉秩序的祭司')).toBeInTheDocument()
+    expect(screen.queryByText('这是回改前的旧连贯摘要。')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /确认 Foundation Brief/ })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /更新 Foundation Brief/ }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({ kind: 'generate-brief' }))
+  })
 })

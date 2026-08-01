@@ -1798,11 +1798,15 @@ export function FoundationBriefPanel({
   onCommand,
 }: FoundationBriefPanelProps) {
   const brief = interview.briefDraft
+  const pendingAnchorKeys = interview.interactionMode?.kind === 'brief_review'
+    ? interview.interactionMode.pendingAnchorKeys
+    : []
+  const briefNeedsRefresh = Boolean(brief && pendingAnchorKeys.length > 0)
   const restart = async () => {
     if (!window.confirm('将清空本轮选择，并以当前 Scratch 材料建立新的来源快照和缓存 lineage。继续吗？')) return
     await onCommand({ kind: 'restart', confirmed: true })
   }
-  const anchorRows = brief
+  const anchorRows = brief && !briefNeedsRefresh
     ? brief.anchors.map((anchor) => ({
         key: anchor.key,
         label: anchor.label,
@@ -1827,7 +1831,9 @@ export function FoundationBriefPanel({
         <span className="ask-panel-kicker">Foundation Brief</span>
         <div className="ask-panel-anchor">
           <strong>立项摘要</strong>
-          <span className="ask-verdict-chip">{brief ? '待确认' : '可立项'}</span>
+          <span className="ask-verdict-chip">
+            {briefNeedsRefresh ? '待刷新' : brief ? '待确认' : '可立项'}
+          </span>
         </div>
         <div className="ask-header-actions">
           <button
@@ -1848,12 +1854,18 @@ export function FoundationBriefPanel({
               <span>Synthesis · 闭环判定</span>
             </div>
             <h2 className="ask-brief-headline">
-              {brief ? '锚点已经收束为立项摘要' : '锚点已经足以收束为立项摘要'}
+              {briefNeedsRefresh
+                ? '锚点已经更新，先完成联动复核'
+                : brief ? '锚点已经收束为立项摘要' : '锚点已经足以收束为立项摘要'}
             </h2>
             <p className="ask-brief-copy">
-              {brief?.sourceSummary ?? interview.readinessRationale}
+              {briefNeedsRefresh
+                ? `已回改 ${pendingAnchorKeys.length} 项（${pendingAnchorKeys
+                    .map((key) => interview.anchors[key].label)
+                    .join('、')}）。旧摘要已冻结；可继续回改其他锚点，完成后统一刷新一次。`
+                : brief?.sourceSummary ?? interview.readinessRationale}
             </p>
-            {brief && (
+            {brief && !briefNeedsRefresh && (
               <div className="ask-brief-narrative">
                 <span>连贯立项摘要</span>
                 <p>{brief.narrativeSummary}</p>
@@ -1865,7 +1877,11 @@ export function FoundationBriefPanel({
             <div className="ask-brief-ledger">
               <div className="ask-brief-ledger-head">
                 <span>锚点闭环 · Anchor Ledger</span>
-                <span>{resolvedCount} / 8 已定 · 点回改可返回重问</span>
+                <span>
+                  {resolvedCount} / 8 已定 · {briefNeedsRefresh
+                    ? `${pendingAnchorKeys.length} 项待写入摘要`
+                    : '点回改可返回重问'}
+                </span>
               </div>
               <div className="ask-brief-anchors">
                 {anchorRows.map((anchor, index) => (
@@ -1906,7 +1922,9 @@ export function FoundationBriefPanel({
       <footer className="ask-panel-footer">
         <div className="ask-footer-status">
           <span>
-            {brief ? <>摘要 <b>待确认</b></> : <>闭环 <b>可生成</b></>}
+            {briefNeedsRefresh
+              ? <>摘要 <b>待刷新</b></>
+              : brief ? <>摘要 <b>待确认</b></> : <>闭环 <b>可生成</b></>}
           </span>
           <span>锚点 <b>{resolvedCount} / 8</b></span>
         </div>
@@ -1920,7 +1938,7 @@ export function FoundationBriefPanel({
             以当前材料重新开始
           </button>
         </div>
-        {brief ? (
+        {brief && !briefNeedsRefresh ? (
           <button
             type="button"
             className="ask-confirm-btn ask-brief-action"
@@ -1945,7 +1963,9 @@ export function FoundationBriefPanel({
             <span className="ask-brief-action-mark" aria-hidden="true">
               <IconSparkle size={13} />
             </span>
-            <span>{sending ? '生成中…' : '生成 Foundation Brief'}</span>
+            <span>
+              {sending ? '生成中…' : briefNeedsRefresh ? '更新 Foundation Brief' : '生成 Foundation Brief'}
+            </span>
             <IconChevronRight className="ask-brief-action-arrow" size={13} aria-hidden="true" />
           </button>
         )}

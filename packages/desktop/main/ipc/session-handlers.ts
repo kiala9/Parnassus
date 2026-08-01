@@ -73,6 +73,7 @@ import type {
   AskQuestionOption,
   AskQuestionResponse,
   FoundationAnchorKey,
+  FoundationAnchorStatus,
   FoundationFusionCandidate,
   FoundationFusionDraft,
   FoundationFusionGeneration,
@@ -431,10 +432,96 @@ function withoutFoundationBrief(
   return withoutBrief
 }
 
+type FoundationInteractionMode = NonNullable<FoundationInterviewV1['interactionMode']>
+type FoundationBriefReviewMode = Extract<FoundationInteractionMode, { kind: 'brief_review' }>
+type FoundationBriefRevisionMode = Extract<FoundationInteractionMode, { kind: 'brief_revision' }>
+type FoundationQuestionMode = Exclude<FoundationInteractionMode, FoundationBriefReviewMode>
+
+function pendingBriefAnchorKeys(interview: FoundationInterviewV1): FoundationAnchorKey[] {
+  const mode = interview.interactionMode
+  if (mode?.kind !== 'brief_review' && mode?.kind !== 'brief_revision') return []
+  return [...(mode.pendingAnchorKeys ?? [])]
+}
+
+function appendPendingBriefAnchor(
+  pending: readonly FoundationAnchorKey[],
+  anchorKey: FoundationAnchorKey,
+): FoundationAnchorKey[] {
+  return pending.includes(anchorKey) ? [...pending] : [...pending, anchorKey]
+}
+
+function prepareFoundationBriefReview(
+  interview: FoundationInterviewV1,
+  mode: FoundationBriefRevisionMode,
+): FoundationInterviewV1 {
+  const {
+    currentQuestion: _currentQuestion,
+    confirmedBrief: _confirmedBrief,
+    readinessRationale: _readinessRationale,
+    error: _error,
+    ...reviewable
+  } = interview
+  void _currentQuestion
+  void _confirmedBrief
+  void _readinessRationale
+  void _error
+  return {
+    ...reviewable,
+    interactionMode: {
+      kind: 'brief_review',
+      briefCreatedAt: mode.briefCreatedAt,
+      pendingAnchorKeys: appendPendingBriefAnchor(
+        mode.pendingAnchorKeys ?? [],
+        mode.anchorKey,
+      ),
+    },
+    status: 'ready',
+    updatedAt: new Date().toISOString(),
+  }
+}
+
+function foundationBriefNeedsRefresh(interview: FoundationInterviewV1): boolean {
+  const brief = interview.briefDraft
+  if (!brief) return true
+  if (pendingBriefAnchorKeys(interview).length > 0) return true
+  const current = createFoundationBrief(interview, {
+    sourceSummary: brief.sourceSummary,
+    narrativeSummary: brief.narrativeSummary,
+  })
+  return JSON.stringify({
+    anchors: current.anchors,
+    negativePreferences: current.negativePreferences,
+    unresolved: current.unresolved,
+  }) !== JSON.stringify({
+    anchors: brief.anchors,
+    negativePreferences: brief.negativePreferences,
+    unresolved: brief.unresolved,
+  })
+}
+
 function foundationInteractionModeForQuestion(
   interview: FoundationInterviewV1,
   segment: Pick<AskQuestionSegment, 'anchorKey'>,
-): NonNullable<FoundationInterviewV1['interactionMode']> {
+): FoundationQuestionMode {
+  if (interview.interactionMode?.kind === 'brief_review') {
+    if (
+      interview.briefDraft
+      && segment.anchorKey
+      && interview.anchors[segment.anchorKey].status === 'needs_review'
+    ) {
+      const returnStatus = interview.briefDraft.anchors.find(
+        (anchor) => anchor.key === segment.anchorKey,
+      )?.status
+      return {
+        kind: 'brief_revision',
+        anchorKey: segment.anchorKey,
+        briefCreatedAt: interview.briefDraft.createdAt,
+        pendingAnchorKeys: interview.interactionMode.pendingAnchorKeys,
+        ...(returnStatus ? { returnStatus } : {}),
+      }
+    }
+    throw new Error('Foundation Brief review cannot own an active Ask question')
+  }
   if (interview.interactionMode) return interview.interactionMode
   // Compatibility for sessions that were persisted while Brief revision was
   // inferred only from UI state. New writes always carry interactionMode.
@@ -443,10 +530,14 @@ function foundationInteractionModeForQuestion(
     && segment.anchorKey
     && interview.anchors[segment.anchorKey].status === 'needs_review'
   ) {
+    const returnStatus = interview.briefDraft.anchors.find(
+      (anchor) => anchor.key === segment.anchorKey,
+    )?.status
     return {
       kind: 'brief_revision',
       anchorKey: segment.anchorKey,
       briefCreatedAt: interview.briefDraft.createdAt,
+      ...(returnStatus ? { returnStatus } : {}),
     }
   }
   return { kind: 'explore' }
@@ -455,7 +546,7 @@ function foundationInteractionModeForQuestion(
 function assertBriefRevisionQuestion(
   interview: FoundationInterviewV1,
   segment: Pick<AskQuestionSegment, 'anchorKey'>,
-  mode: Extract<NonNullable<FoundationInterviewV1['interactionMode']>, { kind: 'brief_revision' }>,
+  mode: FoundationBriefRevisionMode,
 ): void {
   if (
     segment.anchorKey !== mode.anchorKey
@@ -1023,7 +1114,7 @@ export class SessionHandlers {
     }
     const response = AskQuestionResponseSchema.parse(input.response) as AskQuestionResponse
     const interview = session.foundationInterview
-    let foundationMode: NonNullable<FoundationInterviewV1['interactionMode']> | undefined
+    let foundationMode: FoundationQuestionMode | undefined
     if (segment.interviewId) {
       if (!interview || interview.id !== segment.interviewId) {
         throw new Error('This interview is no longer active')
@@ -1078,7 +1169,7 @@ export class SessionHandlers {
       const updatedInterview = recordFoundationResponse(responseBase, nextSegment, response)
       const persistedInterview = response.kind !== 'cancelled'
         && interactionMode.kind === 'brief_revision'
-        ? prepareFoundationBriefRegeneration(updatedInterview)
+        ? prepareFoundationBriefReview(updatedInterview, interactionMode)
         : updatedInterview
       this.deps.store.setFoundationInterview({
         id: session.id,
@@ -1090,10 +1181,7 @@ export class SessionHandlers {
         return this.requireSession(session.id)
       }
       if (interactionMode.kind === 'brief_revision') {
-        return this.generateFoundationBrief(
-          this.requireSession(session.id),
-          persistedInterview,
-        )
+        return this.requireSession(session.id)
       }
       return this.runFoundationStep(
         this.requireSession(session.id),
@@ -1163,6 +1251,14 @@ export class SessionHandlers {
     if (command.kind === 'start') {
       const existing = session.foundationInterview
       if (existing && (existing.status === 'active' || existing.status === 'paused')) {
+        if (existing.interactionMode?.kind === 'brief_review' && existing.briefDraft) {
+          this.persistFoundation(session, {
+            ...existing,
+            status: 'ready',
+            updatedAt: new Date().toISOString(),
+          })
+          return this.requireSession(session.id)
+        }
         const resumed = { ...existing, status: 'active' as const, updatedAt: new Date().toISOString() }
         this.persistFoundation(session, resumed)
         if (existing.currentQuestion) return this.requireSession(session.id)
@@ -1206,6 +1302,14 @@ export class SessionHandlers {
       return this.requireSession(session.id)
     }
     if (command.kind === 'resume') {
+      if (interview.interactionMode?.kind === 'brief_review' && interview.briefDraft) {
+        this.persistFoundation(session, {
+          ...interview,
+          status: 'ready',
+          updatedAt: new Date().toISOString(),
+        })
+        return this.requireSession(session.id)
+      }
       if (interview.currentQuestion) {
         this.persistFoundation(session, {
           ...interview,
@@ -1326,15 +1430,12 @@ export class SessionHandlers {
         }
       }
       if (interactionMode.kind === 'brief_revision') {
-        nextInterview = prepareFoundationBriefRegeneration(nextInterview)
+        nextInterview = prepareFoundationBriefReview(nextInterview, interactionMode)
       }
       this.persistFoundation(this.requireSession(session.id), nextInterview)
       nextInterview = this.requireSession(session.id).foundationInterview ?? nextInterview
       if (interactionMode.kind === 'brief_revision') {
-        return this.generateFoundationBrief(
-          this.requireSession(session.id),
-          nextInterview,
-        )
+        return this.requireSession(session.id)
       }
       return this.runFoundationStep(
         this.requireSession(session.id),
@@ -1344,6 +1445,12 @@ export class SessionHandlers {
     }
     if (command.kind === 'revise-anchor') {
       const anchor = interview.anchors[command.anchorKey]
+      const returnStatus: Exclude<FoundationAnchorStatus, 'needs_review'> =
+        anchor.status === 'needs_review'
+          ? interview.briefDraft?.anchors.find(
+              (candidate) => candidate.key === command.anchorKey,
+            )?.status ?? 'unanswered'
+          : anchor.status
       const historicalQuestion = this.findLatestFoundationQuestionForAnchor(
         session,
         interview,
@@ -1363,6 +1470,8 @@ export class SessionHandlers {
               kind: 'brief_revision',
               anchorKey: command.anchorKey,
               briefCreatedAt: interview.briefDraft.createdAt,
+              pendingAnchorKeys: pendingBriefAnchorKeys(interview),
+              returnStatus,
             }
           : { kind: 'explore' },
         anchors: {
@@ -1422,6 +1531,10 @@ export class SessionHandlers {
       if (!briefAnchors.has(found.segment.anchorKey)) {
         throw new Error('The current anchor is not part of the saved Foundation Brief')
       }
+      const interactionMode = foundationInteractionModeForQuestion(interview, found.segment)
+      const revisionMode = interactionMode.kind === 'brief_revision'
+        ? interactionMode
+        : undefined
       this.patchAskSegment(session, found.message, found.segmentIndex, {
         ...found.segment,
         state: restoredAskState(found.segment),
@@ -1429,13 +1542,20 @@ export class SessionHandlers {
       const liveSession = this.requireSession(session.id)
       const liveInterview = liveSession.foundationInterview ?? interview
       const restoredAnchors = { ...liveInterview.anchors }
-      for (const [key, briefAnchor] of briefAnchors) {
+      const restoreKeys = interview.interactionMode
+        ? [found.segment.anchorKey]
+        : [...briefAnchors.keys()]
+      for (const key of restoreKeys) {
+        const briefAnchor = briefAnchors.get(key)
+        if (!briefAnchor) continue
         const current = restoredAnchors[key]
         const { reviewReason: _reviewReason, ...withoutReview } = current
         void _reviewReason
         restoredAnchors[key] = {
           ...withoutReview,
-          status: briefAnchor.status,
+          status: key === found.segment.anchorKey
+            ? revisionMode?.returnStatus ?? briefAnchor.status
+            : briefAnchor.status,
         }
       }
       const {
@@ -1448,7 +1568,11 @@ export class SessionHandlers {
       this.persistFoundation(liveSession, {
         ...withoutQuestion,
         anchors: restoredAnchors,
-        interactionMode: { kind: 'explore' },
+        interactionMode: {
+          kind: 'brief_review',
+          briefCreatedAt: interview.briefDraft.createdAt,
+          pendingAnchorKeys: revisionMode?.pendingAnchorKeys ?? [],
+        },
         status: 'ready',
         updatedAt: new Date().toISOString(),
       })
@@ -1459,6 +1583,9 @@ export class SessionHandlers {
     }
     if (command.kind === 'confirm-brief') {
       if (!interview.briefDraft) throw new Error('Generate the Foundation Brief before confirming it')
+      if (foundationBriefNeedsRefresh(interview)) {
+        throw new Error('Foundation Brief has revised anchors and must be refreshed before confirmation')
+      }
       this.persistFoundation(session, {
         ...interview,
         status: 'confirmed',
@@ -2034,6 +2161,9 @@ export class SessionHandlers {
     action: string,
   ): Promise<Session> {
     const interactionMode = interview.interactionMode ?? { kind: 'explore' as const }
+    if (interactionMode.kind === 'brief_review') {
+      throw new Error('Foundation Brief review must use revise-anchor or generate-brief')
+    }
     const provider = this.resolveFoundationProvider(interview.model.providerId)
     if (selectedModelExplicitlyLacksTools(provider, interview.model.modelSlug)) {
       throw new Error('当前模型元数据明确不支持工具调用，请切换模型后继续 /grill')
@@ -2629,6 +2759,11 @@ export class SessionHandlers {
         ),
         status: 'ready',
         briefDraft: brief,
+        interactionMode: {
+          kind: 'brief_review',
+          briefCreatedAt: brief.createdAt,
+          pendingAnchorKeys: [],
+        },
         updatedAt: new Date().toISOString(),
       })
     } catch (error) {

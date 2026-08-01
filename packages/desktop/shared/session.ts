@@ -286,15 +286,25 @@ export interface FoundationBriefV1 {
  * Durable routing intent for the active Foundation interaction.
  *
  * Older session JSON omits this field and is interpreted as `explore`.
- * A Brief revision is deliberately a one-anchor detour: once that anchor is
- * answered, Main regenerates the Brief instead of selecting another axis.
+ * A Brief revision is deliberately a one-anchor detour. Once that anchor is
+ * answered, Main returns to `brief_review` without spending another model
+ * call. The author can revise more anchors and refresh the Brief once.
  */
 export type FoundationInteractionMode =
   | { readonly kind: 'explore' }
   | {
+      readonly kind: 'brief_review'
+      readonly briefCreatedAt: string
+      readonly pendingAnchorKeys: FoundationAnchorKey[]
+    }
+  | {
       readonly kind: 'brief_revision'
       readonly anchorKey: FoundationAnchorKey
       readonly briefCreatedAt: string
+      /** Revisions already made since the saved Brief was generated. */
+      readonly pendingAnchorKeys?: FoundationAnchorKey[]
+      /** Restored when the author leaves this revision without submitting. */
+      readonly returnStatus?: Exclude<FoundationAnchorStatus, 'needs_review'>
     }
 
 export interface FoundationInterviewV1 {
