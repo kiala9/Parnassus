@@ -282,6 +282,21 @@ export interface FoundationBriefV1 {
   readonly unresolved: FoundationAnchorKey[]
 }
 
+/**
+ * Durable routing intent for the active Foundation interaction.
+ *
+ * Older session JSON omits this field and is interpreted as `explore`.
+ * A Brief revision is deliberately a one-anchor detour: once that anchor is
+ * answered, Main regenerates the Brief instead of selecting another axis.
+ */
+export type FoundationInteractionMode =
+  | { readonly kind: 'explore' }
+  | {
+      readonly kind: 'brief_revision'
+      readonly anchorKey: FoundationAnchorKey
+      readonly briefCreatedAt: string
+    }
+
 export interface FoundationInterviewV1 {
   readonly version: 1
   readonly id: string
@@ -299,6 +314,7 @@ export interface FoundationInterviewV1 {
   readonly negativePreferences: string[]
   readonly usage: FoundationUsageTotals
   readonly usageLineages: FoundationUsageLineage[]
+  readonly interactionMode?: FoundationInteractionMode
   readonly currentQuestion?: {
     readonly messageId: string
     readonly questionId: string

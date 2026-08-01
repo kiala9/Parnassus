@@ -1843,6 +1843,11 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     expect(stream).toHaveBeenCalledTimes(3)
     expect(revised.foundationInterview).toMatchObject({
       status: 'active',
+      interactionMode: {
+        kind: 'brief_revision',
+        anchorKey: 'premise_hook',
+        briefCreatedAt: briefed.foundationInterview?.briefDraft?.createdAt,
+      },
       currentQuestion: {
         messageId: askMessage.id,
         questionId: 'premise-1',
@@ -1893,6 +1898,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     expect(stream).toHaveBeenCalledTimes(3)
     expect(returned.foundationInterview).toMatchObject({
       status: 'ready',
+      interactionMode: { kind: 'explore' },
       anchors: {
         premise_hook: {
           status: 'answered',
@@ -2026,6 +2032,24 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       questionId: 'premise-1',
       revision: 3,
     })
+    expect(recoveredRevision.foundationInterview?.interactionMode).toMatchObject({
+      kind: 'brief_revision',
+      anchorKey: 'premise_hook',
+    })
+    const revisionRestoredStore = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const revisionRestoredHandlers = new SessionHandlers({
+      store: revisionRestoredStore,
+      bookManager: bookManager as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      bus,
+      broadcast,
+    })
+    const reloadedRevision = await revisionRestoredHandlers.read({ id: ref.id })
+    expect(reloadedRevision.foundationInterview?.interactionMode).toMatchObject({
+      kind: 'brief_revision',
+      anchorKey: 'premise_hook',
+    })
 
     results.push({
       content: '',
@@ -2033,22 +2057,15 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       tokens: { prompt: 45, completion: 9 },
       toolCalls: [{
         type: 'toolCall',
-        id: 'ask-after-revision',
-        name: 'ask_user_question',
+        id: 'brief-after-revision',
+        name: 'submit_foundation_brief',
         arguments: {
-          mode: 'new',
-          questionId: 'protagonist-after-revision',
-          anchorKey: 'protagonist_core',
-          question: '回改前提后，谁最适合承担它？',
-          options: [
-            { id: 'rp1', label: '审计员', description: '追查神权账本', consequence: '身份持续暴露' },
-            { id: 'rp2', label: '祭司', description: '从内部瓦解供奉', consequence: '必须背叛旧信仰' },
-            { id: 'rp3', label: '债务人', description: '继承神迹债务', consequence: '胜利扩大追缴范围' },
-          ],
+          sourceSummary: '作者希望挑战神权秩序。',
+          narrativeSummary: '主角改以反向供奉瓦解神权，其他既有锚点保持不变。',
         },
       }],
     })
-    const changed = await restoredHandlers.answerQuestion({
+    const changed = await revisionRestoredHandlers.answerQuestion({
       sessionId: ref.id,
       messageId: askMessage.id,
       questionId: 'premise-1',
@@ -2060,10 +2077,129 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       status: 'answered',
       option: { id: 'b', label: '反向供奉' },
     })
-    expect(changed.foundationInterview?.briefDraft).toBeUndefined()
+    expect(changed.foundationInterview?.anchors.protagonist_core).toMatchObject({
+      status: 'custom',
+      customText: '旧 Brief 中已经确认的主角',
+    })
+    expect(changed.foundationInterview).toMatchObject({
+      status: 'ready',
+      interactionMode: { kind: 'explore' },
+      briefDraft: {
+        narrativeSummary: '主角改以反向供奉瓦解神权，其他既有锚点保持不变。',
+        anchors: expect.arrayContaining([
+          expect.objectContaining({
+            key: 'premise_hook',
+            status: 'answered',
+            value: expect.stringContaining('反向供奉'),
+          }),
+          expect.objectContaining({
+            key: 'protagonist_core',
+            status: 'custom',
+            value: '旧 Brief 中已经确认的主角',
+          }),
+        ]),
+      },
+    })
+    expect(changed.foundationInterview?.currentQuestion).toBeUndefined()
     expect(changed.foundationInterview?.confirmedBrief).toBeUndefined()
 
-    await expect(restoredHandlers.answerQuestion({
+    const naRevision = await revisionRestoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'revise-anchor', anchorKey: 'premise_hook' },
+    })
+    expect(stream).toHaveBeenCalledTimes(4)
+    expect(naRevision.foundationInterview?.interactionMode).toMatchObject({
+      kind: 'brief_revision',
+      anchorKey: 'premise_hook',
+    })
+    results.push({
+      content: '',
+      sessionId: 'grill-after-na-revision',
+      tokens: { prompt: 42, completion: 8 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'brief-after-na-revision',
+        name: 'submit_foundation_brief',
+        arguments: {
+          sourceSummary: '作者希望挑战神权秩序。',
+          narrativeSummary: '前提钩子被明确标记为不适用，其他既有锚点保持不变。',
+        },
+      }],
+    })
+    const markedNa = await revisionRestoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'mark-na', anchorKey: 'premise_hook' },
+    })
+    expect(stream).toHaveBeenCalledTimes(5)
+    expect(markedNa.foundationInterview).toMatchObject({
+      status: 'ready',
+      interactionMode: { kind: 'explore' },
+      anchors: {
+        premise_hook: { status: 'na' },
+        protagonist_core: {
+          status: 'custom',
+          customText: '旧 Brief 中已经确认的主角',
+        },
+      },
+      briefDraft: {
+        anchors: expect.arrayContaining([
+          expect.objectContaining({ key: 'premise_hook', status: 'na' }),
+          expect.objectContaining({
+            key: 'protagonist_core',
+            status: 'custom',
+            value: '旧 Brief 中已经确认的主角',
+          }),
+        ]),
+      },
+    })
+
+    const failedRevision = await revisionRestoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'revise-anchor', anchorKey: 'premise_hook' },
+    })
+    const failedRevisionQuestion = failedRevision.foundationInterview?.currentQuestion
+    expect(failedRevisionQuestion).toMatchObject({
+      messageId: askMessage.id,
+      questionId: 'premise-1',
+      revision: 5,
+    })
+    results.push({
+      content: '',
+      sessionId: 'grill-brief-refresh-invalid-1',
+      tokens: { prompt: 20, completion: 2 },
+      toolCalls: [],
+    }, {
+      content: '',
+      sessionId: 'grill-brief-refresh-invalid-2',
+      tokens: { prompt: 21, completion: 2 },
+      toolCalls: [],
+    })
+    const failedRefresh = await revisionRestoredHandlers.answerQuestion({
+      sessionId: ref.id,
+      messageId: askMessage.id,
+      questionId: 'premise-1',
+      revision: 5,
+      response: { kind: 'option', optionId: 'a' },
+    })
+    expect(stream).toHaveBeenCalledTimes(7)
+    expect(failedRefresh.foundationInterview).toMatchObject({
+      status: 'error',
+      interactionMode: { kind: 'explore' },
+      anchors: {
+        premise_hook: { status: 'answered', option: { id: 'a' } },
+        protagonist_core: {
+          status: 'custom',
+          customText: '旧 Brief 中已经确认的主角',
+        },
+      },
+    })
+    expect(failedRefresh.foundationInterview?.briefDraft).toBeUndefined()
+    await expect(revisionRestoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'confirm-brief' },
+    })).rejects.toThrow(/Generate the Foundation Brief/i)
+
+    await expect(revisionRestoredHandlers.answerQuestion({
       sessionId: ref.id,
       messageId: askMessage.id,
       questionId: 'premise-1',

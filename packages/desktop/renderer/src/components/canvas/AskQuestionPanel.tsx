@@ -886,9 +886,19 @@ export function AskQuestionPanel({
     generation.stale || fusionRecipeChanged || fusionSourcesChanged
   ))
   const revisingBrief = Boolean(
-    interview?.briefDraft
+    interview
       && segment.anchorKey
-      && interview.anchors[segment.anchorKey].status === 'needs_review',
+      && (
+        (
+          interview.interactionMode?.kind === 'brief_revision'
+          && interview.interactionMode.anchorKey === segment.anchorKey
+        )
+        || (
+          !interview.interactionMode
+          && interview.briefDraft
+          && interview.anchors[segment.anchorKey].status === 'needs_review'
+        )
+      ),
   )
   const selectedOriginal = segment.options.find((option) => option.id === selectedId)
   const selectedFusion = generation?.candidates.find((option) => option.id === selectedId)

@@ -173,6 +173,7 @@ export function createFoundationInterview(input: {
     anchors: emptyAnchors(),
     negativePreferences: [],
     usage: EMPTY_USAGE,
+    interactionMode: { kind: 'explore' },
     usageLineages: [{
       id: cacheLineageId,
       providerId: input.providerId,
