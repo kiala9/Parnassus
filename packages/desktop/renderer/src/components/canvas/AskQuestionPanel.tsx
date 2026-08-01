@@ -278,6 +278,7 @@ function FusionDiagram({
         if (merge) {
           const targetX = merge.x - 6
           const junctionX = targetX - 52
+          const junctionHalfWidth = 6
           const directIndex = count === 3
             ? nodes.reduce((closest, node, index) =>
                 Math.abs(node.centerY - merge.centerY) < Math.abs(nodes[closest]!.centerY - merge.centerY)
@@ -287,8 +288,7 @@ function FusionDiagram({
           nodes.forEach((node, index) => {
             const startX = node.right + 8
             const from = { x: startX, y: node.centerY }
-            const portOffset = (index - ((nodes.length - 1) / 2)) * (count === 3 ? 5 : 6)
-            const to = { x: junctionX - 3, y: merge.centerY + portOffset }
+            const to = { x: junctionX - junctionHalfWidth, y: merge.centerY }
             const available = Math.max(28, to.x - startX)
             const leadX = Math.min(to.x - 28, startX + available * .52)
             const curve = Math.max(18, (to.x - leadX) * .62)
@@ -313,7 +313,7 @@ function FusionDiagram({
             point: { x: junctionX, y: merge.centerY },
             kind: 'junction',
           })
-          const from = { x: junctionX + 3, y: merge.centerY }
+          const from = { x: junctionX + junctionHalfWidth, y: merge.centerY }
           const to = { x: targetX, y: merge.centerY }
           pushPath({
             id: 'free-trunk',
@@ -321,9 +321,9 @@ function FusionDiagram({
             to,
             d: `M ${from.x} ${from.y} H ${to.x}`,
             workshopShimmer: {
-              x: junctionX + 7,
+              x: junctionX + junctionHalfWidth + 4,
               y: merge.centerY,
-              width: Math.max(16, targetX - junctionX - 9),
+              width: Math.max(16, targetX - junctionX - junctionHalfWidth - 6),
               delayMs: 540,
             },
           })
@@ -634,7 +634,7 @@ function FusionDiagram({
             transform={`translate(${marker.point.x} ${marker.point.y})`}
           >
             {marker.kind === 'junction' ? (
-              <rect className="ask-fusion-marker-shell" x="-3" y="-9" width="6" height="18" rx="3" />
+              <path className="ask-fusion-marker-splice" d="M -6 0 H 6" />
             ) : (
               <rect className="ask-fusion-marker-shell" x="-7" y="-3.5" width="14" height="7" rx="3.5" />
             )}

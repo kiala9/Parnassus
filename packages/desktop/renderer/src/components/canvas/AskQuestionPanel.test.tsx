@@ -478,8 +478,7 @@ describe('AskQuestionPanel', () => {
       expect(view.container.querySelectorAll('[data-marker-id="free-junction"]')).toHaveLength(1)
       expect(view.container.querySelectorAll('.ask-fusion-marker-pulse')).toHaveLength(0)
       expect(view.container.querySelector('[data-marker-id="free-junction"] circle')).not.toBeInTheDocument()
-      expect(view.container.querySelector('[data-marker-id="free-junction"] .ask-fusion-marker-shell')).toHaveAttribute('width', '6')
-      expect(view.container.querySelector('[data-marker-id="free-junction"] .ask-fusion-marker-shell')).toHaveAttribute('height', '18')
+      expect(view.container.querySelector('[data-marker-id="free-junction"] .ask-fusion-marker-splice')).toHaveAttribute('d', 'M -6 0 H 6')
       Array.from(view.container.querySelectorAll('.ask-fusion-workshop-shimmer')).forEach((rail) => {
         expect(Number(rail.getAttribute('width'))).toBeGreaterThan(15)
         expect(rail.querySelector('.ask-fusion-workshop-shimmer-track > i')).not.toBeNull()
@@ -579,8 +578,12 @@ describe('AskQuestionPanel', () => {
       const junctionY = Number(junction?.getAttribute('transform')?.match(/translate\([^ ]+ ([^)]+)\)/)?.[1])
       const directY = Number(directPath?.getAttribute('d')?.match(/^M [^ ]+ ([^ ]+) H/)?.[1])
       const trunkY = Number(trunkPath?.getAttribute('d')?.match(/^M [^ ]+ ([^ ]+) H/)?.[1])
+      const curvedTerminalYs = freeSourcePaths
+        .filter((path) => path.getAttribute('d')?.includes(' C '))
+        .map((path) => Number(path.getAttribute('d')?.trim().match(/ ([^ ]+)$/)?.[1]))
       expect(directY).toBe(junctionY)
       expect(trunkY).toBe(junctionY)
+      expect(curvedTerminalYs).toEqual([junctionY, junctionY])
     } finally {
       rectSpy.mockRestore()
     }

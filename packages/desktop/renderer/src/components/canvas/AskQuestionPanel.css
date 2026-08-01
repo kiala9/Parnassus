@@ -1257,6 +1257,14 @@
   vector-effect: non-scaling-stroke;
 }
 
+.ask-fusion-marker-splice {
+  fill: none;
+  stroke: color-mix(in srgb, var(--brand-hover) 74%, var(--text-2) 26%);
+  stroke-width: 3px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
 .ask-fusion-marker.is-sync-active .ask-fusion-marker-shell {
   fill: color-mix(in srgb, var(--color-app) 82%, var(--brand) 18%);
   stroke: color-mix(in srgb, var(--brand-hover) 70%, transparent);
