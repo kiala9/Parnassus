@@ -1076,6 +1076,11 @@
   text-align: center;
 }
 
+.ask-fusion-trail:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brand-hover) 78%, transparent);
+  outline-offset: 3px;
+}
+
 .ask-fusion-trail-empty {
   display: grid;
   width: 100%;
@@ -1115,6 +1120,18 @@
   box-shadow: var(--inset-highlight);
 }
 
+.ask-fusion-diagram-description {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .ask-fusion-diagram-kind {
   position: absolute;
   top: -7px;
@@ -1141,12 +1158,32 @@
   pointer-events: none;
 }
 
-.ask-fusion-link {
+.ask-fusion-link-guide,
+.ask-fusion-link,
+.ask-fusion-link-sweep,
+.ask-fusion-arrow {
   fill: none;
-  stroke: color-mix(in srgb, var(--brand) 50%, transparent);
   stroke-linecap: round;
   stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.ask-fusion-link-guide {
+  stroke: color-mix(in srgb, var(--brand) 20%, transparent);
   stroke-width: 1.2px;
+}
+
+.ask-fusion-link {
+  stroke: color-mix(in srgb, var(--brand) 50%, transparent);
+  stroke-width: 1.2px;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: ask-fusion-link-draw .55s cubic-bezier(.4, 0, .2, 1) both;
+}
+
+.ask-fusion-diagram-links g[data-tone="faint"] .ask-fusion-link-guide {
+  stroke: color-mix(in srgb, var(--text-3) 12%, transparent);
+  stroke-width: 1.1px;
 }
 
 .ask-fusion-diagram-links g[data-tone="faint"] .ask-fusion-link {
@@ -1156,28 +1193,19 @@
 
 .ask-fusion-link.is-dashed {
   stroke-dasharray: 3 4;
+  stroke-dashoffset: 0;
   animation: ask-fusion-march 1.15s linear infinite;
 }
 
-.ask-fusion-flow-particle {
-  pointer-events: none;
+.ask-fusion-link-sweep {
+  stroke-width: 1.7px;
 }
 
-.ask-fusion-flow-halo {
-  fill: color-mix(in srgb, var(--brand-hover) 24%, transparent);
-  filter: blur(1.5px);
-}
-
-.ask-fusion-flow-core {
-  fill: var(--brand-hover);
-  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--brand-hover) 62%, transparent));
-}
-
-.ask-fusion-diagram-links marker path {
+.ask-fusion-arrow {
   stroke: var(--brand-hover);
-  stroke-linecap: round;
-  stroke-linejoin: round;
   stroke-width: 1.3px;
+  opacity: 0;
+  animation: ask-fusion-arrow-in .22s ease both;
 }
 
 @keyframes ask-fusion-node-in {
@@ -1189,6 +1217,14 @@
     opacity: 1;
     transform: none;
   }
+}
+
+@keyframes ask-fusion-link-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes ask-fusion-arrow-in {
+  to { opacity: 1; }
 }
 
 @keyframes ask-fusion-march {
@@ -1207,9 +1243,15 @@
   50% { border-color: color-mix(in srgb, var(--text-3) 34%, transparent); }
 }
 
-.ask-fusion-node {
+.ask-fusion-node-anchor {
   position: relative;
   z-index: 1;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.ask-fusion-node {
+  position: relative;
   display: inline-grid;
   min-width: 118px;
   flex: 0 0 auto;
@@ -1333,6 +1375,7 @@
 
 .ask-fusion-diagram.is-staged {
   gap: 34px;
+  padding-bottom: 36px;
 }
 
 .ask-fusion-diagram.is-causal {
@@ -2223,11 +2266,20 @@
   .ask-fusion-ghost,
   .ask-fusion-general-merge,
   .ask-fusion-parallel-merge,
-  .ask-fusion-link {
+  .ask-fusion-link,
+  .ask-fusion-arrow {
     animation: none !important;
   }
 
-  .ask-fusion-flow-particle {
+  .ask-fusion-link {
+    stroke-dashoffset: 0;
+  }
+
+  .ask-fusion-arrow {
+    opacity: 1;
+  }
+
+  .ask-fusion-link-sweep {
     display: none;
   }
 }

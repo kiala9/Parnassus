@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type {
   AskQuestionResponse,
   AskQuestionSegment,
@@ -85,18 +85,27 @@ interface FusionDiagramOption {
 }
 
 interface FusionDiagramPath {
+  id: string
   d: string
+  from: FusionDiagramPoint
+  to: FusionDiagramPoint
   tone?: 'brand' | 'faint'
   dashed?: boolean
-  flow?: boolean
-  flowDuration?: number
-  arrow?: boolean
+  sweep?: readonly [start: number, end: number]
+  arrow?: 'left' | 'right' | 'up' | 'down'
+  drawDelayMs: number
 }
 
 interface FusionDiagramLayout {
+  signature: string
   width: number
   height: number
   paths: readonly FusionDiagramPath[]
+}
+
+interface FusionDiagramPoint {
+  x: number
+  y: number
 }
 
 interface FusionDiagramAnchor {
@@ -110,6 +119,65 @@ interface FusionDiagramAnchor {
   bottom: number
 }
 
+function fusionArrowPath(
+  point: FusionDiagramPoint,
+  direction: NonNullable<FusionDiagramPath['arrow']>,
+): string {
+  switch (direction) {
+    case 'left':
+      return `M ${point.x + 6} ${point.y - 3.4} L ${point.x} ${point.y} L ${point.x + 6} ${point.y + 3.4}`
+    case 'up':
+      return `M ${point.x - 3.4} ${point.y + 6} L ${point.x} ${point.y} L ${point.x + 3.4} ${point.y + 6}`
+    case 'down':
+      return `M ${point.x - 3.4} ${point.y - 6} L ${point.x} ${point.y} L ${point.x + 3.4} ${point.y - 6}`
+    case 'right':
+      return `M ${point.x - 6} ${point.y - 3.4} L ${point.x} ${point.y} L ${point.x - 6} ${point.y + 3.4}`
+  }
+}
+
+function fusionDiagramDescription(
+  strategy: FoundationFusionStrategy,
+  options: readonly FusionDiagramOption[],
+  roles: readonly string[],
+): string {
+  const sources = options
+    .map((option, index) => `${String.fromCharCode(65 + index)} 为${roles[index] ?? '来源'}“${option.label}”`)
+    .join('，')
+  if (options.length === 1) return `${sources}，等待选择来源 B。`
+  switch (strategy) {
+    case 'free':
+      return `${sources}。所有来源共同汇入融合节点，生成三个自由组合候选。`
+    case 'dominant':
+      return `${sources}。变量与代价注入核心来源 A。`
+    case 'staged':
+      return `${sources}。各来源接入同一推进时间轨，依次抵达终局。`
+    case 'parallel':
+      return `${sources}。各支线并行运行，随后汇合。`
+    case 'causal':
+      return `${sources}。影响依次传递，最后由末项回灌来源 A，形成闭环。`
+  }
+}
+
+function fusionSweepGeometry(path: FusionDiagramPath) {
+  const dx = path.to.x - path.from.x
+  const dy = path.to.y - path.from.y
+  const distance = Math.hypot(dx, dy) || 1
+  const unitX = dx / distance
+  const unitY = dy / distance
+  const band = 72
+  const lead = band * 1.4
+  const start = { x: -unitX * lead, y: -unitY * lead }
+  const end = { x: dx + unitX * lead, y: dy + unitY * lead }
+  return {
+    x1: path.from.x - unitX * band,
+    y1: path.from.y - unitY * band,
+    x2: path.from.x + unitX * band,
+    y2: path.from.y + unitY * band,
+    start,
+    end,
+  }
+}
+
 function FusionDiagram({
   options,
   sourceNumbers,
@@ -121,9 +189,16 @@ function FusionDiagram({
 }) {
   const stageRef = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<FusionDiagramLayout | null>(null)
+  const [reducedMotion, setReducedMotion] = useState(() =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const svgId = useId().replace(/:/g, '')
   const count = options.length
-  const sourceKey = options.map((option) => option.id).join('|')
+  const sourceKey = options
+    .map((option, index) => `${option.id}:${option.label}:${sourceNumbers[index] ?? ''}`)
+    .join('|')
+  const diagramSignature = `${count}:${strategy}:${sourceKey}`
   const roles = count === 1 ? ['起点'] : fusionSourceRoles(strategy, count)
   const sizeLabel = count === 3 ? '三案' : '双案'
   const kindLabel = strategy === 'free'
@@ -131,11 +206,21 @@ function FusionDiagram({
     : `${sizeLabel}路径`
 
   useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setReducedMotion(query.matches)
+    update()
+    query.addEventListener?.('change', update)
+    return () => query.removeEventListener?.('change', update)
+  }, [])
+
+  useLayoutEffect(() => {
     const stage = stageRef.current
     if (!stage || count === 0) {
       setLayout(null)
       return undefined
     }
+    let disposed = false
 
     const anchor = (element: Element | null): FusionDiagramAnchor | null => {
       if (!element) return null
@@ -161,7 +246,7 @@ function FusionDiagram({
         setLayout(null)
         return
       }
-      const nodes = Array.from(stage.querySelectorAll('.ask-fusion-node'))
+      const nodes = Array.from(stage.querySelectorAll('.ask-fusion-node-anchor'))
         .map(anchor)
         .filter((item): item is FusionDiagramAnchor => Boolean(item))
       const first = nodes[0]
@@ -172,11 +257,21 @@ function FusionDiagram({
       }
 
       const next: FusionDiagramPath[] = []
+      let edgeIndex = 0
+      const pushPath = (
+        path: Omit<FusionDiagramPath, 'drawDelayMs'>,
+        drawDelayMs = 220 + (++edgeIndex * 90),
+      ) => next.push({ ...path, drawDelayMs })
       if (count === 1) {
         const ghost = anchor(stage.querySelector('.ask-fusion-ghost'))
         if (ghost) {
-          next.push({
-            d: `M ${first.right + 7} ${first.centerY} H ${ghost.x - 7}`,
+          const from = { x: first.right + 7, y: first.centerY }
+          const to = { x: ghost.x - 7, y: first.centerY }
+          pushPath({
+            id: 'pending-guide',
+            from,
+            to,
+            d: `M ${from.x} ${from.y} H ${to.x}`,
             tone: 'faint',
             dashed: true,
           })
@@ -186,20 +281,28 @@ function FusionDiagram({
         if (merge) {
           const targetX = merge.x - 6
           const junctionX = targetX - 28
-          nodes.forEach((node) => {
+          nodes.forEach((node, index) => {
             const startX = node.right + 8
             const bend = Math.max(24, (junctionX - startX) * .52)
-            next.push({
-              d: `M ${startX} ${node.centerY} C ${startX + bend} ${node.centerY}, ${junctionX - bend * .45} ${merge.centerY}, ${junctionX} ${merge.centerY}`,
-              flow: true,
-              flowDuration: 2.25,
+            const from = { x: startX, y: node.centerY }
+            const to = { x: junctionX, y: merge.centerY }
+            pushPath({
+              id: `free-source-${index}`,
+              from,
+              to,
+              d: `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${to.x - bend * .45} ${to.y}, ${to.x} ${to.y}`,
+              sweep: [0.18 + index * .018, 0.42 + index * .018],
             })
           })
-          next.push({
-            d: `M ${junctionX} ${merge.centerY} H ${targetX}`,
-            flow: true,
-            flowDuration: 1.15,
-            arrow: true,
+          const from = { x: junctionX, y: merge.centerY }
+          const to = { x: targetX, y: merge.centerY }
+          pushPath({
+            id: 'free-trunk',
+            from,
+            to,
+            d: `M ${from.x} ${from.y} H ${to.x}`,
+            sweep: [0.44, 0.58],
+            arrow: 'right',
           })
         }
       } else if (strategy === 'parallel') {
@@ -207,100 +310,153 @@ function FusionDiagram({
         if (merge) {
           const sourceRight = Math.max(...nodes.map((node) => node.right))
           const busX = sourceRight + Math.max(22, (merge.x - sourceRight) * .45)
-          nodes.forEach((node) => next.push({
-            d: `M ${node.right + 6} ${node.centerY} H ${busX}`,
-            tone: 'faint',
-            flow: true,
-            flowDuration: 1.8,
-          }))
-          next.push({
-            d: `M ${busX} ${first.centerY} V ${last.centerY}`,
+          nodes.forEach((node, index) => {
+            const from = { x: node.right + 6, y: node.centerY }
+            const to = { x: busX, y: node.centerY }
+            pushPath({
+              id: `parallel-lane-${index}`,
+              from,
+              to,
+              d: `M ${from.x} ${from.y} H ${to.x}`,
+              tone: 'faint',
+              sweep: [0.16, 0.38],
+            })
+          })
+          const busFrom = { x: busX, y: first.centerY }
+          const busTo = { x: busX, y: last.centerY }
+          pushPath({
+            id: 'parallel-bus',
+            from: busFrom,
+            to: busTo,
+            d: `M ${busFrom.x} ${busFrom.y} V ${busTo.y}`,
             tone: 'faint',
           })
-          next.push({
-            d: `M ${busX} ${merge.centerY} H ${merge.x - 6}`,
-            flow: true,
-            flowDuration: 1.2,
-            arrow: true,
+          const mergeFrom = { x: busX, y: merge.centerY }
+          const mergeTo = { x: merge.x - 6, y: merge.centerY }
+          pushPath({
+            id: 'parallel-merge',
+            from: mergeFrom,
+            to: mergeTo,
+            d: `M ${mergeFrom.x} ${mergeFrom.y} H ${mergeTo.x}`,
+            sweep: [0.42, 0.58],
+            arrow: 'right',
           })
         }
       } else if (strategy === 'staged') {
-        for (let index = 0; index < nodes.length - 1; index += 1) {
-          const current = nodes[index]!
-          const following = nodes[index + 1]!
-          next.push({
-            d: `M ${current.right + 7} ${current.centerY} H ${following.x - 7}`,
-            flow: true,
-            flowDuration: 1.65,
-            arrow: true,
+        const railY = Math.max(...nodes.map((node) => node.bottom)) + 13
+        const railEnd = last.centerX + Math.max(34, (last.centerX - first.centerX) * .14)
+        nodes.forEach((node, index) => {
+          const from = { x: node.centerX, y: node.bottom + 4 }
+          const to = { x: node.centerX, y: railY }
+          pushPath({
+            id: `stage-stem-${index}`,
+            from,
+            to,
+            d: `M ${from.x} ${from.y} V ${to.y}`,
+            tone: 'faint',
           })
-        }
+        })
+        const railFrom = { x: first.centerX, y: railY }
+        const railTo = { x: railEnd, y: railY }
+        pushPath({
+          id: 'stage-rail',
+          from: railFrom,
+          to: railTo,
+          d: `M ${railFrom.x} ${railFrom.y} H ${railTo.x}`,
+          sweep: [0.18, 0.62],
+          arrow: 'right',
+        })
       } else if (strategy === 'causal') {
         for (let index = 0; index < nodes.length - 1; index += 1) {
           const current = nodes[index]!
           const following = nodes[index + 1]!
-          next.push({
-            d: `M ${current.right + 7} ${current.centerY} H ${following.x - 7}`,
-            flow: true,
-            flowDuration: 1.65,
-            arrow: true,
+          const from = { x: current.right + 7, y: current.centerY }
+          const to = { x: following.x - 7, y: following.centerY }
+          const phaseStart = count === 3 ? 0.12 + index * .18 : 0.15
+          const phaseEnd = count === 3 ? phaseStart + .18 : 0.42
+          pushPath({
+            id: `causal-forward-${index}`,
+            from,
+            to,
+            d: `M ${from.x} ${from.y} H ${to.x}`,
+            sweep: [phaseStart, phaseEnd],
+            arrow: 'right',
           })
         }
         const arcY = Math.max(...nodes.map((node) => node.bottom)) + 22
         const corner = 10
-        next.push({
-          d: `M ${last.centerX} ${last.bottom + 5} V ${arcY - corner} Q ${last.centerX} ${arcY} ${last.centerX - corner} ${arcY} H ${first.centerX + corner} Q ${first.centerX} ${arcY} ${first.centerX} ${arcY - corner} V ${first.bottom + 5}`,
-          flow: true,
-          flowDuration: 3.35,
-          arrow: true,
+        const from = { x: last.centerX, y: last.bottom + 5 }
+        const to = { x: first.centerX, y: first.bottom + 5 }
+        pushPath({
+          id: 'causal-return',
+          from,
+          to,
+          d: `M ${from.x} ${from.y} V ${arcY - corner} Q ${from.x} ${arcY} ${from.x - corner} ${arcY} H ${to.x + corner} Q ${to.x} ${arcY} ${to.x} ${arcY - corner} V ${to.y}`,
+          sweep: count === 3 ? [0.50, 0.82] : [0.44, 0.80],
+          arrow: 'up',
         })
       } else if (strategy === 'dominant') {
-        nodes.slice(1).forEach((node) => {
+        nodes.slice(1).forEach((node, index) => {
           const startX = node.x - 7
           const endY = Math.min(Math.max(node.centerY, first.y + 12), first.bottom - 12)
           const bend = Math.max(22, (startX - first.right) * .5)
-          next.push({
-            d: `M ${startX} ${node.centerY} C ${startX - bend} ${node.centerY}, ${first.right + 7 + bend} ${endY}, ${first.right + 7} ${endY}`,
-            flow: true,
-            flowDuration: 2.1,
-            arrow: true,
+          const from = { x: startX, y: node.centerY }
+          const to = { x: first.right + 7, y: endY }
+          pushPath({
+            id: `dominant-injection-${index}`,
+            from,
+            to,
+            d: `M ${from.x} ${from.y} C ${from.x - bend} ${from.y}, ${to.x + bend} ${to.y}, ${to.x} ${to.y}`,
+            sweep: [0.18 + index * .06, 0.44 + index * .06],
+            arrow: 'left',
           })
         })
       }
+      if (disposed) return
       setLayout({
+        signature: diagramSignature,
         width: stageRect.width,
         height: stageRect.height,
         paths: next,
       })
     }
 
-    const frame = requestAnimationFrame(layout)
+    layout()
     const observer = typeof ResizeObserver === 'undefined'
       ? null
       : new ResizeObserver(layout)
     observer?.observe(stage)
+    stage.querySelectorAll(
+      '.ask-fusion-node-anchor, .ask-fusion-ghost, .ask-fusion-general-merge, .ask-fusion-parallel-merge',
+    ).forEach((element) => observer?.observe(element))
+    if (typeof document !== 'undefined' && document.fonts) {
+      void document.fonts.ready.then(() => {
+        if (!disposed) layout()
+      })
+    }
     return () => {
-      cancelAnimationFrame(frame)
+      disposed = true
       observer?.disconnect()
     }
-  }, [count, sourceKey, strategy])
+  }, [count, diagramSignature, strategy])
 
   const renderNode = (index: number, role: string, className = '') => {
     const option = options[index]
     if (!option) return null
     return (
-      <span
-        className={`ask-fusion-node${className}`}
-        data-role={role}
-        key={option.id}
-        style={{ animationDelay: `${index * 70}ms` }}
-      >
-        <b>{String.fromCharCode(65 + index)}</b>
-        <span className="ask-fusion-node-copy">
-          <em>{role}</em>
-          <strong>{option.label}</strong>
+      <span className="ask-fusion-node-anchor" key={option.id}>
+        <span
+          className={`ask-fusion-node${className}`}
+          data-role={role}
+          style={{ animationDelay: `${index * 70}ms` }}
+        >
+          <b>{String.fromCharCode(65 + index)}</b>
+          <span className="ask-fusion-node-copy">
+            <em>{role}</em>
+            <strong title={option.label}>{option.label}</strong>
+          </span>
+          <i>{sourceNumbers[index]}</i>
         </span>
-        <i>{sourceNumbers[index]}</i>
       </span>
     )
   }
@@ -320,54 +476,107 @@ function FusionDiagram({
   const ariaLabel = count === 1
     ? '已选择来源 A，等待来源 B'
     : `${sizeLabel}${FUSION_KIND_LABELS[strategy]}`
+  const activeLayout = layout?.signature === diagramSignature ? layout : null
+  const diagramDescription = fusionDiagramDescription(strategy, options, roles)
 
   return (
     <div
+      key={diagramSignature}
       ref={stageRef}
       className={`ask-fusion-diagram ${diagramClass}`}
       data-diagram={count === 1 ? 'pending' : strategy}
+      role="img"
       aria-label={ariaLabel}
+      aria-describedby={`${svgId}-description`}
     >
+      <span id={`${svgId}-description`} className="ask-fusion-diagram-description">
+        {diagramDescription}
+      </span>
       {count >= 2 && <span className="ask-fusion-diagram-kind">{kindLabel}</span>}
       <svg
         className="ask-fusion-diagram-links"
-        viewBox={layout ? `0 0 ${layout.width} ${layout.height}` : undefined}
+        viewBox={activeLayout ? `0 0 ${activeLayout.width} ${activeLayout.height}` : undefined}
         preserveAspectRatio="none"
         aria-hidden="true"
       >
         <defs>
-          <marker
-            id={`${svgId}-arrow`}
-            viewBox="0 0 8 8"
-            refX="7"
-            refY="4"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 1 1 L 7 4 L 1 7" fill="none" />
-          </marker>
-        </defs>
-        {(layout?.paths ?? []).map((path, index) => (
-          <g key={`${path.d}-${index}`} data-tone={path.tone ?? 'brand'}>
-            <path
-              className={`ask-fusion-link${path.dashed ? ' is-dashed' : ''}`}
-              d={path.d}
-              markerEnd={path.arrow ? `url(#${svgId}-arrow)` : undefined}
-              vectorEffect="non-scaling-stroke"
-            />
-            {path.flow && (
-              <g className="ask-fusion-flow-particle">
-                <ellipse className="ask-fusion-flow-halo" rx="5.4" ry="1.7" />
-                <ellipse className="ask-fusion-flow-core" rx="2.1" ry=".65" />
-                <animateMotion
-                  path={path.d}
-                  dur={`${path.flowDuration ?? 2.2}s`}
-                  begin={`-${(index * .31).toFixed(2)}s`}
-                  rotate="auto"
+          {!reducedMotion && (activeLayout?.paths ?? []).map((path, index) => {
+            if (!path.sweep) return null
+            const geometry = fusionSweepGeometry(path)
+            const [phaseStart, phaseEnd] = path.sweep
+            const startValue = `${geometry.start.x} ${geometry.start.y}`
+            const endValue = `${geometry.end.x} ${geometry.end.y}`
+            return (
+              <linearGradient
+                id={`${svgId}-sweep-${index}`}
+                key={path.id}
+                gradientUnits="userSpaceOnUse"
+                x1={geometry.x1}
+                y1={geometry.y1}
+                x2={geometry.x2}
+                y2={geometry.y2}
+                gradientTransform={`translate(${startValue})`}
+              >
+                <stop offset="0" stopColor="var(--brand-hover)" stopOpacity="0" />
+                <stop offset=".5" stopColor="var(--brand-hover)" stopOpacity=".88" />
+                <stop offset="1" stopColor="var(--brand-hover)" stopOpacity="0" />
+                <animateTransform
+                  attributeName="gradientTransform"
+                  type="translate"
+                  values={`${startValue};${startValue};${endValue};${endValue}`}
+                  keyTimes={`0;${phaseStart};${phaseEnd};1`}
+                  keySplines="0 0 1 1; .4 0 .2 1; 0 0 1 1"
+                  calcMode="spline"
+                  dur="4.8s"
                   repeatCount="indefinite"
                 />
-              </g>
+              </linearGradient>
+            )
+          })}
+        </defs>
+        {(activeLayout?.paths ?? []).map((path, index) => (
+          <g key={path.id} data-tone={path.tone ?? 'brand'} data-edge-id={path.id}>
+            {path.dashed ? (
+              <path
+                className="ask-fusion-link is-dashed"
+                data-edge-id={path.id}
+                d={path.d}
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : (
+              <>
+                <path
+                  className="ask-fusion-link-guide"
+                  d={path.d}
+                  vectorEffect="non-scaling-stroke"
+                />
+                <path
+                  className="ask-fusion-link"
+                  data-edge-id={path.id}
+                  d={path.d}
+                  pathLength={1}
+                  style={{ animationDelay: `${path.drawDelayMs}ms` }}
+                  vectorEffect="non-scaling-stroke"
+                />
+                {!reducedMotion && path.sweep && (
+                  <path
+                    className="ask-fusion-link-sweep"
+                    data-edge-id={path.id}
+                    d={path.d}
+                    stroke={`url(#${svgId}-sweep-${index})`}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+              </>
+            )}
+            {path.arrow && (
+              <path
+                className="ask-fusion-arrow"
+                data-edge-id={path.id}
+                d={fusionArrowPath(path.to, path.arrow)}
+                style={{ animationDelay: `${path.drawDelayMs + 430}ms` }}
+                vectorEffect="non-scaling-stroke"
+              />
             )}
           </g>
         ))}
@@ -1241,7 +1450,10 @@ export function AskQuestionPanel({
                     <div
                       className="ask-fusion-trail"
                       data-source-count={fusionSourceOptions.length}
+                      role="region"
+                      aria-label="融合路径结构图，可横向滚动"
                       aria-live="polite"
+                      tabIndex={fusionSourceOptions.length > 0 ? 0 : undefined}
                     >
                       <FusionDiagram
                         options={fusionSourceOptions}
