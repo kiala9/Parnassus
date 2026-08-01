@@ -2107,42 +2107,172 @@
 }
 
 .ask-brief-anchor-copy > strong {
-  display: block;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   color: var(--text-1);
   font: 500 11px/1.6 var(--font-serif);
 }
 
 .ask-brief-anchor-copy > small {
   display: block;
+  overflow: hidden;
   margin-top: 3px;
   color: var(--text-3);
   font: 400 9px/1.5 var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.ask-brief-anchor > button {
+.ask-brief-anchor-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ask-brief-anchor-actions > button {
   min-height: 21px;
   margin-top: 2px;
-  padding: 0 7px;
   border: 0;
   border-radius: var(--r-xs);
   color: var(--text-4);
   background: transparent;
-  font: 500 9px/1 var(--font-sans);
-  opacity: 0;
   transition:
     opacity var(--t-fast) var(--ease),
     color var(--t-fast) var(--ease),
     background var(--t-fast) var(--ease);
 }
 
-.ask-brief-anchor:hover > button,
-.ask-brief-anchor > button:focus-visible {
+.ask-brief-anchor-info {
+  display: grid;
+  width: 23px;
+  padding: 0;
+  place-items: center;
+  opacity: .68;
+}
+
+.ask-brief-anchor-revise {
+  padding: 0 7px;
+  font: 500 9px/1 var(--font-sans);
+  opacity: 0;
+}
+
+.ask-brief-anchor:hover .ask-brief-anchor-revise,
+.ask-brief-anchor-revise:focus-visible {
   opacity: 1;
 }
 
-.ask-brief-anchor > button:hover {
+.ask-brief-anchor-actions > button:hover,
+.ask-brief-anchor-info[aria-expanded="true"] {
   color: var(--brand-hover);
   background: var(--brand-soft);
+  opacity: 1;
+}
+
+.ask-brief-preview,
+.ask-brief-preview * {
+  box-sizing: border-box;
+}
+
+.ask-brief-preview {
+  position: fixed;
+  z-index: 95;
+  display: flex;
+  overflow: auto;
+  flex-direction: column;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--brand-border);
+  border-left: 2px solid var(--brand);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  background:
+    repeating-linear-gradient(
+      115deg,
+      color-mix(in srgb, var(--text-1) 1.4%, transparent) 0 2px,
+      transparent 2px 8px
+    ),
+    linear-gradient(90deg, var(--brand-soft), transparent 82%),
+    var(--color-panel);
+  box-shadow: var(--shadow-modal), var(--inset-highlight);
+  scrollbar-color: var(--border-default) transparent;
+  animation: ask-brief-preview-in 150ms var(--ease) both;
+}
+
+.ask-brief-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.ask-brief-preview .ask-option-index {
+  margin: 0;
+}
+
+.ask-brief-preview-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--brand-hover);
+  font: 600 8px/1 var(--font-mono);
+  letter-spacing: .055em;
+}
+
+.ask-brief-preview-axis {
+  margin-bottom: 12px;
+  color: var(--text-4);
+  font: 600 7px/1 var(--font-mono);
+  letter-spacing: .075em;
+  text-transform: uppercase;
+}
+
+.ask-brief-preview .ask-option-title {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 17px;
+}
+
+.ask-brief-preview .ask-option-mechanism {
+  display: block;
+  font-size: 12px;
+  line-height: 1.76;
+}
+
+.ask-brief-preview .ask-option-tradeoff,
+.ask-brief-preview .ask-option-comment {
+  display: block;
+  align-self: stretch;
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ask-rule, var(--border-subtle));
+  color: var(--text-3);
+  font: 400 10px/1.65 var(--font-sans);
+}
+
+.ask-brief-preview .ask-option-comment {
+  margin-top: 11px;
+}
+
+.ask-brief-preview :is(.ask-option-tradeoff, .ask-option-comment) > em {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-4);
+  font: 600 7px/1 var(--font-mono);
+  font-style: normal;
+  letter-spacing: .075em;
+  text-transform: uppercase;
+}
+
+@keyframes ask-brief-preview-in {
+  from {
+    opacity: .72;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .ask-unresolved {
@@ -2190,7 +2320,7 @@
   }
 
   .ask-pin-btn,
-  .ask-brief-anchor > button {
+  .ask-brief-anchor-revise {
     opacity: 1;
   }
 
@@ -2390,5 +2520,9 @@
 
   .ask-fusion-workshop-shimmer {
     display: none;
+  }
+
+  .ask-brief-preview {
+    animation: none !important;
   }
 }

@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type {
   AskQuestionResponse,
   AskQuestionSegment,
@@ -739,6 +740,46 @@ export interface FoundationBriefPanelProps {
   sending: boolean
   error: string | null
   onCommand: (command: IpcRequest['foundation:command']['command']) => Promise<void>
+}
+
+interface FoundationBriefAnchorRow {
+  key: FoundationAnchorKey
+  label: string
+  value: string
+  reason: string | undefined
+  previewNumber: string
+  previewTitle: string
+  previewDescription: string
+  previewConsequence: string | undefined
+  previewComment: string | undefined
+}
+
+interface FoundationBriefPreviewState {
+  anchorKey: FoundationAnchorKey
+  left: number
+  top: number
+  width: number
+  maxHeight: number
+}
+
+function foundationBriefPreviewPlacement(target: HTMLElement): Omit<FoundationBriefPreviewState, 'anchorKey'> {
+  const gutter = 12
+  const gap = 10
+  const width = Math.min(370, Math.max(240, window.innerWidth - gutter * 2))
+  const rect = target.getBoundingClientRect()
+  const left = rect.right + gap + width <= window.innerWidth - gutter
+    ? rect.right + gap
+    : Math.max(gutter, rect.left - gap - width)
+  const top = Math.min(
+    Math.max(gutter, rect.top - 36),
+    Math.max(gutter, window.innerHeight - 280),
+  )
+  return {
+    left,
+    top,
+    width,
+    maxHeight: Math.max(180, window.innerHeight - top - gutter),
+  }
 }
 
 function metric(value: number | undefined, reported: number, calls: number): string {
@@ -1837,25 +1878,79 @@ export function FoundationBriefPanel({
     ? interview.interactionMode.pendingAnchorKeys
     : []
   const briefNeedsRefresh = Boolean(brief && pendingAnchorKeys.length > 0)
+  const previewId = useId()
+  const previewCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [preview, setPreview] = useState<FoundationBriefPreviewState | null>(null)
   const restart = async () => {
     if (!window.confirm('将清空本轮选择，并以当前 Scratch 材料建立新的来源快照和缓存 lineage。继续吗？')) return
     await onCommand({ kind: 'restart', confirmed: true })
   }
-  const anchorRows = brief && !briefNeedsRefresh
-    ? brief.anchors.map((anchor) => ({
-        key: anchor.key,
-        label: anchor.label,
-        value: anchor.value,
-        reason: anchor.reason,
+  const anchorRows: FoundationBriefAnchorRow[] = (brief && !briefNeedsRefresh
+    ? brief.anchors.map((briefAnchor) => ({
+        decision: interview.anchors[briefAnchor.key],
+        briefAnchor,
       }))
-    : Object.values(interview.anchors).map((anchor) => ({
-        key: anchor.key,
-        label: anchor.label,
-        value: anchor.option?.label
-          ?? anchor.customText
-          ?? (anchor.status === 'na' ? 'N/A' : anchor.status),
-        reason: anchor.reason,
-      }))
+    : Object.values(interview.anchors).map((decision) => ({
+        decision,
+        briefAnchor: undefined,
+      })))
+    .map(({ decision, briefAnchor }, index) => {
+      const value = briefAnchor?.value
+        ?? decision.option?.label
+        ?? decision.customText
+        ?? (decision.status === 'na' ? 'N/A' : decision.status)
+      const custom = decision.customText?.trim()
+      const isNa = decision.status === 'na'
+      return {
+        key: decision.key,
+        label: decision.label,
+        value,
+        reason: decision.reason ?? briefAnchor?.reason,
+        previewNumber: `${decision.fusion || briefAnchor?.fusion ? 'F-' : ''}${String(index + 1).padStart(2, '0')}`,
+        previewTitle: decision.option?.label
+          ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value),
+        previewDescription: decision.option?.description
+          ?? custom
+          ?? (isNa ? '该锚点已明确标记为不适用。' : briefAnchor?.value ?? value),
+        previewConsequence: decision.option?.consequence,
+        previewComment: decision.reason ?? briefAnchor?.reason,
+      }
+    })
+  const activePreview = preview
+    ? anchorRows.find((anchor) => anchor.key === preview.anchorKey)
+    : undefined
+  const clearPreviewCloseTimer = () => {
+    if (!previewCloseTimer.current) return
+    clearTimeout(previewCloseTimer.current)
+    previewCloseTimer.current = null
+  }
+  const openPreview = (anchorKey: FoundationAnchorKey, target: HTMLElement) => {
+    clearPreviewCloseTimer()
+    setPreview({ anchorKey, ...foundationBriefPreviewPlacement(target) })
+  }
+  const closePreview = () => {
+    clearPreviewCloseTimer()
+    setPreview(null)
+  }
+  const queuePreviewClose = () => {
+    clearPreviewCloseTimer()
+    previewCloseTimer.current = setTimeout(() => {
+      previewCloseTimer.current = null
+      setPreview(null)
+    }, 100)
+  }
+
+  useEffect(() => () => clearPreviewCloseTimer(), [])
+
+  useEffect(() => {
+    if (!preview) return undefined
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') closePreview()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [preview])
+
   const resolvedCount = Object.values(interview.anchors).filter((anchor) =>
     anchor.status === 'answered' || anchor.status === 'custom' || anchor.status === 'na')
     .length
@@ -1929,17 +2024,70 @@ export function FoundationBriefPanel({
                       <strong>{anchor.value}</strong>
                       {anchor.reason && <small>{anchor.reason}</small>}
                     </span>
-                    <button
-                      type="button"
-                      disabled={sending}
-                      onClick={() => void onCommand({ kind: 'revise-anchor', anchorKey: anchor.key })}
-                    >
-                      回改
-                    </button>
+                    <span className="ask-brief-anchor-actions">
+                      <button
+                        type="button"
+                        className="ask-brief-anchor-info"
+                        aria-label={`查看${anchor.label}的完整方案卡`}
+                        aria-controls={`${previewId}-${anchor.key}`}
+                        aria-expanded={preview?.anchorKey === anchor.key}
+                        onMouseEnter={(event) => openPreview(anchor.key, event.currentTarget)}
+                        onMouseLeave={queuePreviewClose}
+                        onFocus={(event) => openPreview(anchor.key, event.currentTarget)}
+                        onBlur={queuePreviewClose}
+                        onClick={(event) => openPreview(anchor.key, event.currentTarget)}
+                      >
+                        <IconInfo size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ask-brief-anchor-revise"
+                        disabled={sending}
+                        onClick={() => void onCommand({ kind: 'revise-anchor', anchorKey: anchor.key })}
+                      >
+                        回改
+                      </button>
+                    </span>
                   </article>
                 ))}
               </div>
             </div>
+            {activePreview && preview && typeof document !== 'undefined' && createPortal(
+              <article
+                id={`${previewId}-${activePreview.key}`}
+                className="ask-brief-preview"
+                role="tooltip"
+                aria-label={`${activePreview.label}完整方案卡`}
+                style={{
+                  left: preview.left,
+                  top: preview.top,
+                  width: preview.width,
+                  maxHeight: preview.maxHeight,
+                }}
+                onMouseEnter={clearPreviewCloseTimer}
+                onMouseLeave={queuePreviewClose}
+              >
+                <div className="ask-brief-preview-head">
+                  <span className="ask-option-index">{activePreview.previewNumber}</span>
+                  <span className="ask-brief-preview-status">
+                    <IconCheck size={10} aria-hidden="true" />
+                    已定
+                  </span>
+                </div>
+                <span className="ask-brief-preview-axis">{activePreview.label}</span>
+                <strong className="ask-option-title">{activePreview.previewTitle}</strong>
+                <span className="ask-option-mechanism">{activePreview.previewDescription}</span>
+                <span className="ask-option-tradeoff">
+                  <em>权衡 Tradeoff</em>
+                  {activePreview.previewConsequence ?? '未提供额外权衡。'}
+                </span>
+                <span className="ask-option-comment">
+                  <em>补充 Comment</em>
+                  {activePreview.previewComment ?? '未补充。'}
+                </span>
+              </article>,
+              document.body,
+            )}
             {brief && brief.unresolved.length > 0 && (
               <p className="ask-unresolved">
                 未决项：{brief.unresolved.map((key) => interview.anchors[key].label).join('、')}

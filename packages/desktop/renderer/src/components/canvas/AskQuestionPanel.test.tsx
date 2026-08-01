@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IpcRequest } from '../../../../shared/ipc-contract'
 import type { AskQuestionSegment, FoundationInterviewV1 } from '../../../../shared/session'
@@ -1292,6 +1292,7 @@ describe('FoundationBriefPanel', () => {
             id: 'premise-a',
             label: '罪神注销令',
             description: '查明罪证后注销神籍',
+            consequence: '公开审判会暴露主角身份。',
           },
         },
       },
@@ -1322,6 +1323,15 @@ describe('FoundationBriefPanel', () => {
     )
 
     expect(screen.getByText('主角通过查证、宣判和注销对抗旧神权。')).toBeInTheDocument()
+    const previewTrigger = screen.getByRole('button', { name: '查看前提钩子的完整方案卡' })
+    expect(previewTrigger).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.mouseEnter(previewTrigger)
+    const preview = screen.getByRole('tooltip', { name: '前提钩子完整方案卡' })
+    expect(previewTrigger).toHaveAttribute('aria-expanded', 'true')
+    expect(within(preview).getByText('罪神注销令')).toBeInTheDocument()
+    expect(within(preview).getByText('查明罪证后注销神籍')).toBeInTheDocument()
+    expect(within(preview).getByText('公开审判会暴露主角身份。')).toBeInTheDocument()
+    expect(within(preview).getByText('同时承载调查和公开宣判。')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '回改' }))
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith({
       kind: 'revise-anchor',
