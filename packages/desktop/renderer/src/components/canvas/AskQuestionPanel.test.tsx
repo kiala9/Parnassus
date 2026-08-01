@@ -415,7 +415,7 @@ describe('AskQuestionPanel', () => {
     expect(screen.getByText('C 的代价回灌 A')).toBeInTheDocument()
   })
 
-  it('renders recipe-specific edge graphs with workshop shimmer rails and explicit junctions', async () => {
+  it('renders recipe-specific edge graphs with workshop shimmer rails and restrained single hubs', async () => {
     const rect = (x: number, y: number, width: number, height: number) => ({
       x,
       y,
@@ -431,8 +431,11 @@ describe('AskQuestionPanel', () => {
       .mockImplementation(function mockDiagramRect(this: Element) {
         const element = this as HTMLElement
         if (element.classList.contains('ask-fusion-diagram')) return rect(0, 0, 620, 180)
-        if (element.classList.contains('ask-fusion-parallel-merge')) return rect(500, 69, 42, 42)
-        if (element.classList.contains('ask-fusion-general-merge')) return rect(500, 61, 58, 58)
+        const sourceCount = element.closest('.ask-fusion-diagram')
+          ?.querySelectorAll('.ask-fusion-node-anchor').length ?? 2
+        const sourceCenterY = sourceCount === 3 ? 131 : 96
+        if (element.classList.contains('ask-fusion-parallel-merge')) return rect(500, sourceCenterY - 21, 42, 42)
+        if (element.classList.contains('ask-fusion-general-merge')) return rect(500, sourceCenterY - 29, 58, 58)
         if (element.classList.contains('ask-fusion-ghost')) return rect(360, 69, 118, 42)
         if (element.classList.contains('ask-fusion-node-anchor')) {
           const text = element.textContent ?? ''
@@ -474,6 +477,9 @@ describe('AskQuestionPanel', () => {
       expect(view.container.querySelectorAll('animate[data-flow-opacity="true"]')).toHaveLength(0)
       expect(view.container.querySelectorAll('[data-marker-id="free-junction"]')).toHaveLength(1)
       expect(view.container.querySelectorAll('.ask-fusion-marker-pulse')).toHaveLength(0)
+      expect(view.container.querySelector('[data-marker-id="free-junction"] circle')).not.toBeInTheDocument()
+      expect(view.container.querySelector('[data-marker-id="free-junction"] .ask-fusion-marker-shell')).toHaveAttribute('width', '6')
+      expect(view.container.querySelector('[data-marker-id="free-junction"] .ask-fusion-marker-shell')).toHaveAttribute('height', '18')
       Array.from(view.container.querySelectorAll('.ask-fusion-workshop-shimmer')).forEach((rail) => {
         expect(Number(rail.getAttribute('width'))).toBeGreaterThan(15)
         expect(rail.querySelector('.ask-fusion-workshop-shimmer-track > i')).not.toBeNull()
@@ -490,7 +496,11 @@ describe('AskQuestionPanel', () => {
       expect(view.container.querySelectorAll('.ask-fusion-workshop-shimmer')).toHaveLength(3)
       expect(view.container.querySelector('[data-edge-id="parallel-bus"].ask-fusion-link-sweep')).not.toBeInTheDocument()
       expect(view.container.querySelector('[data-edge-id="parallel-bus"].ask-fusion-link.is-static-dash')).toBeInTheDocument()
-      expect(view.container.querySelectorAll('[data-marker-id^="parallel-sync-"]')).toHaveLength(3)
+      expect(view.container.querySelectorAll('[data-marker-id^="parallel-sync-"]')).toHaveLength(1)
+      expect(view.container.querySelector('[data-marker-id="parallel-sync-center"]')).toBeInTheDocument()
+      expect(view.container.querySelector('[data-marker-id="parallel-sync-center"] circle')).not.toBeInTheDocument()
+      expect(view.container.querySelector('[data-marker-id="parallel-sync-center"] .ask-fusion-marker-shell')).toHaveAttribute('width', '14')
+      expect(view.container.querySelector('[data-marker-id="parallel-sync-center"] .ask-fusion-marker-shell')).toHaveAttribute('height', '7')
       expect(view.container.querySelectorAll('.ask-fusion-marker.is-sync-active')).toHaveLength(1)
 
       fireEvent.click(screen.getByRole('button', { name: /阶段递进/ }))
@@ -539,7 +549,8 @@ describe('AskQuestionPanel', () => {
       expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(0)
       expect(view.container.querySelectorAll('.ask-fusion-link-sweep')).toHaveLength(0)
       expect(view.container.querySelectorAll('.ask-fusion-workshop-shimmer')).toHaveLength(4)
-      expect(view.container.querySelectorAll('[data-marker-id^="parallel-sync-"]')).toHaveLength(3)
+      expect(view.container.querySelectorAll('[data-marker-id^="parallel-sync-"]')).toHaveLength(1)
+      expect(view.container.querySelector('[data-marker-id="parallel-sync-center"]')).toBeInTheDocument()
       expect(view.container.querySelectorAll('.ask-fusion-marker.is-sync-active')).toHaveLength(1)
 
       fireEvent.click(screen.getByRole('button', { name: /因果闭环/ }))
@@ -562,6 +573,14 @@ describe('AskQuestionPanel', () => {
       )
       expect(freeSourcePaths.filter((path) => path.getAttribute('d')?.includes(' C '))).toHaveLength(2)
       expect(freeSourcePaths.filter((path) => !path.getAttribute('d')?.includes(' C '))).toHaveLength(1)
+      const directPath = freeSourcePaths.find((path) => !path.getAttribute('d')?.includes(' C '))
+      const trunkPath = view.container.querySelector('.ask-fusion-link[data-edge-id="free-trunk"]')
+      const junction = view.container.querySelector('[data-marker-id="free-junction"]')
+      const junctionY = Number(junction?.getAttribute('transform')?.match(/translate\([^ ]+ ([^)]+)\)/)?.[1])
+      const directY = Number(directPath?.getAttribute('d')?.match(/^M [^ ]+ ([^ ]+) H/)?.[1])
+      const trunkY = Number(trunkPath?.getAttribute('d')?.match(/^M [^ ]+ ([^ ]+) H/)?.[1])
+      expect(directY).toBe(junctionY)
+      expect(trunkY).toBe(junctionY)
     } finally {
       rectSpy.mockRestore()
     }
@@ -584,7 +603,7 @@ describe('AskQuestionPanel', () => {
       .mockImplementation(function mockDiagramRect(this: Element) {
         const element = this as HTMLElement
         if (element.classList.contains('ask-fusion-diagram')) return rect(0, 0, 620, 180)
-        if (element.classList.contains('ask-fusion-general-merge')) return rect(500, 61, 58, 58)
+        if (element.classList.contains('ask-fusion-general-merge')) return rect(500, 67, 58, 58)
         if (element.classList.contains('ask-fusion-node-anchor')) {
           const index = (element.textContent ?? '').includes('欲望') ? 1 : 0
           return rect(120, 35 + index * 70, 150, 52)

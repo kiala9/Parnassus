@@ -108,7 +108,7 @@ interface FusionDiagramShimmer {
 interface FusionDiagramMarker {
   id: string
   point: FusionDiagramPoint
-  kind: 'junction' | 'sync' | 'sync-active'
+  kind: 'junction' | 'sync-active'
 }
 
 interface FusionDiagramLayout {
@@ -287,11 +287,12 @@ function FusionDiagram({
           nodes.forEach((node, index) => {
             const startX = node.right + 8
             const from = { x: startX, y: node.centerY }
-            const to = { x: junctionX, y: merge.centerY }
-            const available = Math.max(28, junctionX - startX)
-            const leadX = Math.min(junctionX - 28, startX + available * .52)
-            const curve = Math.max(18, (junctionX - leadX) * .62)
-            const shimmerEnd = index === directIndex ? junctionX - 5 : leadX + 3
+            const portOffset = (index - ((nodes.length - 1) / 2)) * (count === 3 ? 5 : 6)
+            const to = { x: junctionX - 3, y: merge.centerY + portOffset }
+            const available = Math.max(28, to.x - startX)
+            const leadX = Math.min(to.x - 28, startX + available * .52)
+            const curve = Math.max(18, (to.x - leadX) * .62)
+            const shimmerEnd = index === directIndex ? to.x - 5 : leadX + 3
             pushPath({
               id: `free-source-${index}`,
               from,
@@ -312,7 +313,7 @@ function FusionDiagram({
             point: { x: junctionX, y: merge.centerY },
             kind: 'junction',
           })
-          const from = { x: junctionX, y: merge.centerY }
+          const from = { x: junctionX + 3, y: merge.centerY }
           const to = { x: targetX, y: merge.centerY }
           pushPath({
             id: 'free-trunk',
@@ -320,9 +321,9 @@ function FusionDiagram({
             to,
             d: `M ${from.x} ${from.y} H ${to.x}`,
             workshopShimmer: {
-              x: junctionX + 5,
+              x: junctionX + 7,
               y: merge.centerY,
-              width: Math.max(16, targetX - junctionX - 7),
+              width: Math.max(16, targetX - junctionX - 9),
               delayMs: 540,
             },
           })
@@ -335,12 +336,6 @@ function FusionDiagram({
             merge.x - 48,
             sourceRight + Math.max(54, (merge.x - sourceRight) * .68),
           )
-          const activeLaneIndex = count === 3
-            ? nodes.reduce((closest, node, index) =>
-                Math.abs(node.centerY - merge.centerY) < Math.abs(nodes[closest]!.centerY - merge.centerY)
-                  ? index
-                  : closest, 0)
-            : -1
           nodes.forEach((node, index) => {
             const from = { x: node.right + 6, y: node.centerY }
             const to = { x: busX, y: node.centerY }
@@ -357,19 +352,12 @@ function FusionDiagram({
                 delayMs: 0,
               },
             })
-            markers.push({
-              id: `parallel-sync-${index}`,
-              point: { x: busX, y: node.centerY },
-              kind: index === activeLaneIndex ? 'sync-active' : 'sync',
-            })
           })
-          if (count === 2) {
-            markers.push({
-              id: 'parallel-sync-center',
-              point: { x: busX, y: merge.centerY },
-              kind: 'sync-active',
-            })
-          }
+          markers.push({
+            id: 'parallel-sync-center',
+            point: { x: busX, y: merge.centerY },
+            kind: 'sync-active',
+          })
           const busFrom = { x: busX, y: first.centerY }
           const busTo = { x: busX, y: last.centerY }
           pushPath({
@@ -638,20 +626,20 @@ function FusionDiagram({
             )}
           </g>
         ))}
-        {(activeLayout?.markers ?? []).map((marker) => {
-          const radius = marker.kind === 'sync' ? 4 : 5
-          return (
-            <g
-              key={marker.id}
-              className={`ask-fusion-marker is-${marker.kind}`}
-              data-marker-id={marker.id}
-              transform={`translate(${marker.point.x} ${marker.point.y})`}
-            >
-              <circle className="ask-fusion-marker-ring" r={radius} />
-              <circle className="ask-fusion-marker-core" r="1.6" />
-            </g>
-          )
-        })}
+        {(activeLayout?.markers ?? []).map((marker) => (
+          <g
+            key={marker.id}
+            className={`ask-fusion-marker is-${marker.kind}`}
+            data-marker-id={marker.id}
+            transform={`translate(${marker.point.x} ${marker.point.y})`}
+          >
+            {marker.kind === 'junction' ? (
+              <rect className="ask-fusion-marker-shell" x="-3" y="-9" width="6" height="18" rx="3" />
+            ) : (
+              <rect className="ask-fusion-marker-shell" x="-7" y="-3.5" width="14" height="7" rx="3.5" />
+            )}
+          </g>
+        ))}
       </svg>
       {count === 1 ? (
         <>

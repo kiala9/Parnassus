@@ -1250,33 +1250,16 @@
   pointer-events: none;
 }
 
-.ask-fusion-marker-ring,
-.ask-fusion-marker-pulse {
-  fill: var(--color-app);
-  stroke: color-mix(in srgb, var(--brand-hover) 66%, transparent);
-  stroke-width: 1.1px;
+.ask-fusion-marker-shell {
+  fill: color-mix(in srgb, var(--color-app) 88%, var(--brand) 12%);
+  stroke: color-mix(in srgb, var(--brand-hover) 58%, transparent);
+  stroke-width: 1px;
   vector-effect: non-scaling-stroke;
 }
 
-.ask-fusion-marker-core {
-  fill: color-mix(in srgb, var(--brand-hover) 82%, var(--color-app));
-}
-
-.ask-fusion-marker.is-sync .ask-fusion-marker-ring {
-  stroke: color-mix(in srgb, var(--brand-hover) 42%, transparent);
-}
-
-.ask-fusion-marker.is-sync .ask-fusion-marker-core {
-  fill: color-mix(in srgb, var(--brand-hover) 58%, var(--color-app));
-}
-
-.ask-fusion-marker.is-junction .ask-fusion-marker-ring,
-.ask-fusion-marker.is-sync-active .ask-fusion-marker-ring {
-  stroke-width: 1.35px;
-}
-
-.ask-fusion-marker-pulse {
-  fill: none;
+.ask-fusion-marker.is-sync-active .ask-fusion-marker-shell {
+  fill: color-mix(in srgb, var(--color-app) 82%, var(--brand) 18%);
+  stroke: color-mix(in srgb, var(--brand-hover) 70%, transparent);
 }
 
 @keyframes ask-fusion-node-in {
@@ -1514,10 +1497,11 @@
   position: relative;
   z-index: 1;
   display: grid;
+  width: 58px;
+  height: 58px;
   flex: 0 0 auto;
   align-self: center;
-  justify-items: center;
-  gap: 7px;
+  place-items: center;
 }
 
 .ask-fusion-general-merge {
@@ -1536,10 +1520,14 @@
 }
 
 .ask-fusion-general-merge-wrap > small {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
   color: var(--text-4);
   font: 500 7px/1 var(--font-mono);
   letter-spacing: .05em;
   white-space: nowrap;
+  transform: translateX(-50%);
 }
 
 .ask-fusion-instruction textarea {
@@ -2359,8 +2347,7 @@
     display: none;
   }
 
-  .ask-fusion-workshop-shimmer,
-  .ask-fusion-marker-pulse {
+  .ask-fusion-workshop-shimmer {
     display: none;
   }
 }
