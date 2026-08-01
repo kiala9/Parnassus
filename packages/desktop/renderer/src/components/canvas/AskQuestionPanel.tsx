@@ -798,6 +798,7 @@ export function AskQuestionPanel({
   const [fusionDeck, setFusionDeck] = useState<FusionDeck>(() => restoredFusionDeck(segment))
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [freshFusionGeneration, setFreshFusionGeneration] = useState<number | null>(null)
+  const [generationAction, setGenerationAction] = useState<'fusion' | 'reroll' | null>(null)
   const fusionPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastFusionGeneration = useRef<number | null>(
     segment.foundationFusion?.generation?.generation ?? null,
@@ -831,6 +832,7 @@ export function AskQuestionPanel({
     setFeedbackNote('')
     setFusionDraft(segment.foundationFusion?.draft ?? defaultFusionDraft())
     setFusionDeck(restoredFusionDeck(segment))
+    setGenerationAction(null)
     return () => {
       if (fusionPersistTimer.current) clearTimeout(fusionPersistTimer.current)
       fusionPersistTimer.current = null
@@ -844,6 +846,9 @@ export function AskQuestionPanel({
       && currentGeneration !== lastFusionGeneration.current
     ) {
       setFreshFusionGeneration(currentGeneration)
+      setSelectedId(null)
+      setAlternativeMode('fusion')
+      setFusionDeck('fusion')
       const timer = setTimeout(() => setFreshFusionGeneration(null), 1800)
       lastFusionGeneration.current = currentGeneration
       return () => clearTimeout(timer)
@@ -939,11 +944,12 @@ export function AskQuestionPanel({
   const visibleOptions = showingFusionCandidates
     ? generation?.candidates ?? []
     : segment.options
-  const loadingLabel = sending && alternativeMode === 'fusion'
+  const loadingLabel = generationAction === 'fusion'
     ? '正在编排融合候选'
-    : sending && alternativeMode === 'reroll'
+    : generationAction === 'reroll'
       ? '正在重抽候选'
       : null
+  const generationBusy = generationAction !== null
 
   const fusionSourceNumbers = fusionSourceOptions.map((option) =>
     String(segment.options.indexOf(option) + 1).padStart(2, '0'))
@@ -1042,6 +1048,10 @@ export function AskQuestionPanel({
     if (!interview || fusionDraft.sourceOptionIds.length < 2) return
     if (fusionPersistTimer.current) clearTimeout(fusionPersistTimer.current)
     fusionPersistTimer.current = null
+    setSelectedId(null)
+    setAlternativeMode('fusion')
+    if (generation) setFusionDeck('fusion')
+    setGenerationAction('fusion')
     try {
       await sendFusionDraft(fusionDraft)
       await onCommand({
@@ -1053,6 +1063,8 @@ export function AskQuestionPanel({
       })
     } catch {
       // useSession surfaces the IPC error in the panel.
+    } finally {
+      setGenerationAction(null)
     }
   }
 
@@ -1070,14 +1082,20 @@ export function AskQuestionPanel({
 
   const reroll = async () => {
     if (!interview) return
-    await onCommand({
-      kind: 'reroll',
-      messageId,
-      questionId: segment.questionId,
-      revision: segment.revision,
-      tags: feedbackTags,
-      ...(feedbackNote.trim() ? { note: feedbackNote.trim() } : {}),
-    })
+    setSelectedId(null)
+    setGenerationAction('reroll')
+    try {
+      await onCommand({
+        kind: 'reroll',
+        messageId,
+        questionId: segment.questionId,
+        revision: segment.revision,
+        tags: feedbackTags,
+        ...(feedbackNote.trim() ? { note: feedbackNote.trim() } : {}),
+      })
+    } finally {
+      setGenerationAction(null)
+    }
   }
 
   const close = async () => {
@@ -1216,6 +1234,7 @@ export function AskQuestionPanel({
                     type="button"
                     role="tab"
                     aria-selected={fusionDeck === 'original'}
+                    disabled={generationBusy}
                     onClick={() => {
                       setSelectedId(null)
                       setFusionDeck('original')
@@ -1227,7 +1246,7 @@ export function AskQuestionPanel({
                     type="button"
                     role="tab"
                     aria-selected={fusionDeck === 'fusion'}
-                    disabled={!generation}
+                    disabled={generationBusy || !generation}
                     onClick={() => {
                       setSelectedId(null)
                       setFusionDeck('fusion')
@@ -1250,7 +1269,7 @@ export function AskQuestionPanel({
                             <span>旧融合卡组 #{generation?.generation ?? 0} · 条件有变化，仍可接管</span>
                             <button
                               type="button"
-                              disabled={sending}
+                              disabled={sending || generationBusy}
                               onClick={restoreFusionRecipe}
                             >
                               恢复生成 Recipe
@@ -1262,6 +1281,11 @@ export function AskQuestionPanel({
               </div>
             )}
             <div className="ask-option-grid" data-stale={showingFusionCandidates && fusionStale}>
+              {loadingLabel && (
+                <span className="ask-generation-status" role="status" aria-live="polite">
+                  {loadingLabel}
+                </span>
+              )}
               {visibleOptions.map((option, index) => {
                 const isFusionCandidate = showingFusionCandidates && 'structureLabel' in option
                 const pickupIndex = alternativeMode === 'fusion' && !showingFusionCandidates
@@ -1278,6 +1302,9 @@ export function AskQuestionPanel({
                   : ''
                 const showFreshStructure = isFusionCandidate
                   && freshFusionGeneration === generation?.generation
+                const isDeveloping = generationAction === 'fusion'
+                  ? alternativeMode === 'fusion' && (showingFusionCandidates ? !isLocked : true)
+                  : generationAction === 'reroll' && !isLocked
                 const structureNoteId = `ask-fusion-note-${segment.questionId}-${index}`
                 return (
                   <article
@@ -1288,11 +1315,13 @@ export function AskQuestionPanel({
                     data-fusion-candidate={isFusionCandidate}
                     data-structure-revealed={showFreshStructure}
                     data-pick-order={isPicked ? pickupIndex + 1 : undefined}
+                    data-developing={isDeveloping}
+                    aria-busy={isDeveloping || undefined}
                   >
                     <button
                       type="button"
                       className="ask-option-pick"
-                      disabled={sending}
+                      disabled={sending || generationBusy}
                       aria-pressed={isFusionCandidate ? isSelected : isPicked || isSelected}
                       aria-label={alternativeMode === 'fusion'
                         ? isFusionCandidate
@@ -1333,6 +1362,16 @@ export function AskQuestionPanel({
                         </span>
                       )}
                     </button>
+                    {isDeveloping && (
+                      <div className="ask-option-developing" aria-hidden="true">
+                        <strong>{String(index + 1).padStart(2, '0')} · DEVELOPING</strong>
+                        <span className="ask-option-developing-bars">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                      </div>
+                    )}
                     {showFreshStructure && (
                       <span className="ask-fusion-structure" aria-live="polite">
                         {structureLabel}
@@ -1343,7 +1382,7 @@ export function AskQuestionPanel({
                         <button
                           type="button"
                           className="ask-pin-btn"
-                          disabled={sending || (isFusionCandidate && fusionStale)}
+                          disabled={sending || generationBusy || (isFusionCandidate && fusionStale)}
                           aria-label={isLocked
                             ? `取消钉住 ${option.label}`
                             : isFusionCandidate
@@ -1406,6 +1445,7 @@ export function AskQuestionPanel({
                   aria-selected={alternativeMode === 'write'}
                   aria-controls={`ask-write-panel-${segment.questionId}`}
                   tabIndex={alternativeMode === 'write' ? 0 : -1}
+                  disabled={generationBusy}
                   onClick={() => selectAlternative('write')}
                   onKeyDown={(event) => switchAlternativeByKey(event, 'write')}
                 >
@@ -1426,6 +1466,7 @@ export function AskQuestionPanel({
                     aria-selected={alternativeMode === 'fusion'}
                     aria-controls={`ask-fusion-panel-${segment.questionId}`}
                     tabIndex={alternativeMode === 'fusion' ? 0 : -1}
+                    disabled={generationBusy}
                     onClick={() => selectAlternative('fusion')}
                     onKeyDown={(event) => switchAlternativeByKey(event, 'fusion')}
                   >
@@ -1447,6 +1488,7 @@ export function AskQuestionPanel({
                     aria-selected={alternativeMode === 'reroll'}
                     aria-controls={`ask-reroll-panel-${segment.questionId}`}
                     tabIndex={alternativeMode === 'reroll' ? 0 : -1}
+                    disabled={generationBusy}
                     onClick={() => selectAlternative('reroll')}
                     onKeyDown={(event) => switchAlternativeByKey(event, 'reroll')}
                   >
@@ -1496,7 +1538,7 @@ export function AskQuestionPanel({
                             type="button"
                             aria-pressed={fusionDraft.strategy === strategy}
                             aria-label={`${meta.label}，${meta.hint}`}
-                            disabled={sending}
+                            disabled={sending || generationBusy}
                             onClick={() => chooseFusionStrategy(strategy)}
                           >
                             <strong>{meta.label}</strong>
@@ -1546,7 +1588,7 @@ export function AskQuestionPanel({
                     </span>
                     <textarea
                       value={fusionDraft.instruction ?? ''}
-                      disabled={sending || fusionSourceOptions.length < 2}
+                      disabled={sending || generationBusy || fusionSourceOptions.length < 2}
                       placeholder={fusionSourceOptions.length < 2
                         ? '选好来源后，可补充保留什么、融入什么（可选）'
                         : fusionDraft.strategy === 'free'
@@ -1575,18 +1617,18 @@ export function AskQuestionPanel({
                       type="button"
                       className="ask-confirm-btn ask-brief-action ask-fusion-confirm"
                       disabled={
-                        sending
+                        sending || generationBusy
                         || fusionSourceOptions.length < 2
                         || fusionRerollFullyLocked
                       }
-                      aria-busy={sending}
+                      aria-busy={sending || generationBusy}
                       onClick={() => void generateFusion()}
                     >
                       <span className="ask-brief-action-mark" aria-hidden="true">
                         <IconSparkle size={13} />
                       </span>
                       <span>
-                        {sending
+                        {sending || generationBusy
                           ? '正在生成融合候选…'
                           : fusionRerollFullyLocked
                             ? '三张候选均已钉住'
@@ -1650,7 +1692,7 @@ export function AskQuestionPanel({
                   <button
                     type="button"
                     className="ask-reroll-confirm"
-                    disabled={sending || rerollReplaceCount === 0}
+                    disabled={sending || generationBusy || rerollReplaceCount === 0}
                     onClick={() => void reroll()}
                   >
                     <IconSparkle size={13} />
@@ -1663,29 +1705,6 @@ export function AskQuestionPanel({
           {error && <div className="ask-error">{error}</div>}
         </div>
       </div>
-
-      {loadingLabel && (
-        <div
-          className="ask-generation-overlay"
-          role="status"
-          aria-label={loadingLabel}
-          aria-live="polite"
-        >
-          <div className="ask-generation-stage">
-            <span className="ask-generation-mark" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-            <strong>{loadingLabel}</strong>
-            <small>
-              {alternativeMode === 'fusion'
-                ? '原始卡会保留，合法结果返回后自动切换'
-                : '钉住项会保留，旧候选在新结果就绪前不变'}
-            </small>
-          </div>
-        </div>
-      )}
 
       <footer className="ask-panel-footer">
         <div className="ask-footer-status" aria-live="polite">

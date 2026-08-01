@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { IpcRequest } from '../../../../shared/ipc-contract'
 import type { AskQuestionSegment, FoundationInterviewV1 } from '../../../../shared/session'
 import { AskQuestionPanel, FoundationBriefPanel } from './AskQuestionPanel'
 
@@ -89,6 +90,36 @@ function interview(): FoundationInterviewV1 {
     createdAt: '2026-07-30T00:00:00.000Z',
     updatedAt: '2026-07-30T00:00:00.000Z',
   }
+}
+
+function fusionSegment(
+  generation: number,
+  lockedCandidateIds: string[] = [],
+): AskQuestionSegment {
+  const base = segment()
+  return segment({
+    interviewId: 'foundation-1',
+    anchorKey: 'irreversible_cost',
+    revision: generation + 1,
+    foundationFusion: {
+      draft: { sourceOptionIds: ['a', 'c'], strategy: 'causal' },
+      generation: {
+        generation,
+        inputFingerprint: `fingerprint-${generation}`,
+        sourceOptions: [base.options[0]!, base.options[2]!],
+        strategy: 'causal',
+        stale: false,
+        lockedCandidateIds,
+        candidates: [1, 2, 3].map((index) => ({
+          id: `fusion-${generation}-${index}`,
+          structureLabel: index === 1 ? '因果闭环' : index === 2 ? '阶段递进' : '并行分工',
+          label: `第 ${generation} 轮融合卡 ${index}`,
+          description: `第 ${generation} 轮融合机制 ${index}`,
+          consequence: `第 ${generation} 轮长期代价 ${index}`,
+        })),
+      },
+    },
+  })
 }
 
 afterEach(() => {
@@ -887,27 +918,99 @@ describe('AskQuestionPanel', () => {
     }))
   })
 
-  it('shows an editorial loading overlay while Fusion generation is running', () => {
-    render(
+  it('keeps Fusion reroll on the candidate deck with card-local developing feedback', async () => {
+    let releaseGeneration = () => {}
+    const pendingGeneration = new Promise<void>((resolve) => {
+      releaseGeneration = resolve
+    })
+    const onCommand = vi.fn((command: IpcRequest['foundation:command']['command']) => {
+      if (command.kind === 'generate-fusion') return pendingGeneration
+      return Promise.resolve()
+    })
+    const view = render(
       <AskQuestionPanel
         messageId="message-1"
-        segment={segment({
-          interviewId: 'foundation-1',
-          anchorKey: 'irreversible_cost',
-          foundationFusion: {
-            draft: { sourceOptionIds: ['a', 'c'], strategy: 'free' },
-          },
-        })}
-        interview={interview()}
-        sending
+        segment={fusionSegment(1, ['fusion-1-1'])}
+        interview={{
+          ...interview(),
+          currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 2 },
+        }}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={onCommand}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('tab', { name: /原始卡组 3/ }))
+    expect(screen.getByText('失去亲密关系')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /按此关系重新抽取/ }))
+
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'generate-fusion',
+    })))
+    expect(screen.getByRole('tab', { name: /融合候选 3/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('失去亲密关系')).not.toBeInTheDocument()
+    expect(screen.getByText('第 1 轮融合卡 1')).toBeInTheDocument()
+    expect(view.container.querySelector('.ask-generation-overlay')).not.toBeInTheDocument()
+    expect(view.container.querySelector('.ask-generation-status'))
+      .toHaveTextContent('正在编排融合候选')
+    expect(view.container.querySelectorAll('.ask-option[data-developing="true"]')).toHaveLength(2)
+    expect(view.container.querySelectorAll('.ask-option-developing-bars')).toHaveLength(2)
+    expect(view.container.querySelectorAll('.ask-option-developing-bars > i')).toHaveLength(6)
+    expect(screen.getByRole('button', {
+      name: '第 1 轮融合卡 1，第 1 轮融合机制 1',
+    }).closest('.ask-option'))
+      .toHaveAttribute('data-developing', 'false')
+
+    await act(async () => {
+      releaseGeneration()
+      await pendingGeneration
+    })
+    await waitFor(() => {
+      expect(view.container.querySelector('.ask-generation-status')).not.toBeInTheDocument()
+    })
+  })
+
+  it('opens the newest Fusion generation even if the author was viewing original cards', async () => {
+    const view = render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={fusionSegment(1)}
+        interview={{
+          ...interview(),
+          currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 2 },
+        }}
+        sending={false}
         error={null}
         onAnswer={vi.fn(async () => {})}
         onCommand={vi.fn(async () => {})}
       />,
     )
 
-    expect(screen.getByRole('status', { name: '正在编排融合候选' })).toBeInTheDocument()
-    expect(screen.getByText('原始卡会保留，合法结果返回后自动切换')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /原始卡组 3/ }))
+    expect(screen.getByText('失去亲密关系')).toBeInTheDocument()
+
+    view.rerender(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={fusionSegment(2)}
+        interview={{
+          ...interview(),
+          currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 3 },
+        }}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /融合候选 3/ })).toHaveAttribute('aria-selected', 'true')
+    })
+    expect(screen.getByText('第 2 轮融合卡 1')).toBeInTheDocument()
+    expect(screen.queryByText('失去亲密关系')).not.toBeInTheDocument()
   })
 
   it('collapses fresh Fusion structure notes and pins candidates for the next Fusion reroll', () => {
