@@ -2697,7 +2697,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     })
   })
 
-  it('pins Fusion candidates and only regenerates the unpinned slots', async () => {
+  it('keeps pinned Fusion candidates when author instructions change and regenerates only unpinned slots', async () => {
     const ref = await handlers.createScratch({})
     store.appendMessages({
       id: ref.id,
@@ -2757,6 +2757,19 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       description: '每次夺名都会生成下一案的罪证',
       consequence: '主角无法停止审判循环',
     }]
+    const concurrentReplacements = [{
+      id: 'fusion-concurrent-b',
+      structureLabel: '阶段递进',
+      label: '并案终审',
+      description: '先并案追责，再统一终审',
+      consequence: '终审压力会集中爆发',
+    }, {
+      id: 'fusion-concurrent-c',
+      structureLabel: '因果闭环',
+      label: '追偿回路',
+      description: '让每轮追偿生成下一案入口',
+      consequence: '制度债务持续累积',
+    }]
     const results: AgentRuntimeResult[] = [{
       content: '',
       sessionId: 'fusion-pin-start',
@@ -2802,10 +2815,14 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         },
       }],
     }]
+    let resolveConcurrent!: (result: AgentRuntimeResult) => void
+    const concurrentResult = new Promise<AgentRuntimeResult>((resolve) => {
+      resolveConcurrent = resolve
+    })
     const stream = vi.fn(async (
       _request: AgentRuntimeRequest,
       _callbacks: AgentRuntimeStreamCallbacks,
-    ): Promise<AgentRuntimeResult> => results.shift()!)
+    ): Promise<AgentRuntimeResult> => results.shift() ?? concurrentResult)
     pipelineHost.buildAgentRuntime = () => ({
       execute: vi.fn(),
       stream,
@@ -2857,6 +2874,11 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       pinnedCandidate.id,
     ])
 
+    const revisedDraft = {
+      ...draft,
+      instruction: '保留调查主线，让夺名承担终局执行；新增要求：必须留下可破局的方法',
+    }
+
     const rerolled = await handlers.foundationCommand({
       sessionId: ref.id,
       command: {
@@ -2864,7 +2886,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         messageId: message.id,
         questionId: ask.questionId,
         revision: pinnedAsk.revision,
-        draft,
+        draft: revisedDraft,
       },
     })
     const rerolledAsk = rerolled.messages
@@ -2876,6 +2898,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       generation: 2,
       candidates: [pinnedCandidate, ...replacements],
       lockedCandidateIds: [pinnedCandidate.id],
+      instruction: revisedDraft.instruction,
       stale: false,
     })
     const rerollRequest = stream.mock.calls[2]?.[0]
@@ -2885,6 +2908,93 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     expect(rerollRequest?.messages.at(-1)?.content).toContain(
       '工具调用必须恰好返回 2 张候选',
     )
+
+    const concurrentGeneration = handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'generate-fusion',
+        messageId: message.id,
+        questionId: ask.questionId,
+        revision: rerolledAsk.revision,
+        draft: revisedDraft,
+      },
+    })
+    await vi.waitFor(() => expect(stream).toHaveBeenCalledTimes(4))
+    await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'toggle-lock',
+        messageId: message.id,
+        questionId: ask.questionId,
+        revision: rerolledAsk.revision,
+        optionId: replacements[0]!.id,
+      },
+    })
+    resolveConcurrent({
+      content: '',
+      sessionId: 'fusion-pin-concurrent',
+      tokens: { prompt: 38, completion: 10 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'submit-fusion-pin-concurrent',
+        name: 'submit_foundation_fusion',
+        arguments: {
+          questionId: ask.questionId,
+          revision: rerolledAsk.revision + 1,
+          candidates: concurrentReplacements,
+        },
+      }],
+    })
+    const concurrentRejected = await concurrentGeneration
+    const concurrentAsk = concurrentRejected.messages
+      .find((candidate) => candidate.id === message.id)!
+      .segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (concurrentAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(concurrentRejected.foundationInterview?.status).toBe('error')
+    expect(concurrentAsk.foundationFusion?.generation).toMatchObject({
+      generation: 2,
+      candidates: [pinnedCandidate, ...replacements],
+      lockedCandidateIds: [pinnedCandidate.id, replacements[0]!.id],
+    })
+
+    await expect(handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'generate-fusion',
+        messageId: message.id,
+        questionId: ask.questionId,
+        revision: rerolledAsk.revision,
+        draft: { ...revisedDraft, strategy: 'causal' },
+      },
+    })).rejects.toThrow('系统不会静默覆盖')
+
+    const staleSession = store.read({ id: ref.id, scope: 'scratch' })!
+    const staleAsk = staleSession.messages
+      .find((candidate) => candidate.id === message.id)!
+      .segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (staleAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(staleAsk.foundationFusion?.generation).toMatchObject({
+      stale: true,
+      lockedCandidateIds: [pinnedCandidate.id, replacements[0]!.id],
+    })
+
+    const unpinned = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'toggle-lock',
+        messageId: message.id,
+        questionId: ask.questionId,
+        revision: staleAsk.revision,
+        optionId: pinnedCandidate.id,
+      },
+    })
+    const unpinnedAsk = unpinned.messages
+      .find((candidate) => candidate.id === message.id)!
+      .segments!.find((candidate) => candidate.kind === 'askQuestion')!
+    if (unpinnedAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(unpinnedAsk.foundationFusion?.generation?.lockedCandidateIds).toEqual([
+      replacements[0]!.id,
+    ])
   })
 
   it('keeps the last Fusion deck but marks it stale when original-card reroll removes its sources', async () => {
@@ -3077,31 +3187,16 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
           },
         }],
       },
-      {
-        content: '',
-        sessionId: 'grill-invalid-reroll',
-        toolCalls: [{
-          type: 'toolCall',
-          id: 'reroll-invalid',
-          name: 'ask_user_question',
-          arguments: {
-            mode: 'reroll',
-            questionId: 'cost-1',
-            revision: 3,
-            replacements: [{
-              id: 'wrong',
-              slotId: 'slot-locked-or-unknown',
-              label: '非法覆盖',
-              description: '不属于请求的 slot',
-              consequence: '不应落盘',
-            }],
-          },
-        }],
-      },
     ]
+    let resolveConcurrent!: (result: AgentRuntimeResult) => void
+    const concurrentResult = new Promise<AgentRuntimeResult>((resolve) => {
+      resolveConcurrent = resolve
+    })
+    const stream = vi.fn(async (): Promise<AgentRuntimeResult> =>
+      results.shift() ?? concurrentResult)
     pipelineHost.buildAgentRuntime = () => ({
       execute: vi.fn(),
-      stream: vi.fn(async (): Promise<AgentRuntimeResult> => results.shift()!),
+      stream,
     })
     const started = await handlers.foundationCommand({
       sessionId: ref.id,
@@ -3139,7 +3234,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     expect(updated.lockedOptionIds).toEqual(['a'])
     expect(rerolled.foundationInterview?.negativePreferences).toContain('代价不足')
 
-    const afterInvalid = await handlers.foundationCommand({
+    const concurrentReroll = handlers.foundationCommand({
       sessionId: ref.id,
       command: {
         kind: 'reroll',
@@ -3149,10 +3244,83 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         tags: ['太跳脱'],
       },
     })
-    const afterInvalidMessage = afterInvalid.messages.find((candidate) => candidate.id === message.id)!
-    const preserved = afterInvalidMessage.segments!.find((segment) => segment.kind === 'askQuestion')!
+    await vi.waitFor(() => expect(stream).toHaveBeenCalledTimes(3))
+    await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'toggle-lock',
+        messageId: message.id,
+        questionId: updated.questionId,
+        revision: updated.revision,
+        optionId: 'b2',
+      },
+    })
+    resolveConcurrent({
+      content: '',
+      sessionId: 'grill-concurrent-reroll',
+      tokens: { prompt: 42, completion: 12 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'reroll-concurrent',
+        name: 'ask_user_question',
+        arguments: {
+          mode: 'reroll',
+          questionId: 'cost-1',
+          revision: 3,
+          replacements: [{
+            id: 'c3',
+            slotId: 'slot-3',
+            label: '神性追偿',
+            description: '每次胜利都留下神性债务',
+            consequence: '终局必须集中清算',
+          }],
+        },
+      }],
+    })
+    const afterConcurrent = await concurrentReroll
+    const afterConcurrentMessage = afterConcurrent.messages.find((candidate) => candidate.id === message.id)!
+    const preserved = afterConcurrentMessage.segments!.find((segment) => segment.kind === 'askQuestion')!
     if (preserved.kind !== 'askQuestion') throw new Error('expected Ask segment')
     expect(preserved.options.map((option) => option.id)).toEqual(['a', 'b2', 'c2'])
+    expect(preserved.lockedOptionIds).toEqual(['a', 'b2'])
+    expect(afterConcurrent.foundationInterview?.status).toBe('error')
+
+    results.push({
+      content: '',
+      sessionId: 'grill-invalid-reroll',
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'reroll-invalid',
+        name: 'ask_user_question',
+        arguments: {
+          mode: 'reroll',
+          questionId: 'cost-1',
+          revision: 3,
+          replacements: [{
+            id: 'wrong',
+            slotId: 'slot-locked-or-unknown',
+            label: '非法覆盖',
+            description: '不属于请求的 slot',
+            consequence: '不应落盘',
+          }],
+        },
+      }],
+    })
+    const afterInvalid = await handlers.foundationCommand({
+      sessionId: ref.id,
+      command: {
+        kind: 'reroll',
+        messageId: message.id,
+        questionId: updated.questionId,
+        revision: updated.revision,
+        tags: ['太常规'],
+      },
+    })
+    const afterInvalidMessage = afterInvalid.messages.find((candidate) => candidate.id === message.id)!
+    const afterInvalidAsk = afterInvalidMessage.segments!.find((segment) => segment.kind === 'askQuestion')!
+    if (afterInvalidAsk.kind !== 'askQuestion') throw new Error('expected Ask segment')
+    expect(afterInvalidAsk.options.map((option) => option.id)).toEqual(['a', 'b2', 'c2'])
+    expect(afterInvalidAsk.lockedOptionIds).toEqual(['a', 'b2'])
     expect(afterInvalid.foundationInterview?.status).toBe('error')
 
     const switched = await handlers.foundationCommand({

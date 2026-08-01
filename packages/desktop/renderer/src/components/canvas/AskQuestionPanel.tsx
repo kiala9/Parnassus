@@ -800,6 +800,7 @@ export function AskQuestionPanel({
   const [freshFusionGeneration, setFreshFusionGeneration] = useState<number | null>(null)
   const [generationAction, setGenerationAction] = useState<'fusion' | 'reroll' | null>(null)
   const fusionPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pinCommandPending = useRef(false)
   const lastFusionGeneration = useRef<number | null>(
     segment.foundationFusion?.generation?.generation ?? null,
   )
@@ -1045,7 +1046,7 @@ export function AskQuestionPanel({
   }
 
   const generateFusion = async () => {
-    if (!interview || fusionDraft.sourceOptionIds.length < 2) return
+    if (!interview || fusionDraft.sourceOptionIds.length < 2 || pinCommandPending.current) return
     if (fusionPersistTimer.current) clearTimeout(fusionPersistTimer.current)
     fusionPersistTimer.current = null
     setSelectedId(null)
@@ -1081,7 +1082,7 @@ export function AskQuestionPanel({
   }
 
   const reroll = async () => {
-    if (!interview) return
+    if (!interview || pinCommandPending.current) return
     setSelectedId(null)
     setGenerationAction('reroll')
     try {
@@ -1095,6 +1096,24 @@ export function AskQuestionPanel({
       })
     } finally {
       setGenerationAction(null)
+    }
+  }
+
+  const toggleLock = async (optionId: string) => {
+    if (pinCommandPending.current) return
+    pinCommandPending.current = true
+    try {
+      await onCommand({
+        kind: 'toggle-lock',
+        messageId,
+        questionId: segment.questionId,
+        revision: segment.revision,
+        optionId,
+      })
+    } catch {
+      // useSession surfaces the IPC error in the panel.
+    } finally {
+      pinCommandPending.current = false
     }
   }
 
@@ -1382,20 +1401,17 @@ export function AskQuestionPanel({
                         <button
                           type="button"
                           className="ask-pin-btn"
-                          disabled={sending || generationBusy || (isFusionCandidate && fusionStale)}
+                          disabled={
+                            sending || generationBusy
+                            || (isFusionCandidate && fusionStale && !isLocked)
+                          }
                           aria-label={isLocked
                             ? `取消钉住 ${option.label}`
                             : isFusionCandidate
                               ? `钉住 ${option.label}，下次融合重抽时保留`
                               : `钉住 ${option.label}，重抽时保留`}
                           aria-pressed={isLocked}
-                          onClick={() => void onCommand({
-                            kind: 'toggle-lock',
-                            messageId,
-                            questionId: segment.questionId,
-                            revision: segment.revision,
-                            optionId: option.id,
-                          })}
+                          onClick={() => void toggleLock(option.id)}
                         >
                           <IconPin size={13} />
                         </button>

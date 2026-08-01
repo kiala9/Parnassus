@@ -649,6 +649,33 @@ function withFoundationFusionDraft(
   }
 }
 
+function sameIds(left: readonly string[] | undefined, right: readonly string[] | undefined): boolean {
+  const leftSet = new Set(left ?? [])
+  const rightSet = new Set(right ?? [])
+  return leftSet.size === rightSet.size && [...leftSet].every((id) => rightSet.has(id))
+}
+
+function sameAskOption(left: AskQuestionOption, right: AskQuestionOption): boolean {
+  return left.id === right.id
+    && left.label === right.label
+    && left.description === right.description
+    && (left.consequence ?? '') === (right.consequence ?? '')
+    && (left.slotId ?? '') === (right.slotId ?? '')
+}
+
+function fusionRecipeKeepsPinnedCandidates(
+  previous: FoundationFusionGeneration,
+  sourceOptions: readonly AskQuestionOption[],
+  draft: FoundationFusionDraft,
+): boolean {
+  return previous.strategy === draft.strategy
+    && previous.sourceOptions.length === sourceOptions.length
+    && previous.sourceOptions.every((option, index) => {
+      const current = sourceOptions[index]
+      return current !== undefined && sameAskOption(option, current)
+    })
+}
+
 async function runStreamingChatTurn(
   args: RunStreamingChatTurnArgs,
 ): Promise<RunStreamingChatTurnResult> {
@@ -1345,10 +1372,10 @@ export class SessionHandlers {
       const found = this.requireCurrentQuestion(session, interview, command)
       const fusionGeneration = found.segment.foundationFusion?.generation
       if (fusionGeneration?.candidates.some((candidate) => candidate.id === command.optionId)) {
-        if (fusionGeneration.stale) {
+        const locked = new Set(fusionGeneration.lockedCandidateIds ?? [])
+        if (fusionGeneration.stale && !locked.has(command.optionId)) {
           throw new Error('不能钉住已经过期的 Fusion 候选')
         }
-        const locked = new Set(fusionGeneration.lockedCandidateIds ?? [])
         if (locked.has(command.optionId)) locked.delete(command.optionId)
         else locked.add(command.optionId)
         this.patchAskSegment(session, found.message, found.segmentIndex, {
@@ -2403,13 +2430,18 @@ export class SessionHandlers {
     const inputFingerprint = foundationFusionInputFingerprint(preparedSegment, draft)
     const strategy = FOUNDATION_FUSION_STRATEGIES[draft.strategy]
     const previousGeneration = preparedSegment.foundationFusion?.generation
+    const previousLockedCandidateIds = previousGeneration?.lockedCandidateIds ?? []
     const canPreserveLockedCandidates = Boolean(
       previousGeneration
-      && !previousGeneration.stale
-      && previousGeneration.inputFingerprint === inputFingerprint,
+      && fusionRecipeKeepsPinnedCandidates(previousGeneration, sourceOptions, draft),
     )
+    if (previousLockedCandidateIds.length > 0 && !canPreserveLockedCandidates) {
+      throw new Error(
+        '融合来源或关系已经变化；已钉住候选仍属于旧 Recipe。请恢复生成 Recipe 或先取消钉住，系统不会静默覆盖。',
+      )
+    }
     const requestedLockedIds = new Set(
-      canPreserveLockedCandidates ? previousGeneration?.lockedCandidateIds ?? [] : [],
+      canPreserveLockedCandidates ? previousLockedCandidateIds : [],
     )
     const preservedByIndex = new Map<number, FoundationFusionCandidate>()
     previousGeneration?.candidates.forEach((candidate, index) => {
@@ -2545,6 +2577,26 @@ export class SessionHandlers {
       const liveInterview = liveSession.foundationInterview
       if (!liveInterview) throw new Error('Foundation interview vanished during Fusion')
       const liveFound = this.requireCurrentQuestion(liveSession, liveInterview, command)
+      const liveGeneration = liveFound.segment.foundationFusion?.generation
+      if (
+        liveGeneration?.generation !== previousGeneration?.generation
+        || !sameIds(liveGeneration?.lockedCandidateIds, previousGeneration?.lockedCandidateIds)
+      ) {
+        throw new FoundationCallError(
+          '融合生成期间锁卡状态发生变化；本次结果未覆盖现有卡组，请重新生成。',
+          call.interview,
+        )
+      }
+      const liveDraft = liveFound.segment.foundationFusion?.draft
+      if (
+        !liveDraft
+        || foundationFusionInputFingerprint(liveFound.segment, liveDraft) !== inputFingerprint
+      ) {
+        throw new FoundationCallError(
+          '融合生成期间 Recipe 发生变化；本次结果未覆盖现有卡组，请重新生成。',
+          call.interview,
+        )
+      }
       const nextSegment: AskQuestionSegment = {
         ...liveFound.segment,
         revision: nextRevision,
@@ -2637,6 +2689,16 @@ export class SessionHandlers {
       if (call.parsed.kind !== 'question' || call.parsed.value.mode !== 'reroll') {
         throw new FoundationCallError('重抽必须返回 ask_user_question reroll', call.interview)
       }
+      const liveSession = this.requireSession(session.id)
+      const liveInterview = liveSession.foundationInterview
+      if (!liveInterview) throw new Error('Foundation interview vanished during reroll')
+      const liveFound = this.requireCurrentQuestion(liveSession, liveInterview, command)
+      if (!sameIds(liveFound.segment.lockedOptionIds, found.segment.lockedOptionIds)) {
+        throw new FoundationCallError(
+          '重抽期间锁卡状态发生变化；本次结果未覆盖现有卡组，请重新重抽。',
+          call.interview,
+        )
+      }
       const value = call.parsed.value
       const expectedSlots = new Set(slotIds as string[])
       const actualSlots = new Set(value.replacements.map((replacement) => replacement.slotId))
@@ -2660,32 +2722,32 @@ export class SessionHandlers {
           } satisfies AskQuestionSegment['options'][number],
         ]),
       )
-      const options = found.segment.options.map((option) => {
+      const options = liveFound.segment.options.map((option) => {
         if (!option.slotId || locked.has(option.id)) return option
         return replacements.get(option.slotId) ?? option
       })
       const rerolledSegment: AskQuestionSegment = {
-        ...found.segment,
+        ...liveFound.segment,
         options,
         revision: nextRevision,
-        rerollCount: (found.segment.rerollCount ?? 0) + 1,
+        rerollCount: (liveFound.segment.rerollCount ?? 0) + 1,
         state: 'waiting',
       }
       const validOptionIds = new Set(options.map((option) => option.id))
-      const nextSegment = found.segment.foundationFusion
+      const nextSegment = liveFound.segment.foundationFusion
         ? withFoundationFusionDraft(rerolledSegment, {
-            ...found.segment.foundationFusion.draft,
-            sourceOptionIds: found.segment.foundationFusion.draft.sourceOptionIds
+            ...liveFound.segment.foundationFusion.draft,
+            sourceOptionIds: liveFound.segment.foundationFusion.draft.sourceOptionIds
               .filter((id) => validOptionIds.has(id)),
           })
         : rerolledSegment
-      this.patchAskSegment(session, found.message, found.segmentIndex, nextSegment)
+      this.patchAskSegment(liveSession, liveFound.message, liveFound.segmentIndex, nextSegment)
       this.persistFoundation(this.requireSession(session.id), {
         ...call.interview,
         status: 'active',
         negativePreferences,
         currentQuestion: {
-          messageId: found.message.id,
+          messageId: liveFound.message.id,
           questionId: nextSegment.questionId,
           revision: nextSegment.revision,
         },

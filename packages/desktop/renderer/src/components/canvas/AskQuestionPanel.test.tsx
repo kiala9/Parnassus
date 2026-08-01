@@ -1108,6 +1108,52 @@ describe('AskQuestionPanel', () => {
     expect(view.container.querySelector('.ask-fusion-structure')).not.toBeInTheDocument()
   })
 
+  it('does not start a Fusion reroll until the pin command has finished', async () => {
+    let resolvePin!: () => void
+    const pinPending = new Promise<void>((resolve) => {
+      resolvePin = resolve
+    })
+    const onCommand = vi.fn(async (command: IpcRequest['foundation:command']['command']) => {
+      if (command.kind === 'toggle-lock') await pinPending
+    })
+    const currentSegment = fusionSegment(1)
+    render(
+      <AskQuestionPanel
+        messageId="message-1"
+        segment={currentSegment}
+        interview={{
+          ...interview(),
+          currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 2 },
+        }}
+        sending={false}
+        error={null}
+        onAnswer={vi.fn(async () => {})}
+        onCommand={onCommand}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', {
+      name: '钉住 第 1 轮融合卡 1，下次融合重抽时保留',
+    }))
+    fireEvent.click(screen.getByRole('button', { name: '按此关系重新抽取' }))
+    expect(onCommand).toHaveBeenCalledTimes(1)
+    expect(onCommand).toHaveBeenLastCalledWith(expect.objectContaining({
+      kind: 'toggle-lock',
+      optionId: 'fusion-1-1',
+    }))
+
+    resolvePin()
+    await act(async () => {
+      await pinPending
+    })
+    fireEvent.click(screen.getByRole('button', { name: '按此关系重新抽取' }))
+    await waitFor(() => {
+      expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'generate-fusion',
+      }))
+    })
+  })
+
   it('disables Fusion reroll when all three candidates are pinned', () => {
     const currentSegment = segment({
       interviewId: 'foundation-1',
