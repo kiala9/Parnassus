@@ -89,6 +89,13 @@ interface FusionDiagramPath {
   tone?: 'brand' | 'faint'
   dashed?: boolean
   flow?: boolean
+  arrow?: boolean
+}
+
+interface FusionDiagramLayout {
+  width: number
+  height: number
+  paths: readonly FusionDiagramPath[]
 }
 
 interface FusionDiagramAnchor {
@@ -112,7 +119,7 @@ function FusionDiagram({
   strategy: FoundationFusionStrategy
 }) {
   const stageRef = useRef<HTMLDivElement>(null)
-  const [paths, setPaths] = useState<readonly FusionDiagramPath[]>([])
+  const [layout, setLayout] = useState<FusionDiagramLayout | null>(null)
   const svgId = useId().replace(/:/g, '')
   const count = options.length
   const sourceKey = options.map((option) => option.id).join('|')
@@ -125,7 +132,7 @@ function FusionDiagram({
   useEffect(() => {
     const stage = stageRef.current
     if (!stage || count === 0) {
-      setPaths([])
+      setLayout(null)
       return undefined
     }
 
@@ -150,7 +157,7 @@ function FusionDiagram({
     const layout = () => {
       const stageRect = stage.getBoundingClientRect()
       if (stageRect.width === 0 || stageRect.height === 0) {
-        setPaths([])
+        setLayout(null)
         return
       }
       const nodes = Array.from(stage.querySelectorAll('.ask-fusion-node'))
@@ -159,7 +166,7 @@ function FusionDiagram({
       const first = nodes[0]
       const last = nodes[nodes.length - 1]
       if (!first || !last) {
-        setPaths([])
+        setLayout(null)
         return
       }
 
@@ -183,13 +190,15 @@ function FusionDiagram({
             next.push({
               d: `M ${startX} ${node.centerY} C ${startX + bend} ${node.centerY}, ${targetX - bend} ${merge.centerY}, ${targetX} ${merge.centerY}`,
               flow: true,
+              arrow: true,
             })
           })
         }
       } else if (strategy === 'parallel') {
         const merge = anchor(stage.querySelector('.ask-fusion-parallel-merge'))
         if (merge) {
-          const busX = Math.max(...nodes.map((node) => node.right)) + 30
+          const sourceRight = Math.max(...nodes.map((node) => node.right))
+          const busX = sourceRight + Math.max(22, (merge.x - sourceRight) * .45)
           nodes.forEach((node) => next.push({
             d: `M ${node.right + 6} ${node.centerY} H ${busX}`,
             tone: 'faint',
@@ -202,19 +211,19 @@ function FusionDiagram({
           next.push({
             d: `M ${busX} ${merge.centerY} H ${merge.x - 6}`,
             flow: true,
+            arrow: true,
           })
         }
       } else if (strategy === 'staged') {
-        const railY = Math.max(...nodes.map((node) => node.bottom)) + 13
-        const railEnd = last.centerX + Math.max(34, (last.centerX - first.centerX) * .14)
-        nodes.forEach((node) => next.push({
-          d: `M ${node.centerX} ${node.bottom + 4} V ${railY}`,
-          tone: 'faint',
-        }))
-        next.push({
-          d: `M ${first.centerX} ${railY} H ${railEnd}`,
-          flow: true,
-        })
+        for (let index = 0; index < nodes.length - 1; index += 1) {
+          const current = nodes[index]!
+          const following = nodes[index + 1]!
+          next.push({
+            d: `M ${current.right + 7} ${current.centerY} H ${following.x - 7}`,
+            flow: true,
+            arrow: true,
+          })
+        }
       } else if (strategy === 'causal') {
         for (let index = 0; index < nodes.length - 1; index += 1) {
           const current = nodes[index]!
@@ -222,12 +231,14 @@ function FusionDiagram({
           next.push({
             d: `M ${current.right + 7} ${current.centerY} H ${following.x - 7}`,
             flow: true,
+            arrow: true,
           })
         }
         const arcY = Math.max(...nodes.map((node) => node.bottom)) + 24
         next.push({
           d: `M ${last.centerX} ${last.bottom + 5} V ${arcY} H ${first.centerX} V ${first.bottom + 5}`,
           flow: true,
+          arrow: true,
         })
       } else if (strategy === 'dominant') {
         nodes.slice(1).forEach((node) => {
@@ -237,10 +248,15 @@ function FusionDiagram({
           next.push({
             d: `M ${startX} ${node.centerY} C ${startX - bend} ${node.centerY}, ${first.right + 7 + bend} ${endY}, ${first.right + 7} ${endY}`,
             flow: true,
+            arrow: true,
           })
         })
       }
-      setPaths(next)
+      setLayout({
+        width: stageRect.width,
+        height: stageRect.height,
+        paths: next,
+      })
     }
 
     const frame = requestAnimationFrame(layout)
@@ -298,7 +314,12 @@ function FusionDiagram({
       aria-label={ariaLabel}
     >
       {count >= 2 && <span className="ask-fusion-diagram-kind">{kindLabel}</span>}
-      <svg className="ask-fusion-diagram-links" aria-hidden="true">
+      <svg
+        className="ask-fusion-diagram-links"
+        viewBox={layout ? `0 0 ${layout.width} ${layout.height}` : undefined}
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
         <defs>
           <marker
             id={`${svgId}-arrow`}
@@ -312,18 +333,20 @@ function FusionDiagram({
             <path d="M 1 1 L 7 4 L 1 7" fill="none" />
           </marker>
         </defs>
-        {paths.map((path, index) => (
+        {(layout?.paths ?? []).map((path, index) => (
           <g key={`${path.d}-${index}`} data-tone={path.tone ?? 'brand'}>
             <path
               className={`ask-fusion-link${path.dashed ? ' is-dashed' : ''}`}
               d={path.d}
-              markerEnd={path.dashed ? undefined : `url(#${svgId}-arrow)`}
+              markerEnd={path.arrow ? `url(#${svgId}-arrow)` : undefined}
               vectorEffect="non-scaling-stroke"
             />
             {path.flow && (
               <path
                 className="ask-fusion-link-flow"
                 d={path.d}
+                pathLength={1}
+                style={{ animationDelay: `${index * 90}ms` }}
                 vectorEffect="non-scaling-stroke"
               />
             )}

@@ -415,6 +415,69 @@ describe('AskQuestionPanel', () => {
     expect(screen.getByText('C 的代价回灌 A')).toBeInTheDocument()
   })
 
+  it('keeps parallel collection lines arrowless and directs only the final merge edge', async () => {
+    const rect = (x: number, y: number, width: number, height: number) => ({
+      x,
+      y,
+      width,
+      height,
+      top: y,
+      right: x + width,
+      bottom: y + height,
+      left: x,
+      toJSON: () => ({}),
+    }) as DOMRect
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockImplementation(function mockDiagramRect(this: Element) {
+        const element = this as HTMLElement
+        if (element.classList.contains('ask-fusion-diagram')) return rect(0, 0, 620, 180)
+        if (element.classList.contains('ask-fusion-parallel-merge')) return rect(500, 69, 42, 42)
+        if (element.classList.contains('ask-fusion-general-merge')) return rect(500, 61, 58, 58)
+        if (element.classList.contains('ask-fusion-ghost')) return rect(360, 69, 118, 42)
+        if (element.classList.contains('ask-fusion-node')) {
+          const role = element.dataset.role ?? ''
+          const index = role.endsWith('B') || role === '终局' || role === '变量' ? 1 : 0
+          return rect(120, 35 + index * 70, 150, 52)
+        }
+        return rect(0, 0, 0, 0)
+      })
+
+    try {
+      const view = render(
+        <AskQuestionPanel
+          messageId="message-1"
+          segment={segment({
+            interviewId: 'foundation-1',
+            anchorKey: 'irreversible_cost',
+          })}
+          interview={interview()}
+          sending={false}
+          error={null}
+          onAnswer={vi.fn(async () => {})}
+          onCommand={vi.fn(async () => {})}
+        />,
+      )
+
+      fireEvent.click(screen.getByRole('tab', { name: /融合方案/ }))
+      fireEvent.click(screen.getByRole('button', { name: /关系，点击加入融合路径/ }))
+      fireEvent.click(screen.getByRole('button', { name: /欲望，点击加入融合路径/ }))
+      fireEvent.click(screen.getByRole('button', { name: /并行分工/ }))
+
+      await waitFor(() => {
+        expect(view.container.querySelectorAll('.ask-fusion-link')).toHaveLength(4)
+      })
+      expect(view.container.querySelectorAll('.ask-fusion-link[marker-end]')).toHaveLength(1)
+
+      fireEvent.click(screen.getByRole('button', { name: /阶段递进/ }))
+      await waitFor(() => {
+        expect(view.container.querySelectorAll('.ask-fusion-link')).toHaveLength(1)
+      })
+      expect(view.container.querySelectorAll('.ask-fusion-link[marker-end]')).toHaveLength(1)
+    } finally {
+      rectSpy.mockRestore()
+    }
+  })
+
   it('persists Fusion strategy and author text before requesting one generation', async () => {
     const onCommand = vi.fn(async () => {})
     render(

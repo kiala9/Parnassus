@@ -1162,10 +1162,12 @@
 .ask-fusion-link-flow {
   fill: none;
   stroke: var(--brand-hover);
-  stroke-dasharray: 4 18;
+  stroke-dasharray: .13 .87;
+  stroke-dashoffset: 1;
   stroke-linecap: round;
   stroke-width: 1.6px;
-  animation: ask-fusion-flow 1.65s linear infinite;
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--brand-hover) 72%, transparent));
+  animation: ask-fusion-flow 2.2s linear infinite;
 }
 
 .ask-fusion-diagram-links marker path {
@@ -1187,7 +1189,7 @@
 }
 
 @keyframes ask-fusion-flow {
-  to { stroke-dashoffset: -22; }
+  to { stroke-dashoffset: 0; }
 }
 
 @keyframes ask-fusion-march {
@@ -1332,7 +1334,6 @@
 
 .ask-fusion-diagram.is-staged {
   gap: 34px;
-  padding-bottom: 36px;
 }
 
 .ask-fusion-diagram.is-causal {
