@@ -415,7 +415,7 @@ describe('AskQuestionPanel', () => {
     expect(screen.getByText('C 的代价回灌 A')).toBeInTheDocument()
   })
 
-  it('renders recipe-specific edge graphs with layered sweep and terminal arrows', async () => {
+  it('renders recipe-specific edge graphs with path-following flow and explicit junctions', async () => {
     const rect = (x: number, y: number, width: number, height: number) => ({
       x,
       y,
@@ -465,10 +465,18 @@ describe('AskQuestionPanel', () => {
       await waitFor(() => {
         expect(view.container.querySelectorAll('.ask-fusion-link')).toHaveLength(3)
       })
-      expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(1)
+      expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(0)
       expect(view.container.querySelectorAll('.ask-fusion-link-sweep')).toHaveLength(3)
-      expect(view.container.querySelectorAll('linearGradient')).toHaveLength(3)
-      expect(view.container.querySelectorAll('animateTransform')).toHaveLength(3)
+      expect(view.container.querySelectorAll('linearGradient')).toHaveLength(0)
+      expect(view.container.querySelectorAll('animateTransform')).toHaveLength(0)
+      expect(view.container.querySelectorAll('animate[data-flow-motion="true"]')).toHaveLength(3)
+      expect(view.container.querySelectorAll('animate[data-flow-opacity="true"]')).toHaveLength(3)
+      expect(view.container.querySelectorAll('[data-marker-id="free-junction"]')).toHaveLength(1)
+      expect(view.container.querySelectorAll('.ask-fusion-marker-pulse')).toHaveLength(1)
+      Array.from(view.container.querySelectorAll('.ask-fusion-link-sweep')).forEach((path) => {
+        expect(path).toHaveAttribute('pathLength', '1')
+        expect(path).toHaveAttribute('stroke-dasharray', '.12 1.18')
+      })
       expect(new Set(Array.from(view.container.querySelectorAll('.ask-fusion-link')).map((path) => path.getAttribute('d'))).size).toBe(3)
 
       fireEvent.click(screen.getByRole('button', { name: /并行分工/ }))
@@ -476,9 +484,12 @@ describe('AskQuestionPanel', () => {
       await waitFor(() => {
         expect(view.container.querySelectorAll('.ask-fusion-link')).toHaveLength(4)
       })
-      expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(1)
+      expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(0)
       expect(view.container.querySelectorAll('.ask-fusion-link-sweep')).toHaveLength(3)
       expect(view.container.querySelector('[data-edge-id="parallel-bus"].ask-fusion-link-sweep')).not.toBeInTheDocument()
+      expect(view.container.querySelector('[data-edge-id="parallel-bus"].ask-fusion-link.is-static-dash')).toBeInTheDocument()
+      expect(view.container.querySelectorAll('[data-marker-id^="parallel-sync-"]')).toHaveLength(3)
+      expect(view.container.querySelectorAll('.ask-fusion-marker.is-sync-active')).toHaveLength(1)
 
       fireEvent.click(screen.getByRole('button', { name: /阶段递进/ }))
       await waitFor(() => {
@@ -523,8 +534,10 @@ describe('AskQuestionPanel', () => {
       await waitFor(() => {
         expect(view.container.querySelectorAll('.ask-fusion-link')).toHaveLength(5)
       })
-      expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(1)
+      expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(0)
       expect(view.container.querySelectorAll('.ask-fusion-link-sweep')).toHaveLength(4)
+      expect(view.container.querySelectorAll('[data-marker-id^="parallel-sync-"]')).toHaveLength(3)
+      expect(view.container.querySelectorAll('.ask-fusion-marker.is-sync-active')).toHaveLength(1)
 
       fireEvent.click(screen.getByRole('button', { name: /因果闭环/ }))
       await waitFor(() => {
@@ -537,8 +550,14 @@ describe('AskQuestionPanel', () => {
       await waitFor(() => {
         expect(view.container.querySelectorAll('.ask-fusion-link')).toHaveLength(4)
       })
-      expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(1)
+      expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(0)
       expect(view.container.querySelectorAll('.ask-fusion-link-sweep')).toHaveLength(4)
+      expect(view.container.querySelectorAll('[data-marker-id="free-junction"]')).toHaveLength(1)
+      const freeSourcePaths = Array.from(
+        view.container.querySelectorAll('.ask-fusion-link[data-edge-id^="free-source-"]'),
+      )
+      expect(freeSourcePaths.filter((path) => path.getAttribute('d')?.includes(' C '))).toHaveLength(2)
+      expect(freeSourcePaths.filter((path) => !path.getAttribute('d')?.includes(' C '))).toHaveLength(1)
     } finally {
       rectSpy.mockRestore()
     }
@@ -609,8 +628,10 @@ describe('AskQuestionPanel', () => {
       })
       expect(diagram).toHaveAccessibleDescription(/所有来源共同汇入融合节点/)
       expect(view.container.querySelectorAll('.ask-fusion-link-sweep')).toHaveLength(0)
-      expect(view.container.querySelectorAll('animateTransform')).toHaveLength(0)
-      expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(1)
+      expect(view.container.querySelectorAll('animate[data-flow-motion="true"]')).toHaveLength(0)
+      expect(view.container.querySelectorAll('.ask-fusion-marker-pulse')).toHaveLength(0)
+      expect(view.container.querySelectorAll('[data-marker-id="free-junction"]')).toHaveLength(1)
+      expect(view.container.querySelectorAll('.ask-fusion-arrow')).toHaveLength(0)
     } finally {
       rectSpy.mockRestore()
       Object.defineProperty(window, 'matchMedia', {

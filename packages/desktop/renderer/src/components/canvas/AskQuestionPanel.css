@@ -1197,8 +1197,21 @@
   animation: ask-fusion-march 1.15s linear infinite;
 }
 
+.ask-fusion-link-guide.is-static-dash {
+  stroke: color-mix(in srgb, var(--text-3) 13%, transparent);
+  stroke-dasharray: 1.5 4;
+}
+
+.ask-fusion-link.is-static-dash {
+  stroke: color-mix(in srgb, var(--text-3) 26%, transparent);
+  stroke-dasharray: 1.5 4;
+  stroke-dashoffset: 0;
+  animation: none;
+}
+
 .ask-fusion-link-sweep {
-  stroke-width: 1.7px;
+  stroke: var(--brand-hover);
+  stroke-width: 2px;
 }
 
 .ask-fusion-arrow {
@@ -1206,6 +1219,39 @@
   stroke-width: 1.3px;
   opacity: 0;
   animation: ask-fusion-arrow-in .22s ease both;
+}
+
+.ask-fusion-marker {
+  pointer-events: none;
+}
+
+.ask-fusion-marker-ring,
+.ask-fusion-marker-pulse {
+  fill: var(--color-app);
+  stroke: color-mix(in srgb, var(--brand-hover) 66%, transparent);
+  stroke-width: 1.1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.ask-fusion-marker-core {
+  fill: color-mix(in srgb, var(--brand-hover) 82%, var(--color-app));
+}
+
+.ask-fusion-marker.is-sync .ask-fusion-marker-ring {
+  stroke: color-mix(in srgb, var(--brand-hover) 42%, transparent);
+}
+
+.ask-fusion-marker.is-sync .ask-fusion-marker-core {
+  fill: color-mix(in srgb, var(--brand-hover) 58%, var(--color-app));
+}
+
+.ask-fusion-marker.is-junction .ask-fusion-marker-ring,
+.ask-fusion-marker.is-sync-active .ask-fusion-marker-ring {
+  stroke-width: 1.35px;
+}
+
+.ask-fusion-marker-pulse {
+  fill: none;
 }
 
 @keyframes ask-fusion-node-in {
@@ -2280,6 +2326,10 @@
   }
 
   .ask-fusion-link-sweep {
+    display: none;
+  }
+
+  .ask-fusion-marker-pulse {
     display: none;
   }
 }
