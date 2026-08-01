@@ -93,15 +93,22 @@ interface FusionDiagramPath {
   dashed?: boolean
   staticDash?: boolean
   sweep?: readonly [start: number, end: number]
+  workshopShimmer?: FusionDiagramShimmer
   arrow?: 'left' | 'right' | 'up' | 'down'
   drawDelayMs: number
+}
+
+interface FusionDiagramShimmer {
+  x: number
+  y: number
+  width: number
+  delayMs: number
 }
 
 interface FusionDiagramMarker {
   id: string
   point: FusionDiagramPoint
   kind: 'junction' | 'sync' | 'sync-active'
-  pulse?: readonly [start: number, end: number]
 }
 
 interface FusionDiagramLayout {
@@ -270,7 +277,7 @@ function FusionDiagram({
         const merge = anchor(stage.querySelector('.ask-fusion-general-merge'))
         if (merge) {
           const targetX = merge.x - 6
-          const junctionX = targetX - 34
+          const junctionX = targetX - 52
           const directIndex = count === 3
             ? nodes.reduce((closest, node, index) =>
                 Math.abs(node.centerY - merge.centerY) < Math.abs(nodes[closest]!.centerY - merge.centerY)
@@ -282,8 +289,9 @@ function FusionDiagram({
             const from = { x: startX, y: node.centerY }
             const to = { x: junctionX, y: merge.centerY }
             const available = Math.max(28, junctionX - startX)
-            const leadX = Math.min(junctionX - 24, startX + available * .36)
+            const leadX = Math.min(junctionX - 28, startX + available * .52)
             const curve = Math.max(18, (junctionX - leadX) * .62)
+            const shimmerEnd = index === directIndex ? junctionX - 5 : leadX + 3
             pushPath({
               id: `free-source-${index}`,
               from,
@@ -291,14 +299,18 @@ function FusionDiagram({
               d: index === directIndex
                 ? `M ${from.x} ${from.y} H ${to.x}`
                 : `M ${from.x} ${from.y} H ${leadX} C ${leadX + curve} ${from.y}, ${to.x - curve} ${to.y}, ${to.x} ${to.y}`,
-              sweep: [0.14 + index * .012, 0.36 + index * .012],
+              workshopShimmer: {
+                x: startX,
+                y: node.centerY,
+                width: Math.max(18, shimmerEnd - startX),
+                delayMs: index * 90,
+              },
             })
           })
           markers.push({
             id: 'free-junction',
             point: { x: junctionX, y: merge.centerY },
             kind: 'junction',
-            pulse: [0.36, 0.44],
           })
           const from = { x: junctionX, y: merge.centerY }
           const to = { x: targetX, y: merge.centerY }
@@ -307,14 +319,22 @@ function FusionDiagram({
             from,
             to,
             d: `M ${from.x} ${from.y} H ${to.x}`,
-            sweep: [0.44, 0.60],
+            workshopShimmer: {
+              x: junctionX + 5,
+              y: merge.centerY,
+              width: Math.max(16, targetX - junctionX - 7),
+              delayMs: 540,
+            },
           })
         }
       } else if (strategy === 'parallel') {
         const merge = anchor(stage.querySelector('.ask-fusion-parallel-merge'))
         if (merge) {
           const sourceRight = Math.max(...nodes.map((node) => node.right))
-          const busX = sourceRight + Math.max(22, (merge.x - sourceRight) * .45)
+          const busX = Math.min(
+            merge.x - 48,
+            sourceRight + Math.max(54, (merge.x - sourceRight) * .68),
+          )
           const activeLaneIndex = count === 3
             ? nodes.reduce((closest, node, index) =>
                 Math.abs(node.centerY - merge.centerY) < Math.abs(nodes[closest]!.centerY - merge.centerY)
@@ -330,13 +350,17 @@ function FusionDiagram({
               to,
               d: `M ${from.x} ${from.y} H ${to.x}`,
               tone: 'faint',
-              sweep: [0.14, 0.34],
+              workshopShimmer: {
+                x: from.x,
+                y: node.centerY,
+                width: Math.max(18, busX - from.x - 5),
+                delayMs: 0,
+              },
             })
             markers.push({
               id: `parallel-sync-${index}`,
               point: { x: busX, y: node.centerY },
               kind: index === activeLaneIndex ? 'sync-active' : 'sync',
-              pulse: [0.34, 0.42],
             })
           })
           if (count === 2) {
@@ -344,7 +368,6 @@ function FusionDiagram({
               id: 'parallel-sync-center',
               point: { x: busX, y: merge.centerY },
               kind: 'sync-active',
-              pulse: [0.34, 0.42],
             })
           }
           const busFrom = { x: busX, y: first.centerY }
@@ -364,7 +387,12 @@ function FusionDiagram({
             from: mergeFrom,
             to: mergeTo,
             d: `M ${mergeFrom.x} ${mergeFrom.y} H ${mergeTo.x}`,
-            sweep: [0.44, 0.60],
+            workshopShimmer: {
+              x: busX + 5,
+              y: merge.centerY,
+              width: Math.max(16, merge.x - busX - 11),
+              delayMs: 540,
+            },
           })
         }
       } else if (strategy === 'staged') {
@@ -583,6 +611,20 @@ function FusionDiagram({
                     </path>
                   )
                 })()}
+                {!reducedMotion && path.workshopShimmer && (
+                  <foreignObject
+                    className="ask-fusion-workshop-shimmer"
+                    data-edge-id={path.id}
+                    x={path.workshopShimmer.x}
+                    y={path.workshopShimmer.y - 3}
+                    width={path.workshopShimmer.width}
+                    height="6"
+                  >
+                    <span className="ask-fusion-workshop-shimmer-track">
+                      <i style={{ animationDelay: `${path.workshopShimmer.delayMs}ms` }} />
+                    </span>
+                  </foreignObject>
+                )}
               </>
             )}
             {path.arrow && (
@@ -598,7 +640,6 @@ function FusionDiagram({
         ))}
         {(activeLayout?.markers ?? []).map((marker) => {
           const radius = marker.kind === 'sync' ? 4 : 5
-          const mid = marker.pulse ? (marker.pulse[0] + marker.pulse[1]) / 2 : 0
           return (
             <g
               key={marker.id}
@@ -608,24 +649,6 @@ function FusionDiagram({
             >
               <circle className="ask-fusion-marker-ring" r={radius} />
               <circle className="ask-fusion-marker-core" r="1.6" />
-              {!reducedMotion && marker.pulse && (
-                <circle className="ask-fusion-marker-pulse" r={radius} opacity="0">
-                  <animate
-                    attributeName="r"
-                    values={`${radius};${radius};${radius + 3};${radius};${radius}`}
-                    keyTimes={`0;${marker.pulse[0]};${mid};${marker.pulse[1]};1`}
-                    dur="5.2s"
-                    repeatCount="indefinite"
-                  />
-                  <animate
-                    attributeName="opacity"
-                    values="0;0;.58;0;0"
-                    keyTimes={`0;${marker.pulse[0]};${mid};${marker.pulse[1]};1`}
-                    dur="5.2s"
-                    repeatCount="indefinite"
-                  />
-                </circle>
-              )}
             </g>
           )
         })}

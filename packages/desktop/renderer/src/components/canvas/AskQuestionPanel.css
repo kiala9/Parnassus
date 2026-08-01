@@ -1214,6 +1214,31 @@
   stroke-width: 2px;
 }
 
+.ask-fusion-workshop-shimmer {
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ask-fusion-workshop-shimmer-track {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 3px;
+}
+
+.ask-fusion-workshop-shimmer-track > i {
+  position: absolute;
+  top: 2px;
+  left: -40%;
+  width: 40%;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--brand), transparent);
+  animation: ask-fusion-workshop-shimmer 1.5s ease-in-out infinite;
+}
+
 .ask-fusion-arrow {
   stroke: var(--brand-hover);
   stroke-width: 1.3px;
@@ -1275,6 +1300,11 @@
 
 @keyframes ask-fusion-march {
   to { stroke-dashoffset: -7; }
+}
+
+@keyframes ask-fusion-workshop-shimmer {
+  from { left: -40%; }
+  to { left: 100%; }
 }
 
 @keyframes ask-fusion-merge-breathe {
@@ -1443,7 +1473,7 @@
 }
 
 .ask-fusion-diagram.is-parallel {
-  gap: 88px;
+  gap: 160px;
 }
 
 .ask-fusion-lanes {
@@ -1470,7 +1500,7 @@
 }
 
 .ask-fusion-diagram.is-free {
-  gap: 64px;
+  gap: 160px;
 }
 
 .ask-fusion-general-rows {
@@ -2329,6 +2359,7 @@
     display: none;
   }
 
+  .ask-fusion-workshop-shimmer,
   .ask-fusion-marker-pulse {
     display: none;
   }
