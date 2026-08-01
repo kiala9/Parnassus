@@ -576,14 +576,23 @@ describe('AskQuestionPanel', () => {
       const trunkPath = view.container.querySelector('.ask-fusion-link[data-edge-id="free-trunk"]')
       const junction = view.container.querySelector('[data-marker-id="free-junction"]')
       const junctionY = Number(junction?.getAttribute('transform')?.match(/translate\([^ ]+ ([^)]+)\)/)?.[1])
+      const junctionX = Number(junction?.getAttribute('transform')?.match(/translate\(([^ ]+) /)?.[1])
       const directY = Number(directPath?.getAttribute('d')?.match(/^M [^ ]+ ([^ ]+) H/)?.[1])
+      const directTerminalX = Number(directPath?.getAttribute('d')?.match(/ H ([^ ]+)$/)?.[1])
       const trunkY = Number(trunkPath?.getAttribute('d')?.match(/^M [^ ]+ ([^ ]+) H/)?.[1])
+      const trunkStartX = Number(trunkPath?.getAttribute('d')?.match(/^M ([^ ]+) /)?.[1])
       const curvedTerminalYs = freeSourcePaths
         .filter((path) => path.getAttribute('d')?.includes(' C '))
         .map((path) => Number(path.getAttribute('d')?.trim().match(/ ([^ ]+)$/)?.[1]))
+      const curvedTerminalXs = freeSourcePaths
+        .filter((path) => path.getAttribute('d')?.includes(' C '))
+        .map((path) => Number(path.getAttribute('d')?.trim().match(/, ([^ ]+) [^ ]+$/)?.[1]))
       expect(directY).toBe(junctionY)
       expect(trunkY).toBe(junctionY)
       expect(curvedTerminalYs).toEqual([junctionY, junctionY])
+      expect(directTerminalX).toBe(junctionX)
+      expect(trunkStartX).toBe(junctionX)
+      expect(curvedTerminalXs).toEqual([junctionX, junctionX])
     } finally {
       rectSpy.mockRestore()
     }

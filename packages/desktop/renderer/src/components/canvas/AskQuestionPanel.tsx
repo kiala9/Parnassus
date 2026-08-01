@@ -277,7 +277,7 @@ function FusionDiagram({
         const merge = anchor(stage.querySelector('.ask-fusion-general-merge'))
         if (merge) {
           const targetX = merge.x - 6
-          const junctionX = targetX - 52
+          const junctionX = targetX - 72
           const junctionRadius = 4
           const directIndex = count === 3
             ? nodes.reduce((closest, node, index) =>
@@ -288,10 +288,12 @@ function FusionDiagram({
           nodes.forEach((node, index) => {
             const startX = node.right + 8
             const from = { x: startX, y: node.centerY }
-            const to = { x: junctionX - junctionRadius, y: merge.centerY }
+            const to = { x: junctionX, y: merge.centerY }
             const available = Math.max(28, to.x - startX)
             const leadX = Math.min(to.x - 28, startX + available * .52)
-            const curve = Math.max(18, (to.x - leadX) * .62)
+            const bendSpan = Math.max(18, to.x - leadX)
+            const entryControlX = leadX + bendSpan * .52
+            const exitControlX = to.x - Math.min(14, bendSpan * .18)
             const shimmerEnd = index === directIndex ? to.x - 5 : leadX + 3
             pushPath({
               id: `free-source-${index}`,
@@ -299,7 +301,7 @@ function FusionDiagram({
               to,
               d: index === directIndex
                 ? `M ${from.x} ${from.y} H ${to.x}`
-                : `M ${from.x} ${from.y} H ${leadX} C ${leadX + curve} ${from.y}, ${to.x - curve} ${to.y}, ${to.x} ${to.y}`,
+                : `M ${from.x} ${from.y} H ${leadX} C ${entryControlX} ${from.y}, ${exitControlX} ${to.y}, ${to.x} ${to.y}`,
               workshopShimmer: {
                 x: startX,
                 y: node.centerY,
@@ -313,7 +315,7 @@ function FusionDiagram({
             point: { x: junctionX, y: merge.centerY },
             kind: 'junction',
           })
-          const from = { x: junctionX + junctionRadius, y: merge.centerY }
+          const from = { x: junctionX, y: merge.centerY }
           const to = { x: targetX, y: merge.centerY }
           pushPath({
             id: 'free-trunk',
