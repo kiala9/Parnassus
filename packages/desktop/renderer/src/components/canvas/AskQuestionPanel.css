@@ -590,8 +590,8 @@
   border-radius: var(--r-xs);
   color: var(--text-2);
   background: var(--glass-bg-head);
-  -webkit-backdrop-filter: var(--glass-filter-control);
-  backdrop-filter: var(--glass-filter-control);
+  -webkit-backdrop-filter: var(--glass-filter-overlay);
+  backdrop-filter: var(--glass-filter-overlay);
   box-shadow: var(--shadow-md);
   font: 500 9px/1.45 var(--font-sans);
   pointer-events: none;
