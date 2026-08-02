@@ -743,6 +743,7 @@ export interface FoundationBriefPanelProps {
   sending: boolean
   error: string | null
   onCommand: (command: IpcRequest['foundation:command']['command']) => Promise<void>
+  onClose?: () => void
 }
 
 interface FoundationBriefAnchorRow {
@@ -1912,8 +1913,25 @@ export function FoundationBriefPanel({
   sending,
   error,
   onCommand,
+  onClose,
 }: FoundationBriefPanelProps) {
-  const brief = interview.briefDraft
+  const lifecycle = interview.briefLifecycle
+  const lifecycleView = lifecycle?.view
+  const displayArtifact = lifecycleView?.displayBriefRef
+    ? lifecycle?.artifacts.find((candidate) =>
+        candidate.ref.briefId === lifecycleView.displayBriefRef?.briefId
+        && candidate.ref.revision === lifecycleView.displayBriefRef.revision
+        && candidate.ref.contentHash === lifecycleView.displayBriefRef.contentHash)
+    : undefined
+  const brief = displayArtifact?.brief ?? interview.briefDraft
+  const hasReadyCandidate = lifecycleView?.phase === 'candidate'
+    && lifecycleView.candidateState === 'ready'
+  const hasStaleCandidate = lifecycleView?.candidateState === 'stale'
+  const isFreshConfirmed = lifecycleView?.freshness === 'fresh'
+    && lifecycleView.phase === 'confirmed'
+  const isStaleConfirmed = lifecycleView?.freshness === 'stale'
+    && !hasReadyCandidate
+  const isGenerating = lifecycle?.operation.kind === 'generating'
   const pendingAnchorKeys = interview.interactionMode?.kind === 'brief_review'
     ? interview.interactionMode.pendingAnchorKeys
     : []
@@ -1937,15 +1955,20 @@ export function FoundationBriefPanel({
     void _resolution
     return JSON.stringify(current) !== JSON.stringify(comparable)
   }).length
-  const briefNeedsRefresh = Boolean(
-    brief && (
-      pendingAnchorKeys.length > 0
-      || pendingSupplementalCount > 0
-      || (brief.version === 2
-        && brief.reviewState === 'needs_review'
-        && (brief.unresolvedCommentIds?.length ?? 0) === 0)
-    ),
-  )
+  const briefNeedsRefresh = lifecycle
+    ? isStaleConfirmed || hasStaleCandidate
+    : Boolean(
+        brief && (
+          pendingAnchorKeys.length > 0
+          || pendingSupplementalCount > 0
+          || (brief.version === 2
+            && brief.reviewState === 'needs_review'
+            && (brief.unresolvedCommentIds?.length ?? 0) === 0)
+        ),
+      )
+  const needsRefreshPresentation = isStaleConfirmed
+    || hasStaleCandidate
+    || (!lifecycle && briefNeedsRefresh)
   const previewId = useId()
   const previewCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [preview, setPreview] = useState<FoundationBriefPreviewState | null>(null)
@@ -1954,7 +1977,7 @@ export function FoundationBriefPanel({
     if (!window.confirm('将清空本轮选择，并以当前 Scratch 材料建立新的来源快照和缓存 lineage。继续吗？')) return
     await onCommand({ kind: 'restart', confirmed: true })
   }
-  const anchorRows: FoundationBriefAnchorRow[] = (brief && !briefNeedsRefresh
+  const anchorRows: FoundationBriefAnchorRow[] = (brief
     ? brief.anchors.map((briefAnchor) => ({
         decision: interview.anchors[briefAnchor.key],
         briefAnchor,
@@ -1964,26 +1987,32 @@ export function FoundationBriefPanel({
         briefAnchor: undefined,
       })))
     .map(({ decision, briefAnchor }, index) => {
-      const value = decision.option?.label
+      const value = briefAnchor?.value
+        ?? decision.option?.label
         ?? decision.customText
-        ?? briefAnchor?.value
         ?? (decision.status === 'na' ? 'N/A' : decision.status)
       const custom = decision.customText?.trim()
       const isNa = decision.status === 'na'
+      const currentDecisionValue = decision.option?.label ?? custom
+      const decisionMatchesBrief = !briefAnchor || currentDecisionValue === briefAnchor.value
       return {
         key: decision.key,
         anchorKey: decision.key,
         label: decision.label,
         value,
-        summary: decision.reason ?? briefAnchor?.reason,
+        summary: briefAnchor?.reason ?? decision.reason,
         previewNumber: `${decision.fusion || briefAnchor?.fusion ? 'F-' : ''}${String(index + 1).padStart(2, '0')}`,
-        previewTitle: decision.option?.label
+        previewTitle: decisionMatchesBrief
+          ? decision.option?.label ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value)
+          : briefAnchor?.value
           ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value),
-        previewDescription: decision.option?.description
-          ?? custom
-          ?? (isNa ? '该锚点已明确标记为不适用。' : briefAnchor?.value ?? value),
-        previewConsequence: decision.option?.consequence,
-        previewComment: decision.reason ?? briefAnchor?.reason,
+        previewDescription: decisionMatchesBrief
+          ? decision.option?.description
+            ?? custom
+            ?? (isNa ? '该锚点已明确标记为不适用。' : briefAnchor?.value ?? value)
+          : briefAnchor?.value ?? value,
+        previewConsequence: decisionMatchesBrief ? decision.option?.consequence : undefined,
+        previewComment: briefAnchor?.reason ?? decision.reason,
         commentResolution: briefAnchor?.commentResolution,
         previewEvidence: (briefAnchor?.commentResolution?.evidenceRefs ?? []).flatMap((ref) => {
           const artifact = interview.evidenceArchive?.artifacts
@@ -1993,7 +2022,7 @@ export function FoundationBriefPanel({
       }
     })
   const supplementalRows: FoundationBriefAnchorRow[] = (
-    brief && !briefNeedsRefresh ? briefSupplemental : currentSupplemental
+    brief ? briefSupplemental : currentSupplemental
   ).map((briefQuestion, index) => {
     const decision = (interview.supplementalQuestions ?? [])
       .find((candidate) => candidate.id === briefQuestion.id)
@@ -2072,9 +2101,9 @@ export function FoundationBriefPanel({
     anchor.status === 'answered' || anchor.status === 'custom' || anchor.status === 'na')
     .length
   const pendingLedgerCount = pendingAnchorKeys.length + pendingSupplementalCount
-  const unresolvedCommentIds = brief?.version === 2
-    ? brief.unresolvedCommentIds ?? []
-    : []
+  const unresolvedCommentIds = lifecycleView && lifecycleView.commentGate.kind !== 'clear'
+    ? lifecycleView.commentGate.commentIds
+    : brief?.version === 2 ? brief.unresolvedCommentIds ?? [] : []
   const unresolvedCommentRows = ledgerRows.filter((row) => {
     const commentId = row.anchorKey
       ? `anchor:${row.anchorKey}`
@@ -2086,14 +2115,14 @@ export function FoundationBriefPanel({
   const pendingLedgerLabels = [
     ...pendingAnchorKeys.map((key) => interview.anchors[key].label),
     ...currentSupplemental.flatMap((current, index) => {
-        const saved = briefSupplemental.find((candidate) => candidate.id === current.id)
-        if (!saved) return [`补充追问 ${String(9 + index).padStart(2, '0')}`]
-        const { commentResolution: _resolution, ...comparable } = saved
-        void _resolution
-        return JSON.stringify(current) !== JSON.stringify(comparable)
-          ? [`补充追问 ${String(9 + index).padStart(2, '0')}`]
-          : []
-      }),
+      const saved = briefSupplemental.find((candidate) => candidate.id === current.id)
+      if (!saved) return [`补充追问 ${String(9 + index).padStart(2, '0')}`]
+      const { commentResolution: _resolution, ...comparable } = saved
+      void _resolution
+      return JSON.stringify(current) !== JSON.stringify(comparable)
+        ? [`补充追问 ${String(9 + index).padStart(2, '0')}`]
+        : []
+    }),
   ]
   const changeBriefPage = (nextPage: number) => {
     const clamped = Math.max(0, Math.min(nextPage, pageCount - 1))
@@ -2102,6 +2131,21 @@ export function FoundationBriefPanel({
     setBriefPage(clamped)
     void onCommand({ kind: 'set-brief-page', page: clamped })
   }
+  const operationId = () => globalThis.crypto?.randomUUID?.()
+    ?? `foundation-operation-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  const lifecycleExpectation = (expectedBriefRef = lifecycleView?.displayBriefRef) => ({
+    expectedBasisRevision: lifecycle?.liveBasis.revision ?? 0,
+    expectedBasisFingerprint: lifecycle?.liveBasis.fingerprint ?? '',
+    expectedBriefRef: expectedBriefRef!,
+    expectedConfirmationId: lifecycleView?.activeConfirmation?.confirmationId ?? null,
+    operationId: operationId(),
+  })
+  const canCarryForward = Boolean(
+    isStaleConfirmed
+    && lifecycleView?.activeConfirmation
+    && lifecycleView.commentGate.kind === 'clear'
+    && !isGenerating,
+  )
 
   return (
     <section className="ask-panel ask-brief-panel" aria-label="Foundation Brief">
@@ -2110,7 +2154,13 @@ export function FoundationBriefPanel({
         <div className="ask-panel-anchor">
           <strong>立项摘要</strong>
           <span className="ask-verdict-chip">
-            {briefNeedsRefresh ? '待刷新' : brief ? '待确认' : '可立项'}
+            {isGenerating
+              ? '更新中'
+              : needsRefreshPresentation
+                ? isStaleConfirmed ? '待复核' : '待刷新'
+                : isFreshConfirmed
+                  ? '已确认'
+                  : brief ? '待确认' : '可立项'}
           </span>
         </div>
         <div className="ask-header-actions">
@@ -2118,7 +2168,7 @@ export function FoundationBriefPanel({
             type="button"
             className="ask-icon-btn"
             aria-label="关闭并保留"
-            onClick={() => void onCommand({ kind: 'pause' })}
+            onClick={() => onClose ? onClose() : void onCommand({ kind: 'pause' })}
           >
             <IconX size={15} />
           </button>
@@ -2132,16 +2182,30 @@ export function FoundationBriefPanel({
               <span>Synthesis · 闭环判定</span>
             </div>
             <h2 className="ask-brief-headline">
-              {briefNeedsRefresh
-                ? '立项账本已经更新，先完成联动复核'
-                : brief ? '锚点已经收束为立项摘要' : '锚点已经足以收束为立项摘要'}
+              {needsRefreshPresentation
+                ? isStaleConfirmed
+                  ? '当前材料已经变化，旧版立项摘要仍被保留'
+                  : hasStaleCandidate
+                    ? '生成摘要后材料又有变化，这版候选需要更新'
+                    : '立项账本已经更新，先完成联动复核'
+                : hasReadyCandidate
+                  ? '新版立项摘要已生成，等待你的确认'
+                  : isFreshConfirmed
+                    ? '这版立项摘要已确认，可继续转为新书'
+                    : brief ? '锚点已经收束为立项摘要' : '锚点已经足以收束为立项摘要'}
             </h2>
             <p className="ask-brief-copy">
-              {briefNeedsRefresh
-                ? `已更新 ${pendingLedgerCount} 项（${pendingLedgerLabels.join('、')}）。旧摘要已冻结；可继续回改或追加问题，完成后统一刷新一次。`
+              {isStaleConfirmed
+                ? `这仍是上次确认的旧稿。${lifecycleView?.staleChanges.length
+                  ? `待复核变化：${lifecycleView.staleChanges.map((change) => change.label).join('、')}。`
+                  : '当前依据与确认时不同。'}你可以沿用旧稿，也可以按当前材料更新；只有后者会调用模型。`
+                : hasStaleCandidate
+                  ? '这份候选生成后，当前材料又发生了变化，因此不能直接确认。旧确认稿仍会保留；请按当前材料重新更新。'
+                : !lifecycle && briefNeedsRefresh
+                  ? `已更新 ${pendingLedgerCount} 项（${pendingLedgerLabels.join('、')}）。旧摘要已冻结；可继续回改或追加问题，完成后统一刷新一次。`
                 : brief?.sourceSummary ?? interview.readinessRationale}
             </p>
-            {brief && !briefNeedsRefresh && (
+            {brief && (
               <div className="ask-brief-narrative">
                 <span>连贯立项摘要</span>
                 <p>{brief.narrativeSummary}</p>
@@ -2155,8 +2219,10 @@ export function FoundationBriefPanel({
                 <span>锚点闭环 · Anchor Ledger</span>
                 <span className="ask-brief-ledger-meta">
                   <span className="ask-brief-ledger-summary">
-                    {resolvedCount} / 8 已定 · {briefNeedsRefresh
-                      ? `${pendingLedgerCount} 项待写入摘要`
+                    {resolvedCount} / 8 已定 · {needsRefreshPresentation
+                      ? hasStaleCandidate && !isStaleConfirmed
+                        ? '候选依据已变化'
+                        : `${lifecycleView?.staleChanges.length ?? pendingLedgerCount} 类变化待复核`
                       : supplementalRows.length > 0
                         ? `补充追问 ${supplementalRows.length}`
                         : '点回改可返回重问'}
@@ -2327,9 +2393,13 @@ export function FoundationBriefPanel({
       <footer className="ask-panel-footer">
         <div className="ask-footer-status">
           <span>
-            {briefNeedsRefresh
-              ? <>摘要 <b>待刷新</b></>
-              : brief ? <>摘要 <b>待确认</b></> : <>闭环 <b>可生成</b></>}
+            {isGenerating
+              ? <>摘要 <b>更新中</b></>
+              : needsRefreshPresentation
+                ? <>摘要 <b>{isStaleConfirmed ? '待复核' : '待刷新'}</b></>
+                : isFreshConfirmed
+                  ? <>摘要 <b>已确认</b></>
+                  : brief ? <>摘要 <b>待确认</b></> : <>闭环 <b>可生成</b></>}
           </span>
           <span>锚点 <b>{resolvedCount} / 8</b></span>
           {supplementalRows.length > 0 && (
@@ -2347,14 +2417,49 @@ export function FoundationBriefPanel({
           <button type="button" disabled={sending} onClick={() => void restart()}>
             以当前材料重新开始
           </button>
+          {isStaleConfirmed && (
+            <button
+              type="button"
+              className="ask-brief-carry-action"
+              disabled={sending || !canCarryForward}
+              title={lifecycleView?.commentGate.kind === 'clear'
+                ? '确认继续使用当前展示的旧稿，不调用模型'
+                : '仍有 Comment 需要落证，暂不能沿用旧稿'}
+              onClick={() => {
+                const confirmation = lifecycleView?.activeConfirmation
+                if (!confirmation) return
+                void onCommand({
+                  kind: 'carry-forward-brief',
+                  ...lifecycleExpectation(confirmation.briefRef),
+                })
+              }}
+            >
+              沿用旧稿 · 不调用模型
+            </button>
+          )}
         </div>
-        {brief && !briefNeedsRefresh ? (
+        {isFreshConfirmed ? (
+          <button
+            type="button"
+            className="ask-confirm-btn ask-brief-action"
+            onClick={onClose}
+          >
+            <span className="ask-brief-action-mark" aria-hidden="true">
+              <IconCheck size={13} />
+            </span>
+            <span>完成复核</span>
+            <IconChevronRight className="ask-brief-action-arrow" size={13} aria-hidden="true" />
+          </button>
+        ) : brief && !briefNeedsRefresh ? (
           <button
             type="button"
             className="ask-confirm-btn ask-brief-action"
             disabled={sending || unresolvedCommentRows.length > 0}
             aria-busy={sending}
-            onClick={() => void onCommand({ kind: 'confirm-brief' })}
+            onClick={() => void onCommand({
+              kind: 'confirm-brief',
+              ...lifecycleExpectation(),
+            })}
           >
             <span className="ask-brief-action-mark" aria-hidden="true">
               <IconCheck size={13} />
@@ -2366,15 +2471,20 @@ export function FoundationBriefPanel({
           <button
             type="button"
             className="ask-confirm-btn ask-brief-action"
-            disabled={sending}
-            aria-busy={sending}
-            onClick={() => void onCommand({ kind: 'generate-brief' })}
+            disabled={sending || isGenerating}
+            aria-busy={sending || isGenerating}
+            onClick={() => void onCommand({
+              kind: 'generate-brief',
+              ...(lifecycle ? lifecycleExpectation() : {}),
+            })}
           >
             <span className="ask-brief-action-mark" aria-hidden="true">
               <IconSparkle size={13} />
             </span>
             <span>
-              {sending ? '生成中…' : briefNeedsRefresh ? '更新 Foundation Brief' : '生成 Foundation Brief'}
+              {sending || isGenerating
+                ? '更新中…'
+                : briefNeedsRefresh ? '按当前材料更新 Brief' : '生成 Foundation Brief'}
             </span>
             <IconChevronRight className="ask-brief-action-arrow" size={13} aria-hidden="true" />
           </button>

@@ -3140,6 +3140,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   outline-offset: 2px;
 }
 
+.adopt-banner-review-btn {
+  color: var(--brand-hover);
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+
 /* Adopt-to-book modal */
 .adopt-modal {
   background: var(--color-panel);
@@ -6111,6 +6117,28 @@ button.tx-op-head { cursor: pointer; }
   justify-content: flex-end;
   padding: 10px 16px 12px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.015), transparent);
+}
+
+.adopt-foundation-conflict {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 24px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  background: var(--brand-soft);
+  font: 500 12px/1.5 var(--font-sans);
+}
+
+.adopt-foundation-conflict button {
+  flex: 0 0 auto;
+  border: 0;
+  color: var(--brand-hover);
+  background: transparent;
+  font: 600 12px/1 var(--font-sans);
 }
 .oracle-cancel-button {
   min-height: 28px;

@@ -2153,8 +2153,8 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     expect(stream).toHaveBeenCalledTimes(3)
     await expect(revisionRestoredHandlers.foundationCommand({
       sessionId: ref.id,
-      command: { kind: 'confirm-brief' },
-    })).rejects.toThrow(/refreshed/i)
+      command: { kind: 'confirm-brief' } as never,
+    })).rejects.toThrow(/依据已经变化|复核依据|refreshed/i)
     expect(stream).toHaveBeenCalledTimes(3)
 
     const protagonistRevision = await revisionRestoredHandlers.foundationCommand({
@@ -2274,8 +2274,8 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     expect(failedRefresh.foundationInterview?.briefDraft).toEqual(refreshed.foundationInterview?.briefDraft)
     await expect(revisionRestoredHandlers.foundationCommand({
       sessionId: ref.id,
-      command: { kind: 'confirm-brief' },
-    })).rejects.toThrow(/refreshed/i)
+      command: { kind: 'confirm-brief' } as never,
+    })).rejects.toThrow(/依据已经变化|复核依据|refreshed/i)
 
     await expect(revisionRestoredHandlers.answerQuestion({
       sessionId: ref.id,

@@ -7,6 +7,7 @@ import {
   type FoundationEvidenceRef,
   type FoundationInterviewV1,
 } from '../../shared/session'
+import { foundationStructuredHash } from './foundation-evidence'
 
 type JsonRecord = Record<string, unknown>
 
@@ -98,6 +99,8 @@ function validResolution(value: unknown): boolean {
     || !nonEmptyString(resolution['commentId'])
     || typeof resolution['commentHash'] !== 'string'
     || !HASH_PATTERN.test(resolution['commentHash'])
+    || (resolution['decisionHash'] !== undefined
+      && (typeof resolution['decisionHash'] !== 'string' || !HASH_PATTERN.test(resolution['decisionHash'])))
     || typeof resolution['authorCommentRaw'] !== 'string'
     || contentHash(resolution['authorCommentRaw']) !== resolution['commentHash']
     || typeof resolution['status'] !== 'string'
@@ -223,6 +226,138 @@ function validBrief(value: unknown): value is FoundationBriefV1 {
   return true
 }
 
+function validBriefRef(value: unknown): boolean {
+  const ref = record(value)
+  return ref !== null
+    && nonEmptyString(ref['briefId'])
+    && positiveInteger(ref['revision'])
+    && typeof ref['contentHash'] === 'string'
+    && HASH_PATTERN.test(ref['contentHash'])
+}
+
+function briefRefKey(value: unknown): string | undefined {
+  if (!validBriefRef(value)) return undefined
+  const ref = record(value)!
+  return `${ref['briefId']}:${ref['revision']}:${ref['contentHash']}`
+}
+
+function validBasisSnapshot(value: unknown): boolean {
+  const basis = record(value)
+  const components = record(basis?.['components'])
+  return basis !== null
+    && basis['version'] === 1
+    && positiveInteger(basis['revision'])
+    && typeof basis['fingerprint'] === 'string'
+    && HASH_PATTERN.test(basis['fingerprint'])
+    && nonEmptyString(basis['capturedAt'])
+    && components !== null
+    && [
+      'messages', 'activeVersions', 'anchors', 'supplemental', 'comments',
+      'fusion', 'negativePreferences', 'model',
+    ].every((key) => typeof components[key] === 'string' && components[key].length > 0)
+}
+
+function validBriefLifecycle(value: unknown): boolean {
+  if (value === undefined) return true
+  const lifecycle = record(value)
+  if (
+    !lifecycle
+    || lifecycle['version'] !== 1
+    || !validBasisSnapshot(lifecycle['liveBasis'])
+    || !Array.isArray(lifecycle['artifacts'])
+    || !Array.isArray(lifecycle['confirmations'])
+    || !optionalString(lifecycle['activeConfirmationId'])
+    || (lifecycle['candidateRef'] !== undefined && !validBriefRef(lifecycle['candidateRef']))
+  ) return false
+  const artifactIds = new Set<string>()
+  for (const entry of lifecycle['artifacts']) {
+    const artifact = record(entry)
+    if (
+      !artifact
+      || artifact['version'] !== 1
+      || !validBriefRef(artifact['ref'])
+      || !nonEmptyString(artifact['createdAt'])
+      || typeof artifact['generatedAgainstFingerprint'] !== 'string'
+      || !HASH_PATTERN.test(artifact['generatedAgainstFingerprint'])
+      || (artifact['generatedAgainst'] !== undefined && !validBasisSnapshot(artifact['generatedAgainst']))
+      || (artifact['legacyVerification'] !== undefined
+        && artifact['legacyVerification'] !== 'verified'
+        && artifact['legacyVerification'] !== 'unverified')
+      || artifact['brief'] === undefined
+      || !validBrief(artifact['brief'])
+    ) return false
+    const ref = record(artifact['ref'])!
+    const brief = artifact['brief'] as FoundationBriefV1
+    if (
+      ref['contentHash'] !== foundationStructuredHash(brief)
+      || (brief.version === 2
+        && (ref['briefId'] !== brief.briefId || ref['revision'] !== brief.revision))
+      || (artifact['generatedAgainst'] !== undefined
+        && record(artifact['generatedAgainst'])?.['fingerprint'] !== artifact['generatedAgainstFingerprint'])
+    ) return false
+    const id = briefRefKey(ref)!
+    if (artifactIds.has(id)) return false
+    artifactIds.add(id)
+  }
+  const confirmationIds = new Set<string>()
+  for (const entry of lifecycle['confirmations']) {
+    const confirmation = record(entry)
+    if (
+      !confirmation
+      || confirmation['version'] !== 1
+      || !nonEmptyString(confirmation['confirmationId'])
+      || confirmationIds.has(confirmation['confirmationId'])
+      || !validBriefRef(confirmation['briefRef'])
+      || !artifactIds.has(briefRefKey(confirmation['briefRef'])!)
+      || !validBasisSnapshot(confirmation['confirmedAgainst'])
+      || !nonEmptyString(confirmation['confirmedAt'])
+      || !new Set(['confirm_generated', 'carry_forward', 'legacy_import']).has(confirmation['mode'] as string)
+      || !stringArray(confirmation['acknowledgedChangeIds'])
+    ) return false
+    confirmationIds.add(confirmation['confirmationId'])
+  }
+  if (
+    lifecycle['candidateRef'] !== undefined
+    && !artifactIds.has(briefRefKey(lifecycle['candidateRef'])!)
+  ) return false
+  if (
+    lifecycle['activeConfirmationId'] !== undefined
+    && !confirmationIds.has(lifecycle['activeConfirmationId'] as string)
+  ) return false
+  if (lifecycle['lastConfirmationOperation'] !== undefined) {
+    const receipt = record(lifecycle['lastConfirmationOperation'])
+    const confirmation = receipt && lifecycle['confirmations'].find((entry) =>
+      record(entry)?.['confirmationId'] === receipt['confirmationId'])
+    const confirmationRecord = record(confirmation)
+    if (
+      !receipt
+      || !nonEmptyString(receipt['operationId'])
+      || !nonEmptyString(receipt['confirmationId'])
+      || !validBriefRef(receipt['briefRef'])
+      || !artifactIds.has(briefRefKey(receipt['briefRef'])!)
+      || !positiveInteger(receipt['basisRevision'])
+      || typeof receipt['basisFingerprint'] !== 'string'
+      || !HASH_PATTERN.test(receipt['basisFingerprint'])
+      || (receipt['previousConfirmationId'] !== null
+        && !nonEmptyString(receipt['previousConfirmationId']))
+      || !confirmationRecord
+      || briefRefKey(confirmationRecord['briefRef']) !== briefRefKey(receipt['briefRef'])
+      || record(confirmationRecord['confirmedAgainst'])?.['revision'] !== receipt['basisRevision']
+      || record(confirmationRecord['confirmedAgainst'])?.['fingerprint'] !== receipt['basisFingerprint']
+    ) return false
+  }
+  const operation = record(lifecycle['operation'])
+  const view = record(lifecycle['view'])
+  return operation !== null
+    && new Set(['idle', 'generating', 'failed']).has(operation['kind'] as string)
+    && view !== null
+    && new Set(['none', 'candidate', 'confirmed']).has(view['phase'] as string)
+    && new Set(['none', 'unconfirmed', 'fresh', 'stale']).has(view['freshness'] as string)
+    && new Set(['none', 'ready', 'stale']).has(view['candidateState'] as string)
+    && typeof view['adoptable'] === 'boolean'
+    && Array.isArray(view['staleChanges'])
+}
+
 function validArchive(value: unknown): value is FoundationEvidenceArchiveV1 {
   if (value === undefined) return true
   const archive = record(value)
@@ -326,7 +461,7 @@ export function normalizeFoundationInterview(
   const anchors = record(interview?.['anchors'])
   if (
     !interview
-    || (interview['version'] !== 1 && interview['version'] !== 2)
+    || (interview['version'] !== 1 && interview['version'] !== 2 && interview['version'] !== 3)
     || !nonEmptyString(interview['id'])
     || typeof interview['status'] !== 'string'
     || !INTERVIEW_STATUSES.has(interview['status'])
@@ -375,11 +510,13 @@ export function normalizeFoundationInterview(
     || (interview['briefHistory'] !== undefined
       && (!Array.isArray(interview['briefHistory'])
         || !interview['briefHistory'].every(validBrief)))
+    || !validBriefLifecycle(interview['briefLifecycle'])
   ) return undefined
   if (
-    interview['version'] === 2
+    (interview['version'] === 2 || interview['version'] === 3)
     && (interview['evidenceArchive'] === undefined || !Array.isArray(interview['briefHistory']))
   ) return undefined
+  if (interview['version'] === 3 && interview['briefLifecycle'] === undefined) return undefined
   const parsed = interview as unknown as FoundationInterviewV1
   if (
     !briefRefsExist(parsed.briefDraft, parsed.evidenceArchive)

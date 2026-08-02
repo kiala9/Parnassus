@@ -1251,6 +1251,23 @@ function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {
       briefId: record['briefId'],
       revision: record['revision'],
       basisFingerprint: record['basisFingerprint'],
+      ...(typeof record['contentHash'] === 'string'
+        ? { contentHash: record['contentHash'] }
+        : {}),
+      ...(typeof record['generatedAgainstFingerprint'] === 'string'
+        ? { generatedAgainstFingerprint: record['generatedAgainstFingerprint'] }
+        : {}),
+      ...(typeof record['confirmationId'] === 'string'
+        ? { confirmationId: record['confirmationId'] }
+        : {}),
+      ...(typeof record['confirmedAgainstFingerprint'] === 'string'
+        ? { confirmedAgainstFingerprint: record['confirmedAgainstFingerprint'] }
+        : {}),
+      ...(record['confirmationMode'] === 'confirm_generated'
+        || record['confirmationMode'] === 'carry_forward'
+        || record['confirmationMode'] === 'legacy_import'
+        ? { confirmationMode: record['confirmationMode'] }
+        : {}),
     }
   }
   if (parsed['synopsis'] !== undefined) {

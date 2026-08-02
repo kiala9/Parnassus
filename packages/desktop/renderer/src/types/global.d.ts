@@ -393,7 +393,7 @@ declare global {
         adoptToBook: (
           sessionId: string,
           bookCreate: IpcRequest['book:create'],
-          briefGuard?: { expectedBriefId: string; basisFingerprint: string },
+          briefGuard?: Omit<IpcRequest['session:adopt-to-book'], 'sessionId' | 'bookCreate'>,
         ) => Promise<IpcResponse['session:adopt-to-book']>
         stopChat: (sessionId: string) => Promise<{ ok: boolean; reason?: 'no-active-stream' }>
         togglePin: (id: string) => Promise<SessionRef>

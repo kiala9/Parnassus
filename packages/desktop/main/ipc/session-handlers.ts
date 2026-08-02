@@ -59,6 +59,7 @@ function mapReasoningEffort(level: ReasoningEffort | undefined): AgentReasoningE
 }
 import type {
   BookSummary,
+  FoundationLifecycleExpectation,
   IpcRequest,
   IpcResponse,
   RendererEvents,
@@ -78,7 +79,9 @@ import type {
   FoundationFusionDraft,
   FoundationFusionGeneration,
   FoundationCommentResolution,
+  FoundationBriefRefV1,
   FoundationInterviewV1,
+  FoundationInterviewV3,
   ModelOverrideKey,
   Session,
   SessionRef,
@@ -113,7 +116,6 @@ import {
   applyImpactReview,
   addFoundationUsage,
   askSegmentFromTool,
-  createFoundationBrief,
   createFoundationBriefV2,
   createFoundationInterview,
   foundationCommentWorkItems,
@@ -135,10 +137,16 @@ import {
   archiveFoundationDecision,
   archiveFoundationQuestion,
   ensureFoundationEvidenceArchive,
-  foundationBriefBasisFingerprint,
+  foundationStructuredHash,
   isExternalFoundationCommentEvidence,
   validateFoundationEvidenceRef,
 } from '../sessions/foundation-evidence'
+import {
+  addFoundationBriefConfirmation,
+  foundationBasisSnapshot,
+  reconcileFoundationBriefLifecycle,
+  withFoundationBriefLifecycle,
+} from '../sessions/foundation-brief-lifecycle'
 
 type LooseGetModelForApi = (
   provider: string,
@@ -477,13 +485,11 @@ function prepareFoundationBriefReview(
 ): FoundationInterviewV1 {
   const {
     currentQuestion: _currentQuestion,
-    confirmedBrief: _confirmedBrief,
     readinessRationale: _readinessRationale,
     error: _error,
     ...reviewable
   } = interview
   void _currentQuestion
-  void _confirmedBrief
   void _readinessRationale
   void _error
   return {
@@ -501,29 +507,81 @@ function prepareFoundationBriefReview(
   }
 }
 
-function foundationBriefNeedsRefresh(interview: FoundationInterviewV1): boolean {
-  const brief = interview.briefDraft
-  if (!brief) return true
-  if (pendingBriefAnchorKeys(interview).length > 0) return true
-  const current = createFoundationBrief(interview, {
-    sourceSummary: brief.sourceSummary,
-    narrativeSummary: brief.narrativeSummary,
-  })
-  const briefAnchors = brief.anchors.map(({ commentResolution: _resolution, ...anchor }) => anchor)
-  const briefSupplemental = (brief.supplementalQuestions ?? []).map(
-    ({ commentResolution: _resolution, ...decision }) => decision,
-  )
-  return JSON.stringify({
-    anchors: current.anchors,
-    supplementalQuestions: current.supplementalQuestions ?? [],
-    negativePreferences: current.negativePreferences,
-    unresolved: current.unresolved,
-  }) !== JSON.stringify({
-    anchors: briefAnchors,
-    supplementalQuestions: briefSupplemental,
-    negativePreferences: brief.negativePreferences,
-    unresolved: brief.unresolved,
-  })
+function sameFoundationBriefRef(
+  left: FoundationBriefRefV1 | undefined,
+  right: FoundationBriefRefV1 | undefined,
+): boolean {
+  return Boolean(left && right
+    && left.briefId === right.briefId
+    && left.revision === right.revision
+    && left.contentHash === right.contentHash)
+}
+
+function assertFoundationLifecycleExpectation(
+  interview: FoundationInterviewV3,
+  expectation: {
+    expectedBasisRevision?: number
+    expectedBasisFingerprint?: string
+    expectedBriefRef?: FoundationBriefRefV1
+    expectedConfirmationId?: string | null
+  },
+): void {
+  const lifecycle = interview.briefLifecycle
+  if (
+    expectation.expectedBasisRevision !== undefined
+    && expectation.expectedBasisRevision !== lifecycle.liveBasis.revision
+  ) throw new Error('FOUNDATION_CONFLICT: Foundation 依据版本已经变化，请重新复核')
+  if (
+    expectation.expectedBasisFingerprint !== undefined
+    && expectation.expectedBasisFingerprint !== lifecycle.liveBasis.fingerprint
+  ) throw new Error('FOUNDATION_CONFLICT: Foundation 依据已经变化，请重新复核')
+  if (
+    expectation.expectedBriefRef !== undefined
+    && !sameFoundationBriefRef(expectation.expectedBriefRef, lifecycle.view.displayBriefRef)
+  ) throw new Error('FOUNDATION_CONFLICT: Foundation Brief 版本已经变化，请重新复核')
+  if (
+    expectation.expectedConfirmationId !== undefined
+    && expectation.expectedConfirmationId !== (lifecycle.view.activeConfirmation?.confirmationId ?? null)
+  ) throw new Error('FOUNDATION_CONFLICT: Foundation Brief 确认记录已经变化，请重新复核')
+}
+
+function assertFoundationLifecycleExpectationShape(
+  expectation: FoundationLifecycleExpectation,
+): void {
+  if (
+    !Number.isInteger(expectation.expectedBasisRevision)
+    || expectation.expectedBasisRevision <= 0
+    || typeof expectation.expectedBasisFingerprint !== 'string'
+    || expectation.expectedBasisFingerprint.length === 0
+    || !expectation.expectedBriefRef
+    || typeof expectation.operationId !== 'string'
+    || expectation.operationId.length === 0
+    || (expectation.expectedConfirmationId !== null
+      && typeof expectation.expectedConfirmationId !== 'string')
+  ) throw new Error('FOUNDATION_CONFLICT: Foundation 确认请求缺少完整的复核依据')
+}
+
+function assertStrictFoundationLifecycleExpectation(
+  interview: FoundationInterviewV3,
+  expectation: FoundationLifecycleExpectation,
+): void {
+  assertFoundationLifecycleExpectationShape(expectation)
+  assertFoundationLifecycleExpectation(interview, expectation)
+}
+
+function isFoundationConfirmationReplay(
+  interview: FoundationInterviewV3,
+  expectation: FoundationLifecycleExpectation,
+): boolean {
+  const receipt = interview.briefLifecycle.lastConfirmationOperation
+  if (!receipt || receipt.operationId !== expectation.operationId) return false
+  if (
+    receipt.basisRevision !== expectation.expectedBasisRevision
+    || receipt.basisFingerprint !== expectation.expectedBasisFingerprint
+    || receipt.previousConfirmationId !== expectation.expectedConfirmationId
+    || !sameFoundationBriefRef(receipt.briefRef, expectation.expectedBriefRef)
+  ) throw new Error('FOUNDATION_CONFLICT: Foundation operationId 已用于不同的确认请求')
+  return true
 }
 
 function normalizeFoundationCommentResolutions(input: {
@@ -605,6 +663,7 @@ function normalizeFoundationCommentResolutions(input: {
     return {
       commentId: workItem.commentId,
       commentHash: workItem.commentHash,
+      decisionHash: foundationStructuredHash(workItem.selectedDecision),
       authorCommentRaw: workItem.authorCommentRaw,
       status: resolution.status,
       ...(resolution.interpretation?.trim()
@@ -646,7 +705,7 @@ function prepareFoundationAfterSupplemental(
   )
   return {
     ...withoutTransient,
-    ...(!changed && savedConfirmedBrief ? { confirmedBrief: savedConfirmedBrief } : {}),
+    ...(savedConfirmedBrief ? { confirmedBrief: savedConfirmedBrief } : {}),
     interactionMode: interview.briefDraft
       ? {
           kind: 'brief_review',
@@ -722,13 +781,11 @@ function prepareFoundationBriefRegeneration(
 ): FoundationInterviewV1 {
   const {
     briefDraft: _briefDraft,
-    confirmedBrief: _confirmedBrief,
     readinessRationale: _readinessRationale,
     error: _error,
     ...withoutConfirmation
   } = interview
   void _briefDraft
-  void _confirmedBrief
   void _readinessRationale
   void _error
   return {
@@ -1213,6 +1270,15 @@ async function runStreamingChatTurn(
 }
 
 export class SessionHandlers {
+  private readonly adoptRequests = new Map<
+    string,
+    Promise<IpcResponse['session:adopt-to-book']>
+  >()
+  private readonly adoptInFlight = new Map<string, {
+    signature: string
+    pending: Promise<IpcResponse['session:adopt-to-book']>
+  }>()
+
   constructor(private readonly deps: SessionHandlersDeps) {}
 
   async listScratch(): Promise<SessionRef[]> {
@@ -1262,6 +1328,7 @@ export class SessionHandlers {
   async answerQuestion(
     input: IpcRequest['session:answer-question'],
   ): Promise<IpcResponse['session:answer-question']> {
+    this.assertSessionNotAdopting(input.sessionId)
     const session = this.readEither(input.sessionId)
     if (!session) throw new Error(`Session not found: ${input.sessionId}`)
     if (session.scope !== 'scratch') throw new Error('Ask Question is currently available only in Scratch')
@@ -1445,6 +1512,7 @@ export class SessionHandlers {
   async foundationCommand(
     input: IpcRequest['foundation:command'],
   ): Promise<IpcResponse['foundation:command']> {
+    this.assertSessionNotAdopting(input.sessionId)
     const session = this.requireSession(input.sessionId)
     if (session.scope !== 'scratch') throw new Error('/grill is available only in Scratch')
     const command = input.command
@@ -1891,29 +1959,96 @@ export class SessionHandlers {
       return this.requireSession(session.id)
     }
     if (command.kind === 'generate-brief') {
+      if (interview.version === 3 && interview.briefLifecycle) {
+        assertFoundationLifecycleExpectation(interview as FoundationInterviewV3, command)
+      }
       return this.generateFoundationBrief(session, interview)
     }
     if (command.kind === 'confirm-brief') {
-      if (!interview.briefDraft) throw new Error('Generate the Foundation Brief before confirming it')
-      if (foundationBriefNeedsRefresh(interview)) {
-        throw new Error('Foundation Brief has revised anchors and must be refreshed before confirmation')
+      const lifecycleInterview = reconcileFoundationBriefLifecycle({ ...session, foundationInterview: interview })
+      if (!lifecycleInterview) throw new Error('Foundation lifecycle is unavailable')
+      assertFoundationLifecycleExpectationShape(command)
+      if (isFoundationConfirmationReplay(lifecycleInterview, command)) {
+        return this.requireSession(session.id)
       }
-      if (interview.briefDraft.version === 2) {
-        if (
-          interview.briefDraft.reviewState !== 'ready'
-          || (interview.briefDraft.unresolvedCommentIds?.length ?? 0) > 0
-        ) {
-          throw new Error('Foundation Brief 仍有未落证的作者补充，必须回改后刷新才能确认')
-        }
-        const currentBasis = foundationBriefBasisFingerprint(interview, session.messages)
-        if (interview.briefDraft.basisFingerprint !== currentBasis) {
-          throw new Error('Foundation Brief 的依据已经变化，必须刷新后才能确认')
-        }
+      assertStrictFoundationLifecycleExpectation(lifecycleInterview, command)
+      const lifecycle = lifecycleInterview.briefLifecycle
+      if (lifecycle.operation.kind === 'generating') {
+        throw new Error('Foundation Brief 正在更新，不能确认旧候选')
       }
+      const candidateRef = lifecycle.candidateRef
+      if (!sameFoundationBriefRef(command.expectedBriefRef, candidateRef)) {
+        throw new Error('FOUNDATION_CONFLICT: Foundation Brief 候选已经变化，请重新复核')
+      }
+      const artifact = lifecycle.artifacts.find((candidate) =>
+        sameFoundationBriefRef(candidate.ref, candidateRef))
+      if (!artifact) throw new Error('Generate the Foundation Brief before confirming it')
+      if (lifecycle.view.candidateState !== 'ready') {
+        throw new Error('Foundation Brief 的依据已经变化，必须更新后才能确认')
+      }
+      if (lifecycle.view.commentGate.kind !== 'clear') {
+        throw new Error('Foundation Brief 仍有未落证的作者补充，必须回改后更新才能确认')
+      }
+      if (
+        artifact.brief.version === 2
+        && (
+          artifact.brief.reviewState !== 'ready'
+          || (artifact.brief.unresolvedCommentIds?.length ?? 0) > 0
+        )
+      ) throw new Error('Foundation Brief 仍有未落证的作者补充，必须回改后更新才能确认')
+      const confirmed = addFoundationBriefConfirmation(lifecycleInterview, {
+        briefRef: artifact.ref,
+        mode: 'confirm_generated',
+        operationId: command.operationId,
+        previousConfirmationId: command.expectedConfirmationId,
+      })
       this.persistFoundation(session, {
-        ...interview,
+        ...confirmed,
         status: 'confirmed',
-        confirmedBrief: interview.briefDraft,
+        briefDraft: artifact.brief,
+        confirmedBrief: artifact.brief,
+        updatedAt: new Date().toISOString(),
+      })
+      return this.requireSession(session.id)
+    }
+    if (command.kind === 'carry-forward-brief') {
+      const lifecycleInterview = reconcileFoundationBriefLifecycle({ ...session, foundationInterview: interview })
+      if (!lifecycleInterview) throw new Error('Foundation lifecycle is unavailable')
+      assertFoundationLifecycleExpectationShape(command)
+      if (isFoundationConfirmationReplay(lifecycleInterview, command)) {
+        return this.requireSession(session.id)
+      }
+      assertStrictFoundationLifecycleExpectation(lifecycleInterview, command)
+      const lifecycle = lifecycleInterview.briefLifecycle
+      const activeConfirmation = lifecycle.view.activeConfirmation
+      if (!activeConfirmation || lifecycle.view.freshness !== 'stale') {
+        throw new Error('只有已确认且待复核的旧 Brief 才能沿用')
+      }
+      if (lifecycle.view.commentGate.kind !== 'clear') {
+        throw new Error('作者补充仍待落证，不能沿用旧 Brief')
+      }
+      if (lifecycle.operation.kind === 'generating') {
+        throw new Error('Foundation Brief 正在更新，请先等待或取消')
+      }
+      const artifact = lifecycle.artifacts.find((candidate) =>
+        sameFoundationBriefRef(candidate.ref, activeConfirmation.briefRef))
+      if (!artifact) throw new Error('上次确认的 Foundation Brief 已丢失')
+      if (
+        artifact.legacyVerification === 'unverified'
+        && (artifact.brief.anchors.length < FOUNDATION_ANCHOR_KEYS.length || artifact.brief.unresolved.length > 0)
+      ) throw new Error('旧版 Foundation Brief 不完整，必须更新后才能确认')
+      const carried = addFoundationBriefConfirmation(lifecycleInterview, {
+        briefRef: artifact.ref,
+        mode: 'carry_forward',
+        acknowledgedChangeIds: lifecycle.view.staleChanges.map((change) => change.id),
+        operationId: command.operationId,
+        previousConfirmationId: command.expectedConfirmationId,
+      })
+      this.persistFoundation(session, {
+        ...carried,
+        status: 'confirmed',
+        briefDraft: artifact.brief,
+        confirmedBrief: artifact.brief,
         updatedAt: new Date().toISOString(),
       })
       return this.requireSession(session.id)
@@ -1964,6 +2099,7 @@ export class SessionHandlers {
   async appendMessage(
     input: IpcRequest['session:append-message'],
   ): Promise<IpcResponse['session:append-message']> {
+    this.assertSessionNotAdopting(input.sessionId)
     const session = this.readEither(input.sessionId)
     if (!session) throw new Error(`Session not found: ${input.sessionId}`)
     const provider = this.deps.providerStore.getActive()
@@ -2045,6 +2181,7 @@ export class SessionHandlers {
   }
 
   async rewindTo(input: IpcRequest['session:rewind-to']): Promise<SessionRef> {
+    this.assertSessionNotAdopting(input.sessionId)
     const session = this.readEither(input.sessionId)
     if (!session) throw new Error(`Session not found: ${input.sessionId}`)
     const locBase = this.locBaseFor(session)
@@ -2063,6 +2200,7 @@ export class SessionHandlers {
   async regenerateLast(
     input: IpcRequest['session:regenerate-last'],
   ): Promise<IpcResponse['session:regenerate-last']> {
+    this.assertSessionNotAdopting(input.sessionId)
     const session = this.readEither(input.sessionId)
     if (!session) throw new Error(`Session not found: ${input.sessionId}`)
     const lastAssistant = findLastAssistant(activeMessages(session))
@@ -2153,6 +2291,7 @@ export class SessionHandlers {
   async setActiveVersion(
     input: IpcRequest['session:set-active-version'],
   ): Promise<SessionRef> {
+    this.assertSessionNotAdopting(input.sessionId)
     const session = this.readEither(input.sessionId)
     if (!session) throw new Error(`Session not found: ${input.sessionId}`)
     const locBase = this.locBaseFor(session)
@@ -2171,6 +2310,7 @@ export class SessionHandlers {
   async editAndResend(
     input: IpcRequest['session:edit-and-resend'],
   ): Promise<IpcResponse['session:edit-and-resend']> {
+    this.assertSessionNotAdopting(input.sessionId)
     const session = this.readEither(input.sessionId)
     if (!session) throw new Error(`Session not found: ${input.sessionId}`)
     const target = session.messages.find((m) => m.id === input.messageId)
@@ -2261,6 +2401,7 @@ export class SessionHandlers {
   }
 
   async delete(input: IpcRequest['session:delete']): Promise<void> {
+    this.assertSessionNotAdopting(input.id)
     const session = this.readEither(input.id)
     if (!session) return
     this.deps.store.delete(this.deleteLocFor(session))
@@ -2282,6 +2423,7 @@ export class SessionHandlers {
   async clearMessages(
     input: IpcRequest['session:clear-messages'],
   ): Promise<IpcResponse['session:clear-messages']> {
+    this.assertSessionNotAdopting(input.sessionId)
     const session = this.readEither(input.sessionId)
     if (!session) throw new Error(`Session not found: ${input.sessionId}`)
     let ref: SessionRef
@@ -2309,38 +2451,88 @@ export class SessionHandlers {
   async adoptToBook(
     input: IpcRequest['session:adopt-to-book'],
   ): Promise<IpcResponse['session:adopt-to-book']> {
+    const { idempotencyKey, ...request } = input
+    const requestKey = idempotencyKey
+      ? `${input.sessionId}:${idempotencyKey}`
+      : undefined
+    if (requestKey) {
+      const existing = this.adoptRequests.get(requestKey)
+      if (existing) return existing
+    }
+    const signature = JSON.stringify(request)
+    const inFlight = this.adoptInFlight.get(input.sessionId)
+    if (inFlight) {
+      if (inFlight.signature !== signature) {
+        throw new Error('当前 Scratch 正在转为新书，请等待完成后再提交')
+      }
+      if (requestKey) this.adoptRequests.set(requestKey, inFlight.pending)
+      return inFlight.pending
+    }
+    const pending = this.performAdoptToBook(request)
+    this.adoptInFlight.set(input.sessionId, { signature, pending })
+    if (requestKey) {
+      this.adoptRequests.set(requestKey, pending)
+      if (this.adoptRequests.size > 100) {
+        const oldest = this.adoptRequests.keys().next().value
+        if (oldest && oldest !== requestKey) this.adoptRequests.delete(oldest)
+      }
+      void pending.catch(() => this.adoptRequests.delete(requestKey))
+    }
+    try {
+      return await pending
+    } finally {
+      const current = this.adoptInFlight.get(input.sessionId)
+      if (current?.pending === pending) this.adoptInFlight.delete(input.sessionId)
+    }
+  }
+
+  private async performAdoptToBook(
+    input: Omit<IpcRequest['session:adopt-to-book'], 'idempotencyKey'>,
+  ): Promise<IpcResponse['session:adopt-to-book']> {
     if (!this.deps.bookManagerCreate) {
       throw new Error('adoptToBook requires bookManagerCreate dep (wire it in main/index.ts)')
     }
-    const scratch = this.deps.store.read({ id: input.sessionId, scope: 'scratch' })
-    if (!scratch) throw new Error(`Scratch session not found: ${input.sessionId}`)
-    const interview = scratch.foundationInterview
-    const confirmedBrief = interview?.confirmedBrief
-    let bookCreate = input.bookCreate
-    if (interview && (!confirmedBrief || interview.status !== 'confirmed')) {
-      throw new Error('Foundation Brief 必须先确认，才能转为新书')
+    const storedScratch = this.deps.store.read({ id: input.sessionId, scope: 'scratch' })
+    if (!storedScratch) throw new Error(`Scratch session not found: ${input.sessionId}`)
+    if (storedScratch.foundationRecoveryError) {
+      throw new Error('Foundation 立项状态已隔离，必须先恢复或重新开始访谈，不能转为新书')
     }
-    if (confirmedBrief?.version === 2) {
-      if (
-        interview?.status !== 'confirmed'
-        || confirmedBrief.reviewState !== 'ready'
-        || (confirmedBrief.unresolvedCommentIds?.length ?? 0) > 0
-      ) {
-        throw new Error('Foundation Brief 尚未完成确认或仍有未落证 comment，不能转为新书')
+    const scratch = withFoundationBriefLifecycle(storedScratch)
+    const interview = scratch.foundationInterview
+    let bookCreate = input.bookCreate
+    if (interview) {
+      if (interview.version !== 3 || !interview.briefLifecycle) {
+        throw new Error('Foundation Brief 状态尚未完成迁移，请返回 Brief 复核')
+      }
+      const lifecycle = interview.briefLifecycle
+      const confirmation = lifecycle.view.activeConfirmation
+      const artifact = confirmation
+        ? lifecycle.artifacts.find((candidate) => sameFoundationBriefRef(candidate.ref, confirmation.briefRef))
+        : undefined
+      if (!confirmation || !artifact) {
+        throw new Error('Foundation Brief 必须先确认，才能转为新书')
+      }
+      if (lifecycle.view.commentGate.kind !== 'clear') {
+        throw new Error('Foundation Brief 仍有未落证 comment，不能转为新书')
+      }
+      if (!lifecycle.view.adoptable || !confirmation || !artifact) {
+        throw new Error('Foundation Brief 已过期或尚未确认，请返回 Brief 复核')
       }
       if (
-        !confirmedBrief.briefId
-        || !confirmedBrief.basisFingerprint
-        || input.expectedBriefId !== confirmedBrief.briefId
-        || input.basisFingerprint !== confirmedBrief.basisFingerprint
+        input.expectedBriefId !== artifact.ref.briefId
+        || input.basisFingerprint !== lifecycle.liveBasis.fingerprint
+        || input.expectedBasisRevision !== lifecycle.liveBasis.revision
+        || input.expectedConfirmationId !== confirmation.confirmationId
       ) {
-        throw new Error('Foundation Brief 身份或依据不匹配，请重新打开转为新书')
+        throw new Error('Foundation Brief 身份或依据已变化，请返回 Brief 复核后重试')
       }
+      const confirmedBrief = artifact.brief
       if (
-        foundationBriefNeedsRefresh(interview)
-        || foundationBriefBasisFingerprint(interview, scratch.messages) !== confirmedBrief.basisFingerprint
+        confirmedBrief.version === 2
+        && (confirmedBrief.reviewState !== 'ready'
+          || (confirmedBrief.unresolvedCommentIds?.length ?? 0) > 0)
       ) {
-        throw new Error('Foundation Brief 已过期，请刷新并重新确认后再转为新书')
+        throw new Error('Foundation Brief 仍有未落证 comment，不能转为新书')
       }
       bookCreate = {
         ...input.bookCreate,
@@ -2348,9 +2540,14 @@ export class SessionHandlers {
         foundationBriefRef: {
           sessionId: scratch.id,
           interviewId: interview.id,
-          briefId: confirmedBrief.briefId,
-          revision: confirmedBrief.revision ?? 1,
-          basisFingerprint: confirmedBrief.basisFingerprint,
+          briefId: artifact.ref.briefId,
+          revision: artifact.ref.revision,
+          basisFingerprint: lifecycle.liveBasis.fingerprint,
+          contentHash: artifact.ref.contentHash,
+          generatedAgainstFingerprint: artifact.generatedAgainstFingerprint,
+          confirmationId: confirmation.confirmationId,
+          confirmedAgainstFingerprint: confirmation.confirmedAgainst.fingerprint,
+          confirmationMode: confirmation.mode,
         },
       }
     }
@@ -2402,10 +2599,15 @@ export class SessionHandlers {
   }
 
   private persistFoundation(session: Session, interview: FoundationInterviewV1): void {
+    const liveSession = this.deps.store.read({ id: session.id, scope: 'scratch' }) ?? session
+    const reconciled = reconcileFoundationBriefLifecycle({
+      ...liveSession,
+      foundationInterview: interview,
+    }) ?? interview
     this.deps.store.setFoundationInterview({
       id: session.id,
       scope: 'scratch',
-      interview,
+      interview: reconciled,
     })
     emitSessionUpdated(this.deps.store, this.deps.broadcast, session.id, 'scratch', undefined)
   }
@@ -3205,22 +3407,37 @@ export class SessionHandlers {
         ),
       }
     }
-    const basisFingerprint = foundationBriefBasisFingerprint(preparedInterview, session.messages)
-    this.persistFoundation(session, {
-      ...preparedInterview,
-      status: 'active',
-      updatedAt: new Date().toISOString(),
+    const lifecycleInterview = reconcileFoundationBriefLifecycle({
+      ...session,
+      foundationInterview: preparedInterview,
     })
-    const provider = this.resolveFoundationProvider(preparedInterview.model.providerId)
-    if (selectedModelExplicitlyLacksTools(provider, preparedInterview.model.modelSlug)) {
+    if (!lifecycleInterview) throw new Error('Foundation lifecycle is unavailable')
+    const basisFingerprint = lifecycleInterview.briefLifecycle.liveBasis.fingerprint
+    const operationId = genId('foundation-operation')
+    const provider = this.resolveFoundationProvider(lifecycleInterview.model.providerId)
+    if (selectedModelExplicitlyLacksTools(provider, lifecycleInterview.model.modelSlug)) {
       throw new Error('当前模型元数据明确不支持工具调用，请切换模型后再生成 Foundation Brief')
     }
+    this.persistFoundation(session, {
+      ...lifecycleInterview,
+      status: 'active',
+      briefLifecycle: {
+        ...lifecycleInterview.briefLifecycle,
+        operation: {
+          kind: 'generating',
+          operationId,
+          expectedBasisFingerprint: basisFingerprint,
+          startedAt: new Date().toISOString(),
+        },
+      },
+      updatedAt: new Date().toISOString(),
+    })
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
     const reasoningEffort = mapReasoningEffort(
       resolveDefaultReasoningLevel(
-        preparedInterview.model.reasoningLevel,
+        lifecycleInterview.model.reasoningLevel,
         provider,
-        preparedInterview.model.modelSlug,
+        lifecycleInterview.model.modelSlug,
       ),
     )
     const abortController = new AbortController()
@@ -3228,12 +3445,12 @@ export class SessionHandlers {
     try {
       const call = await runFoundationBriefToolLoop({
         runtime,
-        interview: preparedInterview,
+        interview: lifecycleInterview,
         basisFingerprint,
         route: {
           matched: false,
           provider: provider.id,
-          model: preparedInterview.model.modelSlug,
+          model: lifecycleInterview.model.modelSlug,
           temperature: provider.temperature,
         },
         ...(reasoningEffort ? { reasoningEffort } : {}),
@@ -3249,7 +3466,7 @@ export class SessionHandlers {
         },
         validateFinal: (value, disclosedRefs) => {
           normalizeFoundationCommentResolutions({
-            interview: preparedInterview,
+            interview: lifecycleInterview,
             resolutions: value.commentResolutions,
             disclosedRefs,
           })
@@ -3258,14 +3475,26 @@ export class SessionHandlers {
       const liveSession = this.requireSession(session.id)
       const liveInterview = liveSession.foundationInterview
       if (!liveInterview) throw new Error('Foundation interview vanished during Brief generation')
-      const liveBasis = foundationBriefBasisFingerprint(liveInterview, liveSession.messages)
-      if (liveBasis !== basisFingerprint) {
+      const liveBasis = foundationBasisSnapshot(liveInterview, liveSession)
+      if (liveBasis.fingerprint !== basisFingerprint) {
         this.persistFoundation(liveSession, {
           ...liveInterview,
           status: liveInterview.currentQuestion
             ? liveInterview.status
             : liveInterview.briefDraft ? 'ready' : liveInterview.status,
           error: '生成 Brief 期间立项账本发生变化；本次结果已丢弃，请刷新。',
+          ...(liveInterview.version === 3 && liveInterview.briefLifecycle
+            ? {
+                briefLifecycle: {
+                  ...liveInterview.briefLifecycle,
+                  operation: {
+                    kind: 'failed' as const,
+                    message: '生成期间依据发生变化，本次结果未写入。',
+                    failedAt: new Date().toISOString(),
+                  },
+                },
+              }
+            : {}),
           updatedAt: new Date().toISOString(),
         })
         return this.requireSession(session.id)
@@ -3312,6 +3541,14 @@ export class SessionHandlers {
           briefCreatedAt: brief.createdAt,
           pendingAnchorKeys: [],
         },
+        ...(liveInterview.version === 3 && liveInterview.briefLifecycle
+          ? {
+              briefLifecycle: {
+                ...liveInterview.briefLifecycle,
+                operation: { kind: 'idle' as const },
+              },
+            }
+          : {}),
         updatedAt: new Date().toISOString(),
       })
     } catch (error) {
@@ -3321,6 +3558,18 @@ export class SessionHandlers {
         ...failed,
         status: 'error',
         error: error instanceof Error ? error.message : String(error),
+        ...(failed.version === 3 && failed.briefLifecycle
+          ? {
+              briefLifecycle: {
+                ...failed.briefLifecycle,
+                operation: {
+                  kind: 'failed' as const,
+                  message: error instanceof Error ? error.message : String(error),
+                  failedAt: new Date().toISOString(),
+                },
+              },
+            }
+          : {}),
         updatedAt: new Date().toISOString(),
       })
     } finally {
@@ -3334,10 +3583,54 @@ export class SessionHandlers {
   /** Try scratch first, then current book. */
   private readEither(id: string): Session | null {
     const scratch = this.deps.store.read({ id, scope: 'scratch' })
-    if (scratch) return scratch
+    if (scratch) return this.recoverInterruptedFoundationBriefOperation(
+      withFoundationBriefLifecycle(scratch),
+    )
     const current = this.deps.bookManager.getCurrent()
     if (!current) return null
-    return this.deps.store.read({ id, scope: 'book', bookRoot: current.summary.path })
+    const bookSession = this.deps.store.read({ id, scope: 'book', bookRoot: current.summary.path })
+    return bookSession ? withFoundationBriefLifecycle(bookSession) : null
+  }
+
+  private recoverInterruptedFoundationBriefOperation(session: Session): Session {
+    const interview = session.foundationInterview
+    const lifecycle = interview?.briefLifecycle
+    if (
+      !interview
+      || interview.version !== 3
+      || !lifecycle
+      || lifecycle.operation.kind !== 'generating'
+      || activeStreams.has(session.id)
+    ) {
+      return session
+    }
+    const recoveredAt = new Date().toISOString()
+    const recovered: FoundationInterviewV1 = {
+      ...interview,
+      status: interview.briefDraft || interview.confirmedBrief ? 'ready' : 'error',
+      error: '上次 Foundation Brief 更新因应用关闭而中断；旧稿已保留，可重新更新。',
+      briefLifecycle: {
+        ...lifecycle,
+        operation: {
+          kind: 'failed',
+          message: '上次更新在完成前中断，未写入新 Brief。',
+          failedAt: recoveredAt,
+        },
+      },
+      updatedAt: recoveredAt,
+    }
+    this.deps.store.setFoundationInterview({
+      id: session.id,
+      scope: 'scratch',
+      interview: recovered,
+    })
+    return withFoundationBriefLifecycle({ ...session, foundationInterview: recovered })
+  }
+
+  private assertSessionNotAdopting(sessionId: string): void {
+    if (this.adoptInFlight.has(sessionId)) {
+      throw new Error('当前 Scratch 正在转为新书，暂不能修改会话或 Foundation Brief')
+    }
   }
 
   private renameLocFor(session: Session, title: string): Parameters<SessionStore['rename']>[0] {

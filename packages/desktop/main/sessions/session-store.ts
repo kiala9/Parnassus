@@ -7,7 +7,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { basename, dirname, join } from 'node:path'
 import { genId, nowIso } from '@muses/writing-core'
 import type {
   ChatMessage,
@@ -350,6 +351,7 @@ export class SessionStore {
     this.mutateSession(input.id, input.scope, input.bookRoot, (session) => {
       if (input.interview) session.foundationInterview = input.interview
       else delete session.foundationInterview
+      delete session.foundationRecoveryError
       session.updatedAt = new Date().toISOString()
     })
   }
@@ -717,7 +719,20 @@ export class SessionStore {
         || !Array.isArray(candidate['events'])
       ) return null
       const foundationInterview = normalizeFoundationInterview(candidate['foundationInterview'])
-      if (candidate['foundationInterview'] !== undefined && foundationInterview === undefined) return null
+      if (candidate['foundationInterview'] !== undefined && foundationInterview === undefined) {
+        const backupPath = this.quarantineInvalidFoundation(path, candidate['foundationInterview'])
+        const {
+          foundationInterview: _invalidFoundation,
+          ...recoverable
+        } = candidate as unknown as Session
+        void _invalidFoundation
+        return {
+          ...recoverable,
+          foundationRecoveryError: backupPath
+            ? `Foundation 立项状态损坏，已隔离备份到 ${backupPath}；Scratch 对话仍可恢复。`
+            : 'Foundation 立项状态损坏，已隔离；Scratch 对话仍可恢复。',
+        }
+      }
       return {
         ...(candidate as unknown as Session),
         ...(foundationInterview ? { foundationInterview } : {}),
@@ -732,6 +747,30 @@ export class SessionStore {
     const tmp = `${path}.tmp`
     writeFileSync(tmp, JSON.stringify(session, null, 2), 'utf8')
     renameSync(tmp, path)
+  }
+
+  private quarantineInvalidFoundation(path: string, foundationInterview: unknown): string | undefined {
+    try {
+      const serialized = JSON.stringify(foundationInterview, null, 2)
+      const digest = createHash('sha256').update(serialized).digest('hex')
+      const recoveryDir = join(dirname(path), '.foundation-recovery')
+      const recoveryPath = join(
+        recoveryDir,
+        `${basename(path, '.json')}-${digest.slice(0, 20)}.json`,
+      )
+      if (!existsSync(recoveryPath)) {
+        mkdirSync(recoveryDir, { recursive: true })
+        writeFileSync(recoveryPath, JSON.stringify({
+          version: 1,
+          quarantinedAt: nowIso(),
+          sourceSessionPath: path,
+          foundationInterview,
+        }, null, 2), 'utf8')
+      }
+      return recoveryPath
+    } catch {
+      return undefined
+    }
   }
 
   private listDir(dir: string): SessionRef[] {

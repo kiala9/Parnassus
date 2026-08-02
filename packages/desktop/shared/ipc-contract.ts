@@ -96,6 +96,19 @@ export interface FoundationBriefBookRef {
   readonly briefId: string
   readonly revision: number
   readonly basisFingerprint: string
+  readonly contentHash?: string
+  readonly generatedAgainstFingerprint?: string
+  readonly confirmationId?: string
+  readonly confirmedAgainstFingerprint?: string
+  readonly confirmationMode?: import('./session').FoundationBriefConfirmationMode
+}
+
+export interface FoundationLifecycleExpectation {
+  readonly expectedBasisRevision: number
+  readonly expectedBasisFingerprint: string
+  readonly expectedBriefRef: import('./session').FoundationBriefRefV1
+  readonly expectedConfirmationId: string | null
+  readonly operationId: string
 }
 
 export interface ContinuityAuditRuntimeOverview {
@@ -1420,8 +1433,9 @@ export interface IpcRequest {
           questionId: string
           revision: number
         }
-      | { kind: 'generate-brief' }
-      | { kind: 'confirm-brief' }
+      | ({ kind: 'generate-brief' } & Partial<FoundationLifecycleExpectation>)
+      | ({ kind: 'confirm-brief' } & FoundationLifecycleExpectation)
+      | ({ kind: 'carry-forward-brief' } & FoundationLifecycleExpectation)
       | {
           kind: 'switch-model'
           modelOverride: ModelOverrideKey
@@ -1440,6 +1454,9 @@ export interface IpcRequest {
     bookCreate: IpcRequest['book:create']
     expectedBriefId?: string
     basisFingerprint?: string
+    expectedBasisRevision?: number
+    expectedConfirmationId?: string
+    idempotencyKey?: string
   }
   'session:stop-chat':        { sessionId: string }
   'session:toggle-pin':       { id: string }

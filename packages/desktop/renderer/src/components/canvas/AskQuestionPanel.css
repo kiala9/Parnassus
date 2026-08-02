@@ -1837,6 +1837,26 @@
   background: transparent;
 }
 
+.ask-footer-secondary > .ask-brief-carry-action {
+  padding-inline: 9px;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--r-pill);
+  color: var(--brand-hover);
+  background: var(--brand-soft);
+}
+
+.ask-footer-secondary > .ask-brief-carry-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--brand) 58%, var(--border-default));
+  color: var(--text-1);
+  background: color-mix(in srgb, var(--brand-soft) 72%, var(--brand) 28%);
+}
+
+.ask-footer-secondary > .ask-brief-carry-action:disabled {
+  border-color: var(--border-subtle);
+  color: var(--text-4);
+  background: transparent;
+}
+
 .ask-footer-secondary > .ask-footer-return {
   color: var(--text-2);
   font-weight: 600;

@@ -9,8 +9,11 @@ import type {
   FoundationEvidenceAuthority,
   FoundationEvidenceKind,
   FoundationEvidenceRef,
+  FoundationBasisComponentKey,
+  FoundationBasisSnapshotV1,
   FoundationInterviewV1,
 } from '../../shared/session'
+import { FOUNDATION_BASIS_COMPONENT_KEYS } from '../../shared/session'
 import { messageContentForModel } from '../oracle/oracle-context'
 import { foldEditorAttachments } from './fold-attachments'
 
@@ -344,21 +347,111 @@ export function ensureFoundationEvidenceArchive(
 export function foundationBriefBasisFingerprint(
   interview: FoundationInterviewV1,
   messages: readonly ChatMessage[],
+  activeVersionByGroup: Readonly<Record<string, number>> = {},
 ): string {
+  return foundationBriefBasisSnapshot(
+    interview,
+    messages,
+    activeVersionByGroup,
+  ).fingerprint
+}
+
+function basisHash(value: unknown): string {
+  return foundationContentHash(stableJson(value))
+}
+
+export function foundationStructuredHash(value: unknown): string {
+  return basisHash(value)
+}
+
+export function foundationBriefBasisSnapshot(
+  interview: FoundationInterviewV1,
+  messages: readonly ChatMessage[],
+  activeVersionByGroup: Readonly<Record<string, number>> = {},
+  previous?: FoundationBasisSnapshotV1,
+): FoundationBasisSnapshotV1 {
   const source = messages
+    .filter((message) =>
+      !message.versionGroupId
+      || message.versionIndex === activeVersionByGroup[message.versionGroupId])
     .filter((message) => message.role === 'user' || message.role === 'assistant')
-    .map((message) => ({ id: message.id, role: message.role, content: sourceContent(message) }))
-  return foundationContentHash(stableJson({
-    interviewId: interview.id,
-    sourceHash: interview.sourceHash,
-    source,
-    evidenceHead: interview.evidenceArchive?.nextSequence ?? 0,
-    anchors: interview.anchors,
-    supplementalQuestions: interview.supplementalQuestions ?? [],
-    negativePreferences: interview.negativePreferences,
-    model: interview.model,
-    cacheLineageId: interview.cacheLineageId,
+    .map((message) => ({
+      id: message.id,
+      role: message.role,
+      content: sourceContent(message),
+      versionGroupId: message.versionGroupId,
+      versionIndex: message.versionIndex,
+    }))
+  const anchors = Object.values(interview.anchors).map((anchor) => ({
+    key: anchor.key,
+    label: anchor.label,
+    status: anchor.status,
+    option: anchor.option,
+    customText: anchor.customText,
   }))
+  const supplemental = (interview.supplementalQuestions ?? []).map((decision) => ({
+    id: decision.id,
+    question: decision.question,
+    status: decision.status,
+    option: decision.option,
+    customText: decision.customText,
+  }))
+  const comments = [
+    ...Object.values(interview.anchors).flatMap((anchor) => anchor.reason?.trim()
+      ? [{
+          id: `anchor:${anchor.key}`,
+          commentHash: basisHash(anchor.reason.trim()),
+          decisionHash: basisHash({
+            label: anchor.label,
+            status: anchor.status,
+            option: anchor.option,
+            customText: anchor.customText,
+            fusion: anchor.fusion,
+          }),
+        }]
+      : []),
+    ...(interview.supplementalQuestions ?? []).flatMap((decision) => decision.reason?.trim()
+      ? [{
+          id: `supplemental:${decision.id}`,
+          commentHash: basisHash(decision.reason.trim()),
+          decisionHash: basisHash({
+            question: decision.question,
+            status: decision.status,
+            option: decision.option,
+            customText: decision.customText,
+            fusion: decision.fusion,
+          }),
+        }]
+      : []),
+  ]
+  const fusion = {
+    anchors: Object.values(interview.anchors).map((anchor) => ({ key: anchor.key, fusion: anchor.fusion })),
+    supplemental: (interview.supplementalQuestions ?? []).map((decision) => ({
+      id: decision.id,
+      fusion: decision.fusion,
+    })),
+  }
+  const components: Record<FoundationBasisComponentKey, string> = {
+    messages: basisHash(source),
+    activeVersions: basisHash(activeVersionByGroup),
+    anchors: basisHash(anchors),
+    supplemental: basisHash(supplemental),
+    comments: basisHash(comments),
+    fusion: basisHash(fusion),
+    negativePreferences: basisHash(interview.negativePreferences),
+    model: basisHash({ model: interview.model, cacheLineageId: interview.cacheLineageId }),
+  }
+  const fingerprint = basisHash({ interviewId: interview.id, components })
+  const unchanged = previous?.fingerprint === fingerprint
+  return {
+    version: 1,
+    revision: unchanged ? previous.revision : (previous?.revision ?? 0) + 1,
+    fingerprint,
+    capturedAt: unchanged ? previous.capturedAt : new Date().toISOString(),
+    components: Object.fromEntries(
+      FOUNDATION_BASIS_COMPONENT_KEYS.map((key) => [key, components[key]]),
+    ) as Record<FoundationBasisComponentKey, string>,
+  }
 }
 
 export interface FoundationEvidenceHit {

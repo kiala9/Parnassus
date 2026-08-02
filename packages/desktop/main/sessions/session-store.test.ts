@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionStore } from './session-store'
 import type { ChatMessage, ChatSegment, Session, SessionEvent, SessionScope } from '../../shared/session'
 import { createFoundationBriefV2, createFoundationInterview } from './foundation-interview'
+import { withFoundationBriefLifecycle } from './foundation-brief-lifecycle'
 
 describe('SessionStore', () => {
   let tmp: string
@@ -127,7 +128,7 @@ describe('SessionStore', () => {
       .toMatchObject({ version: 2, reviewState: 'needs_review', unresolvedCommentIds: [] })
   })
 
-  it('fails closed when a persisted V2 Brief omits a nonempty comment resolution', () => {
+  it('isolates Foundation state when a persisted V2 Brief omits a nonempty comment resolution', () => {
     const ref = store.createScratch({})
     const session = store.read({ id: ref.id, scope: 'scratch' })!
     const interview = createFoundationInterview({
@@ -159,11 +160,13 @@ describe('SessionStore', () => {
       interview: { ...decided, status: 'ready', briefDraft: invalidBrief },
     })
 
-    expect(new SessionStore({ scratchRoot: scratchDir })
-      .read({ id: ref.id, scope: 'scratch' })).toBeNull()
+    const recovered = new SessionStore({ scratchRoot: scratchDir })
+      .read({ id: ref.id, scope: 'scratch' })
+    expect(recovered?.foundationInterview).toBeUndefined()
+    expect(recovered?.foundationRecoveryError).toContain('已隔离')
   })
 
-  it('fails closed instead of raw-casting a corrupt Foundation evidence archive', () => {
+  it('isolates a corrupt Foundation evidence archive without dropping the Scratch session', () => {
     const ref = store.createScratch({})
     const path = join(scratchDir, `${ref.id}.json`)
     const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
@@ -191,10 +194,12 @@ describe('SessionStore', () => {
       updatedAt: '2026-08-02T00:00:00.000Z',
     }
     writeFileSync(path, JSON.stringify(raw), 'utf8')
-    expect(store.read({ id: ref.id, scope: 'scratch' })).toBeNull()
+    const recovered = store.read({ id: ref.id, scope: 'scratch' })
+    expect(recovered?.foundationInterview).toBeUndefined()
+    expect(recovered?.foundationRecoveryError).toContain('已隔离')
   })
 
-  it('fails closed when persisted evidence content no longer matches its host hash', () => {
+  it('isolates tampered evidence while preserving ordinary Scratch messages', () => {
     const ref = store.createScratch({})
     store.appendMessages({
       id: ref.id,
@@ -221,7 +226,78 @@ describe('SessionStore', () => {
     raw.foundationInterview.evidenceArchive.artifacts[0]!.content = '被篡改的证据正文'
     writeFileSync(path, JSON.stringify(raw), 'utf8')
 
-    expect(store.read({ id: ref.id, scope: 'scratch' })).toBeNull()
+    const recovered = store.read({ id: ref.id, scope: 'scratch' })
+    expect(recovered?.foundationInterview).toBeUndefined()
+    expect(recovered?.foundationRecoveryError).toContain('已隔离')
+    expect(recovered?.messages.map((candidate) => candidate.content)).toEqual([
+      '旧神父负责保管神籍注销册。',
+      '先把这条材料归档。',
+    ])
+    const recoveryDir = join(scratchDir, '.foundation-recovery')
+    const recoveryFiles = readdirSync(recoveryDir)
+    expect(recoveryFiles).toHaveLength(1)
+    expect(readFileSync(join(recoveryDir, recoveryFiles[0]!), 'utf8'))
+      .toContain('被篡改的证据正文')
+
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: '隔离后继续讨论',
+      assistantText: '普通对话仍然可用。',
+    })
+    expect(readdirSync(recoveryDir)).toEqual(recoveryFiles)
+
+    const continued = store.read({ id: ref.id, scope: 'scratch' })!
+    store.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: createFoundationInterview({
+        messages: continued.messages,
+        providerId: 'codex',
+        modelSlug: 'gpt-5.6',
+      }),
+    })
+    const restarted = store.read({ id: ref.id, scope: 'scratch' })
+    expect(restarted?.foundationRecoveryError).toBeUndefined()
+    expect(restarted?.foundationInterview).toBeDefined()
+    expect(readdirSync(recoveryDir)).toEqual(recoveryFiles)
+  })
+
+  it('isolates a lifecycle artifact whose embedded Brief no longer matches its content hash', () => {
+    const ref = store.createScratch({})
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const interview = createFoundationInterview({
+      messages: session.messages,
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const brief = createFoundationBriefV2(
+      interview,
+      { sourceSummary: '来源', narrativeSummary: '原始摘要' },
+      [],
+      'c'.repeat(64),
+    )
+    const migrated = withFoundationBriefLifecycle({
+      ...session,
+      foundationInterview: { ...interview, status: 'ready', briefDraft: brief },
+    })
+    store.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: migrated.foundationInterview,
+    })
+    const path = join(scratchDir, `${ref.id}.json`)
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as {
+      foundationInterview: {
+        briefLifecycle: { artifacts: Array<{ brief: { narrativeSummary: string } }> }
+      }
+    }
+    raw.foundationInterview.briefLifecycle.artifacts[0]!.brief.narrativeSummary = '篡改后的摘要'
+    writeFileSync(path, JSON.stringify(raw), 'utf8')
+
+    const recovered = store.read({ id: ref.id, scope: 'scratch' })
+    expect(recovered?.foundationInterview).toBeUndefined()
+    expect(recovered?.foundationRecoveryError).toContain('.foundation-recovery')
   })
 
   it('appendMessages adds user + assistant msgs, fires title autogen on first user msg', () => {

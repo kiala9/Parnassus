@@ -1343,7 +1343,11 @@ describe('FoundationBriefPanel', () => {
     }))
 
     fireEvent.click(screen.getByRole('button', { name: /确认 Foundation Brief/ }))
-    await waitFor(() => expect(onCommand).toHaveBeenCalledWith({ kind: 'confirm-brief' }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'confirm-brief',
+      expectedConfirmationId: null,
+      operationId: expect.any(String),
+    })))
   })
 
   it('shows grounded comment evidence and blocks confirmation for unresolved author supplements', async () => {
@@ -1540,13 +1544,140 @@ describe('FoundationBriefPanel', () => {
 
     expect(screen.getAllByText('待刷新').length).toBeGreaterThan(0)
     expect(screen.getByText(/已更新 2 项/)).toHaveTextContent('前提钩子、主角身份与欲望')
-    expect(screen.getByText('反向供奉')).toBeInTheDocument()
-    expect(screen.getByText('维持供奉秩序的祭司')).toBeInTheDocument()
-    expect(screen.queryByText('这是回改前的旧连贯摘要。')).not.toBeInTheDocument()
+    expect(screen.queryByText('反向供奉')).not.toBeInTheDocument()
+    expect(screen.queryByText('维持供奉秩序的祭司')).not.toBeInTheDocument()
+    expect(screen.getByText('这是回改前的旧连贯摘要。')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /确认 Foundation Brief/ })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /更新 Foundation Brief/ }))
+    fireEvent.click(screen.getByRole('button', { name: /按当前材料更新 Brief/ }))
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith({ kind: 'generate-brief' }))
+  })
+
+  it('shows the retained old Brief for a stale lifecycle and offers explicit carry or update actions', async () => {
+    const onCommand = vi.fn(async () => {})
+    const base = interview()
+    const { currentQuestion: _currentQuestion, ...withoutQuestion } = base
+    void _currentQuestion
+    const brief = {
+      version: 2 as const,
+      briefId: 'brief-old',
+      revision: 1,
+      basisFingerprint: 'basis-old',
+      reviewState: 'ready' as const,
+      unresolvedCommentIds: [],
+      createdAt: '2026-07-30T00:00:00.000Z',
+      sourceSummary: '旧稿来源摘要',
+      narrativeSummary: '旧稿连贯摘要',
+      anchors: [{
+        key: 'premise_hook' as const,
+        label: '前提钩子',
+        status: 'answered' as const,
+        value: '旧稿罪神注销令',
+      }],
+      negativePreferences: [],
+      unresolved: [],
+    }
+    const ref = { briefId: 'brief-old', revision: 1, contentHash: 'content-old' }
+    const basis = {
+      version: 1 as const,
+      revision: 4,
+      fingerprint: 'basis-live',
+      capturedAt: '2026-08-02T00:00:00.000Z',
+      components: {
+        messages: 'messages-new',
+        activeVersions: 'versions',
+        anchors: 'anchors',
+        supplemental: 'supplemental',
+        comments: 'comments',
+        fusion: 'fusion',
+        negativePreferences: 'negative',
+        model: 'model',
+      },
+    }
+    const confirmation = {
+      version: 1 as const,
+      confirmationId: 'confirmation-old',
+      briefRef: ref,
+      confirmedAgainst: { ...basis, revision: 3, fingerprint: 'basis-old' },
+      confirmedAt: '2026-07-30T00:01:00.000Z',
+      mode: 'confirm_generated' as const,
+      acknowledgedChangeIds: [],
+    }
+    const state: FoundationInterviewV1 = {
+      ...withoutQuestion,
+      version: 3,
+      status: 'confirmed',
+      briefDraft: brief,
+      confirmedBrief: brief,
+      evidenceArchive: {
+        version: 1,
+        completeness: 'complete',
+        artifacts: [],
+        nextSequence: 1,
+      },
+      briefHistory: [],
+      briefLifecycle: {
+        version: 1,
+        liveBasis: basis,
+        artifacts: [{
+          version: 1,
+          ref,
+          createdAt: brief.createdAt,
+          generatedAgainstFingerprint: 'basis-old',
+          legacyVerification: 'verified',
+          brief,
+        }],
+        candidateRef: ref,
+        confirmations: [confirmation],
+        activeConfirmationId: confirmation.confirmationId,
+        operation: { kind: 'idle' },
+        view: {
+          phase: 'confirmed',
+          freshness: 'stale',
+          candidateState: 'stale',
+          adoptable: false,
+          commentGate: { kind: 'clear', commentIds: [] },
+          staleChanges: [{
+            id: 'messages:messages-new',
+            component: 'messages',
+            label: 'Scratch 对话或附件已变化',
+            previousHash: 'messages-old',
+            currentHash: 'messages-new',
+          }],
+          displayBriefRef: ref,
+          activeConfirmation: confirmation,
+        },
+      },
+    }
+
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={onCommand}
+      />,
+    )
+
+    expect(screen.getAllByText('待复核').length).toBeGreaterThan(0)
+    expect(screen.getByText('旧稿连贯摘要')).toBeInTheDocument()
+    expect(screen.getByText(/Scratch 对话或附件已变化/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '沿用旧稿 · 不调用模型' }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'carry-forward-brief',
+      expectedBasisRevision: 4,
+      expectedBasisFingerprint: 'basis-live',
+      expectedBriefRef: ref,
+      expectedConfirmationId: 'confirmation-old',
+    })))
+
+    fireEvent.click(screen.getByRole('button', { name: /按当前材料更新 Brief/ }))
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'generate-brief',
+      expectedBasisRevision: 4,
+      expectedBasisFingerprint: 'basis-live',
+    })))
   })
 
   it('paginates supplemental questions after the eight anchors and persists the selected page', async () => {

@@ -345,6 +345,8 @@ export type FoundationCommentResolutionStatus =
 export interface FoundationCommentResolution {
   readonly commentId: string
   readonly commentHash: string
+  /** Hash of the selected decision snapshot this interpretation was grounded against. */
+  readonly decisionHash?: string
   readonly authorCommentRaw: string
   readonly status: FoundationCommentResolutionStatus
   readonly interpretation?: string
@@ -404,6 +406,118 @@ export interface FoundationBriefV2 extends FoundationBriefV1 {
   readonly unresolvedCommentIds: string[]
 }
 
+export const FOUNDATION_BASIS_COMPONENT_KEYS = [
+  'messages',
+  'activeVersions',
+  'anchors',
+  'supplemental',
+  'comments',
+  'fusion',
+  'negativePreferences',
+  'model',
+] as const
+
+export type FoundationBasisComponentKey = typeof FOUNDATION_BASIS_COMPONENT_KEYS[number]
+
+export interface FoundationBasisSnapshotV1 {
+  readonly version: 1
+  readonly revision: number
+  readonly fingerprint: string
+  readonly capturedAt: string
+  readonly components: Record<FoundationBasisComponentKey, string>
+}
+
+export interface FoundationBasisChangeV1 {
+  readonly id: string
+  readonly component: FoundationBasisComponentKey | 'legacy'
+  readonly label: string
+  readonly previousHash?: string
+  readonly currentHash: string
+}
+
+export interface FoundationBriefRefV1 {
+  readonly briefId: string
+  readonly revision: number
+  readonly contentHash: string
+}
+
+export interface FoundationBriefArtifactV1 {
+  readonly version: 1
+  readonly ref: FoundationBriefRefV1
+  readonly createdAt: string
+  readonly generatedAgainstFingerprint: string
+  readonly generatedAgainst?: FoundationBasisSnapshotV1
+  readonly legacyVerification?: 'verified' | 'unverified'
+  readonly brief: FoundationBriefV1
+}
+
+export type FoundationBriefConfirmationMode =
+  | 'confirm_generated'
+  | 'carry_forward'
+  | 'legacy_import'
+
+export interface FoundationBriefConfirmationV1 {
+  readonly version: 1
+  readonly confirmationId: string
+  readonly briefRef: FoundationBriefRefV1
+  readonly confirmedAgainst: FoundationBasisSnapshotV1
+  readonly confirmedAt: string
+  readonly mode: FoundationBriefConfirmationMode
+  readonly acknowledgedChangeIds: string[]
+}
+
+export interface FoundationBriefConfirmationReceiptV1 {
+  readonly operationId: string
+  readonly confirmationId: string
+  readonly briefRef: FoundationBriefRefV1
+  readonly basisRevision: number
+  readonly basisFingerprint: string
+  readonly previousConfirmationId: string | null
+}
+
+export type FoundationBriefOperationV1 =
+  | { readonly kind: 'idle' }
+  | {
+      readonly kind: 'generating'
+      readonly operationId: string
+      readonly expectedBasisFingerprint: string
+      readonly startedAt: string
+    }
+  | {
+      readonly kind: 'failed'
+      readonly message: string
+      readonly failedAt: string
+    }
+
+export type FoundationCommentGateV1 =
+  | { readonly kind: 'clear'; readonly commentIds: string[] }
+  | { readonly kind: 'needs_resolution'; readonly commentIds: string[] }
+  | { readonly kind: 'unresolved'; readonly commentIds: string[] }
+
+export interface FoundationBriefLifecycleViewV1 {
+  readonly phase: 'none' | 'candidate' | 'confirmed'
+  readonly freshness: 'none' | 'unconfirmed' | 'fresh' | 'stale'
+  readonly candidateState: 'none' | 'ready' | 'stale'
+  readonly adoptable: boolean
+  readonly commentGate: FoundationCommentGateV1
+  readonly staleChanges: FoundationBasisChangeV1[]
+  readonly displayBriefRef?: FoundationBriefRefV1
+  readonly activeConfirmation?: FoundationBriefConfirmationV1
+}
+
+export interface FoundationBriefLifecycleV1 {
+  readonly version: 1
+  readonly liveBasis: FoundationBasisSnapshotV1
+  readonly artifacts: FoundationBriefArtifactV1[]
+  readonly candidateRef?: FoundationBriefRefV1
+  readonly confirmations: FoundationBriefConfirmationV1[]
+  readonly activeConfirmationId?: string
+  /** Durable idempotency receipt for the most recent confirm/carry command. */
+  readonly lastConfirmationOperation?: FoundationBriefConfirmationReceiptV1
+  readonly operation: FoundationBriefOperationV1
+  readonly view: FoundationBriefLifecycleViewV1
+}
+
 /**
  * Durable routing intent for the active Foundation interaction.
  *
@@ -438,7 +552,7 @@ export type FoundationInteractionMode =
     }
 
 export interface FoundationInterviewV1 {
-  readonly version: 1 | 2
+  readonly version: 1 | 2 | 3
   readonly id: string
   readonly status: 'active' | 'paused' | 'ready' | 'confirmed' | 'error'
   readonly sourceSnapshot: string
@@ -468,6 +582,7 @@ export interface FoundationInterviewV1 {
   readonly confirmedBrief?: FoundationBriefV1
   readonly evidenceArchive?: FoundationEvidenceArchiveV1
   readonly briefHistory?: FoundationBriefV2[]
+  readonly briefLifecycle?: FoundationBriefLifecycleV1
   readonly error?: string
   readonly createdAt: string
   readonly updatedAt: string
@@ -479,6 +594,16 @@ export interface FoundationInterviewV2 extends FoundationInterviewV1 {
   readonly briefDraft?: FoundationBriefV2
   readonly confirmedBrief?: FoundationBriefV2
   readonly briefHistory: FoundationBriefV2[]
+}
+
+export interface FoundationInterviewV3 extends Omit<
+  FoundationInterviewV1,
+  'version' | 'evidenceArchive' | 'briefHistory' | 'briefLifecycle'
+> {
+  readonly version: 3
+  readonly evidenceArchive: FoundationEvidenceArchiveV1
+  readonly briefHistory: FoundationBriefV2[]
+  readonly briefLifecycle: FoundationBriefLifecycleV1
 }
 
 export interface ChatMessage {
@@ -558,6 +683,8 @@ export interface Session {
   activeVersionByGroup?: Record<string, number>
   /** Scratch-only persisted Ask/Grill checkpoint. Optional for legacy sessions. */
   foundationInterview?: FoundationInterviewV1
+  /** Foundation subtree was quarantined while the Scratch transcript remained readable. */
+  foundationRecoveryError?: string
   pinned?: boolean
 }
 

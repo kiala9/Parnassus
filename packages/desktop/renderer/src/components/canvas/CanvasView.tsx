@@ -94,7 +94,22 @@ export function CanvasView({
   // outlineWorkshopOpen is now owned by App (hoisted) so the
   // NotificationCenterPanel can trigger it. CanvasView reads it as a prop.
   const [codexOpen, setCodexOpen] = useState(false)
+  const [briefReviewOpen, setBriefReviewOpen] = useState(false)
+  const [dismissedBriefKey, setDismissedBriefKey] = useState<string | null>(null)
   const foundationInterview = sessionState.session?.foundationInterview
+  const briefPanelKey = foundationInterview
+    ? `${sessionState.session?.id ?? ''}:${foundationInterview.briefDraft?.createdAt ?? 'none'}:${foundationInterview.status}`
+    : 'none'
+  const autoOpenBrief = Boolean(
+    foundationInterview
+    && foundationInterview.status !== 'paused'
+    && foundationInterview.status !== 'confirmed'
+    && (foundationInterview.status === 'ready' || foundationInterview.status === 'error'),
+  )
+  const showBriefPanel = Boolean(
+    foundationInterview
+    && (briefReviewOpen || (autoOpenBrief && dismissedBriefKey !== briefPanelKey)),
+  )
   const currentAsk = (() => {
     const current = foundationInterview?.currentQuestion
     if (current && foundationInterview?.status !== 'paused') {
@@ -625,6 +640,7 @@ export function CanvasView({
         <AdoptToBookBanner
           session={sessionState.session}
           onAdopt={() => onAdopt(sessionState.session!)}
+          onReview={() => setBriefReviewOpen(true)}
         />
       )}
       {currentAsk ? (
@@ -645,15 +661,16 @@ export function CanvasView({
             )}
           onCommand={sessionState.foundationCommand}
         />
-      ) : foundationInterview
-        && foundationInterview.status !== 'paused'
-        && foundationInterview.status !== 'confirmed'
-        && (foundationInterview.status === 'ready' || foundationInterview.status === 'error') ? (
+      ) : foundationInterview && showBriefPanel ? (
           <FoundationBriefPanel
             interview={foundationInterview}
             sending={sessionState.sending}
             error={sessionState.error}
             onCommand={sessionState.foundationCommand}
+            onClose={() => {
+              setBriefReviewOpen(false)
+              setDismissedBriefKey(briefPanelKey)
+            }}
           />
         ) : (
           <Composer

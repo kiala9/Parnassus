@@ -148,6 +148,11 @@ interface BookCreateInput {
     briefId: string
     revision: number
     basisFingerprint: string
+    contentHash?: string
+    generatedAgainstFingerprint?: string
+    confirmationId?: string
+    confirmedAgainstFingerprint?: string
+    confirmationMode?: 'confirm_generated' | 'carry_forward' | 'legacy_import'
   }
 }
 
@@ -172,6 +177,11 @@ interface BookJson {
     briefId: string
     revision: number
     basisFingerprint: string
+    contentHash?: string
+    generatedAgainstFingerprint?: string
+    confirmationId?: string
+    confirmedAgainstFingerprint?: string
+    confirmationMode?: 'confirm_generated' | 'carry_forward' | 'legacy_import'
   }
   createdAt?: string
 }
@@ -1300,6 +1310,11 @@ describe('bookManager', () => {
       briefId: 'brief-source',
       revision: 3,
       basisFingerprint: 'basis-source',
+      contentHash: 'brief-content-source',
+      generatedAgainstFingerprint: 'basis-generated-source',
+      confirmationId: 'confirmation-source',
+      confirmedAgainstFingerprint: 'basis-source',
+      confirmationMode: 'carry_forward' as const,
     }
 
     const created = await bookManager.create(makeCreateInput(parentDir, {

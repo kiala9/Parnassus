@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventBus } from '@muses/writing-core'
@@ -7,7 +7,12 @@ import { SessionStore } from '../sessions/session-store'
 import { SessionHandlers } from './session-handlers'
 import { createBookshelfStore, type BookshelfStore } from '../book/bookshelf-store'
 import { createFoundationInterview } from '../sessions/foundation-interview'
-import { foundationBriefBasisFingerprint, foundationContentHash } from '../sessions/foundation-evidence'
+import {
+  foundationBriefBasisFingerprint,
+  foundationContentHash,
+  foundationStructuredHash,
+} from '../sessions/foundation-evidence'
+import { withFoundationBriefLifecycle } from '../sessions/foundation-brief-lifecycle'
 import { FOUNDATION_ANCHOR_KEYS } from '../../shared/session'
 import type { FoundationBriefV2, FoundationInterviewV1, Session } from '../../shared/session'
 
@@ -112,10 +117,18 @@ describe('SessionHandlers.adoptToBook', () => {
       sourceSummary: '完整来源摘要。',
       narrativeSummary: '完整连贯摘要。',
       anchors: FOUNDATION_ANCHOR_KEYS.map((key, index) => {
+        const selectedDecision = {
+          label: prepared.anchors[key].label,
+          status: prepared.anchors[key].status,
+          option: prepared.anchors[key].option,
+          customText: prepared.anchors[key].customText,
+          fusion: prepared.anchors[key].fusion,
+        }
         const commentResolution = unresolved
           ? {
               commentId: 'anchor:premise_hook',
               commentHash: foundationContentHash('第九张里的主教'),
+              decisionHash: foundationStructuredHash(selectedDecision),
               authorCommentRaw: '第九张里的主教',
               status: 'unresolved' as const,
               evidenceRefs: [],
@@ -130,6 +143,7 @@ describe('SessionHandlers.adoptToBook', () => {
           : {
               commentId: 'anchor:premise_hook',
               commentHash: foundationContentHash('主教来自之前聊天'),
+              decisionHash: foundationStructuredHash(selectedDecision),
               authorCommentRaw: '主教来自之前聊天',
               status: 'self_contained' as const,
               interpretation: '作者指定了角色来源。',
@@ -171,6 +185,18 @@ describe('SessionHandlers.adoptToBook', () => {
     }
   }
 
+  function adoptGuard(session: Session, interview: FoundationInterviewV1) {
+    const migrated = withFoundationBriefLifecycle({ ...session, foundationInterview: interview })
+    const lifecycle = migrated.foundationInterview!.briefLifecycle!
+    const confirmation = lifecycle.view.activeConfirmation!
+    return {
+      expectedBriefId: confirmation.briefRef.briefId,
+      basisFingerprint: lifecycle.liveBasis.fingerprint,
+      expectedBasisRevision: lifecycle.liveBasis.revision,
+      expectedConfirmationId: confirmation.confirmationId,
+    }
+  }
+
   it('happy path: moves scratch session file to book + updates scope', async () => {
     const scratch = await handlers.createScratch({ title: 'idea' })
     broadcast.mockClear()
@@ -202,6 +228,64 @@ describe('SessionHandlers.adoptToBook', () => {
     expect(typeof indexed?.lastOpenedAt).toBe('string')
   })
 
+  it('deduplicates concurrent Adopt requests for the same session even with different idempotency keys', async () => {
+    const scratch = await handlers.createScratch({ title: 'idempotent-adopt' })
+    const request = {
+      sessionId: scratch.id,
+      bookCreate: {
+        path: '',
+        bookTitle: 'One Book',
+        genre: '玄幻',
+        platform: '起点',
+        targetChapters: 300,
+        chapterWordCount: 2000,
+      },
+    }
+
+    const [first, second] = await Promise.all([
+      handlers.adoptToBook({ ...request, idempotencyKey: 'adopt-request-1' }),
+      handlers.adoptToBook({ ...request, idempotencyKey: 'adopt-request-2' }),
+    ])
+
+    expect(first).toEqual(second)
+    expect(bookManagerCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('blocks basis mutations while Adopt owns the session lock', async () => {
+    const scratch = await handlers.createScratch({ title: 'locked-adopt' })
+    const defaultCreate = bookManagerCreate.getMockImplementation()!
+    let releaseCreate!: () => void
+    const createGate = new Promise<void>((resolve) => {
+      releaseCreate = resolve
+    })
+    bookManagerCreate.mockImplementationOnce(async (input) => {
+      await createGate
+      return defaultCreate(input)
+    })
+    const pending = handlers.adoptToBook({
+      sessionId: scratch.id,
+      idempotencyKey: 'locked-adopt-request',
+      bookCreate: {
+        path: '',
+        bookTitle: 'Locked Book',
+        genre: '玄幻',
+        platform: '起点',
+        targetChapters: 300,
+        chapterWordCount: 2000,
+      },
+    })
+    await vi.waitFor(() => expect(bookManagerCreate).toHaveBeenCalledTimes(1))
+
+    await expect(handlers.appendMessage({
+      sessionId: scratch.id,
+      text: '建书途中改变依据',
+    })).rejects.toThrow(/正在转为新书/)
+    await expect(handlers.delete({ id: scratch.id })).rejects.toThrow(/正在转为新书/)
+
+    releaseCreate()
+    await expect(pending).resolves.toMatchObject({ sessionId: scratch.id })
+  })
+
   it('rolls back when book creation fails: scratch session unchanged', async () => {
     bookManagerCreate.mockRejectedValueOnce(new Error('book create failed'))
     const scratch = await handlers.createScratch({})
@@ -229,10 +313,10 @@ describe('SessionHandlers.adoptToBook', () => {
     const interview = confirmedV2(session)
     store.setFoundationInterview({ id: scratch.id, scope: 'scratch', interview })
 
+    const guard = adoptGuard(session, interview)
     await handlers.adoptToBook({
       sessionId: scratch.id,
-      expectedBriefId: 'brief-v2',
-      basisFingerprint: interview.confirmedBrief!.basisFingerprint!,
+      ...guard,
       bookCreate: {
         path: '',
         bookTitle: 'Grounded Book',
@@ -246,13 +330,14 @@ describe('SessionHandlers.adoptToBook', () => {
 
     expect(bookManagerCreate).toHaveBeenCalledWith(expect.objectContaining({
       brief: expect.stringContaining('作者补充决定：旧主教负责保管神籍档案。'),
-      foundationBriefRef: {
+      foundationBriefRef: expect.objectContaining({
         sessionId: scratch.id,
         interviewId: interview.id,
         briefId: 'brief-v2',
         revision: 1,
         basisFingerprint: interview.confirmedBrief!.basisFingerprint,
-      },
+        confirmationId: guard.expectedConfirmationId,
+      }),
     }))
     expect(bookManagerCreate.mock.calls[0]?.[0].brief).not.toContain('Renderer forged brief')
   })
@@ -274,15 +359,18 @@ describe('SessionHandlers.adoptToBook', () => {
 
     const ready = confirmedV2(session)
     store.setFoundationInterview({ id: scratch.id, scope: 'scratch', interview: ready })
+    const guard = adoptGuard(session, ready)
     await expect(handlers.adoptToBook({
       sessionId: scratch.id,
       expectedBriefId: 'another-brief',
-      basisFingerprint: ready.confirmedBrief!.basisFingerprint!,
+      basisFingerprint: guard.basisFingerprint,
+      expectedBasisRevision: guard.expectedBasisRevision,
+      expectedConfirmationId: guard.expectedConfirmationId,
       bookCreate: {
         path: '', bookTitle: 'Blocked', genre: '玄幻', platform: '起点',
         targetChapters: 300, chapterWordCount: 2000,
       },
-    })).rejects.toThrow(/身份或依据不匹配/)
+    })).rejects.toThrow(/身份或依据/)
     expect(bookManagerCreate).not.toHaveBeenCalled()
   })
 
@@ -314,5 +402,219 @@ describe('SessionHandlers.adoptToBook', () => {
       },
     })).rejects.toThrow(/必须先确认/)
     expect(bookManagerCreate).not.toHaveBeenCalled()
+  })
+
+  it('rejects Main-side Adopt when corrupt Foundation data was isolated', async () => {
+    const scratch = await handlers.createScratch({ title: 'corrupt-foundation' })
+    const session = store.read({ id: scratch.id, scope: 'scratch' })!
+    store.setFoundationInterview({
+      id: scratch.id,
+      scope: 'scratch',
+      interview: createFoundationInterview({
+        messages: session.messages,
+        providerId: 'provider-1',
+        modelSlug: 'gpt',
+      }),
+    })
+    const path = join(tmp, 'scratch-sessions', `${scratch.id}.json`)
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as {
+      foundationInterview: { sourceSnapshot: unknown }
+    }
+    raw.foundationInterview.sourceSnapshot = []
+    writeFileSync(path, JSON.stringify(raw), 'utf8')
+
+    await expect(handlers.adoptToBook({
+      sessionId: scratch.id,
+      bookCreate: {
+        path: '',
+        bookTitle: 'Must Not Adopt',
+        genre: '玄幻',
+        platform: '起点',
+        targetChapters: 300,
+        chapterWordCount: 2000,
+      },
+    })).rejects.toThrow(/已隔离/)
+    expect(bookManagerCreate).not.toHaveBeenCalled()
+    expect(existsSync(path)).toBe(true)
+  })
+
+  it('carries a stale confirmed Brief forward without model usage and survives a store reload', async () => {
+    const scratch = await handlers.createScratch({ title: 'carry-forward' })
+    const session = store.read({ id: scratch.id, scope: 'scratch' })!
+    const interview = confirmedV2(session)
+    store.setFoundationInterview({ id: scratch.id, scope: 'scratch', interview })
+    store.appendMessages({
+      id: scratch.id,
+      scope: 'scratch',
+      userText: '书名再讨论一下',
+      assistantText: '提供了几个书名方向。',
+    })
+
+    const stale = await handlers.read({ id: scratch.id })
+    const lifecycle = stale.foundationInterview!.briefLifecycle!
+    expect(lifecycle.view.freshness).toBe('stale')
+    const usageBefore = stale.foundationInterview!.usage
+    const confirmation = lifecycle.view.activeConfirmation!
+
+    const carried = await handlers.foundationCommand({
+      sessionId: scratch.id,
+      command: {
+        kind: 'carry-forward-brief',
+        expectedBasisRevision: lifecycle.liveBasis.revision,
+        expectedBasisFingerprint: lifecycle.liveBasis.fingerprint,
+        expectedBriefRef: confirmation.briefRef,
+        expectedConfirmationId: confirmation.confirmationId,
+        operationId: 'carry-operation-1',
+      },
+    })
+
+    expect(carried.foundationInterview?.briefLifecycle?.view.freshness).toBe('fresh')
+    expect(carried.foundationInterview?.briefLifecycle?.view.activeConfirmation?.mode)
+      .toBe('carry_forward')
+    expect(carried.foundationInterview?.briefLifecycle?.view.displayBriefRef)
+      .toEqual(confirmation.briefRef)
+    expect(carried.foundationInterview?.usage).toEqual(usageBefore)
+
+    const reloadedStore = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const reloaded = reloadedStore.read({ id: scratch.id, scope: 'scratch' })
+    expect(reloaded?.foundationInterview?.version).toBe(3)
+    expect(reloaded?.foundationInterview?.briefLifecycle?.view.freshness).toBe('fresh')
+    expect(reloaded?.foundationInterview?.briefLifecycle?.view.activeConfirmation?.mode)
+      .toBe('carry_forward')
+  })
+
+  it('confirms a candidate exactly once when the same operation is replayed', async () => {
+    const scratch = await handlers.createScratch({ title: 'confirm-idempotent' })
+    const session = store.read({ id: scratch.id, scope: 'scratch' })!
+    const prepared = confirmedV2(session)
+    const { confirmedBrief: _confirmedBrief, ...withoutConfirmed } = prepared
+    void _confirmedBrief
+    store.setFoundationInterview({
+      id: scratch.id,
+      scope: 'scratch',
+      interview: { ...withoutConfirmed, status: 'ready' },
+    })
+    const candidate = await handlers.read({ id: scratch.id })
+    const lifecycle = candidate.foundationInterview!.briefLifecycle!
+    const command = {
+      kind: 'confirm-brief' as const,
+      expectedBasisRevision: lifecycle.liveBasis.revision,
+      expectedBasisFingerprint: lifecycle.liveBasis.fingerprint,
+      expectedBriefRef: lifecycle.candidateRef!,
+      expectedConfirmationId: null,
+      operationId: 'confirm-operation-1',
+    }
+
+    const first = await handlers.foundationCommand({ sessionId: scratch.id, command })
+    const replay = await handlers.foundationCommand({ sessionId: scratch.id, command })
+
+    expect(first.foundationInterview?.briefLifecycle?.confirmations).toHaveLength(1)
+    expect(replay.foundationInterview?.briefLifecycle?.confirmations).toHaveLength(1)
+    expect(replay.foundationInterview?.briefLifecycle?.lastConfirmationOperation?.operationId)
+      .toBe('confirm-operation-1')
+  })
+
+  it('rejects a confirm request that omits the reviewed artifact identity', async () => {
+    const scratch = await handlers.createScratch({ title: 'confirm-cas' })
+    const session = store.read({ id: scratch.id, scope: 'scratch' })!
+    const prepared = confirmedV2(session)
+    const { confirmedBrief: _confirmedBrief, ...withoutConfirmed } = prepared
+    void _confirmedBrief
+    store.setFoundationInterview({
+      id: scratch.id,
+      scope: 'scratch',
+      interview: { ...withoutConfirmed, status: 'ready' },
+    })
+
+    await expect(handlers.foundationCommand({
+      sessionId: scratch.id,
+      command: {
+        kind: 'confirm-brief',
+        operationId: 'confirm-incomplete',
+      } as never,
+    })).rejects.toThrow(/缺少完整的复核依据/)
+  })
+
+  it('rejects a stale carry-forward command when the live basis changes after review', async () => {
+    const scratch = await handlers.createScratch({ title: 'carry-conflict' })
+    const session = store.read({ id: scratch.id, scope: 'scratch' })!
+    store.setFoundationInterview({
+      id: scratch.id,
+      scope: 'scratch',
+      interview: confirmedV2(session),
+    })
+    store.appendMessages({
+      id: scratch.id,
+      scope: 'scratch',
+      userText: '第一次变化',
+      assistantText: '第一次回复',
+    })
+    const reviewed = await handlers.read({ id: scratch.id })
+    const reviewedLifecycle = reviewed.foundationInterview!.briefLifecycle!
+    const confirmation = reviewedLifecycle.view.activeConfirmation!
+
+    store.appendMessages({
+      id: scratch.id,
+      scope: 'scratch',
+      userText: '复核后又发生变化',
+      assistantText: '新的回复',
+    })
+
+    await expect(handlers.foundationCommand({
+      sessionId: scratch.id,
+      command: {
+        kind: 'carry-forward-brief',
+        expectedBasisRevision: reviewedLifecycle.liveBasis.revision,
+        expectedBasisFingerprint: reviewedLifecycle.liveBasis.fingerprint,
+        expectedBriefRef: confirmation.briefRef,
+        expectedConfirmationId: confirmation.confirmationId,
+        operationId: 'carry-operation-stale',
+      },
+    })).rejects.toThrow(/FOUNDATION_CONFLICT/)
+  })
+
+  it('recovers a persisted generating Brief operation as failed after a handler restart', async () => {
+    const scratch = await handlers.createScratch({ title: 'interrupted-brief' })
+    const session = store.read({ id: scratch.id, scope: 'scratch' })!
+    const migrated = withFoundationBriefLifecycle({
+      ...session,
+      foundationInterview: confirmedV2(session),
+    })
+    const interview = migrated.foundationInterview!
+    store.setFoundationInterview({
+      id: scratch.id,
+      scope: 'scratch',
+      interview: {
+        ...interview,
+        status: 'active',
+        briefLifecycle: {
+          ...interview.briefLifecycle!,
+          operation: {
+            kind: 'generating',
+            operationId: 'interrupted-operation',
+            expectedBasisFingerprint: interview.briefLifecycle!.liveBasis.fingerprint,
+            startedAt: '2026-08-02T00:05:00.000Z',
+          },
+        },
+      },
+    })
+    const restartedHandlers = new SessionHandlers({
+      store,
+      bookManager: bookManager as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      bus,
+      broadcast,
+      bookManagerCreate,
+      bookshelfStore,
+    })
+
+    const recovered = await restartedHandlers.read({ id: scratch.id })
+
+    expect(recovered.foundationInterview?.status).toBe('ready')
+    expect(recovered.foundationInterview?.briefLifecycle?.operation.kind).toBe('failed')
+    expect(recovered.foundationInterview?.briefLifecycle?.view.displayBriefRef?.briefId).toBe('brief-v2')
+    expect(store.read({ id: scratch.id, scope: 'scratch' })
+      ?.foundationInterview?.briefLifecycle?.operation.kind).toBe('failed')
   })
 })

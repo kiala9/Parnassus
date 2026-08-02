@@ -734,7 +734,7 @@ const api = {
     adoptToBook: (
       sessionId: string,
       bookCreate: IpcRequest['book:create'],
-      briefGuard?: { expectedBriefId: string; basisFingerprint: string },
+      briefGuard?: Omit<IpcRequest['session:adopt-to-book'], 'sessionId' | 'bookCreate'>,
     ): Promise<IpcResponse['session:adopt-to-book']> =>
       ipcRenderer.invoke('session:adopt-to-book', {
         sessionId,
