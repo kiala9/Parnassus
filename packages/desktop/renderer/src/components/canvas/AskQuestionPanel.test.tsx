@@ -1309,7 +1309,7 @@ describe('FoundationBriefPanel', () => {
           key: 'premise_hook',
           label: '前提钩子',
           status: 'answered',
-          value: '罪神注销令',
+          value: '罪神注销令\n方案正文：查明罪证后注销神籍\n长期影响/代价：公开审判会暴露主角身份。',
           reason: '同时承载调查和公开宣判。',
         }],
         negativePreferences: [],
@@ -1332,6 +1332,8 @@ describe('FoundationBriefPanel', () => {
     fireEvent.mouseEnter(previewTrigger)
     const preview = screen.getByRole('tooltip', { name: '前提钩子完整方案卡' })
     expect(previewTrigger).toHaveAttribute('aria-expanded', 'true')
+    expect(preview.querySelector('.ask-option-title')).toHaveTextContent(/^罪神注销令$/)
+    expect(preview.querySelector('.ask-option-mechanism')).toHaveTextContent(/^查明罪证后注销神籍$/)
     expect(within(preview).getByText('罪神注销令')).toBeInTheDocument()
     expect(within(preview).getByText('查明罪证后注销神籍')).toBeInTheDocument()
     expect(within(preview).getByText('公开审判会暴露主角身份。')).toBeInTheDocument()

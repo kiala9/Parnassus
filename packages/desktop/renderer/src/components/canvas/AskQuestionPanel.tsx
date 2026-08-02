@@ -779,6 +779,28 @@ function foundationOptionDecisionValue(option: AskQuestionSegment['options'][num
   ].join('\n')
 }
 
+interface FoundationDecisionValueParts {
+  readonly title: string
+  readonly description: string
+  readonly consequence?: string
+}
+
+function parseFoundationDecisionValue(value: string): FoundationDecisionValueParts | undefined {
+  const match = value.match(/^([^\r\n]+)\r?\n方案正文：([\s\S]*?)(?:\r?\n长期影响\/代价：([\s\S]+))?$/)
+  if (!match) return undefined
+
+  const title = match[1]?.trim()
+  const description = match[2]?.trim()
+  const consequence = match[3]?.trim()
+  if (!title || !description) return undefined
+
+  return {
+    title,
+    description,
+    ...(consequence ? { consequence } : {}),
+  }
+}
+
 interface FoundationBriefPreviewState {
   rowKey: string
   left: number
@@ -1987,14 +2009,22 @@ export function FoundationBriefPanel({
         briefAnchor: undefined,
       })))
     .map(({ decision, briefAnchor }, index) => {
-      const value = briefAnchor?.value
+      const briefValueParts = briefAnchor
+        ? parseFoundationDecisionValue(briefAnchor.value)
+        : undefined
+      const value = briefValueParts?.title
+        ?? briefAnchor?.value
         ?? decision.option?.label
         ?? decision.customText
         ?? (decision.status === 'na' ? 'N/A' : decision.status)
       const custom = decision.customText?.trim()
       const isNa = decision.status === 'na'
-      const currentDecisionValue = decision.option?.label ?? custom
-      const decisionMatchesBrief = !briefAnchor || currentDecisionValue === briefAnchor.value
+      const currentDecisionValue = decision.option
+        ? foundationOptionDecisionValue(decision.option)
+        : custom ?? (isNa ? 'N/A' : undefined)
+      const decisionMatchesBrief = !briefAnchor
+        || currentDecisionValue === briefAnchor.value
+        || (Boolean(decision.option) && decision.option?.label === briefAnchor.value)
       return {
         key: decision.key,
         anchorKey: decision.key,
@@ -2004,14 +2034,22 @@ export function FoundationBriefPanel({
         previewNumber: `${decision.fusion || briefAnchor?.fusion ? 'F-' : ''}${String(index + 1).padStart(2, '0')}`,
         previewTitle: decisionMatchesBrief
           ? decision.option?.label ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value)
-          : briefAnchor?.value
+          : briefValueParts?.title
+          ?? briefAnchor?.value
           ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value),
         previewDescription: decisionMatchesBrief
           ? decision.option?.description
             ?? custom
             ?? (isNa ? '该锚点已明确标记为不适用。' : briefAnchor?.value ?? value)
-          : briefAnchor?.value ?? value,
-        previewConsequence: decisionMatchesBrief ? decision.option?.consequence : undefined,
+          : briefValueParts?.description
+            ?? (briefAnchor?.status === 'custom'
+              ? briefAnchor.value
+              : briefAnchor?.status === 'na'
+                ? '该锚点已明确标记为不适用。'
+                : '旧版摘要未保存完整方案正文。'),
+        previewConsequence: decisionMatchesBrief
+          ? decision.option?.consequence
+          : briefValueParts?.consequence,
         previewComment: briefAnchor?.reason ?? decision.reason,
         commentResolution: briefAnchor?.commentResolution,
         previewEvidence: (briefAnchor?.commentResolution?.evidenceRefs ?? []).flatMap((ref) => {
@@ -2027,11 +2065,22 @@ export function FoundationBriefPanel({
     const decision = (interview.supplementalQuestions ?? [])
       .find((candidate) => candidate.id === briefQuestion.id)
     const custom = decision?.customText?.trim()
-    const value = decision?.option?.label
-      || custom
-      || (decision?.status === 'skipped' ? '暂时跳过' : undefined)
-      || briefQuestion.value
-      || '暂时跳过'
+    const briefValueParts = brief
+      ? parseFoundationDecisionValue(briefQuestion.value)
+      : undefined
+    const currentDecisionValue = decision?.option
+      ? foundationOptionDecisionValue(decision.option)
+      : custom ?? (decision?.status === 'skipped' ? '暂时跳过' : undefined)
+    const decisionMatchesBrief = !brief
+      || currentDecisionValue === briefQuestion.value
+      || (Boolean(decision?.option) && decision?.option?.label === briefQuestion.value)
+    const value = brief
+      ? briefValueParts?.title || briefQuestion.value || '暂时跳过'
+      : decision?.option?.label
+        || custom
+        || (decision?.status === 'skipped' ? '暂时跳过' : undefined)
+        || briefQuestion.value
+        || '暂时跳过'
     return {
       key: `supplemental:${briefQuestion.id}`,
       supplementalId: briefQuestion.id,
@@ -2039,12 +2088,23 @@ export function FoundationBriefPanel({
       value,
       summary: briefQuestion.question,
       previewNumber: `${decision?.fusion || briefQuestion.fusion ? 'F-' : ''}${String(9 + index).padStart(2, '0')}`,
-      previewTitle: decision?.option?.label
-        ?? (custom ? '作者自定义方案' : decision?.status === 'skipped' ? '暂时跳过' : value),
-      previewDescription: decision?.option?.description
-        ?? custom
-        ?? value,
-      previewConsequence: decision?.option?.consequence,
+      previewTitle: decisionMatchesBrief
+        ? decision?.option?.label
+          ?? (custom ? '作者自定义方案' : decision?.status === 'skipped' ? '暂时跳过' : value)
+        : briefValueParts?.title ?? value,
+      previewDescription: decisionMatchesBrief
+        ? decision?.option?.description
+          ?? custom
+          ?? value
+        : briefValueParts?.description
+          ?? (briefQuestion.status === 'custom'
+            ? briefQuestion.value
+            : briefQuestion.status === 'skipped'
+              ? '该补充追问已暂时跳过。'
+              : '旧版摘要未保存完整方案正文。'),
+      previewConsequence: decisionMatchesBrief
+        ? decision?.option?.consequence
+        : briefValueParts?.consequence,
       previewComment: decision?.reason ?? briefQuestion.reason,
       commentResolution: briefQuestion.commentResolution,
       previewEvidence: (briefQuestion.commentResolution?.evidenceRefs ?? []).flatMap((ref) => {
