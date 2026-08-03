@@ -6,7 +6,7 @@ import { EventBus } from '@muses/writing-core'
 import { SessionStore } from '../sessions/session-store'
 import { SessionHandlers } from './session-handlers'
 import { createBookshelfStore, type BookshelfStore } from '../book/bookshelf-store'
-import { createFoundationInterview } from '../sessions/foundation-interview'
+import { createFoundationBriefV3, createFoundationInterview } from '../sessions/foundation-interview'
 import {
   foundationBriefBasisFingerprint,
   foundationContentHash,
@@ -481,6 +481,130 @@ describe('SessionHandlers.adoptToBook', () => {
     expect(reloaded?.foundationInterview?.briefLifecycle?.view.freshness).toBe('fresh')
     expect(reloaded?.foundationInterview?.briefLifecycle?.view.activeConfirmation?.mode)
       .toBe('carry_forward')
+  })
+
+  it('rejects carry-forward when a distinct ready Brief candidate is awaiting review', async () => {
+    const scratch = await handlers.createScratch({ title: 'carry-forward-candidate' })
+    const session = store.read({ id: scratch.id, scope: 'scratch' })!
+    store.setFoundationInterview({
+      id: scratch.id,
+      scope: 'scratch',
+      interview: confirmedV2(session),
+    })
+    store.appendMessages({
+      id: scratch.id,
+      scope: 'scratch',
+      userText: '作者补充了一条需要复核的材料',
+      assistantText: '模型记录了这条材料。',
+    })
+    const stale = await handlers.read({ id: scratch.id })
+    const staleInterview = stale.foundationInterview!
+    const staleLifecycle = staleInterview.briefLifecycle!
+    const sourceRef = { kind: 'anchor' as const, key: 'premise_hook' as const }
+    const claim = (text: string) => ({ text, decisionRefs: [sourceRef] })
+    const readyCandidate = createFoundationBriefV3(staleInterview, {
+      synthesis: {
+        projectDefinition: claim('当前决定构成一个可复核的项目定义。'),
+        coherenceClaims: [],
+        serializationLogic: {
+          repeatableLoop: claim('主角持续推进当前的明确决定。'),
+          escalationPath: claim('每次推进都会把决定推向更高风险。'),
+        },
+        terminalPromise: claim('终局兑现当前决定的代价。'),
+        weakLinks: [],
+      },
+    }, [], staleLifecycle.liveBasis.fingerprint)
+    const staged = withFoundationBriefLifecycle({
+      ...stale,
+      foundationInterview: {
+        ...staleInterview,
+        briefDraft: readyCandidate,
+        status: 'ready',
+      },
+    })
+    const lifecycle = staged.foundationInterview!.briefLifecycle!
+    const confirmation = lifecycle.view.activeConfirmation!
+    expect(lifecycle.view.candidateState).toBe('ready')
+    expect(lifecycle.view.displayBriefRef).not.toEqual(confirmation.briefRef)
+    const readEitherSpy = vi.spyOn(
+      handlers as unknown as { readEither(id: string): Session | null },
+      'readEither',
+    ).mockReturnValue(staged)
+
+    try {
+      await expect(handlers.foundationCommand({
+        sessionId: scratch.id,
+        command: {
+          kind: 'carry-forward-brief',
+          expectedBasisRevision: lifecycle.liveBasis.revision,
+          expectedBasisFingerprint: lifecycle.liveBasis.fingerprint,
+          expectedBriefRef: lifecycle.view.displayBriefRef!,
+          expectedConfirmationId: confirmation.confirmationId,
+          operationId: 'carry-operation-ready-candidate',
+        },
+      })).rejects.toThrow(/待复核的新 Foundation Brief/)
+    } finally {
+      readEitherSpy.mockRestore()
+    }
+  })
+
+  it('rejects an unsafe weak-link note before it can poison the persisted Foundation lifecycle', async () => {
+    const scratch = await handlers.createScratch({ title: 'unsafe-weak-link-note' })
+    const session = store.read({ id: scratch.id, scope: 'scratch' })!
+    const prepared = confirmedV2(session)
+    const { confirmedBrief: _confirmedBrief, ...withoutConfirmation } = prepared
+    void _confirmedBrief
+    const sourceRef = { kind: 'anchor' as const, key: 'premise_hook' as const }
+    const claim = (text: string) => ({ text, decisionRefs: [sourceRef] })
+    const candidate = createFoundationBriefV3(withoutConfirmation, {
+      synthesis: {
+        projectDefinition: claim('当前决定构成一个可复核的项目定义。'),
+        coherenceClaims: [],
+        serializationLogic: {
+          repeatableLoop: claim('主角持续推进当前的明确决定。'),
+          escalationPath: claim('每次推进都会把决定推向更高风险。'),
+        },
+        terminalPromise: claim('终局兑现当前决定的代价。'),
+        weakLinks: [{
+          id: 'weak-link-note-limit',
+          kind: 'unsupported_bridge',
+          statement: '当前决定缺少可验证的桥接压力。',
+          decisionRefs: [sourceRef],
+          severity: 'watch',
+        }],
+      },
+    }, [], foundationBriefBasisFingerprint(withoutConfirmation, session.messages))
+    const staged = withFoundationBriefLifecycle({
+      ...session,
+      foundationInterview: {
+        ...withoutConfirmation,
+        status: 'ready',
+        briefDraft: candidate,
+      },
+    })
+    store.setFoundationInterview({
+      id: scratch.id,
+      scope: 'scratch',
+      interview: staged.foundationInterview!,
+    })
+    const live = await handlers.read({ id: scratch.id })
+    const lifecycle = live.foundationInterview!.briefLifecycle!
+
+    await expect(handlers.foundationCommand({
+      sessionId: scratch.id,
+      command: {
+        kind: 'dispose-weak-link',
+        weakLinkId: 'weak-link-note-limit',
+        disposition: 'accept_risk',
+        note: 'x'.repeat(64 * 1024 + 1),
+        expectedBasisRevision: lifecycle.liveBasis.revision,
+        expectedBasisFingerprint: lifecycle.liveBasis.fingerprint,
+        expectedBriefRef: lifecycle.view.displayBriefRef!,
+        expectedConfirmationId: lifecycle.view.activeConfirmation?.confirmationId ?? null,
+        operationId: 'unsafe-weak-link-note-op',
+      },
+    })).rejects.toThrow(/弱链处置说明格式无效/)
+    expect(store.read({ id: scratch.id, scope: 'scratch' })?.foundationInterview).toBeDefined()
   })
 
   it('confirms a candidate exactly once when the same operation is replayed', async () => {

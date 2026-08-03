@@ -28,6 +28,7 @@ import {
   FOUNDATION_ANCHOR_KEYS,
   type AskQuestionSegment,
   type FoundationInterviewV1,
+  type Session,
 } from '../../shared/session'
 import {
   archiveFoundationDecision,
@@ -73,6 +74,50 @@ function makeMockRuntime(content = 'mocked assistant reply'): AgentRuntime {
 }
 
 type TestStreamEvent = { kind: 'text' | 'thinking'; delta: string }
+
+type TestFoundationDecisionRef =
+  | { readonly kind: 'anchor'; readonly key: typeof FOUNDATION_ANCHOR_KEYS[number] }
+  | { readonly kind: 'supplemental'; readonly id: string }
+
+/**
+ * V3 Brief fixtures deliberately exercise the structured contract rather than
+ * carrying the old V2 prose fields forward. Every claim remains grounded in a
+ * live decision, while individual tests can still supply their own comments.
+ */
+function makeFoundationBriefV3Arguments(input: {
+  readonly projectDefinition: string
+  readonly decisionRefs?: readonly TestFoundationDecisionRef[]
+}): Record<string, unknown> {
+  const decisionRefs = input.decisionRefs ?? [{ kind: 'anchor', key: 'premise_hook' }]
+  return {
+    synthesis: {
+      projectDefinition: { text: input.projectDefinition, decisionRefs },
+      coherenceClaims: [],
+      serializationLogic: {
+        repeatableLoop: {
+          text: '每个单元以当前决定推进并留下可持续的代价。',
+          decisionRefs,
+        },
+        escalationPath: {
+          text: '既有决定会让下一阶段的压力继续升级。',
+          decisionRefs,
+        },
+      },
+      terminalPromise: {
+        text: '终局会回收当前决定承诺的代价。',
+        decisionRefs,
+      },
+      weakLinks: [],
+    },
+  }
+}
+
+/** V3 resolves author comments before it asks for a clean synthesis. */
+function makeFoundationCommentResolutionsV3Arguments(
+  commentResolutions: readonly Record<string, unknown>[],
+): Record<string, unknown> {
+  return { commentResolutions }
+}
 
 function makeStreamingRuntime(input: {
   streamEvents?: TestStreamEvent[]
@@ -340,6 +385,42 @@ describe('SessionHandlers (basic 6 channels)', () => {
     expect(refs.length).toBe(1)
     expect(refs[0]!.id).toBe(ref.id)
     expect(broadcast).toHaveBeenCalledWith('event:session-created', { ref })
+  })
+
+  it('exposes Main-owned Foundation recovery and blocks ordinary Grill start while quarantined', async () => {
+    const ref = await handlers.createScratch({ title: 'recoverable' })
+    const healthy = store.read({ id: ref.id, scope: 'scratch' })!
+    const recoveryId = 'a'.repeat(64)
+    const quarantined: Session = {
+      ...healthy,
+      foundationRecovery: {
+        version: 1,
+        reason: 'validation_failed',
+        quarantinedAt: '2026-08-03T00:00:00.000Z',
+        backupStatus: 'verified',
+        recoveryId,
+      },
+      foundationRecoveryError: 'Foundation state quarantined',
+    }
+    vi.spyOn(store, 'read').mockReturnValue(quarantined)
+    const recover = vi.spyOn(store, 'recoverFoundation').mockReturnValue(healthy)
+
+    await expect(handlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'start' },
+    })).rejects.toThrow(/待恢复/)
+    await expect(handlers.recoverFoundation({
+      sessionId: ref.id,
+      command: { kind: 'restore', recoveryId },
+    })).resolves.toEqual(healthy)
+    expect(recover).toHaveBeenCalledWith({ id: ref.id, scope: 'scratch', recoveryId })
+    expect(broadcast).toHaveBeenCalledWith(
+      'event:session-updated',
+      expect.objectContaining({ id: ref.id }),
+    )
+
+    wireIpcHandlers()
+    expect(() => getIpcHandler('session:recover-foundation')).not.toThrow()
   })
 
   it('create-in-book errors if no current book', async () => {
@@ -1778,24 +1859,35 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       },
       {
         content: '',
-        sessionId: 'grill-brief',
+        sessionId: 'grill-comment-resolution',
         tokens: { prompt: 60, completion: 16 },
         toolCalls: [{
           type: 'toolCall',
-          id: 'brief-1',
-          name: 'submit_foundation_brief_v2',
-          arguments: {
-            sourceSummary: '作者希望挑战神权秩序。',
-            narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
-            commentResolutions: [{
+          id: 'brief-comment-resolution-1',
+          name: 'resolve_foundation_comments_v3',
+          arguments: makeFoundationCommentResolutionsV3Arguments([
+            {
               commentId: 'anchor:premise_hook',
               commentHash: foundationContentHash('代价能持续升级'),
               status: 'self_contained',
               interpretation: '作者要求代价具备持续升级能力。',
               canonicalSupplement: '代价必须能够随连载持续升级。',
               evidenceRefs: [],
-            }],
-          },
+            },
+          ]),
+        }],
+      },
+      {
+        content: '',
+        sessionId: 'grill-brief',
+        tokens: { prompt: 60, completion: 16 },
+        toolCalls: [{
+          type: 'toolCall',
+          id: 'brief-1',
+          name: 'submit_foundation_brief_v3',
+          arguments: makeFoundationBriefV3Arguments({
+            projectDefinition: '主角以注销神籍撬动既有秩序。',
+          }),
         }],
       },
     ]
@@ -1852,10 +1944,14 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         pendingAnchorKeys: [],
       },
       briefDraft: {
-        sourceSummary: '作者希望挑战神权秩序。',
-        narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
+        version: 3,
+        synthesis: {
+          projectDefinition: {
+            text: '主角以注销神籍撬动既有秩序。',
+          },
+        },
       },
-      usage: { calls: 3 },
+      usage: { calls: 4 },
     })
     expect(briefed.foundationInterview?.currentQuestion).toBeUndefined()
     const supersededAsk = briefed.messages
@@ -1866,11 +1962,23 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       response: { kind: 'skipped' },
     })
 
+    // A readiness conflict belongs to the exact decision basis that produced
+    // it. Once the author reopens that decision, it must not be injected into
+    // the replacement Brief as if it were still authoritative.
+    restoredStore.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: {
+        ...briefed.foundationInterview!,
+        readinessConflicts: ['旧前提会让中段压力失去支撑。'],
+      },
+    })
+
     const revised = await restoredHandlers.foundationCommand({
       sessionId: ref.id,
       command: { kind: 'revise-anchor', anchorKey: 'premise_hook' },
     })
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(4)
     expect(revised.foundationInterview).toMatchObject({
       status: 'active',
       interactionMode: {
@@ -1891,11 +1999,14 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         },
         protagonist_core: { status: 'unanswered' },
       },
-      usage: { calls: 3 },
+      usage: { calls: 4 },
     })
+    expect(revised.foundationInterview?.readinessConflicts).toBeUndefined()
     expect(revised.foundationInterview?.briefDraft).toMatchObject({
-      sourceSummary: '作者希望挑战神权秩序。',
-      narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
+      version: 3,
+      synthesis: {
+        projectDefinition: { text: '主角以注销神籍撬动既有秩序。' },
+      },
     })
     const reopenedAsk = revised.messages
       .find((message) => message.id === askMessage.id)
@@ -1925,7 +2036,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         revision: 2,
       },
     })
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(4)
     expect(returned.foundationInterview).toMatchObject({
       status: 'ready',
       interactionMode: { kind: 'brief_review', pendingAnchorKeys: [] },
@@ -1937,10 +2048,12 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         },
       },
       briefDraft: {
-        sourceSummary: '作者希望挑战神权秩序。',
-        narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
+        version: 3,
+        synthesis: {
+          projectDefinition: { text: '主角以注销神籍撬动既有秩序。' },
+        },
       },
-      usage: { calls: 3 },
+      usage: { calls: 4 },
     })
     expect(returned.foundationInterview?.currentQuestion).toBeUndefined()
     const restoredAsk = returned.messages
@@ -1990,14 +2103,31 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     })
     const {
       interactionMode: _legacyInteractionMode,
+      briefLifecycle: _legacyBriefLifecycle,
       ...legacyInterviewWithoutMode
     } = returned.foundationInterview!
     void _legacyInteractionMode
+    void _legacyBriefLifecycle
+    const legacyCommentResolution = returned.foundationInterview!.briefDraft?.version === 3
+      ? returned.foundationInterview!.briefDraft.anchors
+        .find((anchor) => anchor.key === 'premise_hook')?.commentResolution
+      : undefined
+    if (!legacyCommentResolution) throw new Error('expected V3 fixture comment resolution')
+    const legacyBriefDraft = createFoundationBriefV2(
+      returned.foundationInterview!,
+      {
+        sourceSummary: '作者希望挑战神权秩序。',
+        narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
+      },
+      [legacyCommentResolution],
+      foundationBriefBasisFingerprint(returned.foundationInterview!, returned.messages),
+    )
     restoredStore.setFoundationInterview({
       id: ref.id,
       scope: 'scratch',
       interview: {
         ...legacyInterviewWithoutMode,
+        version: 2,
         status: 'active',
         anchors: {
           ...returned.foundationInterview!.anchors,
@@ -2014,9 +2144,9 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
           },
         },
         briefDraft: {
-          ...returned.foundationInterview!.briefDraft!,
+          ...legacyBriefDraft,
           anchors: [
-            ...returned.foundationInterview!.briefDraft!.anchors,
+            ...legacyBriefDraft.anchors,
             {
               key: 'protagonist_core',
               label: '主角身份与欲望',
@@ -2041,7 +2171,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         revision: 1,
       },
     })
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(4)
     expect(recoveredBrief.foundationInterview).toMatchObject({
       status: 'ready',
       anchors: {
@@ -2061,7 +2191,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       sessionId: ref.id,
       command: { kind: 'revise-anchor', anchorKey: 'premise_hook' },
     })
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(4)
     expect(recoveredRevision.foundationInterview?.currentQuestion).toEqual({
       messageId: askMessage.id,
       questionId: 'premise-1',
@@ -2093,12 +2223,10 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       toolCalls: [{
         type: 'toolCall',
         id: 'brief-after-revision',
-        name: 'submit_foundation_brief_v2',
-        arguments: {
-          sourceSummary: '作者希望挑战神权秩序。',
-          narrativeSummary: '祭司改以反向供奉瓦解神权，两个回改锚点统一写入新摘要。',
-          commentResolutions: [],
-        },
+        name: 'submit_foundation_brief_v3',
+        arguments: makeFoundationBriefV3Arguments({
+          projectDefinition: '祭司改以反向供奉瓦解神权，两个回改锚点构成当前项目定义。',
+        }),
       }],
     })
     const changed = await revisionRestoredHandlers.answerQuestion({
@@ -2108,7 +2236,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       revision: 3,
       response: { kind: 'option', optionId: 'b' },
     })
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(4)
     expect(changed.foundationInterview?.anchors.premise_hook).toMatchObject({
       status: 'answered',
       option: { id: 'b', label: '反向供奉' },
@@ -2124,6 +2252,8 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         pendingAnchorKeys: ['premise_hook'],
       },
       briefDraft: {
+        version: 2,
+        sourceSummary: '作者希望挑战神权秩序。',
         narrativeSummary: '主角通过注销神籍撬动既有秩序，但其他锚点仍待确定。',
         anchors: expect.arrayContaining([
           expect.objectContaining({
@@ -2133,7 +2263,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
           }),
         ]),
       },
-      usage: { calls: 3 },
+      usage: { calls: 4 },
     })
     expect(changed.foundationInterview?.currentQuestion).toBeUndefined()
     expect(changed.foundationInterview?.confirmedBrief).toBeUndefined()
@@ -2150,18 +2280,18 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       status: 'ready',
       interactionMode: { kind: 'brief_review', pendingAnchorKeys: ['premise_hook'] },
     })
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(4)
     await expect(revisionRestoredHandlers.foundationCommand({
       sessionId: ref.id,
       command: { kind: 'confirm-brief' } as never,
     })).rejects.toThrow(/依据已经变化|复核依据|refreshed/i)
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(4)
 
     const protagonistRevision = await revisionRestoredHandlers.foundationCommand({
       sessionId: ref.id,
       command: { kind: 'revise-anchor', anchorKey: 'protagonist_core' },
     })
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(4)
     expect(protagonistRevision.foundationInterview?.interactionMode).toMatchObject({
       kind: 'brief_revision',
       anchorKey: 'protagonist_core',
@@ -2176,7 +2306,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       revision: 2,
       response: { kind: 'option', optionId: 'p2' },
     })
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(4)
     expect(changedAgain.foundationInterview).toMatchObject({
       status: 'ready',
       interactionMode: {
@@ -2187,32 +2317,37 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         premise_hook: { status: 'answered', option: { id: 'b' } },
         protagonist_core: { status: 'answered', option: { id: 'p2', label: '祭司' } },
       },
-      usage: { calls: 3 },
+      usage: { calls: 4 },
     })
 
     const refreshed = await revisionRestoredHandlers.foundationCommand({
       sessionId: ref.id,
       command: { kind: 'generate-brief' },
     })
-    expect(stream).toHaveBeenCalledTimes(4)
+    expect(stream).toHaveBeenCalledTimes(5)
     expect(refreshed.foundationInterview).toMatchObject({
       status: 'ready',
       interactionMode: { kind: 'brief_review', pendingAnchorKeys: [] },
       briefDraft: {
-        narrativeSummary: '祭司改以反向供奉瓦解神权，两个回改锚点统一写入新摘要。',
+        version: 3,
+        synthesis: {
+          projectDefinition: {
+            text: '祭司改以反向供奉瓦解神权，两个回改锚点构成当前项目定义。',
+          },
+        },
         anchors: expect.arrayContaining([
-          expect.objectContaining({ key: 'premise_hook', value: expect.stringContaining('反向供奉') }),
-          expect.objectContaining({ key: 'protagonist_core', value: expect.stringContaining('祭司') }),
+          expect.objectContaining({ key: 'premise_hook', option: expect.objectContaining({ id: 'b' }) }),
+          expect.objectContaining({ key: 'protagonist_core', option: expect.objectContaining({ id: 'p2' }) }),
         ]),
       },
-      usage: { calls: 4 },
+      usage: { calls: 5 },
     })
 
     const naRevision = await revisionRestoredHandlers.foundationCommand({
       sessionId: ref.id,
       command: { kind: 'revise-anchor', anchorKey: 'premise_hook' },
     })
-    expect(stream).toHaveBeenCalledTimes(4)
+    expect(stream).toHaveBeenCalledTimes(5)
     expect(naRevision.foundationInterview?.interactionMode).toMatchObject({
       kind: 'brief_revision',
       anchorKey: 'premise_hook',
@@ -2221,7 +2356,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       sessionId: ref.id,
       command: { kind: 'mark-na', anchorKey: 'premise_hook' },
     })
-    expect(stream).toHaveBeenCalledTimes(4)
+    expect(stream).toHaveBeenCalledTimes(5)
     expect(markedNa.foundationInterview).toMatchObject({
       status: 'ready',
       interactionMode: { kind: 'brief_review', pendingAnchorKeys: ['premise_hook'] },
@@ -2238,7 +2373,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
           expect.objectContaining({
             key: 'protagonist_core',
             status: 'answered',
-            value: expect.stringContaining('祭司'),
+            option: expect.objectContaining({ id: 'p2' }),
           }),
         ]),
       },
@@ -2259,7 +2394,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       sessionId: ref.id,
       command: { kind: 'generate-brief' },
     })
-    expect(stream).toHaveBeenCalledTimes(6)
+    expect(stream).toHaveBeenCalledTimes(7)
     expect(failedRefresh.foundationInterview).toMatchObject({
       status: 'error',
       interactionMode: { kind: 'brief_review', pendingAnchorKeys: ['premise_hook'] },
@@ -2475,48 +2610,107 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
 
     results.push({
       content: '',
-      sessionId: 'supplemental-brief-refresh',
+      sessionId: 'supplemental-comment-resolution',
       tokens: { prompt: 52, completion: 14 },
       toolCalls: [{
         type: 'toolCall',
-        id: 'supplemental-brief-tool',
-        name: 'submit_foundation_brief_v2',
-        arguments: {
-          sourceSummary: '八轴决定与凡人裁决结构已经闭合。',
-          narrativeSummary: '巡回公议庭接管神权遗案，并持续承受地方利益侵蚀。',
-          commentResolutions: [{
+        id: 'supplemental-comment-resolution-tool',
+        name: 'resolve_foundation_comments_v3',
+        arguments: makeFoundationCommentResolutionsV3Arguments([
+          {
             commentId: 'supplemental:supplemental-civil-court',
             commentHash: foundationContentHash('保留制度博弈，同时给后续卷留下地方冲突。'),
             status: 'self_contained',
             interpretation: '作者要求制度博弈延续，并保留地方冲突。',
             canonicalSupplement: '保留制度博弈，并以地方冲突作为后续卷的长期矛盾。',
             evidenceRefs: [],
-          }],
-        },
+          },
+        ]),
+      }],
+    }, {
+      content: '',
+      sessionId: 'supplemental-brief-refresh',
+      tokens: { prompt: 52, completion: 14 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'supplemental-brief-tool',
+        name: 'submit_foundation_brief_v3',
+        arguments: makeFoundationBriefV3Arguments({
+          projectDefinition: '八轴决定与凡人裁决结构已经闭合，巡回公议庭承受地方利益侵蚀。',
+        }),
       }],
     })
     const refreshed = await restoredHandlers.foundationCommand({
       sessionId: ref.id,
       command: { kind: 'generate-brief' },
     })
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(4)
     expect(refreshed.foundationInterview?.briefDraft?.supplementalQuestions).toEqual([expect.objectContaining({
       id: 'supplemental-civil-court',
       question: '神权崩塌后，凡人社会由谁接管裁决？',
       status: 'answered',
-      value: '巡回公议庭\n方案正文：由各地凡人代表轮值审理神权遗案。\n长期影响/代价：地方利益会持续侵蚀统一规则。',
-      reason: '保留制度博弈，同时给后续卷留下地方冲突。',
+      option: expect.objectContaining({
+        id: 'court-a',
+        label: '巡回公议庭',
+        description: '由各地凡人代表轮值审理神权遗案。',
+        consequence: '地方利益会持续侵蚀统一规则。',
+      }),
       commentResolution: expect.objectContaining({
         status: 'self_contained',
         canonicalSupplement: '保留制度博弈，并以地方冲突作为后续卷的长期矛盾。',
       }),
     })])
 
+    results.push({
+      content: '',
+      sessionId: 'supplemental-collision',
+      tokens: { prompt: 44, completion: 12 },
+      toolCalls: [{
+        type: 'toolCall',
+        id: 'supplemental-collision-ask',
+        name: 'ask_user_question',
+        arguments: {
+          mode: 'new',
+          // A model-generated question ID must never replace the author's
+          // already-confirmed supplemental decision of the same ID.
+          questionId: 'supplemental-civil-court',
+          question: '另一个补充问题，但错误复用了既有 ID。',
+          options: [
+            { id: 'collision-a', label: '候选 A', description: '正文 A', consequence: '代价 A' },
+            { id: 'collision-b', label: '候选 B', description: '正文 B', consequence: '代价 B' },
+            { id: 'collision-c', label: '候选 C', description: '正文 C', consequence: '代价 C' },
+          ],
+        },
+      }],
+    })
+    const collision = await restoredHandlers.foundationCommand({
+      sessionId: ref.id,
+      command: { kind: 'ask-supplemental' },
+    })
+    expect(collision.foundationInterview).toMatchObject({
+      status: 'error',
+      error: expect.stringContaining('questionId 已存在'),
+      supplementalQuestions: [{
+        id: 'supplemental-civil-court',
+        question: '神权崩塌后，凡人社会由谁接管裁决？',
+        status: 'answered',
+        option: { id: 'court-a' },
+      }],
+    })
+
+    // Continue the explicit revision branch from the intact saved state. It
+    // deliberately reuses the existing ID and remains the only allowed path.
+    restoredStore.setFoundationInterview({
+      id: ref.id,
+      scope: 'scratch',
+      interview: refreshed.foundationInterview!,
+    })
+
     const reopened = await restoredHandlers.foundationCommand({
       sessionId: ref.id,
       command: { kind: 'revise-supplemental', supplementalId: 'supplemental-civil-court' },
     })
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(5)
     expect(reopened.foundationInterview).toMatchObject({
       status: 'active',
       interactionMode: {
@@ -2528,6 +2722,24 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         revision: 2,
       },
     })
+    const reopenedQuestion = reopened.foundationInterview!.currentQuestion!
+    const revised = await restoredHandlers.answerQuestion({
+      sessionId: ref.id,
+      messageId: reopenedQuestion.messageId,
+      questionId: reopenedQuestion.questionId,
+      revision: reopenedQuestion.revision,
+      response: {
+        kind: 'option',
+        optionId: 'court-b',
+        note: '回改后改由旧祭司议会暂代，保留专业权力复辟风险。',
+      },
+    })
+    expect(revised.foundationInterview?.supplementalQuestions).toEqual([expect.objectContaining({
+      id: 'supplemental-civil-court',
+      status: 'answered',
+      option: expect.objectContaining({ id: 'court-b' }),
+      reason: '回改后改由旧祭司议会暂代，保留专业权力复辟风险。',
+    })])
   })
 
   it('persists Fusion drafts and candidates, preserves originals on failure, and carries provenance into Brief', async () => {
@@ -2719,12 +2931,10 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
         toolCalls: [{
           type: 'toolCall',
           id: 'submit-fusion-brief',
-          name: 'submit_foundation_brief_v2',
-          arguments: {
-            sourceSummary: '作者希望融合调查、破锚与夺名三种机制。',
-            narrativeSummary: '调查定位神明罪证，破锚迫使真名显露，再以夺名完成不可逆注销。',
-            commentResolutions: [],
-          },
+          name: 'submit_foundation_brief_v3',
+          arguments: makeFoundationBriefV3Arguments({
+            projectDefinition: '调查定位神明罪证，破锚迫使真名显露，再以夺名完成不可逆注销。',
+          }),
         }],
       },
     ]
@@ -2913,7 +3123,10 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     })
     expect(briefed.foundationInterview?.briefDraft?.anchors[0]).toMatchObject({
       key: 'premise_hook',
-      value: expect.stringContaining('三轨注销'),
+      option: expect.objectContaining({
+        id: 'fusion-2a',
+        label: '三轨注销',
+      }),
       fusion: {
         generation: 2,
         strategy: 'parallel',
@@ -3730,11 +3943,30 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
           toolCalls: [{
             type: 'toolCall',
             id: 'brief-cas-submit',
-            name: 'submit_foundation_brief_v2',
+            name: 'submit_foundation_brief_v3',
             arguments: {
-              sourceSummary: '不应落盘的新来源摘要',
-              narrativeSummary: '不应落盘的新连贯摘要',
-              commentResolutions: [],
+              synthesis: {
+                projectDefinition: {
+                  text: '不应落盘的新项目定义',
+                  decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+                },
+                coherenceClaims: [],
+                serializationLogic: {
+                  repeatableLoop: {
+                    text: '不应落盘的循环',
+                    decisionRefs: [{ kind: 'anchor', key: 'conflict_mechanism' }],
+                  },
+                  escalationPath: {
+                    text: '不应落盘的升级',
+                    decisionRefs: [{ kind: 'anchor', key: 'escalation_engine' }],
+                  },
+                },
+                terminalPromise: {
+                  text: '不应落盘的终局',
+                  decisionRefs: [{ kind: 'anchor', key: 'emotional_promise' }],
+                },
+                weakLinks: [],
+              },
             },
           }],
         }
@@ -3748,7 +3980,6 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     expect(result.foundationInterview?.anchors.premise_hook.customText)
       .toBe('生成期间写入的新决定')
     expect(result.foundationInterview?.briefDraft).toEqual(oldBrief)
-    expect(result.foundationInterview?.briefDraft?.sourceSummary).toBe('旧来源摘要')
     expect(result.foundationInterview?.error).toContain('本次结果已丢弃')
     expect(result.foundationInterview?.status).toBe('ready')
   })
@@ -3808,11 +4039,22 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
   it('rejects overlapping Foundation Brief generations before a late result can overwrite state', async () => {
     const ref = await handlers.createScratch({})
     const session = store.read({ id: ref.id, scope: 'scratch' })!
-    const interview = createFoundationInterview({
+    const baseInterview = createFoundationInterview({
       messages: session.messages,
       providerId: 'provider-1',
       modelSlug: 'gpt-mock',
     })
+    const interview = {
+      ...baseInterview,
+      anchors: {
+        ...baseInterview.anchors,
+        premise_hook: {
+          ...baseInterview.anchors.premise_hook,
+          status: 'custom' as const,
+          customText: '已确认的前提钩子',
+        },
+      },
+    }
     store.setFoundationInterview({ id: ref.id, scope: 'scratch', interview })
     let resolveFirst!: (result: AgentRuntimeResult) => void
     const firstResult = new Promise<AgentRuntimeResult>((resolve) => {
@@ -3838,12 +4080,8 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       toolCalls: [{
         type: 'toolCall',
         id: 'brief-first-submit',
-        name: 'submit_foundation_brief_v2',
-        arguments: {
-          sourceSummary: '来源',
-          narrativeSummary: '摘要',
-          commentResolutions: [],
-        },
+        name: 'submit_foundation_brief_v3',
+        arguments: makeFoundationBriefV3Arguments({ projectDefinition: '前提钩子已经确认。' }),
       }],
     })
     await expect(first).resolves.toMatchObject({
@@ -3909,19 +4147,17 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
       toolCalls: [{
         type: 'toolCall' as const,
         id: 'submit-selected-grounding',
-        name: 'submit_foundation_brief_v2',
-        arguments: {
-          sourceSummary: '来源',
-          narrativeSummary: '摘要',
-          commentResolutions: [{
+        name: 'resolve_foundation_comments_v3',
+        arguments: makeFoundationCommentResolutionsV3Arguments([
+          {
             commentId: 'anchor:premise_hook',
             commentHash: foundationContentHash(response.note),
             status: 'grounded',
             interpretation: '模型猜测作者指当前卡',
             canonicalSupplement: '把当前卡扩成另一个设定',
             evidenceRefs: [selectedRef],
-          }],
-        },
+          },
+        ]),
       }],
     } satisfies AgentRuntimeResult
     const results: AgentRuntimeResult[] = [{

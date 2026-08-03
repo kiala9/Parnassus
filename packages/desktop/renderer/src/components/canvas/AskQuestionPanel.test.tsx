@@ -122,6 +122,236 @@ function fusionSegment(
   })
 }
 
+function v3BriefLifecycleState(options: {
+  weakLinkGate?: 'clear' | 'needs_disposition'
+} = {}): {
+  state: FoundationInterviewV1
+  candidateRef: { briefId: string; revision: number; contentHash: string }
+} {
+  const base = interview()
+  const candidateRef = {
+    briefId: 'brief-candidate',
+    revision: 2,
+    contentHash: 'c'.repeat(64),
+  }
+  const confirmedRef = {
+    briefId: 'brief-confirmed',
+    revision: 1,
+    contentHash: 'd'.repeat(64),
+  }
+  const evidenceContent = JSON.stringify({
+    label: '档案方案卡',
+    description: '精确摘录中的方案正文。',
+    consequence: '每次裁决都会暴露新的制度债。',
+    comment: '先让制度受益，再让它反噬主角。',
+    internal: 'not-for-raw-render',
+  })
+  const evidenceArtifact = {
+    artifactId: 'artifact-card',
+    sequence: 1,
+    kind: 'card' as const,
+    revision: 1,
+    contentHash: 'e'.repeat(64),
+    capturedAt: '2026-08-02T00:00:00.000Z',
+    parentRefs: [],
+    authority: 'model_proposal' as const,
+    title: '01号 · 档案方案卡',
+    content: evidenceContent,
+  }
+  const commentResolution = {
+    commentId: 'supplemental:supplemental-v3',
+    commentHash: 'f'.repeat(64),
+    authorCommentRaw: '让公议庭先解决一案，再暴露制度债。',
+    status: 'grounded' as const,
+    canonicalSupplement: '公议庭的公开裁决会把地方利益带入长期制度冲突。',
+    evidenceRefs: [{
+      artifactId: evidenceArtifact.artifactId,
+      revision: evidenceArtifact.revision,
+      contentHash: evidenceArtifact.contentHash,
+      excerptHash: 'a'.repeat(64),
+      excerptSnapshot: evidenceContent,
+    }],
+    resolvedAt: '2026-08-02T00:00:00.000Z',
+    model: { providerId: 'openai', modelSlug: 'gpt-5', cacheLineageId: 'cache-1' },
+  }
+  const candidateBrief = {
+    version: 3 as const,
+    briefId: candidateRef.briefId,
+    revision: candidateRef.revision,
+    basisFingerprint: 'basis-candidate',
+    reviewState: 'ready' as const,
+    unresolvedCommentIds: [],
+    createdAt: '2026-08-02T00:00:00.000Z',
+    anchors: [{
+      key: 'premise_hook' as const,
+      label: '前提钩子',
+      status: 'answered' as const,
+      option: {
+        id: 'candidate-premise',
+        label: '注销令公议庭',
+        description: '公开裁决罪神，并让地方共同承担后果。',
+        consequence: '每次胜利都会累积制度债。',
+      },
+    }],
+    supplementalQuestions: [{
+      id: 'supplemental-v3',
+      question: '公议庭如何把一案扩展成长期制度冲突？',
+      status: 'answered' as const,
+      option: {
+        id: 'candidate-supplemental',
+        label: '巡回公议庭',
+        description: '各地代表轮值审理神权遗案。',
+        consequence: '公开裁决会持续侵蚀地方既得利益。',
+      },
+      commentResolution,
+    }],
+    negativePreferences: [],
+    unresolved: [],
+    synthesis: {
+      projectDefinition: {
+        text: '主角以公开注销令逼迫旧神权交出裁决权。',
+        decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+      },
+      coherenceClaims: [{
+        text: '公议庭把个案胜利变成持续的制度债。',
+        decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-v3' }],
+      }],
+      serializationLogic: {
+        repeatableLoop: {
+          text: '每卷以一桩神权遗案开局，再让裁决反噬主角。',
+          decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+        },
+        escalationPath: {
+          text: '从一地公议庭升级到全国裁决秩序。',
+          decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-v3' }],
+        },
+      },
+      terminalPromise: {
+        text: '主角必须决定是否用新的制度复制旧神权。',
+        decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+      },
+      weakLinks: [{
+        id: 'weak-v3-bridge',
+        kind: 'unsupported_bridge' as const,
+        statement: '地方利益为何愿意服从首轮公议庭尚未被证明。',
+        decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-v3' }],
+        severity: 'blocking' as const,
+        missingInformation: '第一座城市接受公开裁决的直接交换条件。',
+      }],
+    },
+  }
+  const confirmedBrief = {
+    ...candidateBrief,
+    briefId: confirmedRef.briefId,
+    revision: confirmedRef.revision,
+    basisFingerprint: 'basis-confirmed',
+    synthesis: {
+      ...candidateBrief.synthesis,
+      projectDefinition: {
+        ...candidateBrief.synthesis.projectDefinition,
+        text: '主角秘密注销罪神，避免地方公开参与裁决。',
+      },
+    },
+  }
+  const liveBasis = {
+    version: 1 as const,
+    revision: 8,
+    fingerprint: 'basis-live',
+    capturedAt: '2026-08-02T00:00:00.000Z',
+    components: {
+      messages: 'messages',
+      activeVersions: 'versions',
+      anchors: 'anchors',
+      supplemental: 'supplemental',
+      comments: 'comments',
+      fusion: 'fusion',
+      negativePreferences: 'negative',
+      model: 'model',
+    },
+  }
+  const confirmation = {
+    version: 1 as const,
+    confirmationId: 'confirmation-confirmed',
+    briefRef: confirmedRef,
+    confirmedAgainst: { ...liveBasis, revision: 7, fingerprint: 'basis-confirmed' },
+    confirmedAt: '2026-08-01T00:00:00.000Z',
+    mode: 'confirm_generated' as const,
+    acknowledgedChangeIds: [],
+  }
+  const needsDisposition = options.weakLinkGate === 'needs_disposition'
+  return {
+    candidateRef,
+    state: {
+      ...base,
+      version: 3,
+      status: 'ready',
+      anchors: {
+        ...base.anchors,
+        premise_hook: {
+          key: 'premise_hook',
+          label: '前提钩子',
+          status: 'answered',
+          option: candidateBrief.anchors[0]!.option,
+        },
+      },
+      supplementalQuestions: [{
+        id: 'supplemental-v3',
+        question: '公议庭如何把一案扩展成长期制度冲突？',
+        status: 'answered',
+        option: candidateBrief.supplementalQuestions[0]!.option,
+        createdAt: '2026-08-02T00:00:00.000Z',
+        updatedAt: '2026-08-02T00:00:00.000Z',
+      }],
+      briefDraft: candidateBrief,
+      confirmedBrief,
+      evidenceArchive: {
+        version: 1,
+        completeness: 'complete',
+        artifacts: [evidenceArtifact],
+        nextSequence: 2,
+      },
+      briefHistory: [confirmedBrief],
+      briefLifecycle: {
+        version: 1,
+        liveBasis,
+        artifacts: [{
+          version: 1,
+          ref: candidateRef,
+          createdAt: candidateBrief.createdAt,
+          generatedAgainstFingerprint: candidateBrief.basisFingerprint,
+          brief: candidateBrief,
+        }, {
+          version: 1,
+          ref: confirmedRef,
+          createdAt: confirmedBrief.createdAt,
+          generatedAgainstFingerprint: confirmedBrief.basisFingerprint,
+          brief: confirmedBrief,
+        }],
+        candidateRef,
+        confirmations: [confirmation],
+        weakLinkDispositions: [],
+        activeConfirmationId: confirmation.confirmationId,
+        operation: { kind: 'idle' },
+        view: {
+          phase: 'candidate',
+          freshness: 'unconfirmed',
+          candidateState: 'ready',
+          adoptable: false,
+          commentGate: { kind: 'clear', commentIds: [] },
+          weakLinkGate: needsDisposition
+            ? { kind: 'needs_disposition', weakLinkIds: ['weak-v3-bridge'] }
+            : { kind: 'clear', weakLinkIds: [] },
+          staleChanges: [],
+          confirmedBriefRef: confirmedRef,
+          candidateBriefRef: candidateRef,
+          displayBriefRef: candidateRef,
+          activeConfirmation: confirmation,
+        },
+      },
+    } as FoundationInterviewV1,
+  }
+}
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -1631,6 +1861,7 @@ describe('FoundationBriefPanel', () => {
         }],
         candidateRef: ref,
         confirmations: [confirmation],
+        weakLinkDispositions: [],
         activeConfirmationId: confirmation.confirmationId,
         operation: { kind: 'idle' },
         view: {
@@ -1639,6 +1870,7 @@ describe('FoundationBriefPanel', () => {
           candidateState: 'stale',
           adoptable: false,
           commentGate: { kind: 'clear', commentIds: [] },
+          weakLinkGate: { kind: 'clear', weakLinkIds: [] },
           staleChanges: [{
             id: 'messages:messages-new',
             component: 'messages',
@@ -1749,5 +1981,292 @@ describe('FoundationBriefPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '追加问题' }))
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith({ kind: 'ask-supplemental' }))
+  })
+
+  it('uses V3 structured synthesis and V3 supplement refs, with exact citations rendered as readable cards', () => {
+    const { state } = v3BriefLifecycleState()
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    expect(screen.getByText('结构化闭环 · Structured Synthesis')).toBeInTheDocument()
+    expect(screen.getByText('项目定义')).toBeInTheDocument()
+    expect(screen.getByText('连贯性主张')).toBeInTheDocument()
+    expect(screen.getByText('连载序列化逻辑')).toBeInTheDocument()
+    expect(screen.getByText('终局承诺')).toBeInTheDocument()
+    expect(screen.getAllByText('薄弱环节').length).toBeGreaterThan(0)
+    expect(screen.queryByText('连贯立项摘要')).not.toBeInTheDocument()
+    expect(screen.getByText('巡回公议庭')).toBeInTheDocument()
+
+    const supplementalChip = screen.getAllByRole('button', {
+      name: '查看补充追问 · 巡回公议庭的决定与证据',
+    })[0]!
+    fireEvent.mouseEnter(supplementalChip)
+    const preview = screen.getByRole('tooltip', { name: '补充追问完整方案卡' })
+    expect(within(preview).getByText('精确摘录 · 方案卡')).toBeInTheDocument()
+    expect(within(preview).getByText('档案方案卡')).toBeInTheDocument()
+    expect(within(preview).getByText('精确摘录中的方案正文。')).toBeInTheDocument()
+    expect(within(preview).getByText('每次裁决都会暴露新的制度债。')).toBeInTheDocument()
+    expect(within(preview).getByText('先让制度受益，再让它反噬主角。')).toBeInTheDocument()
+    expect(within(preview).queryByText(/not-for-raw-render/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the selected V3 artifact comment and Fusion provenance when live decisions have moved on', () => {
+    const { state } = v3BriefLifecycleState()
+    const lifecycle = state.briefLifecycle!
+    const candidateArtifact = lifecycle.artifacts[0]!
+    const confirmedArtifact = lifecycle.artifacts[1]!
+    const candidateV3 = candidateArtifact.brief
+    const confirmedV3 = confirmedArtifact.brief
+    if (candidateV3.version !== 3 || confirmedV3.version !== 3) {
+      throw new Error('The lifecycle fixture must contain V3 Brief artifacts.')
+    }
+
+    const candidateAnchor = candidateV3.anchors.find((anchor) => anchor.key === 'premise_hook')
+    const confirmedAnchor = confirmedV3.anchors.find((anchor) => anchor.key === 'premise_hook')
+    const candidateSupplementalQuestions = candidateV3.supplementalQuestions
+    const confirmedSupplementalQuestions = confirmedV3.supplementalQuestions
+    const liveSupplementalQuestions = state.supplementalQuestions
+    const candidateSupplemental = candidateSupplementalQuestions?.find((question) => question.id === 'supplemental-v3')
+    const confirmedSupplemental = confirmedSupplementalQuestions?.find((question) => question.id === 'supplemental-v3')
+    const candidateAnchorOption = candidateAnchor?.option
+    const confirmedAnchorOption = confirmedAnchor?.option
+    const candidateSupplementalOption = candidateSupplemental?.option
+    const confirmedSupplementalOption = confirmedSupplemental?.option
+    const baseResolution = candidateSupplemental?.commentResolution
+    if (
+      !candidateAnchorOption
+      || !confirmedAnchorOption
+      || !candidateSupplementalOption
+      || !confirmedSupplementalOption
+      || !baseResolution
+      || !candidateSupplementalQuestions
+      || !confirmedSupplementalQuestions
+      || !liveSupplementalQuestions
+    ) {
+      throw new Error('The lifecycle fixture must include V3 decision snapshots and a resolution.')
+    }
+
+    const candidateAnchorSnapshotOption = {
+      ...candidateAnchorOption,
+      label: '候选 B 锚点',
+      description: '候选 B 锚点的快照正文。',
+      consequence: '候选 B 锚点的快照代价。',
+    }
+    const candidateSupplementalSnapshotOption = {
+      ...candidateSupplementalOption,
+      label: '候选 B 补充追问',
+      description: '候选 B 补充追问的快照正文。',
+      consequence: '候选 B 补充追问的快照代价。',
+    }
+    const confirmedAnchorSnapshotOption = {
+      ...confirmedAnchorOption,
+      label: '确认 A 锚点',
+      description: '确认 A 锚点的快照正文。',
+      consequence: '确认 A 锚点的快照代价。',
+    }
+    const confirmedSupplementalSnapshotOption = {
+      ...confirmedSupplementalOption,
+      label: '确认 A 补充追问',
+      description: '确认 A 补充追问的快照正文。',
+      consequence: '确认 A 补充追问的快照代价。',
+    }
+    const candidateFusion = {
+      generation: 2,
+      sourceOptions: [candidateAnchorOption],
+      strategy: 'causal' as const,
+    }
+    const candidateAnchorResolution = {
+      ...baseResolution,
+      commentId: 'anchor:premise_hook',
+      commentHash: 'g'.repeat(64),
+      authorCommentRaw: '候选 B 锚点作者补充。',
+      evidenceRefs: [],
+    }
+    const candidateSupplementalResolution = {
+      ...baseResolution,
+      authorCommentRaw: '候选 B 补充追问作者补充。',
+    }
+    const confirmedAnchorResolution = {
+      ...candidateAnchorResolution,
+      authorCommentRaw: '确认 A 锚点作者补充。',
+    }
+    const confirmedSupplementalResolution = {
+      ...candidateSupplementalResolution,
+      authorCommentRaw: '确认 A 补充追问作者补充。',
+    }
+    const candidateBrief: typeof candidateV3 = {
+      ...candidateV3,
+      anchors: candidateV3.anchors.map((anchor) => anchor.key === 'premise_hook'
+        ? {
+            ...anchor,
+            option: candidateAnchorSnapshotOption,
+            fusion: candidateFusion,
+            commentResolution: candidateAnchorResolution,
+          }
+        : anchor),
+      supplementalQuestions: candidateSupplementalQuestions.map((question) => question.id === 'supplemental-v3'
+        ? {
+            ...question,
+            option: candidateSupplementalSnapshotOption,
+            fusion: candidateFusion,
+            commentResolution: candidateSupplementalResolution,
+          }
+        : question),
+    }
+    const confirmedBrief: typeof confirmedV3 = {
+      ...confirmedV3,
+      anchors: confirmedV3.anchors.map((anchor) => anchor.key === 'premise_hook'
+        ? {
+            ...anchor,
+            option: confirmedAnchorSnapshotOption,
+            commentResolution: confirmedAnchorResolution,
+          }
+        : anchor),
+      supplementalQuestions: confirmedSupplementalQuestions.map((question) => question.id === 'supplemental-v3'
+        ? {
+            ...question,
+            option: confirmedSupplementalSnapshotOption,
+            commentResolution: confirmedSupplementalResolution,
+          }
+        : question),
+    }
+    const historicalState: FoundationInterviewV1 = {
+      ...state,
+      anchors: {
+        ...state.anchors,
+        premise_hook: {
+          ...state.anchors.premise_hook,
+          option: candidateAnchorSnapshotOption,
+          reason: '现场 C：这条新评论绝不能混进旧版证据。',
+          fusion: candidateFusion,
+        },
+      },
+      supplementalQuestions: liveSupplementalQuestions.map((question) => question.id === 'supplemental-v3'
+        ? {
+            ...question,
+            option: candidateSupplementalSnapshotOption,
+            reason: '现场 C：补充追问也已经改写。',
+            fusion: candidateFusion,
+          }
+        : question),
+      briefDraft: candidateBrief,
+      confirmedBrief,
+      briefHistory: [confirmedBrief],
+      briefLifecycle: {
+        ...lifecycle,
+        artifacts: lifecycle.artifacts.map((artifact) => artifact.ref.briefId === candidateArtifact.ref.briefId
+          ? { ...artifact, brief: candidateBrief }
+          : artifact.ref.briefId === confirmedArtifact.ref.briefId
+            ? { ...artifact, brief: confirmedBrief }
+            : artifact),
+      },
+    }
+
+    render(
+      <FoundationBriefPanel
+        interview={historicalState}
+        sending={false}
+        error={null}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    fireEvent.mouseEnter(screen.getByRole('button', {
+      name: '查看第 01 项前提钩子的完整方案卡',
+    }))
+    const candidatePreview = screen.getByRole('tooltip', { name: '前提钩子完整方案卡' })
+    expect(within(candidatePreview).getByText('候选 B 锚点作者补充。')).toBeInTheDocument()
+    expect(candidatePreview.querySelector('.ask-option-index')).toHaveTextContent(/^F-01$/)
+    expect(within(candidatePreview).queryByText(/现场 C/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: /已确认旧稿/ }))
+    fireEvent.mouseEnter(screen.getByRole('button', {
+      name: '查看第 01 项前提钩子的完整方案卡',
+    }))
+    const confirmedAnchorPreview = screen.getByRole('tooltip', { name: '前提钩子完整方案卡' })
+    expect(within(confirmedAnchorPreview).getByText('确认 A 锚点作者补充。')).toBeInTheDocument()
+    expect(confirmedAnchorPreview.querySelector('.ask-option-index')).toHaveTextContent(/^01$/)
+    expect(within(confirmedAnchorPreview).queryByText(/候选 B|现场 C/)).not.toBeInTheDocument()
+
+    fireEvent.mouseEnter(screen.getByRole('button', {
+      name: '查看第 02 项补充追问的完整方案卡',
+    }))
+    const confirmedSupplementalPreview = screen.getByRole('tooltip', { name: '补充追问完整方案卡' })
+    expect(within(confirmedSupplementalPreview).getByText('确认 A 补充追问作者补充。')).toBeInTheDocument()
+    expect(confirmedSupplementalPreview.querySelector('.ask-option-index')).toHaveTextContent(/^09$/)
+    expect(within(confirmedSupplementalPreview).queryByText(/候选 B|现场 C/)).not.toBeInTheDocument()
+  })
+
+  it('uses the lifecycle weak-link gate and disposition journal to block confirmation until an action is recorded', async () => {
+    const onCommand = vi.fn(async () => {})
+    const { state, candidateRef } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={onCommand}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '先处置 1 个薄弱环节' })).toBeDisabled()
+    expect(screen.getByText(/待处置：确认 Foundation Brief 前需选择/)).toBeInTheDocument()
+    const acceptRisk = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
+    expect(acceptRisk).toBeEnabled()
+    fireEvent.click(acceptRisk)
+
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'dispose-weak-link',
+      weakLinkId: 'weak-v3-bridge',
+      disposition: 'accept_risk',
+      expectedBriefRef: candidateRef,
+      expectedBasisRevision: 8,
+      expectedBasisFingerprint: 'basis-live',
+    })))
+  })
+
+  it('keeps candidate, confirmed, and comparison tabs tied to their own panels and only confirms the visible candidate', async () => {
+    const onCommand = vi.fn(async () => {})
+    const { state, candidateRef } = v3BriefLifecycleState({ weakLinkGate: 'clear' })
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={onCommand}
+      />,
+    )
+
+    const candidateTab = screen.getByRole('tab', { name: /新版候选/ })
+    const confirmedTab = screen.getByRole('tab', { name: /已确认旧稿/ })
+    const compareTab = screen.getByRole('tab', { name: '对比两版' })
+    expect(document.getElementById(candidateTab.getAttribute('aria-controls') ?? '')).toBeInTheDocument()
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', candidateTab.getAttribute('aria-controls'))
+
+    fireEvent.click(confirmedTab)
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', confirmedTab.getAttribute('aria-controls'))
+    expect(screen.getByRole('button', { name: '切回新版候选以确认' })).toBeDisabled()
+
+    fireEvent.click(compareTab)
+    const comparisonPanel = screen.getByRole('tabpanel')
+    expect(comparisonPanel).toHaveAttribute('id', compareTab.getAttribute('aria-controls'))
+    expect(within(comparisonPanel).getByText(/brief-confirmed · r1/)).toBeInTheDocument()
+    expect(within(comparisonPanel).getByText(/brief-candidate · r2/)).toBeInTheDocument()
+    expect(within(comparisonPanel).getByText(/项目定义已变化/)).toBeInTheDocument()
+
+    fireEvent.click(candidateTab)
+    const confirm = screen.getByRole('button', { name: '确认 Foundation Brief' })
+    expect(confirm).toBeEnabled()
+    fireEvent.click(confirm)
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'confirm-brief',
+      expectedBriefRef: candidateRef,
+    })))
   })
 })

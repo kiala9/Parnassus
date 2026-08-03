@@ -4,14 +4,20 @@ import type { AskQuestionSegment, ChatMessage } from '../../shared/session'
 import {
   addFoundationUsage,
   applyImpactReview,
+  buildFoundationBriefV3SynthesisMessages,
+  buildFoundationMessages,
+  buildFoundationReadinessMessages,
   createFoundationBrief,
   createFoundationBriefV2,
+  createFoundationBriefV3,
   createFoundationInterview,
   foundationFusionGenerationIsCurrent,
   foundationFusionInputFingerprint,
+  normalizeFoundationBriefV3SynthesisDecisionRefs,
   normalizeFoundationFusionDraft,
   recordFoundationResponse,
   snapshotFoundationSource,
+  validateFoundationBriefV3Draft,
   validateFoundationFusionResult,
 } from './foundation-interview'
 import { foundationContentHash } from './foundation-evidence'
@@ -656,5 +662,267 @@ describe('Foundation interview state', () => {
     expect(brief.sourceSummary).not.toContain(rawComment)
     expect(brief.narrativeSummary).not.toContain(rawComment)
     expect(brief.unresolvedCommentIds).toEqual(['anchor:premise_hook'])
+  })
+
+  it('marks a V3 Brief as review-only while any anchor remains unresolved', () => {
+    const base = createFoundationInterview({
+      messages: messages(),
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const interview = {
+      ...base,
+      anchors: {
+        ...base.anchors,
+        premise_hook: {
+          ...base.anchors.premise_hook,
+          status: 'custom' as const,
+          customText: '神籍可以被注销。',
+        },
+      },
+    }
+    const brief = createFoundationBriefV3(interview, {
+      synthesis: {
+        projectDefinition: {
+          text: '以注销神籍挑战神权秩序。',
+          decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+        },
+        coherenceClaims: [],
+        serializationLogic: {
+          repeatableLoop: {
+            text: '每次注销都会引发新的反扑。',
+            decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+          },
+          escalationPath: {
+            text: '注销对象逐步升级。',
+            decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+          },
+        },
+        terminalPromise: {
+          text: '主角最终决定是否保留神权。',
+          decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+        },
+        weakLinks: [],
+      },
+    }, [], 'b'.repeat(64))
+
+    expect(brief.reviewState).toBe('needs_review')
+    expect(brief.unresolved).toContain('protagonist_core')
+  })
+
+  it('requires each host readiness conflict to be retained in full by a V3 weak link', () => {
+    const base = createFoundationInterview({
+      messages: messages(),
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const conflict = '宿敌为何愿意承担注销代价尚未闭环'
+    const interview = {
+      ...base,
+      readinessConflicts: [conflict],
+      readinessConflictsBasis: 'canonical_ledger' as const,
+      anchors: {
+        ...base.anchors,
+        premise_hook: {
+          ...base.anchors.premise_hook,
+          status: 'custom' as const,
+          customText: '神籍可以被注销。',
+        },
+      },
+    }
+    const synthesis = {
+      projectDefinition: {
+        text: '以注销神籍挑战神权秩序。',
+        decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+      },
+      coherenceClaims: [],
+      serializationLogic: {
+        repeatableLoop: {
+          text: '每次注销都会引发新的反扑。',
+          decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+        },
+        escalationPath: {
+          text: '注销对象逐步升级。',
+          decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+        },
+      },
+      terminalPromise: {
+        text: '主角最终决定是否保留神权。',
+        decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+      },
+      weakLinks: [{
+        id: 'risk-1',
+        kind: 'unsupported_bridge' as const,
+        statement: '宿敌动机不足。',
+        decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+        severity: 'blocking' as const,
+      }],
+    }
+
+    expect(() => validateFoundationBriefV3Draft({
+      interview,
+      value: { synthesis, commentResolutions: [] },
+    })).toThrow('未保留 host 立项冲突')
+    expect(() => validateFoundationBriefV3Draft({
+      interview,
+      value: {
+        synthesis: {
+          ...synthesis,
+          weakLinks: [{
+            ...synthesis.weakLinks[0]!,
+            statement: `需补全：${conflict}。`,
+          }],
+        },
+        commentResolutions: [],
+      },
+    })).not.toThrow()
+  })
+
+  it('keeps legacy readiness conflicts out of V3 clean synthesis until they are re-audited', () => {
+    const sourceOnlySentinel = 'SOURCE_ONLY_SENTINEL'
+    const base = createFoundationInterview({
+      messages: messages(),
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const legacy = {
+      ...base,
+      readinessConflicts: [sourceOnlySentinel],
+    }
+    const legacyWorkset = buildFoundationBriefV3SynthesisMessages(
+      legacy,
+      'a'.repeat(64),
+      [],
+    )
+    expect(legacyWorkset.map((message) => message.content).join('\n'))
+      .not.toContain(sourceOnlySentinel)
+
+    const canonical = {
+      ...legacy,
+      readinessConflictsBasis: 'canonical_ledger' as const,
+    }
+    const canonicalWorkset = buildFoundationBriefV3SynthesisMessages(
+      canonical,
+      'a'.repeat(64),
+      [],
+    )
+    expect(canonicalWorkset.map((message) => message.content).join('\n'))
+      .toContain(sourceOnlySentinel)
+  })
+
+  it('omits raw source, model questions, and author comments from a canonical-only readiness assessment', () => {
+    const sourceOnlySentinel = 'SOURCE_ONLY_SENTINEL'
+    const commentSentinel = 'AUTHOR_COMMENT_SENTINEL'
+    const questionSentinel = 'MODEL_QUESTION_SENTINEL'
+    const supplementalIdSentinel = 'MODEL_QUESTION_ID_SENTINEL'
+    const optionIdSentinel = 'MODEL_OPTION_ID_SENTINEL'
+    const slotIdSentinel = 'MODEL_SLOT_ID_SENTINEL'
+    const base = createFoundationInterview({
+      messages: [{
+        id: 'source-only',
+        role: 'user',
+        content: sourceOnlySentinel,
+        createdAt: '2026-08-02T00:00:00.000Z',
+      }],
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const interview = {
+      ...base,
+      anchors: {
+        ...base.anchors,
+        premise_hook: {
+          ...base.anchors.premise_hook,
+          status: 'answered' as const,
+          option: {
+            ...question().options[0]!,
+            id: optionIdSentinel,
+            slotId: slotIdSentinel,
+          },
+          reason: commentSentinel,
+        },
+      },
+      supplementalQuestions: [{
+        id: supplementalIdSentinel,
+        question: questionSentinel,
+        status: 'answered' as const,
+        option: {
+          ...question().options[1]!,
+          id: optionIdSentinel,
+          slotId: slotIdSentinel,
+        },
+        createdAt: '2026-08-02T00:00:00.000Z',
+        updatedAt: '2026-08-02T00:00:00.000Z',
+      }],
+    }
+    const readinessText = buildFoundationReadinessMessages(interview)
+      .map((message) => message.content).join('\n')
+    const synthesisText = buildFoundationBriefV3SynthesisMessages(
+      interview,
+      'a'.repeat(64),
+      [],
+    ).map((message) => message.content).join('\n')
+    for (const text of [readinessText, synthesisText]) {
+      expect(text).not.toContain(sourceOnlySentinel)
+      expect(text).not.toContain(commentSentinel)
+      expect(text).not.toContain(questionSentinel)
+      expect(text).not.toContain(supplementalIdSentinel)
+      expect(text).not.toContain(optionIdSentinel)
+      expect(text).not.toContain(slotIdSentinel)
+      expect(text).toContain('supplemental-1')
+    }
+  })
+
+  it('maps clean V3 supplemental aliases back to the live canonical decision IDs', () => {
+    const base = createFoundationInterview({
+      messages: messages(),
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const supplementalId = 'model-generated-question-id'
+    const interview = {
+      ...base,
+      supplementalQuestions: [{
+        id: supplementalId,
+        question: '不会进入 clean synthesis 的模型问题文字',
+        status: 'custom' as const,
+        customText: '作者确认的补充决定',
+        createdAt: '2026-08-02T00:00:00.000Z',
+        updatedAt: '2026-08-02T00:00:00.000Z',
+      }],
+    }
+    const synthesis = {
+      projectDefinition: {
+        text: '项目定义',
+        decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-1' }],
+      },
+      coherenceClaims: [],
+      serializationLogic: {
+        repeatableLoop: {
+          text: '循环',
+          decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-1' }],
+        },
+        escalationPath: {
+          text: '升级',
+          decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-1' }],
+        },
+      },
+      terminalPromise: {
+        text: '终局',
+        decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-1' }],
+      },
+      weakLinks: [],
+    }
+    const normalized = normalizeFoundationBriefV3SynthesisDecisionRefs(interview, synthesis)
+    expect(normalized.projectDefinition.decisionRefs).toEqual([
+      { kind: 'supplemental', id: supplementalId },
+    ])
+    expect(() => normalizeFoundationBriefV3SynthesisDecisionRefs(interview, {
+      ...synthesis,
+      projectDefinition: {
+        ...synthesis.projectDefinition,
+        decisionRefs: [{ kind: 'supplemental', id: supplementalId }],
+      },
+    })).toThrow('未知的补充决定别名')
   })
 })

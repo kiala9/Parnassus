@@ -4364,6 +4364,9 @@ async function runBookBibleCycleWithAbort(
       ...(useExistingBrief && summary.brief !== undefined
         ? { brief: summary.brief }
         : {}),
+      ...(summary.foundationContract !== undefined
+        ? { foundationContract: summary.foundationContract }
+        : {}),
       ...(summary.synopsis !== undefined ? { synopsis: summary.synopsis } : {}),
       ...(reviewFeedback ? { reviewFeedback } : {}),
       foundationVersion: 1,
@@ -4680,6 +4683,9 @@ async function runStreamingArchitectCycle(
       targetChapters: summary.targetChapters,
       chapterWordCount: summary.chapterWordCount,
       ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
+      ...(summary.foundationContract !== undefined
+        ? { foundationContract: summary.foundationContract }
+        : {}),
       ...(summary.synopsis !== undefined ? { synopsis: summary.synopsis } : {}),
       ...(reviewFeedback ? { reviewFeedback } : {}),
       foundationVersion,
@@ -4844,6 +4850,9 @@ async function runResumingArchitectCycle(
       targetChapters: summary.targetChapters,
       chapterWordCount: summary.chapterWordCount,
       ...(summary.brief !== undefined ? { brief: summary.brief } : {}),
+      ...(summary.foundationContract !== undefined
+        ? { foundationContract: summary.foundationContract }
+        : {}),
       ...(summary.synopsis !== undefined ? { synopsis: summary.synopsis } : {}),
       foundationVersion,
     }

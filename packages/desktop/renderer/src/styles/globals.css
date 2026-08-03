@@ -3135,6 +3135,12 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border-color: var(--brand-border);
 }
 
+.adopt-banner-btn:disabled {
+  opacity: .45;
+  cursor: wait;
+  pointer-events: none;
+}
+
 .adopt-banner-btn:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;

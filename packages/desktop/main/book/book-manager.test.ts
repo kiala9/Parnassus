@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { FoundationContractV1 } from '@muses/writing-agents'
 
 interface MockProviderProfile {
   id: string
@@ -142,6 +143,7 @@ interface BookCreateInput {
   chapterWordCount: number
   synopsis?: string
   brief?: string
+  foundationContract?: FoundationContractV1
   foundationBriefRef?: {
     sessionId: string
     interviewId: string
@@ -171,6 +173,7 @@ interface BookJson {
     versions: unknown[]
   }
   brief?: string
+  foundationContract?: unknown
   foundationBriefRef?: {
     sessionId: string
     interviewId: string
@@ -990,6 +993,129 @@ function makeBookJson(overrides: Partial<BookJson> = {}): BookJson {
   }
 }
 
+const TEST_FOUNDATION_CONTENT_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+const TEST_FOUNDATION_BASIS_FINGERPRINT = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+const TEST_EVIDENCE_CONTENT_HASH = 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'
+const TEST_EVIDENCE_EXCERPT_HASH = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+const TEST_CARRY_FORWARD_LIVE_BASIS_FINGERPRINT = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
+
+function makeFoundationContract(): FoundationContractV1 {
+  const anchorRef = { kind: 'anchor' as const, key: 'premise_hook' }
+  const supplementalRef = { kind: 'supplemental' as const, id: 'supplement-1' }
+  const option = {
+    id: 'option-1',
+    label: 'Option one',
+    description: 'A durable world rule.',
+    consequence: 'It carries a visible cost.',
+    slotId: 'world-rule',
+  }
+  return {
+    version: 1,
+    canonicalDecisions: [
+      {
+        ref: anchorRef,
+        label: 'World rule',
+        status: 'answered',
+        option,
+        fusion: {
+          generation: 2,
+          sourceOptions: [option],
+          strategy: 'causal',
+          instruction: 'Keep the cost visible.',
+        },
+      },
+      {
+        ref: supplementalRef,
+        label: 'Supplemental choice',
+        status: 'custom',
+        customText: 'The author selected a custom tradeoff.',
+      },
+    ],
+    groundedSupplements: [
+      {
+        decisionRef: anchorRef,
+        text: 'This supplement is evidence-grounded.',
+        status: 'grounded',
+        evidenceRefs: [{
+          artifactId: 'artifact-1',
+          revision: 4,
+          contentHash: TEST_EVIDENCE_CONTENT_HASH,
+          excerptHash: TEST_EVIDENCE_EXCERPT_HASH,
+        }],
+      },
+    ],
+    derivedSynthesis: {
+      projectDefinition: {
+        text: 'A project definition.',
+        decisionRefs: [anchorRef],
+      },
+      coherenceClaims: [{
+        text: 'A coherence claim.',
+        decisionRefs: [anchorRef, supplementalRef],
+      }],
+      serializationLogic: {
+        repeatableLoop: {
+          text: 'A repeatable loop.',
+          decisionRefs: [anchorRef],
+        },
+        escalationPath: {
+          text: 'An escalation path.',
+          decisionRefs: [supplementalRef],
+        },
+        oppositionPressure: {
+          text: 'Opposition pressure.',
+          decisionRefs: [anchorRef],
+        },
+        costPropagation: {
+          text: 'Cost propagation.',
+          decisionRefs: [anchorRef, supplementalRef],
+        },
+      },
+      terminalPromise: {
+        text: 'A terminal promise.',
+        decisionRefs: [anchorRef],
+      },
+    },
+    acceptedRisks: [{
+      id: 'risk-1',
+      kind: 'unsupported_bridge',
+      statement: 'The bridge needs author acceptance.',
+      decisionRefs: [supplementalRef],
+      severity: 'watch',
+      missingInformation: 'A later reveal.',
+      disposition: {
+        kind: 'accept_risk',
+        note: 'The author accepts this risk.',
+        disposedAt: '2026-08-02T00:00:00.000Z',
+      },
+    }],
+    negativePreferences: ['No effortless victories.'],
+    unresolved: ['comment-1'],
+    provenance: {
+      briefId: 'brief-1',
+      revision: 4,
+      basisFingerprint: TEST_FOUNDATION_BASIS_FINGERPRINT,
+      contentHash: TEST_FOUNDATION_CONTENT_HASH,
+      createdAt: '2026-08-02T00:00:00.000Z',
+    },
+  }
+}
+
+function makeFoundationBriefRef(
+  overrides: Partial<NonNullable<BookJson['foundationBriefRef']>> = {},
+): NonNullable<BookJson['foundationBriefRef']> {
+  return {
+    sessionId: 'session-1',
+    interviewId: 'interview-1',
+    briefId: 'brief-1',
+    revision: 4,
+    basisFingerprint: TEST_FOUNDATION_BASIS_FINGERPRINT,
+    contentHash: TEST_FOUNDATION_CONTENT_HASH,
+    generatedAgainstFingerprint: TEST_FOUNDATION_BASIS_FINGERPRINT,
+    ...overrides,
+  }
+}
+
 async function makeTempRoot(): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), 'book-manager-'))
   tempRoots.push(root)
@@ -1329,6 +1455,223 @@ describe('bookManager', () => {
     await expect(bookManager.open(created.path)).resolves.toMatchObject({
       brief: expect.stringContaining('Canonical handoff'),
     })
+  })
+
+  it('persists, reloads, and exposes the structured Foundation contract', async () => {
+    const { bookManager } = await loadBookManager()
+    const parentDir = await makeTempRoot()
+    const foundationContract = makeFoundationContract()
+
+    const created = await bookManager.create(makeCreateInput(parentDir, {
+      foundationContract,
+      foundationBriefRef: makeFoundationBriefRef(),
+    }))
+    const stored = JSON.parse(
+      await readFile(path.join(created.path, '.swarm', 'book.json'), 'utf-8'),
+    ) as BookJson
+    expect(stored.foundationContract).toEqual(foundationContract)
+    expect(created.foundationContract).toEqual(foundationContract)
+
+    bookManager.close()
+    const reopened = await bookManager.open(created.path)
+    expect(reopened.foundationContract).toEqual(foundationContract)
+    expect(bookManager.getCurrent()?.summary.foundationContract).toEqual(foundationContract)
+  })
+
+  it('accepts a carry-forward Brief ref when its live basis differs from immutable contract provenance', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: makeFoundationContract(),
+      foundationBriefRef: makeFoundationBriefRef({
+        basisFingerprint: TEST_CARRY_FORWARD_LIVE_BASIS_FINGERPRINT,
+        generatedAgainstFingerprint: TEST_FOUNDATION_BASIS_FINGERPRINT,
+        confirmedAgainstFingerprint: TEST_CARRY_FORWARD_LIVE_BASIS_FINGERPRINT,
+        confirmationMode: 'carry_forward',
+      }),
+    }))
+
+    await expect(bookManager.open(rootDir)).resolves.toMatchObject({
+      foundationContract: expect.objectContaining({
+        provenance: expect.objectContaining({
+          basisFingerprint: TEST_FOUNDATION_BASIS_FINGERPRINT,
+        }),
+      }),
+    })
+  })
+
+  it('drops raw evidence snapshots from a persisted Foundation contract', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const contract = makeFoundationContract()
+    const persistedContract = {
+      ...contract,
+      groundedSupplements: contract.groundedSupplements.map((supplement) => ({
+        ...supplement,
+        evidenceRefs: supplement.evidenceRefs.map((evidence) => ({
+          ...evidence,
+          excerptSnapshot: 'Raw interview text must not reach Architect.',
+        })),
+      })),
+    }
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: persistedContract,
+      foundationBriefRef: makeFoundationBriefRef(),
+    }))
+
+    const opened = await bookManager.open(rootDir)
+
+    expect(opened.foundationContract?.groundedSupplements[0]?.evidenceRefs[0])
+      .not.toHaveProperty('excerptSnapshot')
+  })
+
+  it('rejects malformed or cross-shaped persisted Foundation contracts', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: {
+        version: 1,
+        canonicalDecisions: [{
+          ref: { kind: 'anchor', key: 'world_rule', id: 'not-an-anchor-field' },
+          label: 'World rule',
+          status: 'answered',
+        }],
+      },
+    }))
+
+    await expect(bookManager.open(rootDir)).rejects.toThrow(/invalid book\.json/)
+  })
+
+  it('rejects a persisted Foundation contract whose provenance hash differs from its Brief ref', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: makeFoundationContract(),
+      foundationBriefRef: makeFoundationBriefRef({
+        contentHash: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      }),
+    }))
+
+    await expect(bookManager.open(rootDir)).rejects.toThrow(/invalid book\.json/)
+  })
+
+  it('rejects a persisted Foundation contract with a malformed provenance hash', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const contract = makeFoundationContract()
+    const invalidContract: FoundationContractV1 = {
+      ...contract,
+      provenance: {
+        ...contract.provenance,
+        basisFingerprint: 'not-a-sha256-hash',
+      },
+    }
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: invalidContract,
+      foundationBriefRef: makeFoundationBriefRef(),
+    }))
+
+    await expect(bookManager.open(rootDir)).rejects.toThrow(/invalid book\.json/)
+  })
+
+  it('rejects a persisted Foundation contract with duplicate canonical decision identities', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const contract = makeFoundationContract()
+    const firstDecision = contract.canonicalDecisions[0]
+    if (!firstDecision) throw new Error('Foundation contract fixture unexpectedly has no decisions')
+    const invalidContract: FoundationContractV1 = {
+      ...contract,
+      canonicalDecisions: [...contract.canonicalDecisions, { ...firstDecision }],
+    }
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: invalidContract,
+      foundationBriefRef: makeFoundationBriefRef(),
+    }))
+
+    await expect(bookManager.open(rootDir)).rejects.toThrow(/invalid book\.json/)
+  })
+
+  it('rejects a persisted Foundation contract whose derived claim references no canonical decision', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const contract = makeFoundationContract()
+    const invalidContract: FoundationContractV1 = {
+      ...contract,
+      derivedSynthesis: {
+        ...contract.derivedSynthesis,
+        projectDefinition: {
+          ...contract.derivedSynthesis.projectDefinition,
+          decisionRefs: [{ kind: 'anchor', key: 'emotional_promise' }],
+        },
+      },
+    }
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: invalidContract,
+      foundationBriefRef: makeFoundationBriefRef(),
+    }))
+
+    await expect(bookManager.open(rootDir)).rejects.toThrow(/invalid book\.json/)
+  })
+
+  it('rejects a persisted Foundation contract whose accepted risk references no canonical decision', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const contract = makeFoundationContract()
+    const invalidContract: FoundationContractV1 = {
+      ...contract,
+      acceptedRisks: contract.acceptedRisks.map((risk) => ({
+        ...risk,
+        decisionRefs: [{ kind: 'supplemental', id: 'missing-decision' }],
+      })),
+    }
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: invalidContract,
+      foundationBriefRef: makeFoundationBriefRef(),
+    }))
+
+    await expect(bookManager.open(rootDir)).rejects.toThrow(/invalid book\.json/)
+  })
+
+  it('rejects a persisted Foundation contract whose grounded supplement references no canonical decision', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const contract = makeFoundationContract()
+    const invalidContract: FoundationContractV1 = {
+      ...contract,
+      groundedSupplements: contract.groundedSupplements.map((supplement) => ({
+        ...supplement,
+        decisionRef: { kind: 'anchor', key: 'emotional_promise' },
+      })),
+    }
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: invalidContract,
+      foundationBriefRef: makeFoundationBriefRef(),
+    }))
+
+    await expect(bookManager.open(rootDir)).rejects.toThrow(/invalid book\.json/)
+  })
+
+  it('rejects a persisted Foundation contract with a malformed evidence hash', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const contract = makeFoundationContract()
+    const invalidContract: FoundationContractV1 = {
+      ...contract,
+      groundedSupplements: contract.groundedSupplements.map((supplement) => ({
+        ...supplement,
+        evidenceRefs: supplement.evidenceRefs.map((evidence) => ({
+          ...evidence,
+          excerptHash: 'not-a-sha256-hash',
+        })),
+      })),
+    }
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: invalidContract,
+      foundationBriefRef: makeFoundationBriefRef(),
+    }))
+
+    await expect(bookManager.open(rootDir)).rejects.toThrow(/invalid book\.json/)
   })
 
   it('create refuses when book.json already exists at composed subfolder', async () => {

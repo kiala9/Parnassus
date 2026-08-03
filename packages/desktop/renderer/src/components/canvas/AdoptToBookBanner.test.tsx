@@ -29,7 +29,10 @@ const session: Session = {
   events: [],
 }
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe('AdoptToBookBanner', () => {
   it('renders a quiet scratch status action without emoji', () => {
@@ -79,21 +82,68 @@ describe('AdoptToBookBanner', () => {
     expect(onReview).toHaveBeenCalledTimes(1)
   })
 
-  it('blocks Adopt when invalid Foundation data was isolated for recovery', () => {
+  it('offers verified restore and confirmed restart actions without exposing a backup path', () => {
+    const onRecoverFoundation = vi.fn().mockResolvedValue(undefined)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const recoveryId = 'a'.repeat(64)
     render(
       <AdoptToBookBanner
         session={{
           ...session,
-          foundationRecoveryError: 'Foundation 状态已隔离备份到 recovery.json',
+          foundationRecovery: {
+            version: 1,
+            reason: 'validation_failed',
+            quarantinedAt: '2026-08-03T00:00:00.000Z',
+            backupStatus: 'verified',
+            recoveryId,
+          },
+          foundationRecoveryError: 'Foundation 状态已隔离',
         }}
         onAdopt={vi.fn()}
+        onRecoverFoundation={onRecoverFoundation}
       />,
     )
 
-    expect(screen.getByRole('alert').getAttribute('title'))
-      .toBe('Foundation 状态已隔离备份到 recovery.json')
+    expect(screen.getByRole('alert').getAttribute('title')).toBeNull()
     expect(screen.getByText('Foundation 数据待恢复')).toBeTruthy()
+    expect(screen.getByText('已保留可验证隔离备份')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '转为新书' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '尝试恢复' }))
+    expect(onRecoverFoundation).toHaveBeenCalledWith({ kind: 'restore', recoveryId })
+
+    fireEvent.click(screen.getByRole('button', { name: '以当前材料重新开始' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onRecoverFoundation).toHaveBeenCalledTimes(1)
+    confirm.mockReturnValue(true)
+    fireEvent.click(screen.getByRole('button', { name: '以当前材料重新开始' }))
+    expect(onRecoverFoundation).toHaveBeenLastCalledWith({
+      kind: 'restart',
+      confirmed: true,
+      expectedRecoveryId: recoveryId,
+    })
+  })
+
+  it('keeps restart available when no verified backup can be restored', () => {
+    render(
+      <AdoptToBookBanner
+        session={{
+          ...session,
+          foundationRecovery: {
+            version: 1,
+            reason: 'validation_failed',
+            quarantinedAt: '2026-08-03T00:00:00.000Z',
+            backupStatus: 'unavailable',
+          },
+          foundationRecoveryError: 'Foundation 状态已隔离',
+        }}
+        onAdopt={vi.fn()}
+        onRecoverFoundation={vi.fn().mockResolvedValue(undefined)}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '尝试恢复' })).toBeNull()
+    expect(screen.getByRole('button', { name: '以当前材料重新开始' })).toBeTruthy()
+    expect(screen.getByText('隔离备份不可用，可从当前材料重开')).toBeTruthy()
   })
 
   it('blocks Adopt while a newer ready Brief candidate awaits confirmation', () => {

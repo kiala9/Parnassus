@@ -4,19 +4,26 @@ import type {
   FoundationBasisComponentKey,
   FoundationBasisSnapshotV1,
   FoundationBriefArtifactV1,
+  FoundationBrief,
   FoundationBriefConfirmationV1,
+  FoundationCommentResolution,
+  FoundationEvidenceArchiveV1,
   FoundationBriefLifecycleV1,
   FoundationBriefRefV1,
-  FoundationBriefV1,
   FoundationCommentGateV1,
   FoundationInterviewV1,
   FoundationInterviewV3,
+  FoundationWeakLinkDispositionV1,
   Session,
 } from '../../shared/session'
-import { FOUNDATION_BASIS_COMPONENT_KEYS } from '../../shared/session'
+import {
+  FOUNDATION_BASIS_COMPONENT_KEYS,
+  FOUNDATION_BASIS_HASH_UNKNOWN,
+} from '../../shared/session'
 import {
   foundationBriefBasisSnapshot,
   foundationContentHash,
+  isExternalFoundationCommentEvidence,
 } from './foundation-evidence'
 import { foundationCommentWorkItems } from './foundation-interview'
 
@@ -49,21 +56,22 @@ export function foundationBasisSnapshot(
   )
 }
 
-export function foundationBriefArtifact(brief: FoundationBriefV1): FoundationBriefArtifactV1 {
+export function foundationBriefArtifact(brief: FoundationBrief): FoundationBriefArtifactV1 {
   const contentHash = hash(brief)
-  const isV2 = brief.version === 2 && Boolean(brief.briefId && brief.basisFingerprint)
+  const isRevision = (brief.version === 2 || brief.version === 3)
+    && Boolean(brief.briefId && brief.basisFingerprint)
   return {
     version: 1,
     ref: {
-      briefId: isV2 ? brief.briefId! : `legacy-${contentHash.slice(0, 20)}`,
-      revision: isV2 ? brief.revision ?? 1 : 1,
+      briefId: isRevision ? brief.briefId! : `legacy-${contentHash.slice(0, 20)}`,
+      revision: isRevision ? brief.revision ?? 1 : 1,
       contentHash,
     },
     createdAt: brief.createdAt,
-    generatedAgainstFingerprint: isV2
+    generatedAgainstFingerprint: isRevision
       ? brief.basisFingerprint!
       : foundationContentHash(`legacy-unverified:${contentHash}`),
-    legacyVerification: isV2 ? 'verified' : 'unverified',
+    legacyVerification: isRevision ? 'verified' : 'unverified',
     brief,
   }
 }
@@ -92,7 +100,7 @@ function legacyBasis(fingerprint: string, live: FoundationBasisSnapshotV1): Foun
     fingerprint,
     capturedAt: live.capturedAt,
     components: Object.fromEntries(
-      FOUNDATION_BASIS_COMPONENT_KEYS.map((key) => [key, 'legacy-unknown']),
+      FOUNDATION_BASIS_COMPONENT_KEYS.map((key) => [key, FOUNDATION_BASIS_HASH_UNKNOWN]),
     ) as Record<FoundationBasisComponentKey, string>,
   }
 }
@@ -110,7 +118,9 @@ function legacyResolutionMatchesSelectedDecision(
     readonly label?: string
     readonly question?: string
     readonly status: string
-    readonly value: string
+    readonly value?: string
+    readonly option?: unknown
+    readonly customText?: unknown
     readonly fusion?: unknown
   },
 ): boolean {
@@ -141,10 +151,58 @@ function legacyResolutionMatchesSelectedDecision(
   const identityMatches = briefItem.label !== undefined
     ? selected['label'] === briefItem.label
     : selected['question'] === briefItem.question
+  const briefValue = typeof briefItem.value === 'string'
+    ? briefItem.value
+    : (() => {
+      const briefOption = briefItem.option && typeof briefItem.option === 'object'
+        && !Array.isArray(briefItem.option)
+        ? briefItem.option as Record<string, unknown>
+        : undefined
+      if (
+        briefItem.status === 'answered'
+        && typeof briefOption?.['label'] === 'string'
+        && typeof briefOption['description'] === 'string'
+      ) {
+        return [
+          briefOption['label'],
+          `方案正文：${briefOption['description']}`,
+          ...(typeof briefOption['consequence'] === 'string' && briefOption['consequence'].length > 0
+            ? [`长期影响/代价：${briefOption['consequence']}`]
+            : []),
+        ].join('\n')
+      }
+      if (typeof briefItem.customText === 'string') return briefItem.customText
+      return briefItem.status === 'na' ? '不适用' : ''
+    })()
   return identityMatches
     && briefItem.status === status
-    && briefItem.value === value
+    && briefValue === value
     && hash(briefItem.fusion ?? null) === hash(selected['fusion'] ?? null)
+}
+
+/**
+ * V3's grounded branch is valid only when it points outside the current
+ * comment and selected-decision context. Reconciliation also checks the
+ * referenced immutable snapshot so a hand-crafted in-memory session cannot
+ * turn a self-reference into an adoptable Brief between persistence checks.
+ */
+function hasExternalV3CommentEvidence(
+  resolution: FoundationCommentResolution,
+  comment: { readonly commentId: string; readonly commentHash: string },
+  archive: FoundationEvidenceArchiveV1 | undefined,
+): boolean {
+  if (resolution.status !== 'grounded') return true
+  if (!archive) return false
+  return resolution.evidenceRefs.some((ref) => {
+    const artifact = archive.artifacts.find((candidate) => candidate.artifactId === ref.artifactId)
+    return artifact !== undefined
+      && artifact.revision === ref.revision
+      && artifact.contentHash === ref.contentHash
+      && typeof ref.excerptSnapshot === 'string'
+      && foundationContentHash(ref.excerptSnapshot) === ref.excerptHash
+      && artifact.content.includes(ref.excerptSnapshot)
+      && isExternalFoundationCommentEvidence(artifact, comment, archive)
+  })
 }
 
 function currentCommentGate(
@@ -169,11 +227,15 @@ function currentCommentGate(
     const decisionMatches = resolution?.decisionHash
       ? resolution.decisionHash === decisionHash
       : Boolean(briefItem && legacyResolutionMatchesSelectedDecision(item.selectedDecision, briefItem))
+    const v3EvidenceMatches = artifact.brief.version !== 3
+      || (resolution !== undefined
+        && hasExternalV3CommentEvidence(resolution, item, interview.evidenceArchive))
     if (
       !resolution
       || resolution.commentId !== item.commentId
       || resolution.commentHash !== item.commentHash
       || !decisionMatches
+      || !v3EvidenceMatches
     ) {
       missing.push(item.commentId)
       continue
@@ -185,6 +247,37 @@ function currentCommentGate(
   return { kind: 'clear', commentIds: workItems.map((item) => item.commentId) }
 }
 
+function sameWeakLinkDisposition(
+  disposition: FoundationWeakLinkDispositionV1,
+  ref: FoundationBriefRefV1,
+  weakLinkId: string,
+): boolean {
+  return sameRef(disposition.briefRef, ref) && disposition.weakLinkId === weakLinkId
+}
+
+function currentWeakLinkGate(
+  artifact: FoundationBriefArtifactV1 | undefined,
+  dispositions: readonly FoundationWeakLinkDispositionV1[],
+): FoundationBriefLifecycleV1['view']['weakLinkGate'] {
+  if (!artifact || artifact.brief.version !== 3) {
+    return { kind: 'clear', weakLinkIds: [] }
+  }
+  const pending = artifact.brief.synthesis.weakLinks
+    .filter((weakLink) => !dispositions.some((disposition) =>
+      sameWeakLinkDisposition(disposition, artifact.ref, weakLink.id)
+      // “回改”本身不是绕过门禁；只有产生新 Brief 或明确接受风险/非阻断
+      // 才能让当前候选离开 review gate。
+      && disposition.disposition !== 'revise'))
+    .map((weakLink) => weakLink.id)
+  return pending.length > 0
+    ? { kind: 'needs_disposition', weakLinkIds: pending }
+    : { kind: 'clear', weakLinkIds: [] }
+}
+
+function hasUnresolvedV3Decisions(artifact: FoundationBriefArtifactV1 | undefined): boolean {
+  return artifact?.brief.version === 3 && artifact.brief.unresolved.length > 0
+}
+
 const CHANGE_LABELS: Record<FoundationBasisComponentKey, string> = {
   messages: 'Scratch 对话或附件已变化',
   activeVersions: '当前对话版本已切换',
@@ -193,6 +286,7 @@ const CHANGE_LABELS: Record<FoundationBasisComponentKey, string> = {
   comments: '作者补充 Comment 已变化',
   fusion: '融合决定已变化',
   negativePreferences: '否定偏好已变化',
+  readinessConflicts: '立项冲突已变化',
   model: '访谈模型或缓存 lineage 已变化',
 }
 
@@ -202,8 +296,8 @@ function basisChanges(
 ): FoundationBasisChangeV1[] {
   if (previous.fingerprint === current.fingerprint) return []
   const changes = FOUNDATION_BASIS_COMPONENT_KEYS.flatMap((component) => {
-    const previousHash = previous.components[component]
-    const currentHash = current.components[component]
+    const previousHash = previous.components[component] ?? FOUNDATION_BASIS_HASH_UNKNOWN
+    const currentHash = current.components[component] ?? FOUNDATION_BASIS_HASH_UNKNOWN
     if (previousHash === currentHash) return []
     return [{
       id: `${component}:${currentHash.slice(0, 16)}`,
@@ -284,9 +378,15 @@ export function reconcileFoundationBriefLifecycle(session: Session): FoundationI
     ? basisChanges(activeConfirmation.confirmedAgainst, liveBasis)
     : []
   const commentGate = currentCommentGate(interview, displayArtifact)
+  const weakLinkDispositions = [...(previousLifecycle?.weakLinkDispositions ?? [])]
+  const weakLinkGate = currentWeakLinkGate(displayArtifact, weakLinkDispositions)
   const operation = previousLifecycle?.operation ?? { kind: 'idle' as const }
   const adoptable = freshness === 'fresh'
     && commentGate.kind === 'clear'
+    && weakLinkGate.kind === 'clear'
+    // A force-generated V3 Brief can still be useful as a preview, but it
+    // cannot become canonical until all required decisions are resolved.
+    && !hasUnresolvedV3Decisions(displayArtifact)
     && operation.kind !== 'generating'
     && !hasReadyDistinctCandidate
   const lifecycle: FoundationBriefLifecycleV1 = {
@@ -295,6 +395,7 @@ export function reconcileFoundationBriefLifecycle(session: Session): FoundationI
     artifacts,
     ...(candidateRef ? { candidateRef } : {}),
     confirmations,
+    weakLinkDispositions,
     ...(activeConfirmationId ? { activeConfirmationId } : {}),
     ...(previousLifecycle?.lastConfirmationOperation
       ? { lastConfirmationOperation: previousLifecycle.lastConfirmationOperation }
@@ -308,7 +409,10 @@ export function reconcileFoundationBriefLifecycle(session: Session): FoundationI
       candidateState,
       adoptable,
       commentGate,
+      weakLinkGate,
       staleChanges,
+      ...(activeArtifact ? { confirmedBriefRef: activeArtifact.ref } : {}),
+      ...(candidateArtifact ? { candidateBriefRef: candidateArtifact.ref } : {}),
       ...(displayArtifact ? { displayBriefRef: displayArtifact.ref } : {}),
       ...(activeConfirmation ? { activeConfirmation } : {}),
     },
@@ -342,6 +446,12 @@ export function addFoundationBriefConfirmation(
     previousConfirmationId: string | null
   },
 ): FoundationInterviewV3 {
+  const confirmedArtifact = artifactForRef(interview.briefLifecycle.artifacts, input.briefRef)
+  const commentGate = currentCommentGate(interview, confirmedArtifact)
+  const weakLinkGate = currentWeakLinkGate(
+    confirmedArtifact,
+    interview.briefLifecycle.weakLinkDispositions,
+  )
   const confirmation: FoundationBriefConfirmationV1 = {
     version: 1,
     confirmationId: genId('foundation-confirmation'),
@@ -370,11 +480,49 @@ export function addFoundationBriefConfirmation(
         ...interview.briefLifecycle.view,
         phase: 'confirmed',
         freshness: 'fresh',
-        adoptable: interview.briefLifecycle.view.commentGate.kind === 'clear',
+        adoptable: commentGate.kind === 'clear'
+          && weakLinkGate.kind === 'clear'
+          && !hasUnresolvedV3Decisions(confirmedArtifact),
+        commentGate,
+        weakLinkGate,
         staleChanges: [],
         activeConfirmation: confirmation,
         displayBriefRef: input.briefRef,
       },
+    },
+  }
+}
+
+/**
+ * Weak-link review is intentionally stored beside the immutable Brief artifact,
+ * rather than rewriting model-derived synthesis. Revisions remain audit-visible
+ * but only an explicit risk/non-blocking disposition clears the gate.
+ */
+export function addFoundationWeakLinkDisposition(
+  interview: FoundationInterviewV3,
+  input: {
+    briefRef: FoundationBriefRefV1
+    weakLinkId: string
+    disposition: FoundationWeakLinkDispositionV1['disposition']
+    note?: string
+  },
+): FoundationInterviewV3 {
+  const entry: FoundationWeakLinkDispositionV1 = {
+    version: 1,
+    briefRef: input.briefRef,
+    weakLinkId: input.weakLinkId,
+    disposition: input.disposition,
+    ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+    disposedAt: nowIso(),
+  }
+  return {
+    ...interview,
+    briefLifecycle: {
+      ...interview.briefLifecycle,
+      weakLinkDispositions: [
+        ...interview.briefLifecycle.weakLinkDispositions,
+        entry,
+      ],
     },
   }
 }

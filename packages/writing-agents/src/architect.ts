@@ -90,6 +90,288 @@ import {
 
 export type ArchitectFoundationVersion = 1 | 2;
 
+/**
+ * Structured Foundation Brief handoff. This deliberately lives beside the
+ * Architect input rather than importing desktop session types: Architect sees
+ * only a transport-safe contract, not the mutable interview state.
+ */
+export type FoundationContractDecisionRef =
+  | { readonly kind: 'anchor'; readonly key: string }
+  | { readonly kind: 'supplemental'; readonly id: string };
+
+export interface FoundationContractCard {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  readonly consequence?: string;
+  readonly slotId?: string;
+}
+
+export interface FoundationContractFusionProvenance {
+  readonly generation: number;
+  readonly sourceOptions: FoundationContractCard[];
+  readonly strategy: string;
+  readonly instruction?: string;
+}
+
+export interface FoundationContractDecision {
+  readonly ref: FoundationContractDecisionRef;
+  readonly label: string;
+  /**
+   * Skipped remains readable for persisted legacy contracts. New contract
+   * creation excludes it and the prompt serializer removes it at runtime.
+   */
+  readonly status: 'answered' | 'custom' | 'na' | 'skipped';
+  readonly option?: FoundationContractCard;
+  readonly customText?: string;
+  readonly fusion?: FoundationContractFusionProvenance;
+}
+
+export interface FoundationContractSupplement {
+  readonly decisionRef: FoundationContractDecisionRef;
+  readonly text: string;
+  readonly status: 'self_contained' | 'grounded';
+  readonly evidenceRefs: Array<{
+    readonly artifactId: string;
+    readonly revision: number;
+    readonly contentHash: string;
+    readonly excerptHash: string;
+  }>;
+}
+
+export interface FoundationContractDerivedClaim {
+  readonly text: string;
+  readonly decisionRefs: FoundationContractDecisionRef[];
+}
+
+export interface FoundationContractAcceptedRisk {
+  readonly id: string;
+  readonly kind:
+    | 'contradiction'
+    | 'unsupported_bridge'
+    | 'serialization_gap'
+    | 'terminal_gap';
+  readonly statement: string;
+  readonly decisionRefs: FoundationContractDecisionRef[];
+  readonly severity: 'watch' | 'blocking';
+  readonly missingInformation?: string;
+  readonly disposition: {
+    readonly kind: 'accept_risk';
+    readonly note?: string;
+    readonly disposedAt: string;
+  };
+}
+
+export interface FoundationContractV1 {
+  readonly version: 1;
+  readonly canonicalDecisions: FoundationContractDecision[];
+  readonly groundedSupplements: FoundationContractSupplement[];
+  readonly derivedSynthesis: {
+    readonly projectDefinition: FoundationContractDerivedClaim;
+    readonly coherenceClaims: FoundationContractDerivedClaim[];
+    readonly serializationLogic: {
+      readonly repeatableLoop: FoundationContractDerivedClaim;
+      readonly escalationPath: FoundationContractDerivedClaim;
+      readonly oppositionPressure?: FoundationContractDerivedClaim;
+      readonly costPropagation?: FoundationContractDerivedClaim;
+    };
+    readonly terminalPromise: FoundationContractDerivedClaim;
+  };
+  readonly acceptedRisks: FoundationContractAcceptedRisk[];
+  readonly negativePreferences: string[];
+  readonly unresolved: string[];
+  readonly provenance: {
+    readonly briefId: string;
+    readonly revision: number;
+    /** Exact Foundation Brief artifact hash paired with this contract. */
+    readonly contentHash: string;
+    readonly basisFingerprint: string;
+    readonly createdAt: string;
+  };
+}
+
+/**
+ * Treat Foundation transport data as untrusted at the final prompt boundary.
+ * In particular, older persisted contracts may still carry an
+ * `excerptSnapshot` despite the current type; serialize only the canonical
+ * contract shape and audit hashes, never unknown evidence fields.
+ */
+function foundationContractPromptPayload(contract: FoundationContractV1) {
+  const decisionKey = (ref: FoundationContractDecisionRef) =>
+    ref.kind === "anchor" ? "anchor:" + ref.key : "supplemental:" + ref.id;
+  // Runtime persisted contracts can predate the narrowed type. Drop a skipped
+  // supplemental prompt outright, together with any dependent transport data,
+  // rather than letting its model-authored question text regain canon status.
+  const persistedCanonicalDecisions = contract.canonicalDecisions
+    .filter((value) =>
+      value.status === "answered" || value.status === "custom" || value.status === "na");
+  const knownSupplementalIds = new Set(
+    contract.canonicalDecisions.flatMap((value) =>
+      value.ref.kind === "supplemental" ? [value.ref.id] : []),
+  );
+  const supplementalAliases = new Map<string, string>();
+  let supplementalOrdinal = 0;
+  for (const decision of persistedCanonicalDecisions) {
+    if (decision.ref.kind !== "supplemental" || supplementalAliases.has(decision.ref.id)) {
+      continue;
+    }
+    supplementalOrdinal += 1;
+    supplementalAliases.set(
+      decision.ref.id,
+      "supplemental-" + String(supplementalOrdinal).padStart(2, "0"),
+    );
+  }
+  const decisionRef = (ref: FoundationContractDecisionRef) => {
+    if (ref.kind === "anchor") return { kind: "anchor" as const, key: ref.key };
+    const alias = supplementalAliases.get(ref.id);
+    if (!alias) {
+      throw new Error("Foundation Contract prompt cannot route an unknown supplemental decision");
+    }
+    return { kind: "supplemental" as const, id: alias };
+  };
+  const card = (value: FoundationContractCard) => ({
+    label: value.label,
+    description: value.description,
+    ...(value.consequence ? { consequence: value.consequence } : {}),
+  });
+  const fusion = (value: FoundationContractFusionProvenance) => ({
+    generation: value.generation,
+    sourceOptions: value.sourceOptions.map(card),
+    strategy: value.strategy,
+    ...(value.instruction ? { instruction: value.instruction } : {}),
+  });
+  const decision = (value: FoundationContractDecision) => {
+    const isAnswered = value.status === "answered";
+    const isCustom = value.status === "custom";
+    const ref = decisionRef(value.ref);
+    return {
+      ref,
+      // Persisted pre-isolation contracts used model-authored supplemental
+      // question wording as the decision label. The prompt needs only a stable
+      // host label for that Canon decision, never the question text itself.
+      label: ref.kind === "supplemental"
+        ? "补充决定 " + ref.id.slice("supplemental-".length)
+        : value.label,
+      status: value.status,
+      ...(isAnswered && value.option ? { option: card(value.option) } : {}),
+      ...(isCustom && value.customText ? { customText: value.customText } : {}),
+      ...(isAnswered && value.fusion ? { fusion: fusion(value.fusion) } : {}),
+    };
+  };
+  const canonicalDecisions = persistedCanonicalDecisions.map(decision);
+  const canonicalDecisionKeys = new Set(
+    persistedCanonicalDecisions.map((value) => decisionKey(value.ref)),
+  );
+  const canonicalSupplementDecisionKeys = new Set(
+    persistedCanonicalDecisions
+      .filter((value) => value.status !== "na")
+      .map((value) => decisionKey(value.ref)),
+  );
+  const hasCanonicalRefs = (refs: readonly FoundationContractDecisionRef[]) =>
+    refs.every((ref) => canonicalDecisionKeys.has(decisionKey(ref)));
+  const claim = (value: FoundationContractDerivedClaim) => ({
+    text: value.text,
+    decisionRefs: value.decisionRefs.map(decisionRef),
+  });
+  const safeClaim = (value: FoundationContractDerivedClaim) =>
+    hasCanonicalRefs(value.decisionRefs) ? claim(value) : undefined;
+  const projectDefinition = safeClaim(contract.derivedSynthesis.projectDefinition);
+  const repeatableLoop = safeClaim(contract.derivedSynthesis.serializationLogic.repeatableLoop);
+  const escalationPath = safeClaim(contract.derivedSynthesis.serializationLogic.escalationPath);
+  const oppositionPressure = contract.derivedSynthesis.serializationLogic.oppositionPressure
+    ? safeClaim(contract.derivedSynthesis.serializationLogic.oppositionPressure)
+    : undefined;
+  const costPropagation = contract.derivedSynthesis.serializationLogic.costPropagation
+    ? safeClaim(contract.derivedSynthesis.serializationLogic.costPropagation)
+    : undefined;
+  const terminalPromise = safeClaim(contract.derivedSynthesis.terminalPromise);
+  const anonymousSupplementalAliases = new Map<string, string>();
+  const anonymousSupplementalAlias = (rawId: string): string => {
+    const existing = anonymousSupplementalAliases.get(rawId);
+    if (existing) return existing;
+    const alias = "supplemental-unresolved-"
+      + String(anonymousSupplementalAliases.size + 1).padStart(2, "0");
+    anonymousSupplementalAliases.set(rawId, alias);
+    return alias;
+  };
+  const unresolved = contract.unresolved.map((value) => {
+    const isSupplementalComment = value.startsWith("supplemental:");
+    const rawId = isSupplementalComment
+      ? value.slice("supplemental:".length)
+      : value;
+    const alias = supplementalAliases.get(rawId);
+    if (alias) return isSupplementalComment ? "supplemental:" + alias : alias;
+    // Legacy contracts can retain a skipped supplemental identifier in
+    // unresolved. It is not canonical, so give it a deterministic host alias
+    // rather than relaying its model-authored ID to Architect.
+    if (isSupplementalComment || knownSupplementalIds.has(rawId)) {
+      return anonymousSupplementalAlias(rawId);
+    }
+    return value;
+  });
+  return {
+    version: contract.version,
+    canonicalDecisions,
+    groundedSupplements: contract.groundedSupplements
+      .filter((supplement) =>
+        canonicalSupplementDecisionKeys.has(decisionKey(supplement.decisionRef)))
+      .map((supplement) => ({
+      decisionRef: decisionRef(supplement.decisionRef),
+      text: supplement.text,
+      status: supplement.status,
+      evidenceRefs: supplement.evidenceRefs.map((evidence) => ({
+        artifactId: evidence.artifactId,
+        revision: evidence.revision,
+        contentHash: evidence.contentHash,
+        excerptHash: evidence.excerptHash,
+      })),
+      })),
+    derivedSynthesis: {
+      ...(projectDefinition ? { projectDefinition } : {}),
+      coherenceClaims: contract.derivedSynthesis.coherenceClaims
+        .flatMap((value) => {
+          const safe = safeClaim(value);
+          return safe ? [safe] : [];
+        }),
+      serializationLogic: {
+        ...(repeatableLoop ? { repeatableLoop } : {}),
+        ...(escalationPath ? { escalationPath } : {}),
+        ...(oppositionPressure
+          ? { oppositionPressure }
+          : {}),
+        ...(costPropagation
+          ? { costPropagation }
+          : {}),
+      },
+      ...(terminalPromise ? { terminalPromise } : {}),
+    },
+    acceptedRisks: contract.acceptedRisks
+      .filter((risk) => hasCanonicalRefs(risk.decisionRefs))
+      .map((risk) => ({
+      id: risk.id,
+      kind: risk.kind,
+      statement: risk.statement,
+      decisionRefs: risk.decisionRefs.map(decisionRef),
+      severity: risk.severity,
+      ...(risk.missingInformation ? { missingInformation: risk.missingInformation } : {}),
+      disposition: {
+        kind: risk.disposition.kind,
+        ...(risk.disposition.note ? { note: risk.disposition.note } : {}),
+        disposedAt: risk.disposition.disposedAt,
+      },
+      })),
+    negativePreferences: [...contract.negativePreferences],
+    unresolved,
+    provenance: {
+      briefId: contract.provenance.briefId,
+      revision: contract.provenance.revision,
+      contentHash: contract.provenance.contentHash,
+      basisFingerprint: contract.provenance.basisFingerprint,
+      createdAt: contract.provenance.createdAt,
+    },
+  };
+}
+
 export interface ArchitectInput {
   readonly bookTitle: string;
   readonly genre: string;
@@ -97,6 +379,11 @@ export interface ArchitectInput {
   readonly targetChapters: number;
   readonly chapterWordCount: number;
   readonly brief?: string;
+  /**
+   * V3 Foundation Brief handoff. When provided, it supersedes the legacy
+   * rendered `brief` string as Architect's canonical upstream contract.
+   */
+  readonly foundationContract?: FoundationContractV1;
   /** Author-written public synopsis seed; a high-priority creative reference. */
   readonly synopsis?: string;
   readonly reviewFeedback?: string;
@@ -754,7 +1041,14 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
     if (version === 2) {
       lines.push(`- foundationVersion：2`);
     }
-    if (input.brief) {
+    if (input.foundationContract) {
+      lines.push(
+        ``,
+        `## Foundation Contract（作者确认的结构化上游约束）`,
+        `canonicalDecisions 和 groundedSupplements 是唯一可直接当作 canon 的 Foundation 输入。derivedSynthesis 只能作为有 decisionRefs 的推导方向，不能创造 canon、补全来源事实或覆盖任何决定/补充。evidenceRefs 与 provenance 只用于可追溯性，绝不是可路由的来源文本。acceptedRisks 是作者明确接受的边界，不是待补全的设定。`,
+        `<foundation_contract>${JSON.stringify(foundationContractPromptPayload(input.foundationContract))}</foundation_contract>`,
+      );
+    } else if (input.brief) {
       lines.push(``, `## 创作 brief`, input.brief);
     }
     if (input.synopsis) {

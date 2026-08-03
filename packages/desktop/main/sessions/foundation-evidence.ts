@@ -17,6 +17,12 @@ import { FOUNDATION_BASIS_COMPONENT_KEYS } from '../../shared/session'
 import { messageContentForModel } from '../oracle/oracle-context'
 import { foldEditorAttachments } from './fold-attachments'
 
+/** Keep retrieval turns useful without letting a single tool call consume the prompt. */
+export const FOUNDATION_EVIDENCE_QUERY_MAX_HITS = 8
+export const FOUNDATION_EVIDENCE_READ_MAX_ARTIFACTS = 8
+export const FOUNDATION_EVIDENCE_QUERY_EXCERPT_CHARS = 480
+export const FOUNDATION_EVIDENCE_READ_EXCERPT_CHARS = 1_200
+
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
   if (value !== null && typeof value === 'object') {
@@ -229,6 +235,15 @@ export function archiveFoundationQuestion(
     const generation = fusion.generation
     if (generation) {
       for (const [index, candidate] of generation.candidates.entries()) {
+        // A pinned card can originate from a previous generation while the
+        // current draft has moved on. Archive the provenance attached to this
+        // exact candidate, never the current generation as a blanket proxy.
+        const provenance = generation.candidateProvenance?.[candidate.id] ?? {
+          generation: generation.generation,
+          sourceOptions: generation.sourceOptions,
+          strategy: generation.strategy,
+          ...(generation.instruction ? { instruction: generation.instruction } : {}),
+        }
         const card = appendFoundationEvidence(next, {
           kind: 'fusion_card',
           revision: generation.generation,
@@ -243,9 +258,7 @@ export function archiveFoundationQuestion(
             description: candidate.description,
             consequence: candidate.consequence,
             structureLabel: candidate.structureLabel,
-            sourceOptions: generation.sourceOptions,
-            strategy: generation.strategy,
-            instruction: generation.instruction,
+            fusionProvenance: provenance,
           }),
         })
         next = card.archive
@@ -439,6 +452,10 @@ export function foundationBriefBasisSnapshot(
     comments: basisHash(comments),
     fusion: basisHash(fusion),
     negativePreferences: basisHash(interview.negativePreferences),
+    readinessConflicts: basisHash({
+      conflicts: interview.readinessConflicts ?? [],
+      basis: interview.readinessConflictsBasis ?? 'legacy-untrusted',
+    }),
     model: basisHash({ model: interview.model, cacheLineageId: interview.cacheLineageId }),
   }
   const fingerprint = basisHash({ interviewId: interview.id, components })
@@ -464,6 +481,8 @@ export interface FoundationEvidenceHit {
   readonly title?: string
   readonly anchorKey?: FoundationEvidenceArtifact['anchorKey']
   readonly excerpt: string
+  /** The returned excerpt was clipped to the evidence-tool budget. */
+  readonly truncated?: boolean
   readonly ref: FoundationEvidenceRef
 }
 
@@ -496,7 +515,11 @@ export function isExternalFoundationCommentEvidence(
   return true
 }
 
-function evidenceHit(artifact: FoundationEvidenceArtifact, excerpt: string): FoundationEvidenceHit {
+function evidenceHit(
+  artifact: FoundationEvidenceArtifact,
+  excerpt: string,
+  truncated = false,
+): FoundationEvidenceHit {
   return {
     artifactId: artifact.artifactId,
     sequence: artifact.sequence,
@@ -507,21 +530,32 @@ function evidenceHit(artifact: FoundationEvidenceArtifact, excerpt: string): Fou
     ...(artifact.title ? { title: artifact.title } : {}),
     ...(artifact.anchorKey ? { anchorKey: artifact.anchorKey } : {}),
     excerpt,
+    ...(truncated ? { truncated: true } : {}),
     ref: {
       artifactId: artifact.artifactId,
       revision: artifact.revision,
       contentHash: artifact.contentHash,
       excerptHash: foundationExcerptHash(excerpt),
+      excerptSnapshot: excerpt,
     },
   }
 }
 
-function matchingExcerpt(content: string, query: string): string {
+function matchingExcerpt(
+  content: string,
+  query: string,
+): { excerpt: string; truncated: boolean } {
   const normalized = content.toLocaleLowerCase()
   const index = normalized.indexOf(query.toLocaleLowerCase())
-  if (index < 0) return content.slice(0, 480)
+  if (index < 0) {
+    return {
+      excerpt: content.slice(0, FOUNDATION_EVIDENCE_QUERY_EXCERPT_CHARS),
+      truncated: content.length > FOUNDATION_EVIDENCE_QUERY_EXCERPT_CHARS,
+    }
+  }
   const start = Math.max(0, index - 160)
-  return content.slice(start, start + 480)
+  const excerpt = content.slice(start, start + FOUNDATION_EVIDENCE_QUERY_EXCERPT_CHARS)
+  return { excerpt, truncated: start + excerpt.length < content.length }
 }
 
 export function queryFoundationEvidence(
@@ -537,7 +571,7 @@ export function queryFoundationEvidence(
   },
 ): { hits: FoundationEvidenceHit[]; nextCursor?: number } {
   const query = input.query?.trim() ?? ''
-  const limit = Math.max(1, Math.min(input.limit ?? 8, 12))
+  const limit = Math.max(1, Math.min(input.limit ?? FOUNDATION_EVIDENCE_QUERY_MAX_HITS, FOUNDATION_EVIDENCE_QUERY_MAX_HITS))
   const cursor = Math.max(0, input.cursor ?? 0)
   const filtered = archive.artifacts
     .filter((artifact) => !input.kinds?.length || input.kinds.includes(artifact.kind))
@@ -548,7 +582,10 @@ export function queryFoundationEvidence(
     .sort((left, right) => query ? right.sequence - left.sequence : left.sequence - right.sequence)
   const page = filtered.slice(cursor, cursor + limit)
   return {
-    hits: page.map((artifact) => evidenceHit(artifact, matchingExcerpt(artifact.content, query))),
+    hits: page.map((artifact) => {
+      const excerpt = matchingExcerpt(artifact.content, query)
+      return evidenceHit(artifact, excerpt.excerpt, excerpt.truncated)
+    }),
     ...(cursor + page.length < filtered.length ? { nextCursor: cursor + page.length } : {}),
   }
 }
@@ -557,18 +594,33 @@ export function readFoundationEvidence(
   archive: FoundationEvidenceArchiveV1,
   artifactIds: readonly string[],
 ): FoundationEvidenceHit[] {
-  const requested = new Set(artifactIds.slice(0, 12))
+  const requested = new Set(artifactIds.slice(0, FOUNDATION_EVIDENCE_READ_MAX_ARTIFACTS))
   return archive.artifacts
     .filter((artifact) => requested.has(artifact.artifactId))
-    .map((artifact) => evidenceHit(artifact, artifact.content))
+    .map((artifact) => evidenceHit(
+      artifact,
+      artifact.content.slice(0, FOUNDATION_EVIDENCE_READ_EXCERPT_CHARS),
+      artifact.content.length > FOUNDATION_EVIDENCE_READ_EXCERPT_CHARS,
+    ))
 }
 
 export function validateFoundationEvidenceRef(
   archive: FoundationEvidenceArchiveV1,
   ref: FoundationEvidenceRef,
   disclosedRefs: ReadonlySet<string>,
+  options: { requireExcerptSnapshot?: boolean } = {},
 ): boolean {
   if (!disclosedRefs.has(`${ref.artifactId}:${ref.excerptHash}`)) return false
   const artifact = archive.artifacts.find((candidate) => candidate.artifactId === ref.artifactId)
-  return artifact?.revision === ref.revision && artifact.contentHash === ref.contentHash
+  if (!artifact || artifact.revision !== ref.revision || artifact.contentHash !== ref.contentHash) {
+    return false
+  }
+  if (options.requireExcerptSnapshot && !ref.excerptSnapshot) return false
+  if (ref.excerptSnapshot !== undefined) {
+    if (
+      foundationExcerptHash(ref.excerptSnapshot) !== ref.excerptHash
+      || !artifact.content.includes(ref.excerptSnapshot)
+    ) return false
+  }
+  return true
 }

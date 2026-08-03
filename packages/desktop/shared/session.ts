@@ -335,6 +335,7 @@ export interface FoundationEvidenceRef {
   readonly revision: number
   readonly contentHash: string
   readonly excerptHash: string
+  readonly excerptSnapshot?: string
 }
 
 export type FoundationCommentResolutionStatus =
@@ -359,6 +360,46 @@ export interface FoundationCommentResolution {
     readonly modelSlug: string
     readonly cacheLineageId: string
   }
+}
+
+export type FoundationDecisionRef =
+  | { readonly kind: 'anchor'; readonly key: FoundationAnchorKey }
+  | { readonly kind: 'supplemental'; readonly id: string }
+
+export interface DerivedClaim {
+  readonly text: string
+  readonly decisionRefs: FoundationDecisionRef[]
+}
+
+export type FoundationWeakLinkDisposition =
+  | 'revise'
+  | 'accept_risk'
+  | 'mark_non_blocking'
+
+export interface FoundationWeakLink {
+  readonly id: string
+  readonly kind:
+    | 'contradiction'
+    | 'unsupported_bridge'
+    | 'serialization_gap'
+    | 'terminal_gap'
+  readonly statement: string
+  readonly decisionRefs: FoundationDecisionRef[]
+  readonly severity: 'watch' | 'blocking'
+  readonly missingInformation?: string | undefined
+}
+
+export interface FoundationSynthesisV1 {
+  readonly projectDefinition: DerivedClaim
+  readonly coherenceClaims: DerivedClaim[]
+  readonly serializationLogic: {
+    readonly repeatableLoop: DerivedClaim
+    readonly escalationPath: DerivedClaim
+    readonly oppositionPressure?: DerivedClaim | undefined
+    readonly costPropagation?: DerivedClaim | undefined
+  }
+  readonly terminalPromise: DerivedClaim
+  readonly weakLinks: FoundationWeakLink[]
 }
 
 export interface FoundationBriefAnchor {
@@ -406,6 +447,51 @@ export interface FoundationBriefV2 extends FoundationBriefV1 {
   readonly unresolvedCommentIds: string[]
 }
 
+export interface FoundationBriefAnchorV3 {
+  readonly key: FoundationAnchorKey
+  readonly label: string
+  readonly status: 'answered' | 'custom' | 'na'
+  readonly option?: AskQuestionOption
+  readonly customText?: string
+  readonly fusion?: FoundationFusionProvenance
+  readonly commentResolution?: FoundationCommentResolution
+}
+
+export interface FoundationBriefSupplementalV3 {
+  readonly id: string
+  readonly question: string
+  readonly status: FoundationSupplementalStatus
+  readonly option?: AskQuestionOption
+  readonly customText?: string
+  readonly fusion?: FoundationFusionProvenance
+  readonly commentResolution?: FoundationCommentResolution
+}
+
+export interface FoundationBriefV3 {
+  readonly version: 3
+  readonly createdAt: string
+  readonly briefId: string
+  readonly revision: number
+  readonly basisFingerprint: string
+  readonly reviewState: 'ready' | 'needs_review'
+  readonly unresolvedCommentIds: string[]
+  readonly anchors: FoundationBriefAnchorV3[]
+  readonly supplementalQuestions?: FoundationBriefSupplementalV3[]
+  readonly negativePreferences: string[]
+  readonly unresolved: FoundationAnchorKey[]
+  readonly synthesis: FoundationSynthesisV1
+}
+
+export type FoundationBrief = FoundationBriefV1 | FoundationBriefV3
+
+export function isFoundationBriefV3(
+  brief: FoundationBrief,
+): brief is FoundationBriefV3 {
+  return brief.version === 3
+}
+
+export type FoundationBriefRevision = FoundationBriefV2 | FoundationBriefV3
+
 export const FOUNDATION_BASIS_COMPONENT_KEYS = [
   'messages',
   'activeVersions',
@@ -414,17 +500,35 @@ export const FOUNDATION_BASIS_COMPONENT_KEYS = [
   'comments',
   'fusion',
   'negativePreferences',
+  'readinessConflicts',
   'model',
 ] as const
 
+/**
+ * Persisted sentinel for a basis component that did not exist in an older
+ * checkpoint. Producers and validators must share this value: it is neither a
+ * content hash nor permission to accept arbitrary strings.
+ */
+export const FOUNDATION_BASIS_HASH_UNKNOWN = 'legacy-unknown' as const
+
 export type FoundationBasisComponentKey = typeof FOUNDATION_BASIS_COMPONENT_KEYS[number]
+
+/**
+ * Older persisted V1 snapshots predate the `readinessConflicts` component.
+ * New snapshots always write it, while this optional shape keeps legacy JSON
+ * readable long enough for normalization to install its `legacy-unknown`
+ * sentinel and force a safe reconciliation.
+ */
+export type FoundationBasisComponentsV1 =
+  & Record<Exclude<FoundationBasisComponentKey, 'readinessConflicts'>, string>
+  & Partial<Record<'readinessConflicts', string>>
 
 export interface FoundationBasisSnapshotV1 {
   readonly version: 1
   readonly revision: number
   readonly fingerprint: string
   readonly capturedAt: string
-  readonly components: Record<FoundationBasisComponentKey, string>
+  readonly components: FoundationBasisComponentsV1
 }
 
 export interface FoundationBasisChangeV1 {
@@ -441,6 +545,15 @@ export interface FoundationBriefRefV1 {
   readonly contentHash: string
 }
 
+export interface FoundationWeakLinkDispositionV1 {
+  readonly version: 1
+  readonly briefRef: FoundationBriefRefV1
+  readonly weakLinkId: string
+  readonly disposition: FoundationWeakLinkDisposition
+  readonly note?: string
+  readonly disposedAt: string
+}
+
 export interface FoundationBriefArtifactV1 {
   readonly version: 1
   readonly ref: FoundationBriefRefV1
@@ -448,7 +561,7 @@ export interface FoundationBriefArtifactV1 {
   readonly generatedAgainstFingerprint: string
   readonly generatedAgainst?: FoundationBasisSnapshotV1
   readonly legacyVerification?: 'verified' | 'unverified'
-  readonly brief: FoundationBriefV1
+  readonly brief: FoundationBrief
 }
 
 export type FoundationBriefConfirmationMode =
@@ -494,13 +607,20 @@ export type FoundationCommentGateV1 =
   | { readonly kind: 'needs_resolution'; readonly commentIds: string[] }
   | { readonly kind: 'unresolved'; readonly commentIds: string[] }
 
+export type FoundationWeakLinkGateV1 =
+  | { readonly kind: 'clear'; readonly weakLinkIds: string[] }
+  | { readonly kind: 'needs_disposition'; readonly weakLinkIds: string[] }
+
 export interface FoundationBriefLifecycleViewV1 {
   readonly phase: 'none' | 'candidate' | 'confirmed'
   readonly freshness: 'none' | 'unconfirmed' | 'fresh' | 'stale'
   readonly candidateState: 'none' | 'ready' | 'stale'
   readonly adoptable: boolean
   readonly commentGate: FoundationCommentGateV1
+  readonly weakLinkGate: FoundationWeakLinkGateV1
   readonly staleChanges: FoundationBasisChangeV1[]
+  readonly confirmedBriefRef?: FoundationBriefRefV1
+  readonly candidateBriefRef?: FoundationBriefRefV1
   readonly displayBriefRef?: FoundationBriefRefV1
   readonly activeConfirmation?: FoundationBriefConfirmationV1
 }
@@ -511,6 +631,7 @@ export interface FoundationBriefLifecycleV1 {
   readonly artifacts: FoundationBriefArtifactV1[]
   readonly candidateRef?: FoundationBriefRefV1
   readonly confirmations: FoundationBriefConfirmationV1[]
+  readonly weakLinkDispositions: FoundationWeakLinkDispositionV1[]
   readonly activeConfirmationId?: string
   /** Durable idempotency receipt for the most recent confirm/carry command. */
   readonly lastConfirmationOperation?: FoundationBriefConfirmationReceiptV1
@@ -578,10 +699,17 @@ export interface FoundationInterviewV1 {
     readonly revision: number
   }
   readonly readinessRationale?: string
-  readonly briefDraft?: FoundationBriefV1
-  readonly confirmedBrief?: FoundationBriefV1
+  readonly readinessConflicts?: string[]
+  /**
+   * V3 only promotes readiness conflicts into its derived review layer when
+   * they were generated from the canonical ledger rather than raw source
+   * material. Older sessions deliberately omit this marker.
+   */
+  readonly readinessConflictsBasis?: 'canonical_ledger'
+  readonly briefDraft?: FoundationBrief
+  readonly confirmedBrief?: FoundationBrief
   readonly evidenceArchive?: FoundationEvidenceArchiveV1
-  readonly briefHistory?: FoundationBriefV2[]
+  readonly briefHistory?: FoundationBriefRevision[]
   readonly briefLifecycle?: FoundationBriefLifecycleV1
   readonly error?: string
   readonly createdAt: string
@@ -602,7 +730,7 @@ export interface FoundationInterviewV3 extends Omit<
 > {
   readonly version: 3
   readonly evidenceArchive: FoundationEvidenceArchiveV1
-  readonly briefHistory: FoundationBriefV2[]
+  readonly briefHistory: FoundationBriefRevision[]
   readonly briefLifecycle: FoundationBriefLifecycleV1
 }
 
@@ -647,6 +775,19 @@ export interface ChatMessage {
   error?: string
 }
 
+export interface FoundationRecoveryStateV1 {
+  readonly version: 1
+  readonly reason: 'validation_failed'
+  readonly quarantinedAt: string
+  /**
+   * `verified` means Main has an immutable, digest-checked recovery envelope.
+   * `unavailable` keeps the session read-only until the author explicitly
+   * restarts Foundation, so an ordinary chat write cannot destroy the raw data.
+   */
+  readonly backupStatus: 'verified' | 'unavailable'
+  readonly recoveryId?: string
+}
+
 export interface SessionEvent {
   /** genId('evt') */
   id: string
@@ -683,6 +824,8 @@ export interface Session {
   activeVersionByGroup?: Record<string, number>
   /** Scratch-only persisted Ask/Grill checkpoint. Optional for legacy sessions. */
   foundationInterview?: FoundationInterviewV1
+  /** Main-owned quarantine identity. Never contains or accepts a filesystem path. */
+  foundationRecovery?: FoundationRecoveryStateV1
   /** Foundation subtree was quarantined while the Scratch transcript remained readable. */
   foundationRecoveryError?: string
   pinned?: boolean

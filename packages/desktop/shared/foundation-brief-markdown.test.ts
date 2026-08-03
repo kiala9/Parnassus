@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import type { FoundationBriefV1 } from './session'
-import { renderFoundationBriefMarkdown } from './foundation-brief-markdown'
+import type {
+  FoundationBriefV1,
+  FoundationBriefV3,
+  FoundationWeakLinkDispositionV1,
+} from './session'
+import {
+  createFoundationContract,
+  renderFoundationBriefMarkdown,
+} from './foundation-brief-markdown'
 
 function baseBrief(): FoundationBriefV1 {
   return {
@@ -108,5 +115,225 @@ describe('renderFoundationBriefMarkdown', () => {
       }],
     }
     expect(renderFoundationBriefMarkdown(brief)).toContain('选择理由：调查味要重。')
+  })
+
+  it('projects V3 evidence to audit metadata before the Architect contract boundary', () => {
+    const rawExcerpt = 'SOURCE_ONLY_SENTINEL：神父在旧档案里藏着被抹去的神籍册。'
+    const skippedQuestion = 'SKIPPED_QUESTION_SENTINEL：既然神父保管注销册，该如何处置？'
+    const supplementalId = 'MODEL_SUPPLEMENT_ID_SENTINEL'
+    const optionId = 'MODEL_OPTION_ID_SENTINEL'
+    const slotId = 'MODEL_SLOT_ID_SENTINEL'
+    const fusionOptionId = 'MODEL_FUSION_OPTION_ID_SENTINEL'
+    const fusionSlotId = 'MODEL_FUSION_SLOT_ID_SENTINEL'
+    const skippedSupplementalId = 'MODEL_SKIPPED_SUPPLEMENT_ID_SENTINEL'
+    const brief: FoundationBriefV3 = {
+      version: 3,
+      briefId: 'brief-v3',
+      revision: 2,
+      basisFingerprint: 'basis-v3',
+      reviewState: 'needs_review',
+      unresolvedCommentIds: [`supplemental:${skippedSupplementalId}`],
+      createdAt: '2026-08-02T00:00:00.000Z',
+      anchors: [{
+        key: 'premise_hook',
+        label: '前提钩子',
+        status: 'custom',
+        customText: '神籍可以被注销。',
+        commentResolution: {
+          commentId: 'anchor:premise_hook',
+          commentHash: 'a'.repeat(64),
+          authorCommentRaw: '旧神父照旧追捕主角。',
+          status: 'grounded',
+          canonicalSupplement: '旧神父持续追捕主角。',
+          evidenceRefs: [{
+            artifactId: 'artifact-source-1',
+            revision: 1,
+            contentHash: 'b'.repeat(64),
+            excerptHash: 'c'.repeat(64),
+            excerptSnapshot: rawExcerpt,
+          }],
+          resolvedAt: '2026-08-02T00:00:01.000Z',
+          model: {
+            providerId: 'codex',
+            modelSlug: 'gpt-5.6',
+            cacheLineageId: 'cache-v3',
+          },
+        },
+      }],
+      supplementalQuestions: [{
+        id: supplementalId,
+        question: 'MODEL_SUPPLEMENT_QUESTION_SENTINEL：主角如何兑现注销誓言？',
+        status: 'answered',
+        option: {
+          id: optionId,
+          slotId,
+          label: '公开注销神籍',
+          description: '主角当众注销一名旧神的神籍。',
+          consequence: '旧神权会立刻组织反扑。',
+        },
+        fusion: {
+          generation: 2,
+          sourceOptions: [{
+            id: fusionOptionId,
+            slotId: fusionSlotId,
+            label: '公开仪式',
+            description: '让城民见证注销结果。',
+          }],
+          strategy: 'causal',
+        },
+        commentResolution: {
+          commentId: `supplemental:${supplementalId}`,
+          commentHash: 'f'.repeat(64),
+          authorCommentRaw: '主角要把公开仪式做成连载循环。',
+          status: 'self_contained',
+          canonicalSupplement: '每次公开注销都会迫使新的旧神权势力现身。',
+          evidenceRefs: [],
+          resolvedAt: '2026-08-02T00:00:01.000Z',
+          model: {
+            providerId: 'codex',
+            modelSlug: 'gpt-5.6',
+            cacheLineageId: 'cache-v3',
+          },
+        },
+      }, {
+        id: skippedSupplementalId,
+        question: skippedQuestion,
+        status: 'skipped',
+        commentResolution: {
+          commentId: `supplemental:${skippedSupplementalId}`,
+          commentHash: 'f'.repeat(64),
+          authorCommentRaw: 'SKIPPED_COMMENT_SENTINEL：沿用注销册设定。',
+          status: 'unresolved',
+          evidenceRefs: [],
+          unresolvedReason: 'SKIPPED_SUPPLEMENT_SENTINEL：神父保管注销册。',
+          resolvedAt: '2026-08-02T00:00:01.000Z',
+          model: {
+            providerId: 'codex',
+            modelSlug: 'gpt-5.6',
+            cacheLineageId: 'cache-v3',
+          },
+        },
+      }],
+      negativePreferences: [],
+      unresolved: [],
+      synthesis: {
+        projectDefinition: {
+          text: '以注销神籍挑战神权秩序。',
+          decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+        },
+        coherenceClaims: [{
+          text: '公开注销能把每次胜利转成下一轮反扑。',
+          decisionRefs: [{ kind: 'supplemental', id: supplementalId }],
+        }],
+        serializationLogic: {
+          repeatableLoop: {
+            text: '每次注销都会引发新的反扑。',
+            decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+          },
+          escalationPath: {
+            text: '注销对象逐步升级。',
+            decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+          },
+        },
+        terminalPromise: {
+          text: '主角最终决定是否保留神权。',
+          decisionRefs: [{ kind: 'supplemental', id: supplementalId }],
+        },
+        weakLinks: [{
+          id: 'risk-1',
+          kind: 'unsupported_bridge',
+          statement: '中段反扑层级尚未明确。',
+          decisionRefs: [{ kind: 'supplemental', id: supplementalId }],
+          severity: 'watch',
+        }],
+      },
+    }
+    const dispositions: FoundationWeakLinkDispositionV1[] = [{
+      version: 1,
+      briefRef: {
+        briefId: brief.briefId,
+        revision: brief.revision,
+        contentHash: 'd'.repeat(64),
+      },
+      weakLinkId: 'risk-1',
+      disposition: 'accept_risk',
+      disposedAt: '2026-08-02T00:00:02.000Z',
+    }, {
+      version: 1,
+      briefRef: {
+        briefId: brief.briefId,
+        revision: brief.revision,
+        contentHash: 'e'.repeat(64),
+      },
+      weakLinkId: 'risk-1',
+      disposition: 'accept_risk',
+      disposedAt: '2026-08-02T00:00:03.000Z',
+    }]
+
+    const contract = createFoundationContract(brief, dispositions, 'e'.repeat(64))
+
+    if (!contract) throw new Error('test fixture expects a V3 Foundation Contract')
+
+    expect(contract).toMatchObject({
+      provenance: {
+        briefId: 'brief-v3',
+        revision: 2,
+        contentHash: 'e'.repeat(64),
+      },
+      acceptedRisks: [{ id: 'risk-1' }],
+    })
+    const supplementalDecision = contract.canonicalDecisions.find(
+      (decision) => decision.ref.kind === 'supplemental',
+    )
+    expect(supplementalDecision).toMatchObject({
+      ref: { kind: 'supplemental', id: 'supplemental-01' },
+      option: {
+        id: 'supplemental-01-selected',
+        label: '公开注销神籍',
+      },
+      fusion: {
+        sourceOptions: [{ id: 'supplemental-01-fusion-source-01' }],
+      },
+    })
+    expect(supplementalDecision?.option).not.toHaveProperty('slotId')
+    expect(supplementalDecision?.fusion?.sourceOptions[0]).not.toHaveProperty('slotId')
+    expect(contract.groundedSupplements).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        decisionRef: { kind: 'anchor', key: 'premise_hook' },
+        evidenceRefs: [expect.objectContaining({
+          artifactId: 'artifact-source-1',
+          contentHash: 'b'.repeat(64),
+          excerptHash: 'c'.repeat(64),
+        })],
+      }),
+      expect.objectContaining({
+        decisionRef: { kind: 'supplemental', id: 'supplemental-01' },
+        text: '每次公开注销都会迫使新的旧神权势力现身。',
+      }),
+    ]))
+    expect(contract.derivedSynthesis.coherenceClaims).toEqual([
+      expect.objectContaining({
+        decisionRefs: [{ kind: 'supplemental', id: 'supplemental-01' }],
+      }),
+    ])
+    expect(contract.acceptedRisks).toEqual([
+      expect.objectContaining({
+        decisionRefs: [{ kind: 'supplemental', id: 'supplemental-01' }],
+      }),
+    ])
+    expect(contract.unresolved).toEqual(['supplemental-unresolved-01'])
+
+    const serializedContract = JSON.stringify(contract)
+    expect(serializedContract).not.toContain(rawExcerpt)
+    expect(serializedContract).not.toContain('excerptSnapshot')
+    expect(serializedContract).not.toContain(skippedQuestion)
+    expect(serializedContract).not.toContain('SKIPPED_SUPPLEMENT_SENTINEL')
+    expect(serializedContract).not.toContain(supplementalId)
+    expect(serializedContract).not.toContain(optionId)
+    expect(serializedContract).not.toContain(slotId)
+    expect(serializedContract).not.toContain(fusionOptionId)
+    expect(serializedContract).not.toContain(fusionSlotId)
+    expect(serializedContract).not.toContain(skippedSupplementalId)
+    expect(serializedContract).not.toContain('"slotId"')
   })
 })

@@ -641,6 +641,9 @@ export function CanvasView({
           session={sessionState.session}
           onAdopt={() => onAdopt(sessionState.session!)}
           onReview={() => setBriefReviewOpen(true)}
+          onRecoverFoundation={sessionState.recoverFoundation}
+          recoveryBusy={sessionState.sending}
+          recoveryActionError={sessionState.error}
         />
       )}
       {currentAsk ? (

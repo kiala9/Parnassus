@@ -392,6 +392,8 @@ export interface BookSummary {
   synopsisSource?: SynopsisVersionSource
   pendingSynopsisProposals?: number
   brief?: string
+  /** Structured Foundation Brief V3 handoff for Architect/Bible. */
+  foundationContract?: import('@muses/writing-agents').FoundationContractV1
   lastOpenedAt: string
   currentChapter: number | null
   currentPhase: string                       // PipelinePhase as string for IPC stability
@@ -1148,6 +1150,7 @@ export interface IpcRequest {
     synopsis?: string
     brief?: string
     foundationBriefRef?: FoundationBriefBookRef
+    foundationContract?: import('@muses/writing-agents').FoundationContractV1
   }
   'book:get-current': void
   'book:close': void
@@ -1382,6 +1385,12 @@ export interface IpcRequest {
     revision: number
     response: AskQuestionResponse
   }
+  'session:recover-foundation': {
+    sessionId: string
+    command:
+      | { kind: 'restore'; recoveryId: string }
+      | { kind: 'restart'; confirmed: true; expectedRecoveryId?: string }
+  }
   'foundation:command': {
     sessionId: string
     command:
@@ -1436,6 +1445,12 @@ export interface IpcRequest {
       | ({ kind: 'generate-brief' } & Partial<FoundationLifecycleExpectation>)
       | ({ kind: 'confirm-brief' } & FoundationLifecycleExpectation)
       | ({ kind: 'carry-forward-brief' } & FoundationLifecycleExpectation)
+      | ({
+          kind: 'dispose-weak-link'
+          weakLinkId: string
+          disposition: 'revise' | 'accept_risk' | 'mark_non_blocking'
+          note?: string
+        } & FoundationLifecycleExpectation)
       | {
           kind: 'switch-model'
           modelOverride: ModelOverrideKey
@@ -1876,6 +1891,7 @@ export interface IpcResponse {
   'session:read':             Session
   'session:append-message':   { userMsg: ChatMessage; assistantMsg: ChatMessage }
   'session:answer-question':  Session
+  'session:recover-foundation': Session
   'foundation:command':       Session
   'session:rewind-to':        SessionRef
   'session:regenerate-last':  { assistantMsg: ChatMessage }

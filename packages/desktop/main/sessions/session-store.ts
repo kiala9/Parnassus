@@ -8,13 +8,14 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { genId, nowIso } from '@muses/writing-core'
 import type {
   ChatMessage,
   ChatMessageMetadata,
   ChatSegment,
   FoundationInterviewV1,
+  FoundationRecoveryStateV1,
   Session,
   SessionEvent,
   SessionRef,
@@ -24,6 +25,27 @@ import { defaultPromptKeyFor } from './system-prompts'
 import { normalizeFoundationInterview } from './foundation-session-normalize'
 
 const SESSION_ID_PATTERN = /^session-[0-9a-z]+-[0-9a-z]+$/
+const RECOVERY_ID_PATTERN = /^[a-f0-9]{64}$/
+const FOUNDATION_RECOVERY_MESSAGE =
+  'Foundation 立项状态校验失败；原始状态已隔离，Scratch 对话仍可读取。'
+
+interface FoundationRecoveryEnvelopeV1 {
+  readonly version: 1
+  readonly recoveryId?: string
+  readonly quarantinedAt: string
+  readonly sourceSessionPath: string
+  readonly foundationInterview: unknown
+}
+
+interface VerifiedFoundationRecovery {
+  readonly state: FoundationRecoveryStateV1
+  readonly foundationInterview: FoundationInterviewV1
+}
+
+interface VerifiedFoundationRecoveryEnvelope {
+  readonly state: FoundationRecoveryStateV1
+  readonly foundationInterview: unknown
+}
 
 function assertValidSessionId(id: string): void {
   if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) {
@@ -351,9 +373,81 @@ export class SessionStore {
     this.mutateSession(input.id, input.scope, input.bookRoot, (session) => {
       if (input.interview) session.foundationInterview = input.interview
       else delete session.foundationInterview
+      delete session.foundationRecovery
       delete session.foundationRecoveryError
       session.updatedAt = new Date().toISOString()
     })
+  }
+
+  /**
+   * Restore only the quarantined Foundation subtree. The current transcript,
+   * title, events, and active message versions remain authoritative.
+   */
+  recoverFoundation(input: {
+    id: string
+    scope: SessionScope
+    bookRoot?: string
+    recoveryId: string
+  }): Session {
+    assertValidSessionId(input.id)
+    if (!RECOVERY_ID_PATTERN.test(input.recoveryId)) {
+      throw new Error('Foundation recovery identity is invalid')
+    }
+    const loc = this.locFrom(input)
+    const current = this.requireRead(loc)
+    if (current.foundationInterview && !current.foundationRecovery) return current
+    if (
+      current.foundationRecovery?.backupStatus !== 'verified'
+      || current.foundationRecovery.recoveryId !== input.recoveryId
+    ) {
+      throw new Error('Foundation recovery state has changed; reopen the session and try again')
+    }
+    const recovered = this.findVerifiedRecovery(this.pathFor(loc), input.recoveryId)
+    if (!recovered) {
+      throw new Error('Foundation recovery backup is missing or failed integrity validation')
+    }
+    const restored: Session = {
+      ...current,
+      foundationInterview: recovered.foundationInterview,
+      updatedAt: nowIso(),
+    }
+    delete restored.foundationRecovery
+    delete restored.foundationRecoveryError
+    this.writeFile(this.pathFor(loc), restored)
+    return this.requireRead(loc)
+  }
+
+  /**
+   * Explicitly abandon a quarantined checkpoint before starting a new Grill.
+   * Immutable recovery files are retained for forensic/manual recovery.
+   */
+  clearFoundationRecovery(input: {
+    id: string
+    scope: SessionScope
+    bookRoot?: string
+    expectedRecoveryId?: string
+  }): Session {
+    assertValidSessionId(input.id)
+    const loc = this.locFrom(input)
+    const current = this.requireRead(loc)
+    if (!current.foundationRecovery && !current.foundationRecoveryError) {
+      throw new Error('No Foundation recovery is pending for this session')
+    }
+    if (
+      input.expectedRecoveryId !== undefined
+      && current.foundationRecovery?.recoveryId !== input.expectedRecoveryId
+    ) {
+      throw new Error('Foundation recovery state has changed; reopen the session and try again')
+    }
+    delete current.foundationInterview
+    delete current.foundationRecovery
+    delete current.foundationRecoveryError
+    current.updatedAt = nowIso()
+    // Deliberately bypass writeBack: an unavailable backup makes ordinary
+    // mutations read-only, but this user-confirmed recovery operation is the
+    // one safe way to replace that state.
+    this.writeFile(this.pathFor(loc), current)
+    return current
   }
 
   finalizePendingAssistant(input: {
@@ -604,6 +698,9 @@ export class SessionStore {
     const dst = this.bookPath(input.bookRoot, input.id)
     const session = this.readFile(src)
     if (!session) throw new Error(`Cannot adopt missing scratch session ${input.id}`)
+    if (session.foundationRecovery || session.foundationRecoveryError) {
+      throw new Error('Cannot adopt a session while Foundation recovery is pending')
+    }
     session.bookId = input.bookId
     session.scope = 'book'
     session.systemPromptKey = defaultPromptKeyFor('book')
@@ -697,6 +794,11 @@ export class SessionStore {
   }
 
   private writeBack(loc: ReadLocation, session: Session): void {
+    if (session.foundationRecovery?.backupStatus === 'unavailable') {
+      throw new Error(
+        'Foundation recovery backup is unavailable; recover or explicitly restart Foundation before editing this session',
+      )
+    }
     this.writeFile(this.pathFor(loc), session)
   }
 
@@ -720,22 +822,66 @@ export class SessionStore {
       ) return null
       const foundationInterview = normalizeFoundationInterview(candidate['foundationInterview'])
       if (candidate['foundationInterview'] !== undefined && foundationInterview === undefined) {
-        const backupPath = this.quarantineInvalidFoundation(path, candidate['foundationInterview'])
+        const recovery = this.quarantineInvalidFoundation(path, candidate['foundationInterview'])
         const {
           foundationInterview: _invalidFoundation,
+          foundationRecovery: _oldRecovery,
           ...recoverable
         } = candidate as unknown as Session
         void _invalidFoundation
-        return {
+        void _oldRecovery
+        const sanitized: Session = {
           ...recoverable,
-          foundationRecoveryError: backupPath
-            ? `Foundation 立项状态损坏，已隔离备份到 ${backupPath}；Scratch 对话仍可恢复。`
-            : 'Foundation 立项状态损坏，已隔离；Scratch 对话仍可恢复。',
+          foundationRecovery: recovery ?? this.unavailableRecoveryState(),
+          foundationRecoveryError: FOUNDATION_RECOVERY_MESSAGE,
         }
+        // Never replace the only raw Foundation copy unless the immutable
+        // recovery envelope has been written and verified first.
+        if (recovery?.backupStatus === 'verified') {
+          try {
+            this.writeFile(path, sanitized)
+          } catch {
+            // The immutable backup is already verified. Keep the transcript
+            // readable even if the primary file cannot be sanitized yet.
+          }
+        }
+        return sanitized
+      }
+      if (foundationInterview) {
+        const restored = {
+          ...(candidate as unknown as Session),
+          foundationInterview,
+        }
+        delete restored.foundationRecovery
+        delete restored.foundationRecoveryError
+        return restored
+      }
+      if (candidate['foundationRecovery'] !== undefined || candidate['foundationRecoveryError'] !== undefined) {
+        const declared = this.normalizeRecoveryState(candidate['foundationRecovery'])
+        const envelope = this.findRecoveryEnvelope(
+          path,
+          declared?.backupStatus === 'verified' ? declared.recoveryId : undefined,
+        ) ?? this.findRecoveryEnvelope(path)
+        const sanitized: Session = {
+          ...(candidate as unknown as Session),
+          foundationRecovery: envelope?.state ?? this.unavailableRecoveryState(
+            declared?.quarantinedAt,
+          ),
+          foundationRecoveryError: FOUNDATION_RECOVERY_MESSAGE,
+        }
+        // Legacy sanitized sessions did not persist a path-free recovery
+        // identity. Upgrade them in place so subsequent chat writes preserve
+        // the quarantine state instead of erasing the last recovery handle.
+        try {
+          this.writeFile(path, sanitized)
+        } catch {
+          // Recovery remains visible in memory; a read-only filesystem should
+          // not make the entire Scratch session disappear.
+        }
+        return sanitized
       }
       return {
         ...(candidate as unknown as Session),
-        ...(foundationInterview ? { foundationInterview } : {}),
       }
     } catch {
       return null
@@ -743,34 +889,174 @@ export class SessionStore {
   }
 
   private writeFile(path: string, session: Session): void {
+    this.writeJsonAtomic(path, session)
+  }
+
+  private writeJsonAtomic(path: string, value: unknown): void {
     mkdirSync(dirname(path), { recursive: true })
     const tmp = `${path}.tmp`
-    writeFileSync(tmp, JSON.stringify(session, null, 2), 'utf8')
+    writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8')
     renameSync(tmp, path)
   }
 
-  private quarantineInvalidFoundation(path: string, foundationInterview: unknown): string | undefined {
+  private unavailableRecoveryState(quarantinedAt = nowIso()): FoundationRecoveryStateV1 {
+    return {
+      version: 1,
+      reason: 'validation_failed',
+      quarantinedAt,
+      backupStatus: 'unavailable',
+    }
+  }
+
+  private normalizeRecoveryState(value: unknown): FoundationRecoveryStateV1 | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+    const state = value as Record<string, unknown>
+    if (
+      state['version'] !== 1
+      || state['reason'] !== 'validation_failed'
+      || typeof state['quarantinedAt'] !== 'string'
+      || (state['backupStatus'] !== 'verified' && state['backupStatus'] !== 'unavailable')
+    ) return undefined
+    if (state['backupStatus'] === 'verified') {
+      if (typeof state['recoveryId'] !== 'string' || !RECOVERY_ID_PATTERN.test(state['recoveryId'])) {
+        return undefined
+      }
+      return {
+        version: 1,
+        reason: 'validation_failed',
+        quarantinedAt: state['quarantinedAt'],
+        backupStatus: 'verified',
+        recoveryId: state['recoveryId'],
+      }
+    }
+    return {
+      version: 1,
+      reason: 'validation_failed',
+      quarantinedAt: state['quarantinedAt'],
+      backupStatus: 'unavailable',
+    }
+  }
+
+  private quarantineInvalidFoundation(
+    path: string,
+    foundationInterview: unknown,
+  ): FoundationRecoveryStateV1 | undefined {
     try {
       const serialized = JSON.stringify(foundationInterview, null, 2)
+      if (typeof serialized !== 'string') return undefined
       const digest = createHash('sha256').update(serialized).digest('hex')
+      const alreadyPreserved = this.findRecoveryEnvelope(path, digest)
+      if (alreadyPreserved) return alreadyPreserved.state
       const recoveryDir = join(dirname(path), '.foundation-recovery')
-      const recoveryPath = join(
+      let recoveryPath = join(
         recoveryDir,
-        `${basename(path, '.json')}-${digest.slice(0, 20)}.json`,
+        `${basename(path, '.json')}-${digest}.json`,
       )
-      if (!existsSync(recoveryPath)) {
-        mkdirSync(recoveryDir, { recursive: true })
-        writeFileSync(recoveryPath, JSON.stringify({
-          version: 1,
-          quarantinedAt: nowIso(),
-          sourceSessionPath: path,
-          foundationInterview,
-        }, null, 2), 'utf8')
+      const existing = existsSync(recoveryPath)
+        ? this.readVerifiedRecoveryEnvelope(recoveryPath, path)
+        : undefined
+      if (existing?.state.recoveryId === digest) return existing.state
+      if (existsSync(recoveryPath)) {
+        recoveryPath = join(
+          recoveryDir,
+          `${basename(path, '.json')}-${digest}-${Date.now()}.json`,
+        )
       }
-      return recoveryPath
+      const quarantinedAt = nowIso()
+      const envelope: FoundationRecoveryEnvelopeV1 = {
+        version: 1,
+        recoveryId: digest,
+        quarantinedAt,
+        sourceSessionPath: path,
+        foundationInterview,
+      }
+      this.writeJsonAtomic(recoveryPath, envelope)
+      return this.readVerifiedRecoveryEnvelope(recoveryPath, path)?.state
     } catch {
       return undefined
     }
+  }
+
+  private findVerifiedRecovery(path: string, recoveryId: string): VerifiedFoundationRecovery | undefined {
+    const envelope = this.findRecoveryEnvelope(path, recoveryId)
+    if (!envelope) return undefined
+    const foundationInterview = normalizeFoundationInterview(envelope.foundationInterview)
+    return foundationInterview
+      ? { state: envelope.state, foundationInterview }
+      : undefined
+  }
+
+  private findRecoveryEnvelope(
+    path: string,
+    recoveryId?: string,
+  ): VerifiedFoundationRecoveryEnvelope | undefined {
+    const recoveryDir = join(dirname(path), '.foundation-recovery')
+    if (!existsSync(recoveryDir)) return undefined
+    const prefix = `${basename(path, '.json')}-`
+    try {
+      const candidates = readdirSync(recoveryDir)
+        .filter((name) => name.startsWith(prefix) && name.endsWith('.json'))
+        .flatMap((name) => {
+          const candidate = this.readVerifiedRecoveryEnvelope(join(recoveryDir, name), path)
+          if (!candidate || (recoveryId && candidate.state.recoveryId !== recoveryId)) return []
+          return [candidate]
+        })
+        .sort((left, right) => right.state.quarantinedAt.localeCompare(left.state.quarantinedAt))
+      return candidates[0]
+    } catch {
+      return undefined
+    }
+  }
+
+  private readVerifiedRecoveryEnvelope(
+    recoveryPath: string,
+    sourcePath: string,
+  ): VerifiedFoundationRecoveryEnvelope | undefined {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(recoveryPath, 'utf8'))
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+      const envelope = parsed as Record<string, unknown>
+      if (
+        envelope['version'] !== 1
+        || typeof envelope['quarantinedAt'] !== 'string'
+        || typeof envelope['sourceSessionPath'] !== 'string'
+        || !this.samePath(envelope['sourceSessionPath'], sourcePath)
+        || !Object.prototype.hasOwnProperty.call(envelope, 'foundationInterview')
+      ) return undefined
+      const serialized = JSON.stringify(envelope['foundationInterview'], null, 2)
+      if (typeof serialized !== 'string') return undefined
+      const digest = createHash('sha256').update(serialized).digest('hex')
+      if (envelope['recoveryId'] !== undefined && envelope['recoveryId'] !== digest) return undefined
+      const sourceStem = basename(sourcePath, '.json')
+      const recoveryStem = basename(recoveryPath, '.json')
+      const legacyStem = `${sourceStem}-${digest.slice(0, 20)}`
+      const currentStem = `${sourceStem}-${digest}`
+      if (
+        recoveryStem !== legacyStem
+        && recoveryStem !== currentStem
+        && !recoveryStem.startsWith(`${currentStem}-`)
+      ) return undefined
+      return {
+        state: {
+          version: 1,
+          reason: 'validation_failed',
+          quarantinedAt: envelope['quarantinedAt'],
+          backupStatus: 'verified',
+          recoveryId: digest,
+        },
+        foundationInterview: envelope['foundationInterview'],
+      }
+    } catch {
+      return undefined
+    }
+  }
+
+  private samePath(left: string, right: string): boolean {
+    const normalize = (value: string) => {
+      const absolute = resolve(value)
+      return process.platform === 'win32' ? absolute.toLowerCase() : absolute
+    }
+    return normalize(left) === normalize(right)
   }
 
   private listDir(dir: string): SessionRef[] {

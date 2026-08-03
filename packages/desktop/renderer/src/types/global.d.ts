@@ -372,6 +372,9 @@ declare global {
         answerQuestion: (
           input: IpcRequest['session:answer-question'],
         ) => Promise<IpcResponse['session:answer-question']>
+        recoverFoundation: (
+          input: IpcRequest['session:recover-foundation'],
+        ) => Promise<IpcResponse['session:recover-foundation']>
         foundationCommand: (
           input: IpcRequest['foundation:command'],
         ) => Promise<IpcResponse['foundation:command']>

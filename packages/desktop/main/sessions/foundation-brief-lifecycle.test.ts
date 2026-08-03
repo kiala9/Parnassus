@@ -3,13 +3,20 @@ import { FOUNDATION_ANCHOR_KEYS } from '../../shared/session'
 import type {
   ChatMessage,
   FoundationBriefV2,
+  FoundationBriefV3,
   FoundationInterviewV1,
   Session,
 } from '../../shared/session'
 import { createFoundationInterview } from './foundation-interview'
-import { foundationBriefBasisFingerprint, foundationContentHash } from './foundation-evidence'
+import {
+  appendFoundationEvidence,
+  foundationBriefBasisFingerprint,
+  foundationContentHash,
+  foundationStructuredHash,
+} from './foundation-evidence'
 import {
   addFoundationBriefConfirmation,
+  addFoundationWeakLinkDisposition,
   reconcileFoundationBriefLifecycle,
 } from './foundation-brief-lifecycle'
 
@@ -89,6 +96,143 @@ function confirmedSession(messages: ChatMessage[], activeVersionByGroup: Record<
   }
 }
 
+function v3Session(options: {
+  readonly commentEvidence?: 'self' | 'external' | 'none'
+  readonly unresolved?: FoundationBriefV3['unresolved']
+  readonly withWeakLink?: boolean
+} = {}): Session {
+  const commentEvidence = options.commentEvidence ?? 'none'
+  const base = createFoundationInterview({
+    messages: [],
+    providerId: 'provider-1',
+    modelSlug: 'gpt',
+  })
+  if (!base.evidenceArchive) throw new Error('test fixture expects an evidence archive')
+  const reason = '作者要求保留旧案入口，但不能把它当作唯一谜底。'
+  const external = appendFoundationEvidence(base.evidenceArchive, {
+    kind: 'source_message',
+    revision: 1,
+    authority: 'author',
+    content: '作者先前确认旧案只是进入神籍秩序的入口。',
+  })
+  const decision = appendFoundationEvidence(external.archive, {
+    kind: 'decision',
+    revision: 1,
+    authority: 'author_confirmed',
+    title: 'anchor:premise_hook',
+    content: '当前选中的旧案入口决定。',
+  })
+  const comment = appendFoundationEvidence(decision.archive, {
+    kind: 'comment',
+    revision: 1,
+    authority: 'author',
+    title: 'anchor:premise_hook',
+    parentRefs: [decision.artifact.artifactId],
+    content: reason,
+  })
+  const anchors = Object.fromEntries(FOUNDATION_ANCHOR_KEYS.map((key, index) => [key, {
+    ...base.anchors[key],
+    status: 'custom' as const,
+    customText: `决定 ${index + 1}`,
+    ...(key === 'premise_hook' && commentEvidence !== 'none' ? { reason } : {}),
+  }])) as FoundationInterviewV1['anchors']
+  const prepared: FoundationInterviewV1 = {
+    ...base,
+    version: 3,
+    status: 'confirmed',
+    anchors,
+    evidenceArchive: comment.archive,
+    briefHistory: [],
+  }
+  const premise = anchors.premise_hook
+  const decisionHash = foundationStructuredHash({
+    label: premise.label,
+    status: premise.status,
+    option: premise.option,
+    customText: premise.customText,
+    fusion: premise.fusion,
+  })
+  const cited = commentEvidence === 'self' ? comment.artifact : external.artifact
+  const commentResolution = commentEvidence === 'none' ? undefined : {
+    commentId: 'anchor:premise_hook',
+    commentHash: foundationContentHash(reason),
+    decisionHash,
+    authorCommentRaw: reason,
+    status: 'grounded' as const,
+    interpretation: '旧案是入口，而不是提前封死的唯一谜底。',
+    canonicalSupplement: '主线以旧案切入，但后续真相需要保留翻转空间。',
+    evidenceRefs: [{
+      artifactId: cited.artifactId,
+      revision: cited.revision,
+      contentHash: cited.contentHash,
+      excerptHash: foundationContentHash(cited.content),
+      excerptSnapshot: cited.content,
+    }],
+    resolvedAt: createdAt,
+    model: {
+      providerId: prepared.model.providerId,
+      modelSlug: prepared.model.modelSlug,
+      cacheLineageId: prepared.cacheLineageId,
+    },
+  }
+  const claim = (text: string) => ({
+    text,
+    decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+  })
+  const basisFingerprint = foundationBriefBasisFingerprint(prepared, [])
+  const brief: FoundationBriefV3 = {
+    version: 3,
+    briefId: 'brief-v3-1',
+    revision: 1,
+    basisFingerprint,
+    reviewState: 'ready',
+    unresolvedCommentIds: [],
+    createdAt,
+    anchors: FOUNDATION_ANCHOR_KEYS.map((key) => ({
+      key,
+      label: anchors[key].label,
+      status: 'custom' as const,
+      customText: anchors[key].customText ?? '已确认决定',
+      ...(key === 'premise_hook' && commentResolution ? { commentResolution } : {}),
+    })),
+    negativePreferences: [],
+    unresolved: options.unresolved ?? [],
+    synthesis: {
+      projectDefinition: claim('旧案迫使主角追查神籍秩序的漏洞。'),
+      coherenceClaims: [],
+      serializationLogic: {
+        repeatableLoop: claim('每卷从一份旧档中发现新的注销矛盾。'),
+        escalationPath: claim('旧档牵出的权限层级持续上升。'),
+      },
+      terminalPromise: claim('主角最终必须决定是否重写神籍规则。'),
+      weakLinks: options.withWeakLink ? [{
+        id: 'weak-link-1',
+        kind: 'unsupported_bridge' as const,
+        statement: '旧案到神籍核心机构之间尚缺少中段压力。',
+        decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+        severity: 'watch' as const,
+      }] : [],
+    },
+  }
+  return {
+    id: 'session-v3',
+    title: 'Scratch',
+    bookId: null,
+    scope: 'scratch',
+    systemPromptKey: 'scratch-brainstorm',
+    createdAt,
+    updatedAt: createdAt,
+    messages: [],
+    events: [],
+    activeVersionByGroup: {},
+    foundationInterview: {
+      ...prepared,
+      briefDraft: brief,
+      confirmedBrief: brief,
+    },
+  }
+}
+
 describe('Foundation Brief lifecycle', () => {
   it('marks a confirmed Brief stale after a normal active Scratch message while retaining the old artifact', () => {
     const original = confirmedSession([message('message-1', '原始立项材料')])
@@ -105,7 +249,10 @@ describe('Foundation Brief lifecycle', () => {
     expect(changed.briefLifecycle.view.staleChanges.map((change) => change.component)).toContain('messages')
     expect(changed.briefLifecycle.artifacts).toHaveLength(1)
     expect(changed.briefLifecycle.view.displayBriefRef?.briefId).toBe('brief-1')
-    expect(changed.confirmedBrief?.narrativeSummary).toBe('连贯摘要')
+    expect(changed.confirmedBrief).toMatchObject({
+      version: 2,
+      narrativeSummary: '连贯摘要',
+    })
   })
 
   it('does not stale a Brief when only host-owned archive bookkeeping changes', () => {
@@ -125,6 +272,23 @@ describe('Foundation Brief lifecycle', () => {
     expect(changed.briefLifecycle.view.freshness).toBe('fresh')
     expect(changed.briefLifecycle.liveBasis.fingerprint)
       .toBe(fresh.briefLifecycle.liveBasis.fingerprint)
+  })
+
+  it('marks a confirmed Brief stale when host readiness conflicts change', () => {
+    const original = confirmedSession([message('message-1', '原始立项材料')])
+    const fresh = reconcileFoundationBriefLifecycle(original)!
+
+    const changed = reconcileFoundationBriefLifecycle({
+      ...original,
+      foundationInterview: {
+        ...fresh,
+        readinessConflicts: ['中段阻力尚待补足'],
+      },
+    })!
+
+    expect(changed.briefLifecycle.view.freshness).toBe('stale')
+    expect(changed.briefLifecycle.view.staleChanges.map((change) => change.component))
+      .toContain('readinessConflicts')
   })
 
   it('ignores an inactive sibling message but stales when the active version changes', () => {
@@ -358,5 +522,73 @@ describe('Foundation Brief lifecycle', () => {
     })!
 
     expect(legacy.briefLifecycle.view.commentGate.kind).toBe('clear')
+  })
+
+  it('does not let a self-grounded V3 comment clear the lifecycle gate on reconciliation', () => {
+    const reconciled = reconcileFoundationBriefLifecycle(v3Session({
+      commentEvidence: 'self',
+      unresolved: [],
+    }))!
+
+    expect(reconciled.briefLifecycle.view.freshness).toBe('fresh')
+    expect(reconciled.briefLifecycle.view.commentGate).toEqual({
+      kind: 'needs_resolution',
+      commentIds: ['anchor:premise_hook'],
+    })
+    expect(reconciled.briefLifecycle.view.adoptable).toBe(false)
+
+    const active = reconciled.briefLifecycle.view.activeConfirmation
+    if (!active) throw new Error('test fixture expects an active confirmation')
+    const reconfirmed = addFoundationBriefConfirmation(reconciled, {
+      briefRef: active.briefRef,
+      mode: 'carry_forward',
+      operationId: 'self-grounded-reconfirm',
+      previousConfirmationId: reconciled.briefLifecycle.activeConfirmationId ?? null,
+    })
+    expect(reconfirmed.briefLifecycle.view.commentGate.kind).toBe('needs_resolution')
+    expect(reconfirmed.briefLifecycle.view.adoptable).toBe(false)
+  })
+
+  it('keeps a force-generated V3 Brief preview-only while decisions remain unresolved', () => {
+    const reconciled = reconcileFoundationBriefLifecycle(v3Session({
+      commentEvidence: 'external',
+      unresolved: ['conflict_mechanism'],
+    }))!
+    const active = reconciled.briefLifecycle.view.activeConfirmation
+    if (!active) throw new Error('test fixture expects an active confirmation')
+
+    expect(reconciled.briefLifecycle.view.commentGate.kind).toBe('clear')
+    expect(reconciled.briefLifecycle.view.weakLinkGate.kind).toBe('clear')
+    expect(reconciled.briefLifecycle.view.adoptable).toBe(false)
+
+    const reconfirmed = addFoundationBriefConfirmation(reconciled, {
+      briefRef: active.briefRef,
+      mode: 'carry_forward',
+      operationId: 'force-generated-preview',
+      previousConfirmationId: reconciled.briefLifecycle.activeConfirmationId ?? null,
+    })
+    expect(reconfirmed.briefLifecycle.view.adoptable).toBe(false)
+  })
+
+  it('does not apply an accepted-risk disposition from a different Brief content hash', () => {
+    const session = v3Session({ commentEvidence: 'none', unresolved: [], withWeakLink: true })
+    const reconciled = reconcileFoundationBriefLifecycle(session)!
+    const ref = reconciled.briefLifecycle.view.displayBriefRef
+    if (!ref) throw new Error('test fixture expects a displayed V3 Brief')
+    const withForeignDisposition = addFoundationWeakLinkDisposition(reconciled, {
+      briefRef: { ...ref, contentHash: 'f'.repeat(64) },
+      weakLinkId: 'weak-link-1',
+      disposition: 'accept_risk',
+    })
+    const afterReconcile = reconcileFoundationBriefLifecycle({
+      ...session,
+      foundationInterview: withForeignDisposition,
+    })!
+
+    expect(afterReconcile.briefLifecycle.view.weakLinkGate).toEqual({
+      kind: 'needs_disposition',
+      weakLinkIds: ['weak-link-1'],
+    })
+    expect(afterReconcile.briefLifecycle.view.adoptable).toBe(false)
   })
 })

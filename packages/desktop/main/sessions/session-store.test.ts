@@ -1,11 +1,49 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionStore } from './session-store'
 import type { ChatMessage, ChatSegment, Session, SessionEvent, SessionScope } from '../../shared/session'
 import { createFoundationBriefV2, createFoundationInterview } from './foundation-interview'
 import { withFoundationBriefLifecycle } from './foundation-brief-lifecycle'
+
+function installRecoveryFixture(
+  path: string,
+  foundationInterview: unknown,
+  options: { legacy?: boolean } = {},
+): string {
+  const serialized = JSON.stringify(foundationInterview, null, 2)
+  const recoveryId = createHash('sha256').update(serialized).digest('hex')
+  const session = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+  delete session['foundationInterview']
+  if (!options.legacy) {
+    session['foundationRecovery'] = {
+      version: 1,
+      reason: 'validation_failed',
+      quarantinedAt: '2026-08-03T00:00:00.000Z',
+      backupStatus: 'verified',
+      recoveryId,
+    }
+  }
+  session['foundationRecoveryError'] = options.legacy
+    ? `Foundation state quarantined at ${join(path, '..', '.foundation-recovery')}`
+    : 'Foundation state quarantined'
+  writeFileSync(path, JSON.stringify(session, null, 2), 'utf8')
+  const recoveryDir = join(path, '..', '.foundation-recovery')
+  mkdirSync(recoveryDir, { recursive: true })
+  writeFileSync(join(
+    recoveryDir,
+    `${session['id']}-${options.legacy ? recoveryId.slice(0, 20) : recoveryId}.json`,
+  ), JSON.stringify({
+    version: 1,
+    ...(!options.legacy ? { recoveryId } : {}),
+    quarantinedAt: '2026-08-03T00:00:00.000Z',
+    sourceSessionPath: path,
+    foundationInterview,
+  }, null, 2), 'utf8')
+  return recoveryId
+}
 
 describe('SessionStore', () => {
   let tmp: string
@@ -164,6 +202,7 @@ describe('SessionStore', () => {
       .read({ id: ref.id, scope: 'scratch' })
     expect(recovered?.foundationInterview).toBeUndefined()
     expect(recovered?.foundationRecoveryError).toContain('已隔离')
+    expect(recovered?.foundationRecovery).toMatchObject({ backupStatus: 'verified' })
   })
 
   it('isolates a corrupt Foundation evidence archive without dropping the Scratch session', () => {
@@ -197,6 +236,7 @@ describe('SessionStore', () => {
     const recovered = store.read({ id: ref.id, scope: 'scratch' })
     expect(recovered?.foundationInterview).toBeUndefined()
     expect(recovered?.foundationRecoveryError).toContain('已隔离')
+    expect(recovered?.foundationRecovery).toMatchObject({ backupStatus: 'verified' })
   })
 
   it('isolates tampered evidence while preserving ordinary Scratch messages', () => {
@@ -229,6 +269,7 @@ describe('SessionStore', () => {
     const recovered = store.read({ id: ref.id, scope: 'scratch' })
     expect(recovered?.foundationInterview).toBeUndefined()
     expect(recovered?.foundationRecoveryError).toContain('已隔离')
+    expect(recovered?.foundationRecovery).toMatchObject({ backupStatus: 'verified' })
     expect(recovered?.messages.map((candidate) => candidate.content)).toEqual([
       '旧神父负责保管神籍注销册。',
       '先把这条材料归档。',
@@ -238,6 +279,11 @@ describe('SessionStore', () => {
     expect(recoveryFiles).toHaveLength(1)
     expect(readFileSync(join(recoveryDir, recoveryFiles[0]!), 'utf8'))
       .toContain('被篡改的证据正文')
+
+    const quarantinedPrimary = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+    expect(quarantinedPrimary['foundationInterview']).toBeUndefined()
+    expect(quarantinedPrimary['foundationRecovery']).toMatchObject({ backupStatus: 'verified' })
+    expect(String(quarantinedPrimary['foundationRecoveryError'])).not.toContain(recoveryDir)
 
     store.appendMessages({
       id: ref.id,
@@ -297,7 +343,135 @@ describe('SessionStore', () => {
 
     const recovered = store.read({ id: ref.id, scope: 'scratch' })
     expect(recovered?.foundationInterview).toBeUndefined()
-    expect(recovered?.foundationRecoveryError).toContain('.foundation-recovery')
+    expect(recovered?.foundationRecovery).toMatchObject({ backupStatus: 'verified' })
+    expect(recovered?.foundationRecoveryError).not.toContain('.foundation-recovery')
+  })
+
+  it('restores a verified Foundation backup without rolling back newer Scratch messages', () => {
+    const ref = store.createScratch({})
+    const path = join(scratchDir, `${ref.id}.json`)
+    const foundationInterview = createFoundationInterview({
+      messages: [],
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const recoveryId = installRecoveryFixture(path, foundationInterview)
+
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: '隔离后追加的材料',
+      assistantText: '这条对话必须保留。',
+    })
+    const restored = store.recoverFoundation({
+      id: ref.id,
+      scope: 'scratch',
+      recoveryId,
+    })
+
+    expect(restored.foundationInterview?.id).toBe(foundationInterview.id)
+    expect(restored.messages.map((message) => message.content)).toEqual([
+      '隔离后追加的材料',
+      '这条对话必须保留。',
+    ])
+    expect(restored.foundationRecovery).toBeUndefined()
+    expect(restored.foundationRecoveryError).toBeUndefined()
+    expect(store.recoverFoundation({
+      id: ref.id,
+      scope: 'scratch',
+      recoveryId,
+    }).foundationInterview?.id).toBe(foundationInterview.id)
+  })
+
+  it('migrates a legacy path-bearing quarantine marker and truncated backup name', () => {
+    const ref = store.createScratch({})
+    const path = join(scratchDir, `${ref.id}.json`)
+    const foundationInterview = createFoundationInterview({
+      messages: [],
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const recoveryId = installRecoveryFixture(path, foundationInterview, { legacy: true })
+
+    const migrated = store.read({ id: ref.id, scope: 'scratch' })
+    expect(migrated?.foundationRecovery).toEqual({
+      version: 1,
+      reason: 'validation_failed',
+      quarantinedAt: '2026-08-03T00:00:00.000Z',
+      backupStatus: 'verified',
+      recoveryId,
+    })
+    expect(migrated?.foundationRecoveryError).not.toContain('.foundation-recovery')
+    expect(store.recoverFoundation({
+      id: ref.id,
+      scope: 'scratch',
+      recoveryId,
+    }).foundationInterview?.id).toBe(foundationInterview.id)
+  })
+
+  it('refuses a tampered recovery envelope without replacing the current transcript', () => {
+    const ref = store.createScratch({})
+    const path = join(scratchDir, `${ref.id}.json`)
+    const foundationInterview = createFoundationInterview({
+      messages: [],
+      providerId: 'codex',
+      modelSlug: 'gpt-5.6',
+    })
+    const recoveryId = installRecoveryFixture(path, foundationInterview)
+    const recoveryPath = join(
+      scratchDir,
+      '.foundation-recovery',
+      `${ref.id}-${recoveryId}.json`,
+    )
+    const envelope = JSON.parse(readFileSync(recoveryPath, 'utf8')) as Record<string, unknown>
+    envelope['sourceSessionPath'] = join(tmp, 'different-session.json')
+    writeFileSync(recoveryPath, JSON.stringify(envelope, null, 2), 'utf8')
+
+    expect(() => store.recoverFoundation({
+      id: ref.id,
+      scope: 'scratch',
+      recoveryId,
+    })).toThrow(/recovery state has changed|missing|integrity/i)
+    const current = store.read({ id: ref.id, scope: 'scratch' })
+    expect(current?.foundationInterview).toBeUndefined()
+    expect(current?.foundationRecovery?.backupStatus).toBe('unavailable')
+  })
+
+  it('keeps an unavailable quarantine read-only until the explicit restart OCap clears it', () => {
+    const ref = store.createScratch({})
+    const path = join(scratchDir, `${ref.id}.json`)
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+    raw['foundationRecovery'] = {
+      version: 1,
+      reason: 'validation_failed',
+      quarantinedAt: '2026-08-03T00:00:00.000Z',
+      backupStatus: 'unavailable',
+    }
+    raw['foundationRecoveryError'] = 'Foundation state quarantined'
+    writeFileSync(path, JSON.stringify(raw, null, 2), 'utf8')
+
+    expect(() => store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: '这条写入不能绕过隔离状态',
+      assistantText: 'blocked',
+    })).toThrow(/backup is unavailable/i)
+    expect(store.read({ id: ref.id, scope: 'scratch' })?.messages).toHaveLength(0)
+
+    const restarted = store.clearFoundationRecovery({
+      id: ref.id,
+      scope: 'scratch',
+    })
+    expect(restarted.foundationRecovery).toBeUndefined()
+    expect(restarted.foundationRecoveryError).toBeUndefined()
+
+    store.appendMessages({
+      id: ref.id,
+      scope: 'scratch',
+      userText: '显式重开后允许继续',
+      assistantText: 'ok',
+    })
+    expect(store.read({ id: ref.id, scope: 'scratch' })?.messages).toHaveLength(2)
   })
 
   it('appendMessages adds user + assistant msgs, fires title autogen on first user msg', () => {

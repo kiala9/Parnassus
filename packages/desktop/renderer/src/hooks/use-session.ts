@@ -25,6 +25,9 @@ export interface UseSessionResult {
   foundationCommand: (
     command: IpcRequest['foundation:command']['command'],
   ) => Promise<void>
+  recoverFoundation: (
+    command: IpcRequest['session:recover-foundation']['command'],
+  ) => Promise<void>
   regenerate: () => Promise<void>
   rewindTo: (messageId: string) => Promise<void>
   editAndResend: (messageId: string, newContent: string, metadata?: ChatMessageMetadata) => Promise<void>
@@ -437,6 +440,30 @@ export function useSession(sessionId: string | null): UseSessionResult {
     [sessionId],
   )
 
+  const recoverFoundation = useCallback(
+    async (command: IpcRequest['session:recover-foundation']['command']) => {
+      if (!sessionId) throw new Error('No active session')
+      const callId = sessionId
+      incSending(callId)
+      setError(null)
+      try {
+        const updated = await window.muses?.session.recoverFoundation({
+          sessionId: callId,
+          command,
+        })
+        if (currentIdRef.current === callId && updated) setSession(updated)
+      } catch (e) {
+        if (currentIdRef.current === callId) {
+          setError(e instanceof Error ? e.message : String(e))
+        }
+        throw e
+      } finally {
+        decSending(callId)
+      }
+    },
+    [sessionId],
+  )
+
   const regenerate = useCallback(
     async () => {
       if (!sessionId) {
@@ -579,6 +606,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
     appendMessage,
     answerQuestion,
     foundationCommand,
+    recoverFoundation,
     regenerate,
     rewindTo,
     editAndResend,

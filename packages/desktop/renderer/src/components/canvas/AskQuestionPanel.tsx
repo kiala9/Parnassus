@@ -4,9 +4,11 @@ import type {
   AskQuestionResponse,
   AskQuestionSegment,
   FoundationAnchorKey,
+  FoundationBriefRefV1,
   FoundationBriefSupplemental,
   FoundationCommentResolution,
   FoundationEvidenceArtifact,
+  FoundationEvidenceRef,
   FoundationFusionDraft,
   FoundationFusionStrategy,
   FoundationInterviewV1,
@@ -759,7 +761,15 @@ interface FoundationBriefAnchorRow {
   previewConsequence: string | undefined
   previewComment: string | undefined
   commentResolution: FoundationCommentResolution | undefined
-  previewEvidence: FoundationEvidenceArtifact[]
+  previewEvidence: FoundationEvidenceCitation[]
+}
+
+interface FoundationEvidenceCitation {
+  readonly artifact: FoundationEvidenceArtifact
+  readonly ref: FoundationEvidenceRef
+  /** Exact V3 snapshots win; legacy references may fall back to the archived record. */
+  readonly source: 'exact_snapshot' | 'legacy_archive'
+  readonly content: string
 }
 
 function commentResolutionLabel(
@@ -783,6 +793,352 @@ interface FoundationDecisionValueParts {
   readonly title: string
   readonly description: string
   readonly consequence?: string
+}
+
+type FoundationDecisionRef =
+  | { readonly kind: 'anchor'; readonly key: FoundationAnchorKey }
+  | { readonly kind: 'supplemental'; readonly id: string }
+
+interface FoundationDerivedClaim {
+  readonly text: string
+  readonly decisionRefs: FoundationDecisionRef[]
+}
+
+type FoundationWeakLinkDispositionKind = 'revise' | 'accept_risk' | 'mark_non_blocking'
+
+interface FoundationWeakLink {
+  readonly id: string
+  readonly kind: string
+  readonly statement: string
+  readonly decisionRefs: FoundationDecisionRef[]
+  readonly severity: string
+  readonly missingInformation?: string
+}
+
+/**
+ * Kept local until older persisted Briefs have fully migrated. This gives the
+ * renderer a strictly feature-detected V3 surface rather than assuming a
+ * versioned session has every new field present.
+ */
+interface FoundationBriefSynthesisV3 {
+  readonly projectDefinition?: FoundationDerivedClaim
+  readonly coherenceClaims: FoundationDerivedClaim[]
+  readonly serializationLogic: {
+    readonly repeatableLoop?: FoundationDerivedClaim
+    readonly escalationPath?: FoundationDerivedClaim
+    readonly oppositionPressure?: FoundationDerivedClaim
+    readonly costPropagation?: FoundationDerivedClaim
+  }
+  readonly terminalPromise?: FoundationDerivedClaim
+  readonly weakLinks: FoundationWeakLink[]
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readDecisionRefs(value: unknown): FoundationDecisionRef[] {
+  if (!Array.isArray(value)) return []
+  const decisionRefs: FoundationDecisionRef[] = []
+  for (const candidate of value as unknown[]) {
+    if (!isPlainRecord(candidate) || typeof candidate.kind !== 'string') continue
+    if (candidate.kind === 'anchor' && typeof candidate.key === 'string') {
+      decisionRefs.push({ kind: 'anchor', key: candidate.key as FoundationAnchorKey })
+      continue
+    }
+    if (candidate.kind === 'supplemental' && typeof candidate.id === 'string') {
+      decisionRefs.push({ kind: 'supplemental', id: candidate.id })
+    }
+  }
+  return decisionRefs
+}
+
+function readDerivedClaim(value: unknown): FoundationDerivedClaim | undefined {
+  if (!isPlainRecord(value) || typeof value.text !== 'string') return undefined
+  const text = value.text.trim()
+  if (!text) return undefined
+  return {
+    text,
+    decisionRefs: readDecisionRefs(value.decisionRefs),
+  }
+}
+
+function readWeakLink(value: unknown): FoundationWeakLink | undefined {
+  if (
+    !isPlainRecord(value)
+    || typeof value.id !== 'string'
+    || typeof value.kind !== 'string'
+    || typeof value.statement !== 'string'
+    || typeof value.severity !== 'string'
+  ) return undefined
+
+  const statement = value.statement.trim()
+  if (!statement) return undefined
+  return {
+    id: value.id,
+    kind: value.kind,
+    statement,
+    decisionRefs: readDecisionRefs(value.decisionRefs),
+    severity: value.severity,
+    ...(typeof value.missingInformation === 'string' && value.missingInformation.trim()
+      ? { missingInformation: value.missingInformation.trim() }
+      : {}),
+  }
+}
+
+function readFoundationBriefSynthesisV3(brief: unknown): FoundationBriefSynthesisV3 | undefined {
+  if (!isPlainRecord(brief) || brief.version !== 3 || !isPlainRecord(brief.synthesis)) return undefined
+  const synthesis = brief.synthesis
+  const serialization = isPlainRecord(synthesis.serializationLogic)
+    ? synthesis.serializationLogic
+    : {}
+  const projectDefinition = readDerivedClaim(synthesis.projectDefinition)
+  const coherenceClaims = Array.isArray(synthesis.coherenceClaims)
+    ? synthesis.coherenceClaims.flatMap((claim) => {
+        const parsed = readDerivedClaim(claim)
+        return parsed ? [parsed] : []
+      })
+    : []
+  const repeatableLoop = readDerivedClaim(serialization.repeatableLoop)
+  const escalationPath = readDerivedClaim(serialization.escalationPath)
+  const oppositionPressure = readDerivedClaim(serialization.oppositionPressure)
+  const costPropagation = readDerivedClaim(serialization.costPropagation)
+  const terminalPromise = readDerivedClaim(synthesis.terminalPromise)
+  const weakLinks = Array.isArray(synthesis.weakLinks)
+    ? synthesis.weakLinks.flatMap((weakLink) => {
+        const parsed = readWeakLink(weakLink)
+        return parsed ? [parsed] : []
+      })
+    : []
+
+  if (
+    !projectDefinition
+    && coherenceClaims.length === 0
+    && !repeatableLoop
+    && !escalationPath
+    && !oppositionPressure
+    && !costPropagation
+    && !terminalPromise
+    && weakLinks.length === 0
+  ) return undefined
+
+  return {
+    ...(projectDefinition ? { projectDefinition } : {}),
+    coherenceClaims,
+    serializationLogic: {
+      ...(repeatableLoop ? { repeatableLoop } : {}),
+      ...(escalationPath ? { escalationPath } : {}),
+      ...(oppositionPressure ? { oppositionPressure } : {}),
+      ...(costPropagation ? { costPropagation } : {}),
+    },
+    ...(terminalPromise ? { terminalPromise } : {}),
+    weakLinks,
+  }
+}
+
+function evidenceKindLabel(kind: FoundationEvidenceArtifact['kind']): string {
+  switch (kind) {
+    case 'source_message': return '来源消息'
+    case 'question': return '追问'
+    case 'card': return '方案卡'
+    case 'fusion_recipe': return '融合 Recipe'
+    case 'fusion_card': return '融合方案卡'
+    case 'decision': return '作者决定'
+    case 'comment': return '作者补充'
+    case 'brief': return 'Foundation Brief'
+  }
+}
+
+function parsedEvidenceRecord(content: string): Record<string, unknown> | undefined {
+  const source = content.trim()
+  if (!/^[{[]/.test(source)) return undefined
+  try {
+    const parsed: unknown = JSON.parse(source)
+    return isPlainRecord(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readableRecordText(record: Record<string, unknown>, keys: readonly string[]): string | undefined {
+  const values = keys.flatMap((key) =>
+    typeof record[key] === 'string' && record[key].trim()
+      ? [record[key].trim()]
+      : [])
+  return values.length > 0 ? values.join('\n') : undefined
+}
+
+function readableEvidenceContent(
+  artifact: FoundationEvidenceArtifact,
+  content: string,
+): string {
+  const record = parsedEvidenceRecord(content)
+  const source = content.trim()
+  if (!record) {
+    return /^[{[]/.test(source)
+      ? '该归档记录尚无法以可阅读格式显示。'
+      : source || '此归档记录未保存可阅读正文。'
+  }
+
+  if (artifact.kind === 'question') {
+    return readableRecordText(record, ['question'])
+      ?? artifact.title
+      ?? '该追问未保存可阅读正文。'
+  }
+  if (artifact.kind === 'decision') {
+    const response = isPlainRecord(record.response) ? record.response : undefined
+    const choice = response?.kind === 'option' && typeof response.optionId === 'string'
+      ? `已选择方案：${response.optionId}`
+      : response?.kind === 'freeform' && typeof response.text === 'string'
+        ? `作者自定义：${response.text}`
+        : undefined
+    const reason = typeof record.reason === 'string' && record.reason.trim()
+      ? `补充：${record.reason.trim()}`
+      : undefined
+    return [choice, reason].filter((item): item is string => Boolean(item)).join('\n')
+      || '该作者决定未保存可阅读正文。'
+  }
+  if (artifact.kind === 'fusion_recipe') {
+    const strategy = typeof record.strategy === 'string' ? record.strategy : undefined
+    const sources = Array.isArray(record.sourceOptionIds)
+      ? record.sourceOptionIds.filter((value): value is string => typeof value === 'string').join(' → ')
+      : undefined
+    const instruction = typeof record.instruction === 'string' && record.instruction.trim()
+      ? `说明：${record.instruction.trim()}`
+      : undefined
+    return [
+      strategy ? `路径：${strategy}` : undefined,
+      sources ? `来源：${sources}` : undefined,
+      instruction,
+    ].filter((item): item is string => Boolean(item)).join('\n') || '该融合 Recipe 未保存可阅读正文。'
+  }
+  if (artifact.kind === 'brief') {
+    const synthesis = isPlainRecord(record.synthesis) ? record.synthesis : undefined
+    const projectDefinition = synthesis && isPlainRecord(synthesis.projectDefinition)
+      ? synthesis.projectDefinition
+      : undefined
+    return readableRecordText(projectDefinition ?? record, [
+      'text',
+      'narrativeSummary',
+      'sourceSummary',
+      'summary',
+    ]) ?? '该 Brief 归档未保存可阅读摘要。'
+  }
+  return readableRecordText(record, ['text', 'content', 'description', 'summary', 'statement', 'value'])
+    ?? '该归档记录尚无法以可阅读格式显示。'
+}
+
+function resolveFoundationEvidenceCitations(
+  archive: FoundationInterviewV1['evidenceArchive'],
+  refs: readonly FoundationEvidenceRef[] | undefined,
+  requireExactSnapshot: boolean,
+): FoundationEvidenceCitation[] {
+  if (!archive || !refs?.length) return []
+  const citations: FoundationEvidenceCitation[] = []
+  const seen = new Set<string>()
+  for (const ref of refs) {
+    const artifact = archive.artifacts.find((candidate) =>
+      candidate.artifactId === ref.artifactId
+      && candidate.revision === ref.revision
+      && candidate.contentHash === ref.contentHash)
+    if (!artifact) continue
+    const snapshot = ref.excerptSnapshot
+    const exactSnapshot = typeof snapshot === 'string'
+      && snapshot.trim().length > 0
+      && artifact.content.includes(snapshot)
+      ? snapshot
+      : undefined
+    const hasExactSnapshot = exactSnapshot !== undefined
+    if (!hasExactSnapshot && requireExactSnapshot) continue
+    const source = hasExactSnapshot ? 'exact_snapshot' : 'legacy_archive'
+    const key = `${ref.artifactId}:${ref.revision}:${ref.contentHash}:${ref.excerptHash}:${source}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    citations.push({
+      artifact,
+      ref,
+      source,
+      content: exactSnapshot ?? artifact.content,
+    })
+  }
+  return citations
+}
+
+function FoundationEvidenceCitationCard({
+  citation,
+  previewTitle,
+  previewDescription,
+}: {
+  citation: FoundationEvidenceCitation
+  previewTitle: string
+  previewDescription: string
+}) {
+  const { artifact, content } = citation
+  const record = parsedEvidenceRecord(content)
+  const isCard = artifact.kind === 'card' || artifact.kind === 'fusion_card'
+  const title = record && typeof record.label === 'string' && record.label.trim()
+    ? record.label.trim()
+    : artifact.title ?? evidenceKindLabel(artifact.kind)
+  const description = record && typeof record.description === 'string' && record.description.trim()
+    ? record.description.trim()
+    : undefined
+  const consequence = record && typeof record.consequence === 'string' && record.consequence.trim()
+    ? record.consequence.trim()
+    : undefined
+  const comment = record && typeof record.comment === 'string' && record.comment.trim()
+    ? record.comment.trim()
+    : record && typeof record.reason === 'string' && record.reason.trim()
+      ? record.reason.trim()
+      : record && typeof record.structureLabel === 'string' && record.structureLabel.trim()
+        ? `融合结构：${record.structureLabel.trim()}`
+        : undefined
+  const sameAsPreview = isCard
+    && title === previewTitle
+    && Boolean(description)
+    && description === previewDescription
+  const sourceLabel = citation.source === 'exact_snapshot' ? '精确摘录' : '兼容归档回退'
+
+  return (
+    <span className="ask-option-evidence-card" data-evidence-kind={artifact.kind}>
+      <b>{sourceLabel} · {evidenceKindLabel(artifact.kind)}</b>
+      {isCard ? (
+        sameAsPreview ? (
+          <small>与上方当前方案卡一致，已省略重复正文。</small>
+        ) : (
+          <>
+            <strong className="ask-option-title">{title}</strong>
+            <span className="ask-option-mechanism">{description ?? '该方案卡未保存可阅读方案正文。'}</span>
+            <span className="ask-option-tradeoff">
+              <em>权衡 Tradeoff</em>
+              {consequence ?? '未提供额外权衡。'}
+            </span>
+            <span className="ask-option-comment">
+              <em>补充 Comment</em>
+              {comment ?? '未补充。'}
+            </span>
+          </>
+        )
+      ) : (
+        <small>{readableEvidenceContent(artifact, content)}</small>
+      )}
+    </span>
+  )
+}
+
+function FoundationClaimCopy({ text }: { text: string }) {
+  const disclosureLimit = 260
+  if (text.length <= disclosureLimit) {
+    return <p className="ask-brief-claim-copy">{text}</p>
+  }
+  return (
+    <details className="ask-brief-claim-disclosure">
+      <summary>
+        <span>{text.slice(0, disclosureLimit).trimEnd()}…</span>
+        <small>展开全文</small>
+      </summary>
+      <p className="ask-brief-claim-copy">{text}</p>
+    </details>
+  )
 }
 
 function parseFoundationDecisionValue(value: string): FoundationDecisionValueParts | undefined {
@@ -1939,16 +2295,63 @@ export function FoundationBriefPanel({
 }: FoundationBriefPanelProps) {
   const lifecycle = interview.briefLifecycle
   const lifecycleView = lifecycle?.view
-  const displayArtifact = lifecycleView?.displayBriefRef
-    ? lifecycle?.artifacts.find((candidate) =>
-        candidate.ref.briefId === lifecycleView.displayBriefRef?.briefId
-        && candidate.ref.revision === lifecycleView.displayBriefRef.revision
-        && candidate.ref.contentHash === lifecycleView.displayBriefRef.contentHash)
-    : undefined
-  const brief = displayArtifact?.brief ?? interview.briefDraft
+  const sameBriefRef = (
+    left: FoundationBriefRefV1 | undefined,
+    right: FoundationBriefRefV1 | undefined,
+  ) => Boolean(
+    left
+    && right
+    && left.briefId === right.briefId
+    && left.revision === right.revision
+    && left.contentHash === right.contentHash,
+  )
   const hasReadyCandidate = lifecycleView?.phase === 'candidate'
     && lifecycleView.candidateState === 'ready'
   const hasStaleCandidate = lifecycleView?.candidateState === 'stale'
+  const findArtifact = (ref: FoundationBriefRefV1 | undefined) =>
+    ref
+      ? lifecycle?.artifacts.find((candidate) =>
+          candidate.ref.briefId === ref.briefId
+          && candidate.ref.revision === ref.revision
+          && candidate.ref.contentHash === ref.contentHash)
+      : undefined
+  const displayArtifact = findArtifact(lifecycleView?.displayBriefRef)
+  const candidateArtifact = findArtifact(lifecycle?.candidateRef)
+  const confirmedArtifact = findArtifact(lifecycleView?.activeConfirmation?.briefRef)
+  const canCompareReadyCandidate = Boolean(
+    hasReadyCandidate
+    && candidateArtifact
+    && confirmedArtifact
+    && (
+      candidateArtifact.ref.briefId !== confirmedArtifact.ref.briefId
+      || candidateArtifact.ref.revision !== confirmedArtifact.ref.revision
+      || candidateArtifact.ref.contentHash !== confirmedArtifact.ref.contentHash
+    ),
+  )
+  type BriefArtifactView = 'current' | 'confirmed' | 'compare'
+  const [briefArtifactView, setBriefArtifactView] = useState<BriefArtifactView>('current')
+  const candidateComparisonKey = canCompareReadyCandidate
+    ? `${candidateArtifact!.ref.briefId}:${candidateArtifact!.ref.revision}:${candidateArtifact!.ref.contentHash}:${confirmedArtifact!.ref.briefId}:${confirmedArtifact!.ref.revision}:${confirmedArtifact!.ref.contentHash}`
+    : ''
+  useEffect(() => {
+    setBriefArtifactView('current')
+  }, [candidateComparisonKey])
+  const activeArtifact = canCompareReadyCandidate
+    ? briefArtifactView === 'confirmed'
+      ? confirmedArtifact
+      : candidateArtifact
+    : displayArtifact
+  const viewingComparison = canCompareReadyCandidate && briefArtifactView === 'compare'
+  const confirmationArtifact = candidateArtifact ?? displayArtifact
+  const confirmationTargetIsVisible = !lifecycle || Boolean(
+    confirmationArtifact
+    && activeArtifact
+    && sameBriefRef(confirmationArtifact.ref, activeArtifact.ref)
+    && (!canCompareReadyCandidate || briefArtifactView === 'current'),
+  )
+  const brief = activeArtifact?.brief ?? displayArtifact?.brief ?? interview.briefDraft
+  const legacyBrief = brief?.version === 3 ? undefined : brief
+  const v3Brief = brief?.version === 3 ? brief : undefined
   const isFreshConfirmed = lifecycleView?.freshness === 'fresh'
     && lifecycleView.phase === 'confirmed'
   const isStaleConfirmed = lifecycleView?.freshness === 'stale'
@@ -1969,7 +2372,22 @@ export function FoundationBriefPanel({
     ...(decision.reason ? { reason: decision.reason } : {}),
     ...(decision.fusion ? { fusion: decision.fusion } : {}),
   }))
-  const briefSupplemental = brief?.supplementalQuestions ?? []
+  const legacyBriefSupplemental = legacyBrief?.supplementalQuestions ?? []
+  const v3BriefSupplemental = v3Brief?.supplementalQuestions ?? []
+  const briefSupplemental: FoundationBriefSupplemental[] = v3Brief
+    ? v3BriefSupplemental.map((question) => ({
+        id: question.id,
+        question: question.question,
+        status: question.status,
+        value: question.status === 'answered' && question.option
+          ? foundationOptionDecisionValue(question.option)
+          : question.status === 'custom'
+            ? question.customText ?? ''
+            : '暂时跳过',
+        ...(question.fusion ? { fusion: question.fusion } : {}),
+        ...(question.commentResolution ? { commentResolution: question.commentResolution } : {}),
+      }))
+    : legacyBriefSupplemental
   const pendingSupplementalCount = currentSupplemental.filter((current) => {
     const saved = briefSupplemental.find((candidate) => candidate.id === current.id)
     if (!saved) return true
@@ -1980,64 +2398,102 @@ export function FoundationBriefPanel({
   const briefNeedsRefresh = lifecycle
     ? isStaleConfirmed || hasStaleCandidate
     : Boolean(
-        brief && (
+        legacyBrief && (
           pendingAnchorKeys.length > 0
           || pendingSupplementalCount > 0
-          || (brief.version === 2
-            && brief.reviewState === 'needs_review'
-            && (brief.unresolvedCommentIds?.length ?? 0) === 0)
+          || (legacyBrief.version === 2
+            && legacyBrief.reviewState === 'needs_review'
+            && (legacyBrief.unresolvedCommentIds?.length ?? 0) === 0)
         ),
       )
   const needsRefreshPresentation = isStaleConfirmed
     || hasStaleCandidate
     || (!lifecycle && briefNeedsRefresh)
   const previewId = useId()
+  const briefVersionPanelId = useId()
+  const candidateBriefTabId = `${briefVersionPanelId}-candidate-tab`
+  const confirmedBriefTabId = `${briefVersionPanelId}-confirmed-tab`
+  const comparisonBriefTabId = `${briefVersionPanelId}-compare-tab`
+  const candidateBriefPanelId = `${briefVersionPanelId}-candidate-panel`
+  const confirmedBriefPanelId = `${briefVersionPanelId}-confirmed-panel`
+  const comparisonBriefPanelId = `${briefVersionPanelId}-compare-panel`
+  const activeBriefPanelId = briefArtifactView === 'confirmed'
+    ? confirmedBriefPanelId
+    : briefArtifactView === 'compare'
+      ? comparisonBriefPanelId
+      : candidateBriefPanelId
+  const activeBriefTabId = briefArtifactView === 'confirmed'
+    ? confirmedBriefTabId
+    : briefArtifactView === 'compare'
+      ? comparisonBriefTabId
+      : candidateBriefTabId
   const previewCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [preview, setPreview] = useState<FoundationBriefPreviewState | null>(null)
   const [briefPage, setBriefPage] = useState(interview.briefPage ?? 0)
+  const [weakLinkNotes, setWeakLinkNotes] = useState<Record<string, string>>({})
+  const [weakLinkPendingId, setWeakLinkPendingId] = useState<string | null>(null)
+  const v3Synthesis = readFoundationBriefSynthesisV3(brief)
   const restart = async () => {
     if (!window.confirm('将清空本轮选择，并以当前 Scratch 材料建立新的来源快照和缓存 lineage。继续吗？')) return
     await onCommand({ kind: 'restart', confirmed: true })
   }
-  const anchorRows: FoundationBriefAnchorRow[] = (brief
-    ? brief.anchors.map((briefAnchor) => ({
-        decision: interview.anchors[briefAnchor.key],
-        briefAnchor,
-      }))
-    : Object.values(interview.anchors).map((decision) => ({
-        decision,
-        briefAnchor: undefined,
-      })))
-    .map(({ decision, briefAnchor }, index) => {
-      const briefValueParts = briefAnchor
-        ? parseFoundationDecisionValue(briefAnchor.value)
-        : undefined
-      const value = briefValueParts?.title
-        ?? briefAnchor?.value
-        ?? decision.option?.label
-        ?? decision.customText
-        ?? (decision.status === 'na' ? 'N/A' : decision.status)
-      const custom = decision.customText?.trim()
-      const isNa = decision.status === 'na'
-      const currentDecisionValue = decision.option
-        ? foundationOptionDecisionValue(decision.option)
-        : custom ?? (isNa ? 'N/A' : undefined)
-      const decisionMatchesBrief = !briefAnchor
-        || currentDecisionValue === briefAnchor.value
-        || (Boolean(decision.option) && decision.option?.label === briefAnchor.value)
-      return {
-        key: decision.key,
-        anchorKey: decision.key,
-        label: decision.label,
-        value,
-        summary: briefAnchor?.reason ?? decision.reason,
-        previewNumber: `${decision.fusion || briefAnchor?.fusion ? 'F-' : ''}${String(index + 1).padStart(2, '0')}`,
-        previewTitle: decisionMatchesBrief
-          ? decision.option?.label ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value)
-          : briefValueParts?.title
+  const anchorRows: FoundationBriefAnchorRow[] = v3Brief
+    ? v3Brief.anchors.map((briefAnchor, index) => {
+        const option = briefAnchor.option
+        const custom = briefAnchor.customText?.trim()
+        const isNa = briefAnchor.status === 'na'
+        const value: string = option?.label
+          ?? custom
+          ?? (isNa ? 'N/A' : briefAnchor.status)
+        const previewDescription: string = option?.description
+          ?? custom
+          ?? (isNa ? '该锚点已明确标记为不适用。' : value)
+        return {
+          key: briefAnchor.key,
+          anchorKey: briefAnchor.key,
+          label: briefAnchor.label,
+          value,
+          summary: briefAnchor.commentResolution?.authorCommentRaw,
+          previewNumber: `${briefAnchor.fusion ? 'F-' : ''}${String(index + 1).padStart(2, '0')}`,
+          previewTitle: option?.label ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value),
+          previewDescription,
+          previewConsequence: option?.consequence,
+          previewComment: briefAnchor.commentResolution?.authorCommentRaw,
+          commentResolution: briefAnchor.commentResolution,
+          previewEvidence: resolveFoundationEvidenceCitations(
+            interview.evidenceArchive,
+            briefAnchor.commentResolution?.evidenceRefs,
+            true,
+          ),
+        }
+      })
+    : (legacyBrief
+      ? legacyBrief.anchors.map((briefAnchor) => ({
+          decision: interview.anchors[briefAnchor.key],
+          briefAnchor,
+        }))
+      : Object.values(interview.anchors).map((decision) => ({
+          decision,
+          briefAnchor: undefined,
+        })))
+      .map(({ decision, briefAnchor }, index) => {
+        const briefValueParts = briefAnchor
+          ? parseFoundationDecisionValue(briefAnchor.value)
+          : undefined
+        const value: string = briefValueParts?.title
           ?? briefAnchor?.value
-          ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value),
-        previewDescription: decisionMatchesBrief
+          ?? decision.option?.label
+          ?? decision.customText
+          ?? (decision.status === 'na' ? 'N/A' : decision.status)
+        const custom = decision.customText?.trim()
+        const isNa = decision.status === 'na'
+        const currentDecisionValue = decision.option
+          ? foundationOptionDecisionValue(decision.option)
+          : custom ?? (isNa ? 'N/A' : undefined)
+        const decisionMatchesBrief = !briefAnchor
+          || currentDecisionValue === briefAnchor.value
+          || (Boolean(decision.option) && decision.option?.label === briefAnchor.value)
+        const previewDescription: string = decisionMatchesBrief
           ? decision.option?.description
             ?? custom
             ?? (isNa ? '该锚点已明确标记为不适用。' : briefAnchor?.value ?? value)
@@ -2046,74 +2502,115 @@ export function FoundationBriefPanel({
               ? briefAnchor.value
               : briefAnchor?.status === 'na'
                 ? '该锚点已明确标记为不适用。'
-                : '旧版摘要未保存完整方案正文。'),
-        previewConsequence: decisionMatchesBrief
-          ? decision.option?.consequence
-          : briefValueParts?.consequence,
-        previewComment: briefAnchor?.reason ?? decision.reason,
-        commentResolution: briefAnchor?.commentResolution,
-        previewEvidence: (briefAnchor?.commentResolution?.evidenceRefs ?? []).flatMap((ref) => {
-          const artifact = interview.evidenceArchive?.artifacts
-            .find((candidate) => candidate.artifactId === ref.artifactId)
-          return artifact ? [artifact] : []
-        }),
-      }
-    })
-  const supplementalRows: FoundationBriefAnchorRow[] = (
-    brief ? briefSupplemental : currentSupplemental
-  ).map((briefQuestion, index) => {
-    const decision = (interview.supplementalQuestions ?? [])
-      .find((candidate) => candidate.id === briefQuestion.id)
-    const custom = decision?.customText?.trim()
-    const briefValueParts = brief
-      ? parseFoundationDecisionValue(briefQuestion.value)
-      : undefined
-    const currentDecisionValue = decision?.option
-      ? foundationOptionDecisionValue(decision.option)
-      : custom ?? (decision?.status === 'skipped' ? '暂时跳过' : undefined)
-    const decisionMatchesBrief = !brief
-      || currentDecisionValue === briefQuestion.value
-      || (Boolean(decision?.option) && decision?.option?.label === briefQuestion.value)
-    const value = brief
-      ? briefValueParts?.title || briefQuestion.value || '暂时跳过'
-      : decision?.option?.label
-        || custom
-        || (decision?.status === 'skipped' ? '暂时跳过' : undefined)
-        || briefQuestion.value
-        || '暂时跳过'
-    return {
-      key: `supplemental:${briefQuestion.id}`,
-      supplementalId: briefQuestion.id,
-      label: '补充追问',
-      value,
-      summary: briefQuestion.question,
-      previewNumber: `${decision?.fusion || briefQuestion.fusion ? 'F-' : ''}${String(9 + index).padStart(2, '0')}`,
-      previewTitle: decisionMatchesBrief
-        ? decision?.option?.label
-          ?? (custom ? '作者自定义方案' : decision?.status === 'skipped' ? '暂时跳过' : value)
-        : briefValueParts?.title ?? value,
-      previewDescription: decisionMatchesBrief
-        ? decision?.option?.description
+                : '旧版摘要未保存完整方案正文。')
+        return {
+          key: decision.key,
+          anchorKey: decision.key,
+          label: decision.label,
+          value,
+          summary: briefAnchor?.reason ?? decision.reason,
+          previewNumber: `${decision.fusion || briefAnchor?.fusion ? 'F-' : ''}${String(index + 1).padStart(2, '0')}`,
+          previewTitle: decisionMatchesBrief
+            ? decision.option?.label ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value)
+            : briefValueParts?.title
+            ?? briefAnchor?.value
+            ?? (custom ? '作者自定义方案' : isNa ? 'N/A' : value),
+          previewDescription,
+          previewConsequence: decisionMatchesBrief
+            ? decision.option?.consequence
+            : briefValueParts?.consequence,
+          previewComment: briefAnchor?.reason ?? decision.reason,
+          commentResolution: briefAnchor?.commentResolution,
+          previewEvidence: resolveFoundationEvidenceCitations(
+            interview.evidenceArchive,
+            briefAnchor?.commentResolution?.evidenceRefs,
+            false,
+          ),
+        }
+      })
+  const supplementalRows: FoundationBriefAnchorRow[] = v3Brief
+    ? v3BriefSupplemental.map((briefQuestion, index) => {
+        const option = briefQuestion.option
+        const custom = briefQuestion.customText?.trim()
+        const skipped = briefQuestion.status === 'skipped'
+        const value = option?.label
           ?? custom
-          ?? value
-        : briefValueParts?.description
-          ?? (briefQuestion.status === 'custom'
-            ? briefQuestion.value
-            : briefQuestion.status === 'skipped'
-              ? '该补充追问已暂时跳过。'
-              : '旧版摘要未保存完整方案正文。'),
-      previewConsequence: decisionMatchesBrief
-        ? decision?.option?.consequence
-        : briefValueParts?.consequence,
-      previewComment: decision?.reason ?? briefQuestion.reason,
-      commentResolution: briefQuestion.commentResolution,
-      previewEvidence: (briefQuestion.commentResolution?.evidenceRefs ?? []).flatMap((ref) => {
-        const artifact = interview.evidenceArchive?.artifacts
-          .find((candidate) => candidate.artifactId === ref.artifactId)
-        return artifact ? [artifact] : []
-      }),
-    }
-  })
+          ?? (skipped ? '暂时跳过' : briefQuestion.status)
+        return {
+          key: `supplemental:${briefQuestion.id}`,
+          supplementalId: briefQuestion.id,
+          label: '补充追问',
+          value,
+          summary: briefQuestion.question,
+          previewNumber: `${briefQuestion.fusion ? 'F-' : ''}${String(9 + index).padStart(2, '0')}`,
+          previewTitle: option?.label
+            ?? (custom ? '作者自定义方案' : skipped ? '暂时跳过' : value),
+          previewDescription: option?.description
+            ?? custom
+            ?? (skipped ? '该补充追问已暂时跳过。' : value),
+          previewConsequence: option?.consequence,
+          previewComment: briefQuestion.commentResolution?.authorCommentRaw,
+          commentResolution: briefQuestion.commentResolution,
+          previewEvidence: resolveFoundationEvidenceCitations(
+            interview.evidenceArchive,
+            briefQuestion.commentResolution?.evidenceRefs,
+            true,
+          ),
+        }
+      })
+    : (legacyBrief ? legacyBriefSupplemental : currentSupplemental).map((briefQuestion, index) => {
+        const decision = (interview.supplementalQuestions ?? [])
+          .find((candidate) => candidate.id === briefQuestion.id)
+        const custom = decision?.customText?.trim()
+        const briefValueParts = legacyBrief
+          ? parseFoundationDecisionValue(briefQuestion.value)
+          : undefined
+        const currentDecisionValue = decision?.option
+          ? foundationOptionDecisionValue(decision.option)
+          : custom ?? (decision?.status === 'skipped' ? '暂时跳过' : undefined)
+        const decisionMatchesBrief = !legacyBrief
+          || currentDecisionValue === briefQuestion.value
+          || (Boolean(decision?.option) && decision?.option?.label === briefQuestion.value)
+        const value = legacyBrief
+          ? briefValueParts?.title || briefQuestion.value || '暂时跳过'
+          : decision?.option?.label
+            || custom
+            || (decision?.status === 'skipped' ? '暂时跳过' : undefined)
+            || briefQuestion.value
+            || '暂时跳过'
+        return {
+          key: `supplemental:${briefQuestion.id}`,
+          supplementalId: briefQuestion.id,
+          label: '补充追问',
+          value,
+          summary: briefQuestion.question,
+          previewNumber: `${decision?.fusion || briefQuestion.fusion ? 'F-' : ''}${String(9 + index).padStart(2, '0')}`,
+          previewTitle: decisionMatchesBrief
+            ? decision?.option?.label
+              ?? (custom ? '作者自定义方案' : decision?.status === 'skipped' ? '暂时跳过' : value)
+            : briefValueParts?.title ?? value,
+          previewDescription: decisionMatchesBrief
+            ? decision?.option?.description
+              ?? custom
+              ?? value
+            : briefValueParts?.description
+              ?? (briefQuestion.status === 'custom'
+                ? briefQuestion.value
+                : briefQuestion.status === 'skipped'
+                  ? '该补充追问已暂时跳过。'
+                  : '旧版摘要未保存完整方案正文。'),
+          previewConsequence: decisionMatchesBrief
+            ? decision?.option?.consequence
+            : briefValueParts?.consequence,
+          previewComment: decision?.reason ?? briefQuestion.reason,
+          commentResolution: briefQuestion.commentResolution,
+          previewEvidence: resolveFoundationEvidenceCitations(
+            interview.evidenceArchive,
+            briefQuestion.commentResolution?.evidenceRefs,
+            false,
+          ),
+        }
+      })
   const ledgerRows = [...anchorRows, ...supplementalRows]
   const pageCount = Math.max(1, Math.ceil(ledgerRows.length / 8))
   const activePage = Math.min(briefPage, pageCount - 1)
@@ -2200,12 +2697,165 @@ export function FoundationBriefPanel({
     expectedConfirmationId: lifecycleView?.activeConfirmation?.confirmationId ?? null,
     operationId: operationId(),
   })
+  const weakLinkGate = lifecycleView?.weakLinkGate ?? { kind: 'clear' as const, weakLinkIds: [] }
+  const weakLinkGateNeedsDisposition = weakLinkGate.kind === 'needs_disposition'
+  const pendingWeakLinkIds = weakLinkGateNeedsDisposition ? weakLinkGate.weakLinkIds : []
+  const weakLinkConfirmationBlocked = pendingWeakLinkIds.length > 0
   const canCarryForward = Boolean(
     isStaleConfirmed
     && lifecycleView?.activeConfirmation
     && lifecycleView.commentGate.kind === 'clear'
+    && weakLinkGate.kind === 'clear'
     && !isGenerating,
   )
+  const rowForDecisionRef = (ref: FoundationDecisionRef) => ledgerRows.find((row) =>
+    ref.kind === 'anchor'
+      ? row.anchorKey === ref.key
+      : row.supplementalId === ref.id)
+  const decisionRefLabel = (ref: FoundationDecisionRef) => {
+    const row = rowForDecisionRef(ref)
+    if (row) return `${row.label} · ${row.value}`
+    return ref.kind === 'anchor'
+      ? `锚点 · ${ref.key.replaceAll('_', ' ')}`
+      : `补充追问 · ${ref.id}`
+  }
+  const renderDecisionChips = (decisionRefs: readonly FoundationDecisionRef[]) => (
+    <span className="ask-brief-decision-chips" aria-label="关联决定">
+      {decisionRefs.length === 0 ? (
+        <span className="ask-brief-decision-chip is-missing">未标注关联决定</span>
+      ) : decisionRefs.map((ref) => {
+        const row = rowForDecisionRef(ref)
+        const label = decisionRefLabel(ref)
+        if (!row) {
+          return <span key={`${ref.kind}:${'key' in ref ? ref.key : ref.id}`} className="ask-brief-decision-chip is-missing">{label}</span>
+        }
+        return (
+          <button
+            key={row.key}
+            type="button"
+            className="ask-brief-decision-chip"
+            aria-label={`查看${label}的决定与证据`}
+            aria-controls={`${previewId}-${row.key}`}
+            aria-expanded={preview?.rowKey === row.key}
+            onMouseEnter={(event) => openPreview(row.key, event.currentTarget)}
+            onMouseLeave={queuePreviewClose}
+            onFocus={(event) => openPreview(row.key, event.currentTarget)}
+            onBlur={queuePreviewClose}
+            onClick={(event) => openPreview(row.key, event.currentTarget)}
+          >
+            {label}
+          </button>
+        )
+      })}
+    </span>
+  )
+  const renderClaimCard = (
+    label: string,
+    claim: FoundationDerivedClaim | undefined,
+    className = '',
+    key?: string,
+  ) => claim && (
+    <article key={key} className={`ask-brief-claim${className ? ` ${className}` : ''}`}>
+      <span className="ask-brief-claim-label">{label}</span>
+      <FoundationClaimCopy text={claim.text} />
+      {renderDecisionChips(claim.decisionRefs)}
+    </article>
+  )
+  const weakLinkSeverityLabel = (severity: string) => {
+    switch (severity.toLowerCase()) {
+      case 'blocking':
+      case 'blocker':
+      case 'critical':
+        return '阻断'
+      case 'warning':
+      case 'high':
+        return '需处理'
+      case 'low':
+      case 'info':
+        return '提示'
+      default:
+        return severity
+    }
+  }
+  const weakLinkDispositionLabel = (kind: FoundationWeakLinkDispositionKind) => {
+    switch (kind) {
+      case 'revise': return '已转回改'
+      case 'accept_risk': return '已接受风险'
+      case 'mark_non_blocking': return '已标记不阻塞'
+    }
+  }
+  const weakLinkDispositionFor = (weakLinkId: string) => {
+    const activeRef = activeArtifact?.ref
+    if (!activeRef) return undefined
+    return [...(lifecycle?.weakLinkDispositions ?? [])]
+      .reverse()
+      .find((entry) => sameBriefRef(entry.briefRef, activeRef) && entry.weakLinkId === weakLinkId)
+  }
+  const weakLinkNeedsDisposition = (weakLinkId: string) => pendingWeakLinkIds.includes(weakLinkId)
+  const canDisposeWeakLink = (weakLinkId: string) => Boolean(
+    lifecycle
+    && lifecycleView?.displayBriefRef
+    && activeArtifact?.ref
+    && sameBriefRef(activeArtifact.ref, lifecycleView.displayBriefRef)
+    && weakLinkNeedsDisposition(weakLinkId)
+    && !isGenerating
+    && !viewingComparison
+    && (!canCompareReadyCandidate || briefArtifactView === 'current'),
+  )
+  const disposeWeakLink = async (
+    weakLink: FoundationWeakLink,
+    disposition: FoundationWeakLinkDispositionKind,
+  ) => {
+    const expectedBriefRef = activeArtifact?.ref
+    if (!expectedBriefRef || weakLinkPendingId || !canDisposeWeakLink(weakLink.id)) return
+    setWeakLinkPendingId(weakLink.id)
+    try {
+      const note = weakLinkNotes[weakLink.id]?.trim()
+      await onCommand({
+        kind: 'dispose-weak-link',
+        weakLinkId: weakLink.id,
+        disposition,
+        ...(note ? { note } : {}),
+        ...lifecycleExpectation(expectedBriefRef),
+      } as unknown as IpcRequest['foundation:command']['command'])
+    } catch {
+      // The owning session hook publishes command failures through `error`.
+    } finally {
+      setWeakLinkPendingId(null)
+    }
+  }
+  const candidateSynthesis = readFoundationBriefSynthesisV3(candidateArtifact?.brief)
+  const confirmedSynthesis = readFoundationBriefSynthesisV3(confirmedArtifact?.brief)
+  const comparisonCopy = (candidate: typeof candidateArtifact, synthesis: FoundationBriefSynthesisV3 | undefined) =>
+    synthesis?.projectDefinition?.text
+    ?? (candidate?.brief.version !== 3 ? candidate?.brief.narrativeSummary : undefined)
+    ?? '该版本未提供可对照的摘要。'
+  const briefRefLabel = (ref: FoundationBriefRefV1 | undefined) => ref
+    ? `${ref.briefId} · r${ref.revision} · ${ref.contentHash.slice(0, 8)}`
+    : '未提供版本引用'
+  const comparisonProjectDefinitionChanged = comparisonCopy(candidateArtifact, candidateSynthesis)
+    !== comparisonCopy(confirmedArtifact, confirmedSynthesis)
+  const briefArtifactViews: readonly BriefArtifactView[] = ['current', 'confirmed', 'compare']
+  const switchBriefArtifactViewByKey = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    current: BriefArtifactView,
+  ) => {
+    if (!canCompareReadyCandidate) return
+    let next: BriefArtifactView | undefined
+    if (event.key === 'Home') next = briefArtifactViews[0]
+    else if (event.key === 'End') next = briefArtifactViews[briefArtifactViews.length - 1]
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const direction = event.key === 'ArrowRight' ? 1 : -1
+      const index = briefArtifactViews.indexOf(current)
+      next = briefArtifactViews[(index + direction + briefArtifactViews.length) % briefArtifactViews.length]
+    }
+    if (!next) return
+    event.preventDefault()
+    setBriefArtifactView(next)
+    event.currentTarget.parentElement
+      ?.querySelector<HTMLButtonElement>(`[data-brief-artifact-view="${next}"]`)
+      ?.focus()
+  }
 
   return (
     <section className="ask-panel ask-brief-panel" aria-label="Foundation Brief">
@@ -2263,15 +2913,218 @@ export function FoundationBriefPanel({
                   ? '这份候选生成后，当前材料又发生了变化，因此不能直接确认。旧确认稿仍会保留；请按当前材料重新更新。'
                 : !lifecycle && briefNeedsRefresh
                   ? `已更新 ${pendingLedgerCount} 项（${pendingLedgerLabels.join('、')}）。旧摘要已冻结；可继续回改或追加问题，完成后统一刷新一次。`
-                : brief?.sourceSummary ?? interview.readinessRationale}
+                : v3Synthesis
+                  ? '这版 Brief 以项目定义、连贯性、连载逻辑、终局承诺和薄弱环节组织；每项都可回溯到关联决定。'
+                  : legacyBrief?.sourceSummary ?? interview.readinessRationale ?? '当前材料已准备好进入立项复核。'}
             </p>
-            {brief && (
-              <div className="ask-brief-narrative">
+            {canCompareReadyCandidate && (
+              <div className="ask-brief-version-control">
+                <div className="ask-brief-version-tabs" role="tablist" aria-label="新版候选与已确认旧稿">
+                  <button
+                    type="button"
+                    id={candidateBriefTabId}
+                    role="tab"
+                    data-brief-artifact-view="current"
+                    aria-selected={briefArtifactView === 'current'}
+                    aria-controls={candidateBriefPanelId}
+                    tabIndex={briefArtifactView === 'current' ? 0 : -1}
+                    onClick={() => setBriefArtifactView('current')}
+                    onKeyDown={(event) => switchBriefArtifactViewByKey(event, 'current')}
+                  >
+                    新版候选 · r{candidateArtifact?.ref.revision}
+                  </button>
+                  <button
+                    type="button"
+                    id={confirmedBriefTabId}
+                    role="tab"
+                    data-brief-artifact-view="confirmed"
+                    aria-selected={briefArtifactView === 'confirmed'}
+                    aria-controls={confirmedBriefPanelId}
+                    tabIndex={briefArtifactView === 'confirmed' ? 0 : -1}
+                    onClick={() => setBriefArtifactView('confirmed')}
+                    onKeyDown={(event) => switchBriefArtifactViewByKey(event, 'confirmed')}
+                  >
+                    已确认旧稿 · r{confirmedArtifact?.ref.revision}
+                  </button>
+                  <button
+                    type="button"
+                    id={comparisonBriefTabId}
+                    role="tab"
+                    data-brief-artifact-view="compare"
+                    aria-selected={briefArtifactView === 'compare'}
+                    aria-controls={comparisonBriefPanelId}
+                    tabIndex={briefArtifactView === 'compare' ? 0 : -1}
+                    onClick={() => setBriefArtifactView('compare')}
+                    onKeyDown={(event) => switchBriefArtifactViewByKey(event, 'compare')}
+                  >
+                    对比两版
+                  </button>
+                </div>
+                {briefArtifactView === 'compare' && (
+                  <div
+                    id={comparisonBriefPanelId}
+                    className="ask-brief-version-compare"
+                    role="tabpanel"
+                    aria-labelledby={comparisonBriefTabId}
+                  >
+                    <article>
+                      <span>已确认旧稿</span>
+                      <small>{briefRefLabel(confirmedArtifact?.ref)}</small>
+                      <FoundationClaimCopy text={comparisonCopy(confirmedArtifact, confirmedSynthesis)} />
+                    </article>
+                    <article>
+                      <span>新版候选</span>
+                      <small>{briefRefLabel(candidateArtifact?.ref)}</small>
+                      <FoundationClaimCopy text={comparisonCopy(candidateArtifact, candidateSynthesis)} />
+                    </article>
+                    <p>
+                      {comparisonProjectDefinitionChanged
+                        ? '项目定义已变化；请切换到新版候选，按关联决定完成复核后再确认。'
+                        : '项目定义未变化；仍请核对下方结构化主张和版本引用。'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+            {legacyBrief && (
+              <div
+                id={canCompareReadyCandidate ? activeBriefPanelId : undefined}
+                className="ask-brief-narrative"
+                role={canCompareReadyCandidate ? 'tabpanel' : undefined}
+                aria-labelledby={canCompareReadyCandidate ? activeBriefTabId : undefined}
+              >
                 <span>连贯立项摘要</span>
-                <p>{brief.narrativeSummary}</p>
+                <p>{legacyBrief.narrativeSummary}</p>
               </div>
             )}
           </section>
+
+          {v3Synthesis && !viewingComparison && (
+            <section
+              id={canCompareReadyCandidate ? activeBriefPanelId : undefined}
+              className="ask-manuscript-section ask-brief-synthesis"
+              role={canCompareReadyCandidate ? 'tabpanel' : undefined}
+              aria-labelledby={canCompareReadyCandidate ? activeBriefTabId : `${previewId}-structured-synthesis`}
+            >
+              <div className="ask-brief-synthesis-head">
+                <span id={`${previewId}-structured-synthesis`}>结构化闭环 · Structured Synthesis</span>
+                <small>每项可悬停或聚焦关联决定，查看原始方案与证据。</small>
+              </div>
+              {renderClaimCard('项目定义', v3Synthesis.projectDefinition, 'is-project-definition')}
+              {v3Synthesis.coherenceClaims.length > 0 && (
+                <div className="ask-brief-coherence-claims" aria-label="连贯性主张">
+                  <div className="ask-brief-synthesis-subhead">连贯性主张</div>
+                  {v3Synthesis.coherenceClaims.map((claim, index) =>
+                    renderClaimCard(`主张 ${String(index + 1).padStart(2, '0')}`, claim, '', `coherence-${index}`))}
+                </div>
+              )}
+              {Object.values(v3Synthesis.serializationLogic).some(Boolean) && (
+                <div className="ask-brief-serialization" aria-label="序列化逻辑">
+                  <div className="ask-brief-synthesis-subhead">连载序列化逻辑</div>
+                  <div className="ask-brief-serialization-grid">
+                    {renderClaimCard('可重复循环', v3Synthesis.serializationLogic.repeatableLoop)}
+                    {renderClaimCard('升级路径', v3Synthesis.serializationLogic.escalationPath)}
+                    {renderClaimCard('对手压力', v3Synthesis.serializationLogic.oppositionPressure)}
+                    {renderClaimCard('代价传播', v3Synthesis.serializationLogic.costPropagation)}
+                  </div>
+                </div>
+              )}
+              {renderClaimCard('终局承诺', v3Synthesis.terminalPromise, 'is-terminal-promise')}
+              {v3Synthesis.weakLinks.length > 0 && (
+                <div className="ask-brief-weak-links" aria-label="薄弱环节与处置">
+                  <div className="ask-brief-synthesis-subhead">薄弱环节</div>
+                  {v3Synthesis.weakLinks.map((weakLink) => {
+                    const isSaving = weakLinkPendingId === weakLink.id
+                    const disposition = weakLinkDispositionFor(weakLink.id)
+                    const needsDisposition = weakLinkNeedsDisposition(weakLink.id)
+                    const canDispose = canDisposeWeakLink(weakLink.id)
+                    const note = weakLinkNotes[weakLink.id] ?? disposition?.note ?? ''
+                    const controlsDisabled = sending || weakLinkPendingId !== null || !canDispose
+                    const actionUnavailableLabel = !needsDisposition
+                      ? '该弱链的生命周期处置已清除；确认网关不再等待此项。'
+                      : viewingComparison || !sameBriefRef(activeArtifact?.ref, lifecycleView?.displayBriefRef)
+                        ? '请切回当前候选；处置命令只能作用于生命周期当前展示的 Brief。'
+                        : '当前会话尚未提供可执行的 Brief 处置上下文。'
+                    return (
+                      <article
+                        key={weakLink.id}
+                        className="ask-brief-weak-link"
+                        data-severity={weakLink.severity.toLowerCase()}
+                      >
+                        <div className="ask-brief-weak-link-head">
+                          <span className="ask-brief-weak-link-kind">{weakLink.kind}</span>
+                          <span className="ask-brief-weak-link-severity">{weakLinkSeverityLabel(weakLink.severity)}</span>
+                        </div>
+                        <FoundationClaimCopy text={weakLink.statement} />
+                        {renderDecisionChips(weakLink.decisionRefs)}
+                        {weakLink.missingInformation && (
+                          <details className="ask-brief-weak-link-missing">
+                            <summary>仍缺少的信息</summary>
+                            <p>{weakLink.missingInformation}</p>
+                          </details>
+                        )}
+                        {disposition ? (
+                          <p className="ask-brief-weak-link-disposition" aria-live="polite">
+                            {weakLinkDispositionLabel(disposition.disposition)}
+                            {disposition.note ? `：${disposition.note}` : ''}
+                          </p>
+                        ) : needsDisposition ? (
+                          <p className="ask-brief-weak-link-disposition" aria-live="polite">
+                            待处置：确认 Foundation Brief 前需选择回改、接受风险或标记不阻塞。
+                          </p>
+                        ) : null}
+                        <div className="ask-brief-weak-link-actions" role="group" aria-label={`处置薄弱环节：${weakLink.kind}`}>
+                          <button
+                            type="button"
+                            aria-label={`转回改：${weakLink.kind}`}
+                            aria-pressed={disposition?.disposition === 'revise'}
+                            disabled={controlsDisabled}
+                            title={canDispose ? '保存处置后回到首个关联决定' : actionUnavailableLabel}
+                            onClick={() => void disposeWeakLink(weakLink, 'revise')}
+                          >
+                            转回改
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`接受风险：${weakLink.kind}`}
+                            aria-pressed={disposition?.disposition === 'accept_risk'}
+                            disabled={controlsDisabled}
+                            title={canDispose ? '保留这一风险，并写入处置记录' : actionUnavailableLabel}
+                            onClick={() => void disposeWeakLink(weakLink, 'accept_risk')}
+                          >
+                            接受风险
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`标记不阻塞：${weakLink.kind}`}
+                            aria-pressed={disposition?.disposition === 'mark_non_blocking'}
+                            disabled={controlsDisabled}
+                            title={canDispose ? '标记为不阻塞，但保留记录' : actionUnavailableLabel}
+                            onClick={() => void disposeWeakLink(weakLink, 'mark_non_blocking')}
+                          >
+                            标记不阻塞
+                          </button>
+                        </div>
+                        <details className="ask-brief-weak-link-note">
+                          <summary>{note ? '处置说明' : '添加处置说明（可选）'}</summary>
+                          <textarea
+                            aria-label={`为「${weakLink.kind}」补充处置说明`}
+                            value={note}
+                            disabled={controlsDisabled}
+                            onChange={(event) => setWeakLinkNotes((current) => ({
+                              ...current,
+                              [weakLink.id]: event.target.value,
+                            }))}
+                          />
+                        </details>
+                        {isSaving && <span className="ask-brief-weak-link-saving" role="status">正在保存处置…</span>}
+                      </article>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
           <section className="ask-manuscript-section">
             <div className="ask-brief-ledger">
@@ -2408,11 +3261,13 @@ export function FoundationBriefPanel({
                 {activePreview.previewEvidence.length > 0 && (
                   <span className="ask-option-evidence-list">
                     <em>引用证据 Evidence</em>
-                    {activePreview.previewEvidence.map((artifact) => (
-                      <span key={artifact.artifactId} className="ask-option-evidence-card">
-                        <b>{artifact.title ?? artifact.kind}</b>
-                        <small>{artifact.content}</small>
-                      </span>
+                    {activePreview.previewEvidence.map((citation) => (
+                      <FoundationEvidenceCitationCard
+                        key={`${citation.ref.artifactId}:${citation.ref.revision}:${citation.ref.excerptHash}`}
+                        citation={citation}
+                        previewTitle={activePreview.previewTitle}
+                        previewDescription={activePreview.previewDescription}
+                      />
                     ))}
                   </span>
                 )}
@@ -2465,6 +3320,12 @@ export function FoundationBriefPanel({
           {supplementalRows.length > 0 && (
             <span>追问 <b>{supplementalRows.length}</b></span>
           )}
+          {v3Synthesis && (
+            <span>
+              薄弱环节 <b>{v3Synthesis.weakLinks.length}</b>
+              {weakLinkConfirmationBlocked && <b> · {pendingWeakLinkIds.length} 待处置</b>}
+            </span>
+          )}
         </div>
         <div className="ask-footer-secondary">
           <button
@@ -2482,9 +3343,11 @@ export function FoundationBriefPanel({
               type="button"
               className="ask-brief-carry-action"
               disabled={sending || !canCarryForward}
-              title={lifecycleView?.commentGate.kind === 'clear'
-                ? '确认继续使用当前展示的旧稿，不调用模型'
-                : '仍有 Comment 需要落证，暂不能沿用旧稿'}
+              title={lifecycleView?.commentGate.kind !== 'clear'
+                ? '仍有 Comment 需要落证，暂不能沿用旧稿'
+                : weakLinkGate.kind !== 'clear'
+                  ? '仍有薄弱环节待处置，暂不能沿用旧稿'
+                  : '确认继续使用当前展示的旧稿，不调用模型'}
               onClick={() => {
                 const confirmation = lifecycleView?.activeConfirmation
                 if (!confirmation) return
@@ -2514,17 +3377,33 @@ export function FoundationBriefPanel({
           <button
             type="button"
             className="ask-confirm-btn ask-brief-action"
-            disabled={sending || unresolvedCommentRows.length > 0}
+            disabled={
+              sending
+              || unresolvedCommentRows.length > 0
+              || weakLinkConfirmationBlocked
+              || !confirmationTargetIsVisible
+            }
             aria-busy={sending}
+            title={weakLinkConfirmationBlocked
+              ? `仍有 ${pendingWeakLinkIds.length} 个薄弱环节待处置，暂不能确认`
+              : !confirmationTargetIsVisible
+                ? '当前展示的是已确认旧稿；请切回新版候选后再确认'
+                : undefined}
             onClick={() => void onCommand({
               kind: 'confirm-brief',
-              ...lifecycleExpectation(),
+              ...lifecycleExpectation(confirmationArtifact?.ref),
             })}
           >
             <span className="ask-brief-action-mark" aria-hidden="true">
               <IconCheck size={13} />
             </span>
-            <span>{sending ? '确认中…' : '确认 Foundation Brief'}</span>
+            <span>{sending
+              ? '确认中…'
+              : weakLinkConfirmationBlocked
+                ? `先处置 ${pendingWeakLinkIds.length} 个薄弱环节`
+                : !confirmationTargetIsVisible
+                  ? '切回新版候选以确认'
+                  : '确认 Foundation Brief'}</span>
             <IconChevronRight className="ask-brief-action-arrow" size={13} aria-hidden="true" />
           </button>
         ) : (

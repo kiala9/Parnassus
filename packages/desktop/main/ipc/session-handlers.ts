@@ -79,6 +79,7 @@ import type {
   FoundationFusionDraft,
   FoundationFusionGeneration,
   FoundationCommentResolution,
+  FoundationBriefRevision,
   FoundationBriefRefV1,
   FoundationInterviewV1,
   FoundationInterviewV3,
@@ -89,7 +90,10 @@ import type {
   ToolCallChecklistItem,
 } from '../../shared/session'
 import { FOUNDATION_ANCHOR_KEYS, FOUNDATION_FUSION_STRATEGIES } from '../../shared/session'
-import { renderFoundationBriefMarkdown } from '../../shared/foundation-brief-markdown'
+import {
+  createFoundationContract,
+  renderFoundationBriefMarkdown,
+} from '../../shared/foundation-brief-markdown'
 import type { SessionStore } from '../sessions/session-store'
 import { appendOrchestratorSuffix, buildProjectHeader, lookupSystemPrompt } from '../sessions/system-prompts'
 import {
@@ -116,20 +120,22 @@ import {
   applyImpactReview,
   addFoundationUsage,
   askSegmentFromTool,
-  createFoundationBriefV2,
+  createFoundationBriefV3,
   createFoundationInterview,
   foundationCommentWorkItems,
   foundationFusionInputFingerprint,
   foundationFusionProvenance,
   isFoundationAnchorKey,
+  normalizeFoundationBriefV3SynthesisDecisionRefs,
   normalizeFoundationFusionDraft,
   recordFoundationResponse,
   unresolvedAnchors,
   validateFoundationFusionResult,
+  validateFoundationBriefV3Draft,
 } from '../sessions/foundation-interview'
 import {
   FoundationCallError,
-  runFoundationBriefToolLoop,
+  runFoundationBriefV3ToolLoop,
   runFoundationModelCall,
 } from './foundation-interview-runner'
 import {
@@ -143,10 +149,12 @@ import {
 } from '../sessions/foundation-evidence'
 import {
   addFoundationBriefConfirmation,
+  addFoundationWeakLinkDisposition,
   foundationBasisSnapshot,
   reconcileFoundationBriefLifecycle,
   withFoundationBriefLifecycle,
 } from '../sessions/foundation-brief-lifecycle'
+import { isSafeFoundationV3Text } from '../sessions/foundation-session-normalize'
 
 type LooseGetModelForApi = (
   provider: string,
@@ -448,11 +456,15 @@ function withoutFoundationBrief(
     briefDraft: _briefDraft,
     confirmedBrief: _confirmedBrief,
     readinessRationale: _readinessRationale,
+    readinessConflicts: _readinessConflicts,
+    readinessConflictsBasis: _readinessConflictsBasis,
     ...withoutBrief
   } = interview
   void _briefDraft
   void _confirmedBrief
   void _readinessRationale
+  void _readinessConflicts
+  void _readinessConflictsBasis
   return withoutBrief
 }
 
@@ -486,11 +498,15 @@ function prepareFoundationBriefReview(
   const {
     currentQuestion: _currentQuestion,
     readinessRationale: _readinessRationale,
+    readinessConflicts: _readinessConflicts,
+    readinessConflictsBasis: _readinessConflictsBasis,
     error: _error,
     ...reviewable
   } = interview
   void _currentQuestion
   void _readinessRationale
+  void _readinessConflicts
+  void _readinessConflictsBasis
   void _error
   return {
     ...reviewable,
@@ -596,6 +612,8 @@ function normalizeFoundationCommentResolutions(input: {
     unresolvedReason?: string | undefined
   }[]
   disclosedRefs: ReadonlySet<string>
+  /** V3 evidence refs must carry the exact tool-returned excerpt snapshot. */
+  requireExcerptSnapshots?: boolean
 }): FoundationCommentResolution[] {
   const archive = input.interview.evidenceArchive
   if (!archive) throw new Error('Foundation V2 缺少证据档案')
@@ -618,8 +636,14 @@ function normalizeFoundationCommentResolutions(input: {
       throw new Error(`comment hash 不匹配：${workItem.commentId}`)
     }
     for (const ref of resolution.evidenceRefs) {
-      if (!validateFoundationEvidenceRef(archive, ref, input.disclosedRefs)) {
-        throw new Error(`证据引用不存在、未披露或 hash 不匹配：${ref.artifactId}`)
+      if (!validateFoundationEvidenceRef(archive, ref, input.disclosedRefs, {
+        requireExcerptSnapshot: input.requireExcerptSnapshots === true,
+      })) {
+        throw new Error(
+          input.requireExcerptSnapshots
+            ? `证据引用不存在、未披露、hash 不匹配或缺少精确摘录快照：${ref.artifactId}`
+            : `证据引用不存在、未披露或 hash 不匹配：${ref.artifactId}`,
+        )
       }
     }
     if (resolution.status === 'self_contained') {
@@ -695,6 +719,8 @@ function prepareFoundationAfterSupplemental(
     currentQuestion: _currentQuestion,
     error: _error,
     confirmedBrief: savedConfirmedBrief,
+    readinessConflicts: priorReadinessConflicts,
+    readinessConflictsBasis: priorReadinessConflictsBasis,
     ...withoutTransient
   } = interview
   void _currentQuestion
@@ -706,6 +732,12 @@ function prepareFoundationAfterSupplemental(
   return {
     ...withoutTransient,
     ...(savedConfirmedBrief ? { confirmedBrief: savedConfirmedBrief } : {}),
+    ...(!changed && priorReadinessConflicts && priorReadinessConflictsBasis === 'canonical_ledger'
+      ? {
+          readinessConflicts: priorReadinessConflicts,
+          readinessConflictsBasis: priorReadinessConflictsBasis,
+        }
+      : {}),
     interactionMode: interview.briefDraft
       ? {
           kind: 'brief_review',
@@ -826,16 +858,20 @@ function askResponseText(segment: AskQuestionSegment, response: AskQuestionRespo
     const option = findAskOption(segment, response.optionId)
     if (!option) throw new Error(`Unknown Ask option: ${response.optionId}`)
     const fusion = segment.foundationFusion?.generation
-    const isFusionOption = fusion?.candidates.some((candidate) => candidate.id === option.id) ?? false
+    const fusionCandidate = fusion?.candidates.find((candidate) => candidate.id === option.id)
+    const fusionProvenance = fusionCandidate && fusion
+      ? fusion.candidateProvenance?.[fusionCandidate.id]
+        ?? foundationFusionProvenance(fusion)
+      : undefined
     return [
       `我选择：${option.label}`,
-      isFusionOption && fusion
-        ? `融合来源：${fusion.sourceOptions.map((source) => source.label).join(' → ')}`
+      fusionProvenance
+        ? `融合来源：${fusionProvenance.sourceOptions.map((source) => source.label).join(' → ')}`
         : '',
-      isFusionOption && fusion
-        ? `融合关系：${FOUNDATION_FUSION_STRATEGIES[fusion.strategy].label}`
+      fusionProvenance
+        ? `融合关系：${FOUNDATION_FUSION_STRATEGIES[fusionProvenance.strategy].label}`
         : '',
-      isFusionOption && fusion?.instruction ? `融合说明：${fusion.instruction}` : '',
+      fusionProvenance?.instruction ? `融合说明：${fusionProvenance.instruction}` : '',
       response.note ? `补充理由：${response.note}` : '',
     ].filter(Boolean).join('\n')
   }
@@ -1278,6 +1314,7 @@ export class SessionHandlers {
     signature: string
     pending: Promise<IpcResponse['session:adopt-to-book']>
   }>()
+  private readonly foundationRecoveryInFlight = new Set<string>()
 
   constructor(private readonly deps: SessionHandlersDeps) {}
 
@@ -1314,6 +1351,51 @@ export class SessionHandlers {
     const session = this.readEither(input.id)
     if (!session) throw new Error(`Session not found: ${input.id}`)
     return session
+  }
+
+  async recoverFoundation(
+    input: IpcRequest['session:recover-foundation'],
+  ): Promise<IpcResponse['session:recover-foundation']> {
+    this.assertSessionNotAdopting(input.sessionId)
+    if (this.foundationRecoveryInFlight.has(input.sessionId)) {
+      throw new Error('Foundation recovery is already in progress')
+    }
+    const session = this.requireSession(input.sessionId)
+    if (session.scope !== 'scratch') {
+      throw new Error('Foundation recovery is available only in Scratch')
+    }
+    if (!session.foundationRecovery && !session.foundationRecoveryError) {
+      if (input.command.kind === 'restore' && session.foundationInterview) return session
+      throw new Error('No Foundation recovery is pending for this Scratch session')
+    }
+    this.foundationRecoveryInFlight.add(input.sessionId)
+    try {
+      if (input.command.kind === 'restore') {
+        const restored = this.deps.store.recoverFoundation({
+          id: session.id,
+          scope: 'scratch',
+          recoveryId: input.command.recoveryId,
+        })
+        emitSessionUpdated(this.deps.store, this.deps.broadcast, session.id, 'scratch', undefined)
+        return restored
+      }
+      if (input.command.confirmed !== true) {
+        throw new Error('Restarting Foundation recovery requires explicit confirmation')
+      }
+      this.deps.store.clearFoundationRecovery({
+        id: session.id,
+        scope: 'scratch',
+        ...(input.command.expectedRecoveryId
+          ? { expectedRecoveryId: input.command.expectedRecoveryId }
+          : {}),
+      })
+      return this.foundationCommand({
+        sessionId: session.id,
+        command: { kind: 'start' },
+      })
+    } finally {
+      this.foundationRecoveryInFlight.delete(input.sessionId)
+    }
   }
 
   async stopChat(
@@ -1518,6 +1600,9 @@ export class SessionHandlers {
     const command = input.command
 
     if (command.kind === 'start') {
+      if (session.foundationRecovery || session.foundationRecoveryError) {
+        throw new Error('Foundation 数据待恢复；请先尝试恢复，或确认以当前材料重新开始')
+      }
       const existing = session.foundationInterview
       if (existing && (existing.status === 'active' || existing.status === 'paused')) {
         if (existing.interactionMode?.kind === 'brief_review' && existing.briefDraft) {
@@ -1734,8 +1819,17 @@ export class SessionHandlers {
       )
       const liveSession = this.requireSession(session.id)
       const liveInterview = liveSession.foundationInterview ?? archivedInterview
+      const {
+        readinessConflicts: _readinessConflicts,
+        readinessConflictsBasis: _readinessConflictsBasis,
+        readinessRationale: _readinessRationale,
+        ...withoutStaleReadiness
+      } = liveInterview
+      void _readinessConflicts
+      void _readinessConflictsBasis
+      void _readinessRationale
       this.persistFoundation(liveSession, {
-        ...liveInterview,
+        ...withoutStaleReadiness,
         interactionMode: {
           kind: 'supplemental_question',
           supplementalId: decision.id,
@@ -1839,10 +1933,16 @@ export class SessionHandlers {
       const {
         currentQuestion: _currentQuestion,
         error: _error,
+        readinessConflicts: _readinessConflicts,
+        readinessConflictsBasis: _readinessConflictsBasis,
+        readinessRationale: _readinessRationale,
         ...interviewWithoutDerivedState
       } = archivedInterview
       void _currentQuestion
       void _error
+      void _readinessConflicts
+      void _readinessConflictsBasis
+      void _readinessRationale
       const revised: FoundationInterviewV1 = {
         ...interviewWithoutDerivedState,
         interactionMode: archivedInterview.briefDraft
@@ -1989,6 +2089,12 @@ export class SessionHandlers {
       if (lifecycle.view.commentGate.kind !== 'clear') {
         throw new Error('Foundation Brief 仍有未落证的作者补充，必须回改后更新才能确认')
       }
+      if (lifecycle.view.weakLinkGate.kind !== 'clear') {
+        throw new Error('Foundation Brief 仍有待处置的弱链，必须回改、接受风险或标记不阻塞后才能确认')
+      }
+      if (artifact.brief.version === 3 && artifact.brief.unresolved.length > 0) {
+        throw new Error('Foundation Brief 仍有未决锚点；强制生成只能预览，必须补齐或明确标记 N/A 后才能确认')
+      }
       if (
         artifact.brief.version === 2
         && (
@@ -2024,8 +2130,20 @@ export class SessionHandlers {
       if (!activeConfirmation || lifecycle.view.freshness !== 'stale') {
         throw new Error('只有已确认且待复核的旧 Brief 才能沿用')
       }
+      if (
+        !sameFoundationBriefRef(command.expectedBriefRef, activeConfirmation.briefRef)
+        || (
+          lifecycle.view.candidateState === 'ready'
+          && !sameFoundationBriefRef(lifecycle.view.candidateBriefRef, activeConfirmation.briefRef)
+        )
+      ) {
+        throw new Error('已有待复核的新 Foundation Brief，不能沿用旧稿')
+      }
       if (lifecycle.view.commentGate.kind !== 'clear') {
         throw new Error('作者补充仍待落证，不能沿用旧 Brief')
+      }
+      if (lifecycle.view.weakLinkGate.kind !== 'clear') {
+        throw new Error('Foundation Brief 仍有待处置的弱链，不能沿用旧 Brief')
       }
       if (lifecycle.operation.kind === 'generating') {
         throw new Error('Foundation Brief 正在更新，请先等待或取消')
@@ -2033,6 +2151,9 @@ export class SessionHandlers {
       const artifact = lifecycle.artifacts.find((candidate) =>
         sameFoundationBriefRef(candidate.ref, activeConfirmation.briefRef))
       if (!artifact) throw new Error('上次确认的 Foundation Brief 已丢失')
+      if (artifact.brief.version === 3 && artifact.brief.unresolved.length > 0) {
+        throw new Error('Foundation Brief 仍有未决锚点，不能沿用旧稿确认')
+      }
       if (
         artifact.legacyVerification === 'unverified'
         && (artifact.brief.anchors.length < FOUNDATION_ANCHOR_KEYS.length || artifact.brief.unresolved.length > 0)
@@ -2052,6 +2173,120 @@ export class SessionHandlers {
         updatedAt: new Date().toISOString(),
       })
       return this.requireSession(session.id)
+    }
+    if (command.kind === 'dispose-weak-link') {
+      const lifecycleInterview = reconcileFoundationBriefLifecycle({ ...session, foundationInterview: interview })
+      if (!lifecycleInterview) throw new Error('Foundation lifecycle is unavailable')
+      assertFoundationLifecycleExpectationShape(command)
+      assertStrictFoundationLifecycleExpectation(lifecycleInterview, command)
+      if (
+        command.disposition !== 'revise'
+        && command.disposition !== 'accept_risk'
+        && command.disposition !== 'mark_non_blocking'
+      ) {
+        throw new Error('未知的 Foundation 弱链处置方式')
+      }
+      if (!command.weakLinkId.trim()) throw new Error('Foundation 弱链标识不能为空')
+      const weakLinkNote = typeof command.note === 'string' ? command.note.trim() : undefined
+      if (
+        command.note !== undefined
+        && (
+          typeof command.note !== 'string'
+          || (weakLinkNote !== undefined
+            && weakLinkNote.length > 0
+            && !isSafeFoundationV3Text(weakLinkNote))
+        )
+      ) {
+        throw new Error('Foundation 弱链处置说明格式无效')
+      }
+      const lifecycle = lifecycleInterview.briefLifecycle
+      if (lifecycle.operation.kind === 'generating') {
+        throw new Error('Foundation Brief 正在更新，不能处置旧候选的弱链')
+      }
+      const displayBriefRef = lifecycle.view.displayBriefRef
+      if (!displayBriefRef) throw new Error('当前没有可处置弱链的 Foundation Brief')
+      const artifact = lifecycle.artifacts.find((candidate) =>
+        sameFoundationBriefRef(candidate.ref, displayBriefRef))
+      if (!artifact || artifact.brief.version !== 3) {
+        throw new Error('当前显示的 Foundation Brief 不是可处置弱链的 V3 版本')
+      }
+      validateFoundationBriefV3Draft({
+        interview: lifecycleInterview,
+        value: {
+          synthesis: artifact.brief.synthesis,
+          commentResolutions: [],
+        },
+      })
+      const weakLink = artifact.brief.synthesis.weakLinks.find((candidate) =>
+        candidate.id === command.weakLinkId)
+      if (!weakLink) throw new Error(`当前 V3 Brief 中不存在弱链：${command.weakLinkId}`)
+      const priorDispositions = lifecycle.weakLinkDispositions.filter((disposition) =>
+        sameFoundationBriefRef(disposition.briefRef, artifact.ref)
+        && disposition.weakLinkId === weakLink.id)
+      if (priorDispositions.some((disposition) => disposition.disposition !== 'revise')) {
+        throw new Error('FOUNDATION_CONFLICT: 该弱链已被处置，请重新复核')
+      }
+      if (
+        command.disposition === 'revise'
+        && priorDispositions.some((disposition) => disposition.disposition === 'revise')
+      ) {
+        throw new Error('FOUNDATION_CONFLICT: 该弱链已转入回改，请在新 Brief 中继续复核')
+      }
+
+      const reviseTarget = command.disposition === 'revise'
+        ? weakLink.decisionRefs[0]
+        : undefined
+      if (command.disposition === 'revise' && !reviseTarget) {
+        throw new Error(`弱链 ${weakLink.id} 没有可回改的已确认决定`)
+      }
+      if (reviseTarget?.kind === 'anchor') {
+        const target = lifecycleInterview.anchors[reviseTarget.key]
+        if (!target || !['answered', 'custom', 'na'].includes(target.status)) {
+          throw new Error(`弱链 ${weakLink.id} 指向的锚点已不再可回改`)
+        }
+      }
+      if (reviseTarget?.kind === 'supplemental') {
+        const target = lifecycleInterview.supplementalQuestions?.find((candidate) =>
+          candidate.id === reviseTarget.id)
+        if (!target || (target.status !== 'answered' && target.status !== 'custom')) {
+          throw new Error(`弱链 ${weakLink.id} 指向的补充决定已不再可回改`)
+        }
+      }
+
+      const disposed = addFoundationWeakLinkDisposition(lifecycleInterview, {
+        briefRef: artifact.ref,
+        weakLinkId: weakLink.id,
+        disposition: command.disposition,
+        ...(weakLinkNote ? { note: weakLinkNote } : {}),
+      })
+      this.persistFoundation(session, {
+        ...disposed,
+        ...(command.disposition === 'revise'
+          ? {}
+          : {
+              status: 'ready' as const,
+              interactionMode: {
+                kind: 'brief_review' as const,
+                briefCreatedAt: artifact.brief.createdAt,
+                pendingAnchorKeys: pendingBriefAnchorKeys(lifecycleInterview),
+              },
+            }),
+        updatedAt: new Date().toISOString(),
+      })
+      if (command.disposition !== 'revise') return this.requireSession(session.id)
+      if (reviseTarget?.kind === 'anchor') {
+        return this.foundationCommand({
+          sessionId: session.id,
+          command: { kind: 'revise-anchor', anchorKey: reviseTarget.key },
+        })
+      }
+      if (reviseTarget?.kind === 'supplemental') {
+        return this.foundationCommand({
+          sessionId: session.id,
+          command: { kind: 'revise-supplemental', supplementalId: reviseTarget.id },
+        })
+      }
+      throw new Error(`弱链 ${weakLink.id} 没有可回改的已确认决定`)
     }
     if (command.kind === 'switch-model') {
       const override = resolveModelOverride(command.modelOverride, this.deps.providerStore)
@@ -2494,7 +2729,7 @@ export class SessionHandlers {
     }
     const storedScratch = this.deps.store.read({ id: input.sessionId, scope: 'scratch' })
     if (!storedScratch) throw new Error(`Scratch session not found: ${input.sessionId}`)
-    if (storedScratch.foundationRecoveryError) {
+    if (storedScratch.foundationRecovery || storedScratch.foundationRecoveryError) {
       throw new Error('Foundation 立项状态已隔离，必须先恢复或重新开始访谈，不能转为新书')
     }
     const scratch = withFoundationBriefLifecycle(storedScratch)
@@ -2527,6 +2762,11 @@ export class SessionHandlers {
         throw new Error('Foundation Brief 身份或依据已变化，请返回 Brief 复核后重试')
       }
       const confirmedBrief = artifact.brief
+      const foundationContract = createFoundationContract(
+        confirmedBrief,
+        lifecycle.weakLinkDispositions,
+        artifact.ref.contentHash,
+      )
       if (
         confirmedBrief.version === 2
         && (confirmedBrief.reviewState !== 'ready'
@@ -2537,6 +2777,7 @@ export class SessionHandlers {
       bookCreate = {
         ...input.bookCreate,
         brief: renderFoundationBriefMarkdown(confirmedBrief),
+        ...(foundationContract ? { foundationContract } : {}),
         foundationBriefRef: {
           sessionId: scratch.id,
           interviewId: interview.id,
@@ -2728,11 +2969,16 @@ export class SessionHandlers {
     if (response.kind === 'option') {
       if (anchor.option?.id === response.optionId) return true
       const option = findAskOption(segment, response.optionId)
-      return briefAnchor?.status === 'answered' && option?.label === briefAnchor.value
+      if (briefAnchor?.status !== 'answered') return false
+      if ('value' in briefAnchor) return option?.label === briefAnchor.value
+      return option?.id === briefAnchor.option?.id
     }
     if (response.kind === 'freeform') {
       if (anchor.customText === response.text) return true
-      if (briefAnchor?.status === 'custom' && briefAnchor.value === response.text) return true
+      if (briefAnchor?.status === 'custom') {
+        if ('value' in briefAnchor) return briefAnchor.value === response.text
+        return briefAnchor.customText === response.text
+      }
       return briefAnchor?.status === 'na' && response.text.startsWith('N/A')
     }
     return response.kind === 'skipped' && anchor.status === 'skipped'
@@ -2785,6 +3031,8 @@ export class SessionHandlers {
     const abortController = new AbortController()
     activeStreams.set(session.id, abortController)
     try {
+      const runCanonicalReadinessAssessment = interactionMode.kind === 'explore'
+        && unresolvedAnchors(interview).length === 0
       const call = await runFoundationModelCall({
         runtime,
         interview: {
@@ -2793,7 +3041,7 @@ export class SessionHandlers {
           updatedAt: new Date().toISOString(),
         },
         action,
-        expected: 'interview',
+        expected: runCanonicalReadinessAssessment ? 'readiness' : 'interview',
         route: {
           matched: false,
           provider: provider.id,
@@ -2806,6 +3054,7 @@ export class SessionHandlers {
       if (call.parsed.kind === 'question') {
         const params = call.parsed.value
         const supplemental = interactionMode.kind === 'supplemental_question'
+        const creatingSupplemental = supplemental && interactionMode.supplementalId === undefined
         if (
           params.mode !== 'new'
           || (supplemental ? params.anchorKey !== undefined : !isFoundationAnchorKey(params.anchorKey))
@@ -2815,6 +3064,17 @@ export class SessionHandlers {
             supplemental
               ? 'Grill 补充追问必须省略 anchorKey 并返回恰好三张卡'
               : 'Grill 新问题必须指定有效锚点并返回恰好三张卡',
+            call.interview,
+          )
+        }
+        if (
+          creatingSupplemental
+          && (call.interview.supplementalQuestions ?? []).some(
+            (decision) => decision.id === params.questionId,
+          )
+        ) {
+          throw new FoundationCallError(
+            `补充追问 questionId 已存在，不能覆盖既有作者决定：${params.questionId}`,
             call.interview,
           )
         }
@@ -2891,15 +3151,9 @@ export class SessionHandlers {
           outcome: { kind: 'ok' },
         })
       } else if (call.parsed.kind === 'ready') {
-        if (interactionMode.kind === 'supplemental_question') {
+        if (!runCanonicalReadinessAssessment) {
           throw new FoundationCallError(
-            '补充追问必须返回 ask_user_question，不能直接重复提交可立项建议',
-            call.interview,
-          )
-        }
-        if (interactionMode.kind === 'brief_revision') {
-          throw new FoundationCallError(
-            `Brief 回改必须重新询问 ${interactionMode.anchorKey}`,
+            '只有 Canon 准备度评估可以提交可立项建议',
             call.interview,
           )
         }
@@ -2915,6 +3169,8 @@ export class SessionHandlers {
           interactionMode: { kind: 'explore' },
           status: 'ready',
           readinessRationale: call.parsed.value.readinessRationale,
+          readinessConflicts: [...call.parsed.value.conflicts],
+          readinessConflictsBasis: 'canonical_ledger',
           updatedAt: new Date().toISOString(),
         }
         this.deps.store.setFoundationInterview({
@@ -3443,7 +3699,7 @@ export class SessionHandlers {
     const abortController = new AbortController()
     activeStreams.set(session.id, abortController)
     try {
-      const call = await runFoundationBriefToolLoop({
+      const call = await runFoundationBriefV3ToolLoop({
         runtime,
         interview: lifecycleInterview,
         basisFingerprint,
@@ -3464,12 +3720,34 @@ export class SessionHandlers {
             interview: addFoundationUsage(live.foundationInterview, result),
           })
         },
-        validateFinal: (value, disclosedRefs) => {
+        validateCommentResolutions: (resolutions, disclosedRefs) =>
           normalizeFoundationCommentResolutions({
             interview: lifecycleInterview,
-            resolutions: value.commentResolutions,
+            resolutions,
             disclosedRefs,
+            requireExcerptSnapshots: true,
+          }),
+        validateFinal: (value, disclosedRefs) => {
+          const normalizedValue = {
+            ...value,
+            synthesis: normalizeFoundationBriefV3SynthesisDecisionRefs(
+              lifecycleInterview,
+              value.synthesis,
+            ),
+          }
+          validateFoundationBriefV3Draft({
+            interview: lifecycleInterview,
+            value: normalizedValue,
           })
+          const modelOwnedDisposition = value.synthesis.weakLinks.find(
+            (weakLink) => 'disposition' in weakLink && weakLink.disposition !== undefined,
+          )
+          if (modelOwnedDisposition) {
+            throw new Error(
+              `Foundation Brief V3 的弱链处置必须由作者在界面确认：${modelOwnedDisposition.id}`,
+            )
+          }
+          void disclosedRefs
         },
       })
       const liveSession = this.requireSession(session.id)
@@ -3503,10 +3781,15 @@ export class SessionHandlers {
         interview: liveInterview,
         resolutions: call.value.commentResolutions,
         disclosedRefs: call.disclosedRefs,
+        requireExcerptSnapshots: true,
       })
-      const brief = createFoundationBriefV2(
+      const synthesis = normalizeFoundationBriefV3SynthesisDecisionRefs(
         liveInterview,
-        call.value,
+        call.value.synthesis,
+      )
+      const brief = createFoundationBriefV3(
+        liveInterview,
+        { synthesis },
         resolutions,
         basisFingerprint,
       )
@@ -3524,10 +3807,17 @@ export class SessionHandlers {
       }
       const previousHistory = liveInterview.briefHistory ?? []
       const previousBrief = liveInterview.briefDraft
-      const briefHistory = previousBrief?.version === 2
-        && previousBrief.briefId
-        && !previousHistory.some((candidate) => candidate.briefId === previousBrief.briefId)
-        ? [...previousHistory, previousBrief as import('../../shared/session').FoundationBriefV2]
+      const previousRevision: FoundationBriefRevision | undefined = previousBrief?.version === 3
+        ? previousBrief
+        : previousBrief?.version === 2 && previousBrief.briefId
+          ? previousBrief as FoundationBriefRevision
+          : undefined
+      const briefHistory = previousRevision
+        && !previousHistory.some((candidate) =>
+          candidate.briefId === previousRevision.briefId
+          && candidate.revision === previousRevision.revision,
+        )
+        ? [...previousHistory, previousRevision]
         : previousHistory
       this.persistFoundation(this.requireSession(session.id), {
         ...prepareFoundationBriefRegeneration(
@@ -4361,6 +4651,10 @@ export function wireSessionHandlers(deps: SessionHandlersDeps): void {
   )
   ipcMain.handle('session:answer-question', (_e, input: IpcRequest['session:answer-question']) =>
     h.answerQuestion(input),
+  )
+  ipcMain.handle(
+    'session:recover-foundation',
+    (_e, input: IpcRequest['session:recover-foundation']) => h.recoverFoundation(input),
   )
   ipcMain.handle('foundation:command', (_e, input: IpcRequest['foundation:command']) =>
     h.foundationCommand(input),

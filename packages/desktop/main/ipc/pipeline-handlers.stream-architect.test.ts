@@ -130,6 +130,7 @@ function makeBookSummary(
   bookId: string,
   root: string,
   foundationVersion?: 1 | 2,
+  foundationContract?: BookSummary['foundationContract'],
 ): BookSummary {
   return {
     path: root,
@@ -145,6 +146,34 @@ function makeBookSummary(
     totalChapters: 0,
     hasBookBible: false,
     ...(foundationVersion !== undefined ? { foundationVersion } : {}),
+    ...(foundationContract !== undefined ? { foundationContract } : {}),
+  }
+}
+
+function makeFoundationContract(): NonNullable<BookSummary['foundationContract']> {
+  return {
+    version: 1,
+    canonicalDecisions: [],
+    groundedSupplements: [],
+    derivedSynthesis: {
+      projectDefinition: { text: 'Project definition.', decisionRefs: [] },
+      coherenceClaims: [],
+      serializationLogic: {
+        repeatableLoop: { text: 'Repeatable loop.', decisionRefs: [] },
+        escalationPath: { text: 'Escalation path.', decisionRefs: [] },
+      },
+      terminalPromise: { text: 'Terminal promise.', decisionRefs: [] },
+    },
+    acceptedRisks: [],
+    negativePreferences: [],
+    unresolved: [],
+    provenance: {
+      briefId: 'brief-1',
+      revision: 1,
+      basisFingerprint: 'basis-1',
+      contentHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      createdAt: '2026-08-02T00:00:00.000Z',
+    },
   }
 }
 
@@ -404,13 +433,14 @@ function registerWithBook(
   root: string,
   pipeline: ReturnType<typeof makePipeline>,
   foundationVersion?: 1 | 2,
+  foundationContract?: BookSummary['foundationContract'],
 ): void {
   handlers.clear()
   fakeBroadcast.mockReset()
   registerPipelineHandlers(fakeIpcMain, {
     requireActiveBook: () => ({
       pipeline: pipeline as never,
-      summary: makeBookSummary(bookId, root, foundationVersion),
+      summary: makeBookSummary(bookId, root, foundationVersion, foundationContract),
       codexStore: fakeCodexStore,
       codexProposalStore: fakeCodexProposalStore,
       outlineSnapshotStore: fakeOutlineSnapshotStore,
@@ -610,6 +640,21 @@ describe('pipeline:stream-architect-cycle', () => {
 
     expect(pipeline.streamArchitect).toHaveBeenCalledWith(
       expect.objectContaining({ reviewFeedback: 'make conflict sharper' }),
+      expect.anything(),
+      undefined,
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('passes the persisted Foundation contract into a new Architect stream', async () => {
+    const foundationContract = makeFoundationContract()
+    const pipeline = makePipeline()
+    registerWithBook('book-1', tmp, pipeline, undefined, foundationContract)
+
+    await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+    expect(pipeline.streamArchitect).toHaveBeenCalledWith(
+      expect.objectContaining({ foundationContract }),
       expect.anything(),
       undefined,
       expect.any(AbortSignal),
@@ -1283,7 +1328,8 @@ describe('pipeline:stream-architect-cycle', () => {
         rawResponse: 'raw',
       }
     })
-    registerWithBook('book-1', tmp, pipeline)
+    const foundationContract = makeFoundationContract()
+    registerWithBook('book-1', tmp, pipeline, undefined, foundationContract)
 
     const result = await handlers.get('pipeline:resume-architect')!(null, {
       bookId: 'book-1',
@@ -1292,7 +1338,7 @@ describe('pipeline:stream-architect-cycle', () => {
 
     expect(result).toEqual({ draftIndex: 1 })
     expect(pipeline.streamArchitect).toHaveBeenCalledWith(
-      expect.anything(),
+      expect.objectContaining({ foundationContract }),
       expect.anything(),
       {
         prefill: expect.stringMatching(/=== SECTION: story_frame ===[\s\S]*Map paragraph one\./),

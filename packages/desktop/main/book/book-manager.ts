@@ -43,6 +43,7 @@ import {
   type AuthorCodexCommitStores,
 } from './author-codex-commit'
 import * as writingAgents from '@muses/writing-agents'
+import type { FoundationContractV1 } from '@muses/writing-agents'
 import { bookBibleDraftStore, type BookBibleDraftContent } from '../sessions/bookbible-draft-store'
 import {
   ArchitectAgent,
@@ -69,6 +70,7 @@ import {
   type BookGenerationReadiness,
 } from '../pipeline-host'
 import { isFoundationV2Content } from '../../shared/bookbible-draft-content.js'
+import { FOUNDATION_ANCHOR_KEYS } from '../../shared/session'
 
 /** Host readiness while cache-hit ensure has not yet finished. */
 const MIGRATION_PENDING_READINESS: BookGenerationReadiness = {
@@ -209,6 +211,7 @@ interface BookMetadata {
   synopsis?: string
   synopsisState?: SynopsisState
   brief?: string
+  foundationContract?: FoundationContractV1
   foundationBriefRef?: FoundationBriefBookRef
   createdAt?: string
 }
@@ -925,6 +928,19 @@ class DefaultBookManager implements BookManager {
         : [],
       pendingProposals: [],
     })
+    const foundationBriefRef = input.foundationBriefRef === undefined
+      ? undefined
+      : parseFoundationBriefBookRef(input.foundationBriefRef, bookJsonPath)
+    const foundationContract = input.foundationContract === undefined
+      ? undefined
+      : parseFoundationContractV1(input.foundationContract, bookJsonPath)
+    if (foundationContract !== undefined) {
+      validateFoundationContractIntegrity(
+        foundationContract,
+        foundationBriefRef,
+        bookJsonPath,
+      )
+    }
     const bookJson = {
       path: rootDir,
       bookId: randomUUID(),
@@ -937,8 +953,9 @@ class DefaultBookManager implements BookManager {
       synopsis,
       synopsisState,
       ...(input.brief !== undefined ? { brief: input.brief } : {}),
-      ...(input.foundationBriefRef !== undefined
-        ? { foundationBriefRef: input.foundationBriefRef }
+      ...(foundationContract !== undefined ? { foundationContract } : {}),
+      ...(foundationBriefRef !== undefined
+        ? { foundationBriefRef }
         : {}),
       createdAt,
     }
@@ -1229,46 +1246,22 @@ function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {
     }
     metadata.brief = parsed['brief']
   }
-  if (parsed['foundationBriefRef'] !== undefined) {
-    const ref = parsed['foundationBriefRef']
-    if (typeof ref !== 'object' || ref === null || Array.isArray(ref)) {
-      throw invalidBookJson(bookJsonPath)
-    }
-    const record = ref as Record<string, unknown>
-    if (
-      typeof record['sessionId'] !== 'string'
-      || typeof record['interviewId'] !== 'string'
-      || typeof record['briefId'] !== 'string'
-      || typeof record['revision'] !== 'number'
-      || !Number.isInteger(record['revision'])
-      || typeof record['basisFingerprint'] !== 'string'
-    ) {
-      throw invalidBookJson(bookJsonPath)
-    }
-    metadata.foundationBriefRef = {
-      sessionId: record['sessionId'],
-      interviewId: record['interviewId'],
-      briefId: record['briefId'],
-      revision: record['revision'],
-      basisFingerprint: record['basisFingerprint'],
-      ...(typeof record['contentHash'] === 'string'
-        ? { contentHash: record['contentHash'] }
-        : {}),
-      ...(typeof record['generatedAgainstFingerprint'] === 'string'
-        ? { generatedAgainstFingerprint: record['generatedAgainstFingerprint'] }
-        : {}),
-      ...(typeof record['confirmationId'] === 'string'
-        ? { confirmationId: record['confirmationId'] }
-        : {}),
-      ...(typeof record['confirmedAgainstFingerprint'] === 'string'
-        ? { confirmedAgainstFingerprint: record['confirmedAgainstFingerprint'] }
-        : {}),
-      ...(record['confirmationMode'] === 'confirm_generated'
-        || record['confirmationMode'] === 'carry_forward'
-        || record['confirmationMode'] === 'legacy_import'
-        ? { confirmationMode: record['confirmationMode'] }
-        : {}),
-    }
+  const foundationContract = parsed['foundationContract'] === undefined
+    ? undefined
+    : parseFoundationContractV1(parsed['foundationContract'], bookJsonPath)
+  const foundationBriefRef = parsed['foundationBriefRef'] === undefined
+    ? undefined
+    : parseFoundationBriefBookRef(parsed['foundationBriefRef'], bookJsonPath)
+  if (foundationContract !== undefined) {
+    validateFoundationContractIntegrity(
+      foundationContract,
+      foundationBriefRef,
+      bookJsonPath,
+    )
+    metadata.foundationContract = foundationContract
+  }
+  if (foundationBriefRef !== undefined) {
+    metadata.foundationBriefRef = foundationBriefRef
   }
   if (parsed['synopsis'] !== undefined) {
     if (typeof parsed['synopsis'] !== 'string') {
@@ -1292,6 +1285,488 @@ function parseBookMetadata(raw: string, bookJsonPath: string): BookMetadata {
   }
 
   return metadata
+}
+
+function parseFoundationBriefBookRef(
+  value: unknown,
+  bookJsonPath: string,
+): FoundationBriefBookRef {
+  const record = requireContractRecord(value, bookJsonPath)
+  if (
+    typeof record['sessionId'] !== 'string'
+    || typeof record['interviewId'] !== 'string'
+    || typeof record['briefId'] !== 'string'
+    || typeof record['revision'] !== 'number'
+    || !Number.isInteger(record['revision'])
+    || typeof record['basisFingerprint'] !== 'string'
+  ) {
+    throw invalidBookJson(bookJsonPath)
+  }
+  return {
+    sessionId: record['sessionId'],
+    interviewId: record['interviewId'],
+    briefId: record['briefId'],
+    revision: record['revision'],
+    basisFingerprint: record['basisFingerprint'],
+    ...(typeof record['contentHash'] === 'string'
+      ? { contentHash: record['contentHash'] }
+      : {}),
+    ...(typeof record['generatedAgainstFingerprint'] === 'string'
+      ? { generatedAgainstFingerprint: record['generatedAgainstFingerprint'] }
+      : {}),
+    ...(typeof record['confirmationId'] === 'string'
+      ? { confirmationId: record['confirmationId'] }
+      : {}),
+    ...(typeof record['confirmedAgainstFingerprint'] === 'string'
+      ? { confirmedAgainstFingerprint: record['confirmedAgainstFingerprint'] }
+      : {}),
+    ...(record['confirmationMode'] === 'confirm_generated'
+      || record['confirmationMode'] === 'carry_forward'
+      || record['confirmationMode'] === 'legacy_import'
+      ? { confirmationMode: record['confirmationMode'] }
+      : {}),
+  }
+}
+
+type FoundationContractDecision = FoundationContractV1['canonicalDecisions'][number]
+type FoundationContractCard = NonNullable<FoundationContractDecision['option']>
+type FoundationContractDecisionRef = FoundationContractDecision['ref']
+type FoundationContractSupplement = FoundationContractV1['groundedSupplements'][number]
+type FoundationContractDerivedClaim = FoundationContractV1['derivedSynthesis']['projectDefinition']
+type FoundationContractAcceptedRisk = FoundationContractV1['acceptedRisks'][number]
+
+const FOUNDATION_CONTRACT_ANCHOR_KEYS = new Set<string>(FOUNDATION_ANCHOR_KEYS)
+
+/**
+ * A V3 contract is a projection of one confirmed Brief, not an independent
+ * blob of loosely related JSON. Keep that durable edge explicit: provenance
+ * must name the same immutable Brief artifact, and every downstream claim
+ * must resolve to a decision actually carried by this contract.
+ */
+function validateFoundationContractIntegrity(
+  contract: FoundationContractV1,
+  briefRef: FoundationBriefBookRef | undefined,
+  bookJsonPath: string,
+): void {
+  const provenance = contract.provenance
+  if (
+    briefRef === undefined
+    || !isNonEmptyString(provenance.briefId)
+    || !isFoundationContentHash(provenance.basisFingerprint)
+    || !isFoundationContentHash(provenance.contentHash)
+    || !isNonEmptyString(briefRef.briefId)
+    || !isFoundationContentHash(briefRef.basisFingerprint)
+    || !isFoundationContentHash(briefRef.generatedAgainstFingerprint)
+    || !isFoundationContentHash(briefRef.contentHash)
+    || provenance.briefId !== briefRef.briefId
+    || provenance.revision !== briefRef.revision
+    || provenance.basisFingerprint !== briefRef.generatedAgainstFingerprint
+    || provenance.contentHash !== briefRef.contentHash
+  ) {
+    throw invalidBookJson(bookJsonPath)
+  }
+
+  const canonicalDecisionRefs = new Set<string>()
+  for (const decision of contract.canonicalDecisions) {
+    const identity = foundationContractDecisionRefIdentity(decision.ref, bookJsonPath)
+    if (canonicalDecisionRefs.has(identity)) throw invalidBookJson(bookJsonPath)
+    canonicalDecisionRefs.add(identity)
+  }
+
+  const assertCanonicalRefs = (refs: readonly FoundationContractDecisionRef[]): void => {
+    for (const ref of refs) {
+      if (!canonicalDecisionRefs.has(
+        foundationContractDecisionRefIdentity(ref, bookJsonPath),
+      )) {
+        throw invalidBookJson(bookJsonPath)
+      }
+    }
+  }
+
+  for (const supplement of contract.groundedSupplements) {
+    assertCanonicalRefs([supplement.decisionRef])
+  }
+  for (const claim of foundationContractDerivedClaims(contract)) {
+    assertCanonicalRefs(claim.decisionRefs)
+  }
+  for (const acceptedRisk of contract.acceptedRisks) {
+    assertCanonicalRefs(acceptedRisk.decisionRefs)
+  }
+}
+
+function foundationContractDecisionRefIdentity(
+  ref: FoundationContractDecisionRef,
+  bookJsonPath: string,
+): string {
+  if (ref.kind === 'anchor') {
+    if (!FOUNDATION_CONTRACT_ANCHOR_KEYS.has(ref.key)) {
+      throw invalidBookJson(bookJsonPath)
+    }
+    return `anchor:${ref.key}`
+  }
+  if (ref.kind === 'supplemental' && isNonEmptyString(ref.id)) {
+    return `supplemental:${ref.id}`
+  }
+  throw invalidBookJson(bookJsonPath)
+}
+
+function foundationContractDerivedClaims(
+  contract: FoundationContractV1,
+): readonly FoundationContractDerivedClaim[] {
+  const synthesis = contract.derivedSynthesis
+  return [
+    synthesis.projectDefinition,
+    ...synthesis.coherenceClaims,
+    synthesis.serializationLogic.repeatableLoop,
+    synthesis.serializationLogic.escalationPath,
+    ...(synthesis.serializationLogic.oppositionPressure
+      ? [synthesis.serializationLogic.oppositionPressure]
+      : []),
+    ...(synthesis.serializationLogic.costPropagation
+      ? [synthesis.serializationLogic.costPropagation]
+      : []),
+    synthesis.terminalPromise,
+  ]
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0
+}
+
+function isFoundationContentHash(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+}
+
+/**
+ * Book metadata crosses a durable JSON boundary, so restore the V3 handoff as
+ * a checked transport object rather than trusting an `as FoundationContractV1`
+ * cast. This deliberately copies only the Architect contract's declared data:
+ * no interview state, raw comments, or model-only artifacts are admitted here.
+ */
+function parseFoundationContractV1(
+  value: unknown,
+  bookJsonPath: string,
+): FoundationContractV1 {
+  const record = requireContractRecord(value, bookJsonPath)
+  if (record['version'] !== 1) throw invalidBookJson(bookJsonPath)
+
+  const derivedSynthesis = requireContractRecord(
+    record['derivedSynthesis'],
+    bookJsonPath,
+  )
+  const serializationLogic = requireContractRecord(
+    derivedSynthesis['serializationLogic'],
+    bookJsonPath,
+  )
+  const provenance = requireContractRecord(record['provenance'], bookJsonPath)
+
+  return {
+    version: 1,
+    canonicalDecisions: requireContractArray(
+      record,
+      'canonicalDecisions',
+      bookJsonPath,
+    ).map((entry) => parseFoundationContractDecision(entry, bookJsonPath)),
+    groundedSupplements: requireContractArray(
+      record,
+      'groundedSupplements',
+      bookJsonPath,
+    ).map((entry) => parseFoundationContractSupplement(entry, bookJsonPath)),
+    derivedSynthesis: {
+      projectDefinition: parseFoundationContractDerivedClaim(
+        derivedSynthesis['projectDefinition'],
+        bookJsonPath,
+      ),
+      coherenceClaims: requireContractArray(
+        derivedSynthesis,
+        'coherenceClaims',
+        bookJsonPath,
+      ).map((entry) => parseFoundationContractDerivedClaim(entry, bookJsonPath)),
+      serializationLogic: {
+        repeatableLoop: parseFoundationContractDerivedClaim(
+          serializationLogic['repeatableLoop'],
+          bookJsonPath,
+        ),
+        escalationPath: parseFoundationContractDerivedClaim(
+          serializationLogic['escalationPath'],
+          bookJsonPath,
+        ),
+        ...(serializationLogic['oppositionPressure'] !== undefined
+          ? {
+              oppositionPressure: parseFoundationContractDerivedClaim(
+                serializationLogic['oppositionPressure'],
+                bookJsonPath,
+              ),
+            }
+          : {}),
+        ...(serializationLogic['costPropagation'] !== undefined
+          ? {
+              costPropagation: parseFoundationContractDerivedClaim(
+                serializationLogic['costPropagation'],
+                bookJsonPath,
+              ),
+            }
+          : {}),
+      },
+      terminalPromise: parseFoundationContractDerivedClaim(
+        derivedSynthesis['terminalPromise'],
+        bookJsonPath,
+      ),
+    },
+    acceptedRisks: requireContractArray(record, 'acceptedRisks', bookJsonPath)
+      .map((entry) => parseFoundationContractAcceptedRisk(entry, bookJsonPath)),
+    negativePreferences: parseFoundationContractStringArray(
+      record,
+      'negativePreferences',
+      bookJsonPath,
+    ),
+    unresolved: parseFoundationContractStringArray(record, 'unresolved', bookJsonPath),
+    provenance: {
+      briefId: requireContractString(provenance, 'briefId', bookJsonPath),
+      revision: requireContractNumber(provenance, 'revision', bookJsonPath),
+      basisFingerprint: requireContractString(
+        provenance,
+        'basisFingerprint',
+        bookJsonPath,
+      ),
+      contentHash: requireContractString(provenance, 'contentHash', bookJsonPath),
+      createdAt: requireContractString(provenance, 'createdAt', bookJsonPath),
+    },
+  }
+}
+
+function parseFoundationContractDecision(
+  value: unknown,
+  bookJsonPath: string,
+): FoundationContractDecision {
+  const record = requireContractRecord(value, bookJsonPath)
+  const status = record['status']
+  if (
+    status !== 'answered'
+    && status !== 'custom'
+    && status !== 'na'
+    && status !== 'skipped'
+  ) {
+    throw invalidBookJson(bookJsonPath)
+  }
+  const option = record['option'] === undefined
+    ? undefined
+    : parseFoundationContractCard(record['option'], bookJsonPath)
+  const customText = optionalContractString(record, 'customText', bookJsonPath)
+  const fusion = record['fusion'] === undefined
+    ? undefined
+    : parseFoundationContractFusion(record['fusion'], bookJsonPath)
+
+  return {
+    ref: parseFoundationContractDecisionRef(record['ref'], bookJsonPath),
+    label: requireContractString(record, 'label', bookJsonPath),
+    status,
+    ...(option !== undefined ? { option } : {}),
+    ...(customText !== undefined ? { customText } : {}),
+    ...(fusion !== undefined ? { fusion } : {}),
+  }
+}
+
+function parseFoundationContractDecisionRef(
+  value: unknown,
+  bookJsonPath: string,
+): FoundationContractDecisionRef {
+  const record = requireContractRecord(value, bookJsonPath)
+  if (record['kind'] === 'anchor') {
+    if (record['id'] !== undefined) throw invalidBookJson(bookJsonPath)
+    return {
+      kind: 'anchor',
+      key: requireContractString(record, 'key', bookJsonPath),
+    }
+  }
+  if (record['kind'] === 'supplemental') {
+    if (record['key'] !== undefined) throw invalidBookJson(bookJsonPath)
+    return {
+      kind: 'supplemental',
+      id: requireContractString(record, 'id', bookJsonPath),
+    }
+  }
+  throw invalidBookJson(bookJsonPath)
+}
+
+function parseFoundationContractCard(
+  value: unknown,
+  bookJsonPath: string,
+): FoundationContractCard {
+  const record = requireContractRecord(value, bookJsonPath)
+  const consequence = optionalContractString(record, 'consequence', bookJsonPath)
+  const slotId = optionalContractString(record, 'slotId', bookJsonPath)
+  return {
+    id: requireContractString(record, 'id', bookJsonPath),
+    label: requireContractString(record, 'label', bookJsonPath),
+    description: requireContractString(record, 'description', bookJsonPath),
+    ...(consequence !== undefined ? { consequence } : {}),
+    ...(slotId !== undefined ? { slotId } : {}),
+  }
+}
+
+function parseFoundationContractFusion(
+  value: unknown,
+  bookJsonPath: string,
+): NonNullable<FoundationContractDecision['fusion']> {
+  const record = requireContractRecord(value, bookJsonPath)
+  const instruction = optionalContractString(record, 'instruction', bookJsonPath)
+  return {
+    generation: requireContractNumber(record, 'generation', bookJsonPath),
+    sourceOptions: requireContractArray(record, 'sourceOptions', bookJsonPath)
+      .map((entry) => parseFoundationContractCard(entry, bookJsonPath)),
+    strategy: requireContractString(record, 'strategy', bookJsonPath),
+    ...(instruction !== undefined ? { instruction } : {}),
+  }
+}
+
+function parseFoundationContractSupplement(
+  value: unknown,
+  bookJsonPath: string,
+): FoundationContractSupplement {
+  const record = requireContractRecord(value, bookJsonPath)
+  const status = record['status']
+  if (status !== 'self_contained' && status !== 'grounded') {
+    throw invalidBookJson(bookJsonPath)
+  }
+  return {
+    decisionRef: parseFoundationContractDecisionRef(record['decisionRef'], bookJsonPath),
+    text: requireContractString(record, 'text', bookJsonPath),
+    status,
+    evidenceRefs: requireContractArray(record, 'evidenceRefs', bookJsonPath)
+      .map((entry) => parseFoundationContractEvidenceRef(entry, bookJsonPath)),
+  }
+}
+
+function parseFoundationContractEvidenceRef(
+  value: unknown,
+  bookJsonPath: string,
+): FoundationContractSupplement['evidenceRefs'][number] {
+  const record = requireContractRecord(value, bookJsonPath)
+  const contentHash = requireContractString(record, 'contentHash', bookJsonPath)
+  const excerptHash = requireContractString(record, 'excerptHash', bookJsonPath)
+  if (!isFoundationContentHash(contentHash) || !isFoundationContentHash(excerptHash)) {
+    throw invalidBookJson(bookJsonPath)
+  }
+  return {
+    artifactId: requireContractString(record, 'artifactId', bookJsonPath),
+    revision: requireContractNumber(record, 'revision', bookJsonPath),
+    contentHash,
+    excerptHash,
+  }
+}
+
+function parseFoundationContractDerivedClaim(
+  value: unknown,
+  bookJsonPath: string,
+): FoundationContractDerivedClaim {
+  const record = requireContractRecord(value, bookJsonPath)
+  return {
+    text: requireContractString(record, 'text', bookJsonPath),
+    decisionRefs: requireContractArray(record, 'decisionRefs', bookJsonPath)
+      .map((entry) => parseFoundationContractDecisionRef(entry, bookJsonPath)),
+  }
+}
+
+function parseFoundationContractAcceptedRisk(
+  value: unknown,
+  bookJsonPath: string,
+): FoundationContractAcceptedRisk {
+  const record = requireContractRecord(value, bookJsonPath)
+  const kind = record['kind']
+  const severity = record['severity']
+  if (
+    (kind !== 'contradiction'
+      && kind !== 'unsupported_bridge'
+      && kind !== 'serialization_gap'
+      && kind !== 'terminal_gap')
+    || (severity !== 'watch' && severity !== 'blocking')
+  ) {
+    throw invalidBookJson(bookJsonPath)
+  }
+  const disposition = requireContractRecord(record['disposition'], bookJsonPath)
+  if (disposition['kind'] !== 'accept_risk') throw invalidBookJson(bookJsonPath)
+  const missingInformation = optionalContractString(
+    record,
+    'missingInformation',
+    bookJsonPath,
+  )
+  const note = optionalContractString(disposition, 'note', bookJsonPath)
+
+  return {
+    id: requireContractString(record, 'id', bookJsonPath),
+    kind,
+    statement: requireContractString(record, 'statement', bookJsonPath),
+    decisionRefs: requireContractArray(record, 'decisionRefs', bookJsonPath)
+      .map((entry) => parseFoundationContractDecisionRef(entry, bookJsonPath)),
+    severity,
+    ...(missingInformation !== undefined ? { missingInformation } : {}),
+    disposition: {
+      kind: 'accept_risk',
+      ...(note !== undefined ? { note } : {}),
+      disposedAt: requireContractString(disposition, 'disposedAt', bookJsonPath),
+    },
+  }
+}
+
+function requireContractRecord(value: unknown, bookJsonPath: string): JsonRecord {
+  if (!isJsonRecord(value)) throw invalidBookJson(bookJsonPath)
+  return value
+}
+
+function requireContractArray(
+  record: JsonRecord,
+  key: string,
+  bookJsonPath: string,
+): readonly unknown[] {
+  const value = record[key]
+  if (!Array.isArray(value)) throw invalidBookJson(bookJsonPath)
+  return value
+}
+
+function parseFoundationContractStringArray(
+  record: JsonRecord,
+  key: string,
+  bookJsonPath: string,
+): string[] {
+  return requireContractArray(record, key, bookJsonPath)
+    .map((value) => {
+      if (typeof value !== 'string') throw invalidBookJson(bookJsonPath)
+      return value
+    })
+}
+
+function requireContractString(
+  record: JsonRecord,
+  key: string,
+  bookJsonPath: string,
+): string {
+  const value = record[key]
+  if (typeof value !== 'string') throw invalidBookJson(bookJsonPath)
+  return value
+}
+
+function optionalContractString(
+  record: JsonRecord,
+  key: string,
+  bookJsonPath: string,
+): string | undefined {
+  const value = record[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw invalidBookJson(bookJsonPath)
+  return value
+}
+
+function requireContractNumber(
+  record: JsonRecord,
+  key: string,
+  bookJsonPath: string,
+): number {
+  const value = record[key]
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw invalidBookJson(bookJsonPath)
+  }
+  return value
 }
 
 function parseJsonRecord(raw: string, bookJsonPath: string): JsonRecord {
@@ -1433,6 +1908,9 @@ function buildSummary(input: {
     pendingSynopsisProposals: state?.pendingProposals.length ?? 0,
     ...(input.metadata.brief !== undefined
       ? { brief: input.metadata.brief }
+      : {}),
+    ...(input.metadata.foundationContract !== undefined
+      ? { foundationContract: input.metadata.foundationContract }
       : {}),
     lastOpenedAt: input.lastOpenedAt,
     currentChapter: maxSavedChapter > 0 ? maxSavedChapter : null,

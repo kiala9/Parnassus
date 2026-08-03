@@ -444,6 +444,33 @@ function makeBookSummary(bookId: string, root: string): BookSummary {
   }
 }
 
+function makeFoundationContract(): NonNullable<BookSummary['foundationContract']> {
+  return {
+    version: 1,
+    canonicalDecisions: [],
+    groundedSupplements: [],
+    derivedSynthesis: {
+      projectDefinition: { text: 'Project definition.', decisionRefs: [] },
+      coherenceClaims: [],
+      serializationLogic: {
+        repeatableLoop: { text: 'Repeatable loop.', decisionRefs: [] },
+        escalationPath: { text: 'Escalation path.', decisionRefs: [] },
+      },
+      terminalPromise: { text: 'Terminal promise.', decisionRefs: [] },
+    },
+    acceptedRisks: [],
+    negativePreferences: [],
+    unresolved: [],
+    provenance: {
+      briefId: 'brief-1',
+      revision: 1,
+      basisFingerprint: 'basis-1',
+      contentHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      createdAt: '2026-08-02T00:00:00.000Z',
+    },
+  }
+}
+
 const sidecarToken: CandidateToken = {
   runId: 'run-sidecar',
   roundIndex: 0,
@@ -8606,6 +8633,27 @@ describe('bookbible cycle abort + rollback (B5-B9, B12, B13)', () => {
       .calls
       .at(-1)
     expect(lastInFlightCall?.[0]).toBe(false)
+  })
+
+  it('passes the persisted Foundation contract into the legacy Architect cycle', async () => {
+    const { bookManager } = await import('../book/book-manager')
+    const current = vi.mocked(bookManager.getCurrent)()
+    if (!current) throw new Error('test fixture did not materialize a book')
+    const foundationContract = makeFoundationContract()
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      ...current,
+      summary: { ...current.summary, foundationContract },
+    })
+
+    const handler = handlers.get('pipeline:bootstrap-architect-cycle')
+    expect(handler).toBeDefined()
+    await handler!(null, { bookId })
+
+    expect(vi.mocked(pipeline.createBook)).toHaveBeenCalledWith(
+      expect.objectContaining({ foundationContract }),
+      expect.any(AbortSignal),
+      1,
+    )
   })
 
   it('keeps malformed non-streaming Architect output pending and skips Reviewer', async () => {

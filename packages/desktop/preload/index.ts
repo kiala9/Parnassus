@@ -692,6 +692,10 @@ const api = {
       input: IpcRequest['session:answer-question'],
     ): Promise<IpcResponse['session:answer-question']> =>
       ipcRenderer.invoke('session:answer-question', input),
+    recoverFoundation: (
+      input: IpcRequest['session:recover-foundation'],
+    ): Promise<IpcResponse['session:recover-foundation']> =>
+      ipcRenderer.invoke('session:recover-foundation', input),
     foundationCommand: (
       input: IpcRequest['foundation:command'],
     ): Promise<IpcResponse['foundation:command']> =>
