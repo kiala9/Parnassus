@@ -31,8 +31,11 @@ import {
   IconEdit,
   IconGitBranch,
   IconInfo,
+  IconMinus,
   IconPin,
+  IconShield,
   IconSparkle,
+  IconUndo,
   IconX,
 } from '../icons'
 import { ModelMenu } from '../composer-menus/ModelMenu'
@@ -2804,6 +2807,30 @@ export function FoundationBriefPanel({
         return severity
     }
   }
+  const weakLinkKindLabel = (kind: string) => {
+    switch (kind) {
+      case 'contradiction':
+        return '前后矛盾'
+      case 'unsupported_bridge':
+        return '支撑跳跃'
+      case 'serialization_gap':
+        return '连载缺口'
+      case 'terminal_gap':
+        return '终局缺口'
+      default:
+        return undefined
+    }
+  }
+  const weakLinkOptionIcon = (kind: FoundationWeakLinkDispositionKind) => {
+    switch (kind) {
+      case 'revise':
+        return <IconUndo size={13} aria-hidden="true" />
+      case 'accept_risk':
+        return <IconShield size={13} aria-hidden="true" />
+      case 'mark_non_blocking':
+        return <IconMinus size={13} aria-hidden="true" />
+    }
+  }
   const weakLinkDispositionLabel = (kind: FoundationWeakLinkDispositionKind) => {
     switch (kind) {
       case 'revise': return '已转回改'
@@ -3145,7 +3172,10 @@ export function FoundationBriefPanel({
                         data-severity={weakLink.severity.toLowerCase()}
                       >
                         <div className="ask-brief-weak-link-head">
-                          <span className="ask-brief-weak-link-kind">{weakLink.kind}</span>
+                          <span className="ask-brief-weak-link-kind">
+                            {weakLinkKindLabel(weakLink.kind) && <em>{weakLinkKindLabel(weakLink.kind)}</em>}
+                            <span>{weakLink.kind}</span>
+                          </span>
                           <span className="ask-brief-weak-link-head-tags">
                             <span className="ask-brief-weak-link-severity">{weakLinkSeverityLabel(weakLink.severity)}</span>
                             <span
@@ -3178,7 +3208,12 @@ export function FoundationBriefPanel({
                             {disposition
                               ? '已选处置方式'
                               : needsDisposition
-                                ? '请选择处置方式（必选）'
+                                ? (
+                                  <>
+                                    请选择处置方式
+                                    <b className="ask-brief-weak-link-choice-required">必选</b>
+                                  </>
+                                )
                                 : '该弱链当前不阻止确认。'}
                           </span>
                           <div
@@ -3201,13 +3236,18 @@ export function FoundationBriefPanel({
                                   title={canDispose ? option.title : actionUnavailableLabel}
                                   onClick={() => void disposeWeakLink(weakLink, option.kind)}
                                 >
-                                  <span className="ask-brief-weak-link-option-head">
-                                    <span className="ask-brief-weak-link-option-mark" aria-hidden="true">
-                                      {selected && <IconCheck size={9} />}
-                                    </span>
-                                    {option.label}
+                                  <span className="ask-brief-weak-link-option-icon" aria-hidden="true">
+                                    {savingThis
+                                      ? <span className="ask-brief-weak-link-option-spinner" />
+                                      : weakLinkOptionIcon(option.kind)}
                                   </span>
-                                  <small>{savingThis ? '保存中…' : option.hint}</small>
+                                  <span className="ask-brief-weak-link-option-copy">
+                                    <span className="ask-brief-weak-link-option-label">{option.label}</span>
+                                    <small>{savingThis ? '保存中…' : option.hint}</small>
+                                  </span>
+                                  <span className="ask-brief-weak-link-option-check" aria-hidden="true">
+                                    {selected && <IconCheck size={10} />}
+                                  </span>
                                 </button>
                               )
                             })}

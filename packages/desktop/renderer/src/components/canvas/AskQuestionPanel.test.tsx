@@ -2273,11 +2273,16 @@ describe('FoundationBriefPanel', () => {
     expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
     expect(screen.getByText('确认 Foundation Brief 前，请逐项选择处理方式。')).toBeInTheDocument()
     expect(screen.getByText('待处置 1')).toBeInTheDocument()
-    expect(screen.getByText('请选择处置方式（必选）')).toBeInTheDocument()
+    expect(screen.getByText('支撑跳跃')).toBeInTheDocument()
+    expect(screen.getByText('请选择处置方式')).toBeInTheDocument()
+    expect(screen.getByText('必选')).toBeInTheDocument()
     const group = screen.getByRole('group', { name: '处置薄弱环节：unsupported_bridge' })
     expect(within(group).getByText('返回关联决定重新回答')).toBeInTheDocument()
     expect(within(group).getByText('保留风险并写入 Brief')).toBeInTheDocument()
     expect(within(group).getByText('保留记录，但不阻止确认')).toBeInTheDocument()
+    for (const name of ['转回改：unsupported_bridge', '接受风险：unsupported_bridge', '标记不阻塞：unsupported_bridge']) {
+      expect(within(group).getByRole('button', { name }).querySelector('svg')).not.toBeNull()
+    }
   })
 
   it('marks the recorded disposition as the selected option once the journal catches up', () => {
@@ -2326,6 +2331,7 @@ describe('FoundationBriefPanel', () => {
     expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
     expect(screen.getByText('待处置 1')).toBeInTheDocument()
     expect(screen.getByText('已转回改')).toBeInTheDocument()
+    expect(screen.getByText('连载缺口')).toBeInTheDocument()
     const revise = screen.getByRole('button', { name: '转回改：unsupported_bridge' })
     expect(revise).toHaveAttribute('aria-pressed', 'true')
     expect(revise).toBeDisabled()
