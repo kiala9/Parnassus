@@ -336,4 +336,110 @@ describe('renderFoundationBriefMarkdown', () => {
     expect(serializedContract).not.toContain(skippedSupplementalId)
     expect(serializedContract).not.toContain('"slotId"')
   })
+
+  it('routes mark_non_blocking weak links to deferredCreativeDecisions, never to acceptedRisks', () => {
+    const brief: FoundationBriefV3 = {
+      version: 3,
+      briefId: 'brief-v3-deferred',
+      revision: 3,
+      basisFingerprint: 'basis-v3',
+      reviewState: 'ready',
+      unresolvedCommentIds: [],
+      createdAt: '2026-08-02T00:00:00.000Z',
+      anchors: [{
+        key: 'premise_hook',
+        label: '前提钩子',
+        status: 'custom',
+        customText: '神籍可以被注销。',
+      }],
+      supplementalQuestions: [],
+      negativePreferences: [],
+      unresolved: [],
+      synthesis: {
+        projectDefinition: {
+          text: '以注销神籍挑战神权秩序。',
+          decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+        },
+        coherenceClaims: [],
+        serializationLogic: {
+          repeatableLoop: {
+            text: '每次注销都会引发新的反扑。',
+            decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+          },
+          escalationPath: {
+            text: '注销对象逐步升级。',
+            decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+          },
+        },
+        terminalPromise: {
+          text: '主角最终决定是否保留神权。',
+          decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+        },
+        weakLinks: [{
+          id: 'risk-accepted',
+          kind: 'unsupported_bridge',
+          statement: '中段反扑层级尚未明确。',
+          decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+          severity: 'watch',
+        }, {
+          id: 'gap-deferred',
+          kind: 'serialization_gap',
+          statement: '九道神籍的升级顺序尚未闭合。',
+          decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+          severity: 'blocking',
+          missingInformation: '各卷对应的注销目标。',
+        }],
+      },
+    }
+    const briefRef = {
+      briefId: brief.briefId,
+      revision: brief.revision,
+      contentHash: 'e'.repeat(64),
+    }
+    const dispositions: FoundationWeakLinkDispositionV1[] = [{
+      version: 1,
+      briefRef,
+      weakLinkId: 'risk-accepted',
+      disposition: 'accept_risk',
+      disposedAt: '2026-08-02T00:00:02.000Z',
+    }, {
+      version: 1,
+      briefRef,
+      weakLinkId: 'gap-deferred',
+      disposition: 'mark_non_blocking',
+      note: '交给 Architect 排布九卷节奏。',
+      disposedAt: '2026-08-02T00:00:03.000Z',
+    }, {
+      version: 1,
+      // Recorded against an older Brief revision; must never carry over.
+      briefRef: { ...briefRef, contentHash: 'd'.repeat(64) },
+      weakLinkId: 'gap-deferred',
+      disposition: 'mark_non_blocking',
+      note: 'STALE_DELEGATION_SENTINEL：旧 revision 的委托。',
+      disposedAt: '2026-08-02T00:00:01.000Z',
+    }]
+
+    const contract = createFoundationContract(brief, dispositions, 'e'.repeat(64))
+    if (!contract) throw new Error('test fixture expects a V3 Foundation Contract')
+
+    expect(contract.acceptedRisks.map((risk) => risk.id)).toEqual(['risk-accepted'])
+    expect(contract.deferredCreativeDecisions).toEqual([
+      expect.objectContaining({
+        id: 'gap-deferred',
+        kind: 'serialization_gap',
+        statement: '九道神籍的升级顺序尚未闭合。',
+        decisionRefs: [{ kind: 'anchor', key: 'premise_hook' }],
+        missingInformation: '各卷对应的注销目标。',
+        disposition: expect.objectContaining({
+          kind: 'mark_non_blocking',
+          note: '交给 Architect 排布九卷节奏。',
+        }),
+      }),
+    ])
+    expect(JSON.stringify(contract)).not.toContain('STALE_DELEGATION_SENTINEL')
+
+    // A delegation that only exists on an older revision leaves no region.
+    const staleOnly = createFoundationContract(brief, [dispositions[2]!], 'e'.repeat(64))
+    expect(staleOnly).not.toHaveProperty('deferredCreativeDecisions')
+  })
 })

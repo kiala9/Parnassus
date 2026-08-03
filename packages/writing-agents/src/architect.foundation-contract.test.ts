@@ -263,4 +263,73 @@ describe("Architect Foundation Contract boundary", () => {
       "supplemental:supplemental-01",
     ]);
   });
+
+  it("passes deferredCreativeDecisions through with aliased refs and states the delegation boundary", () => {
+    const base = contractWithLegacySnapshot();
+    const withDeferred: FoundationContractV1 = {
+      ...base,
+      deferredCreativeDecisions: [{
+        id: "gap-deferred",
+        kind: "serialization_gap",
+        statement: "九道神籍的升级顺序尚未闭合。",
+        decisionRefs: [{ kind: "supplemental", id: "MODEL_SUPPLEMENT_ID_SENTINEL" }],
+        missingInformation: "各卷对应的注销目标。",
+        disposition: {
+          kind: "mark_non_blocking",
+          note: "交给 Architect 排布九卷节奏。",
+          disposedAt: "2026-08-02T00:00:03.000Z",
+        },
+      }, {
+        id: "gap-stale-ref",
+        kind: "terminal_gap",
+        statement: "DEFERRED_STALE_REF_SENTINEL：挂在已失效补充追问上的委托。",
+        decisionRefs: [{ kind: "supplemental", id: "legacy-skipped" }],
+        disposition: {
+          kind: "mark_non_blocking",
+          disposedAt: "2026-08-02T00:00:04.000Z",
+        },
+      }],
+    };
+    const probe = new PromptProbe();
+    const input: ArchitectInput = {
+      bookTitle: "神籍注销簿",
+      genre: "玄幻",
+      platform: "起点",
+      targetChapters: 200,
+      chapterWordCount: 3000,
+      foundationVersion: 2,
+      foundationContract: withDeferred,
+    };
+    const prompt = probe.prompt(input);
+
+    expect(prompt).toContain("deferredCreativeDecisions 是作者明确委托你自由处理的缺口");
+    expect(prompt).not.toContain("DEFERRED_STALE_REF_SENTINEL");
+    expect(prompt).not.toContain("MODEL_SUPPLEMENT_ID_SENTINEL");
+
+    const payloadMatch = prompt.match(/<foundation_contract>([\s\S]*)<\/foundation_contract>/);
+    if (!payloadMatch?.[1]) throw new Error("test fixture expects a Foundation Contract payload");
+    const payload = JSON.parse(payloadMatch[1]) as {
+      deferredCreativeDecisions?: Array<{
+        id: string;
+        decisionRefs: Array<{ kind: string; id?: string }>;
+        disposition: { kind: string; note?: string };
+      }>;
+    };
+    expect(payload.deferredCreativeDecisions).toEqual([
+      expect.objectContaining({
+        id: "gap-deferred",
+        decisionRefs: [{ kind: "supplemental", id: "supplemental-01" }],
+        disposition: expect.objectContaining({
+          kind: "mark_non_blocking",
+          note: "交给 Architect 排布九卷节奏。",
+        }),
+      }),
+    ]);
+
+    // Contracts persisted before this field existed keep the region out of
+    // the prompt entirely: no payload key, no delegation instructions.
+    const legacyPrompt = probe.prompt({ ...input, foundationContract: base });
+    expect(legacyPrompt).not.toContain("deferredCreativeDecisions");
+    expect(legacyPrompt).not.toContain("作者明确委托");
+  });
 });

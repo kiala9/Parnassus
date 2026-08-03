@@ -1334,6 +1334,9 @@ type FoundationContractDecisionRef = FoundationContractDecision['ref']
 type FoundationContractSupplement = FoundationContractV1['groundedSupplements'][number]
 type FoundationContractDerivedClaim = FoundationContractV1['derivedSynthesis']['projectDefinition']
 type FoundationContractAcceptedRisk = FoundationContractV1['acceptedRisks'][number]
+type FoundationContractDeferredDecision = NonNullable<
+  FoundationContractV1['deferredCreativeDecisions']
+>[number]
 
 const FOUNDATION_CONTRACT_ANCHOR_KEYS = new Set<string>(FOUNDATION_ANCHOR_KEYS)
 
@@ -1391,6 +1394,9 @@ function validateFoundationContractIntegrity(
   }
   for (const acceptedRisk of contract.acceptedRisks) {
     assertCanonicalRefs(acceptedRisk.decisionRefs)
+  }
+  for (const deferredDecision of contract.deferredCreativeDecisions ?? []) {
+    assertCanonicalRefs(deferredDecision.decisionRefs)
   }
 }
 
@@ -1515,6 +1521,15 @@ function parseFoundationContractV1(
     },
     acceptedRisks: requireContractArray(record, 'acceptedRisks', bookJsonPath)
       .map((entry) => parseFoundationContractAcceptedRisk(entry, bookJsonPath)),
+    ...(record['deferredCreativeDecisions'] !== undefined
+      ? {
+          deferredCreativeDecisions: requireContractArray(
+            record,
+            'deferredCreativeDecisions',
+            bookJsonPath,
+          ).map((entry) => parseFoundationContractDeferredDecision(entry, bookJsonPath)),
+        }
+      : {}),
     negativePreferences: parseFoundationContractStringArray(
       record,
       'negativePreferences',
@@ -1703,6 +1718,44 @@ function parseFoundationContractAcceptedRisk(
     ...(missingInformation !== undefined ? { missingInformation } : {}),
     disposition: {
       kind: 'accept_risk',
+      ...(note !== undefined ? { note } : {}),
+      disposedAt: requireContractString(disposition, 'disposedAt', bookJsonPath),
+    },
+  }
+}
+
+function parseFoundationContractDeferredDecision(
+  value: unknown,
+  bookJsonPath: string,
+): FoundationContractDeferredDecision {
+  const record = requireContractRecord(value, bookJsonPath)
+  const kind = record['kind']
+  if (
+    kind !== 'contradiction'
+    && kind !== 'unsupported_bridge'
+    && kind !== 'serialization_gap'
+    && kind !== 'terminal_gap'
+  ) {
+    throw invalidBookJson(bookJsonPath)
+  }
+  const disposition = requireContractRecord(record['disposition'], bookJsonPath)
+  if (disposition['kind'] !== 'mark_non_blocking') throw invalidBookJson(bookJsonPath)
+  const missingInformation = optionalContractString(
+    record,
+    'missingInformation',
+    bookJsonPath,
+  )
+  const note = optionalContractString(disposition, 'note', bookJsonPath)
+
+  return {
+    id: requireContractString(record, 'id', bookJsonPath),
+    kind,
+    statement: requireContractString(record, 'statement', bookJsonPath),
+    decisionRefs: requireContractArray(record, 'decisionRefs', bookJsonPath)
+      .map((entry) => parseFoundationContractDecisionRef(entry, bookJsonPath)),
+    ...(missingInformation !== undefined ? { missingInformation } : {}),
+    disposition: {
+      kind: 'mark_non_blocking',
       ...(note !== undefined ? { note } : {}),
       disposedAt: requireContractString(disposition, 'disposedAt', bookJsonPath),
     },

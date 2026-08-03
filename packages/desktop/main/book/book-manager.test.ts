@@ -1089,6 +1089,18 @@ function makeFoundationContract(): FoundationContractV1 {
         disposedAt: '2026-08-02T00:00:00.000Z',
       },
     }],
+    deferredCreativeDecisions: [{
+      id: 'gap-1',
+      kind: 'serialization_gap',
+      statement: 'The escalation order is delegated to the Architect.',
+      decisionRefs: [anchorRef],
+      missingInformation: 'Which volume resolves it.',
+      disposition: {
+        kind: 'mark_non_blocking',
+        note: 'Let the architect pace it.',
+        disposedAt: '2026-08-02T00:00:03.000Z',
+      },
+    }],
     negativePreferences: ['No effortless victories.'],
     unresolved: ['comment-1'],
     provenance: {
@@ -1622,6 +1634,25 @@ describe('bookManager', () => {
       ...contract,
       acceptedRisks: contract.acceptedRisks.map((risk) => ({
         ...risk,
+        decisionRefs: [{ kind: 'supplemental', id: 'missing-decision' }],
+      })),
+    }
+    await writeBookJson(rootDir, makeBookJson({
+      foundationContract: invalidContract,
+      foundationBriefRef: makeFoundationBriefRef(),
+    }))
+
+    await expect(bookManager.open(rootDir)).rejects.toThrow(/invalid book\.json/)
+  })
+
+  it('rejects a persisted Foundation contract whose deferred decision references no canonical decision', async () => {
+    const { bookManager } = await loadBookManager()
+    const rootDir = await makeTempRoot()
+    const contract = makeFoundationContract()
+    const invalidContract: FoundationContractV1 = {
+      ...contract,
+      deferredCreativeDecisions: (contract.deferredCreativeDecisions ?? []).map((decision) => ({
+        ...decision,
         decisionRefs: [{ kind: 'supplemental', id: 'missing-decision' }],
       })),
     }

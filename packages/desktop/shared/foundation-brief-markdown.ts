@@ -423,6 +423,31 @@ export function createFoundationContract(
       },
     }]
   })
+  // `mark_non_blocking` is a delegation, not an accepted risk: the gap leaves
+  // the confirmation gate, and the Architect may fill it freely — but it must
+  // never be read as author-confirmed canon.
+  const deferredCreativeDecisions = brief.synthesis.weakLinks.flatMap((weakLink) => {
+    const disposition = weakLinkDispositions.find((entry) =>
+      entry.briefRef.briefId === brief.briefId
+      && entry.briefRef.revision === brief.revision
+      && entry.briefRef.contentHash === provenanceContentHash
+      && entry.weakLinkId === weakLink.id
+      && entry.disposition === 'mark_non_blocking')
+    if (!disposition) return []
+    return [{
+      id: weakLink.id,
+      kind: weakLink.kind,
+      statement: weakLink.statement,
+      decisionRefs: weakLink.decisionRefs.map((ref) =>
+        contractDecisionRef(ref, supplementalAliases)),
+      ...(weakLink.missingInformation ? { missingInformation: weakLink.missingInformation } : {}),
+      disposition: {
+        kind: 'mark_non_blocking' as const,
+        ...(disposition.note ? { note: disposition.note } : {}),
+        disposedAt: disposition.disposedAt,
+      },
+    }]
+  })
   return {
     version: 1,
     canonicalDecisions,
@@ -460,6 +485,7 @@ export function createFoundationContract(
       terminalPromise: contractClaim(brief.synthesis.terminalPromise, supplementalAliases),
     },
     acceptedRisks,
+    ...(deferredCreativeDecisions.length > 0 ? { deferredCreativeDecisions } : {}),
     negativePreferences: [...brief.negativePreferences],
     unresolved: contractUnresolved(
       [...brief.unresolved, ...brief.unresolvedCommentIds],

@@ -827,8 +827,8 @@ const FOUNDATION_WEAK_LINK_OPTIONS: ReadonlyArray<{
 }, {
   kind: 'mark_non_blocking',
   label: '标记不阻塞',
-  hint: '保留记录，但不阻止确认',
-  title: '标记为不阻塞，但保留记录',
+  hint: '不阻止确认，交给 Architect 自由处理',
+  title: '不阻止确认；该缺口交给 Architect 自由处理',
 }]
 
 interface FoundationWeakLink {
@@ -2835,7 +2835,7 @@ export function FoundationBriefPanel({
     switch (kind) {
       case 'revise': return '已转回改'
       case 'accept_risk': return '已接受风险'
-      case 'mark_non_blocking': return '已标记不阻塞'
+      case 'mark_non_blocking': return '已交给 Architect'
     }
   }
   const weakLinkDispositionFor = (weakLinkId: string) => {

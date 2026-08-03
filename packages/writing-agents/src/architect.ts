@@ -162,6 +162,29 @@ export interface FoundationContractAcceptedRisk {
   };
 }
 
+/**
+ * A weak link the author deliberately delegated via `mark_non_blocking`: it
+ * does not gate the Brief, but it is NOT canon either. Architect may fill the
+ * gap freely within the confirmed decisions; the entry stays separate from
+ * acceptedRisks so the two dispositions never blur in the handoff.
+ */
+export interface FoundationContractDeferredDecision {
+  readonly id: string;
+  readonly kind:
+    | 'contradiction'
+    | 'unsupported_bridge'
+    | 'serialization_gap'
+    | 'terminal_gap';
+  readonly statement: string;
+  readonly decisionRefs: FoundationContractDecisionRef[];
+  readonly missingInformation?: string;
+  readonly disposition: {
+    readonly kind: 'mark_non_blocking';
+    readonly note?: string;
+    readonly disposedAt: string;
+  };
+}
+
 export interface FoundationContractV1 {
   readonly version: 1;
   readonly canonicalDecisions: FoundationContractDecision[];
@@ -178,6 +201,11 @@ export interface FoundationContractV1 {
     readonly terminalPromise: FoundationContractDerivedClaim;
   };
   readonly acceptedRisks: FoundationContractAcceptedRisk[];
+  /**
+   * Optional for backward compatibility: contracts persisted before the
+   * delegation handoff existed simply omit this region.
+   */
+  readonly deferredCreativeDecisions?: FoundationContractDeferredDecision[];
   readonly negativePreferences: string[];
   readonly unresolved: string[];
   readonly provenance: {
@@ -360,6 +388,26 @@ function foundationContractPromptPayload(contract: FoundationContractV1) {
         disposedAt: risk.disposition.disposedAt,
       },
       })),
+    ...(contract.deferredCreativeDecisions?.length
+      ? {
+          deferredCreativeDecisions: contract.deferredCreativeDecisions
+            .filter((decision) => hasCanonicalRefs(decision.decisionRefs))
+            .map((decision) => ({
+            id: decision.id,
+            kind: decision.kind,
+            statement: decision.statement,
+            decisionRefs: decision.decisionRefs.map(decisionRef),
+            ...(decision.missingInformation
+              ? { missingInformation: decision.missingInformation }
+              : {}),
+            disposition: {
+              kind: decision.disposition.kind,
+              ...(decision.disposition.note ? { note: decision.disposition.note } : {}),
+              disposedAt: decision.disposition.disposedAt,
+            },
+            })),
+        }
+      : {}),
     negativePreferences: [...contract.negativePreferences],
     unresolved,
     provenance: {
@@ -1046,6 +1094,11 @@ export class ArchitectAgent extends BaseAgent<ArchitectInput, ArchitectOutput> {
         ``,
         `## Foundation Contract（作者确认的结构化上游约束）`,
         `canonicalDecisions 和 groundedSupplements 是唯一可直接当作 canon 的 Foundation 输入。derivedSynthesis 只能作为有 decisionRefs 的推导方向，不能创造 canon、补全来源事实或覆盖任何决定/补充。evidenceRefs 与 provenance 只用于可追溯性，绝不是可路由的来源文本。acceptedRisks 是作者明确接受的边界，不是待补全的设定。`,
+        ...(input.foundationContract.deferredCreativeDecisions?.length
+          ? [
+              `deferredCreativeDecisions 是作者明确委托你自由处理的缺口：允许在不违反 canonicalDecisions 和 groundedSupplements 的前提下自行补足；补足属于你的后续推导，不是 canon，也不得改写或覆盖任何已确认决定、作者补充与 acceptedRisks。`,
+            ]
+          : []),
         `<foundation_contract>${JSON.stringify(foundationContractPromptPayload(input.foundationContract))}</foundation_contract>`,
       );
     } else if (input.brief) {

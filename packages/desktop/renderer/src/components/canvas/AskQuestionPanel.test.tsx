@@ -2279,7 +2279,7 @@ describe('FoundationBriefPanel', () => {
     const group = screen.getByRole('group', { name: '处置薄弱环节：unsupported_bridge' })
     expect(within(group).getByText('返回关联决定重新回答')).toBeInTheDocument()
     expect(within(group).getByText('保留风险并写入 Brief')).toBeInTheDocument()
-    expect(within(group).getByText('保留记录，但不阻止确认')).toBeInTheDocument()
+    expect(within(group).getByText('不阻止确认，交给 Architect 自由处理')).toBeInTheDocument()
     for (const name of ['转回改：unsupported_bridge', '接受风险：unsupported_bridge', '标记不阻塞：unsupported_bridge']) {
       expect(within(group).getByRole('button', { name }).querySelector('svg')).not.toBeNull()
     }
@@ -2288,10 +2288,14 @@ describe('FoundationBriefPanel', () => {
   it('marks the recorded disposition as the selected option once the journal catches up', () => {
     const { state } = v3BriefLifecycleState({
       weakLinkGate: 'clear',
+      weakLinkCount: 2,
       dispositions: [{
         weakLinkId: 'weak-v3-bridge',
         disposition: 'accept_risk',
         note: '首卷用驻留条件换取地方服从。',
+      }, {
+        weakLinkId: 'weak-v3-pace',
+        disposition: 'mark_non_blocking',
       }],
     })
     render(
@@ -2303,13 +2307,17 @@ describe('FoundationBriefPanel', () => {
       />,
     )
 
-    expect(screen.getByText('已处置 1 / 1')).toBeInTheDocument()
+    expect(screen.getByText('已处置 2 / 2')).toBeInTheDocument()
     expect(screen.getByText('已接受风险')).toBeInTheDocument()
+    expect(screen.getByText('已交给 Architect')).toBeInTheDocument()
     expect(screen.queryByText('待你决定')).not.toBeInTheDocument()
     expect(screen.getByText(/处置说明：首卷用驻留条件/)).toBeInTheDocument()
     const selected = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
     expect(selected).toHaveAttribute('aria-pressed', 'true')
     expect(selected).toBeDisabled()
+    const delegated = screen.getByRole('button', { name: '标记不阻塞：serialization_gap' })
+    expect(delegated).toHaveAttribute('aria-pressed', 'true')
+    expect(delegated).toBeDisabled()
     expect(screen.getByRole('button', { name: '确认 Foundation Brief' })).toBeEnabled()
   })
 
