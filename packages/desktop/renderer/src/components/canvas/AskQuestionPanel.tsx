@@ -806,6 +806,28 @@ interface FoundationDerivedClaim {
 
 type FoundationWeakLinkDispositionKind = 'revise' | 'accept_risk' | 'mark_non_blocking'
 
+const FOUNDATION_WEAK_LINK_OPTIONS: ReadonlyArray<{
+  readonly kind: FoundationWeakLinkDispositionKind
+  readonly label: string
+  readonly hint: string
+  readonly title: string
+}> = [{
+  kind: 'revise',
+  label: '转回改',
+  hint: '返回关联决定重新回答',
+  title: '保存处置后回到首个关联决定',
+}, {
+  kind: 'accept_risk',
+  label: '接受风险',
+  hint: '保留风险并写入 Brief',
+  title: '保留这一风险，并写入处置记录',
+}, {
+  kind: 'mark_non_blocking',
+  label: '标记不阻塞',
+  hint: '保留记录，但不阻止确认',
+  title: '标记为不阻塞，但保留记录',
+}]
+
 interface FoundationWeakLink {
   readonly id: string
   readonly kind: string
@@ -2431,7 +2453,12 @@ export function FoundationBriefPanel({
   const [preview, setPreview] = useState<FoundationBriefPreviewState | null>(null)
   const [briefPage, setBriefPage] = useState(interview.briefPage ?? 0)
   const [weakLinkNotes, setWeakLinkNotes] = useState<Record<string, string>>({})
-  const [weakLinkPendingId, setWeakLinkPendingId] = useState<string | null>(null)
+  const [weakLinkPending, setWeakLinkPending] = useState<{
+    weakLinkId: string
+    disposition: FoundationWeakLinkDispositionKind
+  } | null>(null)
+  const [weakLinkErrors, setWeakLinkErrors] = useState<Record<string, string>>({})
+  const weakLinkCardRefs = useRef<Record<string, HTMLElement | null>>({})
   const v3Synthesis = readFoundationBriefSynthesisV3(brief)
   const restart = async () => {
     if (!window.confirm('将清空本轮选择，并以当前 Scratch 材料建立新的来源快照和缓存 lineage。继续吗？')) return
@@ -2802,13 +2829,48 @@ export function FoundationBriefPanel({
     && !viewingComparison
     && (!canCompareReadyCandidate || briefArtifactView === 'current'),
   )
+  const weakLinkPendingCount = v3Synthesis
+    ? v3Synthesis.weakLinks.filter((weakLink) => weakLinkNeedsDisposition(weakLink.id)).length
+    : 0
+  const weakLinkDisposedCount = v3Synthesis
+    ? v3Synthesis.weakLinks.filter((weakLink) => weakLinkDispositionFor(weakLink.id)).length
+    : 0
+  const moveWeakLinkOptionFocus = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    const options = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+    )
+    if (options.length === 0) return
+    event.preventDefault()
+    const index = options.indexOf(document.activeElement as HTMLButtonElement)
+    let next = index
+    if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = options.length - 1
+    else if (event.key === 'ArrowRight') next = index < 0 ? 0 : (index + 1) % options.length
+    else next = index < 0 ? options.length - 1 : (index - 1 + options.length) % options.length
+    options[next]?.focus()
+  }
+  const focusFirstPendingWeakLink = () => {
+    const firstPending = v3Synthesis?.weakLinks.find((weakLink) => weakLinkNeedsDisposition(weakLink.id))
+    if (!firstPending) return
+    const card = weakLinkCardRefs.current[firstPending.id]
+    if (!card) return
+    card.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    card.focus({ preventScroll: true })
+  }
   const disposeWeakLink = async (
     weakLink: FoundationWeakLink,
     disposition: FoundationWeakLinkDispositionKind,
   ) => {
     const expectedBriefRef = activeArtifact?.ref
-    if (!expectedBriefRef || weakLinkPendingId || !canDisposeWeakLink(weakLink.id)) return
-    setWeakLinkPendingId(weakLink.id)
+    if (!expectedBriefRef || weakLinkPending || !canDisposeWeakLink(weakLink.id)) return
+    setWeakLinkPending({ weakLinkId: weakLink.id, disposition })
+    setWeakLinkErrors((current) => {
+      if (!current[weakLink.id]) return current
+      const next = { ...current }
+      delete next[weakLink.id]
+      return next
+    })
     try {
       const note = weakLinkNotes[weakLink.id]?.trim()
       await onCommand({
@@ -2819,9 +2881,11 @@ export function FoundationBriefPanel({
         ...lifecycleExpectation(expectedBriefRef),
       } as unknown as IpcRequest['foundation:command']['command'])
     } catch {
-      // The owning session hook publishes command failures through `error`.
+      // The owning session hook also publishes command failures through `error`;
+      // mirror the failure next to the card so the author can retry in place.
+      setWeakLinkErrors((current) => ({ ...current, [weakLink.id]: '处置保存失败，请重试。' }))
     } finally {
-      setWeakLinkPendingId(null)
+      setWeakLinkPending(null)
     }
   }
   const candidateSynthesis = readFoundationBriefSynthesisV3(candidateArtifact?.brief)
@@ -3032,28 +3096,69 @@ export function FoundationBriefPanel({
               {renderClaimCard('终局承诺', v3Synthesis.terminalPromise, 'is-terminal-promise')}
               {v3Synthesis.weakLinks.length > 0 && (
                 <div className="ask-brief-weak-links" aria-label="薄弱环节与处置">
-                  <div className="ask-brief-synthesis-subhead">薄弱环节</div>
+                  <div className="ask-brief-weak-links-head">
+                    <div className="ask-brief-weak-links-title">
+                      <span className="ask-brief-synthesis-subhead">
+                        {weakLinkPendingCount > 0 ? `薄弱环节 · ${weakLinkPendingCount} 项待处置` : '薄弱环节'}
+                      </span>
+                      <small>
+                        {weakLinkPendingCount > 0
+                          ? '确认 Foundation Brief 前，请逐项选择处理方式。'
+                          : weakLinkDisposedCount > 0
+                            ? '全部处置已保存。'
+                            : '当前弱链不阻止确认。'}
+                      </small>
+                    </div>
+                    <span
+                      className={`ask-brief-weak-links-count${weakLinkPendingCount > 0 ? ' is-pending' : ' is-done'}`}
+                    >
+                      {weakLinkPendingCount > 0
+                        ? `待处置 ${weakLinkPendingCount}`
+                        : weakLinkDisposedCount > 0
+                          ? `已处置 ${weakLinkDisposedCount} / ${v3Synthesis.weakLinks.length}`
+                          : '不阻塞确认'}
+                    </span>
+                  </div>
                   {v3Synthesis.weakLinks.map((weakLink) => {
-                    const isSaving = weakLinkPendingId === weakLink.id
+                    const isSaving = weakLinkPending?.weakLinkId === weakLink.id
+                    const savingDisposition = isSaving ? weakLinkPending?.disposition : undefined
                     const disposition = weakLinkDispositionFor(weakLink.id)
                     const needsDisposition = weakLinkNeedsDisposition(weakLink.id)
                     const canDispose = canDisposeWeakLink(weakLink.id)
                     const note = weakLinkNotes[weakLink.id] ?? disposition?.note ?? ''
-                    const controlsDisabled = sending || weakLinkPendingId !== null || !canDispose
-                    const actionUnavailableLabel = !needsDisposition
-                      ? '该弱链的生命周期处置已清除；确认网关不再等待此项。'
-                      : viewingComparison || !sameBriefRef(activeArtifact?.ref, lifecycleView?.displayBriefRef)
-                        ? '请切回当前候选；处置命令只能作用于生命周期当前展示的 Brief。'
-                        : '当前会话尚未提供可执行的 Brief 处置上下文。'
+                    const controlsDisabled = sending || weakLinkPending !== null || !canDispose
+                    const actionUnavailableLabel = disposition
+                      ? '处置已保存；当前 Brief 版本下不可更改。'
+                      : !needsDisposition
+                        ? '该弱链的生命周期处置已清除；确认网关不再等待此项。'
+                        : viewingComparison || !sameBriefRef(activeArtifact?.ref, lifecycleView?.displayBriefRef)
+                          ? '请切回当前候选；处置命令只能作用于生命周期当前展示的 Brief。'
+                          : '当前会话尚未提供可执行的 Brief 处置上下文。'
                     return (
                       <article
                         key={weakLink.id}
-                        className="ask-brief-weak-link"
+                        ref={(element) => {
+                          weakLinkCardRefs.current[weakLink.id] = element
+                        }}
+                        tabIndex={-1}
+                        className={`ask-brief-weak-link${needsDisposition ? ' is-pending' : ''}${disposition ? ' is-disposed' : ''}${isSaving ? ' is-saving' : ''}`}
                         data-severity={weakLink.severity.toLowerCase()}
                       >
                         <div className="ask-brief-weak-link-head">
                           <span className="ask-brief-weak-link-kind">{weakLink.kind}</span>
-                          <span className="ask-brief-weak-link-severity">{weakLinkSeverityLabel(weakLink.severity)}</span>
+                          <span className="ask-brief-weak-link-head-tags">
+                            <span className="ask-brief-weak-link-severity">{weakLinkSeverityLabel(weakLink.severity)}</span>
+                            <span
+                              className={`ask-brief-weak-link-status${disposition ? ' is-done' : needsDisposition ? ' is-pending' : ''}`}
+                            >
+                              {disposition && <IconCheck size={9} aria-hidden="true" />}
+                              {disposition
+                                ? weakLinkDispositionLabel(disposition.disposition)
+                                : needsDisposition
+                                  ? '待你决定'
+                                  : '不阻塞确认'}
+                            </span>
+                          </span>
                         </div>
                         <FoundationClaimCopy text={weakLink.statement} />
                         {renderDecisionChips(weakLink.decisionRefs)}
@@ -3063,48 +3168,56 @@ export function FoundationBriefPanel({
                             <p>{weakLink.missingInformation}</p>
                           </details>
                         )}
-                        {disposition ? (
+                        {disposition?.note && (
                           <p className="ask-brief-weak-link-disposition" aria-live="polite">
-                            {weakLinkDispositionLabel(disposition.disposition)}
-                            {disposition.note ? `：${disposition.note}` : ''}
+                            处置说明：{disposition.note}
                           </p>
-                        ) : needsDisposition ? (
-                          <p className="ask-brief-weak-link-disposition" aria-live="polite">
-                            待处置：确认 Foundation Brief 前需选择回改、接受风险或标记不阻塞。
-                          </p>
-                        ) : null}
-                        <div className="ask-brief-weak-link-actions" role="group" aria-label={`处置薄弱环节：${weakLink.kind}`}>
-                          <button
-                            type="button"
-                            aria-label={`转回改：${weakLink.kind}`}
-                            aria-pressed={disposition?.disposition === 'revise'}
-                            disabled={controlsDisabled}
-                            title={canDispose ? '保存处置后回到首个关联决定' : actionUnavailableLabel}
-                            onClick={() => void disposeWeakLink(weakLink, 'revise')}
+                        )}
+                        <div className="ask-brief-weak-link-choice">
+                          <span className={`ask-brief-weak-link-choice-label${needsDisposition ? ' is-pending' : ''}`}>
+                            {disposition
+                              ? '已选处置方式'
+                              : needsDisposition
+                                ? '请选择处置方式（必选）'
+                                : '该弱链当前不阻止确认。'}
+                          </span>
+                          <div
+                            className="ask-brief-weak-link-actions"
+                            role="group"
+                            aria-label={`处置薄弱环节：${weakLink.kind}`}
+                            onKeyDown={moveWeakLinkOptionFocus}
                           >
-                            转回改
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`接受风险：${weakLink.kind}`}
-                            aria-pressed={disposition?.disposition === 'accept_risk'}
-                            disabled={controlsDisabled}
-                            title={canDispose ? '保留这一风险，并写入处置记录' : actionUnavailableLabel}
-                            onClick={() => void disposeWeakLink(weakLink, 'accept_risk')}
-                          >
-                            接受风险
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`标记不阻塞：${weakLink.kind}`}
-                            aria-pressed={disposition?.disposition === 'mark_non_blocking'}
-                            disabled={controlsDisabled}
-                            title={canDispose ? '标记为不阻塞，但保留记录' : actionUnavailableLabel}
-                            onClick={() => void disposeWeakLink(weakLink, 'mark_non_blocking')}
-                          >
-                            标记不阻塞
-                          </button>
+                            {FOUNDATION_WEAK_LINK_OPTIONS.map((option) => {
+                              const selected = disposition?.disposition === option.kind
+                              const savingThis = savingDisposition === option.kind
+                              return (
+                                <button
+                                  key={option.kind}
+                                  type="button"
+                                  className={`ask-brief-weak-link-option${selected ? ' is-selected' : ''}${savingThis ? ' is-saving' : ''}`}
+                                  aria-label={`${option.label}：${weakLink.kind}`}
+                                  aria-pressed={selected}
+                                  disabled={controlsDisabled}
+                                  title={canDispose ? option.title : actionUnavailableLabel}
+                                  onClick={() => void disposeWeakLink(weakLink, option.kind)}
+                                >
+                                  <span className="ask-brief-weak-link-option-head">
+                                    <span className="ask-brief-weak-link-option-mark" aria-hidden="true">
+                                      {selected && <IconCheck size={9} />}
+                                    </span>
+                                    {option.label}
+                                  </span>
+                                  <small>{savingThis ? '保存中…' : option.hint}</small>
+                                </button>
+                              )
+                            })}
+                          </div>
                         </div>
+                        {weakLinkErrors[weakLink.id] && (
+                          <p className="ask-brief-weak-link-error" role="alert">
+                            {weakLinkErrors[weakLink.id]}
+                          </p>
+                        )}
                         <details className="ask-brief-weak-link-note">
                           <summary>{note ? '处置说明' : '添加处置说明（可选）'}</summary>
                           <textarea
@@ -3325,6 +3438,16 @@ export function FoundationBriefPanel({
               薄弱环节 <b>{v3Synthesis.weakLinks.length}</b>
               {weakLinkConfirmationBlocked && <b> · {pendingWeakLinkIds.length} 待处置</b>}
             </span>
+          )}
+          {weakLinkConfirmationBlocked && (
+            <button
+              type="button"
+              className="ask-footer-locate-weak-link"
+              aria-label="定位到第一个待处置的薄弱环节"
+              onClick={focusFirstPendingWeakLink}
+            >
+              定位待处置
+            </button>
           )}
         </div>
         <div className="ask-footer-secondary">

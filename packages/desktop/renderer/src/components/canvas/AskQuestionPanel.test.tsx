@@ -124,6 +124,12 @@ function fusionSegment(
 
 function v3BriefLifecycleState(options: {
   weakLinkGate?: 'clear' | 'needs_disposition'
+  weakLinkCount?: 1 | 2
+  dispositions?: ReadonlyArray<{
+    weakLinkId: string
+    disposition: 'revise' | 'accept_risk' | 'mark_non_blocking'
+    note?: string
+  }>
 } = {}): {
   state: FoundationInterviewV1
   candidateRef: { briefId: string; revision: number; contentHash: string }
@@ -174,6 +180,22 @@ function v3BriefLifecycleState(options: {
     resolvedAt: '2026-08-02T00:00:00.000Z',
     model: { providerId: 'openai', modelSlug: 'gpt-5', cacheLineageId: 'cache-1' },
   }
+  const bridgeWeakLink = {
+    id: 'weak-v3-bridge',
+    kind: 'unsupported_bridge' as const,
+    statement: '地方利益为何愿意服从首轮公议庭尚未被证明。',
+    decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-v3' }],
+    severity: 'blocking' as const,
+    missingInformation: '第一座城市接受公开裁决的直接交换条件。',
+  }
+  const paceWeakLink = {
+    id: 'weak-v3-pace',
+    kind: 'serialization_gap' as const,
+    statement: '连载升级引擎只闭合了首卷循环，后续卷次的压力来源尚未落实。',
+    decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
+    severity: 'watch' as const,
+  }
+  const weakLinks = options.weakLinkCount === 2 ? [bridgeWeakLink, paceWeakLink] : [bridgeWeakLink]
   const candidateBrief = {
     version: 3 as const,
     briefId: candidateRef.briefId,
@@ -230,14 +252,7 @@ function v3BriefLifecycleState(options: {
         text: '主角必须决定是否用新的制度复制旧神权。',
         decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
       },
-      weakLinks: [{
-        id: 'weak-v3-bridge',
-        kind: 'unsupported_bridge' as const,
-        statement: '地方利益为何愿意服从首轮公议庭尚未被证明。',
-        decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-v3' }],
-        severity: 'blocking' as const,
-        missingInformation: '第一座城市接受公开裁决的直接交换条件。',
-      }],
+      weakLinks,
     },
   }
   const confirmedBrief = {
@@ -279,6 +294,18 @@ function v3BriefLifecycleState(options: {
     acknowledgedChangeIds: [],
   }
   const needsDisposition = options.weakLinkGate === 'needs_disposition'
+  const disposedWeakLinkIds = new Set((options.dispositions ?? []).map((entry) => entry.weakLinkId))
+  const pendingWeakLinkIds = weakLinks
+    .map((weakLink) => weakLink.id)
+    .filter((id) => !disposedWeakLinkIds.has(id))
+  const weakLinkDispositions = (options.dispositions ?? []).map((entry, index) => ({
+    version: 1 as const,
+    briefRef: candidateRef,
+    weakLinkId: entry.weakLinkId,
+    disposition: entry.disposition,
+    ...(entry.note ? { note: entry.note } : {}),
+    disposedAt: `2026-08-02T00:10:0${index}.000Z`,
+  }))
   return {
     candidateRef,
     state: {
@@ -329,7 +356,7 @@ function v3BriefLifecycleState(options: {
         }],
         candidateRef,
         confirmations: [confirmation],
-        weakLinkDispositions: [],
+        weakLinkDispositions,
         activeConfirmationId: confirmation.confirmationId,
         operation: { kind: 'idle' },
         view: {
@@ -339,7 +366,7 @@ function v3BriefLifecycleState(options: {
           adoptable: false,
           commentGate: { kind: 'clear', commentIds: [] },
           weakLinkGate: needsDisposition
-            ? { kind: 'needs_disposition', weakLinkIds: ['weak-v3-bridge'] }
+            ? { kind: 'needs_disposition', weakLinkIds: pendingWeakLinkIds }
             : { kind: 'clear', weakLinkIds: [] },
           staleChanges: [],
           confirmedBriefRef: confirmedRef,
@@ -2216,7 +2243,8 @@ describe('FoundationBriefPanel', () => {
     )
 
     expect(screen.getByRole('button', { name: '先处置 1 个薄弱环节' })).toBeDisabled()
-    expect(screen.getByText(/待处置：确认 Foundation Brief 前需选择/)).toBeInTheDocument()
+    expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
+    expect(screen.getByText('待你决定')).toBeInTheDocument()
     const acceptRisk = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
     expect(acceptRisk).toBeEnabled()
     fireEvent.click(acceptRisk)
@@ -2229,6 +2257,191 @@ describe('FoundationBriefPanel', () => {
       expectedBasisRevision: 8,
       expectedBasisFingerprint: 'basis-live',
     })))
+  })
+
+  it('presents weak links as required disposition questions with counts and option hints', () => {
+    const { state } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
+    expect(screen.getByText('确认 Foundation Brief 前，请逐项选择处理方式。')).toBeInTheDocument()
+    expect(screen.getByText('待处置 1')).toBeInTheDocument()
+    expect(screen.getByText('请选择处置方式（必选）')).toBeInTheDocument()
+    const group = screen.getByRole('group', { name: '处置薄弱环节：unsupported_bridge' })
+    expect(within(group).getByText('返回关联决定重新回答')).toBeInTheDocument()
+    expect(within(group).getByText('保留风险并写入 Brief')).toBeInTheDocument()
+    expect(within(group).getByText('保留记录，但不阻止确认')).toBeInTheDocument()
+  })
+
+  it('marks the recorded disposition as the selected option once the journal catches up', () => {
+    const { state } = v3BriefLifecycleState({
+      weakLinkGate: 'clear',
+      dispositions: [{
+        weakLinkId: 'weak-v3-bridge',
+        disposition: 'accept_risk',
+        note: '首卷用驻留条件换取地方服从。',
+      }],
+    })
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    expect(screen.getByText('已处置 1 / 1')).toBeInTheDocument()
+    expect(screen.getByText('已接受风险')).toBeInTheDocument()
+    expect(screen.queryByText('待你决定')).not.toBeInTheDocument()
+    expect(screen.getByText(/处置说明：首卷用驻留条件/)).toBeInTheDocument()
+    const selected = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
+    expect(selected).toHaveAttribute('aria-pressed', 'true')
+    expect(selected).toBeDisabled()
+    expect(screen.getByRole('button', { name: '确认 Foundation Brief' })).toBeEnabled()
+  })
+
+  it('keeps remaining pending weak links actionable while others are already disposed', () => {
+    const { state } = v3BriefLifecycleState({
+      weakLinkGate: 'needs_disposition',
+      weakLinkCount: 2,
+      dispositions: [{ weakLinkId: 'weak-v3-bridge', disposition: 'revise' }],
+    })
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
+    expect(screen.getByText('待处置 1')).toBeInTheDocument()
+    expect(screen.getByText('已转回改')).toBeInTheDocument()
+    const revise = screen.getByRole('button', { name: '转回改：unsupported_bridge' })
+    expect(revise).toHaveAttribute('aria-pressed', 'true')
+    expect(revise).toBeDisabled()
+    expect(screen.getByRole('button', { name: '接受风险：serialization_gap' })).toBeEnabled()
+  })
+
+  it('shows a per-card saving state while the disposition command is in flight', async () => {
+    let resolveCommand: (() => void) | undefined
+    const onCommand = vi.fn(() => new Promise<void>((resolve) => {
+      resolveCommand = resolve
+    }))
+    const { state } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={onCommand}
+      />,
+    )
+
+    const acceptRisk = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
+    fireEvent.click(acceptRisk)
+
+    expect(await screen.findByText('正在保存处置…')).toBeInTheDocument()
+    expect(acceptRisk).toBeDisabled()
+    expect(acceptRisk).toHaveTextContent('保存中…')
+    expect(screen.getByRole('button', { name: '转回改：unsupported_bridge' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '标记不阻塞：unsupported_bridge' })).toBeDisabled()
+
+    await act(async () => {
+      resolveCommand?.()
+    })
+    await waitFor(() => expect(screen.queryByText('正在保存处置…')).not.toBeInTheDocument())
+  })
+
+  it('keeps the failure next to the card and allows retry when saving fails', async () => {
+    const onCommand = vi.fn(async () => {
+      throw new Error('ipc down')
+    })
+    const { state } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={onCommand}
+      />,
+    )
+
+    const acceptRisk = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
+    fireEvent.click(acceptRisk)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('处置保存失败，请重试。')
+    expect(acceptRisk).toBeEnabled()
+    fireEvent.click(acceptRisk)
+    await waitFor(() => expect(onCommand).toHaveBeenCalledTimes(2))
+    expect(await screen.findByRole('alert')).toHaveTextContent('处置保存失败，请重试。')
+  })
+
+  it('scrolls and focuses the first pending weak link from the footer gate control', () => {
+    const scrollIntoView = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+    try {
+      const { state } = v3BriefLifecycleState({
+        weakLinkGate: 'needs_disposition',
+        weakLinkCount: 2,
+        dispositions: [{ weakLinkId: 'weak-v3-bridge', disposition: 'revise' }],
+      })
+      render(
+        <FoundationBriefPanel
+          interview={state}
+          sending={false}
+          error={null}
+          onCommand={vi.fn(async () => {})}
+        />,
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: '定位到第一个待处置的薄弱环节' }))
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      const pendingCard = screen.getByRole('button', { name: '接受风险：serialization_gap' }).closest('article')
+      expect(pendingCard).not.toBeNull()
+      expect(pendingCard).toHaveFocus()
+    } finally {
+      if (originalScrollIntoView) {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      } else {
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+      }
+    }
+  })
+
+  it('moves focus across disposition options with arrow keys', () => {
+    const { state } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
+    render(
+      <FoundationBriefPanel
+        interview={state}
+        sending={false}
+        error={null}
+        onCommand={vi.fn(async () => {})}
+      />,
+    )
+
+    const revise = screen.getByRole('button', { name: '转回改：unsupported_bridge' })
+    const acceptRisk = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
+    const markNonBlocking = screen.getByRole('button', { name: '标记不阻塞：unsupported_bridge' })
+    revise.focus()
+    fireEvent.keyDown(revise, { key: 'ArrowRight' })
+    expect(acceptRisk).toHaveFocus()
+    fireEvent.keyDown(acceptRisk, { key: 'ArrowRight' })
+    expect(markNonBlocking).toHaveFocus()
+    fireEvent.keyDown(markNonBlocking, { key: 'ArrowRight' })
+    expect(revise).toHaveFocus()
+    fireEvent.keyDown(revise, { key: 'ArrowLeft' })
+    expect(markNonBlocking).toHaveFocus()
   })
 
   it('keeps candidate, confirmed, and comparison tabs tied to their own panels and only confirms the visible candidate', async () => {
